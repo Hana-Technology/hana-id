@@ -95,11 +95,11 @@ test('the header names the app beside its tile; a collection permission: the red
   await expect(head.locator('.app-tile')).toHaveText('E');
   await expect(head.locator('p.app-name strong')).toHaveText('E2E Partner');
   // A test app: the test-app badge right after the name (2026-12-08, proposed; tests/test-app-badge.spec.ts).
-  await expect(head.locator('p.app-name')).toMatchAriaSnapshot(`
+  await expect(head.locator('.app-line')).toMatchAriaSnapshot(`
     - paragraph:
       - text: From
       - strong: E2E Partner
-      - text: "Sandbox: test app, test money only"
+    - text: "Sandbox, marked by Journear Passport: test app, test money only"
   `);
   await expect(head.locator('.who .origin')).toBeVisible();
   const box = await head.locator('.app-tile').boundingBox();

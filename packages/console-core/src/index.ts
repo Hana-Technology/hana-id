@@ -15,6 +15,7 @@ export * from './labels.ts';
 export * from './layouts.ts';
 export * from './linking.ts';
 export * from './names.ts';
+export * from './test-app-words.ts';
 export * from './origins.ts';
 export * from './origin-confirm.ts';
 export * from './owner-actions.ts';

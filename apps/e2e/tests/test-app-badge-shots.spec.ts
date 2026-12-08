@@ -6,10 +6,14 @@
 //   HANA_SHOTS_DIR=<dir> HANA_SHOTS_LABEL=after corepack pnpm exec playwright test --project=chromium tests/test-app-badge-shots.spec.ts
 //
 // What each screen says is checked in tests/test-app-badge.spec.ts and the unit tests; this spec only saves them. The
-// badge says "Sandbox" (the Tech Lead's choice of 2026-12-08, from "Test app", "Testnet" and "Sandbox").
+// badge says "Sandbox" (the Tech Lead's choice of 2026-12-08, from "Test app", "Testnet" and "Sandbox"). After the
+// security review of PR 232: a relayed NEAR call (its note in view), typed data naming no network with the demo on, a
+// live app whose stored name has the badge's words ("Unnamed app"), and the badge at the header's right edge, a
+// variant for the Tech Lead to compare (built here only, by a style sheet the spec adds; the window's own is inline).
 import { type Page } from '@playwright/test';
-import { EVM_CHAIN_ID } from '../src/stack.ts';
-import { approve, closeAnswered, expect, fontsLoaded, login, newApp, okValue, openPartner, runAction, test, clickLauncher } from './fixtures.ts';
+import { type NearAction, base64Encode, encodeNearDelegateAction, nearImplicitPublicKey } from '@hana-id/core';
+import { E2E_STAMPS, EVM_CHAIN_ID, NEAR_RPC } from '../src/stack.ts';
+import { approve, closeAnswered, expect, fontsLoaded, login, newApp, newLiveApp, okValue, openPartner, reject, runAction, test, clickLauncher } from './fixtures.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const LABEL = process.env.HANA_SHOTS_LABEL ?? 'after';
@@ -118,3 +122,65 @@ test('a test app with the real-money demo on: a test-money request, then a real-
   await shots(popup, 'demo-on-real-money');
   await done(page, popup, 'pubnet');
 });
+
+test('a plain test app: a relayed NEAR call (the test-app note stays in view, D729)', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openPartner(page, await newApp({ name: 'Stamp Trail' }));
+  await login(page);
+  const near = (await page.evaluate(() => (window as any).e2e.addresses().near)) as string;
+  await fetch(NEAR_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'e2e_near_activate', params: { account_id: near } }) });
+  const height = 200_000_000n;
+  const collect: NearAction = { type: 'functionCall', methodName: 'collect', args: new TextEncoder().encode('{"stamp":"arrival"}'), gas: 30_000_000_000_000n, deposit: 0n };
+  const delegate = encodeNearDelegateAction({ senderId: near, receiverId: E2E_STAMPS, actions: [collect], nonce: (height - 1n) * 1_000_000n + 5n, maxBlockHeight: height + 100n, publicKey: { type: 'ed25519', bytes: nearImplicitPublicKey(near) } });
+  const popup = await popupFor(page, 'delegate', 'nearSignDelegate', base64Encode(delegate));
+  await expect(popup.locator('.note.test-app')).toBeVisible();
+  await shots(popup, 'near-relayed');
+  await done(page, popup, 'delegate');
+});
+
+test('a test app with the real-money demo on: typed data that names no network (its note in view)', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openPartner(page, await newApp({ name: 'Sodax Demo', mainnetDemo: true }));
+  await login(page);
+  const popup = await popupFor(page, 'typed0', 'ethSignTypedData', typedNoNetwork);
+  await expect(popup.locator('.note.test-app')).toBeVisible();
+  await shots(popup, 'demo-on-typed-data-no-network');
+  await done(page, popup, 'typed0');
+});
+
+test('a live app whose stored name has the badge’s words: “Unnamed app”', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openPartner(page, await newLiveApp({ name: 'Coffee Club Sandbox' }), { live: true });
+  await login(page);
+  const popup = await popupFor(page, 'msg', 'personalSign', 'hello');
+  await expect(popup.locator('header.app-head p.app-name strong')).toHaveText('Unnamed app');
+  await shots(popup, 'live-app-named-sandbox');
+  await reject(popup);
+});
+
+/**
+ * The variant to compare (not built into the window): the badge at the right edge of the name's line. Set through the
+ * page's own style properties (the window's CSP refuses an added style sheet).
+ */
+async function rightEdge(popup: Page): Promise<void> {
+  await popup.evaluate(() => {
+    const line = document.querySelector<HTMLElement>('header.app.app-head > .who > .app-line')!;
+    Object.assign(line.style, { display: 'flex', alignItems: 'baseline', gap: '8px' });
+    Object.assign(line.querySelector<HTMLElement>(':scope > p.app-name')!.style, { flex: '1 1 auto', minWidth: '0' });
+    line.querySelector<HTMLElement>(':scope > .test-app-badge')!.style.flex = 'none';
+  });
+}
+
+for (const [label, name] of [
+  ['plain-transfer', 'Stamp Trail'],
+  ['long-name', 'The Very Long Named Partner Application For Testing Wrapping'],
+] as const)
+  test(`the right-edge variant, to compare: ${label}`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await openPartner(page, await newApp({ name }));
+    await login(page);
+    const popup = await popupFor(page, 'send', 'ethSignTx', evmTx());
+    await rightEdge(popup);
+    await shots(popup, `right-edge-variant-${label}`);
+    await done(page, popup, 'send');
+  });

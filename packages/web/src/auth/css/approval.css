@@ -985,16 +985,35 @@ header.app.app-head > .who > p + p {
   margin-top: var(--jp-space-1);
 }
 
-header.app.app-head p.app-name {
+header.app.app-head p.app-name,
+header.app.app-head .app-line {
   font-size: var(--jp-text-md);
   line-height: var(--jp-leading-snug);
+}
+
+header.app.app-head p.app-name {
   unicode-bidi: isolate;
 }
 
-/* The test-app badge (2026-12-08, proposed): the system's neutral badge (as Passport Home's "Test app"), right after
-   the name on its line, wrapping whole to the next line when the name is long; its own size, so the header's height is
-   set when the window first shows and nothing under it moves. No colour of its own: its words say it. No motion. */
-header.app.app-head p.app-name > .test-app-badge {
+/* A test app's name line (after the security review of PR 232): the name's paragraph and the badge, each its own
+   element, on one line as before. */
+header.app.app-head > .who > .app-line {
+  margin: 0;
+}
+
+header.app.app-head > .who > .app-line > p.app-name {
+  display: inline;
+  margin: 0;
+}
+
+header.app.app-head > .who > .app-line + p {
+  margin-top: var(--jp-space-1);
+}
+
+/* The test-app badge (2026-12-08, proposed): the system's neutral badge (as Passport Home's), right after the name on
+   its line, wrapping whole to the next line when the name is long; its own size, so the header's height is set when
+   the window first shows and nothing under it moves. No colour of its own: its words say it. No motion. */
+header.app.app-head .app-line > .test-app-badge {
   height: 20px;
   padding: 0 7px;
   background: var(--jp-surface);

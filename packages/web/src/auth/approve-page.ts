@@ -173,23 +173,26 @@ export const MAINNET_DEMO_WHY = `This test app uses real money with ${BRAND.comp
 // It claims no more than holds (review of PR 80): a test app's relayed NEAR approval could still run on the real
 // network if the account exists there with the same key (D729's accepted residual), and the advice covers that case.
 // D974: it was "This app is a test version, so it works only with test money. Don’t keep real money in this account."
-// The test-app badge (2026-12-08, proposed): on a request window it is in the fold ("More details"), word for word, on
-// a request limited to test money (the badge is in view); the consent window keeps it in view, as before.
+// The test-app badge (2026-12-08, proposed): on a request window it is in view, word for word, on a relayed NEAR call
+// (where it is that caution, after the security review of PR 232); in the fold ("More details"), word for word, on a
+// request limited to test money and on one the window can't read; the consent window keeps it in view, as before.
 export const TEST_APP_NOTE = 'Test app: test money only. Don’t keep real money in this account.';
 /**
  * The test-app badge (2026-12-08; its word "Sandbox" chosen by the Tech Lead that day: "sandbox/testnet is mainly
- * tested internally and not real users"): a small quiet badge beside the app's name in the request window's header, on
+ * tested internally and not real users"): a small quiet badge after the app's name in the request window's header, on
  * every request window of a test app, in place of the long test-app notes. It has words (never colour alone); screen
- * readers hear `name` in its place, which starts with the word shown (so speech matches what is seen) and says only what
- * is true for this request: "test money only" only where the old note said it (a request limited to test money, the
- * real-money demo off). Passport Home's app rows say the same word (home-page.ts `TEST_APP_WORD`).
+ * readers hear `name` in its place, which starts with the word shown (so speech matches what is seen), names Journear
+ * Passport as the one that put it there (after the security review of PR 232: an app's name may not hold "Journear"
+ * nor the badge's words, console-core `appNameProblem`, so no name can sound like it), and says only what is true for
+ * this request: "test money only" only on a request limited to test money with the real-money demo off. Passport
+ * Home's app rows say the same word (home-page.ts `TEST_APP_WORD`).
  */
 export const TEST_APP_BADGE = Object.freeze({
   text: 'Sandbox',
   name: Object.freeze({
-    testMoney: 'Sandbox: test app, test money only',
-    notOnlyTest: 'Sandbox: test app, don’t keep real money in this account',
-    demo: `Sandbox: test app with ${BRAND.company}’s real-money demo`,
+    testMoney: `Sandbox, marked by ${BRAND.product}: test app, test money only`,
+    notOnlyTest: `Sandbox, marked by ${BRAND.product}: test app, don’t keep real money in this account`,
+    demo: `Sandbox, marked by ${BRAND.product}: test app with ${BRAND.company}’s real-money demo`,
   }),
 });
 /**
@@ -205,9 +208,16 @@ export const TEST_APP_DEMO_DETAILS = `Test app with ${BRAND.company}’s real-mo
 // D974's second pass: it began "This app is a test version, but…".
 export const TEST_APP_NOT_ONLY_TEST_NOTE = 'Test app, but this signature isn’t limited to test money. Don’t keep real money in this account.';
 /**
+ * The same note with the real-money demo on (after the security review of PR 232, proposed): "Don’t keep real money"
+ * would be untrue advice where the demo lets the account hold small real amounts, so it gives the demo's own advice.
+ * Before the badge such a window had `TEST_APP_DEMO_NOTE` in view, which said nothing about this signature.
+ */
+export const TEST_APP_DEMO_NOT_ONLY_TEST_NOTE = 'Test app, but this signature isn’t limited to test money. Keep only small amounts in this account.';
+/**
  * The same note for a test app with the mainnet demo on (D428), where the first one would be false: what the demo
  * signs, that it always asks, and that the custody is still test custody. Since the test-app badge (2026-12-08,
- * proposed) only the consent window shows it; a request window has the badge and `TEST_APP_DEMO_DETAILS` in its fold.
+ * proposed) the consent window shows it, and a request window only for a relayed NEAR call (its caution there, D729);
+ * any other request window has the badge and `TEST_APP_DEMO_DETAILS` in its fold.
  */
 export const TEST_APP_DEMO_NOTE = `This app is a test version with ${BRAND.company}’s real-money demo on. Besides test money, ${BRAND.product} approves real-money requests on Base and Stellar here, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each. Those always ask you first and are never approved automatically. Other real networks are refused. The keys are test keys that can be reset or lost, so keep only small amounts in this account.`;
 /**
@@ -224,32 +234,65 @@ export const AUTO_APPROVE_PAUSED_TEXT = 'Auto-approve is paused. Approving this 
 /** The second line of the screen for a request this window can't read (D853), around the app's name: what to do. */
 export const UNREADABLE_NEXT = ['Close this window and try again in ', '.'] as const;
 
+/**
+ * What the badge's rule tells apart about a request (the test-app badge, 2026-12-08, proposed): render-approval.ts
+ * `testAppNoteKind` ('here': the window's own network note says it, a message or raw signing; 'not_only_test': typed
+ * data naming no network; 'plain'), and two more: 'near_delegate', a relayed NEAR call (D729: it could also run on the
+ * real network if the account exists there, and the renderer leaves out a live app's "names no network" line for a
+ * test app, so the test-app note is its caution in view); 'unreadable', a request the window can't read.
+ */
+export type TestAppRequestKind = 'here' | 'not_only_test' | 'plain' | 'near_delegate' | 'unreadable';
+
+/** The kind of a request for the badge's rule (`TestAppRequestKind`); null: the window couldn't read it. */
+export function testAppRequestKind(decoded: DecodedApproval | null): TestAppRequestKind {
+  if (decoded === null) return 'unreadable';
+  if (decoded.kind === 'near_delegate') return 'near_delegate';
+  return testAppNoteKind(decoded);
+}
+
 /** What a request window says about a test app (the test-app badge, 2026-12-08, proposed). */
 export interface TestAppMarks {
   /** The badge's name for screen readers; null: no badge (not a test app). */
   readonly badge: string | null;
-  /** A test-app note in view: only one about this request's signature (typed data naming no network). */
+  /** A test-app note in view: only one about this request (typed data naming no network, a relayed NEAR call). */
   readonly inView: string | null;
   /** The test-app line in the fold ("More details"). */
   readonly inDetails: string | null;
 }
 
 /**
- * The test-app badge's rule (2026-12-08, proposed). The badge is on every request window of a test app. The two notes
- * about the app (`TEST_APP_NOTE`, `TEST_APP_DEMO_NOTE`) leave the view: the first goes to the fold word for word, the
- * second as `TEST_APP_DEMO_DETAILS`. Every note about this request stays where it was, word for word: typed data naming
- * no network keeps `TEST_APP_NOT_ONLY_TEST_NOTE` in view; a message or raw signing (`kind` 'here') keeps its own
- * network note (render-approval.ts, unchanged); a request for a demo mainnet (`demoRequest`) keeps the red banner.
- * `kind` is render-approval.ts `testAppNoteKind` ('plain' for a request the window can't read).
+ * The test-app badge's rule (2026-12-08, proposed; amended after the security review of PR 232). The badge is on every
+ * request window of a test app. The two notes about the app (`TEST_APP_NOTE`, `TEST_APP_DEMO_NOTE`) leave the view
+ * only where nothing about this request rests on them: the first goes to the fold word for word, the second as
+ * `TEST_APP_DEMO_DETAILS`. Every note about this request stays in view, word for word: typed data naming no network
+ * keeps `TEST_APP_NOT_ONLY_TEST_NOTE` (with the demo on, `TEST_APP_DEMO_NOT_ONLY_TEST_NOTE`, where before the badge
+ * the demo's paragraph said nothing about the signature); a relayed NEAR call keeps the note it had (D729); a message or
+ * raw signing keeps its own network note (render-approval.ts, unchanged); a request for a demo mainnet (`demoRequest`)
+ * keeps the red banner. The badge's name says "test money only" only for a request limited to test money, the demo off.
  */
-export function testAppMarks(r: { readonly testApp: boolean; readonly demoOn: boolean; readonly demoRequest: boolean; readonly kind: 'here' | 'not_only_test' | 'plain' }): TestAppMarks {
+export function testAppMarks(r: { readonly testApp: boolean; readonly demoOn: boolean; readonly demoRequest: boolean; readonly kind: TestAppRequestKind }): TestAppMarks {
+  const N = TEST_APP_BADGE.name;
   if (!r.testApp) return { badge: null, inView: null, inDetails: null };
-  // The red banner says what matters for a real-money request (and the demo's facts): nothing more in the fold.
-  if (r.demoRequest) return { badge: TEST_APP_BADGE.name.demo, inView: null, inDetails: null };
-  if (r.demoOn) return { badge: TEST_APP_BADGE.name.demo, inView: null, inDetails: TEST_APP_DEMO_DETAILS };
-  if (r.kind === 'here') return { badge: TEST_APP_BADGE.name.notOnlyTest, inView: null, inDetails: null };
-  if (r.kind === 'not_only_test') return { badge: TEST_APP_BADGE.name.notOnlyTest, inView: TEST_APP_NOT_ONLY_TEST_NOTE, inDetails: null };
-  return { badge: TEST_APP_BADGE.name.testMoney, inView: null, inDetails: TEST_APP_NOTE };
+  // The red banner says what matters for a real-money request (and the demo's facts): nothing more in the fold. The
+  // badge names the demo only when it is on (with it off the vault refuses such a request).
+  if (r.demoRequest) return { badge: r.demoOn ? N.demo : N.notOnlyTest, inView: null, inDetails: null };
+  if (r.demoOn) {
+    if (r.kind === 'near_delegate') return { badge: N.demo, inView: TEST_APP_DEMO_NOTE, inDetails: null };
+    if (r.kind === 'not_only_test') return { badge: N.demo, inView: TEST_APP_DEMO_NOT_ONLY_TEST_NOTE, inDetails: TEST_APP_DEMO_DETAILS };
+    return { badge: N.demo, inView: null, inDetails: TEST_APP_DEMO_DETAILS };
+  }
+  switch (r.kind) {
+    case 'here':
+      return { badge: N.notOnlyTest, inView: null, inDetails: null };
+    case 'not_only_test':
+      return { badge: N.notOnlyTest, inView: TEST_APP_NOT_ONLY_TEST_NOTE, inDetails: null };
+    case 'near_delegate':
+      return { badge: N.notOnlyTest, inView: TEST_APP_NOTE, inDetails: null };
+    case 'unreadable':
+      return { badge: N.notOnlyTest, inView: null, inDetails: TEST_APP_NOTE };
+    case 'plain':
+      return { badge: N.testMoney, inView: null, inDetails: TEST_APP_NOTE };
+  }
 }
 
 /** The text for a reason code (an unknown code, from a newer vault, is shown generically). */
@@ -428,7 +471,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
 
   /** A request's test-app marks (`testAppMarks`): `decoded` null for one the window can't read. */
   function marksFor(msg: { testApp?: true; mainnetDemo?: true }, decoded: DecodedApproval | null, demoRequest: boolean): TestAppMarks {
-    return testAppMarks({ testApp: msg.testApp === true, demoOn: demoOn(msg), demoRequest, kind: decoded ? testAppNoteKind(decoded) : 'plain' });
+    return testAppMarks({ testApp: msg.testApp === true, demoOn: demoOn(msg), demoRequest, kind: testAppRequestKind(decoded) });
   }
 
   /**
@@ -462,6 +505,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * "From {App}" and "Request 2 of 3". A test app's name is followed by the test-app badge (`badge`: its name for
    * screen readers, `testAppMarks`; null: none).
    */
+  /** "From {App}" (the "From" for screen readers only): the request window's name line. */
+  const appNameLine = (appName: string): HTMLElement => d.h('p', { class: 'app-name' }, d.h('span', { class: 'sr-only' }, 'From '), d.h('strong', {}, appTitle(appName)));
+
   function requestHeader(msg: { appName: string; parentOrigin: string; logoUrl?: string; frame?: FrameSite; position: number; queued: number }, badge: string | null): HTMLElement {
     const queued = msg.queued > 1 || msg.position > 1;
     return d.h(
@@ -471,8 +517,10 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       d.h(
         'div',
         { class: 'who' },
-        // The test-app badge right after the name (the name is bidi-isolated, so it can't move it), wrapping whole.
-        d.h('p', { class: 'app-name' }, d.h('span', { class: 'sr-only' }, 'From '), d.h('strong', {}, appTitle(msg.appName)), ...(badge === null ? [] : [' ', testAppBadge(badge)])),
+        // A test app: the badge right after the name, on its line (the name is bidi-isolated, so it can't move it),
+        // wrapping whole; its own element outside the name's paragraph, so screen readers hear the name, then the badge
+        // (after the security review of PR 232). A live app's header is as before.
+        badge === null ? appNameLine(msg.appName) : d.h('div', { class: 'app-line' }, appNameLine(msg.appName), ' ', testAppBadge(badge)),
         originText(d, msg.parentOrigin, 'p'),
         msg.frame ? frameNote(d, msg.frame) : null,
       ),
@@ -733,8 +781,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       // Who is asking stays named here too, unless building it is what failed.
       let head: HTMLElement | null = null;
       try {
-        // The badge's name here claims nothing about the request (it couldn't be shown): its advice, true for any.
-        head = requestHeader(msg, msg.testApp ? TEST_APP_BADGE.name.notOnlyTest : null);
+        // The badge's name here claims nothing about the request (it couldn't be shown): as for one the window can't
+        // read, the demo's name with the demo on, otherwise the advice, true for any request.
+        head = requestHeader(msg, marksFor(msg, null, false).badge);
       } catch {
         head = null;
       }

@@ -464,7 +464,7 @@ describe('your apps', () => {
         scope('s3', { coverage: 'partner_client' }),
         scope('s4', { coverage: 'none' }),
         scope('s5', { coverage: 'unknown', googleClientId: null }),
-        scope('s6', { coverage: 'hana_client', apps: [app('Sandbox', { environment: 'test' })] }),
+        scope('s6', { coverage: 'hana_client', apps: [app('Coffee Club', { environment: 'test' })] }),
       ],
       nextCursor: 's6',
     });
@@ -486,7 +486,7 @@ describe('your apps', () => {
     expect(cards[0]?.querySelector('.home-row-sub')?.textContent).toBe('https://app.example and 1 more website');
     expect(cards[0]?.getAttribute('aria-label')).toBe('Sodax, Sodax Earn (Paused), Safe if the apps close');
     // A test app's state: "Sandbox" (2026-12-08, the approval window's word; it was "Test app"), read "Sandbox: test app".
-    expect(cards[5]?.getAttribute('aria-label')).toBe('Sandbox (Sandbox: test app), Safe if the app closes');
+    expect(cards[5]?.getAttribute('aria-label')).toBe('Coffee Club (Sandbox: test app), Safe if the app closes');
     // Every row has a tile: a neutral placeholder where the app has no logo.
     expect(cards.every((c) => c.querySelector('.home-tile > svg.ic') !== null && c.querySelector('.home-tile')?.getAttribute('aria-hidden') === 'true')).toBe(true);
     const badgeOf = (id: string) => document.querySelector(`.home-row[data-scope="${id}"] > .badge`)?.textContent;
@@ -1038,7 +1038,7 @@ describe('partner strings are text only', () => {
       'Uniswap Labs / Interface',
       'DeFi Llama',
       'Coinbase Wallet (beta)',
-      'Stellar Wallet – Testnet',
+      'Stellar Wallet – Beta',
       'Beef Cafe Deli',
       'Dead Beef Bad Cafe Faced Added Decade Facade',
       'Café Crème Rewards',
@@ -1065,7 +1065,7 @@ describe('partner strings are text only', () => {
       '1inch | 0x API · DEX Aggregator, v5',
       'Ελληνικό Πορτοφόλι Ψηφιακών Νομισμάτων',
       'Кошелёк для кофеен и ресторанов Москвы',
-      'Superfluid money streaming protocol for the ethereum network on mainnet and testnets in small letters',
+      'Superfluid money streaming protocol for the ethereum network on mainnet and other networks in small letters',
       // Latin among other scripts: joined across them for the grouped checks, still short of an address.
       '東京 Wallet 24',
       '東京カフェ Cafe 24 Bead 2025 Deaf Fade 1234',

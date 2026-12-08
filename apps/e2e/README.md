@@ -265,11 +265,15 @@ no network keeps its amber line and test-app note in view; that with the real-mo
 the demo's line in the fold and a real-money one keeps the red banner and its why line; and, at 320 px in light and
 dark with reduced motion, beside a long name and "2 of 2", that the badge wraps whole, overflows nothing, has a
 contrast of at least 4.5:1, doesn't move, and that Approve doesn't move (`tests/home.spec.ts` checks Passport Home's
-row badge says "Sandbox" too). `tests/test-app-badge-shots.spec.ts` saves the
+row badge says "Sandbox" too). Since the security review of PR 232 it also checks that the badge is its own element
+after the name's paragraph (screen readers hear "Sandbox, marked by Journear Passport: …"), that a relayed NEAR call
+keeps the test-app note in view, and that a live app whose stored name has the badge's words reads "Unnamed app".
+`tests/test-app-badge-shots.spec.ts` saves the
 review's screens with `HANA_SHOTS_DIR=<dir>` (Chromium only; `HANA_SHOTS_LABEL`, default "after", ends each name, so a
 "before" run on a build without the badge sits beside it): a plain transfer, a long name, typed data naming no network, and the
-demo's test-money and real-money requests, at 320 px and 420 × 680, light and dark, and the fold open where it gained
-the line.
+demo's test-money and real-money requests, a relayed NEAR call, typed data naming no network with the demo on, a live
+app named "Coffee Club Sandbox", and the badge at the header's right edge (a variant to compare, set by the spec, not
+built), at 320 px and 420 × 680, light and dark, and the fold open where it gained the line.
 
 The approval and consent windows' dividers (D884's note): `tests/divider-checks.ts` measures the page as drawn: no two
 lines (a list's rule, a box's edge) close together with nothing between them unless both are box edges, no ruled block

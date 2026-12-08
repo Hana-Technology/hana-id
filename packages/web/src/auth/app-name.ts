@@ -4,6 +4,7 @@
 // 2026-12-04). One rule for all of them.
 import { isDisplaySafeLine } from '@hana-id/core';
 import { hasAddressShape } from '@hana-id/console-core/address-shape';
+import { testAppWordIn } from '@hana-id/console-core/test-app-words';
 
 export const HOME_NAME_MAX = 200;
 /** How much of an app's name the page shows, in characters; a longer one ends in "…". */
@@ -47,7 +48,7 @@ export function homeAppName(v: unknown): string {
 
 /**
  * The requesting app's own name as the sign-in, approval, export and email-sharing windows carry it: the same rule as
- * `homeAppName` (display-safe, nothing shaped like a wallet address), not cut short (the API keeps names to 64
+ * `homeAppName` (display-safe, nothing shaped like a wallet address, none of the test-app badge's words), not cut short (the API keeps names to 64
  * characters, and these windows have always shown them whole), and `''` for a name a window doesn't show. Each window
  * then words it by where it stands (D970, the Tech Lead 2026-12-07): `appTitle` in a heading and in the "From …" and
  * "… at {website}" lines ("Unnamed app"), `appAtStart` and `appInLine` in a sentence ("This app", "this app"). Display
@@ -57,6 +58,9 @@ export function shownAppName(v: unknown): string {
   if (typeof v !== 'string') return '';
   const name = v.trim();
   if (name.length === 0 || name.length > HOME_NAME_MAX || !isDisplaySafeLine(name) || hasAddressShape(name)) return '';
+  // The test-app badge's words (after the security review of PR 232, proposed): a name stored before the API refused
+  // them could put the badge, or what it says, beside itself (console-core `test-app-words.ts`).
+  if (testAppWordIn(name) !== null) return '';
   return name;
 }
 

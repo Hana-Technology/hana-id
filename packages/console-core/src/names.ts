@@ -5,6 +5,10 @@
 // was a copy until then); test/rpc.test.ts checks it is that function, core's and env's tests what it refuses.
 import { isDisplaySafeLine } from '@hana-id/core/display-safe';
 import { hasAddressShape } from './address-shape.ts';
+import { type Word, canon, nameSkeleton, wordsIn } from './name-fold.ts';
+import { testAppWordIn, testAppWordProblem } from './test-app-words.ts';
+
+export { nameSkeleton };
 
 /** One-line text with no control, format (bidi, zero-width), private-use, separator or other invisible character. */
 export const isDisplaySafeName: (text: string) => boolean = isDisplaySafeLine;
@@ -31,135 +35,13 @@ export function normaliseAppName(input: string): { ok: true; name: string } | { 
 // to look like Latin, a word mixing Latin with another alphabet); a check mark, shield or lock; "Hana", "Journear" and
 // "Passport Home"; "Passport" alone or as the wallet (with only a determiner, NEAR or a wallet word around it, a wallet
 // or claim word right before or after it, an edition word such as Pro, Plus, Lite or Elite beside it, a version
-// number such as 2.0 or V2 with it (D903), or as the start of "Passport by/from/| {another name}"); a claim word after sentence punctuation ("Acme. Verified"); and a
+// number such as 2.0 or V2 with it (D903), or as the start of "Passport by/from/| {another name}"); the test-app badge's
+// words ("Sandbox", "test app", "testnet", "test money", `test-app-words.ts`; proposed after the security review of PR
+// 232); a claim word after sentence punctuation ("Acme. Verified"); and a
 // vouching word as the last word or after a bracket or bar ("Acme Official", "Acme (Verified)"). "{Brand} Passport" and "Passport" with words of the partner's own stay allowed. The
 // rule applies where an app is named or renamed (the API's create and settings paths, the operator CLI); stored names
 // are never rewritten; the email issuer applies it again when it writes a mail, so a stored name it refuses is shown
 // as "an app".
-
-/**
- * Letters from other alphabets, digits and a few symbols that look like a Latin letter: the conservative fold
- * `nameSkeleton` applies after NFKC and accent removal (so "J0urnear", "Jоurnear" with a Cyrillic o, and
- * "Ｊｏｕｒｎｅａｒ" all fold to "journear"). i, l, 1, | and ! all fold to l.
- */
-const LOOKALIKE: Readonly<Record<string, string>> = Object.freeze({
-  // a
-  'а': 'a', // Cyrillic a
-  'А': 'a', // Cyrillic A
-  'α': 'a', // Greek alpha
-  'Α': 'a', // Greek Alpha
-  'ɑ': 'a', // Latin alpha
-  '@': 'a',
-  '4': 'a',
-  // e
-  'е': 'e', // Cyrillic ie
-  'Е': 'e', // Cyrillic IE
-  'ё': 'e', // Cyrillic io (NFD keeps it whole)
-  'Ε': 'e', // Greek Epsilon
-  'ε': 'e', // Greek epsilon
-  'є': 'e', // Ukrainian ie
-  '3': 'e',
-  // h
-  'Н': 'h', // Cyrillic En (looks like H)
-  'н': 'h', // Cyrillic en
-  'һ': 'h', // Cyrillic shha
-  'Һ': 'h', // Cyrillic Shha
-  'Η': 'h', // Greek Eta
-  'հ': 'h', // Armenian ho
-  // j
-  'ј': 'j', // Cyrillic je
-  'Ј': 'j', // Cyrillic Je
-  'ϳ': 'j', // Greek yot
-  'ʝ': 'j', // Latin j with crossed tail
-  // m
-  'М': 'm', // Cyrillic Em
-  'м': 'm', // Cyrillic em
-  'Μ': 'm', // Greek Mu
-  // n
-  'Ν': 'n', // Greek Nu
-  'η': 'n', // Greek eta
-  'п': 'n', // Cyrillic pe
-  'ո': 'n', // Armenian vo
-  'ռ': 'n', // Armenian ra
-  // o
-  'о': 'o', // Cyrillic o
-  'О': 'o', // Cyrillic O
-  'ο': 'o', // Greek omicron
-  'Ο': 'o', // Greek Omicron
-  'σ': 'o', // Greek sigma
-  'օ': 'o', // Armenian oh
-  'ø': 'o',
-  'Ø': 'o',
-  '0': 'o',
-  // p
-  'р': 'p', // Cyrillic er
-  'Р': 'p', // Cyrillic Er
-  'ρ': 'p', // Greek rho
-  'Ρ': 'p', // Greek Rho
-  // r
-  'г': 'r', // Cyrillic ghe
-  'ʀ': 'r', // Latin small capital R
-  // s
-  'ѕ': 's', // Cyrillic dze
-  'Ѕ': 's', // Cyrillic Dze
-  '5': 's',
-  '$': 's',
-  // t
-  'т': 't', // Cyrillic te
-  'Т': 't', // Cyrillic Te
-  'Τ': 't', // Greek Tau
-  'τ': 't', // Greek tau
-  '7': 't',
-  // u
-  'υ': 'u', // Greek upsilon
-  'ս': 'u', // Armenian seh
-  'μ': 'u', // Greek mu
-  // From core's partner-name confusables (verified-contracts.ts), merged here (D891 after PR 112's review).
-  'в': 'b', // Cyrillic ve
-  'і': 'l', // Cyrillic i (read as l, as i is)
-  'ї': 'l',
-  'к': 'k',
-  'с': 'c',
-  'у': 'y',
-  'х': 'x',
-  'ԁ': 'd',
-  'ԛ': 'q',
-  'ԝ': 'w',
-  'ӏ': 'l',
-  'ɡ': 'g',
-  'ı': 'l', // dotless i
-  'β': 'b',
-  'ι': 'l', // Greek iota
-  'κ': 'k',
-  'ν': 'v',
-  'χ': 'x',
-  'ω': 'w',
-  'ϲ': 'c', // Greek lunate sigma
-  'Ƨ': 's', // Latin tone two (looks like a reversed S)
-  'ƨ': 's',
-  'Ϸ': 'p', // Greek sho
-  'ϸ': 'p',
-  'ɛ': 'e', // Latin open e (Akan, Ewe)
-  'ɔ': 'o', // Latin open o
-  '₱': 'p', // peso sign
-  '¢': 'c',
-  '€': 'e',
-  '¥': 'y',
-  // i and l, and what passes for them, read as one letter ("Wa11et", "WaIIet", "lD" for "ID").
-  'i': 'l',
-  '1': 'l',
-  '|': 'l',
-  '!': 'l',
-});
-
-/** The name folded for comparison: NFKC (fullwidth and styled letters), accents dropped, look-alikes mapped, lower case. */
-export function nameSkeleton(name: string): string {
-  const folded = [...name.normalize('NFKC').normalize('NFD').replace(/\p{M}/gu, '')].map((c) => LOOKALIKE[c] ?? c).join('');
-  return [...folded.toLowerCase()].map((c) => LOOKALIKE[c] ?? c).join('');
-}
-
-/** "rn" read as "m" and "vv" as "w" ("Joumear", "VVallet"): compared in this form on both sides. */
-const canon = (skeleton: string): string => skeleton.replace(/rn/gu, 'm').replace(/vv/gu, 'w');
 
 // ---- letters that only imitate others (D891 after PR 112's review) ----
 
@@ -244,42 +126,6 @@ export const looksLikeAddress = (name: string): boolean => {
   const s = name.normalize('NFKC');
   return s.includes('://') || /(?:^|[^\p{L}\p{N}])www\./iu.test(s) || /[\p{L}\p{N}][.。．｡]\p{L}/u.test(s);
 };
-
-// ---- words ----
-
-/** A word of the name: as written (NFKC) and as compared (`canon(nameSkeleton(…))`). */
-interface Word {
-  readonly text: string;
-  readonly key: string;
-}
-
-/**
- * The name's words: runs of letters, marks, digits and the symbols the skeleton reads as letters ($ @ | ! ₱ ¢ € ¥),
- * with each run of one-character words joined ("P a s s p o r t" → "Passport"). Split before folding, so each word
- * keeps its written form for messages.
- */
-function wordsIn(text: string): Word[] {
-  // "|" and "!" pass for l only inside a word ("Wa||et"); at a word's edge they are punctuation ("Yahoo!").
-  const raw = text
-    .normalize('NFKC')
-    .split(/[^\p{L}\p{M}\p{N}$@|!₱¢€¥]+/u)
-    .map((w) => w.replace(/^[|!]+|[|!]+$/gu, ''))
-    .filter((w) => w.length > 0);
-  const out: Word[] = [];
-  let run = '';
-  const push = (t: string) => out.push({ text: t, key: canon(nameSkeleton(t)) });
-  for (const w of raw) {
-    if ([...w].length === 1) {
-      run += w;
-      continue;
-    }
-    if (run) push(run);
-    run = '';
-    push(w);
-  }
-  if (run) push(run);
-  return out;
-}
 
 /** A vocabulary word in compared form. */
 const key = (word: string): string => canon(nameSkeleton(word));
@@ -678,6 +524,10 @@ export function appNameProblem(name: string): string | null {
   if (hasAddressShape(name)) return WALLET_ADDRESS_NAME_PROBLEM;
   const brand = brandNameIn(name);
   if (brand) return `The name must not contain "${brand}" (in any case, spelling or alphabet): Journear's pages and mails name Journear Passport themselves`;
+  // The test-app badge's words (after the security review of PR 232, proposed, awaiting the Tech Lead): no name can
+  // put the badge, or what it says, beside itself (`test-app-words.ts`).
+  const testWord = testAppWordIn(name);
+  if (testWord !== null) return testAppWordProblem(testWord);
   const imitation = lookalikeLettersIn(name);
   if (imitation !== null) {
     return 'The name must not use letters that imitate others: small capitals, phonetic letters, Cherokee, Lisu or Coptic letters, or a word that mixes Latin with Greek, Cyrillic or another alphabet. Write each word in one alphabet';

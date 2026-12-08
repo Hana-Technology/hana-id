@@ -4,9 +4,12 @@
 // line of typed data naming no network and its test-app note; the real-money demo's red banner and its why line). The
 // badge has words and a name for screen readers, wraps whole beside a long name at 320 px without overflowing or
 // meeting "2 of 2", reads in light and dark (contrast measured), doesn't move under reduced motion, and never moves
-// Reject or Approve: it is there from the first frame.
+// Reject or Approve: it is there from the first frame. After the security review of PR 232: the badge is its own
+// element after the name's paragraph and screen readers hear "Sandbox, marked by Journear Passport: …"; a relayed NEAR
+// call keeps the test-app note in view (D729); a stored name with the badge's words reads "Unnamed app".
 import { type Locator, type Page } from '@playwright/test';
-import { EVM_CHAIN_ID } from '../src/stack.ts';
+import { type NearAction, base64Encode, encodeNearDelegateAction, nearImplicitPublicKey } from '@hana-id/core';
+import { E2E_STAMPS, EVM_CHAIN_ID, NEAR_RPC } from '../src/stack.ts';
 import { approve, clickLauncher, closeAnswered, expect, login, newApp, newLiveApp, okValue, openPartner, runAction, test } from './fixtures.ts';
 
 const RECIPIENT = '0x000000000000000000000000000000000000dEaD';
@@ -38,7 +41,7 @@ async function popupFor(page: Page, name: string, action: string, ...args: unkno
   return popup;
 }
 
-const badge = (popup: Page): Locator => popup.locator('header.app-head p.app-name > .test-app-badge');
+const badge = (popup: Page): Locator => popup.locator('header.app-head .app-line > .test-app-badge');
 
 /** WCAG's contrast ratio of two computed `rgb(…)` colours (opaque ones: the badge's are). */
 function contrast(fg: string, bg: string): number {
@@ -60,11 +63,11 @@ test('a plain test app’s transfer: the badge in view, in words, with its meani
   await expect(badge(popup)).toBeVisible();
   await expect(badge(popup)).toHaveText(/^Sandbox/u);
   // What screen readers hear: the app's name, then the badge's meaning (its shown words are hidden from them).
-  await expect(popup.locator('header.app-head p.app-name')).toMatchAriaSnapshot(`
+  await expect(popup.locator('header.app-head .app-line')).toMatchAriaSnapshot(`
     - paragraph:
       - text: From
       - strong: E2E Partner
-      - text: "Sandbox: test app, test money only"
+    - text: "Sandbox, marked by Journear Passport: test app, test money only"
   `);
   // The long paragraph is gone; the note is in the closed fold, after the account, word for word.
   await expect(popup.locator('.note.test-app')).toHaveCount(0);
@@ -87,6 +90,30 @@ test('a live app’s window has no badge', async ({ page }) => {
   await expect(popup.getByText('Test app', { exact: false })).toHaveCount(0);
 });
 
+test('a relayed NEAR call: the test-app note stays in view, word for word (D729; after the security review of PR 232)', async ({ page }) => {
+  await openPartner(page, await newApp());
+  await login(page);
+  const near = (await page.evaluate(() => (window as any).e2e.addresses().near)) as string;
+  await fetch(NEAR_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'e2e_near_activate', params: { account_id: near } }) });
+  const height = 200_000_000n;
+  const collect: NearAction = { type: 'functionCall', methodName: 'collect', args: new TextEncoder().encode('{"stamp":"arrival"}'), gas: 30_000_000_000_000n, deposit: 0n };
+  const delegate = encodeNearDelegateAction({ senderId: near, receiverId: E2E_STAMPS, actions: [collect], nonce: (height - 1n) * 1_000_000n + 5n, maxBlockHeight: height + 100n, publicKey: { type: 'ed25519', bytes: nearImplicitPublicKey(near) } });
+  const popup = await popupFor(page, 'delegate', 'nearSignDelegate', base64Encode(delegate));
+  await expect(popup.locator('.note.test-app')).toHaveText(TEST_APP_NOTE);
+  await expect(popup.locator('.note.test-app')).toBeVisible();
+  await expect(badge(popup)).toBeVisible();
+  await expect(popup.locator('.test-app-details')).toHaveCount(0);
+});
+
+test('a live app whose stored name has the badge’s words reads “Unnamed app”, with no badge (after the security review of PR 232)', async ({ page }) => {
+  await openPartner(page, await newLiveApp({ name: 'Coffee Club Sandbox: test app, test money only' }), { live: true });
+  await login(page);
+  const popup = await popupFor(page, 'msg', 'personalSign', 'hello');
+  await expect(popup.locator('header.app-head p.app-name strong')).toHaveText('Unnamed app');
+  await expect(popup.locator('.test-app-badge')).toHaveCount(0);
+  await expect(popup.getByText('Sandbox', { exact: false })).toHaveCount(0);
+});
+
 test('typed data naming no network: the amber line and the test-app note about this signature stay in view, beside the badge', async ({ page }) => {
   await openPartner(page, await newApp());
   await login(page);
@@ -94,11 +121,11 @@ test('typed data naming no network: the amber line and the test-app note about t
   await expect(popup.locator('.risk-box.warning-box')).toContainText('This signature names no network, so it may work on any of them, real-money ones included.');
   await expect(popup.locator('.risk-box.warning-box')).toBeVisible();
   await expect(popup.getByText('Test app, but this signature isn’t limited to test money. Don’t keep real money in this account.', { exact: true })).toBeVisible();
-  await expect(popup.locator('header.app-head p.app-name')).toMatchAriaSnapshot(`
+  await expect(popup.locator('header.app-head .app-line')).toMatchAriaSnapshot(`
     - paragraph:
       - text: From
       - strong: E2E Partner
-      - text: "Sandbox: test app, don’t keep real money in this account"
+    - text: "Sandbox, marked by Journear Passport: test app, don’t keep real money in this account"
   `);
   await expect(popup.getByText('test money only', { exact: false })).toHaveCount(0);
 });

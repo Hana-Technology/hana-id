@@ -26,7 +26,7 @@ const INSIDE = `Shown inside a page at ${PAGE}.`;
 /** The header's lines as read, a test app's badge left out (2026-12-08, proposed: tests/test-app-badge.spec.ts checks it). */
 const lines = (popup: Page, sel: string) =>
   popup
-    .locator(`${sel} > p, ${sel} > .who > p`)
+    .locator(`${sel} > p, ${sel} > .who > p, ${sel} > .who > .app-line`)
     .evaluateAll((els) => els.map((e) => {
       const c = e.cloneNode(true) as Element;
       for (const b of c.querySelectorAll('.test-app-badge')) b.remove();

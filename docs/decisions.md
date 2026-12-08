@@ -30652,6 +30652,10 @@ From `next` @ `bd5c7796`; docs only, not merged.
   unchanged, raised with the Tech Lead. (4) The sweep also records every request's headers, and covers an opted-in
   app's page that doesn't ask and the sweep after a user's cancel; the rest is listed as not covered. Address impact:
   **none.**
+- **2026-12-09: PR 257's review** (same branch). A rewrite of an early slot now supersedes the first write: it stops
+  trying, and a 409 it gets after the rewrite began no longer counts as landed, so `shownInWindow` can't be reported
+  for lines the window never showed. The sweep's device E proves its recorder with a canary after the discard, and
+  every sweep waits for its pending header reads before it reads the records. Address impact: **none.**
 
 ### D985. `pnpm verify` gives a failing test one retry and names it loudly; a failed `--full` can be resumed; Playwright's workers follow the machine's load; six load-sensitive tests fixed at their cause; two working rules for merges
 - Date 2026-12-08 · Status: **the Tech Lead said yes to both changes, 2026-12-08** (the one retry, and resuming a

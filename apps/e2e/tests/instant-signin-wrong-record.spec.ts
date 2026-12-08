@@ -99,7 +99,9 @@ test.describe('never retried (D985)', () => {
       // The planted addresses: on the page's two events and nowhere else (the failed login(), the page's reads, every
       // message, storage, IndexedDB, URL and console line of the page, the vault's frame and the window).
       const reads = await pageB.evaluate(() => JSON.stringify({ addresses: (window as any).e2e.hana.addresses, events: (window as any).e2e.events, results: (window as any).e2e.results, lastLogin: (window as any).e2e.hana.lastLogin }));
-      const stopped = [...(await dumpSurfaces([pageB, popup])), ...seen, { origin: PARTNER_ORIGIN, surface: 'page reads', text: reads }];
+      const stoppedDump = await dumpSurfaces([pageB, popup]);
+      await seen.settled();
+      const stopped = [...stoppedDump, ...seen, { origin: PARTNER_ORIGIN, surface: 'page reads', text: reads }];
       const stoppedEvent = { evm: planted.evm, near: wallet.near };
       expect(findAddresses(onlyTheEvents(stopped, [stoppedEvent]), needles)).toEqual([]);
       // The stop's End and the page's DOM were in that scan; the window's markup too, with no allowance at all.
@@ -125,7 +127,9 @@ test.describe('never retried (D985)', () => {
       // Its record answer still names the planted Stellar address on a confirmed row: the vault reports it (piece 4c,
       // the key's own address, sent to no page), so it is withdrawn too.
       await expect.poll(() => statesOf(wallet.evm), { timeout: 15_000 }).toEqual(['stellar:withdrawn', 'evm:withdrawn', 'near:confirmed']);
-      expect(findAddresses(onlyTheEvents([...(await dumpSurfaces([pageB])), ...seen], [stoppedEvent, { near: wallet.near }]), needles)).toEqual([]);
+      const lastDump = await dumpSurfaces([pageB]);
+      await seen.settled();
+      expect(findAddresses(onlyTheEvents([...lastDump, ...seen], [stoppedEvent, { near: wallet.near }]), needles)).toEqual([]);
     } finally {
       await device?.close().catch(() => undefined);
       await control('/__e2e/instant-signin', { on: false });

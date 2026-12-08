@@ -548,6 +548,75 @@ describe('an early write’s outcome and its rewrite (D982 piece 8)', { retry: 0
     }
   });
 
+  it('a first write that gets its 409 after the rewrite began is not landed (the slot holds the rewrite); it stops trying', async () => {
+    const first = deferred<void>();
+    let call = 0;
+    const { api, writes } = relayApi(async () => {
+      call += 1;
+      if (call === 1) {
+        await first.promise; // the first write hangs past the wait
+        throw new ApiError(409, 'relay_used', 'x', null, null);
+      }
+    });
+    const k = keys();
+    const ch = new FollowChannel(api, instantTimers, k.relay, k.follow);
+    const w = ch.noticeIfRoom({ t: 'early_found', lines: [] }, 4)!;
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    expect(await w.refill({ t: 'early_discard' })).toBe(true);
+    first.resolve();
+    expect(await w.landed).toBe(false);
+    await settle();
+    expect(writes).toEqual([followSlot(k.follow, 2).id, followSlot(k.follow, 2).id]);
+  });
+
+  it('a first write that fails, then is superseded, tries no more', async () => {
+    const gate = deferred<void>();
+    let call = 0;
+    const { api, writes } = relayApi(async () => {
+      call += 1;
+      if (call === 1) {
+        await gate.promise;
+        throw new ApiError(503, 'unavailable', 'x', null, null);
+      }
+    });
+    const k = keys();
+    const ch = new FollowChannel(api, instantTimers, k.relay, k.follow);
+    const w = ch.noticeIfRoom({ t: 'early_found', lines: [] }, 4)!;
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    expect(await w.refill({ t: 'early_discard' })).toBe(true);
+    gate.resolve();
+    expect(await w.landed).toBe(false);
+    await settle();
+    expect(writes).toHaveLength(2);
+  });
+
+  it('the display: a hung early_found superseded by fillHoles never reports shownInWindow, even when its 409 comes', async () => {
+    const log: string[] = [];
+    const first = deferred<void>();
+    let call = 0;
+    const { api } = relayApi(async () => {
+      call += 1;
+      if (call === 1) {
+        await first.promise;
+        throw new ApiError(409, 'relay_used', 'x', null, null);
+      }
+    });
+    const k = keys();
+    const ch = new FollowChannel(api, instantTimers, k.relay, k.follow);
+    const timers = handTimers();
+    const display = new EarlyDisplay(null, timers, () => undefined);
+    display.atChain(ch, { linked: false });
+    display.observer().onResult!(found(OWN), { sentToPage: () => undefined, shownInWindow: () => void log.push('shownInWindow') });
+    await vi.waitFor(() => expect(call).toBe(1));
+    const filling = display.fillHoles();
+    timers.fire(); // EARLY_HOLE_WAIT_MS passes: the slot is rewritten
+    await vi.waitFor(() => expect(call).toBe(2));
+    first.resolve();
+    await filling;
+    await settle();
+    expect(log).toEqual([]);
+  });
+
   it('a closed channel: nothing written, false', async () => {
     const { api, writes } = relayApi(async () => undefined);
     const k = keys();

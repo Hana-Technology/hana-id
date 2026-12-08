@@ -606,16 +606,26 @@ export class FollowChannel {
     if (this.closed || this.next + 2 * (Math.max(1, reserve) - 1) > FOLLOW_SLOTS) return null;
     const slot = this.next;
     this.next += 2;
-    return { landed: this.writeRetried(slot, n), refill: (m) => this.writeRetried(slot, m) };
+    // Once a rewrite begins, the first write is superseded: it stops trying, and a 409 it gets from then on (most
+    // likely the rewrite's own value) never counts as its notice having landed.
+    const first = { superseded: false };
+    return {
+      landed: this.writeRetried(slot, n, first),
+      refill: (m) => {
+        first.superseded = true;
+        return this.writeRetried(slot, m);
+      },
+    };
   }
 
   /**
    * Writes `n` at notice slot `slot`, tried up to EARLY_NOTICE_TRIES times (EARLY_NOTICE_RETRY_MS apart) while the
    * write fails on the network, a rate limit or a 5xx: a slot left empty would hold the window's wait. True once the
    * slot holds a value: this write, or one before it (409: an earlier try, or the first write when this is a refill).
-   * False on any other refusal, after the last try, or once the channel closes. Never rejects.
+   * False on any other refusal, after the last try, or once the channel closes. A first write `superseded` by a rewrite
+   * stops before its next try and is false, unless its own write had already been taken (204). Never rejects.
    */
-  private async writeRetried(slot: number, n: FollowNotice): Promise<boolean> {
+  private async writeRetried(slot: number, n: FollowNotice, first: { superseded: boolean } | null = null): Promise<boolean> {
     if (this.closed) return false;
     let id: string;
     let value;
@@ -626,12 +636,12 @@ export class FollowChannel {
       return false;
     }
     for (let tried = 1; ; tried++) {
-      if (this.closed) return false;
+      if (this.closed || first?.superseded) return false;
       try {
         await this.api.relayWrite(id, value);
         return true;
       } catch (e) {
-        if (e instanceof ApiError && e.status === 409) return true;
+        if (e instanceof ApiError && e.status === 409) return !first?.superseded;
         const again = !(e instanceof ApiError) || e.status === 0 || e.status === 429 || e.status >= 500;
         if (!again || tried >= EARLY_NOTICE_TRIES || this.closed) return false;
       }

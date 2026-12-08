@@ -149,8 +149,18 @@ export async function recordSurfaces(context: BrowserContext): Promise<void> {
 }
 
 /** What the context sends and logs, seen from Node: every request URL, every console message (any frame). */
-export function watchContext(context: BrowserContext): Record_[] {
-  const out: Record_[] = [];
+export type Watched = Record_[] & {
+  /** Settles once every header read started so far (and any started meanwhile) has been recorded. Await before a dump. */
+  settled(): Promise<void>;
+};
+
+export function watchContext(context: BrowserContext): Watched {
+  const pending = new Set<Promise<unknown>>();
+  const out = Object.assign([] as Record_[], {
+    async settled(): Promise<void> {
+      while (pending.size > 0) await Promise.allSettled([...pending]);
+    },
+  });
   const page = (p: Page) => {
     p.on('console', (m) => out.push({ origin: originOf(m.location().url || p.url()), surface: 'console (node)', text: m.text() }));
     p.on('request', (r) => {
@@ -164,10 +174,12 @@ export function watchContext(context: BrowserContext): Record_[] {
       const body = r.postData();
       if (body !== null) out.push({ origin, surface: 'request body', text: `${r.url()} ${body}` });
       // Every header the browser sent (cookies and the browser's own included), none exempt.
-      void r
+      const read = r
         .allHeaders()
         .then((h) => out.push({ origin, surface: 'request headers', text: `${r.url()} ${JSON.stringify(h)}` }))
-        .catch(() => out.push({ origin, surface: 'request headers', text: `${r.url()} [unreadable]` }));
+        .catch(() => out.push({ origin, surface: 'request headers', text: `${r.url()} [unreadable]` }))
+        .finally(() => pending.delete(read));
+      pending.add(read);
     });
     p.on('framenavigated', (f) => out.push({ origin: originOf(f.url()), surface: 'frame url', text: f.url() }));
   };

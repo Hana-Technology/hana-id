@@ -128,6 +128,11 @@ test('every screen: signed out, signing in, the list, an app, search, the sign-i
   await expect(page).toHaveTitle('Your wallets – Passport Home');
   await expect(page.locator('.home-row[data-scope]')).toHaveCount(6);
   await expect(page.locator('.home-row[data-scope] > .badge')).toHaveText(['Safe if the apps close', 'Safe if the app closes', 'Needs the app', 'Can’t be opened here', 'Not checked yet', 'Safe if the app closes']);
+  // A test app's state badge says "Sandbox" (2026-12-08, the approval window's word; it was "Test app"), whole on its line.
+  const testRow = page.locator('.home-row[data-scope="s6"]');
+  await expect(testRow.locator('.badge-plain')).toHaveText('Sandbox');
+  await expect(testRow).toHaveAttribute('aria-label', /\(Sandbox: test app\), Safe if the app closes$/u);
+  await expect(page.getByText('Test app', { exact: true })).toHaveCount(0);
   await shots(page, '03-app-list', browserName);
 
   // A wallet's page: the row is one button, opened by the keyboard here.

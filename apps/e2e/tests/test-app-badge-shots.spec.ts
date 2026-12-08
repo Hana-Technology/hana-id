@@ -6,8 +6,7 @@
 //   HANA_SHOTS_DIR=<dir> HANA_SHOTS_LABEL=after corepack pnpm exec playwright test --project=chromium tests/test-app-badge-shots.spec.ts
 //
 // What each screen says is checked in tests/test-app-badge.spec.ts and the unit tests; this spec only saves them. The
-// wording variants ("Testnet", "Sandbox") are the built badge with its words swapped in the page, for the choice only:
-// nothing in the build says them.
+// badge says "Sandbox" (the Tech Lead's choice of 2026-12-08, from "Test app", "Testnet" and "Sandbox").
 import { type Page } from '@playwright/test';
 import { EVM_CHAIN_ID } from '../src/stack.ts';
 import { approve, closeAnswered, expect, fontsLoaded, login, newApp, okValue, openPartner, runAction, test, clickLauncher } from './fixtures.ts';
@@ -74,22 +73,12 @@ async function done(page: Page, popup: Page, name: string): Promise<void> {
   await closeAnswered(popup);
 }
 
-test('a plain test app: a transfer (and the badge wording variants)', async ({ page }) => {
+test('a plain test app: a transfer', async ({ page }) => {
   test.setTimeout(120_000);
   await openPartner(page, await newApp({ name: 'Stamp Trail' }));
   await login(page);
   const popup = await popupFor(page, 'send', 'ethSignTx', evmTx());
   await shots(popup, 'plain-transfer', true);
-  // The wording variants: the built badge with its words swapped in the page (after only: before has no badge).
-  if ((await popup.locator('.test-app-badge').count()) > 0)
-    for (const words of ['Testnet', 'Sandbox']) {
-      await popup.evaluate((w) => {
-        const badge = document.querySelector('.test-app-badge');
-        const shown = badge?.querySelector('[aria-hidden="true"]');
-        if (shown) shown.textContent = w;
-      }, words);
-      await shots(popup, `variant-${words.toLowerCase()}`);
-    }
   await done(page, popup, 'send');
 });
 

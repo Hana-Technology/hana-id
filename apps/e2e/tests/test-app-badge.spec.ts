@@ -1,6 +1,6 @@
-// The test-app badge (2026-12-08, proposed, awaiting the Tech Lead): in a real browser, in all three, a test app's
-// request window has a small "Test app" badge right after the app's name instead of the long test-app notes; the note
-// about the app is in the closed fold ("More details"); every note about the request itself stays in view (the amber
+// The test-app badge (2026-12-08, awaiting the Tech Lead's ok of the build): in a real browser, in all three, a test
+// app's request window has a small "Sandbox" badge (the Tech Lead's word, 2026-12-08) right after the app's name instead
+// of the long test-app notes; the note about the app is in the closed fold ("More details"); every note about the request itself stays in view (the amber
 // line of typed data naming no network and its test-app note; the real-money demo's red banner and its why line). The
 // badge has words and a name for screen readers, wraps whole beside a long name at 320 px without overflowing or
 // meeting "2 of 2", reads in light and dark (contrast measured), doesn't move under reduced motion, and never moves
@@ -58,13 +58,13 @@ test('a plain test app’s transfer: the badge in view, in words, with its meani
   await login(page);
   const popup = await popupFor(page, 'send', 'ethSignTx', evmTx());
   await expect(badge(popup)).toBeVisible();
-  await expect(badge(popup)).toHaveText(/^Test app/u);
+  await expect(badge(popup)).toHaveText(/^Sandbox/u);
   // What screen readers hear: the app's name, then the badge's meaning (its shown words are hidden from them).
   await expect(popup.locator('header.app-head p.app-name')).toMatchAriaSnapshot(`
     - paragraph:
       - text: From
       - strong: E2E Partner
-      - text: "Test app: test money only"
+      - text: "Sandbox: test app, test money only"
   `);
   // The long paragraph is gone; the note is in the closed fold, after the account, word for word.
   await expect(popup.locator('.note.test-app')).toHaveCount(0);
@@ -83,6 +83,7 @@ test('a live app’s window has no badge', async ({ page }) => {
   await login(page);
   const popup = await popupFor(page, 'msg', 'personalSign', 'hello');
   await expect(popup.locator('.test-app-badge')).toHaveCount(0);
+  await expect(popup.getByText('Sandbox', { exact: false })).toHaveCount(0);
   await expect(popup.getByText('Test app', { exact: false })).toHaveCount(0);
 });
 
@@ -97,7 +98,7 @@ test('typed data naming no network: the amber line and the test-app note about t
     - paragraph:
       - text: From
       - strong: E2E Partner
-      - text: "Test app: don’t keep real money in this account"
+      - text: "Sandbox: test app, don’t keep real money in this account"
   `);
   await expect(popup.getByText('test money only', { exact: false })).toHaveCount(0);
 });

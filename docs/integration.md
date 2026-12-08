@@ -1107,7 +1107,7 @@ tricks. Message and raw requests (`personal_sign`, `stellar_signMessage`, `near_
 message first, then a line that the signature counts on every network, real-money ones included: they are valid
 wherever the key is. For a test app that line also carries the test-app advice. Typed data that names no network says,
 in amber, that it may work on any network, and a test app's note says the signature isn't limited to test money. Every
-request window of a test app has a small "Test app" badge beside your app's name; its other note about test money
+request window of a test app has a small "Sandbox" badge beside your app's name; its other note about test money
 ("Test app: test money only. Don't keep real money in this account.") is under **More details**. The consent screen of a
 test app says that Journear Passport signs only for test networks (for a test app with Journear's mainnet demo on, it
 says what the demo signs instead). The consent screen names the EVM chains Journear Passport knows ("Sepolia (test network)", with "network no.
@@ -1142,7 +1142,7 @@ are yours.
   isn't charged for it during the pilot; a NEAR action your app relays itself is paid by your app.
   A sponsored action's first one also says, in view, that it turns on free network fees for their account, that their
   address stays the same, and that they still approve every action ([Gas sponsorship](#gas-sponsorship-not-live)).
-- **A test app** has a small "Test app" badge beside its name on every request, and "Test app: test money only.
+- **A test app** has a small "Sandbox" badge beside its name on every request (and on its row in Passport Home), and "Test app: test money only.
   Don't keep real money in this account." under **More details**; on a message, raw signing or typed data that names no
   network, it says in view instead that the signature isn't limited to test money.
 - **Journear's own demo contracts** read in plain words when a request is exactly one of their reviewed calls (the

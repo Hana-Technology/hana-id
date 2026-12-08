@@ -485,7 +485,8 @@ describe('your apps', () => {
     expect([...(cards[0]?.querySelectorAll('.home-row-name') ?? [])].map((x) => x.textContent)).toEqual(['Sodax', 'Sodax Earn']);
     expect(cards[0]?.querySelector('.home-row-sub')?.textContent).toBe('https://app.example and 1 more website');
     expect(cards[0]?.getAttribute('aria-label')).toBe('Sodax, Sodax Earn (Paused), Safe if the apps close');
-    expect(cards[5]?.getAttribute('aria-label')).toBe('Sandbox (Test app), Safe if the app closes');
+    // A test app's state: "Sandbox" (2026-12-08, the approval window's word; it was "Test app"), read "Sandbox: test app".
+    expect(cards[5]?.getAttribute('aria-label')).toBe('Sandbox (Sandbox: test app), Safe if the app closes');
     // Every row has a tile: a neutral placeholder where the app has no logo.
     expect(cards.every((c) => c.querySelector('.home-tile > svg.ic') !== null && c.querySelector('.home-tile')?.getAttribute('aria-hidden') === 'true')).toBe(true);
     const badgeOf = (id: string) => document.querySelector(`.home-row[data-scope="${id}"] > .badge`)?.textContent;
@@ -499,7 +500,8 @@ describe('your apps', () => {
     expect(cards[0]?.textContent).toContain('Sodax Earn');
     expect(cards[0]?.textContent).toContain('Paused');
     expect(cards[1]?.textContent).toContain('Closed');
-    expect(cards[5]?.textContent).toContain('Test app');
+    expect([...(cards[5]?.querySelectorAll('.badge-plain') ?? [])].map((b) => b.textContent)).toEqual(['Sandbox']);
+    expect(cards[5]?.textContent).not.toContain('Test app');
     expect(cards[0]?.textContent).toContain('https://app.example');
     expect(document.getElementById('home-more')).not.toBeNull();
     // No internal word reaches the page.

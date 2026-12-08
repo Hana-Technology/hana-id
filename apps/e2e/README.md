@@ -258,16 +258,16 @@ folded and with the details open (`fee-{case}-{main|details}-{phone|popup}.png`)
 an EVM message (and one Journear can't read), typed data with and without a network and a NEAR message, for a test app and a live app, at 390 px
 (`msg-{kind}-{test|live}-phone.png`). It checks only the dividers (below), softly, so every screen is still saved.
 
-The test-app badge (2026-12-08, proposed, awaiting the Tech Lead): `tests/test-app-badge.spec.ts` (every browser)
-checks that a test app's request window has the "Test app" badge after the app's name, with its meaning for screen
+The test-app badge (2026-12-08, "Sandbox", the Tech Lead's word): `tests/test-app-badge.spec.ts` (every browser)
+checks that a test app's request window has the "Sandbox" badge after the app's name, with its meaning for screen
 readers (an ARIA snapshot), and the test-app note in the closed fold; that a live app has none; that typed data naming
 no network keeps its amber line and test-app note in view; that with the real-money demo on a test-money request has
 the demo's line in the fold and a real-money one keeps the red banner and its why line; and, at 320 px in light and
 dark with reduced motion, beside a long name and "2 of 2", that the badge wraps whole, overflows nothing, has a
-contrast of at least 4.5:1, doesn't move, and that Approve doesn't move. `tests/test-app-badge-shots.spec.ts` saves the
+contrast of at least 4.5:1, doesn't move, and that Approve doesn't move (`tests/home.spec.ts` checks Passport Home's
+row badge says "Sandbox" too). `tests/test-app-badge-shots.spec.ts` saves the
 review's screens with `HANA_SHOTS_DIR=<dir>` (Chromium only; `HANA_SHOTS_LABEL`, default "after", ends each name, so a
-"before" run on a build without the badge sits beside it): a plain transfer (and the "Testnet" and "Sandbox" wording
-variants, the built badge with its words swapped in the page), a long name, typed data naming no network, and the
+"before" run on a build without the badge sits beside it): a plain transfer, a long name, typed data naming no network, and the
 demo's test-money and real-money requests, at 320 px and 420 × 680, light and dark, and the fold open where it gained
 the line.
 

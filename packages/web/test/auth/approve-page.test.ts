@@ -1172,8 +1172,9 @@ describe('/approve', () => {
 
     it('the words', () => {
       expect(TEST_APP_BADGE).toEqual({
-        text: 'Test app',
-        name: { testMoney: 'Test app: test money only', notOnlyTest: 'Test app: don’t keep real money in this account', demo: 'Test app with Journear’s real-money demo' },
+        // The Tech Lead's word, 2026-12-08: "Sandbox"; each name starts with it, then says what it means here.
+        text: 'Sandbox',
+        name: { testMoney: 'Sandbox: test app, test money only', notOnlyTest: 'Sandbox: test app, don’t keep real money in this account', demo: 'Sandbox: test app with Journear’s real-money demo' },
       });
       expect(TEST_APP_DEMO_DETAILS).toBe(
         'Test app with Journear’s real-money demo on: real-money requests on Base and Stellar, up to $9.99 each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.',
@@ -1188,13 +1189,16 @@ describe('/approve', () => {
       const b = badge();
       expect(b?.parentElement?.matches('p.app-name')).toBe(true);
       expect(b?.previousElementSibling?.matches('strong')).toBe(true);
-      expect(b?.querySelector('[aria-hidden="true"]')?.textContent).toBe('Test app');
-      expect(badgeName()).toBe('Test app: test money only');
+      expect(b?.querySelector('[aria-hidden="true"]')?.textContent).toBe('Sandbox');
+      expect(badgeName()).toBe('Sandbox: test app, test money only');
+      // Speech starts with the word shown.
+      for (const name of Object.values(TEST_APP_BADGE.name)) expect(name.startsWith(`${TEST_APP_BADGE.text}: `), name).toBe(true);
       expect(b?.className).toBe('jp-badge test-app-badge');
       // Screen readers hear the name, then what the badge means.
-      expect(b?.closest('p.app-name')?.textContent).toBe('From Partner App Test appTest app: test money only');
+      expect(b?.closest('p.app-name')?.textContent).toBe('From Partner App SandboxSandbox: test app, test money only');
       send(evmRequest());
       expect(badge()).toBeNull();
+      expect(pageText()).not.toContain('Sandbox');
       expect(pageText()).not.toContain('Test app');
     });
 

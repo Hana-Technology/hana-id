@@ -177,17 +177,19 @@ export const MAINNET_DEMO_WHY = `This test app uses real money with ${BRAND.comp
 // a request limited to test money (the badge is in view); the consent window keeps it in view, as before.
 export const TEST_APP_NOTE = 'Test app: test money only. Don’t keep real money in this account.';
 /**
- * The test-app badge (2026-12-08, proposed, awaiting the Tech Lead): a small quiet badge beside the app's name in the
- * request window's header, on every request window of a test app, in place of the long test-app notes. It has words
- * (never colour alone); screen readers hear `name` in its place, which says only what is true for this request: "test
- * money only" only where the old note said it (a request limited to test money, the real-money demo off).
+ * The test-app badge (2026-12-08; its word "Sandbox" chosen by the Tech Lead that day: "sandbox/testnet is mainly
+ * tested internally and not real users"): a small quiet badge beside the app's name in the request window's header, on
+ * every request window of a test app, in place of the long test-app notes. It has words (never colour alone); screen
+ * readers hear `name` in its place, which starts with the word shown (so speech matches what is seen) and says only what
+ * is true for this request: "test money only" only where the old note said it (a request limited to test money, the
+ * real-money demo off). Passport Home's app rows say the same word (home-page.ts `TEST_APP_WORD`).
  */
 export const TEST_APP_BADGE = Object.freeze({
-  text: 'Test app',
+  text: 'Sandbox',
   name: Object.freeze({
-    testMoney: 'Test app: test money only',
-    notOnlyTest: 'Test app: don’t keep real money in this account',
-    demo: `Test app with ${BRAND.company}’s real-money demo`,
+    testMoney: 'Sandbox: test app, test money only',
+    notOnlyTest: 'Sandbox: test app, don’t keep real money in this account',
+    demo: `Sandbox: test app with ${BRAND.company}’s real-money demo`,
   }),
 });
 /**

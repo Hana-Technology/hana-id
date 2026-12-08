@@ -99,7 +99,7 @@ test('the header names the app beside its tile; a collection permission: the red
     - paragraph:
       - text: From
       - strong: E2E Partner
-      - text: "Test app: test money only"
+      - text: "Sandbox: test app, test money only"
   `);
   await expect(head.locator('.who .origin')).toBeVisible();
   const box = await head.locator('.app-tile').boundingBox();

@@ -3,7 +3,7 @@
 Carried over from the design conversation in wend-widget-demo (Oct 2026). Plan doc, login journey
 diagrams and SDK security page: internal documents (not in this repository).
 
-Last verified: 2026-12-08 for the section "Fresh sign-ins on the deployed demo, and the NEAR providers", its D979 and D980 notes (branch `perf/signin-speed-safe`, from `next` @ `934eb5a4`, not merged, not deployed); 2026-12-08 for that section (branch `fix/sandbox-dev-drpc-fallback`, from `next` @ `56e9aed2`, not merged: today's sign-in stages beside October's, D977); 2026-11-13 for the billing line and the internal documents' links, reworded before the repository went public (branch `chore/pre-public-wording`, not merged, not deployed: no behaviour change); 2026-11-12 for the product's name and the launcher's label (branch `feat/journear-design`, not merged, not deployed, D765); 2026-11-05 for "Next steps" 7 and "Before mainnet" (branch `feat/sandbox-dev-dashboard-blocks`: the admin Worker and the watchdog email through SendGrid too, D401); 2026-11-04 for "Google email scope spike" (branch `feat/token-first-on`: the user's spike results, the D270 gate met); 2026-11-04 for the claim allow-list notes (branch `fix/sessions-allow-list`: always on, `REJECT_PII_ON_SESSIONS` retired, D271); 2026-11-02 against `develop` @ 1c6a124 and `docs/operations.md` (branch `docs/consistency-pass`: "Next
+Last verified: 2026-12-08 for the relayer cold-start note and the relay-preflight suspect (D984; branch `perf/signin-small-savings`, from `next` @ `41f3749a`, not merged, not deployed); 2026-12-08 for the section "Fresh sign-ins on the deployed demo, and the NEAR providers", its D979 and D980 notes (branch `perf/signin-speed-safe`, from `next` @ `934eb5a4`, not merged, not deployed); 2026-12-08 for that section (branch `fix/sandbox-dev-drpc-fallback`, from `next` @ `56e9aed2`, not merged: today's sign-in stages beside October's, D977); 2026-11-13 for the billing line and the internal documents' links, reworded before the repository went public (branch `chore/pre-public-wording`, not merged, not deployed: no behaviour change); 2026-11-12 for the product's name and the launcher's label (branch `feat/journear-design`, not merged, not deployed, D765); 2026-11-05 for "Next steps" 7 and "Before mainnet" (branch `feat/sandbox-dev-dashboard-blocks`: the admin Worker and the watchdog email through SendGrid too, D401); 2026-11-04 for "Google email scope spike" (branch `feat/token-first-on`: the user's spike results, the D270 gate met); 2026-11-04 for the claim allow-list notes (branch `fix/sessions-allow-list`: always on, `REJECT_PII_ON_SESSIONS` retired, D271); 2026-11-02 against `develop` @ 1c6a124 and `docs/operations.md` (branch `docs/consistency-pass`: "Next
 steps" and "Before mainnet", the user-mail provider, the batch B status note). The dated sections below are records
 of their day; "Next steps" is the current list.
 
@@ -283,7 +283,7 @@ Every run, one-transaction and two-transaction, gave the same Stellar and EVM ad
   `POST /v1/vault/shares` after the chain (vault gate: 2 D1 queries + 2 limiter objects; settings; a fresh
   `get_session` read that retries every 300 ms while the RPC lags `/v1/login`'s optimistic answer; the D1 insert);
   the callback's relay POST goes to a new URL every login, so its CORS preflight is never cached (one more round trip
-  inside `google`); a reload is the vault page (`no-store`, 3 serial D1 reads behind the page Worker), `/vault.js`
+  inside `google`; D984 moved the pages to one fixed relay URL, the id in a header, and preflights are kept 2 h); a reload is the vault page (`no-store`, 3 serial D1 reads behind the page Worker), `/vault.js`
   revalidated each load (Workers assets default `max-age=0`, not content-hashed), then `POST /v1/vault/unlock` with
   ~5 serial D1 queries and 3 limiter objects (2 placed in `apac`), each round trip longer when `workers.dev` routes
   Malaysia to a US/EU colo.
@@ -395,7 +395,8 @@ Per sign-in (ms): verify 2751 3007 1878 1630 2232; scopeCheck 449 484 477 515 47
   ~10 s; 3 keys round-robin), and the cold start read the nonce and block from chain (`relayChainRead` 0.22–0.58 s).
   Now a cold start trusts the stored nonce reservation (only that object sends with its key; a key used elsewhere is
   caught by InvalidNonce and one re-read) and the stored block hash while under 5 min old: no chain read. Each cold
-  start still skips up to 99 nonces and writes one reservation (~3–30 ms).
+  start still skips up to 99 nonces and writes one reservation (~3–30 ms). D984 (2026-12-08) keeps the hash 60 min:
+  on a quiet env the 5 min had a fresh sign-in re-read it almost every time (~0.25 s).
 - Function-call key allowances drop by gas **burnt**, not attached (refunds restore them): 3 × 2 NEAR covers ~1,500
   logins. Mainnet needs allowance monitoring (built: the watchdog's `relayer_funds` check, D150) and key rotation.
 - Google `sub` is the same across the partner and shared clients (same Google Cloud project; across two projects too,

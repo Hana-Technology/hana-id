@@ -446,6 +446,18 @@ describe('when the key arrives', { retry: 0 }, () => {
     expect(t.page.stopped).toBe(true);
   });
 
+  it('a moved path after addresses were sent: `void` (discard) told at once, not held for `done` (N1)', async () => {
+    const t = await released({}, { page: ['evm'] });
+    const out = t.e.settle({ path: t.path, pathMoved: true, addresses: derived(ADDR) });
+    expect(out).toMatchObject({ kind: 'void', pageEnd: 'discard' });
+    expect(t.v.outcomes).toEqual([out]);
+    t.e.done();
+    t.e.fail({ code: 'api_unavailable' });
+    expect(t.v.outcomes).toHaveLength(1);
+    await t.idle();
+    expect(t.calls.filter((c) => c.route === 'discarded').map((c) => c.body.reason)).toEqual(['path_moved']);
+  });
+
   it('a failure after the key (the vault’s last steps): `void` instead of the held `confirmed`; the report with the reason', async () => {
     const t = await released({}, { page: ['evm'] });
     expect(t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) }).kind).toBe('confirmed');

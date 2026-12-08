@@ -3,17 +3,19 @@
 // reads, and after the key the confirm or the withdrawal, all in the background; the sign-in itself never waits for any
 // of it, never fails because of it, and answers exactly what it answers today. Fail-closed checks: never retried.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { base64Decode, ckdAppId, decryptCkd, deriveWalletAddresses, extractPrk, fromUtf8, identityKey, newAppKey } from '@hana-id/core';
+import { base64Decode, ckdAppId, decryptCkd, deriveWalletAddresses, encryptRelayPayload, extractPrk, followSlot, fromUtf8, identityKey, newAppKey } from '@hana-id/core';
 import type { RelayPayload } from '@hana-id/core';
 import { FINGERPRINT_CHAINS, type FingerprintChain, verifyWalletLookup, verifyWalletWithdraw, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { EARLY_MARKS, EARLY_REPORT_WAIT_MS, type EarlyOutcome, type EarlyResult, sendableAddresses, windowAddresses } from '../../src/vault/early-signin.ts';
 import { VaultError } from '../../src/vault/errors.ts';
-import { LOGIN_PENDING_MS } from '../../src/vault/login.ts';
+import { EARLY_REVOKE_RETRY_MS, LOGIN_PENDING_MS } from '../../src/vault/login.ts';
 import {
   APP_ID,
   Browser,
   EMAIL_ENV,
+  FakeWindow,
+  type TabOptions,
   EMAIL_SUB,
   ENV,
   type EmailIssuer,
@@ -101,7 +103,7 @@ function returning(o: { app?: Record<string, unknown>; early?: true; state?: 'on
  * The fake sign-in is faster than any real one (no MPC, no chain): /v1/login is held until the early check has ended
  * (its `checked` mark), as a real derivation's seconds would. Off, or with no second provider, nothing is held.
  */
-async function tab(b: Browser, o: { results?: EarlyResult[]; outcomes?: EarlyOutcome[]; marks?: string[]; send?: boolean; works?: Promise<unknown>[]; onMark?: (name: string) => void } = {}): Promise<Tab> {
+async function tab(b: Browser, o: { results?: EarlyResult[]; outcomes?: EarlyOutcome[]; marks?: string[]; send?: boolean; works?: Promise<unknown>[]; onMark?: (name: string) => void; env?: HanaEnv; options?: TabOptions['options'] } = {}): Promise<Tab> {
   let checked!: () => void;
   const done = new Promise<void>((r) => (checked = r));
   let started = false;
@@ -112,8 +114,9 @@ async function tab(b: Browser, o: { results?: EarlyResult[]; outcomes?: EarlyOut
   });
   const t = await readyTab(b, {
     googleJwk: g.jwk,
-    env: ENV2,
+    env: o.env ?? ENV2,
     options: {
+      ...o.options,
       earlyObserver: {
         onResult: (r, c) => {
           o.results?.push(r);
@@ -523,6 +526,51 @@ describe('the env switch and the app setting (D988 point 1); a mismatch with and
     expect(waited).toBeLessThan(EARLY_REPORT_WAIT_MS + 2000);
   });
 
+  it('a revocation that fails is tried once more in the background; the sign-in still ends `wallet_check_failed`', async () => {
+    for (const failures of [1, 5]) {
+      const { b } = returning({ app: BOTH, recorded: { ...KEY, evm: WRONG.evm } });
+      let tries = 0;
+      b.backend.overrides.set('/v1/sessions/revoke', () => (++tries <= failures ? Promise.resolve(apiError(503, 'unavailable')) : Promise.resolve(undefined)));
+      const t = await tab(b, { send: true });
+      const pending = t.request('hana_login');
+      const run = await popupHello(t);
+      await deliverToken(t, g, run);
+      expect((await pending).error?.code).toBe('wallet_check_failed');
+      expect(tries).toBe(1);
+      // The retry (EARLY_REVOKE_RETRY_MS; the test clock runs short timers at once): one more, never a third.
+      await until(t, () => tries === 2, 'the second try');
+      await new Promise((r) => setTimeout(r, 0));
+      expect(tries).toBe(2);
+      expect(EARLY_REVOKE_RETRY_MS).toBeGreaterThan(0);
+    }
+  });
+
+  it('a cancel while the refusal waits for its reports: still `wallet_check_failed`, the session still revoked', async () => {
+    const outcomes: EarlyOutcome[] = [];
+    const { b, sent } = returning({ app: BOTH, recorded: { ...KEY, evm: WRONG.evm } });
+    let answerReports!: () => void;
+    const reportsHeld = new Promise<void>((r) => (answerReports = r));
+    for (const route of ['/v1/wallets/fingerprints/withdraw', '/v1/wallets/early-addresses/discarded']) {
+      b.backend.overrides.set(route, async (call) => {
+        sent.push({ path: call.path, body: call.body as Record<string, unknown> });
+        await reportsHeld;
+        return json(200, { reported: true });
+      });
+    }
+    const t = await tab(b, { outcomes, send: true });
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    await deliverToken(t, g, run);
+    await until(t, () => outcomes.length === 1 && sent.filter((s) => s.path !== '/v1/wallets/lookup').length === 2, 'the refusal, its reports held');
+    await t.request('hana_cancelLogin');
+    answerReports();
+    expect((await pending).error?.code).toBe('wallet_check_failed');
+    expect(b.backend.count('/v1/sessions/revoke')).toBe(1);
+    expect(outcomes).toMatchObject([{ kind: 'mismatch', refuse: true, pageEnd: 'discard' }]);
+    // The cancel reported nothing more (the early part had already ended).
+    expect(sent.filter((s) => s.path === '/v1/wallets/early-addresses/discarded').map((s) => s.body.reason)).toEqual(['mismatch']);
+  });
+
   it('a failure after the key arrived (before the sign-in is done): the page ends `discard` (void), never `confirmed`; the report', async () => {
     const outcomes: EarlyOutcome[] = [];
     const works: Promise<unknown>[] = [];
@@ -538,6 +586,46 @@ describe('the env switch and the app setting (D988 point 1); a mismatch with and
     await idle(works);
     expect(outcomes).toMatchObject([{ kind: 'void', pageEnd: 'discard' }]);
     expect(sent.filter((s) => s.path === '/v1/wallets/early-addresses/discarded').map((s) => s.body.reason)).toEqual(['timeout']);
+  });
+});
+
+describe('the email-sharing step after the key (D411 `at_login`): the sign-in waits on the user', { retry: 0 }, () => {
+  const SEALED = `se1.${'A'.repeat(60)}`;
+  const STATE = '/v1/identity/email-consent/state';
+  const DECIDE = '/v1/identity/email-consent';
+  const say = (t: Tab, w: FakeWindow, data: Record<string, unknown>) => t.dispatch({ data: { v: 1, ...data }, origin: ENV.authOrigin, source: w });
+  async function sheetRequest(t: Tab, w: FakeWindow): Promise<void> {
+    await t.waitUntil(() => {
+      if (w.posted.some((p) => p.message.t === 'hana:email-share-request')) return true;
+      say(t, w, { t: 'hana:email-share-hello' });
+      return false;
+    }, 'the sharing sheet');
+  }
+
+  it('`confirmed` is held while the sheet waits for the user, then told before the reply', async () => {
+    const outcomes: EarlyOutcome[] = [];
+    const order: string[] = [];
+    const { b } = returning({ app: { ...BOTH, identityEmail: 'at_login' } });
+    b.backend.googleRecord = () => ({ accepted: true, sealedEmail: SEALED });
+    b.backend.overrides.set(STATE, () => Promise.resolve(json(200, { setting: 'at_login', state: 'not_asked', requestId: 'rq' })));
+    b.backend.overrides.set(DECIDE, (c) => Promise.resolve(json(200, { state: (c.body as { decision: string }).decision, requestId: 'rq' })));
+    const t = await tab(b, { outcomes, send: true, env: Object.freeze({ ...EMAIL_ENV, rpcFallback: RPC_FALLBACK }), options: { googleEmailFlow: 'token_first' }, onMark: (n) => n === EARLY_MARKS.settled && order.push('settled') });
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    const relayKey = run.params.relayKey as Uint8Array;
+    const { id } = followSlot(run.params.followKey as Uint8Array, 1);
+    b.backend.writeRelayRaw(id, await encryptRelayPayload(relayKey, id, { accessToken: 'ya29.share-test' }));
+    const token = await g.token(tokenClaims(run.params, {}, b.timers.now));
+    await b.backend.writeRelay(run.params.relayId as string, relayKey, { idToken: token, access: 'follow' } as RelayPayload);
+    await sheetRequest(t, run.popup);
+    // The key arrived and was compared; the sign-in waits on the user's answer: `confirmed` not yet told.
+    expect(order).toEqual(['settled']);
+    expect(outcomes).toEqual([]);
+    void pending.then(() => order.push(outcomes.length === 1 ? 'reply, after the outcome' : 'reply'));
+    say(t, run.popup, { t: 'hana:email-share-answer', answer: 'granted' });
+    expect((await pending).error).toBeUndefined();
+    expect(outcomes).toMatchObject([{ kind: 'confirmed', pageEnd: 'confirmed' }]);
+    expect(order).toEqual(['settled', 'reply, after the outcome']);
   });
 });
 

@@ -114,7 +114,10 @@ export type EarlyOutcome =
    * background, and this is told once it is done, the page's sent chains (all equal to the key's) ending `confirmed`.
    */
   | { readonly kind: 'mismatch'; readonly attempt: string; readonly chains: readonly FingerprintChain[]; readonly refuse: boolean; readonly reported: Promise<void>; readonly pageEnd: EarlyPageEnd }
-  /** Nothing confirmed: not compared (a moved path, a first-ever sign-in, a check still running) or the sign-in failed. */
+  /**
+   * Nothing confirmed: not compared (a moved path, a first-ever sign-in, a check still running) or the sign-in failed.
+   * Told at once (a page that had addresses discards them now, even while the sign-in still waits on the user).
+   */
   | { readonly kind: 'void'; readonly attempt: string; readonly pageEnd: EarlyPageEnd };
 
 /** Piece 4b's hooks. Each is called at most once per sign-in; a hook that throws is ignored. */
@@ -123,8 +126,8 @@ export interface EarlyObserver {
   onResult?(result: EarlyResult, sent: EarlySentControl): void;
   /**
    * After `onResult` only, exactly once: `confirmed` (and a mismatch that doesn't refuse) when the sign-in is done, just
-   * before `loginProgress: done`; a refusing mismatch at once, before the sign-in's rejection; `void` when it ends
-   * otherwise (including a failure after the key arrived).
+   * before `loginProgress: done`; a refusing mismatch at once, before the sign-in's rejection; `void` at once when the
+   * key's comparison gives it (a moved path) or the sign-in ends otherwise (including a failure after the key arrived).
    */
   onOutcome?(outcome: EarlyOutcome): void;
 }
@@ -406,19 +409,22 @@ export class EarlySignin {
 
   /**
    * The key arrived (its pairing check passed): compare and act (see the header). Synchronous; every request it starts
-   * runs in the background. The outcome is told at once only when it refuses; otherwise at `done` (or as `void` at a
-   * later `fail`). Returns the outcome; `void` when this part is already over.
+   * runs in the background. An outcome whose page end is `confirmed` is told at `done` (or as `void` at a later
+   * `fail`); every other is told at once. Returns the outcome; `void` when this part is already over.
    */
   settle(o: { path: string; pathMoved: boolean; addresses: Readonly<Record<FingerprintChain, string>> }): EarlyOutcome {
     if (this.over) return { kind: 'void', attempt: this.attempt, pageEnd: null };
     this.mark(EARLY_MARKS.settled);
     const released = this.gate.at === 'released';
     const outcome = this.decide(o);
-    if (outcome.kind === 'mismatch' && outcome.refuse) {
+    // Only a confirming outcome (`confirmed`, or a mismatch on chains the page never got: its page end `confirmed` or
+    // none) waits for the sign-in to be done: its last steps can still fail, and may wait on the user (the email-sharing
+    // step). A `void`, and anything the page must discard, is told now, never minutes late.
+    if (released && outcome.kind !== 'void' && outcome.pageEnd !== 'discard') {
+      this.phase = { at: 'held', outcome };
+    } else {
       this.phase = { at: 'over' };
       if (released) this.tell(outcome);
-    } else {
-      this.phase = released ? { at: 'held', outcome } : { at: 'over' };
     }
     return outcome;
   }

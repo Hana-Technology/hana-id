@@ -151,6 +151,9 @@ import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realT
 /** The pending login ends after this long without finishing (`login_timeout`, stage 'pending'). */
 export const LOGIN_PENDING_MS = 5 * 60_000;
 
+/** D982 piece 4a: after a refused sign-in's revocation failed, it is tried once more this much later. */
+export const EARLY_REVOKE_RETRY_MS = 2_000;
+
 /** D347: how the vault watches the login popup's window for a close. */
 export interface PopupWatch {
   /** How often `closed` is read. */
@@ -1287,8 +1290,12 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           earlyEnd = null;
         }
         if (earlyEnd?.kind === 'mismatch' && earlyEnd.refuse) {
+          // The key is never used again: zeroed before the waits, not kept for them. The outcome holds no key material.
+          prk.fill(0);
           await earlyEnd.reported;
-          await chain.revokeSession();
+          // Revoked, best effort; a failed revocation is tried once more in the background (else the session simply
+          // expires, never derived on again). A cancel meanwhile changes nothing: none of these waits takes the abort.
+          if (!(await chain.revokeSession())) this.ctx.timers.setTimeout(() => void chain.revokeSession(), EARLY_REVOKE_RETRY_MS);
           throw fail('wallet_check_failed', 'An address shown early differed from the wallet’s own; the sign-in was stopped');
         }
         const linked = linkedRef ? await this.madeLink(linkedRef, link as LinkPlan) : null;
@@ -2798,21 +2805,26 @@ export class LoginChain {
     throw fail('derive_failed', 'The linked sign-in could not finish; sign in again', { reason: 'link_restart' });
   }
 
-  /** revoke_session at the next counter, best effort (no live session: nothing to revoke). */
-  revokeSession(): Promise<void> {
-    return this.revoke();
-  }
-
-  private async revoke(): Promise<void> {
+  /**
+   * revoke_session at the next counter (D982 decision 15's refusal): true when it was taken, or there was no live
+   * session to revoke; false when it failed (the caller may try once more). Never throws.
+   */
+  async revokeSession(): Promise<boolean> {
     try {
       const session = await this.ctx.near.getSession(this.i.sessionKey.publicKey);
-      if (!session) return;
+      if (!session) return true;
       const counter = session.used + 1;
       const signature = await signRevoke(this.i.sessionKey.keyPair.privateKey, counter);
       await this.ctx.api.revokeSession({ sessionPublicKey: Array.from(this.i.sessionKey.publicKey), counter, signature: Array.from(signature) });
+      return true;
     } catch {
-      // Unreachable now: the session expires on its own, and it is never derived on.
+      return false;
     }
+  }
+
+  private async revoke(): Promise<void> {
+    // A failure: unreachable now; the session expires on its own, and it is never derived on.
+    await this.revokeSession();
   }
 
   /**

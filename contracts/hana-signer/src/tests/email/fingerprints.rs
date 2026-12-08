@@ -450,11 +450,58 @@ fn entry_counts_names_and_repeats_are_refused() {
         ("Unknown chain", vec![fe("near ", 1)]),
         ("Unknown chain", vec![fe("", 1)]),
         ("Unknown chain", vec![fe("stellar\0", 1)]),
+        ("An entry can't be all zeros", vec![fe("stellar", 0)]),
+        ("An entry can't be all zeros", vec![fe("stellar", 1), fe("evm", 0), fe("near", 1)]),
     ];
     for (expected, entries) in cases {
         expect_panic(expected, || drop(record(&mut c, 7, entries.clone())));
     }
     assert_eq!(view(&c, &bob_path()), vec![]);
+}
+
+/// The wallet_fingerprint_* events of the logs so far.
+fn fingerprint_events() -> Vec<String> {
+    near_sdk::test_utils::get_logs().into_iter().filter(|l| l.contains("\"event\":\"wallet_fingerprint_")).collect()
+}
+
+#[test]
+fn an_entry_of_one_zero_byte_short_of_all_zeros_is_accepted() {
+    // Only exactly 32 zero bytes are refused; any other value is an entry like any other.
+    let mut c = bob();
+    let mut entry = [0u8; 32];
+    entry[31] = 1;
+    let entries = vec![WalletFingerprint { chain: "evm".into(), entry }];
+    assert_eq!(record(&mut c, 7, entries.clone()), vec!["recorded"]);
+    assert_eq!(view(&c, &bob_path()), entries);
+}
+
+#[test]
+fn no_event_is_logged_for_a_write_the_storage_charge_refuses() {
+    let byte_cost = env::storage_byte_cost().as_yoctonear();
+    // A direct caller one yocto short: the call panics in charge_storage, after the entries were decided.
+    let mut c = bob();
+    let sig = fp_sig_at(7, &bob_path(), 1, &three(1));
+    ctx_with(ALICE, NOW_MS, NearToken::from_yoctonear(211 * byte_cost - 1));
+    expect_panic("Attached deposit doesn't cover storage", || drop(c.record_wallet_fingerprints(pk(7), sig.clone(), 1, three(1))));
+    assert_eq!(fingerprint_events(), Vec::<String>::new(), "a recorded event for a write that didn't happen");
+    // A refusal ("different") in the same call as a new chain the deposit doesn't cover: no refusal event either.
+    let mut c = bob();
+    record(&mut c, 7, vec![fe("stellar", 1), fe("evm", 1)]);
+    let entries = vec![fe("stellar", 2), fe("near", 1)];
+    let sig = fp_sig_at(7, &bob_path(), 1, &entries);
+    ctx_with(ALICE, NOW_MS, NearToken::from_yoctonear(0));
+    expect_panic("Attached deposit doesn't cover storage", || drop(c.record_wallet_fingerprints(pk(7), sig.clone(), 1, entries.clone())));
+    assert_eq!(fingerprint_events(), Vec::<String>::new(), "a refused event for a write that didn't happen");
+    // Paid in full, the same call logs both, after the charge. (A fresh contract: unlike a real receipt, the unit
+    // mock keeps what a panicking call wrote.)
+    let mut c = bob();
+    record(&mut c, 7, vec![fe("stellar", 1), fe("evm", 1)]);
+    ctx(ALICE, NOW_MS);
+    assert_eq!(c.record_wallet_fingerprints(pk(7), sig, 1, entries), vec!["different", "recorded"]);
+    let logged = fingerprint_events();
+    assert_eq!(logged.len(), 2);
+    assert!(logged[0].contains("wallet_fingerprint_refused") && logged[0].contains("\"chain\":\"stellar\""), "{logged:?}");
+    assert!(logged[1].contains("wallet_fingerprint_recorded") && logged[1].contains("\"chain\":\"near\""), "{logged:?}");
 }
 
 #[test]

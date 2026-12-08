@@ -104,7 +104,8 @@ fn assert_derivation_version(derivation_version: u32) {
     assert!(FINGERPRINT_DERIVATION_VERSIONS.contains(&derivation_version), "Unknown derivation version");
 }
 
-/// 1 to 3 entries, each chain in the fixed list, in its order, none twice.
+/// 1 to 3 entries, each chain in the fixed list, in its order, none twice, none all zeros (an unset buffer, never a
+/// SHA-256 output in practice; written once, it would block the chain's real entry for good).
 fn assert_entries(entries: &[WalletFingerprint]) {
     assert!((1..=FINGERPRINT_CHAINS.len()).contains(&entries.len()), "A write carries 1 to 3 entries");
     let mut last: Option<usize> = None;
@@ -115,6 +116,7 @@ fn assert_entries(entries: &[WalletFingerprint]) {
             assert!(rank > last, "Entries out of order (stellar, evm, near)");
         }
         last = Some(rank);
+        assert!(e.entry != [0u8; 32], "An entry can't be all zeros");
     }
 }
 
@@ -124,7 +126,7 @@ impl HanaSigner {
     /// signature over session_message(0, payload), the payload built with this contract's account, the session's path,
     /// `FINGERPRINT_GENERATION`, `derivation_version` and `entries` exactly as given. Refused while paused; for a
     /// session that is missing, revoked, opened before `sessions_valid_from_ms`, expired or never used; for an unknown
-    /// derivation version; for anything but 1 to 3 entries in the fixed chain order. Returns, per entry in order,
+    /// derivation version; for anything but 1 to 3 entries in the fixed chain order, or an all-zero entry. Returns, per entry in order,
     /// `"recorded"` (written now), `"same"` (already there with these bytes) or `"different"` (already there with other
     /// bytes: nothing changes, event `wallet_fingerprint_refused`). Never changes an existing entry and never panics for
     /// one. Doesn't count a use. Payable: the caller pays the storage it adds (sponsors pay nothing, any deposit
@@ -146,6 +148,9 @@ impl HanaSigner {
         let key = (identity, key_index, FINGERPRINT_GENERATION, derivation_version);
         let mut stored = self.wallet_fingerprints.get(&key).cloned().unwrap_or_default();
         let mut outcomes = Vec::with_capacity(entries.len());
+        // Emitted only after the storage charge, which can still panic (a direct caller's deposit too small), so no
+        // event ever names a write that didn't happen.
+        let mut to_emit = Vec::with_capacity(entries.len());
         let mut added = false;
         for e in entries {
             let event_data = json!({
@@ -162,12 +167,12 @@ impl HanaSigner {
                     let at = stored.iter().position(|(chain, _)| chain_rank(chain) > rank).unwrap_or(stored.len());
                     stored.insert(at, (e.chain, e.entry));
                     added = true;
-                    events::emit("wallet_fingerprint_recorded", event_data);
+                    to_emit.push(("wallet_fingerprint_recorded", event_data));
                     "recorded"
                 }
                 Some((_, existing)) if *existing == e.entry => "same",
                 Some(_) => {
-                    events::emit("wallet_fingerprint_refused", event_data);
+                    to_emit.push(("wallet_fingerprint_refused", event_data));
                     "different"
                 }
             };
@@ -179,6 +184,9 @@ impl HanaSigner {
         // charge_storage measures storage_usage, which counts only what is flushed.
         self.wallet_fingerprints.flush();
         self.charge_storage(storage_before, 0);
+        for (name, data) in to_emit {
+            events::emit(name, data);
+        }
         outcomes
     }
 

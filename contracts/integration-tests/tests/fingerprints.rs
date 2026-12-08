@@ -178,9 +178,34 @@ async fn a_sign_in_then_the_write_written_once_gas_storage_and_every_refusal() -
 
     // A direct caller pays for the bytes it adds; without a deposit it is refused.
     let (direct, direct_path) = login(&env, "direct-user-2", 600_000).await?;
-    expect_failure(write(&env.alice, &signer, fp_args(&direct, &signer, &direct_path, &three(4))).await, "Attached deposit doesn't cover storage");
+    let short = write(&env.alice, &signer, fp_args(&direct, &signer, &direct_path, &three(4))).await?;
+    let short_logs = short.logs().iter().map(|l| l.to_string()).collect::<Vec<_>>();
+    expect_failure(Ok(short), "Attached deposit doesn't cover storage");
+    // The events are logged after the storage charge, so a refused charge logs none.
+    assert!(short_logs.iter().all(|l| !l.contains("wallet_fingerprint_")), "{short_logs:?}");
+    // Does NEAR keep the logs of a receipt that fails? propose_change logs change_proposed before its storage charge,
+    // which panics for a scope owner who attaches nothing.
+    let probe = env
+        .alice
+        .call(&signer, "propose_change")
+        .args_json(json!({"scope_id": env.scope_a, "auth": "Near", "change": {"SetAllowShared": {"allow": true}}, "client_proof": null}))
+        .gas(GAS)
+        .transact()
+        .await?;
+    let probe_logs = probe.logs().iter().map(|l| l.to_string()).collect::<Vec<_>>();
+    expect_failure(Ok(probe), "Attached deposit doesn't cover storage");
+    let kept = probe_logs.iter().any(|l| l.contains("\"event\":\"change_proposed\""));
+    println!("LOGS a failed receipt's logs (change_proposed before a refused storage charge) are {} in the outcome", if kept { "KEPT" } else { "NOT kept" });
+    assert!(kept, "the runtime no longer keeps a failed receipt's logs: update contract-interface.md \"Events\" ({probe_logs:?})");
     let paid = env.alice.call(&signer, "record_wallet_fingerprints").args_json(fp_args(&direct, &signer, &direct_path, &three(4))).deposit(NearToken::from_millinear(10)).gas(WRITE_GAS).transact().await?;
+    let paid_events = hana_events(&paid);
     assert_eq!(paid.into_result()?.json::<Vec<String>>()?, vec!["recorded"; 3]);
+    assert_eq!(events_named(&paid_events, "wallet_fingerprint_recorded").len(), 3);
+
+    // An all-zero entry is refused.
+    let (zero, zero_path) = login(&env, "zero-user-6", 600_000).await?;
+    expect_failure(write(&env.relayer, &signer, fp_args(&zero, &signer, &zero_path, &[("evm", [0; 32])])).await, "An entry can't be all zeros");
+    assert_eq!(fingerprints(&env.signer, &zero_path).await?["entries"], json!([]));
 
     // An unused session (a bare create_session, no derive) can't write.
     let (unused, jwt) = env.new_session(APP_A, "unused-user-3", &env.scope_a, 0, 600_000).await?;

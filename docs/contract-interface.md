@@ -1,6 +1,6 @@
 # hana-signer contract interface (batch A, A.2, B, governance and email login)
 
-Last verified against code: 2026-12-08 (branch `feat/instant-signin-contract`, from `feat/instant-signin-core` @ `8422f596`, not merged, not deployed: layout v5 with wallet fingerprints (instant sign-in option B, D982 piece 2): `record_wallet_fingerprints`, `get_wallet_fingerprints`, `get_session_opened`, the write payload, events 1.4.0, `migrate` v4 → v5, gas, storage and size measured in the sandbox, [Changed in the wallet fingerprint upgrade](#changed-in-the-wallet-fingerprint-upgrade-v5-d982); no path, key or address changed); 2026-12-08 (branch `docs/deploy-record-20261208`, from `next` @ `1cd702c0`, docs only, not merged: sandbox-dev's code hash `2Vv9ihza…` since that day's governed upgrade (the toolchain step and D969), in the overview, "Gas and size after the toolchain step" and the v4 section; no method, layout or path changed); 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, not merged, not deployed: `derive_key`'s and `create_session_and_derive`'s new refusal `BLS key is the identity point`, the security note "The app key is never the identity", its gas in "Gas and size after the toolchain step", D969; no method, argument, layout, path or state changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
+Last verified against code: 2026-12-08 (branch `feat/instant-signin-contract`, from `feat/instant-signin-core` @ `8422f596`, not merged, not deployed: layout v5 with wallet fingerprints (instant sign-in option B, D982 piece 2; after PR 244's review: events after the storage charge, failed receipts' logs, the all-zero entry refused, code hash `9Femfz72…`): `record_wallet_fingerprints`, `get_wallet_fingerprints`, `get_session_opened`, the write payload, events 1.4.0, `migrate` v4 → v5, gas, storage and size measured in the sandbox, [Changed in the wallet fingerprint upgrade](#changed-in-the-wallet-fingerprint-upgrade-v5-d982); no path, key or address changed); 2026-12-08 (branch `docs/deploy-record-20261208`, from `next` @ `1cd702c0`, docs only, not merged: sandbox-dev's code hash `2Vv9ihza…` since that day's governed upgrade (the toolchain step and D969), in the overview, "Gas and size after the toolchain step" and the v4 section; no method, layout or path changed); 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, not merged, not deployed: `derive_key`'s and `create_session_and_derive`'s new refusal `BLS key is the identity point`, the security note "The app key is never the identity", its gas in "Gas and size after the toolchain step", D969; no method, argument, layout, path or state changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
 of the email login calls", D155); 2026-11-02 (branch `feat/batch-c-6`: the security note on unregistered clients names the
 console sink scope; the owner-action nonce is now also recomputed by the API's precheck, against the contract's
 `test_fixture.json`); 2026-11-02 (branch `docs/consistency-pass`: the conventions' gas note points at the
@@ -1354,9 +1354,12 @@ been used at least once (a combined login, or a `derive_key`, whatever the MPC a
 may be repeated. Checks in this order, each a panic: `Paused`; `No such session` (missing, revoked, or opened before
 `sessions_valid_from_ms`); `Session expired`; `Session has not been used`; `Unknown derivation version` (only 1;
 never 0); `A write carries 1 to 3 entries`, `Unknown chain`, `A chain appears twice`, `Entries out of order (stellar,
-evm, near)`; `Invalid session signature` (over the message above); then storage: a sponsor (the relayer) pays nothing
-and gets any deposit back; another caller must attach the storage it adds (`Attached deposit doesn't cover storage`,
-the rest refunded). Byte arguments are JSON number arrays only; an entry of another length, or bytes as base64 or
+evm, near)`, `An entry can't be all zeros` (32 zero bytes: an unset buffer, never a real entry; written once it
+would block the chain for good); `Bad session key` (not 32 bytes; in practice `No such session` comes first),
+`Signature must be 64 bytes`, `Invalid session signature` (over the message above); then storage: a sponsor (the
+relayer) pays nothing and gets any deposit back; another caller must attach the storage it adds (`Attached deposit
+doesn't cover storage`, the rest refunded). The events are logged only after the storage charge, as the call's
+last step, so a call that fails logs none of them. Byte arguments are JSON number arrays only; an entry of another length, or bytes as base64 or
 hex, fail JSON decoding (`Failed to deserialize input from JSON`). The relayer's session-pool key can't call it yet
 (the API piece adds the method to the pool, an access-key change).
 
@@ -1650,6 +1653,14 @@ is additive over `1.3.0`: `wallet_fingerprint_recorded` and `wallet_fingerprint_
 | `owner_proposed` / `owner_proposal_cancelled` / `owner_changed` | `{"owner","acceptable_at_ms"}` / `{"owner"}` / `{"old","new"}` |
 | `withdrawal_proposed` / `withdrawal_cancelled` / `withdrawal_executed` | `{"receiver","amount","executable_at_ms"}` / `{"receiver","amount"}` / `{"receiver","amount"}` (amount in yoctoNEAR, a string) |
 
+**Read events from successful receipts only.** NEAR keeps the logs of a receipt that fails: whatever a call logged
+before it panicked stays in that receipt's outcome although its state changes are reverted (sandbox,
+`tests/fingerprints.rs`: `propose_change` logs `change_proposed` before its storage charge, which then refuses a
+deposit-less call, and the failed outcome still carries the event). Some methods log before a check that can still
+fail (`propose_change`, `register_scope`, the link methods, which all charge storage last), so a consumer (the
+watchdog, the API, an indexer) must skip a receipt whose status is a failure. `record_wallet_fingerprints` logs its
+events after its last check, so it never logs for a write that didn't happen.
+
 `by: Owner` is the authenticated owner (`{"Near":{...}}` or `{"Oidc":{...}}`); in the governance events `by` is an
 account id. Enabling shared login shows up as `change_proposed` / `change_executed` with a `SetAllowShared` change.
 Not every state change has an event (e.g. `set_sponsors`, `set_change_delay_ms`, `set_issuer`): monitors diff
@@ -1718,11 +1729,11 @@ upgrade derives its v4 key again and then writes its fingerprints; a fresh login
 come back (`Unexpected state version`).
 
 Gas and size (sandbox, 2026-12-08): `execute_upgrade` v4 → v5 burns 102.8 Tgas in all (29.8 in the execute receipt;
-attach 300). The wasm built as `deploy-contract` builds it (`--no-abi`) is 625,366 bytes, code hash
-`CFAJSFexNfHLt8shKMWh9jk88EED39r12sjSAyrm2Egm` on the machine that built it, against v4's 588,600 (+36.8 KB, the
-spec's estimate was a few KB): the method and view with their JSON decoding of entries and the map's code ≈ 22.8
+attach 300). The wasm built as `deploy-contract` builds it (`--no-abi`) is 625,853 bytes, code hash
+`9Femfz72nRTDJ833vgrVMdGjTXg76HArKPD48TPL85n8` on the machine that built it, against v4's 588,600 (+37.3 KB, the
+spec's estimate was a few KB): the method and view with their JSON decoding of entries and the map's code ≈ 23
 KB, the rest the v4 layout copy `migrate` reads, the new view and the field. The account's storage grows by the
-same bytes plus the root struct's 5 (≈ 0.37 NEAR locked). The root struct is 844 → 849 bytes. Write gas and storage:
+same bytes plus the root struct's 5 (≈ 0.373 NEAR locked; the runbook checks the signer has it free). The root struct is 844 → 849 bytes. Write gas and storage:
 [Wallet fingerprints](#wallet-fingerprints-v5-d982).
 
 ## Changed in the exit client batch (v4, H6)

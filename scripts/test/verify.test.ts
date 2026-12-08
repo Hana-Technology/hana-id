@@ -475,7 +475,7 @@ describe('the plan', () => {
     // The API's tests read the stamps wasm the stamps tests build: one after the other in a lane.
     expect(step(p, 'sandbox').run.map(line)).toEqual([`cargo test --locked --no-fail-fast --test stamps ${T}`, 'pnpm --filter @hana-id/api run test:sandbox']);
     expect(step(p, 'sandbox').run[1]!.env).toEqual({ HANA_SANDBOX_REQUIRED: '1', HANA_TEST_RETRY: '1' });
-    expect(step(p, 'sandbox-rest').run.map(line)).toEqual([`cargo test --locked --no-fail-fast --lib --bins --test email --test guestbook --test layouts ${T}`, 'cargo test --locked --doc']);
+    expect(step(p, 'sandbox-rest').run.map(line)).toEqual([`cargo test --locked --no-fail-fast --lib --bins --test email --test fingerprints --test guestbook --test layouts ${T}`, 'cargo test --locked --doc']);
     for (const id of ['sandbox-build', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest']) expect(step(p, id).run[0]!.cwd).toBe('contracts/integration-tests');
   });
 

@@ -428,14 +428,16 @@ test('screens for review', async ({ page, browserName }) => {
   await done(page, popup, 'many');
 
   // Mixed recipients (D814): a NEAR transaction has one receiver, so this uses a token's transfers: three to someone
-  // else, two to the user's own account, and one other call; grouped by recipient, others first.
+  // else, two to the user's own account, and one other call; grouped by recipient, others first. usdc.testnet isn't on
+  // Journear's list, so (D978, review of PR 234) the sends to the user's own account take an unknown call's place:
+  // after the sends to others, beside the other call, in the order of the bytes.
   const ft = (to: string, amount: string): NearAction => ({ type: 'functionCall', methodName: 'ft_transfer', args: new TextEncoder().encode(JSON.stringify({ receiver_id: to, amount })), gas: 30_000_000_000_000n, deposit: 1n });
   const mixed: NearAction[] = [ft('bob.testnet', '1000'), ft(near, '50'), ft('bob.testnet', '2000'), { type: 'functionCall', methodName: 'ping', args: new TextEncoder().encode('{}'), gas: 30_000_000_000_000n, deposit: 0n }, ft(near, '25'), ft('bob.testnet', '3000')];
   popup = await popupFor(page, 'mixed', 'nearSignTx', base64Encode(encodeNearTransaction({ signerId: near, publicKey: key, nonce: 12n, receiverId: 'usdc.testnet', blockHash: NEAR_BLOCK, actions: mixed })));
   await expect(popup.locator('p.summary-line')).toHaveText([
     'Send 6,000 units of the unlisted token usdc.testnet to bob.testnet in 3 transfers',
-    'Use usdc.testnet (ping)',
     'Send 75 units of the unlisted token usdc.testnet to your account in 2 transfers',
+    'Use usdc.testnet (ping)',
     'Journear doesn’t know this token (usdc.testnet), so it can’t tell what these units are worth. Check the amount in E2E Partner first.',
   ]);
   await shot(popup, 'near-mixed-recipients', browserName);

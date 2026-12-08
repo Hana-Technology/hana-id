@@ -209,8 +209,11 @@ test.describe('plain-wording screens', () => {
     await inject(popup, 'evm_sponsored', encodeSponsorSubject(subject({ calls: [{ to: UNLISTED, value: 0n, data: call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n) as `0x${string}` }] })), me, EVM_CHAIN_ID);
     await expect(popup.locator('.danger-box')).toBeVisible();
     await feeShots(popup, 'fee-sponsored-unlimited-permission');
+    // D978: `deposit()` on a contract Journear doesn't know (the local chain has no listed or verified token) reads
+    // red, so its "None of your ETH is used." line gives way to the red line, as for any call Journear can't check.
     await inject(popup, 'evm_sponsored', encodeSponsorSubject(subject({ calls: [{ to: UNLISTED, value: 0n, data: call('deposit()') as `0x${string}` }] })), me, EVM_CHAIN_ID);
-    await expect(popup.getByText('None of your ETH is used.')).toBeVisible();
+    await expect(popup.locator('.danger-box .summary-warning.cannot-explain')).toBeVisible();
+    await expect(popup.getByText('None of your ETH is used.')).toHaveCount(0);
     await feeShots(popup, 'fee-sponsored-quiet-call');
     await popup.close();
     await okValue(page, 'send').catch(() => undefined);

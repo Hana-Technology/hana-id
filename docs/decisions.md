@@ -29430,8 +29430,10 @@ From `next` @ `56e9aed2`; not merged, not deployed.
 ## A recognised function on a contract Journear doesn't know reads as a claim (branch `fix/unknown-contract-warning`), 2026-12-08
 
 ### D978. A function Journear recognises is trusted only on a contract Journear knows (on its reviewed list or verified by it): elsewhere the red "can't check" line (NEAR: the amber "may move tokens" line) and no card rows
-- Date 2026-12-08 · Status: **built, waiting for the Tech Lead's ok** on the behaviour change and its screenshots
-  (no new wording) · Amends D974 (the card rule) and the reading of recognised functions under D808 and D810 · Uses
+- Date 2026-12-08 · Status: **decided by the Tech Lead 2026-12-08** (after the review of PR 234): yes, unlisted
+  tokens and NFT collections show the red "Journear can't check what this does" box; and option b, the red grant
+  leads (below). A reason line for the title (it reads as fact above a box that says it can't be checked) stays a
+  **proposal**, three options, not built · Amends D974 (the card rule) and the reading of recognised functions under D808 and D810 · Uses
   D860's list and the verified contracts as "known code" · Built on `fix/unknown-contract-warning`:
   `packages/core/src/decode/summary.ts` (`knownContract`, `evmCall`, `sponsoredStep`, `exactMovement`,
   `evmCallMovements`, `typedData`'s permits, `stellarOp`, `stellarAuthWith`, `stellarOpMovements`, `nearAction`,
@@ -29485,9 +29487,9 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   - Listed tokens and verified contracts read exactly as before (the screenshots' USDC window is byte-identical).
   - A property test holds it: a recognised function on an unknown contract is never less cautionary than an unknown
     function on the same contract (3,000 random calls, 300 sponsored).
-- **The red box's order** (review of PR 234; the main session's recommendation, built as the default, pending the Tech
-  Lead's ok; the alternative, the can't-check line first and the grant as a short "Lets {spender} (not checked) take
-  all your tokens from {token}" bullet, is in the screenshots): for an unlimited `approve` or `increaseAllowance`, a
+- **The red box's order** (review of PR 234; **the Tech Lead chose option b on 2026-12-08**; the other option, the
+  can't-check line first and the grant as a short "Lets {spender} (not checked) take all your tokens from {token}"
+  bullet, was not chosen and isn't in the code): for an unlimited `approve` or `increaseAllowance`, a
   `setApprovalForAll(true)`, an EIP-2612 or DAI permit with no limit and a Soroban `approve` with no limit, on a
   contract Journear doesn't know, the grant's approved sentence leads ("**No limit.** {spender} (not checked by
   Journear) could take all your tokens from {token} (an unlisted token), now or later. Approve only if you trust them
@@ -29497,10 +29499,14 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   (`withClaimLine`), and everywhere else its can't-check line was and is first (sponsored batches, Stellar
   transactions, typed data Journear can't read, `unknown()`), so those boxes are unchanged. D814's one box per colour
   holds (one red box, the lead in full, the rest as bullets, none dropped).
-- **Consequences for the Tech Lead's ok:** every unlisted ERC-20 or Soroban token and every NFT collection now reads
-  red (nothing is listed for collections yet, so D974's collectible card rows only show for a verified contract). The
-  title still reads as fact above a box that says it can't be checked, and the red line has no reason for this case:
-  a reason line is proposed, not built (new wording needs the Tech Lead).
+- **Consequences** (the Tech Lead's yes, 2026-12-08): every unlisted ERC-20 or Soroban token and every NFT collection
+  now reads red (nothing is listed for collections yet, so D974's collectible card rows only show for a verified
+  contract). Open: the title still reads as fact above a box that says it can't be checked, and the red line has no
+  reason for this case. Proposed reason lines, after "Journear can't check what this does." and before "It could take
+  your money or tokens.", not built: (1) "It uses a program Journear doesn't know, so it may not do what it says.";
+  (2) "The title above is only what the program says it does. Journear doesn't know this program."; (3) "Journear
+  hasn't checked this program, so it could do something other than what's shown."
+
 - **Known and accepted, or follow-ups** (the review of PR 234):
   - A verified contract that isn't a token still gets a token reading for a token selector (harmless: its real code
     has no such function and the call reverts). Accepted.

@@ -8,7 +8,7 @@
 // This is a backstop, not the definition: a race test the patterns miss still gets `{ retry: 0 }` by hand (as
 // apps/api/test-anvil/halts.test.ts 9c has). Playwright's own list is apps/e2e/test/no-retry.test.ts.
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { repoRoot } from '@hana-id/env';
@@ -145,9 +145,12 @@ const allowedWhy = (t: FoundTest) => Object.entries(NOT_RACES).find(([k]) => nam
 
 /** Where the tests are. Named as paths so verify runs this suite for a change in any of them (verify.mjs scanReads). */
 const TEST_ROOTS = ['apps/', 'packages/', 'examples/', 'scripts/'];
-const files = execFileSync('git', ['ls-files'], { cwd: repoRoot, encoding: 'utf8' })
+/** This file, whose own titles talk about race tests. */
+const SELF = 'scripts/test/no-retry-races.test.ts';
+// Tracked files and new ones not yet added (a new test is checked before its first commit); not ignored ones.
+const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: repoRoot, encoding: 'utf8' })
   .split('\n')
-  .filter((f) => /\.test\.[cm]?[jt]sx?$/u.test(f) && TEST_ROOTS.some((r) => f.startsWith(r)));
+  .filter((f) => f !== SELF && /\.test\.[cm]?[jt]sx?$/u.test(f) && TEST_ROOTS.some((r) => f.startsWith(r)) && existsSync(join(repoRoot, f)));
 const all = files.flatMap((f) => testsOf(f, readFileSync(join(repoRoot, f), 'utf8')));
 const flagged = all.filter(looksLikeRace);
 

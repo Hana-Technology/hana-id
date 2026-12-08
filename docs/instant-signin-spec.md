@@ -4,7 +4,8 @@ Last verified: 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `ne
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
 rules 4 and 6 corrected after PR 246's review (a lookup within the last 10 minutes); the write's refusals checked
-against the vectors' `refused_writes` (an all-zero entry, an entry not 32 bytes); dated pointers to D986 and D987);
+against the vectors' `refused_writes` (an all-zero entry, an entry not 32 bytes); dated pointers to D986 and D987;
+the environment's switch (decision 17) corrected everywhere to an on switch, off by default, as D988's fourth point);
 2026-12-08 (branch `docs/instant-signin-b-design`, fourth version, docs only, not merged: the Tech
 Lead's answers of the evening recorded (design approved; 15, 13, 17, 19, 5, 6 and 3 as recommended; 16 built as a
 staff switch per environment, off by default; 2 reversed: the sign-in window shows shortened addresses; Home unchanged
@@ -152,7 +153,7 @@ the evening of 2026-12-08 with the Tech Lead's approval and answers: **nothing o
 | 2 | What Journear's own sign-in window shows during the wait | **Reversed from the recommendation: shortened addresses** (`0x3623…fe72`), not selectable, no copy, marked as still loading, replaced when the key confirms. The Tech Lead's reason: a user who can't obtain the full address can't send money to a poisoned one. The counter-argument (a look-alike matching both ends) is known and accepted for a wait of about 6 seconds. [What the sign-in window shows meanwhile](#what-the-sign-in-window-shows-meanwhile-decision-2) |
 | 15 | When the key disagrees with the early record | **As recommended**: sent to a page, `discard` and end the sign-in; nothing sent, finish at once and withdraw in the background. **Confirmed by the Tech Lead:** a mismatch where only Journear's own window showed shortened addresses counts as nothing sent |
 | 13 | Two wait messages for every partner on the new SDK | **As recommended** |
-| 17 | One switch for a whole environment | **As recommended** |
+| 17 | One switch for a whole environment | **As recommended.** Its default is **off** (made plain later on 2026-12-08, D988): B does nothing in an environment until staff switch it on; staff can switch it off again at any time, the API may switch it off by itself (decision 19, D986), and the API never switches it on |
 | 19 | Withdrawals held as "disputed" when too many arrive | **As recommended** |
 | 5 | Salts rebuildable from a secret the API holds | **As recommended** |
 | 6 | Salts for partners with their own Google client | **As recommended: allow** |
@@ -359,7 +360,7 @@ and 9 closed. Each point was checked against the code on `next` @ `bd5c7796`; ea
 | # | What was wrong or missing | Checked | Where it is now |
 |---|---|---|---|
 | 1 (medium) | The confirm route's rule 3 needs when a session was opened, which no view gives | Holds: stored as `created_at_ms` (`sessions.rs:94`, set at `:468`), left out of `get_session`'s answer (`Session`, `:71-79`); the API reads sessions only through that view (`apps/api/src/views.ts`) | A new view `get_session_opened` in B's own upgrade (not a changed `get_session`); the alternative described: [Contract changes](#contract-changes-contractshana-signer); tests, gas and size |
-| 2 (medium/low) | With decision 15, a faulty release could quietly withdraw every true record | Holds | A `disputed` state over a withdrawal threshold, the environment switch set, a playbook for both outcomes (decision 19); the no-send withdrawal runs in the background: [Withdrawals held](#withdrawals-held-when-too-many-arrive) |
+| 2 (medium/low) | With decision 15, a faulty release could quietly withdraw every true record | Holds | A `disputed` state over a withdrawal threshold, the environment switched off, a playbook for both outcomes (decision 19); the no-send withdrawal runs in the background: [Withdrawals held](#withdrawals-held-when-too-many-arrive) |
 | 3 (low) | The lookup's budget was per app only | Holds | Per identity too, with an alert when a budget runs out: [the read](#the-read-post-v1walletslookup) step 6 |
 | 4 (low) | The pin is per browser and per partner site, not per device; private windows and Safari's short-lived frame storage have none | Holds (the vault frame's storage is partitioned by top-level site) | Condition 6's wording, decision 16's cost, threat B2, the residual risk |
 | 5 (low) | Signing out keeps pins, and a pin naming a root the identity left stays | Holds (`vault.ts` `dropRecordAt`) | The pin is deleted after "I didn't do this" or a removal from the vault's notice: [Clearing a pin](#the-event); the residual risk names what is left |
@@ -401,8 +402,10 @@ gains a **0x00 terminator**; every string must be well formed (lone surrogates r
   from `confirmed` records keeps the review's finding 1 protection in force for the window too; with decision 16 off,
   B2 (c) reaches the window as well as an opted-in page.
 - The window's lines appear for every app, opted in or not (a design choice: the window is Journear's own page and
-  nothing in it reaches the partner; confirmed by the Tech Lead later on 2026-12-08, D988). So B's display reaches every user of the environment from its first deploy,
-  not only opted-in apps; the environment's switch turns it off everywhere at once.
+  nothing in it reaches the partner; confirmed by the Tech Lead later on 2026-12-08, D988). So once staff switch an
+  environment on, B's display reaches every user of that environment, not only opted-in apps; switching the
+  environment off stops it everywhere at once. *(Corrected 2026-12-08, D988: this said "from its first deploy"; the
+  environment's switch is off by default, so a deploy alone shows nothing.)*
 
 The build grew by about 3 to 4 working days ([Build plan](#build-plan)).
 
@@ -961,12 +964,12 @@ only a rate alert. So:
 - The API counts withdrawals per environment over a sliding hour. **Past a threshold** (to tune at build; a starting
   point: more than 10 in an hour, or more than 1 % of the hour's lookups, whichever is larger), each new withdrawal
   turns its row into `disputed` instead of `withdrawn`, keeping the state it had in `prior_state`.
-- At the moment the threshold is crossed the API **sets the environment's off switch** ([Off switches](#off-switches))
+- At the moment the threshold is crossed the API **switches the environment off** ([Off switches](#off-switches))
   and raises a critical alert (`fingerprint_withdrawals_held`), so no page receives anything while staff look, and no
   more records are lost.
 - **A playbook step resolves disputed rows, both ways**: if the reports were right (a real attack, real poisoning),
   `disputed` → `withdrawn` for the rows named; if the reports came from a faulty release, after that release is
-  rolled back, `disputed` → its `prior_state`. Then staff clear the off switch. The rows stay `disputed`, served to
+  rolled back, `disputed` → its `prior_state`. Then staff switch the environment on again. The rows stay `disputed`, served to
   nobody, until a person decides.
 
 On the path where nothing was sent to a page (decision 15), the vault sends the withdrawal **in the background** and
@@ -1099,7 +1102,8 @@ The API, in order, cheapest first:
    directory's identity rows.**
 8. The rows for that path's user, `key_index` 0, the current generation and derivation version 1 whose state is
    `on_chain` or `confirmed`, each answered with its state ([Record states](#record-states)). In an environment whose
-   off switch is set, every lookup answers `{known: false}` ([Off switches](#off-switches)).
+   switch is off (the default until staff switch it on), every lookup answers `{known: false}` ([Off
+   switches](#off-switches)).
 
 Answer: `{known: true, path, generation, entries: [{chain, address, salt, state}], memberPinRule}` or
 `{known: false}`. `memberPinRule` is the environment's decision-16 switch (a boolean, off by default), read by the
@@ -1371,7 +1375,8 @@ notice that needs no answer sits among the numbered slots is to confirm at build
 - **Where it comes from**: only from a record a key has already confirmed (the state `confirmed`, decision 11's rule,
   so the review's finding 1 protects the window too), only under [the one rule](#one-rule-for-showing-anything) (the
   `chain` step, no link, the same path, the linked-wallet notice first), with no mismatch mark in this browser, the
-  member pin rule when its switch is on (decision 16), and the environment's off switch not set. A chain with a record
+  member pin rule when its switch is on (decision 16), and the environment switched on (decision 17; off by default).
+  A chain with a record
   only `on_chain` gets "Loading your wallet" with no line. It does **not** depend on the partner's opt-in, the app's
   `earlyAddresses` setting or the SDK's version: the window is Journear's own page, and nothing in it reaches the
   partner's page. *(A design choice made here, **confirmed by the Tech Lead later on 2026-12-08, D988**, as is taking
@@ -1546,7 +1551,8 @@ check's result through, and only if all of these hold:
    third-party frame storage after a while (Safari), doesn't keep. Without such a pin a member's sign-in gets the
    window's words only and no addresses; it gets them from its next sign-in in the same browser, on the same site,
    outside a private window (corrected after the re-review: the first version said "on this device");
-7. the environment's off switch is not set, and the app's setting, read again within 10 seconds, is still on
+7. the environment is switched on (decision 17; off by default), and the app's setting, read again within 10 seconds,
+   is still on
    ([Off switches](#off-switches)).
 
 So **the linked-wallet notice always comes first**: a sign-in that opens another identity's wallet reaches `chain`
@@ -1767,10 +1773,15 @@ Added after the security review of PR 240 (finding 6). Three levers, from narrow
 
 1. **One app**: staff switch the app's `earlyAddresses` off. Open pages stop receiving addresses within about 10
    seconds (the vault's re-read, condition 7).
-2. **The whole environment** (decision 17): one setting the API reads on every lookup; when it is set, every lookup
-   answers `{known: false}` at once, so no vault in that environment shows or sends anything early, for any app. A
-   staff command sets and clears it, with an audit line. Sign-ins carry on as today. The API also sets it by itself
-   when withdrawals cross their threshold (decision 19); only staff clear it.
+2. **The whole environment** (decision 17): one on-or-off setting the API reads on every lookup, **off by default**.
+   While it is off, every lookup answers `{known: false}` at once, so no vault in that environment shows or sends
+   anything early, for any app. A staff command switches it on and off, with an audit line. Sign-ins carry on as
+   today either way. The API may switch it off by itself (decision 19, as refined by D986); **the API never switches
+   it on**: only staff do. *(Made plain on 2026-12-08, D988: this item first described a switch that stops B when
+   set, so that B would run in an environment from its first deploy. The switch is an on switch, off by default: B
+   does nothing in an environment until staff switch it on, as the API piece builds it and as the Tech Lead was told
+   when confirming D988's first call. Its purpose is unchanged: one setting that stops B for the whole environment.
+   It is not decision 16's member pin switch, which is a separate per-environment setting, also off by default.)*
 3. **Records**: a playbook step (`playbooks.md`, "Instant sign-in: stop sending addresses") that turns every
    `confirmed` row back to `on_chain` in one statement, so no record is sent to a page again until a later sign-in
    confirms it afresh (for example after a bug in the confirm route). The window then shows words with no shortened
@@ -1902,7 +1913,9 @@ In addition to [Tests](#tests):
   are frozen; a type test (`tsd` or `expect-type`) fails to compile when an `UnconfirmedAddress` is passed where an
   address string is expected (a send's `from`, `hana.addresses`' type) and compiles with `.readOnlyAddress`.
 - **Off switches** (finding 6): an app switched off stops sending within the re-read time; a failed re-read counts as
-  off; the environment switch makes every lookup `{known: false}`; the playbook statement leaves no `confirmed` row.
+  off; the environment's switch is off in a fresh environment, and while it is off every lookup is `{known: false}`;
+  staff's command switches it on and off with an audit line; the API can switch it off and never on; the playbook
+  statement leaves no `confirmed` row.
 - **The lookup's budget** (finding 9): lookups past their budget answer `{known: false}` at once and never touch the
   app's vault quota; a sign-in with a slow or refused lookup is as fast as one without. After the re-review: the
   per-identity budget runs out for one account without touching others; each budget's exhaustion raises one alert
@@ -1911,7 +1924,7 @@ In addition to [Tests](#tests):
   live session, `null` for none, revoked, expired and a v1-codec session; `get_session`'s answer is byte for byte
   unchanged; the confirm route refuses a session with `null`, and one opened before `on_chain_at` plus the margin.
 - **Withdrawals held** (decision 19): past the threshold a withdrawal makes the row `disputed` with its
-  `prior_state`, sets the environment's off switch and raises the critical alert once; a `disputed` row is served to
+  `prior_state`, switches the environment off and raises the critical alert once; a `disputed` row is served to
   nobody and blocks a new write; a report on it changes nothing; the playbook's two resolutions give `withdrawn` or
   the prior state; below the threshold nothing is held. On the path where nothing was sent the sign-in finishes
   without waiting for the withdrawal.
@@ -1947,7 +1960,7 @@ In addition to [What changes where](#what-changes-where):
 | Where | What |
 |---|---|
 | `packages/core` | `shortAddress(chain, address)`, shared by the window and the SDK; the window's two notices (shortened strings only); the two events and their validators; `hana_unconfirmedAddresses` and its answer; `UNCONFIRMED_SDK_MIN`; `earlyAddresses` in `AppConfig`; the confirm message's bytes |
-| API | The `earlyAddresses` app setting (a migration, the admin command, `GET /v1/app`); the environment's off switch and its command; the `confirmed` state, `writer_session_pk` and `POST /v1/wallets/fingerprints/confirm` with its six rules; the lookup's own budget (per app and per identity, with its alert), its record of what each session looked up; the `disputed` state, `prior_state` and the withdrawal threshold (decision 19); the member pin switch per environment (decision 16), its command and `memberPinRule` in the lookup's answer; and each chain's state in its answer; the withdrawal's derived address; `sentToPage` in the mismatch alert and the `early_addresses_discarded` alert |
+| API | The `earlyAddresses` app setting (a migration, the admin command, `GET /v1/app`); the environment's switch (off by default) and its commands; the `confirmed` state, `writer_session_pk` and `POST /v1/wallets/fingerprints/confirm` with its six rules; the lookup's own budget (per app and per identity, with its alert), its record of what each session looked up; the `disputed` state, `prior_state` and the withdrawal threshold (decision 19); the member pin switch per environment (decision 16), its command and `memberPinRule` in the lookup's answer; and each chain's state in its answer; the withdrawal's derived address; `sentToPage` in the mismatch alert and the `early_addresses_discarded` alert |
 | Contract | `get_session_opened` beside the fingerprint map, method and view (the re-review) |
 | Vault | The opt-in per port; the gates, with the 10-second re-read and the member pin rule; deleting the pin after "I didn't do this" or a removal from the notice; the no-send withdrawal in the background; the event and its end in every exit, with the alert after sending; the shared reads with D980; the confirm call after a matching sign-in; the mismatch split |
 | Sign-in window | The shortened lines, marked "still loading", no copy, the screen-reader names, replaced at `confirmed`; sent only the shortened strings |
@@ -2276,12 +2289,12 @@ replaced by this one.
 | 0 | **Measure and check, building nothing.** Mostly done on 2026-12-08: today's stages in Chrome ([the measurements](#the-measurements-behind-the-choice-2026-12-08)) and who runs the two providers ([Decision 8, checked](#decision-8-checked-who-runs-the-two-providers)). Left: dRPC's written answer (the Tech Lead or the main session sends the question); the early check's own cost, measured with the build (piece 8); Safari on a Mac and an iPhone (the Tech Lead's devices, with the build) | nothing | 0.5, plus the wait for dRPC's answer |
 | 1 | `packages/core`: the fingerprint and payload builders, the shared vectors, the lookup, withdrawal and confirm messages, the two events and the opt-in request, `UNCONFIRMED_SDK_MIN`, `earlyAddresses` in `AppConfig`, the window's two notices (shortened strings only), `shortAddress`, the new `loginProgress` stages (decision 13: yes); the 0x00 terminator, well-formed strings and the `refused_signatures` vectors (PR 242's review) | nothing (all answered 2026-12-08); under way as PR 242 | 2–3 |
 | 2 | Contract, as an upgrade of its own: `fingerprints.rs`, the map under a new storage key, `migrate` v4 → v5, the method, the view, `get_session_opened` (re-review), the events, tests, gas and storage measured, the upgrade rehearsed in the sandbox with live sessions | 1 | 5–6 |
-| 3 | API: the migration, the write path, the lookup (with each chain's state), the withdrawal, the confirm route with its six rules, the record states, Home's report route, the `earlyAddresses` setting and its admin command, the environment's off switch, the lookup's own budget (per app and per identity, with its alert), the `disputed` state and the withdrawal threshold, the member pin switch per environment (off by default) and `memberPinRule` in the lookup's answer, limits, alerts (`sentToPage`, `shownInWindow`) | 1 (decisions 17, 19, 3, 5, 6 answered) | 9–11 |
+| 3 | API: the migration, the write path, the lookup (with each chain's state), the withdrawal, the confirm route with its six rules, the record states, Home's report route, the `earlyAddresses` setting and its admin command, the environment's switch (off by default), the lookup's own budget (per app and per identity, with its alert), the `disputed` state and the withdrawal threshold, the member pin switch per environment (off by default) and `memberPinRule` in the lookup's answer, limits, alerts (`sentToPage`, `shownInWindow`) | 1 (decisions 17, 19, 3, 5, 6 answered) | 9–11 |
 | 4 | Vault, sign-in window and SDK 0.6.0: the early check and its shared reads with D980, the one rule, the window's shortened lines (no copy, "still loading", screen-reader names, replaced at `confirmed`), the element's fixed words, the opt-in, the SDK's `UnconfirmedAddress` objects and their type tests, the member pin switch, the event and its end in every exit, the comparison, the mismatch path, the write and the confirm after a sign-in, the hold on requests; the React bindings | 1 (beside 3) (decisions 15, 2, 13 answered) | 12–14 |
 | 5 | Home: the report route's withdrawal, on top of the deployed Home fix | 3, 4 | 1–2 |
 | 6 | Watchdog alerts, the playbooks (a mismatch, with a partner told when `sentToPage`; a database restore), operations notes | 2, 3 | 1–2 |
 | 7 | End-to-end tests in three browsers, **an internal security review of the whole of B with its fixes** (the Tech Lead's condition), the reference docs, the partner docs ("until confirmed: shortened, no copy, never a deposit address") and release notes | 3, 4, 5 | 8–10 |
-| 8 | sandbox-dev: the Tech Lead's governed upgrade (v4 → v5) and `deploy:env`; measure again (Chrome, Firefox, Safari); switch one Journear test app on; the sample repository on 0.6.0 | 7; the upgrade | 2–3, plus the upgrade's wait |
+| 8 | sandbox-dev: the Tech Lead's governed upgrade (v4 → v5) and `deploy:env`; measure again (Chrome, Firefox, Safari); staff switch the environment on (off by default, D988) and one Journear test app; the sample repository on 0.6.0 | 7; the upgrade | 2–3, plus the upgrade's wait |
 
 Pieces 1 to 7 are about **38 to 48 working days, about 8 to 10 weeks** for one builder; pieces 3 and 4 can run side
 by side. With piece 8 and the year-end break, **B runs on sandbox-dev about 10 to 12 weeks after the approval of
@@ -2496,6 +2509,10 @@ Still open: 18, 14, 9.
 17. **An environment-wide off switch** (new; review finding 6). Recommended: yes, with the per-app switch re-read
     within 10 seconds and the playbook step that un-confirms every record. A single setting the API reads on each
     lookup stops every early display at once, without a deploy.
+    **2026-12-08, later (D988): its default is off.** It is an on switch: B does nothing in an environment until
+    staff switch it on; staff can switch it off again at any time, the API may switch it off by itself (decision 19,
+    D986), and the API never switches it on. Its purpose is unchanged. Not to be confused with decision 16's member
+    pin switch, a separate per-environment setting, also off by default.
 18. **Production privacy for the second provider** (new; review finding 8). The early check sends the second
     provider the scope and the Google `sub` at every sign-in, from the user's IP address, where today it gets them
     only for a member. Recommended: decide it when production's two providers are chosen, with their privacy terms
@@ -2504,7 +2521,7 @@ Still open: 18, 14, 9.
 19. **Withdrawals held when too many arrive** (new; the re-review). With decision 15 a sign-in finishes when nothing
     was sent, and the record is withdrawn for good. A vault release with a bug in working out addresses would then
     withdraw every true record it met, with only a rate alert. Recommended: yes: over a threshold the API holds new
-    withdrawals as `disputed` (not final), sets the environment's off switch and raises a critical alert; staff
+    withdrawals as `disputed` (not final), switches the environment off and raises a critical alert; staff
     resolve the disputed rows either way by the playbook ([Withdrawals held](#withdrawals-held-when-too-many-arrive)).
     The cost: some honest withdrawals wait for a person during an incident, with nothing shown meanwhile.
     **2026-12-08, later:** the mechanism is refined by D986 ([Withdrawals held](#withdrawals-held-when-too-many-arrive)).

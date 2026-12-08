@@ -55,7 +55,7 @@ const VECTORS_FILE = new URL('vectors/wallet-fingerprint-v1.json', import.meta.u
  * The vector file's SHA-256. A change here is a change of the layout the contract, the API and the vault share: it
  * needs a new text version ("…/v2"), not an edit of v1, once anything has been written on chain.
  */
-const VECTORS_SHA256 = '5d38adbbebc3986dcdb0b39e1d41ce2744cb21e67f720937ea8264c5ec49fb29';
+const VECTORS_SHA256 = 'ed33f8417ee8e708c3d49d617d33d5f137bcf6806c15f1c339d497c0f2d26830';
 
 interface EntryVectorInput {
   signer: string;
@@ -370,6 +370,25 @@ describe('the write', () => {
     ];
     for (const c of changed) expect(verifyWalletFingerprintWrite(SESSION_PK, c, sig)).toBe(false);
     expect(verifyWalletFingerprintWrite(SESSION_PK, input, sig)).toBe(true);
+  });
+
+  it('refuses an all-zero entry, alone or beside valid ones, as the contract does', () => {
+    const three = writeInput(V.writes.three.input);
+    const zeroEntry = new Uint8Array(32);
+    const cases: WalletFingerprintWriteInput[] = [
+      { ...three, entries: [{ chain: 'evm', entry: zeroEntry }] },
+      { ...three, entries: [three.entries[0]!, { chain: 'evm', entry: zeroEntry }] },
+      { ...three, entries: [three.entries[0]!, three.entries[1]!, { chain: 'near', entry: zeroEntry }] },
+    ];
+    for (const c of cases) {
+      expect(() => walletFingerprintWritePayload(c)).toThrow("An entry can't be all zeros");
+      expect(verifyWalletFingerprintWrite(SESSION_PK, c, fromHex(V.writes.three.signature_hex))).toBe(false);
+    }
+    expect(V.refused_writes.filter((w) => w.input.entries.some((e) => /^(?:00){32}$/u.test(e.entry_hex))).map((w) => w.input.entries.map((e) => e.chain))).toEqual([['evm'], ['stellar', 'evm']]);
+    // One non-zero byte is enough.
+    const one = Uint8Array.from(zeroEntry);
+    one[31] = 1;
+    expect(() => walletFingerprintWritePayload({ ...three, entries: [{ chain: 'evm', entry: one }] })).not.toThrow();
   });
 
   it('refuses another key, a counter other than 0, and malformed keys or signatures', () => {

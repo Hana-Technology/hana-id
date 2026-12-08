@@ -190,8 +190,8 @@ export function walletFingerprint(i: WalletFingerprintInput): Bytes {
 }
 
 /**
- * The write payload (layout in the header). Throws on a malformed input, 0 or more than 3 entries, a repeated chain, or
- * entries out of the fixed list's order.
+ * The write payload (layout in the header). Throws on a malformed input, 0 or more than 3 entries, a repeated chain,
+ * entries out of the fixed list's order, or an all-zero entry (as the contract refuses it).
  */
 export function walletFingerprintWritePayload(i: WalletFingerprintWriteInput): Bytes {
   checkHeader(i);
@@ -207,6 +207,8 @@ export function walletFingerprintWritePayload(i: WalletFingerprintWriteInput): B
     if (at < previous) throw new Error('Entries must be in the order stellar, evm, near');
     previous = at;
     if (!(e.entry instanceof Uint8Array) || e.entry.length !== FINGERPRINT_ENTRY_BYTES) throw new Error(`An entry must be ${FINGERPRINT_ENTRY_BYTES} bytes`);
+    // As the contract (PR 244): an all-zero entry is a default value, never a SHA-256 anyone computed.
+    if (e.entry.every((b) => b === 0)) throw new Error("An entry can't be all zeros");
     parts.push(borshString(e.chain), toBytes(e.entry));
   }
   return concatBytes(

@@ -1,6 +1,13 @@
-# Instant sign-in spec (draft: direction B chosen, design awaiting the Tech Lead's approval)
+# Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-08 (branch `docs/instant-signin-b-design`, third version, docs only, not merged: revised after
+Last verified: 2026-12-08 (branch `docs/instant-signin-b-design`, fourth version, docs only, not merged: the Tech
+Lead's answers of the evening recorded (design approved; 15, 13, 17, 19, 5, 6 and 3 as recommended; 16 built as a
+staff switch per environment, off by default; 2 reversed: the sign-in window shows shortened addresses; Home unchanged
+and a window-only mismatch counted as "nothing sent", both confirmed by them); the partner-facing "not yet verified"
+design (each address's status, a shortened form, a type that is not a string); the consoles left as they are; the
+entry's text gains a 0x00 terminator (the coordinator's change after PR 242's review); strings well formed; the
+contract's refused-signature vectors; the estimate 38 to 48 days);
+2026-12-08 (the same branch, third version: revised after
 the re-review of `271153a5` (points 1 to 7 checked against the code on `next` @ `bd5c7796`: `get_session_opened`, the
 `disputed` state and decision 19, the per-identity lookup budget, the pin's scope and clearing, three
 contradictions, the salt secret, the view's finality, the window in words only); the estimate 35 to 44 days);
@@ -15,11 +22,11 @@ Lead does" and the decisions table rewritten). The parts written on 2026-12-08 w
 `next` @ `bd5c7796`. The older parts were read on `origin/next` @ `39678870`, and their line numbers are as of that
 commit (for example the vault's `chain` step, `login.ts:1040` there, is `login.ts:1152` now).
 
-**Status: DRAFT. Direction B was chosen by the Tech Lead on 2026-12-08 (D982). This design awaits their approval.
-Nothing is built. No code is written from this file until the Tech Lead has approved the design and answered the
-decisions marked "before any code" in [Decisions for the Tech Lead](#decisions-for-the-tech-lead).** Answered on
-2026-12-08: decisions 10 (its own upgrade), 8, 11, 12 and 1. Still blocking any code: decision 0 (approve the design,
-as revised after the independent security review of PR 240) and decision 16.
+**Status: APPROVED, building piece by piece.** Direction B was chosen by the Tech Lead on 2026-12-08 (D982), and the
+design, as revised after the security review and the re-review of PR 240, was **approved by the Tech Lead on the
+evening of 2026-12-08** ("yes approve decisions 0"), with their answers to every decision that blocked code. Each piece
+of the [build plan](#build-plan) is a PR reviewed on its own; piece 1 (`packages/core`) is under way (PR 242). What is
+still open is in [Decisions for the Tech Lead](#decisions-for-the-tech-lead): nothing in it blocks the code.
 
 **What the Tech Lead's "yes" covered, and what it did not.** On 2026-12-08, after the measurements below, the main
 session asked: "Shall I build option B (show read-only addresses early) on a branch for your review?" The Tech Lead
@@ -29,11 +36,13 @@ about 4 to 6 weeks of work (this file's estimate then, for A's pieces; for B it 
 [build plan](#build-plan)). So this file records the yes as: **direction B chosen; the design to be approved by the
 Tech Lead before any code; the scope, the timing and the open decisions put to them here.** The yes is not yet an
 approval of this design, of reversing D967 item 5's display-only rule, or of a contract change. Those are asked
-below.
+below. *(2026-12-08, evening: all three were then approved by the Tech Lead with decision 0.)*
 
 **B, in plain words.** When a returning user signs in on a partner's site that has asked for it, the partner's page
 gets the wallet's addresses about 2.75 seconds after Google answers instead of about 9.9 seconds, marked "not yet
-confirmed" and for reading only: showing balances, a greeting. Copying an address, showing it as a deposit address
+confirmed" and for reading only: showing balances, a greeting. Journear's own sign-in window meanwhile shows the
+addresses shortened (`0x3623…fe72`), marked as still loading, with no way to copy them (decision 2, as the Tech Lead
+chose). Copying an address, showing it as a deposit address
 and signing still wait for the wallet's key, as today. When the key arrives the page is told "confirmed", or, if the
 key disagrees, "throw these away", and the sign-in ends. The addresses are proven before they are sent: a fingerprint
 of them, recorded once in the `hana-signer` contract and read through two NEAR providers, must match. The design is in
@@ -126,10 +135,28 @@ same branches as the code, not now.
 
 Rewritten on 2026-12-08 for direction B, and again the same day after the independent security review of PR 240 and
 the Tech Lead's answers. Each question in a sentence or two, with one recommendation and its reason; the longer reasons
-are under the same number in [The decisions and their reasons](#the-decisions-and-their-reasons). **"Before any code"**
-means no code of B is written until it is answered. The others are needed only before the piece named.
+are under the same number in [The decisions and their reasons](#the-decisions-and-their-reasons). Updated again on
+the evening of 2026-12-08 with the Tech Lead's approval and answers: **nothing open blocks code.**
 
-**Answered by the Tech Lead on 2026-12-08** ("yes agreed with recommendations", D982):
+**Answered by the Tech Lead on 2026-12-08, evening** ("yes approve decisions 0"; D982):
+
+| # | The question | Answer |
+|---|---|---|
+| 0 | Approve B as designed, as revised after the security review and the re-review | **Approved.** D967 item 5's display-only rule is reversed for partner pages that opt in; every other D967 rule is kept |
+| 16 | A member's sign-in gets early addresses only where this browser already opened that wallet on the same site | **Built as a switch per environment that staff control, off by default on sandbox and production.** Off: a member's sign-in gets early addresses like any other. On: the pin rule applies. The pin clearing and the alerts stay in both cases. The Tech Lead's reason: two NEAR providers lying together is rare ("I think we're overthinking it"). What off means: [Threat model additions for B](#threat-model-additions-for-b), B2 |
+| 2 | What Journear's own sign-in window shows during the wait | **Reversed from the recommendation: shortened addresses** (`0x3623…fe72`), not selectable, no copy, marked as still loading, replaced when the key confirms. The Tech Lead's reason: a user who can't obtain the full address can't send money to a poisoned one. The counter-argument (a look-alike matching both ends) is known and accepted for a wait of about 6 seconds. [What the sign-in window shows meanwhile](#what-the-sign-in-window-shows-meanwhile-decision-2) |
+| 15 | When the key disagrees with the early record | **As recommended**: sent to a page, `discard` and end the sign-in; nothing sent, finish at once and withdraw in the background. **Confirmed by the Tech Lead:** a mismatch where only Journear's own window showed shortened addresses counts as nothing sent |
+| 13 | Two wait messages for every partner on the new SDK | **As recommended** |
+| 17 | One switch for a whole environment | **As recommended** |
+| 19 | Withdrawals held as "disputed" when too many arrive | **As recommended** |
+| 5 | Salts rebuildable from a secret the API holds | **As recommended** |
+| 6 | Salts for partners with their own Google client | **As recommended: allow** |
+| 3 | No staff command restores a withdrawn record | **As recommended** |
+| — | Passport Home: shortened addresses there too? | **No: confirmed by the Tech Lead.** Home stays as it is (D967 item 6, deployed: no shortened form of an address the key hasn't confirmed). The sign-in window and Home follow different rules on purpose |
+| — | The display rule in a partner's own app, and the consoles | **Confirmed by the Tech Lead:** in a partner's own app, where its users are, an unconfirmed address is shown as unconfirmed, shortened, with no copy and never as a deposit address until confirmed ([What "not yet confirmed" obliges](#what-not-yet-confirmed-obliges-a-partner-to-do)). The partner console and the admin console are not changed by B |
+| — | A partner's app must be told that an early address is not yet verified (a new requirement of the Tech Lead's) | Designed in [The event](#the-event): each address carries `status: 'unconfirmed'` and a ready-made shortened form, and its type is not a string |
+
+**Answered earlier on 2026-12-08** ("yes agreed with recommendations"):
 
 | # | The question | Answer |
 |---|---|---|
@@ -139,29 +166,23 @@ means no code of B is written until it is answered. The others are needed only b
 | 12 | Opt-in in two layers (staff switch per app, page setting in the SDK)? | **Yes** |
 | 1 | One fingerprint per chain, written once and never changed? | **Yes** |
 
-**Still open:**
+**Still open** (none blocks code):
 
 | # | The question | Recommended | Why | Needed |
 |---|---|---|---|---|
-| 0 | Approve B as designed in [Option B: the design](#option-b-the-design), as revised after the security review, which reverses D967 item 5's "display only" rule for partner pages that opt in? | Approve | The review's four must-fix findings are changed in the design ([What the review of PR 240 changed](#what-the-review-of-pr-240-changed)); every other D967 rule is kept: nothing before the linked-wallet notice, the key still confirms, copying and signing still wait | **Before any code** |
-| 16 | A sign-in through a sign-in method that was added to someone's wallet later (a "member") gets early addresses only where this browser has already opened that wallet on the same partner site; otherwise, and always in a private window, words only (new, review finding 3) | Yes | Otherwise two NEAR providers lying together could put another real wallet's addresses in a partner's page; the cost is words only at a member's first sign-in in each browser on each site | **Before any code** |
-| 15 | When the key disagrees with the early record (replaces decision 4): if addresses were sent to a page, throw them away, end the sign-in and alert; if nothing was sent, finish the sign-in at once with the right addresses, and withdraw the record and alert in the background? | Yes, that split | Ending a sign-in is needed only when a page had a wrong address; otherwise the user did nothing wrong and the key is right | Before the vault piece |
-| 17 | One switch that turns early addresses off for a whole environment at once (every lookup says "nothing known"), beside the per-app switch and a playbook that un-confirms every record (new, review finding 6)? | Yes | A fast way to stop it everywhere, without a deploy, if anything looks wrong | Before the API piece |
-| 19 | If an unusual number of "this record is wrong" reports arrive in an hour, hold them as "disputed" instead of deleting the records for good, and switch early addresses off for the whole environment until staff look (new, re-review)? | Yes | A faulty release could otherwise erase every true record quietly, and only a contract upgrade brings them back | Before the API piece |
-| 2 | What Journear's own sign-in window shows during the wait: words only, or also short addresses? | Words only ("Loading your wallet") | Same rule as Passport Home (no short forms of an unconfirmed address); the partner's page has the addresses under B anyway | Before the vault piece |
-| 5 | If the database loses a wallet's record, accept slow sign-ins for that wallet until a contract upgrade, or make the record rebuildable from a secret the API holds? | Rebuildable, with that secret kept like the directory's own key | Otherwise any restore, deletion or accident costs wallets the early display until the next upgrade. The cost, said plainly: a leak of that secret lets someone match Google accounts to addresses for every user, with proof on the public chain | Before the API piece |
-| 6 | A partner that runs its own Google client could get its users' salts from the lookup. Allow it? | Allow | Such a partner can already work out its users' wallet keys (`security.md`, the partner's row), which is far more than a salt | Before the API piece |
-| 3 | After a mismatch, no staff command brings a chain's early display back; only a contract upgrade does. Agree? | Agree | Staff can't tell which address is true, so a restore would be a guess | Before the API piece |
-| 13 | Also give every partner on the new SDK two wait messages with no address ("wallet found", "creating your wallet")? | Yes | About a day of work; lets partners that don't opt in word their wait | Before the vault piece |
-| 18 | In production, the second NEAR provider would learn at every sign-in which Google account is signing in to which app, from the user's IP address (new, review finding 8). Accept, with a provider whose privacy terms allow it, or limit the early check? | Decide when choosing production's providers; on testnet it is accepted with decision 8 | It is a privacy question about a named company, best answered with its terms in hand | Before B is switched on in production |
-| 14 | The partner terms clause for unconfirmed addresses | Draft in [Partner docs and terms](#partner-docs-and-terms); the Tech Lead approves the wording | Journear can't enforce what a page does with an address, so the rule must be in the partner's agreement | Before switching it on for any partner other than Journear's own demos |
+| 18 | In production, the second NEAR provider would learn at every sign-in which Google account is signing in to which app, from the user's IP address (review finding 8). Accept, with a provider whose privacy terms allow it, or limit the early check? | Decide when choosing production's providers; on testnet it is accepted with decision 8 | A privacy question about a named company, best answered with its terms in hand. **With decision 16's switch off it also carries more weight:** the written confirmation that a different company runs the second provider is then what stands between two lying providers and a wrong linked wallet's addresses in a partner's app | Before B is switched on in production |
+| 14 | The partner terms clause for unconfirmed addresses | Draft in [Partner docs and terms](#partner-docs-and-terms); the Tech Lead approves the wording | Journear can't enforce what a partner's app does with an address, so the rule must be in the partner's agreement | Before switching it on for any partner other than Journear's own demos |
 | 9 | Send the three questions in Appendix A to NEAR's MPC team? | Yes, any time | Their answers decide whether a later, provider-free proof is possible; B doesn't wait for them | Not blocking |
 
 **Design choices made, not asked** (after the re-review of PR 240): the confirm route reads when a session was opened
 from a new contract view, `get_session_opened`, added in B's own upgrade, rather than from the API's own records
 ([Contract changes](#contract-changes-contractshana-signer)); the fingerprint view is read at optimistic finality,
 like the vault's other views; the vault deletes a member's pin after "I didn't do this" or a link removal in its
-notice.
+notice. After the Tech Lead's answers of the evening: the window is sent only the already-shortened forms, never a
+full unconfirmed address; it shows them only from records a key has confirmed (decision 11's rule), for every app,
+whether or not the partner's page opted in; and the vault's element in the partner's page keeps fixed words only,
+because its words reach the partner's page ([What the sign-in window shows](#what-the-sign-in-window-shows-meanwhile-decision-2)).
+The coordinator's change after PR 242's review: the entry's text gains a 0x00 terminator ([The fingerprint](#the-fingerprint)).
 
 No longer asked: 4 (replaced by 15); 7 (bring the passkey contract to sandbox-dev early: it mattered only for route
 (i), and route (ii) was chosen).
@@ -180,6 +201,7 @@ kept under B).
 - [What the review changed](#what-the-review-changed)
 - [What the review of PR 240 changed](#what-the-review-of-pr-240-changed)
 - [What the re-review changed](#what-the-re-review-changed)
+- [The Tech Lead's answers of 2026-12-08 (evening), and what they change](#the-tech-leads-answers-of-2026-12-08-evening-and-what-they-change)
 - [How to read the claims](#how-to-read-the-claims)
 - [What D967 decided, and what the design found](#what-d967-decided-and-what-the-design-found)
 - [Goals and non-goals](#goals-and-non-goals)
@@ -216,8 +238,9 @@ kept under B).
 and direction B is chosen: B is this machinery plus the partner page's event, in [Option B: the
 design](#option-b-the-design). Measured on 2026-12-08, a full sign-in takes about 9.9 s from Google's token, not 7 s,
 and nothing can show before about 2.75 s after it, not "about a second"
-([the measurements](#the-measurements-behind-the-choice-2026-12-08)). Under B the sign-in window shows words only
-(decision 2), and the partner's page receives the checked addresses if it opted in.)*
+([the measurements](#the-measurements-behind-the-choice-2026-12-08)). Under B the sign-in window shows shortened
+addresses marked as still loading (decision 2, as the Tech Lead chose on 2026-12-08, evening), and the partner's page
+receives the checked addresses if it opted in.)*
 
 A full sign-in takes about 7 seconds because the wallet's key is derived through NEAR's MPC every time. The key can't
 be made faster. What can be shown sooner is **which wallet this is**: its addresses. A wallet path's addresses never
@@ -332,6 +355,38 @@ generation and derivation version 0 never accepted, the generation the contract'
 ([Versioning](#the-fingerprint)); piece 1's place in `@hana-id/core/wallet-fingerprint` and the domain text's scan test.
 
 The build grew by about 3 to 4 more working days ([Build plan](#build-plan)).
+
+## The Tech Lead's answers of 2026-12-08 (evening), and what they change
+
+The design is **approved** (decision 0). Decisions 15, 13, 17, 19, 5, 6 and 3 are agreed as recommended. Two answers
+differ from the recommendation, and one requirement is new:
+
+| What the Tech Lead decided | What changes in the design |
+|---|---|
+| **16: a staff switch per environment, off by default** on sandbox and production ("two NEAR providers lying together is rare; I think we're overthinking it") | Condition 6 applies only while the switch is on; the lookup's answer carries it; a staff command sets it. The pin clearing and the alerts stay either way. With it off, two lying providers can put another genuine wallet's addresses in a partner's app for a member's sign-in: that protection now rests on the providers being run separately, so decision 18's written confirmation matters more before production. Staff switch it on per environment if the providers look doubtful ([B2](#threat-model-additions-for-b), [Off switches](#off-switches)) |
+| **2: shortened addresses in Journear's sign-in window**, not copyable or selectable, marked as still loading, replaced when the key confirms (reversing the recommendation of words only) | The window is sent only the shortened strings; lengths per chain, accessibility and leak tests are set; the lines come only from `confirmed` records, under the one rule. The look-alike argument is known and accepted for a wait of about 6 seconds. **Confirmed by the Tech Lead the same evening:** Passport Home keeps its rule (D967 item 6), so the two differ on purpose ([What the window shows](#what-each-surface-shows-and-when)) |
+| **15, and a window-only mismatch** (confirmed by the Tech Lead) | Counts as nothing sent: the sign-in finishes with the key's addresses, which replace the window's lines; withdrawn or `disputed`; staff alerted with `shownInWindow: true` ([A mismatch under B](#a-mismatch-under-b)) |
+| **New: a partner's app must be told an early address is not yet verified** | Each address is an `UnconfirmedAddress` object with `status: 'unconfirmed'`, a `display` form and `readOnlyAddress`; not a string, so it can't be passed where an address is expected; its `toString()` and `toJSON()` give only the shortened form. Docs and the terms clause: until confirmed, shortened, no copy, never a deposit address. The app still receives the full address; that rule is in the terms, not enforced ([The event](#the-event)) |
+| **The consoles: left as they are** (confirmed by the Tech Lead) | The partner console and the admin console get nothing from B (the earlier "console shows the setting" is dropped). The display rule is for the partner's own app, where its users are |
+
+Also on 2026-12-08, from PR 242's review (piece 1), decided by the coordinator, not the Tech Lead: the entry's text
+gains a **0x00 terminator**; every string must be well formed (lone surrogates refused); the vectors carry a
+`refused_signatures` block for the contract; and how strict the TypeScript signature check is against NEAR's
+`env::ed25519_verify` stays **open until piece 2's tests pin it** ([The fingerprint](#the-fingerprint)).
+
+**Where these answers press on the reviews' safeguards**, said plainly:
+
+- Decision 16 off reopens the review's finding 3 (rated high/medium) by choice, for member sign-ins, in every
+  environment until staff switch it on. On testnet, where dRPC's operator is not yet confirmed in writing, the
+  protection rests on an unconfirmed independence; there are no real funds there.
+- Decision 2 makes the window a second place where a wrong record's look-alike could appear. Taking its lines only
+  from `confirmed` records keeps the review's finding 1 protection in force for the window too; with decision 16 off,
+  B2 (c) reaches the window as well as an opted-in page.
+- The window's lines appear for every app, opted in or not (a design choice: the window is Journear's own page and
+  nothing in it reaches the partner). So B's display reaches every user of the environment from its first deploy,
+  not only opted-in apps; the environment's switch turns it off everywhere at once.
+
+The build grew by about 3 to 4 working days ([Build plan](#build-plan)).
 
 ## How to read the claims
 
@@ -543,7 +598,8 @@ One entry per chain. All bytes are fixed here so that the contract, the API and 
 build pins them in shared test vectors.
 
 ```
-entry = SHA-256( "hana-id/wallet-fingerprint/v1"            29 ASCII bytes, no length prefix, no terminator
+entry = SHA-256( "hana-id/wallet-fingerprint/v1"            29 ASCII bytes, no length prefix
+               ‖ 0x00                                       1 byte: the text's terminator (2026-12-08)
                ‖ salt                                       32 bytes
                ‖ borsh(signer)                              the hana-signer account id
                ‖ borsh(path)                                scope#provider#sub#key_index, as the session stores it
@@ -554,11 +610,14 @@ entry = SHA-256( "hana-id/wallet-fingerprint/v1"            29 ASCII bytes, no l
 ```
 
 `borsh(s)` is the byte length as 4 little-endian bytes, then the UTF-8 bytes, as everywhere else in the contract
-and in `wallet-record.ts`.
+and in `wallet-record.ts`. **Every string must be well formed** (from PR 242's review): in TypeScript a string with a
+lone surrogate (half of a UTF-16 pair) is refused, not encoded with a replacement character, so the two sides can
+never hash different bytes for one string; Rust's `String` can't hold one, so the contract's JSON decoding refuses
+it on its side.
 
 | Part | Why it is there |
 |---|---|
-| The text | Separates this hash from every other in the system. A changed layout gets `…/v2` |
+| The text and its 0x00 | Separates this hash from every other in the system. A changed layout gets `…/v2`. The 0x00 ends the text, so no other text in the system can be the start of an entry's input by extending it (added on 2026-12-08 by the coordinator after PR 242's review; no other domain text contains a 0x00, so none can run on past it) |
 | `salt` | 32 bytes, one per entry, made by the API. Without it anyone could test "is this address the wallet of that Google account" against every address on a chain, because the path is public. With it the entry says nothing to a reader of the chain |
 | `signer` | The deployment. An entry can't be carried to another deployment, as no nonce can |
 | `path` | The wallet. For a linked sign-in it is the account root's path, the one the session stores |
@@ -598,16 +657,28 @@ what refuses.
 **Where piece 1 lives** (built on `feat/instant-signin-core`, PR 242). The builders, constants and checks are in
 `packages/core/src/wallet-fingerprint/`, exported only through the repo-only subpath `@hana-id/core/wallet-fingerprint`,
 not from `layouts.ts` as [What changes where](#what-changes-where) first said, so they stay out of the published SDK
-bundle until something there uses them. **The entry's domain text, `hana-id/wallet-fingerprint/v1`, is hashed with no
-length prefix and no terminator**; what keeps another hash in the system from sharing an entry's first bytes is a scan
-test that no other domain text or prefix in the code starts with it or extends it (in `wallet-fingerprint.test.ts`).
-A new domain text elsewhere must keep that test passing.
+bundle until something there uses them. **The entry's domain text, `hana-id/wallet-fingerprint/v1`, is followed by a
+0x00 terminator** (changed on 2026-12-08 by the coordinator after PR 242's review: the first layout had none, and only
+a scan test kept other texts from extending it; piece 1 is being changed to match). The scan test stays as a second
+guard: no other domain text or prefix in the code starts with the entry's text or the write's prefix, or extends
+them (`wallet-fingerprint.test.ts`). A new domain text elsewhere must keep it passing.
+
+**The signature check, TypeScript against the contract** (open until piece 2). The vectors are signed and checked in
+TypeScript; the contract checks with NEAR's `env::ed25519_verify`. How strict each is (a non-canonical `S`, a
+small-order public key) is not yet pinned. Piece 2's tests run every vector, including the
+refused ones below, through `env::ed25519_verify` and fix the answer; until then no code may rely on the two agreeing
+about a signature the vectors don't cover.
 
 **Test vectors** (`packages/core/test/vectors/wallet-fingerprint-v1.json`, to be written; its SHA-256 pinned in a
 test): the entry for each chain with fixed inputs; the signed payload and message of
 [the write](#what-authorises-a-write); and the inputs that must give different entries (one byte of the salt, the
 signer, the path, each number, the chain, the address; an EVM address in lowercase, which is not canonical and must
-be refused, not hashed). Generated independently in Rust and TypeScript.
+be refused, not hashed; a string with a lone surrogate, refused); and a **`refused_signatures` block** for the
+contract (written by piece 1, PR 242): the same payload signed at counter 1 (what `derive_key` would take), a
+create proof's signature at counter 0, the right message signed by another key, a non-canonical `S` (`S + L`), and a
+small-order public key with the trivial signature. The first three are refused by both sides; the last two are
+refused by the TypeScript check and marked "to be pinned by piece 2" for the contract. Generated independently
+in Rust and TypeScript.
 
 ## What authorises a write
 
@@ -843,6 +914,7 @@ Which states each reader takes:
 | Reader | States |
 |---|---|
 | The lookup, for the sign-in window's words and `wallet_found` | `on_chain`, `confirmed` |
+| The lookup, for the sign-in window's shortened lines (decision 2, as the Tech Lead chose) | `confirmed` only |
 | The lookup's answer, for an opted-in partner page | `confirmed` only (the vault reads each chain's state from the answer) |
 | Home's list (a checked address before opening, only if ever decided) | `on_chain`, `confirmed` |
 | The write, deciding whether to write | a chain with no row in `on_chain`, `confirmed` or `disputed` (and none `refused` or `withdrawn`) |
@@ -999,7 +1071,9 @@ The API, in order, cheapest first:
    `on_chain` or `confirmed`, each answered with its state ([Record states](#record-states)). In an environment whose
    off switch is set, every lookup answers `{known: false}` ([Off switches](#off-switches)).
 
-Answer: `{known: true, path, generation, entries: [{chain, address, salt, state}]}` or `{known: false}`. After step 5
+Answer: `{known: true, path, generation, entries: [{chain, address, salt, state}], memberPinRule}` or
+`{known: false}`. `memberPinRule` is the environment's decision-16 switch (a boolean, off by default), read by the
+vault for condition 6. After step 5
 every "no" is the same `{known: false}`, with no reason.
 
 What a caller can learn:
@@ -1203,7 +1277,7 @@ Home**:
    `apps/api/src/directory/record.ts`, the vault gate]. A wallet's entries are written by a sign-in through one of
    its apps.
 
-**What Home's decision means for the sign-in window.** *(2026-12-08: under B the window shows words only, decision 2; the rest of this paragraph is the reasoning of 2026-12-04.)* Option A as first designed here showed short forms (6 and 4
+**What Home's decision means for the sign-in window.** *(2026-12-08, evening: the Tech Lead chose shortened addresses in the window, decision 2, knowing this reasoning, and confirmed that Home keeps its rule; the rest of this paragraph is the reasoning of 2026-12-04.)* Option A as first designed here showed short forms (6 and 4
 characters) in the sign-in window. They are checked, not taken on the database's word, and they are compared with the
 key within seconds. But the reason given, with the recommendation the Tech Lead agreed to, for hiding short forms in
 Home is about short forms as such, and it reaches this design too: whoever can make the check pass for a wrong address
@@ -1219,9 +1293,9 @@ sign-ins of one account on sandbox-dev's demo: about 4.7 s of reads before `POST
 mostly waiting for the slow second NEAR provider, now being replaced), then 7.5 s for the call itself, of which the
 server waited 5.9 s for NEAR and the MPC.] [Measured again later on 2026-12-08, after D979 and D980: 9.88 s from
 the token to the addresses; the `chain` step an estimated 2.7 s after the token; under B, the partner's page about 2.75
-s after the token ([the measurements](#the-measurements-behind-the-choice-2026-12-08)). Under B the window shows words
-only (decision 2) and an opted-in page gets `unconfirmedAddresses` in the second row ([Option B: the
-design](#option-b-the-design)).]
+s after the token ([the measurements](#the-measurements-behind-the-choice-2026-12-08)). Under B the window shows
+shortened addresses marked as still loading (decision 2, the Tech Lead's choice of 2026-12-08) and an opted-in page
+gets `unconfirmedAddresses` in the second row ([Option B: the design](#option-b-the-design)).]
 
 In an environment with an email issuer (sandbox-dev, and any environment that offers email sign-in), which is the
 normal case:
@@ -1229,28 +1303,58 @@ normal case:
 | When | The sign-in window (Journear's own page) | The partner's page (SDK) |
 |---|---|---|
 | 0 s | "Finishing sign-in…", as today | `loginProgress: token`, as today |
-| The real sign-in reaches `chain`, and the check has a result for the same path (≈ 0.5–1.5 s) [estimate; to measure. 2026-12-08 (D977): the stages measured that day put this roughly 6.6 s after the token with a fast second provider, an estimated 3 to 4 s once the slow read is gone. 2026-12-08, later: an estimated 2.75 s after the token] | **A returning wallet:** "Loading your wallet", **no address characters** (decision 2; rewritten after the re-review of PR 240: A's first design showed short addresses here). **A first sign-in:** "Creating your wallet". No result, or another path: "Finishing sign-in…" stays | `loginProgress: chain`, as today. SDK 0.6.0 and later: then `wallet_found` or `wallet_new`. Under B, an opted-in page also gets `unconfirmedAddresses` here ([Option B: the design](#the-event)). **Every other surface: no address, and no part of one.** Older SDKs: nothing new |
+| The real sign-in reaches `chain`, and the check has a result for the same path (≈ 0.5–1.5 s) [estimate; to measure. 2026-12-08 (D977): the stages measured that day put this roughly 6.6 s after the token with a fast second provider, an estimated 3 to 4 s once the slow read is gone. 2026-12-08, later: an estimated 2.75 s after the token] | **A returning wallet:** "Loading your wallet" and, for each chain whose record a key has confirmed, its **shortened address** (`0x3623…fe72`), marked "still loading", not selectable, no copy (decision 2, the Tech Lead's choice of 2026-12-08). A chain whose record is not yet confirmed: no address. **A first sign-in:** "Creating your wallet". No result, or another path: "Finishing sign-in…" stays | `loginProgress: chain`, as today. SDK 0.6.0 and later: then `wallet_found` or `wallet_new`. Under B, an opted-in page also gets `unconfirmedAddresses` here ([Option B: the design](#the-event)). **Every other surface: no address, and no part of one.** Older SDKs: nothing new |
 | until the key arrives (≈ 7 s; 2026-12-08: about 9.9 s after the token) | the same | status `logging_in`; no address anywhere |
-| the key confirms | the vault's last word; the window closes, as today | `loginProgress: done`, `accountsChanged`, `login()` resolves with the addresses: today's |
-| the key disagrees | the failure message | `login()` rejects, `wallet_check_failed` |
+| the key confirms | the shortened forms of the key's own addresses replace the ones shown, without the "still loading" mark; then the vault's last word; the window closes, as today | `loginProgress: done`, `accountsChanged`, `login()` resolves with the addresses: today's |
+| the key disagrees | where a page had the addresses, the failure message; where only this window showed them, the key's own addresses replace them and the sign-in finishes (decision 15, confirmed by the Tech Lead) | `login()` rejects, `wallet_check_failed` |
 
 **How the window learns it.** Through the follow-up channel that already carries the vault's notices to the window
 during a sign-in (the linked-wallet notice, link banners, the last word), end-to-end encrypted between the two
-(`login.ts:476-480`). One new notice, sent best effort and needing no answer: `found` or `new`, **and nothing
-else: no address, no short form, no chain list**. The window never holds an address it hasn't been given by the key.
-How a notice that needs no answer sits among the numbered slots is to confirm at build [to confirm]. *(Rewritten on
-2026-12-08 after the re-review of PR 240; A's first design sent short forms.)*
+(`login.ts:476-480`). One new notice, sent best effort and needing no answer: `found` with a list of
+`{chain, short}`, or `new`. **The vault shortens the addresses itself and sends only the shortened strings**, never
+a full unconfirmed address, so the window can't leak what it never holds (its DOM, its messages, its memory). When
+the key confirms, a second notice carries the shortened forms of the key's own addresses with `confirmed`. How a
+notice that needs no answer sits among the numbered slots is to confirm at build [to confirm]. *(Rewritten on
+2026-12-08, evening, for the Tech Lead's decision 2.)*
 
-**What the window shows, as designed.** **Words only**: "Loading your wallet" for `found`, "Creating your wallet" for
-`new`; no address, short form or fragment in any text, attribute, accessible name or title (decision 2,
-recommended; the same rule as Passport Home, where a short form of an address the key hasn't confirmed is never shown,
-because a look-alike matching both ends is cheap to make). *(Rewritten on 2026-12-08 after the re-review of PR 240.
-A's first design showed short forms (the first 6 and last 4 characters) here; that text is withdrawn, and a builder
-must not follow it. If the Tech Lead ever chose short forms in decision 2, this paragraph would be written again.)*
+**What the window shows, as designed** (decision 2, the Tech Lead's choice of 2026-12-08, evening).
+
+- **The shortened form**, made by one shared function in `packages/core` (`shortAddress(chain, address)`), which the
+  SDK's ready-made form uses too, so the two never differ. The `…` is one character (U+2026):
+
+  | Chain | Kept | Example |
+  |---|---|---|
+  | EVM | `0x` and the next 4 characters, then the last 4 (EIP-55 letter case kept) | `0x3623…fE72` |
+  | Stellar | the first 5 characters (`G` and 4), then the last 4 | `GDQP2…7XKA` |
+  | NEAR (the 64-character implicit account) | the first 4, then the last 4 | `3f2a…9c01` |
+
+- **Marked as still loading**: a spinner and "still loading" beside each line, until the key confirms. Then the mark
+  goes, the lines show the key's own addresses (shortened the same way), and the window gives its last word and
+  closes as today. The window never shows a full address, before or after: the partner's app and Passport Home are
+  where a user reads one.
+- **No copy**: not a link, no copy button, `user-select: none`, `-webkit-touch-callout: none`, and a `copy` and
+  `contextmenu` handler that cancels on those lines. Even a forced selection holds only the shortened text.
+- **For a screen reader**: the list has `aria-busy="true"` until confirmed, and a polite live region says "Loading
+  your wallet" once. Each line's accessible name spells the parts out so the dots aren't skipped: "Ethereum address
+  starting 0x3623, ending fE72, still loading"; after confirmation, "…, confirmed".
+- **Where it comes from**: only from a record a key has already confirmed (the state `confirmed`, decision 11's rule,
+  so the review's finding 1 protects the window too), only under [the one rule](#one-rule-for-showing-anything) (the
+  `chain` step, no link, the same path, the linked-wallet notice first), with no mismatch mark in this browser, the
+  member pin rule when its switch is on (decision 16), and the environment's off switch not set. A chain with a record
+  only `on_chain` gets "Loading your wallet" with no line. It does **not** depend on the partner's opt-in, the app's
+  `earlyAddresses` setting or the SDK's version: the window is Journear's own page, and nothing in it reaches the
+  partner's page. *(A design choice made here; the environment's switch stops it for every app at once.)*
+- **Why the Tech Lead chose it**, and what was accepted: a user who can't obtain the full address can't send money to
+  a poisoned one. The earlier counter-argument, that a look-alike address matching the first and last characters is
+  cheap to make, so a shortened form can seem to confirm a wrong address, is **known and accepted** for a wait of
+  about 6 seconds, with the key comparing within seconds. **Passport Home keeps its rule** (D967 item 6: no shortened
+  form of an address the key hasn't confirmed), as the Tech Lead confirmed on 2026-12-08: the window and Home follow
+  different rules on purpose.
 
 **Where the window has closed** (an environment with no email issuer, or a sign-in that has no follow-up channel):
 the vault's existing element in the partner's page shows, as a notice that needs nothing from the user, **fixed
-words only: "Loading your wallet" or "Creating your wallet". No address, no short form, no fragment.** The words of
+words only: "Loading your wallet" or "Creating your wallet". No address, no short form, no fragment**, also after
+decision 2's reversal: this element sits in the partner's page, not Journear's window. The words of
 that element are sent to the partner's page as the `launcher` event's label (`vault.ts:752`, `client.ts:859`), so
 anything in them is something the partner's page has (review M3). Existing SDKs already place this element and
 report it as a non-clickable `launcher`, so it works with every SDK version.
@@ -1293,8 +1397,9 @@ at].
 ## Option B: the design
 
 Written on 2026-12-08 after the Tech Lead chose direction B (D982); **revised the same day after an independent
-security review of PR 240** ([What the review of PR 240 changed](#what-the-review-of-pr-240-changed)); **awaiting the
-Tech Lead's approval** (decision 0). It adds
+security review of PR 240** ([What the review of PR 240 changed](#what-the-review-of-pr-240-changed)) and the
+re-review; **approved by the Tech Lead on the evening of 2026-12-08** (decision 0), with decision 16 built as a
+switch and decision 2 reversed ([their answers](#the-tech-leads-answers-of-2026-12-08-evening-and-what-they-change)). It adds
 to everything above, which A and B share (the fingerprint, the write, the lookup, the early check, the one rule for
 showing, the mismatch path), and changes five things in it: what the partner's page may receive, what the sign-in
 window shows, which records may be sent (decision 11), which member sign-ins may send (decision 16), and what a
@@ -1342,18 +1447,50 @@ New port events, validated in `packages/core/src/protocol.ts` like every other (
 to an SDK of `UNCONFIRMED_SDK_MIN` (0.6.0) or later that has opted in on this port:
 
 ```
-unconfirmedAddresses     { attempt, addresses: { stellar?, evm?, near? } }
+unconfirmedAddresses     { attempt, addresses: { stellar?, evm?, near? } }     each value: the full address string
 unconfirmedAddressesEnd  { attempt, outcome: 'confirmed' | 'discard' }
 ```
 
 - `attempt`: 16 random bytes in hex, new for each sign-in, so a page can't mix up two sign-ins' messages.
-- `addresses`: only the chains whose fingerprint passed the check (one, two or three); each in its canonical form
-  (Stellar `G…`, EVM EIP-55, NEAR the 64-hex implicit account). Never an empty object: with no chain passing, nothing
-  is sent.
+- `addresses` (on the port): only the chains whose fingerprint passed the check (one, two or three); each in its
+  canonical form (Stellar `G…`, EVM EIP-55, NEAR the 64-hex implicit account). Never an empty object: with no chain
+  passing, nothing is sent.
+
+**What a partner's app is given: "not yet verified", said in the data and in the types** (the Tech Lead's
+requirement of 2026-12-08, evening). The SDK turns each port address into an object, and that object is what the app
+sees:
+
+```ts
+interface UnconfirmedAddress {
+  readonly chain: 'stellar' | 'evm' | 'near';
+  readonly status: 'unconfirmed';
+  readonly display: string;          // shortAddress(chain, address): '0x3623…fE72', the same as the sign-in window
+  readonly readOnlyAddress: string;  // the full address, for reading balances only
+  toString(): string;                // returns `display`, never the full address
+  toJSON(): { chain: string; status: 'unconfirmed'; display: string };  // no full address in JSON
+}
+type UnconfirmedAddresses = { stellar?: UnconfirmedAddress; evm?: UnconfirmedAddress; near?: UnconfirmedAddress };
+```
+
+- **Not a string, on purpose.** Today's confirmed addresses are plain strings (`hana.addresses`, `accountsChanged`,
+  `login()`'s result) and stay so; changing them would break every partner. A branded string (`string & {…}`) would
+  still pass wherever a string is expected, so it would not stop a mistake. An object does: passing an
+  `UnconfirmedAddress` where an address string is expected (a send form, `eth_sendTransaction`'s `from`, a deposit
+  screen) is a type error, and the full address is reached only by writing `.readOnlyAddress`, a name that says what
+  it is for. `toString()` and `toJSON()` give only the shortened form, so putting one into a template, a log line or
+  a request to the partner's server by accident carries no full address. The objects are frozen.
+- `status` is always `'unconfirmed'`; the end event says what became of them (`confirmed` or `discard`). After
+  `confirmed` the page uses the plain addresses of `login()` and `accountsChanged`; the SDK keeps no confirmed copy
+  of these objects.
+- **The partner's app still receives the full address** (`readOnlyAddress`): it needs it to read balances. What it
+  shows and offers is a rule in the partner's terms and docs ([What "not yet confirmed"
+  obliges](#what-not-yet-confirmed-obliges-a-partner-to-do)), not something the SDK or Journear can enforce.
 - The SDK emits them to the page as `hana.on('unconfirmedAddresses', ({ attempt, addresses }) => …)` and
   `hana.on('unconfirmedAddressesEnd', ({ attempt, outcome }) => …)`, and keeps the latest in
-  `hana.unconfirmedAddresses` (null outside the window between the two). The React bindings: `useHana()` gains
-  `unconfirmedAddresses`, beside and never inside `addresses`.
+  `hana.unconfirmedAddresses` (null outside the window between the two). **The React bindings**: `useHana()` gains
+  `unconfirmedAddresses` (the same objects), beside and never inside `addresses`. `packages/react` has no ready-made
+  components today (hooks and a provider only); if one that shows an address is added, it shows `display` with the
+  "still loading" mark and no copy until `confirmed`, and the full address only after.
 
 **When `unconfirmedAddresses` fires.** At the moment [the one rule](#one-rule-for-showing-anything) lets the early
 check's result through, and only if all of these hold:
@@ -1362,11 +1499,15 @@ check's result through, and only if all of these hold:
 2. the check is "found" with at least one chain (a first-ever sign-in sends nothing; the page gets `wallet_new` if it
    takes the stages of decision 13);
 3. every chain sent comes from a record in the state `confirmed` (decision 11, [below](#only-records-a-key-has-confirmed-decision-11));
-4. the port opted in, the app's setting is on, the SDK is 0.6.0 or later;
+4. the port opted in, the app's setting is on, the SDK is 0.6.0 or later (the sign-in window's shortened lines don't
+   need this one: [What the window shows](#what-each-surface-shows-and-when));
 5. no mismatch has happened on this page, and this browser has no mark against this wallet and chain
    ([A mismatch](#a-mismatch) steps 2 and 3);
-6. **for a sign-in that opens another identity's wallet (a member's), this device's pin already names that wallet's
-   root** (decision 16; review finding 3). The pin is written only after a derivation on that root passed its pairing
+6. **only while the environment's member pin switch is on** (decision 16, as the Tech Lead decided on 2026-12-08: a
+   staff setting per environment, **off by default** on sandbox and production; served in the lookup's answer as
+   `memberPinRule`): **for a sign-in that opens another identity's wallet (a member's), this device's pin already
+   names that wallet's root** (review finding 3). With the switch off, a member's sign-in gets early addresses as any
+   other sign-in does, and the rest of this item does not apply. The pin is written only after a derivation on that root passed its pairing
    check against the pinned network key (`login.ts` `writePin`, called after `decryptCkd`), so it proves this browser
    opened that wallet before **on this same partner site**: the pin lives in the vault frame's storage, which the
    browser keeps separately for each top-level site, and which a private window, or a browser that clears
@@ -1382,7 +1523,8 @@ only after `memberNotice` has been answered "That was me", or passed without ask
 sign-in that makes a link, or a Google sign-in that google-match turns into an email wallet, has a link attached:
 nothing is sent. A path that changes in the pinned-root check (`checkPin`) is decided before `chain`.
 
-**Why condition 6** (review finding 3, checked in the code). Both of the vault's NEAR providers answering together
+**Why condition 6** (review finding 3, checked in the code; with the switch off, this is the risk being accepted, see
+[B2](#threat-model-additions-for-b)). Both of the vault's NEAR providers answering together
 can say that the signed-in identity is an active member of another root R, for example a genuine wallet the attacker
 owns in the same scope. Then the vault's path is R's; the API's lookup reads the path through its first provider, the
 same as the vault's (`envs/sandbox-dev.json`, `rpc`), and finds R's genuine, `confirmed` fingerprints; the check
@@ -1422,7 +1564,8 @@ confirm in the code, piece 4, and pinned by a test).
 `vault.ts` `offerContinue`) and a second `login()` that aborts the first follow the same rules: the event only to an
 opted-in port, its `End` in every exit.
 
-**Clearing a pin** (added after the re-review). Signing out keeps pins today (`vault.ts` `dropRecordAt`: "what a
+**Clearing a pin** (added after the re-review; done whether decision 16's switch is on or off, so that switching it
+on later finds no stale pin). Signing out keeps pins today (`vault.ts` `dropRecordAt`: "what a
 logout … leaves is only the root pins"), and a pin naming a root the identity has since left stays until the next
 successful sign-in rewrites it. Under B the vault **deletes this identity's pin** when the user answers "I didn't do
 this" in the linked-wallet notice, and when a link removal starts from the vault's own notice (`MemberRemove`). A
@@ -1491,10 +1634,14 @@ What it buys and costs:
 
 ### What "not yet confirmed" obliges a partner to do
 
-Written into the partner docs and the terms clause (decision 14). In plain words:
+Written into the partner docs and the terms clause (decision 14). This applies **in the partner's own app**, where its
+users are (confirmed by the Tech Lead on 2026-12-08); Journear's partner console and admin console are not changed by
+B. In plain words:
 
 - **Use them only to read and to show**: balances, holdings, history, a greeting, a loading screen that looks like the
-  account. Show them as "loading" or "checking", never as final.
+  account. **Show the address shortened** (the ready-made `display`), marked as not yet verified ("checking",
+  "loading"), never as final.
+- **Offer no copy** of it, and never use it as a deposit or receive address, until `confirmed`.
 - **Do not**: offer to copy them; show them as a deposit or receive address, or in a QR code; pre-fill them as a
   destination; send them to your servers as the user's address of record; store them beyond the sign-in; start any
   signing or payment flow from them; treat the user as signed in.
@@ -1504,20 +1651,26 @@ Written into the partner docs and the terms clause (decision 14). In plain words
 - **If the user leaves or the sign-in fails**: the same as `discard` (the SDK emits it).
 
 The SDK's documentation comment on the event says the same in five lines, so a developer sees it where they write the
-code.
+code. **The app does receive the full address** (`readOnlyAddress`, needed to read balances): these are rules in the
+terms, not something the system can enforce; the types and the shortened `toString()` make the right use the easy one.
 
 ### What the sign-in window shows meanwhile (decision 2)
 
-**Words only.** From the moment the event is sent (or, for a page that hasn't opted in, at the same moment under the
-one rule), the sign-in window, which is still open in an environment with an email issuer, replaces "Finishing
-sign-in…" with "Loading your wallet", or "Creating your wallet" for a first-ever sign-in. No address, no short form, no
-fragment: Journear's own surfaces never vouch for an address the key hasn't confirmed, the same rule as Passport Home
-(D967 item 6). Where the window has already closed, the vault's element in the partner's page shows the same fixed
-words ([What each surface shows](#what-each-surface-shows-and-when)). The words are approved by the Tech Lead from
-screenshots (D961).
+**Shortened addresses, marked as still loading, with no copy** (the Tech Lead's choice of 2026-12-08, evening,
+reversing the recommendation of words only). From the moment the one rule lets the check's result through, the sign-in
+window, which is still open in an environment with an email issuer, replaces "Finishing sign-in…" with "Loading your
+wallet" and a shortened line per chain whose record a key has confirmed, or "Creating your wallet" for a first-ever
+sign-in. The exact form, what the window is sent, accessibility and where the lines come from are in [What the window
+shows, as designed](#what-each-surface-shows-and-when). The window is sent the shortened strings only.
 
-Because the window shows words only, the notice it receives carries no address characters either (the vault sends
-"found" or "new", nothing else).
+Passport Home is unchanged (D967 item 6; confirmed by the Tech Lead on 2026-12-08): the two follow different rules on
+purpose. Where the window has already closed, the vault's element in the partner's page shows fixed words only. The
+words are approved by the Tech Lead from screenshots (D961).
+
+**A mismatch after the window showed shortened addresses**, with nothing sent to a page, counts as "nothing was sent"
+under decision 15 (confirmed by the Tech Lead on 2026-12-08): the sign-in finishes with the key's addresses, which
+replace the shortened lines; the record is withdrawn (or held as `disputed`, decision 19) in the background; staff
+are alerted with `sentToPage: false, shownInWindow: true`.
 
 ### The early check reuses reads already in flight (D979, D980)
 
@@ -1559,10 +1712,12 @@ Revised after the security review of PR 240 (finding 4): what happens depends on
 - **Addresses were sent to the page:** [A mismatch](#a-mismatch) as written: the vault sends
   `unconfirmedAddressesEnd { outcome: 'discard' }` **before** `login()` rejects with `wallet_check_failed`; that
   chain's record is withdrawn; staff are alerted with `sentToPage: true`, so they can tell that partner.
-- **Nothing was sent** (the page didn't opt in, the record wasn't `confirmed`, a member without a pin, or the window
-  showed words only): **the sign-in finishes** with the derived addresses, which passed the pairing check and are
+- **Nothing was sent** (the page didn't opt in, the record wasn't `confirmed`, a member without a pin while decision
+  16's switch is on, or only Journear's own window showed shortened addresses: confirmed by the Tech Lead on
+  2026-12-08): **the sign-in finishes** with the derived addresses, which passed the pairing check and are
   right; the record is withdrawn (with the derived address, as above), **in the background**, so the sign-in doesn't
-  wait for the report (after the re-review); staff are alerted with `sentToPage: false`.
+  wait for the report (after the re-review); staff are alerted with `sentToPage: false` and `shownInWindow` (whether
+  the window had shortened lines). Any shortened lines in the window are replaced by the key's own.
   The user loses nothing for a wrong record they didn't make, and nobody can end other people's sign-ins on purpose by
   poisoning a record (threat row 6).
 
@@ -1578,7 +1733,14 @@ Added after the security review of PR 240 (finding 6). Three levers, from narrow
    when withdrawals cross their threshold (decision 19); only staff clear it.
 3. **Records**: a playbook step (`playbooks.md`, "Instant sign-in: stop sending addresses") that turns every
    `confirmed` row back to `on_chain` in one statement, so no record is sent to a page again until a later sign-in
-   confirms it afresh (for example after a bug in the confirm route). The window's words are unaffected.
+   confirms it afresh (for example after a bug in the confirm route). The window then shows words with no shortened
+   lines, since those come only from `confirmed` rows.
+
+**And one protection switch** (decision 16, as the Tech Lead decided on 2026-12-08): the **member pin rule**, one
+setting per environment that staff set and clear with a command and an audit line, **off by default on sandbox and
+production**, served in the lookup's answer. Staff switch it on for an environment if its NEAR providers look
+doubtful (one operator behind both, a provider answering wrongly, an alert with `path_moved` or `pairing_failed` after
+sending). It is the opposite of the others: on is the stricter state.
 
 ### Privacy under B
 
@@ -1609,17 +1771,20 @@ To the [threat model](#threat-model) below. "Sent" means sent to an opted-in par
 | # | Threat | Outcome under B |
 |---|---|---|
 | B1 | **A partner ignores the rules** and shows an unconfirmed address as a deposit address, or copies it | For a correct address, nothing is lost (it is the wallet's). For a wrong one (B2), a user could send funds to it in the seconds before `discard`. Journear can't prevent this technically: mitigated by the opt-in by staff, the terms clause, the docs, and the event's name and shape. The residual of B |
-| B2 | **A wrong address is sent** (corrected after the review of PR 240) | Three ways. (a) The check passes for a wrong address on the user's own wallet: both RPC providers wrong together (or one operator behind both, decision 8) **together with** the database or API. (b) A first record poisoned by someone with a session on the path (row 6), **together with** the API marking it `confirmed` (the confirm route refuses the writing session, finding 1). (c) **Both RPC providers alone** point a member's sign-in at another genuine wallet (the attacker's, whose records are true and `confirmed`): closed by condition 6, a device pin naming that root (decision 16); a browser that has such a pin opened that wallet before on the same partner site. In each case the page has it until the key disagrees or the pairing check fails (seconds), receives `discard`, and staff are alerted with `sentToPage: true` and the reason |
+| B2 | **A wrong address is sent** (corrected after the review of PR 240) | Three ways. (a) The check passes for a wrong address on the user's own wallet: both RPC providers wrong together (or one operator behind both, decision 8) **together with** the database or API. (b) A first record poisoned by someone with a session on the path (row 6), **together with** the API marking it `confirmed` (the confirm route refuses the writing session, finding 1). (c) **Both RPC providers alone** point a member's sign-in at another genuine wallet (the attacker's, whose records are true and `confirmed`). **With decision 16's switch off (the default, the Tech Lead's choice of 2026-12-08) this is open**: the protection then rests on the two providers being run separately, so that both lying together is unlikely; that makes decision 18's written confirmation of who runs the second provider more important before production, and on testnet dRPC's operator is not yet confirmed (decision 8). With the switch on, it is closed by condition 6, a pin naming that root; a browser that has such a pin opened that wallet before on the same partner site. Staff switch it on per environment if the providers look doubtful. In each case the page has it until the key disagrees or the pairing check fails (seconds), receives `discard`, and staff are alerted with `sentToPage: true` and the reason |
 | B3 | **A hostile partner page** | Learns the user's addresses about 7 seconds sooner than today; it learns them at the end of every successful sign-in today. New: for a sign-in that then fails (a mismatch, a cancel, the user closing the window after `chain`), it has the addresses of the wallet the person was signing into without a completed sign-in. That person chose to sign in on that page, and the linked-wallet notice still comes first, so nothing is learned about a wallet the person said "I didn't do this" to |
 | B4 | **Script injected into the partner's page** | As today: it sees everything the page sees, including the confirmed addresses seconds later |
 | B5 | **The API is controlled** | As row 2, and it can mark rows `confirmed` or turn an app's setting on. Turning the setting on sends nothing to a page that didn't opt in (layer 2). Marking a row `confirmed` helps only together with a poisoned or colluding record (B2) |
 | B6 | **A page holds on to unconfirmed addresses** after `discard` or a failed sign-in | Against the terms; the SDK clears `hana.unconfirmedAddresses` and never let them into its address state, so the page's own code must have copied them |
-| B7 | **A look-alike address** | The partner's page shows full addresses, not short forms, and they are checked against the chain; a look-alike needs a wrong record (B2) |
+| B7 | **A look-alike address** | The partner's app is told to show the shortened form, and Journear's sign-in window shows it (decision 2, as the Tech Lead chose). A look-alike matching the first and last characters is cheap to make, so a shortened form can seem to confirm a wrong address; that needs a wrong record (B2), lasts until the key compares within seconds, and was **accepted by the Tech Lead for a wait of about 6 seconds**. Neither surface lets the user copy it, so the user can't send funds to it from there. Passport Home shows no shortened form of an unconfirmed address (D967 item 6) |
 
-**Residual risk of B, plainly** (corrected after the review of PR 240). A partner that broke the rules could show a
-wrong deposit address for a few seconds if: both providers and the database or API lied together; or someone with a
-session on the wallet and control of the API wrote and confirmed a wrong record; or both providers lied about a member
-link to a wallet this browser had genuinely opened before on the same site, including one the user has since left
+**Residual risk of B, plainly** (corrected after the review of PR 240, and after the Tech Lead's answers of
+2026-12-08). A partner that broke the rules could show a wrong deposit address for a few seconds if: both providers
+and the database or API lied together; or someone with a session on the wallet and control of the API wrote and
+confirmed a wrong record; or **both providers lied together about a member link** to another genuine wallet: with
+decision 16's switch off (the default), nothing else is needed, so this rests on the two providers being run by
+different companies (decision 8 on testnet, decision 18 before production); with the switch on, only for a wallet
+this browser had genuinely opened before on the same site, including one the user has since left
 through a route that doesn't clear the pin (signing out keeps pins, `vault.ts` `dropRecordAt`; a link removed in
 Home or by the other method, not in this site's vault, leaves this site's pin until its next sign-in rewrites it). Where one operator runs both providers, "both providers" is
 one party. Every such case ends in `discard` and a staff alert that says a page had the addresses. Everything else in B
@@ -1645,7 +1810,10 @@ In addition to [Tests](#tests):
   and of each adapter between the two events, not only the getters.
 - **The SDK's own `discard`**: on a closed port, on `destroy()`, when `login()` settles without an `End`, and when a
   new attempt starts while one is open; never twice for one attempt.
-- **The member rule** (condition 6): a member's sign-in with no pin, or a pin naming another root, sends no addresses
+- **The member pin switch** (decision 16 as decided): off by default in a fresh environment; with it off, a member's
+  sign-in with no pin sends addresses as any other does; staff's command sets and clears it with an audit line; the
+  lookup's answer carries it; the pin clearing below happens with the switch off too.
+- **The member rule** (condition 6, with the switch on): a member's sign-in with no pin, or a pin naming another root, sends no addresses
   (words only); with a pin naming that root, it does; a pin made on another partner site is not seen (the frame's
   storage is per site); after "I didn't do this" or a link removal in the vault's notice the pin is gone; two faked
   providers that agree on a member link to a root with genuine, `confirmed` records send nothing without that pin,
@@ -1678,7 +1846,19 @@ In addition to [Tests](#tests):
 - **The withdrawal's address** (finding 7): a report naming the row's own address changes nothing; Home's report
   compares with the fingerprint row, not with one of several directory rows.
 - **The mismatch split** (decision 15): nothing sent → the sign-in finishes with the derived addresses, the record is
-  withdrawn, `sentToPage: false`; something sent → `discard`, refused, `sentToPage: true`.
+  withdrawn, `sentToPage: false`; something sent → `discard`, refused, `sentToPage: true`; **only the window showed
+  shortened lines** → finishes, the lines are replaced by the key's own, `sentToPage: false, shownInWindow: true`.
+- **The sign-in window** (decision 2 as the Tech Lead chose): over every notice the vault sends the window in a
+  sign-in, success and every exit, no full unconfirmed address and no part longer than the shortened form; the
+  window's DOM (text, attributes, accessible names, titles), its clipboard after a forced `copy`, its selection after
+  select-all, and every message it posts hold only the shortened strings; lines appear only for `confirmed` records,
+  under the one rule, and not for a member without a pin while the switch is on; the "still loading" mark and
+  `aria-busy` go at `confirmed`; the lines are replaced by the key's own; `shortAddress` gives the forms of the table
+  for each chain, keeps EIP-55 case, and matches the SDK's `display` byte for byte.
+- **The SDK's typed objects**: each address in `unconfirmedAddresses` has `status: 'unconfirmed'` and a `display`
+  equal to `shortAddress`; `String(x)`, a template string and `JSON.stringify(x)` give no full address; the objects
+  are frozen; a type test (`tsd` or `expect-type`) fails to compile when an `UnconfirmedAddress` is passed where an
+  address string is expected (a send's `from`, `hana.addresses`' type) and compiles with `.readOnlyAddress`.
 - **Off switches** (finding 6): an app switched off stops sending within the re-read time; a failed re-read counts as
   off; the environment switch makes every lookup `{known: false}`; the playbook statement leaves no `confirmed` row.
 - **The lookup's budget** (finding 9): lookups past their budget answer `{known: false}` at once and never touch the
@@ -1704,12 +1884,16 @@ In addition to [Tests](#tests):
 - `integration.md`: a section "Unconfirmed addresses (opt-in)": how to ask, the event, what a partner may and must not
   do (the list above), a code example that greys the account out until `confirmed`, and that most sign-ins within a
   day are a one-second unlock anyway. `partner-start-here.md`: one sentence that the option exists and must be asked
-  for. The SDK 0.6.0 release notes. The SDK's comment on the event.
-- The console shows the app's setting as on or off, and who to ask; it can't change it.
+  for. The SDK 0.6.0 release notes. The SDK's comment on the event. Both say, in these words: **until an address is
+  confirmed, show it shortened (use `display`), offer no copy, and never use it as a deposit address**; the app
+  receives the full address for reading balances, and that rule is in the terms, not enforced by the SDK.
+- **The consoles are not changed** (the Tech Lead, 2026-12-08: leave as is). The partner console and the admin
+  console are Journear's tools for partners and staff; the display rule below is for **the partner's own app**,
+  where its users see the addresses. A partner learns from staff whether its app is switched on.
 - **A terms clause, for the Tech Lead to approve** (decision 14), in substance: "Addresses delivered through the
   unconfirmed-addresses event are provisional. You may use them only to display the user's balances and account
-  information while sign-in completes. You must not present them as a deposit or receive address, let the user copy
-  them, use them for any payment or signing, store them, or treat the user as signed in, and you must discard them
+  information while sign-in completes. Until they are confirmed you must show them only in shortened form, marked as
+  not yet verified. You must not present them as a deposit or receive address, let the user copy them, use them for any payment or signing, store them, or treat the user as signed in, and you must discard them
   when told to or when sign-in does not complete." Legal wording is not this file's job.
 - Staff keep a list of the apps switched on (the admin command's audit line), for the mismatch alert's
   `sentToPage`.
@@ -1720,14 +1904,14 @@ In addition to [What changes where](#what-changes-where):
 
 | Where | What |
 |---|---|
-| `packages/core` | The two events and their validators; `hana_unconfirmedAddresses` and its answer; `UNCONFIRMED_SDK_MIN`; `earlyAddresses` in `AppConfig`; the confirm message's bytes |
-| API | The `earlyAddresses` app setting (a migration, the admin command, `GET /v1/app`); the environment's off switch and its command; the `confirmed` state, `writer_session_pk` and `POST /v1/wallets/fingerprints/confirm` with its six rules; the lookup's own budget (per app and per identity, with its alert), its record of what each session looked up; the `disputed` state, `prior_state` and the withdrawal threshold (decision 19); and each chain's state in its answer; the withdrawal's derived address; `sentToPage` in the mismatch alert and the `early_addresses_discarded` alert |
+| `packages/core` | `shortAddress(chain, address)`, shared by the window and the SDK; the window's two notices (shortened strings only); the two events and their validators; `hana_unconfirmedAddresses` and its answer; `UNCONFIRMED_SDK_MIN`; `earlyAddresses` in `AppConfig`; the confirm message's bytes |
+| API | The `earlyAddresses` app setting (a migration, the admin command, `GET /v1/app`); the environment's off switch and its command; the `confirmed` state, `writer_session_pk` and `POST /v1/wallets/fingerprints/confirm` with its six rules; the lookup's own budget (per app and per identity, with its alert), its record of what each session looked up; the `disputed` state, `prior_state` and the withdrawal threshold (decision 19); the member pin switch per environment (decision 16), its command and `memberPinRule` in the lookup's answer; and each chain's state in its answer; the withdrawal's derived address; `sentToPage` in the mismatch alert and the `early_addresses_discarded` alert |
 | Contract | `get_session_opened` beside the fingerprint map, method and view (the re-review) |
 | Vault | The opt-in per port; the gates, with the 10-second re-read and the member pin rule; deleting the pin after "I didn't do this" or a removal from the notice; the no-send withdrawal in the background; the event and its end in every exit, with the alert after sending; the shared reads with D980; the confirm call after a matching sign-in; the mismatch split |
-| Sign-in window | Words only |
+| Sign-in window | The shortened lines, marked "still loading", no copy, the screen-reader names, replaced at `confirmed`; sent only the shortened strings |
 | Playbooks | "Instant sign-in: stop sending addresses" (the three off switches); the restore step over `confirmed` rows; the salt secret's leak |
-| SDK 0.6.0 and bindings | `unconfirmedAddresses` in `HanaConfig`; the two events; `hana.unconfirmedAddresses`; the synthetic `discard`; `useHana().unconfirmedAddresses`; release notes. No adapter change |
-| Console | Shows the setting, read only |
+| SDK 0.6.0 and bindings | `unconfirmedAddresses` in `HanaConfig`; the two events; the `UnconfirmedAddress` objects (`status`, `display`, `readOnlyAddress`, the shortened `toString()` and `toJSON()`), frozen; `hana.unconfirmedAddresses`; the synthetic `discard`; `useHana().unconfirmedAddresses`; release notes. No adapter change |
+| Consoles | **None.** The partner console and the admin console are not changed by B (the Tech Lead, 2026-12-08). Staff tell a partner whether its app is switched on. The display rule is for the partner's own app, where its users are |
 
 ## Decision 8, checked: who runs the two providers
 
@@ -1817,6 +2001,9 @@ are outside the contract and outside derivation.
 
 ## Words only, with no fingerprint
 
+*(2026-12-08: of historical interest only. The Tech Lead chose B, and then shortened addresses in the sign-in window,
+decision 2.)*
+
 The author's note, written after the Tech Lead's decision for Passport Home. Not asked for, not decided, and not
 designed in detail. It is here because it changes what A, B and C are a choice between.
 
@@ -1887,8 +2074,8 @@ independent review. This spec only describes them.** *(2026-12-08: deployed to s
 
 ## Threat model
 
-"Shows" means in the sign-in window, display only, in short form under A's first design (words only under B,
-decision 2) (and in Home's page only if a later decision lets
+"Shows" means in the sign-in window, display only, in short form (under A's first design, and again under B by
+the Tech Lead's decision 2 of 2026-12-08) (and in Home's page only if a later decision lets
 a checked address show there). No row lets an address, or a part
 of one, reach a partner page or a Copy button before the key has confirmed it. *(2026-12-08: that last sentence is
 option A's. Under B an opted-in partner page receives the checked addresses early; the rows that adds are in [Threat
@@ -1900,7 +2087,7 @@ model additions for B](#threat-model-additions-for-b).)*
 | 2 | **The API Worker is controlled** | The same as row 1 for the read: whatever it sends is checked against the chain. For the write: it can hand the vault any salt, but the vault hashes **its own** derived address and signs the result, so the API can't change what is recorded; it can decline to relay (no record, today's wait). It can't write on chain itself: the contract needs a session key's signature. It learns salts and addresses, as it already holds the directory; with a salt worked out from a secret (decision 5) it holds that secret |
 | 3 | **The served vault or sign-in code is controlled** (the page-serving trust root, as today) | Total, as today: it holds keys and draws the screen. New, and outlasting the compromise: for chains that have no entry yet, in wallets that sign in meanwhile, it can record wrong entries. Those chains later hit [a mismatch](#a-mismatch) once and then have today's wait until the generation is raised. Entries already recorded can't be changed |
 | 4 | **One RPC provider lies** | The two answers differ: nothing is shown, today's wait. It can deny the fast display to anyone it serves. It can't cause a wrong address to be shown. A lie about `opened` gives a plain wait instead of "Creating your wallet". **All of this assumes the other provider is someone else's** (row 5, decision 8) |
-| 5 | **Both RPC providers lie together** (or one operator runs both), **and the database or API is controlled too** | In a sign-in: a wrong short address shows in the sign-in window for the few seconds until the key arrives; then the key disagrees: [a mismatch](#a-mismatch). **In Passport Home** nothing is shown before the wallet is opened (the fix being built now); if a later decision let a checked address show there, a wrong one would **stay on screen for as long as the page is open**, not for seconds. In neither can it be copied or followed, and the partner never has it. Left over: a person who compares a short form by eye with an address seen elsewhere, for example in a phishing message; a look-alike matching 6 and 4 characters is cheap to make, which is why short forms were removed from Home. For a linked sign-in, two lying providers can already point the vault at another wallet today (D263's residual); not new and not made worse. On sandbox-dev today the two providers are, by the repo's notes, one operator: there this row needs one party fewer. **Corrected 2026-12-08 after the review of PR 240 (finding 3):** "D263's residual, not new and not made worse" holds for A but not for B: for a member's sign-in, both providers **alone** (with no database or API) can point the vault at another genuine wallet whose records are true and `confirmed`, and under B that wallet's full addresses would reach an opted-in page before the pairing check fails. B closes it by sending addresses for a member's sign-in only when this device's pin already names that root (decision 16; [Option B: the design](#the-event), condition 6), and raises an alert if a page had addresses when the path then moves |
+| 5 | **Both RPC providers lie together** (or one operator runs both), **and the database or API is controlled too** | In a sign-in: a wrong short address shows in the sign-in window for the few seconds until the key arrives (under B, and only from a `confirmed` record; not copyable); then the key disagrees: [a mismatch](#a-mismatch). **In Passport Home** nothing is shown before the wallet is opened (the fix being built now); if a later decision let a checked address show there, a wrong one would **stay on screen for as long as the page is open**, not for seconds. In neither can it be copied or followed, and the partner never has it. Left over: a person who compares a short form by eye with an address seen elsewhere, for example in a phishing message; a look-alike matching 6 and 4 characters is cheap to make, which is why short forms were removed from Home. For a linked sign-in, two lying providers can already point the vault at another wallet today (D263's residual); not new and not made worse. On sandbox-dev today the two providers are, by the repo's notes, one operator: there this row needs one party fewer. **Corrected 2026-12-08 after the review of PR 240 (finding 3):** "D263's residual, not new and not made worse" holds for A but not for B: for a member's sign-in, both providers **alone** (with no database or API) can point the vault at another genuine wallet whose records are true and `confirmed`, and under B that wallet's full addresses would reach an opted-in page before the pairing check fails. B closes it by sending addresses for a member's sign-in only when this device's pin already names that root (decision 16; [Option B: the design](#the-event), condition 6), and raises an alert if a page had addresses when the path then moves |
 | 6 | **Someone can sign with one live session's key** | If the session has a use left it can already derive the key: total, today. New: for a chain with no entry it can record a wrong one, with the outcome of row 3, and it can do so even when its one use was spent and gave no key (finding 4). For a chain that has its entry: nothing. It can also withdraw (row 16). See [The attacker who can sign with one session's key](#what-authorises-a-write) |
 | 7 | **Rollback to an older valid record** | On chain there is no older record: an entry is written once, never changed, never deleted. An RPC provider serving old state shows fewer entries, never different ones: less is shown. A path's addresses never change, so an old true entry is still true. **A database restored from a backup can bring back a row that had been withdrawn** (it was `on_chain` when the backup was taken): that chain's wrong record is served again, the next sign-in hits the mismatch once more and withdraws it again. A restore must replay the withdrawals made since the backup (from the alerts), or be followed by a raised generation; a step for the restore playbook. *(2026-12-08, B: the replay covers rows the backup holds as `confirmed`, and a row confirmed since the backup goes back to `on_chain`: [Record states](#record-states))* |
 | 8 | **Deletion** (the database rows, by an attacker, an accident, or the directory's own deletion rules) | Denial only: those wallets sign in as today. With a random stored salt it lasts: the salt is gone, the chain's entry can't be replaced, so those wallets have no fast display until the generation is raised by an upgrade. Backups limit this to the rows written since the last one. With a salt the API can work out again, the row comes back at the next full sign-in (decision 5) |
@@ -1935,7 +2122,7 @@ model additions for B](#threat-model-additions-for-b).)*
 | `packages/core` | The entry and payload builders (`src/wallet-fingerprint/`, through the repo-only subpath `@hana-id/core/wallet-fingerprint`; built on `feat/instant-signin-core`, PR 242), the lookup and withdrawal messages, the shared vectors, the new `loginProgress` stages and their SDK minimum, the follow-up channel's new notice, the `wallet_check_failed` code, the API types; the stale comment at `protocol.ts:1017-1019` |
 | API (`apps/api`) | Migration `wallet_fingerprints`; `/v1/wallets/record`'s answer gains the rows; `POST /v1/wallets/fingerprints` (recompute, read the view, relay); `POST /v1/wallets/fingerprints/withdraw` and Home's own report route; `POST /v1/wallets/lookup`; Home's list gains salts; the limits; the alerts `fingerprint_mismatch` (once per wallet and chain, and on a rate) and `fingerprint_conflict`; the gas table. No staff restore command |
 | Vault (`packages/web/src/vault`) | The early check (two-provider reads, the lookup, the recompute), the rule for showing, the notice to the sign-in window, the element's two fixed notices, the comparison when the key arrives, the mismatch path, the write after a sign-in, the hold on requests during a sign-in |
-| Sign-in window (`packages/web/src/auth`) | The follow-up page shows the new notice in words only: "Loading your wallet" or "Creating your wallet" (decision 2), and the mismatch message. *(Rewritten 2026-12-08: the first version showed short forms; under B the window never shows address characters)* |
+| Sign-in window (`packages/web/src/auth`) | The follow-up page shows the new notice: "Loading your wallet" with a shortened, non-copyable line per confirmed chain marked "still loading", replaced by the key's own when it confirms, or "Creating your wallet" (decision 2, as the Tech Lead chose on 2026-12-08, evening), and the mismatch message. It is sent only the shortened strings |
 | SDK and bindings | 0.6.0: the two stages, `loginStage` in the React bindings, and B's event ([What B changes where](#what-b-changes-where)), release notes. No adapter change |
 | Home (`packages/web/src/auth/home-page.ts`) | On top of the fix being built now: its mismatch report also withdraws the chain's fingerprint row, through Home's own route. A checked address before opening only if the Tech Lead decides so |
 | Watchdog | Alerts on `wallet_fingerprint_refused`; a count of entries recorded per hour, for a spike |
@@ -1993,8 +2180,9 @@ transaction, derivation.
   that a second sign-in on the same page runs no early check. The write is signed only for rows that equal the
   derived address. An SDK older than 0.6.0 is sent no new stage. **No port message before `done`, the `launcher`
   label included, contains an address, its short form, or its first 6 or last 4 characters** (asserted over every
-  message of a sign-in, with fixture addresses chosen so nothing matches by chance). The notice to the sign-in
-  window carries no address characters (words only, decision 2; rewritten 2026-12-08). Under B the same assertion
+  message of a sign-in, with fixture addresses chosen so nothing matches by chance). The notices to the sign-in
+  window carry only the shortened strings, never a full address (decision 2 as the Tech Lead chose; [Tests for
+  B](#tests-for-b)). Under B the same assertion
   covers every message except `unconfirmedAddresses`, and every exit ([Tests for B](#tests-for-b)).
 - **Playwright, in Chromium, Firefox and WebKit**: a returning wallet (the sign-in window's "Loading your wallet",
   then the confirmed sign-in); another partner's site in the same scope in the same browser; a first-ever sign-in
@@ -2035,26 +2223,29 @@ What that implies:
 
 ## Build plan
 
-**Rewritten on 2026-12-08 for B, route (ii)** (decision 10). Nothing starts until the Tech Lead has approved the design
-and answered the decisions marked "before any code". Each piece is a reviewable PR (or a few), in dependency order.
+**Rewritten on 2026-12-08 for B, route (ii)** (decision 10). The design was approved by the Tech Lead on the evening
+of 2026-12-08, with every decision that blocked a piece answered; each piece starts when the pieces it needs are in. Each piece is a reviewable PR (or a few), in dependency order.
 Days are working days of build and review [estimate]. The plan for A of 2026-12-04 (pieces 1 to 7, 21 to 30 days) is
 replaced by this one.
 
 | # | Piece | Needs | Days |
 |---|---|---|---|
 | 0 | **Measure and check, building nothing.** Mostly done on 2026-12-08: today's stages in Chrome ([the measurements](#the-measurements-behind-the-choice-2026-12-08)) and who runs the two providers ([Decision 8, checked](#decision-8-checked-who-runs-the-two-providers)). Left: dRPC's written answer (the Tech Lead or the main session sends the question); the early check's own cost, measured with the build (piece 8); Safari on a Mac and an iPhone (the Tech Lead's devices, with the build) | nothing | 0.5, plus the wait for dRPC's answer |
-| 1 | `packages/core`: the fingerprint and payload builders, the shared vectors, the lookup, withdrawal and confirm messages, the two events and the opt-in request, `UNCONFIRMED_SDK_MIN`, `earlyAddresses` in `AppConfig`, the window's notice, the new `loginProgress` stages if decision 13 is yes | decisions 0 and 16 (1, 8, 10, 11, 12 answered 2026-12-08) | 2–3 |
+| 1 | `packages/core`: the fingerprint and payload builders, the shared vectors, the lookup, withdrawal and confirm messages, the two events and the opt-in request, `UNCONFIRMED_SDK_MIN`, `earlyAddresses` in `AppConfig`, the window's two notices (shortened strings only), `shortAddress`, the new `loginProgress` stages (decision 13: yes); the 0x00 terminator, well-formed strings and the `refused_signatures` vectors (PR 242's review) | nothing (all answered 2026-12-08); under way as PR 242 | 2–3 |
 | 2 | Contract, as an upgrade of its own: `fingerprints.rs`, the map under a new storage key, `migrate` v4 → v5, the method, the view, `get_session_opened` (re-review), the events, tests, gas and storage measured, the upgrade rehearsed in the sandbox with live sessions | 1 | 5–6 |
-| 3 | API: the migration, the write path, the lookup (with each chain's state), the withdrawal, the confirm route with its six rules, the record states, Home's report route, the `earlyAddresses` setting and its admin command, the environment's off switch, the lookup's own budget (per app and per identity, with its alert), the `disputed` state and the withdrawal threshold, limits, alerts (`sentToPage`) | 1; decisions 17, 3, 5, 6 | 9–10 |
-| 4 | Vault, sign-in window and SDK 0.6.0: the early check and its shared reads with D980, the one rule, the window's words, the element's fixed words, the opt-in, the event and its end in every exit, the comparison, the mismatch path, the write and the confirm after a sign-in, the hold on requests; the React bindings | 1 (beside 3); decisions 15, 2, 13 | 10–12 |
+| 3 | API: the migration, the write path, the lookup (with each chain's state), the withdrawal, the confirm route with its six rules, the record states, Home's report route, the `earlyAddresses` setting and its admin command, the environment's off switch, the lookup's own budget (per app and per identity, with its alert), the `disputed` state and the withdrawal threshold, the member pin switch per environment (off by default) and `memberPinRule` in the lookup's answer, limits, alerts (`sentToPage`, `shownInWindow`) | 1 (decisions 17, 19, 3, 5, 6 answered) | 9–11 |
+| 4 | Vault, sign-in window and SDK 0.6.0: the early check and its shared reads with D980, the one rule, the window's shortened lines (no copy, "still loading", screen-reader names, replaced at `confirmed`), the element's fixed words, the opt-in, the SDK's `UnconfirmedAddress` objects and their type tests, the member pin switch, the event and its end in every exit, the comparison, the mismatch path, the write and the confirm after a sign-in, the hold on requests; the React bindings | 1 (beside 3) (decisions 15, 2, 13 answered) | 12–14 |
 | 5 | Home: the report route's withdrawal, on top of the deployed Home fix | 3, 4 | 1–2 |
 | 6 | Watchdog alerts, the playbooks (a mismatch, with a partner told when `sentToPage`; a database restore), operations notes | 2, 3 | 1–2 |
-| 7 | End-to-end tests in three browsers, **an internal security review of the whole of B with its fixes** (the Tech Lead's condition), the reference docs, the partner docs and release notes | 3, 4, 5 | 7–9 |
+| 7 | End-to-end tests in three browsers, **an internal security review of the whole of B with its fixes** (the Tech Lead's condition), the reference docs, the partner docs ("until confirmed: shortened, no copy, never a deposit address") and release notes | 3, 4, 5 | 8–10 |
 | 8 | sandbox-dev: the Tech Lead's governed upgrade (v4 → v5) and `deploy:env`; measure again (Chrome, Firefox, Safari); switch one Journear test app on; the sample repository on 0.6.0 | 7; the upgrade | 2–3, plus the upgrade's wait |
 
-Pieces 1 to 7 are about **35 to 44 working days, about 7 to 9 weeks** for one builder; pieces 3 and 4 can run side by
-side. With piece 8 and the year-end break, **B runs on sandbox-dev about 9 to 11 weeks after the design is approved,
-around late February to mid-March 2027**. *(After the re-review of PR 240: was 31 to 40 days and 8 to 10 weeks; the
+Pieces 1 to 7 are about **38 to 48 working days, about 8 to 10 weeks** for one builder; pieces 3 and 4 can run side
+by side. With piece 8 and the year-end break, **B runs on sandbox-dev about 10 to 12 weeks after the approval of
+2026-12-08, around mid-February to early March 2027**. *(After the Tech Lead's answers of 2026-12-08, evening: was 35
+to 44 days; the window's shortened lines with their accessibility and leak tests, the SDK's typed objects, the member
+pin switch and the partner docs' new rule add about 3 to 4 days. The date moves little because the approval came
+the same day.)* *(After the re-review of PR 240: was 31 to 40 days and 8 to 10 weeks; the
 session-opened view, the `disputed` state and its threshold, the per-identity lookup budget and the pin clearing add
 about 3 to 4 days.)* *(2026-12-08, after the security review of PR 240: was 27 to 36 days and 7 to 9
 weeks; the stricter confirm route, the record states, the off switches, the member pin rule, the mismatch split and
@@ -2070,27 +2261,20 @@ clause is approved (decision 14).
 
 ## What the Tech Lead does
 
-Before any code:
+*(Rewritten on 2026-12-08, evening: the design is approved and nothing they owe blocks the code.)*
 
-1. Reads [Option B: the design](#option-b-the-design), as revised after the security review, and approves it or says
-   what to change (decision 0).
-2. Answers decision 16 (a member's sign-in gets addresses only where the browser already opened that wallet on the
-   same site).
-   *(Done on 2026-12-08: decisions 10, 8, 11, 12 and 1, "yes agreed with recommendations".)*
-3. Asks dRPC in writing which operators serve NEAR testnet on its free plan, or says who should (decision 8's answer).
-
-Later, each before the piece that needs it:
-
-4. Answers decisions 15, 2 and 13 (before the vault piece) and 17, 19, 5, 6 and 3 (before the API piece); 18 before
-   production.
-5. Approves the words in the sign-in window and the mismatch message from screenshots.
-6. **Runs the contract upgrade on sandbox-dev** (route ii, chosen: an upgrade of its own, about 2 weeks after the start
-   or when the rest is ready): the governed upgrade and its migration through the
-   council, as in `operations.md`, after the builder's rehearsal.
-7. Runs `deploy:env sandbox-dev` for the rest (dry run first), and the Safari checks on their own devices.
-8. Approves the partner terms clause (decision 14) before B is switched on for a real partner, and says which test
+1. Asks dRPC in writing which operators serve NEAR testnet on its free plan, or says who should (decision 8's
+   answer). With decision 16's switch off, this answer is what the member protection rests on in testnet.
+2. Approves the words and the shortened lines in the sign-in window, and the mismatch message, from screenshots.
+3. **Runs the contract upgrade on sandbox-dev** (route ii: an upgrade of its own, about 2 weeks after the start or
+   when the rest is ready): the governed upgrade and its migration through the council, as in `operations.md`, after
+   the builder's rehearsal.
+4. Runs `deploy:env sandbox-dev` for the rest (dry run first), and the Safari checks on their own devices.
+5. Approves the partner terms clause (decision 14) before B is switched on for a real partner, and says which test
    apps to switch on.
-9. Tells the audit firm, depending on the dates (route ii): in the first audit if merged before its freeze, otherwise
+6. Decides decision 18 when production's NEAR providers are chosen, with a written confirmation of who runs each; and
+   says whether to switch decision 16's member pin rule on for production if that confirmation is missing.
+7. Tells the audit firm, depending on the dates (route ii): in the first audit if merged before its freeze, otherwise
    in the follow-up review with passkeys.
 
 Not needed for B, any time: send the three questions in [Appendix A](#appendix-a-three-questions-for-nears-mpc-team)
@@ -2100,7 +2284,9 @@ Not needed for B, any time: send the three questions in [Appendix A](#appendix-a
 
 The numbers match [the table](#decisions-for-the-tech-lead). Items 0 to 9 are kept as written on 2026-12-04, each with
 a dated line of 2026-12-08 for B where its answer changes. Items 10 to 14 are new with B; 15 to 18 came from the
-security review of PR 240. **Answered by the Tech Lead on 2026-12-08, as recommended: 1, 8, 10, 11, 12.**
+security review of PR 240; 19 from the re-review. **Answered by the Tech Lead on 2026-12-08, as recommended: 1, 8, 10,
+11, 12; in the evening: 0 (approved), 15, 13, 17, 19, 5, 6 and 3 as recommended, 16 built as a staff switch per
+environment, off by default, and 2 reversed (shortened addresses in the sign-in window).** Still open: 18, 14, 9.
 
 0. **A, B or C.** Chosen on 2026-12-04: **C for now**, for the reasons in the status block. The author's view when
    it comes back: the three inputs decide it. If the stay-unlocked change turns most sign-ins into one-second
@@ -2147,6 +2333,11 @@ security review of PR 240. **Answered by the Tech Lead on 2026-12-08, as recomme
    **2026-12-08, for B:** the question is now only what Journear's own window shows; the fingerprint has its job in
    the partner's page. Recommended: words only. Journear's own surfaces then follow one rule (Home's: no short form of
    an address the key hasn't confirmed), and the window's notice carries no address characters at all.
+   **2026-12-08, evening: the Tech Lead chose the other way: shortened addresses in the window**, not selectable, no
+   copy, marked as still loading, replaced when the key confirms. Their reason: a user who can't obtain the full
+   address can't send money to a poisoned one. The look-alike argument above is known and accepted for a wait of about
+   6 seconds. Home keeps its rule (confirmed by them the same evening). How it is built: [What the window shows, as
+   designed](#what-each-surface-shows-and-when).
 3. **After a mismatch, the way back.** The first draft had staff restore a withdrawn record after looking. The
    reviewer's point: looking tells staff nothing, because the two addresses come from the two parties whose
    disagreement is the problem. By both now: no restore command; only the chain that disagreed is withdrawn; a
@@ -2239,7 +2430,8 @@ security review of PR 240. **Answered by the Tech Lead on 2026-12-08, as recomme
     Tech Lead approves the wording (with whoever writes partner agreements) before B is switched on for any partner
     other than Journear's own demos and test apps. Journear can't enforce read-only use in code, so the agreement is
     where it is enforced.
-15. **When the key disagrees** (new, replaces 4; review finding 4). If addresses were sent to a page: `discard`, end
+15. **When the key disagrees** (new, replaces 4; review finding 4; agreed by the Tech Lead on 2026-12-08, who also
+    confirmed that a mismatch where only Journear's own window showed shortened addresses counts as nothing sent). If addresses were sent to a page: `discard`, end
     the sign-in, withdraw, alert with `sentToPage: true`. If nothing was sent: finish the sign-in with the derived
     addresses, withdraw, alert with `sentToPage: false`. Recommended: this split. Ending the sign-in is worth its cost
     only when a page had the wrong address; otherwise the derived key passed the pairing check and is right, and
@@ -2250,6 +2442,10 @@ security review of PR 240. **Answered by the Tech Lead on 2026-12-08, as recomme
     cost (corrected after the re-review): a member gets words only at their first sign-in in each browser **on each
     partner site** (the pin is kept per site), and every time in a private window, or after a browser has cleared the
     frame's storage (Safari does this for sites not visited for a while). Cost to change later: vault only.
+    **2026-12-08, evening: built as a switch per environment that staff control, off by default on sandbox and
+    production** (the Tech Lead: two NEAR providers lying together is rare, "I think we're overthinking it"). Off: a
+    member's sign-in gets early addresses like any other, and the protection rests on the two providers being run
+    separately (decisions 8 and 18). On: the pin rule above. The pin clearing and the alerts are built either way.
 17. **An environment-wide off switch** (new; review finding 6). Recommended: yes, with the per-app switch re-read
     within 10 seconds and the playbook step that un-confirms every record. A single setting the API reads on each
     lookup stops every early display at once, without a deploy.

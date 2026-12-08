@@ -7,6 +7,7 @@ import { NEAR_SDK_MIN, UNCONFIRMED_SDK_MIN, sdkAtLeast, shortWalletAddress } fro
 import { VERSION } from '../../src/version.ts';
 import type { UnconfirmedAddress, UnconfirmedAddresses, UnconfirmedAddressesEndEvent, UnconfirmedAddressesEvent } from '../../src/index.ts';
 import { unconfirmedAddresses } from '../../src/client/unconfirmed.ts';
+import { EARLY_CONFIRM_BACKSTOP_MS } from '../../src/client/client.ts';
 import { EVM, EVM_2, LOGGED_IN, LOGGED_OUT, STELLAR, STELLAR_2, type Setup, flush, setup } from './harness.ts';
 
 const NEAR = `3f2a${'5b'.repeat(28)}9c01`;
@@ -316,6 +317,69 @@ describe('the events', { retry: 0 }, () => {
     s.vault.emit('unconfirmedAddresses', { attempt: 'short', addresses: { evm: EVM } });
     await flush();
     expect(log).toEqual([]);
+  });
+});
+
+describe('a held confirmed always ends (a sign-in back into the same wallet, one the vault started itself)', { retry: 0 }, () => {
+  /** A page signed in to the wallet, asking; the vault starts a sign-in itself ("Continue signing in"): no login(). */
+  async function signedInAsking(): Promise<Setup> {
+    const t = setup({ config: { unconfirmedAddresses: 'read-only' } });
+    t.vault.handle('hana_unconfirmedAddresses', () => ({ result: { enabled: true } }));
+    await t.vault.connect(LOGGED_IN);
+    await flush();
+    return t;
+  }
+  const outcomes = (log: ReturnType<typeof record>) => log.filter(([k]) => k === 'end').map(([, e]) => (e as UnconfirmedAddressesEndEvent).outcome);
+
+  it('the same wallet again: its accountsChanged (nothing changed) releases confirmed at once', async () => {
+    s = await signedInAsking();
+    const log = record(s.client);
+    s.vault.emit('unconfirmedAddresses', { attempt: A1, addresses: { stellar: STELLAR, evm: EVM } });
+    s.vault.emit('unconfirmedAddressesEnd', { attempt: A1, outcome: 'confirmed' });
+    s.vault.emit('loginProgress', { stage: 'done' });
+    await flush();
+    expect(outcomes(log)).toEqual([]);
+    s.vault.emit('accountsChanged', { addresses: { stellar: STELLAR, evm: EVM } });
+    await flush();
+    expect(outcomes(log)).toEqual(['confirmed']);
+    expect(s.client.unconfirmedAddresses).toBeNull();
+    vi.advanceTimersByTime(EARLY_CONFIRM_BACKSTOP_MS * 2);
+    expect(outcomes(log)).toEqual(['confirmed']);
+  });
+
+  it('no accountsChanged after done: the backstop ends it after EARLY_CONFIRM_BACKSTOP_MS (confirmed: the page already holds the same wallet)', async () => {
+    s = await signedInAsking();
+    const log = record(s.client);
+    s.vault.emit('unconfirmedAddresses', { attempt: A1, addresses: { stellar: STELLAR, evm: EVM } });
+    s.vault.emit('unconfirmedAddressesEnd', { attempt: A1, outcome: 'confirmed' });
+    s.vault.emit('loginProgress', { stage: 'done' });
+    await flush();
+    vi.advanceTimersByTime(EARLY_CONFIRM_BACKSTOP_MS - 1);
+    expect(outcomes(log)).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(outcomes(log)).toEqual(['confirmed']);
+  });
+
+  it('no accountsChanged after done and no addresses on the page: the backstop discards', async () => {
+    s = await optedIn();
+    const log = record(s.client);
+    s.vault.emit('unconfirmedAddresses', { attempt: A1, addresses: { stellar: STELLAR, evm: EVM } });
+    s.vault.emit('unconfirmedAddressesEnd', { attempt: A1, outcome: 'confirmed' });
+    s.vault.emit('loginProgress', { stage: 'done' });
+    await flush();
+    vi.advanceTimersByTime(EARLY_CONFIRM_BACKSTOP_MS);
+    expect(outcomes(log)).toEqual(['discard']);
+  });
+
+  it('a held confirmed for other addresses than the page’s own wallet: discard at the unchanged accountsChanged', async () => {
+    s = await signedInAsking();
+    const log = record(s.client);
+    s.vault.emit('unconfirmedAddresses', { attempt: A1, addresses: { stellar: STELLAR_2, evm: EVM_2 } });
+    s.vault.emit('unconfirmedAddressesEnd', { attempt: A1, outcome: 'confirmed' });
+    s.vault.emit('loginProgress', { stage: 'done' });
+    s.vault.emit('accountsChanged', { addresses: { stellar: STELLAR, evm: EVM } });
+    await flush();
+    expect(outcomes(log)).toEqual(['discard']);
   });
 });
 

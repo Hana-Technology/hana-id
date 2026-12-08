@@ -1303,7 +1303,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         continue;
       }
       if (!value) {
-        if (await pastEmptySlot(slot)) return;
+        // Only in the early wait: outside it (instant sign-in off, or its wait over) the window reads exactly as before.
+        if (early !== null && (await pastEmptySlot(slot))) return;
         continue;
       }
       let n: FollowNotice;
@@ -1322,12 +1323,12 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   }
 
   /**
-   * Instant sign-in: after an empty read of `slot`, a look at the next notice slot, for an early notice the vault
-   * couldn't write (its tries all failed). The next notice is shown now, past the empty slot, only when the empty one
-   * can only have been an early notice: the next one ends an early wait (`early_confirmed`, `early_discard`: they follow
-   * an `early_found` or `early_new` directly), or the window is in its early wait and the next one is the vault's last
-   * word (`done`, `stop`: they follow the early wait's end). Anything else read there is kept for its turn, so every
-   * other notice keeps its strict order.
+   * Instant sign-in: in the early wait only, after an empty read of `slot`, a look at the next notice slot, for the
+   * early wait's end the vault couldn't write (its tries all failed). The next notice is shown now, past the empty slot,
+   * only when it is the vault's last word (`done`, `stop`: they follow the early wait's end). Anything else read there
+   * is kept for its turn, so every other notice keeps its strict order. Outside the early wait nothing is read ahead:
+   * with instant sign-in off the window makes exactly the reads it made before it (a lost `early_found` or
+   * `early_new` leaves the window waiting to its limit, as any lost notice does).
    */
   async function pastEmptySlot(slot: number): Promise<boolean> {
     const f = follow;
@@ -1353,8 +1354,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     } catch {
       return false; // read again at its turn, where it stops the sign-in as any unreadable notice does
     }
-    const endsEarly = n.t === 'early_confirmed' || n.t === 'early_discard';
-    if (!endsEarly && !(early !== null && (n.t === 'done' || n.t === 'stop'))) return false;
+    if (early === null || (n.t !== 'done' && n.t !== 'stop')) return false;
     readAhead.delete(next);
     show(n, next, value.serverTimeMs);
     return true;

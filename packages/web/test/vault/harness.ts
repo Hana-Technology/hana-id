@@ -1067,6 +1067,8 @@ export interface Tab {
   parent: FakeWindow;
   launcher: FakeLauncherView;
   opened: FakeWindow[];
+  /** window.open returns null while true (a popup blocker); default false. */
+  blockPopups: boolean;
   port: MessagePort;
   events: { event: string; data: unknown }[];
   replies: Reply[];
@@ -1144,6 +1146,7 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
       },
       onMessage: (l) => listeners.push(l),
       open: (url, name, features) => {
+        if (tab.blockPopups) return null;
         const w = new FakeWindow(url, name, features, null);
         opened.push(w);
         return w;
@@ -1204,6 +1207,7 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
     parent,
     launcher,
     opened,
+    blockPopups: false,
     port: port1,
     events,
     replies,

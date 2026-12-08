@@ -74,6 +74,9 @@ export interface HanaConfig {
   unconfirmedAddresses?: 'read-only';
 }
 
+/** How long a held `confirmed` waits after `loginProgress: done` for the sign-in's addresses before it ends anyway. */
+export const EARLY_CONFIRM_BACKSTOP_MS = 2_000;
+
 export type HanaStatus = 'logged_out' | 'unlocking' | 'logging_in' | 'logged_in' | 'error';
 /**
  * A sign-in's step, as `loginProgress` reports it. `wallet_found` / `wallet_new` (instant sign-in, SDK 0.6.0): after
@@ -309,6 +312,8 @@ export class HanaClient extends Emitter<HanaEvents> {
    * (the login's result, or the `accountsChanged` that comes with it), so a listener never sees neither.
    */
   #confirmHeld = false;
+  /** The backstop after `loginProgress: done` for a held `confirmed` (EARLY_CONFIRM_BACKSTOP_MS); null when none. */
+  #confirmBackstop: ReturnType<typeof setTimeout> | null = null;
 
   constructor(config: HanaConfig, deps: HanaClientDeps) {
     super();
@@ -891,6 +896,9 @@ export class HanaClient extends Emitter<HanaEvents> {
         // it right after this event, which the refresh then confirms).
         if (changed) this.#setSupportId(null);
         this.#setAddresses(next);
+        // A held `confirmed` ends here even when the addresses didn't change (a sign-in back into the wallet the page
+        // already has, e.g. one the vault started itself: "Continue signing in", with no login() answer to wait for).
+        this.#settleHeld();
         if (next === null) this.#expiresAtMs = null;
         else if (changed) this.#refreshSupportId(next);
         if (this.#status === 'logged_in' || this.#status === 'logged_out') this.#setStatus(e.data.addresses ? 'logged_in' : 'logged_out');
@@ -909,6 +917,13 @@ export class HanaClient extends Emitter<HanaEvents> {
         return;
       case 'loginProgress':
         if (e.data.stage === 'popup_connected') this.#attempt?.connected();
+        // The vault's `accountsChanged` follows `done` at once; should it never come, a held `confirmed` still ends.
+        if (e.data.stage === 'done' && this.#confirmHeld && this.#confirmBackstop === null) {
+          this.#confirmBackstop = setTimeout(() => {
+            this.#confirmBackstop = null;
+            this.#settleHeld();
+          }, EARLY_CONFIRM_BACKSTOP_MS);
+        }
         this.emit('loginProgress', e.data);
         return;
       case 'launcherKind':
@@ -1048,8 +1063,18 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.#endUnconfirmed(same ? 'confirmed' : 'discard');
   }
 
+  /** A held `confirmed` ends now, whatever happens: released against `addresses`, else `discard`. */
+  #settleHeld(): void {
+    this.#releaseConfirmed();
+    if (this.#confirmHeld) this.#endUnconfirmed('discard');
+  }
+
   /** Ends the open sign-in's unconfirmed addresses (if any): cleared first, then `unconfirmedAddressesEnd`, once. */
   #endUnconfirmed(outcome: 'confirmed' | 'discard'): void {
+    if (this.#confirmBackstop !== null) {
+      clearTimeout(this.#confirmBackstop);
+      this.#confirmBackstop = null;
+    }
     const open = this.#unconfirmed;
     if (open === null) return;
     this.#unconfirmed = null;

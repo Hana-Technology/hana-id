@@ -268,7 +268,7 @@ describe('the key compared by the display itself (join item 7, H1)', { retry: 0 
 });
 
 describe('refusal, void, a first sign-in (join items 6, 8, 9)', { retry: 0 }, () => {
-  it('a refusing mismatch: discard to the page at once, the window back to the plain wait (the stop follows)', async () => {
+  it('a refusing mismatch: discard to the page at once; nothing more to the window (its stop follows in the same step: no plain wait between)', async () => {
     const r = rig();
     r.chain();
     r.result(found(OTHER));
@@ -277,8 +277,11 @@ describe('refusal, void, a first sign-in (join items 6, 8, 9)', { retry: 0 }, ()
     r.outcome(refusing);
     r.display.settled(refusing);
     expect(pageLog(r)).toEqual(['page:send:attempt:stellar,evm,near', 'page:end:attempt:discard']);
-    expect(r.notices.map((n) => n.t)).toEqual(['early_found', 'early_discard']);
+    expect(r.notices.map((n) => n.t)).toEqual(['early_found']);
+    // The last word's wait doesn't add one either.
+    await r.display.beforeLastWord();
     r.display.close('failure');
+    expect(r.notices.map((n) => n.t)).toEqual(['early_found']);
     expect(pageLog(r)).toHaveLength(2);
   });
 

@@ -255,6 +255,11 @@ export interface Chain extends NearMock {
   activeKids: Set<string>;
   /** get_config().paused. */
   paused: boolean;
+  /**
+   * Contract v5's session opening times (D982: `created_at_ms`, by JSON of the session key), set by create_session when
+   * the chain has the fingerprint methods; a test may set or delete one (a deleted one is a session opened by v1 code).
+   */
+  opened: Map<string, number>;
 }
 
 /**
@@ -264,8 +269,11 @@ export interface Chain extends NearMock {
  * get_session and session_key_in_use; derive_key and revoke_session enforce the contract's session-use rules (live
  * session, counter = used + 1, the use limit for derive_key) and revoke_session leaves a tombstone, as on chain.
  * Google's JWKS serves `google`, whose kid is active on chain (`activeKids`, get_issuer); `paused` is get_config's.
+ *
+ * `opts.fingerprints` (D982): the chain is a v5 contract, with `get_session_opened` as contracts/hana-signer/src/sessions.rs
+ * answers it (PR 244). Without it the chain is v4: the view is missing (`MethodNotFound`), as before the upgrade.
  */
-export function chain(clients: Record<string, string> = {}, opts: { shared?: string[]; allowShared?: string[] } = {}): Chain {
+export function chain(clients: Record<string, string> = {}, opts: { shared?: string[]; allowShared?: string[]; fingerprints?: boolean } = {}): Chain {
   const near: Chain = Object.assign(new NearMock(), {
     sessions: new Map<string, Record<string, unknown>>(),
     clients,
@@ -277,6 +285,7 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
     missingScopes: new Set<string>(),
     activeKids: new Set([google.jwk.kid]),
     paused: false,
+    opened: new Map<string, number>(),
   });
   near.jwks = { keys: [google.jwk] };
   near.views.get_issuer = (a) => (a.provider === 'google' ? { provider: 'google', iss_values: [GOOGLE_ISS, 'accounts.google.com'], kids: [...near.activeKids] } : null);
@@ -316,8 +325,18 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
     } else throw new Error('Token is for an unregistered app');
     const session = { path: `${scopeId}#google#1234567890#${a.key_index}`, scope_id: scopeId, expires_at_ms: a.expires_at_ms, max_uses: a.max_uses, used: 0 };
     near.sessions.set(JSON.stringify(a.session_public_key), session);
+    if (opts.fingerprints) near.opened.set(JSON.stringify(a.session_public_key), Date.now());
     return session;
   };
+  if (opts.fingerprints) {
+    // get_session_opened: the opening time of a live session only (none, revoked or expired: null; v1-opened: null).
+    near.views.get_session_opened = (a) => {
+      const k = JSON.stringify(a.session_public_key);
+      const s = near.sessions.get(k);
+      if (!s || s.revoked || Date.now() >= (s.expires_at_ms as number)) return null;
+      return near.opened.get(k) ?? null;
+    };
+  }
   /** The contract's live_session: the stored session unless missing or revoked. */
   const live = (a: Record<string, unknown>): Record<string, unknown> => {
     const s = near.sessions.get(JSON.stringify(a.session_public_key));

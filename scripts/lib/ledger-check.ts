@@ -121,6 +121,8 @@ export const SECURITY_EVENT_KIND_STEPS: readonly { migration: string; added: rea
   { migration: '0037', added: ['home_address_mismatch'] },
   // D972: the passkey brakes' two alerts (0039 also creates passkey_seen and passkey_relay_stops, which are not ledger tables).
   { migration: '0039', added: ['passkey_first_time_high', 'passkey_verifier_mismatch'] },
+  // D982: instant sign-in's alerts (0040 also creates its own tables and `apps.early_addresses`; none is a ledger table).
+  { migration: '0040', added: ['fingerprint_mismatch', 'fingerprint_conflict', 'fingerprint_withdrawals_held', 'lookup_budget_exhausted', 'early_addresses_discarded'] },
 ];
 
 /** The kind list after each level: index 0 is 0021's, index i the list after SECURITY_EVENT_KIND_STEPS[i - 1]. */

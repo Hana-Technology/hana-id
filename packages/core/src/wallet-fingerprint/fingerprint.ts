@@ -1,6 +1,6 @@
 // Wallet fingerprints (instant sign-in, option B; D967, D982 piece 1): the bytes the hana-signer contract, the API and
-// the vault must agree on. Pure functions, no I/O. NOTHING USES THEM YET: the contract, the API and the vault take them
-// up in their own pieces (docs/instant-signin-spec.md "Build plan"). Not an address input: an entry is computed from an
+// the vault must agree on. Pure functions, no I/O. The contract (piece 2) and the API (piece 3) use them; the vault
+// takes them up in piece 4 (docs/instant-signin-spec.md "Build plan"). Not an address input: an entry is computed from an
 // address after the key exists, so nothing here can move an address.
 //
 // The entry, one per chain (spec "The fingerprint"):

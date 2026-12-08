@@ -271,6 +271,28 @@ describe('env-secrets --yes', () => {
   });
 });
 
+describe('env-secrets: instant sign-in’s salt key (D982)', () => {
+  it('optional: listed as not set without its file and not uploaded; with it, uploaded to the API on stdin only', () => {
+    seedAll();
+    run([]);
+    expect(out.join('\n')).toContain(`FINGERPRINT_SALT_KEY <- .secrets/${m.name}/fingerprint-salt-key: not set (optional)`);
+    run(['--worker', 'api', '--yes'], { CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
+    expect(spawned.map((s) => s.argv[4])).not.toContain('FINGERPRINT_SALT_KEY');
+    spawned = [];
+    const key = b64();
+    secret('fingerprint-salt-key', `${key}\n`);
+    run(['--worker', 'api', '--secret', 'FINGERPRINT_SALT_KEY', '--yes'], { CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
+    expect(spawned.map((s) => [s.argv[4], s.argv[6], s.input])).toEqual([['FINGERPRINT_SALT_KEY', m.cloudflare.workerName, key]]);
+    expectNoValuePrinted();
+  });
+
+  it('a file that is not base64 of 32 bytes is listed as invalid', () => {
+    seedAll();
+    secret('fingerprint-salt-key', 'short\n');
+    expect(secretInventory(m, root, 'api').find((i) => i.name === 'FINGERPRINT_SALT_KEY')).toMatchObject({ required: false, status: 'invalid' });
+  });
+});
+
 describe('env-secrets: email sharing keys (D438, D439)', () => {
   it('optional: listed as not set without their files, nothing blocked, nothing uploaded for them', () => {
     seedAll();

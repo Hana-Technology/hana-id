@@ -36,6 +36,12 @@ export const VAULT_RATE_LIMITS: readonly { name: VaultLimitBinding; namespace_id
 
 /** Key of the per-IP window: env, app and IP subject (`ip.ts` `ipSubject`: the IPv4 address or the IPv6 /64). */
 export const vaultIpKey = (envName: string, appId: string, ipSubject: string): string => `${envName}:vault-ip:${appId}:${ipSubject}`;
+/**
+ * Instant sign-in's own per-IP bucket in the same binding (D982; review of PR 246, item 13): its routes (the lookup,
+ * write, confirm, withdrawal and discard report) count here, never in the vault's, so a sign-in behind a shared IP is
+ * never slowed by them.
+ */
+export const fingerprintIpKey = (envName: string, appId: string, ipSubject: string): string => `${envName}:fp-ip:${appId}:${ipSubject}`;
 
 /** Key of the per-share window: env, app and the share id in hex (a share is only ever looked up within its app). */
 export const vaultShareKey = (envName: string, appId: string, shareIdHex: string): string => `${envName}:vault-share:${appId}:${shareIdHex}`;

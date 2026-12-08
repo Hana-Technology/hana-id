@@ -1,6 +1,11 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-08 (branch `docs/instant-signin-b-design`, fourth version, docs only, not merged: the Tech
+Last verified: 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
+merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
+shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
+rules 4 and 6 corrected after PR 246's review (a lookup within the last 10 minutes); the write's refusals checked
+against the vectors' `refused_writes` (an all-zero entry, an entry not 32 bytes); dated pointers to D986 and D987);
+2026-12-08 (branch `docs/instant-signin-b-design`, fourth version, docs only, not merged: the Tech
 Lead's answers of the evening recorded (design approved; 15, 13, 17, 19, 5, 6 and 3 as recommended; 16 built as a
 staff switch per environment, off by default; 2 reversed: the sign-in window shows shortened addresses; Home unchanged
 and a window-only mismatch counted as "nothing sent", both confirmed by them); the partner-facing "not yet verified"
@@ -156,6 +161,17 @@ the evening of 2026-12-08 with the Tech Lead's approval and answers: **nothing o
 | — | The display rule in a partner's own app, and the consoles | **Confirmed by the Tech Lead:** in a partner's own app, where its users are, an unconfirmed address is shown as unconfirmed, shortened, with no copy and never as a deposit address until confirmed ([What "not yet confirmed" obliges](#what-not-yet-confirmed-obliges-a-partner-to-do)). The partner console and the admin console are not changed by B |
 | — | A partner's app must be told that an early address is not yet verified (a new requirement of the Tech Lead's) | Designed in [The event](#the-event): each address carries `status: 'unconfirmed'` and a ready-made shortened form, and its type is not a string |
 
+**Confirmed by the Tech Lead later on 2026-12-08 (D988)**: three calls this design had made without asking them.
+None changes the design. They rest on the evening's answers: for a partner, early addresses are off by default at
+every layer, and a partner's app receives nothing early unless the environment's switch (staff), the app's own
+setting (staff, `earlyAddresses`) and the partner's own code all ask for it.
+
+| The call | Confirmed | The alternative, not chosen |
+|---|---|---|
+| The sign-in window shows the shortened, uncopyable address during the wait **for every app** in an environment where B is switched on, whether or not the partner opted in; the partner's app still gets nothing early without all three layers ([What the window shows](#what-each-surface-shows-and-when)) | **Yes** ("ok go with your recommendation") | The window's lines only for apps that opted in |
+| The window **keeps the address shortened after the key confirms it**; the window closes a moment later, and the full address is in the partner's app and Passport Home | **Yes** ("OK on 2 and 3") | Swap to the full, copyable address once confirmed |
+| Early addresses (the window's lines and a partner's page alike) come **only from records a different, later sign-in has confirmed**: the first sign-in writes, the second confirms, the third is the first that feels instant ([Only records a key has confirmed](#only-records-a-key-has-confirmed-decision-11)) | **Yes** ("OK on 2 and 3") | Use the record from the second sign-in (advised against: one stolen session could write a wrong first record and have it shown at once) |
+
 **Answered earlier on 2026-12-08** ("yes agreed with recommendations"):
 
 | # | The question | Answer |
@@ -179,9 +195,11 @@ from a new contract view, `get_session_opened`, added in B's own upgrade, rather
 ([Contract changes](#contract-changes-contractshana-signer)); the fingerprint view is read at optimistic finality,
 like the vault's other views; the vault deletes a member's pin after "I didn't do this" or a link removal in its
 notice. After the Tech Lead's answers of the evening: the window is sent only the already-shortened forms, never a
-full unconfirmed address; it shows them only from records a key has confirmed (decision 11's rule), for every app,
-whether or not the partner's page opted in; and the vault's element in the partner's page keeps fixed words only,
-because its words reach the partner's page ([What the sign-in window shows](#what-the-sign-in-window-shows-meanwhile-decision-2)).
+full unconfirmed address; and the vault's element in the partner's page keeps fixed words only, because its words
+reach the partner's page ([What the sign-in window shows](#what-the-sign-in-window-shows-meanwhile-decision-2)). Three
+more calls made here then (the window's lines only from records a key has confirmed, for every app whether or not the
+partner's page opted in, and kept shortened after the key confirms) were **confirmed by the Tech Lead later on
+2026-12-08 (D988)**, in the table above, and are no longer the author's calls.
 The coordinator's change after PR 242's review: the entry's text gains a 0x00 terminator ([The fingerprint](#the-fingerprint)).
 
 No longer asked: 4 (replaced by 15); 7 (bring the passkey contract to sandbox-dev early: it mattered only for route
@@ -319,7 +337,7 @@ as written; safe with findings 1 to 4 changed; fix 5 to 7 before build". Each fi
 
 | # | What was wrong or missing | Checked | Where it is now |
 |---|---|---|---|
-| 1 (high) | Decision 11 could be beaten with one session: the confirm route needed only a live session on the path, so the session that wrote a poisoned record could confirm it | Holds: the record route checks a live session on exactly the path and not that it was used (`apps/api/src/directory/record.ts`, `checkChainSession`, `session_mismatch`) | The row keeps its writing session's key; a confirm only from a different, used session opened after the row went on chain, which looked the row up in this sign-in, never from an unlock: [Only records a key has confirmed](#only-records-a-key-has-confirmed-decision-11); tests |
+| 1 (high) | Decision 11 could be beaten with one session: the confirm route needed only a live session on the path, so the session that wrote a poisoned record could confirm it | Holds: the record route checks a live session on exactly the path and not that it was used (`apps/api/src/directory/record.ts`, `checkChainSession`, `session_mismatch`) | The row keeps its writing session's key; a confirm only from a different, used session opened after the row went on chain, which looked the row up in this sign-in (since PR 246's review: within the last 10 minutes), never from an unlock: [Only records a key has confirmed](#only-records-a-key-has-confirmed-decision-11); tests |
 | 2 (high) | `confirmed` was not carried through: the withdrawal, the lookup, Home's list and the write named only `on_chain` | Holds (this spec's own text) | One table of states and of what each route reads: [Record states](#record-states); the withdrawal covers `confirmed`; a restore replays withdrawals over `confirmed` rows |
 | 3 (high/medium) | Two cooperating RPC providers alone could deliver a real attacker wallet's addresses to a page, through a faked member link | Holds: the notice returns at once without a follow-up channel (`login.ts` `memberNotice`), the "silent" case reads the same providers, the API's lookup reads the path through the same first provider (`envs/sandbox-dev.json` `rpc`), and a later pairing failure moves back or refuses (`login.ts` `movedPath`) after the page had the addresses | A member's sign-in sends addresses only where this device's pin already names that root (decision 16); every exit after sending other than `confirmed` or a cancel raises an alert with the reason; threat rows B2 and 5 and the residual risk corrected |
 | 4 (medium) | A mismatch refused the sign-in even when nothing had been sent | Holds | Decision 15 (replacing 4): refuse only if something was sent; otherwise finish with the derived addresses, withdraw, alert: [A mismatch under B](#a-mismatch-under-b) |
@@ -383,7 +401,7 @@ gains a **0x00 terminator**; every string must be well formed (lone surrogates r
   from `confirmed` records keeps the review's finding 1 protection in force for the window too; with decision 16 off,
   B2 (c) reaches the window as well as an opted-in page.
 - The window's lines appear for every app, opted in or not (a design choice: the window is Journear's own page and
-  nothing in it reaches the partner). So B's display reaches every user of the environment from its first deploy,
+  nothing in it reaches the partner; confirmed by the Tech Lead later on 2026-12-08, D988). So B's display reaches every user of the environment from its first deploy,
   not only opted-in apps; the environment's switch turns it off everywhere at once.
 
 The build grew by about 3 to 4 working days ([Build plan](#build-plan)).
@@ -673,7 +691,9 @@ about a signature the vectors don't cover.
 test): the entry for each chain with fixed inputs; the signed payload and message of
 [the write](#what-authorises-a-write); and the inputs that must give different entries (one byte of the salt, the
 signer, the path, each number, the chain, the address; an EVM address in lowercase, which is not canonical and must
-be refused, not hashed; a string with a lone surrogate, refused); and a **`refused_signatures` block** for the
+be refused, not hashed; a string with a lone surrogate, refused); a **`refused_writes` block**, the writes check 4 of
+[What authorises a write](#what-authorises-a-write) refuses (entries out of order, none, four, a chain twice, a name
+outside the list, an entry of 31 or 33 bytes, an all-zero entry alone or beside a valid one); and a **`refused_signatures` block** for the
 contract (written by piece 1, PR 242): the same payload signed at counter 1 (what `derive_key` would take), a
 create proof's signature at counter 0, the right message signed by another key, a non-canonical `S` (`S + L`), and a
 small-order public key with the trivial signature. The first three are refused by both sides; the last two are
@@ -703,7 +723,10 @@ The contract accepts `record_wallet_fingerprints(session_public_key, signature, 
    the contract's fixed list (`stellar`, `evm`, `near`); no chain twice; **and the entries are in the fixed order
    `stellar`, `evm`, `near`** (a subset keeps that order: `[evm, near]` is accepted, `[near, evm]` is refused).
    The order is part of the signed payload, so it is fixed here rather than left to each caller (settled on 2026-12-08
-   for the builders, PR 242);
+   for the builders, PR 242); **each entry is exactly 32 bytes and not all zeros** ("An entry can't be all zeros": 32
+   zero bytes are an unset buffer, never a SHA-256 anyone computed; refused by the builders in `packages/core` and by
+   the contract alike, added 2026-12-08). One refused entry refuses the whole write, valid entries beside it included;
+   the shared vectors' `refused_writes` list every case;
 5. the signature verifies under the session key, over the payload built with this contract's account and this
    session's path.
 
@@ -773,6 +796,8 @@ not look inside an entry: it can't.
 *(Rewritten 2026-12-08 after the security review of PR 240.)* **The Tech Lead chose route (ii) on 2026-12-08
 (decision 10): these changes go in a governed upgrade of their own, before the passkey change.** That upgrade's layout
 is v5 and its `migrate` v4 → v5 adds only the empty map; the passkey change becomes v6 (D967 item 2 amended, D982).
+*(2026-12-08, later: the v5 upgrade also carries the small-order key refusal, **D987**, approved by the
+Tech Lead on 2026-12-08; D987 has the detail.)*
 Three things are fixed by that choice and stated here so nobody has to rediscover them:
 
 - **The new storage key's position is fixed for good.** It is appended to `StorageKey` after every v4 key. The
@@ -948,6 +973,10 @@ On the path where nothing was sent to a page (decision 15), the vault sends the 
 finishes the sign-in at once, instead of holding it for up to 3 seconds; only when a page had the addresses does the
 sign-in wait for the report (as in [A mismatch](#a-mismatch), step 4).
 
+*(2026-12-08, later: the mechanism above is refined by **D986**, approved by the Tech Lead on 2026-12-08 and being
+built in the API piece: holding withdrawals is separate from switching the environment off, and the automatic
+environment switch-off needs a signal scaled to traffic across at least three busy scopes. D986 has the detail.)*
+
 ### The write path
 
 After a full sign-in, in the background, never awaited by the sign-in (as the wallet record is today):
@@ -1063,7 +1092,8 @@ The API, in order, cheapest first:
    lookups an hour, to tune), so one account signed in again and again can't use up the app's budget for everyone
    else; and the API raises an alert (`lookup_budget_exhausted`, the app and which budget, no `sub`) when a budget runs
    out, once per hour per budget.)*
-   The API records that this session key made a lookup, and for which rows (the confirm route needs it).
+   The API records that this session key made a lookup, for which rows, and when (the confirm route needs it: its
+   rule 4 takes only a lookup within the last 10 minutes).
 7. The path: `get_identity` for the token's identity in the app's scope, read from the chain (the identity's own
    path, or its account root's when it is an active member; a pending member gets no record). **Never from the
    directory's identity rows.**
@@ -1331,7 +1361,8 @@ notice that needs no answer sits among the numbered slots is to confirm at build
 - **Marked as still loading**: a spinner and "still loading" beside each line, until the key confirms. Then the mark
   goes, the lines show the key's own addresses (shortened the same way), and the window gives its last word and
   closes as today. The window never shows a full address, before or after: the partner's app and Passport Home are
-  where a user reads one.
+  where a user reads one. *(Keeping the lines shortened after the key confirms was confirmed by the Tech Lead later on
+  2026-12-08, D988; the alternative, swapping to the full, copyable address, was not chosen.)*
 - **No copy**: not a link, no copy button, `user-select: none`, `-webkit-touch-callout: none`, and a `copy` and
   `contextmenu` handler that cancels on those lines. Even a forced selection holds only the shortened text.
 - **For a screen reader**: the list has `aria-busy="true"` until confirmed, and a polite live region says "Loading
@@ -1343,7 +1374,8 @@ notice that needs no answer sits among the numbered slots is to confirm at build
   member pin rule when its switch is on (decision 16), and the environment's off switch not set. A chain with a record
   only `on_chain` gets "Loading your wallet" with no line. It does **not** depend on the partner's opt-in, the app's
   `earlyAddresses` setting or the SDK's version: the window is Journear's own page, and nothing in it reaches the
-  partner's page. *(A design choice made here; the environment's switch stops it for every app at once.)*
+  partner's page. *(A design choice made here, **confirmed by the Tech Lead later on 2026-12-08, D988**, as is taking
+  the lines only from `confirmed` records; the environment's switch stops it for every app at once.)*
 - **Why the Tech Lead chose it**, and what was accepted: a user who can't obtain the full address can't send money to
   a poisoned one. The earlier counter-argument, that a look-alike address matching the first and last characters is
   cheap to make, so a shortened form can seem to confirm a wrong address, is **known and accepted** for a wait of
@@ -1607,11 +1639,18 @@ and not that it was used). The API now accepts a confirm only when, all checked 
 3. the session was **opened after the row went `on_chain`**: its opening time as the chain stores it, read with the
    new view `get_session_opened` ([Contract changes](#contract-changes-contractshana-signer)), is later than
    `on_chain_at` plus a few seconds' margin for clocks; a session with no stored time (opened by v1 code) is refused;
-4. the same session key **made a lookup that returned this row** (the API's own record of the lookup, step 6 of
-   [the read](#the-read-post-v1walletslookup));
+4. the same session key **made a lookup that returned this row within the last 10 minutes** before this confirm (the
+   API's own record of the lookup and when it was made, step 6 of [the read](#the-read-post-v1walletslookup));
 5. each address in the body equals the row's;
-6. the call comes from a full sign-in, **never from an unlock** (an unlock reuses its session, which made no lookup in
-   this sign-in; condition 4 refuses it, and the vault never sends a confirm after an unlock).
+6. the call comes from a full sign-in, **never from an unlock**. What enforces it: rule 4's recency check (an unlock
+   reuses the session of an earlier sign-in and makes no lookup of its own, so its last lookup is that sign-in's,
+   normally more than 10 minutes old), and the vault, which never sends a confirm after an unlock.
+
+*(Corrected on 2026-12-08 after the review of PR 246: this list first said rule 4 was "looked the record up in this
+sign-in" and that it alone refused an unlock. It didn't: an unlocked session that had made a lookup during its
+original sign-in would have passed. The 10-minute recency check is being built in the API piece. Within 10 minutes of
+its own sign-in an unlock can still pass rule 4; the vault's rule covers that case, and the session is the same one
+whose sign-in already derived the key and could have confirmed then (D988).)*
 
 Only `on_chain` rows of the chains named move to `confirmed`; `confirmed_by_pk` and `confirmed_at` are kept. The
 lookup returns each chain's state; the vault sends a chain to a partner page only if it is `confirmed`. Sign-in
@@ -1628,7 +1667,8 @@ What it buys and costs:
   check's own rules are unchanged: a `confirmed` mark is the API's word and adds nothing to the proof; it only
   narrows what may be sent.
 - A wallet gets B from its third full sign-in after the upgrade, not its second (the first writes, the second
-  confirms). Within the stay-unlocked window a return needs no sign-in at all, so the full sign-ins that count are the
+  confirms; **confirmed by the Tech Lead later on 2026-12-08, D988**, for the window's lines and a partner's page
+  alike; using the second sign-in's record unconfirmed was advised against and not chosen). Within the stay-unlocked window a return needs no sign-in at all, so the full sign-ins that count are the
   first of the day, another site, another device.
 - The confirming sign-in itself shows the words in the window and sends `wallet_found`, as A would, and no addresses.
 
@@ -1837,7 +1877,9 @@ In addition to [Tests](#tests):
   promise settles when both drop it.
 - **The confirm route** (API), one test per rule (finding 1): refused for the row's writing session; for a session
   opened before the row went `on_chain`; for a session with `used = 0`; for a session that made no lookup returning
-  that row; for an address that differs; for a call after an unlock; accepted only with all of them. It changes only
+  that row; for a session whose lookup of that row was more than 10 minutes before the confirm (an unlocked session
+  whose only lookup was in its original sign-in); for an address that differs; for a call after an unlock; accepted
+  only with all of them. It changes only
   `on_chain` rows, of the chains named, under the session's own path; a path in the body is ignored; one signature
   can't be replayed for another chain.
 - **The states** (finding 2): each route reads and moves only the states [Record states](#record-states) gives it; a
@@ -2145,7 +2187,8 @@ transaction, derivation.
   `derive_key` and `revoke_session`; **a signature made under a session key's earlier session on another path,
   refused under its new session**; a wrong generation; an unknown derivation version, and derivation version 0; 0
   and 4 entries; a repeated chain; a chain name outside the list; **entries out of the fixed order** (`[near, evm]`,
-  `[evm, stellar]`) refused and every in-order subset accepted; byte arguments in any form but number arrays refused
+  `[evm, stellar]`) refused and every in-order subset accepted; an all-zero entry refused, alone and beside valid
+  ones; byte arguments in any form but number arrays refused
   by the JSON decoding; the shared vectors' payloads verified byte for byte. The rules: written once; the same bytes again change nothing; other bytes
   change nothing and emit the event; a used-up `max_uses = 1` session can write and its `used` doesn't move; a
   session with `used = 1` whose MPC call failed can write (finding 4, pinned so it is known); a linked sign-in's
@@ -2286,7 +2329,9 @@ The numbers match [the table](#decisions-for-the-tech-lead). Items 0 to 9 are ke
 a dated line of 2026-12-08 for B where its answer changes. Items 10 to 14 are new with B; 15 to 18 came from the
 security review of PR 240; 19 from the re-review. **Answered by the Tech Lead on 2026-12-08, as recommended: 1, 8, 10,
 11, 12; in the evening: 0 (approved), 15, 13, 17, 19, 5, 6 and 3 as recommended, 16 built as a staff switch per
-environment, off by default, and 2 reversed (shortened addresses in the sign-in window).** Still open: 18, 14, 9.
+environment, off by default, and 2 reversed (shortened addresses in the sign-in window).** Later the same day the
+Tech Lead also confirmed three calls the design had made without asking (D988; [the table](#decisions-for-the-tech-lead)).
+Still open: 18, 14, 9.
 
 0. **A, B or C.** Chosen on 2026-12-04: **C for now**, for the reasons in the status block. The author's view when
    it comes back: the three inputs decide it. If the stay-unlocked change turns most sign-ins into one-second
@@ -2418,6 +2463,8 @@ environment, off by default, and 2 reversed (shortened addresses in the sign-in 
     under B it would be a full wrong address in a partner's page, and writing a first record needs only one session on
     the path (finding 4), not two lying providers. Waiting for one confirming sign-in raises that to "a session and the
     API". The cost is one more full sign-in before a wallet gets B. Cost to change later: API and vault only.
+    **2026-12-08, later: confirmed by the Tech Lead (D988)** that this rule also gives the sign-in window's lines, and
+    that the third full sign-in is the first that feels instant; using the second sign-in's record was not chosen.
 12. **The opt-in in two layers** (new). [Details](#the-opt-in-in-two-layers-decision-12). Recommended: both layers.
     The staff switch ties sending to a partner that accepted the terms; the page's own setting ties it to code that
     expects "not yet confirmed" addresses. One layer alone would let either a config change or an SDK default send
@@ -2460,6 +2507,7 @@ environment, off by default, and 2 reversed (shortened addresses in the sign-in 
     withdrawals as `disputed` (not final), sets the environment's off switch and raises a critical alert; staff
     resolve the disputed rows either way by the playbook ([Withdrawals held](#withdrawals-held-when-too-many-arrive)).
     The cost: some honest withdrawals wait for a person during an incident, with nothing shown meanwhile.
+    **2026-12-08, later:** the mechanism is refined by D986 ([Withdrawals held](#withdrawals-held-when-too-many-arrive)).
 
 ## A later option: a proof signed by the MPC
 

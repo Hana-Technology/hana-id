@@ -700,7 +700,8 @@ relayed arguments are the same, with the proof's text as `jwt`, unchanged.
   **none of the refusals the contract has today** (`src/passkey/signer-panics.ts`, generated from the contract's
   source by `scripts/signer-panics.ts`, which reads every module the contract compiles and leaves out only items marked
   `#[cfg(test)]`; a test fails when the list is stale, and a second test, reading the contract line by line, fails
-  when a refusal text in non-test code is not listed). The session's times, a session key in use,
+  when a refusal text in non-test code, on the same line as its panic, assert or other refusal word, is not
+  listed). The session's times, a session key in use,
   the registry and login-method refusals, the link states and a pause therefore never count. Provisional: when the
   contract's passkey check exists, its own refusals become the list. The answer is the usual relay error. In the background: a `passkey_verifier_mismatch` security event
   (`{nearTx, overThreshold, threshold, stopped}`), a count against the address (the block at the third in a clock

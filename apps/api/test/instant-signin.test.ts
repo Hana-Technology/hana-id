@@ -849,7 +849,7 @@ describe('POST /v1/wallets/lookup: 5b and the budgets, partly side by side, each
     expect([await identityCount(s), await appCount(s)]).toEqual([LOOKUP_IDENTITY_PER_HOUR, 0]);
   });
 
-  it(`at ${LOOKUP_IDENTITY_PER_HOUR - 1}, a known-good 5b refusal racing passing lookups never lets a ${LOOKUP_IDENTITY_PER_HOUR + 1}st through: while it holds the last slot they are refused; given back, exactly one more passes`, async () => {
+  it(`at ${LOOKUP_IDENTITY_PER_HOUR - 1}, a known-good 5b refusal racing passing lookups never lets a ${LOOKUP_IDENTITY_PER_HOUR + 1}st through: while it holds the last slot they are refused; given back, exactly one more passes`, { retry: 0 }, async () => {
     const s = await setup();
     await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
     await ownClient(s);
@@ -1015,7 +1015,7 @@ describe('POST /v1/wallets/lookup: the two request-independent views are warmed 
     expect(m.indexOf('scope_for_client')).toBeGreaterThan(1);
   });
 
-  it('bounded by the 60 s cache: lookups one after another (refused or not) read each view once per instance', async () => {
+  it('bounded by the 60 s cache: lookups one after another (refused or not) read each view once per instance', { retry: 0 }, async () => {
     const s = await setup();
     for (let i = 0; i < 3; i++) expect((await lookup(s, await lookupBody(s, { mutate: (b) => (b.signature = Array(64).fill(0)) }))).status).toBe(401);
     await Promise.all([0, 1, 2].map(async () => lookup(s, await lookupBody(s, { mutate: (b) => (b.signature = Array(64).fill(0)) }))));

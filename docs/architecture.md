@@ -2377,7 +2377,8 @@ messages and other chains get none, and with the switch off `ctx.preview` is nev
   · all of it (them), now or later"; under it the unlisted token's or the collection's contract ("Token",
   "Collection") and who may take it ("Who can spend it", "Who can take them"), each address written out whole once on
   the window (D859; later mentions short, pointing to it). Screen readers hear "Estimate: You allow no limit on USDC
-  through Permit2", say. Permit2's expiry isn't shown;
+  through a shared permission service (Permit2)", say. In the folded details, the two folded cards (arriving tokens,
+  allowances on tokens the user doesn't have) share what they have written out, so an address is whole once there too. Permit2's expiry isn't shown;
 - or one quiet line, "Journear couldn't try this out first." (no card, not a warning).
 
 A run that would fail puts the contract's own reason (at most 120 characters, as text) in the folded details only.

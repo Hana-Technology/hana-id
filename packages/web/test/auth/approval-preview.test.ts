@@ -447,7 +447,7 @@ describe('switched on: the slot’s states', () => {
     watch(document.querySelector('.request')!);
   });
 
-  it('review L3 of PR 270: allowances on unlisted tokens the user doesn’t have: 2 in view, then a count; every one past them in the folded details; the rest always in view; “You allow” before “You get”', async () => {
+  it('review L3 of PR 270: allowances on unlisted tokens the user doesn’t have: 1 in view, then a count; every one past them in the folded details; the rest always in view; “You allow” before “You get”', async () => {
     const junk = Array.from({ length: 6 }, (_, i) => `0x7a3e${(i + 1).toString(16).padStart(36, '0')}`);
     // The user holds none of the junk tokens (their balances read: 0 before and after), some of UNLISTED_TOKEN.
     const base = ok([[USDC, -25_000_000n], [UNLISTED_TOKEN, 9n]], 'ok', [
@@ -464,16 +464,16 @@ describe('switched on: the slot’s states', () => {
     const groups = [...card.querySelectorAll(':scope > .group')].map((g) => g.querySelector('h4')?.textContent);
     expect(groups).toEqual(['You send', 'You allow', 'You get']);
     const inView = [...card.querySelectorAll('.preview-row.allow')].map((r) => r.getAttribute('aria-label'));
-    // USDC (listed), UNLISTED_TOKEN (held), the collection; and the first 2 junk allowances.
-    expect(inView).toHaveLength(5);
+    // USDC (listed), UNLISTED_TOKEN (held), the collection; and the first junk allowance.
+    expect(inView).toHaveLength(4);
     expect(inView).toContain('Estimate: You allow no limit on USDC');
     expect(inView).toContain('Estimate: You allow all your collectibles');
-    expect(card.querySelector('.group.allow .preview-more-line')?.textContent).toBe('And 4 more for tokens you don’t have, under “More details”.');
-    // The 2 junk allowances in view carry no address rows, only a pointer for screen readers; the others keep theirs.
+    expect(card.querySelector('.group.allow .preview-more-line')?.textContent).toBe('And 5 more for tokens you don’t have, under “More details”.');
+    // The junk allowance in view carries no address rows, only a pointer for screen readers; the others keep theirs.
     const pointers = [...card.querySelectorAll('.preview-row.allow .preview-pointer')].map((p) => p.textContent);
-    expect(pointers).toEqual([' Its token and who can spend it are under “More details”.', ' Its token and who can spend it are under “More details”.']);
+    expect(pointers).toEqual([' Its token and who can spend it are under “More details”.']);
     expect([...card.querySelectorAll('dl.preview-allow-id dt')].map((x) => x.textContent)).toEqual(['Who can spend it', 'Token', 'Who can spend it', 'Collection', 'Who can take them']);
-    // Every junk allowance (the 2 in view too) in the folded details, each with its token and who can spend it.
+    // Every junk allowance (the 1 in view too) in the folded details, each with its token and who can spend it.
     const folded = document.querySelector('details .preview-fold section.preview-more-allowed')!;
     expect(folded.querySelector('.preview-title')?.textContent).toBe('Test run: allowed on tokens you don’t have');
     expect(folded.querySelector('.preview-tag')?.textContent).toBe('Estimate');

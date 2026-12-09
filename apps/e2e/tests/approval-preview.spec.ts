@@ -147,8 +147,8 @@ async function shot(popup: Page, name: string): Promise<void> {
   await fontsLoaded(popup);
   // `-v3`: phase 2's screens after PR 265's re-check (2 inflows in view, arriving tokens' addresses in the folded
   // details), beside the earlier sets; `-v4` for the one PR 270's review reworded (short of funds). Phase 3's (`p3-*`):
-  // `-v2`, after PR 270's review.
-  const suffix = name === 'p2-6-would-fail-funds' ? '-v4' : name.startsWith('p2-') ? '-v3' : '-v2';
+  // `-v2`, after PR 270's review; `-v3` for the folded allowances (`p3-6*`), 1 in view after PR 270's failed verify.
+  const suffix = name === 'p2-6-would-fail-funds' ? '-v4' : name.startsWith('p2-') ? '-v3' : name.startsWith('p3-6') ? '-v3' : '-v2';
   await popup.screenshot({ path: `${SHOTS}/${name}${suffix}.png`, fullPage: true, animations: 'disabled' });
 }
 
@@ -416,8 +416,8 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     });
 
     // Review L3 of PR 270: allowances sprayed on 18 worthless tokens the user doesn't have (each read: 0 before and
-    // after): 2 in view with no address rows, then a count; all 18 with their addresses in the folded details; the
-    // window's facts stay on the first screen.
+    // after): 1 in view with no address rows, then a count; all 18 with their addresses in the folded details; the
+    // window's facts stay on the first screen, also with a classic 17 px scrollbar (Windows) narrowing the page.
     const junk = Array.from({ length: 18 }, (_, i) => `0x7a3f${(i + 1).toString(16).padStart(36, '0')}`);
     const sprayed = baseWorld(BASE_SEPOLIA, {
       change: { [USDC_BASE_SEPOLIA]: -25_000_000n },
@@ -426,10 +426,16 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     });
     await scene('p3-6-many-allowances-folded', same(sprayed), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
       await expect(popup.getByRole('group', { name: 'Estimate: You send 25 USDC' })).toBeVisible();
-      await expect(card(popup).locator('.preview-row.allow')).toHaveCount(2);
-      await expect(card(popup).locator('.group.allow .preview-more-line')).toHaveText('And 16 more for tokens you don’t have, under “More details”.');
-      await popup.evaluate(() => window.scrollTo(0, 0));
-      for (const label of ['Your account', 'Network', 'Network fee']) await expect(popup.locator('.request dt:not(details *)', { hasText: new RegExp(`^${label}$`, 'u') }).locator('xpath=following-sibling::dd[1]'), label).toBeInViewport({ ratio: 1 });
+      await expect(card(popup).locator('.preview-row.allow')).toHaveCount(1);
+      await expect(card(popup).locator('.group.allow .preview-more-line')).toHaveText('And 17 more for tokens you don’t have, under “More details”.');
+      // The fonts in place before measuring (a line's wrapping depends on them).
+      await fontsLoaded(popup);
+      for (const width of [POPUP.width, POPUP.width - 17]) {
+        await popup.setViewportSize({ width, height: POPUP.height });
+        await popup.evaluate(() => window.scrollTo(0, 0));
+        for (const label of ['Your account', 'Network', 'Network fee']) await expect(popup.locator('.request dt:not(details *)', { hasText: new RegExp(`^${label}$`, 'u') }).locator('xpath=following-sibling::dd[1]'), `${label} at ${width} px`).toBeInViewport({ ratio: 1 });
+      }
+      await popup.setViewportSize(POPUP);
     });
     await popup.locator('summary.details-toggle').click();
     await expect(popup.locator('.preview-fold .preview-more-allowed .preview-row.allow')).toHaveCount(18);

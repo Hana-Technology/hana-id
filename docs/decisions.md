@@ -29720,6 +29720,16 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   permission service (Permit2)" ("yes"). PR 270 merges into `next` with the preview still switched off in every env
   manifest. Still owed before any switch-on: a person runs the probe against the real providers and pins Permit2's
   code hash per chain (operations.md). Address impact: none.
+- 2026-12-09, **after PR 270's standard verify failed** (at `80d13c57`: the preview spec's first-screen check for
+  allowances sprayed on 18 worthless tokens; "Network fee" half below the 420 × 680 popup). Cause, not chance: with 2
+  such allowances in view the count line ("And 16 more for tokens you don’t have, under “More details”.") was exactly
+  the card's width (362 px at 13 px), so whether it wrapped (subpixel text layout) decided whether the fee row was
+  on the first screen: 9 px to spare on one line, 10 px short on two. It passed on the branch by chance and failed
+  in verify and in 3 of 4 runs by hand. Fixed in the layout: **1** such allowance in view, not the review's 2 (the
+  rest counted and all of them in the folded details, as before); the fee row now ends at 646 px with the count line
+  wrapped, 34 px to spare, and the e2e spec also checks at 403 px wide (a classic 17 px scrollbar, as on Windows),
+  after the fonts load. The screen `p3-6` changes (one row fewer; the count says 17): it was in the set approved at
+  `9ac8231e`, so it goes back to the Tech Lead. Address impact: none.
 
 ### D977. sandbox-dev's `rpcFallback` is dRPC (`near-testnet.drpc.org`), and the API's fallbacks are dRPC then `rpc.testnet.near.org`: every two-provider read waited 3.2 to 3.7 s on the old one; a member's sign-in paid it every time
 - Date 2026-12-08 · Status: **the Tech Lead chose this, 2026-12-08** ("yes if you recommend this", to "Swap

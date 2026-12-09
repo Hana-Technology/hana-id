@@ -127,12 +127,14 @@ export const IN_VIEW_INFLOWS = 2;
 
 /**
  * Allowances on unlisted tokens the user holds none of shown in the card itself when there are more of them (review
- * L3 of PR 270): then those in view carry no address rows (as inflows: a pointer for screen readers), and every one
+ * L3 of PR 270; 1, not the review's 2: with 2 the count line sat exactly at the card's width, so whether it wrapped
+ * decided whether the window's fee row was on the first screen, and a classic scrollbar narrows it further; with 1 the
+ * e2e spec has room for both): then those in view carry no address rows (as inflows: a pointer for screen readers), and every one
  * of them is listed again, with its token's contract and who can spend it, in the folded details' own card. Every
  * other permission (a listed token, a token the user holds or whose balance wasn't read, Permit2, a collection) is
  * always in view with its rows.
  */
-export const IN_VIEW_EMPTY_ALLOWANCES = 2;
+export const IN_VIEW_EMPTY_ALLOWANCES = 1;
 
 /** Whether a permission is the kind folded away past IN_VIEW_EMPTY_ALLOWANCES: a token's own, unlisted, held by no one here. */
 const foldable = (p: EstimatedPermission): boolean => p.via === 'token' && p.token.kind === 'unlisted' && p.emptyBalance;

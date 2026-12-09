@@ -10,7 +10,7 @@
 import { type FollowNotice, decryptRelayValue, encryptRelayPayload, followSlot, identityKey, isFollowNotice } from '@hana-id/core';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { LEAVE_BANNERS_WAIT_MS, type PopupWatch } from '../../src/vault/login.ts';
+import { LEAVE_BANNERS_WAIT_MS, LEAVE_TIMED_OUT_MARK, LEAVE_TIMER_LATE_MS, type PopupWatch } from '../../src/vault/login.ts';
 import { POLICY_FRESH_MS, STATUS_READ_TIMEOUT_MS } from '../../src/vault/vault.ts';
 import { CARD_READY_MS, CARD_FAILED_MS, CARD_SLOW_MS, CARD_TEXT } from '../../src/vault/signin-card.ts';
 import { Browser, EMAIL_ENV, ENV, type EmailIssuer, isRelayCall, type Google, type LoginRun, SCOPE, START_MS, SUB, type Tab, apiError, emailIssuer, enableEmail, google, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
@@ -598,6 +598,80 @@ describe('the order forced without holding /v1/login', () => {
     expect(await notice(t, run, 2)).toEqual({ t: 'early_discard' });
     await t.waitUntil(() => written(t, run, 4), 'slot 4');
     expect((await writtenNotices(t, run, 4)).some((n) => n.t === 'done')).toBe(true);
+    noCard(t);
+  });
+
+  // PR 277's review (2026-12-09): the wait's timer on a busy page, and a mark to count how often the wait runs out.
+  /** A tab whose monotonic clock is the test's, recording the sign-in's marks. */
+  async function markedTab(b: Browser, waitMs: number): Promise<{ t: Tab; marks: string[] }> {
+    const marks: string[] = [];
+    const t = await readyTab(b, { googleJwk: g.jwk, env: EMAIL_ENV, sdk: '0.6.0', fakePerf: true, options: { popupWatch: { pollMs: 5, graceMs: 20, leaveBannersWaitMs: waitMs }, earlyMark: (n: string) => void marks.push(n) } });
+    tabs.push(t);
+    return { t, marks };
+  }
+
+  it('the wait runs out on time: early_discard at once, and the mark that counts it', async () => {
+    expect(LEAVE_TIMER_LATE_MS).toBe(100);
+    const b = browser();
+    const banners = holdBanners(b);
+    const { t, marks } = await markedTab(b, 10_000);
+    const { run, pending } = await startWith(t, (run) => {
+      b.backend.overrides.set('/v1/login', async () => {
+        // Exactly on time (the monotonic clock moved by the wait and no more): settled in the timer's own task.
+        t.browser.timers.advance(10_000);
+        expect(written(t, run, 2) || marks.includes(LEAVE_TIMED_OUT_MARK)).toBe(true);
+        await t.waitUntil(() => written(t, run, 2), 'slot 2');
+        banners.release();
+        return undefined;
+      });
+    });
+    expect((await pending).error).toBeUndefined();
+    expect(await notice(t, run, 2)).toEqual({ t: 'early_discard' });
+    expect(marks.filter((m) => m === LEAVE_TIMED_OUT_MARK)).toEqual([LEAVE_TIMED_OUT_MARK]);
+    noCard(t);
+  });
+
+  it('the wait’s timer fires late (a busy page) with the banners’ answer already there: the answer wins, the window leaves, no timed-out mark', async () => {
+    const b = browser();
+    const banners = holdBanners(b);
+    const { t, marks } = await markedTab(b, 10_000);
+    const { run, pending } = await startWith(t, (run) => {
+      b.backend.overrides.set('/v1/login', async () => {
+        // The page was busy: the monotonic clock is past the wait by more than LEAVE_TIMER_LATE_MS when the timer runs.
+        t.browser.timers.perf += LEAVE_TIMER_LATE_MS;
+        t.browser.timers.advance(10_000);
+        // Nothing settled in the timer's own task: one more task is yielded first.
+        expect(written(t, run, 2)).toBe(false);
+        expect(marks).not.toContain(LEAVE_TIMED_OUT_MARK);
+        // The answer that was waiting behind the timer runs in that task.
+        banners.release();
+        await t.waitUntil(() => written(t, run, 2), 'slot 2');
+        return undefined;
+      });
+    });
+    expect((await pending).error).toBeUndefined();
+    expect(await notice(t, run, 2)).toEqual({ t: 'leave', banners: [] });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(marks).not.toContain(LEAVE_TIMED_OUT_MARK);
+  });
+
+  it('the wait’s timer fires late and no answer is there after one more task: early_discard and the mark; the window never leaves without the answer', async () => {
+    const b = browser();
+    const banners = holdBanners(b);
+    const { t, marks } = await markedTab(b, 10_000);
+    const { run, pending } = await startWith(t, (run) => {
+      b.backend.overrides.set('/v1/login', async () => {
+        t.browser.timers.perf += LEAVE_TIMER_LATE_MS;
+        t.browser.timers.advance(10_000);
+        expect(written(t, run, 2)).toBe(false);
+        await t.waitUntil(() => written(t, run, 2), 'slot 2');
+        banners.release();
+        return undefined;
+      });
+    });
+    expect((await pending).error).toBeUndefined();
+    expect(await notice(t, run, 2)).toEqual({ t: 'early_discard' });
+    expect(marks.filter((m) => m === LEAVE_TIMED_OUT_MARK)).toEqual([LEAVE_TIMED_OUT_MARK]);
     noCard(t);
   });
 

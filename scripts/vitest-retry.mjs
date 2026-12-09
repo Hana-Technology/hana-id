@@ -57,12 +57,16 @@ export function parseTestWorkers(value) {
   return Number(value);
 }
 
+/** An error's first line, at most 200 characters. */
+const firstLine = (e) => String(e?.message ?? 'an error').split('\n')[0].slice(0, 200);
+
 /**
  * A vitest reporter. For each test that passed after a failed attempt: a line on the run's output and a JSON line
- * `{ kind: "flaky", file, test, retries }`. For each test that failed: `{ kind: "failed", file, test, retried }`
- * (`retried` false for a test that was never retried: `{ retry: 0 }`); for a file that failed outside its tests (it
- * didn't load, a hook failed): `{ kind: "failed", file, test: "(the file: <error>)", retried: null }`. `file` from the
- * repo root (the package's folder included).
+ * `{ kind: "flaky", file, test, retries, error }`, `error` the failed attempt's first line (vitest keeps a retried
+ * test's errors), so a test that needed its retry can be fixed at its cause without catching it again. For each test
+ * that failed: `{ kind: "failed", file, test, retried }` (`retried` false for a test that was never retried:
+ * `{ retry: 0 }`); for a file that failed outside its tests (it didn't load, a hook failed): `{ kind: "failed", file,
+ * test: "(the file: <error>)", retried: null }`. `file` from the repo root (the package's folder included).
  *
  * @param {string | null} path
  * @param {string} [root] the repo root
@@ -73,7 +77,7 @@ export function retryReporter(path, root = REPO) {
   };
   const fileOf = (moduleId) => relative(root, moduleId);
   return {
-    /** @param {{ fullName: string, module: { moduleId: string }, result(): { state: string }, diagnostic(): { retryCount?: number, flaky?: boolean } | undefined }} testCase */
+    /** @param {{ fullName: string, module: { moduleId: string }, result(): { state: string, errors?: ReadonlyArray<{ message?: string }> }, diagnostic(): { retryCount?: number, flaky?: boolean } | undefined }} testCase */
     onTestCaseResult(testCase) {
       const d = testCase.diagnostic();
       const file = fileOf(testCase.module.moduleId);
@@ -82,8 +86,9 @@ export function retryReporter(path, root = REPO) {
         return;
       }
       if (!d?.flaky) return;
-      const line = { kind: 'flaky', file, test: testCase.fullName, retries: d.retryCount ?? 1 };
-      console.log(`verify: PASSED ONLY ON A RETRY: ${line.file} > ${line.test}`);
+      const failedTry = testCase.result().errors?.[0];
+      const line = { kind: 'flaky', file, test: testCase.fullName, retries: d.retryCount ?? 1, ...(failedTry ? { error: firstLine(failedTry) } : {}) };
+      console.log(`verify: PASSED ONLY ON A RETRY: ${line.file} > ${line.test}${line.error ? ` (the failed try: ${line.error})` : ''}`);
       write(line);
     },
     /**
@@ -93,12 +98,11 @@ export function retryReporter(path, root = REPO) {
      * @param {ReadonlyArray<{ message?: string }>} unhandled
      */
     onTestRunEnd(testModules, unhandled = []) {
-      const first = (e) => String(e?.message ?? 'an error').split('\n')[0].slice(0, 200);
       for (const m of testModules ?? []) {
         const errors = m.errors?.() ?? [];
-        if (errors.length) write({ kind: 'failed', file: fileOf(m.moduleId), test: `(the file: ${first(errors[0])})`, retried: null });
+        if (errors.length) write({ kind: 'failed', file: fileOf(m.moduleId), test: `(the file: ${firstLine(errors[0])})`, retried: null });
       }
-      for (const e of unhandled) write({ kind: 'failed', file: '(outside any test)', test: first(e), retried: null });
+      for (const e of unhandled) write({ kind: 'failed', file: '(outside any test)', test: firstLine(e), retried: null });
     },
   };
 }

@@ -1342,7 +1342,7 @@ describe('never retried (D996): the question is asked again until its answer is 
     expect(((await later.t.ready()) as { status: string }).status).toBe('logged_in');
     await idle(later);
     expect(asks(b).length).toBe(before + 2);
-    expect(toHexOf((asks(b).at(-1)!.body as { shareId: number[] }).shareId)).toBe(toHexOf(entry.shareId));
+    expect(toHexOf(Uint8Array.from((asks(b).at(-1)!.body as { shareId: number[] }).shareId))).toBe(toHexOf(entry.shareId));
     // The other identity's copy, saved before the session ran out, is forgotten; the newer sign-in's is the very one it wrote.
     expect(await savedKeys(b, MINE)).toEqual([keyOf(G)]);
     expect(await (await store(b)).get(keyOf(G))).toEqual(mine);

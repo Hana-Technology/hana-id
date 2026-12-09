@@ -2,7 +2,7 @@
 // every state under two apps: every share keeps every value it had and reads NULL in `revoked_key`; the only schema
 // changes are that column, the `revoked_shares` table, its two indexes and the trigger; no other table's rows change.
 // Then the trigger itself, statement by statement: a share that gets its revoke time leaves a record with exactly its
-// key, app and time, in that same statement, whichever statement it is; one without a key leaves none; a share that
+// key, app, session public key and time, in that same statement, whichever statement it is; one without a key leaves none; a share that
 // only ran out, a pruned row, a counter move or a second revoke leave none; an app's records go with the app.
 import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -24,7 +24,12 @@ const pk = (n: number) => new Uint8Array(32).fill(n);
 const key = (n: number) => new Uint8Array(32).fill(200 + n);
 const bytes = (v: unknown): number[] => (v instanceof ArrayBuffer ? [...new Uint8Array(v)] : [...(v as number[])]);
 const records = async () =>
-  (await db.prepare('SELECT share_key, app_id, revoked_at FROM revoked_shares ORDER BY revoked_at, app_id').all<Record<string, unknown>>()).results.map((r) => ({ key: bytes(r.share_key)[0], app: r.app_id, at: r.revoked_at }));
+  (await db.prepare('SELECT share_key, app_id, session_pk, revoked_at FROM revoked_shares ORDER BY revoked_at, app_id').all<Record<string, unknown>>()).results.map((r) => ({
+    key: bytes(r.share_key)[0],
+    app: r.app_id,
+    pk: bytes(r.session_pk)[0],
+    at: r.revoked_at,
+  }));
 const accepted = (sql: string, ...binds: unknown[]): Promise<boolean> =>
   run(sql, ...binds).then(
     () => true,
@@ -86,9 +91,9 @@ describe('migration 0045_revoked_shares', () => {
     for (const [name, o] of before) if (name !== 'vault_shares') expect(after.get(name), name).toEqual(o);
     expect(after.get('vault_shares')!.sql).toBe(`${before.get('vault_shares')!.sql!.replace(/\)\s*$/u, '')}, revoked_key BLOB CHECK (revoked_key IS NULL OR length(revoked_key) = 32))`);
     expect(after.get('vault_shares_revoked_record')).toMatchObject({ type: 'trigger', tbl_name: 'vault_shares' });
-    // Nothing but the key, the app and the time.
+    // Nothing but the key, the app, the session public key and the time.
     const columns = (await db.prepare("SELECT name FROM pragma_table_info('revoked_shares') ORDER BY cid").all<{ name: string }>()).results.map((r) => r.name);
-    expect(columns).toEqual(['share_key', 'app_id', 'revoked_at']);
+    expect(columns).toEqual(['share_key', 'app_id', 'session_pk', 'revoked_at']);
   });
 
   it('a share from before the migration (no key) leaves no record when it is revoked; an already revoked one never does', async () => {
@@ -97,22 +102,25 @@ describe('migration 0045_revoked_shares', () => {
     expect(await records()).toEqual([]);
   });
 
-  it('a keyed share that gets its revoke time leaves exactly its key, app and time, in that statement; nothing else about it', async () => {
+  it('a keyed share that gets its revoke time leaves exactly its key, app, session public key and time, in that statement; nothing else about it', async () => {
     expect(await make(10)).toBe(true);
     expect(await make(11)).toBe(true);
     expect(await make(12, 'app_day', false)).toBe(true);
     expect(await records()).toEqual([]);
     // One share, by id (the device's own sign-out, Passport Home's).
     await run('UPDATE vault_shares SET counter = 1, revoked_at = ?2 WHERE share_id = ?1 AND revoked_at IS NULL', shareId(10), NOW + 10);
-    expect(await records()).toEqual([{ key: 210, app: 'app_day', at: NOW + 10 }]);
+    expect(await records()).toEqual([{ key: 210, app: 'app_day', pk: 10, at: NOW + 10 }]);
     // Many at once, by path (sign out other devices, a change of the linked sign-in methods): each keyed one, once.
     await run('UPDATE vault_shares SET revoked_at = ?1 WHERE revoked_at IS NULL AND path_hash = ?2 AND app_id = ?3', NOW + 20, PATH, 'app_day');
     expect(await records()).toEqual([
-      { key: 210, app: 'app_day', at: NOW + 10 },
-      { key: 211, app: 'app_day', at: NOW + 20 },
+      { key: 210, app: 'app_day', pk: 10, at: NOW + 10 },
+      { key: 211, app: 'app_day', pk: 11, at: NOW + 20 },
     ]);
+    // The whole session public key, as on the share's row.
+    const whole = await db.prepare('SELECT session_pk FROM revoked_shares WHERE share_key = ?1').bind(key(10)).first<{ session_pk: unknown }>();
+    expect(bytes(whole!.session_pk)).toEqual([...pk(10)]);
     const stored = (await db.prepare('SELECT * FROM revoked_shares').all<Record<string, unknown>>()).results;
-    for (const r of stored) expect(Object.keys(r).sort()).toEqual(['app_id', 'revoked_at', 'share_key']);
+    for (const r of stored) expect(Object.keys(r).sort()).toEqual(['app_id', 'revoked_at', 'session_pk', 'share_key']);
   });
 
   it('no record: a second revoke of the same share, a counter or expiry change, a share that only ran out, a pruned row', async () => {
@@ -129,15 +137,20 @@ describe('migration 0045_revoked_shares', () => {
     expect(await records()).toEqual(was);
   });
 
-  it('a record’s key is 32 bytes, once; an app’s records go with the app (as its shares do)', async () => {
-    expect(await accepted('INSERT INTO revoked_shares (share_key, app_id, revoked_at) VALUES (?1, ?2, ?3)', new Uint8Array(31), 'app_day', NOW)).toBe(false);
-    expect(await accepted('INSERT INTO revoked_shares (share_key, app_id, revoked_at) VALUES (?1, ?2, ?3)', 'x'.repeat(32), 'app_day', NOW)).toBe(false);
-    expect(await accepted('INSERT INTO revoked_shares (share_key, app_id, revoked_at) VALUES (?1, ?2, ?3)', key(10), 'app_day', NOW)).toBe(false);
-    expect(await accepted('INSERT INTO revoked_shares (share_key, app_id, revoked_at) VALUES (?1, ?2, ?3)', key(50), 'no_such_app', NOW)).toBe(false);
+  it('a record’s key and session public key are 32 bytes, the key once; an app’s records go with the app (as its shares do)', async () => {
+    const put = 'INSERT INTO revoked_shares (share_key, app_id, session_pk, revoked_at) VALUES (?1, ?2, ?3, ?4)';
+    expect(await accepted(put, new Uint8Array(31), 'app_day', pk(1), NOW)).toBe(false);
+    expect(await accepted(put, 'x'.repeat(32), 'app_day', pk(1), NOW)).toBe(false);
+    expect(await accepted(put, key(10), 'app_day', pk(1), NOW)).toBe(false);
+    expect(await accepted(put, key(50), 'no_such_app', pk(1), NOW)).toBe(false);
+    expect(await accepted(put, key(51), 'app_day', new Uint8Array(31), NOW)).toBe(false);
+    expect(await accepted(put, key(51), 'app_day', 'y'.repeat(32), NOW)).toBe(false);
+    expect(await accepted(put, key(51), 'app_day', null, NOW)).toBe(false);
+    expect(await accepted(put, key(51), 'app_day', pk(1), 0)).toBe(false);
     expect(await accepted('UPDATE vault_shares SET revoked_key = ?2 WHERE share_id = ?1', shareId(2), new Uint8Array(8))).toBe(false);
     expect(await make(20, 'app_gone')).toBe(true);
     await run('UPDATE vault_shares SET revoked_at = ?2 WHERE share_id = ?1', shareId(20), NOW + 30);
-    expect((await records()).filter((r) => r.app === 'app_gone')).toEqual([{ key: 220, app: 'app_gone', at: NOW + 30 }]);
+    expect((await records()).filter((r) => r.app === 'app_gone')).toEqual([{ key: 220, app: 'app_gone', pk: 20, at: NOW + 30 }]);
     await run("DELETE FROM apps WHERE id = 'app_gone'");
     expect((await records()).filter((r) => r.app === 'app_gone')).toEqual([]);
     expect((await records()).length).toBe(2);

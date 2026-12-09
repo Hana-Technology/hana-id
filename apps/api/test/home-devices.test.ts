@@ -13,6 +13,7 @@ import { HOME_CONSENTS_PER_SCOPE, HOME_DEVICES_ENDPOINT, HOME_DEVICES_PAGE, HOME
 import { HOME_REVOKE_ENDPOINTS, HOME_REVOKE_PER_KEY_MINUTE } from '../src/home/revoke.ts';
 import { clearKekCache } from '../src/vault/kek.ts';
 import { NO_SHARE_ID } from '../src/vault/message.ts';
+import { revokedShareKey } from '../src/vault/revoked-shares.ts';
 import { clearViewCaches } from '../src/views.ts';
 import { SHARE_STATUS_ENDPOINT } from '../src/vault/share-status.ts';
 import { forgetCachedApps } from '../src/app-cache.ts';
@@ -458,6 +459,18 @@ describe('POST /v1/home/shares/revoke ("Sign out this device")', () => {
     await expectCode(await act(app, { spk: d.spk, shareId: d.shareId }, 'touch', 2), 410, 'share_revoked');
     expect((await ofScope(me, app.scope)).devices).toEqual([]);
     expect(await (await stop(me, 'share', { shareId: b64(d.shareId) })).json()).toMatchObject({ revoked: false });
+    // D996: the sign-out left the share's record (keyed hash, app, session public key, time), written by the same
+    // statement. So after the cron has pruned the row, the device's own signed question is still told it was signed out.
+    const record = await env.DB.prepare('SELECT app_id, session_pk, revoked_at FROM revoked_shares WHERE share_key = ?1')
+      .bind(await revokedShareKey(env, app.id, Uint8Array.from(d.shareId)))
+      .first<{ app_id: string; session_pk: ArrayBuffer; revoked_at: number }>();
+    expect(record).toMatchObject({ app_id: app.id, revoked_at: (await storedShare(d.shareId))!.revoked_at });
+    expect([...new Uint8Array(record!.session_pk)]).toEqual(d.spk);
+    await env.DB.prepare('DELETE FROM vault_shares WHERE share_id = ?1').bind(Uint8Array.from(d.shareId)).run();
+    await expectCode(await act(app, { spk: d.spk, shareId: d.shareId }, 'revoke', Number.MAX_SAFE_INTEGER), 410, 'share_revoked');
+    // Not to anyone else: another device's key gets what an unknown share gets.
+    const other = await device(app, me.sub);
+    await expectCode(await act(app, { spk: other.spk, shareId: d.shareId }, 'revoke', Number.MAX_SAFE_INTEGER), 404, 'unknown_share');
   });
 
   it('another user’s share id is 404 and changes nothing; the other device keeps signing', async () => {

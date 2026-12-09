@@ -65,8 +65,9 @@ export interface NewShare {
   deviceLabel: string | null;
   /**
    * D996 (migration 0045): the key of the share's record of an explicit revoke (revoked-shares.ts `revokedShareKey`),
-   * or null when the API has no secret for it. The table's trigger copies it into `revoked_shares` when the share
-   * gets its revoke time, whichever statement that is; nothing else reads it.
+   * or null when the API has no secret for it. The table's trigger copies it into `revoked_shares`, with the app, the
+   * session public key and the time, when the share gets its revoke time, whichever statement that is; nothing else
+   * reads it.
    */
   revokedKey: Uint8Array | null;
 }
@@ -99,7 +100,14 @@ export async function getShareBySessionPk(db: D1Database, sessionPk: Uint8Array)
   return row ? { ...toShareRow(row), app_id: row.app_id as string } : null;
 }
 
-/** Marks a share revoked (no-op if it already is). */
+/**
+ * Marks a share revoked (no-op if it already is).
+ *
+ * D996: every statement that gives a share its revoke time also fires the table's trigger, which writes the share's
+ * record of an explicit revoke (migration 0045). D1 counts the trigger's insert in the statement's `meta.changes`, so
+ * a revoking statement that needs to know how many shares it ended counts its own rows with RETURNING (as
+ * `revokeAllFrom`, `home/revoke.ts` and `links.ts` do), never with `meta.changes`.
+ */
 export async function markRevoked(db: D1Database, appId: string, shareId: Uint8Array, now: number): Promise<void> {
   await db.prepare('UPDATE vault_shares SET revoked_at = ?3 WHERE share_id = ?1 AND app_id = ?2 AND revoked_at IS NULL').bind(shareId, appId, now).run();
 }
@@ -190,7 +198,8 @@ export async function revokeAllFrom(
         `UPDATE vault_shares SET revoked_at = ?3
           WHERE app_id = ?1 AND path_hash = ?2 AND share_id != ?4 AND revoked_at IS NULL AND ?3 < idle_until AND ?3 < abs_expires_at
             AND EXISTS (SELECT 1 FROM vault_shares k
-                         WHERE k.share_id = ?4 AND k.app_id = ?1 AND k.counter = ?5 - 1 AND k.revoked_at IS NULL AND ?3 < k.idle_until AND ?3 < k.abs_expires_at)`,
+                         WHERE k.share_id = ?4 AND k.app_id = ?1 AND k.counter = ?5 - 1 AND k.revoked_at IS NULL AND ?3 < k.idle_until AND ?3 < k.abs_expires_at)
+          RETURNING counter`,
       )
       .bind(appId, pathHash, now, keepShareId, counter),
     db
@@ -202,5 +211,6 @@ export async function revokeAllFrom(
       .bind(keepShareId, appId, counter, now),
   ]);
   const row = advance?.results[0];
-  return row ? { counter: row.counter, revoked: revoke?.meta.changes ?? 0 } : null;
+  // The shares ended are this statement's own rows (`meta.changes` also counts the records the trigger wrote, D996).
+  return row ? { counter: row.counter, revoked: revoke?.results.length ?? 0 } : null;
 }

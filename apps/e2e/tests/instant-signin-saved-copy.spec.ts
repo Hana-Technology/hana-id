@@ -15,7 +15,7 @@ import { ckdKeyHash, deriveWalletAddresses, identityKeyHex } from '@hana-id/core
 import { DERIVATION_VERSION, type SavedLinesRecord } from '../../../packages/web/src/vault/record.ts';
 import { SAVED_COPY_MAX_AGE_MS, SAVED_COPY_MAX_IDENTITIES, type SavedCopyBinding, openSavedCopy, sealSavedCopy } from '../../../packages/web/src/vault/saved-lines.ts';
 import { API_URL, E2E_ENV, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
-import { type App, LOGIN_ENDPOINT, clickAction, closeOf, expect, newApp, okValue, openPartner, peek, revokeShares, runAction, status, test, vaultFrame, vaultRecordKeys, vaultSavedCopyKeys, waitPersisted, walletDirectory } from './fixtures.ts';
+import { type App, LOGIN_ENDPOINT, clickAction, closeOf, expect, newApp, okValue, openPartner, peek, pruneShares, revokeShares, runAction, shares, status, test, vaultAskKeys, vaultFrame, vaultRecordKeys, vaultSavedCopyKeys, waitPersisted, walletDirectory } from './fixtures.ts';
 import { type Chain, type Wallet, card, cardShots, cardWords, control, delay, earlyEvents, newSub, otherDevice, securityEvents, short, statesOf, vaultMarks, watchCard } from './instant-signin-steps.ts';
 
 const DERIVE_MS = 5_000;
@@ -70,7 +70,20 @@ async function inStore<A, T>(page: Page, edit: string, arg: A): Promise<T> {
             // Everything but what outlives a session that ran out: the root pins, the saved copies, the mismatch marks.
             const keys = store.getAllKeys();
             keys.onsuccess = () => {
-              for (const k of keys.result) if (!['pin|', 'own|', 'early|'].some((p) => String(k).startsWith(p))) store.delete(k);
+              for (const k of keys.result) if (!['pin|', 'own|', 'early|', 'ask|'].some((p) => String(k).startsWith(p))) store.delete(k);
+            };
+          } else if (edit === 'expire-record') {
+            // The stay-signed-in record stays, with its end in the past: a browser that was shut before the session ran out.
+            const keys = store.getAllKeys();
+            keys.onsuccess = () => {
+              for (const k of keys.result) {
+                if (['pin|', 'own|', 'early|', 'near|', 'ask|'].some((p) => String(k).startsWith(p))) continue;
+                const get = store.get(k);
+                get.onsuccess = () => {
+                  store.put({ ...(get.result as object), expiresAtMs: 1 }, k);
+                  out = ((out as number | null) ?? 0) + 1;
+                };
+              }
             };
           } else if (edit === 'read') {
             const get = store.get(arg as string);
@@ -285,6 +298,135 @@ test.describe('never retried (D985)', () => {
     await undelay();
     // Whatever the on-chain check showed (the records may be confirmed by now), no saved copy was read.
     expect(await vaultMarks(page, ['hana-early:saved-read', 'hana-early:saved-lines'])).toEqual({ 'hana-early:saved-read': null, 'hana-early:saved-lines': null });
+  });
+
+  // PR 277's re-check: the real vault's signed question against the real API handler. A session that ran out in this
+  // browser before it next spoke to the API asks once, before its record is discarded, whether the device was signed
+  // out: revoked forgets the copies; not revoked keeps them; the question itself moves nothing on the share's row.
+  test('a session that ran out unseen: signed out from Passport Home meanwhile forgets the copy at the next load; not signed out keeps it; the question never moves the share', async ({ page }) => {
+    test.setTimeout(150_000);
+    const REVOKE = `${API_URL}/v1/vault/revoke`;
+    const asked: number[] = [];
+    const unlocks: string[] = [];
+    page.on('request', (r) => {
+      if (r.url() === REVOKE && r.method() === 'POST') asked.push((r.postDataJSON() as { counter: number }).counter);
+      if (r.url() === `${API_URL}/v1/vault/unlock` && r.method() === 'POST') unlocks.push(r.url());
+    });
+    const wallet = await signIn(page, 'first');
+    await expect.poll(() => vaultSavedCopyKeys(page), { timeout: 10_000 }).toHaveLength(1);
+
+    // Not signed out: the record's end is in the past for this browser, the API still counts the share live.
+    let rows = await shares(app);
+    expect(rows.map((r) => r.revoked)).toEqual([false]);
+    const counter = rows[0]!.counter;
+    expect(await inStore<null, number>(page, 'expire-record', null)).toBe(1);
+    let answered = page.waitForResponse((r) => r.url() === REVOKE && r.request().method() === 'POST');
+    await openPartner(page, app, { unconfirmed: true });
+    expect(await status(page)).toBe('logged_out');
+    expect((await answered).status()).toBe(409);
+    expect(asked).toEqual([Number.MAX_SAFE_INTEGER]);
+    expect(await vaultRecordKeys(page)).toEqual([]);
+    expect(await vaultSavedCopyKeys(page)).toHaveLength(1);
+    expect(await shares(app)).toMatchObject([{ revoked: false, counter }]);
+
+    // Signed in again (a new share), then signed out from somewhere else, and the session runs out unseen.
+    await watchCard(page);
+    const popup = await start(page, 'second');
+    await closeOf(popup);
+    expect(await okValue(page, 'second')).toMatchObject({ evm: wallet.evm });
+    await waitPersisted(page, wallet.evm);
+    await expect.poll(() => vaultSavedCopyKeys(page), { timeout: 10_000 }).toHaveLength(1);
+    // (The first share is still live for the API: its record was discarded here, nobody revoked it.)
+    rows = await shares(app);
+    expect(rows.map((r) => r.revoked)).toEqual([false, false]);
+    const counters = rows.map((r) => r.counter).sort();
+    expect(await revokeShares(app)).toBe(2);
+    expect(await inStore<null, number>(page, 'expire-record', null)).toBe(1);
+    unlocks.length = 0;
+    answered = page.waitForResponse((r) => r.url() === REVOKE && r.request().method() === 'POST');
+    await openPartner(page, app, { unconfirmed: true });
+    expect(await status(page)).toBe('logged_out');
+    const res = await answered;
+    expect(res.status()).toBe(410);
+    expect(((await res.json()) as { code: string }).code).toBe('share_revoked');
+    await expect.poll(() => vaultSavedCopyKeys(page), { timeout: 10_000 }).toEqual([]);
+    expect(asked).toEqual([Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]);
+    // An expired record is never unlocked, and the question moved no counter.
+    expect(unlocks).toEqual([]);
+    expect((await shares(app)).map((r) => r.counter).sort()).toEqual(counters);
+    expect((await shares(app)).every((r) => r.revoked)).toBe(true);
+  });
+
+  // D996: the API's record of explicit revokes, and the vault's "ask again" entry, with the real vault and the real
+  // API. The row of a share is deleted by the API's cron once the share is revoked or past its end and a day old
+  // (here: `/__e2e/apps/<pk>/prune`); a browser that comes back after that is still told it was signed out.
+  test('signed out from Passport Home and the share’s row pruned before this browser came back: still told "revoked", the copy forgotten; pruned without a sign-out: the copy stays; no answer at first: asked again at the next load', async ({ page }) => {
+    test.setTimeout(180_000);
+    const REVOKE = `${API_URL}/v1/vault/revoke`;
+    const answer = () => page.waitForResponse((r) => r.url() === REVOKE && r.request().method() === 'POST');
+    const again = async (name: string) => {
+      await watchCard(page);
+      const popup = await start(page, name);
+      await closeOf(popup);
+      expect(await okValue(page, name)).toMatchObject({ evm: wallet.evm });
+      await waitPersisted(page, wallet.evm);
+      await expect.poll(() => vaultSavedCopyKeys(page), { timeout: 10_000 }).toHaveLength(1);
+    };
+    const wallet = await signIn(page, 'first');
+    await expect.poll(() => vaultSavedCopyKeys(page), { timeout: 10_000 }).toHaveLength(1);
+
+    // Signed out, the row pruned, and only then the browser returns (its session ran out meanwhile).
+    expect(await revokeShares(app)).toBe(1);
+    expect(await pruneShares(app)).toBe(1);
+    expect(await shares(app)).toEqual([]);
+    expect(await inStore<null, number>(page, 'expire-record', null)).toBe(1);
+    let answered = answer();
+    await openPartner(page, app, { unconfirmed: true });
+    expect(await status(page)).toBe('logged_out');
+    let res = await answered;
+    expect([res.status(), ((await res.json()) as { code: string }).code]).toEqual([410, 'share_revoked']);
+    await expect.poll(() => vaultSavedCopyKeys(page), { timeout: 10_000 }).toEqual([]);
+    await expect.poll(() => vaultAskKeys(page), { timeout: 10_000 }).toEqual([]);
+    expect(await vaultRecordKeys(page)).toEqual([]);
+
+    // Never signed out; the row pruned at its end: unknown, final. The copy stays, and nothing is kept to ask with.
+    await again('second');
+    expect(await pruneShares(app)).toBe(1);
+    expect(await inStore<null, number>(page, 'expire-record', null)).toBe(1);
+    answered = answer();
+    await openPartner(page, app, { unconfirmed: true });
+    expect(await status(page)).toBe('logged_out');
+    res = await answered;
+    expect([res.status(), ((await res.json()) as { code: string }).code]).toEqual([404, 'unknown_share']);
+    await expect.poll(() => vaultRecordKeys(page), { timeout: 10_000 }).toEqual([]);
+    await expect.poll(() => vaultAskKeys(page), { timeout: 10_000 }).toEqual([]);
+    expect(await vaultSavedCopyKeys(page)).toHaveLength(1);
+
+    // No answer when the browser returns (the API can't be reached): the question is kept, and asked again at the
+    // next load. By then the device was signed out and the row pruned.
+    await again('third');
+    expect(await inStore<null, number>(page, 'expire-record', null)).toBe(1);
+    let tried = 0;
+    await page.route(REVOKE, (route) => {
+      tried += 1;
+      return route.abort('failed');
+    });
+    await openPartner(page, app, { unconfirmed: true });
+    expect(await status(page)).toBe('logged_out');
+    await expect.poll(() => tried, { timeout: 10_000 }).toBe(1);
+    await expect.poll(() => vaultRecordKeys(page), { timeout: 10_000 }).toEqual([]);
+    await expect.poll(() => vaultAskKeys(page), { timeout: 10_000 }).toHaveLength(1);
+    expect(await vaultSavedCopyKeys(page)).toHaveLength(1);
+    await page.unroute(REVOKE);
+    expect(await revokeShares(app)).toBe(1);
+    expect(await pruneShares(app)).toBe(1);
+    answered = answer();
+    await openPartner(page, app, { unconfirmed: true });
+    expect(await status(page)).toBe('logged_out');
+    res = await answered;
+    expect([res.status(), ((await res.json()) as { code: string }).code]).toEqual([410, 'share_revoked']);
+    await expect.poll(() => vaultSavedCopyKeys(page), { timeout: 10_000 }).toEqual([]);
+    await expect.poll(() => vaultAskKeys(page), { timeout: 10_000 }).toEqual([]);
   });
 
   for (const [what, damage] of [

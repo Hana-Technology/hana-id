@@ -106,6 +106,8 @@ export function parseSavedLines(v: unknown): SavedLinesRecord | null {
   const { salt, iv, ct } = v;
   if (!(salt instanceof Uint8Array) || salt.length !== SALT_BYTES || !(iv instanceof Uint8Array) || iv.length !== IV_BYTES) return null;
   if (!(ct instanceof Uint8Array) || ct.length === 0 || ct.length > MAX_SEALED_BYTES) return null;
+  // Each is its whole buffer: a small view over a large one would carry the rest of the buffer along in the store.
+  if (![salt, iv, ct].every((b) => b.byteOffset === 0 && b.buffer.byteLength === b.length)) return null;
   return { v: SAVED_COPY_VERSION, t: 'saved-lines', savedAtMs: v.savedAtMs as number, salt, iv, ct };
 }
 

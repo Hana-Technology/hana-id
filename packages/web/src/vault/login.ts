@@ -187,6 +187,23 @@ export const LEAVE_TIMER_LATE_MS = 100;
 /** D990: the mark set when the `leave` slot was settled without the banners' answer (how often is measured with it). */
 export const LEAVE_TIMED_OUT_MARK = 'hana-early:leave-timed-out';
 
+/**
+ * Runs `fn` in one more task, without a timer: a page in the background clamps even a 0 ms timer to a second or more,
+ * a message on a MessageChannel is not clamped. Where there is no MessageChannel, a 0 ms timer.
+ */
+export function yieldTask(fn: () => void, timers: Pick<Timers, 'setTimeout'>): void {
+  if (typeof MessageChannel !== 'function') {
+    timers.setTimeout(fn, 0);
+    return;
+  }
+  const channel = new MessageChannel();
+  channel.port1.onmessage = () => {
+    channel.port1.close();
+    fn();
+  };
+  channel.port2.postMessage(null);
+}
+
 /** D347: how the vault watches the login popup's window for a close. */
 export interface PopupWatch {
   /** How often `closed` is read. */
@@ -1277,9 +1294,11 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         this.settleLeave(null);
       };
       this.leaveTimer = this.ctx.timers.setTimeout(() => {
-        // Fired late (a busy page): the banners' answer may already be queued behind this timer. One more task, then
-        // settle; an answer that ran meanwhile has settled the slot (and cleared this timer).
-        if (this.ctx.perfNow() - armedAt - this.watch.leaveBannersWaitMs >= LEAVE_TIMER_LATE_MS) this.leaveTimer = this.ctx.timers.setTimeout(timedOut, 0);
+        this.leaveTimer = null;
+        // Fired late (a busy or background page): the banners' answer may already be queued behind this timer. One
+        // more task, then settle; an answer that ran meanwhile has settled the slot, and `timedOut` then does nothing.
+        // The task is a message, not a timer: a background page would hold a 0 ms timer for a second or more.
+        if (this.ctx.perfNow() - armedAt - this.watch.leaveBannersWaitMs >= LEAVE_TIMER_LATE_MS) yieldTask(timedOut, this.ctx.timers);
         else timedOut();
       }, this.watch.leaveBannersWaitMs);
       void banners.then(

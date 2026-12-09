@@ -65,14 +65,22 @@ export { LOCALHOST_WILDCARD, originAllowed } from './origins.ts';
 /** Whether the gate refuses the app as suspended: any suspension bit, or the legacy status column. */
 export const appSuspended = (app: Pick<App, 'suspended_by' | 'status'>): boolean => app.suspended_by !== 0 || app.status !== 'active';
 
-type AppRow = Omit<App, 'origins' | 'frameOnlyOrigins' | 'scope_conflict'>;
+/** An app's row without its origins (`appRowByKey`). */
+export type AppRow = Omit<App, 'origins' | 'frameOnlyOrigins' | 'scope_conflict'>;
 
 /**
  * The app behind an unrevoked publishable key (`revoked_at` NULL or still in the future: the rotation grace), with its
  * origins in force at `now`. Null for an unknown, revoked or deleted app's key: the gate answers 401 unknown_app.
+ * Two statements, one after the other: `appRowByKey`, then `appWithOrigins`.
  */
 export async function getAppByKey(db: D1Database, publishableKey: string, now = Date.now()): Promise<App | null> {
-  const row = await db
+  const row = await appRowByKey(db, publishableKey, now);
+  return row ? appWithOrigins(db, row, now) : null;
+}
+
+/** `getAppByKey`'s first statement: the app's row behind an unrevoked key, without its origins; null as `getAppByKey`. */
+export async function appRowByKey(db: D1Database, publishableKey: string, now = Date.now()): Promise<AppRow | null> {
+  return db
     .prepare(
       `SELECT a.id, a.name, a.scope_id, a.org_id, a.plan, a.suspended_by, a.status, a.logo_key, a.google_web_client_id,
               k.key AS publishable_key, s.environment, s.first_session_at, a.first_login_at, a.user_ids, p.per_minute, p.per_day, p.per_ip_minute
@@ -81,7 +89,10 @@ export async function getAppByKey(db: D1Database, publishableKey: string, now = 
     )
     .bind(publishableKey, now)
     .first<AppRow>();
-  if (!row) return null;
+}
+
+/** `getAppByKey`'s second statement: `row`'s origins in force at `now` (the same `now` as its row's read), and the scope-conflict flag. */
+export async function appWithOrigins(db: D1Database, row: AppRow, now: number): Promise<App> {
   const { results } = await db.prepare('SELECT origin, frame_only FROM app_origins WHERE app_id = ?1 AND active_from <= ?2').bind(row.id, now).all<{ origin: string; frame_only: number }>();
   const keyEnvironment = row.publishable_key.startsWith('pk_live_') ? 'live' : 'test';
   // Anything but exactly 0 reads as frame-only (fail closed: the stricter rule).

@@ -193,6 +193,12 @@ describe('what is dropped unread', { retry: 0 }, () => {
       { ...r, blob: new Uint8Array(1_000_000) },
       { ...r, sub: SUB },
       (({ iv: _iv, ...rest }) => rest)(r),
+      // Re-check of PR 277: each byte field is its whole buffer (no small view carrying a large buffer into the store).
+      { ...r, ct: new Uint8Array(new ArrayBuffer(1_000_000), 0, r.ct.length) },
+      { ...r, ct: new Uint8Array(Uint8Array.from([0, ...r.ct]).buffer, 1) },
+      { ...r, salt: new Uint8Array(new ArrayBuffer(64), 0, r.salt.length) },
+      { ...r, iv: new Uint8Array(Uint8Array.from([...r.iv, 0]).buffer, 0, r.iv.length) },
+      { ...r, iv: new Uint8Array(Uint8Array.from([0, ...r.iv]).buffer, 1) },
       (({ ct: _ct, ...rest }) => ({ ...rest, extra: new Uint8Array(4) }))(r),
     ]) {
       expect(parseSavedLines(bad), JSON.stringify(bad)?.slice(0, 60)).toBeNull();

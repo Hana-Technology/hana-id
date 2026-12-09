@@ -31265,24 +31265,34 @@ From `next` @ `bd5c7796`; docs only, not merged.
   (a subquery in place of the row's id), so it answers origins only when the first answers a row, and then that
   app's. The order of the checks, every limit, every response and every code are untouched (the gates were not
   edited). The vault page keeps its own two reads (`appRowByKey`, `appWithOrigins`; D78's dated line of this day).
-  **Two things differ, neither in an answer:** a key without a row now has the origins statement run and answer
-  nothing in the same round trip (before: not sent); and a batch is one transaction, so the row and the origins are
-  of one moment (before, the origins could be a moment newer than the row).
-  **Chosen while building, for the Tech Lead to confirm: a batch that fails is not judged; the two statements are
-  then sent as before, and their answer or error is the outcome.** A batch fails as a whole, and does not say which
-  statement failed. Without the fallback one case would change: a key without a row while the origins statement
-  cannot run (a database behind the code's schema) answered `401 unknown_app` and would answer `503
-  config_unavailable`. With it every failure is the old code's own: the first statement's error wins over the
-  second's, and that case stays `401`. The cost: while D1 is failing, each uncached gate read makes one more attempt
-  (a batch, then the first statement), and a batch that failed for a passing reason is followed by a second try that
-  may succeed (a request that would have been `503` is then answered). The other way (no fallback: simpler, one
-  attempt, that one `401` becoming `503`) is a two-line change if preferred.
+  **Three things differ, none in an answer:** a key without a row now has the origins statement run and answer
+  nothing in the same round trip (before: not sent; it reads no rows); a batch is one transaction, so the row and
+  the origins are of one moment (before, the origins could be a moment newer than the row); and **a read for a key
+  that has a row reads 4 more D1 rows** (measured: the row statement 4 as before, the origins statement 4 plus one
+  per origin where it was one per origin, because it walks the row statement's four tables to find the app). D1
+  bills rows read (D417's free tier: 5 million a day), so the uncached relay gate costs about 9 rows a request
+  where it cost 5; `home-devices.test.ts`'s pinned row budget for the vault's minute read moves from 15/18 to 19/22.
+  Found only after the review, once the fallback was gone: that test's counting database could not send a batch, so
+  the fallback had quietly answered it with the two statements (the reviewer's first reason, seen in practice). A
+  subquery over `app_keys` and `apps` alone would add 2 rows, not 4, with the same answer, but it is not the row
+  statement's own conditions; not done, raised for the Tech Lead.
+  **A batch that fails is the gate's failure: `503 config_unavailable`, as any failed read, with no second try
+  (decided 2026-12-09 by the coordinating session on the recommendation of PR 285's reviewer; the Tech Lead will be
+  told).** As first built, a failed batch was followed by the two statements one after the other, so that every
+  failure stayed the old code's own. Dropped after the review: the bare catch hid programming errors (a broken
+  origins statement, or a database object without `batch`, would have made three round trips with correct answers
+  and nobody would have seen it), it doubled the attempts and the time to a `503` exactly when D1 is failing, and
+  the cached path has no single flight. **The one accepted difference in an answer:** a batch fails as a whole, so a
+  key without a row while the origins statement cannot run answered `401 unknown_app` (the second statement was not
+  sent) and now answers `503 config_unavailable`. That state needs a database behind the code's schema, which the
+  deploy already refuses (`--require-migrations`) and in which every key that has a row is `503` anyway. Every
+  other failure answers as before: the gates turn any thrown read into the same `503`.
   **Expected saving:** one D1 round trip on every relay-gate request and on each vault-gate cache miss; not measured
   on a deployed env. From the measurements of this day's cuts (two statements of the lookup's `rows` took 101 ms),
   about 50 ms where D1 is that far away, less where it is near; the `app` phase of the request log shows it.
   Tests: `apps/api/test/app-read-batch.test.ts` (the count: one batch of the two statements for a known key, an
   unknown, revoked or deleted one and a suspended app; the answer equal to the two statements' at every `now`; the
-  gates' 200, 401, 403 and 503; each failure), `app-cache.test.ts`. Address impact: **none.**
+  gates' 200, 401, 403 and 503; each failure, the accepted difference pinned as `503`), `app-cache.test.ts`. Address impact: **none.**
 
 ### D985. `pnpm verify` gives a failing test one retry and names it loudly; a failed `--full` can be resumed; Playwright's workers follow the machine's load; six load-sensitive tests fixed at their cause; two working rules for merges
 - Date 2026-12-08 · Status: **the Tech Lead said yes to both changes, 2026-12-08** (the one retry, and resuming a

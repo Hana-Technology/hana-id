@@ -186,9 +186,10 @@ Every app endpoint (`/v1/app`, `/v1/sessions`, `/v1/derive`, `/v1/sessions/revok
    through `app_keys` (`revoked_at` NULL or still in the future, the rotation grace) joined to `apps`
    (`deleted_at IS NULL`), `scopes` and `plans`; then its origins in force. Since 2026-12-09 the two go to D1 as one
    batch, one round trip (`apps.ts` `getAppByKey`; the second finds the app by the key through the first one's
-   conditions, so a key without a row reads no origins); a batch that fails is followed by the two queries one
-   after the other, whose answer or error is the outcome, so every failure answers as it did (D982's dated line). A
-   revoked key answers exactly as an unknown one. `apps.publishable_key` is never read (it stays as the legacy column every app fills with its first key).
+   conditions, so a key without a row reads no origins). A batch that fails is `503 config_unavailable`, with no
+   second try. One accepted difference (D982's dated line, 2026-12-09): a key without a row while the origins query
+   cannot run (a database behind the code's schema, which the deploy refuses) answered `401 unknown_app` and now
+   answers `503`, as every known key already did in that state. A revoked key answers exactly as an unknown one. `apps.publishable_key` is never read (it stays as the legacy column every app fills with its first key).
 2. App active: no suspension bit (`suspended_by`: Hana 1, org 2, partner 4) and the legacy `status` `active`, which a
    trigger keeps equal to `suspended_by != 0` (`403 app_suspended`). The key's prefix names its scope's environment
    (`403 scope_conflict` otherwise; the 0006 triggers refuse such a row, so only a direct edit of `app_keys` reaches

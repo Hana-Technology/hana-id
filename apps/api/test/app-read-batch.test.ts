@@ -4,8 +4,9 @@
 // - the answer: what the two statements sent one after the other answer (`appRowByKey`, then `appWithOrigins`), for
 //   every kind of key; and for a key without a row the batch's second statement answers no origins at all;
 // - the outcomes through the gates: unknown key 401, suspended app 403, a key of the other environment 403;
-// - each failure: a batch that fails is never judged, the two statements are sent as before and their own answer or
-//   error is the outcome (the first statement's error wins; a key without a row is null without the origins read).
+// - each failure: a batch that fails is the read's failure: its own error is thrown, nothing is sent after it, and the
+//   gates answer 503 config_unavailable. The one accepted difference from the two statements (D982's dated line): a key
+//   without a row while the origins statement cannot run was null (401), and is now that failure (503).
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { forgetCachedApps } from '../src/app-cache.ts';
@@ -187,79 +188,51 @@ describe('getAppByKey: one round trip, the same two reads', () => {
   });
 });
 
-describe('getAppByKey: a batch that fails is answered by the two statements, exactly as before', () => {
-  const failBatch = (trip: Trip): void => {
-    if (trip.kind === 'batch') throw new Error('batch failed');
-  };
-
-  it('the batch alone fails: the row, then the origins, and the app as before (never the batch’s error)', async () => {
-    const now = Date.now();
-    const app = await appWithEveryOrigin(now + 60_000);
-    const { db, trips } = tripsDb({ before: failBatch });
-    expect(await getAppByKey(db, app.key, now)).toEqual(await bySteps(app.key, now));
-    expect(shape(trips)).toEqual(['batch(2)', 'row', 'origins']);
-    // The statements as they were before the batch: the origins by the row's id.
-    expect((trips[2] as Extract<Trip, { kind: 'statement' }>).params).toEqual([app.id, now]);
-  });
-
-  it('the first statement fails too: its error is the outcome, and the origins are never asked for', async () => {
+describe('getAppByKey: a batch that fails is the read’s failure, with no second try', () => {
+  it('the batch fails: its own error is thrown, for a known key and an unknown one, and nothing is sent after it', async () => {
     const app = await seedApp();
-    const { db, trips } = tripsDb({
-      before: (trip) => {
-        if (trip.kind === 'batch') throw new Error('batch failed');
-        if (trip.sql.includes(ROW)) throw new Error('row failed');
-        throw new Error('origins failed');
-      },
-    });
-    await expect(getAppByKey(db, app.key)).rejects.toThrow('row failed');
-    expect(shape(trips)).toEqual(['batch(2)', 'row']);
+    for (const key of [app.key, newKey()]) {
+      const { db, trips } = tripsDb({
+        before: (trip) => {
+          throw new Error(trip.kind === 'batch' ? 'batch failed' : 'statement sent');
+        },
+      });
+      await expect(getAppByKey(db, key)).rejects.toThrow('batch failed');
+      expect(shape(trips)).toEqual(['batch(2)']);
+    }
   });
 
-  it('the row is read and the origins fail: the origins’ error is the outcome', async () => {
+  it('the real D1 refusing the first statement refuses the whole batch: D1’s error, one trip', async () => {
     const app = await seedApp();
-    const { db, trips } = tripsDb({
-      before: (trip) => {
-        if (trip.kind === 'batch') throw new Error('batch failed');
-        if (trip.sql.includes(ORIGINS)) throw new Error('origins failed');
-      },
-    });
-    await expect(getAppByKey(db, app.key)).rejects.toThrow('origins failed');
-    expect(shape(trips)).toEqual(['batch(2)', 'row', 'origins']);
+    const rewrite = (stmts: D1PreparedStatement[]) => [env.DB.prepare('SELECT no_such_column FROM app_keys'), stmts[1]!];
+    for (const key of [app.key, newKey()]) {
+      const { db, trips } = tripsDb({ rewrite });
+      await expect(getAppByKey(db, key)).rejects.toThrow(/no_such_column|no such column/iu);
+      expect(shape(trips)).toEqual(['batch(2)']);
+    }
   });
 
-  it('a key without a row while the origins can’t be read: still null (unknown_app), the origins never asked for outside the batch', async () => {
-    const { db, trips } = tripsDb({
-      before: (trip) => {
-        if (trip.kind === 'batch') throw new Error('batch failed');
-        if (trip.sql.includes(ORIGINS)) throw new Error('origins failed');
-      },
-    });
-    expect(await getAppByKey(db, newKey())).toBeNull();
-    expect(shape(trips)).toEqual(['batch(2)', 'row']);
-  });
-
-  it('the real D1 refusing the batch’s second statement refuses the whole batch, which falls back the same way', async () => {
+  it('the real D1 refusing the origins statement refuses the whole batch: a known key throws as before; a key without a row throws too (the accepted difference: it was null)', async () => {
     const now = Date.now();
     const app = await appWithEveryOrigin(now + 60_000);
     // The second statement replaced by one D1 can't run (no such column): the batch is one transaction, all or none.
     const rewrite = (stmts: D1PreparedStatement[]) => [stmts[0]!, env.DB.prepare('SELECT no_such_column FROM app_origins')];
-    await expect(env.DB.batch(rewrite([env.DB.prepare('SELECT 1')]))).rejects.toThrow(/no_such_column|no such column/iu);
     const known = tripsDb({ rewrite });
-    expect(await getAppByKey(known.db, app.key, now)).toEqual(await bySteps(app.key, now));
-    expect(shape(known.trips)).toEqual(['batch(2)', 'row', 'origins']);
+    await expect(getAppByKey(known.db, app.key, now)).rejects.toThrow(/no_such_column|no such column/iu);
+    expect(shape(known.trips)).toEqual(['batch(2)']);
     const unknown = tripsDb({ rewrite });
-    expect(await getAppByKey(unknown.db, newKey(), now)).toBeNull();
-    expect(shape(unknown.trips)).toEqual(['batch(2)', 'row']);
+    await expect(getAppByKey(unknown.db, newKey(), now)).rejects.toThrow(/no_such_column|no such column/iu);
+    expect(shape(unknown.trips)).toEqual(['batch(2)']);
+    // What the two statements answered for that key in that state: null, the origins statement never sent.
+    expect(await bySteps(newKey(), now)).toBeNull();
   });
 
-  it('D1 down for everything: one batch, then the first statement, whose error is thrown', async () => {
-    const { db, trips } = tripsDb({
-      before: (trip) => {
-        throw new Error(trip.kind === 'batch' ? 'D1 down (batch)' : 'D1 down (statement)');
-      },
-    });
-    await expect(getAppByKey(db, newKey())).rejects.toThrow('D1 down (statement)');
-    expect(shape(trips)).toEqual(['batch(2)', 'row']);
+  it('a database object without `batch` is an error, never a quiet two statements', async () => {
+    const app = await seedApp();
+    const { db, trips } = tripsDb();
+    const noBatch = { prepare: db.prepare } as unknown as D1Database;
+    await expect(getAppByKey(noBatch, app.key)).rejects.toThrow(TypeError);
+    expect(trips).toEqual([]);
   });
 });
 
@@ -296,34 +269,38 @@ describe('the gates over the batched read: every answer as it was', () => {
     expect(none.trips).toEqual([]);
   });
 
-  it('the relay gate’s failures: 503 config_unavailable when the read can’t be made; a failed batch alone changes no answer', async () => {
+  it('the relay gate’s failures: 503 config_unavailable for every failed read, in one trip, whatever the key', async () => {
     const app = await seedApp();
+    const suspended = await seedApp({ suspendedBy: 4 });
     chain({ [`${uid()}.apps.googleusercontent.com`]: app.scope });
-    const down = tripsDb({
-      before: () => {
-        throw new Error('D1 down');
-      },
-    });
-    for (const headers of [appHeaders(app), { 'x-hana-key': newKey(), origin: ORIGIN }]) expect(await outcome(await call('/v1/app', { headers, env: { DB: down.db } }))).toEqual([503, 'config_unavailable']);
-    // The origins unreadable (batch and statement): a known app is 503, an unknown key is still 401, as before.
-    const noOrigins = () =>
-      tripsDb({
-        before: (trip) => {
-          if (trip.kind === 'batch' || trip.sql.includes(ORIGINS)) throw new Error('origins unreadable');
+    const keys = [appHeaders(app), appHeaders(suspended), { 'x-hana-key': newKey(), origin: ORIGIN }];
+    // D1 down: the batch throws.
+    for (const headers of keys) {
+      const down = tripsDb({
+        before: () => {
+          throw new Error('D1 down');
         },
       });
-    expect(await outcome(await call('/v1/app', { headers: appHeaders(app), env: { DB: noOrigins().db } }))).toEqual([503, 'config_unavailable']);
-    expect(await outcome(await call('/v1/app', { headers: { 'x-hana-key': newKey(), origin: ORIGIN }, env: { DB: noOrigins().db } }))).toEqual([401, 'unknown_app']);
-    // Only the batch fails: 200, 401 and 403 as without the failure.
-    const batchOnly = () =>
-      tripsDb({
-        before: (trip) => {
-          if (trip.kind === 'batch' && trip.statements.some((s) => s.sql.includes(ROW))) throw new Error('batch failed');
-        },
-      });
-    expect((await call('/v1/app', { headers: appHeaders(app), env: { DB: batchOnly().db } })).status).toBe(200);
-    expect(await outcome(await call('/v1/app', { headers: { 'x-hana-key': newKey(), origin: ORIGIN }, env: { DB: batchOnly().db } }))).toEqual([401, 'unknown_app']);
-    expect(await outcome(await call('/v1/app', { headers: appHeaders(await seedApp({ suspendedBy: 4 })), env: { DB: batchOnly().db } }))).toEqual([403, 'app_suspended']);
+      expect(await outcome(await call('/v1/app', { headers, env: { DB: down.db } }))).toEqual([503, 'config_unavailable']);
+      expect(shape(down.trips)).toEqual(['batch(2)']);
+    }
+    // The row statement refused by the real D1.
+    for (const headers of keys) {
+      const noRow = tripsDb({ rewrite: (stmts) => [env.DB.prepare('SELECT no_such_column FROM app_keys'), stmts[1]!] });
+      expect(await outcome(await call('/v1/app', { headers, env: { DB: noRow.db } }))).toEqual([503, 'config_unavailable']);
+      expect(shape(noRow.trips)).toEqual(['batch(2)']);
+    }
+    // The origins statement refused by the real D1 (a database behind the code's schema): 503 for a known app, as
+    // before, and 503 for an unknown key too, which was 401 before the batch (the accepted difference).
+    for (const headers of keys) {
+      const noOrigins = tripsDb({ rewrite: (stmts) => [stmts[0]!, env.DB.prepare('SELECT no_such_column FROM app_origins')] });
+      expect(await outcome(await call('/v1/app', { headers, env: { DB: noOrigins.db } }))).toEqual([503, 'config_unavailable']);
+      expect(shape(noOrigins.trips)).toEqual(['batch(2)']);
+    }
+    // And with the read back, the answers are the read's again: nothing of a failure was kept.
+    expect((await call('/v1/app', { headers: appHeaders(app) })).status).toBe(200);
+    expect(await outcome(await call('/v1/app', { headers: appHeaders(suspended) }))).toEqual([403, 'app_suspended']);
+    expect(await outcome(await call('/v1/app', { headers: keys[2]! }))).toEqual([401, 'unknown_app']);
   });
 
   it('the vault gate (the cached read): one batch on a miss, none on a hit; unknown key 401, suspended 403, D1 down 503, nothing of a failure kept', async () => {

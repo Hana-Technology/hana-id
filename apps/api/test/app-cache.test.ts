@@ -62,8 +62,8 @@ describe('getAppByKeyCached', () => {
     expect(reads()).toBe(4);
     expect(trips()).toBe(2);
     expect(cachedAppCount()).toBe(0);
-    // A D1 whose batch and whose statements all fail: the first statement's error, as before the batch.
-    const broken = { prepare: () => ({ bind: () => ({ first: async () => Promise.reject(new Error('D1 down')) }) }), batch: async () => Promise.reject(new Error('batch down')) } as unknown as D1Database;
+    // A D1 whose batch fails: the batch's error is thrown (a statement sent after it would answer otherwise).
+    const broken = { prepare: () => ({ bind: () => ({ first: async () => null }) }), batch: async () => Promise.reject(new Error('D1 down')) } as unknown as D1Database;
     await expect(getAppByKeyCached(broken, key)).rejects.toThrow('D1 down');
     expect(cachedAppCount()).toBe(0);
   });

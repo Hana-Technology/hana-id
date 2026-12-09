@@ -83,8 +83,9 @@ const ORIGINS_BY_ID_SQL = 'SELECT origin, frame_only FROM app_origins WHERE app_
 /**
  * The same second statement for the batch, where the app's id is not known yet: the app is found by the key, through
  * exactly the first statement's tables and conditions (APP_BY_KEY), so it answers rows only when the first statement
- * answers a row, and then the rows `ORIGINS_BY_ID_SQL` answers for that row's id. A key is one `app_keys` row (its
- * primary key), so the subquery is one id or none; none compares as NULL and matches nothing.
+ * answers a row, and then the rows `ORIGINS_BY_ID_SQL` answers for that row's id. A key is one `app_keys` row
+ * (`key` is UNIQUE; the primary key is `id`), so the subquery is one id or none; none compares as NULL and matches
+ * nothing.
  */
 const ORIGINS_BY_KEY_SQL = `SELECT origin, frame_only FROM app_origins WHERE app_id = (SELECT a.id ${APP_BY_KEY}) AND active_from <= ?2`;
 
@@ -109,27 +110,17 @@ function appOf(row: AppRow, origins: readonly OriginRow[]): App {
  * with a row exactly that app's origins in force at `now`. A batch is one transaction, so the row and the origins are
  * of one moment (before, the origins could be a moment newer than the row).
  *
- * A batch that fails is not judged: the two statements are then sent one after the other, exactly as before
- * (`appBySteps`), and whatever they answer or throw is the answer. So every failure is the old code's own: the first
- * statement's error wins over the second's, a key without a row is still null even when the origins can't be read,
- * and a caller sees the same error it saw. The cost is one more attempt while D1 is failing.
+ * A batch that fails throws, as either statement's failure did, and nothing is tried again: every gate answers it
+ * `503 config_unavailable`. One answer differs from the two statements' (accepted, D982's dated line, after PR 285's
+ * review): a key without a row while the origins statement cannot run threw nothing before (the second statement was
+ * not sent: null, 401) and throws now (503). That needs a database behind this code's schema, which the deploy
+ * refuses and which is already 503 for every key that has a row.
  */
 export async function getAppByKey(db: D1Database, publishableKey: string, now = Date.now()): Promise<App | null> {
-  let read: [D1Result<AppRow>, D1Result<OriginRow>];
-  try {
-    read = (await db.batch([db.prepare(APP_ROW_SQL).bind(publishableKey, now), db.prepare(ORIGINS_BY_KEY_SQL).bind(publishableKey, now)])) as [D1Result<AppRow>, D1Result<OriginRow>];
-  } catch {
-    return appBySteps(db, publishableKey, now);
-  }
+  const [app, origins] = (await db.batch([db.prepare(APP_ROW_SQL).bind(publishableKey, now), db.prepare(ORIGINS_BY_KEY_SQL).bind(publishableKey, now)])) as [D1Result<AppRow>, D1Result<OriginRow>];
   // As `.first()`: the first row, or null.
-  const row = read[0].results[0] ?? null;
-  return row ? appOf(row, read[1].results) : null;
-}
-
-/** `getAppByKey` as two statements, one after the other: `appRowByKey`, then `appWithOrigins` (what a failed batch falls back to). */
-async function appBySteps(db: D1Database, publishableKey: string, now: number): Promise<App | null> {
-  const row = await appRowByKey(db, publishableKey, now);
-  return row ? appWithOrigins(db, row, now) : null;
+  const row = app.results[0] ?? null;
+  return row ? appOf(row, origins.results) : null;
 }
 
 /** `getAppByKey`'s first statement: the app's row behind an unrevoked key, without its origins; null as `getAppByKey`. */

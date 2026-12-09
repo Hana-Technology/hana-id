@@ -2361,7 +2361,10 @@ describe('POST /v1/wallets/early-addresses/discarded', () => {
   it(`\`mismatch\` and \`path_moved\` (a page’s or a copy’s) have an hourly budget of their own: a burst of the other reasons never costs one its row, and they never spend the others’ budget; past ${DISCARD_STOP_ALERTS_PER_HOUR} of them, one burst row of their own`, async () => {
     expect(DISCARD_STOP_REASONS).toEqual(['mismatch', 'path_moved']);
     const s = await setup();
-    const hits = (name: string, n: number) => Promise.all(Array.from({ length: n }, () => limiter(env, `instant-signin:alerts:${s.app.id}`).hit([{ name, windowMs: HOUR, max: 1_000 }])));
+    // One after another: the hour's count is what matters here, not the order of arrival.
+    const hits = async (name: string, n: number): Promise<void> => {
+      for (let i = 0; i < n; i++) await limiter(env, `instant-signin:alerts:${s.app.id}`).hit([{ name, windowMs: HOUR, max: 1_000 }]);
+    };
     const rows = async () => (await events('early_addresses_discarded', s.scope)).map((e) => JSON.parse(e.detail_json as string));
     // The hour's ordinary budget is spent (failing sign-ins of any app can do that: a copy's report needs no opt-in).
     await hits('discarded:hour', DISCARD_ALERTS_PER_HOUR);

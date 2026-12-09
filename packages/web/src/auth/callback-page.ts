@@ -9,8 +9,8 @@
 //   without `prompt=none` when Google needs the user, after Hana's explainer, D264);
 // - token_first (D270; the entry says `tokenFirst`): the login's first answer is an access token for `openid email`.
 //   This page reads its client and `sub` from Google's tokeninfo (`accessTokenSub`; another client's token, or no
-//   answer, ends the login: never a request without the hint), relays it to slot 1 at once (so it is never stored
-//   across Google's page), then asks Google silently for the openid-only ID token of that `sub` with the login's nonce
+//   answer, ends the login: never a request without the hint) and, beside that call (D994), relays it to slot 1 (so
+//   it is never stored across Google's page), then asks Google silently for the openid-only ID token of that `sub` with the login's nonce
 //   (`leg: 'id'`, under the login's own slot). A silent failure gets one interactive openid-only retry for the same
 //   account (D273); an ID token of another account ends the login (`google_account_mismatch`). Only that ID token is
 //   relayed for the chain, with `access: 'follow'`; an ID token answered to the access token request never is;
@@ -21,8 +21,9 @@
 // email login, `record`: the access token is for the issuer's directory only, D269) has the follow-up mode too since
 // D865 (an active member's own notice, the link banners, the vault's last word).
 // It doesn't depend on tokeninfo either: when tokeninfo can't answer or refuses the token, the access token is
-// dropped, nothing goes to slot 1, and the login is batch B's openid login with the account chooser (the vault then
-// records nothing); only another client's token still ends it.
+// dropped (the encrypted copy written to slot 1 beside tokeninfo, D994, is never read and expires with the slot), and
+// the login is batch B's openid login with the account chooser (the vault then records nothing); only another
+// client's token still ends it.
 //
 // A cancel on token_first's Google screen (D341: `access_denied` answered to its first request, or to D273's
 // interactive retry) is not relayed: the vault keeps waiting, and this window goes back to the screen the Google step
@@ -380,7 +381,7 @@ async function stopLogin(deps: CallbackRun, taken: TakenLogin, slot: string, cod
 
 /**
  * token_first's first leg: Google's access token for `openid email`. tokeninfo names its client and `sub`; the token
- * goes to follow-up slot 1 now; then the silent openid-only ID token request for that `sub`, answered to the login's
+ * goes to follow-up slot 1 beside that call (D994); then the silent openid-only ID token request for that `sub`, answered to the login's
  * own slot (`leg: 'id'`). The user cancelling Google's screen goes back to the login's choices (D341); any other
  * error of Google's is relayed: the login ends.
  */
@@ -408,22 +409,39 @@ async function tokenFirstAccess(deps: CallbackRun, fragment: Exclude<CallbackFra
   const followKey = taken.followKey as Uint8Array;
   if (!clientId || !nonce) return relayLeg(deps, { kind: 'error', state: slot, error: 'invalid_response' }, taken, scriptStart);
   // The login hint: the access token's own `sub`, from Google (D270). Never a request without it.
+  // D994 (cut 10): tokeninfo and the write to follow-up slot 1 leave side by side (the write doesn't need tokeninfo's
+  // answer), both are waited for, and only then is anything judged, in the order it was before: tokeninfo's answer
+  // first, then the write's. So the access token is still never kept across Google's next page, and the login's keys
+  // are never zeroed under a write still on its way. The one call the code before didn't make: slot 1 is written for
+  // an access token tokeninfo then refuses or can't check. That value is encrypted under the login's relay key (the
+  // API holds only ciphertext), written once, and never read: the vault reads slot 1 only after an ID token relayed
+  // with `access: 'follow'`, and none is (a stopped login relays an error and drops its keys; the record-only fallback
+  // relays without it). It is gone when the slot expires (120 s). The issuer checks an access token's client itself.
   setMark(deps, CALLBACK_MARKS.tokeninfo);
-  const info = await (deps.tokenInfo ?? accessTokenSub)(fragment.accessToken, clientId);
-  setMark(deps, CALLBACK_MARKS.tokeninfoDone);
+  const asked = (deps.tokenInfo ?? accessTokenSub)(fragment.accessToken, clientId).then((answer) => {
+    setMark(deps, CALLBACK_MARKS.tokeninfoDone);
+    return answer;
+  });
+  const slot1 = followSlot(followKey, 1).id;
+  setMark(deps, CALLBACK_MARKS.slot1);
+  // Never rejects: a failed write is judged below, after tokeninfo's answer.
+  const written: Promise<{ ok: true } | { ok: false; err: unknown }> = (async () => api.writeRelay(slot1, await encryptRelayPayload(taken.relayKey, slot1, { accessToken: fragment.accessToken })))().then(
+    () => {
+      setMark(deps, CALLBACK_MARKS.slot1Done);
+      return { ok: true as const };
+    },
+    (err: unknown) => ({ ok: false as const, err }),
+  );
+  const [info, wrote] = await Promise.all([asked, written]);
   // A record-only login (no email login, so no match: D269's directory is best effort) doesn't need tokeninfo: when
-  // it can't answer or refuses the token, the access token is dropped (nothing goes to slot 1) and the login is batch
-  // B's openid login, with the account chooser and the login's nonce. Another client's token still ends it (that
+  // it can't answer or refuses the token, the access token is dropped (slot 1's copy is never read, above) and the
+  // login is batch B's openid login, with the account chooser and the login's nonce. Another client's token still ends it (that
   // isn't an outage). An app with email login stops on every failure: its match needs the account (D255).
   if (!info.ok && taken.record && info.reason !== 'wrong_client') return recordOnlyFallback(deps, taken, clientId, nonce, state, slot, scriptStart, carried());
   if (!info.ok) return stopLogin(deps, taken, slot, info.reason === 'wrong_client' ? 'tokeninfo_client_mismatch' : info.reason === 'unavailable' ? 'tokeninfo_unavailable' : 'tokeninfo_invalid');
-  // Slot 1 now: the access token is never kept across Google's next page.
-  const slot1 = followSlot(followKey, 1).id;
-  try {
-    setMark(deps, CALLBACK_MARKS.slot1);
-    await api.writeRelay(slot1, await encryptRelayPayload(taken.relayKey, slot1, { accessToken: fragment.accessToken }));
-    setMark(deps, CALLBACK_MARKS.slot1Done);
-  } catch (err) {
+  // Slot 1 holds the access token by now, or the login can't go on: it is never kept across Google's next page.
+  if (!wrote.ok) {
+    const { err } = wrote;
     const used = err instanceof ApiError && err.code === 'relay_used';
     try {
       // The vault waits on the login's slot: it hears that this login can't go on.
@@ -458,7 +476,9 @@ async function tokenFirstAccess(deps: CallbackRun, fragment: Exclude<CallbackFra
  * A record-only login whose access token tokeninfo couldn't check: Google's openid-only ID token request with the
  * account chooser and the login's nonce, answered to the login's own slot. Its entry is a plain login's (no follow-up
  * key, no `leg`), so the callback relays that ID token with no `access: 'follow'` and closes: the vault reads no slot
- * 1 and records nothing (D269 best effort). The access token is never relayed or stored.
+ * 1 and records nothing (D269 best effort). The access token is never stored, and its encrypted copy in slot 1 (D994:
+ * written beside tokeninfo) is never read: nothing but an ID token relayed with `access: 'follow'` makes the vault
+ * read that slot.
  */
 function recordOnlyFallback(
   deps: CallbackRun,

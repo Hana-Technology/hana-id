@@ -280,8 +280,9 @@ describe('a fresh attempt after a cancel: its own OAuth state, the login’s slo
     l.entry(attempt, { slot: l.relayId, back: 'chooser' });
     const c = callback(`#access_token=${ACCESS}&state=${attempt}`, api(), tokenInfo({ ok: false, reason: 'unavailable' }));
     expect(await c.out).toBe('stopped');
-    expect(c.a.writeRelay.mock.calls.map((x) => x[0])).toEqual([l.relayId]);
-    expect(await decrypt(l, l.relayId, c.a)).toEqual({ error: 'tokeninfo_unavailable' });
+    // Slot 1's encrypted copy left beside tokeninfo (D994; never read), then the stop, to the login's slot.
+    expect(c.a.writeRelay.mock.calls.map((x) => x[0])).toEqual([followSlot(l.followKey, 1).id, l.relayId]);
+    expect(await decrypt(l, l.relayId, c.a, 1)).toEqual({ error: 'tokeninfo_unavailable' });
     resetDom();
     const m = login();
     const a2 = relayIdFor(crypto.getRandomValues(new Uint8Array(32)));

@@ -9,8 +9,17 @@ import { clickAction, clickMayClose, closeOf, expect, newApp, okValue, openPartn
 
 const newSub = (): string => `1${Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => String(b % 10)).join('')}`;
 const rand = (): string => crypto.randomUUID().replace(/-/gu, '').slice(0, 10);
-const FIRST_LEG = ['hana-signin:callback', 'hana-signin:tokeninfo', 'hana-signin:tokeninfo-done', 'hana-signin:slot1', 'hana-signin:slot1-done', 'hana-signin:to-google'];
 const RELAY_LEG = ['hana-signin:callback', 'hana-signin:relay', 'hana-signin:relayed'];
+
+/**
+ * The callback page's two runs: the first leg (tokeninfo asked and slot 1 sent side by side, their two answers in
+ * whichever order they came, then leaving for Google), then the leg that relays.
+ */
+function expectCallbackMarks(names: string[]): void {
+  expect(names.slice(0, 3)).toEqual(['hana-signin:callback', 'hana-signin:tokeninfo', 'hana-signin:slot1']);
+  expect([...names.slice(3, 5)].sort()).toEqual(['hana-signin:slot1-done', 'hana-signin:tokeninfo-done']);
+  expect(names.slice(5)).toEqual(['hana-signin:to-google', ...RELAY_LEG]);
+}
 
 /** Every `performance.mark` call of the sign-in window's pages, as `[path, name, argument count]`, in order. */
 async function recordWindowMarks(page: Page): Promise<[string, string, number][]> {
@@ -75,7 +84,7 @@ test('an app with email login, Google: the first leg and the issuer are in the t
 
   // The callback page ran twice (Google's two answers): each run's marks in order, a name and nothing else.
   const callback = windowMarks.filter(([path, name]) => path === '/login/callback' && name.startsWith('hana-signin:'));
-  expect(callback.map(([, name]) => name)).toEqual([...FIRST_LEG, ...RELAY_LEG]);
+  expectCallbackMarks(callback.map(([, name]) => name));
   for (const [, , args] of callback) expect(args).toBe(1);
 
   // The vault frame: the token, slot 1's answer, google-match sent and answered.
@@ -97,6 +106,6 @@ test('a Google-only app: the first leg is still measured (its address goes to th
   for (const k of ['firstLoad', 'firstPrep', 'callbackPrep']) expect(timings, k).toHaveProperty(k);
   for (const k of ['accessRead', 'matchRtt']) expect(timings, k).not.toHaveProperty(k);
   const callback = windowMarks.filter(([path, name]) => path === '/login/callback' && name.startsWith('hana-signin:'));
-  expect(callback.map(([, name]) => name)).toEqual([...FIRST_LEG, ...RELAY_LEG]);
+  expectCallbackMarks(callback.map(([, name]) => name));
   expect((await vaultMarks(page)).names).toEqual(['hana-signin:token']);
 });

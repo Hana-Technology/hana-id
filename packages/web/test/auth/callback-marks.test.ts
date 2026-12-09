@@ -94,19 +94,20 @@ describe('a pk_test_ app’s first leg (token_first): its two durations reach th
     for (const secret of [ACCESS, SUBJECT, s.state, s.slot1, GTOKEN.split('.')[1]!, toHex(s.relayKey), toHex(s.followKey)]) expect(text).not.toContain(secret);
   });
 
-  it('firstPrep covers tokeninfo and the write to slot 1: it grows by exactly what they take', async () => {
+  it('firstPrep covers tokeninfo and the write to slot 1, which run side by side: it is the longer of the two, not their sum', async () => {
     const s = started({ authCheck: 310 });
     let t = 1_000;
     const clock = () => t;
+    // Each call ends at its own time on the page's clock, whichever order they answer in.
     const a = api(async () => {
-      t += 280;
+      t = Math.max(t, 1_280);
     });
     const ti = vi.fn(async (): Promise<AccessTokenSub> => {
-      t += 170;
+      t = Math.max(t, 1_170);
       return { ok: true, sub: SUBJECT };
     });
     expect(await run(s.win, a, { perfNow: clock, tokenInfo: ti })).toBe('relayed');
-    expect(entryOf(s.win, s.state).t).toEqual({ authCheck: 310, firstLoad: 1_000, firstPrep: 450 });
+    expect(entryOf(s.win, s.state).t).toEqual({ authCheck: 310, firstLoad: 1_000, firstPrep: 280 });
   });
 
   it('a browser without navigation timing reports firstPrep alone', async () => {
@@ -173,11 +174,14 @@ describe('the callback page’s marks (hana-signin:*)', () => {
     expect(Object.isFrozen(CALLBACK_MARKS)).toBe(true);
   });
 
-  it('the first leg: the page, tokeninfo asked and answered, slot 1 sent and answered, then leaving for Google', async () => {
+  it('the first leg: the page, tokeninfo asked and slot 1 sent side by side, each answered, then leaving for Google', async () => {
     const s = started(null);
     const r = recorded();
     expect(await run(s.win, api(), { mark: r.mark })).toBe('relayed');
-    expect(r.marks).toEqual(['hana-signin:callback', 'hana-signin:tokeninfo', 'hana-signin:tokeninfo-done', 'hana-signin:slot1', 'hana-signin:slot1-done', 'hana-signin:to-google']);
+    expect(r.marks.slice(0, 3)).toEqual(['hana-signin:callback', 'hana-signin:tokeninfo', 'hana-signin:slot1']);
+    // The two answers in whichever order they came; nothing after them but leaving.
+    expect([...r.marks.slice(3, 5)].sort()).toEqual(['hana-signin:slot1-done', 'hana-signin:tokeninfo-done']);
+    expect(r.marks.slice(5)).toEqual(['hana-signin:to-google']);
   });
 
   it('the leg that relays: the page, the relay write sent and taken; a refused write has no `relayed`', async () => {
@@ -218,7 +222,8 @@ describe('the callback page’s marks (hana-signin:*)', () => {
     const spy = vi.spyOn(globalThis.performance, 'mark');
     const s = started(null);
     expect(await run(s.win, api())).toBe('relayed');
-    expect(spy.mock.calls).toEqual([['hana-signin:callback'], ['hana-signin:tokeninfo'], ['hana-signin:tokeninfo-done'], ['hana-signin:slot1'], ['hana-signin:slot1-done'], ['hana-signin:to-google']]);
+    expect(spy.mock.calls.map((c) => c.length)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(spy.mock.calls.map((c) => c[0]).sort()).toEqual(['hana-signin:callback', 'hana-signin:slot1', 'hana-signin:slot1-done', 'hana-signin:to-google', 'hana-signin:tokeninfo', 'hana-signin:tokeninfo-done']);
   });
 
   it('a mark that throws changes nothing: the same writes, the same entry, the same request to Google', async () => {

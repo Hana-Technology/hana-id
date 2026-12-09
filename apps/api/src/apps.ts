@@ -68,36 +68,79 @@ export const appSuspended = (app: Pick<App, 'suspended_by' | 'status'>): boolean
 /** An app's row without its origins (`appRowByKey`). */
 export type AppRow = Omit<App, 'origins' | 'frameOnlyOrigins' | 'scope_conflict'>;
 
+/** The app's row behind an unrevoked key: the tables and the conditions both of `getAppByKey`'s statements read through. */
+const APP_BY_KEY = `FROM app_keys k JOIN apps a ON a.id = k.app_id JOIN scopes s ON s.scope_id = a.scope_id JOIN plans p ON p.id = a.plan
+        WHERE k.key = ?1 AND (k.revoked_at IS NULL OR k.revoked_at > ?2) AND a.deleted_at IS NULL`;
+
+/** `getAppByKey`'s first statement (`appRowByKey`). */
+const APP_ROW_SQL = `SELECT a.id, a.name, a.scope_id, a.org_id, a.plan, a.suspended_by, a.status, a.logo_key, a.google_web_client_id,
+              k.key AS publishable_key, s.environment, s.first_session_at, a.first_login_at, a.user_ids, p.per_minute, p.per_day, p.per_ip_minute
+         ${APP_BY_KEY}`;
+
+/** `getAppByKey`'s second statement as `appWithOrigins` sends it: the origins of an app whose row is already read. */
+const ORIGINS_BY_ID_SQL = 'SELECT origin, frame_only FROM app_origins WHERE app_id = ?1 AND active_from <= ?2';
+
+/**
+ * The same second statement for the batch, where the app's id is not known yet: the app is found by the key, through
+ * exactly the first statement's tables and conditions (APP_BY_KEY), so it answers rows only when the first statement
+ * answers a row, and then the rows `ORIGINS_BY_ID_SQL` answers for that row's id. A key is one `app_keys` row (its
+ * primary key), so the subquery is one id or none; none compares as NULL and matches nothing.
+ */
+const ORIGINS_BY_KEY_SQL = `SELECT origin, frame_only FROM app_origins WHERE app_id = (SELECT a.id ${APP_BY_KEY}) AND active_from <= ?2`;
+
+type OriginRow = { origin: string; frame_only: number };
+
+/** A row and its origins in force as an `App`, with the scope-conflict flag. */
+function appOf(row: AppRow, origins: readonly OriginRow[]): App {
+  const keyEnvironment = row.publishable_key.startsWith('pk_live_') ? 'live' : 'test';
+  // Anything but exactly 0 reads as frame-only (fail closed: the stricter rule).
+  const frameOnlyOrigins = origins.filter((r) => r.frame_only !== 0).map((r) => r.origin);
+  return { ...row, scope_conflict: keyEnvironment !== row.environment, origins: origins.map((r) => r.origin), frameOnlyOrigins };
+}
+
 /**
  * The app behind an unrevoked publishable key (`revoked_at` NULL or still in the future: the rotation grace), with its
  * origins in force at `now`. Null for an unknown, revoked or deleted app's key: the gate answers 401 unknown_app.
- * Two statements, one after the other: `appRowByKey`, then `appWithOrigins`.
+ *
+ * One round trip to D1 (2026-12-09, D982's dated line): the two statements, the app's row and its origins, go as one
+ * batch. They were sent one after the other (`appRowByKey`, then `appWithOrigins`), the second only for a key that
+ * had a row. What is read, and what is answered, is the same: the first statement is unchanged; the second finds the
+ * app by the key through the first one's own conditions, so for a key without a row it answers nothing, and for one
+ * with a row exactly that app's origins in force at `now`. A batch is one transaction, so the row and the origins are
+ * of one moment (before, the origins could be a moment newer than the row).
+ *
+ * A batch that fails is not judged: the two statements are then sent one after the other, exactly as before
+ * (`appBySteps`), and whatever they answer or throw is the answer. So every failure is the old code's own: the first
+ * statement's error wins over the second's, a key without a row is still null even when the origins can't be read,
+ * and a caller sees the same error it saw. The cost is one more attempt while D1 is failing.
  */
 export async function getAppByKey(db: D1Database, publishableKey: string, now = Date.now()): Promise<App | null> {
+  let read: [D1Result<AppRow>, D1Result<OriginRow>];
+  try {
+    read = (await db.batch([db.prepare(APP_ROW_SQL).bind(publishableKey, now), db.prepare(ORIGINS_BY_KEY_SQL).bind(publishableKey, now)])) as [D1Result<AppRow>, D1Result<OriginRow>];
+  } catch {
+    return appBySteps(db, publishableKey, now);
+  }
+  // As `.first()`: the first row, or null.
+  const row = read[0].results[0] ?? null;
+  return row ? appOf(row, read[1].results) : null;
+}
+
+/** `getAppByKey` as two statements, one after the other: `appRowByKey`, then `appWithOrigins` (what a failed batch falls back to). */
+async function appBySteps(db: D1Database, publishableKey: string, now: number): Promise<App | null> {
   const row = await appRowByKey(db, publishableKey, now);
   return row ? appWithOrigins(db, row, now) : null;
 }
 
 /** `getAppByKey`'s first statement: the app's row behind an unrevoked key, without its origins; null as `getAppByKey`. */
 export async function appRowByKey(db: D1Database, publishableKey: string, now = Date.now()): Promise<AppRow | null> {
-  return db
-    .prepare(
-      `SELECT a.id, a.name, a.scope_id, a.org_id, a.plan, a.suspended_by, a.status, a.logo_key, a.google_web_client_id,
-              k.key AS publishable_key, s.environment, s.first_session_at, a.first_login_at, a.user_ids, p.per_minute, p.per_day, p.per_ip_minute
-         FROM app_keys k JOIN apps a ON a.id = k.app_id JOIN scopes s ON s.scope_id = a.scope_id JOIN plans p ON p.id = a.plan
-        WHERE k.key = ?1 AND (k.revoked_at IS NULL OR k.revoked_at > ?2) AND a.deleted_at IS NULL`,
-    )
-    .bind(publishableKey, now)
-    .first<AppRow>();
+  return db.prepare(APP_ROW_SQL).bind(publishableKey, now).first<AppRow>();
 }
 
 /** `getAppByKey`'s second statement: `row`'s origins in force at `now` (the same `now` as its row's read), and the scope-conflict flag. */
 export async function appWithOrigins(db: D1Database, row: AppRow, now: number): Promise<App> {
-  const { results } = await db.prepare('SELECT origin, frame_only FROM app_origins WHERE app_id = ?1 AND active_from <= ?2').bind(row.id, now).all<{ origin: string; frame_only: number }>();
-  const keyEnvironment = row.publishable_key.startsWith('pk_live_') ? 'live' : 'test';
-  // Anything but exactly 0 reads as frame-only (fail closed: the stricter rule).
-  const frameOnlyOrigins = results.filter((r) => r.frame_only !== 0).map((r) => r.origin);
-  return { ...row, scope_conflict: keyEnvironment !== row.environment, origins: results.map((r) => r.origin), frameOnlyOrigins };
+  const { results } = await db.prepare(ORIGINS_BY_ID_SQL).bind(row.id, now).all<OriginRow>();
+  return appOf(row, results);
 }
 
 /**

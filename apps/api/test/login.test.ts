@@ -1,3 +1,4 @@
+import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ALLOWED_CLAIMS } from '../src/claims.ts';
@@ -573,5 +574,117 @@ describe('POST /v1/login', () => {
     for (const secret of [jwt, jwt.split('.')[1]!, app.key, req.pk1 as string, req.pk2 as string, 'bls12381g1:Y', 'bls12381g1:C', JSON.stringify(req.signature), JSON.stringify(req.sessionPublicKey)]) {
       expect(all).not.toContain(secret);
     }
+  });
+});
+
+// ---- after the relay's answer (D979, 2026-12-09: cut 13) ----
+
+describe('POST /v1/login: nothing after the relay’s answer waits on a write, and every write still lands', () => {
+  /**
+   * The real D1; once `after()` is true, every statement (and batch) sent waits for `gate` before it reaches D1. The
+   * statements held are noted by their SQL.
+   */
+  function heldDb(after: () => boolean, gate: Promise<void>): { db: D1Database; held: string[] } {
+    const held: string[] = [];
+    const realOf = new WeakMap<object, D1PreparedStatement>();
+    const wrap = (stmt: D1PreparedStatement, q: string): D1PreparedStatement => {
+      const proxy = new Proxy(stmt, {
+        get(t, k) {
+          if (k === 'bind') return (...a: unknown[]) => wrap(t.bind(...a), q);
+          if (k === 'run' || k === 'first' || k === 'all' || k === 'raw')
+            return async (...a: unknown[]) => {
+              if (after()) {
+                held.push(q);
+                await gate;
+              }
+              return (t[k] as (...x: unknown[]) => unknown)(...a);
+            };
+          const v = Reflect.get(t, k) as unknown;
+          return typeof v === 'function' ? (v as (...x: unknown[]) => unknown).bind(t) : v;
+        },
+      });
+      realOf.set(proxy, stmt);
+      return proxy;
+    };
+    const db = new Proxy(env.DB, {
+      get(t, k) {
+        if (k === 'prepare') return (q: string) => wrap(t.prepare(q), q);
+        if (k === 'batch')
+          return async (stmts: D1PreparedStatement[]) => {
+            if (after()) {
+              held.push('batch');
+              await gate;
+            }
+            return t.batch(stmts.map((x) => realOf.get(x) ?? x));
+          };
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? (v as (...x: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    return { db: db as D1Database, held };
+  }
+  const firstLoginAt = async (id: string) => (await env.DB.prepare('SELECT first_login_at FROM apps WHERE id = ?1').bind(id).first<{ first_login_at: number | null }>())!.first_login_at;
+
+  it('with every D1 write after the broadcast held, the answer still comes, with the Support ID (it reads nothing); released, the first-login mark and the directory rows are written', async () => {
+    const app = await seedApp({ firstLogin: null });
+    const aud = newAud();
+    const near = withCombinedCall(chain({ [aud]: app.scope }));
+    let sent = false;
+    near.onSendTx = () => {
+      sent = true;
+      return undefined;
+    };
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    const { db, held } = heldDb(() => sent, gate);
+    const exec = createExecutionContext();
+    const pending = call('/v1/login', { headers: hanaHeaders(app), body: await loginBody(app.scope, aud), env: { DB: db }, exec });
+    // If anything after the relay awaited one of the held writes, this would never answer.
+    const res = await Promise.race([pending, new Promise<null>((r) => setTimeout(() => r(null), 3000))]);
+    expect(res).not.toBeNull();
+    expect(res!.status).toBe(200);
+    const json = await body(res!);
+    expect(json.supportId).toMatch(/^HANA-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/u);
+    expect((json.timings as { phases: Record<string, number> }).phases).toHaveProperty('tail');
+    // Answered while the writes are still held: nothing written yet.
+    expect(held.some((q) => q.startsWith('UPDATE apps SET first_login_at'))).toBe(true);
+    expect(await firstLoginAt(app.id)).toBeNull();
+    // They are not lost: the request's waitUntil lands them once D1 answers.
+    release();
+    await waitOnExecutionContext(exec);
+    expect(await firstLoginAt(app.id)).not.toBeNull();
+    expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM end_users WHERE scope_id = ?1').bind(app.scope).first<{ n: number }>())!.n).toBe(1);
+  });
+
+  it('a relay that fails answers as before, with no Support ID and no write of a success (the Support ID worked out beside the relay is dropped)', async () => {
+    const app = await seedApp({ firstLogin: null });
+    const aud = newAud();
+    withCombinedCall(chain({ [aud]: app.scope }), { ckd: 'fail' });
+    const res = await login(app, await loginBody(app.scope, aud));
+    expect(res.status).toBe(422);
+    const json = await body(res);
+    expect(json).toMatchObject({ code: 'ckd_failed', session: { used: 1 } });
+    expect(json).not.toHaveProperty('supportId');
+    expect(json).not.toHaveProperty('timings');
+    expect(await firstLoginAt(app.id)).toBeNull();
+    expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM end_users WHERE scope_id = ?1').bind(app.scope).first<{ n: number }>())!.n).toBe(0);
+  });
+
+  it('a request the app’s quota refuses is answered 429 with nothing more relayed, as before', async () => {
+    await startOfMinuteClock(); // fixed windows: start a second into one (helpers.ts)
+    const { seedPlan } = await import('./helpers.ts');
+    const plan = `p${uid()}`;
+    await seedPlan(plan, 1, 1000, 1000);
+    const app = await seedApp({ plan });
+    const aud = newAud();
+    const near = withCombinedCall(chain({ [aud]: app.scope }));
+    expect((await login(app, await loginBody(app.scope, aud))).status).toBe(200);
+    const sent = near.rpcMethods.filter((m) => m === 'send_tx').length;
+    const res = await login(app, await loginBody(app.scope, aud));
+    expect(res.status).toBe(429);
+    const json = await body(res);
+    expect(json).toMatchObject({ code: 'rate_limited' });
+    expect(json).not.toHaveProperty('supportId');
+    expect(near.rpcMethods.filter((m) => m === 'send_tx').length).toBe(sent);
   });
 });

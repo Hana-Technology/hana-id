@@ -16,6 +16,8 @@ type Reads = Map<string, { code: Set<string>; test: Set<string> }>;
 type Selection = { all: true; reason: string } | { all: false; names: string[]; reason: string };
 type Cmd = { cmd: string; args: string[]; cwd: string; env: Record<string, string>; retry?: 'vitest' | 'playwright' | 'cargo' };
 type Stack = { browser: string; base: number; ports: number[] };
+/** Runs `fn` after `ms`; answers how to cancel it (stopTree's grace timer, D942). */
+type After = (fn: () => void, ms: number) => () => void;
 type Step = { id: string; title: string; phase: number; lane: string; run: Cmd[]; skip: string | null; stack?: Stack; after?: string[] };
 type StepOut = { ok: boolean; ms: number; failed?: string; cwd?: string; flaky?: string[]; failures?: string[]; neverRetried?: string[]; named?: boolean; unread?: boolean; evidence?: string | null };
 type Result = { result: string; ms: number; start: number; flaky?: string[]; carried?: boolean; startedAt?: string; finishedAt?: string; evidence?: string | null; out?: StepOut };
@@ -55,7 +57,7 @@ interface VerifyModule {
       onPass?: (s: Step, part: { startedAt: string; finishedAt: string; flaky: string[] }) => void;
     },
   ): Promise<{ results: Map<string, Result>; failed: { s: Step } | null; ms: number }>;
-  runStep(s: Step, logPath: string, o?: { grace?: number }): Run;
+  runStep(s: Step, logPath: string, o?: { grace?: number; after?: After }): Run;
   retryEnv(c: Cmd, logPath: string, k: number): Record<string, string>;
   vitestResults(text: string): { flaky: string[]; failed: string[]; neverRetried: string[] };
   playwrightFlaky(report: unknown): string[];
@@ -74,7 +76,7 @@ interface VerifyModule {
   }): { readonly parts: { steps: Record<string, CarriedPart>; failures: FailureRecord[] } | null; onPass(s: Step, part: { startedAt: string; finishedAt: string; flaky: string[] }): void; finish(records: FailureRecord[], o?: { passedAlone?: boolean; skipped?: string[] }): void };
   inheritedEnv(env?: Record<string, string | undefined>): Record<string, string | undefined>;
   playwrightLogResults(text: string | null): { flaky: string[]; failed: string[]; neverRetried: string[]; attachments: string[] } | null;
-  stopTree(pid: number, o?: { grace?: number; kill?: (pid: number, signal: string) => void; list?: (pid: number) => number[] }): { finish(): void };
+  stopTree(pid: number, o?: { grace?: number; kill?: (pid: number, signal: string) => void; list?: (pid: number) => number[]; after?: After }): { finish(): void };
   STOP_GRACE_MS: number;
   PLAYWRIGHT_REPORTERS: string;
   cargoFailures(output: string): { target: string[]; names: string[] }[] | null;
@@ -1632,7 +1634,8 @@ process.exit(101);
         [
           'const fs = require("fs");',
           `for (const l of ${JSON.stringify(o.lines ?? [])}) fs.appendFileSync(process.env.HANA_VERIFY_TEST_LOG, JSON.stringify(l) + "\\n");`,
-          `process.on("SIGINT", () => { ${o.deaf ? '' : `${o.report ? writeJson(o.report) : ''}; process.exit(130);`} });`,
+          // Deaf: it notes the SIGINT (its pid, in <log>.sigint) and carries on.
+          `process.on("SIGINT", () => { ${o.deaf ? 'fs.writeFileSync(process.env.HANA_VERIFY_TEST_LOG + ".sigint", String(process.pid));' : `${o.report ? writeJson(o.report) : ''}; process.exit(130);`} });`,
           'fs.writeFileSync(process.env.HANA_VERIFY_TEST_LOG + ".ready", "");',
           'setInterval(() => {}, 1000);',
         ].join('\n'),
@@ -1641,14 +1644,33 @@ process.exit(101);
       env: {},
       retry: 'playwright',
     });
-    const stopWhenReady = async (c: Cmd, grace = 15_000) => {
+    /** A started step, once its command is ready to be stopped. */
+    const readyStep = async (c: Cmd, o: { grace?: number; after?: After } = {}) => {
       const log = join(testTempDir('hana-verify-runstep-'), 's.log');
-      const r = V.runStep(stepOf([c]), log, { grace });
+      const r = V.runStep(stepOf([c]), log, { grace: 15_000, ...o });
       await vi.waitFor(() => expect(existsSync(`${log}.0.tests.jsonl.ready`)).toBe(true), { timeout: 10_000 });
-      const at = Date.now();
+      return { r, attempts: `${log}.0.tests.jsonl` };
+    };
+    const stopWhenReady = async (c: Cmd) => {
+      const { r } = await readyStep(c);
       r.stop();
-      const out = await r.done;
-      return { ...out, waited: Date.now() - at };
+      return r.done;
+    };
+    /** The stop's grace, held by the test: stopTree's timer is captured, and runs out only when the test fires it. */
+    const heldGrace = () => {
+      const g: { ms: number | null; fire: (() => void) | null; cleared: boolean; after: After } = {
+        ms: null,
+        fire: null,
+        cleared: false,
+        after: (fn, ms) => {
+          g.ms = ms;
+          g.fire = fn;
+          return () => {
+            g.cleared = true;
+          };
+        },
+      };
+      return g;
     };
     const attempt = (test: string, status: string, retries: number, retry = 0) => ({ kind: 'attempt', test, status, expected: 'passed', retry, retries, attachments: [] });
 
@@ -1662,14 +1684,34 @@ process.exit(101);
       expect([out.ok, out.failures, out.named, out.unread]).toEqual([false, [], false, true]);
     });
 
-    it('stop: SIGINT first (Playwright writes its report on it), SIGTERM after the grace to one that ignores it', async () => {
+    // The grace is the test's (heldGrace), never the wall clock: the one test that waited out a real 1.5 s grace and
+    // timed two child processes against 5 s passed only on a retry at a load average of 48 (2026-12-09).
+    it('stop: SIGINT first (Playwright writes its report on it): one that ends on it is never sent SIGTERM by the grace', async () => {
       const report = { stats: { flaky: 0, unexpected: 0 }, suites: [] };
-      const polite = await stopWhenReady(standIn({ lines: [{ kind: 'start' }], report }));
+      const g = heldGrace();
+      const { r } = await readyStep(standIn({ lines: [{ kind: 'start' }], report }), { grace: V.STOP_GRACE_MS, after: g.after });
+      r.stop();
+      const polite = await r.done;
       expect([polite.named, polite.unread]).toEqual([false, false]);
-      expect(polite.waited).toBeLessThan(5_000);
-      const deaf = await stopWhenReady(standIn({ lines: [{ kind: 'start' }], deaf: true }), 1_500);
+      // The grace was armed for its full length and cleared when the command ended: it never ran out.
+      expect([g.ms, g.cleared]).toEqual([V.STOP_GRACE_MS, true]);
+    });
+
+    it('stop: SIGTERM after the grace to one that ignores SIGINT', async () => {
+      const g = heldGrace();
+      const { r, attempts } = await readyStep(standIn({ lines: [{ kind: 'start' }], deaf: true }), { grace: V.STOP_GRACE_MS, after: g.after });
+      let ended = false;
+      void r.done.then(() => (ended = true));
+      r.stop();
+      await vi.waitFor(() => expect(existsSync(`${attempts}.sigint`)).toBe(true), { timeout: 10_000 });
+      // It had the SIGINT and is still running: only the grace's end stops it.
+      const pid = Number(readFileSync(`${attempts}.sigint`, 'utf8'));
+      expect(() => process.kill(pid, 0)).not.toThrow();
+      expect([ended, g.ms, g.cleared]).toEqual([false, V.STOP_GRACE_MS, false]);
+      g.fire!();
+      const deaf = await r.done;
       expect(deaf.ok).toBe(false);
-      expect(deaf.waited).toBeGreaterThanOrEqual(1_400);
+      expect(() => process.kill(pid, 0)).toThrow();
     });
 
     it('a failed step names its failed tests and the never-retried ones, and keeps the failed attempts\' traces', async () => {
@@ -1759,18 +1801,22 @@ describe('every vitest suite takes verify\'s one retry, and only under verify (D
   it('its reporter writes each test that passed only on its retry and each that failed, named from the repo root', () => {
     const path = join(testTempDir('hana-verify-tests-'), 't.jsonl');
     const rep = R.retryReporter(path, '/repo');
-    const tc = (state: string, d: { flaky: boolean; retryCount: number }) => ({ fullName: 'a > b', module: { moduleId: '/repo/apps/api/test/a.test.ts' }, result: () => ({ state }), diagnostic: () => d });
+    const tc = (state: string, d: { flaky: boolean; retryCount: number }, errors?: { message?: string }[]) => ({ fullName: 'a > b', module: { moduleId: '/repo/apps/api/test/a.test.ts' }, result: () => ({ state, ...(errors ? { errors } : {}) }), diagnostic: () => d });
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     rep.onTestCaseResult(tc('passed', { flaky: false, retryCount: 0 }));
     expect(existsSync(path)).toBe(false);
     rep.onTestCaseResult(tc('passed', { flaky: true, retryCount: 1 }));
     expect(log).toHaveBeenCalledWith('verify: PASSED ONLY ON A RETRY: apps/api/test/a.test.ts > a > b');
+    // The failed try's error, as vitest keeps it on a test that passed on its retry: its first line, said and kept.
+    rep.onTestCaseResult(tc('passed', { flaky: true, retryCount: 1 }, [{ message: 'Test timed out in 5000ms.\nIf this is a long-running test…' }]));
+    expect(log).toHaveBeenLastCalledWith('verify: PASSED ONLY ON A RETRY: apps/api/test/a.test.ts > a > b (the failed try: Test timed out in 5000ms.)');
+    expect(readFileSync(path, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { error?: string }).map((l) => l.error)).toEqual([undefined, 'Test timed out in 5000ms.']);
     log.mockRestore();
     rep.onTestCaseResult(tc('failed', { flaky: false, retryCount: 1 }));
     rep.onTestCaseResult(tc('failed', { flaky: false, retryCount: 0 }));
     rep.onTestRunEnd([{ moduleId: '/repo/apps/api/test/c.test.ts', errors: () => [{ message: 'boom\nat x' }] }, { moduleId: '/repo/apps/api/test/d.test.ts', errors: () => [] }], [{ message: 'stray' }]);
     expect(V.vitestResults(readFileSync(path, 'utf8'))).toEqual({
-      flaky: ['apps/api/test/a.test.ts > a > b'],
+      flaky: ['apps/api/test/a.test.ts > a > b', 'apps/api/test/a.test.ts > a > b'],
       failed: ['apps/api/test/a.test.ts > a > b', 'apps/api/test/a.test.ts > a > b', 'apps/api/test/c.test.ts > (the file: boom)', '(outside any test) > stray'],
       neverRetried: ['apps/api/test/a.test.ts > a > b'],
     });

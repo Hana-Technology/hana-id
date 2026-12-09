@@ -177,6 +177,9 @@ describe('instant sign-in off (no `instantSignin: true`)', { retry: 0 }, () => {
       { earlyCheck: true, earlyAddresses: true },
     ]) {
       const { b } = returning({ app });
+      // Pinned: the relay's long-poll outlasts the window's answer, so the one read of the answer is never preceded by
+      // an empty one (under load the fake's 30 ms could end first and add a GET, making the count the machine's).
+      b.backend.relayPollMs = 5_000;
       const results: EarlyResult[] = [];
       const outcomes: EarlyOutcome[] = [];
       const marks: string[] = [];

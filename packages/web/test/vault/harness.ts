@@ -302,6 +302,13 @@ export class FakeBackend {
   /** Called for every RPC call before it is answered: a promise returned holds the answer (a rejection fails it). */
   rpcGate: ((body: { method: string; params: Record<string, unknown> }) => Promise<unknown> | undefined) | null = null;
   readonly overrides = new Map<string, Handler>();
+  /**
+   * The fake relay's long-poll: a GET on an empty slot waits up to two rounds of this many ms (real time) before its 204,
+   * and wakes at once on any write. Short by default to keep tests fast; a test that compares request counts sets it
+   * long, so a read never ends empty before the window's answer lands (under load the answer can come after 30 ms,
+   * which adds one empty GET and makes the count depend on the machine).
+   */
+  relayPollMs = 15;
   /** The on-chain registry the RPC answers views from: `get_scope` by id, `scope_for_client` by `<provider>|<aud>`. */
   readonly scopes = new Map<string, { id: string; allow_shared: boolean }>([[SCOPE, { id: SCOPE, allow_shared: true }]]);
   readonly clientScopes = new Map<string, string>();
@@ -673,7 +680,7 @@ export class FakeBackend {
       if (!key || base64UrlEncode(new Uint8Array(await crypto.subtle.digest('SHA-256', base64UrlDecode(key)))) !== relayId) return apiError(403, 'relay_forbidden');
       for (let i = 0; i < 2 && !this.relay.has(relayId); i++) {
         await new Promise<void>((resolve) => {
-          const t = setTimeout(done, 15);
+          const t = setTimeout(done, this.relayPollMs);
           function done() {
             clearTimeout(t);
             waiters.delete(done);

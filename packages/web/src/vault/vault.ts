@@ -1570,21 +1570,23 @@ export class Vault {
   private signedOutAsk(t: Asker): Promise<void> {
     if (!SAVED_COPY_FORGET_ON_SIGN_OUT || !this.api) return Promise.resolve();
     const saves = this.copySaves;
+    // The moment the session is given up: the answer "revoked" forgets only copies saved up to it.
+    const sinceMs = Math.floor(this.clock.now());
     const kept = (async () => {
       if (!(await this.savedCopies.any())) return false;
-      await this.keepAsk(t).catch(() => undefined);
+      await this.keepAsk(t, sinceMs).catch(() => undefined);
       return true;
     })().catch(() => false);
-    this.trackEarly(kept.then((go) => (go ? this.ask(t, saves) : undefined)).catch(() => undefined));
+    this.trackEarly(kept.then((go) => (go ? this.ask(t, saves, sinceMs) : undefined)).catch(() => undefined));
     return kept.then(() => undefined);
   }
 
   /** D996: writes the "ask again" entry of a session that ran out (over an older session's, if one is still there). */
-  private async keepAsk(t: Asker): Promise<void> {
+  private async keepAsk(t: Asker, sinceMs: number): Promise<void> {
     const store = this.store;
     const parentOrigin = this.parentOrigin;
     if (!store || !parentOrigin) return;
-    const entry: AskAgainRecord = { v: 1, t: 'ask-again', sinceMs: Math.floor(this.clock.now()), shareId: Uint8Array.from(t.shareId), sessionKeyPair: t.keyPair, parentOrigin };
+    const entry: AskAgainRecord = { v: 1, t: 'ask-again', sinceMs, shareId: Uint8Array.from(t.shareId), sessionKeyPair: t.keyPair, parentOrigin };
     await store.put(askAgainKey(this.recordId), entry);
   }
 
@@ -1596,10 +1598,13 @@ export class Vault {
   }
 
   /**
-   * D992/D996: the question, once per share in one page load. `saves`: how many copies this tab had saved when the
-   * question was decided on (a copy a sign-in here has saved since is not forgotten by a late answer).
+   * D992/D996: the question, once per share in one page load. The answer "revoked" is about the session that ran out
+   * at `sinceMs` (the entry's time): it forgets the copies saved up to then, never one a later sign-in saved (in
+   * any tab, at any later page load: that sign-in is not the device that was signed out, and it may itself be what
+   * revoked the older share). `saves`: how many copies this tab had saved when the question was decided on (the same
+   * rule for this tab, whatever the device's clock did meanwhile).
    */
-  private async ask(t: Asker, saves: number): Promise<void> {
+  private async ask(t: Asker, saves: number, sinceMs: number): Promise<void> {
     const api = this.api;
     if (!api) return;
     const id = toHex(t.shareId);
@@ -1610,8 +1615,8 @@ export class Vault {
       await this.withTimeout(STATUS_READ_TIMEOUT_MS, (signal) => api.revoke(body, { signal }));
     } catch (e) {
       if (shareRevokedRefusal(e)) {
-        // Only the exact answer; and not over a copy a sign-in in this tab has saved since the question was asked.
-        if (this.copySaves === saves) await this.forgetSavedCopies();
+        // Only the exact answer; and never a copy saved since the session ran out (here or in any tab).
+        if (this.copySaves === saves) await this.savedCopies.forgetUpTo(sinceMs).catch(() => this.savedCopies.forgetUpTo(sinceMs).catch(() => undefined));
         await this.dropAsk(t.shareId);
       } else if (unknownShareRefusal(e)) {
         await this.dropAsk(t.shareId);
@@ -1650,7 +1655,7 @@ export class Vault {
         await this.dropAsk(entry.shareId);
         return;
       }
-      await this.ask({ keyPair: entry.sessionKeyPair, shareId: entry.shareId }, saves);
+      await this.ask({ keyPair: entry.sessionKeyPair, shareId: entry.shareId }, saves, entry.sinceMs);
     })().catch(() => undefined);
     this.trackEarly(work);
   }
@@ -3373,6 +3378,10 @@ export class Vault {
             continue;
           }
           if (e.status === 404 || e.status === 410 || e.status === 401 || e.code === 'bad_counter') {
+            // D996: "expired" and a counter that stays wrong are not the last word on the share (its row is still
+            // there, and a change of the wallet's sign-in methods can still revoke it): before the record and its
+            // key go, what the signed-out question needs is kept, as when a session runs out unseen.
+            if (e.code === 'share_expired' || e.code === 'bad_counter') await this.signedOutAsk({ keyPair: r.sessionKeyPair, shareId: Uint8Array.from(r.shareId) });
             await this.dropRecordAt(store);
             if (e.status === 410) this.broadcastRevoked(r.shareId, this.shareRevoked(e));
           }

@@ -35,7 +35,7 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // 0045 (D996, the record of revoked shares) follows it; the API's deploy requires the last one's name (package.json `deploy`).
+  // 0044 (D996, the record of revoked shares) follows it; the API's deploy requires the last one's name (package.json `deploy`).
   expect(at).toBe(migrations.length - 2);
   await applyD1Migrations(db, migrations.slice(0, at));
   // Before it, the name is refused (why this migration exists).
@@ -77,7 +77,7 @@ describe('migration 0043_early_close_switch', () => {
 
   it('applying the migrations again changes nothing', async () => {
     const s = await schema();
-    // Up to this file again: a later migration (0045 adds the record of revoked shares) is not this test's subject.
+    // Up to this file again: a later migration (0044 adds the record of revoked shares) is not this test's subject.
     await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(s);
   });

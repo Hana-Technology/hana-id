@@ -298,6 +298,22 @@ export class SavedCopies {
   }
 
   /**
+   * D996: forgets this app's saved copies written up to `ms` (a late "this device was signed out": the copies of the
+   * session that was given up at `ms`, never one a later sign-in saved). One written in that very millisecond goes
+   * too (a sign-in takes seconds: it cannot be a later one's). An entry that is not one goes too. Each only as it was
+   * read (one written meanwhile stays).
+   */
+  async forgetUpTo(ms: number): Promise<void> {
+    const store = this.host.store();
+    if (!store) return;
+    for (const { key, value } of await store.list(savedLinesPrefix(this.host.signer, this.host.appId, this.host.scopeId))) {
+      const r = parseSavedLines(value);
+      if (r && r.savedAtMs > ms) continue;
+      await store.deleteIf(key, (v) => (r ? sameEntry(v, r) : parseSavedLines(v) === null));
+    }
+  }
+
+  /**
    * Deletes the entries nothing may read any more: those older than SAVED_COPY_MAX_AGE_MS (or dated ahead), of any app
    * on this site, and malformed ones under this app's keys. Run when the vault opens its store, whether or not instant
    * sign-in is on, so "90 days" is when an entry is deleted (the next time the vault runs here after it), not only

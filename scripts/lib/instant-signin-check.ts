@@ -51,8 +51,12 @@ export const BODY_LIMIT = 262_144;
 export const V5_STATE_VERSION = 5;
 /** A path no wallet can have: the contract's path form, a scope id the registry never issues (`#` and `-` included). */
 export const CANARY_PATH = 'journear-check-canary#google#instant-signin-check#0';
-/** The migrations that must be applied (apps/api/migrations). */
-export const REQUIRED_MIGRATIONS = ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql', '0043_early_close_switch.sql'] as const;
+/**
+ * The migrations that must be applied (apps/api/migrations). 0044 (D996) is here because the saved copy's promise
+ * depends on it: without the record of revoked shares, a browser that comes back after its share's row is pruned is
+ * never told its device was signed out.
+ */
+export const REQUIRED_MIGRATIONS = ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql', '0043_early_close_switch.sql', '0044_revoked_shares.sql'] as const;
 /** What the smoke pages register their test apps with (apps/smoke/README.md): the default parent origin. */
 export const SMOKE_ORIGIN = 'http://localhost:5173';
 

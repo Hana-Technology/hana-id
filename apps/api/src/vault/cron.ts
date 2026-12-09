@@ -22,7 +22,12 @@ export interface VaultMaintenance {
   unknownKek: number;
 }
 
-/** The contract's longest session (`MAX_SESSION_MS`, sessions.rs): no session outlives its share row by more. */
+/**
+ * The contract's longest session (`MAX_SESSION_MS`, sessions.rs): no session outlives its share row by more. It must
+ * never be shorter than the API's `MAX_SESSION_MS` (validate.ts; test/session-expiry-margins.test.ts holds that): a
+ * row pruned while its session can still be live would let the identity token's mint take a signed-out device's key.
+ * With 7-day sessions (decided 2026-12-09) it follows the cap.
+ */
 export const SHARE_TOMBSTONE_MS = 24 * 60 * 60 * 1000;
 
 /**

@@ -131,7 +131,7 @@ describe('migration 0038_share_last_use', () => {
   });
 
   it('a new share starts both times at its creation, and the unique session key still refuses a second one', async () => {
-    // The API's own insert names every column of this build's schema (0045 adds `revoked_key`): the later migrations first.
+    // The API's own insert names every column of this build's schema (0044 adds `revoked_key` and `revoked_pk`): the later migrations first.
     await applyD1Migrations(db, env.TEST_MIGRATIONS);
     const s = {
       shareId: shareId(9),
@@ -145,7 +145,7 @@ describe('migration 0038_share_last_use', () => {
       idleUntil: NOW + 10 + DAY,
       absExpiresAt: NOW + 10 + DAY,
       deviceLabel: null,
-      revokedKey: null,
+      revoked: null,
     };
     expect(await insertShare(db, s)).toBe(true);
     expect(await share(9)).toMatchObject({ created_at: NOW + 10, last_opened_at: NOW + 10, last_approved_at: NOW + 10, counter: 0 });

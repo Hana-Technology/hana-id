@@ -689,42 +689,40 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     expect(securityEventsLevel(atAfter.schema.security_events!.sql!)).toBe('0041');
   });
 
-  it('from 0021: every damaged copy of 0027 is still a rollback', async () => {
-    for (const [what, mutate, finding] of BROKEN) {
-      const db = populated('0022');
-      const before = await snap(db);
-      applyRange(db, '0022', '0027');
-      db.exec(mutate(UNCHECKED));
-      const c = compareSnapshots(before, await snap(db), REFERENCE);
-      expect(c.verdict, what).toBe('roll_back');
-      // 0026's trigger did not exist at 0021: a damaged re-creation is caught against the checkout's migrations.
-      const expected = what.startsWith('0026’s trigger re-created') ? /CHANGED trigger scopes_app_user_ids_no_policy: its SQL is not the one this checkout/u : what.startsWith('0026’s trigger not re-created') ? /MISSING trigger scopes_app_user_ids_no_policy \(on scopes\): this checkout's migrations create it/u : finding;
-      expect(c.lines.join('\n'), what).toMatch(expected);
-    }
+  // One test per damaged copy (each a database migrated 0022 … 0027 and two snapshots): the copies in one test took up
+  // to 2.2 s on a busy machine, close to vitest's 5 s (2026-12-09).
+  it.each(BROKEN)('from 0021: every damaged copy of 0027 is still a rollback: %s', async (what, mutate, finding) => {
+    const db = populated('0022');
+    const before = await snap(db);
+    applyRange(db, '0022', '0027');
+    db.exec(mutate(UNCHECKED));
+    const c = compareSnapshots(before, await snap(db), REFERENCE);
+    expect(c.verdict, what).toBe('roll_back');
+    // 0026's trigger did not exist at 0021: a damaged re-creation is caught against the checkout's migrations.
+    const expected = what.startsWith('0026’s trigger re-created') ? /CHANGED trigger scopes_app_user_ids_no_policy: its SQL is not the one this checkout/u : what.startsWith('0026’s trigger not re-created') ? /MISSING trigger scopes_app_user_ids_no_policy \(on scopes\): this checkout's migrations create it/u : finding;
+    expect(c.lines.join('\n'), what).toMatch(expected);
   });
 
-  it('from 0021: a row lost or changed by a migration in between, or 0027 ending without a kind or rule of theirs, is a rollback', async () => {
-    const cases: [string, string, (sql: string) => string, RegExp][] = [
-      ['0023 loses an event', '0023', (s) => s.replace('FROM security_events;', "FROM security_events WHERE id <> 'se_drift';"), /LOST: 1 row\(s\) of before are gone \(first ids: se_drift\)/u],
-      ['0024 marks every event sent', '0024', (s) => s.replace('SELECT id, detected_at, kind, org_id, app_id, scope_id, detail_json, notified_at FROM security_events', 'SELECT id, detected_at, kind, org_id, app_id, scope_id, detail_json, 1 FROM security_events'), /MOVED WRONG|notified_at changed/u],
-      // A kind of a migration in between left out of 0027's own list: the end state is wrong.
-      ['0027 leaves out a kind of 0023', '0027', (s) => s.replace("'near_billing_late', ", ''), /CHANGED table security_events/u],
-      // (A rule a migration in between drops is restored by 0027's own rebuild, so only the end state is judged.)
-      ['0027 drops security_events’ json_valid', '0027', (s) => s.replace(/(CREATE TABLE security_events_new \([\s\S]*?)detail_json TEXT NOT NULL CHECK \(json_valid\(detail_json\)\)/u, '$1detail_json TEXT NOT NULL'), /CHANGED table security_events/u],
-    ];
-    for (const [what, level, mutate, finding] of cases) {
-      const db = populated('0022');
-      const before = await snap(db);
-      for (const f of FILES.filter((n) => n >= '0022' && n < '0028')) {
-        const sql = readFileSync(join(MIGRATIONS_DIR, f), 'utf8');
-        const used = f.startsWith(level) ? mutate(sql) : sql;
-        if (f.startsWith(level)) expect(used, what).not.toBe(sql);
-        db.exec(f.startsWith('0027') ? (level === '0027' ? mutate(UNCHECKED) : UNCHECKED) : used);
-      }
-      const c = compareSnapshots(before, await snap(db), REFERENCE);
-      expect(c.verdict, what).toBe('roll_back');
-      expect(c.lines.join('\n'), what).toMatch(finding);
+  const LOST_CASES: [string, string, (sql: string) => string, RegExp][] = [
+    ['0023 loses an event', '0023', (s) => s.replace('FROM security_events;', "FROM security_events WHERE id <> 'se_drift';"), /LOST: 1 row\(s\) of before are gone \(first ids: se_drift\)/u],
+    ['0024 marks every event sent', '0024', (s) => s.replace('SELECT id, detected_at, kind, org_id, app_id, scope_id, detail_json, notified_at FROM security_events', 'SELECT id, detected_at, kind, org_id, app_id, scope_id, detail_json, 1 FROM security_events'), /MOVED WRONG|notified_at changed/u],
+    // A kind of a migration in between left out of 0027's own list: the end state is wrong.
+    ['0027 leaves out a kind of 0023', '0027', (s) => s.replace("'near_billing_late', ", ''), /CHANGED table security_events/u],
+    // (A rule a migration in between drops is restored by 0027's own rebuild, so only the end state is judged.)
+    ['0027 drops security_events’ json_valid', '0027', (s) => s.replace(/(CREATE TABLE security_events_new \([\s\S]*?)detail_json TEXT NOT NULL CHECK \(json_valid\(detail_json\)\)/u, '$1detail_json TEXT NOT NULL'), /CHANGED table security_events/u],
+  ];
+  it.each(LOST_CASES)('from 0021: a row lost or changed by a migration in between, or 0027 ending without a kind or rule of theirs, is a rollback: %s', async (what, level, mutate, finding) => {
+    const db = populated('0022');
+    const before = await snap(db);
+    for (const f of FILES.filter((n) => n >= '0022' && n < '0028')) {
+      const sql = readFileSync(join(MIGRATIONS_DIR, f), 'utf8');
+      const used = f.startsWith(level) ? mutate(sql) : sql;
+      if (f.startsWith(level)) expect(used, what).not.toBe(sql);
+      db.exec(f.startsWith('0027') ? (level === '0027' ? mutate(UNCHECKED) : UNCHECKED) : used);
     }
+    const c = compareSnapshots(before, await snap(db), REFERENCE);
+    expect(c.verdict, what).toBe('roll_back');
+    expect(c.lines.join('\n'), what).toMatch(finding);
   });
 
   it('from 0021: the jobs’ moves while 0022 … 0027 apply are kept; 0022 … 0026 alone are “not applied”, nothing to roll back', async () => {

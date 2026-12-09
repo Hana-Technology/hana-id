@@ -952,25 +952,30 @@ describe('D875: the wallet’s own sign-in sees its older ways to sign in quietl
     expect(seen(document.getElementById('banner-unlink-0'))).toBe('Remove it');
   });
 
-  it('the window waits for the keep write before it closes (Done, and the screen that shows nothing), and never longer than KEEP_WRITE_MS', async () => {
-    for (const via of ['done', 'nothing to show'] as const) {
-      window.localStorage.clear();
-      if (via === 'nothing to show') await pressDone(await signedIn([older(NOW - 30 * DAY)]));
-      resetDom();
-      const s = setup({ next: 2, realTimers: true });
-      let release: () => void = () => undefined;
-      s.api.writeRelay.mockImplementation(() => new Promise<void>((r) => (release = r)));
-      await s.vaultSays(2, { t: 'done', banners: [older(NOW - 30 * DAY)] });
-      await vi.waitFor(() => expect(['banners', 'done']).toContain(s.page.stage));
-      if (via === 'done') click('banner-done');
-      await vi.waitFor(() => expect(s.api.writeRelay).toHaveBeenCalled());
-      await new Promise((r) => setTimeout(r, 200));
-      expect(s.win.closed, via).toBe(false);
-      release();
-      await vi.waitFor(() => expect(s.win.closed, via).toBe(true));
-    }
-    // A write that never answers gives way after KEEP_WRITE_MS (real time).
+  // One test per case (real timers: a 200 ms hold each, then KEEP_WRITE_MS for the write that never answers).
+  it.each(['done', 'nothing to show'] as const)('the window waits for the keep write before it closes (Done, and the screen that shows nothing), and never longer than KEEP_WRITE_MS: %s', async (via) => {
+    window.localStorage.clear();
+    if (via === 'nothing to show') await pressDone(await signedIn([older(NOW - 30 * DAY)]));
+    resetDom();
+    const s = setup({ next: 2, realTimers: true });
+    let release: () => void = () => undefined;
+    s.api.writeRelay.mockImplementation(() => new Promise<void>((r) => (release = r)));
+    await s.vaultSays(2, { t: 'done', banners: [older(NOW - 30 * DAY)] });
+    await vi.waitFor(() => expect(['banners', 'done']).toContain(s.page.stage));
+    if (via === 'done') click('banner-done');
+    await vi.waitFor(() => expect(s.api.writeRelay).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 200));
+    expect(s.win.closed, via).toBe(false);
+    release();
+    await vi.waitFor(() => expect(s.win.closed, via).toBe(true));
+  });
+
+  it('the window waits for the keep write before it closes (Done, and the screen that shows nothing), and never longer than KEEP_WRITE_MS: a write that never answers', async () => {
+    // A write that never answers gives way after KEEP_WRITE_MS (real time), on the screen that shows nothing (Done
+    // already pressed in this browser: what the case before it left, when the cases were one test).
     expect(KEEP_WRITE_MS).toBe(1_500);
+    window.localStorage.clear();
+    await pressDone(await signedIn([older(NOW - 30 * DAY)]));
     resetDom();
     const hung = setup({ next: 2, realTimers: true });
     hung.api.writeRelay.mockImplementation(() => new Promise(() => undefined));

@@ -78,11 +78,18 @@ export const DEFAULT_OWNER_ALLOWANCE_NEAR = '0.5';
 /** Each Home-pool key's allowance by default (D542: one key with 5 NEAR, about the 500-a-day ceiling at 100 Tgas prepaid). */
 export const DEFAULT_HOME_ALLOWANCE_NEAR = '5';
 
-const CONTRACT_DIR = join(repoRoot, 'contracts', 'hana-signer');
+export const CONTRACT_DIR = join(repoRoot, 'contracts', 'hana-signer');
 /** Where cargo-near puts the wasm. Only a cargo-near build is deployed: no plain-cargo fallback (wasm-imports.ts, D966). */
-const BUILT_WASM = join(CONTRACT_DIR, 'target', 'near', 'hana_signer.wasm');
+export const BUILT_WASM = join(CONTRACT_DIR, 'target', 'near', 'hana_signer.wasm');
 const GAS_INIT = 100n * TGAS;
-const GAS_EXECUTE_UPGRADE = 300n * TGAS;
+export const GAS_EXECUTE_UPGRADE = 300n * TGAS;
+
+/**
+ * The one action of an `execute_upgrade` transaction: the raw wasm as the input (not JSON), 300 Tgas, no deposit. The
+ * deploy and the new code's `migrate` then run in one receipt on the signer. deploy-contract and contract:execute (D991)
+ * both send exactly this.
+ */
+export const executeUpgradeAction = (code: Uint8Array) => actionCreators.functionCall('execute_upgrade', new Uint8Array(code), GAS_EXECUTE_UPGRADE, 0n);
 
 /** The RPC calls the deploy uses. */
 export type DeployRpc = Pick<NearRpc, 'chainId' | 'account' | 'accessKeys' | 'view' | 'sendTx'>;
@@ -379,7 +386,7 @@ async function execute(c: Ctx, step: DeployStep, creds: Partial<Record<Role, Loa
       if (codeHashOf(code) !== step.codeHash) throw new Error(`The wasm's code_hash is ${codeHashOf(code)}, not the proposed ${step.codeHash}`);
       await storageCheck(code);
       // The input is the raw wasm (not JSON): deploy + migrate run in one receipt on the signer.
-      await send(m.signer, [actionCreators.functionCall('execute_upgrade', new Uint8Array(code), GAS_EXECUTE_UPGRADE, 0n)]);
+      await send(m.signer, [executeUpgradeAction(code)]);
       const after = await rpc.account(m.signer);
       if (after?.code_hash !== step.codeHash) throw new Error(`execute_upgrade went through but ${m.signer} runs ${after?.code_hash ?? '(nothing)'}: its migrate failed and the old code stayed. Propose a fixed build.`);
       log(`    ${m.signer} now runs ${step.codeHash}`);

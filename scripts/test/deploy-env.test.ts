@@ -275,6 +275,20 @@ describe("deploy:env: the manifest's Cloudflare account (2026-12-09)", () => {
     expect(bare.out).not.toContain(`envs/${ENV}.json cloudflare.accountId`);
   });
 
+  it("no API account in the manifest and the watchdog on its own: the refusal says to name cloudflare.accountId (PR 273's re-check)", async () => {
+    const raw = JSON.parse(ownWatchdog) as { cloudflare: Record<string, unknown> };
+    const { accountId: _a, ...cloudflare } = raw.cloudflare;
+    const bareOwn = JSON.stringify({ ...raw, cloudflare });
+    // A shell set to the API's account (the old advice for a login with several accounts) can't serve the watchdog too.
+    const h = await harness([ENV, '--yes'], { manifest: bareOwn, env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } });
+    expect(h.code).toBe(1);
+    expect(h.ran).toEqual([]);
+    expect(h.out).toContain(`watchdog.cloudflare.accountId (${WD}).`);
+    expect(h.out).toContain(`name cloudflare.accountId in envs/${ENV}.json`);
+    // With the API's account named, the advice isn't given (unsetting the shell's is enough).
+    expect((await harness([ENV, '--yes'], { manifest: ownWatchdog, env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } })).out).not.toContain('name cloudflare.accountId in');
+  });
+
   it('--from check (how the 2026-12-09 run was resumed) names the account on the check', async () => {
     const h = await harness([ENV, '--yes', '--from', 'check']);
     expect(h.code).toBe(0);

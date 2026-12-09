@@ -61,6 +61,11 @@ const deps = (env: Record<string, string | undefined> = {}): EnvSecretsDeps => (
     if (apiNames instanceof Error) throw apiNames;
     return apiNames;
   },
+  // Never the real wrangler: the Worker-on-its-account check sees what the names list would.
+  listSecrets: (_w, _c, env) => {
+    namesEnv.push(env);
+    return apiNames instanceof Error ? { status: 1, output: apiNames.message } : { status: 0, output: '' };
+  },
   root,
   loadManifest: (name) => {
     expect(name).toBe(m.name);
@@ -305,10 +310,10 @@ describe("env-secrets: each Worker must be on its named account before anything 
     let listed: string[] = [];
     const missing = (who: string) => ({
       ...deps(),
-      secretNames: (w: string, _c: string, e: Readonly<Record<string, string>>) => {
+      listSecrets: (w: string, _c: string, e: Readonly<Record<string, string>>) => {
         listed.push(`${w} ${e.CLOUDFLARE_ACCOUNT_ID}`);
-        if (w === who) throw new Error('wrangler secret list failed (exit 1)');
-        return [];
+        // wrangler 4.151.1's own words when the Worker isn't on that account.
+        return w === who ? { status: 1, output: `✘ [ERROR] Worker "${w}" not found.\n\nIf this is a new Worker, run \`wrangler deploy\` first to create it.\n` } : { status: 0, output: '' };
       },
     });
     const issuer = m.emailIssuer!.cloudflare.workerName;
@@ -324,6 +329,25 @@ describe("env-secrets: each Worker must be on its named account before anything 
     envSecrets([m.name, '--worker', 'issuer', '--yes', '--new-worker'], missing(issuer));
     expect(listed).toEqual([]);
     expect(spawned.length).toBeGreaterThan(0);
+  });
+
+  it("any other failure of the check (a login, the network): refused as \"couldn't check\", without --new-worker in the advice", () => {
+    seedAll();
+    const issuer = m.emailIssuer!.cloudflare.workerName;
+    const failing = {
+      ...deps(),
+      listSecrets: (w: string) => (w === issuer ? { status: 1, output: '✘ [ERROR] A request to the Cloudflare API failed: fetch failed\n' } : { status: 0, output: '' }),
+    };
+    let msg = '';
+    try {
+      envSecrets([m.name, '--worker', 'issuer', '--yes'], failing);
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toContain(`couldn't check that Worker ${issuer} is on account ${ACCOUNT} (login or network?)`);
+    expect(msg).toContain('fetch failed');
+    expect(msg).not.toContain('new-worker');
+    expect(spawned).toEqual([]);
   });
 
   it('a manifest without cloudflare.accountId: no check on its Workers, as before', () => {
@@ -407,8 +431,9 @@ describe('env-secrets: instant sign-in’s salt key (D982)', () => {
     expect(out.join('\n')).toContain('FINGERPRINT_SALT_KEY is set on');
     spawned = [];
     apiNames = new Error('no login');
-    // The Worker check reads the same names first; past it (--new-worker), the salt check still can't tell and refuses.
-    expect(() => run(['--worker', 'api', '--secret', 'FINGERPRINT_SALT_KEY', '--yes'], { CLOUDFLARE_ACCOUNT_ID: ACCOUNT })).toThrow(/no Worker/u);
+    // The Worker check fails first ("couldn't check": not wrangler's "not found"); past it (--new-worker), the salt
+    // check still can't tell and refuses.
+    expect(() => run(['--worker', 'api', '--secret', 'FINGERPRINT_SALT_KEY', '--yes'], { CLOUDFLARE_ACCOUNT_ID: ACCOUNT })).toThrow(/couldn't check that Worker/u);
     expect(() => run(['--worker', 'api', '--secret', 'FINGERPRINT_SALT_KEY', '--yes', '--new-worker'], { CLOUDFLARE_ACCOUNT_ID: ACCOUNT })).toThrow(/could not tell/u);
     expect(spawned).toEqual([]);
     apiNames = ['FINGERPRINT_SALT_KEY'];

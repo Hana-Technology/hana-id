@@ -95,6 +95,8 @@ export interface UsageSetupDeps {
   env?: Record<string, string | undefined>;
   /** Directory holding .secrets/ (default: the repo root). */
   secretsRoot?: string;
+  /** Where apps/<app>/wrangler.jsonc are read for the config-pins-the-account check (default: the repo root). */
+  configRoot?: string;
   loadManifest?: (name: string) => Manifest;
 }
 
@@ -218,7 +220,11 @@ export async function usageSetup(argv: readonly string[], deps: UsageSetupDeps):
       account,
       field: `envs/${m.name}.json cloudflare.accountId`,
       newWorker: args.flag(NEW_WORKER_FLAG),
-      list: (w, _cwd, e) => deps.wrangler(['secret', 'list', '--name', w, '--format', 'json'], undefined, e).status,
+      list: (w, _cwd, e) => {
+        const r = deps.wrangler(['secret', 'list', '--name', w, '--format', 'json'], undefined, e);
+        return { status: r.status, output: r.status === 0 ? '' : `${r.stdout}\n${r.stderr}` };
+      },
+      config: { root: deps.configRoot ?? repoRoot, dir: 'apps/api', accountField: 'cloudflare.accountId' },
     });
     if (!exists) {
       const raw = deps.randomBytes(32);

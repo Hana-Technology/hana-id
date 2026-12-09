@@ -49,6 +49,8 @@ export interface VaultKekDeps {
   env?: Readonly<Record<string, string | undefined>>;
   /** The Worker-on-its-account check's `wrangler secret list` (default: wrangler). */
   listSecrets?: ListSecrets;
+  /** Where apps/<app>/wrangler.jsonc are read for the config-pins-the-account check (default: the repo root). */
+  configRoot?: string;
   randomBytes: (n: number) => Uint8Array;
   log: (line: string) => void;
   /** Directory holding .secrets/ (default: the repo root). */
@@ -134,7 +136,7 @@ export function vaultKek(argv: readonly string[], deps: VaultKekDeps): void {
   // The account, and the Worker on it, before anything is written (PR 273's review): a shell naming another account,
   // or a Worker the named account doesn't have (a wrong cloudflare.accountId), stops here, with no key file made.
   const account = apply ? mainAccountEnv(m, deps.env ?? process.env) : {};
-  if (apply) requireWorkerOnAccount({ worker, cwd: apiDir, account, field: `envs/${m.name}.json cloudflare.accountId`, newWorker: args.flag(NEW_WORKER_FLAG), ...(deps.listSecrets ? { list: deps.listSecrets } : {}) });
+  if (apply) requireWorkerOnAccount({ worker, cwd: apiDir, account, field: `envs/${m.name}.json cloudflare.accountId`, newWorker: args.flag(NEW_WORKER_FLAG), ...(deps.listSecrets ? { list: deps.listSecrets } : {}), config: { root: deps.configRoot ?? repoRoot, dir: 'apps/api', accountField: 'cloudflare.accountId' } });
   const put = (name: KekSecret, value: string, id: number) => {
     deps.putSecret(m, name, value, account);
     deps.log(`Set ${name} (key id ${id}) on Worker ${worker}.`);

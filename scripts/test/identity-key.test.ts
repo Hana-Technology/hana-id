@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { IDENTITY_SECRET_FILES, type Manifest, identitySealKeyId, loadEnv, manifestPath, manifestSchema, p256Thumbprint } from '@hana-id/env';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { wranglerConfigRoot } from './wrangler-config-fixture.ts';
 import { CliError } from '../lib/cli.ts';
 import {
   type IdentityKeyDeps,
@@ -107,6 +108,9 @@ describe("identity-key: the manifest's Cloudflare account, checked before any ke
   let listed: string[];
   let accounts: Readonly<Record<string, string>>[];
   let calls = 0;
+  // The API's and the issuer's generated configs pinning the manifest's account (the stale case: its own test).
+  const configs = () => ({ 'apps/api': manifest().cloudflare.workerName, 'apps/email-issuer': manifest().emailIssuer!.cloudflare.workerName });
+  let configRoot: string;
   const withAccount = () => {
     const raw = JSON.parse(text) as { cloudflare: Record<string, unknown> };
     raw.cloudflare.accountId = ACCOUNT;
@@ -115,6 +119,7 @@ describe("identity-key: the manifest's Cloudflare account, checked before any ke
   const go = (argv: string[], listStatus: number, env: Record<string, string> = {}) =>
     identityKey([base.name, ...argv], {
       ...deps(),
+      configRoot,
       putSecret: (_m, name, value, account) => {
         puts.push({ name, value });
         accounts.push(account);
@@ -128,11 +133,12 @@ describe("identity-key: the manifest's Cloudflare account, checked before any ke
       env,
       listSecrets: (w, _cwd, e) => {
         listed.push(`${w} ${e.CLOUDFLARE_ACCOUNT_ID}`);
-        return listStatus;
+        return listStatus === 0 ? { status: 0, output: '' } : { status: 1, output: `\u001b[31m✘ \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mWorker "${w}" not found.\u001b[0m\n\n  If this is a new Worker, run \`wrangler deploy\` first to create it.\n` };
       },
     });
   beforeEach(() => {
     listed = [];
+    configRoot = wranglerConfigRoot(configs(), ACCOUNT);
     accounts = [];
     withAccount();
   });
@@ -167,6 +173,19 @@ describe("identity-key: the manifest's Cloudflare account, checked before any ke
     go(['email-keys', '--yes'], 0);
     expect(listed).toEqual([`${base.cloudflare.workerName} ${ACCOUNT}`, `${manifest().emailIssuer!.cloudflare.workerName} ${ACCOUNT}`]);
     expect(accounts.every((a) => a.CLOUDFLARE_ACCOUNT_ID === ACCOUNT)).toBe(true);
+  });
+
+  it("a stale generated config (another account; the gen not run again): refused before the check and any key file, even with --new-worker", () => {
+    // wrangler prefers the config's account_id to CLOUDFLARE_ACCOUNT_ID: it would check and upload on the old account.
+    const old = 'e'.repeat(32);
+    configRoot = wranglerConfigRoot(configs(), old);
+    expect(() => go(['init', '--yes', '--new-worker'], 0)).toThrow(`apps/api/wrangler.jsonc deploys to ${old}, not cloudflare.accountId ${ACCOUNT}: run its gen again. Nothing was written or uploaded.`);
+    // email-keys: the issuer's config too (the API's is right).
+    configRoot = wranglerConfigRoot({ 'apps/api': manifest().cloudflare.workerName }, ACCOUNT);
+    expect(() => go(['email-keys', '--yes'], 0)).toThrow(/no apps\/email-issuer\/wrangler\.jsonc: run its gen first/u);
+    expect(existsSync(file('sealKey'))).toBe(false);
+    expect(listed).toEqual([`${manifest().cloudflare.workerName} ${ACCOUNT}`]);
+    expect(puts).toEqual([]);
   });
 
   it('kms-put-aws-key is checked before it reads anything; kms-add (no upload) is not', () => {

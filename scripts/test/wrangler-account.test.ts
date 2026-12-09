@@ -31,7 +31,7 @@ const { defaultEnvSecretsDeps } = await import('../lib/env-secrets.ts');
 const { defaultUsageSetupDeps } = await import('../lib/usage-setup.ts');
 const { apiSecretNames } = await import('../lib/deploy-check.ts');
 const { d1Execute } = await import('../lib/d1.ts');
-const { defaultListSecrets } = await import('../lib/cloudflare-account.ts');
+const { defaultListSecrets, requireWorkerOnAccount, safeTail, workerNotFound } = await import('../lib/cloudflare-account.ts');
 
 const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';
 const OTHER = 'ffffffffffffffffffffffffffffffff';
@@ -88,11 +88,11 @@ describe("each wrangler runner names the manifest's account", () => {
     expect(spawned[0]!.env?.WRANGLER_SEND_METRICS).toBe('false');
   });
 
-  it("the Worker-on-its-account check's default runner: names only, on the account given, its exit status", () => {
-    answer = { status: 0, stdout: '[]', stderr: '' };
-    expect(defaultListSecrets('hana-id-api-sandbox-dev', '/tmp', { CLOUDFLARE_ACCOUNT_ID: ACCOUNT })).toBe(0);
+  it("the Worker-on-its-account check's default runner: names only, on the account given, its status and (on a failure) what wrangler said", () => {
+    answer = { status: 0, stdout: '[{"name":"VAULT_KEK","type":"secret_text"}]', stderr: '' };
+    expect(defaultListSecrets('hana-id-api-sandbox-dev', '/tmp', { CLOUDFLARE_ACCOUNT_ID: ACCOUNT })).toEqual({ status: 0, output: '' });
     answer = { status: 1, stdout: '', stderr: 'This Worker does not exist on your account' };
-    expect(defaultListSecrets('hana-id-api-sandbox-dev', '/tmp', { CLOUDFLARE_ACCOUNT_ID: ACCOUNT })).toBe(1);
+    expect(defaultListSecrets('hana-id-api-sandbox-dev', '/tmp', { CLOUDFLARE_ACCOUNT_ID: ACCOUNT })).toEqual({ status: 1, output: '\nThis Worker does not exist on your account' });
     expect(spawned[0]!.argv).toEqual(['exec', 'wrangler', 'secret', 'list', '--name', 'hana-id-api-sandbox-dev', '--format', 'json']);
     expect(spawned.map(accountOf)).toEqual([ACCOUNT, ACCOUNT]);
   });
@@ -109,5 +109,69 @@ describe("each wrangler runner names the manifest's account", () => {
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', OTHER);
     expect(() => defaultPending(sandbox)).toThrow(/names another Cloudflare account/u);
     expect(spawned).toEqual([]);
+  });
+});
+
+// PR 273's re-check: "no Worker on this account" only when wrangler says so; anything else is "couldn't check".
+describe("the Worker-on-its-account check's reasons", () => {
+  const W = 'hana-id-api-sandbox-dev';
+  // wrangler 4.151.1's words for a Worker the account doesn't have (`secret list`), as it prints them: in colour.
+  const NOT_FOUND = `\u001b[31m✘ \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mWorker "${W}" not found.\u001b[0m\n\n  If this is a new Worker, run \`wrangler deploy\` first to create it.\n  Otherwise, check that the Worker name is correct and you're logged into the right account.\n`;
+  const check = (output: string, newWorker = false) => () =>
+    requireWorkerOnAccount({ worker: W, cwd: '/tmp', account: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, field: 'envs/sandbox-dev.json cloudflare.accountId', newWorker, list: () => ({ status: 1, output }) });
+  const messageOf = (f: () => void): string => {
+    try {
+      f();
+    } catch (e) {
+      return (e as Error).message;
+    }
+    return '';
+  };
+
+  it('recognises wrangler\'s "not found", in colour or plain, with an env, and not for another Worker', () => {
+    expect(workerNotFound(NOT_FOUND, W)).toBe(true);
+    expect(workerNotFound(`✘ [ERROR] Worker "${W}" (env: production) not found.`, W)).toBe(true);
+    expect(workerNotFound(`worker  "${W}"\nnot found`, W)).toBe(true);
+    expect(workerNotFound('✘ [ERROR] Worker "hana-id-issuer-sandbox-dev" not found.', W)).toBe(false);
+    expect(workerNotFound(`Worker "${W}x" not found.`, W)).toBe(false);
+    expect(workerNotFound('✘ [ERROR] Not logged in.', W)).toBe(false);
+  });
+
+  it('"not found": a probably wrong id; check it first (wrangler whoami), --new-worker only for a Worker not deployed there yet', () => {
+    const msg = messageOf(check(NOT_FOUND));
+    expect(msg).toContain(`no Worker ${W} on account ${ACCOUNT}: wrong envs/sandbox-dev.json cloudflare.accountId?`);
+    expect(msg).toMatch(/First check the id: `wrangler whoami` lists your accounts\. Only if the Worker really isn't deployed there yet .* --new-worker/u);
+    expect(msg).toContain(`Worker "${W}" not found.`);
+    expect(msg).not.toContain('\u001b');
+    expect(check(NOT_FOUND, true)).not.toThrow();
+  });
+
+  it('any other failure: "couldn\'t check (login or network?)", wrangler\'s last lines, no --new-worker', () => {
+    const msg = messageOf(check('\u001b[31m✘ [ERROR]\u001b[0m A request to the Cloudflare API (/accounts/x/workers/scripts/y/secrets) failed.\n  fetch failed\n'));
+    expect(msg).toContain(`couldn't check that Worker ${W} is on account ${ACCOUNT} (login or network?)`);
+    expect(msg).toContain('fetch failed');
+    expect(msg).toContain('Nothing was written or uploaded.');
+    expect(msg).not.toContain('new-worker');
+    expect(messageOf(check(''))).toMatch(/couldn't check .*\(exit 1\)\. Nothing was written or uploaded\.$/u);
+  });
+
+  it('shows nothing that could be a credential: header, bearer or token lines are left out, long opaque runs cut', () => {
+    // A token's shape, made at run time (no secret-like literal in the repo).
+    const token = 'aB3'.repeat(16);
+    const output = [
+      'Authorization: Bearer x',
+      `CLOUDFLARE_API_TOKEN=${token}`,
+      'cookie: session=1',
+      `Invalid request ${token} for this account`,
+      'password: hunter2',
+      '✘ [ERROR] Authentication error [code: 10000]',
+    ].join('\n');
+    const msg = messageOf(check(output));
+    expect(msg).not.toContain(token);
+    expect(msg).not.toMatch(/bearer|cookie|hunter2|API_TOKEN/iu);
+    expect(msg).toContain('Invalid request … for this account');
+    expect(msg).toContain('Authentication error [code: 10000]');
+    expect(safeTail('a\nb\nc\nd\ne\nf')).toEqual(['c', 'd', 'e', 'f']);
+    expect(safeTail(`x${'y'.repeat(300)}`.replace(/y/gu, 'y '))[0]!.length).toBeLessThanOrEqual(200);
   });
 });

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Manifest, loadEnv } from '@hana-id/env';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { wranglerConfigRoot } from './wrangler-config-fixture.ts';
 import { CliError } from '../lib/cli.ts';
 import { DRY_RUN_LINE, KEK_FILES, type KekSecret, type VaultKekDeps, kekId, newKekValue, readKekFile, vaultKek, wranglerSecretArgv, writeNewSecretFile } from '../lib/vault-kek.ts';
 
@@ -63,9 +64,12 @@ describe("vault-kek: the manifest's Cloudflare account, checked before any key f
   const named = { ...m, cloudflare: { ...m.cloudflare, accountId: ACCOUNT } } as Manifest;
   let listed: string[];
   let accounts: Readonly<Record<string, string>>[];
+  // apps/api/wrangler.jsonc as its gen writes it: pinning the manifest's account (the stale case: its own test).
+  let configRoot: string;
   const go = (argv: string[], listStatus: number, env: Record<string, string> = {}, manifest: Manifest = named) =>
     vaultKek([m.name, ...argv], {
       ...deps(),
+      configRoot,
       loadManifest: () => manifest,
       putSecret: (_m, name, value, account) => {
         puts.push({ name, value });
@@ -74,12 +78,26 @@ describe("vault-kek: the manifest's Cloudflare account, checked before any key f
       env,
       listSecrets: (worker, _cwd, e) => {
         listed.push(`${worker} ${e.CLOUDFLARE_ACCOUNT_ID}`);
-        return listStatus;
+        return listStatus === 0 ? { status: 0, output: '' } : { status: 1, output: `\u001b[31m✘ \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mWorker "${worker}" not found.\u001b[0m\n\n  If this is a new Worker, run \`wrangler deploy\` first to create it.\n` };
       },
     });
   beforeEach(() => {
     listed = [];
     accounts = [];
+    configRoot = wranglerConfigRoot({ 'apps/api': m.cloudflare.workerName }, ACCOUNT);
+  });
+
+  it("a stale apps/api/wrangler.jsonc (another account; the gen not run again): refused before the check, even with --new-worker", () => {
+    // wrangler prefers the config's account_id to CLOUDFLARE_ACCOUNT_ID: it would check and upload on the old account.
+    configRoot = wranglerConfigRoot({ 'apps/api': m.cloudflare.workerName }, 'e'.repeat(32));
+    for (const extra of [[], ['--new-worker']]) {
+      expect(() => go(['init', '--yes', ...extra], 0)).toThrow(`apps/api/wrangler.jsonc deploys to ${'e'.repeat(32)}, not cloudflare.accountId ${ACCOUNT}: run its gen again. Nothing was written or uploaded.`);
+    }
+    configRoot = wranglerConfigRoot({}, ACCOUNT);
+    expect(() => go(['init', '--yes'], 0)).toThrow(/no apps\/api\/wrangler\.jsonc: run its gen first/u);
+    expect(listed).toEqual([]);
+    expect(existsSync(file('current'))).toBe(false);
+    expect(puts).toEqual([]);
   });
 
   it('init: the API Worker found on the named account, then the file and the upload on it', () => {

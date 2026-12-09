@@ -70,20 +70,31 @@ export const watchdogTestPage = `${SCRIPTS} admin <env> watchdog:test-page --yes
 export const watchdogSecretsInit = 'corepack pnpm --filter @hana-id/watchdog secrets <env> init';
 export const watchdogSecretsCheck = 'corepack pnpm --filter @hana-id/watchdog secrets <env> check';
 export const watchdogGen = 'corepack pnpm --filter @hana-id/watchdog gen <env>';
-export const watchdogSecretBulk = 'corepack pnpm --dir apps/watchdog exec wrangler secret bulk ../../.secrets/<env>/watchdog-secrets.json';
+/**
+ * A secret upload by hand first lists the Worker's secret names (names only) on the account its generated config names,
+ * and stops if that fails (PR 273's review): `wrangler secret put`/`bulk` without a terminal would create a draft Worker
+ * on a wrong account and report success (docs/operations.md "Secrets go only to a Worker that is there").
+ */
+const workerThere = (dir: string, worker: string): string => `corepack pnpm --dir ${dir} exec wrangler secret list --name ${worker} >/dev/null && `;
+const API_THERE = workerThere('apps/api', '<cloudflare.workerName>');
+export const watchdogSecretBulk = `${workerThere('apps/watchdog', '<watchdog.cloudflare.workerName>')}corepack pnpm --dir apps/watchdog exec wrangler secret bulk ../../.secrets/<env>/watchdog-secrets.json`;
 export const watchdogDeploy = 'corepack pnpm --filter @hana-id/watchdog run deploy';
 
 /** Updater key rotation (`docs/operations.md` "Keys-updater key"): the old file aside, a new key through the owner. */
 export const moveUpdaterKeyAside = 'mv .secrets/<env>/keys-updater.json .secrets/<env>/keys-updater.revoked-<yyyymmdd>.json';
 /** `docs/operations.md` "Create an environment" step 7 (from the repo root, with apps/api/wrangler.jsonc for <env>). */
 export const uploadUpdaterKey =
+  API_THERE +
   'node -e \'process.stdout.write(require("./.secrets/<env>/keys-updater.json").private_key)\' | corepack pnpm --dir apps/api exec wrangler secret put KEYS_UPDATER_KEY';
 export const uploadRelayerKeys =
+  API_THERE +
   'node -e \'process.stdout.write(JSON.stringify(require("./.secrets/<env>/relayer-keys.json")))\' | corepack pnpm --dir apps/api exec wrangler secret put RELAYER_KEYS';
 export const uploadOwnerRelayerKeys =
+  API_THERE +
   'node -e \'process.stdout.write(JSON.stringify(require("./.secrets/<env>/owner-relayer-keys.json")))\' | corepack pnpm --dir apps/api exec wrangler secret put OWNER_RELAYER_KEYS';
 
 export const uploadHomeRelayerKeys =
+  API_THERE +
   'node -e \'process.stdout.write(JSON.stringify(require("./.secrets/<env>/home-relayer-keys.json")))\' | corepack pnpm --dir apps/api exec wrangler secret put HOME_RELAYER_KEYS';
 
 export const apiGen = 'corepack pnpm --filter @hana-id/api run gen <env>';
@@ -114,7 +125,7 @@ export const revokeAllShares =
   "corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command \"UPDATE vault_shares SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000 WHERE revoked_at IS NULL\"";
 export const countOldKekRows =
   'corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "SELECT COUNT(*) AS n FROM vault_shares WHERE kek_id = <old id>"';
-export const deletePreviousKek = 'corepack pnpm --dir apps/api exec wrangler secret delete VAULT_KEK_PREVIOUS --name <cloudflare.workerName>';
+export const deletePreviousKek = `${API_THERE}corepack pnpm --dir apps/api exec wrangler secret delete VAULT_KEK_PREVIOUS --name <cloudflare.workerName>`;
 
 /** Fund the relayer account (`docs/operations.md` "Relayer keys (either pool)"); testnet only. */
 export const fundRelayer = "near tokens <funded testnet account> send-near <relayer> '<amount> NEAR' network-config testnet sign-with-legacy-keychain send";

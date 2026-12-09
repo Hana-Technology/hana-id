@@ -492,11 +492,15 @@ export function preflight(o: {
   // one is refused, never overridden either way. The gens of both always run, so both are checked: with the watchdog
   // on its own account, the shell's CLOUDFLARE_ACCOUNT_ID must be unset.
   if (out.manifest) {
+    const m = out.manifest;
     for (const named of [mainAccountEnv, watchdogAccountEnv]) {
       try {
-        named(out.manifest, o.processEnv);
+        named(m, o.processEnv);
       } catch (e) {
-        out.refusals.push((e as Error).message);
+        // No API account in the manifest and the watchdog on its own (PR 273's re-check): the shell's value can't
+        // serve both, so the fix is naming the API's account in the manifest, not setting the shell's.
+        const noMain = named === watchdogAccountEnv && m.cloudflare.accountId === undefined;
+        out.refusals.push(noMain ? `${(e as Error).message} The API's account can't come from the shell while the watchdog has its own: name cloudflare.accountId in envs/${env}.json (each command is then given its own account).` : (e as Error).message);
       }
     }
   }

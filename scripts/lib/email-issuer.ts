@@ -69,6 +69,8 @@ export interface EmailIssuerDeps {
   env?: Readonly<Record<string, string | undefined>>;
   /** The Worker-on-its-account check's `wrangler secret list` (default: wrangler). */
   listSecrets?: ListSecrets;
+  /** Where apps/<app>/wrangler.jsonc are read for the config-pins-the-account check (default: the repo root). */
+  configRoot?: string;
   newRsa: () => RsaPrivateJwk;
   randomBytes: (n: number) => Uint8Array;
   log: (line: string) => void;
@@ -265,7 +267,15 @@ export function emailIssuer(argv: readonly string[], deps: EmailIssuerDeps): voi
   if (!apply) return void deps.log(DRY_RUN_LINE);
   // The account, and the issuer Worker on it, before envs/<env>.json is edited or anything uploaded (PR 273's review).
   const account = mainAccountEnv(m, deps.env ?? process.env);
-  requireWorkerOnAccount({ worker: t.cloudflare.workerName, cwd: issuerDir, account, field: `envs/${m.name}.json cloudflare.accountId`, newWorker: args.flag(NEW_WORKER_FLAG), ...(deps.listSecrets ? { list: deps.listSecrets } : {}) });
+  requireWorkerOnAccount({
+    worker: t.cloudflare.workerName,
+    cwd: issuerDir,
+    account,
+    field: `envs/${m.name}.json cloudflare.accountId`,
+    newWorker: args.flag(NEW_WORKER_FLAG),
+    ...(deps.listSecrets ? { list: deps.listSecrets } : {}),
+    config: { root: deps.configRoot ?? repoRoot, dir: 'apps/email-issuer', accountField: 'cloudflare.accountId' },
+  });
   if (active !== activeKid) {
     writeText(m.name, replaceManifestBlock(readText(m.name), 'emailIssuer', { ...t, signer: { kind: 'worker-secret', activeKid: active } }));
     deps.log(`Set emailIssuer.signer.activeKid to ${active} in envs/${m.name}.json. Commit it, then gen and deploy the issuer (docs/operations.md "Email issuer", a suspected key leak).`);

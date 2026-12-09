@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EMAIL_ISSUER_SECRET_FILES, type Manifest, loadEnv, manifestPath, manifestSchema, rsaJwkThumbprint } from '@hana-id/env';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { wranglerConfigRoot } from './wrangler-config-fixture.ts';
 import { CliError } from '../lib/cli.ts';
 import { type EmailIssuerDeps, type IssuerSecret, emailIssuer, newRsa, pinBlock, wranglerSecretArgv } from '../lib/email-issuer.ts';
 import { DRY_RUN_LINE } from '../lib/vault-kek.ts';
@@ -127,8 +128,11 @@ describe("email-issuer put: the manifest's Cloudflare account, checked before an
   const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';
   let listed: { worker: string; env: Readonly<Record<string, string>> }[];
   let accounts: Readonly<Record<string, string>>[];
+  // apps/email-issuer/wrangler.jsonc as its gen writes it (setUp): pinning the manifest's account.
+  let configRoot: string;
   const named = (listStatus: number, env: Record<string, string> = {}): EmailIssuerDeps => ({
     ...deps(),
+    configRoot,
     putSecret: (_m, n, value, account) => {
       puts.push({ name: n, value });
       accounts.push(account);
@@ -136,7 +140,8 @@ describe("email-issuer put: the manifest's Cloudflare account, checked before an
     env,
     listSecrets: (worker, _cwd, e) => {
       listed.push({ worker, env: e });
-      return listStatus;
+      // wrangler 4.151.1's own words (in colour) when the Worker isn't on that account.
+      return listStatus === 0 ? { status: 0, output: '' } : { status: 1, output: `\u001b[31m✘ \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mWorker "${worker}" not found.\u001b[0m\n\n  If this is a new Worker, run \`wrangler deploy\` first to create it.\n` };
     },
   });
   const setUp = () => {
@@ -146,8 +151,20 @@ describe("email-issuer put: the manifest's Cloudflare account, checked before an
     text = `${JSON.stringify(raw, null, 2)}\n`;
     listed = [];
     accounts = [];
+    configRoot = wranglerConfigRoot({ 'apps/email-issuer': issuerWorker() }, ACCOUNT);
   };
   const issuerWorker = () => manifest().emailIssuer!.cloudflare.workerName;
+
+  it("a stale apps/email-issuer/wrangler.jsonc (another account): refused before the check, the edit or any upload, even with --new-worker", () => {
+    setUp();
+    const old = 'e'.repeat(32);
+    configRoot = wranglerConfigRoot({ 'apps/email-issuer': issuerWorker() }, old);
+    const before = text;
+    expect(() => emailIssuer([name, 'put', '--standby', '--yes', '--new-worker'], named(0))).toThrow(`apps/email-issuer/wrangler.jsonc deploys to ${old}, not cloudflare.accountId ${ACCOUNT}: run its gen again. Nothing was written or uploaded.`);
+    expect(listed).toEqual([]);
+    expect(puts).toEqual([]);
+    expect(text).toBe(before);
+  });
 
   it('uploads on the named account once the issuer Worker is found there', () => {
     setUp();

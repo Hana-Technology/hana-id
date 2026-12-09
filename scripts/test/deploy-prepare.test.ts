@@ -921,6 +921,19 @@ describe("deploy:prepare and deploy:migrate: the manifest's Cloudflare account (
     // The manifest's own account in the shell is fine.
     expect((await prepare([ENV], { env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } })).code).toBe(0);
   });
+
+  it("no API account in the manifest and the watchdog on its own: the refusal says to name cloudflare.accountId (PR 273's re-check)", async () => {
+    const WD = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+    const raw = JSON.parse(withoutAccount) as { watchdog: { cloudflare: Record<string, unknown> } };
+    const { sameAccountAsApi: _s, ...wdc } = raw.watchdog.cloudflare;
+    const bareOwn = JSON.stringify({ ...raw, watchdog: { ...raw.watchdog, cloudflare: { ...wdc, accountId: WD } } });
+    const p = await prepare([ENV], { manifest: bareOwn, env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } });
+    expect(p.code).toBe(1);
+    expect(p.ran).toEqual([]);
+    expect(p.out).toContain(`watchdog.cloudflare.accountId (${WD}).`);
+    expect(p.out).toContain(`name cloudflare.accountId in envs/${ENV}.json`);
+    expect(p.written).toEqual([]);
+  });
 });
 
 describe('deploy:prepare: the readers', () => {

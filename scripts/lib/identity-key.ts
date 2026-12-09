@@ -113,6 +113,8 @@ export interface IdentityKeyDeps {
   env?: Readonly<Record<string, string | undefined>>;
   /** The Worker-on-its-account check's `wrangler secret list` (default: wrangler). */
   listSecrets?: ListSecrets;
+  /** Where apps/<app>/wrangler.jsonc are read for the config-pins-the-account check (default: the repo root). */
+  configRoot?: string;
   /** A fresh P-256 private JWK (default node:crypto). */
   newP256: () => P256PrivateJwk;
   randomBytes: (n: number) => Uint8Array;
@@ -345,9 +347,11 @@ function workersReady(m: Manifest, changesWorkers: boolean, issuerToo: boolean, 
   if (!changesWorkers) return {};
   const account = mainAccountEnv(m, deps.env ?? process.env);
   const field = `envs/${m.name}.json cloudflare.accountId`;
-  const check = (worker: string, cwd: string) => requireWorkerOnAccount({ worker, cwd, account, field, newWorker: args.flag(NEW_WORKER_FLAG), ...(deps.listSecrets ? { list: deps.listSecrets } : {}) });
-  check(m.cloudflare.workerName, apiDir);
-  if (issuerToo && m.emailIssuer) check(m.emailIssuer.cloudflare.workerName, issuerDir);
+  // Each Worker's generated config must pin that account first (wrangler prefers it to CLOUDFLARE_ACCOUNT_ID).
+  const check = (worker: string, cwd: string, dir: string) =>
+    requireWorkerOnAccount({ worker, cwd, account, field, newWorker: args.flag(NEW_WORKER_FLAG), ...(deps.listSecrets ? { list: deps.listSecrets } : {}), config: { root: deps.configRoot ?? repoRoot, dir, accountField: 'cloudflare.accountId' } });
+  check(m.cloudflare.workerName, apiDir, 'apps/api');
+  if (issuerToo && m.emailIssuer) check(m.emailIssuer.cloudflare.workerName, issuerDir, 'apps/email-issuer');
   return account;
 }
 

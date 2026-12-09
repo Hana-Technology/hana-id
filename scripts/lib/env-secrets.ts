@@ -21,7 +21,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EMAIL_ISSUER_SECRET_FILES, IDENTITY_SECRET_FILES, type Manifest, accountIdFields, loadEnv, p256Thumbprint, repoRoot } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
-import { NEW_WORKER_FLAG, NEW_WORKER_HELP, mainAccountEnv, requireWorkerOnAccount, watchdogAccountEnv } from './cloudflare-account.ts';
+import { type ListSecrets, NEW_WORKER_FLAG, NEW_WORKER_HELP, mainAccountEnv, requireWorkerOnAccount, watchdogAccountEnv, wranglerConfigProblem } from './cloudflare-account.ts';
 import { SENDGRID_RE, isRsaPrivateJwk, publicEntry as rsaPublicEntry, readKey32 } from './email-issuer.ts';
 import { readEvmRelayKeys } from './evm-relay-keys.ts';
 import { readKeyFile as readP256KeyFile, readSealKeyFile, readSubKeyFile } from './identity-key.ts';
@@ -95,6 +95,8 @@ export interface EnvSecretsDeps {
    * FINGERPRINT_SALT_KEY isn't replaced by accident. Throws when they can't be listed. Default: wrangler, in `cwd`.
    */
   secretNames?: (workerName: string, cwd: string, env: Readonly<Record<string, string>>) => string[];
+  /** The Worker-on-its-account check's `wrangler secret list` (default: wrangler, its output kept for the reason). */
+  listSecrets?: ListSecrets;
 }
 
 export function defaultEnvSecretsDeps(): EnvSecretsDeps {
@@ -416,23 +418,8 @@ export function workerSecretNames(m: Manifest): SecretName[] {
   return out;
 }
 
-/**
- * Why a Worker's generated config can't be the upload target, or null: it is missing, names another Worker, or pins
- * another account than the manifest (generated before the manifest's move commit).
- */
-export function configProblem(t: WorkerTarget, root: string): string | null {
-  const path = join(root, t.dir, 'wrangler.jsonc');
-  if (!existsSync(path)) return `no ${t.dir}/wrangler.jsonc: run its gen first (it names the account the secrets go to)`;
-  let config: { name?: unknown; account_id?: unknown };
-  try {
-    config = JSON.parse(readFileSync(path, 'utf8').replace(/^\/\/.*\n/u, '')) as typeof config;
-  } catch {
-    return `${t.dir}/wrangler.jsonc doesn't parse: run its gen again`;
-  }
-  if (config.name !== t.workerName) return `${t.dir}/wrangler.jsonc is for Worker ${String(config.name)}, not ${t.workerName}: run its gen for this env`;
-  if (t.accountId !== undefined && config.account_id !== t.accountId) return `${t.dir}/wrangler.jsonc deploys to ${String(config.account_id ?? "wrangler's default account")}, not ${t.accountField} ${t.accountId}: run its gen again`;
-  return null;
-}
+/** Why a Worker's generated config can't be the upload target, or null (in ./cloudflare-account.ts, shared). */
+export const configProblem: (t: WorkerTarget, root: string) => string | null = wranglerConfigProblem;
 
 /** A Worker's secret names by `wrangler secret list` (names only), in `cwd` (its generated config's account). */
 function defaultSecretNames(workerName: string, cwd: string, env: Readonly<Record<string, string>>): string[] {
@@ -500,14 +487,7 @@ export function envSecrets(argv: readonly string[], deps: EnvSecretsDeps): void 
       account: accountOf(t),
       field: `envs/${m.name}.json ${t.accountField}`,
       newWorker: args.flag(NEW_WORKER_FLAG),
-      list: (w, cwd, e) => {
-        try {
-          secretNames(w, cwd, e);
-          return 0;
-        } catch {
-          return 1;
-        }
-      },
+      ...(deps.listSecrets ? { list: deps.listSecrets } : {}),
     });
   }
   // Instant sign-in's salt key is never replaced by accident (review L5): only with --replace-salt-key once the API has one.

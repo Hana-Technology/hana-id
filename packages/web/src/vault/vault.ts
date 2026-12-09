@@ -2297,6 +2297,8 @@ export class Vault {
       // D997: the card drew a line's copy control: the early part counts that address as offered.
       copyDrawn: (chains) => pending.display?.cardCopyDrawn(chains),
       mark: this.o.earlyMark ?? defaultEarlyMark,
+      // A failure card's time counts only while the tab is on show; a warning about a copy has no time at all (D997).
+      visible: () => this.visible(),
     });
     this.signinCard = card;
     const pending = new PendingLogin(

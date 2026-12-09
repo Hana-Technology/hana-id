@@ -73,8 +73,11 @@ export interface EarlyCardPort {
   /**
    * D997 `copy`: for these chains the card may also offer the WHOLE address for copying (this browser's saved copy and
    * the on-chain check agree on it exactly). Never with `ready`; held by the card only while it draws that line.
+   * `confirmed`, only with `ready`: the chains whose whole address offered for copying is exactly the key's own.
    */
-  lines(u: { readonly lines: readonly EarlyLine[]; readonly ready: boolean; readonly copy?: Readonly<Partial<Record<EarlyChain, string>>> } | null): void;
+  lines(
+    u: { readonly lines: readonly EarlyLine[]; readonly ready: boolean; readonly copy?: Readonly<Partial<Record<EarlyChain, string>>>; readonly confirmed?: readonly EarlyChain[] } | null,
+  ): void;
 }
 
 /** The window's side: the login's follow-up channel. */
@@ -224,6 +227,11 @@ export class EarlyDisplay {
   private agreed: ReadonlyMap<EarlyChain, string> | null = null;
   private agreedSeen = false;
   private copyControl: EarlyCopyControl | null = null;
+  /**
+   * D997: the whole address of each chain whose copy control the card drew, kept past the saved lines' end only to be
+   * compared with the key's own in `settled` (the shortened form alone never confirms). Never drawn or sent from here.
+   */
+  private readonly copyOffered = new Map<EarlyChain, string>();
   /** D990: the window has left: nothing more is written to it, and its last word waits for no verdict. */
   private windowLeft = false;
   private resolveHandled: () => void = () => undefined;
@@ -270,6 +278,7 @@ export class EarlyDisplay {
     const agreed = this.agreed;
     if (!agreed || !this.cardOffered || !this.open()) return;
     const offered = chains.filter((c) => agreed.has(c));
+    for (const c of offered) this.copyOffered.set(c, agreed.get(c) as string);
     if (offered.length > 0) this.report(() => this.copyControl?.offeredForCopy(offered));
   }
 
@@ -455,9 +464,12 @@ export class EarlyDisplay {
     } catch {
       own = [];
     }
+    // D997: an address the card offered for copying is confirmed only if the key's own WHOLE address is exactly it.
+    const confirmed = key ? own.map((l) => l.chain).filter((c) => this.copyOffered.get(c) === key[c]) : [];
+    this.copyOffered.clear();
     // D990: the card's lines become the key's own, or go.
     if (this.cardOffered) {
-      if (own.length > 0) this.toCard({ lines: own, ready: true });
+      if (own.length > 0) this.toCard(confirmed.length > 0 ? { lines: own, ready: true, confirmed } : { lines: own, ready: true });
       else this.takeFromCard();
     }
     if (this.windowEnded || !this.windowTaken) {
@@ -503,6 +515,7 @@ export class EarlyDisplay {
       return;
     }
     this.closed = true;
+    this.copyOffered.clear();
     this.resolveTooLate(false);
     const ok = how === 'success' && this.confirmedForPage && this.sent !== null && addresses !== undefined && allMatch(this.sent.addresses, addresses);
     this.endPage(ok ? 'confirmed' : 'discard');
@@ -568,13 +581,14 @@ export class EarlyDisplay {
     this.saved = null;
     this.savedAtKey = false;
     this.agreed = null;
+    this.copyOffered.clear();
     this.takeFromCard();
     if (r?.kind === 'new' && this.key && o?.kind === 'void') this.windowEnded = true;
     else this.endWindow({ t: 'early_discard' });
     this.resolveHandled();
   }
 
-  private toCard(u: { lines: readonly EarlyLine[]; ready: boolean; copy?: Readonly<Partial<Record<EarlyChain, string>>> }): void {
+  private toCard(u: { lines: readonly EarlyLine[]; ready: boolean; copy?: Readonly<Partial<Record<EarlyChain, string>>>; confirmed?: readonly EarlyChain[] }): void {
     this.report(() => this.card?.lines(u));
   }
 

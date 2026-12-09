@@ -592,6 +592,33 @@ async function pasted(page: Page): Promise<string> {
   await page.keyboard.press('ControlOrMeta+V');
   return page.evaluate(() => document.querySelector<HTMLTextAreaElement>('#e2e-paste')!.value);
 }
+/**
+ * The card on show fits its frame unclipped: the frame is 320 × 72 px as released SDKs make it, and each part of the
+ * card (the heading, each line, the button) lies wholly inside it, none cut by an edge and none over another.
+ */
+async function expectCardFits(page: Page): Promise<void> {
+  const m = await vaultFrame(page).evaluate(() => {
+    const b = document.querySelector<HTMLButtonElement>('button.jp-launcher')!;
+    const parts = [...(b.firstElementChild?.children ?? [])].map((k) => {
+      const r = k.getBoundingClientRect();
+      return { text: (k.textContent ?? '').slice(0, 40), top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+    });
+    return { frame: { w: window.innerWidth, h: window.innerHeight }, button: { scrollH: b.scrollHeight, clientH: b.clientHeight, scrollW: b.scrollWidth, clientW: b.clientWidth }, parts };
+  });
+  expect(m.frame).toEqual({ w: 320, h: 72 });
+  expect(m.parts.length).toBeGreaterThan(0);
+  // Nothing scrolls out of the button, and every part is inside the frame.
+  expect(m.button.scrollH, JSON.stringify(m)).toBeLessThanOrEqual(m.button.clientH);
+  expect(m.button.scrollW, JSON.stringify(m)).toBeLessThanOrEqual(m.button.clientW);
+  for (const part of m.parts) {
+    expect(part.top, part.text).toBeGreaterThanOrEqual(0);
+    expect(part.bottom, part.text).toBeLessThanOrEqual(72);
+    expect(part.left, part.text).toBeGreaterThanOrEqual(0);
+    expect(part.right, part.text).toBeLessThanOrEqual(320);
+  }
+  // One under the other: no part is drawn over the next.
+  for (let k = 1; k < m.parts.length; k++) expect(m.parts[k]!.top, m.parts[k]!.text).toBeGreaterThanOrEqual(m.parts[k - 1]!.bottom - 0.5);
+}
 const discardedEvents = async (app: App) => (await securityEvents(app.appId)).filter((e) => e.kind === 'early_addresses_discarded').map((e) => e.detail);
 
 test.describe('never retried (D985): D997, the card offers the whole address for copying where both sources agree', () => {
@@ -645,6 +672,7 @@ test.describe('never retried (D985): D997, the card offers the whole address for
     const undelay = await offered(page, 'third');
     expect(await lineTexts(page)).toEqual(CHAINS.map((c) => expect.stringMatching(new RegExp(`^${c} .*${escaped(short(c, wallet[c]))}Copy$`, 'u'))));
     await expect(card(page)).toHaveAttribute('data-card', 'loading');
+    await expectCardFits(page);
     await shot(page, 'copy-offered');
     // The whole address is nowhere in the frame's document: not drawn, not in an attribute.
     const html = await vaultFrame(page).evaluate(() => document.documentElement.outerHTML);
@@ -707,13 +735,14 @@ test.describe('never retried (D985): D997, the card offers the whole address for
     await expect(card(page)).toHaveAttribute('data-card', 'failed');
     await expect(card(page)).toHaveText('Sign-in didn’t finish. Don’t use an address you copied just now.Sign in again');
     await expect(copyHits(page)).toHaveCount(0);
+    await expectCardFits(page);
     await shot(page, 'failed-after-copy');
     // The page is told the same fixed words as for any failure.
     expect(await pageTold(page)).not.toContain('copied');
     await expect.poll(() => discardedEvents(app), { timeout: 15_000 }).toEqual([{ chains: ['stellar', 'evm', 'near'], sentToPage: false, offeredForCopy: true, reason: 'other', supportId: expect.anything(), requestId: expect.any(String) }]);
   });
 
-  test('a sign-out while the copy is on offer: the notice “If you copied an address just now, don’t use it.”; a tap only dismisses it; nothing is reported', async ({ page }) => {
+  test('a sign-out while the copy is on offer: the notice “If you copied an address just now, don’t use it.” stays until it is tapped; a tap only dismisses it; nothing is reported', async ({ page }) => {
     test.setTimeout(180_000);
     await bothSources(page);
     const undelay = await offered(page, 'third');
@@ -722,6 +751,7 @@ test.describe('never retried (D985): D997, the card offers the whole address for
     await expect(card(page)).toHaveAttribute('data-card', 'copy-warning');
     await expect(card(page)).toHaveText(COPY_OTHER);
     await expect(copyHits(page)).toHaveCount(0);
+    await expectCardFits(page);
     await shot(page, 'notice');
     expect((await errorOf(page, 'third', 30_000)).code).toBe('login_cancelled');
     await undelay();
@@ -762,6 +792,7 @@ test.describe('never retried (D985): D997, the card offers the whole address for
     await expect(card(page)).toHaveAttribute('data-card', 'stopped');
     await expect(card(page)).toHaveText('Sign-in stopped. Don’t use an address you copied just now.Sign in again');
     await expect(copyHits(page)).toHaveCount(0);
+    await expectCardFits(page);
     await shot(page, 'stopped-after-copy');
     expect(await status(page)).toBe('logged_out');
     // Staff: the record withdrawn (the mismatch alert), and the offered addresses reported as not confirmed.

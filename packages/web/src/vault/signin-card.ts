@@ -25,17 +25,24 @@
 //                     keeps its own "Continue signing in"
 //
 // D997, "offered and not confirmed": from the moment this card draws a line's copy control, the user may have that
-// whole address on the clipboard. The key confirms it when the key's own line for that chain arrives (`ready`) and is
-// exactly the line that was drawn. EVERY other end says, at once and in plain words, not to use a copied address:
+// whole address on the clipboard. The key confirms it when the key's own lines arrive (`ready`) and the display says
+// the key's WHOLE address for that chain is exactly the one that was offered (`confirmed`: the shortened form alone
+// never confirms). EVERY other end says, at once and in plain words, not to use a copied address:
 //   failure        → "Sign-in didn’t finish. Don’t use an address you copied just now." with the button "Sign in
 //                     again" (any error, its time limit); a tap as above
 //   safety stop    → "Sign-in stopped. Don’t use an address you copied just now." (the key contradicted the address,
 //                     or came for another wallet)
 //   cancelled, a newer sign-in, a sign-out, or anything else that takes this card away
-//                  → the notice "If you copied an address just now, don’t use it." for CARD_FAILED_MS; a tap only
-//                     dismisses it. A failure card that carried the warning becomes this notice when a newer sign-in,
-//                     a sign-out or a new session takes it away: the warning is never cut short by the page's own act
+//                  → the notice "If you copied an address just now, don’t use it."; a tap only dismisses it. A
+//                     failure card that carried the warning becomes this notice when a newer sign-in, a sign-out or
+//                     a new session takes it away: the warning is never cut short by the page's own act
+// A warning about a copy NEVER times out: it stays until the user taps it. Someone who taps "Copy" usually goes to
+// another tab or app to paste; a warning on a clock would show and go unseen, the address still on the clipboard.
 // The card decides this from what it drew itself (fail closed: it needs nobody's word that a copy was offered).
+//
+// A failure card WITHOUT the copy warning keeps its CARD_FAILED_MS, counted only while the document is on show: in
+// steps of CARD_FAILED_TICK_MS, a step counting only if the document was on show at its start and at its end, and
+// never more than one step per timer (a hidden tab's timers are slowed; a frozen page's fire late, all at once).
 //
 // SECURITY: the label the page is told (`ui`, `launcher`) is always one of the fixed words below, the same for a first
 // and a returning wallet ("Loading your wallet…"); an address or a shortened one is drawn only in the frame, never in a
@@ -86,8 +93,14 @@ export const cardCopiedSpoken = (chain: EarlyChain): string => `${CARD_CHAIN_NAM
 export const CARD_SLOW_MS = 20_000;
 /** How long "Your wallet is ready" shows before the card hides. */
 export const CARD_READY_MS = 3_000;
-/** How long a failure card stays when nobody taps it (`login()`'s rejection is the page's lasting signal). */
+/**
+ * How long a failure card WITHOUT the copy warning stays on show when nobody taps it (`login()`'s rejection is the
+ * page's lasting signal): time the document was hidden does not count. One with the copy warning, and the notice,
+ * stay until tapped (D997).
+ */
 export const CARD_FAILED_MS = 30_000;
+/** The step a failure card's time is counted in (see the top of this file). */
+export const CARD_FAILED_TICK_MS = 1_000;
 /** The mark set when the card first draws shortened lines (piece 8's marks: `hana-early:looked-up` → this). */
 export const CARD_LINES_MARK = 'hana-early:card-lines';
 /** D997: how long a line says "Copied" after its tap. */
@@ -130,6 +143,8 @@ export interface SigninCardDeps {
   /** D997: the card drew these chains' copy control (the early part hears it as `offeredForCopy`). */
   copyDrawn?(chains: readonly EarlyChain[]): void;
   mark?(name: string): void;
+  /** Whether the vault's document is on show (`document.visibilityState`; a frame's follows its tab). Absent: shown. */
+  visible?(): boolean;
 }
 
 /** One sign-in's card. The vault makes one per sign-in and disposes of the previous one when a new sign-in starts. */
@@ -143,15 +158,14 @@ export class SigninCard {
   private copied: EarlyChain | null = null;
   private copiedTimer: unknown = null;
   /**
-   * D997: the chains whose copy control this card drew and whose address the key has not confirmed yet, each with the
-   * shortened line that was drawn. Not empty when the card ends: the user is told not to use a copied address.
+   * D997: the chains whose copy control this card drew and whose whole address the key has not confirmed yet. Not
+   * empty when the card ends: the user is told not to use a copied address.
    */
-  private readonly copyOpen = new Map<EarlyChain, string>();
+  private readonly copyOpen = new Set<EarlyChain>();
   private copyMarked = false;
   /** D997: the failure card on show carries the copy warning; the notice (shown at most once), and a card taken away. */
   private failureWarns = false;
   private notice: LauncherHandle | null = null;
-  private noticeTimer: unknown = null;
   private noticed = false;
   private slow = false;
   private slowTimer: unknown = null;
@@ -159,6 +173,8 @@ export class SigninCard {
   private readyTimer: unknown = null;
   private failure: LauncherHandle | null = null;
   private failureTimer: unknown = null;
+  /** What is left of a failure card's CARD_FAILED_MS on show. */
+  private failureLeft = 0;
   private marked = false;
 
   constructor(
@@ -173,8 +189,9 @@ export class SigninCard {
       lines: (u) => {
         // D997: the whole addresses are kept only while their lines are offered (never with the key's own lines).
         this.offered = u && u.lines.length > 0 ? { lines: [...u.lines], ready: u.ready, copy: u.ready || !u.copy ? {} : { ...u.copy } } : null;
-        // D997: the key's own line confirms an address offered for copying only if it is exactly the line drawn then.
-        if (u?.ready && this.phase === 'loading') for (const l of u.lines) if (this.copyOpen.get(l.chain) === l.short) this.copyOpen.delete(l.chain);
+        // D997: the key confirms an address offered for copying only on the display's word that the key's WHOLE
+        // address is the one that was offered, and only with the key's own line for that chain.
+        if (u?.ready && this.phase === 'loading') for (const c of u.confirmed ?? []) if (u.lines.some((l) => l.chain === c)) this.copyOpen.delete(c);
         if (!this.offered || this.copied === null || this.offered.copy[this.copied] === undefined) this.endCopied();
         this.render();
       },
@@ -247,11 +264,32 @@ export class SigninCard {
           ? this.launcher.push(CARD_TEXT.failedLabel, tap, { state: 'failed', heading: CARD_TEXT.failedAfterCopy, button: CARD_TEXT.stoppedButton })
           : this.launcher.push(CARD_TEXT.failedLabel, tap, { state: 'failed', heading: CARD_TEXT.failed });
     this.failureWarns = warn;
+    // D997: a card that says not to use a copied address stays until it is tapped. Any other keeps its time on show.
+    if (!warn) {
+      this.failureLeft = CARD_FAILED_MS;
+      this.countFailure();
+    }
+    this.end(true);
+  }
+
+  /** One step of a failure card's time: it counts only if the document was on show at its start and at its end. */
+  private countFailure(): void {
+    const shownAtStart = this.visible();
     this.failureTimer = this.timers.setTimeout(() => {
       this.failureTimer = null;
-      this.removeFailure();
-    }, CARD_FAILED_MS);
-    this.end(true);
+      if (shownAtStart && this.visible()) this.failureLeft -= CARD_FAILED_TICK_MS;
+      if (this.failureLeft <= 0) this.removeFailure();
+      else this.countFailure();
+    }, CARD_FAILED_TICK_MS);
+  }
+
+  /** Fails towards "not on show" (the time then does not count, and the card stays). */
+  private visible(): boolean {
+    try {
+      return this.deps.visible?.() ?? true;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -292,20 +330,17 @@ export class SigninCard {
   }
 
   /**
-   * D997: "If you copied an address just now, don’t use it.", once per card, for CARD_FAILED_MS; a tap only dismisses
-   * it. Nothing else takes it away: not a newer sign-in, a sign-out or a new session.
+   * D997: "If you copied an address just now, don’t use it.", once per card; a tap only dismisses it. Nothing else
+   * takes it away: no clock, a newer sign-in, a sign-out or a new session.
    */
   private showNotice(): void {
     if (this.noticed) return;
     this.noticed = true;
     const remove = () => {
-      if (this.noticeTimer !== null) this.timers.clearTimeout(this.noticeTimer);
-      this.noticeTimer = null;
       this.notice?.remove();
       this.notice = null;
     };
     this.notice = this.launcher.push(CARD_TEXT.stoppedCopyLine, remove, { state: 'copy-warning', heading: CARD_TEXT.stoppedCopyLine });
-    this.noticeTimer = this.timers.setTimeout(remove, CARD_FAILED_MS);
   }
 
   private clearStatus(): void {
@@ -376,7 +411,7 @@ export class SigninCard {
     // D997: the copy controls on show are reported (an address offered so stops the sign-in if the key contradicts it).
     const offeredForCopy = lines.filter((l) => l.copy).map((l) => l.chain as EarlyChain);
     if (offeredForCopy.length > 0) {
-      for (const l of lines) if (l.copy) this.copyOpen.set(l.chain as EarlyChain, l.short);
+      for (const c of offeredForCopy) this.copyOpen.add(c);
       try {
         this.deps.copyDrawn?.(offeredForCopy);
       } catch {

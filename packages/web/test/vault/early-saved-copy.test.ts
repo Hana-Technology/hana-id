@@ -699,7 +699,50 @@ describe('never retried (D997): the card offers a whole address for copying only
     expect(await savedKeys(o.b)).toEqual([keyOf(G)]);
   });
 
-  it('the app cancels while the copy is on offer: no failure card; the notice “If you copied an address just now, don’t use it.” for its time; nothing reported (the user’s own act)', async () => {
+  it('the user copied and went to another tab; the sign-in fails there: the warning is still on the card when they come back, however long that takes, until they tap it', async () => {
+    const o = await offering();
+    const { r } = o;
+    r.t.setVisibility('hidden');
+    o.release(apiError(500, 'internal'));
+    expect((await o.pending).error).toBeDefined();
+    await waitLauncher(r.t, CARD_TEXT.failedLabel);
+    const warning = { state: 'failed', heading: CARD_TEXT.failedAfterCopy, button: CARD_TEXT.stoppedButton };
+    expect(r.t.launcher.card).toEqual(warning);
+    // Hidden: a browser slows the timers to one a second or less; then the page is frozen for hours and its timers fire late.
+    for (let k = 0; k < 2 * (CARD_FAILED_MS / 1000); k++) o.b.timers.advance(1_000);
+    o.b.timers.advance(6 * 3_600_000);
+    r.t.setVisibility('visible');
+    for (let k = 0; k < 2 * (CARD_FAILED_MS / 1000); k++) o.b.timers.advance(1_000);
+    await sleepReal(20);
+    expect(r.t.launcher.card).toEqual(warning);
+    expect(r.t.launcher.clickable).toBe(true);
+  });
+
+  it('a failure with no copy on offer keeps its 30 s, counted only while the tab is on show (the vault’s own visibility)', async () => {
+    const { b } = world({ recorded: OWN });
+    await store(b);
+    const r = await tab(b);
+    // No saved copy in this browser: lines from the on-chain check at most, and no copy control.
+    const release = held(b);
+    const { run, pending } = await startLogin(r.t);
+    await leaves(r.t, run);
+    r.t.setVisibility('hidden');
+    release(apiError(500, 'internal'));
+    expect((await pending).error).toBeDefined();
+    await waitLauncher(r.t, CARD_TEXT.failedLabel);
+    expect(r.t.launcher.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
+    for (let k = 0; k < 3 * (CARD_FAILED_MS / 1000); k++) b.timers.advance(1_000);
+    await sleepReal(20);
+    expect(r.t.launcher.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
+    r.t.setVisibility('visible');
+    for (let k = 0; k < CARD_FAILED_MS / 1000; k++) b.timers.advance(1_000);
+    await sleepReal(20);
+    expect(r.t.launcher.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
+    b.timers.advance(1_000);
+    await waitLauncher(r.t, null);
+  });
+
+  it('the app cancels while the copy is on offer: no failure card; the notice “If you copied an address just now, don’t use it.” until it is tapped; nothing reported (the user’s own act)', async () => {
     const o = await offering();
     const { r } = o;
     await r.t.request('hana_cancelLogin');
@@ -710,8 +753,16 @@ describe('never retried (D997): the card offers a whole address for copying only
     expect(r.t.launcher.history).not.toContain(CARD_TEXT.failedLabel);
     await idle(r);
     expect(discards(o.sent)).toEqual([]);
-    o.b.timers.advance(CARD_FAILED_MS);
+    // No clock takes it away (a second at a time, as a page on show runs its timers; then a long jump).
+    for (let k = 0; k < 2 * (CARD_FAILED_MS / 1000); k++) o.b.timers.advance(1_000);
+    o.b.timers.advance(6 * 3_600_000);
+    await sleepReal(20);
+    expect(r.t.launcher.card).toEqual({ state: 'copy-warning', heading: CARD_TEXT.stoppedCopyLine });
+    // The user's tap dismisses it and opens nothing.
+    const opened = r.t.opened.length;
+    r.t.launcher.click();
     await waitLauncher(r.t, null);
+    expect(r.t.opened).toHaveLength(opened);
   });
 
   it('a sign-out while the copy is on offer: the same notice, once; nothing reported', async () => {
@@ -725,11 +776,11 @@ describe('never retried (D997): the card offers a whole address for copying only
     expect(new Set(warned(r.t, o.cards).map((c) => c.heading))).toEqual(new Set([CARD_TEXT.stoppedCopyLine]));
     await idle(r);
     expect(discards(o.sent)).toEqual([]);
-    // It stays for its time whatever the page does next, then goes.
-    o.b.timers.advance(CARD_FAILED_MS - 1);
+    // It stays whatever the page does next and however long it takes, until it is tapped.
+    for (let k = 0; k < 2 * (CARD_FAILED_MS / 1000); k++) o.b.timers.advance(1_000);
     await sleepReal(20);
     expect(r.t.launcher.label).toBe(CARD_TEXT.stoppedCopyLine);
-    o.b.timers.advance(1);
+    r.t.launcher.click();
     await waitLauncher(r.t, null);
   });
 

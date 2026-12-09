@@ -30,6 +30,11 @@
 // Rated like the mismatch alert: once per wallet, reason and UTC day; and per app at most DISCARD_ALERTS_PER_HOUR a
 // clock hour, after which one `burst` alert for that app and hour says more were dropped (counted, not written), so one
 // broken build can't email staff once per user, and one app's reports can't bury another's (a per-env budget could). The answer is `{reported: true}` whether or not an alert was written.
+//
+// `mismatch` and `path_moved` (a page's or a copy's: what was shown or offered was not the wallet this sign-in opened)
+// have an hourly budget of their own per app (DISCARD_STOP_ALERTS_PER_HOUR, PR 286's review item 3): the other
+// reasons come from any app and any failing sign-in (a `copy_` report needs no opt-in), and a burst of those must not
+// leave a real one counted in the burst row instead of written. Past their own budget, one `burst` row of their own.
 import {
   EARLY_DISCARD_REASON_RE,
   FINGERPRINT_CHAINS,
@@ -57,6 +62,10 @@ export const DISCARD_PER_KEY = 3;
 export const DISCARD_ALERTS_PER_HOUR = 20;
 /** The reason never alerted alone (see the top of this file). */
 export const PAGE_CLOSED = 'page_closed';
+/** The reasons with a budget of their own: the key contradicted what was shown, or the wallet opened on another path. */
+export const DISCARD_STOP_REASONS: readonly string[] = ['mismatch', 'path_moved'];
+/** Their individual alerts an app's reports write a clock hour; past it one `burst` alert of their own. */
+export const DISCARD_STOP_ALERTS_PER_HOUR = 20;
 const DAY = 24 * 3_600_000;
 const HOUR = 3_600_000;
 
@@ -139,9 +148,12 @@ export async function handleEarlyDiscarded(request: Request, env: Env, requestId
   const day = new Date(now).toISOString().slice(0, 10);
   const hour = hourOf(now);
   const closed = reason === PAGE_CLOSED;
+  // Their own budget and burst row: never spent by, or lost to, the other reasons' reports.
+  const stop = DISCARD_STOP_REASONS.includes(reason);
+  const max = stop ? DISCARD_STOP_ALERTS_PER_HOUR : DISCARD_ALERTS_PER_HOUR;
   let individual = true;
   try {
-    const hit = await limiter(env, `instant-signin:alerts:${app.id}`).hit([{ name: closed ? 'discarded_page_closed:hour' : 'discarded:hour', windowMs: HOUR, max: DISCARD_ALERTS_PER_HOUR }]);
+    const hit = await limiter(env, `instant-signin:alerts:${app.id}`).hit([{ name: closed ? 'discarded_page_closed:hour' : stop ? 'discarded_stop:hour' : 'discarded:hour', windowMs: HOUR, max }]);
     individual = hit.ok;
   } catch {
     individual = true;
@@ -156,7 +168,7 @@ export async function handleEarlyDiscarded(request: Request, env: Env, requestId
   // (playbook `early-addresses-discarded`, PR 258's review item 3); as the mismatch alert carries it.
   const ok = individual
     ? await securityEvent(env, { kind: 'early_addresses_discarded', idParts: [lookup.user_id, req.reason, day], now, ...where, detail: { chains: req.chains, sentToPage: !copy, ...(copy ? { offeredForCopy: true } : {}), reason, supportId: await supportIdOf(env, lookup.user_id), requestId } })
-    : await securityEvent(env, { kind: 'early_addresses_discarded', idParts: closed ? ['burst', PAGE_CLOSED, app.id, String(hour)] : ['burst', app.id, String(hour)], now, ...where, detail: { burst: true, windowStart: hour, max: DISCARD_ALERTS_PER_HOUR, reason, ...(copy ? { offeredForCopy: true } : {}), requestId } });
+    : await securityEvent(env, { kind: 'early_addresses_discarded', idParts: closed ? ['burst', PAGE_CLOSED, app.id, String(hour)] : stop ? ['burst', 'stop', app.id, String(hour)] : ['burst', app.id, String(hour)], now, ...where, detail: { burst: true, windowStart: hour, max, reason, ...(copy ? { offeredForCopy: true } : {}), requestId } });
   if (!ok) log({ event: 'fingerprint_alert_failed', requestId, appId: app.id, code: 'early_addresses_discarded' }, 'error');
   log({ event: 'early_addresses_discarded', requestId, endpoint: ctx.endpoint, appId: app.id, outcome: 'ok', code: individual ? req.reason : 'burst' }, 'warn');
   return done(ctx, 200, { reported: true });

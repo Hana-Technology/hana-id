@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { EarlyLine } from '@hana-id/core';
 import { Launcher, type LauncherCard, type LauncherView } from '../../src/vault/launcher.ts';
 import type { Timers } from '../../src/vault/runtime.ts';
-import { CARD_COPIED_MS, CARD_COPY_MARK, CARD_FAILED_MS, CARD_LINES_MARK, CARD_READY_MS, CARD_SLOW_MS, CARD_TEXT, SigninCard, cardCopiedSpoken, cardCopyLabel } from '../../src/vault/signin-card.ts';
+import { CARD_COPIED_MS, CARD_COPY_MARK, CARD_FAILED_MS, CARD_FAILED_TICK_MS, CARD_LINES_MARK, CARD_READY_MS, CARD_SLOW_MS, CARD_TEXT, SigninCard, cardCopiedSpoken, cardCopyLabel } from '../../src/vault/signin-card.ts';
 
 class ManualTimers implements Timers {
   now = 0;
@@ -19,11 +19,19 @@ class ManualTimers implements Timers {
   clearTimeout(h: unknown): void {
     this.due.delete(h as number);
   }
+  /** The clock jumps by `ms` and each timer that is due fires ONCE (one it arms meanwhile waits for the next call). */
   advance(ms: number): void {
     this.now += ms;
     for (const [id, t] of [...this.due].sort((a, b) => a[1].at - b[1].at)) {
       if (t.at <= this.now && this.due.delete(id)) t.fn();
     }
+  }
+  /** `ms` of running time, a second at a time: what a page on show gives its timers. */
+  run(ms: number): void {
+    for (let left = ms; left > 0; left -= 1000) this.advance(Math.min(left, 1000));
+  }
+  get pending(): number {
+    return this.due.size;
   }
 }
 
@@ -41,14 +49,17 @@ function make() {
   const ui: { launcher: string; label: string; clickable: boolean }[] = [];
   const launcher = new Launcher(view, (u) => ui.push(u), timers);
   const calls = { retry: 0, drawn: 0, marks: [] as string[], copyDrawn: [] as string[] };
+  /** The vault document's visibility (a frame's follows its tab). */
+  const page = { visible: true };
   const newCard = () =>
     new SigninCard(launcher, timers, {
       retry: () => void (calls.retry += 1),
       drawn: () => void (calls.drawn += 1),
       copyDrawn: (chains) => void calls.copyDrawn.push(chains.join(',')),
       mark: (n) => void calls.marks.push(n),
+      visible: () => page.visible,
     });
-  return { timers, launcher, ui, calls, newCard, shown: () => shown };
+  return { timers, launcher, ui, calls, page, newCard, shown: () => shown };
 }
 
 const LINES: EarlyLine[] = [
@@ -151,7 +162,7 @@ describe('SigninCard', () => {
     // The page is told the shorter fixed words (partner pages mirror the label); the frame draws the whole sentence.
     expect(m.ui.at(-1)).toEqual({ launcher: 'show', label: CARD_TEXT.failedLabel, clickable: true });
     // Nothing opens by itself, however long it waits.
-    m.timers.advance(CARD_FAILED_MS - 1);
+    m.timers.run(CARD_FAILED_MS - 1);
     expect(m.calls.retry).toBe(0);
     m.shown()!.click!();
     expect(m.calls.retry).toBe(1);
@@ -180,17 +191,105 @@ describe('SigninCard', () => {
     }
   });
 
-  it(`the failure card goes by itself after ${CARD_FAILED_MS / 1000} s, untapped (login()'s rejection stays the page's signal)`, () => {
+  it(`the failure card goes by itself after ${CARD_FAILED_MS / 1000} s on show, untapped (login()'s rejection stays the page's signal)`, () => {
     const m = make();
     const c = m.newCard();
     c.left('found');
     c.failed('internal');
-    m.timers.advance(CARD_FAILED_MS - 1);
+    m.timers.run(CARD_FAILED_MS - 1);
     expect(m.shown()!.card!.state).toBe('failed');
-    m.timers.advance(1);
+    m.timers.run(1);
     expect(m.shown()).toBeNull();
     expect(m.ui.at(-1)).toEqual({ launcher: 'hide', label: '', clickable: false });
     expect(m.calls.retry).toBe(0);
+    expect(m.timers.pending).toBe(0);
+  });
+
+  it('the failure card’s time counts only while the document is on show: a tab hidden across the failure keeps the card for when it is looked at', () => {
+    const m = make();
+    const c = m.newCard();
+    c.left('found');
+    // The user went to another tab during the wait; the sign-in fails there.
+    m.page.visible = false;
+    c.failed('internal');
+    m.timers.run(10 * 60_000);
+    expect(m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
+    // Back: the whole time starts to count only now (the step under way began hidden: it does not count).
+    m.page.visible = true;
+    m.timers.run(CARD_FAILED_MS);
+    expect(m.shown()!.card!.state).toBe('failed');
+    // Hidden again before the last second: it waits.
+    m.page.visible = false;
+    m.timers.run(60_000);
+    expect(m.shown()!.card!.state).toBe('failed');
+    m.page.visible = true;
+    // The step that began hidden does not count; the next one on show ends it.
+    m.timers.run(CARD_FAILED_TICK_MS);
+    expect(m.shown()!.card!.state).toBe('failed');
+    m.timers.run(CARD_FAILED_TICK_MS);
+    expect(m.shown()).toBeNull();
+  });
+
+  it('a step counts only if the document was on show at its start AND at its end', () => {
+    const m = make();
+    const c = m.newCard();
+    c.left('found');
+    c.failed('internal');
+    // All but the last step, on show.
+    m.timers.run(CARD_FAILED_MS - CARD_FAILED_TICK_MS);
+    expect(m.shown()!.card!.state).toBe('failed');
+    // The last step began on show and ends hidden: not counted.
+    m.page.visible = false;
+    m.timers.advance(CARD_FAILED_TICK_MS);
+    expect(m.shown()!.card!.state).toBe('failed');
+    // The next began hidden and ends on show: not counted either.
+    m.page.visible = true;
+    m.timers.advance(CARD_FAILED_TICK_MS);
+    expect(m.shown()!.card!.state).toBe('failed');
+    // One whole step on show: the card's time is up.
+    m.timers.advance(CARD_FAILED_TICK_MS);
+    expect(m.shown()).toBeNull();
+  });
+
+  it('a frozen page’s timers: however long the clock jumped, one timer counts one step (the card is not gone when the page comes back)', () => {
+    const m = make();
+    const c = m.newCard();
+    c.left('found');
+    c.failed('internal');
+    m.timers.run(5_000);
+    // The page is frozen (a phone's background tab, the back/forward cache) with no visibility event seen; an hour
+    // later it resumes and its one pending timer fires, late.
+    m.timers.advance(60 * 60_000);
+    expect(m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
+    // 5 s + that one step are counted: the rest of the 30 s still has to pass on show.
+    m.timers.run(CARD_FAILED_MS - 5_000 - CARD_FAILED_TICK_MS - 1);
+    expect(m.shown()!.card!.state).toBe('failed');
+    m.timers.run(1);
+    expect(m.shown()).toBeNull();
+  });
+
+  it('a visibility read that throws counts as hidden (the card stays)', () => {
+    const timers = new ManualTimers();
+    let shown = false;
+    const launcher = new Launcher({ show: () => void (shown = true), hide: () => void (shown = false) }, () => undefined, timers);
+    const c = new SigninCard(launcher, timers, {
+      retry: () => undefined,
+      drawn: () => undefined,
+      visible: () => {
+        throw new Error('no document');
+      },
+    });
+    c.left('found');
+    c.failed('internal');
+    timers.run(10 * CARD_FAILED_MS);
+    expect(shown).toBe(true);
+    // And a host that gives no visibility at all counts as on show.
+    const d = new SigninCard(launcher, timers, { retry: () => undefined, drawn: () => undefined });
+    c.dispose();
+    d.left('found');
+    d.failed('internal');
+    timers.run(CARD_FAILED_MS);
+    expect(shown).toBe(false);
   });
 
   it('the failure card goes at a sign-out or when a session starts (clearFailure, dispose)', () => {
@@ -204,8 +303,9 @@ describe('SigninCard', () => {
       expect(m.shown()).toBeNull();
       // Its timer is gone too: nothing else is touched later.
       m.launcher.push('Review in Journear Passport', () => undefined);
-      m.timers.advance(CARD_FAILED_MS);
+      m.timers.run(CARD_FAILED_MS);
       expect(m.shown()!.label).toBe('Review in Journear Passport');
+      expect(m.timers.pending).toBe(0);
     }
   });
 
@@ -396,6 +496,9 @@ describe('SigninCard, D997: offered and not confirmed', () => {
     return { m, c };
   };
   const NOTICE = { state: 'copy-warning', heading: CARD_TEXT.stoppedCopyLine };
+  const ALL = ['stellar', 'evm', 'near'] as const;
+  /** Longer than anyone leaves a tab: a warning about a copy has no clock. */
+  const DAYS = 3 * 24 * 3_600_000;
 
   it('the words', () => {
     expect(CARD_TEXT.failedAfterCopy).toBe('Sign-in didn’t finish. Don’t use an address you copied just now.');
@@ -403,18 +506,18 @@ describe('SigninCard, D997: offered and not confirmed', () => {
     expect(CARD_TEXT.stoppedCopyLine).toBe('If you copied an address just now, don’t use it.');
   });
 
-  it('the key’s own lines equal the lines drawn: confirmed. The ready words as today; a failure after that is a plain failure', () => {
+  it('the key’s own lines, with the display’s word that the key’s whole addresses are the ones offered: confirmed. The ready words as today; a failure after that is a plain failure', () => {
     const { m, c } = offering();
-    c.port().lines({ lines: LINES, ready: true });
+    c.port().lines({ lines: LINES, ready: true, confirmed: ALL });
     c.succeeded();
     expect(m.shown()!.card).toMatchObject({ state: 'ready', heading: CARD_TEXT.ready });
     m.timers.advance(CARD_READY_MS);
     expect(m.shown()).toBeNull();
-    m.timers.advance(CARD_FAILED_MS);
+    m.timers.run(CARD_FAILED_MS);
     expect(m.ui.map((u) => u.label)).toEqual([CARD_TEXT.loading, CARD_TEXT.ready, '']);
 
     const b = offering();
-    b.c.port().lines({ lines: LINES, ready: true });
+    b.c.port().lines({ lines: LINES, ready: true, confirmed: ALL });
     b.c.failed('internal');
     expect(b.m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
     b.c.dispose();
@@ -433,7 +536,7 @@ describe('SigninCard, D997: offered and not confirmed', () => {
     expect(m.calls.retry).toBe(1);
     expect(m.shown()).toBeNull();
     c.dispose();
-    m.timers.advance(CARD_FAILED_MS);
+    m.timers.run(CARD_FAILED_MS);
     expect(m.shown()).toBeNull();
   });
 
@@ -456,14 +559,14 @@ describe('SigninCard, D997: offered and not confirmed', () => {
     m.shown()!.click!();
     expect(m.shown()).toBeNull();
     expect(m.calls.retry).toBe(0);
-    // Dismissed: its timer is gone, and nothing brings it back.
+    // Dismissed: nothing brings it back.
     c.dispose();
     m.launcher.push('Review in Journear Passport', () => undefined);
-    m.timers.advance(CARD_FAILED_MS);
+    m.timers.run(CARD_FAILED_MS);
     expect(m.shown()!.label).toBe('Review in Journear Passport');
   });
 
-  it(`a newer sign-in or a sign-out (dispose) while the copy is on offer: the notice, for ${CARD_FAILED_MS / 1000} s, whatever the page does next`, () => {
+  it('a newer sign-in or a sign-out (dispose) while the copy is on offer: the notice, until it is tapped, whatever the page does next and however long it takes', () => {
     const { m, c } = offering();
     c.dispose();
     expect(m.shown()!.card).toEqual(NOTICE);
@@ -477,10 +580,19 @@ describe('SigninCard, D997: offered and not confirmed', () => {
     const next = m.newCard();
     next.left('found');
     expect(m.shown()!.card).toEqual(NOTICE);
-    m.timers.advance(CARD_FAILED_MS - 1);
+    // No clock takes it away: on show for days, hidden for days, a frozen page's late timers.
+    m.timers.run(CARD_FAILED_MS);
     expect(m.shown()!.card).toEqual(NOTICE);
-    m.timers.advance(1);
+    m.page.visible = false;
+    m.timers.advance(DAYS);
+    m.page.visible = true;
+    m.timers.advance(DAYS);
+    m.timers.run(5 * 60_000);
+    expect(m.shown()!.card).toEqual(NOTICE);
+    // The user's tap: it goes, and what waited under it shows.
+    m.shown()!.click!();
     expect(m.shown()!.card).toMatchObject({ state: 'slow' });
+    expect(m.calls.retry).toBe(0);
   });
 
   it('a failure card with the warning, taken away by a newer sign-in, a sign-out or a new session: the notice stays in its place', () => {
@@ -499,11 +611,25 @@ describe('SigninCard, D997: offered and not confirmed', () => {
     }
   });
 
-  it(`a failure card with the warning goes by itself after ${CARD_FAILED_MS / 1000} s, and no notice follows`, () => {
+  it.each(['internal', 'wallet_check_failed'])('a card that says not to use a copied address (%s) never goes by itself: not on show, not hidden, not after a frozen page’s timers; only the user’s tap', (code) => {
     const { m, c } = offering();
-    c.failed('internal');
-    m.timers.advance(CARD_FAILED_MS);
+    // The user tapped "Copy" and went to another tab to paste; the sign-in ends there.
+    m.page.visible = false;
+    c.failed(code);
+    const card = { state: code === 'internal' ? 'failed' : 'stopped', heading: code === 'internal' ? CARD_TEXT.failedAfterCopy : CARD_TEXT.stoppedAfterCopy, button: CARD_TEXT.stoppedButton };
+    expect(m.shown()!.card).toEqual(card);
+    // It arms no timer at all.
+    expect(m.timers.pending).toBe(0);
+    m.timers.advance(DAYS);
+    m.page.visible = true;
+    m.timers.run(10 * CARD_FAILED_MS);
+    m.timers.advance(DAYS);
+    expect(m.shown()!.card).toEqual(card);
+    expect(m.calls.retry).toBe(0);
+    m.shown()!.click!();
+    expect(m.calls.retry).toBe(1);
     expect(m.shown()).toBeNull();
+    // Seen and tapped: no notice follows.
     c.clearFailure();
     c.dispose();
     expect(m.shown()).toBeNull();
@@ -520,12 +646,33 @@ describe('SigninCard, D997: offered and not confirmed', () => {
     expect(m.shown()).toBeNull();
   });
 
-  it('per chain: the key’s line must be exactly the line that was drawn; one that differs, or is missing, is not a confirmation', () => {
-    // Two chains offered; the key's own lines name both, but the EVM one differs from what was drawn.
+  it('per chain: only the display’s word confirms, never the shortened form: the same short line with no word, a word for another chain, a word with no key line', () => {
+    // The key's own lines are, to the eye, exactly the lines drawn (an address that shares both ends): no word, no
+    // confirmation.
+    const same = offering();
+    same.c.port().lines({ lines: LINES, ready: true });
+    same.c.succeeded();
+    expect(same.m.shown()!.card).toEqual(NOTICE);
+    // Two chains offered; the word names one of them only.
     const a = offering(['stellar', 'evm']);
-    a.c.port().lines({ lines: [LINES[0]!, { chain: 'evm', short: '0x9999…0000' }, LINES[2]!], ready: true });
+    a.c.port().lines({ lines: LINES, ready: true, confirmed: ['stellar', 'near'] });
     a.c.succeeded();
     expect(a.m.shown()!.card).toEqual(NOTICE);
+    // Both named: confirmed.
+    const ok = offering(['stellar', 'evm']);
+    ok.c.port().lines({ lines: LINES, ready: true, confirmed: ['stellar', 'evm'] });
+    ok.c.succeeded();
+    expect(ok.m.shown()!.card).toMatchObject({ state: 'ready' });
+    // A word for a chain the key's lines leave out confirms nothing.
+    const gone = offering(['near']);
+    gone.c.port().lines({ lines: [LINES[0]!, LINES[1]!], ready: true, confirmed: ['near'] });
+    gone.c.succeeded();
+    expect(gone.m.shown()!.card).toEqual(NOTICE);
+    // A word that comes without the key's lines (`ready` false) confirms nothing.
+    const early = offering(['near']);
+    early.c.port().lines({ lines: LINES, ready: false, confirmed: ['near'] } as never);
+    early.c.failed('internal');
+    expect(early.m.shown()!.card!.heading).toBe(CARD_TEXT.failedAfterCopy);
     // The key's own lines leave the offered chain out.
     const b = offering(['near']);
     b.c.port().lines({ lines: [LINES[0]!, LINES[1]!], ready: true });
@@ -544,7 +691,9 @@ describe('SigninCard, D997: offered and not confirmed', () => {
     c.succeeded();
     // The notice is an intent: it shows over the ready words, which end under it.
     expect(m.shown()!.card).toEqual(NOTICE);
-    m.timers.advance(CARD_FAILED_MS);
+    m.timers.run(CARD_FAILED_MS);
+    expect(m.shown()!.card).toEqual(NOTICE);
+    m.shown()!.click!();
     expect(m.shown()).toBeNull();
   });
 

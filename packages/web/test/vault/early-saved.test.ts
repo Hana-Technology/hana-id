@@ -1322,6 +1322,61 @@ describe('D997, the display: the whole address goes to the card only', { retry: 
     expect(r.cards.at(-1)).toEqual({ lines: linesOf(ADDR), ready: true });
   });
 
+  it('the card drew the controls and the key’s whole addresses are exactly the ones offered: the key’s lines go to the card with the word “confirmed” for those chains', async () => {
+    const r = rig();
+    r.chain();
+    r.saved(linesOf(ADDR));
+    r.result(found(ADDR));
+    r.agreed([addr('evm', ADDR.evm), addr('near', ADDR.near)]);
+    await tick();
+    // The card drew two controls (the Stellar line offered none).
+    r.display.cardCopyDrawn(['evm', 'near']);
+    r.display.keyArrived(ADDR);
+    // The saved lines end with the key (the agreed addresses are no longer offered), then the early part settles.
+    r.savedEnd('key');
+    r.display.settled(confirmed);
+    expect(r.cards.at(-1)).toEqual({ lines: linesOf(ADDR), ready: true, confirmed: ['evm', 'near'] });
+    // Nothing whole went anywhere else, and a second settle has nothing left to confirm with.
+    for (const a of Object.values(whole(ADDR))) expect(everything(r)).not.toContain(a);
+    r.display.settled(confirmed);
+    expect(r.cards.at(-1)).toEqual({ lines: linesOf(ADDR), ready: true });
+  });
+
+  it('a key whose address shares both shortened ends with the one offered but is another address: NOT confirmed, whatever the early part said', async () => {
+    // The same first and last characters, another address in between: to the eye, and to the shortened line, the same.
+    const twin = `${ADDR.near.slice(0, 8)}${ADDR.near.slice(8, -8).replace(/[0-9a-f]/gu, (h) => ((parseInt(h, 16) + 1) % 16).toString(16))}${ADDR.near.slice(-8)}`;
+    expect(twin).not.toBe(ADDR.near);
+    const key = { ...ADDR, near: twin };
+    expect(linesOf(key)).toEqual(linesOf(ADDR));
+    const r = rig();
+    r.chain();
+    r.saved(linesOf(ADDR));
+    r.result(found(ADDR));
+    r.agreed(CHAINS.map((c) => addr(c, ADDR[c])));
+    await tick();
+    r.display.cardCopyDrawn(['stellar', 'evm', 'near']);
+    r.display.keyArrived(key);
+    r.savedEnd('key');
+    // Even told `confirmed` (the early part's own comparison is the first line of defence; this is the second).
+    r.display.settled(confirmed);
+    expect(r.cards.at(-1)).toEqual({ lines: linesOf(ADDR), ready: true, confirmed: ['stellar', 'evm'] });
+  });
+
+  it('a control the card reports after the saved lines ended, or for a chain that was not agreed, is not held for the key', async () => {
+    const r = rig();
+    r.chain();
+    r.saved(linesOf(ADDR));
+    r.result(found(ADDR));
+    r.agreed([addr('evm', ADDR.evm)]);
+    await tick();
+    r.display.cardCopyDrawn(['stellar']);
+    r.display.keyArrived(ADDR);
+    r.savedEnd('key');
+    r.display.cardCopyDrawn(['evm']);
+    r.display.settled(confirmed);
+    expect(r.cards.at(-1)).toEqual({ lines: linesOf(ADDR), ready: true });
+  });
+
   it('the key arrives and disagrees with what was offered (a refusal): every line and the copy are taken from the card at once', async () => {
     const r = rig();
     r.chain();

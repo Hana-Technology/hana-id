@@ -19,7 +19,7 @@ import { fingerprintSalt, fingerprintSaltInput, fingerprintSaltKey } from '../sr
 import { ENV_HOLD, clearInstantSigninCache, earlyCloseOff, holdInstantSignin, readInstantSignin, setHold } from '../src/fingerprints/settings.ts';
 import { FINGERPRINT_LOG_RETENTION_MS, PRUNE_BATCH, PRUNE_MAX_ROUNDS, PRUNE_TIME_BUDGET_MS, hexOf, pathWallet, pruneFingerprintLogs, pruneLogLine } from '../src/fingerprints/store.ts';
 import { CONFIRM_PER_KEY, LOOKUP_FRESH_MS, OPENED_MARGIN_MS } from '../src/fingerprints/confirm.ts';
-import { DISCARD_ALERTS_PER_HOUR } from '../src/fingerprints/discarded.ts';
+import { DISCARD_ALERTS_PER_HOUR, DISCARD_STOP_ALERTS_PER_HOUR, DISCARD_STOP_REASONS } from '../src/fingerprints/discarded.ts';
 import { UNVERIFIED_ALERTS_PER_HOUR, UNVERIFIED_PER_KEY } from '../src/fingerprints/unverified.ts';
 import { RECORD_SPIKE_FACTOR, RECORD_SPIKE_MIN, checkRecordVolume, recordSpikeThreshold } from '../src/fingerprints/volume.ts';
 import {
@@ -2296,7 +2296,7 @@ describe('POST /v1/wallets/early-addresses/discarded', () => {
     const s = await setup();
     for (let i = 0; i < DISCARD_ALERTS_PER_HOUR; i++) await limiter(env, `instant-signin:alerts:${s.app.id}`).hit([{ name: 'discarded:hour', windowMs: HOUR, max: DISCARD_ALERTS_PER_HOUR }]);
     await discard(s, discardBody(s, await looked(s), ['evm'], 'timeout'));
-    await discard(s, discardBody(s, await looked(s), ['evm'], 'mismatch'));
+    await discard(s, discardBody(s, await looked(s), ['evm'], 'other'));
     const alerts = await events('early_addresses_discarded', s.scope);
     expect(alerts).toHaveLength(1);
     expect(JSON.parse(alerts[0]!.detail_json as string)).toMatchObject({ burst: true, max: DISCARD_ALERTS_PER_HOUR });
@@ -2356,6 +2356,45 @@ describe('POST /v1/wallets/early-addresses/discarded', () => {
       ['timeout', false, true],
       ['timeout', true, false],
     ]);
+  });
+
+  it(`\`mismatch\` and \`path_moved\` (a page’s or a copy’s) have an hourly budget of their own: a burst of the other reasons never costs one its row, and they never spend the others’ budget; past ${DISCARD_STOP_ALERTS_PER_HOUR} of them, one burst row of their own`, async () => {
+    expect(DISCARD_STOP_REASONS).toEqual(['mismatch', 'path_moved']);
+    const s = await setup();
+    const hits = (name: string, n: number) => Promise.all(Array.from({ length: n }, () => limiter(env, `instant-signin:alerts:${s.app.id}`).hit([{ name, windowMs: HOUR, max: 1_000 }])));
+    const rows = async () => (await events('early_addresses_discarded', s.scope)).map((e) => JSON.parse(e.detail_json as string));
+    // The hour's ordinary budget is spent (failing sign-ins of any app can do that: a copy's report needs no opt-in).
+    await hits('discarded:hour', DISCARD_ALERTS_PER_HOUR);
+    await discard(s, discardBody(s, await looked(s), ['evm'], 'copy_other'));
+    expect(await rows()).toEqual([expect.objectContaining({ burst: true, reason: 'other' })]);
+    // Each of the four still gets its own row, with the wallet's Support ID.
+    for (const reason of ['mismatch', 'copy_mismatch', 'path_moved', 'copy_path_moved']) await discard(s, discardBody(s, await looked(s), ['evm'], reason));
+    const own = (await rows()).filter((d) => !d.burst);
+    expect(own.map((d) => [d.reason, d.sentToPage, d.offeredForCopy ?? false])).toEqual([
+      ['mismatch', true, false],
+      ['mismatch', false, true],
+      ['path_moved', true, false],
+      ['path_moved', false, true],
+    ]);
+    for (const d of own) expect(d).toHaveProperty('supportId');
+    // And they spent nothing of the ordinary budget: in a fresh app, 4 of them leave all of it to the others.
+    const t = await setup();
+    for (const reason of ['mismatch', 'copy_mismatch', 'path_moved', 'copy_path_moved']) await discard(t, discardBody(t, await looked(t), ['evm'], reason));
+    for (let i = 0; i < DISCARD_ALERTS_PER_HOUR - 1; i++) await limiter(env, `instant-signin:alerts:${t.app.id}`).hit([{ name: 'discarded:hour', windowMs: HOUR, max: DISCARD_ALERTS_PER_HOUR }]);
+    await discard(t, discardBody(t, await looked(t), ['evm'], 'timeout'));
+    const theirs = (await events('early_addresses_discarded', t.scope)).map((e) => JSON.parse(e.detail_json as string));
+    expect(theirs.filter((d) => d.burst)).toEqual([]);
+    expect(theirs.map((d) => d.reason).sort()).toEqual(['mismatch', 'mismatch', 'path_moved', 'path_moved', 'timeout']);
+    // Past their own budget: one burst row of their own for the app and hour, beside the ordinary one.
+    await hits('discarded_stop:hour', DISCARD_STOP_ALERTS_PER_HOUR);
+    await discard(s, discardBody(s, await looked(s), ['evm'], 'copy_mismatch'));
+    await discard(s, discardBody(s, await looked(s), ['evm'], 'path_moved'));
+    const bursts = (await rows()).filter((d) => d.burst);
+    expect(bursts).toEqual([
+      expect.objectContaining({ burst: true, reason: 'other', max: DISCARD_ALERTS_PER_HOUR }),
+      { burst: true, windowStart: expect.any(Number), max: DISCARD_STOP_ALERTS_PER_HOUR, reason: 'mismatch', offeredForCopy: true, requestId: expect.any(String) },
+    ]);
+    expect((await rows()).filter((d) => !d.burst)).toHaveLength(4);
   });
 
   it('D997: the same checks as a page’s report: the session key of a lookup of this app, only chains that lookup answered `confirmed`, the same hourly budget; `copy_page_closed` is only counted', async () => {

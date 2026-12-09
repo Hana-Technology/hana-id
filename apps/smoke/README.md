@@ -157,7 +157,7 @@ Login stages, in order:
 | `callbackBoot` | `/login/callback` | parsing and loading the callback script (`responseEnd` → script start) |
 | `callbackPrep` | `/login/callback` | taking the relay key and encrypting, until the relay POST is sent |
 | `relayHeld` | API (relay object) | how long the token sat in the slot before the vault's read answered (≈ 0 while it long-polls) |
-| `verify` | vault | RS256 and claims (and Google's JWKS fetch on a cold vault); for a Google sign-in in an app with email login, also google-match at the email issuer and any screen it leads to |
+| `verify` | vault | RS256 and claims (and Google's JWKS fetch on a cold vault); for a Google sign-in in an app with email login, also google-match at the email issuer and any screen it leads to, unless the sign-in went ahead without waiting for it (D995: a returning user whose own opened wallet both NEAR providers confirm; then `verify` holds `standing` instead, and the match runs in the background) |
 | `scopeWait` | vault | the wait for the registry scope check (0 when it finished while the user was at Google) |
 | `chain` | vault | the reads that choose the path first (`get_identity` on `rpc`; for a member, a changed or unreadable pin, or a link made at this sign-in, the path confirmed on both NEAR providers side by side, D263, so the slower one sets the pace), a member's notice and its answer, the pin read, then the BLS key, the counter-1 signature and `POST /v1/login` with any recovery. `chain − loginRtt` is the part before the call (D977). The ship gate's number (2026-10-29) predates the reads before the call |
 | `decrypt` | vault | CKD decryption, pairing check, derivation v1 |
@@ -167,7 +167,10 @@ Login stages, in order:
 Login breakdown: `appRtt` / `appServer` (inside `app`: the `GET /v1/app` request it waited for, on the vault's clock,
 which may have started before the login / the API's own total) with `appServerGate` (D1 app + IP limiter),
 `appServerSettings` (the settings and login-methods rows) and `appServerChain` (`get_scope`, and `get_config` for a
-shared client, read side by side with the settings; D261), `scopeCheck` (the registry view itself, overlapped), `chainPrep` (BLS key + signature, inside
+shared client, read side by side with the settings; D261), `scopeCheck` (the registry view itself, overlapped), `standing` and `matchLate` (D995, a Google
+sign-in of an app with email login: `standing`, inside `verify`, from asking both NEAR providers where the identity
+stands to the decision to go ahead or wait for google-match; `matchLate`, the background google-match of a sign-in that
+went ahead, start to answer, absent when it hadn't answered when the sign-in was reported), `chainPrep` (BLS key + signature, inside
 `chain`), `loginRtt` / `loginServer` (`POST /v1/login` on the vault's clock / the API's own total, so `loginRtt −
 loginServer` is network, CORS preflight and Worker routing) with `loginServerGate` (D1 app + limiter objects),
 `loginServerChecks` (token, chain reads, signature), `loginServerRelay` (relayer key object round trip),

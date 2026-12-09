@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-09 (instant sign-in and the window closing early: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
+Last verified against code: 2026-12-09 (instant sign-in, the window closing early and the sign-in that no longer waits for the email check: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -2518,8 +2518,14 @@ sign-in step depends on the method: `choose` when the popup showed its method ch
 `callbackPrep`; for email, `emailLoad` (the email screen's load), `emailEntry` (typing the address), `emailStart` (the
 code request), `emailCode` (waiting for the mail and typing the code), `emailVerify` (checking the code) and
 `emailRelay` (the relay's network legs), and no `google`. Breakdown values that aren't added: `appRtt`, `appServer`,
-`appServerGate`, `appServerSettings`, `appServerChain` (inside `app`), `scopeCheck`, `chainPrep`, `loginRtt`,
-`loginServer*`, `vault`.
+`appServerGate`, `appServerSettings`, `appServerChain` (inside `app`), `scopeCheck`, `standing`, `matchLate`,
+`chainPrep`, `loginRtt`, `loginServer*`, `vault`.
+
+For a Google sign-in of an app with email sign-in, `verify` also holds a check with Journear's email service (about
+2 seconds), unless the user is a returning one whose wallet two NEAR providers confirm: that sign-in does not wait for
+the check, which then runs in the background. `standing` (inside `verify`) is how long the two providers took to
+answer, and `matchLate` is how long the background check took, when it had answered by the time the wallet was ready.
+Nothing changes for your code: the same events, the same result, sooner.
 
 ## 13. Errors
 

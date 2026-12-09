@@ -1,6 +1,6 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-09 (branch `feat/instant-signin-leave-switch`, after PR 275's review: the switch reaches a page already open, a sign-in's background re-read of GET /v1/app, the chain step's newest answer); 2026-12-09 (branch `feat/instant-signin-leave-switch`, not merged, not deployed: the early close's own off switch, on by default, migration 0043); 2026-12-09 (branch `feat/instant-signin-window-leaves`, after PR 271's review: the D990 section's `leave` settling and the off-switch options); 2026-12-09 (branch `feat/instant-signin-window-leaves`, not merged, not deployed: the D990 section, the window leaving at the chain step and the card's lines; dated notes in "What the sign-in window shows meanwhile" and "Off switches"); 2026-12-09 (branch `fix/instant-signin-confirm-real-network`, not merged, not deployed: step 0: the early check's limits, the confirm's trigger and what it means, a late check compared); 2026-12-09 (branch `fix/instant-signin-review-api`: the status line only, pointing to the current-state docs and the generation raise's runbook); 2026-12-09 (branch `test/instant-signin-e2e-gaps`: the status line, piece 7's tests); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: the status line's alert wording); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: the status line, piece 6 built on the API side, the contract counter left for later); 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
+Last verified: 2026-12-09 (branch `feat/signin-no-email-wait`, not merged, not deployed: the new section on sign-in step 4 (D995: the email match is not waited for; its two reads are the early check's) and Appendix B, seven speed questions for NEAR's MPC team, noted and not sent; a 2026-12-09 line in "The stay-unlocked limits": 7 days decided by raising the contract's ceiling, with the passkey upgrade, not built); 2026-12-09 (branch `feat/instant-signin-leave-switch`, after PR 275's review: the switch reaches a page already open, a sign-in's background re-read of GET /v1/app, the chain step's newest answer); 2026-12-09 (branch `feat/instant-signin-leave-switch`, not merged, not deployed: the early close's own off switch, on by default, migration 0043); 2026-12-09 (branch `feat/instant-signin-window-leaves`, after PR 271's review: the D990 section's `leave` settling and the off-switch options); 2026-12-09 (branch `feat/instant-signin-window-leaves`, not merged, not deployed: the D990 section, the window leaving at the chain step and the card's lines; dated notes in "What the sign-in window shows meanwhile" and "Off switches"); 2026-12-09 (branch `fix/instant-signin-confirm-real-network`, not merged, not deployed: step 0: the early check's limits, the confirm's trigger and what it means, a late check compared); 2026-12-09 (branch `fix/instant-signin-review-api`: the status line only, pointing to the current-state docs and the generation raise's runbook); 2026-12-09 (branch `test/instant-signin-e2e-gaps`: the status line, piece 7's tests); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: the status line's alert wording); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: the status line, piece 6 built on the API side, the contract counter left for later); 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
 4 row: piece 4a, the vault's early check with no display, built); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
@@ -234,6 +234,7 @@ kept under B).
 - [What the re-review changed](#what-the-re-review-changed)
 - [The Tech Lead's answers of 2026-12-08 (evening), and what they change](#the-tech-leads-answers-of-2026-12-08-evening-and-what-they-change)
 - [2026-12-09: the window leaves at the chain step, and Journear's card (D990, steps 1a and 1b)](#2026-12-09-the-window-leaves-at-the-chain-step-and-journears-card-d990-steps-1a-and-1b)
+- [2026-12-09: sign-in step 4, the email match is not waited for (D995)](#2026-12-09-sign-in-step-4-the-email-match-is-not-waited-for-d995)
 - [How to read the claims](#how-to-read-the-claims)
 - [What D967 decided, and what the design found](#what-d967-decided-and-what-the-design-found)
 - [Goals and non-goals](#goals-and-non-goals)
@@ -263,6 +264,7 @@ kept under B).
 - [Docs to update when built](#docs-to-update-when-built)
 - [Sources](#sources)
 - [Appendix A: three questions for NEAR's MPC team](#appendix-a-three-questions-for-nears-mpc-team)
+- [Appendix B: seven speed questions for NEAR's MPC team](#appendix-b-seven-speed-questions-for-nears-mpc-team)
 
 ## Summary
 
@@ -457,6 +459,34 @@ every supported chain; shortened and not copyable for now. What it changes in th
   page's answer is 10 s old or more).
   The environment switch of decision 17 still stops the card's lines (the lookup answers `{known: false}`); the two
   switches are separate (`operations.md` "The sign-in window closes early").
+
+## 2026-12-09: sign-in step 4, the email match is not waited for (D995)
+
+Built on branch `feat/signin-no-email-wait` (not merged, not deployed), on the Tech Lead's answers of 2026-12-09
+("for sign in speed decisions: OK on 1,2. Staff switch for 3.", quoted in full in D995). It is not part of instant
+sign-in (it shows nothing early and needs neither of its switches), but it shares its reads, so it is recorded here:
+
+- **What it does.** On an app with email login, a returning Google user's sign-in no longer waits for the email
+  issuer's `google-match` (2.4 s median on sandbox-dev, 2026-12-08) when both NEAR providers, each asked alone, say
+  the Google identity has its own opened wallet and this device's pin names no other root. The match still runs, in
+  the background, with `link: false`. Everyone else waits as before. The rule, the late answer and the tests:
+  `architecture.md` "Sign-in step 4" and `security.md` "Sign-in step 4: the email match is not waited for".
+- **The reads are the early check's.** The two `get_identity` reads are the ones [the early
+  check](#the-early-check) makes (`viaP`, `viaS`), shared through the same memo D980's path reads use
+  ([The early check reuses reads already in flight](#the-early-check-reuses-reads-already-in-flight-d979-d980)): with
+  instant sign-in on, step 4 sends no request more. With it off, the sign-in makes the two reads itself. Shared
+  answers are judged separately: the early check's verdict and step 4's are independent, and an early check that
+  stops takes nothing from the sign-in.
+- **With D990**, the window now leaves about 2 seconds sooner for these users, and the wallet's banners for the
+  `leave` notice are read from the moment the token arrives. D990's rules are unchanged: `leave` only with an answered
+  read, a banner worth showing keeps the window, a closed window after `leave` is never a cancel.
+- **Its own off switch**, built as D990's: `late_match` per environment, on by default, turned off by staff without
+  a deploy (`late-match:off`, migration 0044); off, every sign-in waits for the match exactly as before
+  (`operations.md` "Sign-in step 4: the email match in the background").
+- **Unchanged in this spec:** the one rule for showing anything, the two-provider check, the records, the stages,
+  the mismatch handling. No contract or SDK change. Address impact: none.
+- **What is left of the sign-in's time** after this step is mostly NEAR and the MPC (about 5.6 s of about 7): the
+  questions for its team are in [Appendix B](#appendix-b-seven-speed-questions-for-nears-mpc-team).
 
 ## How to read the claims
 
@@ -2214,6 +2244,13 @@ independent review. This spec only describes them.** *(2026-12-08: deployed to s
   record, sponsorship) [code: `apps/api/src/identity/token.ts:174` `checkChainSession`], and would weaken the
   owner's lever that ends every session at once, because an unlock doesn't read the chain [documented:
   `architecture.md` "Key persistence across reloads": "No chain RPC"]. That option was looked at and not chosen.
+- **2026-12-09: 7 days decided, another way (D995); not built.** The Tech Lead accepted a 7-day stay-unlocked time
+  ("yes to 7 days, going into same contract upgrade as passkeys"), done by raising the contract's own ceiling on a
+  session's length to 7 days, so the share still never outlives its chain session (the option refused above stays
+  refused), with the unlock also checking the owner's "end every session" time. It ships with the passkey contract
+  upgrade (layout version 6). Later: a per-partner setting under that ceiling, and a passkey confirmation for exports
+  and large approvals. The trade-off below then reads "up to 7 days". No address moves. Nothing of it is built on any
+  branch yet; `roadmap.md` has its row.
 - **The trade-off:** a device left signed in can open the wallet for up to about a day without the user signing in
   again, where today two idle hours end it. Signing out, "sign out this device" in Home, revoking other devices and
   the app's own setting still end it at once, and every request still goes through its approval. For a shared or
@@ -2796,3 +2833,57 @@ Thank you. A short answer to each is enough for us to decide whether to take the
 Notes for us, not part of the message: question 3's second half matters far beyond this idea, since every
 wallet's key is a CKD secret under that network key; if the answer is anything but "it never changes", it goes to
 the Tech Lead at once and into `mainnet-readiness.md`.
+
+## Appendix B: seven speed questions for NEAR's MPC team
+
+**Status: noted, not sent** (2026-12-09, D995). The Tech Lead's words: "we don't have access to NEAR team at the
+moment but can try later" and "note this down for now, I will recall these questions when the opportune time comes".
+Nobody chases this; the Tech Lead raises it when there is a contact. Appendix A's three questions wait with them.
+
+Why they matter: of a sign-in's time the largest piece, about 5.6 s, is NEAR and the MPC, and about 4.5 s of that is
+between our contract's call to the MPC and the MPC's answer landing (measured on testnet, October 2026). By block
+arithmetic (about 0.58 s a block): one block for our transaction, one for our contract's receipt, one for the MPC
+contract's receipt, then the nodes' own time, then one or two blocks for their answer and one for the resumed call.
+That accounts for about 3 s of blocks; the rest, 1.5 to 2.5 s, is the nodes' own time. The usual reason for that much
+is waiting for final blocks before acting: that is our inference, not a fact, and the first two questions ask it.
+
+To send as written:
+
+---
+
+**Subject: seven questions about the speed of Confidential Key Derivation (CKD) requests**
+
+We call `request_app_private_key` from a contract of ours on testnet for every sign-in, and the wait for the answer is
+the largest part of our users' sign-in time. We would like to understand where it goes and whether any of it can be
+shortened.
+
+1. **What the nodes wait for.** After the block in which `request_app_private_key` runs, what do the nodes wait for
+   before they start: a final block, or the newest? How many blocks is that in practice?
+
+2. **Optimistic finality.** Could key-derivation requests be acted on at optimistic finality? The answer is fixed by
+   the app, the path and the requester's public key, and is encrypted to the requester, so a dropped block cannot
+   leak or change anything.
+
+3. **Typical and slow-case times.** What are the typical and the slow-case times from request to `respond`, on
+   `v1.signer-prod.testnet` and on mainnet? Is there a target? Do signature requests share a queue with
+   key-derivation requests?
+
+4. **Reading the answer from `respond`.** Is the answer readable from the `respond` transaction itself, in a stable
+   format, so that a client could check it (it proves itself) one block before the resumed call returns?
+
+5. **Blocks after `respond`.** How many blocks pass between the nodes' `respond` and the resumed call, and can that
+   be fewer?
+
+6. **What is planned.** Is anything planned that would shorten this: a faster path for key derivation, an endpoint
+   outside the chain, a change in how nodes follow the chain? When?
+
+7. **Our side.** Does anything on our side affect their speed: the gas attached, the deposit, the RPC provider we
+   send through?
+
+Thank you. A short answer to each is enough for us to decide what to change on our side.
+
+---
+
+Notes for us, not part of the message: questions 2 and 4 are the two that could take whole seconds off (acting a
+block or two sooner; reading the answer one block sooner). Anything built on an answer to 4 would change how the
+vault reads its key and needs its own design and security review first. None of these changes an address.

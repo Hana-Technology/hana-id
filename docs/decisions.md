@@ -29752,6 +29752,13 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   repeats what the row says and costs the room). Found: with a listed token's and a Permit2 permission in view besides
   the sprayed ones (p3-7), the fee is off the first screen in either variant, because those rows and their addresses
   always stay in view: a rule conflict for the Tech Lead, not caused by the fold. Address impact: none.
+- 2026-12-09, **the Tech Lead approved V1, its words and the trade-off**, at `9cad24bf`: asked (1) is V1 with this
+  wording ok, (2) is it ok for the network fee to fall below the first screen when several serious permissions are
+  shown in full (p3-7), (3) does it now read as "many"; answered, verbatim: "for the three questions: ok for all".
+  So: V1 stays the shipped variant; the first-screen rule for "Network fee" holds for the folded cases the spec
+  measures and yields when rows that must stay in view (a listed token's, a Permit2, a collection's or a held
+  token's permission, with their addresses) take the room; "Your account" and "Network" are unchanged. Not asked
+  separately and left as built: "You get" shows its count pill only when arrivals fold. Address impact: none.
 
 ### D977. sandbox-dev's `rpcFallback` is dRPC (`near-testnet.drpc.org`), and the API's fallbacks are dRPC then `rpc.testnet.near.org`: every two-provider read waited 3.2 to 3.7 s on the old one; a member's sign-in paid it every time
 - Date 2026-12-08 · Status: **the Tech Lead chose this, 2026-12-08** ("yes if you recommend this", to "Swap

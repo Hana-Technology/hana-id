@@ -27,6 +27,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { loadEnv, type Manifest } from '@hana-id/env';
 import { assertCommandPositionals } from './lib/admin-args.ts';
+import { type PasskeyStopDeps, passkeyStopClear, passkeyStopList, passkeyStopSet } from './lib/admin-passkey.ts';
 import {
   type AppCmdDeps,
   appChangesAnnounce,
@@ -136,6 +137,12 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                wallet's records, its state, whether both NEAR providers agree, and matches / differs / no entry on
                chain / providers disagree / generation differs (recomputed here; never a salt, an entry or an address
                shown); a difference is real only on an on_chain or confirmed record. Needs rpcFallback
+  passkey:stop:list   every app whose passkey sign-in is or was stopped (docs/operations.md "Passkey brakes"): a
+               person's stop (until cleared) or an automatic one (lifts by itself), in force or ended. Read only
+  passkey:stop:set --app <app id | publishable key> [--yes]   stops the app's passkey sign-in until it is cleared (its
+               other sign-in methods go on); passkey:stop:clear --app <app id | publishable key> [--yes] clears the
+               app's stop, a person's or an automatic one. From the next request. Dry run without --yes; needs
+               migration 0039
   home:listing --scope <scope id> (--quiet | --normal) [--yes]
                a scope's quieter listing in Hana Home (D98): it then appears only for a search of its full app name, by
                its link, or for its own users; never removed. Dry run without --yes
@@ -249,6 +256,9 @@ const COMMANDS = [
   'instant-signin:check-record',
   'early-close:on',
   'early-close:off',
+  'passkey:stop:list',
+  'passkey:stop:set',
+  'passkey:stop:clear',
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -484,6 +494,15 @@ async function main(): Promise<void> {
         actor: ids.actor,
         newRequestId: ids.ids.request,
       });
+      return;
+    }
+    case 'passkey:stop:list':
+    case 'passkey:stop:set':
+    case 'passkey:stop:clear': {
+      const deps: PasskeyStopDeps = { d1: (statement) => d1Execute(m, statement, { remote }), now: () => Date.now(), log: (line) => console.log(line) };
+      if (command === 'passkey:stop:list') passkeyStopList(where, deps);
+      else if (command === 'passkey:stop:set') passkeyStopSet(args, where, deps);
+      else passkeyStopClear(args, where, deps);
       return;
     }
     case 'instant-signin:status':

@@ -555,7 +555,8 @@ that every token on the mocked chain is openid only. D994's sign-in speed cuts: 
 `tests/callback-side-by-side.spec.ts` (slot 1's value for a token tokeninfo couldn't check is never asked for; never
 retried), `tests/signin-warm.spec.ts` (the vault frame's two warm-up requests leave while the Google page is open,
 under the vault page's real policy) and `tests/static-cache.spec.ts` (the content-hashed files are kept by a browser
-for one hour, the pages and `vault.js` are not; the stack's stand-in for the assets binding honours the build's
+for one hour, the vault's one module too, named by the vault page with an integrity value; the pages and the pointer
+at `/vault.js` are not; a changed vault module is refused in the three browsers; the stack's stand-in for the assets binding honours the build's
 `_headers` as Cloudflare does, `test/assets-headers.test.ts`; and the pages' integrity values: a module, a stylesheet
 or a chunk whose bytes the test changes for its own page is refused, the chunk in Chromium only, which the test
 records for Firefox and WebKit). The Google stub can cancel D273's interactive retry (an account's `retryCancelled`):

@@ -89,12 +89,12 @@ function server(id: string, over: Partial<Record<keyof typeof URLS, Answer>> = {
   return { fetchFn, seen };
 }
 
-/** The integrity read (D994) has its own tests (deploy-check-integrity.test.ts): here it finds nothing, unless a test passes its own. */
+/** The integrity reads (D994: the auth pages', the vault's) have their own tests (deploy-check-integrity.test.ts): here they find nothing, unless a test passes its own. */
 const noIntegrityRead = async () => ({ lines: [], failures: [], notes: [] });
 
 const run = async (argv: string[], fetchFn: typeof fetch, extra: Parameters<typeof deployCheck>[1] = {}) => {
   const lines: string[] = [];
-  const code = await deployCheck(argv, { fetch: fetchFn, localBuild: () => head(), loadManifest: () => withIssuer, log: (l) => lines.push(l), env: {}, pageIntegrity: noIntegrityRead, ...extra });
+  const code = await deployCheck(argv, { fetch: fetchFn, localBuild: () => head(), loadManifest: () => withIssuer, log: (l) => lines.push(l), env: {}, pageIntegrity: noIntegrityRead, vaultIntegrity: noIntegrityRead, ...extra });
   return { code, out: lines.join('\n') };
 };
 
@@ -394,7 +394,7 @@ function fakeWrangler(id: string | null, over: { status?: WranglerResult; view?:
 
 const runFull = async (argv: string[], fetchFn: typeof fetch, extra: Parameters<typeof deployCheck>[1] = {}) => {
   const lines: string[] = [];
-  const code = await deployCheck(argv, { fetch: fetchFn, localBuild: () => head(), loadManifest: () => full, log: (l) => lines.push(l), wrangler: fakeWrangler(ID).run, env: {}, pageIntegrity: noIntegrityRead, ...extra });
+  const code = await deployCheck(argv, { fetch: fetchFn, localBuild: () => head(), loadManifest: () => full, log: (l) => lines.push(l), wrangler: fakeWrangler(ID).run, env: {}, pageIntegrity: noIntegrityRead, vaultIntegrity: noIntegrityRead, ...extra });
   return { code, out: lines.join('\n') };
 };
 

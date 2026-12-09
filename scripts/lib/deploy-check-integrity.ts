@@ -10,9 +10,19 @@
 // file once (the pages share most of them: about 40 GETs a run), and compares the sha384 of the bytes as a browser
 // would see them (after any content-encoding) with the value on the tag. A mismatch fails the run and names the file.
 //
+// The vault origin (D994's vault change, 2026-12-09; `checkVaultIntegrity`): the vault page names one module,
+// `/assets/vault-<hash>.js`, with an integrity value. The page itself needs an app's key, so the read starts from what
+// the vault origin's Worker writes that tag from: the build's pointer at `/vault.js` (two comment lines: the build id,
+// then the module's path and value). It fetches the module, compares its bytes' sha384 with the pointer's value, and
+// checks the module's first line carries the pointer's build id. A refused vault script means no wallet works for
+// anyone, with every build id still agreeing. When the manifest names a public test app key
+// (`near.demoStampsPublishableKey`), it also reads that app's vault page and checks its one script tag is the
+// pointer's (which also catches the API and the vault Worker disagreeing on the page after a half-done deploy).
+//
 // It reads public pages and public files only, sends nothing but GETs, and prints only paths that match the build's
 // own shape (`/assets/….js|css`), the page paths below, counts and fixed phrases: nothing else from an answer.
 import { createHash } from 'node:crypto';
+import { VAULT_POINTER_LIMIT, parseVaultBanner, parseVaultPointer } from '@hana-id/env/build-id';
 
 /** The auth pages' paths (packages/web src/auth/pages.ts AUTH_PAGES; a test compares the two lists). */
 export const AUTH_PAGE_PATHS: readonly string[] = Object.freeze([
@@ -193,5 +203,56 @@ export async function checkPageIntegrity(authOrigin: string, fetchFn: typeof fet
   if (wanted.size > 0 && matched === wanted.size && result.failures.length === 0) {
     result.lines.push(`  auth integrity  ${matched} scripts and stylesheets named by ${read} pages match their integrity values (${base})`);
   }
+  return result;
+}
+
+/** What a refused vault script does, and the likely causes: said once. */
+export const VAULT_MISMATCH_CAUSE =
+  'Browsers refuse it: the vault does not start, so no sign-in or wallet works. Likely cause: something between the build and the browser rewrote the file (a Cloudflare setting or a Worker in front that edits scripts: docs/operations.md "Measuring a sign-in in the browser"), or the vault Worker was not deployed by its script (deploy the pages again)';
+
+/**
+ * The vault origin's module against the integrity value its page names it with (see the header).
+ *
+ * `skipHead`: a deployment from before the change serves the whole bundle at `/vault.js` (a build id, no pointer):
+ * a note then, a failure otherwise. `pagePk`: a public test app's key; with one, that app's vault page is read too.
+ */
+export async function checkVaultIntegrity(vaultOrigin: string, fetchFn: typeof fetch = fetch, opts: { skipHead?: boolean; pagePk?: string } = {}): Promise<IntegrityResult> {
+  const base = vaultOrigin.replace(/\/+$/u, '');
+  const result: IntegrityResult = { lines: [], failures: [], notes: [] };
+  // A file longer than a pointer can be is not one (a bundle from before the change is about a megabyte).
+  const got = await get(`${base}/vault.js`, FILE_LIMIT, fetchFn);
+  if ('problem' in got) {
+    result.failures.push(`vault integrity: /vault.js could not be read (${got.problem})`);
+    return result;
+  }
+  const text = got.bytes.byteLength > VAULT_POINTER_LIMIT ? null : Buffer.from(got.bytes).toString('utf8');
+  const ref = text === null ? null : parseVaultPointer(text);
+  if (!ref) {
+    const what = '/vault.js is not a pointer to a content-hashed module';
+    if (opts.skipHead && parseVaultBanner(Buffer.from(got.bytes.subarray(0, 256)).toString('utf8'))) result.notes.push(`${what}: deployed from a build before the vault's script was hash-named (D994); nothing compared`);
+    else result.failures.push(`vault integrity: ${what}: built before the vault's script was hash-named (D994), or not by the web build`);
+    return result;
+  }
+  const id = parseVaultBanner(text as string)?.id;
+  const file = await get(`${base}${ref.path}`, FILE_LIMIT, fetchFn);
+  if ('problem' in file) result.failures.push(`vault integrity: ${ref.path} (named by /vault.js) could not be read (${file.problem}): a browser gets no vault script`);
+  else if (sha384Of(file.bytes) !== ref.integrity) result.failures.push(`vault integrity: ${ref.path} is not the file the vault page names: the served bytes do not match the integrity value. ${VAULT_MISMATCH_CAUSE}`);
+  else if (parseVaultBanner(Buffer.from(file.bytes.subarray(0, 256)).toString('utf8'))?.id !== id) result.failures.push(`vault integrity: ${ref.path} does not start with the build id /vault.js names: not the web build's module`);
+
+  let page = '';
+  if (opts.pagePk === undefined) result.notes.push("the vault page's own tag was not read (the manifest names no public test app key, near.demoStampsPublishableKey): the vault Worker writes it from /vault.js, which was");
+  else {
+    const html = await get(`${base}/vault?pk=${encodeURIComponent(opts.pagePk)}`, PAGE_LIMIT, fetchFn);
+    if ('problem' in html) {
+      // 403: that app is unknown or suspended here, which says nothing about the build.
+      if (html.problem === 'HTTP 403') result.notes.push("the vault page's own tag was not read: the manifest's test app (near.demoStampsPublishableKey) gets no vault page here (HTTP 403)");
+      else result.failures.push(`vault integrity: the vault page could not be read (${html.problem}): if HTTP 503, the API and the vault Worker may be from different deploys (deploy both)`);
+    } else {
+      const scripts = namedFiles(Buffer.from(html.bytes).toString('utf8'));
+      if (scripts.length !== 1 || scripts[0]!.path !== ref.path || scripts[0]!.integrity !== ref.integrity) result.failures.push(`vault integrity: the vault page does not name ${ref.path} with the integrity value /vault.js gives: the page and the pointer disagree (deploy the pages again)`);
+      else page = '; a vault page names it with that value';
+    }
+  }
+  if (result.failures.length === 0) result.lines.push(`  vault integrity  ${ref.path} matches the integrity value /vault.js names it with${page} (${base})`);
   return result;
 }

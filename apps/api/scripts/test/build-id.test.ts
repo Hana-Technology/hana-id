@@ -2,9 +2,10 @@
 // reads (@hana-id/env/build-id), and the page Workers are deployed only after the pages are built.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import * as envBuild from '@hana-id/env/build-id';
 import { BUILD_ID_RE as ENV_BUILD_ID_RE, BUILD_PATH as ENV_BUILD_PATH, BUILD_VAR } from '@hana-id/env/build-id';
 import { describe, expect, it } from 'vitest';
-import { BUILD_ID_RE, BUILD_PATH, deployedBuild } from '../../src/build.ts';
+import { BUILD_ID_RE, BUILD_PATH, SHA384_INTEGRITY_RE, VAULT_POINTER_LIMIT, VAULT_SCRIPT_RE, deployedBuild, parseVaultPointer } from '../../src/build.ts';
 import { TEST_MANIFEST, wranglerConfig } from '../gen-wrangler.ts';
 import { pagesWranglerConfig } from '../pages-wrangler.ts';
 
@@ -15,6 +16,33 @@ describe('build id (D384)', () => {
   it('uses @hana-id/env’s format and path', () => {
     expect(BUILD_ID_RE.source).toBe(ENV_BUILD_ID_RE.source);
     expect(BUILD_PATH).toBe(ENV_BUILD_PATH);
+  });
+
+  it('D994’s vault change: the Worker reads the pointer at /vault.js exactly as @hana-id/env writes and reads it', () => {
+    expect(VAULT_SCRIPT_RE.source).toBe(envBuild.VAULT_SCRIPT_RE.source);
+    expect(SHA384_INTEGRITY_RE.source).toBe(envBuild.SHA384_INTEGRITY_RE.source);
+    expect(VAULT_POINTER_LIMIT).toBe(envBuild.VAULT_POINTER_LIMIT);
+    const ref = { path: '/assets/vault-ABCD2345.js', integrity: `sha384-${'Ab0+/'.repeat(12)}AAAA` };
+    const good = envBuild.vaultPointer('0485faa1c2d3', ref);
+    expect(parseVaultPointer(good)).toEqual(ref);
+    const texts = [
+      good,
+      good.trimEnd(),
+      envBuild.vaultPointer('0485faa1c2d3-dirty', ref),
+      `${good}export{};`,
+      `${good}\n`,
+      ` ${good}`,
+      good.replace('0485faa1c2d3', 'nope'),
+      good.replace('/assets/vault-', '/assets/x-'),
+      good.replace('/assets/', 'https://evil.example/assets/'),
+      good.replace('sha384-', 'sha256-'),
+      good.replace(' */\n/* hana-vault-script', ' */\n\n/* hana-vault-script'),
+      '/* hana-build 0485faa1c2d3 */\nvar a=1;',
+      'export {}',
+      '',
+    ];
+    for (const text of texts) expect(parseVaultPointer(text), text).toEqual(envBuild.parseVaultPointer(text));
+    expect(texts.filter((t) => parseVaultPointer(t) !== null)).toHaveLength(3);
   });
 
   it('reports only a well-formed id', () => {

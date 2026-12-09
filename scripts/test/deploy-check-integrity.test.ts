@@ -4,10 +4,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Manifest, loadEnv, repoRoot } from '@hana-id/env';
-import { buildMeta, vaultBanner } from '@hana-id/env/build-id';
+import { buildMeta, vaultBanner, vaultPointer } from '@hana-id/env/build-id';
 import { describe, expect, it } from 'vitest';
 import { deployCheck } from '../lib/deploy-check.ts';
-import { AUTH_PAGE_PATHS, FILE_LIMIT, MAX_NAMED_FILES, MISMATCH_CAUSE, PAGE_LIMIT, checkPageIntegrity, namedFiles, sha384Of } from '../lib/deploy-check-integrity.ts';
+import { AUTH_PAGE_PATHS, FILE_LIMIT, MAX_NAMED_FILES, MISMATCH_CAUSE, PAGE_LIMIT, VAULT_MISMATCH_CAUSE, checkPageIntegrity, checkVaultIntegrity, namedFiles, sha384Of } from '../lib/deploy-check-integrity.ts';
 
 const AUTH = 'https://auth.example.test';
 const ID = '0485faa1c2d3';
@@ -223,19 +223,127 @@ describe('checkPageIntegrity', () => {
   });
 });
 
+const VAULT = 'https://vault.example.test';
+const PK = 'pk_test_1111111111111111';
+/** A deployed vault origin as the build and the vault Worker leave it: the pointer, the module, and an app's page. */
+function vaultSite(over: Record<string, Answer> = {}) {
+  const module = bytes(`${vaultBanner(ID)}\n/* hana-assets 1 */\nvar a=1;`);
+  const ref = { path: '/assets/vault-ABCD2345.js', integrity: sha384Of(module) };
+  const page = `<!doctype html>\n<head>\n<script type="application/json" id="hana-config">{"v":1}</script>\n<script type="module" src="${ref.path}" integrity="${ref.integrity}"></script>\n</head>`;
+  const seen: string[] = [];
+  const fetchFn = (async (input: string | URL | Request) => {
+    const url = String(input);
+    seen.push(url);
+    const path = url.slice(VAULT.length);
+    if (over[path]) return over[path]();
+    if (path === '/.well-known/hana-build') return Response.json({ build: ID });
+    if (path === '/vault.js') return new Response(vaultPointer(ID, ref));
+    if (path === ref.path) return new Response(Buffer.from(module));
+    if (path === `/vault?pk=${PK}`) return new Response(page, { headers: { 'content-type': 'text/html' } });
+    return new Response('not found', { status: path.startsWith('/vault?') ? 403 : 404 });
+  }) as typeof fetch;
+  return { fetchFn, seen, ref, module, page };
+}
+
+describe('checkVaultIntegrity (D994’s vault change): the vault’s module against the value its page names it with', () => {
+  it('reads the pointer, then the module it names, then an app’s page: three GETs, all matching', async () => {
+    const v = vaultSite();
+    const r = await checkVaultIntegrity(`${VAULT}/`, v.fetchFn, { pagePk: PK });
+    expect(r).toEqual({ lines: [`  vault integrity  ${v.ref.path} matches the integrity value /vault.js names it with; a vault page names it with that value (${VAULT})`], failures: [], notes: [] });
+    expect(v.seen).toEqual([`${VAULT}/vault.js`, `${VAULT}${v.ref.path}`, `${VAULT}/vault?pk=${PK}`]);
+  });
+
+  it('without a public test app key the page is not read, and a note says so', async () => {
+    const v = vaultSite();
+    const r = await checkVaultIntegrity(VAULT, v.fetchFn);
+    expect(r.failures).toEqual([]);
+    expect(r.lines).toEqual([`  vault integrity  ${v.ref.path} matches the integrity value /vault.js names it with (${VAULT})`]);
+    expect(r.notes).toEqual([expect.stringContaining("the vault page's own tag was not read")]);
+    expect(v.seen).toHaveLength(2);
+  });
+
+  it('a module rewritten on the way fails the run and says what browsers do', async () => {
+    const v = vaultSite();
+    const changed = vaultSite({ [v.ref.path]: () => new Response(`${Buffer.from(v.module).toString('utf8')}\n/* minified by something */`) });
+    const r = await checkVaultIntegrity(VAULT, changed.fetchFn, { pagePk: PK });
+    expect(r.failures).toEqual([`vault integrity: ${v.ref.path} is not the file the vault page names: the served bytes do not match the integrity value. ${VAULT_MISMATCH_CAUSE}`]);
+    expect(r.lines).toEqual([]);
+  });
+
+  it('a module that is missing, redirected or too large fails, never a pass', async () => {
+    const v = vaultSite();
+    for (const [answer, problem] of [
+      [() => new Response('nope', { status: 404 }), 'HTTP 404'],
+      [() => new Response(null, { status: 302, headers: { location: 'https://evil.example/' } }), 'redirected (HTTP 302)'],
+      [() => new Response('x'.repeat(FILE_LIMIT + 1)), 'answer too large'],
+    ] as const) {
+      const r = await checkVaultIntegrity(VAULT, vaultSite({ [v.ref.path]: answer }).fetchFn);
+      expect(r.failures, problem).toEqual([`vault integrity: ${v.ref.path} (named by /vault.js) could not be read (${problem}): a browser gets no vault script`]);
+      expect(r.lines).toEqual([]);
+    }
+    const down = await checkVaultIntegrity(VAULT, vaultSite({ '/vault.js': () => new Response('x', { status: 503 }) }).fetchFn);
+    expect(down.failures).toEqual(['vault integrity: /vault.js could not be read (HTTP 503)']);
+  });
+
+  it('a module of matching bytes that does not start with the pointer’s build id is not the web build’s', async () => {
+    const other = bytes(`${vaultBanner('111111111111')}\nvar a=1;`);
+    const ref = { path: '/assets/vault-ABCD2345.js', integrity: sha384Of(other) };
+    const v = vaultSite({ '/vault.js': () => new Response(vaultPointer(ID, ref)), [ref.path]: () => new Response(Buffer.from(other)) });
+    expect((await checkVaultIntegrity(VAULT, v.fetchFn)).failures).toEqual([`vault integrity: ${ref.path} does not start with the build id /vault.js names: not the web build's module`]);
+  });
+
+  it('a bundle from before the change at /vault.js: a note with --skip-head, a failure without; anything else there always fails', async () => {
+    const old = () => new Response(`${vaultBanner(ID)}\nvar a=1;${'x'.repeat(100_000)}`);
+    const before = await checkVaultIntegrity(VAULT, vaultSite({ '/vault.js': old }).fetchFn, { skipHead: true, pagePk: PK });
+    expect(before).toEqual({ lines: [], failures: [], notes: ["/vault.js is not a pointer to a content-hashed module: deployed from a build before the vault's script was hash-named (D994); nothing compared"] });
+    const now = await checkVaultIntegrity(VAULT, vaultSite({ '/vault.js': old }).fetchFn, { pagePk: PK });
+    expect(now.failures).toEqual(["vault integrity: /vault.js is not a pointer to a content-hashed module: built before the vault's script was hash-named (D994), or not by the web build"]);
+    for (const body of ['export {}', '', `${vaultPointer(ID, vaultSite().ref)}export{};`]) {
+      const r = await checkVaultIntegrity(VAULT, vaultSite({ '/vault.js': () => new Response(body) }).fetchFn, { skipHead: body !== `${vaultPointer(ID, vaultSite().ref)}export{};` });
+      expect(r.failures, body).toHaveLength(1);
+    }
+  });
+
+  it('the page: another tag than the pointer’s, a second script, or no value fails; 403 for that app is a note; 503 fails and names a half-done deploy', async () => {
+    const v = vaultSite();
+    const pages = [v.page.replace(v.ref.integrity, sha384Of(bytes('another'))), v.page.replace(v.ref.path, '/vault.js'), v.page.replace(/ integrity="[^"]*"/u, ''), `${v.page}<script src="/assets/other.js"></script>`, '<!doctype html>'];
+    for (const html of pages) {
+      const r = await checkVaultIntegrity(VAULT, vaultSite({ [`/vault?pk=${PK}`]: () => new Response(html) }).fetchFn, { pagePk: PK });
+      expect(r.failures, html).toEqual([`vault integrity: the vault page does not name ${v.ref.path} with the integrity value /vault.js gives: the page and the pointer disagree (deploy the pages again)`]);
+      expect(r.lines).toEqual([]);
+    }
+    const gone = await checkVaultIntegrity(VAULT, vaultSite({ [`/vault?pk=${PK}`]: () => new Response('', { status: 403 }) }).fetchFn, { pagePk: PK });
+    expect(gone.failures).toEqual([]);
+    expect(gone.notes).toEqual([expect.stringContaining('gets no vault page here (HTTP 403)')]);
+    expect(gone.lines).toHaveLength(1);
+    const half = await checkVaultIntegrity(VAULT, vaultSite({ [`/vault?pk=${PK}`]: () => new Response('', { status: 503 }) }).fetchFn, { pagePk: PK });
+    expect(half.failures).toEqual(['vault integrity: the vault page could not be read (HTTP 503): if HTTP 503, the API and the vault Worker may be from different deploys (deploy both)']);
+  });
+
+  it('prints nothing an answer chose: a pointer naming another origin or another path is not a pointer', async () => {
+    const v = vaultSite();
+    for (const path of ['https://evil.example/assets/vault-ABCD2345.js', '/assets/x.js', '/vault.js']) {
+      const body = vaultPointer(ID, v.ref).replace(v.ref.path, path);
+      const r = await checkVaultIntegrity(VAULT, vaultSite({ '/vault.js': () => new Response(body) }).fetchFn);
+      expect(r.failures.join(' ')).not.toContain(path === '/vault.js' ? 'evil' : path);
+      expect(r.failures).toHaveLength(1);
+      expect(r.lines).toEqual([]);
+    }
+  });
+});
+
 describe('deployCheck reads it with the pages group', () => {
   const sandbox = loadEnv('sandbox-dev');
-  const m: Manifest = { ...sandbox, apiUrl: 'https://api.example.test', vaultOrigin: 'https://vault.example.test', authOrigin: AUTH };
-  const VAULT = 'https://vault.example.test';
+  const m: Manifest = { ...sandbox, apiUrl: 'https://api.example.test', vaultOrigin: 'https://vault.example.test', authOrigin: AUTH, near: { ...sandbox.near, demoStampsPublishableKey: PK } };
   /** The auth origin above, plus the other pieces of the pages group, all on build `ID`. */
-  function env(s: ReturnType<typeof site>, over: Record<string, Answer> = {}) {
+  function env(s: ReturnType<typeof site>, over: Record<string, Answer> = {}, vaultOver?: typeof fetch) {
     const auth = serve(s, { '/.well-known/hana-build': () => Response.json({ build: ID }), ...over });
     const seen: string[] = [];
     const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       seen.push(url);
       if (url === `${VAULT}/.well-known/hana-build`) return Response.json({ build: ID });
-      if (url === `${VAULT}/vault.js`) return new Response(`${vaultBanner(ID)}\nvar a=1;`);
+      if (url.startsWith(`${VAULT}/`)) return (vaultOver ?? vaultSite().fetchFn)(input, init);
       return auth.fetchFn(input, init);
     }) as typeof fetch;
     return { fetchFn, seen };
@@ -276,6 +384,29 @@ describe('deployCheck reads it with the pages group', () => {
   it('a run that does not read the pages group reads none of it', async () => {
     const { fetchFn, seen } = env(site());
     await run(['sandbox-dev', '--only', 'api'], fetchFn);
-    expect(seen.filter((u) => u.startsWith(AUTH))).toEqual([]);
+    expect(seen.filter((u) => u.startsWith(AUTH) || u.startsWith(VAULT))).toEqual([]);
+  });
+
+  it('the vault: its line with the manifest’s public test app key; exit 1 when its module was rewritten, though every build id agrees', async () => {
+    const v = vaultSite();
+    const ok = await run(['sandbox-dev', '--only', 'pages'], env(site()).fetchFn);
+    expect(ok.out).toContain(`vault integrity  ${v.ref.path} matches the integrity value /vault.js names it with; a vault page names it with that value (${VAULT})`);
+    expect(ok.out).toMatch(new RegExp(`vault bundle\\s+${ID}`, 'u'));
+    expect(ok.code, ok.out).toBe(0);
+    const changed = vaultSite({ [v.ref.path]: () => new Response('var a=2;') });
+    const bad = await run(['sandbox-dev', '--only', 'pages'], env(site(), {}, changed.fetchFn).fetchFn);
+    expect(bad.code).toBe(1);
+    expect(bad.out).toMatch(new RegExp(`vault bundle\\s+${ID}`, 'u'));
+    expect(bad.out).toContain(`FAIL: vault integrity: ${v.ref.path} is not the file the vault page names`);
+  });
+
+  it('the vault, --skip-head over a build from before the change: a note, exit 0; without it, a failure', async () => {
+    const old = vaultSite({ '/vault.js': () => new Response(`${vaultBanner(ID)}\nvar a=1;`) });
+    const before = await run(['sandbox-dev', '--only', 'pages', '--skip-head'], env(site(), {}, old.fetchFn).fetchFn);
+    expect(before.out).toContain('note: /vault.js is not a pointer to a content-hashed module');
+    expect(before.code, before.out).toBe(0);
+    const after = await run(['sandbox-dev', '--only', 'pages'], env(site(), {}, old.fetchFn).fetchFn);
+    expect(after.code).toBe(1);
+    expect(after.out).toContain('FAIL: vault integrity: /vault.js is not a pointer');
   });
 });

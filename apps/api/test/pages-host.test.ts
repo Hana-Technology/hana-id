@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import apiWorker from '../src/index.ts';
 import authWorker from '../src/pages/auth-worker.ts';
 import { AUTH_PAGES, LOGO_PAGES, authPageMetaCsp } from '../../../packages/web/src/auth/pages.ts';
-import { ASSET_CSP, AUTH_LOGO_PATHS, AUTH_PAGE_PATHS, type AuthHostEnv, type VaultHostEnv } from '../src/pages/host.ts';
+import { ASSET_CSP, AUTH_LOGO_PATHS, AUTH_PAGE_PATHS, type AuthHostEnv, type VaultHostEnv, vaultScriptRef, vaultScriptTag } from '../src/pages/host.ts';
+import { VAULT_SCRIPT_TAG } from '../src/vault/page.ts';
 import vaultWorker from '../src/pages/vault-worker.ts';
 import { BUILD_PATH } from '../src/build.ts';
 import { ORIGIN, chain, seedApp } from './helpers.ts';
@@ -62,6 +63,19 @@ function authEnv(overrides: Partial<AuthHostEnv> = {}): AuthHostEnv & { ASSETS: 
   };
 }
 
+/** The build's module and the pointer to it at /vault.js (D994's vault change; @hana-id/env/build-id `vaultPointer`). */
+const MODULE = '/assets/vault-ABCD2345.js';
+const INTEGRITY = `sha384-${'Ab0+/'.repeat(12)}AAAA`;
+const POINTER = `/* hana-build 0485faa1c2d3 */\n/* hana-vault-script ${MODULE} ${INTEGRITY} */\n`;
+const MODULE_TAG = `<script type="module" src="${MODULE}" integrity="${INTEGRITY}"></script>`;
+const VAULT_FILES = {
+  '/vault.js': { body: POINTER, type: 'text/javascript' },
+  [MODULE]: { body: '/* hana-build 0485faa1c2d3 */\nexport {}', type: 'text/javascript', headers: { 'cache-control': 'public, max-age=3600, must-revalidate' } },
+  '/vault.html': { body: '<!doctype html>', type: 'text/html' },
+};
+/** The page as the API renders it: the config, then the script by its fixed address. */
+const API_PAGE = `<!doctype html><script type="application/json" id="hana-config">{}</script>\n${VAULT_SCRIPT_TAG}\n</head>`;
+
 /** A fake API Worker: records what it receives and answers like vault/page.ts. */
 function apiBinding(handler?: (request: Request) => Promise<Response>): Fetcher & { requests: Request[] } {
   const requests: Request[] = [];
@@ -71,7 +85,7 @@ function apiBinding(handler?: (request: Request) => Promise<Response>): Fetcher 
       const request = new Request(input, init);
       requests.push(request);
       if (handler) return handler(request);
-      return new Response('<!doctype html><script type="application/json" id="hana-config">{}</script>', {
+      return new Response(request.method === 'HEAD' ? null : API_PAGE, {
         headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': `${BASE}; frame-ancestors https://partner.example`, 'x-request-id': 'r1' },
       });
     },
@@ -85,7 +99,7 @@ function apiBinding(handler?: (request: Request) => Promise<Response>): Fetcher 
 function vaultEnv(overrides: Partial<VaultHostEnv> = {}): VaultHostEnv & { API: Fetcher & { requests: Request[] }; ASSETS: Fetcher & { paths: string[] } } {
   return {
     VAULT_ORIGIN: VAULT,
-    ASSETS: assets({ '/vault.js': { body: 'export {}', type: 'text/javascript' }, '/vault.html': { body: '<!doctype html>', type: 'text/html' } }),
+    ASSETS: assets(VAULT_FILES),
     API: apiBinding(),
     ...overrides,
   } as VaultHostEnv & { API: Fetcher & { requests: Request[] }; ASSETS: Fetcher & { paths: string[] } };
@@ -399,29 +413,54 @@ describe('auth origin Worker', () => {
 });
 
 describe('vault origin Worker', () => {
-  it('forwards GET /vault to the API Worker unchanged and returns its response as is', async () => {
+  it('forwards GET /vault to the API Worker unchanged; the page comes back with its headers as they were and the script tag of the build’s module', async () => {
     const env = vaultEnv();
     const res = await call(vaultWorker, env, `${VAULT}/vault?pk=pk_test_abc`);
     expect(res.status).toBe(200);
+    // No directive changes: the module is same-origin, under the page's own `script-src 'self'`.
     expect(csp(res)).toBe(`${BASE}; frame-ancestors https://partner.example`);
     expect(res.headers.get('x-request-id')).toBe('r1');
-    expect(await res.text()).toContain('id="hana-config"');
+    expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    const html = await res.text();
+    // Exactly the API's page with that one tag replaced: nothing added, nothing else touched.
+    expect(html).toBe(API_PAGE.replace(VAULT_SCRIPT_TAG, MODULE_TAG));
+    expect(html).not.toContain('src="/vault.js"');
+    expect(html.match(/<script /gu)).toHaveLength(2);
     expect(env.API.requests).toHaveLength(1);
     // The API sees the vault origin in the URL (vault/page.ts serves /vault only there) and the query untouched.
     expect(env.API.requests[0]!.url).toBe(`${VAULT}/vault?pk=pk_test_abc`);
     expect(env.API.requests[0]!.method).toBe('GET');
-    expect(env.ASSETS.paths).toEqual([]);
+    // The one file read: the pointer, from this Worker's own assets.
+    expect(env.ASSETS.paths).toEqual(['/vault.js']);
   });
 
-  it('forwards HEAD /vault too', async () => {
+  it('the page’s own headers decide: `no-store`, the API’s CSP and CORP, no length left from the page before the tag', async () => {
+    const page = (headers: Record<string, string>) => apiBinding(async () => new Response(API_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-length': String(API_PAGE.length), ...headers } }));
+    const res = await call(vaultWorker, vaultEnv({ API: page({ 'content-security-policy': `${BASE}; frame-ancestors https://a.example; connect-src https://api.test`, 'cross-origin-resource-policy': 'cross-origin', 'set-cookie': 'sid=1' }) }), `${VAULT}/vault?pk=pk_test_abc`);
+    expect(csp(res)).toBe(`${BASE}; frame-ancestors https://a.example; connect-src https://api.test`);
+    expect(res.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.has('set-cookie')).toBe(false);
+    const html = await res.text();
+    expect(html).toContain(MODULE_TAG);
+    const length = res.headers.get('content-length');
+    if (length !== null) expect(Number(length)).toBe(new TextEncoder().encode(html).byteLength);
+  });
+
+  it('forwards HEAD /vault too, with no body read or written', async () => {
     const env = vaultEnv();
-    await call(vaultWorker, env, `${VAULT}/vault?pk=pk_test_abc`, { method: 'HEAD' });
+    const res = await call(vaultWorker, env, `${VAULT}/vault?pk=pk_test_abc`, { method: 'HEAD' });
     expect(env.API.requests.map((r) => r.method)).toEqual(['HEAD']);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('');
   });
 
-  it('keeps the API status (403 unknown app) and serves a 503 page with no config when the API is unreachable', async () => {
-    const env = vaultEnv({ API: apiBinding(async () => new Response('<!doctype html>', { status: 403 })) });
-    expect((await call(vaultWorker, env, `${VAULT}/vault?pk=pk_test_x`)).status).toBe(403);
+  it('keeps the API status (403 unknown app) and its body untouched, and serves a 503 page with no config when the API is unreachable', async () => {
+    const env = vaultEnv({ API: apiBinding(async () => new Response(`<!doctype html>${VAULT_SCRIPT_TAG}`, { status: 403 })) });
+    const refused = await call(vaultWorker, env, `${VAULT}/vault?pk=pk_test_x`);
+    expect(refused.status).toBe(403);
+    // Only a 200 page is rewritten: an answer that is not the page is passed on as it came.
+    expect(await refused.text()).toBe(`<!doctype html>${VAULT_SCRIPT_TAG}`);
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const down = vaultEnv({ API: apiBinding(async () => Promise.reject(new Error('service binding failed'))) });
     const res = await call(vaultWorker, down, `${VAULT}/vault?pk=pk_test_x`);
@@ -430,15 +469,76 @@ describe('vault origin Worker', () => {
     expect(csp(res)).toBe(`${BASE}; frame-ancestors 'none'`);
     expect(await res.text()).not.toContain('hana-config');
     expect(errors).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(errors.mock.calls[0]![0] as string)).toMatchObject({ event: 'vault_host', code: 'api_unavailable', status: 503 });
   });
 
-  it('serves the vault bundle as a static asset', async () => {
+  it('no pointer, or a file there that is not one: the page is refused (503, no config, no script), never served with an unchecked tag', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const bad: Record<string, string | null> = {
+      'nothing built': null,
+      'a bundle from before the change': '/* hana-build 0485faa1c2d3 */\nexport {}',
+      'another origin': POINTER.replace(MODULE, `https://evil.example${MODULE}`),
+      'a path outside the build’s shape': POINTER.replace(MODULE, '/assets/other-ABCD2345.js'),
+      'a value that would close the attribute': POINTER.replace(INTEGRITY, `${INTEGRITY.slice(0, -1)}"`),
+      'two values': POINTER.replace(INTEGRITY, `${INTEGRITY} sha384-x`),
+      'code after the lines': `${POINTER}export {};`,
+      'too long': `${POINTER}${' '.repeat(600)}`,
+    };
+    for (const [what, body] of Object.entries(bad)) {
+      const env = vaultEnv({ ASSETS: assets(body === null ? {} : { '/vault.js': { body, type: 'text/javascript' } }) });
+      for (const method of ['GET', 'HEAD']) {
+        const res = await call(vaultWorker, env, `${VAULT}/vault?pk=pk_test_abc`, { method });
+        expect(res.status, what).toBe(503);
+        expectPageBasics(res);
+        expect(csp(res)).toBe(`${BASE}; frame-ancestors 'none'`);
+        const html = await res.text();
+        expect(html, what).not.toContain('hana-config');
+        expect(html, what).not.toContain('<script');
+      }
+    }
+    expect(errors).toHaveBeenCalledTimes(Object.keys(bad).length * 2);
+    for (const c of errors.mock.calls) expect(JSON.parse(c[0] as string)).toMatchObject({ event: 'vault_host', code: 'script_missing', status: 503 });
+    // The assets binding itself failing is the same refusal, not a thrown error.
+    const broken = { fetch: async () => Promise.reject(new Error('assets down')), connect: () => undefined } as unknown as Fetcher;
+    expect((await call(vaultWorker, vaultEnv({ ASSETS: broken as Fetcher & { paths: string[] } }), `${VAULT}/vault?pk=pk_test_abc`)).status).toBe(503);
+    expect(await vaultScriptRef(broken, VAULT)).toBeNull();
+  });
+
+  it('a 200 page without exactly one of the API’s tag is refused (503): this Worker writes a tag only where it knows the page', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const body of ['<!doctype html><script type="application/json" id="hana-config">{}</script>', `${API_PAGE}${VAULT_SCRIPT_TAG}`, API_PAGE.replace(VAULT_SCRIPT_TAG, '<script type="module" src="/vault.js" async></script>'), '']) {
+      const env = vaultEnv({ API: apiBinding(async () => new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } })) });
+      const res = await call(vaultWorker, env, `${VAULT}/vault?pk=pk_test_abc`);
+      expect(res.status, body).toBe(503);
+      expect(await res.text()).not.toContain('<script');
+    }
+    expect(errors).toHaveBeenCalledTimes(4);
+    for (const c of errors.mock.calls) expect(JSON.parse(c[0] as string)).toMatchObject({ event: 'vault_host', code: 'page_unexpected', status: 503 });
+  });
+
+  it('the tag is one module script, by path and integrity value, with nothing else on it', () => {
+    expect(vaultScriptTag({ path: MODULE, integrity: INTEGRITY })).toBe(MODULE_TAG);
+    expect(VAULT_SCRIPT_TAG).toBe('<script type="module" src="/vault.js"></script>');
+  });
+
+  it('serves the pointer and the module as static assets: the pointer asked for again every time, the module with the build’s one-hour rule, both with this Worker’s headers', async () => {
     const env = vaultEnv();
-    const res = await call(vaultWorker, env, `${VAULT}/vault.js`);
-    expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toBe('text/javascript');
-    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
-    expect(res.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+    const pointer = await call(vaultWorker, env, `${VAULT}/vault.js`);
+    expect(pointer.status).toBe(200);
+    expect(await pointer.text()).toBe(POINTER);
+    expect(pointer.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate');
+    const module = await call(vaultWorker, env, `${VAULT}${MODULE}`);
+    expect(module.status).toBe(200);
+    // The assets binding's header (the build's `_headers` rule) is passed on as it is.
+    expect(module.headers.get('cache-control')).toBe('public, max-age=3600, must-revalidate');
+    for (const res of [pointer, module]) {
+      expect(res.headers.get('content-type')).toBe('text/javascript');
+      expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(res.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+      expect(csp(res)).toBe(ASSET_CSP);
+    }
+    // A conditional request for the kept module is answered 304, as for any asset.
+    expect((await call(vaultWorker, env, `${VAULT}${MODULE}`, { headers: { 'if-none-match': `"${MODULE}"` } })).status).toBe(304);
     expect(env.API.requests).toEqual([]);
   });
 
@@ -487,7 +587,10 @@ describe('vault origin Worker', () => {
     const html = await res.text();
     expect(html).toContain('<script type="application/json" id="hana-config">');
     expect(html).toContain(`"publishableKey":"${app.key}"`);
-    expect(html).toContain('<script type="module" src="/vault.js"></script>');
+    // The API named the fixed address; the vault Worker wrote the build's module in its place.
+    expect(html).toContain(MODULE_TAG);
+    expect(html).not.toContain(VAULT_SCRIPT_TAG);
+    expect(html.match(/<script /gu)).toHaveLength(2);
     // D1 only: rendering reads no chain.
     expect(near.rpcMethods).toEqual([]);
     const unknown = await call(vaultWorker, vaultEnv({ API: api }), `${VAULT}/vault?pk=pk_test_${'1'.repeat(24)}`);

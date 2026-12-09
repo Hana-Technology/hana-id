@@ -1,4 +1,5 @@
-// The vault bundle's entry (served as `/vault.js` on vaultOrigin, apps/api/src/vault/page.ts). It is built per env by
+// The vault bundle's entry (served as `/assets/vault-<hash>.js` on vaultOrigin; the vault page's tag names it with an
+// integrity value, apps/api/src/pages/host.ts). It is built per env by
 // scripts/build-vault.ts with that env inlined (build-env.ts), so SIGNER, RELAYER, the CKD key and the origins are
 // constants of the bundle, never read at runtime.
 import { BUILD_ENV } from '../build-env.ts';

@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index.ts';
 import { MAX_APP_ORIGINS } from '../src/vault/origins.ts';
-import { jsonForHtml } from '../src/vault/page.ts';
+import { VAULT_SCRIPT_TAG, jsonForHtml, renderVaultHtml } from '../src/vault/page.ts';
 import { ORIGIN, call, chain, forgeKeyEnvironment, newKey, seedApp, uid } from './helpers.ts';
 import { HOUR, VAULT, autoApprovePolicy, setSettings, until, watchedD1 } from './vault-helpers.ts';
 
@@ -63,6 +63,25 @@ describe('GET {vaultOrigin}/vault', () => {
     expect(html).toContain('<script type="module" src="/vault.js"></script>');
     expect(near.rpcMethods).toEqual([]);
     expect(near.viewCalls).toEqual([]);
+  });
+
+  it('names its script by exactly one tag, the one the vault origin’s Worker replaces: no app’s name or origin can add a second (D994’s vault change)', () => {
+    expect(VAULT_SCRIPT_TAG).toBe('<script type="module" src="/vault.js"></script>');
+    const hostile = `x${VAULT_SCRIPT_TAG}</script>${VAULT_SCRIPT_TAG}`;
+    const html = renderVaultHtml({
+      v: 1,
+      appId: 'app_1',
+      appName: hostile,
+      scopeId: 'scope_1',
+      origins: [hostile],
+      settings: { persistence: 'session', sessionTtlMs: 1, idleTtlMs: 1, rawSign: 'off', autoApprovePolicy: null },
+      publishableKey: 'pk_test_1111111111111111',
+      serverTimeMs: 1,
+    });
+    expect(html.split(VAULT_SCRIPT_TAG)).toHaveLength(2);
+    expect(html.match(/<script/gu)).toHaveLength(2);
+    // The name is still there, as JSON the page can't run.
+    expect(JSON.parse(/<script type="application\/json" id="hana-config">(.*)<\/script>/u.exec(html)![1]!).appName).toBe(hostile);
   });
 
   it('adds rpcFallback to connect-src when the env sets it (the vault reads from it when rpc fails)', async () => {

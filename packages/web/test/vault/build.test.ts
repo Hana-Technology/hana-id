@@ -1,13 +1,16 @@
-// The vault's per-env build (docs/batch-b-spec.md "Packages"): one self-contained `/vault.js` per env in the vault
-// origin's own assets root, with that env's constants inlined and nothing loaded from anywhere else.
+// The vault's per-env build (docs/batch-b-spec.md "Packages"): one self-contained module per env in the vault
+// origin's own assets root, with that env's constants inlined and nothing loaded from anywhere else. Since D994's
+// vault change (2026-12-09) the module is named by its content's hash and may be kept by a browser for one hour; the
+// pointer at `/vault.js` says its name and integrity value, and is never kept.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadEnv } from '@hana-id/env';
-import { parseVaultBanner } from '@hana-id/env/build-id';
+import { VAULT_SCRIPT_RE, parseVaultBanner, parseVaultPointer } from '@hana-id/env/build-id';
 import { localBuild } from '@hana-id/env/local-build';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { VAULT_SCRIPT, VAULT_ORIGIN_DIR, type BuiltVault, buildVault } from '../../scripts/build-vault.ts';
+import { ASSET_EPOCH, KEPT_CACHE, KEPT_SECONDS, integrityOf } from '../../scripts/build-auth-pages.ts';
+import { VAULT_ORIGIN_DIR, VAULT_POINTER, type BuiltVault, buildVault, vaultAssetHeaders } from '../../scripts/build-vault.ts';
 import { hanaEnv } from '../../scripts/gen-envs.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 
@@ -36,15 +39,59 @@ describe('vault build', () => {
   }, 60_000);
   afterAll(() => rmSync(out, { recursive: true, force: true }));
 
-  it('writes one module, <env>/vault/vault.js, the path the vault page loads (apps/api VAULT_SCRIPT_PATH)', () => {
-    expect(VAULT_SCRIPT).toBe('vault.js');
+  it('writes one content-hashed module, the pointer to it at vault.js (apps/api VAULT_SCRIPT_PATH) and the rules file; nothing else', () => {
+    expect(VAULT_POINTER).toBe('vault.js');
     expect(built.dir).toBe(join(out, 'sandbox-dev', VAULT_ORIGIN_DIR));
-    expect(built.script).toBe(join(built.dir, 'vault.js'));
+    expect(built.ref.path).toMatch(VAULT_SCRIPT_RE);
+    expect(built.script).toBe(join(built.dir, built.ref.path.slice(1)));
+    expect(built.pointer).toBe(join(built.dir, 'vault.js'));
     expect(builtProd.dir).toBe(join(out, 'prod-test', 'vault'));
-    // Nothing else in the vault root (no chunks, no HTML: the page itself is rendered by the API Worker).
-    expect(readdirSync(built.dir)).toEqual(['vault.js']);
+    // No chunks, no HTML (the page itself is rendered by the API Worker): the one module is the only script that runs.
+    expect(readdirSync(built.dir)).toEqual(['_headers', 'assets', 'vault.js']);
+    expect(readdirSync(join(built.dir, 'assets'))).toEqual([built.ref.path.slice('/assets/'.length)]);
     expect(readdirSync(join(out, 'sandbox-dev'))).toEqual(['vault']);
   });
+
+  it('the pointer names the module by its path and the sha384 of its bytes, under the same build id, and runs nothing', () => {
+    const text = readFileSync(built.pointer, 'utf8');
+    expect(parseVaultPointer(text)).toEqual(built.ref);
+    expect(built.ref.integrity).toBe(integrityOf(readFileSync(built.script)));
+    expect(parseVaultBanner(text)?.id).toBe('0485faa1c2d3');
+    // Comments only: two lines, each one whole comment.
+    expect(text.split('\n')).toEqual([expect.stringMatching(/^\/\* [^*]+ \*\/$/u), expect.stringMatching(/^\/\* [^*]+ \*\/$/u), '']);
+    expect(parseVaultPointer(readFileSync(builtProd.pointer, 'utf8'))).toEqual(builtProd.ref);
+    // Each env's module has its own bytes, so its own name.
+    expect(builtProd.ref.path).not.toBe(built.ref.path);
+  });
+
+  it('the rules file keeps only the hashed module, for the auth pages’ one hour: never the pointer, no `immutable`', () => {
+    expect(KEPT_SECONDS).toBe(3_600);
+    expect(vaultAssetHeaders()).toBe(`/assets/*.js\n  Cache-Control: ${KEPT_CACHE}\n`);
+    expect(KEPT_CACHE).toBe('public, max-age=3600, must-revalidate');
+    expect(readFileSync(join(built.dir, '_headers'), 'utf8')).toBe(vaultAssetHeaders());
+  });
+
+  it('the asset epoch and the build id are in the module’s bytes: raising the epoch, or another build, renames it; the same inputs build the same name', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hana-vault-epoch-'));
+    try {
+      expect(built.epoch).toBe(ASSET_EPOCH);
+      expect(readFileSync(built.script, 'utf8').split('\n').slice(0, 2)).toEqual(['/* hana-build 0485faa1c2d3 */', `/* hana-assets ${ASSET_EPOCH} */`]);
+      const same = await buildVault(sandbox, dir, '0485faa1c2d3');
+      expect(same.ref).toEqual(built.ref);
+      const raised = await buildVault(sandbox, dir, '0485faa1c2d3', ASSET_EPOCH + 1);
+      expect(raised.epoch).toBe(ASSET_EPOCH + 1);
+      expect(raised.ref.path).not.toBe(built.ref.path);
+      expect(raised.ref.integrity).not.toBe(built.ref.integrity);
+      expect(readFileSync(raised.script, 'utf8').split('\n')[1]).toBe(`/* hana-assets ${ASSET_EPOCH + 1} */`);
+      // A rebuild leaves one module: the old name is gone from the root.
+      expect(readdirSync(join(raised.dir, 'assets'))).toEqual([raised.ref.path.slice('/assets/'.length)]);
+      const other = await buildVault(sandbox, dir, '0485faa1c2d4');
+      expect(other.ref.path).not.toBe(built.ref.path);
+      await expect(buildVault(sandbox, dir, '0485faa1c2d3', 0)).rejects.toThrow(/asset epoch/u);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   it('loads no other script: no static or dynamic import, no script URL, no Google script', () => {
     const src = readFileSync(built.script, 'utf8');
@@ -53,7 +100,7 @@ describe('vault build', () => {
     expect(src).not.toMatch(/accounts\.google\.com\/gsi/u);
   });
 
-  it('D426, D765: loads no font: the launcher takes Journear’s ink with the system font, so vault.js stays one request', () => {
+  it('D426, D765: loads no font: the launcher takes Journear’s ink with the system font, so the vault’s script stays one request', () => {
     const src = readFileSync(built.script, 'utf8');
     expect(src).not.toMatch(/woff2?|@font-face|FontFace|Montserrat|url\(/u);
     expect(src).toContain('#0b1f1e');
@@ -83,6 +130,7 @@ describe('vault build', () => {
     // An id that isn't one never reaches the bundle (a JS comment), and deletes nothing.
     await expect(buildVault(prod, out, '0485faa1c2d3 */ x() /*')).rejects.toThrow(/build id/u);
     expect(existsSync(local.script)).toBe(true);
+    expect(existsSync(local.pointer)).toBe(true);
   }, 60_000);
 
   it('replaces only its own root on a rebuild: stale vault files go, the auth root stays', async () => {
@@ -93,7 +141,7 @@ describe('vault build', () => {
     const again = await buildVault(sandbox, out);
     expect(readFileSync(join(authDir, 'login.html'), 'utf8')).toBe('<!-- auth -->');
     expect(existsSync(join(again.dir, 'stale.js'))).toBe(false);
-    expect(readdirSync(again.dir)).toEqual(['vault.js']);
+    expect(readdirSync(again.dir)).toEqual(['_headers', 'assets', 'vault.js']);
     rmSync(authDir, { recursive: true, force: true });
   }, 60_000);
 

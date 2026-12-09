@@ -32,6 +32,9 @@ async function openEvil(page: Page): Promise<Page> {
 /** What the foreign page's window received (origin and message type only). */
 const received = (evil: Page): Promise<{ origin: string; t: unknown }[]> => evil.evaluate(() => (window as any).received);
 
+/** The vault's one script: the build's content-hashed module (D994's vault change), whatever its hash. */
+const VAULT_SCRIPT = new RegExp(`^${VAULT_ORIGIN.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}/assets/vault-[A-Z2-7]{8}\\.js$`, 'u');
+
 test.describe('embedding', () => {
   test('a site the app does not list cannot embed its vault (frame-ancestors): vault_unavailable', async ({ page, requests }) => {
     const app = await newApp({ origins: [SITE_B_ORIGIN] });
@@ -41,7 +44,7 @@ test.describe('embedding', () => {
     // reported it.
     expect(requests.count(`${VAULT_ORIGIN}/vault?`)).toBe(2);
     expect(await page.evaluate(() => (window as any).e2e.readyErrorReason)).toBe('no_answer');
-    expect(requests.count(`${VAULT_ORIGIN}/vault.js`)).toBe(0);
+    expect(requests.count(VAULT_SCRIPT)).toBe(0);
     // The SDK names the origin it was refused on, and says so within seconds (each loaded, silent frame gets 1.5 s
     // after its load), not after two full 5 s deadlines.
     expect(await page.evaluate(() => (window as any).e2e.readyErrorOrigin)).toBe(new URL(page.url()).origin);
@@ -52,14 +55,16 @@ test.describe('embedding', () => {
     const app = await newApp({ status: 'suspended' });
     expect(await openPartner(page, app)).toBe('error');
     expect(await page.evaluate(() => (window as any).e2e.readyError)).toBe('vault_unavailable');
-    expect(requests.count(`${VAULT_ORIGIN}/vault.js`)).toBe(0);
+    expect(requests.count(VAULT_SCRIPT)).toBe(0);
   });
 
   test('the vault page opened top-level does nothing', async ({ page, requests }) => {
     const app = await newApp();
     await page.goto(`${VAULT_ORIGIN}/vault?pk=${app.pk}`);
     await page.waitForTimeout(500);
-    expect(requests.count(`${VAULT_ORIGIN}/vault.js`)).toBe(1);
+    expect(requests.count(VAULT_SCRIPT)).toBe(1);
+    // The pointer at /vault.js is read by the vault origin's server, never by a page.
+    expect(requests.count(`${VAULT_ORIGIN}/vault.js`)).toBe(0);
     expect(requests.count(/\/v1\//u)).toBe(0);
   });
 });

@@ -15,7 +15,8 @@
 //                 console spa         GET {console.origin}/                               `<meta name="hana-build">`
 //   console-auth  console-auth worker GET {console.authOrigin}/.well-known/hana-build     `build`
 //   files         files worker        GET {files.origin}/.well-known/hana-build           `build`
-//   admin         admin worker        wrangler: the deployed version's HANA_BUILD var     (behind Cloudflare Access)
+//   admin         admin worker        wrangler: the deployed version's HANA_BUILD var     (behind Cloudflare Access; on
+//                                     cloudflare.accountId when the manifest names it)
 //   watchdog      watchdog worker     wrangler, on watchdog.cloudflare.accountId          (only with --only watchdog)
 //   evm           EVM sponsorship     JSON-RPC to evm.sponsor's RPCs (lib/deploy-check-evm.ts, D849): the chain, the
 //                                     delegate's code hash against the artifact and core's pin, the relayer's balance,
@@ -42,6 +43,13 @@
 // table only if missing, which it never is on a migrated database), for the D1 of each group checked that has one:
 // the API's, the issuer's, the console's and the watchdog's.
 //
+// Every wrangler read on the API's account (the admin's version, `--d1`'s lists of the API, issuer and console D1s, the
+// org read, the API's secret names, the Hyperdrive read) runs with CLOUDFLARE_ACCOUNT_ID set to the manifest's
+// `cloudflare.accountId` when it names one (lib/cloudflare-account.ts): a login that sees several accounts otherwise
+// answers "Available accounts are…" (2026-12-09). A CLOUDFLARE_ACCOUNT_ID in the shell naming another account is
+// refused before anything is read. The watchdog's reads (its version, its D1 list) name `watchdog.cloudflare.accountId`
+// the same way, checked against the shell only when the watchdog is read (`--only watchdog`).
+//
 // It holds no secret and prints only public values: URLs and Worker names from the manifest, HTTP statuses, build ids
 // that parse, and the last lines of a failed wrangler run's own error output (nothing else from an answer is printed).
 import { spawnSync } from 'node:child_process';
@@ -53,6 +61,7 @@ import { BUILD_PATH, BUILD_VAR, type BuildId, ISSUER_HEALTH_PATH, parseBuildId, 
 import { type LocalBuild, localBuild } from '@hana-id/env/local-build';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { CliError, parseCli } from './cli.ts';
+import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { type PinnedDelegatesWithHash, checkEvmSponsor } from './deploy-check-evm.ts';
 import { checkReviewedNear } from './reviewed-near-check.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
@@ -95,7 +104,10 @@ export interface WranglerSource {
   worker: string;
   /** The app whose installed wrangler runs (`apps/<app>`). */
   app: string;
-  /** The Cloudflare account to ask (CLOUDFLARE_ACCOUNT_ID), or null for the login's own (the API's account). */
+  /**
+   * The Cloudflare account to ask (CLOUDFLARE_ACCOUNT_ID): the watchdog's own, or for the admin the manifest's
+   * `cloudflare.accountId`; null when the manifest names none (then the login's own, which must be the API's account).
+   */
   accountId: string | null;
   /** Which login the operator needs, for a failure message. */
   login: string;
@@ -134,7 +146,7 @@ export function checkTargets(m: Manifest): Target[] {
   if (m.files) out.push({ name: 'files worker', group: 'files', url: at(m.files.origin, BUILD_PATH), kind: 'json' });
   if (m.admin) {
     const w = m.admin.workerName;
-    out.push({ name: 'admin worker', group: 'admin', url: `wrangler: ${w}`, kind: 'wrangler', wrangler: { worker: w, app: 'admin', accountId: null, login: "the API's Cloudflare account" } });
+    out.push({ name: 'admin worker', group: 'admin', url: `wrangler: ${w}`, kind: 'wrangler', wrangler: { worker: w, app: 'admin', accountId: m.cloudflare.accountId ?? null, login: "the API's Cloudflare account" } });
   }
   if (m.watchdog) {
     const w = m.watchdog.cloudflare.workerName;
@@ -435,8 +447,10 @@ export interface DeployCheckDeps {
   readText?: (file: string) => string | null;
   localBuild?: () => LocalBuild;
   loadManifest?: (name: string) => Manifest;
-  /** `pnpm <argv>` in `dir`; stdout and stderr together. */
-  pnpm?: (dir: string, argv: string[]) => RunResult;
+  /** `pnpm <argv>` in `dir` with `env` added to this process's environment; stdout and stderr together. */
+  pnpm?: (dir: string, argv: string[], env?: Readonly<Record<string, string>>) => RunResult;
+  /** Where the shell's CLOUDFLARE_ACCOUNT_ID is read (default process.env). */
+  env?: Readonly<Record<string, string | undefined>>;
   /** `wrangler <argv>` of `apps/<app>`, outside any wrangler config (the admin's and the watchdog's version). */
   wrangler?: WranglerRun;
   /** True when `dir` has a wrangler config. */
@@ -448,8 +462,8 @@ export interface DeployCheckDeps {
   evmRoot?: string;
 }
 
-function defaultPnpm(dir: string, argv: string[]): RunResult {
-  const res = spawnSync('pnpm', argv, { cwd: dir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' } });
+function defaultPnpm(dir: string, argv: string[], env: Readonly<Record<string, string>> = {}): RunResult {
+  const res = spawnSync('pnpm', argv, { cwd: dir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', ...env } });
   if (res.error) return { status: 1, output: res.error.message };
   return { status: res.status ?? 1, output: `${res.stdout ?? ''}\n${res.stderr ?? ''}` };
 }
@@ -458,12 +472,18 @@ const defaultHasConfig = (dir: string): boolean => ['wrangler.jsonc', 'wrangler.
 
 /**
  * The API Worker's secret NAMES (`wrangler secret list`, never a value), with apps/api's generated config (its
- * account). Throws when there is no config or the list can't be read.
+ * account) and the manifest's `cloudflare.accountId` when it names one. Throws when there is no config, the shell names
+ * another account, or the list can't be read.
  */
-export function apiSecretNames(m: Pick<Manifest, 'name' | 'cloudflare'>, run: (dir: string, argv: string[]) => RunResult = defaultPnpm): string[] {
+export function apiSecretNames(
+  m: Pick<Manifest, 'name' | 'cloudflare'>,
+  run: (dir: string, argv: string[], env?: Readonly<Record<string, string>>) => RunResult = defaultPnpm,
+  shellEnv: Readonly<Record<string, string | undefined>> = process.env,
+  hasConfig: (dir: string) => boolean = defaultHasConfig,
+): string[] {
   const dir = join(repoRoot, 'apps', 'api');
-  if (!defaultHasConfig(dir)) throw new Error(`no wrangler config in apps/api: run \`corepack pnpm --filter @hana-id/api gen ${m.name}\` first`);
-  const res = run(dir, secretListArgv(m.cloudflare.workerName));
+  if (!hasConfig(dir)) throw new Error(`no wrangler config in apps/api: run \`corepack pnpm --filter @hana-id/api gen ${m.name}\` first`);
+  const res = run(dir, secretListArgv(m.cloudflare.workerName), mainAccountEnv(m, shellEnv));
   const names = res.status === 0 ? secretNamesOf(res.output) : null;
   if (names === null) throw new Error(`could not list the API Worker's secret names (${m.cloudflare.workerName})`);
   return names;
@@ -627,10 +647,12 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
   const skip = parseGroups(args.list('skip'), 'skip');
   const m = (deps.loadManifest ?? loadEnv)(envName);
   const log = deps.log ?? ((line: string) => console.log(line));
+  const shellEnv = deps.env ?? process.env;
   if (args.flag('usage-binding')) {
     const dir = join(repoRoot, 'apps', 'api');
+    const main = mainAccountEnv(m, shellEnv);
     const config = (deps.readText ?? ((f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : null)))(join(dir, 'wrangler.jsonc'));
-    const r = checkUsageBinding(m, config, (id) => (deps.pnpm ?? defaultPnpm)(dir, hyperdriveGetArgv(id)));
+    const r = checkUsageBinding(m, config, (id) => (deps.pnpm ?? defaultPnpm)(dir, hyperdriveGetArgv(id), main));
     for (const l of r.lines) log(l);
     for (const f of r.failures) log(`FAIL: ${f}`);
     if (r.failures.length === 0) log(`OK: ${m.name}'s API config binds USAGE_DB to ${m.usage?.writerHyperdrive}`);
@@ -639,6 +661,13 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
   const all = checkTargets(m);
   const selection = selectGroups(m, all, only, skip);
   const targets = all.filter((t) => selection.groups.includes(t.group));
+  // The API's account for wrangler (the manifest's, when it names one), checked against the shell before anything is
+  // read whenever a group on that account is: a watchdog-only run (its own account, D86) doesn't need it.
+  const onMainAccount = selection.groups.some((g) => g !== 'watchdog' && g !== 'near-reviewed');
+  const main: Record<string, string> = onMainAccount ? mainAccountEnv(m, shellEnv) : {};
+  // The watchdog's own account, for its D1 list (PR 273's review: wrangler's `d1 migrations list --remote` asks the
+  // login before it reads the config's account_id), checked against the shell the same way when the watchdog is read.
+  const wd: Record<string, string> = selection.groups.includes('watchdog') ? watchdogAccountEnv(m, shellEnv) : {};
   const head = (deps.localBuild ?? localBuild)();
 
   // Over HTTP at once; then wrangler's, one after another (each a child process).
@@ -684,7 +713,7 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
     const dir = join(repoRoot, 'apps', 'api');
     if (!(deps.hasWranglerConfig ?? defaultHasConfig)(dir)) failures.push(`evm: no wrangler config in apps/api to list the API Worker's secret names with; run \`corepack pnpm --filter @hana-id/api gen ${m.name}\` first`);
     else {
-      const res = pnpm(dir, secretListArgv(m.cloudflare.workerName));
+      const res = pnpm(dir, secretListArgv(m.cloudflare.workerName), main);
       const names = res.status === 0 ? secretNamesOf(res.output) : null;
       if (names === null) failures.push(`evm: could not list the API Worker's secret names (${m.cloudflare.workerName})${res.status !== 0 ? `, exit ${res.status}` : ''}:\n${tail(res.output)}`);
       else {
@@ -712,7 +741,7 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
       const dir = join(repoRoot, 'apps', 'console');
       if (!hasConfig(dir)) failures.push(`hanaOrgId: no wrangler config in apps/console to read the org with; generate it for ${m.name} first`);
       else {
-        const res = pnpm(dir, orgKindArgv(m.console.d1Name, m.hanaOrgId));
+        const res = pnpm(dir, orgKindArgv(m.console.d1Name, m.hanaOrgId), main);
         const kind = res.status === 0 ? orgKindOf(res.output) : undefined;
         if (kind === undefined) failures.push(`hanaOrgId: could not read org ${m.hanaOrgId} from ${m.console.d1Name}${res.status !== 0 ? ` (exit ${res.status})` : ''}:\n${tail(res.output)}`);
         else if (kind === null) failures.push(`hanaOrgId: no org ${m.hanaOrgId} in ${m.console.d1Name}: create Hana's internal org in the admin console and name its id`);
@@ -725,7 +754,8 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
         failures.push(`${t.name}: no wrangler config in ${t.dir.slice(repoRoot.length + 1)}; generate it for ${m.name} first: ${t.gen}`);
         continue;
       }
-      const res = pnpm(t.dir, migrationsListArgv(t.db));
+      // The watchdog's D1 is on its own account (D86); the others on the API's.
+      const res = pnpm(t.dir, migrationsListArgv(t.db), t.group === 'watchdog' ? wd : main);
       const pending = res.status === 0 ? pendingMigrations(res.output) : null;
       if (res.status !== 0 || pending === null) {
         failures.push(`${t.name}: wrangler d1 migrations list ${t.db} --remote ${res.status !== 0 ? `failed (exit ${res.status})` : 'printed something unexpected'} (is wrangler.jsonc generated for ${m.name}?):\n${tail(res.output)}`);

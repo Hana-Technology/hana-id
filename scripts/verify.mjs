@@ -318,6 +318,20 @@ export const BROWSERS = ['chromium', 'firefox', 'webkit'];
 export const CONTRACT_CRATES = ['contracts/hana-signer', 'contracts/hana-guestbook', 'contracts/hana-stamps'];
 
 /** Whether Foundry's `forge` runs here (the EVM delegate's step skips without it, D841). */
+/** The passkey verifier's longer differential run (docs/passkey-spec.md "Tests"; D1000): this many seeded proofs,
+ * written with the TypeScript verifier's verdict by packages/core/test/passkey-diff.test.ts into a file under
+ * hana-signer's gitignored target/, then given to the contract's verifier built natively by the Rust test named
+ * here (it reads PASSKEY_DIFF_CORPUS). A fixed seed: the same inputs every run, so a failure can be run again. About
+ * 70 s on a busy machine (27 s to write, 40 s to compare, measured 2026-12-09). The fixed corpus of 1,200 runs in
+ * the ordinary suites; this is for before a deploy. */
+export const PASSKEY_DIFF = Object.freeze({
+  cases: 40_000,
+  seed: 1,
+  file: resolve(ROOT, 'contracts/hana-signer/target/passkey-diff-long.json'),
+  crate: 'contracts/hana-signer',
+  rustTest: 'tests::webauthn::differential::the_contract_and_the_typescript_verifier_agree_on_every_input_of_the_corpus',
+});
+
 export function hasForge() {
   return spawnSync('forge', ['--version'], { stdio: 'ignore' }).status === 0;
 }
@@ -707,6 +721,14 @@ export function plan({
     // tests, D140), into its own target directory. Before a deploy, not each merge. Skips (passing) without cargo-near
     // or Rust at the recorded versions, and says so in its log.
     step('reviewed-near', 'reviewed NEAR rebuild (code hashes)', 1, [cmd('pnpm', ['--filter', '@hana-id/scripts', 'run', 'reviewed-near-rebuild'])], mode === 'full' ? null : 'only in --full', 'contract'),
+    // The passkey verifier against the TypeScript verifier on PASSKEY_DIFF.cases seeded proofs (D1000): in the
+    // contract lane after its builds (the comparison is one test of hana-signer's test binary, built there).
+    // `--exact`: one test, by its full name; verify.test.ts fails if the source no longer has it.
+    step('passkey-diff', `passkey differential run (${PASSKEY_DIFF.cases} proofs: TypeScript verifier against the contract's)`, 1, [
+      cmd('pnpm', ['--filter', '@hana-id/core', 'exec', 'vitest', 'run', 'test/passkey-diff.test.ts'], '.',
+        { PASSKEY_DIFF_OUT: PASSKEY_DIFF.file, PASSKEY_DIFF_CASES: String(PASSKEY_DIFF.cases), PASSKEY_DIFF_SEED: String(PASSKEY_DIFF.seed) }),
+      cmd('cargo', ['test', '--locked', PASSKEY_DIFF.rustTest, '--', '--exact'], PASSKEY_DIFF.crate, { PASSKEY_DIFF_CORPUS: PASSKEY_DIFF.file }),
+    ], mode === 'full' ? null : 'only in --full', 'contract'),
     // The sandbox suite's test binaries, compiled here beside the other builds (from cold every core for a minute or
     // two), so its lanes later only run them.
     step('sandbox-build', 'sandbox e2e build (cargo test --no-run)', 1, [cmd('cargo', ['test', '--locked', '--no-run'], SANDBOX_CRATE)], sandboxSkip),

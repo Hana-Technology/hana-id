@@ -11,8 +11,9 @@
 // Each item marked `#[cfg(test)]` is left out on its own (a `mod tests;` declaration, whose file is then never read,
 // or an inline `mod unit { … }`, a `fn`, an `impl` …) and the code after it is read. Until then the scan stopped at
 // a file's first `#[cfg(test)]`, which in lib.rs is the `mod test_rsa;` near its top, so lib.rs's own refusals were
-// missed. Any other `cfg` makes the script throw rather than guess, and so do a `#[path]` module and a declared
-// module with no file (or two).
+// missed. Any other `cfg` makes the script throw rather than guess, and so do a `#[path]` module (or a `cfg_attr`
+// that adds one), a declared module with no file (or two), and a `#[cfg(test)]` on a match arm or a field. An
+// `assert!` / `require!` message is taken with the same lexer, so a condition holding a `;` (`[0u8; 32]`) is read.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -20,16 +21,15 @@ import { pathToFileURL } from 'node:url';
 /** A text shorter than this, or without a space, is not kept: matched as a substring it could hit anything. */
 const MIN_LENGTH = 10;
 
-// The message of `env::panic_str(…)`, `panic!(…)`, `.expect(…)`, and the last string of `assert!` / `require!`.
-const PANIC = /(?:panic_str\(\s*&?(?:format!\(\s*)?|panic!\(\s*|expect\(\s*|(?:assert|require)!\((?:[^;"]|"(?:[^"\\]|\\.)*")*?,\s*)"((?:[^"\\]|\\.)*)"\s*[,)]/gsu;
+// The message of `env::panic_str(…)`, `panic!(…)` and `.expect(…)`. The message of `assert!` / `require!` is taken
+// with the lexer instead (assertMessages): their condition can hold anything, `[0u8; 32]` included.
+const PANIC = /(?:panic_str\(\s*&?(?:format!\(\s*)?|panic!\(\s*|expect\(\s*)"((?:[^"\\]|\\.)*)"\s*[,)]/gsu;
 // The texts of a `Result`'s error that end in `env::panic_str(&err)` (the token checks in oidc.rs and self_issued.rs
 // return them: "JWT must have three parts", "Invalid token signature"): `Err("…")`, `Err(format!("…"`,
 // `.map_err(|_| "…")`, `.ok_or("…")`, `.ok_or_else(|| "…")`, with or without `.into()` / `.to_string()`.
 const ERR = /(?:\bErr\(\s*(?:format!\(\s*)?|\bmap_err\(\s*\|[^|]*\|\s*(?:format!\(\s*)?|\bok_or\(\s*|\bok_or_else\(\s*\|\|\s*(?:format!\(\s*)?)"((?:[^"\\]|\\.)*)"/gsu;
 
 const TEST_ATTRIBUTE = '#[cfg(test)]';
-// Any other `cfg`: an attribute, the `cfg!` macro, or a `cfg_attr` that adds a `cfg`.
-const OTHER_CFG = /^(?:#!?\[\s*cfg\s*\(|cfg!\s*\(|#!?\[\s*cfg_attr\s*\([^\]]*\bcfg\s*\()/u;
 const IDENT = /[\p{L}\p{N}_]/u;
 const startsWord = (s: string, i: number): boolean => i === 0 || !IDENT.test(s[i - 1]!);
 const lineOf = (s: string, i: number): number => s.slice(0, i).split('\n').length;
@@ -118,7 +118,9 @@ function skipTrivia(s: string, i: number): number {
 /**
  * The end of the item that starts at `i` (just after its `#[cfg(test)]`): its other attributes, then up to a `;`
  * outside any bracket (`mod tests;`, `use …;`, `const …;`) or the end of its first `{ … }` block (`mod unit { … }`,
- * `fn`, `impl`). A `;` left after a block (`static X: T = T { … };`) is harmless: it holds no text.
+ * `fn`, `impl`). A `;` left after a block (`static X: T = T { … };`) is harmless: it holds no text. A `,` or `=>`
+ * outside brackets first means the attribute is on a match arm, a struct literal's field or the like, whose end this
+ * cannot tell: it throws rather than cut real code (so does a generic list `<A, B>`, which it does not track).
  */
 function itemEnd(s: string, i: number): number {
   let j = skipTrivia(s, i);
@@ -136,6 +138,9 @@ function itemEnd(s: string, i: number): number {
       j = groupEnd(s, j);
       continue;
     }
+    if (c === ',' || (c === '=' && s[j + 1] === '>')) {
+      throw new Error(`signer-panics: line ${lineOf(s, i)}: a ${TEST_ATTRIBUTE} on something that is not an item (a match arm, a field?) is not supported`);
+    }
     if (c === '}' || c === ')' || c === ']') break;
     j++;
   }
@@ -145,32 +150,95 @@ function itemEnd(s: string, i: number): number {
 /**
  * A Rust source with every item marked `#[cfg(test)]` cut out (each replaced by a line break); comments are kept, as
  * the scan has always read them. Throws on any other `cfg` (`#[cfg(feature = …)]`, `#[cfg(not(test))]`, `cfg!(…)`, a
- * `cfg_attr` that adds a `cfg`): which side of those is compiled is not this script's to guess.
+ * `cfg_attr` that adds a `cfg` or a `path`): which side of those is compiled is not this script's to guess.
  */
 export function withoutTestItems(source: string): string {
   let out = '';
   let from = 0;
+  const unknown = (i: number, end: number): never => {
+    throw new Error(`signer-panics: line ${lineOf(source, i)} has a cfg this scan does not know (only ${TEST_ATTRIBUTE}): ${source.slice(i, end)}`);
+  };
   for (let i = 0; i < source.length; ) {
     const lit = literalEnd(source, i);
     if (lit !== -1) {
       i = lit;
       continue;
     }
-    if ((source[i] === '#' || source[i] === 'c') && startsWord(source, i)) {
-      if (source.startsWith(TEST_ATTRIBUTE, i)) {
-        const end = itemEnd(source, i + TEST_ATTRIBUTE.length);
+    if (source[i] === '#' && (source[i + 1] === '[' || source.startsWith('![', i + 1))) {
+      const open = source.indexOf('[', i);
+      const end = groupEnd(source, open);
+      if (source.slice(i, end) === TEST_ATTRIBUTE) {
         out += `${source.slice(from, i)}\n`;
-        from = i = end;
+        from = i = itemEnd(source, end);
         continue;
       }
-      if (OTHER_CFG.test(source.slice(i, i + 200))) {
-        const end = source.indexOf('\n', i);
-        throw new Error(`signer-panics: line ${lineOf(source, i)} has a cfg this scan does not know (only ${TEST_ATTRIBUTE}): ${source.slice(i, end === -1 ? undefined : end)}`);
+      const body = source.slice(open + 1, end - 1);
+      if (/^\s*cfg\s*\(/u.test(body)) unknown(i, end);
+      const attr = /^\s*cfg_attr\s*\(/u.exec(body);
+      if (attr && /\bcfg\s*\(|\bpath\b/u.test(body.slice(attr[0].length))) unknown(i, end);
+      i = end;
+      continue;
+    }
+    if (source[i] === 'c' && startsWord(source, i) && /^cfg!\s*\(/u.test(source.slice(i, i + 10))) unknown(i, groupEnd(source, source.indexOf('(', i)));
+    i++;
+  }
+  return out + source.slice(from);
+}
+
+/** The arguments of the call whose `(` is at `open`, split at the commas outside any bracket, text and comments skipped. */
+function callArguments(s: string, open: number): string[] {
+  const end = groupEnd(s, open) - 1;
+  const args: string[] = [];
+  let depth = 0;
+  let start = open + 1;
+  for (let j = open + 1; j < end; ) {
+    const lit = literalEnd(s, j);
+    if (lit !== -1) {
+      j = lit;
+      continue;
+    }
+    const c = s[j]!;
+    if (CLOSER[c]) depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
+    else if (c === ',' && depth === 0) {
+      args.push(s.slice(start, j));
+      start = j + 1;
+    }
+    j++;
+  }
+  args.push(s.slice(start, end));
+  return args;
+}
+
+/**
+ * The messages of `assert!(…)` / `require!(…)` in code: after the condition, the first argument that is a plain
+ * string literal (the format string; its arguments follow it). Read with the lexer, so the condition can hold
+ * anything (`e.entry != [0u8; 32]`, strings, closures); comments are not read.
+ */
+export function assertMessages(code: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < code.length; ) {
+    const lit = literalEnd(code, i);
+    if (lit !== -1) {
+      i = lit;
+      continue;
+    }
+    if ((code[i] === 'a' || code[i] === 'r') && startsWord(code, i)) {
+      const m = /^(?:assert|require)!\s*\(/u.exec(code.slice(i, i + 20));
+      if (m) {
+        const open = i + m[0].length - 1;
+        const message = callArguments(code, open)
+          .slice(1)
+          .map((a) => /^\s*"((?:[^"\\]|\\.)*)"\s*$/su.exec(a)?.[1])
+          .find((a) => a !== undefined);
+        if (message !== undefined) out.push(message);
+        i = open + 1;
+        continue;
       }
     }
     i++;
   }
-  return out + source.slice(from);
+  return out;
 }
 
 /** The `mod name;` declarations of a source already cut of its test items (a `mod name { … }` is read in place). */
@@ -224,8 +292,8 @@ export function signerSources(root: string): { file: string; code: string }[] {
 /** The refusal texts in one source (already without its test items): the part before a `{…}` placeholder, unescaped. */
 export function refusalTexts(code: string): string[] {
   const out = new Set<string>();
-  for (const m of [...code.matchAll(PANIC), ...code.matchAll(ERR)]) {
-    const text = m[1]!.replace(/\\(["\\'])/gu, '$1').split('{')[0]!.trim();
+  for (const raw of [...[...code.matchAll(PANIC), ...code.matchAll(ERR)].map((m) => m[1]!), ...assertMessages(code)]) {
+    const text = raw.replace(/\\(["\\'])/gu, '$1').split('{')[0]!.trim();
     if (text.length >= MIN_LENGTH && text.includes(' ')) out.add(text);
   }
   return [...out];

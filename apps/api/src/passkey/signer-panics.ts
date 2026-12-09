@@ -15,6 +15,7 @@ export const SIGNER_PANICS_BEFORE_PASSKEYS: readonly string[] = [
   "Admin registration is closed: public registration is enabled",
   "Already a watchdog",
   "Already an updater key",
+  "An entry can't be all zeros",
   "An exit session can't carry a link",
   "An issuer needs 1 to 4 iss values",
   "Attached deposit doesn't cover storage: need",

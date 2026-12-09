@@ -8,7 +8,7 @@ import { dirname, join, relative } from 'node:path';
 import { repoRoot } from '@hana-id/env';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SIGNER_PANICS_BEFORE_PASSKEYS } from '../../src/passkey/signer-panics.ts';
-import { refusalTexts, signerPanicTexts, signerPanicsFile, signerSources, withoutTestItems } from '../signer-panics.ts';
+import { assertMessages, signerPanicTexts, signerPanicsFile, signerSources, withoutTestItems } from '../signer-panics.ts';
 
 describe('the signer’s refusal texts held by the API', () => {
   it('are current with the contract’s source', () => {
@@ -76,25 +76,48 @@ describe('the scan reads all of the contract’s non-test code', () => {
     expect(read).toEqual(rustFiles().filter((f) => !TEST_FILES.test(f)));
   });
 
+  /**
+   * A second way of FINDING texts too, sharing nothing with the scanner's patterns: on each line that names a refusal
+   * (panic, assert, require, expect, `Err(`, ok_or, map_err), every string literal, cut at its first `{` as the list
+   * is, that the list's own rule keeps (10 characters or more, a space). Comment lines are skipped.
+   */
+  function textsByLines(code: string): string[] {
+    const out: string[] = [];
+    for (const line of code.split('\n')) {
+      if (/^\s*\/\//u.test(line) || !/panic|assert|require|expect|Err\(|ok_or|map_err/u.test(line)) continue;
+      for (const m of line.matchAll(/"((?:[^"\\]|\\.)*)"/gu)) {
+        const t = m[1]!.replace(/\\(["\\'])/gu, '$1').split('{')[0]!.trim();
+        if (t.length >= 10 && t.includes(' ')) out.push(t);
+      }
+    }
+    return out;
+  }
+  /** Texts the line reading finds in non-test code that are not refusals, each with why. */
+  const NOT_REFUSALS: Record<string, string> = {
+    // sessions.rs, StoredSession's borsh reader: a `borsh::io::Error` for a stored record, never a panic text.
+    'truncated session record': 'a borsh io::Error from deserialising a stored session, not a refusal',
+  };
+
   it('finds every refusal in non-test code, lib.rs’s body included, and none that only test code has', () => {
     const listed = new Set(SIGNER_PANICS_BEFORE_PASSKEYS);
     const nonTest = new Set<string>();
     const inTests = new Set<string>();
     for (const file of rustFiles()) {
       const source = readFileSync(join(src, file), 'utf8');
-      const all = refusalTexts(source);
-      const kept = TEST_FILES.test(file) ? [] : refusalTexts(nonTestByLines(source, file));
+      const kept = TEST_FILES.test(file) ? [] : textsByLines(nonTestByLines(source, file));
       for (const t of kept) nonTest.add(t);
-      for (const t of all) if (!kept.includes(t)) inTests.add(t);
+      for (const t of textsByLines(source)) if (!kept.includes(t)) inTests.add(t);
     }
     const testOnly = [...inTests].filter((t) => !nonTest.has(t));
-    expect([...nonTest].filter((t) => !listed.has(t)), 'refusals in non-test code missing from the list').toEqual([]);
+    expect([...nonTest].filter((t) => !listed.has(t) && !NOT_REFUSALS[t]), 'texts in non-test code missing from the list').toEqual([]);
+    expect(Object.keys(NOT_REFUSALS).filter((t) => !nonTest.has(t) || listed.has(t)), 'stale NOT_REFUSALS entries').toEqual([]);
     expect([...listed].filter((t) => !nonTest.has(t)), 'listed texts the line reading does not find').toEqual([]);
     // Test code has refusal-shaped texts of its own (tests.rs, registry.rs's `mod unit`); they stay out.
     expect(testOnly.length).toBeGreaterThan(0);
     expect(testOnly.filter((t) => listed.has(t))).toEqual([]);
-    // The texts the old scan missed: written in lib.rs after its `#[cfg(test)] mod test_rsa;`.
-    for (const t of ['Invalid aud', 'Only the owner can do this', 'Too many sponsors', 'Too many shared clients', 'Duplicate shared client', 'Too many console audiences', 'Duplicate console audience', "Attached deposit doesn't cover storage: need"]) {
+    // The texts the first scan missed: written in lib.rs after its `#[cfg(test)] mod test_rsa;`, and one whose
+    // assert! condition holds a `;` (fingerprints.rs, `e.entry != [0u8; 32]`).
+    for (const t of ['Invalid aud', 'Only the owner can do this', 'Too many sponsors', 'Too many shared clients', 'Duplicate shared client', 'Too many console audiences', 'Duplicate console audience', "Attached deposit doesn't cover storage: need", "An entry can't be all zeros"]) {
       expect(listed.has(t), t).toBe(true);
     }
   });
@@ -145,6 +168,9 @@ mod unit {
 
 pub fn second() {
     require!(y, "Refusal after the test block");
+    assert!(e.entry != [0u8; 32], "Refusal whose condition holds a semicolon");
+    assert!(s == "a, b" && f(|a, b| a < b), "Refusal after a string with a comma: {}", s);
+    // assert!(x, "Refusal in a comment");
 }
 
 #[cfg(test)]
@@ -180,13 +206,23 @@ impl X {
     });
     expect(signerSources(root).map((s) => s.file)).toEqual(['lib.rs', 'plain.rs', 'nested/mod.rs', 'nested/deeper.rs']);
     expect(signerPanicTexts(root)).toEqual([
+      'Refusal after a string with a comma:',
       'Refusal after the test block',
       'Refusal after the test module declarations',
       'Refusal in a declared module',
       'Refusal in a mod.rs module',
       'Refusal in a real method',
       'Refusal two levels down:',
+      'Refusal whose condition holds a semicolon',
     ]);
+  });
+
+  it('takes an assert!’s message with the lexer: after the condition, whatever the condition holds', () => {
+    expect(assertMessages('assert!(x != [0u8; 32], "A");')).toEqual(['A']);
+    expect(assertMessages('assert!(a == "x, y", "B {} {}", "c", d);')).toEqual(['B {} {}']);
+    expect(assertMessages('require!(m.get(&(a, b)).is_none(), "C");\nassert!(ok);')).toEqual(['C']);
+    expect(assertMessages('assert!(x, MESSAGE); debug_assert!(y, "D"); my_assert!(z, "E");')).toEqual([]);
+    expect(assertMessages('// assert!(x, "F");\nlet s = "assert!(x, \\"G\\")";')).toEqual([]);
   });
 
   it('keeps what lies around a cut item and leaves the rest of the source as it was', () => {
@@ -203,6 +239,10 @@ impl X {
     expect(() => withoutTestItems('#[cfg_attr(not(test), allow(dead_code))]\nfn a() {}')).not.toThrow();
     expect(() => withoutTestItems('#[cfg(test)]\nfn a(')).toThrow(/unclosed/u);
     expect(() => withoutTestItems('mod m {\n    #[cfg(test)]\n}\n')).toThrow(/has no end/u);
+    // On a match arm or a struct literal's field the item's end is not a `;` or a block: thrown, never cut past.
+    expect(() => withoutTestItems('fn a(x: u8) {\n    match x {\n        #[cfg(test)]\n        1 => panic!("T"),\n        _ => {}\n    }\n}\n')).toThrow(/not an item/u);
+    expect(() => withoutTestItems('fn a() -> S {\n    S {\n        #[cfg(test)]\n        a: 1,\n        b: f("Real code after the field"),\n    }\n}\n')).toThrow(/not an item/u);
+    expect(() => withoutTestItems('#[cfg_attr(unix, path = "x.rs")]\nmod a;\n')).toThrow(/cfg this scan does not know/u);
     expect(() => signerSources(crate({ 'lib.rs': '#[path = "other.rs"]\nmod a;\n', 'other.rs': '' }))).toThrow(/#\[path\]/u);
     expect(() => signerSources(crate({ 'lib.rs': 'mod missing;\n' }))).toThrow(/module missing .* has 0 files/u);
     expect(() => signerSources(crate({ 'lib.rs': 'mod both;\n', 'both.rs': '', 'both/mod.rs': '' }))).toThrow(/has 2 files/u);

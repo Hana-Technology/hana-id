@@ -20,11 +20,18 @@
 //   counts the card as Journear's own drawing). At the key, a held outcome replaces them with the key's own shortened
 //   lines; anything else takes them away.
 // - Nothing new goes to the window or the page once the key has arrived, the outcome has come or the sign-in ended.
+// - Step 2 (D992): this browser's own saved copy is a second source of shortened lines (`onSavedLines`: short forms
+//   only, there is no address behind them here). They go where the check's lines go, the card and, while it stays, the
+//   window, merged with them chain by chain, from the moment the one rule lets them through. They send no stage,
+//   nothing to the page, and are never reported as the check's lines (`shownInWindow` is the check's alone). When they
+//   end with the key (`onSavedEnd('key')`) the key's own shortened lines replace them; `gone` takes them down at once.
+//   The window has one early notice: lines that join after it was written show in the card only.
 //
-// Nothing here stores an address beyond the sign-in (memory only). Whether a record may be shown is the early check's
-// job; whether what was shown was right is the key's: the display compares the key's own addresses itself and never
-// takes `confirmed` on the early part's word alone.
-import { EARLY_CHAINS, type EarlyChain, type EarlyLine, type FollowNotice, type UnconfirmedPortAddresses, earlyLines, isCanonicalAddress, isEarlyAttempt } from '@hana-id/core';
+// Nothing here stores an address beyond the sign-in (memory only; the saved copy is saved-lines.ts's, written by the
+// vault once the sign-in is done). Whether a record may be shown is the early check's job; whether what was shown was
+// right is the key's: the display compares the key's own addresses itself and never takes `confirmed` on the early
+// part's word alone.
+import { EARLY_CHAINS, type EarlyChain, type EarlyLine, type FollowNotice, type UnconfirmedPortAddresses, earlyLines, isCanonicalAddress, isEarlyAttempt, isEarlyLines } from '@hana-id/core';
 import { type EarlyObserver, type EarlyOutcome, type EarlyResult, type EarlySentControl, sendableAddresses, windowAddresses } from './early-signin.ts';
 import type { Timers } from './runtime.ts';
 
@@ -187,8 +194,12 @@ export class EarlyDisplay {
   private pageEnded = false;
   /** An early notice's slot was taken (its write may still be in flight, or have failed). */
   private windowTaken = false;
-  /** The window really got lines: the `early_found` write landed (what `shownInWindow` reports). */
-  private windowShown = false;
+  /** The window really got lines: the `early_found` write landed (what `shownInWindow` reports, for the check's lines). */
+  private windowLanded = false;
+  /** The chains whose lines the window's early notice carried (its verdict names the key's own for these only). */
+  private windowChains: readonly EarlyChain[] = [];
+  /** Step 2 (D992): the window's early notice carried saved lines (it goes back to the plain wait when they come down). */
+  private windowFromSaved = false;
   private windowEnded = false;
   /** Every early notice's write, in slot order (`fillHoles`). */
   private readonly writes: EarlyWrite[] = [];
@@ -196,8 +207,15 @@ export class EarlyDisplay {
   private confirmedForPage = false;
   /** D990: lines were offered to the card and not yet taken away. */
   private cardOffered = false;
-  /** D990: the card drew them (reported once). */
-  private cardDrawnReported = false;
+  /** D990: the card drew the lines it was offered (the window had left). */
+  private cardDrew = false;
+  /** The check's lines were reported as shown (`shownInWindow`), once. */
+  private shownReported = false;
+  /** Step 2 (D992): this browser's saved lines while they show (null: none came, or they came down). */
+  private saved: readonly EarlyLine[] | null = null;
+  private savedSeen = false;
+  /** Step 2 (D992): the saved lines ended with the key on the same path: the key's own replace them (`settled`). */
+  private savedAtKey = false;
   /** D990: the window has left: nothing more is written to it, and its last word waits for no verdict. */
   private windowLeft = false;
   private resolveHandled: () => void = () => undefined;
@@ -227,11 +245,24 @@ export class EarlyDisplay {
 
   /**
    * D990: the card drew the lines it was offered (the window had left). Told to the early part as the window's lines
-   * are (`shownInWindow`), once, and only while they may still show (before the key).
+   * are (`shownInWindow`), once, and only while they may still show (before the key). Step 2 (D992): only the check's
+   * own lines are told so; a card that drew saved lines first tells once the check's lines are among them.
    */
   cardDrawn(): void {
-    if (this.cardDrawnReported || !this.cardOffered || !this.open()) return;
-    this.cardDrawnReported = true;
+    if (!this.cardOffered || !this.open()) return;
+    this.cardDrew = true;
+    this.reportShown();
+  }
+
+  /**
+   * The check's lines are on screen (in the card, or in the window's notice once it landed): the early part is told,
+   * once (`shownInWindow`: it counts only a result with lines to show). Never for saved lines alone.
+   */
+  private reportShown(): void {
+    const r = this.result;
+    if (this.shownReported || !this.showing || !this.control || r?.kind !== 'found' || r.window.length === 0) return;
+    if (!this.cardDrew && !this.windowLanded) return;
+    this.shownReported = true;
     this.report(() => this.control?.shownInWindow());
   }
 
@@ -240,7 +271,88 @@ export class EarlyDisplay {
     return {
       onResult: (r, control) => this.onResult(r, control),
       onOutcome: (o) => this.onOutcome(o),
+      onSavedLines: (lines) => this.onSavedLines(lines),
+      onSavedEnd: (how) => this.onSavedEnd(how),
     };
+  }
+
+  /**
+   * Step 2 (D992): the one rule let this browser's saved lines through. Kept only as shortened forms (checked again
+   * here: 1 to 3 known chains in order, each exactly a short form), and only while something may still be shown.
+   */
+  private onSavedLines(lines: readonly EarlyLine[]): void {
+    if (this.savedSeen) return;
+    this.savedSeen = true;
+    if (!this.open() || !isEarlyLines(lines, 1)) return;
+    this.saved = Object.freeze(lines.map((l) => Object.freeze({ chain: l.chain, short: l.short })));
+    if (this.chainReached) this.draw();
+  }
+
+  /** Step 2 (D992): the saved lines end: with the key (`settled` replaces them with the key's own), or now. */
+  private onSavedEnd(how: 'key' | 'gone'): void {
+    if (!this.saved) return;
+    if (how === 'key' && this.keySeen && this.key) {
+      this.savedAtKey = true;
+      return;
+    }
+    this.saved = null;
+    // A window whose early notice had them goes back to the plain wait: one notice cannot be taken back line by line.
+    if (this.windowFromSaved) {
+      this.windowLanded = false;
+      this.endWindow({ t: 'early_discard' });
+    }
+    // Before the key the card keeps what the check still shows; at the key `settled` decides the card.
+    if (this.open()) this.draw();
+    else if (!this.keySeen) this.takeFromCard();
+  }
+
+  /** The shortened lines both sources give now: the saved copy's and, once shown, the check's (the same text where both have a chain). */
+  private lines(): EarlyLine[] {
+    const short = new Map<EarlyChain, string>();
+    for (const l of this.saved ?? []) short.set(l.chain, l.short);
+    const r = this.result;
+    if (this.showing && r?.kind === 'found') {
+      try {
+        for (const l of earlyLines(r.window)) short.set(l.chain, l.short);
+      } catch {
+        // An address that doesn't shorten shows nothing (shownResult refuses those: never reached).
+      }
+    }
+    return EARLY_CHAINS.filter((c) => short.has(c)).map((c) => ({ chain: c, short: short.get(c) as string }));
+  }
+
+  /**
+   * Draws what may show now: the card is offered the lines (it draws them once the window has left), and the window,
+   * while it stays, gets its one early notice. Never a whole address; nothing once the key arrived or the sign-in ended.
+   */
+  private draw(): void {
+    if (!this.chainReached || !this.open()) return;
+    const lines = this.lines();
+    if (this.card) {
+      if (lines.length > 0) {
+        this.cardOffered = true;
+        this.toCard({ lines, ready: false });
+      } else {
+        this.takeFromCard();
+      }
+    }
+    const r = this.showing ? this.result : null;
+    if (this.window && !this.windowLeft && !this.windowTaken && (lines.length > 0 || r)) {
+      const w = this.window.noticeIfRoom(lines.length > 0 || r?.kind === 'found' ? { t: 'early_found', lines } : { t: 'early_new' }, FOUND_RESERVE);
+      if (w) {
+        this.windowTaken = true;
+        this.windowChains = lines.map((l) => l.chain);
+        this.windowFromSaved = this.saved !== null;
+        this.writes.push(w);
+        // Reported only once the lines are really in the window's slot: a write whose every try failed showed nothing.
+        void w.landed.then((ok) => {
+          if (!ok || lines.length === 0 || this.windowEnded) return;
+          this.windowLanded = true;
+          this.reportShown();
+        });
+      }
+    }
+    this.reportShown();
   }
 
   /**
@@ -256,6 +368,8 @@ export class EarlyDisplay {
       return;
     }
     this.window = window;
+    // Step 2 (D992): saved lines that came before this step show now; the check's result after them.
+    this.draw();
     if (this.result !== undefined) void this.show();
   }
 
@@ -274,30 +388,35 @@ export class EarlyDisplay {
    */
   settled(outcome: EarlyOutcome | null): void {
     const r = this.result;
-    const heldOutcome = outcome !== null && (outcome.kind === 'confirmed' || (outcome.kind === 'mismatch' && !outcome.refuse));
-    // D990: the card's lines become the key's own (a held outcome: the line a mismatch showed is replaced), or go.
+    const key = this.key;
+    const held = outcome !== null && (outcome.kind === 'confirmed' || (outcome.kind === 'mismatch' && !outcome.refuse));
+    // The chains whose lines stand at the key: the check's (a held outcome: the line a mismatch showed is replaced) and,
+    // step 2 (D992), the saved copy's (the same path, no refusal). Each becomes the key's own shortened line.
+    const standing = new Set<EarlyChain>();
+    if (held && r?.kind === 'found') for (const a of r.window) standing.add(a.chain);
+    if (this.savedAtKey) for (const l of this.saved ?? []) standing.add(l.chain);
+    let own: EarlyLine[] = [];
+    try {
+      if (key) own = earlyLines(EARLY_CHAINS.filter((c) => standing.has(c)).map((chain) => ({ chain, address: key[chain] })));
+    } catch {
+      own = [];
+    }
+    // D990: the card's lines become the key's own, or go.
     if (this.cardOffered) {
-      const key = this.key;
-      let own: EarlyLine[] | null = null;
-      try {
-        if (heldOutcome && r?.kind === 'found' && key) own = earlyLines(r.window.map((a) => ({ chain: a.chain, address: key[a.chain] })));
-      } catch {
-        own = null;
-      }
-      if (own && own.length > 0) this.toCard({ lines: own, ready: true });
+      if (own.length > 0) this.toCard({ lines: own, ready: true });
       else this.takeFromCard();
     }
-    if (this.windowEnded || !r) {
+    if (this.windowEnded || !this.windowTaken) {
       this.resolveHandled();
       return;
     }
-    const held = outcome !== null && (outcome.kind === 'confirmed' || (outcome.kind === 'mismatch' && !outcome.refuse));
-    if (held && r.kind === 'found' && this.key) {
-      const key = this.key;
-      const own = r.window.map((a) => ({ chain: a.chain, address: key[a.chain] }));
-      if (own.length > 0) this.endWindow({ t: 'early_confirmed', lines: earlyLines(own) });
-      else this.windowEnded = true;
-    } else if (r.kind === 'new' && this.key && outcome?.kind === 'void') {
+    // The window: the key's own lines for the chains its notice had; a notice with no line has nothing to confirm.
+    const ownInWindow = own.filter((l) => this.windowChains.includes(l.chain));
+    if (ownInWindow.length > 0) {
+      this.endWindow({ t: 'early_confirmed', lines: ownInWindow });
+    } else if (held && r?.kind === 'found' && key && this.windowChains.length === 0) {
+      this.windowEnded = true;
+    } else if (r?.kind === 'new' && key && outcome?.kind === 'void') {
       // A first sign-in whose key arrived: "Creating your wallet" stays until the last word.
       this.windowEnded = true;
     } else {
@@ -353,26 +472,9 @@ export class EarlyDisplay {
     if (this.showing || !r || !this.open()) return;
     this.showing = true;
     this.report(() => this.stage(r.kind === 'found' ? 'wallet_found' : 'wallet_new'));
-    // D990: the card gets the same shortened lines (never a whole address); it draws them once the window has left.
-    if (r.kind === 'found' && r.window.length > 0 && this.card) {
-      this.cardOffered = true;
-      this.toCard({ lines: earlyLines(r.window), ready: false });
-    }
-    // The window: shortened lines only (none once it has left).
-    if (this.window && !this.windowLeft) {
-      const w = this.window.noticeIfRoom(r.kind === 'found' ? { t: 'early_found', lines: earlyLines(r.window) } : { t: 'early_new' }, FOUND_RESERVE);
-      if (w) {
-        this.windowTaken = true;
-        this.writes.push(w);
-        // Reported only once the lines are really in the window's slot: a write whose every try failed showed nothing.
-        const lines = r.kind === 'found' && r.window.length > 0;
-        void w.landed.then((ok) => {
-          if (!ok) return;
-          this.windowShown = true;
-          if (lines) this.report(() => this.control?.shownInWindow());
-        });
-      }
-    }
+    // D990: the card gets the shortened lines (never a whole address) and draws them once the window has left; the
+    // window, while it stays, its one early notice (shortened lines only). Step 2 (D992): merged with the saved lines.
+    this.draw();
     // The page: only `sendableAddresses`, only with every page layer on, only while nothing has made them late. A slow
     // read of the app's setting loses to the key, the outcome and the end: it never holds anything back.
     if (r.kind !== 'found' || r.page.length === 0 || !this.page) return;
@@ -408,6 +510,9 @@ export class EarlyDisplay {
     // ("Creating your wallet" stays until the last word). A refusal too: its `stop` can be seconds away (the reports,
     // the revocation), and lines from a record known to be wrong must not stay on screen until then.
     this.endPage('discard');
+    // Step 2 (D992): saved lines never outlive such an end either (the early part ends them first; held here too).
+    this.saved = null;
+    this.savedAtKey = false;
     this.takeFromCard();
     if (r?.kind === 'new' && this.key && o?.kind === 'void') this.windowEnded = true;
     else this.endWindow({ t: 'early_discard' });
@@ -422,6 +527,7 @@ export class EarlyDisplay {
   private takeFromCard(): void {
     if (!this.cardOffered) return;
     this.cardOffered = false;
+    this.cardDrew = false;
     this.report(() => this.card?.lines(null));
   }
 

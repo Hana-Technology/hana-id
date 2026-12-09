@@ -146,7 +146,7 @@ import { type NearView, ckdResultOf } from './near.ts';
 import { readServedOtherApps, windowOtherApps } from './other-apps.ts';
 import { type IndependentViews, PathCheckError, type ViewRead, confirmPath } from '../path-check.ts';
 import { sharedViews } from './early-check.ts';
-import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, startEarlySignin } from './early-signin.ts';
+import { type EarlyObserver, type EarlyOutcome, type EarlySavedCopy, type EarlyWritePlan, type EarlyPage, type EarlySignin, startEarlySignin } from './early-signin.ts';
 import { earlyCloseOn, earlySwitches } from './early-wire.ts';
 import { CARD_TEXT } from './signin-card.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
@@ -178,6 +178,31 @@ export const LEAVE_RESERVE = 3;
  * window's later notices, and a link banner (a security notice) is never dropped for want of an answer.
  */
 export const LEAVE_BANNERS_WAIT_MS = 1_500;
+/**
+ * D990 (2026-12-09, PR 277's review): a timer of that wait that fires this much late ran on a busy page, where the
+ * banners' answer may be waiting in the same queue: one more task is yielded before the slot is settled, so an answer
+ * already there wins. The window still never leaves without the banners' answer.
+ */
+export const LEAVE_TIMER_LATE_MS = 100;
+/** D990: the mark set when the `leave` slot was settled without the banners' answer (how often is measured with it). */
+export const LEAVE_TIMED_OUT_MARK = 'hana-early:leave-timed-out';
+
+/**
+ * Runs `fn` in one more task, without a timer: a page in the background clamps even a 0 ms timer to a second or more,
+ * a message on a MessageChannel is not clamped. Where there is no MessageChannel, a 0 ms timer.
+ */
+export function yieldTask(fn: () => void, timers: Pick<Timers, 'setTimeout'>): void {
+  if (typeof MessageChannel !== 'function') {
+    timers.setTimeout(fn, 0);
+    return;
+  }
+  const channel = new MessageChannel();
+  channel.port1.onmessage = () => {
+    channel.port1.close();
+    fn();
+  };
+  channel.port2.postMessage(null);
+}
 
 /** D347: how the vault watches the login popup's window for a close. */
 export interface PopupWatch {
@@ -394,6 +419,8 @@ export interface LoginContext {
    * runs and no request is made.
    */
   early?: { page: EarlyPage; observer?: EarlyObserver; mark?: (name: string) => void; track?: (work: Promise<unknown>) => void };
+  /** A performance mark of the sign-in itself (D990's `hana-early:leave-timed-out`). None: no mark. */
+  mark?(name: string): void;
   /**
    * Instant sign-in, the partner page's side of the display (early-addresses.ts `EarlyPagePort`): every page layer is
    * checked there at the moment of sending. None: nothing is ever sent to the page.
@@ -401,6 +428,12 @@ export interface LoginContext {
   earlyPort?: EarlyPagePort;
   /** D990: Journear's card in the partner's page, offered the early lines (early-addresses.ts `EarlyCardPort`). */
   earlyCard?: EarlyCardPort;
+  /**
+   * Instant sign-in step 2 (D992): this browser's saved copy of an identity's shortened addresses (saved-lines.ts).
+   * `read` is called only with the identity of a token this sign-in has checked itself, and may reject; `drop` deletes
+   * that identity's entry, best effort. None: nothing is read (the vault writes none either).
+   */
+  savedCopy?: { read(who: IdentityRef): Promise<EarlySavedCopy | null>; drop(who: IdentityRef): void };
 }
 
 /** A link this login made: the method that joined, and when it opens the wallet (now, or after the delay). */
@@ -452,6 +485,11 @@ export interface LoginSuccess {
    * no second provider, a link attached or another identity at `chain`, a moved path, a mismatch.
    */
   earlyWrite: EarlyWritePlan | null;
+  /**
+   * Instant sign-in step 2 (D992): the env's instant sign-in switch was on for this sign-in (its own GET /v1/app
+   * answer), so the vault may save this browser's copy once the sign-in is done. Off: nothing is written.
+   */
+  saveCopy: boolean;
 }
 
 /**
@@ -1259,6 +1297,14 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     return this.ctx.earlyCloseNow?.() ?? earlyCloseOn(app);
   }
 
+  private markLeaveTimedOut(): void {
+    try {
+      this.ctx.mark?.(LEAVE_TIMED_OUT_MARK);
+    } catch {
+      // A page without the User Timing API: no mark.
+    }
+  }
+
   private leaveAtChain(linked: boolean, banners: Promise<LinkBanner[] | null> | null, app: AppConfig): void {
     try {
       const follow = this.follow;
@@ -1268,9 +1314,19 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       if (!slot) return;
       this.leaveSlot = slot;
       this.leaveWrites.push(slot.write);
+      const armedAt = this.ctx.perfNow();
+      const timedOut = (): void => {
+        this.leaveTimer = null;
+        if (this.leaveSlot === slot) this.markLeaveTimedOut();
+        this.settleLeave(null);
+      };
       this.leaveTimer = this.ctx.timers.setTimeout(() => {
         this.leaveTimer = null;
-        this.settleLeave(null);
+        // Fired late (a busy or background page): the banners' answer may already be queued behind this timer. One
+        // more task, then settle; an answer that ran meanwhile has settled the slot, and `timedOut` then does nothing.
+        // The task is a message, not a timer: a background page would hold a 0 ms timer for a second or more.
+        if (this.ctx.perfNow() - armedAt - this.watch.leaveBannersWaitMs >= LEAVE_TIMER_LATE_MS) yieldTask(timedOut, this.ctx.timers);
+        else timedOut();
       }, this.watch.leaveBannersWaitMs);
       void banners.then(
         (b) => this.settleLeave(b),
@@ -1636,7 +1692,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       // D982's one rule: the early result is let through only for this path, with no link and the token's own identity.
       // A throwing early part never fails the sign-in.
       try {
-        instant?.atChain({ path, linked: link !== null, sameIdentity: sameRef(who.ref, signedIn.ref) });
+        // Step 2 (D992): the saved copy under the same rule, and never for a wallet this sign-in read as never opened.
+        instant?.atChain({ path, linked: link !== null, sameIdentity: sameRef(who.ref, signedIn.ref), fresh: this.walletKind === 'new' });
       } catch {
         // Nothing is let through.
       }
@@ -1751,6 +1808,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         }
         return {
           earlyWrite,
+          saveCopy: !!ctx.early && earlySwitches(app).check,
           prk,
           addresses,
           path,
@@ -1798,6 +1856,14 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         each(() => display?.onOutcome?.(o));
         each(() => extra?.onOutcome?.(o));
       },
+      onSavedLines: (lines) => {
+        each(() => display?.onSavedLines?.(lines));
+        each(() => extra?.onSavedLines?.(lines));
+      },
+      onSavedEnd: (how) => {
+        each(() => display?.onSavedEnd?.(how));
+        each(() => extra?.onSavedEnd?.(how));
+      },
     };
   }
 
@@ -1817,6 +1883,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       this.sharedViews = views;
       const pins = ctx.pins;
       const selfKey = identityKeyHex(ctx.config.scopeId, who.ref.provider, who.ref.sub);
+      // Step 2 (D992): this browser's saved copy, of the identity this token was just checked to be, and of no other.
+      const self: IdentityRef = { provider: who.ref.provider, sub: who.ref.sub };
+      const copies = ctx.savedCopy;
       return startEarlySignin(
         {
           envName: ctx.env.name,
@@ -1832,6 +1901,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           pinnedRoot: () => (pins ? readPin(pins, selfKey) : Promise.resolve(null)),
           signal: this.abortCtl.signal,
           page: switches.page,
+          saved: copies ? { read: () => copies.read(self), drop: () => copies.drop(self) } : null,
         },
         { api: ctx.api, page: host.page, observer: this.earlyObserver(host.observer), ...(host.mark ? { mark: host.mark } : {}), ...(host.track ? { track: host.track } : {}), defer: (fn) => void ctx.timers.setTimeout(fn, 0) },
       );

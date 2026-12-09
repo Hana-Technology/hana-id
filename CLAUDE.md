@@ -36,3 +36,6 @@ Plan doc: an internal planning document (not in this repository).
 - TS: `pnpm install`, `pnpm -r test`, `pnpm -r typecheck`
 - API dev: `pnpm --filter @hana-id/api gen <env> [--dev-vars]`, then `pnpm --filter @hana-id/api dev`
 - Deploy an env (testnet, by a person): `pnpm deploy:prepare <env>`, `pnpm deploy:migrate <env>` if it lists database changes, then `pnpm deploy:env <env>` (docs/operations.md "Simpler deploy")
+- Upgrade the contract on a sandbox env (testnet, by people): `pnpm contract:prepare <env>`, then the steps it prints
+  (`contract:propose`, `contract:approve` once per approving person, `contract:execute`, `contract:verify`; docs/operations.md
+  "Upgrading the contract")

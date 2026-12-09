@@ -54,3 +54,12 @@ export const vaultShareKey = (envName: string, appId: string, shareIdHex: string
  */
 export const statusIpKey = (envName: string, ipSubject: string): string => `${envName}:vault-status-ip:${ipSubject}`;
 export const statusShareKey = (envName: string, appId: string, shareIdHex: string): string => `${envName}:vault-status-share:${appId}:${shareIdHex}`;
+
+/**
+ * Keys of POST /v1/vault/share-revoked's windows (D996), in the share-status bindings (the same ceilings, counted
+ * apart: a minute's status reads never use up this question's budget, nor it theirs). The vault asks it once per
+ * session that ran out, so both ceilings are far above honest use; they bound the signature checks and D1 reads a
+ * flood can cause.
+ */
+export const revokedIpKey = (envName: string, ipSubject: string): string => `${envName}:vault-revoked-ip:${ipSubject}`;
+export const revokedShareLimitKey = (envName: string, appId: string, shareIdHex: string): string => `${envName}:vault-revoked-share:${appId}:${shareIdHex}`;

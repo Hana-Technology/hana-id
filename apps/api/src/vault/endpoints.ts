@@ -20,6 +20,7 @@ import { NO_SHARE_ID, SHARE_ID_BYTES, type ShareAction, actionPayload, createSha
 import { isTestApp } from '../origins.ts';
 import { beginUsage, finishUsageOnThrow } from '../usage/event.ts';
 import { parentOriginAllowed } from './origins.ts';
+import { revokedShareKey } from './revoked-shares.ts';
 import { effectiveSettings, getSettingsRow } from './settings.ts';
 import { type ShareRow, type ShareUpdate, advanceShare, capExpiry, getShare, insertShare, markRevoked, revokeAllFrom } from './shares.ts';
 
@@ -339,6 +340,8 @@ async function createShare(env: Env, ctx: Ctx, app: App, parentOrigin: string, b
       idleUntil,
       absExpiresAt,
       deviceLabel: req.deviceLabel,
+      // D996: what an explicit revoke of this share will leave behind once its row is pruned.
+      revokedKey: await revokedShareKey(env, app.id, shareId, req.sessionPk),
     });
     lap(ctx, 'insert');
     if (!created) return reject(ctx, 409, 'share_exists', 'This session key already has a share');

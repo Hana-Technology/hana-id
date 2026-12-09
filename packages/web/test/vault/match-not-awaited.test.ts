@@ -567,6 +567,28 @@ describe('everyone else waits for google-match exactly as before', () => {
     expect(await reads({})).toBe(await reads({ lateMatch: false }));
   });
 
+  it('every read counted, with instant sign-in off: a sign-in that went ahead makes the two `get_identity` more and nothing else; one that asked and then waited makes one `get_account` more as well (the banners read begun at the token is not used after a wait)', { retry: 0 }, async () => {
+    const count = async (fresh: boolean, app: Record<string, unknown>) => {
+      // `fresh`: a first-time Google user: both providers say no wallet, so the sign-in waits for the match as before.
+      const b = browser({ fresh, app });
+      const marks: string[] = [];
+      const t = await tab(b, { marks });
+      const { pending } = await start(t);
+      expect((await pending).error).toBeUndefined();
+      await persisted(t);
+      await until(() => session(t)?.sealedEmail === SEALED, 'the sealed address');
+      await sleepReal(30);
+      expect(marks.includes(LATE_MATCH_MARKS.ahead)).toBe(!fresh && app.lateMatch !== false);
+      expect(b.backend.matchCalls.map((c) => c.link)).toEqual([app.lateMatch === false || fresh]);
+      return { account: accountReads(b), identity: identityReads(b, G), total: b.backend.rpcCalls.length };
+    };
+    for (const fresh of [false, true]) {
+      const off = await count(fresh, { lateMatch: false });
+      const on = await count(fresh, {});
+      expect({ account: on.account - off.account, identity: on.identity - off.identity, total: on.total - off.total }, fresh ? 'waited' : 'ahead').toEqual({ account: fresh ? 1 : 0, identity: 2, total: fresh ? 3 : 2 });
+    }
+  });
+
   it('N3: a provider that answers after the wait ended changes nothing for that sign-in (never switched mid-flight)', { retry: 0 }, async () => {
     const b = browser();
     // The second provider's read of the identity is held; the grace (kept on the test's clock) then runs out.
@@ -822,6 +844,95 @@ describe('the late answer', () => {
     await until(() => !session(t)?.emailArriving, 'the attach');
     await sleepReal(60);
     expect(((await store.get(id)) as { sealedEmail?: string }).sealedEmail).toBeUndefined();
+  });
+
+  // Another tab of the app that takes the session up from its record before the address is saved (PR 279's review).
+  type Held = { identity: { token: string } | null; store: { get(key: string): Promise<unknown> }; takeRecordedEmail(held: { sealedEmail: string | null }, sessionPk: Uint8Array): Promise<void>; session: (Session & { sessionPk: Uint8Array }) | null };
+  const inner = (t: Tab) => t.vault as unknown as Held;
+
+  it('another tab unlocked before the address was saved: the tab that signed in never takes that tab’s token while its own address is on its way; its first token waits and carries it', { retry: 0 }, async () => {
+    const { b, t, pending, match } = await ahead(() => ({ decision: 'case_b', googleHosted: true, linkable: true, sealedEmail: SEALED }), { hold: true });
+    expect((await pending).error).toBeUndefined();
+    await persisted(t);
+    const u = await tab(b);
+    await until(() => session(u) !== null, 'the unlock');
+    expect(session(u)?.sealedEmail).toBeFalsy();
+    // The second tab mints at once: its session has no address and knows of none on its way.
+    const other = await u.request('hana_identityToken');
+    expect(other.error).toBeUndefined();
+    expect(mintBodies(b).map((m) => m.sealedEmail ?? null)).toEqual([null]);
+    await sleepReal(30);
+    // Its token was broadcast; the tab whose address is arriving did not cache it.
+    expect(inner(t).identity).toBeNull();
+    const minted = t.request('hana_identityToken');
+    let settled = false;
+    void minted.then(() => (settled = true));
+    await sleepReal(40);
+    expect(settled).toBe(false);
+    match!.release();
+    expect((await minted).error).toBeUndefined();
+    expect(mintBodies(b).map((m) => m.sealedEmail ?? null)).toEqual([null, SEALED]);
+  });
+
+  it('another tab unlocked before the address was saved: it takes the address from the session’s record at its next token (and for the sharing sheet), without a reload', { retry: 0 }, async () => {
+    const { b, t, pending, match } = await ahead(() => ({ decision: 'case_b', googleHosted: true, linkable: true, sealedEmail: SEALED }), { hold: true });
+    expect((await pending).error).toBeUndefined();
+    await persisted(t);
+    const u = await tab(b);
+    await until(() => session(u) !== null, 'the unlock');
+    const v = await tab(b);
+    await until(() => session(v) !== null, 'the third tab’s unlock');
+    expect(session(u)?.sealedEmail).toBeFalsy();
+    match!.release();
+    await until(() => session(t)?.sealedEmail === SEALED, 'the address');
+    await until(() => !session(t)?.emailArriving, 'the attach');
+    await sleepReal(40);
+    expect((await recordOf(b, t))?.sealedEmail).toBe(SEALED);
+    expect(session(u)?.sealedEmail).toBeFalsy();
+    expect((await u.request('hana_identityToken')).error).toBeUndefined();
+    expect(mintBodies(b).map((m) => m.sealedEmail ?? null)).toEqual([SEALED]);
+    expect(session(u)?.sealedEmail).toBe(SEALED);
+    // The sharing sheet in a third tab reads it likewise.
+    const STATE = '/v1/identity/email-consent/state';
+    b.backend.overrides.set(STATE, () => new Response(JSON.stringify({ setting: 'off', state: 'not_asked', requestId: 'rq' }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    expect((await v.request('hana_requestEmailSharing')).error).toMatchObject({ code: 'email_sharing_unavailable', data: { reason: 'off' } });
+    expect(b.backend.calls.filter((c) => c.path === STATE).map((c) => (c.body as { sealedEmail?: string }).sealedEmail)).toEqual([SEALED]);
+  });
+
+  it('the record’s address is taken only by its own session, and only when the session has none; a failed read changes nothing', { retry: 0 }, async () => {
+    const OTHER = `se1.${'C'.repeat(60)}`;
+    const b = browser({ sealed: null });
+    const t = await tab(b);
+    expect((await (await start(t)).pending).error).toBeUndefined();
+    await persisted(t);
+    const store = await openRecordStore(b.idb);
+    const id = (t.vault as unknown as { recordId: string }).recordId;
+    const mine = (await store.get(id)) as { sessionPk: Uint8Array; sealedEmail?: string };
+    const s = inner(t).session!;
+    expect(s.sealedEmail).toBeFalsy();
+    // A read that fails: nothing taken, nothing thrown.
+    await store.put(id, { ...mine, sealedEmail: OTHER } as never);
+    const own = inner(t).store;
+    const get = own.get;
+    own.get = () => Promise.reject(new Error('the read failed'));
+    await inner(t).takeRecordedEmail(s, s.sessionPk);
+    own.get = get;
+    expect(s.sealedEmail).toBeFalsy();
+    // Another session's record, with an address: never taken.
+    await store.put(id, { ...mine, sessionPk: mine.sessionPk.map((x) => x ^ 0xff), sealedEmail: OTHER } as never);
+    await inner(t).takeRecordedEmail(s, s.sessionPk);
+    expect(s.sealedEmail).toBeFalsy();
+    // Not for a session object that is no longer this tab's.
+    await store.put(id, { ...mine, sealedEmail: OTHER } as never);
+    const gone = { sealedEmail: null as string | null };
+    await inner(t).takeRecordedEmail(gone, s.sessionPk);
+    expect(gone.sealedEmail).toBeNull();
+    // Its own record's: taken; one it already has is kept.
+    await inner(t).takeRecordedEmail(s, s.sessionPk);
+    expect(s.sealedEmail).toBe(OTHER);
+    await store.put(id, { ...mine, sealedEmail: SEALED } as never);
+    await inner(t).takeRecordedEmail(s, s.sessionPk);
+    expect(s.sealedEmail).toBe(OTHER);
   });
 
   it('a failed match (the issuer unreachable): the sign-in is untouched; the identity token is minted without an address and never hangs', { retry: 0 }, async () => {
@@ -1419,6 +1530,25 @@ describe('with instant sign-in on (N4): the reads are shared, never the judgemen
     const on = await count({});
     expect(off.second).toBeGreaterThan(0);
     expect(on).toEqual(off);
+  });
+
+  it('every read counted: a sign-in that went ahead makes none more; one that asked and then waited makes one `get_account` more (the banners read begun at the token is not used after a wait)', { retry: 0 }, async () => {
+    const count = async (fresh: boolean, app: Record<string, unknown>) => {
+      const b = browser({ fresh, app: { ...BOTH, ...app } });
+      const t = await tab(b);
+      const { pending } = await start(t);
+      expect((await pending).error).toBeUndefined();
+      await persisted(t);
+      await until(() => session(t)?.sealedEmail === SEALED, 'the sealed address');
+      await sleepReal(30);
+      expect(b.backend.matchCalls.map((c) => c.link)).toEqual([app.lateMatch === false || fresh]);
+      return { account: accountReads(b), identity: identityReads(b, G), total: b.backend.rpcCalls.length };
+    };
+    for (const fresh of [false, true]) {
+      const off = await count(fresh, { lateMatch: false });
+      const on = await count(fresh, {});
+      expect({ account: on.account - off.account, identity: on.identity - off.identity, total: on.total - off.total }, fresh ? 'waited' : 'ahead').toEqual({ account: fresh ? 1 : 0, identity: 0, total: fresh ? 1 : 0 });
+    }
   });
 
   it('an early check that ends early (its lookup refused) takes nothing from the sign-in: it still goes ahead', { retry: 0 }, async () => {

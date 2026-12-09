@@ -3892,6 +3892,21 @@ export class Vault {
       .catch(() => undefined);
   }
 
+  /**
+   * D995: an address saved in the session's own record after this tab took the session up. A second tab that unlocks
+   * while the tab that signed in still waits for its email match gets a record with no address; the address is written
+   * into the record moments later (attachSealedEmail), and this tab takes it from there before it next needs one (an
+   * identity token's mint, the sharing sheet). Only this very session's record (`sessionPk`), only when the session has
+   * none; a read that fails changes nothing.
+   */
+  private async takeRecordedEmail(held: { sealedEmail: string | null }, sessionPk: Uint8Array): Promise<void> {
+    if (held.sealedEmail || !this.store) return;
+    const r = await this.readRecord().catch(() => null);
+    if (r === null || r === 'invalid' || !r.sealedEmail || !bytesEqual(r.sessionPk, sessionPk)) return;
+    if (held.sealedEmail || (this.session ?? this.dormant) !== held) return;
+    held.sealedEmail = r.sealedEmail;
+  }
+
   private shareRequest(blob: string, state: 'not_asked' | 'declined' | 'granted', signer: ConsentSigner, ownGoogleClient: boolean) {
     return {
       pk: this.config.publishableKey,
@@ -3957,6 +3972,7 @@ export class Vault {
       if (t.held === this.session) await this.persisted(this.session);
       // D995: a sign-in that went ahead of its email match: the address is on its way (bounded; never rejects).
       if (t.held === this.session) await this.session.emailArriving;
+      await this.takeRecordedEmail(t.held, t.sessionPk);
       const blob = t.held.sealedEmail;
       let st;
       try {
@@ -4033,6 +4049,9 @@ export class Vault {
   private adoptBroadcastIdentity(m: Extract<VaultBroadcast, { t: 'identity' }>): void {
     const s = this.session ?? this.dormant;
     if (!s || !bytesEqual(s.sessionPk, m.sessionPk)) return;
+    // D995: this tab's address is still on its way, so a token another tab minted meanwhile (it unlocked from the
+    // record, which has no address yet) cannot carry it: not cached here, so this tab's own first token waits and does.
+    if (this.session?.emailArriving) return;
     const c = this.identity;
     if (c && bytesEqual(c.sessionPk, m.sessionPk) && c.iatMs >= m.iatMs) return;
     this.identity = { sessionPk: Uint8Array.from(m.sessionPk), token: m.identityToken, iatMs: m.iatMs, expiresAtMs: m.expiresAtMs };
@@ -4061,6 +4080,8 @@ export class Vault {
       const cached = await this.checkedCachedIdentity(t, maxAgeMs);
       if (cached === 'ended') return none;
       if (cached) return cached;
+      const held = t.live ?? t.dormant;
+      if (held) await this.takeRecordedEmail(held, t.sessionPk);
       return this.mintIdentity(t);
     });
   }

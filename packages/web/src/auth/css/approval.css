@@ -281,7 +281,7 @@ dl.id-rows dd + dt {
 }
 
 :is(.request, div.consent) dl.jp-kv:not(:empty) + dl.jp-kv,
-:is(.request, div.consent) :is(.jp-alert, div.summary-quote, div.partner-label, section.moves, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details) + dl.jp-kv,
+:is(.request, div.consent) :is(.jp-alert, div.summary-quote, div.partner-label, section.moves, div.preview-slot, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details) + dl.jp-kv,
 :is(.request, div.consent) :not(.details-body) > dl.jp-kv:first-child {
   border-top: 0;
   padding-top: 0;
@@ -292,7 +292,7 @@ dl.id-rows dd + dt {
   padding-bottom: 0;
 }
 
-:is(.request, div.consent) dl.jp-kv:has(+ :is(.jp-alert, div.summary-quote, div.partner-label, section.moves, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details)) {
+:is(.request, div.consent) dl.jp-kv:has(+ :is(.jp-alert, div.summary-quote, div.partner-label, section.moves, div.preview-slot, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details)) {
   border-bottom: 0;
   padding-bottom: 0;
 }
@@ -308,7 +308,7 @@ dl.id-rows dd + dt {
 }
 
 :is(.request, div.consent)
-  :is(dl.jp-kv:not(:empty), .jp-alert, div.summary-quote, div.partner-label, section.moves, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details)
+  :is(dl.jp-kv:not(:empty), .jp-alert, div.summary-quote, div.partner-label, section.moves, div.preview-slot, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details)
   + :is(.ops, .contracts) > li:first-child:not(.takeover-op) {
   border-top: 0;
   padding-top: 0;
@@ -927,6 +927,103 @@ section.moves h3.group-title {
   border-top: 0;
   border-bottom: 0;
   padding: 0;
+}
+
+/* ---- D976 phase 2: the test run's slot (an estimate, never mixed into the exact card) ----
+   One box after the exact card. It keeps the loading line's height from the first frame, so the card's arrival only
+   grows the slot: nothing above it moves. The card looks like the exact one but dashed and on the subtle background,
+   with its "Estimate" tag, so it can't be taken for it. Its warnings are the system's alerts, inside it, at its top.
+   It is set a little tighter than the exact card (rows 4px apart, 8px above and below), so that with the most
+   arriving rows it shows (2 and the "more arriving" line) the window's facts below it stay on the popup's first
+   screen (PR 265's re-check; the e2e spec measures it at 420×680). */
+div.preview-slot {
+  min-width: 0;
+  min-height: calc(var(--jp-text-sm) * 1.5);
+}
+
+div.preview-slot[data-state='none'] {
+  display: none;
+}
+
+div.preview-slot p.preview-status {
+  margin: 0;
+  font-size: var(--jp-text-sm);
+}
+
+section.preview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--jp-space-2) var(--jp-space-3);
+  border: 1px dashed var(--jp-border-strong);
+  border-radius: var(--jp-radius-md);
+  background: var(--jp-bg-subtle);
+  min-width: 0;
+}
+
+section.preview-card .preview-head {
+  display: flex;
+  align-items: center;
+  gap: var(--jp-space-2);
+}
+
+section.preview-card h3.preview-title {
+  margin: 0;
+  font-size: var(--jp-text-md);
+  font-weight: var(--jp-weight-semibold);
+}
+
+section.preview-card p.preview-intro,
+section.preview-card p.preview-nothing,
+section.preview-card p.preview-more-line {
+  margin: 0;
+  font-size: var(--jp-text-sm);
+}
+
+section.preview-card > .group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jp-space-1);
+  padding-top: var(--jp-space-1);
+  border-top: 1px solid var(--jp-border);
+  min-width: 0;
+}
+
+section.preview-card h4.group-title {
+  margin: 0;
+  font-size: var(--jp-text-xs);
+  font-weight: var(--jp-weight-semibold);
+  letter-spacing: var(--jp-tracking-caps);
+  text-transform: uppercase;
+  color: var(--jp-fg-muted);
+}
+
+/* An unlisted token's contract, under its row (outflows in view; every inflow in the fold): no rules of its own (the
+   card's edge and its groups' lines divide). */
+.request section.preview-card dl.jp-kv.preview-token {
+  border-top: 0;
+  border-bottom: 0;
+  padding: 0;
+}
+
+section.preview-card .jp-alert {
+  margin: 0;
+}
+
+/* In the fold: the failing program's own words, set apart as theirs. */
+div.preview-fold:empty {
+  display: none;
+}
+
+div.preview-fold p.preview-reason {
+  font-size: var(--jp-text-sm);
+  overflow-wrap: anywhere;
+}
+
+/* Every inflow again, each unlisted one with its contract (review L2 of PR 265 and its re-check): their own estimate
+   card, apart from what comes before it. */
+div.preview-fold section.preview-card.preview-more {
+  margin-top: var(--jp-space-3);
 }
 
 /* ---- D974: in the fold, why Journear can't check it, and a listed token's contract ---- */

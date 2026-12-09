@@ -1,6 +1,6 @@
 # hana-signer contract interface (batch A, A.2, B, governance and email login)
 
-Last verified against code: 2026-12-08 (branch `feat/instant-signin-contract`, from `feat/instant-signin-core` @ `8422f596`, merged with `next` @ `2833caf6` (piece 1 merged, vectors `ed33f841…` with the all-zero refused writes), not merged, not deployed: layout v5 with wallet fingerprints (instant sign-in option B, D982 piece 2; after PR 244's review: events after the storage charge, failed receipts' logs, the all-zero entry refused; D987: small-order and non-canonical session and updater keys refused, code hash `7VG1jN2v…`): `record_wallet_fingerprints`, `get_wallet_fingerprints`, `get_session_opened`, the write payload, events 1.4.0, `migrate` v4 → v5, gas, storage and size measured in the sandbox, [Changed in the wallet fingerprint upgrade](#changed-in-the-wallet-fingerprint-upgrade-v5-d982); no path, key or address changed); 2026-12-08 (branch `docs/deploy-record-20261208`, from `next` @ `1cd702c0`, docs only, not merged: sandbox-dev's code hash `2Vv9ihza…` since that day's governed upgrade (the toolchain step and D969), in the overview, "Gas and size after the toolchain step" and the v4 section; no method, layout or path changed); 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, not merged, not deployed: `derive_key`'s and `create_session_and_derive`'s new refusal `BLS key is the identity point`, the security note "The app key is never the identity", its gas in "Gas and size after the toolchain step", D969; no method, argument, layout, path or state changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
+Last verified against code: 2026-12-09 (branch `fix/verify-test-timeout`, from `next` @ `c3d8ebae`, docs only here, not merged: v5 deployed to sandbox-dev that day (the overview and "Changed in the wallet fingerprint upgrade": proposal #20, the `execute_upgrade` transaction, code hash `7VG1jN2v…` and `state_version` 5 read from public testnet RPC views, the relayer keys' transaction); a note under the v5 paragraph that each layout number names one layout, v5 is wallet fingerprints, and the parked, local, unpushed `feat/second-signer-s1` (also "v5"; its D565 and D630–D639 live only there) must become v6 before it merges); 2026-12-08 (branch `feat/instant-signin-contract`, from `feat/instant-signin-core` @ `8422f596`, merged with `next` @ `2833caf6` (piece 1 merged, vectors `ed33f841…` with the all-zero refused writes), not merged, not deployed: layout v5 with wallet fingerprints (instant sign-in option B, D982 piece 2; after PR 244's review: events after the storage charge, failed receipts' logs, the all-zero entry refused; D987: small-order and non-canonical session and updater keys refused, code hash `7VG1jN2v…`): `record_wallet_fingerprints`, `get_wallet_fingerprints`, `get_session_opened`, the write payload, events 1.4.0, `migrate` v4 → v5, gas, storage and size measured in the sandbox, [Changed in the wallet fingerprint upgrade](#changed-in-the-wallet-fingerprint-upgrade-v5-d982); no path, key or address changed); 2026-12-08 (branch `docs/deploy-record-20261208`, from `next` @ `1cd702c0`, docs only, not merged: sandbox-dev's code hash `2Vv9ihza…` since that day's governed upgrade (the toolchain step and D969), in the overview, "Gas and size after the toolchain step" and the v4 section; no method, layout or path changed); 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, not merged, not deployed: `derive_key`'s and `create_session_and_derive`'s new refusal `BLS key is the identity point`, the security note "The app key is never the identity", its gas in "Gas and size after the toolchain step", D969; no method, argument, layout, path or state changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
 of the email login calls", D155); 2026-11-02 (branch `feat/batch-c-6`: the security note on unregistered clients names the
 console sink scope; the owner-action nonce is now also recomputed by the API's precheck, against the contract's
 `test_fixture.json`); 2026-11-02 (branch `docs/consistency-pass`: the conventions' gas note points at the
@@ -23,10 +23,12 @@ to layout v3 in place; no existing byte layout, path or derivation changed, and 
 exactly the path it opened before, so **no address changes** (see [Changed in the email login
 batch](#changed-in-the-email-login-batch-v3)). The exit client batch (H6, D468, D480–D494) adds Hana Home's permanent
 exit clients and migrates state to layout v4 in place, again with **no address changes** (see [Changed in the exit client
-batch](#changed-in-the-exit-client-batch-v4-h6)). sandbox-dev (testnet) runs v4 since 2026-11-09, with the Google and
-email exit clients in force; nothing is on mainnet. Its code hash was `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`
-until 2026-12-08, and since then is `2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3`: the toolchain step and the
-identity-key refusal (D969), one governed upgrade, `state_version` still 4 (`operations.md` "What sandbox-dev runs").
+batch](#changed-in-the-exit-client-batch-v4-h6)). sandbox-dev (testnet) ran v4 from 2026-11-09 to 2026-12-09, with
+the Google and email exit clients in force, and **runs v5 since 2026-12-09** (below); nothing is on mainnet. Its code
+hash was `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh` until 2026-12-08, then `2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3`
+(the toolchain step and the identity-key refusal, D969, one governed upgrade, `state_version` still 4) until
+2026-12-09, and since then is `7VG1jN2vFCGijaaZVqEfRihXRRikDSRQW9aGTqWEjnSU` (v5, `state_version` 5; `operations.md`
+"What sandbox-dev runs").
 The toolchain step (2026-12-04, PR 197; deployed to sandbox-dev 2026-12-08) builds the same v4 source
 with near-sdk 5.30.2 and Rust 1.95.0 (from 5.24.0 and 1.85.1): no method, event, state layout, byte layout, path or
 derivation changed, so **no address changes**; the sandbox test
@@ -39,12 +41,24 @@ the public key, expected 32 got N`). A `PublicKey` argument reaches the contract
 updater key ever stored, the old build could not read the state, so a rollback to it would fail and change nothing.
 Whether to accept ed25519 keys only is left to the passkey contract change (`passkey-spec.md` "To confirm").
 The way back on sandbox-dev is another governed upgrade, of the old build over the new one (the same sandbox test runs it).
-Layout v5 (built 2026-12-08, **not deployed**; instant sign-in option B, D982 piece 2) adds wallet fingerprints: a
+Layout v5 (built 2026-12-08; **on sandbox-dev since 2026-12-09**, code hash `7VG1jN2v…`; instant sign-in option B,
+D982 piece 2) adds wallet fingerprints: a
 session on a wallet's path records, once per chain, a 32-byte salted hash of the wallet's address
 (`record_wallet_fingerprints`, `get_wallet_fingerprints`), and the view `get_session_opened`. It migrates v4 state in
 place, adding only an empty map; **no path, key or address changes** ([Changed in the wallet fingerprint
-upgrade](#changed-in-the-wallet-fingerprint-upgrade-v5-d982)). It needs a governed upgrade by a person
+upgrade](#changed-in-the-wallet-fingerprint-upgrade-v5-d982)). It is a governed upgrade by a person
 (`operations.md` "Upgrading the signer to v5").
+
+**Layout numbers: one number, one layout.** v3 is email login, v4 the exit client, v5 wallet fingerprints (on
+sandbox-dev since 2026-12-09). The parked branch `feat/second-signer-s1` (the governed signer-policy change) is a
+local branch, not pushed; its decisions, D565 and D630–D639, are on that branch only, not in this repository's
+`decisions.md`. It was written on 2026-11-10 against v4 and also calls its layout v5, events `1.4.0` and
+`STATE_VERSION = 5`. It must not
+merge as it is: `migrate` checks the number, so two layouts under one number leave only the byte length to tell them
+apart, and that branch has no step from this v5. Before it merges it becomes v6: `pending_signer_policy` appended
+after `wallet_fingerprints`, a `migrate` that reads a copy of this exact v5 struct and keeps the v4 → v5 step, events
+`1.5.0`, and its tests, fixtures and docs renumbered with it. Any later layout takes the next free number, and its
+`migrate` reads the layout before it.
 
 Conventions:
 
@@ -1706,8 +1720,14 @@ proposals, with the findings to show (`docs/operations.md` "Governance status fo
 ## Changed in the wallet fingerprint upgrade (v5, D982)
 
 Layout v5, migrated **in place** by `migrate` (`execute_upgrade`); built 2026-12-08 on branch
-`feat/instant-signin-contract`, **not deployed** (it needs its own governed upgrade, decision 10 of
-`instant-signin-spec.md`; `operations.md` "Upgrading the signer to v5"). **No existing byte layout, nonce, signed
+`feat/instant-signin-contract`, a governed upgrade of its own (decision 10 of `instant-signin-spec.md`;
+`operations.md` "Upgrading the signer to v5"). **Deployed to sandbox-dev on 2026-12-09** by the Tech Lead: the
+council's proposal #20 (made by member `a`, approved by `a` and `b`), `execute_upgrade` transaction
+`AN2B8efYHz5YU6b588enrQWWFRmPujTPmk79XgDmtSqt`, code hash `7VG1jN2vFCGijaaZVqEfRihXRRikDSRQW9aGTqWEjnSU` (626,599
+bytes, `cargo near build non-reproducible-wasm --no-abi`, the hash below), `state_migrated {4, 5}`. Read from public
+testnet RPC views that day: the code hash and size, `state_version` 5, `pending_upgrade` null. The session pool's
+three relayer keys were re-added the same day to include `record_wallet_fingerprints` (transaction
+`4NjQbmpL2zhX5Gxobg6gWAK2v517EswzdY2HLfGTAWx7`). Not on mainnet. **No existing byte layout, nonce, signed
 message, CKD request or path changed**, and no method's arguments or answer: a sign-in transaction is byte for byte
 v4's. In detail:
 

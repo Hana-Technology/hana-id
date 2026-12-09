@@ -49,6 +49,11 @@ export function portsFrom(base: number) {
     liveVault: base + 11,
     auth: base + 20,
     liveAuth: base + 21,
+    /**
+     * The auth pages of the preview env (PREVIEW_ENV, D976 phase 2): the e2e env with the EVM transaction preview
+     * switched on, so the approval window's preview has a build of its own and every other spec keeps the switch off.
+     */
+    previewAuth: base + 22,
     api: base + 30,
     liveApi: base + 31,
     /** The email issuer (apps/email-issuer's Worker), on its own origin as on sandbox-dev (D230). */

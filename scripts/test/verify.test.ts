@@ -709,7 +709,7 @@ describe("the Playwright stacks' ports (D942)", () => {
     // Another run's stack on an overlapping base (here 4910 … 4960): an error at once, naming the ports and the way out.
     const other = new Set(V.STACK_PORT_OFFSETS.map((o) => 4910 + o));
     const err = await V.checkLanePorts(lanes, { isListening: async (p) => other.has(p), health: async () => false });
-    expect(err).toMatch(/firefox's stack \(base 4890 … 4940\): ports 4910, 4911, 4920, 4921, 4930, 4931, 4940 in use/u);
+    expect(err).toMatch(/firefox's stack \(base 4890 … 4940\): ports 4910, 4911, 4912, 4920, 4921, 4930, 4931, 4932, 4940 in use/u);
     expect(err).toMatch(/webkit's stack \(base 4950 … 5000\): ports 4950, 4951, 4952, 4953, 4960/u);
     expect(err).toContain('4830 … 5000');
     expect(err).toContain(`at least ${V.PORT_BASE_SPACING.full} apart`);
@@ -1066,27 +1066,28 @@ describe('changed files', () => {
     if (dir) rmSync(dir, { recursive: true, force: true });
     dir = '';
   });
-  const git = (...args: string[]) => {
-    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' });
+  const git = (args: string[], input?: string) => {
+    const r = spawnSync('git', args, { cwd: dir, input, encoding: 'utf8' });
     expect(r.status, r.stderr).toBe(0);
     return r.stdout.trim();
   };
+  /** One fast-import commit: `ref` gets a commit adding `file` (content "1\n") on top of mark `from`. */
+  const commit = (ref: string, mark: number, file: string, from?: number) =>
+    [`commit ${ref}`, `mark :${mark}`, 'committer t <t@example.test> 0 +0000', `data ${file.length}`, file, ...(from ? [`from :${from}`] : []), `M 100644 :1 ${file}`, ''].join('\n');
 
   it('from the merge base with the base ref, with the working tree and untracked files; everything without a base', () => {
+    // The history is written by one fast-import, not ten init/add/commit/checkout calls: each git process can cost a
+    // few hundred ms on a busy machine, and those ten plus changedFiles' five ran this test past vitest's 5 s.
     dir = mkdtempSync(join(tmpdir(), 'hana-verify-diff-'));
-    git('init', '-q', '-b', 'develop');
-    writeFileSync(join(dir, 'a.md'), '1\n');
-    git('add', '-A');
-    git('commit', '-q', '-m', 'a');
-    git('checkout', '-q', '-b', 'feat');
-    writeFileSync(join(dir, 'b.ts'), '1\n');
-    git('add', '-A');
-    git('commit', '-q', '-m', 'b');
-    git('checkout', '-q', 'develop');
-    writeFileSync(join(dir, 'later.ts'), '1\n'); // develop moved on: not part of the branch's change
-    git('add', '-A');
-    git('commit', '-q', '-m', 'later');
-    git('checkout', '-q', 'feat');
+    git(['init', '-q', '-b', 'feat']);
+    git(['fast-import', '--quiet'], [
+      'blob\nmark :1\ndata 2\n1\n',
+      commit('refs/heads/develop', 2, 'a.md'),
+      commit('refs/heads/feat', 3, 'b.ts', 2),
+      commit('refs/heads/develop', 4, 'later.ts', 2), // develop moved on: not part of the branch's change
+    ].join('\n'));
+    git(['reset', '-q', '--hard']); // HEAD is feat: a.md and b.ts checked out
+    expect(git(['ls-tree', '-r', '--name-only', 'develop']).split('\n')).toEqual(['a.md', 'later.ts']);
     writeFileSync(join(dir, 'a.md'), '2\n');
     writeFileSync(join(dir, 'new.ts'), '1\n');
     expect(V.changedFiles('develop', dir).files).toEqual(['a.md', 'b.ts', 'new.ts']);

@@ -1,0 +1,219 @@
+// The EVM transaction preview on the approval window (D976 phase 2): when to try a request out, the run with its 8 s
+// limit, what the slot shows, and the re-check when Approve is pressed (decision 5 of D976). The approval page
+// (approve-page.ts) makes one of these per request it shows, and only when the build has the switch on
+// (`env.evmPreview`, manifest `evm.preview`): with the switch off nothing here runs, nothing is fetched and the window
+// has no slot.
+//
+// What it never does: hold Approve while the run is out (a slow or broken provider never blocks a user), change
+// anything outside its slot, or touch what is signed or its digest. It tells the page when the slot gained something
+// to read (rows or a warning): the page then restarts the Approve guard, so a click carried across the change never
+// approves. Turning the loading line into the quiet "couldn't" line restarts nothing: it adds nothing to read.
+import type { DecodedApproval } from '@hana-id/core/decode';
+import type { ApprovalSummary } from '@hana-id/core/decode';
+import { type PreviewRun, type PreviewSource, type PreviewView, fetchTransport, previewSource, previewView, previewWanted } from '@hana-id/core/evm-preview';
+import { evmChainInfo } from '@hana-id/core';
+import type { HanaEnv } from '../../hana-env.ts';
+import type { Dom } from '../dom.ts';
+import { type PreviewSlot, isUnavailableView, previewSlot } from './render-preview.ts';
+
+/** The whole run's limit when the window opens: after it the run is abandoned and the quiet line shows. */
+export const PREVIEW_TIMEOUT_MS = 8_000;
+/** Approve's re-check waits at most this long; if it can't finish, the press goes through (decision 5). */
+export const RECHECK_TIMEOUT_MS = 3_000;
+/** Approve re-checks only when the result on show is older than this. */
+export const RECHECK_AFTER_MS = 10_000;
+
+export type PreviewFetch = (url: string, init: RequestInit) => Promise<Response>;
+
+/**
+ * The source for `chainId` from the build's providers: the two of `env.evmPreview` for that chain, over `fetchImpl`
+ * (no credentials, no referrer, no cache: core's `fetchTransport`). Null when the chain has none, or the build's URLs
+ * aren't ones the engine accepts (the build refuses those, packages/web scripts/gen-envs.ts).
+ */
+export function windowPreviewSource(env: Pick<HanaEnv, 'evmPreview'>, chainId: number, fetchImpl: PreviewFetch): PreviewSource | null {
+  const c = env.evmPreview && Object.hasOwn(env.evmPreview, String(chainId)) ? env.evmPreview[String(chainId)] : undefined;
+  if (!c) return null;
+  try {
+    const f = ((input: RequestInfo | URL, init?: RequestInit) => fetchImpl(String(input), init ?? {})) as typeof fetch;
+    return previewSource({ chainId, endpoints: [fetchTransport(c.rpc, f), fetchTransport(c.rpcFallback, f)] });
+  } catch {
+    return null;
+  }
+}
+
+/** The chains the build's switch names. */
+export const previewChains = (env: Pick<HanaEnv, 'evmPreview'>): number[] => Object.keys(env.evmPreview ?? {}).map(Number);
+
+/** `source.run` within `ms`: the signal aborts at the limit, and a source that ignores it can't hold the answer. Never rejects. */
+export async function runWithin(source: PreviewSource, req: Parameters<PreviewSource['run']>[0], ms: number, outer?: AbortSignal): Promise<PreviewRun> {
+  const ctrl = new AbortController();
+  const onOuter = () => ctrl.abort();
+  outer?.addEventListener('abort', onOuter, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<PreviewRun>((resolve) => {
+    timer = setTimeout(() => {
+      ctrl.abort();
+      resolve({ kind: 'unavailable', why: 'timeout' });
+    }, ms);
+  });
+  try {
+    const run = source.run(req, ctrl.signal).catch((): PreviewRun => ({ kind: 'unavailable', why: 'network' }));
+    return await Promise.race([run, late]);
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener('abort', onOuter);
+  }
+}
+
+/** A run whose result can be compared at Approve: it said what the transaction would do (or that it would fail). */
+const comparable = (run: PreviewRun): boolean => run.kind === 'ok' || run.kind === 'partial' || run.kind === 'reverted';
+
+/** What a row is about: the coin, or a token by its contract. */
+const assetKey = (m: PreviewView['rows'][number]): string => (m.token.kind === 'native' ? 'native' : m.token.id.toLowerCase());
+
+/**
+ * Approve's re-check verdict (decision 5 of D976), comparing the fresh run with the result on show:
+ *   - 'cannot': the re-check gave nothing (unavailable, its 3 s limit included): the press goes through, the result on
+ *     show stays (there is no fresh one);
+ *   - 'worse': the transaction now behaves differently in a way that can cost the user: it now fails; it now involves
+ *     more tokens than can be listed, or the two providers now disagree (unless the result on show already said so:
+ *     one bad provider can then cost an extra press, never an unsafe answer); a red or amber line it didn't have; a
+ *     token leaving that wasn't, or more of one; a token arriving that no longer does, or less of one (review M1 of PR
+ *     265: a "You get" card must not be approved after what it promised went away);
+ *   - 'same': not worse (the same, fewer or smaller outflows, more or larger inflows): the press goes through, with the
+ *     fresh result on show.
+ */
+export function recheckVerdict(shown: { run: PreviewRun; view: PreviewView }, next: { run: PreviewRun; view: PreviewView }): 'worse' | 'same' | 'cannot' {
+  if (next.run.kind === 'unavailable') return 'cannot';
+  if (next.run.kind === 'too_many' || next.run.kind === 'disagree') return next.run.kind === shown.run.kind ? 'same' : 'worse';
+  if (next.run.kind === 'reverted') return shown.run.kind === 'reverted' ? 'same' : 'worse';
+  const codes = new Set(shown.view.lines.map((l) => l.code));
+  if (next.view.lines.some((l) => l.level !== 'muted' && !codes.has(l.code))) return 'worse';
+  const amounts = (view: PreviewView, dir: 'out' | 'in') => new Map(view.rows.filter((m) => m.direction === dir).map((m) => [assetKey(m), m.units]));
+  const outBefore = amounts(shown.view, 'out');
+  for (const [k, units] of amounts(next.view, 'out')) {
+    const was = outBefore.get(k);
+    if (was === undefined || units > was) return 'worse';
+  }
+  const inNow = amounts(next.view, 'in');
+  for (const [k, was] of amounts(shown.view, 'in')) {
+    const now = inNow.get(k);
+    if (now === undefined || now < was) return 'worse';
+  }
+  return 'same';
+}
+
+export interface WindowPreviewDeps {
+  readonly d: Dom;
+  readonly decoded: DecodedApproval;
+  /** The user's address (the account that signs). */
+  readonly from: string;
+  /** The app's name as the window shows it (`''`: not shown). */
+  readonly appName: string;
+  /** The chains the build's switch names (`previewChains(env)`). */
+  readonly chains: readonly number[];
+  /** The source for the request's chain, or null (then the quiet line). */
+  readonly source: (chainId: number) => PreviewSource | null;
+  readonly now: () => number;
+  /** The slot gained something to read (rows, or a warning): the page restarts the Approve guard. */
+  readonly onAdded: () => void;
+}
+
+/** One request's preview. `place` is given to the renderer; `start` runs once the window is on screen. */
+export interface WindowPreview {
+  /** The slot for this request's summary, or null when the preview doesn't apply (then nothing runs at all). */
+  place(summary: ApprovalSummary): { slot: HTMLElement; fold: HTMLElement } | null;
+  /** Starts the run (once; nothing when `place` gave no slot). */
+  start(): void;
+  /**
+   * Approve was pressed (decision 5): null when the press may go through now; otherwise a promise of whether it may
+   * ('go') or the window must ask again ('ask': the new result is on show with its amber line). While it is out,
+   * `busy` is true.
+   */
+  beforeApprove(): Promise<'go' | 'ask'> | null;
+  readonly busy: boolean;
+  /** The window moved on (a new request, an answer, closed): abandons any run. */
+  stop(): void;
+}
+
+export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
+  let slot: PreviewSlot | null = null;
+  let summary: ApprovalSummary | null = null;
+  let started = false;
+  let stopped = false;
+  let busy = false;
+  const ctrl = new AbortController();
+  /** The result on show (a run that can be compared at Approve), and when it landed. */
+  let shown: { run: PreviewRun; view: PreviewView; at: number } | null = null;
+  const decoded = deps.decoded;
+  const evm = decoded.kind === 'evm_tx' ? decoded : null;
+
+  const request = () => ({ chainId: (evm as NonNullable<typeof evm>).chainId, from: deps.from, tx: (evm as NonNullable<typeof evm>).tx });
+  const viewOf = (run: PreviewRun): PreviewView => previewView(summary as ApprovalSummary, decoded, run);
+
+  async function runOnce(ms: number): Promise<{ run: PreviewRun; view: PreviewView }> {
+    const source = evm ? deps.source(evm.chainId) : null;
+    const run: PreviewRun = source ? await runWithin(source, request(), ms, ctrl.signal) : { kind: 'unavailable', why: 'unsupported' };
+    return { run, view: viewOf(run) };
+  }
+
+  return {
+    get busy() {
+      return busy;
+    },
+    place(s) {
+      if (slot || !evm) return null;
+      try {
+        if (!previewWanted(s, decoded, deps.chains)) return null;
+        summary = s;
+        slot = previewSlot(deps.d, { appName: deps.appName, nativeSymbol: evmChainInfo(evm.chainId)?.nativeSymbol ?? 'ETH' });
+        return { slot: slot.el, fold: slot.fold };
+      } catch {
+        slot = null;
+        return null;
+      }
+    },
+    start() {
+      if (started || !slot || stopped) return;
+      started = true;
+      const s = slot;
+      void runOnce(PREVIEW_TIMEOUT_MS).then(({ run, view }) => {
+        if (stopped) return;
+        s.show(view);
+        if (comparable(run)) shown = { run, view, at: deps.now() };
+        if (!isUnavailableView(view) && view.lines.length + view.rows.length > 0) deps.onAdded();
+      });
+    },
+    beforeApprove() {
+      if (stopped || !slot || !shown || busy) return busy ? Promise.resolve('ask') : null;
+      if (deps.now() - shown.at <= RECHECK_AFTER_MS) return null;
+      const s = slot;
+      const was = shown;
+      busy = true;
+      s.rechecking();
+      return runOnce(RECHECK_TIMEOUT_MS).then(({ run, view }): 'go' | 'ask' => {
+        busy = false;
+        if (stopped) return 'go';
+        const verdict = recheckVerdict(was, { run, view });
+        if (verdict === 'cannot') {
+          // No fresh result: the one on show stays, and the press goes through.
+          s.show(was.view);
+          return 'go';
+        }
+        // A fresh result is on show from now on, never the older one it replaced; only a worse one holds the press.
+        shown = { run, view, at: deps.now() };
+        if (verdict === 'same') {
+          s.show(view);
+          return 'go';
+        }
+        s.show(view, true);
+        deps.onAdded();
+        return 'ask';
+      });
+    },
+    stop() {
+      stopped = true;
+      ctrl.abort();
+    },
+  };
+}

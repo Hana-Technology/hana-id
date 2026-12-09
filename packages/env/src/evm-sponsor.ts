@@ -185,8 +185,8 @@ const gwei = (min: 'positive' | 'nonnegative') =>
       return units !== null && (min === 'nonnegative' || units >= 1n);
     }, 'A gwei amount has at most 9 decimal places (1 wei)');
 
-/** A chain ID as a record key: decimal, no leading zero, a safe integer. */
-const chainIdKey = z.string().regex(/^[1-9][0-9]{0,15}$/u, 'A chain ID is a decimal number').refine((v) => Number.isSafeInteger(Number(v)), 'A chain ID is a safe integer');
+/** A chain ID as a record key: decimal, no leading zero, a safe integer (evm-preview.ts uses it too). */
+export const chainIdKey = z.string().regex(/^[1-9][0-9]{0,15}$/u, 'A chain ID is a decimal number').refine((v) => Number.isSafeInteger(Number(v)), 'A chain ID is a safe integer');
 
 /** An app id as the console makes them. */
 const appIdKey = z.string().regex(/^app_[A-Za-z0-9]{1,64}$/u, 'An app id is app_ + 1-64 letters or digits');
@@ -268,7 +268,7 @@ export const evmSponsorTargetSchema = z
   .strict();
 
 /** The first forbidden key in `v` (any depth), as a path, or null. */
-function forbiddenKeyPath(v: unknown, path: (string | number)[] = []): (string | number)[] | null {
+export function forbiddenKeyPath(v: unknown, path: (string | number)[] = []): (string | number)[] | null {
   if (typeof v !== 'object' || v === null) return null;
   for (const [k, child] of Object.entries(v)) {
     if (FORBIDDEN_SPONSOR_KEYS.includes(k)) return [...path, k];
@@ -299,8 +299,6 @@ export const evmSponsorSchema = z.preprocess((v, ctx) => {
   return v;
 }, evmSponsorShape);
 
-/** EVM wallet settings: gas sponsorship (D834). */
-export const evmSchema = z.object({ sponsor: evmSponsorSchema.optional() }).strict();
 
 export type EvmSponsor = z.output<typeof evmSponsorShape>;
 export type EvmSponsorChain = z.infer<typeof evmSponsorChainSchema>;

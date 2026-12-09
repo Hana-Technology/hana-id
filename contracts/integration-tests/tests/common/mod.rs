@@ -11,6 +11,7 @@
 #![allow(dead_code)]
 
 pub mod meta;
+pub mod passkey;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -56,6 +57,14 @@ pub const V4_PRE_TOOLCHAIN_COMMIT: &str = "06ad22b049364861394d93f382cbada4fb102
 /// `contracts/hana-signer` is the code the wallet-fingerprint upgrade (state v5, D982) replaces: the v4 → v5 upgrade
 /// tests and the toolchain-step tests build its wasm (`v4_wasm`).
 pub const V4_COMMIT: &str = "11f0c820847371203c9a2f79e5bd9c5d61026160";
+/// The `next` commit whose `contracts/hana-signer` is layout v5 (wallet fingerprints, D982), the code sandbox-dev
+/// runs since 2026-12-09 (`docs/operations.md`): the commit the passkey branches started from. Its
+/// `contracts/hana-signer` is the code the passkey upgrade (state v6, D998) replaces: the v5 → v6 upgrade tests build
+/// its wasm (`v5_wasm`).
+pub const V5_COMMIT: &str = "e8e075f75e9b4e023873b39a09b7f7a84582a006";
+/// The code hash sandbox-dev's signer runs since 2026-12-09 (v5), as the Tech Lead built it. Logged, never asserted
+/// (another machine's build of the same source can differ in a path baked into panic locations).
+pub const SANDBOX_DEV_V5_LIVE_CODE_HASH: &str = "7VG1jN2vFCGijaaZVqEfRihXRRikDSRQW9aGTqWEjnSU";
 /// The code hash sandbox-dev's signer runs since 2026-12-08 (v4 after the toolchain step). Logged, never asserted.
 pub const SANDBOX_DEV_V4_LIVE_CODE_HASH: &str = "2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3";
 /// The code hash sandbox-dev's signer ran from 2026-11-09 to 2026-12-08 (v4, before the toolchain step). The toolchain-step test logs whether the pre-step
@@ -469,6 +478,22 @@ pub fn v4_wasm() -> Result<Vec<u8>> {
                 return std::fs::read(&path).map_err(|e| format!("reading HANA_SIGNER_V4_WASM={path}: {e}"));
             }
             build_signer_at(V4_COMMIT, "v4").map_err(|e| format!("{e:#}"))
+        })
+        .clone()
+        .map_err(|e| anyhow!(e))
+}
+
+static V5_WASM: OnceLock<std::result::Result<Vec<u8>, String>> = OnceLock::new();
+
+/// The v5 hana-signer wasm: `contracts/hana-signer` at `V5_COMMIT`, built as `v3_wasm` is (its own Cargo.lock and
+/// toolchain, `--no-abi`). `HANA_SIGNER_V5_WASM=<path>` overrides the build.
+pub fn v5_wasm() -> Result<Vec<u8>> {
+    V5_WASM
+        .get_or_init(|| {
+            if let Ok(path) = std::env::var("HANA_SIGNER_V5_WASM") {
+                return std::fs::read(&path).map_err(|e| format!("reading HANA_SIGNER_V5_WASM={path}: {e}"));
+            }
+            build_signer_at(V5_COMMIT, "v5").map_err(|e| format!("{e:#}"))
         })
         .clone()
         .map_err(|e| anyhow!(e))

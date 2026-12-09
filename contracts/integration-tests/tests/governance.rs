@@ -942,10 +942,10 @@ async fn execute_upgrade_deploys_and_migrates_in_one_receipt() -> Result<()> {
     let events = hana_events(&outcome);
     outcome.into_result()?;
     assert_eq!(events_named(&events, "upgrade_executed")[0]["data"][0], json!({"code_hash": code_hash(&next)}));
-    assert_eq!(events_named(&events, "state_migrated")[0]["data"][0], json!({"from_version": 5, "to_version": 5}));
+    assert_eq!(events_named(&events, "state_migrated")[0]["data"][0], json!({"from_version": 6, "to_version": 6}));
     assert_eq!(account_code_hash(&env.worker, signer).await?, code_hash(&next));
     let governance = env.get_governance().await?;
-    assert_eq!((governance["pending_upgrade"].clone(), governance["state_version"].clone()), (Value::Null, json!(5)));
+    assert_eq!((governance["pending_upgrade"].clone(), governance["state_version"].clone()), (Value::Null, json!(6)));
     assert_eq!(env.get_config().await?["paused"], json!(true));
 
     // State and sessions survive; the owner unpauses at once and derivation works again.

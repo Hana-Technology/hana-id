@@ -3,7 +3,7 @@ interface RetryReporter {
   onTestCaseResult(testCase: {
     fullName: string;
     module: { moduleId: string };
-    result(): { state: string };
+    result(): { state: string; errors?: ReadonlyArray<{ message?: string }> };
     diagnostic(): { retryCount?: number; flaky?: boolean } | undefined;
   }): void;
   onTestRunEnd(testModules: ReadonlyArray<{ moduleId: string; errors(): { message?: string }[] }>, unhandled?: ReadonlyArray<{ message?: string }>): void;

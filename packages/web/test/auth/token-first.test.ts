@@ -239,7 +239,9 @@ function idLeg(hash: (state: string) => string, extra: Parameters<typeof storeLo
   return started(hash, { leg: 'id', loginHint: SUBJECT, ...extra });
 }
 
-const decrypt = (key: Uint8Array, id: string, a: ReturnType<typeof api>, n = 0) => decryptRelayPayload(key, id, a.writeRelay.mock.calls[n]?.[1] as RelayCiphertext);
+/** The value written to slot `id` (its first write; `n`: the write at that position instead). */
+const decrypt = (key: Uint8Array, id: string, a: ReturnType<typeof api>, n = a.writeRelay.mock.calls.findIndex((c) => c[0] === id)) =>
+  decryptRelayPayload(key, id, a.writeRelay.mock.calls[n]?.[1] as RelayCiphertext);
 const tokenInfo = (r: AccessTokenSub = { ok: true, sub: SUBJECT }) => vi.fn(async () => r);
 const run = (win: FakeWindow, a: ReturnType<typeof api>, ti = tokenInfo()) => runCallbackPage({ win, api: a, now: () => NOW, authOrigin: AUTH, tokenInfo: ti });
 
@@ -280,7 +282,8 @@ describe('/login/callback, token_first’s access leg', () => {
     const s = started((st) => `#access_token=${ACCESS}&state=${st}`);
     const a = api();
     expect(await run(s.win, a, tokenInfo(info))).toBe('stopped');
-    expect(a.writeRelay.mock.calls.map((c) => c[0])).toEqual([s.state]);
+    // Slot 1's encrypted copy left beside tokeninfo (D994: never read, callback-side-by-side.test.ts), then the stop.
+    expect(a.writeRelay.mock.calls.map((c) => c[0])).toEqual([s.slot1, s.state]);
     expect(await decrypt(s.relayKey, s.state, a)).toEqual({ error: code });
     expect(s.win.location.assigned).toEqual([]);
     expect(pageText()).toContain(`Error code (for support): ${code}`);
@@ -290,12 +293,13 @@ describe('/login/callback, token_first’s access leg', () => {
   it.each<[string, AccessTokenSub]>([
     ['tokeninfo can’t be reached (network, CORS, a timeout, an outage)', { ok: false, reason: 'unavailable' }],
     ['tokeninfo refuses the token', { ok: false, reason: 'invalid' }],
-  ])('a record-only login, %s: no slot 1, the access token dropped, batch B’s openid request with the chooser and the login’s nonce', async (_, info) => {
+  ])('a record-only login, %s: slot 1’s copy never read, the access token dropped, batch B’s openid request with the chooser and the login’s nonce', async (_, info) => {
     const s = started((st) => `#access_token=${ACCESS}&state=${st}`, { record: true });
     const a = api();
     expect(await run(s.win, a, tokenInfo(info))).toBe('relayed');
-    // Nothing relayed yet: not slot 1, not the login's slot.
-    expect(a.writeRelay).not.toHaveBeenCalled();
+    // Nothing for the vault yet: the login's slot is empty. Slot 1 holds the encrypted copy written beside tokeninfo
+    // (D994), which nothing reads: the ID token below is relayed without `access: 'follow'`.
+    expect(a.writeRelay.mock.calls.map((c) => c[0])).toEqual([s.slot1]);
     expect(query(s.win.location.assigned[0]!)).toEqual({
       client_id: CLIENT_ID,
       redirect_uri: `${AUTH}/login/callback`,
@@ -315,7 +319,7 @@ describe('/login/callback, token_first’s access leg', () => {
     // Google's answer: the ID token is relayed without `access: 'follow'` (the vault reads no slot 1), and the window closes.
     s.win.location.hash = `#id_token=${GTOKEN}&state=${s.state}`;
     expect(await run(s.win, a)).toBe('relayed');
-    expect(a.writeRelay.mock.calls.map((c) => c[0])).toEqual([s.state]);
+    expect(a.writeRelay.mock.calls.map((c) => c[0])).toEqual([s.slot1, s.state]);
     expect(await decrypt(s.relayKey, s.state, a)).toEqual({ idToken: GTOKEN });
     expect(s.win.closed).toBe(true);
     expect(JSON.stringify(a.writeRelay.mock.calls)).not.toContain(ACCESS);
@@ -364,7 +368,7 @@ describe('/login/callback, token_first’s access leg', () => {
     };
     Object.defineProperty(s.win, 'sessionStorage', { value: blocked });
     expect(await run(s.win, a, tokenInfo({ ok: false, reason: 'unavailable' }))).toBe('relay_failed');
-    expect(a.writeRelay.mock.calls.map((c) => c[0])).toEqual([s.state]);
+    expect(a.writeRelay.mock.calls.map((c) => c[0])).toEqual([s.slot1, s.state]);
     expect(await decrypt(s.relayKey, s.state, a)).toEqual({ error: 'storage_unavailable' });
     expect(s.win.location.assigned).toEqual([]);
   });

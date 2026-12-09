@@ -2,7 +2,9 @@
 // `get_session` (optimistic, as apps/smoke's syncCounter), checks the app's scope in the on-chain registry at login
 // (`scope_for_client`, `get_scope`; Q7), and polls a login transaction with `EXPERIMENTAL_tx_status`,
 // `sender_account_id` the pinned RELAYER. It never takes session state from the API. Each read goes to the manifest
-// `rpc`, and to `rpcFallback` only when the primary fails (../near-call.ts), one endpoint per answer.
+// `rpc`, and to `rpcFallback` only when the primary fails (../near-call.ts), one endpoint per answer. One request is
+// outside that rule, and is not a read: D994's warm-up (`warmSecond`), sent to `rpcFallback` once per Google sign-in
+// to open its connection, its answer never read.
 //
 // What a lying RPC can do: fail or delay a login, refuse one with a wrong registry answer, and forge a CKD answer for a
 // path whose secret S the liar knows. The pairing check against the pinned key catches a forgery for the identity's
@@ -47,6 +49,11 @@ export interface ScopeView {
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const viewAnswered = (body: Record<string, unknown>): boolean => body.error === undefined && isObj(body.result) && Array.isArray(body.result.result);
 
+/** D994 (cut 9): the view the warm-up names on the second NEAR provider: the contract's public config, no arguments. */
+export const WARM_VIEW = 'get_config';
+/** How long the warm-up request gets: it only opens a connection, and nothing waits for it. */
+export const WARM_SECOND_TIMEOUT_MS = 5_000;
+
 export class NearView {
   private readonly fetchFn: Fetch;
 
@@ -89,6 +96,33 @@ export class NearView {
         return JSON.parse(fromUtf8(Uint8Array.from((body.result as { result: number[] }).result))) as unknown;
       };
     return { primary: at(ends[0]), second: at(ends[1]) };
+  }
+
+  /**
+   * D994 (cut 9): one request to the env's second provider alone, sent while the user is at Google so that its
+   * connection (DNS, TLS) and the browser's preflight answer for it are ready when the sign-in reads it. It is shaped
+   * as the reads are (the same POST, content type and options, so the browser keeps the same connection and the same
+   * preflight answer), with a `get_config` view of the pinned contract and no arguments as its body: no input of the
+   * sign-in. It is NOT a read: the answer's body is never read, parsed or kept, whatever it is (a lying or slow
+   * provider gets no work out of the vault and can change nothing), and it is not cancelled either, which in some
+   * browsers ends the connection this request was sent to open. A body that never ends is cut off with the request,
+   * at WARM_SECOND_TIMEOUT_MS or the caller's signal. Resolves once the headers arrived; false without a second
+   * provider (nothing is sent). Rejects on a network failure: callers ignore it.
+   */
+  async warmSecond(signal?: AbortSignal): Promise<boolean> {
+    const ends = independentEndpoints(this.endpoints);
+    if (!ends) return false;
+    const timeout = AbortSignal.timeout(WARM_SECOND_TIMEOUT_MS);
+    await this.fetchFn(ends[1], {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 'hana-vault', method: 'query', params: this.viewParams(WARM_VIEW, {}) }),
+      credentials: 'omit',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    return true;
   }
 
   /** The session of a session key, or null (optimistic finality, so a just-executed login shows up). */

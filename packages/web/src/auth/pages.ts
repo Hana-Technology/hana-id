@@ -137,6 +137,17 @@ export function connectSources(env: CspEnv, page: AuthPageName): string[] {
   }
 }
 
+/**
+ * D994 (cut 8, the design's G5): the origins a page's HTML names in `<link rel="preconnect">`, so the browser opens
+ * those connections while the page's script loads. Only the Google callback page has any, and only origins already
+ * in its own `connect-src` (the API, and Google's tokeninfo in an env with an email issuer): its first run asks both
+ * at once (callback-page.ts), and nothing is sent by a hint beyond the connection the page would open a moment later.
+ * Never an origin the policy doesn't list, so the policy is not widened by it.
+ */
+export function authPagePreconnect(env: CspEnv, page: AuthPageName): string[] {
+  return page === 'callback' ? [...new Set(connectSources(env, page))] : [];
+}
+
 /** The page's CSP directives without frame-ancestors (the part a <meta> CSP can carry). */
 export function authPageMetaCsp(env: CspEnv, page: AuthPageName): string {
   const connect = connectSources(env, page);

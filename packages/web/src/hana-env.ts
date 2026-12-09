@@ -55,4 +55,11 @@ export interface HanaEnv {
    * the contract as checked by Journear. Absent: every NEAR call reads as any other.
    */
   readonly nearReviewed?: Readonly<{ readonly stamps?: string; readonly guestbook?: string }>;
+  /**
+   * The approval window's EVM transaction preview (manifest `evm.preview`), by decimal chain ID: the two
+   * public providers, run by different companies, the window asks to try a transaction out before the user approves
+   * it (no keys). The window's CSP `connect-src` names exactly their origins. Absent: the switch is off; the window
+   * shows no preview, fetches nothing for it, and its CSP is as without it.
+   */
+  readonly evmPreview?: Readonly<Record<string, { readonly rpc: string; readonly rpcFallback: string }>>;
 }

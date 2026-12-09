@@ -281,7 +281,7 @@ dl.id-rows dd + dt {
 }
 
 :is(.request, div.consent) dl.jp-kv:not(:empty) + dl.jp-kv,
-:is(.request, div.consent) :is(.jp-alert, div.summary-quote, div.partner-label, section.moves, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details) + dl.jp-kv,
+:is(.request, div.consent) :is(.jp-alert, div.summary-quote, div.partner-label, section.moves, div.preview-slot, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details) + dl.jp-kv,
 :is(.request, div.consent) :not(.details-body) > dl.jp-kv:first-child {
   border-top: 0;
   padding-top: 0;
@@ -292,7 +292,7 @@ dl.id-rows dd + dt {
   padding-bottom: 0;
 }
 
-:is(.request, div.consent) dl.jp-kv:has(+ :is(.jp-alert, div.summary-quote, div.partner-label, section.moves, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details)) {
+:is(.request, div.consent) dl.jp-kv:has(+ :is(.jp-alert, div.summary-quote, div.partner-label, section.moves, div.preview-slot, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details)) {
   border-bottom: 0;
   padding-bottom: 0;
 }
@@ -308,7 +308,7 @@ dl.id-rows dd + dt {
 }
 
 :is(.request, div.consent)
-  :is(dl.jp-kv:not(:empty), .jp-alert, div.summary-quote, div.partner-label, section.moves, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details)
+  :is(dl.jp-kv:not(:empty), .jp-alert, div.summary-quote, div.partner-label, section.moves, div.preview-slot, pre.message, :is(.request, details, .details-body) > code.mono, details.request-details)
   + :is(.ops, .contracts) > li:first-child:not(.takeover-op) {
   border-top: 0;
   padding-top: 0;
@@ -927,6 +927,92 @@ section.moves h3.group-title {
   border-top: 0;
   border-bottom: 0;
   padding: 0;
+}
+
+/* ---- D976 phase 2: the test run's slot (an estimate, never mixed into the exact card) ----
+   One box after the exact card. It keeps the loading line's height from the first frame, so the card's arrival only
+   grows the slot: nothing above it moves. The card looks like the exact one but dashed and on the subtle background,
+   with its "Estimate" tag, so it can't be taken for it. Its warnings are the system's alerts, inside it, at its top. */
+div.preview-slot {
+  min-width: 0;
+  min-height: calc(var(--jp-text-sm) * 1.5);
+}
+
+div.preview-slot[data-state='none'] {
+  display: none;
+}
+
+div.preview-slot p.preview-status {
+  margin: 0;
+  font-size: var(--jp-text-sm);
+}
+
+section.preview-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jp-space-2);
+  padding: var(--jp-space-3);
+  border: 1px dashed var(--jp-border-strong);
+  border-radius: var(--jp-radius-md);
+  background: var(--jp-bg-subtle);
+  min-width: 0;
+}
+
+section.preview-card .preview-head {
+  display: flex;
+  align-items: center;
+  gap: var(--jp-space-2);
+}
+
+section.preview-card h3.preview-title {
+  margin: 0;
+  font-size: var(--jp-text-md);
+  font-weight: var(--jp-weight-semibold);
+}
+
+section.preview-card p.preview-intro,
+section.preview-card p.preview-nothing {
+  margin: 0;
+  font-size: var(--jp-text-sm);
+}
+
+section.preview-card > .group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jp-space-2);
+  padding-top: var(--jp-space-2);
+  border-top: 1px solid var(--jp-border);
+  min-width: 0;
+}
+
+section.preview-card h4.group-title {
+  margin: 0;
+  font-size: var(--jp-text-xs);
+  font-weight: var(--jp-weight-semibold);
+  letter-spacing: var(--jp-tracking-caps);
+  text-transform: uppercase;
+  color: var(--jp-fg-muted);
+}
+
+/* An unlisted token's contract, under its row: no rules of its own (the card's edge and its groups' lines divide). */
+.request section.preview-card dl.jp-kv.preview-token {
+  border-top: 0;
+  border-bottom: 0;
+  padding: 0;
+}
+
+section.preview-card .jp-alert {
+  margin: 0;
+}
+
+/* In the fold: the failing program's own words, set apart as theirs. */
+div.preview-fold:empty {
+  display: none;
+}
+
+div.preview-fold p.preview-reason {
+  font-size: var(--jp-text-sm);
+  overflow-wrap: anywhere;
 }
 
 /* ---- D974: in the fold, why Journear can't check it, and a listed token's contract ---- */

@@ -49,6 +49,8 @@ import { renderConsent } from './render-consent.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
 import { BTN, alert, icon, reservedLine } from './ui.ts';
 import { type BalanceFetch, readDemoBalance } from './demo-balance.ts';
+import { type PreviewFetch, type WindowPreview, previewChains, windowPreview, windowPreviewSource } from './preview/window-preview.ts';
+import type { PreviewSource } from '@hana-id/core/evm-preview';
 import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, assessMainnetDemo, demoNetworkOf, fixedMainnetDemoPrices, formatUsd, parseMainnetDemoPrices } from '@hana-id/core/mainnet-demo';
 
 /** How long the popup waits for a follow-up request after an answer before it closes. */
@@ -306,8 +308,13 @@ export interface ApprovePageDeps {
   now?: () => number;
   /** Whether a click is a real user gesture (event.isTrusted; tests inject one). */
   isGesture?: GestureCheck;
-  /** The mainnet demo's balance reads (default: the browser's fetch); only Hana's pinned public endpoints. */
+  /**
+   * The mainnet demo's balance reads and the EVM transaction preview's calls (default: the browser's fetch); only
+   * Hana's pinned public endpoints and the build's preview providers (`env.evmPreview`).
+   */
   fetch?: BalanceFetch;
+  /** The EVM transaction preview's source for a chain (tests inject a scripted one; default: the build's providers). */
+  previewSource?: (chainId: number) => PreviewSource | null;
   /** The request's renderer (tests inject one that fails). */
   render?: typeof renderApproval;
   /** The consent's renderer (tests inject one that fails). */
@@ -348,6 +355,13 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   let loadingTimer: ReturnType<typeof setTimeout> | undefined;
   let primary: HTMLButtonElement | null = null;
   let stopped = false;
+  /**
+   * The EVM transaction preview of the request on show (D976 phase 2): only with the build's switch on
+   * (`env.evmPreview`); otherwise always null and nothing of it runs.
+   */
+  let preview: WindowPreview | null = null;
+  const previewOn = env.evmPreview !== undefined && Object.keys(env.evmPreview).length > 0;
+  const sourceFor = deps.previewSource ?? ((chainId: number) => windowPreviewSource(env, chainId, balanceFetch as PreviewFetch));
   const visible = () => win.document.visibilityState !== 'hidden';
   const hasFocus = () => (typeof win.document.hasFocus === 'function' ? win.document.hasFocus() : true);
   const focusedAtStart = visible() && hasFocus() ? now() : null;
@@ -411,6 +425,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
 
   function stop(): void {
     stopped = true;
+    preview?.stop();
     clearIdle();
     clearTimeout(loadingTimer);
     for (const [t, l] of listeners) win.removeEventListener(t, l);
@@ -549,7 +564,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     ok.addEventListener('click', (e) => {
       // The guard is checked here too, not only through `disabled`, and the click must have started (pointerdown, or
       // keydown for a keyboard click, whose detail is 0) after the gesture that armed it.
-      if (isGesture(e) && enabled && onShow() && guard.mayActivate((e as MouseEvent).detail === 0)) answer(true);
+      if (isGesture(e) && enabled && onShow() && guard.mayActivate((e as MouseEvent).detail === 0)) approvePressed(forId);
     });
     primary = enabled ? ok : null;
     if (enabled) quietly(() => hint.describe(ok));
@@ -706,6 +721,35 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     if (current && current.msg.id !== id) post(result(current, false));
     current = null;
     primary = null;
+    preview?.stop();
+    preview = null;
+  }
+
+  /**
+   * A guarded press of Approve on request `forId`. With the EVM transaction preview on show and its result older than
+   * 10 s, it is tried out once more first (decision 5 of D976, at most 3 s): if that shows more leaving, a new kind of
+   * change, or a failure, the window doesn't answer: the new result is on show with its amber line, and the guard
+   * restarts, so the user looks and presses again. In every other case (the same or better, or the re-check couldn't
+   * run) the press goes through. A press while the re-check runs does nothing more.
+   */
+  function approvePressed(forId: string): void {
+    const p = preview;
+    if (p?.busy) return;
+    const recheck = p?.beforeApprove() ?? null;
+    if (!recheck) {
+      answer(true);
+      return;
+    }
+    guard.rendered();
+    quietly(() => hint.rendered(primary !== null));
+    void recheck.then((verdict) => {
+      if (stopped || current?.msg.id !== forId || preview !== p) return;
+      if (verdict === 'go') answer(true);
+      else {
+        guard.rendered();
+        quietly(() => hint.rendered(primary !== null));
+      }
+    });
   }
 
   /**
@@ -740,6 +784,26 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     }
     const auto = msg.autoApprove;
     const supportId = msg.supportId ? supportIdLine(msg.supportId) : null;
+    // D976 phase 2: the EVM transaction preview, only with the build's switch on and only for an EVM transaction (the
+    // renderer then asks it for a slot, which it gives only where the preview applies).
+    const forThis: WindowPreview | null =
+      previewOn && decoded?.kind === 'evm_tx'
+        ? windowPreview({
+            d,
+            decoded,
+            from: msg.address,
+            appName: msg.appName,
+            chains: previewChains(env),
+            source: sourceFor,
+            now,
+            onAdded: () => {
+              // The slot gained something to read: a click carried across the change never approves.
+              if (stopped || current?.msg.id !== msg.id || preview !== forThis) return;
+              guard.rendered();
+              quietly(() => hint.rendered(primary !== null));
+            },
+          })
+        : null;
     // The new screen is built off the page first. If anything in it fails, the window shows that this request can't be
     // approved, with no Approve button, rather than leaving the previous screen up (review N1). Only once a screen is
     // ready does `current` become the new request; until then nothing on screen answers anything (replaceCurrent).
@@ -773,13 +837,14 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         // D808: the plain summary first, then the warnings and these notes (never folded), then the details, where the
         // Support ID goes. An unreadable request keeps the Support ID and the notes in view.
         decoded
-          ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: now(), ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}) })
+          ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: now(), ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}) })
           : d.h('div', { class: 'request' }, supportId, ...notes, ...unreadable(problem, msg.appName, msg.address, testAppDetails(marks.inDetails))),
         buttons('Approve', decoded !== null, msg.id),
         auto?.active ? stopAutoApproveButton(auto.label) : null,
       );
     } catch {
       approvable = false;
+      forThis?.stop();
       // Who is asking stays named here too, unless building it is what failed.
       let head: HTMLElement | null = null;
       try {
@@ -796,6 +861,10 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     d.show(screen);
     guard.rendered();
     quietly(() => hint.rendered(primary !== null));
+    // The test run starts once the window is on screen (nothing when it gave no slot).
+    preview = approvable ? forThis : null;
+    if (!approvable) forThis?.stop();
+    preview?.start();
     // Boxes that hold more than they show say so, now that they are laid out, and again whenever their size changes.
     stopWatching?.();
     stopWatching = watchOverflowing(win.document, win as unknown as Parameters<typeof watchOverflowing>[1]);
@@ -927,6 +996,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     if (!c) return;
     current = null;
     primary = null;
+    preview?.stop();
+    preview = null;
     post(result(c, approved));
     guard.cleared();
     quietly(() => hint.cleared());

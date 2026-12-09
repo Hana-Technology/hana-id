@@ -1,0 +1,399 @@
+// D976 phase 2: the EVM transaction preview in the real approval window, built and served for PREVIEW_ENV (src/stack.ts:
+// E2E_ENV with `evm.preview` on) and for E2E_ENV (the switch off, as in every env today). The window is opened from a
+// page on the vault's origin, and each request is posted to it as its vault would (origin vaultOrigin, source the
+// opener), so the screen is the real one. The two providers per chain are answered in this browser context's routes
+// with recorded answers: core's scripted node (packages/core/test/evm-preview/fake-node.ts), which answers each request
+// from its own values, as a provider does (a fixed file can't: every run asks with fresh random values). No request
+// leaves the machine.
+//
+// With HANA_SHOTS_DIR set, the states are also saved as PNGs at the real popup's size, for the Tech Lead (Chromium):
+//
+//   HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/approval-preview.spec.ts
+//
+// The guard checks here are timing-dependent: never retried.
+import type { BrowserContext, Page, Route } from '@playwright/test';
+import { approvalContent } from '@hana-id/core';
+import { parseFunctionSignature } from '@hana-id/core/decode';
+import { type World, answer, transferLog, world } from '../../../packages/core/test/evm-preview/fake-node.ts';
+import { AUTH_ORIGIN, PARTNER_ORIGIN, PREVIEW_AUTH_ORIGIN, PREVIEW_ORIGINS, PREVIEW_RPCS, VAULT_ORIGIN } from '../src/stack.ts';
+import { expect, fontsLoaded, test } from './fixtures.ts';
+
+test.describe.configure({ retries: 0 });
+
+const SHOTS = process.env.HANA_SHOTS_DIR;
+const POPUP = { width: 420, height: 680 } as const;
+
+/** The user's account (any address: the window shows it, the providers' answers don't depend on it). */
+const ME = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
+/** A program Journear doesn't know. */
+const UNKNOWN = '0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD';
+/** A token not on Journear's list. */
+const UNLISTED = '0x7a3b000000000000000000000000000000000001';
+/** Circle's USDC on Base Sepolia and on Sepolia (core known-tokens.ts). */
+const USDC_BASE_SEPOLIA = '0x036cbd53842c5426634e7929541ec2318f3dcf7e';
+const USDC_SEPOLIA = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
+const BASE_SEPOLIA = 84532;
+const SEPOLIA = 11155111;
+const APPROVAL_TOPIC = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
+
+const word = (v: bigint | string) => (typeof v === 'string' ? v.slice(2).toLowerCase().padStart(64, '0') : v.toString(16).padStart(64, '0'));
+const call = (sig: string, ...args: (bigint | string)[]) => `${parseFunctionSignature(sig).selector}${args.map(word).join('')}`;
+/** Error(string) return data, as a contract's `require(…, reason)` gives it. */
+const errorData = (reason: string) => {
+  const hex = Buffer.from(reason, 'utf8').toString('hex');
+  return `0x08c379a0${word(32n)}${word(BigInt(reason.length))}${hex.padEnd(Math.ceil(hex.length / 64) * 64, '0')}`;
+};
+const evmTx = (chainId: number, over: { to?: string; value?: bigint; data?: string } = {}) => ({
+  type: '0x2',
+  chainId: `0x${chainId.toString(16)}`,
+  nonce: '0x0',
+  gas: '0x30d40',
+  maxFeePerGas: '0x3b9aca00',
+  maxPriorityFeePerGas: '0x1',
+  to: over.to ?? UNKNOWN,
+  value: `0x${(over.value ?? 0n).toString(16)}`,
+  data: over.data ?? '0xdeadbeef',
+});
+
+// ---- the providers ----
+
+/** What each provider answers: a world per origin (the scripted node), or `hang` (never answers). */
+type Script = (origin: string) => World | 'hang';
+interface Providers {
+  script: Script;
+  /** Every request the window made to a provider: its origin, body and headers. */
+  calls: { origin: string; method: string; body: string; headers: Record<string, string> }[];
+}
+
+const baseWorld = (chainId: number, over: Partial<World> = {}): World =>
+  world({ chainId, before: { native: 10n ** 18n, [USDC_BASE_SEPOLIA]: 1_000_000_000n, [USDC_SEPOLIA]: 1_000_000_000n }, ...over });
+const same = (w: World): Script => () => w;
+
+async function provide(context: BrowserContext): Promise<Providers> {
+  const p: Providers = { script: () => 'hang', calls: [] };
+  const cors = { 'access-control-allow-origin': PREVIEW_AUTH_ORIGIN, 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'content-type' };
+  await context.route(
+    (url) => PREVIEW_ORIGINS.includes(url.origin),
+    async (route: Route) => {
+      const r = route.request();
+      const origin = new URL(r.url()).origin;
+      if (r.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const body = r.postData() ?? '';
+      p.calls.push({ origin, method: r.method(), body, headers: await r.allHeaders() });
+      const w = p.script(origin);
+      if (w === 'hang') return; // never answered: the window's own limit decides
+      await route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(answer(w, body)) }).catch(() => undefined);
+    },
+  );
+  return p;
+}
+
+// ---- the window ----
+
+/**
+ * Opens `{auth}/approve` from a page on the vault's origin (its 404 page: an empty document there), as the vault's
+ * launcher does, and keeps what the window posts back in that page.
+ */
+async function openWindow(page: Page, auth: string): Promise<Page> {
+  await page.goto(`${VAULT_ORIGIN}/e2e-preview-opener`);
+  const [popup] = await Promise.all([
+    page.waitForEvent('popup'),
+    page.evaluate((url) => {
+      const got: unknown[] = [];
+      (window as unknown as { __got: unknown[] }).__got = got;
+      addEventListener('message', (e) => got.push(e.data));
+      window.open(url, 'hana-approve', 'popup,width=420,height=680');
+    }, `${auth}/approve`),
+  ]);
+  await popup.setViewportSize(POPUP);
+  await expect(popup.getByText('Loading the request…')).toBeVisible();
+  return popup;
+}
+
+/** Posts an evm_tx request to the window as its vault would. */
+async function show(popup: Page, chainId: number, tx: ReturnType<typeof evmTx>, appName = 'SwapDemo'): Promise<string> {
+  const { bytes } = approvalContent({ v: 1, id: 'e2e', method: 'eth_signTransaction', params: { tx: tx as never } });
+  return popup.evaluate(
+    ({ bytes, chainId, address, vaultOrigin, parentOrigin, appName }) => {
+      const id = crypto.randomUUID().replace(/-/gu, '');
+      const data = { v: 1, t: 'hana:approve-request', id, appName, parentOrigin, kind: 'evm_tx', chain: 'evm', address, bytes: new Uint8Array(bytes), context: { chainId }, position: 1, queued: 1 };
+      const event = new MessageEvent('message', { data, origin: vaultOrigin });
+      Object.defineProperty(event, 'source', { value: window.opener });
+      window.dispatchEvent(event);
+      return id;
+    },
+    { bytes: Array.from(bytes), chainId, address: ME, vaultOrigin: VAULT_ORIGIN, parentOrigin: PARTNER_ORIGIN, appName },
+  );
+}
+
+const results = async (page: Page) => ((await page.evaluate(() => (window as unknown as { __got: { t: string }[] }).__got)) ?? []).filter((m) => m.t === 'hana:approve-result') as unknown as { id: string; approved: boolean }[];
+
+/** Waits the guard's second and moves the pointer: Approve is then live (unless something new restarts the guard). */
+async function arm(popup: Page): Promise<void> {
+  await popup.waitForTimeout(1_100);
+  await popup.mouse.move(5, 5);
+  await popup.mouse.move(40, 40, { steps: 3 });
+}
+
+async function shot(popup: Page, name: string): Promise<void> {
+  if (!SHOTS) return;
+  await popup.setViewportSize(POPUP);
+  await fontsLoaded(popup);
+  await popup.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: 'disabled' });
+}
+
+const slot = (popup: Page) => popup.locator('.preview-slot');
+const card = (popup: Page) => popup.locator('section.preview-card');
+const approveButton = (popup: Page) => popup.getByRole('button', { name: 'Approve', exact: true });
+
+// ---- the scenes ----
+
+/** Window A of the design: 25 USDC out to the program, 1,234,500,000 units of an unlisted token back. */
+const swapWorld = (chainId = BASE_SEPOLIA, usdc = USDC_BASE_SEPOLIA, out = 25_000_000n) =>
+  baseWorld(chainId, {
+    change: { [usdc]: -out, [UNLISTED]: 1_234_500_000n },
+    user: { kind: 'ok', gasUsed: 120_000n, logs: [transferLog(usdc, ME, UNKNOWN, out), transferLog(UNLISTED, UNKNOWN, ME, 1_234_500_000n)] },
+  });
+
+test.describe('the EVM transaction preview, switched off (every env today)', () => {
+  test('no slot, no request to any provider, and /approve’s policy as before', async ({ page, context }) => {
+    const providers = await provide(context);
+    providers.script = same(swapWorld());
+    const outside: string[] = [];
+    context.on('request', (r) => {
+      const o = new URL(r.url()).origin;
+      if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/u.test(o)) outside.push(r.url());
+    });
+    const res = await page.request.get(`${AUTH_ORIGIN}/approve`);
+    const policy = res.headers()['content-security-policy'] ?? '';
+    expect(policy).not.toMatch(/e2e-preview/u);
+    // A dev testnet env: the mainnet demo's two balance reads, nothing more (D429).
+    expect(policy).toContain('connect-src https://mainnet.base.org https://horizon.stellar.org');
+    const popup = await openWindow(page, AUTH_ORIGIN);
+    let id = '';
+    for (const [chainId, usdc] of [[BASE_SEPOLIA, USDC_BASE_SEPOLIA], [SEPOLIA, USDC_SEPOLIA]] as const) {
+      id = await show(popup, chainId, evmTx(chainId, { data: call('swap(address,uint256)', usdc, 25_000_000n) }));
+      await expect(popup.locator('.danger-box')).toBeVisible();
+      await popup.waitForTimeout(1_000);
+      await expect(slot(popup)).toHaveCount(0);
+    }
+    expect(providers.calls).toEqual([]);
+    expect(outside).toEqual([]);
+    // Approve as before: the guard's second and a moving pointer, then it answers.
+    await arm(popup);
+    await approveButton(popup).click();
+    await expect.poll(async () => (await results(page)).filter((r) => r.approved).map((r) => r.id)).toEqual([id]);
+  });
+});
+
+test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
+  test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium: the routes answer cross-origin fetches the same way in every engine, the window is the same page');
+  test.setTimeout(120_000);
+
+  test('/approve’s policy names exactly the providers, header and page alike', async ({ page }) => {
+    const res = await page.request.get(`${PREVIEW_AUTH_ORIGIN}/approve`);
+    const policy = res.headers()['content-security-policy'] ?? '';
+    expect(policy).toContain(`connect-src https://mainnet.base.org https://horizon.stellar.org ${PREVIEW_ORIGINS.join(' ')}`);
+    const meta = (await res.text()).match(/<meta http-equiv="content-security-policy" content="([^"]+)"/iu)?.[1] ?? '';
+    expect(meta.replace(/&#39;|&apos;/gu, "'")).toContain(`connect-src https://mainnet.base.org https://horizon.stellar.org ${PREVIEW_ORIGINS.join(' ')}`);
+    // The other pages are unchanged.
+    for (const path of ['/login', '/export']) expect((await page.request.get(`${PREVIEW_AUTH_ORIGIN}${path}`)).headers()['content-security-policy'], path).not.toMatch(/e2e-preview/u);
+  });
+
+  test('window A: loading, then the estimate card; the guard restarts when it lands; the providers asked privately, at most 8 calls', async ({ page, context }) => {
+    const providers = await provide(context);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    // Both providers answer only once the loading line has been seen (and saved).
+    providers.script = same(swapWorld());
+    await context.unroute((url) => PREVIEW_ORIGINS.includes(url.origin)).catch(() => undefined);
+    await context.route(
+      (url) => PREVIEW_ORIGINS.includes(url.origin),
+      async (route) => {
+        const r = route.request();
+        if (r.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': PREVIEW_AUTH_ORIGIN, 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'content-type' } });
+        await held;
+        const body = r.postData() ?? '';
+        providers.calls.push({ origin: new URL(r.url()).origin, method: r.method(), body, headers: await r.allHeaders() });
+        await route.fulfill({ status: 200, headers: { 'access-control-allow-origin': PREVIEW_AUTH_ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify(answer(swapWorld(), body)) }).catch(() => undefined);
+      },
+    );
+    const popup = await openWindow(page, PREVIEW_AUTH_ORIGIN);
+    const id = await show(popup, BASE_SEPOLIA, evmTx(BASE_SEPOLIA, { data: call('swap(address,uint256)', USDC_BASE_SEPOLIA, 25_000_000n) }));
+    await expect(slot(popup)).toHaveText('Checking what this would do…');
+    await expect(slot(popup).getByRole('status')).toBeVisible();
+    await shot(popup, 'p2-1-loading');
+    // The guard runs as before while it loads: Approve is live after its second and a moving pointer.
+    await arm(popup);
+    await expect(approveButton(popup)).toBeEnabled();
+    release();
+    await expect(card(popup)).toBeVisible();
+    // The rows landed: Approve is held again for a second and a fresh pointer move.
+    await expect(approveButton(popup)).toBeDisabled();
+    await expect(card(popup).locator('h3')).toHaveText('Test run');
+    await expect(card(popup).locator('.preview-tag')).toHaveText('Estimate');
+    await expect(card(popup)).toContainText('Journear tried this just now without sending it. The real result can differ.');
+    await expect(popup.getByRole('group', { name: 'Estimate: You send 25 USDC' })).toBeVisible();
+    await expect(popup.getByRole('group', { name: 'Estimate: You get 1,234,500,000 units of an unlisted token' })).toBeVisible();
+    await expect(card(popup).locator('dl.preview-token dd')).toHaveText(/^0x7A3B/iu);
+    // The red line of a call Journear can't read stays first, above the card.
+    await expect(popup.locator('.request > .danger-box')).toBeVisible();
+    await shot(popup, 'p2-2-window-a-card');
+    // The providers: only the two, with no cookies or referrer, and nothing of the app's in what they're sent.
+    expect(providers.calls.length).toBeGreaterThan(0);
+    expect(providers.calls.length).toBeLessThanOrEqual(8);
+    expect(new Set(providers.calls.map((c) => c.origin))).toEqual(new Set([PREVIEW_RPCS[BASE_SEPOLIA].rpc, PREVIEW_RPCS[BASE_SEPOLIA].rpcFallback]));
+    for (const c of providers.calls) {
+      expect(c.method).toBe('POST');
+      expect(c.headers.cookie).toBeUndefined();
+      expect(c.headers.referer).toBeUndefined();
+      for (const secret of ['SwapDemo', PARTNER_ORIGIN, id]) expect(c.body).not.toContain(secret);
+    }
+    await arm(popup);
+    await approveButton(popup).click();
+    await expect.poll(async () => (await results(page)).map((r) => [r.id, r.approved])).toEqual([[id, true]]);
+  });
+
+  test('the other states, each in the real window (saved for the Tech Lead with HANA_SHOTS_DIR)', async ({ page, context }) => {
+    const providers = await provide(context);
+    const popup = await openWindow(page, PREVIEW_AUTH_ORIGIN);
+    const scene = async (name: string, script: Script, chainId: number, tx: ReturnType<typeof evmTx>, check: () => Promise<void>) => {
+      providers.script = script;
+      await show(popup, chainId, tx);
+      await check();
+      await shot(popup, name);
+    };
+    const unknownCall = (chainId: number, usdc: string) => evmTx(chainId, { data: call('swap(address,uint256)', usdc, 25_000_000n) });
+
+    // Window B: the exact card says "and maybe more"; the test run shows more leaving (500 USDC on top of the coin).
+    const moreLeaving = baseWorld(BASE_SEPOLIA, {
+      change: { native: -(10n ** 17n), [USDC_BASE_SEPOLIA]: -500_000_000n },
+      user: { kind: 'ok', gasUsed: 90_000n, logs: [transferLog(USDC_BASE_SEPOLIA, ME, UNKNOWN, 500_000_000n)] },
+    });
+    await scene('p2-3-window-b-more-leaving', same(moreLeaving), BASE_SEPOLIA, evmTx(BASE_SEPOLIA, { value: 10n ** 17n, data: call('deposit()') }), async () => {
+      await expect(popup.locator('section.moves')).toBeVisible();
+      await expect(card(popup).locator('.jp-alert').first()).toHaveText('The test run shows more leaving your account than this request says. If you’re not sure, reject it.');
+      await expect(popup.getByRole('group', { name: 'Estimate: You send 500 USDC' })).toBeVisible();
+    });
+
+    // Nothing moved.
+    await scene('p2-4-nothing-found', same(baseWorld(BASE_SEPOLIA)), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
+      await expect(card(popup).locator('.preview-nothing')).toHaveText('No coins or tokens moved in the test run, apart from the network fee.');
+    });
+
+    // Window D: it would fail; the program's own words only in the fold.
+    const reverts = baseWorld(BASE_SEPOLIA, { user: { kind: 'revert', gasUsed: 40_000n, returnData: errorData('Too late: deadline passed'), message: 'execution reverted: Too late: deadline passed' } });
+    await scene('p2-5-window-d-would-fail', same(reverts), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
+      await expect(card(popup).locator('.preview-line.would-fail')).toHaveText('This would fail if sent now. You may still pay the network fee. Approve only if you expected this from SwapDemo.');
+      await expect(slot(popup)).not.toContainText('deadline');
+      await expect(popup.locator('.preview-fold')).toBeHidden();
+    });
+    await popup.getByText('More details').click();
+    await expect(popup.locator('.preview-fold')).toHaveText('Why it would fail, in the program’s own words: Too late: deadline passed');
+    await shot(popup, 'p2-5b-window-d-fold-open');
+    await popup.locator('summary.details-toggle').click();
+
+    // Short of funds.
+    const poor = baseWorld(BASE_SEPOLIA, { user: { kind: 'error', code: -32000, message: `insufficient funds for gas * price + value: address ${ME} have 0 want 1` } });
+    await scene('p2-6-would-fail-funds', same(poor), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
+      await expect(card(popup).locator('.preview-line.would-fail-funds')).toHaveText('This would fail if sent now. Your account doesn’t have enough ETH for it and its fee.');
+    });
+
+    // The two providers disagree.
+    const a = swapWorld();
+    const b = swapWorld(BASE_SEPOLIA, USDC_BASE_SEPOLIA, 26_000_000n);
+    await scene('p2-7-disagree', (o) => (o === PREVIEW_RPCS[BASE_SEPOLIA].rpc ? a : b), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
+      await expect(card(popup).locator('.preview-line.disagree')).toHaveText('Journear’s two test runs didn’t agree. No estimate is shown. Approve only if you expected this from SwapDemo.');
+      await expect(card(popup).locator('.preview-row')).toHaveCount(0);
+    });
+
+    // More tokens than it can list.
+    const many = Array.from({ length: 21 }, (_, i) => `0x7a3c${(i + 1).toString(16).padStart(36, '0')}`);
+    const tooMany = baseWorld(BASE_SEPOLIA, { user: { kind: 'ok', gasUsed: 150_000n, logs: many.map((t) => transferLog(t, UNKNOWN, ME, 1n)) } });
+    await scene('p2-8-too-many', same(tooMany), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
+      await expect(card(popup).locator('.preview-line.too-many')).toHaveText('The test run involved more tokens than Journear can list. No estimate is shown.');
+    });
+
+    // Something it can't measure (a permission granted): its rows, and the amber line.
+    const partial = baseWorld(BASE_SEPOLIA, {
+      change: { [USDC_BASE_SEPOLIA]: -25_000_000n },
+      user: { kind: 'ok', gasUsed: 90_000n, logs: [transferLog(USDC_BASE_SEPOLIA, ME, UNKNOWN, 25_000_000n), { address: UNKNOWN, topics: [APPROVAL_TOPIC, `0x${word(ME)}`, `0x${word(UNKNOWN)}`], data: `0x${word(2n ** 256n - 1n)}` }] },
+    });
+    await scene('p2-9-not-measured', same(partial), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
+      await expect(card(popup).locator('.preview-line.not-measured')).toHaveText('This test run may not show everything. It saw other changes to your account, such as a permission or a collectible, that Journear can’t list.');
+      await expect(popup.getByRole('group', { name: 'Estimate: You send 25 USDC' })).toBeVisible();
+    });
+
+    // Window E: the providers can't run it: one quiet line, no card.
+    const refuses = baseWorld(BASE_SEPOLIA, { user: { kind: 'error', code: -32601, message: 'the method eth_simulateV1 does not exist/is not available' } });
+    await scene('p2-10-window-e-unavailable', same(refuses), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
+      await expect(slot(popup)).toHaveText('Journear couldn’t try this out first.');
+      await expect(card(popup)).toHaveCount(0);
+    });
+
+    // Sepolia: its own two providers, its own listed USDC.
+    const before = providers.calls.length;
+    await scene('p2-11-sepolia-card', same(swapWorld(SEPOLIA, USDC_SEPOLIA)), SEPOLIA, unknownCall(SEPOLIA, USDC_SEPOLIA), async () => {
+      await expect(popup.getByRole('group', { name: 'Estimate: You send 25 USDC' })).toBeVisible();
+    });
+    expect(new Set(providers.calls.slice(before).map((c) => c.origin))).toEqual(new Set([PREVIEW_RPCS[SEPOLIA].rpc, PREVIEW_RPCS[SEPOLIA].rpcFallback]));
+
+    // No slot where the exact card says it all (a listed token's transfer), or off the preview's chains.
+    const asked = providers.calls.length;
+    await show(popup, BASE_SEPOLIA, evmTx(BASE_SEPOLIA, { to: USDC_BASE_SEPOLIA, data: call('transfer(address,uint256)', UNKNOWN, 5_000_000n) }));
+    await expect(popup.locator('h2.summary-headline')).toContainText('5 USDC');
+    await popup.waitForTimeout(500);
+    await expect(slot(popup)).toHaveCount(0);
+    expect(providers.calls.length).toBe(asked);
+  });
+
+  test('the 8 s limit: providers that never answer give the quiet line', async ({ page, context }) => {
+    const providers = await provide(context);
+    providers.script = () => 'hang';
+    const popup = await openWindow(page, PREVIEW_AUTH_ORIGIN);
+    await show(popup, BASE_SEPOLIA, evmTx(BASE_SEPOLIA, { data: call('swap(address,uint256)', USDC_BASE_SEPOLIA, 25_000_000n) }));
+    await expect(slot(popup)).toHaveText('Checking what this would do…');
+    await popup.waitForTimeout(6_500);
+    await expect(slot(popup)).toHaveText('Checking what this would do…');
+    await expect(slot(popup)).toHaveText('Journear couldn’t try this out first.', { timeout: 4_000 });
+  });
+
+  test('changed at Approve: after 10 s it tries again; more leaving now holds the answer and says so', async ({ page, context }) => {
+    const providers = await provide(context);
+    providers.script = same(swapWorld());
+    const popup = await openWindow(page, PREVIEW_AUTH_ORIGIN);
+    const id = await show(popup, BASE_SEPOLIA, evmTx(BASE_SEPOLIA, { data: call('swap(address,uint256)', USDC_BASE_SEPOLIA, 25_000_000n) }));
+    await expect(popup.getByRole('group', { name: 'Estimate: You send 25 USDC' })).toBeVisible();
+    await popup.waitForTimeout(10_500);
+    // Meanwhile the program's price moved: 900 USDC would leave now.
+    providers.script = same(swapWorld(BASE_SEPOLIA, USDC_BASE_SEPOLIA, 900_000_000n));
+    await arm(popup);
+    await approveButton(popup).click();
+    await expect(card(popup).locator('.jp-alert').first()).toHaveText('This changed since you opened it. Check the test run again before you approve.');
+    await expect(popup.getByRole('group', { name: 'Estimate: You send 900 USDC' })).toBeVisible();
+    await expect(approveButton(popup)).toBeDisabled();
+    expect(await results(page)).toEqual([]);
+    await shot(popup, 'p2-12-changed-at-approve');
+    // Looked at again and pressed again within 10 s: it answers.
+    await arm(popup);
+    await approveButton(popup).click();
+    await expect.poll(async () => (await results(page)).map((r) => [r.id, r.approved])).toEqual([[id, true]]);
+  });
+
+  test('the same at Approve after 10 s: it tries again, then answers', async ({ page, context }) => {
+    const providers = await provide(context);
+    providers.script = same(swapWorld());
+    const popup = await openWindow(page, PREVIEW_AUTH_ORIGIN);
+    const id = await show(popup, BASE_SEPOLIA, evmTx(BASE_SEPOLIA, { data: call('swap(address,uint256)', USDC_BASE_SEPOLIA, 25_000_000n) }));
+    await expect(card(popup)).toBeVisible();
+    const first = providers.calls.length;
+    await popup.waitForTimeout(10_500);
+    await arm(popup);
+    await approveButton(popup).click();
+    await expect.poll(async () => (await results(page)).map((r) => [r.id, r.approved])).toEqual([[id, true]]);
+    expect(providers.calls.length).toBeGreaterThan(first);
+    expect(providers.calls.length - first).toBeLessThanOrEqual(8);
+  });
+});

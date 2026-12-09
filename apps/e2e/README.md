@@ -789,6 +789,29 @@ One thing routing changes: Playwright answers the CORS preflight of a routed req
 mode the API's preflight answer isn't what the browser checks; the actual response's CORS headers, which are the
 API's, still are. The test-app pages reach the API unrouted, so the preflight rule stays browser-tested there.
 
+## The EVM transaction preview switched on: `local-e2e-preview` (D976 phase 2)
+
+The preview is off in every env, and the e2e env keeps it off, so every other spec sees today's approval window. A
+third env, `local-e2e-preview` (`PREVIEW_ENV` in `src/stack.ts`), is the e2e env with `evmPreview` set: only its auth
+pages are built (`pages/local-e2e-preview/auth`) and served on a port of their own (`PORTS.previewAuth`, base + 22),
+with `EVM_PREVIEW_ORIGINS` for `/approve`'s CSP; its vault, API and chain are the e2e env's. Its two providers per
+chain (Base Sepolia and Sepolia) are https names under the reserved `.test` domain, two registrable domains:
+
+| Origin | Answered by |
+|---|---|
+| `https://base.e2e-preview.test`, `https://base.e2e-preview-two.test` | the spec's browser-context route, Base Sepolia |
+| `https://sepolia.e2e-preview.test`, `https://sepolia.e2e-preview-two.test` | the same, Sepolia |
+
+`tests/approval-preview.spec.ts` opens `/approve` from a page on the vault's origin (its 404 page), posts each request
+as the vault would, and answers the providers with recorded answers: core's scripted node
+(`packages/core/test/evm-preview/fake-node.ts`), which answers each request from the request's own values, as a
+provider does (a fixed file can't: each run asks with fresh random values). No request leaves the machine. It checks
+the switch off (the e2e env: no slot, no provider call, the CSP as before), the CSP with it on, each state of the slot,
+the Approve guard restarting when the card lands, the 8 s limit and Approve's re-check after 10 s (real waits: about
+40 s in all, Chromium only for the switched-on part). With `HANA_SHOTS_DIR=<dir>` it saves every state at the
+popup's size: `HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium
+tests/approval-preview.spec.ts`.
+
 ## Browser differences the suite accounts for
 
 - Playwright's browsers never block popups. Where the spec needs the blocked-popup path (Safari after an `await`: the

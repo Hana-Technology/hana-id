@@ -1,0 +1,777 @@
+// @vitest-environment happy-dom
+// D976 phase 2: the EVM transaction preview on the approval window, behind the manifest's `evm.preview` switch (off by
+// default). With the switch off nothing changes: no slot, no request to any provider, the same CSP. With it on: the
+// slot's states (loading, the card, the quiet line), the 8 s limit, the Approve guard restarted when the slot gains
+// something to read, Approve's re-check (decision 5), and the safety rules of the design (R1 additive only, R2 never
+// softer, R3 estimate and exact never mixed, R8 the digest untouched, R12 bounded and private), each over a scripted
+// source or a recording fetch. Nothing here touches a network.
+import { type ApprovalDigestInput, approvalDigest, evmTxSigningPayload, newRequestId, parseEvmTxRequest, utf8 } from '@hana-id/core';
+import { type ApprovalSummary, type DecodedApproval, decodeApprovalRequest, parseFunctionSignature, summarizeApproval } from '@hana-id/core/decode';
+import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
+import { type PreviewRun, type PreviewSource, previewView } from '@hana-id/core/evm-preview';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
+import { startApprovePage } from '../../src/auth/approve-page.ts';
+import { dom } from '../../src/auth/dom.ts';
+import { authPageMetaCsp, connectSources, demoBalanceBuild, previewOrigins } from '../../src/auth/pages.ts';
+import { renderApproval } from '../../src/auth/render-approval.ts';
+import { PREVIEW_TEXT, previewSlot } from '../../src/auth/preview/render-preview.ts';
+import { PREVIEW_TIMEOUT_MS, RECHECK_AFTER_MS, RECHECK_TIMEOUT_MS, recheckVerdict, windowPreview, windowPreviewSource } from '../../src/auth/preview/window-preview.ts';
+import type { HanaEnv } from '../../src/hana-env.ts';
+import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, flush, pageText, remoteWindow, resetDom } from './helpers.ts';
+import { jargonWatch } from './plain-words.ts';
+
+const ME = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
+const UNKNOWN = '0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD';
+const OTHER = '0x4444444444444444444444444444444444444444';
+const SPENDER = '0x3333333333333333333333333333333333333333';
+const UNLISTED_TOKEN = '0x7a3b000000000000000000000000000000000001';
+/** Circle's USDC on Base Sepolia (core known-tokens.ts). */
+const USDC = '0x036cbd53842c5426634e7929541ec2318f3dcf7e';
+const RPC_A = 'https://preview-a.example';
+const RPC_B = 'https://preview-b.example.net';
+const PREVIEW_ENV: HanaEnv = Object.freeze({ ...ENV, evmPreview: Object.freeze({ '84532': Object.freeze({ rpc: RPC_A, rpcFallback: RPC_B }), '11155111': Object.freeze({ rpc: `${RPC_A}/sepolia`, rpcFallback: `${RPC_B}/sepolia` }) }) });
+const T0 = 1_800_000_000_000;
+
+const word = (v: bigint | string) => (typeof v === 'string' ? v.slice(2).toLowerCase().padStart(64, '0') : v.toString(16).padStart(64, '0'));
+const call = (sig: string, ...args: (bigint | string)[]) => `${parseFunctionSignature(sig).selector}${args.map(word).join('')}`;
+const txOf = (over: Record<string, string> = {}, chainId = 84532) => ({ chainId: `0x${chainId.toString(16)}`, nonce: '0x1', gas: '0x30d40', maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x1', to: UNKNOWN, value: '0x0', data: '0xdeadbeef', ...over });
+const bytesOf = (over: Record<string, string> = {}, chainId = 84532) => evmTxSigningPayload(parseEvmTxRequest(txOf(over, chainId)));
+const decode = (over: Record<string, string> = {}, chainId = 84532): DecodedApproval => decodeApprovalRequest({ kind: 'evm_tx', chain: 'evm', address: ME, context: { chainId }, bytes: bytesOf(over, chainId) });
+
+type Req = Record<string, unknown> & { id: string };
+const evmRequest = (over: Record<string, string> = {}, chainId = 84532, extra: Record<string, unknown> = {}): Req => ({
+  v: 1,
+  t: 'hana:approve-request',
+  id: newRequestId(),
+  appName: 'SwapDemo',
+  parentOrigin: PARTNER,
+  kind: 'evm_tx',
+  chain: 'evm',
+  address: ME,
+  bytes: bytesOf(over, chainId),
+  context: { chainId },
+  position: 1,
+  queued: 1,
+  ...extra,
+});
+
+// ---- scripted runs ----
+const FEE = 42_000_000_000_000n;
+const ok = (deltas: [string, bigint][], kind: 'ok' | 'partial' = 'ok'): PreviewRun => ({
+  kind,
+  baseBlock: 1000n,
+  gasUsed: 42_000n,
+  feePaidWei: FEE,
+  deltas: [
+    // The coin: its change plus the fee the run charged (the view takes the fee off).
+    { asset: { kind: 'native' }, before: 10n ** 18n, after: 10n ** 18n - FEE + (deltas.find(([a]) => a === 'native')?.[1] ?? 0n) },
+    ...deltas.filter(([a]) => a !== 'native').map(([token, change]) => ({ asset: { kind: 'erc20' as const, token }, before: 10n ** 12n, after: 10n ** 12n + change })),
+  ],
+});
+/** Window A of the design: 25 USDC out, 1,234,500,000 units of an unlisted token in. */
+const SWAP = ok([
+  [USDC, -25_000_000n],
+  [UNLISTED_TOKEN, 1_234_500_000n],
+]);
+const NOTHING = ok([]);
+const RUNS: Readonly<Record<string, PreviewRun>> = {
+  swap: SWAP,
+  nothing: NOTHING,
+  partial: ok([[USDC, -1_000_000n]], 'partial'),
+  coinOut: ok([['native', -(10n ** 17n)]]),
+  reverted: { kind: 'reverted', baseBlock: 1000n, why: 'revert', reason: 'Too late: deadline passed' },
+  funds: { kind: 'reverted', baseBlock: 1000n, why: 'insufficient_funds' },
+  disagree: { kind: 'disagree' },
+  tooMany: { kind: 'too_many', baseBlock: 1000n },
+  timeout: { kind: 'unavailable', why: 'timeout' },
+  refused: { kind: 'unavailable', why: 'refused' },
+};
+
+/** A source answering `runs` in turn (the last one again after that), counting its calls and seeing their signals. */
+function scripted(...runs: (PreviewRun | 'never')[]): PreviewSource & { calls: number; signals: AbortSignal[]; requests: unknown[] } {
+  const s = {
+    name: 'scripted',
+    calls: 0,
+    signals: [] as AbortSignal[],
+    requests: [] as unknown[],
+    run(req: unknown, signal: AbortSignal): Promise<PreviewRun> {
+      const r = runs[Math.min(s.calls, runs.length - 1)] as PreviewRun | 'never';
+      s.calls++;
+      s.signals.push(signal);
+      s.requests.push(req);
+      return r === 'never' ? new Promise(() => undefined) : Promise.resolve(r);
+    },
+  };
+  return s;
+}
+
+// ---- the page ----
+let win: FakeWindow;
+let vault: RemoteWindow;
+let page: ReturnType<typeof startApprovePage>;
+let fetches: { url: string; init: RequestInit }[];
+
+const primary = () => document.querySelector<HTMLButtonElement>('button.primary');
+const secondary = () => document.querySelector<HTMLButtonElement>('button.secondary');
+const click = (b: Element | null) => {
+  if (!b) return;
+  win.dispatch('pointerdown', { pointerType: 'mouse' });
+  b.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+};
+const arm = () => {
+  vi.advanceTimersByTime(GUARD_DELAY_MS);
+  win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
+};
+const send = (m: unknown) => win.message(m, ENV.vaultOrigin, vault);
+const results = () => vault.postMessage.mock.calls.map((c) => c[0] as Record<string, unknown>).filter((m) => m.t === 'hana:approve-result');
+const slot = () => document.querySelector<HTMLElement>('.preview-slot');
+const recording = () => vi.fn(async (url: string, init: RequestInit) => {
+  fetches.push({ url, init });
+  return new Response('{}', { status: 500 });
+});
+
+function start(env: HanaEnv, source?: PreviewSource): void {
+  win = new FakeWindow('/approve');
+  vault = remoteWindow();
+  win.opener = asWindow(vault);
+  page = startApprovePage({ win, env, isGesture: () => true, fetch: recording(), ...(source ? { previewSource: () => source } : {}) });
+  win.dispatch('focus');
+}
+
+const digestInput = (r: Req): ApprovalDigestInput => ({ id: r.id, kind: r.kind as never, chain: r.chain as never, address: r.address as string, parentOrigin: r.parentOrigin as string, context: r.context as never, bytes: r.bytes as Uint8Array });
+
+beforeEach(() => {
+  resetDom();
+  fetches = [];
+  vi.useFakeTimers();
+  vi.setSystemTime(T0);
+});
+afterEach(() => {
+  page?.stop();
+  vi.useRealTimers();
+});
+
+const watch = jargonWatch();
+
+describe('switched off (no `evm.preview`: every env today)', () => {
+  const requests = () => [
+    evmRequest(),
+    evmRequest({ value: '0x2386f26fc10000' }),
+    evmRequest({}, 11155111),
+    evmRequest({ to: USDC, data: call('transfer(address,uint256)', OTHER, 25_000_000n) }),
+    evmRequest({ data: call('multicall(bytes[])', 32n, 0n) }),
+  ];
+
+  it('no slot, no line, no request to any provider, however long the window stays open', async () => {
+    const source = scripted(SWAP);
+    start(ENV, source);
+    for (const r of requests()) {
+      send(r);
+      expect(slot()).toBeNull();
+      expect(document.querySelector('.preview-card, .preview-fold, .preview-status')).toBeNull();
+      expect(pageText()).not.toContain(PREVIEW_TEXT.loading);
+      await vi.advanceTimersByTimeAsync(PREVIEW_TIMEOUT_MS + RECHECK_AFTER_MS);
+    }
+    expect(source.calls).toBe(0);
+    // The page's own fetch is never called for it either (the mainnet demo's balance read is for demo networks only).
+    expect(fetches).toEqual([]);
+  });
+
+  it('Approve answers at once, after any wait: no re-check', async () => {
+    const source = scripted(SWAP);
+    start(ENV, source);
+    const r = evmRequest();
+    send(r);
+    await vi.advanceTimersByTimeAsync(RECHECK_AFTER_MS * 2);
+    arm();
+    click(primary());
+    expect(results()).toEqual([{ v: 1, t: 'hana:approve-result', id: r.id, approved: true, digest: approvalDigest(digestInput(r)) }]);
+    expect(source.calls).toBe(0);
+  });
+
+  it('the window is today’s: the renderer without the preview is the renderer of an env without the switch, element for element', () => {
+    const d = dom(document);
+    for (const decoded of [decode(), decode({ value: '0x1' }), decode({}, 11155111)]) {
+      const a = renderApproval(d, decoded, 'SwapDemo', { envNetwork: 'testnet', testApp: false, address: ME });
+      const b = renderApproval(d, decoded, 'SwapDemo', { envNetwork: 'testnet', testApp: false, address: ME, preview: () => null });
+      expect(b.outerHTML).toBe(a.outerHTML);
+      expect(a.querySelector('.preview-slot')).toBeNull();
+    }
+  });
+
+  it('the same CSP as before: `/approve` connects only to the demo balance origins in a dev build, nothing otherwise', () => {
+    for (const env of [ENV, { ...ENV, devEnv: false }]) {
+      expect(previewOrigins(env)).toEqual([]);
+      expect(connectSources(env, 'approve')).toEqual(demoBalanceBuild(env) ? [...MAINNET_DEMO_BALANCE_ORIGINS] : []);
+    }
+    expect(authPageMetaCsp({ ...ENV, devEnv: false }, 'approve')).not.toContain('connect-src');
+  });
+});
+
+describe('switched on: the CSP names exactly the providers', () => {
+  it('both policies’ list: the demo origins (dev builds), then every provider origin, sorted, once', () => {
+    expect(previewOrigins(PREVIEW_ENV)).toEqual([RPC_A, RPC_B]);
+    expect(connectSources(PREVIEW_ENV, 'approve')).toEqual([...MAINNET_DEMO_BALANCE_ORIGINS, RPC_A, RPC_B]);
+    expect(connectSources({ ...PREVIEW_ENV, devEnv: false }, 'approve')).toEqual([RPC_A, RPC_B]);
+    expect(authPageMetaCsp({ ...PREVIEW_ENV, devEnv: false }, 'approve')).toContain(`connect-src ${RPC_A} ${RPC_B}`);
+    // No other page gains them.
+    for (const p of ['login', 'email', 'callback', 'export', 'share', 'home', 'home-callback', 'unlock', 'confirm'] as const) expect(connectSources(PREVIEW_ENV, p), p).toEqual(connectSources(ENV, p));
+  });
+});
+
+describe('switched on: where the slot appears', () => {
+  it('only an EVM transaction on a chain the switch names, whose exact card is absent or says “and maybe more”', () => {
+    const source = scripted(SWAP);
+    start(PREVIEW_ENV, source);
+    const shown = [evmRequest(), evmRequest({ value: '0x2386f26fc10000' }), evmRequest({}, 11155111), evmRequest({ data: call('multicall(bytes[])', 32n, 0n) })];
+    for (const r of shown) {
+      send(r);
+      expect(slot(), JSON.stringify(r.context)).not.toBeNull();
+      expect(slot()?.textContent).toBe(PREVIEW_TEXT.loading);
+      expect(slot()?.querySelector('[role=status]')).not.toBeNull();
+    }
+    const none = [
+      // An exact card that says everything: a listed token's transfer, a coin send.
+      evmRequest({ to: USDC, data: call('transfer(address,uint256)', OTHER, 25_000_000n) }),
+      evmRequest({ to: OTHER, value: '0x1', data: '0x' }),
+      // A chain the switch doesn't name (the engine covers Sepolia and Base Sepolia only).
+      evmRequest({}, 8453),
+      evmRequest({}, 421614),
+      // Contract creation (no `to`).
+      { ...evmRequest(), bytes: evmTxSigningPayload(parseEvmTxRequest({ ...txOf(), to: undefined as unknown as string })) },
+      // Not a transaction.
+      { ...evmRequest(), kind: 'personal_sign', bytes: utf8('Sign in to SwapDemo'), context: {} },
+    ];
+    for (const r of none) {
+      send(r);
+      expect(document.querySelector('h2.summary-headline'), JSON.stringify(r.context)).not.toBeNull();
+      expect(slot(), JSON.stringify(r.context)).toBeNull();
+    }
+  });
+
+  it('a chain on the engine’s list but not the switch’s: nothing', () => {
+    const only84532: HanaEnv = { ...ENV, evmPreview: { '84532': { rpc: RPC_A, rpcFallback: RPC_B } } };
+    const source = scripted(SWAP);
+    start(only84532, source);
+    send(evmRequest({}, 11155111));
+    expect(slot()).toBeNull();
+    expect(source.calls).toBe(0);
+  });
+
+  it('asks for exactly the request shown: its chain, the user’s address and the decoded transaction', async () => {
+    const source = scripted(SWAP);
+    start(PREVIEW_ENV, source);
+    const r = evmRequest();
+    send(r);
+    await flush();
+    expect(source.calls).toBe(1);
+    const req = source.requests[0] as { chainId: number; from: string; tx: { to: string; data: string } };
+    expect(req.chainId).toBe(84532);
+    expect(req.from).toBe(ME);
+    expect(req.tx.to.toLowerCase()).toBe(UNKNOWN.toLowerCase());
+    expect(req.tx.data).toBe('0xdeadbeef');
+  });
+});
+
+describe('switched on: the slot’s states', () => {
+  it('window A: the card, its tag and first line, the rows as estimates, the unlisted token’s contract whole', async () => {
+    start(PREVIEW_ENV, scripted(SWAP));
+    send(evmRequest());
+    await flush();
+    const card = document.querySelector<HTMLElement>('.preview-card');
+    expect(card?.dataset.basis).toBe('estimate');
+    expect(card?.querySelector('.preview-title')?.textContent).toBe('Test run');
+    expect(card?.querySelector('.preview-tag')?.textContent).toBe('Estimate');
+    expect(card?.querySelector('.preview-intro')?.textContent).toBe(PREVIEW_TEXT.intro);
+    const rows = [...document.querySelectorAll('.preview-row')];
+    expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual(['Estimate: You send 25 USDC', 'Estimate: You get 1,234,500,000 units of an unlisted token']);
+    expect(rows.map((r) => r.querySelector('.amt-main')?.textContent)).toEqual(['−25', '+1,234,500,000 units']);
+    expect(rows[0]?.textContent).toContain('Real USDC, checked by Journear');
+    expect(rows[1]?.textContent).toContain('Unlisted token');
+    expect(rows[1]?.textContent).toContain('Not on Journear’s list');
+    // No "To" row: a balance difference says what left, not where it went.
+    expect(card?.textContent).not.toMatch(/\bTo\b/u);
+    expect(card?.querySelector('dl.preview-token dd')?.textContent?.toLowerCase()).toBe(UNLISTED_TOKEN);
+    // The red line of a call Journear can't read stays, first.
+    const red = document.querySelector('.risk-box.danger-box');
+    expect(red).not.toBeNull();
+    expect(red!.compareDocumentPosition(slot()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    watch(document.querySelector('.request')!);
+  });
+
+  it('nothing found: one quiet line in the card, worded as no coin or token movement seen, never as safe', async () => {
+    start(PREVIEW_ENV, scripted(NOTHING));
+    send(evmRequest());
+    await flush();
+    expect(document.querySelector('.preview-nothing')?.textContent).toBe('No coins or tokens moved in the test run, apart from the network fee.');
+    expect(document.querySelectorAll('.preview-row')).toHaveLength(0);
+    expect(document.querySelector('.preview-card .jp-alert')).toBeNull();
+    watch(document.querySelector('.request')!);
+  });
+
+  it('a partial run: its rows, the amber “may not show everything”, never “nothing found”', async () => {
+    start(PREVIEW_ENV, scripted(RUNS.partial as PreviewRun));
+    send(evmRequest());
+    await flush();
+    const amber = document.querySelector('.preview-line.not-measured');
+    expect(amber?.classList.contains('jp-alert-warning')).toBe(true);
+    expect(amber?.textContent).toBe(`${PREVIEW_TEXT.lines.not_measured.lead} ${PREVIEW_TEXT.lines.not_measured.rest}`);
+    expect(document.querySelectorAll('.preview-row')).toHaveLength(1);
+    expect(document.querySelector('.preview-nothing')).toBeNull();
+    expect(document.querySelector<HTMLElement>('.preview-card')?.dataset.complete).toBe('false');
+  });
+
+  it('window B: an “and maybe more” card stays as it is; more leaving adds the red line at the top of the slot', async () => {
+    start(PREVIEW_ENV, scripted(ok([['native', -(10n ** 17n)], [USDC, -500_000_000n]])));
+    send(evmRequest({ value: '0x16345785d8a0000' }));
+    const exact = document.querySelector('section.moves')!.outerHTML;
+    await flush();
+    expect(document.querySelector('section.moves')!.outerHTML).toBe(exact);
+    const card = document.querySelector('.preview-card')!;
+    const first = card.querySelector('.jp-alert');
+    expect(first?.classList.contains('preview-line')).toBe(true);
+    expect(first?.classList.contains('jp-alert-danger')).toBe(true);
+    expect(first?.getAttribute('role')).toBe('alert');
+    expect(first?.textContent).toBe('The test run shows more leaving your account than this request says. If you’re not sure, reject it.');
+    expect([...card.querySelectorAll('.preview-row')].map((r) => r.getAttribute('aria-label'))).toEqual(['Estimate: You send 0.1 ETH', 'Estimate: You send 500 USDC']);
+  });
+
+  it('window D: would fail: the amber line, no rows, and the contract’s own words only in the fold', async () => {
+    start(PREVIEW_ENV, scripted(RUNS.reverted as PreviewRun));
+    send(evmRequest());
+    await flush();
+    const line = document.querySelector('.preview-line.would-fail');
+    expect(line?.textContent).toBe('This would fail if sent now. You may still pay the network fee. Approve only if you expected this from SwapDemo.');
+    expect(line?.querySelector('strong.risk-title')?.textContent).toBe('This would fail if sent now.');
+    expect(document.querySelectorAll('.preview-row')).toHaveLength(0);
+    const fold = document.querySelector('details .preview-fold');
+    expect(fold?.textContent).toBe('Why it would fail, in the program’s own words: Too late: deadline passed');
+    expect(document.querySelector('details')?.open).toBe(false);
+    expect(slot()?.textContent).not.toContain('deadline');
+  });
+
+  it('would fail, short of funds: says the coin; disagree and too many: amber, no rows; the app named or “this app”', async () => {
+    const cases: [PreviewRun, string, string][] = [
+      [RUNS.funds as PreviewRun, 'would-fail-funds', 'This would fail if sent now. Your account doesn’t have enough ETH for it and its fee.'],
+      [RUNS.disagree as PreviewRun, 'disagree', 'Journear’s two test runs didn’t agree. No estimate is shown. Approve only if you expected this from this app.'],
+      [RUNS.tooMany as PreviewRun, 'too-many', 'The test run involved more tokens than Journear can list. No estimate is shown.'],
+    ];
+    for (const [run, cls, text] of cases) {
+      start(PREVIEW_ENV, scripted(run));
+      send(evmRequest({}, 84532, { appName: '0x1111111111111111111111111111111111111111' }));
+      await flush();
+      expect(document.querySelector(`.preview-line.${cls}`)?.textContent, cls).toBe(text);
+      expect(document.querySelectorAll('.preview-row')).toHaveLength(0);
+      watch(document.querySelector('.request')!);
+      page.stop();
+    }
+  });
+
+  it('window E: unavailable: one quiet line, no card, not a warning', async () => {
+    for (const run of [RUNS.timeout, RUNS.refused] as PreviewRun[]) {
+      start(PREVIEW_ENV, scripted(run));
+      send(evmRequest());
+      await flush();
+      expect(slot()?.textContent).toBe('Journear couldn’t try this out first.');
+      expect(slot()?.querySelector('.jp-alert, .preview-card')).toBeNull();
+      page.stop();
+    }
+  });
+
+  it('the 8 s limit: a run still out then is abandoned (its signal aborted) and the quiet line shows', async () => {
+    const source = scripted('never');
+    start(PREVIEW_ENV, source);
+    send(evmRequest());
+    await vi.advanceTimersByTimeAsync(PREVIEW_TIMEOUT_MS - 1);
+    expect(slot()?.textContent).toBe(PREVIEW_TEXT.loading);
+    expect(source.signals[0]?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(source.signals[0]?.aborted).toBe(true);
+    expect(slot()?.textContent).toBe(PREVIEW_TEXT.unavailable);
+  });
+
+  it('a late answer for a request no longer on show changes nothing; a new request abandons the old run', async () => {
+    let release: (r: PreviewRun) => void = () => undefined;
+    const source: PreviewSource & { signals: AbortSignal[] } = {
+      name: 'late',
+      signals: [],
+      run(_req, signal) {
+        source.signals.push(signal);
+        return new Promise((r) => {
+          release = r;
+        });
+      },
+    };
+    start(PREVIEW_ENV, source);
+    send(evmRequest());
+    const second = evmRequest({ to: USDC, data: call('transfer(address,uint256)', OTHER, 1n) });
+    send(second);
+    expect(source.signals[0]?.aborted).toBe(true);
+    release(SWAP);
+    await flush();
+    expect(document.querySelector('.preview-card')).toBeNull();
+  });
+
+  it('a source that throws, and a renderer slot that throws, leave the plain window with its Approve', async () => {
+    const throwing: PreviewSource = { name: 'x', run: () => Promise.reject(new Error('boom')) };
+    start(PREVIEW_ENV, throwing);
+    send(evmRequest());
+    await flush();
+    expect(slot()?.textContent).toBe(PREVIEW_TEXT.unavailable);
+    expect(primary()).not.toBeNull();
+    const d = dom(document);
+    const plain = renderApproval(d, decode(), 'SwapDemo', { envNetwork: 'testnet', testApp: false, address: ME });
+    const failing = renderApproval(d, decode(), 'SwapDemo', {
+      envNetwork: 'testnet',
+      testApp: false,
+      address: ME,
+      preview: () => {
+        throw new Error('boom');
+      },
+    });
+    expect(failing.outerHTML).toBe(plain.outerHTML);
+  });
+});
+
+describe('switched on: the Approve guard (R8)', () => {
+  it('rows landing restart the guard: a click 500 ms later does nothing; after a fresh wait and move it approves', async () => {
+    const source = scripted(SWAP);
+    start(PREVIEW_ENV, source);
+    const r = evmRequest();
+    send(r);
+    arm();
+    expect(primary()?.disabled).toBe(false);
+    await flush();
+    expect(document.querySelector('.preview-card')).not.toBeNull();
+    expect(primary()?.disabled).toBe(true);
+    vi.advanceTimersByTime(500);
+    click(primary());
+    expect(results()).toEqual([]);
+    arm();
+    click(primary());
+    expect(results()).toEqual([{ v: 1, t: 'hana:approve-result', id: r.id, approved: true, digest: approvalDigest(digestInput(r)) }]);
+  });
+
+  it('the quiet line doesn’t restart it: an armed Approve stays armed', async () => {
+    start(PREVIEW_ENV, scripted(RUNS.timeout as PreviewRun));
+    const r = evmRequest();
+    send(r);
+    arm();
+    await flush();
+    expect(slot()?.textContent).toBe(PREVIEW_TEXT.unavailable);
+    expect(primary()?.disabled).toBe(false);
+    click(primary());
+    expect(results()[0]).toMatchObject({ id: r.id, approved: true });
+  });
+
+  it('Approve is never held for the preview: a press while it loads answers at once, with the same digest as with the switch off', async () => {
+    const source = scripted('never');
+    start(PREVIEW_ENV, source);
+    const r = evmRequest();
+    send(r);
+    arm();
+    click(primary());
+    const on = results()[0];
+    expect(on).toEqual({ v: 1, t: 'hana:approve-result', id: r.id, approved: true, digest: approvalDigest(digestInput(r)) });
+    expect(source.signals[0]?.aborted).toBe(true);
+    page.stop();
+    start(ENV);
+    send(r);
+    arm();
+    click(primary());
+    expect(results()[0]).toEqual(on);
+  });
+
+  it('Reject while it loads rejects, and abandons the run', async () => {
+    const source = scripted('never');
+    start(PREVIEW_ENV, source);
+    const r = evmRequest();
+    send(r);
+    click(secondary());
+    expect(results()[0]).toMatchObject({ id: r.id, approved: false });
+    expect(source.signals[0]?.aborted).toBe(true);
+  });
+});
+
+describe('switched on: Approve’s re-check (decision 5 of D976, R9)', () => {
+  /** Shows `first`, waits until it is older than 10 s, arms the guard and presses Approve. */
+  async function pressLate(first: PreviewRun, ...then: (PreviewRun | 'never')[]): Promise<{ r: Req; source: ReturnType<typeof scripted> }> {
+    const source = scripted(first, ...then);
+    start(PREVIEW_ENV, source);
+    const r = evmRequest();
+    send(r);
+    await flush();
+    await vi.advanceTimersByTimeAsync(RECHECK_AFTER_MS + 1);
+    arm();
+    click(primary());
+    return { r, source };
+  }
+
+  it('within 10 s of the result: no re-check, the press answers', async () => {
+    const source = scripted(SWAP);
+    start(PREVIEW_ENV, source);
+    const r = evmRequest();
+    send(r);
+    await flush();
+    arm();
+    click(primary());
+    expect(results()[0]).toMatchObject({ id: r.id, approved: true });
+    expect(source.calls).toBe(1);
+  });
+
+  it('later, the same result: tried once more (its line in the slot), then the press answers', async () => {
+    const { r, source } = await pressLate(SWAP, SWAP);
+    expect(slot()?.textContent).toBe(PREVIEW_TEXT.rechecking);
+    expect(results()).toEqual([]);
+    await flush();
+    expect(source.calls).toBe(2);
+    expect(results()).toEqual([{ v: 1, t: 'hana:approve-result', id: r.id, approved: true, digest: approvalDigest(digestInput(r)) }]);
+  });
+
+  it('later, worse (more USDC leaving): no answer; the new result with the amber “changed” line first; the guard restarts', async () => {
+    const worse = ok([
+      [USDC, -900_000_000n],
+      [UNLISTED_TOKEN, 1_234_500_000n],
+    ]);
+    const { r, source } = await pressLate(SWAP, worse);
+    await flush();
+    expect(results()).toEqual([]);
+    const first = document.querySelector('.preview-card .jp-alert');
+    expect(first?.classList.contains('changed')).toBe(true);
+    expect(first?.classList.contains('jp-alert-warning')).toBe(true);
+    expect(first?.textContent).toBe('This changed since you opened it. Check the test run again before you approve.');
+    expect(document.querySelector('.preview-row')?.getAttribute('aria-label')).toBe('Estimate: You send 900 USDC');
+    expect(primary()?.disabled).toBe(true);
+    click(primary());
+    expect(results()).toEqual([]);
+    // Looked again and pressed again, within 10 s of the new result: it answers.
+    arm();
+    click(primary());
+    expect(results()[0]).toMatchObject({ id: r.id, approved: true });
+    expect(source.calls).toBe(2);
+  });
+
+  it('worse also: a token leaving that wasn’t, a failure now, a new warning', async () => {
+    for (const next of [ok([[USDC, -25_000_000n], [OTHER, -1n]]), RUNS.reverted as PreviewRun, ok([[USDC, -25_000_000n]], 'partial')]) {
+      await pressLate(ok([[USDC, -25_000_000n]]), next);
+      await flush();
+      expect(results(), JSON.stringify(next, (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v))).toEqual([]);
+      expect(document.querySelector('.preview-line.changed')).not.toBeNull();
+      page.stop();
+    }
+  });
+
+  it('better or the same goes through: less leaving, more arriving', async () => {
+    for (const next of [ok([[USDC, -1_000_000n]]), ok([[USDC, -25_000_000n], [UNLISTED_TOKEN, 9n ** 20n]]), NOTHING]) {
+      const { r } = await pressLate(ok([[USDC, -25_000_000n]]), next);
+      await flush();
+      expect(results()[0]).toMatchObject({ id: r.id, approved: true });
+      page.stop();
+    }
+  });
+
+  it('a re-check that can’t run (unavailable, disagree, too many, or past 3 s) lets the press through', async () => {
+    for (const next of [RUNS.refused, RUNS.disagree, RUNS.tooMany] as PreviewRun[]) {
+      const { r } = await pressLate(SWAP, next);
+      await flush();
+      expect(results()[0]).toMatchObject({ id: r.id, approved: true });
+      page.stop();
+    }
+    const { r, source } = await pressLate(SWAP, 'never');
+    await vi.advanceTimersByTimeAsync(RECHECK_TIMEOUT_MS - 1);
+    expect(results()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(source.signals[1]?.aborted).toBe(true);
+    expect(results()[0]).toMatchObject({ id: r.id, approved: true });
+  });
+
+  it('no re-check after a result that showed nothing to compare (unavailable, disagree, too many)', async () => {
+    for (const first of [RUNS.refused, RUNS.disagree, RUNS.tooMany] as PreviewRun[]) {
+      const { r, source } = await pressLate(first, SWAP);
+      expect(results()[0]).toMatchObject({ id: r.id, approved: true });
+      expect(source.calls).toBe(1);
+      page.stop();
+    }
+  });
+
+  it('a second press while it re-checks does nothing more; Reject meanwhile rejects and the late result is ignored', async () => {
+    const { r, source } = await pressLate(SWAP, 'never');
+    arm();
+    click(primary());
+    expect(source.calls).toBe(2);
+    click(secondary());
+    expect(results()).toEqual([{ v: 1, t: 'hana:approve-result', id: r.id, approved: false, digest: approvalDigest(digestInput(r)) }]);
+    await vi.advanceTimersByTimeAsync(RECHECK_TIMEOUT_MS);
+    expect(results()).toHaveLength(1);
+  });
+
+  it('recheckVerdict, case by case', () => {
+    const v = (run: PreviewRun) => ({ run, view: previewView(summaryOf(decode()), decode(), run) });
+    expect(recheckVerdict(v(SWAP), v(SWAP))).toBe('same');
+    expect(recheckVerdict(v(RUNS.reverted as PreviewRun), v(RUNS.funds as PreviewRun))).toBe('same');
+    expect(recheckVerdict(v(RUNS.reverted as PreviewRun), v(SWAP))).toBe('worse');
+    expect(recheckVerdict(v(NOTHING), v(RUNS.coinOut as PreviewRun))).toBe('worse');
+    expect(recheckVerdict(v(SWAP), v(RUNS.timeout as PreviewRun))).toBe('cannot');
+  });
+});
+
+/** The summary the renderer reads (as renderApproval computes it). */
+const summaryOf = (decoded: DecodedApproval): ApprovalSummary => summarizeApproval(decoded, { address: ME });
+
+describe('the safety rules over every fixture × every outcome', () => {
+  const FIXTURES: [string, () => DecodedApproval][] = [
+    ['an unknown program', () => decode()],
+    ['an unknown program, with coin', () => decode({ value: '0x2386f26fc10000' })],
+    ['an unknown program on Sepolia', () => decode({}, 11155111)],
+    ['a multicall', () => decode({ data: call('multicall(bytes[])', 32n, 0n) })],
+    ['a listed token transfer', () => decode({ to: USDC, data: call('transfer(address,uint256)', OTHER, 25_000_000n) })],
+    ['an unlisted token transfer', () => decode({ to: UNLISTED_TOKEN, data: call('transfer(address,uint256)', OTHER, 5n) })],
+    ['an unlisted approve, no limit', () => decode({ to: UNLISTED_TOKEN, data: call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n) })],
+    ['transferFrom on an unknown contract', () => decode({ data: call('transferFrom(address,address,uint256)', ME, OTHER, 1n) })],
+    ['setApprovalForAll with 1 wei', () => decode({ to: UNLISTED_TOKEN, value: '0x1', data: call('setApprovalForAll(address,bool)', SPENDER, 1n) })],
+    ['a coin send', () => decode({ to: OTHER, value: '0x1', data: '0x' })],
+    ['an unknown program that is also the unlisted token', () => decode({ to: UNLISTED_TOKEN })],
+    ['a message', () => decodeApprovalRequest({ kind: 'personal_sign', chain: 'evm', address: ME, context: {}, bytes: utf8('Sign in') })],
+    ['raw signing', () => decodeApprovalRequest({ kind: 'raw', chain: 'evm', address: ME, context: {}, bytes: new Uint8Array(32).fill(1) })],
+  ];
+  const OUTCOMES: [string, PreviewRun | 'loading'][] = [['loading', 'loading'], ...Object.entries(RUNS), ['more leaving', ok([['native', -(10n ** 17n)], [USDC, -500_000_000n]])], ['the program’s own token in', ok([[UNLISTED_TOKEN, 7n]])]];
+
+  /** Renders `decoded` with the window's own preview (its slot shown at `outcome`), and without. */
+  function both(decoded: DecodedApproval, outcome: PreviewRun | 'loading'): { plain: HTMLElement; withPreview: HTMLElement; summary: ApprovalSummary | null } {
+    const d = dom(document);
+    const ctx = { envNetwork: 'testnet' as const, testApp: false, address: ME, parentOrigin: PARTNER };
+    const plain = renderApproval(d, decoded, 'SwapDemo', ctx);
+    let summary: ApprovalSummary | null = null;
+    const wp = windowPreview({ d, decoded, from: ME, appName: 'SwapDemo', chains: [84532, 11155111], source: () => null, now: () => T0, onAdded: () => undefined });
+    let shown: ReturnType<typeof previewSlot> | null = null;
+    const withPreview = renderApproval(d, decoded, 'SwapDemo', {
+      ...ctx,
+      preview: (s) => {
+        summary = deepFreeze(s);
+        const placed = wp.place(summary);
+        if (!placed) return null;
+        // The window's slot, driven directly to the outcome (the controller's run is tested above).
+        shown = previewSlot(d, { appName: 'SwapDemo', nativeSymbol: 'ETH' });
+        return { slot: shown.el, fold: shown.fold };
+      },
+    });
+    if (shown && summary) (shown as ReturnType<typeof previewSlot>).show(previewView(summary, decoded, outcome));
+    return { plain, withPreview, summary };
+  }
+
+  it('R1 additive only: taking out the slot and its fold gives today’s window exactly; the slot comes after every warning and the exact card', () => {
+    let slots = 0;
+    for (const [name, make] of FIXTURES)
+      for (const [o, run] of OUTCOMES) {
+        const { plain, withPreview } = both(make(), run);
+        const stripped = withPreview.cloneNode(true) as HTMLElement;
+        for (const x of [...stripped.querySelectorAll('.preview-slot, .preview-fold')]) x.remove();
+        expect(stripped.outerHTML, `${name} × ${o}`).toBe(plain.outerHTML);
+        const s = withPreview.querySelector('.preview-slot');
+        if (!s) continue;
+        slots++;
+        for (const before of withPreview.querySelectorAll(':scope > .risk-box, :scope > section.moves, :scope > h2.summary-headline')) expect(before.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING, `${name} × ${o}`).toBeTruthy();
+        watch(withPreview);
+      }
+    // The preview did show on the fixtures it applies to.
+    expect(slots).toBeGreaterThanOrEqual(6 * OUTCOMES.length);
+  });
+
+  it('R2 never softer: the summary is only read (frozen), and no preview word says safe', () => {
+    for (const [, make] of FIXTURES)
+      for (const [, run] of OUTCOMES) {
+        const decoded = make();
+        const before = JSON.stringify(summaryOf(decoded), (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v));
+        const { summary } = both(decoded, run);
+        if (summary) expect(JSON.stringify(summary, (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v))).toBe(before);
+      }
+    const words = JSON.stringify(PREVIEW_TEXT, (_k, v: unknown) => (typeof v === 'function' ? (v as (a: string) => unknown[])('{App}').join('') : v));
+    for (const soft of [/\bsafe/iu, /\bverified\b/iu, /\bno risk/iu, /\bsecure/iu, /\bguarantee/iu, /\bnothing changes\b/iu, /\bharmless\b/iu]) expect(words).not.toMatch(soft);
+    // Plain wording: no straight apostrophes or chain jargon in the words themselves.
+    expect(words).not.toMatch(/[a-z]'[a-z]/u);
+  });
+
+  it('R3 estimate and exact never mixed: every estimated row sits in the estimate card under its tag and first line, named “Estimate:”; the exact card has none', () => {
+    for (const [name, make] of FIXTURES)
+      for (const [o, run] of OUTCOMES) {
+        const { withPreview } = both(make(), run);
+        for (const r of withPreview.querySelectorAll('.preview-row')) {
+          const card = r.closest('.preview-card');
+          expect(card?.getAttribute('data-basis'), `${name} × ${o}`).toBe('estimate');
+          expect(card?.querySelector('.preview-tag')?.textContent).toBe('Estimate');
+          expect(card?.querySelector('.preview-intro')?.textContent).toBe(PREVIEW_TEXT.intro);
+          expect(r.getAttribute('aria-label')?.startsWith('Estimate: ')).toBe(true);
+        }
+        for (const m of withPreview.querySelectorAll('section.moves')) expect(m.querySelector('.preview-row, .preview-card')).toBeNull();
+      }
+  });
+
+  it('never a silent drop: every estimated outflow is a row, or the window says too many or couldn’t', () => {
+    for (const [name, make] of FIXTURES)
+      for (const [o, run] of OUTCOMES) {
+        if (run === 'loading' || (run.kind !== 'ok' && run.kind !== 'partial')) continue;
+        const { withPreview, summary } = both(make(), run);
+        if (!withPreview.querySelector('.preview-slot')) continue;
+        const view = previewView(summary as ApprovalSummary, make(), run);
+        expect(withPreview.querySelectorAll('.preview-row.out').length, `${name} × ${o}`).toBe(view.rows.filter((m) => m.direction === 'out').length);
+        expect(withPreview.querySelectorAll('.preview-row.in').length).toBe(view.rows.filter((m) => m.direction === 'in').length);
+      }
+  });
+
+  it('D859: an unlisted token that is also the program is written out whole once, its row pointing at it', () => {
+    const { withPreview } = both(decode({ to: UNLISTED_TOKEN }), ok([[UNLISTED_TOKEN, 7n]]));
+    const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === UNLISTED_TOKEN);
+    // The program's row has it (below the slot); the preview's token row its short form, pointing down.
+    const tokenRow = withPreview.querySelector('dl.preview-token');
+    expect(tokenRow?.querySelector('code.short-id')?.getAttribute('aria-hidden')).toBe('true');
+    expect(tokenRow?.querySelector('.sr-only')?.textContent).toBe(' (written out below)');
+    expect(wholes.length).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('R12 bounded and private: the build’s providers only, over a recording fetch', () => {
+  it('every call goes to one of the two providers, with no credentials, referrer or cache, and carries nothing of the app’s', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const f = vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'limit' } }), { status: 200 });
+    });
+    win = new FakeWindow('/approve');
+    vault = remoteWindow();
+    win.opener = asWindow(vault);
+    page = startApprovePage({ win, env: PREVIEW_ENV, isGesture: () => true, fetch: f });
+    win.dispatch('focus');
+    send(evmRequest({}, 84532, { supportId: 'HANA-7Q2M-K9TX', appName: 'Secret App Name', testApp: true }));
+    expect(slot()).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(PREVIEW_TIMEOUT_MS);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.length).toBeLessThanOrEqual(8);
+    for (const c of calls) {
+      expect([`${RPC_A}/`, `${RPC_B}/`]).toContain(c.url);
+      expect(c.init).toMatchObject({ method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' });
+      const body = String(c.init.body);
+      for (const secret of ['HANA-7Q2M-K9TX', '7Q2M', 'Secret App Name', PARTNER, 'partner.example']) expect(body).not.toContain(secret);
+    }
+    expect(slot()?.textContent).toBe(PREVIEW_TEXT.unavailable);
+  });
+
+  it('the source for a chain is the build’s two providers for it, or none', () => {
+    const f = vi.fn();
+    expect(windowPreviewSource(PREVIEW_ENV, 84532, f)?.name).toBe(`agree(${RPC_A}, ${RPC_B})`);
+    expect(windowPreviewSource(PREVIEW_ENV, 11155111, f)?.name).toBe(`agree(${RPC_A}, ${RPC_B})`);
+    expect(windowPreviewSource(ENV, 84532, f)).toBeNull();
+    expect(windowPreviewSource(PREVIEW_ENV, 8453, f)).toBeNull();
+    // A URL the engine refuses gives no source (the build refuses it first: gen-envs previewProblems).
+    expect(windowPreviewSource({ evmPreview: { '84532': { rpc: 'http://example.com', rpcFallback: RPC_B } } }, 84532, f)).toBeNull();
+    expect(f).not.toHaveBeenCalled();
+  });
+});
+
+function deepFreeze<T>(o: T): T {
+  if (o && typeof o === 'object' && !Object.isFrozen(o)) {
+    Object.freeze(o);
+    for (const v of Object.values(o as Record<string, unknown>)) deepFreeze(v);
+  }
+  return o;
+}

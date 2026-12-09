@@ -10,7 +10,6 @@ export { apiRpcFallbacksOf, ckdSourceOperatorProblems, DO_LOCATION_HINTS, endpoi
 export {
   checksumEvmAddress,
   EVM_SPONSOR_BOUNDS,
-  evmSchema,
   evmSponsorChainSchema,
   evmSponsorDelegateProblems,
   evmSponsorPageChains,
@@ -30,6 +29,17 @@ export {
   type EvmSponsorProblem,
   type PinnedSponsorDelegates,
 } from './evm-sponsor.ts';
+export {
+  evmPreviewChainSchema,
+  evmPreviewOrigins,
+  evmPreviewPageChains,
+  evmPreviewProblems,
+  evmPreviewSchema,
+  evmSchema,
+  PREVIEW_TEST_EVM_CHAIN_IDS,
+  type EvmPreview,
+  type EvmPreviewProblem,
+} from './evm-preview.ts';
 export {
   accessSessionDurationOf,
   accessSessionDurationProblem,

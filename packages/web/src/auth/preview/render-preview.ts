@@ -1,0 +1,208 @@
+// The approval window's test-run slot (D976 phase 2): one fixed place, right after the exact "What changes" card (or
+// where it would be), that holds in turn the loading line, then either the "Test run" card (marked "Estimate") or one
+// quiet line saying the test run couldn't be done. Everything in it comes from core's `previewView` (rows and line
+// CODES); the words are here (PREVIEW_TEXT, each one shown to the Tech Lead before it ships).
+//
+// The rules it keeps (each a test in test/auth/approval-preview.test.ts):
+//   - it only adds: nothing above or below the slot changes when it fills, and the window's own warnings are never
+//     touched (the slot is a box of its own; its warnings are inside it, at its top);
+//   - every row is visibly an estimate: inside `.preview-card[data-basis=estimate]`, under the "Estimate" tag and the
+//     card's first line, each row's name for screen readers starting "Estimate:";
+//   - "nothing found" only where the view is complete, and worded as no coin or token movement seen in the test run,
+//     never as "safe" or "nothing changes" (D976's phase 1 note);
+//   - a token's name and decimals only from Journear's list (the view's `listed`); any other token is "Unlisted token"
+//     in units, its contract written out whole once on the window (D859);
+//   - "You send" and "You get" rows name no recipient: a balance difference says what left or arrived, not where to.
+// Every string reaches the page as text (dom.ts), the failing contract's own words included (the fold only).
+import { checksumAddress, displayUnits, groupDigits, parseHex0x, shortId } from '@hana-id/core/decode';
+import type { EstimatedMovement, PreviewLine, PreviewLineCode, PreviewView } from '@hana-id/core/evm-preview';
+import { BRAND } from '@hana-id/brand';
+import { APP_IN_LINE } from '../app-name.ts';
+import { type Child, type Dom, appWords, row, rows } from '../dom.ts';
+import { MOVE_TEXT, fullId } from '../render-approval.ts';
+import { alert, icon } from '../ui.ts';
+
+/**
+ * Every string the slot shows (D976 phase 2; [needs the Tech Lead's ok]). A line with a bold lead has `lead` (its
+ * first sentence, in bold) and `rest`; `{App}` is the app's name as the window shows it, "this app" when it shows none.
+ */
+export const PREVIEW_TEXT = Object.freeze({
+  /** The card's heading and its tag. */
+  title: 'Test run',
+  tag: 'Estimate',
+  /** The card's first line, always shown with it. */
+  intro: `${BRAND.company} tried this just now without sending it. The real result can differ.`,
+  /** While the test run runs (role=status). */
+  loading: 'Checking what this would do…',
+  /** While Approve's re-check runs (decision 5 of D976; role=status). */
+  rechecking: 'Checking it again before you approve…',
+  /** The test run couldn't be done (timeout, a provider down or refusing, one provider only): quiet, not a warning. */
+  unavailable: `${BRAND.company} couldn’t try this out first.`,
+  /** A complete test run that moved none of the user's coins or tokens (only then). Quiet. */
+  nothingFound: 'No coins or tokens moved in the test run, apart from the network fee.',
+  /** Before every row's name for screen readers. */
+  rowPrefix: 'Estimate: ',
+  /** The row under an unlisted token's rows: its contract, written out whole. */
+  token: 'Token',
+  /** The folded details: the failing contract's own words. */
+  reason: 'Why it would fail, in the program’s own words:',
+  /** The warning lines, by code. */
+  lines: Object.freeze({
+    more_leaving: { lead: 'The test run shows more leaving your account than this request says.', rest: 'If you’re not sure, reject it.' },
+    would_fail: { lead: 'This would fail if sent now.', rest: (app: Child) => ['You may still pay the network fee. Approve only if you expected this from ', app, '.'] },
+    would_fail_funds: { lead: 'This would fail if sent now.', rest: (symbol: string) => [`Your account doesn’t have enough ${symbol} for it and its fee.`] },
+    disagree: { lead: `${BRAND.company}’s two test runs didn’t agree.`, rest: (app: Child) => ['No estimate is shown. Approve only if you expected this from ', app, '.'] },
+    too_many: { lead: `The test run involved more tokens than ${BRAND.company} can list.`, rest: 'No estimate is shown.' },
+    not_measured: { lead: 'This test run may not show everything.', rest: `It saw other changes to your account, such as a permission or a collectible, that ${BRAND.company} can’t list.` },
+    changed: { lead: 'This changed since you opened it.', rest: 'Check the test run again before you approve.' },
+  }),
+});
+
+/** What the slot is told besides the view: the app's name (`''`: not shown) and the chain's coin. */
+export interface PreviewSlotContext {
+  readonly appName: string;
+  readonly nativeSymbol: string;
+}
+
+/** The test-run slot on one window, and the place in its folded details for a failing contract's own words. */
+export interface PreviewSlot {
+  /** In view, after the exact card: always present once placed (its height kept, approval.css). */
+  readonly el: HTMLElement;
+  /** In the folded details: empty unless a run that would fail gave a reason. */
+  readonly fold: HTMLElement;
+  /** Shows the loading line (also the state it starts in). */
+  loading(): void;
+  /** Shows the re-check's line (decision 5): the card goes, its line takes the slot. */
+  rechecking(): void;
+  /** Shows a view: the quiet line, or the card. `changed`: Approve's re-check found it worse (the amber line first). */
+  show(view: PreviewView, changed?: boolean): void;
+}
+
+/** One status line in the slot (role=status, quiet). */
+const statusLine = (d: Dom, cls: string, text: string): HTMLElement => d.h('p', { class: `preview-status muted ${cls}`, attrs: { role: 'status' } }, text);
+
+/** "−25", "+0.03", "−1,234 units": the amount as the exact card writes it, with its sign. */
+function amountText(m: EstimatedMovement): { main: string; words: string | null } {
+  const sign = m.direction === 'out' ? '−' : '+';
+  if (m.token.kind === 'unlisted') return { main: `${sign}${groupDigits(m.units.toString())} ${m.units === 1n ? 'unit' : 'units'}`, words: null };
+  const shown = displayUnits(m.units, m.token.decimals, m.direction);
+  const words = /^(about |less than |a tiny amount )/u.exec(shown);
+  // As the exact card: "about" and "less than" small above the figure.
+  return words ? { main: `${sign}${shown.slice((words[1] as string).length)}`, words: (words[1] as string).trim() } : { main: `${sign}${shown}`, words: null };
+}
+
+/** The row's words for screen readers, after "Estimate: ": "You send 25 USDC", "You get 5 units of an unlisted token". */
+export function estimateName(m: EstimatedMovement): string {
+  const verb = MOVE_TEXT[m.direction];
+  if (m.token.kind === 'unlisted') return `${PREVIEW_TEXT.rowPrefix}${verb} ${groupDigits(m.units.toString())} ${m.units === 1n ? 'unit' : 'units'} of an unlisted token`;
+  return `${PREVIEW_TEXT.rowPrefix}${verb} ${displayUnits(m.units, m.token.decimals, m.direction)} ${m.token.symbol}`;
+}
+
+/** One estimated row, in the exact card's look (approval.css `.move`), marked as an estimate. */
+function estimateRow(d: Dom, m: EstimatedMovement): HTMLElement {
+  const t = m.token;
+  const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.symbol;
+  const letter = t.kind === 'unlisted' ? '?' : t.symbol.charAt(0).toUpperCase();
+  const sub: Child[] = t.kind === 'listed' ? [icon(d, 'check', 'checked-mark'), MOVE_TEXT.checked(t.symbol)] : t.kind === 'unlisted' ? [MOVE_TEXT.unlistedSub] : [];
+  const a = amountText(m);
+  return d.h(
+    'div',
+    { class: `move preview-row ${m.direction}${a.main.length > 16 ? ' stack' : ''}`, attrs: { role: 'group', 'aria-label': estimateName(m) } },
+    d.h('span', { class: `tok ${t.kind === 'unlisted' ? 'unlisted' : t.kind}`, attrs: { 'aria-hidden': 'true' } }, letter),
+    d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), sub.length > 0 ? d.h('span', { class: 'move-sub' }, ...sub) : null),
+    d.h('span', { class: `amt ${m.direction}` }, a.words ? d.h('small', {}, a.words) : null, d.h('span', { class: 'amt-main' }, a.main)),
+  );
+}
+
+/**
+ * The row naming an unlisted token's contract. D859: a value is written out whole once on the window. When another
+ * row already has it whole (the program the request calls, say), this one shows its short form, hidden from screen
+ * readers, which are told where the whole one is; otherwise this row has it whole.
+ */
+function tokenRow(d: Dom, id: string, slot: HTMLElement): HTMLElement {
+  // As the rest of the window writes an address: its EIP-55 form (the engine's ids are lowercase).
+  const shown = checksumAddress(parseHex0x(id, 20));
+  const root = slot.closest('.request') ?? slot.ownerDocument;
+  const whole = [...root.querySelectorAll('dl.id-rows dd code.id-full')].find((c) => !slot.contains(c) && (c.textContent ?? '').toLowerCase() === id.toLowerCase());
+  if (!whole) return rows(d, [row(d, PREVIEW_TEXT.token, fullId(d, shown))], 'jp-kv id-rows preview-token');
+  const below = (slot.compareDocumentPosition(whole) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  return rows(d, [row(d, PREVIEW_TEXT.token, d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(whole.textContent ?? shown)), d.h('span', { class: 'sr-only' }, below ? ' (written out below)' : ' (written out above)'))], 'jp-kv preview-token');
+}
+
+/** A warning line of the slot: the system's alert in its colour, its first sentence in bold. */
+function lineEl(d: Dom, code: Exclude<PreviewLineCode, 'loading' | 'unavailable' | 'nothing_found'> | 'changed', level: 'danger' | 'warning', ctx: PreviewSlotContext): HTMLElement {
+  const app = appWords(d, ctx.appName, APP_IN_LINE);
+  const T = PREVIEW_TEXT.lines;
+  const parts: { lead: string; rest: Child[] } = (() => {
+    switch (code) {
+      case 'more_leaving':
+        return { lead: T.more_leaving.lead, rest: [T.more_leaving.rest] };
+      case 'would_fail':
+        return { lead: T.would_fail.lead, rest: T.would_fail.rest(app) };
+      case 'would_fail_funds':
+        return { lead: T.would_fail_funds.lead, rest: T.would_fail_funds.rest(ctx.nativeSymbol) };
+      case 'disagree':
+        return { lead: T.disagree.lead, rest: T.disagree.rest(app) };
+      case 'too_many':
+        return { lead: T.too_many.lead, rest: [T.too_many.rest] };
+      case 'not_measured':
+        return { lead: T.not_measured.lead, rest: [T.not_measured.rest] };
+      case 'changed':
+        return { lead: T.changed.lead, rest: [T.changed.rest] };
+    }
+  })();
+  return alert(d, level, { class: `preview-line ${code.replace(/_/gu, '-')}`, ...(level === 'danger' ? { attrs: { role: 'alert' } } : {}) }, d.h('strong', { class: 'risk-title' }, parts.lead), ' ', ...parts.rest);
+}
+
+/** The card for a view with rows or lines (anything but loading and unavailable). */
+function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotContext, slot: HTMLElement): HTMLElement {
+  const lines = view.lines as readonly PreviewLine[];
+  const alerts = [
+    ...(changed ? [lineEl(d, 'changed', 'warning', ctx)] : []),
+    ...lines.filter((l) => l.level !== 'muted').map((l) => lineEl(d, l.code as Parameters<typeof lineEl>[1], l.level as 'danger' | 'warning', ctx)),
+  ];
+  const quiet = lines.some((l) => l.code === 'nothing_found') && view.complete && view.rows.length === 0 ? d.h('p', { class: 'preview-nothing muted' }, PREVIEW_TEXT.nothingFound) : null;
+  const groups = (['out', 'in'] as const).flatMap((dir) => {
+    const ms = view.rows.filter((m) => m.direction === dir);
+    if (ms.length === 0) return [];
+    return [d.h('div', { class: `group ${dir}` }, d.h('h4', { class: 'group-title' }, MOVE_TEXT[dir]), ...ms.flatMap((m) => [estimateRow(d, m), m.token.kind === 'unlisted' ? tokenRow(d, m.token.id, slot) : null]))];
+  });
+  return d.h(
+    'section',
+    { class: 'preview-card', attrs: { 'data-basis': 'estimate', 'data-complete': String(view.complete), 'aria-label': `${PREVIEW_TEXT.title} (${PREVIEW_TEXT.tag.toLowerCase()})` } },
+    d.h('div', { class: 'preview-head' }, d.h('h3', { class: 'preview-title' }, PREVIEW_TEXT.title), ' ', d.h('span', { class: 'jp-badge preview-tag' }, PREVIEW_TEXT.tag)),
+    ...alerts,
+    d.h('p', { class: 'preview-intro muted' }, PREVIEW_TEXT.intro),
+    ...groups,
+    quiet,
+  );
+}
+
+/** Whether a view is only the quiet "couldn't try this out" line. */
+export const isUnavailableView = (view: PreviewView): boolean => view.rows.length === 0 && view.lines.length === 1 && view.lines[0]?.code === 'unavailable';
+
+/** The slot, in its loading state. Nothing in it is ever a button or a link: it can't answer anything. */
+export function previewSlot(d: Dom, ctx: PreviewSlotContext): PreviewSlot {
+  const el = d.h('div', { class: 'preview-slot', attrs: { 'data-state': 'loading' } }, statusLine(d, 'preview-loading', PREVIEW_TEXT.loading));
+  const fold = d.h('div', { class: 'preview-fold' });
+  const set = (state: string, ...children: Child[]) => {
+    el.dataset.state = state;
+    el.replaceChildren(...children.filter((c): c is Node | string => c !== null && c !== undefined && c !== false));
+  };
+  return {
+    el,
+    fold,
+    loading: () => set('loading', statusLine(d, 'preview-loading', PREVIEW_TEXT.loading)),
+    rechecking: () => set('rechecking', statusLine(d, 'preview-rechecking', PREVIEW_TEXT.rechecking)),
+    show(view, changed = false) {
+      fold.replaceChildren(...(view.reason ? [d.h('p', { class: 'preview-reason' }, d.h('strong', {}, PREVIEW_TEXT.reason), ' ', d.h('span', { class: 'preview-reason-text', attrs: { dir: 'auto' } }, view.reason))] : []));
+      if (view.lines.length === 0 && view.rows.length === 0) return set('none');
+      if (view.lines.length === 1 && view.lines[0]?.code === 'loading') return set('loading', statusLine(d, 'preview-loading', PREVIEW_TEXT.loading));
+      if (isUnavailableView(view) && !changed) return set('unavailable', statusLine(d, 'preview-unavailable', PREVIEW_TEXT.unavailable));
+      // The card is built inside the slot's place, so a token's contract can be matched against the rows around it.
+      el.dataset.state = changed ? 'changed' : 'result';
+      el.replaceChildren();
+      el.append(card(d, view, changed, ctx, el));
+    },
+  };
+}

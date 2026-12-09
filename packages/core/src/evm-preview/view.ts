@@ -1,5 +1,6 @@
-// What a run lets the window show, as data: estimated rows and line CODES. No wording here: the sentences are written
-// in phase 2 with the window, and go to the Tech Lead before they ship. The rules (each one a test):
+// What a run lets the window show, as data: estimated rows and line CODES. No wording here: the sentences are the
+// window's (phase 2, packages/web src/auth/preview/render-preview.ts PREVIEW_TEXT), shown to the Tech Lead before
+// they ship. The rules (each one a test):
 //
 //   - Rows only from a successful run that two providers agreed on, and every coin and ERC-20 balance it read and
 //     changed (apart from the network fee) is a row: never a silent drop. The engine reads only those balances, so:

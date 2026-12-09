@@ -11,7 +11,7 @@
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type Manifest, accountIdFields, customDomainPlacement, emailJwksUrl, envAlertLabel, loadEnv, repoRoot } from '@hana-id/env';
+import { type Manifest, accountIdFields, customDomainPlacement, emailJwksUrl, envAlertLabel, isDevEnv, loadEnv, repoRoot } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER } from '@hana-id/env/gen-report';
 import { readWatchdogSecrets, SECRET_FILE } from './secrets.ts';
 
@@ -55,6 +55,10 @@ export function wranglerConfig(m: Manifest, d1Id: string, env: Readonly<Record<s
   const w = m.watchdog;
   if (!w) throw new Error(`envs/${m.name}.json has no watchdog block`);
   if (w.cloudflare.accountId === 'UNSET') throw new Error(`envs/${m.name}.json watchdog.cloudflare.accountId is UNSET: set the watchdog's own Cloudflare account id first`);
+  // D125: only a local*/sandbox* env may run its watchdog on the API's account (the schema allows the flag on testnet).
+  if (w.cloudflare.sameAccountAsApi && !isDevEnv(m.name)) {
+    throw new Error(`envs/${m.name}.json watchdog.cloudflare.sameAccountAsApi is for local*/sandbox* envs only: ${m.name}'s watchdog runs on its own Cloudflare account (D86)`);
+  }
   return {
     $schema: 'node_modules/wrangler/config-schema.json',
     name: w.cloudflare.workerName,

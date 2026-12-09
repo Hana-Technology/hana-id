@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Manifest } from '@hana-id/env';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type CloudflareFetch, type IssuerD1Deps, STALE_SQL_FILE_MS, apiPrivateD1Execute, cloudflareApiBase, issuerD1Execute, parseD1Json, redactQuoted, withPrivateSqlFile } from '../lib/d1.ts';
+import { type CloudflareFetch, type IssuerD1Deps, STALE_SQL_FILE_MS, apiPrivateD1Execute, d1Execute, cloudflareApiBase, issuerD1Execute, parseD1Json, redactQuoted, withPrivateSqlFile } from '../lib/d1.ts';
 
 const ADDRESS = 'alice.private@example.com';
 const STATEMENT = `SELECT * FROM user_emails u WHERE u.email IN ('${ADDRESS}')`;
@@ -268,6 +268,40 @@ describe('issuerD1Execute, remote: D1’s REST API, not wrangler --remote', () =
     expect(() => cloudflareApiBase({ CLOUDFLARE_API_BASE_URL: 'http://x' })).toThrow('must be an https URL');
     expect(() => cloudflareApiBase({ CLOUDFLARE_COMPLIANCE_REGION: 'fedramp_high' })).toThrow('Set CLOUDFLARE_API_BASE_URL');
     expect(() => cloudflareApiBase({ WRANGLER_API_ENVIRONMENT: 'staging' })).toThrow('Set CLOUDFLARE_API_BASE_URL');
+  });
+});
+
+describe("remote reads on the manifest's Cloudflare account (2026-12-09)", () => {
+  const named = { ...M, cloudflare: { ...M.cloudflare, accountId: ACCOUNT } } as unknown as Manifest;
+
+  it("the REST path uses cloudflare.accountId: no account list (a login that sees two accounts), the shell's own id fine", async () => {
+    const two = { [`GET /accounts?per_page=50`]: { status: 200, json: { success: true, result: [{ id: ACCOUNT }, { id: 'b'.repeat(32) }] } } };
+    const { d, calls } = deps({ routes: two });
+    expect(await issuerD1Execute(named, STATEMENT, { remote: true }, d)).toEqual(ROWS);
+    expect(calls.fetch.some((c) => c.url.endsWith('/accounts?per_page=50'))).toBe(false);
+    expect(calls.fetch.every((c) => c.url.includes(`/accounts/${ACCOUNT}/`))).toBe(true);
+    expect(await issuerD1Execute(named, STATEMENT, { remote: true }, deps({ routes: two, env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } }).d)).toEqual(ROWS);
+    // Without it in the manifest: as before, two accounts ask for CLOUDFLARE_ACCOUNT_ID.
+    await expect(issuerD1Execute(M, STATEMENT, { remote: true }, deps({ routes: two }).d)).rejects.toThrow('reach 2 accounts: set CLOUDFLARE_ACCOUNT_ID');
+  });
+
+  it('a shell CLOUDFLARE_ACCOUNT_ID naming another account is refused before any call or credential read', async () => {
+    const { d, calls } = deps({ env: { CLOUDFLARE_ACCOUNT_ID: 'c'.repeat(32) } });
+    await expect(apiPrivateD1Execute(named, STATEMENT, { remote: true }, d)).rejects.toThrow('CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than envs/sandbox-dev.json cloudflare.accountId');
+    expect(calls.fetch).toEqual([]);
+    expect(calls.wrangler).toEqual([]);
+  });
+
+  it("d1Execute --remote (the admin CLI's plain reads) gives wrangler CLOUDFLARE_ACCOUNT_ID; locally nothing, as before", () => {
+    const seen: (Readonly<Record<string, string>> | undefined)[] = [];
+    const run = (_dir: string, _argv: string[], env: Readonly<Record<string, string>> | undefined) => (seen.push(env), `${JSON.stringify([{ results: ROWS, success: true }])}`);
+    const io = (env: Record<string, string>) => ({ run, env, requireConfig: () => undefined });
+    expect(d1Execute(named, 'SELECT 1', { remote: true }, io({}))).toEqual(ROWS);
+    expect(d1Execute(named, 'SELECT 1', { remote: false }, io({}))).toEqual(ROWS);
+    expect(d1Execute(M, 'SELECT 1', { remote: true }, io({}))).toEqual(ROWS);
+    expect(seen).toEqual([{ CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, undefined, undefined]);
+    expect(() => d1Execute(named, 'SELECT 1', { remote: true }, io({ CLOUDFLARE_ACCOUNT_ID: 'c'.repeat(32) }))).toThrow(/names another Cloudflare account/u);
+    expect(seen).toHaveLength(3);
   });
 });
 

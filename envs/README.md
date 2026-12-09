@@ -82,8 +82,12 @@ Batch C fields (`docs/batch-c-spec.md` "Manifest", `packages/env/src/dashboard.t
 `cloudflare.accountId` (optional, D404): the Cloudflare account (32 hex, not a secret) of every Worker of the env but
 the watchdog's: the API, its page Workers, the email issuer, the dashboard Workers and the demo. Every `gen` writes it
 as the config's `account_id` and refuses a shell `CLOUDFLARE_ACCOUNT_ID` that names another account; it must differ
-from `watchdog.cloudflare.accountId` (D86). Without it wrangler deploys to `CLOUDFLARE_ACCOUNT_ID` or the login's
-account. Origins off `workers.dev` (`apiUrl`, then a bare origin; the Hana origins; `emailIssuer.url`; the dashboard
+from `watchdog.cloudflare.accountId` (D86) unless `watchdog.cloudflare.sameAccountAsApi` says they share it (below).
+Every script that runs wrangler for these Workers (the deploy commands, `deploy-check`, `env-secrets`, the admin CLI's
+`--remote`, the key commands) gives wrangler `CLOUDFLARE_ACCOUNT_ID` from it and stops when the shell's
+`CLOUDFLARE_ACCOUNT_ID` names another account (2026-12-09, D989: a login that sees two accounts made wrangler stop
+and ask). sandbox-dev names its main account since 2026-12-09. Without it wrangler deploys to
+`CLOUDFLARE_ACCOUNT_ID` or the login's account, as before. Origins off `workers.dev` (`apiUrl`, then a bare origin; the Hana origins; `emailIssuer.url`; the dashboard
 origins; `watchdog.url` on the watchdog's account) are Custom Domains on a zone of that account, created by the deploy.
 A dev env may put them all under one registrable domain; production keeps `vaultOrigin` on its own site (below).
 Moving an env: `docs/operations.md` "Moving an env to another Cloudflare account".
@@ -113,6 +117,10 @@ D1 database). Per-IP limiters always stay near their client. Changing it creates
 - `cloudflare.accountId`: the watchdog's **own** Cloudflare account (separate login and MFA from the API's, D86;
   sandbox-dev alone uses the API's account, D125),
   32 hex characters; `UNSET` until it exists (`gen` refuses `UNSET`). `workerName` must differ from the API's.
+- `cloudflare.sameAccountAsApi` (optional, `true` only): says the watchdog shares the API's account, so the two
+  `accountId`s may be equal (D125). The schema refuses it off testnet and when the two ids differ; `watchdog gen`
+  refuses it outside `local*`/`sandbox*` envs; a test keeps it to `sandbox-dev.json`. Without it equal ids are refused
+  (D86). Remove it when the watchdog gets its own account.
 - `url` (optional, batch C14, D330): the watchdog Worker's https origin on its own account
   (`https://<workerName>.<subdomain>.workers.dev`, or a custom domain), no path, port or credentials; a workers.dev
   host must name `cloudflare.workerName`. The admin Worker reads `/status`, `/alerts`, `/actions` and posts acks there

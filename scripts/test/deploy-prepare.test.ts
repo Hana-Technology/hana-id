@@ -50,19 +50,23 @@ const BOOKMARK2 = '00000086-0000024c-00004c6d-0000000000000000000000000000abcd';
 
 const D1 = { api: 'hana-id-sandbox-dev', issuer: 'hana-id-email-issuer-sandbox-dev', console: 'hana-id-console-sandbox-dev', watchdog: 'hana-id-watchdog-sandbox-dev' } as const;
 const DIRS = { api: 'apps/api', issuer: 'apps/email-issuer', console: 'apps/console', watchdog: 'apps/watchdog' } as const;
-const list = (k: keyof typeof D1) => `corepack pnpm --dir ${DIRS[k]} exec wrangler d1 migrations list ${D1[k]} --remote`;
-const apply = (k: keyof typeof D1) => `corepack pnpm --dir ${DIRS[k]} exec wrangler d1 migrations apply ${D1[k]} --remote`;
-const bookmark = (k: keyof typeof D1) => `corepack pnpm --dir ${DIRS[k]} exec wrangler d1 time-travel info ${D1[k]}`;
+/** sandbox-dev's main Cloudflare account: every command on it names it; the watchdog's commands keep its own (D86). */
+const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';
+const ON = `CLOUDFLARE_ACCOUNT_ID=${ACCOUNT} `;
+const on = (k: string) => (k === 'watchdog' ? '' : ON);
+const list = (k: keyof typeof D1) => `${on(k)}corepack pnpm --dir ${DIRS[k]} exec wrangler d1 migrations list ${D1[k]} --remote`;
+const apply = (k: keyof typeof D1) => `${on(k)}corepack pnpm --dir ${DIRS[k]} exec wrangler d1 migrations apply ${D1[k]} --remote`;
+const bookmark = (k: keyof typeof D1) => `${on(k)}corepack pnpm --dir ${DIRS[k]} exec wrangler d1 time-travel info ${D1[k]}`;
 const LEDGER_LIST = `corepack pnpm --filter @hana-id/scripts run usage-migrate ${ENV}`;
 const LEDGER_APPLY = `${LEDGER_LIST} --yes`;
-const APP_NAMES = `corepack pnpm --dir apps/api exec wrangler d1 execute ${D1.api} --remote --json --command SELECT id, name FROM apps`;
+const APP_NAMES = `${ON}corepack pnpm --dir apps/api exec wrangler d1 execute ${D1.api} --remote --json --command SELECT id, name FROM apps`;
 const SNAP = `corepack pnpm --filter @hana-id/scripts run ledger-check ${ENV} snapshot --remote`;
 const COMPARE = `corepack pnpm --filter @hana-id/scripts run ledger-check ${ENV} compare --remote --before ${FRESH}`;
 const ALL_LISTS = [LEDGER_LIST, list('api'), list('issuer'), list('console'), list('watchdog')];
 /** sandbox-dev's Workers with secrets, as deploy:prepare reads their names (workerTargets' order). */
 const WORKERS = { api: 'hana-id-api-sandbox-dev', issuer: 'hana-id-email-issuer-sandbox-dev', console: 'hana-id-console-sandbox-dev', admin: 'hana-id-admin-sandbox-dev', watchdog: 'hana-id-watchdog-sandbox-dev' } as const;
 const WORKER_DIRS = { api: 'apps/api', issuer: 'apps/email-issuer', console: 'apps/console', admin: 'apps/admin', watchdog: 'apps/watchdog' } as const;
-const secretList = (w: keyof typeof WORKERS) => `corepack pnpm --dir ${WORKER_DIRS[w]} exec wrangler secret list --name ${WORKERS[w]} --format json`;
+const secretList = (w: keyof typeof WORKERS) => `${on(w)}corepack pnpm --dir ${WORKER_DIRS[w]} exec wrangler secret list --name ${WORKERS[w]} --format json`;
 const SECRET_LISTS = (['api', 'issuer', 'console', 'admin', 'watchdog'] as const).map(secretList);
 /** Each Worker's deployed secret names: every required one of this build, no optional one. */
 const deployedSecrets = (): Record<string, string[]> => {
@@ -182,7 +186,7 @@ interface Run {
   written: { file: string; value: PrepareRecord }[];
 }
 
-async function prepare(argv: string[], o: { w?: World; git?: Parameters<typeof fakeGit>[0]; manifest?: string | null; stamp?: Stamp | null; override?: (s: string) => RunResult | undefined } = {}): Promise<Run> {
+async function prepare(argv: string[], o: { w?: World; git?: Parameters<typeof fakeGit>[0]; manifest?: string | null; stamp?: Stamp | null; env?: NodeJS.ProcessEnv; override?: (s: string) => RunResult | undefined } = {}): Promise<Run> {
   const w = o.w ?? world();
   const ran: string[] = [];
   const lines: string[] = [];
@@ -192,7 +196,7 @@ async function prepare(argv: string[], o: { w?: World; git?: Parameters<typeof f
     readManifestText: () => (o.manifest === undefined ? MANIFEST : o.manifest),
     git: fakeGit(o.git),
     readStamp: () => (o.stamp === undefined ? stampOf() : o.stamp),
-    env: {},
+    env: o.env ?? {},
     run: async (c) => {
       const s = showCmd(c);
       ran.push(s);
@@ -237,6 +241,7 @@ async function migrate(
     interruptAfter?: number;
     /** What happens while the question waits (another session, a git pull, the clock). */
     whileAsked?: (w: World, g: GitState) => number | void;
+    env?: NodeJS.ProcessEnv;
   } = {},
 ): Promise<Run & { w: World }> {
   const w = o.w ?? world();
@@ -251,7 +256,7 @@ async function migrate(
     readManifestText: () => (o.manifest === undefined ? MANIFEST : o.manifest),
     git: fakeGit(g),
     readStamp: () => (o.stamp === undefined ? stampOf() : o.stamp),
-    env: {},
+    env: o.env ?? {},
     run: async (c) => {
       const s = showCmd(c);
       ran.push(s);
@@ -375,7 +380,41 @@ describe('deploy:prepare: reads only, then one summary', () => {
       ],
       new Map([['api', ['IDENTITY_SIGNING_KEY_STANDBY']], ['issuer', []]]),
     );
-    expect(f).toEqual({ missing: [], optional: ['api FINGERPRINT_SALT_KEY (needed for: instant sign-in)'], unread: [] });
+    expect(f).toEqual({ missing: [], optional: ['api FINGERPRINT_SALT_KEY (needed for: instant sign-in)'], off: [], unread: [] });
+  });
+
+  it('compareSecrets: an unset alert-channel secret is "not set" with what that means, never MISSING (2026-12-09)', () => {
+    const f = compareSecrets(
+      [
+        { worker: 'watchdog', name: 'SLACK_WEBHOOK_URL', required: false, neededFor: 'the Slack alert channel', whenUnset: 'the Slack alert channel is off' },
+        { worker: 'watchdog', name: 'HEARTBEAT_URL', required: true },
+      ],
+      new Map([['watchdog', []]]),
+    );
+    expect(f).toEqual({ missing: [{ worker: 'watchdog', name: 'HEARTBEAT_URL' }], optional: [], off: ['the Slack alert channel is off (watchdog SLACK_WEBHOOK_URL; not needed to deploy)'], unread: [] });
+    // Set: nothing to say.
+    expect(compareSecrets([{ worker: 'watchdog', name: 'SLACK_WEBHOOK_URL', required: false, whenUnset: 'x' }], new Map([['watchdog', ['SLACK_WEBHOOK_URL']]])).off).toEqual([]);
+  });
+
+  it("the parked Slack channel (no SLACK_WEBHOOK_URL on the watchdog) is reported as off, not as a secret to add before deploying", async () => {
+    const w = world();
+    expect(w.secrets.watchdog).not.toContain('SLACK_WEBHOOK_URL');
+    const h = await prepare([ENV], { w });
+    expect(h.code).toBe(0);
+    expect(h.out).toContain('    not set: the Slack alert channel is off (watchdog SLACK_WEBHOOK_URL; not needed to deploy)');
+    expect(h.out).not.toContain('MISSING');
+    expect(h.out).not.toContain("!!! WARNING: this build needs secrets the deployed Workers don't have");
+    expect(h.out).toContain('    every secret this build needs is set on the deployed Workers');
+    expect(h.out).toMatch(/Then deploy: corepack pnpm deploy:env sandbox-dev$/mu);
+  });
+
+  it('a secret the watchdog really needs to run is still MISSING with the warning (HEARTBEAT_URL, its pager)', async () => {
+    const w = world();
+    w.secrets.watchdog = w.secrets.watchdog!.filter((n) => n !== 'HEARTBEAT_URL' && n !== 'NTFY_TOPIC_URL');
+    const h = await prepare([ENV], { w });
+    expect(h.out).toContain('    MISSING on the deployed watchdog Worker: NTFY_TOPIC_URL');
+    expect(h.out).toContain('    MISSING on the deployed watchdog Worker: HEARTBEAT_URL');
+    expect(h.out).toContain("!!! WARNING: this build needs secrets the deployed Workers don't have: watchdog NTFY_TOPIC_URL, watchdog HEARTBEAT_URL.");
   });
 
   it('carries deploy:env\'s contract warning and its note on migration files changed since the last deploy tag', async () => {
@@ -808,6 +847,57 @@ describe('deploy:migrate: the ledger check must read identical', () => {
     expect(isIdentical({ code: 1, output: '  Verdict: identical.\n' })).toBe(false);
     expect(isIdentical({ code: 0, output: '  Verdict: kept.\n' })).toBe(false);
     expect(isIdentical({ code: 0, output: 'no verdict\n' })).toBe(false);
+  });
+});
+
+describe("deploy:prepare and deploy:migrate: the manifest's Cloudflare account (2026-12-09)", () => {
+  const withoutAccount = (() => {
+    const raw = JSON.parse(MANIFEST) as { cloudflare: Record<string, unknown> };
+    const { accountId: _a, ...cloudflare } = raw.cloudflare;
+    return JSON.stringify({ ...raw, cloudflare });
+  })();
+
+  it('every read on the API account names it; the watchdog\'s D1 list and secret list do not (its own account, D86)', async () => {
+    const h = await prepare([ENV]);
+    expect(h.code).toBe(0);
+    const wrangler = h.ran.filter((r) => r.includes('exec wrangler'));
+    expect(wrangler.filter((r) => !r.startsWith(ON))).toEqual([list('watchdog').trim(), secretList('watchdog')]);
+    expect(wrangler.filter((r) => r.startsWith(ON))).toHaveLength(1 + 3 + 4 + 1); // app names, 3 D1 lists, 4 secret lists, 1 bookmark
+    // The Neon ledger and the snapshot run through scripts that are not wrangler: nothing added.
+    expect(h.ran.filter((r) => r.includes('@hana-id/scripts')).every((r) => !r.includes('CLOUDFLARE_ACCOUNT_ID'))).toBe(true);
+  });
+
+  it('every apply and bookmark of deploy:migrate on the API account names it', async () => {
+    const h = await migrate([ENV, '--yes']);
+    expect(h.code).toBe(0);
+    expect(h.ran).toContain(apply('api'));
+    expect(apply('api').startsWith(ON)).toBe(true);
+    expect(h.ran).toContain(bookmark('api'));
+    expect(bookmark('api').startsWith(ON)).toBe(true);
+  });
+
+  it('a manifest without cloudflare.accountId: the commands as before, none naming an account', async () => {
+    const w = world();
+    // The fakes answer by the command as shown with the account; here each command is the same without it.
+    const asWith = (s: string) => (s.includes('exec wrangler') && !s.includes('watchdog') ? respond(w, { argv: s.split(' '), env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } }) : undefined);
+    const h = await prepare([ENV], { w, manifest: withoutAccount, override: asWith });
+    expect(h.code).toBe(0);
+    expect(h.ran.some((r) => r.includes('CLOUDFLARE_ACCOUNT_ID'))).toBe(false);
+    expect(h.ran).toContain(`corepack pnpm --dir apps/api exec wrangler d1 migrations list ${D1.api} --remote`);
+  });
+
+  it('a shell CLOUDFLARE_ACCOUNT_ID naming another account: refused before anything is read (prepare and migrate)', async () => {
+    const other = 'ffffffffffffffffffffffffffffffff';
+    const p = await prepare([ENV], { env: { CLOUDFLARE_ACCOUNT_ID: other } });
+    expect(p.code).toBe(1);
+    expect(p.ran).toEqual([]);
+    expect(p.out).toContain(`REFUSED: CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than envs/${ENV}.json cloudflare.accountId (${ACCOUNT})`);
+    expect(p.written).toEqual([]);
+    const m = await migrate([ENV, '--yes'], { env: { CLOUDFLARE_ACCOUNT_ID: other } });
+    expect(m.code).toBe(1);
+    expect(m.ran).toEqual([]);
+    // The manifest's own account in the shell is fine.
+    expect((await prepare([ENV], { env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } })).code).toBe(0);
   });
 });
 

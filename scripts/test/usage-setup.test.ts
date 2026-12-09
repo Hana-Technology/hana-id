@@ -605,6 +605,35 @@ describe('usage-setup user-id-key', () => {
   });
 });
 
+describe("usage-setup user-id-key: the manifest's Cloudflare account (2026-12-09)", () => {
+  const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';
+  const named = { ...m, cloudflare: { ...m.cloudflare, accountId: ACCOUNT } } as Manifest;
+  const envs: (Readonly<Record<string, string>> | undefined)[] = [];
+  const over = (manifest: Manifest, env: Record<string, string>): Partial<UsageSetupDeps> => ({
+    loadManifest: () => manifest,
+    env,
+    wrangler: (args, input, e) => {
+      calls.push({ args, input });
+      envs.push(e);
+      return wranglerReply(args);
+    },
+  });
+
+  it("uploads USER_ID_KEY on the manifest's account; without one, as before", async () => {
+    envs.length = 0;
+    await run(['user-id-key', '--yes'], over(named, {}));
+    await run(['user-id-key', '--yes'], over(m, {}));
+    expect(envs).toEqual([{ CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, {}]);
+  });
+
+  it('refuses a shell CLOUDFLARE_ACCOUNT_ID naming another account before writing or uploading anything', async () => {
+    envs.length = 0;
+    await expect(run(['user-id-key', '--yes'], over(named, { CLOUDFLARE_ACCOUNT_ID: 'f'.repeat(32) }))).rejects.toThrow(/names another Cloudflare account/u);
+    expect(envs).toEqual([]);
+    expect(existsSync(join(dir, USER_ID_KEY_FILE))).toBe(false);
+  });
+});
+
 describe('roleUrl', () => {
   it('keeps the owner’s endpoint and database, drops its other options, requires TLS', () => {
     expect(roleUrl(OWNER, 'usage_admin', 'pw_0')).toBe(`postgresql://usage_admin:pw_0@${HOST}/neondb?sslmode=require`);

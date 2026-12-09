@@ -43,6 +43,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { IDENTITY_SECRET_FILES, type Manifest, identityIssuerFor, identitySealKeyId, loadEnv, manifestPath, manifestSchema, p256Thumbprint, repoRoot } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
+import { mainAccountEnv } from './cloudflare-account.ts';
 import { type AwsSecret, KMS_COMMANDS, KMS_STRING_FLAGS, type KmsCommand, identityKms } from './identity-kms.ts';
 import { assertPrivate, parseSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
 import { DRY_RUN_LINE, writeNewSecretFile } from './vault-kek.ts';
@@ -143,16 +144,17 @@ export function newP256(): P256PrivateJwk {
 }
 
 export function defaultIdentityKeyDeps(): IdentityKeyDeps {
-  const wrangler = (argv: string[], input?: string, cwd: string = apiDir) => {
-    const res = spawnSync('pnpm', argv, { cwd, input: input ?? 'y\n', stdio: ['pipe', 'inherit', 'inherit'] });
+  // Every call is on the API's account (the API and the email issuer Workers): the manifest's when it names one.
+  const wrangler = (m: Manifest, argv: string[], input?: string, cwd: string = apiDir) => {
+    const res = spawnSync('pnpm', argv, { cwd, input: input ?? 'y\n', stdio: ['pipe', 'inherit', 'inherit'], env: { ...process.env, ...mainAccountEnv(m) } });
     if (res.error) throw res.error;
     if (res.status !== 0) throw new Error(`wrangler ${argv.slice(2, 4).join(' ')} ${argv[4] ?? ''} failed (exit ${res.status})`);
   };
   return {
-    putSecret: (m, name, value) => wrangler(wranglerSecretArgv(m, name), value),
-    putIssuerSecret: (m, name, value) => wrangler(wranglerIssuerSecretArgv(m, name), value, issuerDir),
-    putSecretsBulk: (m, values) => wrangler(wranglerSecretBulkArgv(m), JSON.stringify(values)),
-    deleteSecret: (m, name) => wrangler(wranglerSecretDeleteArgv(m, name)),
+    putSecret: (m, name, value) => wrangler(m, wranglerSecretArgv(m, name), value),
+    putIssuerSecret: (m, name, value) => wrangler(m, wranglerIssuerSecretArgv(m, name), value, issuerDir),
+    putSecretsBulk: (m, values) => wrangler(m, wranglerSecretBulkArgv(m), JSON.stringify(values)),
+    deleteSecret: (m, name) => wrangler(m, wranglerSecretDeleteArgv(m, name)),
     newP256,
     randomBytes: (n) => new Uint8Array(nodeRandomBytes(n)),
     log: (line) => console.log(line),

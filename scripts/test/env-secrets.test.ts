@@ -2,7 +2,7 @@
 // missing file listed (never invented), the --yes gate, the account checks, the argv/cwd/stdin of each upload, and
 // that no value ever reaches the output.
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KeyPair } from '@near-js/crypto';
@@ -44,7 +44,8 @@ const m: Manifest = {
 
 let root: string;
 let out: string[];
-let spawned: { argv: string[]; cwd: string; input: string }[];
+let spawned: { argv: string[]; cwd: string; input: string; env: Readonly<Record<string, string>> }[];
+let namesEnv: Readonly<Record<string, string>>[] = [];
 let failName: string | null;
 let apiNames: string[] | Error = [];
 const values: string[] = [];
@@ -55,7 +56,8 @@ const deps = (env: Record<string, string | undefined> = {}): EnvSecretsDeps => (
     return { status: argv[4] === failName ? 1 : 0 };
   },
   log: (l) => out.push(l),
-  secretNames: () => {
+  secretNames: (_w, _c, env) => {
+    namesEnv.push(env);
     if (apiNames instanceof Error) throw apiNames;
     return apiNames;
   },
@@ -123,6 +125,7 @@ beforeEach(() => {
   mkdirSync(join(root, '.secrets', m.name), { recursive: true, mode: 0o700 });
   out = [];
   spawned = [];
+  namesEnv = [];
   failName = null;
   values.length = 0;
 });
@@ -273,6 +276,66 @@ describe('env-secrets --yes', () => {
     expect(() => run(['--worker', 'pages'])).toThrow(/--worker must be one of/u);
     expect(() => run(['extra'])).toThrow(/Unexpected argument/u);
     expect(() => run(['--worker', 'console'])).toThrow(/has no console Worker/u);
+  });
+});
+
+describe("env-secrets: the account each upload names (2026-12-09)", () => {
+  it("every upload to a Worker on the API's account gets CLOUDFLARE_ACCOUNT_ID; the watchdog's none (its config names its own, D86)", () => {
+    seedAll();
+    run(['--yes']);
+    const byWorker = new Map(spawned.map((x) => [x.argv[6], x.env]));
+    expect(byWorker.get(m.cloudflare.workerName)).toEqual({ CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
+    expect(byWorker.get(m.emailIssuer!.cloudflare.workerName)).toEqual({ CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
+    expect(byWorker.get(m.watchdog!.cloudflare.workerName)).toEqual({});
+    for (const x of spawned.filter((y) => y.argv[6] !== m.watchdog!.cloudflare.workerName)) expect(x.env).toEqual({ CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
+  });
+
+  it("the salt key's names-only check runs on the API's account too", () => {
+    seedAll();
+    secret('fingerprint-salt-key', b64());
+    apiNames = [];
+    run(['--worker', 'api', '--yes']);
+    expect(namesEnv).toEqual([{ CLOUDFLARE_ACCOUNT_ID: ACCOUNT }]);
+  });
+
+  it('a manifest without cloudflare.accountId: no upload names an account, as before', () => {
+    seedAll();
+    const { accountId: _a, ...cloudflare } = m.cloudflare;
+    const bare = { ...m, cloudflare } as Manifest;
+    envSecrets([m.name, '--worker', 'api', '--yes'], { ...deps(), loadManifest: () => bare });
+    expect(spawned.length).toBeGreaterThan(0);
+    for (const x of spawned) expect(x.env).toEqual({});
+  });
+});
+
+describe("env-secrets: the watchdog's Slack webhook is optional (its alert channel is off without it)", () => {
+  it('a watchdog file without SLACK_WEBHOOK_URL: listed as not set, the channel off, nothing blocked; the rest uploaded', () => {
+    seedAll();
+    const file = join(root, '.secrets', m.name, 'watchdog-secrets.json');
+    const wd = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>;
+    delete wd.SLACK_WEBHOOK_URL;
+    secret('watchdog-secrets.json', JSON.stringify(wd));
+    run(['--worker', 'watchdog', '--yes'], { CLOUDFLARE_ACCOUNT_ID: WATCHDOG_ACCOUNT });
+    expect(out.join('\n')).toContain(`  SLACK_WEBHOOK_URL <- .secrets/${m.name}/watchdog-secrets.json (SLACK_WEBHOOK_URL): not set (optional) (the Slack alert channel is off)`);
+    expect(out.join('\n')).not.toMatch(/required secret\(s\) missing/u);
+    expect(spawned.map((x) => x.argv[4])).toEqual(['WATCHDOG_KEY', 'WATCHDOG_STATUS_TOKEN', 'SENDGRID_API_KEY', 'NTFY_TOPIC_URL', 'HEARTBEAT_URL']);
+  });
+
+  it('a secret the watchdog needs (HEARTBEAT_URL) still blocks the upload', () => {
+    seedAll();
+    const file = join(root, '.secrets', m.name, 'watchdog-secrets.json');
+    const wd = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>;
+    delete wd.HEARTBEAT_URL;
+    secret('watchdog-secrets.json', JSON.stringify(wd));
+    expect(() => run(['--worker', 'watchdog', '--yes'], { CLOUDFLARE_ACCOUNT_ID: WATCHDOG_ACCOUNT })).toThrow(/Refusing to upload while a required secret is missing/u);
+    expect(spawned).toEqual([]);
+  });
+
+  it("the names-only table says what an unset webhook means, for deploy:prepare", () => {
+    expect(workerSecretNames(loadEnv('sandbox-dev')).find((x) => x.name === 'SLACK_WEBHOOK_URL')).toEqual({ worker: 'watchdog', name: 'SLACK_WEBHOOK_URL', required: false, neededFor: 'the Slack alert channel', whenUnset: 'the Slack alert channel is off' });
+    for (const n of ['WATCHDOG_KEY', 'WATCHDOG_STATUS_TOKEN', 'SENDGRID_API_KEY', 'NTFY_TOPIC_URL', 'HEARTBEAT_URL']) {
+      expect(workerSecretNames(loadEnv('sandbox-dev')).find((x) => x.worker === 'watchdog' && x.name === n)?.required, n).toBe(true);
+    }
   });
 });
 

@@ -25,6 +25,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from '
 import { join, resolve, sep } from 'node:path';
 import { type Manifest, loadEnv, repoRoot } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
+import { mainAccountEnv } from './cloudflare-account.ts';
 import { CloudflareApi, CloudflareApiError, readCloudflareToken, resolveAccount } from './cloudflare-api.ts';
 import { NEON_API_KEY_FILE, NeonApi, readNeonApiKey, scrub } from './neon-api.ts';
 import { FILE_MODE, assertPrivate, ensureSecretDir, secretsDir } from './secrets.ts';
@@ -85,8 +86,8 @@ export interface UsageSetupDeps {
   /** Neon's API, in process (the key only in a request header). */
   fetch: (url: string, init: RequestInit) => Promise<Response>;
   sleep: (ms: number) => Promise<void>;
-  /** Runs `wrangler <args>` from apps/api (stdin `input`); output captured, never echoed by this function. */
-  wrangler(args: string[], input?: string): WranglerResult;
+  /** Runs `wrangler <args>` from apps/api (stdin `input`, `env` added: the account); output captured, never echoed by this function. */
+  wrangler(args: string[], input?: string, env?: Readonly<Record<string, string>>): WranglerResult;
   randomBytes(n: number): Uint8Array;
   log(line: string): void;
   /** CLOUDFLARE_ACCOUNT_ID and the like (default: process.env). */
@@ -104,8 +105,8 @@ export function defaultUsageSetupDeps(connect: UsageSetupDeps['connect'], readNe
     connect,
     fetch: (url, init) => fetch(url, init),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-    wrangler: (args, input) => {
-      const res = spawnSync('pnpm', ['exec', 'wrangler', ...args], { cwd: apiDir, input, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+    wrangler: (args, input, env) => {
+      const res = spawnSync('pnpm', ['exec', 'wrangler', ...args], { cwd: apiDir, input, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, ...(env && Object.keys(env).length ? { env: { ...process.env, ...env } } : {}) });
       if (res.error) throw res.error;
       return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
     },
@@ -206,6 +207,8 @@ export async function usageSetup(argv: readonly string[], deps: UsageSetupDeps):
     const worker = m.cloudflare.workerName;
     deps.log(`Plan (env ${m.name}): ${exists ? `keep ${shown(USER_ID_KEY_FILE)}` : `generate USER_ID_KEY into ${shown(USER_ID_KEY_FILE)} (0600)`}, set USER_ID_KEY on Worker ${worker}.`);
     if (!apply) return void deps.log(DRY_RUN_LINE);
+    // The API's account named to wrangler when the manifest names it; a shell naming another is refused first.
+    const account = mainAccountEnv(m, deps.env ?? process.env);
     if (!exists) {
       const raw = deps.randomBytes(32);
       if (raw.length !== 32) throw new Error('randomBytes returned the wrong length');
@@ -216,7 +219,7 @@ export async function usageSetup(argv: readonly string[], deps: UsageSetupDeps):
     assertPrivate(file);
     const value = readFileSync(file, 'utf8').trim();
     if (!USER_ID_KEY_RE.test(value) || Buffer.from(value, 'base64').length !== 32) throw new Error(`${shown(USER_ID_KEY_FILE)} is not base64 of 32 bytes`);
-    const res = deps.wrangler(['secret', 'put', 'USER_ID_KEY', '--name', worker], value);
+    const res = deps.wrangler(['secret', 'put', 'USER_ID_KEY', '--name', worker], value, account);
     if (res.status !== 0) throw new Error(`wrangler secret put USER_ID_KEY failed (exit ${res.status})`);
     return void deps.log(`Set USER_ID_KEY on Worker ${worker}.`);
   }

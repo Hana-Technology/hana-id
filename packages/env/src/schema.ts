@@ -102,6 +102,13 @@ const watchdogSchema = z.object({
   cloudflare: z.object({
     /** The watchdog's own Cloudflare account (separate login and MFA from the API's, D86). `UNSET` until created. */
     accountId: z.string().regex(/^(?:[0-9a-f]{32}|UNSET)$/u, 'A Cloudflare account id is 32 lowercase hex characters (or UNSET)'),
+    /**
+     * `true`: the watchdog deliberately runs on the API's Cloudflare account (D125: sandbox-dev's drills only), so
+     * `accountId` may be `cloudflare.accountId`. Testnet only here; the watchdog's gen refuses it outside
+     * `local*`/`sandbox*` envs; everywhere else the watchdog keeps its own account (D86). Without it the two ids must
+     * differ whenever the manifest names both.
+     */
+    sameAccountAsApi: z.literal(true).optional(),
     workerName,
     d1Name: z.string().min(1),
   }),
@@ -172,6 +179,7 @@ const watchdogSchema = z.object({
 function watchdogRules(
   m: {
     name: string;
+    network: string;
     signer: string;
     relayer: string;
     owner: string;
@@ -194,9 +202,19 @@ function watchdogRules(
   for (const field of ['signer', 'relayer', 'owner', 'mpc'] as const) {
     if (w.account === m[field]) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['watchdog', 'account'], message: `watchdog.account must not be the ${field} account` });
   }
-  // D86: the watchdog runs on its own Cloudflare account (separate login and MFA), never the env's main one.
-  if (m.cloudflare.accountId !== undefined && w.cloudflare.accountId === m.cloudflare.accountId) {
+  // D86: the watchdog runs on its own Cloudflare account (separate login and MFA), never the env's main one. sandbox-dev
+  // may share it only because its manifest says so (D125: the drills; watchdog.cloudflare.sameAccountAsApi). Refused
+  // here on any network but testnet; the watchdog's gen also refuses it outside local*/sandbox* envs, and a test keeps
+  // every committed manifest but sandbox-dev's from setting it (as allowSignerFullAccessKey).
+  const shared = w.cloudflare.sameAccountAsApi === true;
+  if (shared && m.network !== 'testnet') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['watchdog', 'cloudflare', 'sameAccountAsApi'], message: 'watchdog.cloudflare.sameAccountAsApi is refused outside testnet: the watchdog runs on its own Cloudflare account (D86)' });
+  }
+  if (m.cloudflare.accountId !== undefined && w.cloudflare.accountId === m.cloudflare.accountId && !shared) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['watchdog', 'cloudflare', 'accountId'], message: "watchdog.cloudflare.accountId must be the watchdog's own account, not cloudflare.accountId (D86)" });
+  }
+  if (shared && m.cloudflare.accountId !== undefined && w.cloudflare.accountId !== m.cloudflare.accountId) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['watchdog', 'cloudflare', 'sameAccountAsApi'], message: "watchdog.cloudflare.sameAccountAsApi says the watchdog shares the API's account, but its accountId is not cloudflare.accountId" });
   }
   if (w.cloudflare.workerName === m.cloudflare.workerName) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['watchdog', 'cloudflare', 'workerName'], message: "watchdog.cloudflare.workerName must differ from the API's Worker name" });
@@ -652,7 +670,10 @@ export const manifestSchema = z
        * The Cloudflare account every Worker of the env except the watchdog deploys to (the API, its two page Workers,
        * the email issuer, the dashboard Workers and the demo): every `gen` writes it as the config's `account_id`, and
        * refuses a `CLOUDFLARE_ACCOUNT_ID` in the shell that names another account (`cloudflare.ts` accountIdFields,
-       * D404). Optional: without it wrangler deploys to `CLOUDFLARE_ACCOUNT_ID` or the login's account. Not a secret.
+       * D404). The scripts that run wrangler for these Workers outside a generated config (deploy-check, deploy:env,
+       * deploy:prepare, admin `--remote`, …) set `CLOUDFLARE_ACCOUNT_ID` to it (`cloudflare.ts` accountIdEnv), so a login
+       * that sees several accounts still reaches this one. Optional: without it wrangler deploys to `CLOUDFLARE_ACCOUNT_ID`
+       * or the login's account. Not a secret.
        */
       accountId: z.string().regex(CLOUDFLARE_ACCOUNT_ID_RE, 'A Cloudflare account id is 32 lowercase hex characters').optional(),
       workerName: z.string().min(1),

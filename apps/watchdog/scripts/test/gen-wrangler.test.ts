@@ -73,6 +73,14 @@ describe('wranglerConfig', () => {
     expect(() => wranglerConfig(unset, D1)).toThrow(/UNSET/u);
   });
 
+  it("runs on the API's account only in a local*/sandbox* env that says so (D125); elsewhere refused (D86)", () => {
+    const shared = (name: string): Manifest => ({ ...TEST_MANIFEST, name, watchdog: { ...TEST_MANIFEST.watchdog!, cloudflare: { ...TEST_MANIFEST.watchdog!.cloudflare, sameAccountAsApi: true } } });
+    expect(wranglerConfig(shared('sandbox-test'), D1, {})).toMatchObject({ account_id: '0'.repeat(32) });
+    expect(() => wranglerConfig(shared('staging'), D1, {})).toThrow("envs/staging.json watchdog.cloudflare.sameAccountAsApi is for local*/sandbox* envs only: staging's watchdog runs on its own Cloudflare account (D86)");
+    // sandbox-dev's own manifest (the main account named, the watchdog sharing it) generates.
+    expect(wranglerConfig(loadEnv('sandbox-dev'), D1, {})).toMatchObject({ account_id: 'f0b1e2c42c3e5bd63992958a19d4abca' });
+  });
+
   it('a watchdog.url off workers.dev is a Custom Domain on its own account; a shell account id must match (D404)', () => {
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', '');
     const m = customDomainManifest();

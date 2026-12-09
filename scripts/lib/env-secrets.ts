@@ -21,6 +21,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EMAIL_ISSUER_SECRET_FILES, IDENTITY_SECRET_FILES, type Manifest, accountIdFields, loadEnv, p256Thumbprint, repoRoot } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
+import { mainAccountEnv } from './cloudflare-account.ts';
 import { SENDGRID_RE, isRsaPrivateJwk, publicEntry as rsaPublicEntry, readKey32 } from './email-issuer.ts';
 import { readEvmRelayKeys } from './evm-relay-keys.ts';
 import { readKeyFile as readP256KeyFile, readSealKeyFile, readSubKeyFile } from './identity-key.ts';
@@ -76,8 +77,8 @@ export interface SecretItem {
   value?: string;
 }
 
-/** One `wrangler` run: argv after `pnpm`, its cwd, and stdin. */
-export type Spawn = (argv: string[], opts: { cwd: string; input: string }) => { status: number | null; error?: Error };
+/** One `wrangler` run: argv after `pnpm`, its cwd, stdin, and what it adds to this process's environment (the account). */
+export type Spawn = (argv: string[], opts: { cwd: string; input: string; env: Readonly<Record<string, string>> }) => { status: number | null; error?: Error };
 
 export interface EnvSecretsDeps {
   /** Runs `pnpm <argv>` in `cwd` with `input` on stdin; wrangler's output goes to the terminal (it never echoes a value). */
@@ -92,13 +93,13 @@ export interface EnvSecretsDeps {
    * A Worker's secret NAMES (`wrangler secret list`; Cloudflare never returns a value), for the check that
    * FINGERPRINT_SALT_KEY isn't replaced by accident. Throws when they can't be listed. Default: wrangler, in `cwd`.
    */
-  secretNames?: (workerName: string, cwd: string) => string[];
+  secretNames?: (workerName: string, cwd: string, env: Readonly<Record<string, string>>) => string[];
 }
 
 export function defaultEnvSecretsDeps(): EnvSecretsDeps {
   return {
     spawn: (argv, opts) => {
-      const res = spawnSync('pnpm', argv, { cwd: opts.cwd, input: opts.input, stdio: ['pipe', 'inherit', 'inherit'] });
+      const res = spawnSync('pnpm', argv, { cwd: opts.cwd, input: opts.input, stdio: ['pipe', 'inherit', 'inherit'], env: { ...process.env, ...opts.env } });
       return { status: res.status, ...(res.error ? { error: res.error } : {}) };
     },
     log: (line) => console.log(line),
@@ -293,7 +294,9 @@ export function secretInventory(m: Manifest, root: string = repoRoot, only?: Wor
       ['WATCHDOG_KEY', /^ed25519:[1-9A-HJ-NP-Za-km-z]{80,90}$/u, true],
       ['WATCHDOG_STATUS_TOKEN', /^[A-Za-z0-9_-]{32,256}$/u, true],
       ['SENDGRID_API_KEY', SENDGRID_RE, true],
-      ['SLACK_WEBHOOK_URL', /^https:\/\/hooks\.slack\.com\/services\/\S+$/u, true],
+      // Optional: without it the watchdog runs, and its Slack alert channel is off (D570: it reports the channel as not
+      // configured; the Tech Lead parked Slack on sandbox-dev, 2026-12-01).
+      ['SLACK_WEBHOOK_URL', /^https:\/\/hooks\.slack\.com\/services\/\S+$/u, false],
       ...pager.map((n): [string, RegExp, boolean] => [n, /^\S+$/u, true]),
       ['HEARTBEAT_URL', /^https:\/\/\S+$/u, true],
       ['NTFY_TOKEN', /^tk_[A-Za-z0-9]{8,200}$/u, false],
@@ -308,7 +311,11 @@ export function secretInventory(m: Manifest, root: string = repoRoot, only?: Wor
           return false;
         }
       })();
-      out.push(absent ? { ...base, status: 'missing', note: undefined } : base);
+      // An unset Slack webhook says what it means: the channel is off.
+      const off = name === 'SLACK_WEBHOOK_URL' ? { note: SLACK_OFF } : {};
+      if (absent) out.push({ ...base, status: 'missing', note: undefined, ...off });
+      else if (base.status === 'missing') out.push({ ...base, ...off });
+      else out.push(base);
     }
   }
 
@@ -335,6 +342,9 @@ export function secretInventory(m: Manifest, root: string = repoRoot, only?: Wor
   return out;
 }
 
+/** What an unset SLACK_WEBHOOK_URL means: the watchdog runs, without its Slack alert channel. */
+export const SLACK_OFF = 'the Slack alert channel is off';
+
 /** One secret a Worker of this build needs or can use, by name only (`workerSecretNames`, D989). */
 export interface SecretName {
   worker: WorkerId;
@@ -346,6 +356,11 @@ export interface SecretName {
   neededFor?: string;
   /** A name the inventory lists but no Worker ever holds (a KMS signer's key). */
   neverOnWorker?: true;
+  /**
+   * For an optional secret that only switches an alert channel on: what its absence means, as `deploy:prepare` shows
+   * it ("not set: the Slack alert channel is off"), never as something to add before deploying.
+   */
+  whenUnset?: string;
 }
 
 /**
@@ -385,7 +400,8 @@ export function workerSecretNames(m: Manifest): SecretName[] {
     else opt('issuer', 'SENDGRID_API_KEY', 'sending email through SendGrid');
   }
   if (m.watchdog) {
-    for (const n of ['WATCHDOG_KEY', 'WATCHDOG_STATUS_TOKEN', 'SENDGRID_API_KEY', 'SLACK_WEBHOOK_URL']) req('watchdog', n);
+    for (const n of ['WATCHDOG_KEY', 'WATCHDOG_STATUS_TOKEN', 'SENDGRID_API_KEY']) req('watchdog', n);
+    opt('watchdog', 'SLACK_WEBHOOK_URL', 'the Slack alert channel', { whenUnset: SLACK_OFF });
     for (const n of { ntfy: ['NTFY_TOPIC_URL'], pushover: ['PUSHOVER_TOKEN', 'PUSHOVER_USER'], pagerduty: ['PAGERDUTY_ROUTING_KEY'] }[m.watchdog.pager]) req('watchdog', n);
     req('watchdog', 'HEARTBEAT_URL');
     opt('watchdog', 'NTFY_TOKEN', 'a private ntfy topic');
@@ -418,8 +434,8 @@ export function configProblem(t: WorkerTarget, root: string): string | null {
 }
 
 /** A Worker's secret names by `wrangler secret list` (names only), in `cwd` (its generated config's account). */
-function defaultSecretNames(workerName: string, cwd: string): string[] {
-  const res = spawnSync('pnpm', ['exec', 'wrangler', 'secret', 'list', '--name', workerName, '--format', 'json'], { cwd, encoding: 'utf8', env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' } });
+function defaultSecretNames(workerName: string, cwd: string, env: Readonly<Record<string, string>>): string[] {
+  const res = spawnSync('pnpm', ['exec', 'wrangler', 'secret', 'list', '--name', workerName, '--format', 'json'], { cwd, encoding: 'utf8', env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', ...env } });
   const out = `${res.stdout ?? ''}`;
   const start = out.indexOf('[');
   if (res.status !== 0 || start < 0) throw new Error(`wrangler secret list failed (exit ${res.status ?? 'none'})`);
@@ -470,13 +486,16 @@ export function envSecrets(argv: readonly string[], deps: EnvSecretsDeps): void 
   const problems = targets.map((t) => configProblem(t, root)).filter((p): p is string => p !== null);
   for (const t of targets) accountIdFields(t.accountId, t.accountField, env);
   if (problems.length) throw new Error(problems.join('; '));
+  // The API's account named to wrangler when the manifest names it (2026-12-09: a login that sees several accounts);
+  // the watchdog's commands keep its own, which its generated config names (D86). Checked against the shell above.
+  const accountOf = (t: WorkerTarget): Record<string, string> => (t.id === 'watchdog' ? {} : mainAccountEnv(m, env));
   // Instant sign-in's salt key is never replaced by accident (review L5): only with --replace-salt-key once the API has one.
   let keepSalt = false;
   const api = targets.find((t) => t.id === 'api');
   if (api && items.some((i) => i.worker === 'api' && i.name === 'FINGERPRINT_SALT_KEY' && i.status === 'ok') && !args.flag('replace-salt-key')) {
     let names: string[];
     try {
-      names = (deps.secretNames ?? defaultSecretNames)(api.workerName, join(root, api.dir));
+      names = (deps.secretNames ?? defaultSecretNames)(api.workerName, join(root, api.dir), accountOf(api));
     } catch (e) {
       throw new Error(`Refusing to upload FINGERPRINT_SALT_KEY: could not tell whether ${api.workerName} has one already (${(e as Error).message}); nothing uploaded`);
     }
@@ -493,7 +512,7 @@ export function envSecrets(argv: readonly string[], deps: EnvSecretsDeps): void 
   }
   for (const t of targets) {
     for (const i of items.filter((x) => x.worker === t.id && x.status === 'ok' && !(keepSalt && x.worker === 'api' && x.name === 'FINGERPRINT_SALT_KEY'))) {
-      const res = deps.spawn(secretPutArgv(t, i.name), { cwd: join(root, t.dir), input: i.value! });
+      const res = deps.spawn(secretPutArgv(t, i.name), { cwd: join(root, t.dir), input: i.value!, env: accountOf(t) });
       if (res.error) throw new Error(`wrangler secret put ${i.name} on ${t.workerName} failed: ${res.error.message}`);
       if (res.status !== 0) throw new Error(`wrangler secret put ${i.name} on ${t.workerName} failed (exit ${res.status})`);
       deps.log(`Set ${i.name} on Worker ${t.workerName}.`);

@@ -21,6 +21,9 @@
 // Neither uploads a secret, deploys a Worker or a contract, or pushes a tag. Commands run without a shell (each argv as
 // printed), through the same scripts a person would type (usage-migrate, ledger-check, wrangler), which keep their
 // own rules on secrets: nothing here reads a secret file; the only file of .secrets/ read is this script's own record.
+// Every wrangler command on the API's account gets CLOUDFLARE_ACCOUNT_ID from the manifest's cloudflare.accountId when
+// it names one (2026-12-09, D989; the watchdog's keep their own config's account), and a shell CLOUDFLARE_ACCOUNT_ID
+// naming another account stops both commands before any read.
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { hasUnusualSpace, testAppWordIn } from '@hana-id/console-core/test-app-words';
@@ -28,6 +31,7 @@ import { type Manifest, repoRoot } from '@hana-id/env';
 import { WRANGLER_ENV_REFUSED } from '@hana-id/env/local-build';
 import { type Stamp, gitIn } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
+import { mainAccountEnv } from './cloudflare-account.ts';
 import { parseD1Json } from './d1.ts';
 import { GROUPS, d1Targets, pendingMigrations, secretNamesOf } from './deploy-check.ts';
 import { type Cmd, type GitRun, NOTED_VARIABLES, type RunResult, askOnTerminal, defaultManifestText, defaultReadStamp, judgeD1List, judgeLedgerList, preflight, showCmd, signalStatus, verifyLines } from './deploy-env.ts';
@@ -127,17 +131,25 @@ export interface MigrateDeps extends CommonDeps {
 const pnpm = (...args: string[]): string[] => ['corepack', 'pnpm', ...args];
 /** wrangler's own question and metrics off (CI), as deploy:env runs its reads. */
 const WRANGLER_ENV = { WRANGLER_SEND_METRICS: 'false', CI: '1' };
-const wrangler = (dir: string, ...args: string[]): Cmd => ({ argv: pnpm('--dir', dir, 'exec', 'wrangler', ...args), env: { ...WRANGLER_ENV } });
+/** A wrangler command; `account`: CLOUDFLARE_ACCOUNT_ID for the API's account when the manifest names it (accountFor). */
+const wrangler = (dir: string, account: Readonly<Record<string, string>>, ...args: string[]): Cmd => ({ argv: pnpm('--dir', dir, 'exec', 'wrangler', ...args), env: { ...WRANGLER_ENV, ...account } });
+/**
+ * The account environment of a command on a database or Worker (`key`: a DbEntry's or WorkerTarget's): the manifest's
+ * `cloudflare.accountId` for everything on the API's account, so a login that sees several accounts still reaches it
+ * (2026-12-09); nothing for the watchdog's, whose generated config names its own account (D86); nothing when the
+ * manifest names no account (as before). preflight has already refused a shell naming another account.
+ */
+export const accountFor = (m: Pick<Manifest, 'name' | 'cloudflare'>, key: string): Record<string, string> => (key === 'watchdog' ? {} : mainAccountEnv(m, {}));
 const script = (...args: string[]): Cmd => ({ argv: pnpm('--filter', '@hana-id/scripts', 'run', ...args), env: {} });
 
 export const APP_NAMES_SQL = 'SELECT id, name FROM apps';
-export const appNamesCmd = (m: Manifest): Cmd => wrangler('apps/api', 'd1', 'execute', m.cloudflare.d1Name, '--remote', '--json', '--command', APP_NAMES_SQL);
-export const d1ListCmd = (e: DbEntry): Cmd => wrangler(e.dir!, 'd1', 'migrations', 'list', e.db!, '--remote');
-export const d1ApplyCmd = (e: DbEntry): Cmd => wrangler(e.dir!, 'd1', 'migrations', 'apply', e.db!, '--remote');
+export const appNamesCmd = (m: Manifest): Cmd => wrangler('apps/api', accountFor(m, 'api'), 'd1', 'execute', m.cloudflare.d1Name, '--remote', '--json', '--command', APP_NAMES_SQL);
+export const d1ListCmd = (e: DbEntry, account: Readonly<Record<string, string>> = {}): Cmd => wrangler(e.dir!, account, 'd1', 'migrations', 'list', e.db!, '--remote');
+export const d1ApplyCmd = (e: DbEntry, account: Readonly<Record<string, string>> = {}): Cmd => wrangler(e.dir!, account, 'd1', 'migrations', 'apply', e.db!, '--remote');
 export const ledgerListCmd = (env: string): Cmd => script('usage-migrate', env);
 export const ledgerApplyCmd = (env: string): Cmd => script('usage-migrate', env, '--yes');
 /** The text form, as a person runs it (its line "⚠️ The current bookmark is '…'" is what the real runs showed). */
-export const bookmarkCmd = (e: { dir: string | null; db: string | null }): Cmd => wrangler(e.dir!, 'd1', 'time-travel', 'info', e.db!);
+export const bookmarkCmd = (e: { dir: string | null; db: string | null }, account: Readonly<Record<string, string>> = {}): Cmd => wrangler(e.dir!, account, 'd1', 'time-travel', 'info', e.db!);
 export const snapshotCmd = (env: string): Cmd => script('ledger-check', env, 'snapshot', '--remote');
 export const compareCmd = (env: string, snapshot: string): Cmd => script('ledger-check', env, 'compare', '--remote', '--before', snapshot);
 /** The restore of a D1 to a bookmark, as the person types it ("Restoring a D1 database (Time Travel)"). */
@@ -152,7 +164,7 @@ export function databasesOf(m: Manifest): DbEntry[] {
 }
 
 const dbLabel = (e: DbEntry): string => (e.db ? `${e.title} (${e.db})` : e.title);
-const listCmd = (env: string, e: DbEntry): Cmd => (e.db ? d1ListCmd(e) : ledgerListCmd(env));
+const listCmd = (m: Manifest, e: DbEntry): Cmd => (e.db ? d1ListCmd(e, accountFor(m, e.key)) : ledgerListCmd(m.name));
 
 /** A database's waiting migrations from its list command's output, or why it can't be read. */
 export function readPending(env: string, e: DbEntry, r: RunResult): { pending: string[] } | { why: string } {
@@ -202,20 +214,25 @@ export function appsToLookAt(rows: readonly { id?: unknown; name?: unknown }[]):
 // ---- secrets, by name only (D989 follow-up) ----
 
 /** `wrangler secret list --name <worker> --format json` from the Worker's folder (its generated config's account): names only. */
-export const secretListCmd = (t: WorkerTarget): Cmd => wrangler(t.dir, 'secret', 'list', '--name', t.workerName, '--format', 'json');
+export const secretListCmd = (t: WorkerTarget, account: Readonly<Record<string, string>> = {}): Cmd => wrangler(t.dir, account, 'secret', 'list', '--name', t.workerName, '--format', 'json');
 
 export interface SecretFindings {
   /** Required by this build, not on the deployed Worker: "<worker> <NAME>". */
   missing: { worker: string; name: string }[];
   /** Optional and not set: "<worker> <NAME> (needed for: …)". */
   optional: string[];
+  /**
+   * Optional alert-channel secrets not set, as what that means: "the Slack alert channel is off (watchdog
+   * SLACK_WEBHOOK_URL; not needed to deploy)". Never a blocker: the Worker runs without them.
+   */
+  off: string[];
   /** Workers whose names could not be read, with why. */
   unread: string[];
 }
 
 /** This build's secret names (`workerSecretNames`) against each deployed Worker's (`wrangler secret list`). */
 export function compareSecrets(table: readonly SecretName[], deployed: ReadonlyMap<string, readonly string[] | { why: string }>): SecretFindings {
-  const out: SecretFindings = { missing: [], optional: [], unread: [] };
+  const out: SecretFindings = { missing: [], optional: [], off: [], unread: [] };
   for (const [worker, names] of deployed) if (!Array.isArray(names)) out.unread.push(`${worker}: ${(names as { why: string }).why}`);
   for (const s of table) {
     if (s.neverOnWorker) continue;
@@ -223,6 +240,7 @@ export function compareSecrets(table: readonly SecretName[], deployed: ReadonlyM
     if (!Array.isArray(names)) continue;
     if (names.includes(s.name) || (s.alsoAs !== undefined && names.includes(s.alsoAs))) continue;
     if (s.required) out.missing.push({ worker: s.worker, name: s.name });
+    else if (s.whenUnset !== undefined) out.off.push(`${s.whenUnset} (${s.worker} ${s.name}; not needed to deploy)`);
     else out.optional.push(`${s.worker} ${s.name} (needed for: ${s.neededFor ?? 'an optional feature'})`);
   }
   return out;
@@ -305,7 +323,7 @@ export async function deployPrepare(argv: readonly string[], deps: PrepareDeps =
   const dbs = databasesOf(m);
   const unread = new Set<string>();
   for (const e of dbs) {
-    const r = await step(`waiting migrations: ${dbLabel(e)}`, listCmd(env, e));
+    const r = await step(`waiting migrations: ${dbLabel(e)}`, listCmd(m, e));
     const p = readPending(env, e, r);
     if ('why' in p) {
       unread.add(e.key);
@@ -317,7 +335,7 @@ export async function deployPrepare(argv: readonly string[], deps: PrepareDeps =
   const table = workerSecretNames(m);
   const deployed = new Map<string, string[] | { why: string }>();
   for (const t of workerTargets(m).filter((x) => table.some((s) => s.worker === x.id))) {
-    const r = await step(`secret names: ${t.id} Worker (${t.workerName})`, secretListCmd(t));
+    const r = await step(`secret names: ${t.id} Worker (${t.workerName})`, secretListCmd(t, accountFor(m, t.id)));
     const names = r.code === 0 ? secretNamesOf(r.output) : null;
     deployed.set(t.id, names ?? { why: `its secret names could not be read (exit ${r.code})${t.id === 'watchdog' ? '; on its own Cloudflare account?' : ''}` });
   }
@@ -326,7 +344,7 @@ export async function deployPrepare(argv: readonly string[], deps: PrepareDeps =
   // d. A restore point of each D1 that will change.
   const restorePoints: RestorePoint[] = [];
   for (const e of dbs.filter((x) => x.db && x.pending.length)) {
-    const r = await step(`restore point: ${dbLabel(e)}`, bookmarkCmd(e));
+    const r = await step(`restore point: ${dbLabel(e)}`, bookmarkCmd(e, accountFor(m, e.key)));
     const bookmark = r.code === 0 ? bookmarkOf(r.output) : null;
     if (bookmark) restorePoints.push({ key: e.key, db: e.db!, dir: e.dir!, bookmark, at: new Date(now()).toISOString() });
     else failures.push(`no Time Travel bookmark of ${e.db} could be read (exit ${r.code})`);
@@ -364,6 +382,7 @@ export async function deployPrepare(argv: readonly string[], deps: PrepareDeps =
   say('  Secrets (names only, from wrangler secret list; no value or secret file is read):');
   for (const x of secrets.missing) say(`    MISSING on the deployed ${x.worker} Worker: ${x.name}`);
   for (const x of secrets.optional) say(`    optional, not set: ${x}`);
+  for (const x of secrets.off) say(`    not set: ${x}`);
   for (const x of secrets.unread) say(`    not checked: ${x}`);
   if (!secrets.missing.length && !secrets.unread.length) say('    every secret this build needs is set on the deployed Workers');
   const secretWarning = () => {
@@ -471,7 +490,8 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
   // The commands come from the manifest; the record gives only what is waiting.
   const record: PrepareRecord = { ...recorded, databases: expected.map((e, i) => ({ ...e, pending: [...recorded.databases[i]!.pending] })) };
   const todo = record.databases.filter((d) => d.pending.length);
-  const applyCmd = (d: DbEntry): Cmd => (d.db ? d1ApplyCmd(d) : ledgerApplyCmd(env));
+  const m = pre.manifest;
+  const applyCmd = (d: DbEntry): Cmd => (d.db ? d1ApplyCmd(d, accountFor(m, d.key)) : ledgerApplyCmd(env));
 
   log(`  commit:   ${pre.head}${pre.why ? ` (${pre.why})` : ''}`);
   log(`  prepared: ${record.preparedAt} (${rel(file)})`);
@@ -501,7 +521,7 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
   const changedLists: string[] = [];
   for (const d of record.databases) {
     log(`── still waiting? ${dbLabel(d)}`);
-    const p = readPending(env, d, await run(listCmd(env, d), { show: false }));
+    const p = readPending(env, d, await run(listCmd(m, d), { show: false }));
     if ('why' in p) return refuse([p.why]);
     if (!sameList(p.pending, d.pending)) changedLists.push(`${dbLabel(d)}: deploy:prepare listed ${d.pending.join(', ') || 'none'}, now ${p.pending.join(', ') || 'none'}`);
   }
@@ -545,7 +565,7 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
   const points: RestorePoint[] = [];
   for (const d of todo.filter((x) => x.db)) {
     log(`── restore point: ${dbLabel(d)}`);
-    const r = await run(bookmarkCmd(d), { show: false });
+    const r = await run(bookmarkCmd(d, accountFor(m, d.key)), { show: false });
     const bookmark = r.code === 0 ? bookmarkOf(r.output) : null;
     if (!bookmark) return refuse([`no Time Travel bookmark of ${d.db} could be read (exit ${r.code}): nothing is changed without one`]);
     points.push({ key: d.key, db: d.db!, dir: d.dir!, bookmark, at: new Date(now()).toISOString() });
@@ -584,7 +604,7 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
     // Just before each database: the same checkout, and exactly the approved files waiting (H1).
     const movedNow = drift();
     if (movedNow) return stop(d, `before it started: ${movedNow}`, null);
-    const before = readPending(env, d, await run(listCmd(env, d), { show: false }));
+    const before = readPending(env, d, await run(listCmd(m, d), { show: false }));
     if ('why' in before) return stop(d, `before it started: ${before.why}`, null);
     if (!sameList(before.pending, d.pending)) return stop(d, `before it started: waiting now ${before.pending.join(', ') || 'none'}, not the approved ${d.pending.join(', ')}`, null);
     const c = applyCmd(d);
@@ -601,7 +621,7 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
       // What wrangler said it would apply (its "Migrations to be applied" table), then the list read again: wrangler
       // exits 0 when its question is answered no, and marks a failed file ❌ without always failing.
       const listed = pendingMigrations(r.output);
-      const after = readPending(env, d, await run(d1ListCmd(d), { show: false }));
+      const after = readPending(env, d, await run(d1ListCmd(d, accountFor(m, d.key)), { show: false }));
       const left = 'why' in after ? null : after.pending;
       const detail = left === null ? 'what is still waiting could not be read' : left.length ? `still waiting: ${left.join(', ')}` : '';
       let why: string | null = null;

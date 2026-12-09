@@ -15,6 +15,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from '
 import { join, relative, resolve, sep } from 'node:path';
 import { type Manifest, loadEnv, repoRoot } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
+import { mainAccountEnv } from './cloudflare-account.ts';
 import { FILE_MODE, assertPrivate, ensureSecretDir, secretsDir } from './secrets.ts';
 
 export const VAULT_KEK_USAGE = `Usage: vault-kek.ts <env> <init | put | rotate> [--yes]
@@ -59,7 +60,8 @@ export function defaultVaultKekDeps(): VaultKekDeps {
   return {
     putSecret: (m, name, value) => {
       // stdin carries the value; wrangler's own output never contains it.
-      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: apiDir, input: value, stdio: ['pipe', 'inherit', 'inherit'] });
+      // On the manifest's account when it names one (a shell naming another is refused).
+      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: apiDir, input: value, stdio: ['pipe', 'inherit', 'inherit'], env: { ...process.env, ...mainAccountEnv(m) } });
       if (res.error) throw res.error;
       if (res.status !== 0) throw new Error(`wrangler secret put ${name} failed (exit ${res.status})`);
     },

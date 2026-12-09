@@ -28,6 +28,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EMAIL_ISSUER_SECRET_FILES, type EmailPublicKey, type Manifest, emailIssuerFor, isLocalEnv, loadEnv, manifestPath, repoRoot, rsaJwkThumbprint, workersDevIssuerUrl } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
+import { mainAccountEnv } from './cloudflare-account.ts';
 import { insertManifestBlock, replaceManifestBlock } from './identity-key.ts';
 import { assertPrivate, parseSecretJson, secretsDir } from './secrets.ts';
 import { DRY_RUN_LINE, writeNewSecretFile } from './vault-kek.ts';
@@ -87,7 +88,8 @@ export function newRsa(): RsaPrivateJwk {
 export function defaultEmailIssuerDeps(): EmailIssuerDeps {
   return {
     putSecret: (m, name, value) => {
-      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: issuerDir, input: value, stdio: ['pipe', 'inherit', 'inherit'] });
+      // On the manifest's account when it names one (a shell naming another is refused).
+      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: issuerDir, input: value, stdio: ['pipe', 'inherit', 'inherit'], env: { ...process.env, ...mainAccountEnv(m) } });
       if (res.error) throw res.error;
       if (res.status !== 0) throw new Error(`wrangler secret put ${name} failed (exit ${res.status})`);
     },

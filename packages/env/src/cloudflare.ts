@@ -26,6 +26,28 @@ export function accountIdFields(expected: string | undefined, where: string, env
 }
 
 /**
+ * The environment a script gives a `wrangler` (or Cloudflare API) child process that acts on the account the manifest
+ * names: `{CLOUDFLARE_ACCOUNT_ID: expected}`, else `{}` (wrangler then uses its config's `account_id`, the shell's
+ * `CLOUDFLARE_ACCOUNT_ID` or the login's only account, as before). A login that sees several accounts needs it for
+ * every read made outside a generated config (2026-12-09: `wrangler deployments status` answered "Available accounts
+ * are…").
+ *
+ * Refuses a `CLOUDFLARE_ACCOUNT_ID` already in the environment that names another account, rather than overriding it
+ * either way: the person meant one of the two, and only they know which (the message names the manifest's account, not
+ * the shell's value). Without `expected` nothing is checked.
+ */
+export function accountIdEnv(expected: string | undefined, where: string, env: Readonly<Record<string, string | undefined>> = process.env): { CLOUDFLARE_ACCOUNT_ID?: string } {
+  if (expected === undefined) return {};
+  if (!CLOUDFLARE_ACCOUNT_ID_RE.test(expected)) throw new Error(`${where} ${expected} is not a Cloudflare account id (32 lowercase hex characters)`);
+  const fromEnv = env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  if (fromEnv && fromEnv !== expected) {
+    // The shell's value is not printed (the deploy scripts show such variables by name only).
+    throw new Error(`CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than ${where} (${expected}). The scripts name the manifest's account themselves: unset CLOUDFLARE_ACCOUNT_ID (or set it to ${expected}) and run this again.`);
+  }
+  return { CLOUDFLARE_ACCOUNT_ID: expected };
+}
+
+/**
  * The placement of a Worker served on its own hostname as a Cloudflare Custom Domain: `routes: [{pattern: <host>,
  * custom_domain: true}]`, no `workers.dev` URL and no preview URLs (the Worker exists on that hostname only). The zone
  * must be on the Worker's account; `wrangler deploy` creates the DNS record and the certificate, and refuses a hostname

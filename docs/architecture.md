@@ -2347,8 +2347,13 @@ messages and other chains get none, and with the switch off `ctx.preview` is nev
 - the "Test run" card, tagged "Estimate", its first line "Journear tried this just now without sending it. The real
   result can differ.", then its warning lines (red "more leaving" first; amber "would fail", "short of funds",
   "didn't agree", "too many", "may not show everything"), then "You send" / "You get" rows built like the exact card's
-  but each named "Estimate: …" for screen readers, an unlisted token's contract written out once (D859), and, only for
-  a complete run with no rows, "No coins or tokens moved in the test run, apart from the network fee.";
+  but each named "Estimate: …" for screen readers, a listed token said as "Real USDC (on Journear's list)" with no
+  check mark (the exact card's "checked by Journear" would vouch for an estimated amount), an unlisted token's contract
+  written out once (D859), and, only for a complete run with no rows, "In the test run none of your coins or tokens
+  moved, apart from the network fee. It can't see every kind of change.". Every outflow is in view; at most 3 inflows
+  (the coin and listed tokens first), then "And N more arriving, listed under "More details"", the rest in a card of
+  their own (also tagged "Estimate") in the folded details, so many tokens arriving can't push the window's own notes
+  and facts further down (`IN_VIEW_INFLOWS`, `splitInflows`);
 - or one quiet line, "Journear couldn't try this out first." (no card, not a warning).
 
 A run that would fail puts the contract's own reason (at most 120 characters, as text) in the folded details only.
@@ -2367,11 +2372,13 @@ press while it loads answers at once.
 
 **Approve's re-check** (decision 5 of D976): a press more than 10 s after the shown result (only a result with
 something to compare: a card with rows, nothing found, or "would fail") runs the test again first, at most 3 s, with
-"Checking it again before you approve…" in the slot and the guard restarted. The same or better: the answer goes as
-pressed. Worse (now failing; a new red or amber line; a token leaving that wasn't; more of one leaving): no answer;
-the new result shows with "This changed since you opened it. Check the test run again before you approve." first,
-and the guard starts again. Can't run (unavailable, disagree, too many, past 3 s): the answer goes as pressed. Presses
-during the re-check are ignored; Reject still works.
+"Checking it again before you approve…" in the slot and the guard restarted (`recheckVerdict`). Worse (now failing;
+now too many tokens, or the providers now disagreeing, unless the result on show already said so; a new red or amber
+line; a token leaving that wasn't, or more of one; a token arriving that no longer does, or less of one): no answer;
+the fresh result shows with "This changed since you opened it. Check the test run again before you approve." first,
+and the guard starts again. Not worse (the same, less leaving, more arriving): the answer goes as pressed, with the
+fresh result on show; an older result is never put back once a fresh one exists. No result (unavailable, past 3 s):
+the answer goes as pressed, the result on show staying. Presses during the re-check are ignored; Reject still works.
 
 **Not changed**: the approval digest (the preview is never part of it), the vault, the request, the window's own
 warnings and exact card (the slot only adds: removing it gives today's window element for element, a test over

@@ -72,22 +72,33 @@ const comparable = (run: PreviewRun): boolean => run.kind === 'ok' || run.kind =
 const assetKey = (m: PreviewView['rows'][number]): string => (m.token.kind === 'native' ? 'native' : m.token.id.toLowerCase());
 
 /**
- * Approve's re-check verdict (decision 5 of D976): 'worse' when the new run shows an outflow the shown one didn't, a
- * larger outflow, a warning it didn't have (more leaving than the request says, not every change shown), or now fails
- * where the shown one didn't; 'same' otherwise (fewer or smaller outflows, more or larger inflows, the same result);
- * 'cannot' when the re-check couldn't give a result to compare (unavailable, disagree, too many): the press then goes
- * through, as the earlier result and every warning were in view.
+ * Approve's re-check verdict (decision 5 of D976), comparing the fresh run with the result on show:
+ *   - 'cannot': the re-check gave nothing (unavailable, its 3 s limit included): the press goes through, the result on
+ *     show stays (there is no fresh one);
+ *   - 'worse': the transaction now behaves differently in a way that can cost the user: it now fails; it now involves
+ *     more tokens than can be listed, or the two providers now disagree (unless the result on show already said so:
+ *     one bad provider can then cost an extra press, never an unsafe answer); a red or amber line it didn't have; a
+ *     token leaving that wasn't, or more of one; a token arriving that no longer does, or less of one (review M1 of PR
+ *     265: a "You get" card must not be approved after what it promised went away);
+ *   - 'same': not worse (the same, fewer or smaller outflows, more or larger inflows): the press goes through, with the
+ *     fresh result on show.
  */
 export function recheckVerdict(shown: { run: PreviewRun; view: PreviewView }, next: { run: PreviewRun; view: PreviewView }): 'worse' | 'same' | 'cannot' {
-  if (!comparable(next.run)) return 'cannot';
-  if (next.run.kind === 'reverted' && shown.run.kind !== 'reverted') return 'worse';
+  if (next.run.kind === 'unavailable') return 'cannot';
+  if (next.run.kind === 'too_many' || next.run.kind === 'disagree') return next.run.kind === shown.run.kind ? 'same' : 'worse';
+  if (next.run.kind === 'reverted') return shown.run.kind === 'reverted' ? 'same' : 'worse';
   const codes = new Set(shown.view.lines.map((l) => l.code));
-  if (next.view.lines.some((l) => (l.code === 'more_leaving' || l.code === 'not_measured') && !codes.has(l.code))) return 'worse';
-  const before = new Map(shown.view.rows.filter((m) => m.direction === 'out').map((m) => [assetKey(m), m.units]));
-  for (const m of next.view.rows) {
-    if (m.direction !== 'out') continue;
-    const was = before.get(assetKey(m));
-    if (was === undefined || m.units > was) return 'worse';
+  if (next.view.lines.some((l) => l.level !== 'muted' && !codes.has(l.code))) return 'worse';
+  const amounts = (view: PreviewView, dir: 'out' | 'in') => new Map(view.rows.filter((m) => m.direction === dir).map((m) => [assetKey(m), m.units]));
+  const outBefore = amounts(shown.view, 'out');
+  for (const [k, units] of amounts(next.view, 'out')) {
+    const was = outBefore.get(k);
+    if (was === undefined || units > was) return 'worse';
+  }
+  const inNow = amounts(next.view, 'in');
+  for (const [k, was] of amounts(shown.view, 'in')) {
+    const now = inNow.get(k);
+    if (now === undefined || now < was) return 'worse';
   }
   return 'same';
 }
@@ -184,13 +195,18 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         busy = false;
         if (stopped) return 'go';
         const verdict = recheckVerdict(was, { run, view });
-        if (verdict !== 'worse') {
-          // The result the user saw goes back on show (the press goes through, the window is about to change).
+        if (verdict === 'cannot') {
+          // No fresh result: the one on show stays, and the press goes through.
           s.show(was.view);
           return 'go';
         }
-        s.show(view, true);
+        // A fresh result is on show from now on, never the older one it replaced; only a worse one holds the press.
         shown = { run, view, at: deps.now() };
+        if (verdict === 'same') {
+          s.show(view);
+          return 'go';
+        }
+        s.show(view, true);
         deps.onAdded();
         return 'ask';
       });

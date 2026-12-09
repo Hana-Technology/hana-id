@@ -29542,15 +29542,17 @@ From `next` @ `9abc0486`; not merged, not deployed.
      "Estimate", first line "Journear tried this just now without sending it. The real result can differ." Loading:
      "Checking what this would do…". Unavailable: "Journear couldn’t try this out first." (the design's "Decide from
      what's above" dropped: the slot sits above the address rows and details, so "above" would point at the wrong
-     things). Nothing found: "No coins or tokens moved in the test run, apart from the network fee." (the design's
-     "…coins, tokens or permissions…" would claim permissions were checked: the engine reads balances only, phase 1's
-     note). Would fail, short of funds and "more leaving": as the design. Disagree: **"Journear’s two test runs didn’t
+     things). Nothing found: "In the test run none of your coins or tokens moved, apart from the network fee. It can’t
+     see every kind of change." (the design's "…coins, tokens or permissions…" would claim permissions were checked:
+     the engine reads balances only, phase 1's note; scoped to the test run after the review of PR 265, below). Would fail, short of funds and "more leaving": as the design. Disagree: **"Journear’s two test runs didn’t
      agree."** "No estimate is shown. Approve only if you expected this from {App}." ("test runs", the card's own
      words, for "checks"). Too many: **"The test run involved more tokens than Journear can list."** "No estimate is
      shown." ("involved" for "touched"; says why no rows). Changed at Approve: **"This changed since you opened it."**
      "Check the test run again before you approve." ("Check it again" didn't say what). New, not in the design: the
-     partial line (`not_measured`) **"This test run may not show everything."** "It saw other changes to your account,
-     such as a permission or a collectible, that Journear can’t list."; the re-check's status line "Checking it again
+     partial line (`not_measured`) **"This test run may not show everything."** "It may miss other changes, such as a
+     permission or a collectible, that Journear can’t list." (it also shows when nothing was seen, below); a listed
+     token's line in the estimate card "Real USDC (on Journear’s list)", no check mark; "And N more arriving, listed
+     under “More details”." and the folded card's heading "Test run: more arriving"; the re-check's status line "Checking it again
      before you approve…"; the fold's label "Why it would fail, in the program’s own words:" ("the program", the
      window's word for a contract); an unlisted token's contract row "Token". {App} is "this app" when the window
      shows no name.
@@ -29558,8 +29560,10 @@ From `next` @ `9abc0486`; not merged, not deployed.
      the quiet unavailable line doesn't (the design: "rows or a warning"). It also restarts when Approve's re-check
      starts, and presses during the re-check are ignored (Reject still works).
   3. **The re-check runs only after a result it can compare** (rows, nothing found, would fail); after unavailable,
-     disagree or too many the press goes through at once, as the design's "can't run" rule would end anyway. "Worse":
-     now failing, a new red or amber line, a token leaving that didn't, or more of one leaving.
+     disagree or too many the press goes through at once. "Worse": now failing; now too many or disagreeing (unless the
+     result on show already was); a new red or amber line; a token leaving that didn't, or more of one; a token
+     arriving that no longer does, or less of one. Not worse: the press goes through with the fresh result on show.
+     No result (unavailable, past 3 s): the press goes through.
   4. **At most 8 calls per run** (4 per provider; phase 1's note 3), not the design's 6.
   5. **"Recorded answers" in the e2e spec are core's scripted node** (`fake-node.ts`), answering in the browser's
      routes: the engine asks with fresh random values each run (the readers' addresses, `prevRandao`), so a fixed file
@@ -29571,6 +29575,36 @@ From `next` @ `9abc0486`; not merged, not deployed.
   - Not changed: the approval digest (the same with the switch on or off, a test), `approve-guard.ts`, the vault,
     the decoders, auto-approve, the API's routes; the engine only in comments.
   - Address impact: none. No path, key or derivation changes.
+- 2026-12-09, **after the security review of PR 265** (at `e9aea01e`: "ready after changes"; the switch-off path
+  confirmed byte-identical; fixed on the same branch, each with tests):
+  1. **M1: the re-check ignored inflows**, so a stale "You get" card could be approved: shown "You send 0.1 ETH · You
+     get 1,000 USDC", re-run at Approve with only the send (a drained pool, a moved price, a claim switched by time),
+     the verdict was "same", the old card went back and the press went through. Now a token arriving that no longer
+     does, or less of one, is worse; and once a fresh result exists it is what is on show, never the older one.
+  2. **L1**: "too many" and "didn't agree" at the re-check are worse, with their own line on show (not the old card),
+     unless the result on show already said so: one bad provider can then force an extra press, never an unsafe
+     answer (`security.md`). Unavailable and the 3 s limit still let the press through, with no fresh result to show.
+  3. **L2: the slot's height grew with the run** and it sits above Journear's own notes (the out-of-policy line, the
+     test-app note, the fee rows): about 20 unlisted tokens arriving pushed them far down a 420 × 680 popup. Every
+     outflow stays in view; at most 3 inflows (the coin and listed tokens first), then "And N more arriving, listed
+     under “More details”.", the rest in a card of their own (tagged "Estimate") in the folded details. The R1 test
+     runs over a notes fixture and the most rows a run gives. Three unlisted tokens arriving still put the facts below
+     the first screen of the popup (each carries its contract row): an open question for the Tech Lead.
+  4. **L3, wording** (with the rest, awaiting the Tech Lead's ok): the partial line no longer says it "saw" changes;
+     the estimate card says "Real USDC (on Journear’s list)" without the exact card's check mark and "checked by"
+     (two bad providers, or a contract behaving differently under test, could show a fake "+1,000 USDC"); "nothing
+     found" is scoped to the test run so it can't read as an answer to the red box.
+  5. **L4, the probe** now checks CORS for the env's auth origin (`--origin`, required: the browser's preflight and a
+     POST must both allow it; Node never enforced it), and `--record` also writes `recordings.json`, a bundle marked
+     as recorded by the probe; a parser test runs over `packages/core/test/evm-preview/recordings-real.json` once a
+     person commits one (none exists: the committed `recordings.json` stays synthetic and says so; no network call was
+     made for this). `operations.md`'s switch-on check now needs the "Test run" card on a known-good transaction in
+     Chromium, Firefox and WebKit; the quiet "couldn't try" line is not a pass.
+  6. **L5**: `security.md` names the providers' limits: a quota shared by every user and usable up by anyone sending
+     the auth origin (fails safe: the quiet line), dRPC's Sepolia endpoint is an aggregator and Allnodes is in both of
+     the design's pairs (weaker independence than "two companies" reads), and Base calls its public endpoint
+     rate-limited and not for production.
+  - Address impact: none.
 ## sandbox-dev's second NEAR provider: dRPC instead of NEAR's public endpoint (branch `fix/sandbox-dev-drpc-fallback`), 2026-12-08
 
 From `next` @ `56e9aed2`; not merged, not deployed.

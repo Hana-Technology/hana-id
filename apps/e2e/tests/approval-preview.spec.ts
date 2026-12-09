@@ -139,11 +139,12 @@ async function shot(popup: Page, name: string): Promise<void> {
   if (!SHOTS) return;
   await popup.setViewportSize(POPUP);
   await fontsLoaded(popup);
-  await popup.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, animations: 'disabled' });
+  // `-v2`: after the review of PR 265 (its wording and layout changes), beside the first set.
+  await popup.screenshot({ path: `${SHOTS}/${name}-v2.png`, fullPage: true, animations: 'disabled' });
 }
 
 const slot = (popup: Page) => popup.locator('.preview-slot');
-const card = (popup: Page) => popup.locator('section.preview-card');
+const card = (popup: Page) => popup.locator('.preview-slot section.preview-card');
 const approveButton = (popup: Page) => popup.getByRole('button', { name: 'Approve', exact: true });
 
 // ---- the scenes ----
@@ -280,7 +281,7 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
 
     // Nothing moved.
     await scene('p2-4-nothing-found', same(baseWorld(BASE_SEPOLIA)), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
-      await expect(card(popup).locator('.preview-nothing')).toHaveText('No coins or tokens moved in the test run, apart from the network fee.');
+      await expect(card(popup).locator('.preview-nothing')).toHaveText('In the test run none of your coins or tokens moved, apart from the network fee. It can’t see every kind of change.');
     });
 
     // Window D: it would fail; the program's own words only in the fold.
@@ -322,9 +323,28 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
       user: { kind: 'ok', gasUsed: 90_000n, logs: [transferLog(USDC_BASE_SEPOLIA, ME, UNKNOWN, 25_000_000n), { address: UNKNOWN, topics: [APPROVAL_TOPIC, `0x${word(ME)}`, `0x${word(UNKNOWN)}`], data: `0x${word(2n ** 256n - 1n)}` }] },
     });
     await scene('p2-9-not-measured', same(partial), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
-      await expect(card(popup).locator('.preview-line.not-measured')).toHaveText('This test run may not show everything. It saw other changes to your account, such as a permission or a collectible, that Journear can’t list.');
+      await expect(card(popup).locator('.preview-line.not-measured')).toHaveText('This test run may not show everything. It may miss other changes, such as a permission or a collectible, that Journear can’t list.');
       await expect(popup.getByRole('group', { name: 'Estimate: You send 25 USDC' })).toBeVisible();
     });
+
+    // Many tokens arriving (review L2 of PR 265): every outflow and 3 inflows in view, the rest in the folded details.
+    const airdrop = Array.from({ length: 15 }, (_, i) => `0x7a3d${(i + 1).toString(16).padStart(36, '0')}`);
+    const manyIn = baseWorld(BASE_SEPOLIA, {
+      change: { [USDC_BASE_SEPOLIA]: -25_000_000n, ...Object.fromEntries(airdrop.map((t, i) => [t, BigInt(1_000 * (i + 1))])) },
+      user: { kind: 'ok', gasUsed: 150_000n, logs: [transferLog(USDC_BASE_SEPOLIA, ME, UNKNOWN, 25_000_000n), ...airdrop.map((t, i) => transferLog(t, UNKNOWN, ME, BigInt(1_000 * (i + 1))))] },
+    });
+    await scene('p2-13-many-arriving', same(manyIn), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
+      await expect(popup.getByRole('group', { name: 'Estimate: You send 25 USDC' })).toBeVisible();
+      await expect(slot(popup).locator('.preview-row.in')).toHaveCount(3);
+      await expect(slot(popup).locator('.preview-more-line')).toHaveText('And 12 more arriving, listed under “More details”.');
+      // However many arrive, the card holds what 3 would: the window's own facts below it move no further down.
+      const box = await card(popup).boundingBox();
+      expect(box?.height ?? 0).toBeLessThan(900);
+    });
+    await popup.locator('summary.details-toggle').click();
+    await expect(popup.locator('.preview-fold .preview-more .preview-row.in')).toHaveCount(12);
+    await shot(popup, 'p2-13b-many-arriving-fold-open');
+    await popup.locator('summary.details-toggle').click();
 
     // Window E: the providers can't run it: one quiet line, no card.
     const refuses = baseWorld(BASE_SEPOLIA, { user: { kind: 'error', code: -32601, message: 'the method eth_simulateV1 does not exist/is not available' } });
@@ -377,6 +397,54 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     expect(await results(page)).toEqual([]);
     await shot(popup, 'p2-12-changed-at-approve');
     // Looked at again and pressed again within 10 s: it answers.
+    await arm(popup);
+    await approveButton(popup).click();
+    await expect.poll(async () => (await results(page)).map((r) => [r.id, r.approved])).toEqual([[id, true]]);
+  });
+
+  test('review M1 of PR 265: what was arriving is gone at Approve: it holds the answer and shows the fresh result', async ({ page, context }) => {
+    const providers = await provide(context);
+    // On show: 0.1 ETH leaving, 1,000 USDC arriving.
+    const promise = baseWorld(BASE_SEPOLIA, {
+      change: { native: -(10n ** 17n), [USDC_BASE_SEPOLIA]: 1_000_000_000n },
+      user: { kind: 'ok', gasUsed: 90_000n, logs: [transferLog(USDC_BASE_SEPOLIA, UNKNOWN, ME, 1_000_000_000n)] },
+    });
+    providers.script = same(promise);
+    const popup = await openWindow(page, PREVIEW_AUTH_ORIGIN);
+    const id = await show(popup, BASE_SEPOLIA, evmTx(BASE_SEPOLIA, { value: 10n ** 17n, data: call('claim()') }));
+    await expect(popup.getByRole('group', { name: 'Estimate: You get 1,000 USDC' })).toBeVisible();
+    await popup.waitForTimeout(10_500);
+    // The pool drained: only the coin leaves now.
+    providers.script = same(baseWorld(BASE_SEPOLIA, { change: { native: -(10n ** 17n) } }));
+    await arm(popup);
+    await approveButton(popup).click();
+    await expect(card(popup).locator('.jp-alert').first()).toHaveText('This changed since you opened it. Check the test run again before you approve.');
+    await expect(popup.getByRole('group', { name: 'Estimate: You get 1,000 USDC' })).toHaveCount(0);
+    await expect(approveButton(popup)).toBeDisabled();
+    expect(await results(page)).toEqual([]);
+    await shot(popup, 'p2-14-arriving-gone-at-approve');
+    await arm(popup);
+    await approveButton(popup).click();
+    await expect.poll(async () => (await results(page)).map((r) => [r.id, r.approved])).toEqual([[id, true]]);
+  });
+
+  test('review L1 of PR 265: the providers disagree at Approve: its own line, not the old card, and the answer held', async ({ page, context }) => {
+    const providers = await provide(context);
+    providers.script = same(swapWorld());
+    const popup = await openWindow(page, PREVIEW_AUTH_ORIGIN);
+    const id = await show(popup, BASE_SEPOLIA, evmTx(BASE_SEPOLIA, { data: call('swap(address,uint256)', USDC_BASE_SEPOLIA, 25_000_000n) }));
+    await expect(card(popup)).toBeVisible();
+    await popup.waitForTimeout(10_500);
+    const a = swapWorld();
+    const b = swapWorld(BASE_SEPOLIA, USDC_BASE_SEPOLIA, 26_000_000n);
+    providers.script = (o) => (o === PREVIEW_RPCS[BASE_SEPOLIA].rpc ? a : b);
+    await arm(popup);
+    await approveButton(popup).click();
+    await expect(card(popup).locator('.preview-line.disagree')).toBeVisible();
+    await expect(card(popup).locator('.jp-alert').first()).toHaveText('This changed since you opened it. Check the test run again before you approve.');
+    await expect(card(popup).locator('.preview-row')).toHaveCount(0);
+    expect(await results(page)).toEqual([]);
+    await shot(popup, 'p2-15-disagree-at-approve');
     await arm(popup);
     await approveButton(popup).click();
     await expect.poll(async () => (await results(page)).map((r) => [r.id, r.approved])).toEqual([[id, true]]);

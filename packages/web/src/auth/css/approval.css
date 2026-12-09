@@ -971,7 +971,8 @@ section.preview-card h3.preview-title {
 }
 
 section.preview-card p.preview-intro,
-section.preview-card p.preview-nothing {
+section.preview-card p.preview-nothing,
+section.preview-card p.preview-more-line {
   margin: 0;
   font-size: var(--jp-text-sm);
 }
@@ -1013,6 +1014,11 @@ div.preview-fold:empty {
 div.preview-fold p.preview-reason {
   font-size: var(--jp-text-sm);
   overflow-wrap: anywhere;
+}
+
+/* The inflows not in view (review L2 of PR 265): their own estimate card, apart from what comes before it. */
+div.preview-fold section.preview-card.preview-more {
+  margin-top: var(--jp-space-3);
 }
 
 /* ---- D974: in the fold, why Journear can't check it, and a listed token's contract ---- */

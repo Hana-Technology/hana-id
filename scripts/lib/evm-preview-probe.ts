@@ -16,17 +16,23 @@
 //     `baseFeePerGas` override must be applied, and the reads (funded by the engine with headroom) must not fail.
 //     Tried only when the burn address holds enough coin on the chain for the fee (the engine never overrides the
 //     sender's balance); otherwise the probe says it wasn't tried.
-// `--record <dir>` writes each request and raw answer there (for the parser's recorded fixtures); they hold only the
-// burn address and public block data.
+// The approval window calls the providers from the browser, cross-origin from the auth pages' origin, so each endpoint
+// must also answer CORS for that origin (review L4 of PR 265: a Node probe alone never tests it): `--origin
+// <authOrigin>` (required) sends the browser's preflight (OPTIONS, `Origin`, `Access-Control-Request-Method: POST`,
+// `Access-Control-Request-Headers: content-type`) and a POST with that `Origin`, and requires both answers to allow it.
+// `--record <dir>` writes each request and raw answer there, and `recordings.json` with them all, marked as recorded by
+// the probe (`"real": true`): copied to `packages/core/test/evm-preview/recordings-real.json`, the parser's tests run
+// over it. They hold only the burn address and public block data.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DecodedEip1559Tx } from '@hana-id/core/decode';
 import { type PreviewRun, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewChain, previewSource } from '@hana-id/core/evm-preview';
 import { CliError, parseCli } from './cli.ts';
 
-export const EVM_PREVIEW_PROBE_USAGE = `Usage: evm-preview-probe.ts --chain <id> --rpc <url> --rpc <url> [--record <dir>] [--timeout-ms <n>]
+export const EVM_PREVIEW_PROBE_USAGE = `Usage: evm-preview-probe.ts --chain <id> --rpc <url> --rpc <url> --origin <authOrigin> [--record <dir>] [--timeout-ms <n>]
   Tries the EVM preview's simulation on two endpoints of a test network (11155111 Sepolia, 84532 Base Sepolia):
   each alone, then both together. Sends only a zero-value, zero-fee call from the burn address 0x…dEaD to itself.
+  Checks that each endpoint answers CORS for --origin (the env's authOrigin: the approval window calls from there).
   Exits 1 when an endpoint or the pair can't give an estimate. --record writes every request and answer to <dir>.`;
 
 /** The burn address: no one holds its key, and nothing is sent from it (a simulation only). */
@@ -60,6 +66,8 @@ export function probeTx(chainId: number, maxFeePerGas = 0n): DecodedEip1559Tx {
 export interface ProbeOptions {
   chainId: number;
   rpcs: [string, string];
+  /** The auth pages' origin the window calls from (the env's `authOrigin`): each endpoint must answer CORS for it. */
+  origin: string;
   record?: string;
   timeoutMs?: number;
   log: (line: string) => void;
@@ -93,14 +101,70 @@ export function describeFeeRun(run: PreviewRun): { ok: boolean; line: string } {
   return { ok: true, line: `ok: block ${run.baseBlock}, gas ${run.gasUsed}, fee ${run.feePaidWei} wei, exactly what left the account` };
 }
 
+/** What an endpoint's CORS answers say: whether the window (on `origin`) may call it, and why not. */
+export interface CorsResult {
+  ok: boolean;
+  line: string;
+  /** The answers' CORS headers, for --record. */
+  record: { preflight: { status: number; headers: Record<string, string> }; post: { status: number; headers: Record<string, string> } };
+}
+
+const corsHeaders = (h: Headers): Record<string, string> => {
+  const out: Record<string, string> = {};
+  h.forEach((v, k) => {
+    if (k.startsWith('access-control-') || k === 'vary') out[k] = v;
+  });
+  return out;
+};
+const listHas = (v: string | null, item: string) => v !== null && v.split(',').map((x) => x.trim().toLowerCase()).some((x) => x === '*' || x === item);
+
+/**
+ * The browser's CORS checks for the window's calls, from Node: the preflight its `content-type: application/json`
+ * POST needs (a 2xx; `Access-Control-Allow-Origin` `*` or exactly `origin`; `content-type` among the allowed headers;
+ * POST allowed, or no methods header, POST being a simple method), then a POST of `eth_chainId` whose answer allows
+ * the origin too. No credentials are sent (the window sends none), so `*` is enough.
+ */
+export async function corsCheck(url: string, origin: string, fetchImpl: typeof fetch, signal: AbortSignal): Promise<CorsResult> {
+  const pre = await fetchImpl(url, { method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' }, redirect: 'error', signal });
+  const post = await fetchImpl(url, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }), redirect: 'error', signal });
+  await pre.arrayBuffer().catch(() => undefined);
+  await post.arrayBuffer().catch(() => undefined);
+  const record = { preflight: { status: pre.status, headers: corsHeaders(pre.headers) }, post: { status: post.status, headers: corsHeaders(post.headers) } };
+  const allows = (h: Headers) => {
+    const v = h.get('access-control-allow-origin');
+    return v === '*' || v === origin;
+  };
+  const problems: string[] = [];
+  if (pre.status < 200 || pre.status > 299) problems.push(`the preflight answered ${pre.status}`);
+  if (!allows(pre.headers)) problems.push(`the preflight doesn't allow ${origin} (access-control-allow-origin: ${JSON.stringify(pre.headers.get('access-control-allow-origin'))})`);
+  if (!listHas(pre.headers.get('access-control-allow-headers'), 'content-type')) problems.push('the preflight doesn\'t allow the content-type header');
+  const methods = pre.headers.get('access-control-allow-methods');
+  if (methods !== null && !listHas(methods, 'post')) problems.push(`the preflight doesn't allow POST (access-control-allow-methods: ${JSON.stringify(methods)})`);
+  if (!allows(post.headers)) problems.push(`the POST's answer doesn't allow ${origin} (access-control-allow-origin: ${JSON.stringify(post.headers.get('access-control-allow-origin'))})`);
+  return problems.length === 0 ? { ok: true, line: `CORS ok for ${origin}`, record } : { ok: false, line: `CORS: ${problems.join('; ')}: the window can't call it`, record };
+}
+
+/** `https://host[:port]` or `http://` on the loopback, nothing after it. */
+function isBareOrigin(v: string): boolean {
+  try {
+    const u = new URL(v);
+    return u.origin === v && (u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)));
+  } catch {
+    return false;
+  }
+}
+
 /** Runs the probe; returns the exit code. */
 export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
   if (!isPreviewChain(o.chainId)) throw new CliError(`--chain ${o.chainId} is not a chain the preview covers (11155111, 84532)`);
   for (const u of o.rpcs) if (!isEndpointUrl(u)) throw new CliError(`--rpc ${u}: must be https with no credentials (http only on the loopback)`);
   if (new URL(o.rpcs[0]).origin === new URL(o.rpcs[1]).origin) throw new CliError('the two --rpc endpoints must be different origins');
+  if (!isBareOrigin(o.origin)) throw new CliError(`--origin ${o.origin}: must be a bare origin (the env's authOrigin, such as https://auth.example)`);
   const timeoutMs = o.timeoutMs ?? 15_000;
   if (o.record) mkdirSync(o.record, { recursive: true });
   let n = 0;
+  /** Everything recorded, for the bundled recordings.json. */
+  const all: { url: string; request: unknown; answer: string }[] = [];
   const recorded = (url: string, label: string): PreviewTransport => {
     const t = fetchTransport(url, o.fetchImpl);
     return {
@@ -109,7 +173,9 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
         const text = await t.send(body, signal);
         if (o.record) {
           const method = (JSON.parse(body) as { method: string }).method;
-          writeFileSync(join(o.record, `${String(++n).padStart(2, '0')}-${new URL(url).hostname}-${method}.json`), `${JSON.stringify({ url: t.name, request: JSON.parse(body), answer: text }, null, 2)}\n`);
+          const entry = { url: t.name, request: JSON.parse(body) as unknown, answer: text };
+          all.push(entry);
+          writeFileSync(join(o.record, `${String(++n).padStart(2, '0')}-${new URL(url).hostname}-${method}.json`), `${JSON.stringify(entry, null, 2)}\n`);
         }
         return text;
       },
@@ -143,6 +209,21 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     return 1;
   }
 
+  // CORS for the window's origin: the browser refuses an answer that doesn't allow it, whatever the answer says.
+  const cors: Record<string, CorsResult['record']> = {};
+  for (const url of o.rpcs) {
+    const origin = new URL(url).origin;
+    try {
+      const c = await corsCheck(url, o.origin, o.fetchImpl ?? fetch, signal());
+      cors[origin] = c.record;
+      o.log(`${origin}: ${c.line}`);
+      if (!c.ok) failures++;
+    } catch (e) {
+      o.log(`${origin}: CORS check failed (${(e as Error).message})`);
+      failures++;
+    }
+  }
+
   // The fee transaction pays exactly the latest block's base fee, if the burn address can.
   let feeCap: bigint | null = null;
   let notTried = '';
@@ -174,17 +255,23 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     }
   }
   if (feeCap === null) o.log(`base fee: not tried (${notTried})`);
+  if (o.record) {
+    // The bundle a person copies to packages/core/test/evm-preview/recordings-real.json (the parser's tests run over it).
+    const bundle = { _about: `REAL answers recorded by scripts/evm-preview-probe.ts --record on ${new Date().toISOString().slice(0, 10)} (chain ${o.chainId}; only the burn address and public block data)`, real: true, chainId: o.chainId, origin: o.origin, cors, records: all };
+    writeFileSync(join(o.record, 'recordings.json'), `${JSON.stringify(bundle, null, 2)}\n`);
+  }
   o.log(failures === 0 ? `result: both endpoints support the preview on this chain${feeCap === null ? ' (the fee check was not tried: see above)' : ''}` : `result: ${failures} check(s) failed: see above`);
   return failures === 0 ? 0 : 1;
 }
 
 /** The CLI: parses argv and runs the probe. */
 export async function evmPreviewProbeCli(argv: readonly string[], log: (line: string) => void): Promise<number> {
-  const args = parseCli(argv, { strings: ['chain', 'record', 'timeout-ms'], multiple: ['rpc'] });
+  const args = parseCli(argv, { strings: ['chain', 'origin', 'record', 'timeout-ms'], multiple: ['rpc'] });
   const chain = args.required('chain');
   if (!/^[0-9]+$/u.test(chain)) throw new CliError('--chain must be a number');
   const rpcs = args.list('rpc');
   if (rpcs.length !== 2) throw new CliError('give exactly two --rpc endpoints, from different companies');
+  const origin = args.required('origin');
   const record = args.str('record');
-  return evmPreviewProbe({ chainId: Number(chain), rpcs: [rpcs[0] as string, rpcs[1] as string], ...(record ? { record } : {}), timeoutMs: args.int('timeout-ms', 15_000, { min: 1000, max: 120_000 }), log });
+  return evmPreviewProbe({ chainId: Number(chain), rpcs: [rpcs[0] as string, rpcs[1] as string], origin, ...(record ? { record } : {}), timeoutMs: args.int('timeout-ms', 15_000, { min: 1000, max: 120_000 }), log });
 }

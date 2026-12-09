@@ -4743,24 +4743,43 @@ guarantees (each a test in `packages/web/test/auth/approval-preview.test.ts`, th
 - **Only adds**: removing the slot and its place in the folded details gives today's window element for element,
   over every fixture and outcome; the window's own red and amber lines and the exact card stay above it, untouched;
   the summary it reads is frozen.
-- **Never sounds safe**: no "safe", "verified", "secure", "no risk" or "nothing changes" in its words; "nothing found"
-  reads "No coins or tokens moved in the test run, apart from the network fee." and shows only for a complete run
-  with no rows; a partial run says "may not show everything".
+- **Never sounds safe**: no "safe", "verified", "secure", "no risk", "checked" or "nothing changes" in its words; a
+  listed token in the estimate reads "Real USDC (on Journear's list)" with no check mark (two bad providers, or a
+  contract that behaves differently under test, could show a fake "+1,000 USDC": the list vouches for the token, not
+  the amount); "nothing found" reads "In the test run none of your coins or tokens moved, apart from the network fee.
+  It can't see every kind of change." and shows only for a complete run with no rows; a partial run says "may not show
+  everything" and "It may miss other changes".
+- **Bounded on screen**: every outflow is in view, at most 3 inflows, the rest in the folded details, so a run with
+  many tokens arriving can't push the window's own notes far down.
 - **Estimates and exact amounts never mix**: estimated rows only inside the card tagged "Estimate", under its "can
   differ" line, each named "Estimate: …" for screen readers; none in the exact card.
 - **The Approve guard** starts again (1 s and a fresh pointer move) when the slot gains a card or a warning, and when
   Approve's re-check starts or finds the result worse; the quiet "couldn't try" line doesn't restart it. Approve is
   never held for the preview.
-- **Approve's re-check** (decision 5): after 10 s, at most 3 s; worse holds the answer and shows the new result with
-  "This changed since you opened it."; anything it can't decide lets the press through (the user already saw the
-  window's own warnings).
+- **Approve's re-check** (decision 5): after 10 s, at most 3 s; worse holds the answer and shows the fresh result
+  with "This changed since you opened it.". Worse includes what was arriving gone or smaller (review M1 of PR 265: a
+  "You get" card can't be approved after what it promised went away) and a re-check that now gives "too many" or
+  "didn't agree": so one bad provider can force an extra press (it answers differently at the re-check), never an
+  unsafe answer. Once a fresh result exists it is what is on show, never the older one. A re-check that gives nothing
+  (unavailable, past 3 s) lets the press through (the user already saw the window's own warnings).
 - **Bounded**: the 8 s limit aborts the run; at most 4 calls per provider per run; a late answer for a request no
   longer shown is dropped; the failing contract's own words only in the folded details, as text, at most 120
   characters.
 - **The CSP** names exactly the providers' origins on `/approve` only, the header equal to the build's meta policy.
 - **The digest** is the same with the switch on or off: the preview is never part of what is signed or answered.
 
-The approval digest, the vault, auto-approve and what is signed do not change. The choice of providers and running it in the window are decided again before any
+The approval digest, the vault, auto-approve and what is signed do not change.
+
+Limits of the providers to know before switching it on (review L5 of PR 265):
+- **A shared quota anyone can use up.** Public providers rate-limit by the caller's address and can do so by the
+  `Origin` header, which is the same auth origin for every user of an env: anyone can send requests with that
+  `Origin` and use up the quota every user's previews share. It fails safe: the window shows "Journear couldn't try
+  this out first." and the approval works as without the preview.
+- **"Two companies" is weaker than it reads.** `sepolia.drpc.org` is an aggregator that forwards to third-party node
+  operators, and Allnodes (`publicnode.com`) is in both of the design's pairs; so two providers agreeing is less
+  independent than two separate node operators would be. A free-tier node account (decision 6) or a server-side check
+  before mainnet (decision 2) is the fix.
+- **Base's own endpoint** (`sepolia.base.org`) is described by Base as rate-limited and not for production use. The choice of providers and running it in the window are decided again before any
 mainnet (the server or a vendor then). Residual risks: two compromised or colluding providers can show a tempting
 false "You get" (the card says the result can differ, and the warnings stay); the OP Stack's L1 data fee is not
 counted (the probe reports a mismatch); the user's own pending transactions aren't in the simulated state; real-node

@@ -10,8 +10,13 @@
 //     card's first line, each row's name for screen readers starting "Estimate:";
 //   - "nothing found" only where the view is complete, and worded as no coin or token movement seen in the test run,
 //     never as "safe" or "nothing changes" (D976's phase 1 note);
-//   - a token's name and decimals only from Journear's list (the view's `listed`); any other token is "Unlisted token"
-//     in units, its contract written out whole once on the window (D859);
+//   - a token's name and decimals only from Journear's list (the view's `listed`), said as "on Journear's list", never
+//     with the exact card's check mark or "checked by" (the amount is an estimate: two bad providers or a contract that
+//     behaves differently under test could show a fake one); any other token is "Unlisted token" in units, its
+//     contract written out whole once on the window (D859);
+//   - every outflow in view; at most IN_VIEW_INFLOWS inflows in view, then "And N more arriving" with the rest in the
+//     folded details (in a card of their own, also marked "Estimate"), so a run with many tokens arriving can't push
+//     the window's own notes and facts below it out of view;
 //   - "You send" and "You get" rows name no recipient: a balance difference says what left or arrived, not where to.
 // Every string reaches the page as text (dom.ts), the failing contract's own words included (the fold only).
 import { checksumAddress, displayUnits, groupDigits, parseHex0x, shortId } from '@hana-id/core/decode';
@@ -19,8 +24,8 @@ import type { EstimatedMovement, PreviewLine, PreviewLineCode, PreviewView } fro
 import { BRAND } from '@hana-id/brand';
 import { APP_IN_LINE } from '../app-name.ts';
 import { type Child, type Dom, appWords, row, rows } from '../dom.ts';
-import { MOVE_TEXT, fullId } from '../render-approval.ts';
-import { alert, icon } from '../ui.ts';
+import { DETAILS_LABELS, MOVE_TEXT, fullId } from '../render-approval.ts';
+import { alert } from '../ui.ts';
 
 /**
  * Every string the slot shows (D976 phase 2; [needs the Tech Lead's ok]). A line with a bold lead has `lead` (its
@@ -38,8 +43,17 @@ export const PREVIEW_TEXT = Object.freeze({
   rechecking: 'Checking it again before you approve…',
   /** The test run couldn't be done (timeout, a provider down or refusing, one provider only): quiet, not a warning. */
   unavailable: `${BRAND.company} couldn’t try this out first.`,
-  /** A complete test run that moved none of the user's coins or tokens (only then). Quiet. */
-  nothingFound: 'No coins or tokens moved in the test run, apart from the network fee.',
+  /**
+   * A complete test run that moved none of the user's coins or tokens (only then). Quiet. Scoped to the test run and
+   * to coins and tokens, so it can't read as an answer to the window's red box.
+   */
+  nothingFound: 'In the test run none of your coins or tokens moved, apart from the network fee. It can’t see every kind of change.',
+  /** A listed token's line under its name, in the estimate card (no check mark: the exact card keeps its own). */
+  listed: (symbol: string) => `Real ${symbol} (on ${BRAND.company}’s list)`,
+  /** After the inflows in view, when there are more: the rest are in the folded details. */
+  moreArriving: (n: number) => `And ${n} more arriving, listed under “${DETAILS_LABELS.show}”.`,
+  /** The heading of the folded details' card of the remaining inflows. */
+  moreTitle: 'Test run: more arriving',
   /** Before every row's name for screen readers. */
   rowPrefix: 'Estimate: ',
   /** The row under an unlisted token's rows: its contract, written out whole. */
@@ -53,7 +67,7 @@ export const PREVIEW_TEXT = Object.freeze({
     would_fail_funds: { lead: 'This would fail if sent now.', rest: (symbol: string) => [`Your account doesn’t have enough ${symbol} for it and its fee.`] },
     disagree: { lead: `${BRAND.company}’s two test runs didn’t agree.`, rest: (app: Child) => ['No estimate is shown. Approve only if you expected this from ', app, '.'] },
     too_many: { lead: `The test run involved more tokens than ${BRAND.company} can list.`, rest: 'No estimate is shown.' },
-    not_measured: { lead: 'This test run may not show everything.', rest: `It saw other changes to your account, such as a permission or a collectible, that ${BRAND.company} can’t list.` },
+    not_measured: { lead: 'This test run may not show everything.', rest: `It may miss other changes, such as a permission or a collectible, that ${BRAND.company} can’t list.` },
     changed: { lead: 'This changed since you opened it.', rest: 'Check the test run again before you approve.' },
   }),
 });
@@ -77,6 +91,9 @@ export interface PreviewSlot {
   /** Shows a view: the quiet line, or the card. `changed`: Approve's re-check found it worse (the amber line first). */
   show(view: PreviewView, changed?: boolean): void;
 }
+
+/** Inflows shown in the card itself; the rest go to the folded details (every outflow is always in view). */
+export const IN_VIEW_INFLOWS = 3;
 
 /** One status line in the slot (role=status, quiet). */
 const statusLine = (d: Dom, cls: string, text: string): HTMLElement => d.h('p', { class: `preview-status muted ${cls}`, attrs: { role: 'status' } }, text);
@@ -103,7 +120,7 @@ function estimateRow(d: Dom, m: EstimatedMovement): HTMLElement {
   const t = m.token;
   const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.symbol;
   const letter = t.kind === 'unlisted' ? '?' : t.symbol.charAt(0).toUpperCase();
-  const sub: Child[] = t.kind === 'listed' ? [icon(d, 'check', 'checked-mark'), MOVE_TEXT.checked(t.symbol)] : t.kind === 'unlisted' ? [MOVE_TEXT.unlistedSub] : [];
+  const sub: Child[] = t.kind === 'listed' ? [PREVIEW_TEXT.listed(t.symbol)] : t.kind === 'unlisted' ? [MOVE_TEXT.unlistedSub] : [];
   const a = amountText(m);
   return d.h(
     'div',
@@ -162,19 +179,51 @@ function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotConte
     ...lines.filter((l) => l.level !== 'muted').map((l) => lineEl(d, l.code as Parameters<typeof lineEl>[1], l.level as 'danger' | 'warning', ctx)),
   ];
   const quiet = lines.some((l) => l.code === 'nothing_found') && view.complete && view.rows.length === 0 ? d.h('p', { class: 'preview-nothing muted' }, PREVIEW_TEXT.nothingFound) : null;
+  const { inView, rest } = splitInflows(view.rows);
   const groups = (['out', 'in'] as const).flatMap((dir) => {
-    const ms = view.rows.filter((m) => m.direction === dir);
+    const ms = inView.filter((m) => m.direction === dir);
     if (ms.length === 0) return [];
-    return [d.h('div', { class: `group ${dir}` }, d.h('h4', { class: 'group-title' }, MOVE_TEXT[dir]), ...ms.flatMap((m) => [estimateRow(d, m), m.token.kind === 'unlisted' ? tokenRow(d, m.token.id, slot) : null]))];
+    const more = dir === 'in' && rest.length > 0 ? d.h('p', { class: 'preview-more-line muted' }, PREVIEW_TEXT.moreArriving(rest.length)) : null;
+    return [d.h('div', { class: `group ${dir}` }, d.h('h4', { class: 'group-title' }, MOVE_TEXT[dir]), ...rowsWithTokens(d, ms, slot), more)];
   });
   return d.h(
     'section',
     { class: 'preview-card', attrs: { 'data-basis': 'estimate', 'data-complete': String(view.complete), 'aria-label': `${PREVIEW_TEXT.title} (${PREVIEW_TEXT.tag.toLowerCase()})` } },
-    d.h('div', { class: 'preview-head' }, d.h('h3', { class: 'preview-title' }, PREVIEW_TEXT.title), ' ', d.h('span', { class: 'jp-badge preview-tag' }, PREVIEW_TEXT.tag)),
+    cardHead(d, PREVIEW_TEXT.title),
     ...alerts,
     d.h('p', { class: 'preview-intro muted' }, PREVIEW_TEXT.intro),
     ...groups,
     quiet,
+  );
+}
+
+const cardHead = (d: Dom, title: string): HTMLElement => d.h('div', { class: 'preview-head' }, d.h('h3', { class: 'preview-title' }, title), ' ', d.h('span', { class: 'jp-badge preview-tag' }, PREVIEW_TEXT.tag));
+
+/** Rows, each unlisted token's followed by its contract. */
+const rowsWithTokens = (d: Dom, ms: readonly EstimatedMovement[], at: HTMLElement): (HTMLElement | null)[] => ms.flatMap((m) => [estimateRow(d, m), m.token.kind === 'unlisted' ? tokenRow(d, m.token.id, at) : null]);
+
+/**
+ * The rows in view (every outflow, then at most IN_VIEW_INFLOWS inflows: the coin and Journear's listed tokens first,
+ * in the view's order otherwise) and the inflows left for the folded details. Only inflows are ever moved: anything
+ * leaving the account is always in view.
+ */
+export function splitInflows(rows: readonly EstimatedMovement[]): { inView: EstimatedMovement[]; rest: EstimatedMovement[] } {
+  const outs = rows.filter((m) => m.direction === 'out');
+  const ins = rows.filter((m) => m.direction === 'in');
+  const named = (m: EstimatedMovement) => (m.token.kind === 'unlisted' ? 1 : 0);
+  const ordered = [...ins].sort((a, b) => named(a) - named(b));
+  if (ordered.length <= IN_VIEW_INFLOWS) return { inView: [...outs, ...ordered], rest: [] };
+  return { inView: [...outs, ...ordered.slice(0, IN_VIEW_INFLOWS)], rest: ordered.slice(IN_VIEW_INFLOWS) };
+}
+
+/** The folded details' card of the inflows not in view: an estimate too, with its tag and first line. */
+function moreCard(d: Dom, rest: readonly EstimatedMovement[], fold: HTMLElement): HTMLElement {
+  return d.h(
+    'section',
+    { class: 'preview-card preview-more', attrs: { 'data-basis': 'estimate', 'aria-label': `${PREVIEW_TEXT.moreTitle} (${PREVIEW_TEXT.tag.toLowerCase()})` } },
+    cardHead(d, PREVIEW_TEXT.moreTitle),
+    d.h('p', { class: 'preview-intro muted' }, PREVIEW_TEXT.intro),
+    d.h('div', { class: 'group in' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.in), ...rowsWithTokens(d, rest, fold)),
   );
 }
 
@@ -196,6 +245,8 @@ export function previewSlot(d: Dom, ctx: PreviewSlotContext): PreviewSlot {
     rechecking: () => set('rechecking', statusLine(d, 'preview-rechecking', PREVIEW_TEXT.rechecking)),
     show(view, changed = false) {
       fold.replaceChildren(...(view.reason ? [d.h('p', { class: 'preview-reason' }, d.h('strong', {}, PREVIEW_TEXT.reason), ' ', d.h('span', { class: 'preview-reason-text', attrs: { dir: 'auto' } }, view.reason))] : []));
+      const { rest } = splitInflows(view.rows);
+      if (rest.length > 0) fold.append(moreCard(d, rest, fold));
       if (view.lines.length === 0 && view.rows.length === 0) return set('none');
       if (view.lines.length === 1 && view.lines[0]?.code === 'loading') return set('loading', statusLine(d, 'preview-loading', PREVIEW_TEXT.loading));
       if (isUnavailableView(view) && !changed) return set('unavailable', statusLine(d, 'preview-unavailable', PREVIEW_TEXT.unavailable));

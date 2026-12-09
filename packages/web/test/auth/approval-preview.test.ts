@@ -69,6 +69,13 @@ const ok = (deltas: [string, bigint][], kind: 'ok' | 'partial' = 'ok'): PreviewR
     ...deltas.filter(([a]) => a !== 'native').map(([token, change]) => ({ asset: { kind: 'erc20' as const, token }, before: 10n ** 12n, after: 10n ** 12n + change })),
   ],
 });
+/** The most rows a run gives: the two listed tokens leaving, the coin leaving, and 18 unlisted tokens arriving (20 tokens). */
+const MAX_ROWS = ok([
+  ['native', -(10n ** 16n)],
+  [USDC, -1_000_000n],
+  ['0x808456652fdb597867f38412077a9182bf77359f', -2_000_000n],
+  ...Array.from({ length: 18 }, (_, i): [string, bigint] => [`0x7a3c${(i + 1).toString(16).padStart(36, '0')}`, BigInt(i + 3)]),
+]);
 /** Window A of the design: 25 USDC out, 1,234,500,000 units of an unlisted token in. */
 const SWAP = ok([
   [USDC, -25_000_000n],
@@ -287,7 +294,10 @@ describe('switched on: the slot’s states', () => {
     const rows = [...document.querySelectorAll('.preview-row')];
     expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual(['Estimate: You send 25 USDC', 'Estimate: You get 1,234,500,000 units of an unlisted token']);
     expect(rows.map((r) => r.querySelector('.amt-main')?.textContent)).toEqual(['−25', '+1,234,500,000 units']);
-    expect(rows[0]?.textContent).toContain('Real USDC, checked by Journear');
+    expect(rows[0]?.textContent).toContain('Real USDC (on Journear’s list)');
+    // No check mark and no "checked by" on an estimate (review L3 of PR 265): the exact card keeps its own.
+    expect(rows[0]?.querySelector('svg, .checked-mark')).toBeNull();
+    expect(card?.textContent).not.toContain('checked by');
     expect(rows[1]?.textContent).toContain('Unlisted token');
     expect(rows[1]?.textContent).toContain('Not on Journear’s list');
     // No "To" row: a balance difference says what left, not where it went.
@@ -304,7 +314,7 @@ describe('switched on: the slot’s states', () => {
     start(PREVIEW_ENV, scripted(NOTHING));
     send(evmRequest());
     await flush();
-    expect(document.querySelector('.preview-nothing')?.textContent).toBe('No coins or tokens moved in the test run, apart from the network fee.');
+    expect(document.querySelector('.preview-nothing')?.textContent).toBe('In the test run none of your coins or tokens moved, apart from the network fee. It can’t see every kind of change.');
     expect(document.querySelectorAll('.preview-row')).toHaveLength(0);
     expect(document.querySelector('.preview-card .jp-alert')).toBeNull();
     watch(document.querySelector('.request')!);
@@ -562,25 +572,76 @@ describe('switched on: Approve’s re-check (decision 5 of D976, R9)', () => {
     }
   });
 
-  it('better or the same goes through: less leaving, more arriving', async () => {
-    for (const next of [ok([[USDC, -1_000_000n]]), ok([[USDC, -25_000_000n], [UNLISTED_TOKEN, 9n ** 20n]]), NOTHING]) {
-      const { r } = await pressLate(ok([[USDC, -25_000_000n]]), next);
+  it('better or the same goes through, the fresh result on show (never the older one): less leaving, more arriving', async () => {
+    const cases: [PreviewRun, string[]][] = [
+      [ok([[USDC, -1_000_000n], [UNLISTED_TOKEN, 1_234_500_000n]]), ['Estimate: You send 1 USDC', 'Estimate: You get 1,234,500,000 units of an unlisted token']],
+      [ok([[USDC, -25_000_000n], [UNLISTED_TOKEN, 2_000_000_000n]]), ['Estimate: You send 25 USDC', 'Estimate: You get 2,000,000,000 units of an unlisted token']],
+      [ok([[UNLISTED_TOKEN, 1_234_500_000n]]), ['Estimate: You get 1,234,500,000 units of an unlisted token']],
+    ];
+    for (const [next, names] of cases) {
+      const { r } = await pressLate(SWAP, next);
       await flush();
+      expect(results()[0]).toMatchObject({ id: r.id, approved: true });
+      page.stop();
+      // What the slot shows then (the window moves on at once after the answer, so seen on the controller itself).
+      resetDom();
+      let t = T0;
+      const d = dom(document);
+      const src = scripted(SWAP, next);
+      const wp = windowPreview({ d, decoded: decode(), from: ME, appName: 'SwapDemo', chains: [84532], source: () => src, now: () => t, onAdded: () => undefined });
+      const placed = wp.place(summaryOf(decode()))!;
+      document.body.append(placed.slot);
+      wp.start();
+      await flush();
+      t += RECHECK_AFTER_MS + 1;
+      expect(await wp.beforeApprove()).toBe('go');
+      expect([...placed.slot.querySelectorAll('.preview-row')].map((e) => e.getAttribute('aria-label'))).toEqual(names);
+      expect(placed.slot.querySelector('.preview-line.changed')).toBeNull();
+    }
+  });
+
+  it('review M1 of PR 265: worse when what was arriving is gone or smaller (a drained pool, a moved price, a switched claim)', async () => {
+    for (const next of [ok([['native', -(10n ** 17n)]]), ok([['native', -(10n ** 17n)], [USDC, 999_000_000n]])]) {
+      // On show: "You send 0.1 ETH · You get 1,000 USDC".
+      const { r, source } = await pressLate(ok([['native', -(10n ** 17n)], [USDC, 1_000_000_000n]]), next);
+      await flush();
+      expect(source.calls).toBe(2);
+      expect(results()).toEqual([]);
+      expect(document.querySelector('.preview-card .jp-alert')?.classList.contains('changed')).toBe(true);
+      expect(document.querySelector('.preview-row.in')?.getAttribute('aria-label') ?? null).toBe(next.kind === 'ok' && next.deltas.length === 2 ? 'Estimate: You get 999 USDC' : null);
+      expect(primary()?.disabled).toBe(true);
+      arm();
+      click(primary());
       expect(results()[0]).toMatchObject({ id: r.id, approved: true });
       page.stop();
     }
   });
 
-  it('a re-check that can’t run (unavailable, disagree, too many, or past 3 s) lets the press through', async () => {
-    for (const next of [RUNS.refused, RUNS.disagree, RUNS.tooMany] as PreviewRun[]) {
+  it('review L1 of PR 265: too many tokens or providers disagreeing at the re-check is worse: its own line, not the old card', async () => {
+    for (const [next, cls] of [[RUNS.tooMany, 'too-many'], [RUNS.disagree, 'disagree']] as [PreviewRun, string][]) {
       const { r } = await pressLate(SWAP, next);
       await flush();
+      expect(results()).toEqual([]);
+      const lines = [...document.querySelectorAll('.preview-card .jp-alert')].map((e) => e.className);
+      expect(lines[0]).toContain('changed');
+      expect(lines[1]).toContain(cls);
+      expect(document.querySelectorAll('.preview-row')).toHaveLength(0);
+      arm();
+      click(primary());
       expect(results()[0]).toMatchObject({ id: r.id, approved: true });
       page.stop();
     }
+  });
+
+  it('a re-check that gives nothing (unavailable, or past 3 s) lets the press through; the result on show stays (there is no fresh one)', async () => {
+    const { r: r1 } = await pressLate(SWAP, RUNS.refused as PreviewRun);
+    await flush();
+    expect(results()[0]).toMatchObject({ id: r1.id, approved: true });
+    page.stop();
     const { r, source } = await pressLate(SWAP, 'never');
     await vi.advanceTimersByTimeAsync(RECHECK_TIMEOUT_MS - 1);
     expect(results()).toEqual([]);
+    expect(slot()?.textContent).toBe(PREVIEW_TEXT.rechecking);
     await vi.advanceTimersByTimeAsync(1);
     expect(source.signals[1]?.aborted).toBe(true);
     expect(results()[0]).toMatchObject({ id: r.id, approved: true });
@@ -613,6 +674,19 @@ describe('switched on: Approve’s re-check (decision 5 of D976, R9)', () => {
     expect(recheckVerdict(v(RUNS.reverted as PreviewRun), v(SWAP))).toBe('worse');
     expect(recheckVerdict(v(NOTHING), v(RUNS.coinOut as PreviewRun))).toBe('worse');
     expect(recheckVerdict(v(SWAP), v(RUNS.timeout as PreviewRun))).toBe('cannot');
+    expect(recheckVerdict(v(SWAP), v(RUNS.refused as PreviewRun))).toBe('cannot');
+    // Inflows: gone or smaller is worse; larger or a new one is not.
+    expect(recheckVerdict(v(SWAP), v(ok([[USDC, -25_000_000n]])))).toBe('worse');
+    expect(recheckVerdict(v(SWAP), v(ok([[USDC, -25_000_000n], [UNLISTED_TOKEN, 1_234_499_999n]])))).toBe('worse');
+    expect(recheckVerdict(v(SWAP), v(ok([[USDC, -25_000_000n], [UNLISTED_TOKEN, 1_234_500_001n], [OTHER, 5n]])))).toBe('same');
+    // Too many and disagree: worse, unless the result on show already said so.
+    expect(recheckVerdict(v(SWAP), v(RUNS.tooMany as PreviewRun))).toBe('worse');
+    expect(recheckVerdict(v(SWAP), v(RUNS.disagree as PreviewRun))).toBe('worse');
+    expect(recheckVerdict(v(RUNS.disagree as PreviewRun), v(RUNS.disagree as PreviewRun))).toBe('same');
+    expect(recheckVerdict(v(RUNS.tooMany as PreviewRun), v(RUNS.tooMany as PreviewRun))).toBe('same');
+    expect(recheckVerdict(v(RUNS.disagree as PreviewRun), v(SWAP))).toBe('worse');
+    // A new warning (a partial run now) is worse.
+    expect(recheckVerdict(v(SWAP), v(ok([[USDC, -25_000_000n], [UNLISTED_TOKEN, 1_234_500_000n]], 'partial')))).toBe('worse');
   });
 });
 
@@ -635,18 +709,21 @@ describe('the safety rules over every fixture × every outcome', () => {
     ['a message', () => decodeApprovalRequest({ kind: 'personal_sign', chain: 'evm', address: ME, context: {}, bytes: utf8('Sign in') })],
     ['raw signing', () => decodeApprovalRequest({ kind: 'raw', chain: 'evm', address: ME, context: {}, bytes: new Uint8Array(32).fill(1) })],
   ];
-  const OUTCOMES: [string, PreviewRun | 'loading'][] = [['loading', 'loading'], ...Object.entries(RUNS), ['more leaving', ok([['native', -(10n ** 17n)], [USDC, -500_000_000n]])], ['the program’s own token in', ok([[UNLISTED_TOKEN, 7n]])]];
+  const OUTCOMES: [string, PreviewRun | 'loading'][] = [['loading', 'loading'], ...Object.entries(RUNS), ['more leaving', ok([['native', -(10n ** 17n)], [USDC, -500_000_000n]])], ['the program’s own token in', ok([[UNLISTED_TOKEN, 7n]])], ['the most rows', MAX_ROWS]];
 
-  /** Renders `decoded` with the window's own preview (its slot shown at `outcome`), and without. */
-  function both(decoded: DecodedApproval, outcome: PreviewRun | 'loading'): { plain: HTMLElement; withPreview: HTMLElement; summary: ApprovalSummary | null } {
+  /** Renders `decoded` with the window's own preview (its slot shown at `outcome`), and without; `notes`: with the page's own notes. */
+  function both(decoded: DecodedApproval, outcome: PreviewRun | 'loading', notes = false): { plain: HTMLElement; withPreview: HTMLElement; summary: ApprovalSummary | null } {
     const d = dom(document);
-    const ctx = { envNetwork: 'testnet' as const, testApp: false, address: ME, parentOrigin: PARTNER };
+    const base = { envNetwork: 'testnet' as const, testApp: notes, ...(notes ? { testAppNoteHere: true } : {}), address: ME, parentOrigin: PARTNER };
+    // Journear's own notes (the out-of-policy line, say), built afresh for each render.
+    const ctxOf = () => ({ ...base, ...(notes ? { notes: [d.h('div', { class: 'jp-alert jp-alert-warning own-note' }, 'This request is outside the app’s accepted policy.')] } : {}) });
+    const ctx = ctxOf();
     const plain = renderApproval(d, decoded, 'SwapDemo', ctx);
     let summary: ApprovalSummary | null = null;
     const wp = windowPreview({ d, decoded, from: ME, appName: 'SwapDemo', chains: [84532, 11155111], source: () => null, now: () => T0, onAdded: () => undefined });
     let shown: ReturnType<typeof previewSlot> | null = null;
     const withPreview = renderApproval(d, decoded, 'SwapDemo', {
-      ...ctx,
+      ...ctxOf(),
       preview: (s) => {
         summary = deepFreeze(s);
         const placed = wp.place(summary);
@@ -678,6 +755,37 @@ describe('the safety rules over every fixture × every outcome', () => {
     expect(slots).toBeGreaterThanOrEqual(6 * OUTCOMES.length);
   });
 
+  it('review L2 of PR 265: with Journear’s own notes, the most rows a run can give keeps every outflow and at most 3 inflows in view, the rest in the folded details', () => {
+    for (const [name, make] of FIXTURES)
+      for (const [o, run] of OUTCOMES) {
+        const { plain, withPreview, summary } = both(make(), run, true);
+        const stripped = withPreview.cloneNode(true) as HTMLElement;
+        for (const x of [...stripped.querySelectorAll('.preview-slot, .preview-fold')]) x.remove();
+        expect(stripped.outerHTML, `${name} × ${o} (notes)`).toBe(plain.outerHTML);
+        const s = withPreview.querySelector('.preview-slot');
+        expect(withPreview.querySelector('.own-note'), `${name} × ${o}`).not.toBeNull();
+        if (!s || run === 'loading' || !summary) continue;
+        const view = previewView(summary, make(), run);
+        const outs = view.rows.filter((m) => m.direction === 'out').length;
+        const ins = view.rows.filter((m) => m.direction === 'in').length;
+        expect(s.querySelectorAll('.preview-row.out').length, `${name} × ${o}`).toBe(outs);
+        expect(s.querySelectorAll('.preview-row.in').length, `${name} × ${o}`).toBe(Math.min(ins, 3));
+        const fold = withPreview.querySelector('details .preview-fold')!;
+        expect(fold.querySelectorAll('.preview-row.in').length).toBe(Math.max(0, ins - 3));
+        expect(fold.querySelectorAll('.preview-row.out').length).toBe(0);
+        if (ins > 3) expect(s.querySelector('.preview-more-line')?.textContent).toBe(`And ${ins - 3} more arriving, listed under “More details”.`);
+        else expect(s.querySelector('.preview-more-line')).toBeNull();
+      }
+    // The case the review named: 18 unlisted tokens arriving.
+    const { withPreview } = both(decode(), MAX_ROWS, true);
+    expect(withPreview.querySelector('.preview-slot .preview-more-line')?.textContent).toBe('And 15 more arriving, listed under “More details”.');
+    // The listed and coin rows first; the unlisted after.
+    expect([...withPreview.querySelectorAll('.preview-slot .preview-row.in')].map((r) => r.getAttribute('aria-label'))).toEqual(['Estimate: You get 3 units of an unlisted token', 'Estimate: You get 4 units of an unlisted token', 'Estimate: You get 5 units of an unlisted token']);
+    const more = withPreview.querySelector('details .preview-fold section.preview-card.preview-more');
+    expect(more?.getAttribute('data-basis')).toBe('estimate');
+    expect(more?.querySelector('.preview-tag')?.textContent).toBe('Estimate');
+  });
+
   it('R2 never softer: the summary is only read (frozen), and no preview word says safe', () => {
     for (const [, make] of FIXTURES)
       for (const [, run] of OUTCOMES) {
@@ -686,7 +794,8 @@ describe('the safety rules over every fixture × every outcome', () => {
         const { summary } = both(decoded, run);
         if (summary) expect(JSON.stringify(summary, (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v))).toBe(before);
       }
-    const words = JSON.stringify(PREVIEW_TEXT, (_k, v: unknown) => (typeof v === 'function' ? (v as (a: string) => unknown[])('{App}').join('') : v));
+    const words = JSON.stringify(PREVIEW_TEXT, (_k, v: unknown) => (typeof v === 'function' ? [(v as (a: string) => unknown)('{App}')].flat().join('') : v));
+    for (const soft of [/\bchecked\b/iu]) expect(words, 'no “checked” in the estimate card: the amount is an estimate').not.toMatch(soft);
     for (const soft of [/\bsafe/iu, /\bverified\b/iu, /\bno risk/iu, /\bsecure/iu, /\bguarantee/iu, /\bnothing changes\b/iu, /\bharmless\b/iu]) expect(words).not.toMatch(soft);
     // Plain wording: no straight apostrophes or chain jargon in the words themselves.
     expect(words).not.toMatch(/[a-z]'[a-z]/u);

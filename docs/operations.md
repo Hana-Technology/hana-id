@@ -2557,8 +2557,11 @@ nothing to deploy for it until an env switches it on.
 4. Deploy the env's page Workers as usual (`pnpm deploy:env <env> --dry-run`, then without): the auth pages are
    rebuilt with `evmPreview`, and the auth Worker gets `EVM_PREVIEW_ORIGINS` (the providers' origins, sorted).
 5. Check: `curl -sI https://<authOrigin>/approve` shows `connect-src` with exactly those origins (after the mainnet
-   demo's two in a dev env), and no other page changed. An approval window for an unknown call on a listed chain shows
-   "Checking what this would do…", then the "Test run" card or "Journear couldn't try this out first."
+   demo's two in a dev env), and no other page changed. Then, in Chromium, Firefox and WebKit each, an approval window
+   for a known-good test transaction on each listed chain (an unknown call that moves a listed token, such as a small
+   swap on a test-network pool) must show "Checking what this would do…", then the "Test run" card with its rows.
+   "Journear couldn't try this out first." is **not** a pass: it means a provider refused, blocked CORS or ran out of
+   quota in that browser; switch it off again and look (the browser's console names a CORS or CSP refusal).
 
 To switch it off: remove the block and deploy again (the pages and the CSP go back as before). If the auth Worker
 logs `preview_origins_misconfigured`, its `EVM_PREVIEW_ORIGINS` var isn't the list `pages-wrangler.ts` writes: the
@@ -2573,9 +2576,9 @@ companies, answer the engine's simulation (decision 6 of D976: a free-tier node 
 created by the Tech Lead):
 
 ```
-corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 84532 \
+corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 84532 --origin <the env's authOrigin> \
   --rpc https://sepolia.base.org --rpc https://base-sepolia-rpc.publicnode.com --record /tmp/evm-preview-84532
-corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 11155111 \
+corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 11155111 --origin <the env's authOrigin> \
   --rpc https://ethereum-sepolia-rpc.publicnode.com --rpc https://sepolia.drpc.org --record /tmp/evm-preview-11155111
 ```
 
@@ -2590,9 +2593,15 @@ strict reader refuses, or an override not applied), `disagree`, a balance that c
 the fee counted, "no fee was counted" (the base fee override wasn't applied), or "short of funds" (the provider
 charges something the engine doesn't count, such as an OP Stack L1 data fee). The base-fee call is tried only when the
 burn address holds enough coin on the chain for it (the engine never overrides the sender's balance); otherwise the
-probe prints `base fee: not tried (…)`, and that check is still owed. Exit code 1 on any gap. `--record <dir>` writes each request and raw answer
-(only the burn address and public block data) for the parser's recorded fixtures
-(`packages/core/test/evm-preview/recordings.json`, synthetic until then). Record the outcome and its date under D976.
+probe prints `base fee: not tried (…)`, and that check is still owed. `--origin` (required) is the env's `authOrigin`:
+the window calls the providers from the browser, so each endpoint must also answer CORS for it; the probe sends the
+browser's preflight (`OPTIONS` with `Origin`, `Access-Control-Request-Method: POST`, `Access-Control-Request-Headers:
+content-type`) and a POST with that `Origin`, and a pass is `CORS ok for <origin>` for both endpoints (anything else
+says what the answer lacked). Exit code 1 on any gap. `--record <dir>` writes each request and raw answer (only the
+burn address and public block data) and `recordings.json`, the bundle of them all marked as recorded by the probe
+(`"real": true`, the date, the CORS answers): copy it to `packages/core/test/evm-preview/recordings-real.json` and
+commit it, and the parser's tests then run over every real answer (`parse.test.ts` "recorded answers"; the committed
+`recordings.json` beside it stays synthetic and says so). Record the outcome and its date under D976.
 `--timeout-ms` (default 15,000) bounds each run. Not run by CI or `pnpm verify`; its tests
 (`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only.
 

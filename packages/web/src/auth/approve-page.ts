@@ -727,10 +727,11 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
 
   /**
    * A guarded press of Approve on request `forId`. With the EVM transaction preview on show and its result older than
-   * 10 s, it is tried out once more first (decision 5 of D976, at most 3 s): if that shows more leaving, a new kind of
-   * change, or a failure, the window doesn't answer: the new result is on show with its amber line, and the guard
-   * restarts, so the user looks and presses again. In every other case (the same or better, or the re-check couldn't
-   * run) the press goes through. A press while the re-check runs does nothing more.
+   * 10 s, it is tried out once more first (decision 5 of D976, at most 3 s): if that is worse (more or new leaving, less
+   * or nothing of what was arriving, a new warning, a failure, too many tokens, the providers disagreeing:
+   * `recheckVerdict`), the window doesn't answer: the new result is on show with its amber line, and the guard
+   * restarts, so the user looks and presses again. Otherwise (not worse, with the fresh result on show; or the re-check
+   * couldn't run) the press goes through. A press while the re-check runs does nothing more.
    */
   function approvePressed(forId: string): void {
     const p = preview;

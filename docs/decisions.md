@@ -31261,9 +31261,9 @@ From `next` @ `bd5c7796`; docs only, not merged.
   `/v1/sessions`, `/v1/login`, `/v1/derive`, `/v1/link*` request) and behind the vault and preview gates' 30 s cache
   (`getAppByKeyCached`), sent two statements one after the other: the app's row by its key, then, for a key that had
   a row, its origins in force. They now go as **one batch**. **What is read is the same:** the first statement is
-  unchanged, text and values; the second finds the app by the key through the first one's own tables and conditions
-  (a subquery in place of the row's id), so it answers origins only when the first answers a row, and then that
-  app's. The order of the checks, every limit, every response and every code are untouched (the gates were not
+  unchanged, text and values; the second finds the app by the key through the first one's key and app tables and all of
+  its conditions (a subquery in place of the row's id); origins are used only when the first answers a row, and then
+  they are that app's. The order of the checks, every limit, every response and every code are untouched (the gates were not
   edited). The vault page keeps its own two reads (`appRowByKey`, `appWithOrigins`; D78's dated line of this day).
   **Three things differ, none in an answer:** a key without a row now has the origins statement run in the same
   round trip (before: not sent; it reads no rows for an unknown key); a batch is one transaction, so the row and the

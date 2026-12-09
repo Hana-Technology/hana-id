@@ -11,7 +11,7 @@ import { type FollowNotice, decryptRelayValue, encryptRelayPayload, followSlot, 
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { LEAVE_BANNERS_WAIT_MS, type PopupWatch } from '../../src/vault/login.ts';
-import { POLICY_FRESH_MS } from '../../src/vault/vault.ts';
+import { POLICY_FRESH_MS, STATUS_READ_TIMEOUT_MS } from '../../src/vault/vault.ts';
 import { CARD_READY_MS, CARD_FAILED_MS, CARD_SLOW_MS, CARD_TEXT } from '../../src/vault/signin-card.ts';
 import { Browser, EMAIL_ENV, ENV, type EmailIssuer, isRelayCall, type Google, type LoginRun, SCOPE, START_MS, SUB, type Tab, apiError, emailIssuer, enableEmail, google, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
 
@@ -824,6 +824,62 @@ describe('the early-close switch', () => {
       expect(appReads(b)).toBe(2);
     });
   }
+
+  /** The vault's saved GET /v1/app answer (what a sign-in's step 2 reads) and the newest settled one, from outside. */
+  const saved = (t: Tab) => {
+    const v = t.vault as unknown as { appConfigPromise: Promise<Record<string, unknown>> | null; appSettled: { p: Promise<Record<string, unknown>> } | null; policyCheck: Promise<void> | null };
+    return { p: v.appConfigPromise, settled: v.appSettled?.p ?? null, busy: v.policyCheck !== null };
+  };
+  /** Signs out, then signs in again (the page's next sign-in), held at /v1/login until the test lets it go. */
+  const again = async (t: Tab) => {
+    await t.request('hana_logout');
+    return start(t);
+  };
+
+  for (const [name, failWith] of [
+    ['a 429', (b: Browser) => b.backend.overrides.set('/v1/app', () => apiError(429, 'rate_limited'))],
+    ['a timeout (15 s)', (b: Browser) => b.backend.overrides.set('/v1/app', () => new Promise<undefined>(() => undefined))],
+  ] as const) {
+    it(`the re-read failing with ${name} keeps the saved answer: the next sign-in runs on it, with no read at its step 2`, async () => {
+      const b = browser();
+      const t = await tab(b);
+      const first = saved(t).p;
+      expect(first).not.toBeNull();
+      failWith(b);
+      b.timers.now += POLICY_FRESH_MS;
+      const one = await startAfter(t, () => until(() => appReads(b) === 2, 'the re-read sent'));
+      expect((await one.pending).error).toBeUndefined();
+      if (name.startsWith('a timeout')) b.timers.advance(STATUS_READ_TIMEOUT_MS);
+      await until(() => !saved(t).busy, 'the re-read settled');
+      // Put back: the same answer as before the re-read, and the newest settled one.
+      expect(saved(t).p).toBe(first);
+      expect(saved(t).settled).toBe(first);
+      // The next sign-in: its step 2 takes the saved answer (a fresh read would meet the failure again: a 429 is
+      // final for it, a hang would stall it); only its own background re-read is a request.
+      const two = await again(t);
+      expect((await two.pending).error).toBeUndefined();
+      expect(appReads(b)).toBe(3);
+    });
+  }
+
+  it('the re-read succeeding: the new answer is the saved one, and the next sign-in (within 10 s) runs on it with no read', async () => {
+    const b = browser();
+    const t = await tab(b);
+    const first = saved(t).p;
+    b.backend.app = { ...b.backend.app, earlyClose: false };
+    b.timers.now += POLICY_FRESH_MS;
+    const one = await startAfter(t, () => until(() => newestOn(t) === false, 'the re-read'));
+    expect((await one.pending).error).toBeUndefined();
+    await until(() => !saved(t).busy, 'the re-read settled');
+    const now = saved(t).p;
+    expect(now).not.toBe(first);
+    expect(saved(t).settled).toBe(now);
+    expect((await now!).earlyClose).toBe(false);
+    const two = await again(t);
+    expect((await two.pending).error).toBeUndefined();
+    expect((await notice(t, two.run, 2)).t).toBe('done');
+    expect(appReads(b)).toBe(2);
+  });
 
   it('the sign-in keeps its step-2 answer for everything else: a re-read naming another signer changes only the early close', async () => {
     const b = browser();

@@ -2073,7 +2073,7 @@ export class Vault {
   /**
    * D990: staff's early-close switch reaches a page already open. A sign-in that starts from a settled GET /v1/app
    * answer POLICY_FRESH_MS old or more (on the larger of two clocks) re-reads it now, in the background: one request,
-   * never awaited, a failure ignored. The sign-in keeps its step-2 answer for everything; only `leaveAtChain` (and its
+   * never awaited, a failure ignored (the saved answer stays). The sign-in keeps its step-2 answer for everything; only `leaveAtChain` (and its
    * banners read) takes the newest answer at the chain step (`earlyCloseNow`), the earlier one if this read failed or
    * hasn't answered. The answer updates the vault's own state as the background read does. No re-read while a read is
    * in flight, or when none settled (the sign-in's own read is then the fresh one).
@@ -2082,7 +2082,13 @@ export class Vault {
     const s = this.appSettled;
     if (!s || this.appConfigPromise !== s.p || this.policyCheck) return;
     if (Math.max(this.clock.now() - s.at, this.perfNow() - s.sent) < POLICY_FRESH_MS) return;
-    void this.refreshPolicy().catch(() => undefined);
+    // The saved answer is replaced only by a newer one that succeeds: a failed or timed-out re-read (a 429 on a shared
+    // IP, a dropped connection) puts it back, so the page's next sign-in runs on it as before (no fresh read at its
+    // step 2, which would fail on a second 429). Only if nothing newer took its place meanwhile. Every other caller of
+    // refreshPolicy() still drops a failed read's answer as before (this catch is this re-read's own).
+    void this.refreshPolicy().catch(() => {
+      if (this.appConfigPromise === null && this.appSettled === s) this.appConfigPromise = s.p;
+    });
   }
 
   private loginContext(progress: (stage: LoginStage) => void, card: Pick<LoginContext, 'windowLeft' | 'windowReleased' | 'earlyCard'> = {}): LoginContext {

@@ -31609,6 +31609,13 @@ From `next` @ `2833caf6`; docs only, not merged.
   read already does while signed in. The admin output and operations.md now say exactly which sign-ins follow a
   change (a sign-in already past its chain step is unaffected). Also on the branch: two flaky "not one extra request"
   tests pinned (an empty relay read under load; the leave slot settling as `early_discard`).
+- 2026-12-09, PR 275's re-check (one Low): the re-read went through `refreshPolicy()`, which drops the saved answer
+  before reading, so a failed re-read (a 429 on a shared IP, the 15 s timeout, a dropped connection) left a signed-out
+  page with none: its next sign-in read GET /v1/app at step 2, where a second 429 is final. Fixed: a failed or
+  timed-out re-read puts the saved answer back if nothing newer replaced it; only a re-read that succeeds replaces it.
+  Every other `refreshPolicy()` caller behaves as before. Also pinned: two early-login tests whose `/v1/login` hold
+  let the key through after `checked` but before `released` (the release still reads the page's marks), when only a
+  released result's outcome is told; they now wait for `released`.
 - Address impact: **none.** Nothing here changes a path, a key, the derivation or a contract's code.
 
 ### D991. `pnpm contract:prepare <env>` and four guided steps (`contract:propose`, `contract:approve`, `contract:execute`, `contract:verify`): a council upgrade of `hana-signer` on a sandbox env as commands people run; each step that signs sends one transaction after the env name is typed, and one run casts at most one approval

@@ -103,12 +103,32 @@ function returning(o: { app?: Record<string, unknown>; early?: true; state?: 'on
  * The fake sign-in is faster than any real one (no MPC, no chain): /v1/login is held until the early check has ended
  * (its `checked` mark), as a real derivation's seconds would. Off, or with no second provider, nothing is held.
  */
-async function tab(b: Browser, o: { results?: EarlyResult[]; outcomes?: EarlyOutcome[]; marks?: string[]; send?: boolean; works?: Promise<unknown>[]; onMark?: (name: string) => void; env?: HanaEnv; options?: TabOptions['options'] } = {}): Promise<Tab> {
+async function tab(
+  b: Browser,
+  o: {
+    results?: EarlyResult[];
+    outcomes?: EarlyOutcome[];
+    marks?: string[];
+    send?: boolean;
+    works?: Promise<unknown>[];
+    onMark?: (name: string) => void;
+    env?: HanaEnv;
+    options?: TabOptions['options'];
+    /**
+     * POST /v1/login waits for the early result's release (`released`), not only the check (`checked`): between the
+     * two the release still reads the page's marks (`marked`, a store read), so a test that needs the result released
+     * before the key (an outcome is told only for a released result) pins that order here, not by the machine's speed.
+     */
+    untilReleased?: true;
+  } = {},
+): Promise<Tab> {
   let checked!: () => void;
   const done = new Promise<void>((r) => (checked = r));
+  let releasedNow!: () => void;
+  const released = new Promise<void>((r) => (releasedNow = r));
   let started = false;
   b.backend.overrides.set('/v1/login', async () => {
-    if (started) await done;
+    if (started) await (o.untilReleased ? released : done);
     await new Promise((r) => setTimeout(r, 5));
     return undefined;
   });
@@ -133,6 +153,7 @@ async function tab(b: Browser, o: { results?: EarlyResult[]; outcomes?: EarlyOut
         o.onMark?.(n);
         if (n === EARLY_MARKS.start) started = true;
         if (n === EARLY_MARKS.checked) checked();
+        if (n === EARLY_MARKS.released) releasedNow();
       },
       earlyTrack: (w) => void o.works?.push(w),
     },
@@ -269,7 +290,8 @@ describe('instant sign-in on', { retry: 0 }, () => {
   it('a mismatch with nothing shown: the sign-in finishes with the key’s addresses; the withdrawal names the key’s address; the next sign-in on this page makes no lookup', async () => {
     const outcomes: EarlyOutcome[] = [];
     const { b, sent } = returning({ early: true, recorded: { ...KEY, evm: WRONG.evm } });
-    const t = await tab(b, { outcomes });
+    // Pinned: the result released before the key (only a released result's outcome is told).
+    const t = await tab(b, { outcomes, untilReleased: true });
     const { reply } = await login(t, g);
     expect(addressesOf(reply)).toMatchObject({ stellar: KEY.stellar, evm: KEY.evm });
     await until(t, () => sent.some((s) => s.path === '/v1/wallets/fingerprints/withdraw'), 'the withdrawal');
@@ -641,7 +663,8 @@ describe('the env switch and the app setting (D988 point 1); a mismatch with and
     const outcomes: EarlyOutcome[] = [];
     const works: Promise<unknown>[] = [];
     const { b, sent } = returning({ app: BOTH });
-    const t = await tab(b, { outcomes, send: true, works, onMark: (n) => {
+    // Pinned: the result released before the key (only a released result's `void` is told).
+    const t = await tab(b, { outcomes, send: true, works, untilReleased: true, onMark: (n) => {
       // Right after the comparison, before the sign-in is done: its time limit ends it (as any late failure would).
       if (n === EARLY_MARKS.settled) queueMicrotask(() => (t.vault as unknown as { pending: { abort(e: VaultError): void } | null }).pending?.abort(new VaultError('login_timeout', 'late')));
     } });

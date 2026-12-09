@@ -43,10 +43,24 @@ fn passkey_client(scope: &str) -> (String, String) {
 /// back-dated so that all of it is in force at `NOW_MS`: the vectors' two addresses (they wait the governance delay),
 /// then `("passkey", "hana-home")` as an exit client (the governance delay again) and `passkey:s1` as a client of s1
 /// (proposed by the scope's owner with no client proof; it waits the change delay).
+/// The whole list on chain as `set_passkey_origins` wants it back: in force and waiting, sorted.
+fn listed(c: &HanaSigner) -> Vec<(String, String)> {
+    let view = c.get_passkey_config();
+    let mut all: Vec<(String, String)> = view.origins.into_iter().chain(view.pending_origins.into_iter().map(|p| (p.rp_id, p.origin))).collect();
+    all.sort();
+    all
+}
+
+/// `set_passkey_origins` by a caller who read the list just before (what the staff command does).
+fn set_origins(c: &mut HanaSigner, pairs: Vec<(String, String)>) {
+    let expected = listed(c);
+    c.set_passkey_origins(pairs, expected);
+}
+
 fn passkey_setup() -> HanaSigner {
     let mut c = exit_setup();
     ctx(ADMIN, NOW_MS - 2 * GOV_DELAY_MS);
-    c.set_passkey_origins(pairs());
+    set_origins(&mut c, pairs());
     ctx(ADMIN, NOW_MS - GOV_DELAY_MS);
     c.set_exit_clients(vec![google(EXIT_G), (EMAIL.into(), EXIT_E.into()), (PASSKEY.into(), HOME.into())]);
     ctx(ALICE, NOW_MS - DELAY_MS);
@@ -496,11 +510,11 @@ fn a_proof_is_checked_against_the_pairs_in_force_and_only_those() {
     // A pair removed stops working at once.
     let mut c = passkey_setup();
     ctx(ADMIN, NOW_MS);
-    c.set_passkey_origins(vec![pairs()[1].clone()]);
+    set_origins(&mut c, vec![pairs()[1].clone()]);
     assert_eq!(login_now(c, &proof, sess(8)).1.as_deref(), Some(Refusal::ClientDataOrigin.message()));
     let mut c = passkey_setup();
     ctx(ADMIN, NOW_MS);
-    c.set_passkey_origins(vec![]);
+    set_origins(&mut c, vec![]);
     assert_eq!(login_now(c, &local, sess(8)).1.as_deref(), Some(Refusal::ClientDataOrigin.message()));
 }
 
@@ -512,7 +526,7 @@ fn a_new_passkey_address_counts_only_after_the_governance_delay_whoever_applies_
     let proof_at = |ms: u64| key.proof(&Claims { origin: origin.clone(), expires_at_ms: ms + 600_000, ..s.claims(true) });
     let mut c = passkey_setup();
     ctx(ADMIN, NOW_MS);
-    c.set_passkey_origins([pairs(), vec![(rp.clone(), origin.clone())]].concat());
+    set_origins(&mut c, [pairs(), vec![(rp.clone(), origin.clone())]].concat());
     let pending = PendingPasskeyOrigin { rp_id: rp.clone(), origin: origin.clone(), effective_at_ms: NOW_MS + GOV_DELAY_MS };
     assert_eq!(c.get_passkey_config(), PasskeyConfigView { origins: pairs(), pending_origins: vec![pending.clone()] });
     assert_eq!(
@@ -544,24 +558,98 @@ fn a_new_passkey_address_counts_only_after_the_governance_delay_whoever_applies_
 }
 
 #[test]
+fn set_passkey_origins_is_refused_when_the_list_is_not_the_one_its_caller_read() {
+    const CHANGED: &str = "The passkey addresses changed since they were read";
+    let extra = |n: u8| (RP.to_string(), format!("https://a{n}.auth.example"));
+    let both = pairs(); // in force, already sorted: auth.example, then localhost
+    assert_eq!(listed(&passkey_setup()), both);
+
+    // Two owner calls written from the same reading (two council proposals): the first adds a1, the second a2. The
+    // second runs after the first and would drop a1, which nobody named. It is refused and changes nothing.
+    let mut c = passkey_setup();
+    ctx(ADMIN, NOW_MS);
+    c.set_passkey_origins(vec![both[0].clone(), both[1].clone(), extra(1)], both.clone());
+    let after_first = c.get_passkey_config();
+    let (mut c, before) = storage_of(c);
+    ctx(ADMIN, NOW_MS + 1000);
+    expect_panic(CHANGED, || c.set_passkey_origins(vec![both[0].clone(), both[1].clone(), extra(2)], both.clone()));
+    let (mut c, unchanged) = storage_of(restore(&before));
+    assert_eq!(unchanged, before);
+    ctx(ADMIN, NOW_MS + 1000);
+    assert_eq!(c.get_passkey_config(), after_first);
+    // Written again from a fresh reading, it goes through and keeps a1 with its time.
+    let read = listed(&c);
+    assert_eq!(read, vec![extra(1), both[0].clone(), both[1].clone()]);
+    c.set_passkey_origins(vec![both[0].clone(), both[1].clone(), extra(1), extra(2)], read.clone());
+    let waiting: Vec<(String, u64)> = c.get_passkey_config().pending_origins.iter().map(|p| (p.origin.clone(), p.effective_at_ms)).collect();
+    assert_eq!(waiting, vec![(extra(1).1, NOW_MS + GOV_DELAY_MS), (extra(2).1, NOW_MS + 1000 + GOV_DELAY_MS)]);
+
+    // A removal in between refuses a call written before it, too (it would add the removed pair back, to wait).
+    let mut c = passkey_setup();
+    ctx(ADMIN, NOW_MS);
+    c.set_passkey_origins(vec![both[0].clone()], both.clone());
+    expect_panic(CHANGED, || c.set_passkey_origins(vec![both[0].clone(), both[1].clone(), extra(1)], both.clone()));
+    assert_eq!(listed(&c), vec![both[0].clone()]);
+
+    // The list exactly, in its one order: anything else is refused, whatever `pairs` says (the empty list, the
+    // emergency stop, included).
+    let mut c = passkey_setup();
+    ctx(ADMIN, NOW_MS);
+    for wrong in [
+        vec![],
+        vec![both[0].clone()],
+        vec![both[1].clone(), both[0].clone()],
+        vec![both[0].clone(), both[0].clone(), both[1].clone()],
+        vec![both[0].clone(), both[1].clone(), extra(1)],
+        vec![both[0].clone(), ("localhost".to_string(), "http://localhost:8789".to_string())],
+    ] {
+        for pairs in [vec![], both.clone()] {
+            let wrong = wrong.clone();
+            expect_panic(CHANGED, || c.set_passkey_origins(pairs, wrong));
+        }
+    }
+    assert_eq!(listed(&c), both);
+    // The owner check still comes first, and a list with a fault is refused for the fault when `expected` is right.
+    ctx(MALLORY, NOW_MS);
+    expect_panic("Only the owner can do this", || c.set_passkey_origins(vec![], vec![]));
+    ctx(ADMIN, NOW_MS);
+    expect_panic("Duplicate passkey address", || c.set_passkey_origins(vec![extra(1), extra(1)], both.clone()));
+
+    // Whether a pair is in force or still waiting is not compared: a call written while a1 waited runs after a1
+    // came into force.
+    let mut c = passkey_setup();
+    ctx(ADMIN, NOW_MS);
+    c.set_passkey_origins(vec![both[0].clone(), both[1].clone(), extra(1)], both.clone());
+    let read = listed(&c);
+    ctx(ADMIN, NOW_MS + GOV_DELAY_MS + 1);
+    assert_eq!(c.get_passkey_config().pending_origins, vec![]);
+    c.set_passkey_origins(vec![both[0].clone(), extra(1)], read);
+    assert_eq!(c.get_passkey_config(), PasskeyConfigView { origins: vec![both[0].clone(), extra(1)], pending_origins: vec![] });
+    // And an empty list is read as an empty list.
+    c.set_passkey_origins(vec![], listed(&c));
+    c.set_passkey_origins(vec![extra(3)], vec![]);
+    assert_eq!(listed(&c), vec![extra(3)]);
+}
+
+#[test]
 fn set_passkey_origins_drops_at_once_keeps_waiting_times_and_is_the_owners() {
     let extra = |n: u8| (RP.to_string(), format!("https://a{n}.auth.example"));
     let mut c = passkey_setup();
     ctx(ADMIN, NOW_MS);
-    c.set_passkey_origins(vec![pairs()[0].clone(), extra(1)]);
+    set_origins(&mut c, vec![pairs()[0].clone(), extra(1)]);
     // Dropped at once: the localhost pair. Kept: the first. New: a1, waiting.
     assert_eq!(c.get_passkey_config().origins, vec![pairs()[0].clone()]);
     let waiting = |c: &HanaSigner| c.get_passkey_config().pending_origins.iter().map(|p| (p.origin.clone(), p.effective_at_ms)).collect::<Vec<_>>();
     assert_eq!(waiting(&c), vec![(extra(1).1, NOW_MS + GOV_DELAY_MS)]);
     // A later call that still lists a1 does not restart its wait; a2 gets its own.
     ctx(ADMIN, NOW_MS + 1000);
-    c.set_passkey_origins(vec![pairs()[0].clone(), extra(1), extra(2)]);
+    set_origins(&mut c, vec![pairs()[0].clone(), extra(1), extra(2)]);
     assert_eq!(waiting(&c), vec![(extra(1).1, NOW_MS + GOV_DELAY_MS), (extra(2).1, NOW_MS + 1000 + GOV_DELAY_MS)]);
     // A waiting pair that is dropped is gone, and listing it again starts a new wait.
-    c.set_passkey_origins(vec![pairs()[0].clone(), extra(2)]);
+    set_origins(&mut c, vec![pairs()[0].clone(), extra(2)]);
     assert_eq!(waiting(&c), vec![(extra(2).1, NOW_MS + 1000 + GOV_DELAY_MS)]);
     ctx(ADMIN, NOW_MS + 2000);
-    c.set_passkey_origins(vec![pairs()[0].clone(), extra(2), extra(1)]);
+    set_origins(&mut c, vec![pairs()[0].clone(), extra(2), extra(1)]);
     assert_eq!(waiting(&c), vec![(extra(2).1, NOW_MS + 1000 + GOV_DELAY_MS), (extra(1).1, NOW_MS + 2000 + GOV_DELAY_MS)]);
     // They join the list in the order their times come, not the order of the call.
     ctx(ANYONE, NOW_MS + 2000 + GOV_DELAY_MS);
@@ -569,16 +657,16 @@ fn set_passkey_origins_drops_at_once_keeps_waiting_times_and_is_the_owners() {
     // At most four pairs, no duplicate, the owner only; allowed while paused (dropping a pair is an emergency stop).
     ctx(ADMIN, NOW_MS + 2000);
     assert_eq!(MAX_PASSKEY_ORIGINS, 4);
-    c.set_passkey_origins((1..=4).map(extra).collect());
-    expect_panic("Too many passkey addresses", || c.set_passkey_origins((1..=5).map(extra).collect()));
-    expect_panic("Duplicate passkey address", || c.set_passkey_origins(vec![extra(1), extra(1)]));
+    set_origins(&mut c, (1..=4).map(extra).collect());
+    expect_panic("Too many passkey addresses", || set_origins(&mut c, (1..=5).map(extra).collect()));
+    expect_panic("Duplicate passkey address", || set_origins(&mut c, vec![extra(1), extra(1)]));
     for other in [ALICE, RELAYER, WATCHDOG, ME] {
         ctx(other, NOW_MS + 2000);
-        expect_panic("Only the owner can do this", || c.set_passkey_origins(vec![]));
+        expect_panic("Only the owner can do this", || set_origins(&mut c, vec![]));
     }
     ctx(ADMIN, NOW_MS + 2000);
     c.pause();
-    c.set_passkey_origins(vec![]);
+    set_origins(&mut c, vec![]);
     assert_eq!(c.get_passkey_config(), PasskeyConfigView { origins: vec![], pending_origins: vec![] });
 }
 
@@ -672,7 +760,7 @@ fn a_passkey_address_has_one_shape() {
         assert_eq!(origin_shape_problem(rp, origin), Some(*problem), "({rp}, {origin})");
         // And through the method: one bad pair refuses the whole call, wherever it stands in the list.
         ctx(ADMIN, NOW_MS);
-        expect_panic(problem, || c.set_passkey_origins(vec![pairs()[0].clone(), (rp.clone(), origin.clone())]));
+        expect_panic(problem, || set_origins(&mut c, vec![pairs()[0].clone(), (rp.clone(), origin.clone())]));
     }
     assert_eq!(c.get_passkey_config().origins, pairs());
 }
@@ -1199,7 +1287,7 @@ fn a_passkey_client_needs_a_passkey_domain_in_force() {
     ctx(ADMIN, NOW_MS);
     expect_panic("Unknown issuer", || drop(c.admin_register_scope(vec![near_owner(CAROL)], vec![passkey_client("s4")], None, false)));
     // Waiting is not in force.
-    c.set_passkey_origins(pairs());
+    set_origins(&mut c, pairs());
     ctx(ALICE, NOW_MS + GOV_DELAY_MS - 1);
     expect_panic("No passkey domain is in force", || ignore(c.propose_change("s1".into(), OwnerAuth::Near, add_passkey("passkey:s1"), None)));
     ctx(ALICE, NOW_MS + GOV_DELAY_MS);

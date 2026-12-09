@@ -146,6 +146,7 @@ export const SIGNER_PANICS_BEFORE_PASSKEYS: readonly string[] = [
   "Sign-in method is not in this account",
   "Sign-in method link is pending",
   "Signature must be 64 bytes",
+  "The passkey addresses changed since they were read",
   "The provider name passkey is reserved",
   "The provider name passkey is taken",
   "This link must be immediate",

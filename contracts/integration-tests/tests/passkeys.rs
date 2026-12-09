@@ -33,6 +33,27 @@ const HOME: &str = "hana-home";
 const PK1: &str = REAL_PK1;
 const PK2: &str = REAL_PK2;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+/// What a transaction burnt in all: its own conversion and every receipt's execution. With whatever deposit the
+/// called contract kept, it is exactly what the caller's balance loses once the refunds have landed.
+fn tokens_burnt(outcome: &near_workspaces::result::ExecutionFinalResult) -> u128 {
+    outcome.outcomes().iter().map(|o| o.tokens_burnt.as_yoctonear()).sum()
+}
+
+/// The account's balance once the refunds of its earlier calls have landed: read after a few more blocks, and
+/// again until two readings agree (a refund receipt runs a block or two after the receipt that made it).
+async fn settled_balance(worker: &Worker<Sandbox>, account: &Account) -> anyhow::Result<u128> {
+    let mut last = None;
+    for _ in 0..20 {
+        worker.fast_forward(3).await?;
+        let now = account.view_account().await?.balance.as_yoctonear();
+        if last == Some(now) {
+            return Ok(now);
+        }
+        last = Some(now);
+    }
+    anyhow::bail!("the balance of {} never settled", account.id())
+}
+
 /// The storage-key prefixes of the three passkey maps (`StorageKey::Passkeys`, `RsaPasskeyCounts`, `RsaPasskeyList`).
 const PASSKEY_PREFIXES: [u8; 3] = [14, 15, 16];
 /// Budgets, about a quarter above what was measured on 2026-12-09 (near-sandbox 2.13.4): the signer's own receipts
@@ -89,7 +110,7 @@ impl World {
         expect_failure(tx(env.alice.call(id, "propose_change").args_json(propose.clone()).deposit(NearToken::from_millinear(100)).gas(GAS).transact().await), "No passkey domain is in force");
         expect_failure(tx(env.admin.call(id, "set_exit_clients").args_json(json!({"clients": [[PASSKEY, HOME]]})).gas(GAS).transact().await), "Unknown issuer");
 
-        let outcome = env.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [[RP, ORIGIN]]})).gas(GAS).transact().await?;
+        let outcome = env.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [[RP, ORIGIN]], "expected": []})).gas(GAS).transact().await?;
         report_gas("set_passkey_origins (one pair)", &outcome, GAS);
         let events = hana_events(&outcome);
         outcome.into_result()?;
@@ -395,15 +416,15 @@ async fn a_proof_for_another_address_time_or_place_is_refused_and_leaves_nothing
         (json!([RP, "https://other.example"]), "A passkey address must be on its passkey domain or a name under it"),
         (json!(["Auth.example", ORIGIN]), "Invalid passkey domain"),
     ] {
-        expect_failure(tx(env.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [[RP, ORIGIN], pair]})).gas(GAS).transact().await), text);
+        expect_failure(tx(env.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [[RP, ORIGIN], pair], "expected": [[RP, ORIGIN]]})).gas(GAS).transact().await), text);
     }
-    expect_failure(tx(env.alice.call(id, "set_passkey_origins").args_json(json!({"pairs": []})).gas(GAS).transact().await), "Only the owner can do this");
+    expect_failure(tx(env.alice.call(id, "set_passkey_origins").args_json(json!({"pairs": [], "expected": [[RP, ORIGIN]]})).gas(GAS).transact().await), "Only the owner can do this");
 
     // ---- the address dropped: the passkey that just signed in can't, at once; added back, it waits again ----
-    env.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": []})).gas(GAS).transact().await?.into_result()?;
+    env.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [], "expected": [[RP, ORIGIN]]})).gas(GAS).transact().await?.into_result()?;
     let (mut session, claims) = w.session(&env.scope_a, 3_600_000, 3, false).await?;
     expect_exact_refusal(w.login(&mut session, &passkey.proof(&claims)).await, "The client data names a web address that is not allowed");
-    env.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [[RP, ORIGIN]]})).gas(GAS).transact().await?.into_result()?;
+    env.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [[RP, ORIGIN]], "expected": []})).gas(GAS).transact().await?.into_result()?;
     let (mut session, claims) = w.session(&env.scope_a, 3_600_000, 3, false).await?;
     expect_exact_refusal(w.login(&mut session, &passkey.proof(&claims)).await, "The client data names a web address that is not allowed");
     let due = env.signer.view("get_passkey_config").await?.json::<Value>()?["pending_origins"][0]["effective_at_ms"].as_u64().context("waiting again")?;
@@ -412,6 +433,31 @@ async fn a_proof_for_another_address_time_or_place_is_refused_and_leaves_nothing
     let (mut session, claims) = w.session(&env.scope_a, 3_600_000, 3, false).await?;
     let ckd: CkdResponse = w.login(&mut session, &passkey.proof(&claims)).await?.into_result()?.json()?;
     assert_eq!(ckd, env.expected_ckd(&w.path(&passkey), PK1, PK2).await?);
+
+    // ---- two owner calls written from one reading of the list (two council proposals): the one that runs second
+    // would drop what the first added, which nobody named. It is refused and leaves every byte as it was ----
+    const CHANGED: &str = "The passkey addresses changed since they were read";
+    let (a1, a2) = (json!([RP, "https://a1.auth.example"]), json!([RP, "https://a2.auth.example"]));
+    let read = json!([[RP, ORIGIN]]);
+    let first = env.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [[RP, ORIGIN], a1], "expected": read})).gas(GAS).transact().await?;
+    report_gas("set_passkey_origins (two pairs, one of them new)", &first, GAS);
+    first.into_result()?;
+    let config = env.signer.view("get_passkey_config").await?.json::<Value>()?;
+    assert_eq!(config["origins"], json!([[RP, ORIGIN]]));
+    assert_eq!(config["pending_origins"][0]["origin"], a1[1]);
+    let state = env.worker.view_state(id).await?;
+    expect_failure(tx(env.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [[RP, ORIGIN], a2], "expected": read})).gas(GAS).transact().await), CHANGED);
+    // An unsorted or partial reading is refused the same way.
+    for wrong in [json!([[RP, ORIGIN], a1]), json!([a1]), json!([])] {
+        expect_failure(tx(env.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [], "expected": wrong})).gas(GAS).transact().await), CHANGED);
+    }
+    assert_eq!(env.worker.view_state(id).await?, state);
+    assert_eq!(env.signer.view("get_passkey_config").await?.json::<Value>()?, config);
+    // Written again from a fresh reading (sorted by passkey domain, then address), it goes through and keeps a1's wait.
+    env.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [[RP, ORIGIN], a1, a2], "expected": [a1, [RP, ORIGIN]]})).gas(GAS).transact().await?.into_result()?;
+    let after = env.signer.view("get_passkey_config").await?.json::<Value>()?;
+    assert_eq!(after["pending_origins"][0], config["pending_origins"][0]);
+    assert_eq!(after["pending_origins"][1]["origin"], a2[1]);
     Ok(())
 }
 
@@ -462,30 +508,39 @@ async fn home_reaches_only_existing_wallets_a_direct_caller_pays_and_a_session_m
         "Attached deposit doesn't cover storage",
     );
     assert_eq!(w.record(&direct).await?, Value::Null);
-    // What a call can cost besides its deposit: the gas attached, at twice the sandbox's price (the unused part comes
-    // back in a later block). A tenth of the NEAR attached, so the bound below shows the deposit came back.
+    // Exact, from the caller's own balance: what a call costs its caller is the tokens its transaction and receipts
+    // burnt (gas) and whatever deposit the contract kept. The unused gas and the deposit's refund come back in later
+    // blocks, so the balance is read only once those have landed, before the call and after it (`settled`).
     let call_gas = Gas::from_tgas(100);
-    let fees = call_gas.as_gas() as u128 * 2 * 10u128.pow(9);
-    let balance_before = env.carol.view_account().await?.balance.as_yoctonear();
-    env.carol.call(id, "create_session_and_derive").args_json(args).deposit(NearToken::from_near(1)).gas(call_gas).transact().await?.into_result()?;
+    let balance_before = settled_balance(&env.worker, &env.carol).await?;
+    let outcome = env.carol.call(id, "create_session_and_derive").args_json(args).deposit(NearToken::from_near(1)).gas(call_gas).transact().await?;
+    let burnt = tokens_burnt(&outcome);
+    outcome.into_result()?;
     assert_eq!(w.record(&direct).await?["alg"], json!(2));
-    // 1 NEAR was attached and all but the cost came back (the rest of the difference is gas).
-    let spent = balance_before - env.carol.view_account().await?.balance.as_yoctonear();
-    assert!(spent >= cost && spent <= cost + fees, "carol spent {spent} yoctoNEAR; the storage cost is {cost}");
+    // 1 NEAR was attached; the contract kept the storage cost to the yoctoNEAR and the rest came back.
+    let spent = balance_before - settled_balance(&env.worker, &env.carol).await?;
+    assert_eq!(spent - burnt, cost, "carol paid {spent} yoctoNEAR, {burnt} of it gas; the storage cost is {cost}");
     // Each later session of a direct caller is charged its own bytes (the record and the mark are there now).
     let (mut session, claims) = w.session(&env.scope_a, 3_600_000, 3, false).await?;
     let again = session.passkey_login_args(&direct.proof(&claims), PK1, PK2);
     let later = session_bytes * 10u128.pow(19);
     let text = expect_failure(tx(env.carol.call(id, "create_session_and_derive").args_json(again.clone()).gas(GAS).transact().await), "Attached deposit doesn't cover storage");
     assert!(text.contains(&format!("need {later} yoctoNEAR")), "{text}");
-    env.carol.call(id, "create_session_and_derive").args_json(again).deposit(NearToken::from_yoctonear(later)).gas(GAS).transact().await?.into_result()?;
-    // A token sign-in by a direct caller: charged nothing, the deposit comes back.
+    let balance_before = settled_balance(&env.worker, &env.carol).await?;
+    let outcome = env.carol.call(id, "create_session_and_derive").args_json(again).deposit(NearToken::from_near(1)).gas(call_gas).transact().await?;
+    let burnt = tokens_burnt(&outcome);
+    outcome.into_result()?;
+    let spent = balance_before - settled_balance(&env.worker, &env.carol).await?;
+    assert_eq!(spent - burnt, later, "carol paid {spent} yoctoNEAR for a later session, {burnt} of it gas");
+    // A token sign-in by a direct caller: charged nothing. The whole deposit comes back: the caller is out the gas
+    // and not one yoctoNEAR more (a wrong charge of a single byte would show).
     let (mut google, jwt) = env.new_session(APP_A, "direct-sub", &env.scope_a, 0, 3_600_000).await?;
-    let balance_before = env.carol.view_account().await?.balance.as_yoctonear();
-    env.carol.call(id, "create_session_and_derive").args_json(google.login_args(&jwt, PK1, PK2)).deposit(NearToken::from_near(1)).gas(call_gas).transact().await?.into_result()?;
-    // (Saturating: the unused gas of the calls before comes back in these blocks, and may outweigh this call's.)
-    let spent = balance_before.saturating_sub(env.carol.view_account().await?.balance.as_yoctonear());
-    assert!(spent <= fees, "carol spent {spent} yoctoNEAR on a token sign-in");
+    let balance_before = settled_balance(&env.worker, &env.carol).await?;
+    let outcome = env.carol.call(id, "create_session_and_derive").args_json(google.login_args(&jwt, PK1, PK2)).deposit(NearToken::from_near(1)).gas(call_gas).transact().await?;
+    let burnt = tokens_burnt(&outcome);
+    outcome.into_result()?;
+    let spent = balance_before - settled_balance(&env.worker, &env.carol).await?;
+    assert_eq!(spent, burnt, "carol paid {spent} yoctoNEAR on a token sign-in, {burnt} of it gas: the contract kept the rest");
 
     // ---- the largest proof a caller can make the contract accept: RS256 registering, 512 bytes of authenticator
     // data, 1,024 bytes of the browser's statement ----
@@ -661,7 +716,7 @@ async fn the_v5_to_v6_upgrade_keeps_every_byte_session_and_path_and_then_passkey
     let mut day = TestSession::new(&w.scope, now + 25 * 3_600_000, 0, 3);
     let jwt = w.issuer.jwt(APP_A, USER_SUB, Some(&day.nonce(id)), now);
     expect_failure(tx(w.relayer.call(id, "create_session_and_derive").args_json(day.login_args(&jwt, PK1, PK2)).gas(GAS).transact().await), "Session expiry must be within 24 hours");
-    let text = expect_failure(tx(w.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [[RP, ORIGIN]]})).gas(GAS).transact().await), "");
+    let text = expect_failure(tx(w.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [[RP, ORIGIN]], "expected": []})).gas(GAS).transact().await), "");
     assert!(text.contains("MethodNotFound"), "{text}");
     assert!(w.signer.view("get_passkey_config").await.is_err());
 
@@ -742,7 +797,7 @@ async fn the_v5_to_v6_upgrade_keeps_every_byte_session_and_path_and_then_passkey
         tx(w.relayer.call(id, "create_session_and_derive").args_json(session.passkey_login_args(&proof, PK1, PK2)).gas(GAS).transact().await),
         "The client data names a web address that is not allowed",
     );
-    w.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [[RP, ORIGIN]]})).gas(GAS).transact().await?.into_result()?;
+    w.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [[RP, ORIGIN]], "expected": []})).gas(GAS).transact().await?.into_result()?;
     let due = w.signer.view("get_passkey_config").await?.json::<Value>()?["pending_origins"][0]["effective_at_ms"].as_u64().context("waiting")?;
     advance_to(&w.worker, due).await?;
     let add = json!({"AddClient": {"provider": PASSKEY, "aud": aud}});

@@ -188,11 +188,24 @@ export const PASSKEY_REMOVAL_LINE = 'A removal stops that address for every pass
  * `passkey:origins [--add "<rp_id> <origin>"]… [--remove "<rp_id> <origin>"]…` (D1001, after the security review of
  * PR 292): the contract's passkey domains and web addresses, changed without retyping the list. `set_passkey_origins`
  * replaces the whole list, a pair left out stops at once, and adding it back waits the governance delay; so this reads
- * the list on chain (in force and waiting), applies only what the flags name, and sends the list whole. Nothing leaves
- * the list unless a `--remove` names it exactly. With no flag it only shows the list. Refused: a `--remove` of a pair
+ * the list on chain (in force and waiting), applies only what the flags name, and sends the list whole, with the list
+ * it read as `expected`: the contract refuses the call if the list is another one by the time it runs (a council
+ * proposal runs after its votes). Nothing leaves the list unless a `--remove` names it exactly. With no flag it only shows the list. Refused: a `--remove` of a pair
  * that isn't there, an `--add` of one that is, the same pair in both, a fifth pair, a mistyped pair, and a
  * `localhost` pair on a mainnet env.
  */
+/** The contract's refusal of a `set_passkey_origins` whose `expected` is not the list on chain (passkeys.rs). */
+export const PASSKEY_LIST_CHANGED = 'The passkey addresses changed since they were read';
+
+/**
+ * `set_passkey_origins`'s `expected`: every pair read from `get_passkey_config`, in force and waiting, in the
+ * contract's order (by passkey domain, then web address, as bytes: Rust's order for a pair of strings).
+ */
+export function passkeyExpectedList(pairs: readonly PasskeyPair[]): [string, string][] {
+  const bytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+  return pairs.map((p): [string, string] => [p.rpId, p.origin]).sort((a, b) => bytes(a[0], b[0]) || bytes(a[1], b[1]));
+}
+
 export async function passkeyOriginsCmd(m: Manifest, args: Args, deps: AdminOwnerDeps): Promise<void> {
   const adds = args.list('add').map((v) => pairArg('add', v));
   const removes = args.list('remove').map((v) => pairArg('remove', v));
@@ -226,7 +239,9 @@ export async function passkeyOriginsCmd(m: Manifest, args: Args, deps: AdminOwne
   for (const p of adds) deps.log(`  ADD    ${showPair(p)}: counts only after the governance delay, from the block that executes this`);
   for (const p of current) if (!removes.some((r) => samePair(r, p))) deps.log(`  keep   ${showPair(p)} (${state(p)})`);
   if (removes.length) deps.log(PASSKEY_REMOVAL_LINE);
-  const call: OwnerCall = { method: 'set_passkey_origins', args: { pairs: next.map((p) => [p.rpId, p.origin]) }, gas: BigInt(args.int('gas', 100, { min: 1, max: 250 })) * TGAS };
+  // `expected`: the list as read, which the contract checks when the call runs. A council proposal runs after its
+  // votes; if another change to the list ran in between, this one is refused whole instead of undoing it.
+  const call: OwnerCall = { method: 'set_passkey_origins', args: { pairs: next.map((p) => [p.rpId, p.origin]), expected: passkeyExpectedList(current) }, gas: BigInt(args.int('gas', 100, { min: 1, max: 250 })) * TGAS };
   const opts = ownerTxOptions(args);
   deps.log(`${describeOwnerCall(m, call, opts)} on ${m.signer}`);
   if (!args.flag('yes')) return void deps.log(OWNER_DRY_RUN_LINE);
@@ -239,7 +254,7 @@ export async function passkeyOriginsCmd(m: Manifest, args: Args, deps: AdminOwne
   const r = await sendOwnerCall(m, call, opts, deps);
   if (r.kind === 'executed') deps.log(`Done: ${next.length} pair(s) in the list.`);
   else if (r.kind === 'approved') deps.log(`Done: proposal #${r.proposalId} approved and executed; ${next.length} pair(s) in the list.`);
-  else deps.log(`Proposed #${r.proposalId}: waiting for ${r.needed - r.approvals.length} more approval(s). The list on chain may change before it executes: each voter checks get_passkey_config against the proposal's pairs.`);
+  else deps.log(`Proposed #${r.proposalId}: waiting for ${r.needed - r.approvals.length} more approval(s). If the list on chain changes before it executes, the contract refuses it ("${PASSKEY_LIST_CHANGED}") and changes nothing; that proposal has then failed: run this command again for a new one.`);
 }
 
 /**

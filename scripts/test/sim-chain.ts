@@ -389,6 +389,9 @@ export class SimChain {
         if (pairs.length > 4) throw new Error('Smart contract panicked: Too many passkey addresses');
         const has = (list: readonly (readonly [string, string, ...unknown[]])[], p: [string, string]) => list.some((q) => q[0] === p[0] && q[1] === p[1]);
         const cfg = this.passkeyConfig;
+        // `expected`: the whole list, in force and waiting, sorted by bytes; anything else is refused.
+        const sorted = [...cfg.origins, ...cfg.pending.map((p): [string, string] => [p[0], p[1]])].sort((a, b) => Buffer.compare(Buffer.from(a[0]), Buffer.from(b[0])) || Buffer.compare(Buffer.from(a[1]), Buffer.from(b[1])));
+        if (JSON.stringify(args.expected) !== JSON.stringify(sorted)) throw new Error('Smart contract panicked: The passkey addresses changed since they were read');
         cfg.origins = cfg.origins.filter((p) => has(pairs, p));
         cfg.pending = cfg.pending.filter((p) => has(pairs, [p[0], p[1]]));
         for (const p of pairs) if (!has(cfg.origins, p) && !has(cfg.pending, p)) cfg.pending.push([p[0], p[1], this.now + G()]);

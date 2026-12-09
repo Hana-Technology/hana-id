@@ -170,8 +170,25 @@ impl HanaSigner {
     /// its passkeys to sign, close to an upgrade's power over passkey wallets. Pairs already waiting keep their
     /// `effective_at_ms`. Each pair must have the shape `origin_shape_problem` describes. Owner only; allowed while
     /// paused. Event `passkey_origins_set`.
-    pub fn set_passkey_origins(&mut self, pairs: Vec<(String, String)>) {
+    ///
+    /// `expected` is the whole list as the caller read it from `get_passkey_config`: every pair in force and every
+    /// pair waiting, sorted (by `rp_id`, then `origin`, as bytes). If the list on chain is not exactly that when
+    /// this call runs, it is refused and changes nothing (`The passkey addresses changed since they were read`).
+    /// An owner call can run long after it was written (a council proposal executes after its votes), and this
+    /// method replaces the whole list: without the check, a pair another call added in between would be dropped
+    /// with nobody having named it. Whether a pair is in force or still waiting is not part of the comparison, so
+    /// a waiting pair coming into force in between refuses nothing.
+    pub fn set_passkey_origins(&mut self, pairs: Vec<(String, String)>, expected: Vec<(String, String)>) {
         self.assert_owner();
+        {
+            let now = env::block_timestamp_ms();
+            self.apply_matured_config(now);
+            // The same as "expected == the list, sorted", without sorting on chain: as many pairs, each one in the
+            // list, in strictly rising order (so none twice). The list itself holds no pair twice.
+            let listed = |pair: &(String, String)| self.passkey_origins.contains(pair) || self.pending_passkey_origins.iter().any(|p| p.rp_id == pair.0 && p.origin == pair.1);
+            let same = expected.len() == self.passkey_origins.len() + self.pending_passkey_origins.len() && expected.iter().all(listed) && expected.windows(2).all(|w| w[0] < w[1]);
+            assert!(same, "The passkey addresses changed since they were read");
+        }
         assert!(pairs.len() <= MAX_PASSKEY_ORIGINS, "Too many passkey addresses");
         for (i, pair) in pairs.iter().enumerate() {
             if let Some(problem) = origin_shape_problem(&pair.0, &pair.1) {

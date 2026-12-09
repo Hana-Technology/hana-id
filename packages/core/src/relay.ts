@@ -214,7 +214,7 @@ export interface LinkBanner {
  * - `early_confirmed`: the key arrived; `lines` are the shortened forms of the key's own addresses (1 to 3);
  * - `early_discard`: what `early_found` or `early_new` showed no longer holds: back to the plain wait.
  *
- * One notice lets the window go (D990, instant sign-in's step 1): `leave`, written once the sign-in has reached its
+ * One notice lets the window go (instant sign-in's step 1): `leave`, written once the sign-in has reached its
  * `chain` step with no link attached in an app without the `at_login` email sheet, when nothing after that point can
  * need the window. `banners` are the wallet's link banners as the vault read them then, without any action (no proof
  * is asked here): the popup keeps only those worth showing in this browser (an older link already dismissed here is

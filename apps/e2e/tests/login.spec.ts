@@ -29,6 +29,10 @@ import {
 
 test('one click on the partner button plus the chooser logs in', async ({ page, google, requests }) => {
   const app = await newApp();
+  const reads: string[] = [];
+  page.context().on('request', (r) => {
+    if (r.method() === 'POST' && r.url().startsWith(NEAR_RPC)) reads.push(String((r.postDataJSON() as { params?: { method_name?: unknown } } | null)?.params?.method_name));
+  });
   expect(await openPartner(page, app)).toBe('ok');
   expect(await status(page)).toBe('logged_out');
 
@@ -52,11 +56,17 @@ test('one click on the partner button plus the chooser logs in', async ({ page, 
   expect(requests.count(`${API_URL}/v1/login-relay/`)).toBe(0);
   expect(requests.count(LOGIN_ENDPOINT)).toBe(1);
   expect(requests.count(`${API_URL}/v1/derive`)).toBe(0);
-  // A clean shared-mode login reads NEAR five times: the vault's registry check of its scope (Q7: get_scope) and of the
-  // shared client (D117: get_config), in parallel; the path through `get_identity` (batch 7); and, after the login,
-  // the wallet's sign-in methods twice (`get_account`: for `linkChanged`, and since D865 for the popup's last word,
-  // which every login with the follow-up key now reads). Re-syncs are only for failures.
-  expect(requests.count(NEAR_RPC)).toBe(5);
+  // A clean shared-mode login reads NEAR this way: the vault's registry check of its scope (Q7: get_scope) and of the
+  // shared client (D117: get_config), in parallel; the path through `get_identity` (batch 7); the wallet's sign-in
+  // methods (`get_account`) for the window's `leave` notice (D990, right after the path), after the login for
+  // `linkChanged`, and (D865) for the popup's last word only when the sign-in ended before the window had left (the
+  // local stack's login is that fast; a real one isn't). Re-syncs are only for failures.
+  await expect.poll(() => reads.filter((m) => m === 'get_account').length).toBeGreaterThanOrEqual(2);
+  await page.waitForTimeout(500);
+  expect(reads.filter((m) => m !== 'get_account').sort(), JSON.stringify(reads)).toEqual(['get_config', 'get_identity', 'get_scope']);
+  expect(reads.filter((m) => m === 'get_account').length, JSON.stringify(reads)).toBeGreaterThanOrEqual(2);
+  expect(reads.filter((m) => m === 'get_account').length, JSON.stringify(reads)).toBeLessThanOrEqual(3);
+  expect(requests.count(NEAR_RPC)).toBe(reads.length);
 });
 
 test('D381: a session key WebCrypto refuses once (WebKit Linux’s Ed25519 OperationError) is asked for again: the popup stays and signs in', async ({ page }) => {

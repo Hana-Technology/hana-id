@@ -1150,7 +1150,7 @@ export interface WindowMessageMap {
    * Login popup → vault: the popup is about to navigate to Google (`google`, from any Hana page, every time), it is
    * back from Google on Hana's callback with its opener (`back`), the code was sent (`email_code`, from
    * `/login/email`), the popup relayed its answer and is closing itself (`relayed`), or the vault's `leave` notice let
-   * it go and it is closing itself while the wallet loads in the app (`left`, D990). A signal only: it carries nothing, and the vault takes it only from the window its pending login answered.
+   * it go and it is closing itself while the wallet loads in the app (`left`). A signal only: it carries nothing, and the vault takes it only from the window its pending login answered.
    * In a login that offered email `google` and `email_code` are also the partner's `loginProgress`; `google` and
    * `back` and `relayed` tell the vault's watch on the popup's window a navigation or a self-close from a
    * user's close.

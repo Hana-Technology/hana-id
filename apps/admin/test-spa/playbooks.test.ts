@@ -43,17 +43,19 @@ describe('a playbook page', () => {
     asText(page.text());
   });
 
-  it('every playbook with alert kinds shows exactly its kinds, and no page says "[object"', async () => {
-    for (const p of PLAYBOOKS) {
+  // One test per playbook, not one loop over all of them: the loop booted a window per playbook inside a single
+  // 5 s test, so it timed out on a loaded machine and grew slower with every playbook added (seen 2026-12-09).
+  it.each(PLAYBOOKS.map((p) => [p.id, p] as const))(
+    'playbook %s shows exactly its alert kinds, and its page never says "[object"',
+    async (_id, p) => {
       const page = await bootPlaybooks(`/security/playbooks/${p.id}`);
       await vi.waitFor(() => expect(page.main().querySelector('h1')?.textContent).toBe(p.title));
       const kinds = page.main().querySelector('.page-head .alert-kinds');
       if (p.alertKinds?.length) expect(kinds?.textContent, p.id).toBe(`Alert kinds: ${p.alertKinds.join(', ')}`);
       else expect(kinds, p.id).toBeNull();
       asText(page.text());
-      await closeWindow();
-    }
-  });
+    },
+  );
 });
 
 describe('the playbook list', () => {

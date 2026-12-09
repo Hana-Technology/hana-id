@@ -830,6 +830,8 @@ export class Vault {
   private appSettled: { p: Promise<AppConfig>; at: number; sent: number } | null = null;
   /** D990: the early close as the newest-sent GET /v1/app answer says it (`earlyCloseOn`); null before any answer. */
   private earlyCloseRead: { on: boolean; sent: number } | null = null;
+  /** D990: the one re-read a sign-in's start may run (`reReadForSignin`), while it runs; never the saved answer. */
+  private signinReRead: Promise<AppConfig> | null = null;
   /**
    * Batch C11: the app's logo from the latest GET /v1/app, when it is this app's on the build's files origin (core
    * logoUrlOn), for the approval and export windows; null until an answer, or without a logo.
@@ -1169,46 +1171,56 @@ export class Vault {
   /** GET /v1/app, cached on success. Every fresh answer also re-checks the policy and raw signing in force. */
   private appConfig(): Promise<AppConfig> {
     if (!this.appConfigPromise) {
-      const at = this.clock.now();
-      const sent = this.perfNow();
-      // The consent this read reports on: the session's, as last read. The answer applies to that consent alone.
-      const consentId = this.session?.consent?.consentId ?? null;
-      this.consentAsked = consentId;
-      // The session's share, likewise: a 'revoked' answer ends that session alone (Hana Home's "Sign out this device").
-      const asked = this.session;
-      const shareId = asked?.share?.shareId ?? null;
-      const p = this.withTimeout(STATUS_READ_TIMEOUT_MS, (signal) => this.api!.app(consentId ? base64UrlEncode(fromHex(consentId)) : undefined, shareId ? base64UrlEncode(shareId) : undefined, signal)).then((app) => {
-        this.appRtts.set(app, this.perfNow() - sent);
-        // Any answer does the background read's job (and ends its backoff).
-        this.noteStatusMark(at, sent);
-        this.statusFailures = 0;
-        this.logoUrl = logoUrlOn(this.env.filesOrigin, app.logoUrl, this.config.appId);
-        this.applyServedLabels(app, at, sent);
-        this.applyServedOtherApps(app, at, sent);
-        this.applyServedPolicy(app, at, sent);
-        this.applyServedRawSign(app, at);
-        this.applyServedConsent(app, consentId, at, sent);
-        if (asked && shareId) this.applyServedShare(app, asked, shareId, at, sent);
-        this.mainnetDemo = app.mainnetDemo === true;
-        this.mainnetDemoCheckedAt = Math.max(this.mainnetDemoCheckedAt, at);
-        // Instant sign-in: only `true` counts; a newer answer that says anything else switches it off at once.
-        // The page's switch is the env's and the app's together (earlySwitches: `instantSignin: true` and `earlyAddresses: true`).
-        if (this.earlyRead === null || sent >= this.earlyRead.sent) this.earlyRead = { on: earlySwitches(app).page, at, sent };
-        // D990: the early close, from the newest answer (a sign-in reads it at its chain step, `earlyCloseNow`).
-        if (this.earlyCloseRead === null || sent >= this.earlyCloseRead.sent) this.earlyCloseRead = { on: earlyCloseOn(app), sent };
-        if (this.appSettled === null || sent >= this.appSettled.sent) this.appSettled = { p, at, sent };
-        // The vault's own check, whatever the API sent: anything it refuses (or a missing value) means the fixed table.
-        this.mainnetDemoPrices = parseMainnetDemoPrices(app.mainnetDemoPrices, this.clock.now()) ?? fixedMainnetDemoPrices();
-        this.announceMainnetDemo();
-        this.scheduleDemoPriceRefresh();
-        return app;
-      });
+      const p = this.readApp();
       this.appConfigPromise = p;
       p.catch(() => {
         if (this.appConfigPromise === p) this.appConfigPromise = null;
       });
     }
     return this.appConfigPromise;
+  }
+
+  /**
+   * One GET /v1/app, its answer applied to the vault's state (policy, labels, consent, share, the instant sign-in and
+   * early-close reads, `appSettled`) as it lands. Not cached here: `appConfig` saves it; D990's re-read for a sign-in
+   * saves it only once it succeeds (`reReadForSignin`).
+   */
+  private readApp(): Promise<AppConfig> {
+    const at = this.clock.now();
+    const sent = this.perfNow();
+    // The consent this read reports on: the session's, as last read. The answer applies to that consent alone.
+    const consentId = this.session?.consent?.consentId ?? null;
+    this.consentAsked = consentId;
+    // The session's share, likewise: a 'revoked' answer ends that session alone (Hana Home's "Sign out this device").
+    const asked = this.session;
+    const shareId = asked?.share?.shareId ?? null;
+    const p = this.withTimeout(STATUS_READ_TIMEOUT_MS, (signal) => this.api!.app(consentId ? base64UrlEncode(fromHex(consentId)) : undefined, shareId ? base64UrlEncode(shareId) : undefined, signal)).then((app) => {
+      this.appRtts.set(app, this.perfNow() - sent);
+      // Any answer does the background read's job (and ends its backoff).
+      this.noteStatusMark(at, sent);
+      this.statusFailures = 0;
+      this.logoUrl = logoUrlOn(this.env.filesOrigin, app.logoUrl, this.config.appId);
+      this.applyServedLabels(app, at, sent);
+      this.applyServedOtherApps(app, at, sent);
+      this.applyServedPolicy(app, at, sent);
+      this.applyServedRawSign(app, at);
+      this.applyServedConsent(app, consentId, at, sent);
+      if (asked && shareId) this.applyServedShare(app, asked, shareId, at, sent);
+      this.mainnetDemo = app.mainnetDemo === true;
+      this.mainnetDemoCheckedAt = Math.max(this.mainnetDemoCheckedAt, at);
+      // Instant sign-in: only `true` counts; a newer answer that says anything else switches it off at once.
+      // The page's switch is the env's and the app's together (earlySwitches: `instantSignin: true` and `earlyAddresses: true`).
+      if (this.earlyRead === null || sent >= this.earlyRead.sent) this.earlyRead = { on: earlySwitches(app).page, at, sent };
+      // D990: the early close, from the newest answer (a sign-in reads it at its chain step, `earlyCloseNow`).
+      if (this.earlyCloseRead === null || sent >= this.earlyCloseRead.sent) this.earlyCloseRead = { on: earlyCloseOn(app), sent };
+      if (this.appSettled === null || sent >= this.appSettled.sent) this.appSettled = { p, at, sent };
+      // The vault's own check, whatever the API sent: anything it refuses (or a missing value) means the fixed table.
+      this.mainnetDemoPrices = parseMainnetDemoPrices(app.mainnetDemoPrices, this.clock.now()) ?? fixedMainnetDemoPrices();
+      this.announceMainnetDemo();
+      this.scheduleDemoPriceRefresh();
+      return app;
+    });
+    return p;
   }
 
   // ---- the other apps that use this wallet (D912) ----
@@ -2073,22 +2085,33 @@ export class Vault {
   /**
    * D990: staff's early-close switch reaches a page already open. A sign-in that starts from a settled GET /v1/app
    * answer POLICY_FRESH_MS old or more (on the larger of two clocks) re-reads it now, in the background: one request,
-   * never awaited, a failure ignored (the saved answer stays). The sign-in keeps its step-2 answer for everything; only `leaveAtChain` (and its
+   * never awaited, a failure ignored (the saved answer stays, and is what any sign-in meanwhile runs on). The sign-in keeps its step-2 answer for everything; only `leaveAtChain` (and its
    * banners read) takes the newest answer at the chain step (`earlyCloseNow`), the earlier one if this read failed or
    * hasn't answered. The answer updates the vault's own state as the background read does. No re-read while a read is
    * in flight, or when none settled (the sign-in's own read is then the fresh one).
    */
   private reReadForSignin(): void {
     const s = this.appSettled;
-    if (!s || this.appConfigPromise !== s.p || this.policyCheck) return;
+    if (!s || this.appConfigPromise !== s.p || this.policyCheck || this.signinReRead) return;
     if (Math.max(this.clock.now() - s.at, this.perfNow() - s.sent) < POLICY_FRESH_MS) return;
-    // The saved answer is replaced only by a newer one that succeeds: a failed or timed-out re-read (a 429 on a shared
-    // IP, a dropped connection) puts it back, so the page's next sign-in runs on it as before (no fresh read at its
-    // step 2, which would fail on a second 429). Only if nothing newer took its place meanwhile. Every other caller of
-    // refreshPolicy() still drops a failed read's answer as before (this catch is this re-read's own).
-    void this.refreshPolicy().catch(() => {
-      if (this.appConfigPromise === null && this.appSettled === s) this.appConfigPromise = s.p;
-    });
+    // A read of its own, not `refreshPolicy()`: the saved answer stays what `appConfig()` gives while it runs, so a
+    // sign-in started meanwhile (a cancel and a click again, "Try signing in again") runs at once on the saved answer,
+    // never on this read (which could hang for STATUS_READ_TIMEOUT_MS or end in a 429, final at a sign-in's step 2).
+    // Its answer is applied as it lands (the newest early close for `earlyCloseAt`); it becomes the saved answer only
+    // if it succeeded, the saved answer is still the one it started from (no other read began) and no newer answer
+    // settled. A failure changes nothing.
+    const p = this.readApp();
+    this.signinReRead = p;
+    void p
+      .then(
+        () => {
+          if (this.appConfigPromise === s.p && this.appSettled?.p === p) this.appConfigPromise = p;
+        },
+        () => undefined,
+      )
+      .finally(() => {
+        if (this.signinReRead === p) this.signinReRead = null;
+      });
   }
 
   private loginContext(progress: (stage: LoginStage) => void, card: Pick<LoginContext, 'windowLeft' | 'windowReleased' | 'earlyCard'> = {}): LoginContext {

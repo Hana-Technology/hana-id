@@ -827,8 +827,8 @@ describe('the early-close switch', () => {
 
   /** The vault's saved GET /v1/app answer (what a sign-in's step 2 reads) and the newest settled one, from outside. */
   const saved = (t: Tab) => {
-    const v = t.vault as unknown as { appConfigPromise: Promise<Record<string, unknown>> | null; appSettled: { p: Promise<Record<string, unknown>> } | null; policyCheck: Promise<void> | null };
-    return { p: v.appConfigPromise, settled: v.appSettled?.p ?? null, busy: v.policyCheck !== null };
+    const v = t.vault as unknown as { appConfigPromise: Promise<Record<string, unknown>> | null; appSettled: { p: Promise<Record<string, unknown>> } | null; policyCheck: Promise<void> | null; signinReRead: Promise<unknown> | null };
+    return { p: v.appConfigPromise, settled: v.appSettled?.p ?? null, busy: v.policyCheck !== null || v.signinReRead !== null };
   };
   /** Signs out, then signs in again (the page's next sign-in), held at /v1/login until the test lets it go. */
   const again = async (t: Tab) => {
@@ -859,6 +859,45 @@ describe('the early-close switch', () => {
       const two = await again(t);
       expect((await two.pending).error).toBeUndefined();
       expect(appReads(b)).toBe(3);
+    });
+  }
+
+  // PR 275's second re-check: a sign-in started while the re-read still runs (a cancel and a click again) never waits
+  // on it: it runs at once on the saved answer, whatever the re-read then does.
+  for (const [name, end] of [
+    ['hangs', null],
+    ['then gets a 429', () => apiError(429, 'rate_limited')],
+  ] as const) {
+    it(`a sign-in started while the re-read ${name}: it runs at once on the saved answer, with no request at its step 2`, async () => {
+      const b = browser();
+      const t = await tab(b);
+      const first = saved(t).p;
+      let answer!: (r: Response) => void;
+      const held = new Promise<Response>((r) => (answer = r));
+      b.backend.overrides.set('/v1/app', () => held);
+      b.timers.now += POLICY_FRESH_MS;
+      // The first sign-in starts the re-read, then is cancelled (the person clicks again).
+      const one = t.request('hana_login', { method: 'google' });
+      one.catch(() => undefined);
+      await popupHello(t);
+      await until(() => appReads(b) === 2 && saved(t).busy, 'the re-read sent');
+      expect(saved(t).p).toBe(first);
+      await t.request('hana_cancelLogin');
+      await one;
+      const pendingOf = () => (t.vault as unknown as { pending: unknown }).pending;
+      const was = pendingOf();
+      const two = t.request('hana_login', { method: 'google' });
+      two.catch(() => undefined);
+      await until(() => pendingOf() !== was && pendingOf() !== null, 'the second sign-in');
+      // The re-read ends now (a 429), or never: the second sign-in took the saved answer already.
+      if (end) answer(end());
+      const run = await popupHello(t);
+      const token = await g.token(tokenClaims(run.params, {}, t.browser.timers.now));
+      await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, accessToken: 'ya29.test' } as never);
+      expect((await two).error).toBeUndefined();
+      // No request at its step 2, and no second re-read while one runs.
+      expect(appReads(b)).toBe(2);
+      expect(saved(t).p).toBe(first);
     });
   }
 

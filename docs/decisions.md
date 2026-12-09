@@ -31668,6 +31668,12 @@ From `next` @ `2833caf6`; docs only, not merged.
   Every other `refreshPolicy()` caller behaves as before. Also pinned: two early-login tests whose `/v1/login` hold
   let the key through after `checked` but before `released` (the release still reads the page's marks), when only a
   released result's outcome is told; they now wait for `released`.
+- 2026-12-09, PR 275's second re-check (one Low): through `refreshPolicy()`, the re-read was the saved answer while it
+  ran, so a sign-in started meanwhile (a cancel and a click again) joined it at step 2: up to 15 s on a hang, or a
+  failure on a 429. Fixed: the re-read is a read of its own (`readApp`, the same apply path as `appConfig`); the saved
+  answer stays in place while it runs and is replaced only by a re-read that succeeded with nothing newer begun or
+  settled, so nothing needs putting back (the restore is gone). At most one re-read runs; the 10 s rule, the chain
+  step's newest answer and every other `refreshPolicy()` caller are unchanged.
 - Address impact: **none.** Nothing here changes a path, a key, the derivation or a contract's code.
 
 ### D991. `pnpm contract:prepare <env>` and four guided steps (`contract:propose`, `contract:approve`, `contract:execute`, `contract:verify`): a council upgrade of `hana-signer` on a sandbox env as commands people run; each step that signs sends one transaction after the env name is typed, and one run casts at most one approval

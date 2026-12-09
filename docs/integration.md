@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-09 (instant sign-in, the window closing early and the sign-in that no longer waits for the email check: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
+Last verified against code: 2026-12-09 (instant sign-in, the window closing early and the sign-in that no longer waits for the email check, with "ask for the token before your page leaves" under email sharing: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -2735,6 +2735,13 @@ const token = await hana.getIdentityToken(); // with `email` when granted
 - Once shared, every new identity token carries `email` and `email_verified: true`; `emailStatus` on Journear Passport's side says
   why a token has none. The **Users** screen of the partner portal shows the address (an Email column, "Not shared"
   otherwise) and finds a user by the full address, only among addresses shared with your org's apps.
+- **Right after a sign-in, ask for the token before your page reloads or leaves.** For a returning Google user of an
+  app with email login, Journear Passport gets the address in the background, about 2 seconds after `login()`
+  resolves; `getIdentityToken()` in that tab waits for it, so its token carries the email. A page that reloads or
+  goes to another page before then stops that work: the session has no address until the user's next sign-in, so its
+  tokens carry no `email` and `requestEmailSharing()` answers `no_address`. A second tab of your site opened in those
+  seconds can get one token without the email (reused there for up to an hour); a token minted there later carries
+  it. Treat a token without `email` as "not known yet", as you do for a user who hasn't shared.
 - The consent is per app and per account (a linked account has one), for one address: a user who later signs in with
   another address (a linked email) is asked again for that one.
 - **Stopping.** The user can stop sharing on the sheet (`requestEmailSharing()` when it is already shared shows "Stop

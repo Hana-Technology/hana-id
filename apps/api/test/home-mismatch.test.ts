@@ -96,6 +96,7 @@ async function expectCode(res: Response, status: number, code: string): Promise<
 
 describe('POST /v1/home/address-mismatch (D967)', () => {
   it('a Home identity with a wallet in the scope reports once: one event with the Support ID from the directory, the chains and how it went; no address', async () => {
+    await startOfMinuteClock(); // the report's UTC day, read back after it: never a day's last minute (helpers.ts)
     const scope = newScope();
     const me = await home();
     const code = await holds(scope, me.sub);
@@ -110,7 +111,7 @@ describe('POST /v1/home/address-mismatch (D967)', () => {
     expect(rows[0]).toMatchObject({ kind: 'home_address_mismatch', org_id: null, app_id: null, scope_id: scope, notified_at: null });
     const detail = JSON.parse(rows[0]!.detail_json as string) as Record<string, unknown>;
     // The chains in a fixed order; the day of the report; nothing else.
-    expect(detail).toEqual({ supportId: expect.any(String), day: new Date().toISOString().slice(0, 10), chains: ['stellar', 'near'], outcome: 'stopped', path: 'root', source: 'near' });
+    expect(detail).toEqual({ supportId: expect.any(String), day: new Date(Date.now()).toISOString().slice(0, 10), chains: ['stellar', 'near'], outcome: 'stopped', path: 'root', source: 'near' });
     expect(detail.supportId).toBe(formatSupportId(code));
     expect(rows[0]!.detail_json).not.toContain(me.sub);
   });

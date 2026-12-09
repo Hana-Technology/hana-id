@@ -151,7 +151,8 @@ export async function handleVaultPage(request: Request, env: Env, requestId: str
   // origins, its settings row and (dev envs) its mainnet-demo switch side by side: each takes only the row's id, so
   // none waits for another. Before, they ran one after another (the row and origins as `getAppByKey`, then the
   // settings, then the switch). They are judged in that same order, so every answer is as before; an unknown key
-  // reads the row alone and a suspended app the row and its origins, exactly as before.
+  // reads the row alone and a suspended app the row and its origins, exactly as before. The one read the old code
+  // skipped: the switch (dev envs, test apps) for an app with no settings row, answered 403 as before.
   let app: App;
   let settings: AppSettings;
   let mainnetDemo = false;

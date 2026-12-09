@@ -832,7 +832,9 @@ The matching question in `docs/batch-b-spec.md` "Open questions" points here.
     an app that isn't suspended, the origins (`appWithOrigins`), the settings and the switch side by side; each takes
     only the row's id. Still D1 on every page load, never the endpoints' cache. An unknown key reads the row alone and
     a suspended app the row and its origins, exactly as before, so no refused page load reads more than it did; every
-    answer (403s, 503 `config_unavailable` when any read fails, the 20-origin cap) is as before. `getAppByKey` is
+    answer (403s, 503 `config_unavailable` when any read fails, the 20-origin cap) is as before. One call the old
+    code skipped, in dev envs and for test apps only: the switch is read for an app that has no settings row (answered
+    403 as before; an app without that row is a broken record, not something a caller can make). `getAppByKey` is
     those two functions in turn and every other caller is unchanged. Not one query, as the design put it: the row and
     its origins are two tables with different filters, and one statement would change the gate's read for every
     endpoint. Expected saving: two D1 round trips off the page load (one in production envs' terms: origins and

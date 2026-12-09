@@ -1076,8 +1076,8 @@ describe('changed files', () => {
     [`commit ${ref}`, `mark :${mark}`, 'committer t <t@example.test> 0 +0000', `data ${file.length}`, file, ...(from ? [`from :${from}`] : []), `M 100644 :1 ${file}`, ''].join('\n');
 
   it('from the merge base with the base ref, with the working tree and untracked files; everything without a base', () => {
-    // The history is written by one fast-import, not thirteen init/add/commit/checkout calls: each git process can cost
-    // a few hundred ms on a busy machine, and those thirteen plus changedFiles' five ran this test past vitest's 5 s.
+    // The history is written by one fast-import, not ten init/add/commit/checkout calls: each git process can cost a
+    // few hundred ms on a busy machine, and those ten plus changedFiles' five ran this test past vitest's 5 s.
     dir = mkdtempSync(join(tmpdir(), 'hana-verify-diff-'));
     git(['init', '-q', '-b', 'feat']);
     git(['fast-import', '--quiet'], [

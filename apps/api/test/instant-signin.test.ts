@@ -45,7 +45,7 @@ import { limiter } from '../src/handlers.ts';
 import { type HitResult, type Limit, RateLimiter } from '../src/rate-limiter.ts';
 import { identityKey } from '../src/session-crypto.ts';
 import { cachedScopeForClient, clearViewCaches, scopeForClient } from '../src/views.ts';
-import { GOOGLE_ISS, type Chain, appHeaders, call, chain, google, minuteHeadroom, seedApp, sessionBody, sessionKeyPair, uid } from './helpers.ts';
+import { GOOGLE_ISS, type Chain, appHeaders, call, chain, google, minuteHeadroom, seedApp, sessionBody, sessionKeyPair, startOfMinuteClock, uid } from './helpers.ts';
 import { hanaHeaders } from './login-helpers.ts';
 import { HOUR, VAULT, pathFor, spentSession, vaultHeaders } from './vault-helpers.ts';
 
@@ -627,6 +627,11 @@ describe('POST /v1/wallets/lookup', () => {
   });
 
   it(`the per-identity budget (${LOOKUP_IDENTITY_PER_HOUR} an hour) and the app’s (${LOOKUP_APP_FACTOR}× its sign-ins a minute): past either \`{known: false}\`, never a 429, and an alert naming the budget`, async () => {
+    // Fixed windows on RateLimiter objects (an hour's, then a minute's filled by 120 hits one after another): the
+    // whole test a second into a minute of this isolate's clock, which the objects share (helpers.ts). The describe's
+    // `minuteHeadroom` (8 s on the real clock) was not enough on a loaded machine: the test took 8.3 s once
+    // (2026-12-09), the app's window turned over before the lookup and it answered `known: true`.
+    await startOfMinuteClock();
     const s = await setup();
     await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
     const ik = hexOf(await identityKey(s.scope, 'google', G_SUB));

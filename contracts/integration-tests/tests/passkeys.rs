@@ -451,7 +451,10 @@ async fn home_reaches_only_existing_wallets_a_direct_caller_pays_and_a_session_m
     let proof = direct.proof(&claims);
     let args = session.passkey_login_args(&proof, PK1, PK2);
     let record_bytes: u128 = (40 + 65 + 272) + (40 + 37 + 32) + (40 + 33 + 4);
-    let cost = (record_bytes + 73) * 10u128.pow(19);
+    // The session itself is charged too: its record and queue entry, 278 bytes and the scope's id twice (in the
+    // path and beside it).
+    let session_bytes: u128 = 278 + 2 * env.scope_a.len() as u128;
+    let cost = (record_bytes + 73 + session_bytes) * 10u128.pow(19);
     let text = expect_failure(tx(env.carol.call(id, "create_session_and_derive").args_json(args.clone()).gas(GAS).transact().await), "Attached deposit doesn't cover storage");
     assert!(text.contains(&format!("need {cost} yoctoNEAR")), "{text}");
     expect_failure(
@@ -469,11 +472,19 @@ async fn home_reaches_only_existing_wallets_a_direct_caller_pays_and_a_session_m
     // 1 NEAR was attached and all but the cost came back (the rest of the difference is gas).
     let spent = balance_before - env.carol.view_account().await?.balance.as_yoctonear();
     assert!(spent >= cost && spent <= cost + fees, "carol spent {spent} yoctoNEAR; the storage cost is {cost}");
+    // Each later session of a direct caller is charged its own bytes (the record and the mark are there now).
+    let (mut session, claims) = w.session(&env.scope_a, 3_600_000, 3, false).await?;
+    let again = session.passkey_login_args(&direct.proof(&claims), PK1, PK2);
+    let later = session_bytes * 10u128.pow(19);
+    let text = expect_failure(tx(env.carol.call(id, "create_session_and_derive").args_json(again.clone()).gas(GAS).transact().await), "Attached deposit doesn't cover storage");
+    assert!(text.contains(&format!("need {later} yoctoNEAR")), "{text}");
+    env.carol.call(id, "create_session_and_derive").args_json(again).deposit(NearToken::from_yoctonear(later)).gas(GAS).transact().await?.into_result()?;
     // A token sign-in by a direct caller: charged nothing, the deposit comes back.
     let (mut google, jwt) = env.new_session(APP_A, "direct-sub", &env.scope_a, 0, 3_600_000).await?;
     let balance_before = env.carol.view_account().await?.balance.as_yoctonear();
     env.carol.call(id, "create_session_and_derive").args_json(google.login_args(&jwt, PK1, PK2)).deposit(NearToken::from_near(1)).gas(call_gas).transact().await?.into_result()?;
-    let spent = balance_before - env.carol.view_account().await?.balance.as_yoctonear();
+    // (Saturating: the unused gas of the calls before comes back in these blocks, and may outweigh this call's.)
+    let spent = balance_before.saturating_sub(env.carol.view_account().await?.balance.as_yoctonear());
     assert!(spent <= fees, "carol spent {spent} yoctoNEAR on a token sign-in");
 
     // ---- the largest proof a caller can make the contract accept: RS256 registering, 512 bytes of authenticator

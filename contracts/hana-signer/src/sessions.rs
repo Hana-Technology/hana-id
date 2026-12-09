@@ -572,7 +572,8 @@ impl HanaSigner {
         assert!(link.is_none() || !webauthn::is_proof(&jwt), "A passkey login can't carry a link");
 
         let (token, passkey) = self.verify_session_proof(&jwt);
-        // Storage the caller is charged for: nothing for a token.
+        // Storage the caller is charged for: nothing for a token. For a passkey proof: the record if this call writes
+        // it, the wallet mark if it is not there yet, and the session itself.
         let mut charged_bytes = passkey.as_ref().map_or(0, |verified| self.record_passkey(verified));
         // An exit client (D468) reaches any existing scope, whatever its clients and allow_shared say. Decided here only:
         // `session_scope`, which every link method and owner action shares, stays closed to exit tokens.
@@ -640,9 +641,18 @@ impl HanaSigner {
             created_at_ms: Some(now),
         };
         let session = stored.view();
+        // A passkey proof costs nothing to make, so its caller also pays for the session itself (the record and its
+        // queue entry, measured; a sponsor is charged nothing, below). Measured before the prune, which only frees
+        // what earlier callers left. A token session is not measured and not charged: its path here is unchanged.
+        let storage_before = passkey.is_some().then(env::storage_usage);
         self.sessions.insert(session_public_key.clone(), stored);
         self.session_queue.insert(self.queue_tail, QueueEntry { expires_at_ms, key: session_public_key });
         self.queue_tail += 1;
+        if let Some(before) = storage_before {
+            self.sessions.flush();
+            self.session_queue.flush();
+            charged_bytes += env::storage_usage().saturating_sub(before);
+        }
         self.prune(PRUNE_ON_CREATE);
         // Last, so nothing is refunded by a call that is about to panic above. A token session: 0 bytes, so whatever
         // was attached comes back.

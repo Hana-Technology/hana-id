@@ -1324,6 +1324,16 @@ fn passkey_bytes(storage: &HashMap<Vec<u8>, Vec<u8>>) -> u64 {
     storage.iter().filter(|(k, _)| tags.contains(&k[0])).map(|(k, v)| 40 + k.len() as u64 + v.len() as u64).sum()
 }
 
+/// Bytes of the session records and queue entries in `storage`, as the chain counts them.
+fn session_bytes(storage: &HashMap<Vec<u8>, Vec<u8>>) -> u64 {
+    let tags: Vec<u8> = [StorageKey::Sessions, StorageKey::SessionQueue].iter().map(|k| near_sdk::borsh::to_vec(k).unwrap()[0]).collect();
+    storage.iter().filter(|(k, _)| tags.contains(&k[0])).map(|(k, v)| 40 + k.len() as u64 + v.len() as u64).sum()
+}
+
+/// One session of a passkey wallet in scope `s1` and its queue entry: what a direct caller is charged for each
+/// session (the path holds the scope's id and the 64-character `sub`, so it differs by scope only).
+const SESSION_BYTES: u64 = 282;
+
 #[test]
 fn the_wallet_mark_is_73_bytes() {
     let (mut c, before) = storage_of(passkey_setup());
@@ -1340,7 +1350,7 @@ fn a_direct_caller_pays_for_the_record_and_the_wallet_mark_and_a_sponsor_pays_no
     for (key, record_bytes) in [(Passkey::es(1), 40 + 65 + 5 + 33), (Passkey::rs(0), (40 + 65 + 5 + 267) + (40 + 37 + 32) + (40 + 33 + 4))] {
         let s = sess(8);
         let proof = key.proof(&s.claims(true));
-        let cost = yocto(record_bytes + OPENED_RECORD_BYTES);
+        let cost = yocto(record_bytes + OPENED_RECORD_BYTES + SESSION_BYTES);
         // One yoctoNEAR short: refused, and nothing is stored.
         let (c, before) = storage_of(passkey_setup());
         let (c, err) = receipt(c, MALLORY, NOW_MS, NearToken::from_yoctonear(cost - 1), login_call(&proof, s));
@@ -1355,6 +1365,11 @@ fn a_direct_caller_pays_for_the_record_and_the_wallet_mark_and_a_sponsor_pays_no
         assert_eq!((err, transfers()), (None, vec![]));
         let (_, after) = storage_of(c);
         assert_eq!(passkey_bytes(&after), record_bytes);
+        assert_eq!(session_bytes(&after) - session_bytes(&before), SESSION_BYTES);
+        // Every byte the call added is a byte that was charged, but the mark's, which `derive_key` wrote in the
+        // same call here: nothing is stored for free.
+        let added: u64 = after.iter().filter(|(k, _)| !before.contains_key(*k)).map(|(k, v)| 40 + k.len() as u64 + v.len() as u64).sum();
+        assert_eq!(added, record_bytes + OPENED_RECORD_BYTES + SESSION_BYTES);
         // More than the cost: the rest comes back to the caller.
         let (_, err) = receipt(passkey_setup(), MALLORY, NOW_MS, NearToken::from_near(1), login_call(&proof, s));
         assert_eq!((err, transfers()), (None, vec![(MALLORY.to_string(), NearToken::from_near(1).as_yoctonear() - cost)]));
@@ -1367,15 +1382,17 @@ fn a_direct_caller_pays_for_the_record_and_the_wallet_mark_and_a_sponsor_pays_no
 }
 
 #[test]
-fn a_later_sign_in_is_charged_only_while_the_wallet_mark_is_missing() {
+fn every_session_of_a_direct_caller_is_charged_its_own_bytes_and_the_wallet_mark_only_while_it_is_missing() {
     let key = Passkey::es(1);
-    let mark = yocto(OPENED_RECORD_BYTES);
+    let session = yocto(SESSION_BYTES);
+    let mark = yocto(OPENED_RECORD_BYTES) + session;
     // A bare session by a direct caller on a passkey with a record and no wallet yet: the mark's bytes, for the
     // derive_key that will write it at no charge.
     let (c, err) = receipt(passkey_setup(), MALLORY, NOW_MS, NearToken::from_near(1), open_call(&key.proof(&sess(8).claims(true)), sess(8)));
     assert_eq!(err, None);
     let record = yocto(40 + 65 + 5 + 33);
     assert_eq!(transfers(), vec![(MALLORY.to_string(), NearToken::from_near(1).as_yoctonear() - record - mark)]);
+    assert_eq!(mark, yocto(73 + 282));
     assert!(!c.opened.contains(&ik("s1", PASSKEY, &key.sub())));
     let ordinary = key.proof(&sess(9).claims(false));
     let (c, err) = receipt(c, MALLORY, NOW_MS, NearToken::from_yoctonear(mark - 1), open_call(&ordinary, sess(9)));
@@ -1386,12 +1403,31 @@ fn a_later_sign_in_is_charged_only_while_the_wallet_mark_is_missing() {
     let (c, err) = receipt(c, MALLORY, NOW_MS, ZERO, |c| derive(c, 9, 1));
     assert_eq!(err, None);
     assert!(c.opened.contains(&ik("s1", PASSKEY, &key.sub())));
-    // From then on a sign-in stores nothing new and costs nothing: no deposit needed, and one attached comes back.
+    // From then on a sign-in is charged its session's bytes and nothing else, each time (a proof costs nothing to
+    // make, and each session is stored until it has ended and been pruned): nothing attached is refused, a
+    // yoctoNEAR short is refused, the exact cost is kept, more comes back.
     let again = key.proof(&sess(10).claims(false));
-    let (c, err) = receipt(c, MALLORY, NOW_MS, ZERO, login_call(&again, sess(10)));
+    let mut c = c;
+    for short in [ZERO, NearToken::from_yoctonear(session - 1)] {
+        let (kept, before) = storage_of(c);
+        let (kept, err) = receipt(kept, MALLORY, NOW_MS, short, login_call(&again, sess(10)));
+        assert_eq!(err, Some(format!("Attached deposit doesn't cover storage: need {session} yoctoNEAR")));
+        let (kept, unchanged) = storage_of(kept);
+        assert_eq!(unchanged, before);
+        c = kept;
+    }
+    let (c, before) = storage_of(c);
+    let (c, err) = receipt(c, MALLORY, NOW_MS, NearToken::from_yoctonear(session), login_call(&again, sess(10)));
     assert_eq!((err, transfers()), (None, vec![]));
-    let (_, err) = receipt(c, MALLORY, NOW_MS, NearToken::from_yoctonear(9), open_call(&key.proof(&sess(11).claims(false)), sess(11)));
+    let (c, after) = storage_of(c);
+    assert_eq!(session_bytes(&after) - session_bytes(&before), SESSION_BYTES);
+    let (c, err) = receipt(c, MALLORY, NOW_MS, NearToken::from_yoctonear(session + 9), open_call(&key.proof(&sess(11).claims(false)), sess(11)));
     assert_eq!((err, transfers()), (None, vec![(MALLORY.to_string(), 9)]));
+    // A sponsor's further sessions are free as before, and what it attached comes back whole.
+    let (c, err) = receipt(c, RELAYER, NOW_MS, ZERO, open_call(&key.proof(&sess(12).claims(false)), sess(12)));
+    assert_eq!((err, transfers()), (None, vec![]));
+    let (_, err) = receipt(c, RELAYER, NOW_MS, NearToken::from_yoctonear(7), open_call(&key.proof(&sess(13).claims(false)), sess(13)));
+    assert_eq!((err, transfers()), (None, vec![(RELAYER.to_string(), 7)]));
 }
 
 #[test]

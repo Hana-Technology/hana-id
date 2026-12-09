@@ -30,10 +30,12 @@ import {
   judgeLedgerList,
   UNSEEN_NOTE,
   judgeDeploy,
+  localDay,
   plainText,
   showCmd,
   signalStatus,
   spawnRunner,
+  tagLines,
   terminalRunner,
 } from '../lib/deploy-env.ts';
 import { testTempDir } from './temp.ts';
@@ -148,7 +150,7 @@ interface Harness {
   terminal: string[];
 }
 
-async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response> } = {}): Promise<Harness> {
+async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response> } = {}): Promise<Harness> {
   const ran: string[] = [];
   const fetched: Fetched[] = [];
   const slept: number[] = [];
@@ -183,6 +185,7 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
       asked.push(q);
       return o.answer ?? ENV;
     },
+    interactive: () => o.interactive ?? true,
     log: (l) => lines.push(l),
     logDir: () => logDir,
     now: () => (t += 1000),
@@ -794,6 +797,20 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
     expect(no.ran).toEqual([]);
     expect(no.asked).toEqual(['\nThis deploys 6576104a9541 to sandbox-dev. Type the env name (sandbox-dev) to go on: ']);
     expect(no.out).toContain('Stopped: nothing was run.');
+    // No answer at all (end of input: no terminal) says how to run it (D989).
+    const none = await harness([ENV], { answer: '' });
+    expect(none.code).toBe(1);
+    expect(none.ran).toEqual([]);
+    expect(none.out).toContain('Stopped: nothing was run. No answer was read: run it in your own terminal, or pass --yes.');
+    // No terminal and no --yes: refused after the plan, before anything runs, without asking (D989).
+    const noTty = await harness([ENV], { interactive: false });
+    expect(noTty.code).toBe(1);
+    expect(noTty.ran).toEqual([]);
+    expect(noTty.asked).toEqual([]);
+    expect(noTty.out).toContain('Steps (in order;');
+    expect(noTty.out).toContain('REFUSED: there is no terminal to ask on, and this asks you to type sandbox-dev before it deploys: run it in your own terminal, or pass --yes.\nNothing was run.');
+    expect((await harness([ENV, '--yes'], { interactive: false })).code).toBe(0);
+    expect((await harness([ENV, '--dry-run'], { interactive: false })).code).toBe(0);
     const yes = await harness([ENV], { answer: ' sandbox-dev ' });
     expect(yes.code).toBe(0);
     expect(yes.ran.length).toBeGreaterThan(20);
@@ -951,3 +968,38 @@ describe('deploy:env: the real runner (on node -e only)', () => {
     expect(r.output).toContain('could not start hana-no-such-program-deploy-env');
   });
 });
+
+describe('deploy:env: the deploy tag, printed after a pass (D989)', () => {
+  const today = localDay(T0);
+
+  it('prints the git tag and push commands, before the OK line, and runs no git command that writes', async () => {
+    const seen: string[][] = [];
+    const git = fakeGit();
+    const h = await harness([ENV, '--yes'], { git: {} });
+    expect(h.code).toBe(0);
+    expect(h.out).toContain('Tag this deploy (printed only: nothing was tagged or pushed):');
+    expect(h.out).toContain(`  git tag -a sandbox-dev-${today} ${HEAD} -m "sandbox-dev: <what this deploy brings, with its D numbers>"`);
+    expect(h.out).toContain(`  git push origin sandbox-dev-${today}`);
+    expect(h.out.indexOf('Tag this deploy')).toBeLessThan(h.out.indexOf('OK: every piece'));
+    // tagLines itself only reads (tag --points-at, tag --list).
+    tagLines((a) => (seen.push(a), git(a)), ENV, HEAD, T0);
+    expect(seen).toEqual([['tag', '--points-at', HEAD], ['tag', '--list', `sandbox-dev-${today}`]]);
+  });
+
+  it('says no new tag is needed on a commit already tagged, and leaves an existing tag of the day alone', async () => {
+    const tagged = await harness([ENV, '--yes'], { git: { tags: ['sandbox-dev-2026-12-02'], develop: OTHER } });
+    expect(tagged.code).toBe(0);
+    expect(tagged.out).toContain('Deploy tag: this commit is tagged sandbox-dev-2026-12-02 already; no new tag is needed.');
+    expect(tagged.out).not.toContain('git tag -a');
+    const exists = await harness([ENV, '--yes'], { git: { listed: [`sandbox-dev-${today}`] } });
+    expect(exists.out).toContain(`Deploy tag: sandbox-dev-${today} exists already, on another commit (an earlier deploy today): no new tag is printed.`);
+    expect(exists.out).not.toContain('git tag -a');
+  });
+
+  it('prints no tag after a failure', async () => {
+    const h = await harness([ENV, '--yes'], { respond: (c) => (c.argv.includes('@hana-id/console') && c.argv.includes('deploy') ? { code: 1, output: 'boom\n' } : undefined) });
+    expect(h.code).toBe(1);
+    expect(h.out).not.toContain('Tag this deploy');
+  });
+});
+

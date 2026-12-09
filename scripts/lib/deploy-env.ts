@@ -448,6 +448,8 @@ export function preflight(o: {
   now: number;
   skipVerifyReason: string | undefined;
   stampsSelected: boolean;
+  /** The command named in the testnet refusal (deploy:prepare and deploy:migrate share these checks, D989). */
+  command?: string;
 }): Preflight {
   const out: Preflight = { refusals: [], warnings: [], manifest: null, head: null, tree: null, why: null, stamp: null, notes: [] };
   const { env } = o;
@@ -461,7 +463,7 @@ export function preflight(o: {
       out.refusals.push(`envs/${env}.json is not JSON`);
     }
     const network = (raw as { network?: unknown } | undefined)?.network;
-    if (raw !== undefined && network !== 'testnet') out.refusals.push(`envs/${env}.json is on ${JSON.stringify(network)}, not testnet: deploy:env deploys testnet envs only, never mainnet`);
+    if (raw !== undefined && network !== 'testnet') out.refusals.push(`envs/${env}.json is on ${JSON.stringify(network)}, not testnet: ${o.command === undefined ? 'deploy:env deploys' : `${o.command} acts on`} testnet envs only, never mainnet`);
     else if (raw !== undefined) {
       try {
         out.manifest = parseManifest(env, o.manifestText);
@@ -674,7 +676,8 @@ export function terminalRunner(
   });
 }
 
-async function askOnTerminal(question: string): Promise<string> {
+/** Asks one question on the terminal; '' when there is no answer (end of input, Ctrl-C). deploy:migrate asks with it too. */
+export async function askOnTerminal(question: string): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const abort = new AbortController();
   rl.on('SIGINT', () => abort.abort()); // Ctrl-C at the question: stop, nothing run
@@ -685,6 +688,18 @@ async function askOnTerminal(question: string): Promise<string> {
   } finally {
     rl.close();
   }
+}
+
+/** The plan's lines about the recorded `verify --full` pass (deploy:prepare prints the same). */
+export function verifyLines(stamp: Stamp): string[] {
+  const runs = stamp.runs > 1 ? `, assembled from ${stamp.runs} runs (--resume), the oldest part from ${stamp.oldestPassAt}` : '';
+  const out = [`  verify:   \`verify --full\` passed on ${stamp.commit.slice(0, 12)} (this tree) at ${stamp.finishedAt}${runs}`];
+  for (const k of stamp.skipped) out.push(`  verify:   that run skipped ${k}`);
+  for (const t of stamp.flaky) out.push(`  verify:   passed only on a retry: ${t}`);
+  // An assembled pass went past them (--resume); a pass of one run came after them (D985).
+  const after = stamp.runs > 1 ? 'passed on resume' : 'then one run passed every step';
+  for (const t of stamp.earlierFailures) out.push(`  verify:   failed in an earlier run, ${after}: ${t}`);
+  return out;
 }
 
 /** Shell variables that change where a deploy goes or who it acts as; the plan names any that are set (never values). */
@@ -730,15 +745,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   log(`deploy:env ${env}${dryRun ? ' (dry run: nothing runs)' : ''}`);
   log(`  env:      ${env} (${pre.manifest ? 'testnet' : 'manifest refused'})`);
   log(`  commit:   ${pre.head ?? '?'}${pre.why ? ` (${pre.why})` : ''}`);
-  if (pre.stamp) {
-    const runs = pre.stamp.runs > 1 ? `, assembled from ${pre.stamp.runs} runs (--resume), the oldest part from ${pre.stamp.oldestPassAt}` : '';
-    log(`  verify:   \`verify --full\` passed on ${pre.stamp.commit.slice(0, 12)} (this tree) at ${pre.stamp.finishedAt}${runs}`);
-    for (const k of pre.stamp.skipped) log(`  verify:   that run skipped ${k}`);
-    for (const t of pre.stamp.flaky) log(`  verify:   passed only on a retry: ${t}`);
-    // An assembled pass went past them (--resume); a pass of one run came after them (D985).
-    const after = pre.stamp.runs > 1 ? 'passed on resume' : 'then one run passed every step';
-    for (const t of pre.stamp.earlierFailures) log(`  verify:   failed in an earlier run, ${after}: ${t}`);
-  }
+  if (pre.stamp) for (const l of verifyLines(pre.stamp)) log(l);
   const key = pre.manifest?.near?.demoStampsPublishableKey;
   if (key) log(`  stamps:   app key ${key.slice(0, 12)}… from envs/${env}.json near.demoStampsPublishableKey (a public pk_test_ key)`);
   const noted = NOTED_VARIABLES.filter((k) => processEnv[k] !== undefined);
@@ -765,7 +772,8 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   if (!args.flag('yes')) {
     const answer = (await (deps.ask ?? askOnTerminal)(`\nThis deploys ${build} to ${env}. Type the env name (${env}) to go on: `)).trim();
     if (answer !== env) {
-      log('Stopped: nothing was run.');
+      // No answer at all: end of input (no terminal: an assistant's shell, a pipe) or Ctrl-C (D989).
+      log(answer === '' ? 'Stopped: nothing was run. No answer was read: run it in your own terminal, or pass --yes.' : 'Stopped: nothing was run.');
       return 1;
     }
   }
@@ -873,6 +881,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   if (unseen.length) say(`\n!!! Not checked: ${unseen.join(', ')} ran without script(1), so their output wasn't read. A wrangler question answered "no" there ends the deploy with exit 0 and shows here as pass: read their output above, or run on macOS.`);
   if (skipVerify !== undefined) say(`\n!!! Deployed WITHOUT a recorded \`pnpm verify --full\` pass (--skip-verify-check): ${skipVerify.trim()}`);
   if (rollback) say(`Rollback point (read before the deploy): every piece on ${rollback}`);
+  if (!failed && pre.head) for (const l of tagLines(git, env, pre.head, now())) say(l);
   say(`Logs: ${dir}`);
   say(failed ? `FAILED: ${env} at ${failed.step.id}: ${failed.why}` : `OK: every piece of ${env} runs ${build}`);
   for (const l of lines) log(l);
@@ -884,6 +893,29 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   return failed ? 1 : 0;
 }
 
+/** A local calendar date as YYYY-MM-DD (the deploy tags are named by the day of the deploy where it was run). */
+export const localDay = (ms: number): string => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/**
+ * After a deploy that passed: the deploy tag's commands, printed for the person (D989; never run here). The message is
+ * theirs to write, in the style of the earlier tags (`<env>: what this deploy brings (its D numbers)`).
+ */
+export function tagLines(git: GitRun, env: string, head: string, now: number): string[] {
+  const onHead = (git1(git, ['tag', '--points-at', head]) ?? '').split('\n').filter((t) => deployTagRe(env).test(t));
+  if (onHead.length) return [`Deploy tag: this commit is tagged ${onHead.join(', ')} already; no new tag is needed.`];
+  const name = `${env}-${localDay(now)}`;
+  const exists = (git1(git, ['tag', '--list', name]) ?? '').split('\n').includes(name);
+  if (exists) return [`Deploy tag: ${name} exists already, on another commit (an earlier deploy today): no new tag is printed. Leave it, or ask before moving it.`];
+  return [
+    'Tag this deploy (printed only: nothing was tagged or pushed):',
+    `  git tag -a ${name} ${head} -m "${env}: <what this deploy brings, with its D numbers>"`,
+    `  git push origin ${name}`,
+  ];
+}
+
 /** The flags a resume repeats. */
 function resumeFlags(o: { only?: string[]; from?: string | undefined; skipVerify?: string | undefined }): string {
   const parts: string[] = [];
@@ -893,7 +925,8 @@ function resumeFlags(o: { only?: string[]; from?: string | undefined; skipVerify
   return parts.length ? ` ${parts.join(' ')}` : '';
 }
 
-function defaultManifestText(env: string): string | null {
+/** envs/<env>.json's text, or null (deploy:prepare and deploy:migrate read it the same way). */
+export function defaultManifestText(env: string): string | null {
   try {
     return readFileSync(join(repoRoot, 'envs', `${env}.json`), 'utf8');
   } catch {
@@ -901,7 +934,8 @@ function defaultManifestText(env: string): string | null {
   }
 }
 
-function defaultReadStamp(tree: string): Stamp | null {
+/** The recorded `verify --full` pass of a tree in this clone, or null. */
+export function defaultReadStamp(tree: string): Stamp | null {
   const state = checkoutState(gitIn(repoRoot), repoRoot);
   return state ? readStamp(state.dir, tree) : null;
 }

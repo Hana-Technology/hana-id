@@ -101,9 +101,41 @@ describe('discovery: which permission a log names', () => {
   });
   it('a permission log is covered only once its permission was read; anything else naming the user still is not', () => {
     const l = approvalLog(UNLISTED, USER, SPENDER, 5n);
+    const key = `allowance:${UNLISTED}:${SPENDER}`;
     expect(unmeasuredChange([l], USER)).toBe(true);
-    expect(unmeasuredChange([l], USER, new Set([`allowance:${UNLISTED}:${SPENDER}`]))).toBe(false);
-    expect(unmeasuredChange([l, { address: OTHER, topics: [sig('OwnershipTransferred(address,address)'), word(USER), word(SPENDER)], data: '0x' }], USER, new Set([`allowance:${UNLISTED}:${SPENDER}`]))).toBe(true);
+    expect(unmeasuredChange([l], USER, new Map([[key, 5n]]))).toBe(false);
+    expect(unmeasuredChange([l, { address: OTHER, topics: [sig('OwnershipTransferred(address,address)'), word(USER), word(SPENDER)], data: '0x' }], USER, new Map([[key, 5n]]))).toBe(true);
+  });
+
+  it('M1 of PR 270\'s review: covered only when the read agrees with what the last log for it says it set', () => {
+    const a = `allowance:${UNLISTED}:${SPENDER}`;
+    const o = `operator:${COLLECTION}:${SPENDER}`;
+    const p = `permit2:${LISTED_USDC}:${SPENDER}`;
+    const T = 1_700_000_000n;
+    const covered = (logs: Log[], read: [string, bigint | boolean | { amount: bigint; expiration: bigint }][]) => !unmeasuredChange(logs, USER, new Map(read), T);
+    // ERC-20: the log's value (exactly one word) equals the read.
+    expect(covered([approvalLog(UNLISTED, USER, SPENDER, MAX)], [[a, MAX]])).toBe(true);
+    expect(covered([approvalLog(UNLISTED, USER, SPENDER, MAX)], [[a, 0n]])).toBe(false); // the view hides the grant
+    expect(covered([approvalLog(UNLISTED, USER, SPENDER, 5n)], [[a, 6n]])).toBe(false);
+    expect(covered([{ ...approvalLog(UNLISTED, USER, SPENDER, 5n), data: `0x${'0'.repeat(63)}5${'0'.repeat(64)}` }], [[a, 5n]])).toBe(false); // two words
+    expect(covered([{ ...approvalLog(UNLISTED, USER, SPENDER, 5n), data: '0x' }], [[a, 5n]])).toBe(false);
+    // The last log decides (OpenZeppelin v4: the approve, then the allowance left after a pull).
+    expect(covered([approvalLog(UNLISTED, USER, SPENDER, 100n), approvalLog(UNLISTED, USER, SPENDER, 70n)], [[a, 70n]])).toBe(true);
+    expect(covered([approvalLog(UNLISTED, USER, SPENDER, 70n), approvalLog(UNLISTED, USER, SPENDER, 100n)], [[a, 70n]])).toBe(false);
+    // ApprovalForAll: the flag (0 or 1) equals the read.
+    expect(covered([operatorLog(COLLECTION, USER, SPENDER, true)], [[o, true]])).toBe(true);
+    expect(covered([operatorLog(COLLECTION, USER, SPENDER, true)], [[o, false]])).toBe(false);
+    expect(covered([{ ...operatorLog(COLLECTION, USER, SPENDER), data: `0x${'0'.repeat(63)}2` }], [[o, true]])).toBe(false);
+    // Permit2: the same expiry (0 logged: the block's time, as Permit2 stores it), an amount no larger than logged.
+    expect(covered([permit2Log(USER, LISTED_USDC, SPENDER, 100n, 2_000_000_000n)], [[p, { amount: 100n, expiration: 2_000_000_000n }]])).toBe(true);
+    expect(covered([permit2Log(USER, LISTED_USDC, SPENDER, 100n, 0n)], [[p, { amount: 100n, expiration: T }]])).toBe(true);
+    expect(covered([permit2Log(USER, LISTED_USDC, SPENDER, 100n, 0n)], [[p, { amount: 100n, expiration: 0n }]])).toBe(false);
+    expect(covered([permit2Log(USER, LISTED_USDC, SPENDER, 100n, 0n, 'permit')], [[p, { amount: 40n, expiration: T }]])).toBe(true); // a pull after the permit
+    expect(covered([permit2Log(USER, LISTED_USDC, SPENDER, 100n, 2_000_000_000n)], [[p, { amount: 101n, expiration: 2_000_000_000n }]])).toBe(false);
+    expect(covered([permit2Log(USER, LISTED_USDC, SPENDER, 100n, 2_000_000_000n)], [[p, { amount: 100n, expiration: 2_000_000_001n }]])).toBe(false);
+    expect(covered([{ ...permit2Log(USER, LISTED_USDC, SPENDER, 100n, 1n), data: `0x${'0'.repeat(64)}` }], [[p, { amount: 0n, expiration: T }]])).toBe(false);
+    // A read of another kind never agrees.
+    expect(covered([permit2Log(USER, LISTED_USDC, SPENDER, 100n, 1n)], [[p, 100n]])).toBe(false);
   });
 });
 
@@ -118,13 +150,45 @@ describe('the run reads the permissions its logs name', () => {
     expect(eps.map((e) => e.bodies.length)).toEqual([3, 3]);
     const v = viewOf(r);
     expect(v.complete).toBe(true);
-    expect(v.permissions).toEqual([{ basis: 'estimate', complete: true, direction: 'allow', chain: 'evm', via: 'token', token: { kind: 'unlisted', id: UNLISTED_CS }, spender: SPENDER_CS, units: null }]);
+    expect(v.permissions).toEqual([{ basis: 'estimate', complete: true, direction: 'allow', chain: 'evm', via: 'token', token: { kind: 'unlisted', id: UNLISTED_CS }, spender: SPENDER_CS, units: null, expiration: null, emptyBalance: true }]);
     expect(v.lines).toEqual([]);
   });
 
-  it('the amount comes from state, never from the log (a log saying 1 for an allowance of 1,000)', async () => {
+  it('the amount comes from state, never from the log (a log saying 1 for an allowance of 1,000): the row says 1,000, and the log that disagrees keeps it partial (M1)', async () => {
     const r = await run(pair(okWith([approvalLog(LISTED_USDC, USER, SPENDER, 1n)], { perms: perms([[permKey('allowance', LISTED_USDC, SPENDER), [0n], [1_000_000_000n]]]) })));
+    expect(r.kind).toBe('partial');
     expect(viewOf(r).permissions.map((p) => [p.token.kind, p.units])).toEqual([['listed', 1_000_000_000n]]);
+  });
+
+  it('review L3 of PR 270: an allowance on a token the user holds none of, before or after, is marked empty; one held, or whose balance can\'t be read, is not', async () => {
+    const grant = (over: Partial<World>) => run(pair(okWith([approvalLog(UNLISTED, USER, SPENDER, MAX)], { perms: perms([[permKey('allowance', UNLISTED, SPENDER), [0n], [MAX]]]), ...over })));
+    expect(viewOf(await grant({})).permissions.map((p) => p.emptyBalance)).toEqual([true]);
+    expect(viewOf(await grant({ before: { native: 10n ** 18n, [LISTED_USDC]: 50_000_000n, [UNLISTED]: 7n } })).permissions.map((p) => p.emptyBalance)).toEqual([false]);
+    expect(viewOf(await grant({ unreadable: new Set([UNLISTED]) })).permissions.map((p) => p.emptyBalance)).toEqual([false]);
+    // A listed token the user holds (50 USDC here): not empty (and the window keeps every listed one in view anyway).
+    const listed = await run(pair(okWith([approvalLog(LISTED_USDC, USER, SPENDER, MAX)], { perms: perms([[permKey('allowance', LISTED_USDC, SPENDER), [0n], [MAX]]]) })));
+    expect(viewOf(listed).permissions.map((p) => [p.token.kind, p.emptyBalance])).toEqual([['listed', false]]);
+  });
+
+  it('M1: a contract that logs a grant its own view hides (Approval MAX, allowance 0; ApprovalForAll true, operator false): partial, amber, never "nothing found"', async () => {
+    for (const w of [
+      okWith([approvalLog(UNLISTED, USER, SPENDER, MAX)], { perms: perms([[permKey('allowance', UNLISTED, SPENDER), [0n], [0n]]]) }),
+      okWith([operatorLog(COLLECTION, USER, SPENDER)], { perms: perms([[permKey('operator', COLLECTION, SPENDER), [0n], [0n]]]) }),
+    ]) {
+      const r = await run(pair(w));
+      expect(r.kind).toBe('partial');
+      const v = viewOf(r);
+      expect(v.permissions).toEqual([]);
+      expect(v.lines).toEqual([{ level: 'warning', code: 'not_measured' }]);
+    }
+  });
+
+  it('M1: a Permit2 approve with expiry 0 is stored with the block\'s time: complete; a different expiry read: partial', async () => {
+    const at = 1_700_000_000n + 1000n * 2n + 2n; // the base block's time plus Base Sepolia's 2 s
+    const ok = await run(pair(okWith([permit2Log(USER, LISTED_USDC, SPENDER, 500n, 0n)], { perms: perms([[permKey('permit2', LISTED_USDC, SPENDER), [0n, 0n, 0n], [500n, at, 0n]]]) })));
+    expect(ok.kind).toBe('ok');
+    const off = await run(pair(okWith([permit2Log(USER, LISTED_USDC, SPENDER, 500n, 0n)], { perms: perms([[permKey('permit2', LISTED_USDC, SPENDER), [0n, 0n, 0n], [500n, at + 1n, 0n]]]) })));
+    expect(off.kind).toBe('partial');
   });
 
   it('an allowance that can\'t be read: left out, the run partial (never "nothing found")', async () => {
@@ -156,7 +220,7 @@ describe('the run reads the permissions its logs name', () => {
     const r = await run(pair(w));
     expect(r.kind).toBe('ok');
     if (r.kind === 'ok') expect(r.permissions).toEqual([{ kind: 'permit2_allowance', token: USDC_CS, spender: SPENDER_CS, before: { amount: 0n, expiration: 0n }, after: { amount: MAX160, expiration: 2_000_000_000n } }]);
-    expect(viewOf(r).permissions).toEqual([{ basis: 'estimate', complete: true, direction: 'allow', chain: 'evm', via: 'permit2', token: { kind: 'listed', symbol: 'USDC', id: USDC_CS, decimals: 6 }, spender: SPENDER_CS, units: null }]);
+    expect(viewOf(r).permissions).toEqual([{ basis: 'estimate', complete: true, direction: 'allow', chain: 'evm', via: 'permit2', token: { kind: 'listed', symbol: 'USDC', id: USDC_CS, decimals: 6 }, spender: SPENDER_CS, units: null, expiration: 2_000_000_000n, emptyBalance: false }]);
   });
 
   it('Permit2\'s answer out of its types\' range (an amount over 160 bits, an expiration over 48): unread, partial', async () => {
@@ -175,7 +239,7 @@ describe('the run reads the permissions its logs name', () => {
 
   it('an operator switched on for a collection: a "You allow" row for every item; one already on: none (complete, nothing found)', async () => {
     const on = await run(pair(okWith([operatorLog(COLLECTION, USER, SPENDER)], { perms: perms([[permKey('operator', COLLECTION, SPENDER), [0n], [1n]]]) })));
-    expect(viewOf(on).permissions).toEqual([{ basis: 'estimate', complete: true, direction: 'allow', chain: 'evm', via: 'collection', token: { kind: 'collection', id: '0x5555555555555555555555555555555555555555' }, spender: SPENDER_CS, units: null }]);
+    expect(viewOf(on).permissions).toEqual([{ basis: 'estimate', complete: true, direction: 'allow', chain: 'evm', via: 'collection', token: { kind: 'collection', id: '0x5555555555555555555555555555555555555555' }, spender: SPENDER_CS, units: null, expiration: null, emptyBalance: false }]);
     const already = await run(pair(okWith([operatorLog(COLLECTION, USER, SPENDER)], { perms: perms([[permKey('operator', COLLECTION, SPENDER), [1n], [1n]]]) })));
     expect(viewOf(already).permissions).toEqual([]);
     expect(viewOf(already).lines).toEqual([{ level: 'muted', code: 'nothing_found' }]);

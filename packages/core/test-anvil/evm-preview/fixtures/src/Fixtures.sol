@@ -337,9 +337,9 @@ contract OzV4Token is PlainToken {
     }
 }
 
-/// D976 phase 3, the documented gap: logs an Approval but its `allowance` view always says 0 (the grant is kept
-/// elsewhere). The engine reads the contract's own view, so it sees no change: a contract that lies about its own state
-/// can't be caught by reading it.
+/// D976 phase 3: logs an Approval but its `allowance` view always says 0 (the grant is kept elsewhere). Reading the
+/// contract's own view can't catch a contract that lies about its state, but its log disagrees with the read (M1 of
+/// PR 270's review), so the run stays partial: never "nothing found".
 contract HidingApprover {
     mapping(address => mapping(address => uint256)) internal hidden;
 

@@ -497,11 +497,14 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
       expect(v.permissions.map((x) => [x.via, lc(x.spender), x.units])).toEqual([['token', lc(OTHER), null]]);
     });
 
-    it('the documented gap: a contract whose own allowance view hides the grant shows no row (complete, nothing found); the window\'s red line stays', async () => {
+    it('M1 of PR 270\'s review: a contract that logs a grant its own allowance view hides: partial, amber, never "nothing found"; the window\'s red line stays', async () => {
       const tx = await chain.tx(HIDING, data('HidingApprover', 'allowQuietly', [OTHER]));
       const run = await preview(tx);
-      expect(run.kind).toBe('ok');
-      expect(view(tx, run).lines).toEqual([{ level: 'muted', code: 'nothing_found' }]);
+      // The read (0 before and after) disagrees with the log (no limit): the log keeps the run partial.
+      expect(run.kind).toBe('partial');
+      const v = view(tx, run);
+      expect(v.permissions).toEqual([]);
+      expect(v.lines).toEqual([{ level: 'warning', code: 'not_measured' }]);
       expect(summarizeApproval(decodedByTheDecoder(tx), { address: USER }).warnings.some((w) => w.level === 'danger')).toBe(true);
     });
   });

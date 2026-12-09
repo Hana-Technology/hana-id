@@ -16,7 +16,7 @@ import { startApprovePage } from '../../src/auth/approve-page.ts';
 import { dom } from '../../src/auth/dom.ts';
 import { authPageMetaCsp, connectSources, demoBalanceBuild, previewOrigins } from '../../src/auth/pages.ts';
 import { renderApproval } from '../../src/auth/render-approval.ts';
-import { PREVIEW_TEXT, previewSlot } from '../../src/auth/preview/render-preview.ts';
+import { PREVIEW_TEXT, previewSlot, splitPermissions } from '../../src/auth/preview/render-preview.ts';
 import { PREVIEW_TIMEOUT_MS, RECHECK_AFTER_MS, RECHECK_TIMEOUT_MS, recheckVerdict, windowPreview, windowPreviewSource } from '../../src/auth/preview/window-preview.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, flush, pageText, remoteWindow, resetDom } from './helpers.ts';
@@ -86,6 +86,7 @@ const SWAP = ok([
 const NOTHING = ok([]);
 // ---- D976 phase 3: permissions the run reads (the engine's ids are lowercase) ----
 const MAX = 2n ** 256n - 1n;
+const MAX160 = 2n ** 160n - 1n;
 const COLLECTION = '0x5555555555555555555555555555555555555555';
 const SPENDER_LC = SPENDER.toLowerCase();
 const allowUsdc = (after: bigint, before = 0n): PermissionChange => ({ kind: 'erc20_allowance', token: USDC, spender: SPENDER_LC, before, after });
@@ -375,17 +376,17 @@ describe('switched on: the slot’s states', () => {
     const card = document.querySelector<HTMLElement>('.preview-card')!;
     const allow = card.querySelector('.group.allow')!;
     expect(allow.querySelector('h4.group-title')?.textContent).toBe('You allow');
-    // After what leaves and arrives.
+    // After what leaves (review L3 of PR 270: before what arrives).
     expect(card.querySelector('.group.out')!.compareDocumentPosition(allow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const rows = [...allow.querySelectorAll('.preview-row.allow')];
     expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual([
       'Estimate: You allow no limit on USDC',
-      'Estimate: You allow up to 5,000 units of an unlisted token through Permit2',
+      'Estimate: You allow up to 5,000 units of an unlisted token through a shared permission service (Permit2)',
       'Estimate: You allow all your collectibles',
     ]);
     expect(rows.map((r) => r.querySelector('.amt')?.textContent)).toEqual(['No limitall of it, now or later', 'up to5,000 units', 'No limitall of them, now or later']);
     expect(rows[0]?.textContent).toContain('Real USDC (on Journear’s list)');
-    expect(rows[1]?.querySelector('.preview-via')?.textContent).toBe('Through Permit2');
+    expect(rows[1]?.querySelector('.preview-via')?.textContent).toBe('Through a shared permission service (Permit2)');
     expect(rows[1]?.textContent).toContain('Not on Journear’s list');
     // The rows under them: who may spend (or take) it, the unlisted token's and the collection's contracts.
     const kv = [...allow.querySelectorAll('dl.preview-allow-id')].map((dl) => dl.querySelector('dt')?.textContent);
@@ -446,6 +447,52 @@ describe('switched on: the slot’s states', () => {
     watch(document.querySelector('.request')!);
   });
 
+  it('review L3 of PR 270: allowances on unlisted tokens the user doesn’t have: 2 in view, then a count; every one past them in the folded details; the rest always in view; “You allow” before “You get”', async () => {
+    const junk = Array.from({ length: 6 }, (_, i) => `0x7a3e${(i + 1).toString(16).padStart(36, '0')}`);
+    // The user holds none of the junk tokens (their balances read: 0 before and after), some of UNLISTED_TOKEN.
+    const base = ok([[USDC, -25_000_000n], [UNLISTED_TOKEN, 9n]], 'ok', [
+      ...junk.map((t): PermissionChange => ({ kind: 'erc20_allowance', token: t, spender: SPENDER_LC, before: 0n, after: MAX })),
+      allowUsdc(MAX),
+      { kind: 'erc20_allowance', token: UNLISTED_TOKEN, spender: SPENDER_LC, before: 0n, after: MAX },
+      OPERATOR,
+    ]) as Extract<PreviewRun, { kind: 'ok' }>;
+    const withJunk: PreviewRun = { ...base, deltas: [...base.deltas, ...junk.map((t) => ({ asset: { kind: 'erc20' as const, token: t }, before: 0n, after: 0n }))] };
+    start(PREVIEW_ENV, scripted(withJunk));
+    send(evmRequest());
+    await flush();
+    const card = document.querySelector<HTMLElement>('.preview-slot .preview-card')!;
+    const groups = [...card.querySelectorAll(':scope > .group')].map((g) => g.querySelector('h4')?.textContent);
+    expect(groups).toEqual(['You send', 'You allow', 'You get']);
+    const inView = [...card.querySelectorAll('.preview-row.allow')].map((r) => r.getAttribute('aria-label'));
+    // USDC (listed), UNLISTED_TOKEN (held), the collection; and the first 2 junk allowances.
+    expect(inView).toHaveLength(5);
+    expect(inView).toContain('Estimate: You allow no limit on USDC');
+    expect(inView).toContain('Estimate: You allow all your collectibles');
+    expect(card.querySelector('.group.allow .preview-more-line')?.textContent).toBe('And 4 more for tokens you don’t have, under “More details”.');
+    // The 2 junk allowances in view carry no address rows, only a pointer for screen readers; the others keep theirs.
+    const pointers = [...card.querySelectorAll('.preview-row.allow .preview-pointer')].map((p) => p.textContent);
+    expect(pointers).toEqual([' Its token and who can spend it are under “More details”.', ' Its token and who can spend it are under “More details”.']);
+    expect([...card.querySelectorAll('dl.preview-allow-id dt')].map((x) => x.textContent)).toEqual(['Who can spend it', 'Token', 'Who can spend it', 'Collection', 'Who can take them']);
+    // Every junk allowance (the 2 in view too) in the folded details, each with its token and who can spend it.
+    const folded = document.querySelector('details .preview-fold section.preview-more-allowed')!;
+    expect(folded.querySelector('.preview-title')?.textContent).toBe('Test run: allowed on tokens you don’t have');
+    expect(folded.querySelector('.preview-tag')?.textContent).toBe('Estimate');
+    expect(folded.querySelectorAll('.preview-row.allow')).toHaveLength(6);
+    expect(folded.querySelectorAll('dl.preview-allow-id')).toHaveLength(12);
+    // Each junk token's contract written out whole once on the window; the spender too.
+    for (const id of [...junk, SPENDER]) expect([...document.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id.toLowerCase()), id).toHaveLength(1);
+    watch(document.querySelector('.request')!);
+  });
+
+  it('nit of PR 270’s review: an arriving unlisted token also allowed in the card: its pointer says “above”, and no folded card repeats it', async () => {
+    start(PREVIEW_ENV, scripted(ok([[USDC, -1_000_000n], [UNLISTED_TOKEN, 5n]], 'ok', [{ kind: 'erc20_allowance', token: UNLISTED_TOKEN, spender: SPENDER_LC, before: 0n, after: MAX }])));
+    send(evmRequest());
+    await flush();
+    expect(document.querySelector('.preview-slot .preview-row.in .preview-pointer')?.textContent).toBe(' Its address is written out above.');
+    expect([...document.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === UNLISTED_TOKEN)).toHaveLength(1);
+    expect(document.querySelector('.preview-fold .preview-more')).toBeNull();
+  });
+
   it('window D: would fail: the amber line, no rows, and the contract’s own words only in the fold', async () => {
     start(PREVIEW_ENV, scripted(RUNS.reverted as PreviewRun));
     send(evmRequest());
@@ -462,7 +509,8 @@ describe('switched on: the slot’s states', () => {
 
   it('would fail, short of funds: says the coin; disagree and too many: amber, no rows; the app named or “this app”', async () => {
     const cases: [PreviewRun, string, string][] = [
-      [RUNS.funds as PreviewRun, 'would-fail-funds', 'This would fail if sent now. Your account doesn’t have enough ETH for it and its fee.'],
+      // Review L1 of PR 270: not harmless (an app holding the signed transaction can send it later).
+      [RUNS.funds as PreviewRun, 'would-fail-funds', 'This would fail if sent now. Your account doesn’t have enough ETH for it and its fee. It could still go through later, so approve only if you expected this from this app.'],
       [RUNS.disagree as PreviewRun, 'disagree', 'Journear’s two test runs didn’t agree. No estimate is shown. Approve only if you expected this from this app.'],
       [RUNS.tooMany as PreviewRun, 'too-many', 'The test run involved more tokens than Journear can list. No estimate is shown.'],
     ];
@@ -809,6 +857,17 @@ describe('switched on: Approve’s re-check (decision 5 of D976, R9)', () => {
     expect(recheckVerdict(v(allowing(allowUsdc(100n))), v(allowing(allowUsdc(99n))))).toBe('same');
     expect(recheckVerdict(v(allowing(allowUsdc(MAX))), v(allowing(allowUsdc(100n))))).toBe('same');
     expect(recheckVerdict(v(ALLOW), v(allowing()))).toBe('same');
+    // Review L2 of PR 270: Permit2's expiry (not shown) lasting longer at the same or a larger amount is worse; at a
+    // smaller amount, or ending sooner, it is not.
+    const p2 = (amount: bigint, expiration: bigint): PermissionChange => ({ ...PERMIT2_UNLISTED, after: { amount, expiration } } as PermissionChange);
+    const HOUR = 1_800_003_600n;
+    const YEAR_2100 = 4_102_444_800n;
+    expect(recheckVerdict(v(allowing(p2(100n, HOUR))), v(allowing(p2(100n, YEAR_2100))))).toBe('worse');
+    expect(recheckVerdict(v(allowing(p2(100n, HOUR))), v(allowing(p2(200n, YEAR_2100))))).toBe('worse');
+    expect(recheckVerdict(v(allowing(p2(100n, HOUR))), v(allowing(p2(99n, YEAR_2100))))).toBe('same');
+    expect(recheckVerdict(v(allowing(p2(100n, YEAR_2100))), v(allowing(p2(100n, HOUR))))).toBe('same');
+    expect(recheckVerdict(v(allowing(p2(100n, HOUR))), v(allowing(p2(100n, HOUR))))).toBe('same');
+    expect(recheckVerdict(v(allowing(p2(MAX160, HOUR))), v(allowing(p2(MAX160, YEAR_2100))))).toBe('worse');
   });
 
   it('phase 3: later, a larger permission: no answer, the new result with the “changed” line first', async () => {
@@ -921,8 +980,9 @@ describe('the safety rules over every fixture × every outcome', () => {
         }
         // Phase 3: every permission is a row in view, and each spender, unlisted token and collection it names is written
         // out whole once on the window.
-        expect(s.querySelectorAll('.preview-row.allow').length, `${name} × ${o}`).toBe(view.permissions.length);
-        expect(fold.querySelectorAll('.preview-row.allow').length).toBe(0);
+        const allowed = splitPermissions(view.permissions);
+        expect(s.querySelectorAll('.preview-row.allow').length, `${name} × ${o}`).toBe(allowed.inView.length);
+        expect(fold.querySelectorAll('.preview-row.allow').length).toBe(allowed.folded.length);
         for (const p of view.permissions)
           for (const id of [p.spender, ...(p.token.kind === 'listed' ? [] : [p.token.id])]) {
             const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id.toLowerCase());

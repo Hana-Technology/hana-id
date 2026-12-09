@@ -32,7 +32,7 @@ import { PINNED_UNLIMITED_WHOLE, PRACTICALLY_UNLIMITED, type ApprovalSummary } f
 import { KNOWN_TOKENS, type KnownTokenList, knownToken } from '../known-tokens.ts';
 import { evmChainInfo } from '../networks.ts';
 import { isPreviewChain } from './limits.ts';
-import type { PermissionChange, PreviewFailWhy, PreviewRun } from './types.ts';
+import type { AssetDelta, PermissionChange, PreviewFailWhy, PreviewRun } from './types.ts';
 
 /** The coin's decimals on every EVM chain. */
 const NATIVE_DECIMALS = 18;
@@ -72,6 +72,17 @@ export interface EstimatedPermission {
   readonly spender: string;
   /** Up to how much, in the token's smallest units (above zero); null: no practical limit, and always for a collection. */
   readonly units: bigint | null;
+  /**
+   * Permit2's: until when it can be used, seconds since 1970 (not shown; Approve's re-check compares it: review L2 of
+   * PR 270). null for the others.
+   */
+  readonly expiration: bigint | null;
+  /**
+   * A token's own allowance on a token the user held none of, before or after (its balance read and 0 both times): the
+   * kind an attacker can spray on worthless tokens, which the window may fold away past a few (review L3 of PR 270).
+   * False when the balance wasn't read, and for Permit2 and collections.
+   */
+  readonly emptyBalance: boolean;
 }
 
 /** A permission of a complete run. */
@@ -208,8 +219,8 @@ const noLimit = (units: bigint, decimals: number | null): boolean => units >= PR
  * was; a Permit2 allowance now above what it was or lasting longer (and above zero); a collection operator switched
  * on. One made smaller, ended or unchanged gives nothing new.
  */
-function permissionRow(p: PermissionChange, chainId: number, complete: boolean, list: KnownTokenList): EstimatedPermission | null {
-  const base = { basis: 'estimate', complete, direction: 'allow', chain: 'evm' } as const;
+function permissionRow(p: PermissionChange, chainId: number, complete: boolean, list: KnownTokenList, deltas: readonly AssetDelta[]): EstimatedPermission | null {
+  const base = { basis: 'estimate', complete, direction: 'allow', chain: 'evm', expiration: null, emptyBalance: false } as const;
   if (p.kind === 'operator') {
     return !p.before && p.after ? { ...base, via: 'collection', token: { kind: 'collection', id: p.collection }, spender: p.operator, units: null } : null;
   }
@@ -217,10 +228,12 @@ function permissionRow(p: PermissionChange, chainId: number, complete: boolean, 
   const token: EstimatedPermission['token'] = entry && entry.kind === 'token' ? { kind: 'listed', symbol: entry.symbol, id: p.token, decimals: entry.decimals } : { kind: 'unlisted', id: p.token };
   const decimals = token.kind === 'listed' ? token.decimals : null;
   if (p.kind === 'erc20_allowance') {
-    return p.after > p.before ? { ...base, via: 'token', token, spender: p.spender, units: noLimit(p.after, decimals) ? null : p.after } : null;
+    const held = deltas.find((d) => d.asset.kind === 'erc20' && d.asset.token.toLowerCase() === p.token.toLowerCase());
+    const emptyBalance = held !== undefined && held.before === 0n && held.after === 0n;
+    return p.after > p.before ? { ...base, emptyBalance, via: 'token', token, spender: p.spender, units: noLimit(p.after, decimals) ? null : p.after } : null;
   }
   const more = p.after.amount > p.before.amount || p.after.expiration > p.before.expiration;
-  return p.after.amount > 0n && more ? { ...base, via: 'permit2', token, spender: p.spender, units: noLimit(p.after.amount, decimals) ? null : p.after.amount } : null;
+  return p.after.amount > 0n && more ? { ...base, expiration: p.after.expiration, via: 'permit2', token, spender: p.spender, units: noLimit(p.after.amount, decimals) ? null : p.after.amount } : null;
 }
 
 const failCode = (why: PreviewFailWhy): PreviewLineCode => (why === 'insufficient_funds' ? 'would_fail_funds' : 'would_fail');
@@ -258,7 +271,7 @@ export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, 
   const row = (change: bigint, token: EstimatedMovement['token']) => {
     if (change !== 0n) rows.push({ basis: 'estimate', complete, direction: change < 0n ? 'out' : 'in', chain: 'evm', token, units: change < 0n ? -change : change });
   };
-  const permissions = run.permissions.map((p) => permissionRow(p, chainId, complete, list)).filter((p): p is EstimatedPermission => p !== null);
+  const permissions = run.permissions.map((p) => permissionRow(p, chainId, complete, list, run.deltas)).filter((p): p is EstimatedPermission => p !== null);
   // Tokens (listed, then unlisted), then collections; by contract, then by who may take it.
   const pRank = (p: EstimatedPermission) => (p.token.kind === 'listed' ? 0 : p.token.kind === 'unlisted' ? 1 : 2);
   const pKey = (p: EstimatedPermission) => `${p.token.id.toLowerCase()}:${p.via}:${p.spender.toLowerCase()}`;

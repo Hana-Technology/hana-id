@@ -68,8 +68,20 @@ export const PREVIEW_TEXT = Object.freeze({
   token: 'Token',
   /** D976 phase 3: the row under a collection permission: the collection's contract. */
   collection: 'Collection',
-  /** D976 phase 3: under a permission given through Permit2 (the exact card's "through Permit2"). */
-  viaPermit2: 'Through Permit2',
+  /**
+   * D976 phase 3: under a permission given through Permit2 (the exact card's "through Permit2"), said plainly first
+   * (review of PR 270: the name alone is jargon), the name after it so it can be looked up.
+   */
+  viaPermit2: 'Through a shared permission service (Permit2)',
+  /**
+   * Review L3 of PR 270: after the permissions in view, when allowances on tokens the user doesn't have were folded
+   * away past the first few: they are in the folded details.
+   */
+  moreAllowed: (n: number) => `And ${n} more for tokens you don’t have, under “${DETAILS_LABELS.show}”.`,
+  /** The heading of the folded details' card for those permissions (all of them, with their addresses). */
+  moreAllowedTitle: 'Test run: allowed on tokens you don’t have',
+  /** For screen readers, on such a permission's row in view: where its addresses are written out. */
+  allowIn: `Its token and who can spend it are under “${DETAILS_LABELS.show}”.`,
   /** The folded details: the failing contract's own words. */
   reason: 'Why it would fail, in the program’s own words:',
   /** The warning lines, by code. */
@@ -78,7 +90,11 @@ export const PREVIEW_TEXT = Object.freeze({
     /** D976 phase 3: a permission the test run gives, beside a "maybe more" card (which names none). */
     more_allowed: { lead: 'The test run shows this also lets someone take your tokens or collectibles, which this request doesn’t say.', rest: 'If you’re not sure, reject it.' },
     would_fail: { lead: 'This would fail if sent now.', rest: (app: Child) => ['You may still pay the network fee. Approve only if you expected this from ', app, '.'] },
-    would_fail_funds: { lead: 'This would fail if sent now.', rest: (symbol: string) => [`Your account doesn’t have enough ${symbol} for it and its fee.`] },
+    // Review L1 of PR 270: not harmless: an app holding the signed transaction can send it once the account has funds.
+    would_fail_funds: {
+      lead: 'This would fail if sent now.',
+      rest: (symbol: string, app: Child) => [`Your account doesn’t have enough ${symbol} for it and its fee. It could still go through later, so approve only if you expected this from `, app, '.'],
+    },
     disagree: { lead: `${BRAND.company}’s two test runs didn’t agree.`, rest: (app: Child) => ['No estimate is shown. Approve only if you expected this from ', app, '.'] },
     too_many: { lead: `The test run involved more tokens than ${BRAND.company} can list.`, rest: 'No estimate is shown.' },
     not_measured: { lead: 'This test run may not show everything.', rest: `It may miss other changes, such as a permission or a collectible, that ${BRAND.company} can’t list.` },
@@ -108,6 +124,28 @@ export interface PreviewSlot {
 
 /** Inflows shown in the card itself (every inflow is also in the folded details' card; every outflow is always in view). */
 export const IN_VIEW_INFLOWS = 2;
+
+/**
+ * Allowances on unlisted tokens the user holds none of shown in the card itself when there are more of them (review
+ * L3 of PR 270): then those in view carry no address rows (as inflows: a pointer for screen readers), and every one
+ * of them is listed again, with its token's contract and who can spend it, in the folded details' own card. Every
+ * other permission (a listed token, a token the user holds or whose balance wasn't read, Permit2, a collection) is
+ * always in view with its rows.
+ */
+export const IN_VIEW_EMPTY_ALLOWANCES = 2;
+
+/** Whether a permission is the kind folded away past IN_VIEW_EMPTY_ALLOWANCES: a token's own, unlisted, held by no one here. */
+const foldable = (p: EstimatedPermission): boolean => p.via === 'token' && p.token.kind === 'unlisted' && p.emptyBalance;
+
+/**
+ * The permissions in view (in the view's order), those folded away, and, when any is folded away, every foldable one
+ * (`folded`: listed again in the folded details; those in view then carry no address rows).
+ */
+export function splitPermissions(ps: readonly EstimatedPermission[]): { inView: EstimatedPermission[]; rest: EstimatedPermission[]; folded: EstimatedPermission[] } {
+  const all = ps.filter(foldable);
+  const rest = all.slice(IN_VIEW_EMPTY_ALLOWANCES);
+  return { inView: ps.filter((p) => !rest.includes(p)), rest, folded: rest.length > 0 ? all : [] };
+}
 
 /** One status line in the slot (role=status, quiet). */
 const statusLine = (d: Dom, cls: string, text: string): HTMLElement => d.h('p', { class: `preview-status muted ${cls}`, attrs: { role: 'status' } }, text);
@@ -159,7 +197,7 @@ const allowWho = (p: EstimatedPermission): string => (p.token.kind === 'collecti
  * One permission's row, in the exact card's look for "You allow": the disc, the token (or "All your collectibles"), and
  * "up to" an amount or "No limit" with "all of it, now or later" ("all of them" for a collection's items).
  */
-function allowRow(d: Dom, p: EstimatedPermission): HTMLElement {
+function allowRow(d: Dom, p: EstimatedPermission, pointer: string | null = null): HTMLElement {
   const t = p.token;
   const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collection' ? MOVE_TEXT.allCollectibles : t.symbol;
   const letter = t.kind === 'unlisted' ? '?' : t.kind === 'collection' ? '#' : t.symbol.charAt(0).toUpperCase();
@@ -176,7 +214,7 @@ function allowRow(d: Dom, p: EstimatedPermission): HTMLElement {
     'div',
     { class: `move preview-row allow${limited !== null && limited.main.length > 16 ? ' stack' : ''}`, attrs: { role: 'group', 'aria-label': estimateAllowName(p) } },
     d.h('span', { class: `tok ${t.kind === 'collection' ? 'collectible' : t.kind}`, attrs: { 'aria-hidden': 'true' } }, letter),
-    d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), ...subs),
+    d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), ...subs, pointer ? d.h('span', { class: 'sr-only preview-pointer' }, ` ${pointer}`) : null),
     amount,
   );
 }
@@ -253,7 +291,7 @@ function lineEl(d: Dom, code: Exclude<PreviewLineCode, 'loading' | 'unavailable'
       case 'would_fail':
         return { lead: T.would_fail.lead, rest: T.would_fail.rest(app) };
       case 'would_fail_funds':
-        return { lead: T.would_fail_funds.lead, rest: T.would_fail_funds.rest(ctx.nativeSymbol) };
+        return { lead: T.would_fail_funds.lead, rest: T.would_fail_funds.rest(ctx.nativeSymbol, app) };
       case 'disagree':
         return { lead: T.disagree.lead, rest: T.disagree.rest(app) };
       case 'too_many':
@@ -276,18 +314,27 @@ function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotConte
   ];
   const quiet = lines.some((l) => l.code === 'nothing_found') && view.complete && view.rows.length === 0 && view.permissions.length === 0 ? d.h('p', { class: 'preview-nothing muted' }, PREVIEW_TEXT.nothingFound) : null;
   const { inView, rest } = splitInflows(view.rows);
-  // Addresses this card has written out whole so far (D859: once on the window).
+  // Addresses this card has written out whole so far (D859: once on the window), in the order the groups are built:
+  // what leaves, what it allows (review L3 of PR 270: before what arrives), what arrives.
   const written = new Set<string>();
-  const groups = (['out', 'in'] as const).flatMap((dir) => {
-    const ms = inView.filter((m) => m.direction === dir);
-    if (ms.length === 0) return [];
-    const more = dir === 'in' && rest.length > 0 ? d.h('p', { class: 'preview-more-line muted' }, PREVIEW_TEXT.moreArriving(rest.length)) : null;
-    // Outflows: each unlisted one with its contract. Inflows: no contract rows here, only a pointer to where it is.
-    const shown = dir === 'out' ? rowsWithTokens(d, ms, slot, written) : ms.map((m) => estimateRow(d, m, m.token.kind === 'unlisted' ? PREVIEW_TEXT.addressIn(wholeElsewhere(m.token.id, slot, fold)?.where ?? 'fold') : null));
-    return [d.h('div', { class: `group ${dir}` }, d.h('h4', { class: 'group-title' }, MOVE_TEXT[dir]), ...shown, more)];
-  });
-  // "You allow" (phase 3): every permission in view, each with its contract and who may take it.
-  if (view.permissions.length > 0) groups.push(d.h('div', { class: 'group allow' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.allow), ...allowRows(d, view.permissions, slot, written)));
+  const group = (dir: 'out' | 'in', shown: (HTMLElement | null)[], more: HTMLElement | null) => d.h('div', { class: `group ${dir}` }, d.h('h4', { class: 'group-title' }, MOVE_TEXT[dir]), ...shown, more);
+  const outs = inView.filter((m) => m.direction === 'out');
+  const groups: HTMLElement[] = [];
+  // Outflows: each unlisted one with its contract.
+  if (outs.length > 0) groups.push(group('out', rowsWithTokens(d, outs, slot, written), null));
+  // "You allow" (phase 3): each permission in view with its contract and who may take it; allowances on unlisted
+  // tokens the user doesn't have past the first few are counted here and listed in the folded details.
+  const allowed = splitPermissions(view.permissions);
+  if (allowed.inView.length > 0) {
+    const more = allowed.rest.length > 0 ? d.h('p', { class: 'preview-more-line muted' }, PREVIEW_TEXT.moreAllowed(allowed.rest.length)) : null;
+    const shown = allowed.inView.flatMap((p) => (allowed.folded.includes(p) ? [allowRow(d, p, PREVIEW_TEXT.allowIn)] : allowRows(d, [p], slot, written)));
+    groups.push(d.h('div', { class: 'group allow' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.allow), ...shown, more));
+  }
+  // Inflows: no contract rows here, only a pointer to where each unlisted one's is (above in this card, when a row
+  // before it already has it whole).
+  const ins = inView.filter((m) => m.direction === 'in');
+  const pointer = (id: string): Parameters<typeof PREVIEW_TEXT.addressIn>[0] => (written.has(id.toLowerCase()) ? 'above' : (wholeElsewhere(id, slot, fold)?.where ?? 'fold'));
+  if (ins.length > 0) groups.push(group('in', ins.map((m) => estimateRow(d, m, m.token.kind === 'unlisted' ? PREVIEW_TEXT.addressIn(pointer(m.token.id)) : null)), rest.length > 0 ? d.h('p', { class: 'preview-more-line muted' }, PREVIEW_TEXT.moreArriving(rest.length)) : null));
   return d.h(
     'section',
     { class: 'preview-card', attrs: { 'data-basis': 'estimate', 'data-complete': String(view.complete), 'aria-label': `${PREVIEW_TEXT.title} (${PREVIEW_TEXT.tag.toLowerCase()})` } },
@@ -333,6 +380,20 @@ function moreCard(d: Dom, ins: readonly EstimatedMovement[], fold: HTMLElement):
   );
 }
 
+/** The folded details' card for the permissions folded away (review L3 of PR 270), each with its contract and who may take it. */
+function moreAllowedCard(d: Dom, ps: readonly EstimatedPermission[], fold: HTMLElement): HTMLElement {
+  return d.h(
+    'section',
+    { class: 'preview-card preview-more preview-more-allowed', attrs: { 'data-basis': 'estimate', 'aria-label': `${PREVIEW_TEXT.moreAllowedTitle} (${PREVIEW_TEXT.tag.toLowerCase()})` } },
+    cardHead(d, PREVIEW_TEXT.moreAllowedTitle),
+    d.h('p', { class: 'preview-intro muted' }, PREVIEW_TEXT.intro),
+    d.h('div', { class: 'group allow' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.allow), ...allowRows(d, ps, fold, new Set())),
+  );
+}
+
+/** Whether `id` is written out whole inside `el`. */
+const wholeIn = (el: HTMLElement, id: string): boolean => [...el.querySelectorAll('dl.id-rows dd code.id-full')].some((c) => (c.textContent ?? '').toLowerCase() === id.toLowerCase());
+
 /** Whether a view is only the quiet "couldn't try this out" line. */
 export const isUnavailableView = (view: PreviewView): boolean => view.rows.length === 0 && view.lines.length === 1 && view.lines[0]?.code === 'unavailable';
 
@@ -363,7 +424,10 @@ export function previewSlot(d: Dom, ctx: PreviewSlotContext): PreviewSlot {
       // out nowhere else on the window.
       const { inView, rest } = splitInflows(view.rows);
       const ins = [...inView.filter((m) => m.direction === 'in'), ...rest];
-      if (rest.length > 0 || ins.some((m) => m.token.kind === 'unlisted' && !wholeElsewhere(m.token.id, el, fold))) fold.append(moreCard(d, ins, fold));
+      if (rest.length > 0 || ins.some((m) => m.token.kind === 'unlisted' && !wholeElsewhere(m.token.id, el, fold) && !wholeIn(el, m.token.id))) fold.append(moreCard(d, ins, fold));
+      // The permissions folded away (review L3 of PR 270).
+      const allowed = splitPermissions(view.permissions);
+      if (allowed.folded.length > 0) fold.append(moreAllowedCard(d, allowed.folded, fold));
     },
   };
 }

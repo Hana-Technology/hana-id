@@ -82,7 +82,8 @@ const permissionKey = (p: PreviewView['permissions'][number]): string => `${p.vi
  *     one bad provider can then cost an extra press, never an unsafe answer); a red or amber line it didn't have; a
  *     token leaving that wasn't, or more of one; a token arriving that no longer does, or less of one (review M1 of PR
  *     265: a "You get" card must not be approved after what it promised went away); a permission given that wasn't, or
- *     a larger one (D976 phase 3; no limit is the largest);
+ *     a larger one (D976 phase 3; no limit is the largest), or a Permit2 one lasting longer at the same or a larger
+ *     amount (review L2 of PR 270);
  *   - 'same': not worse (the same, fewer or smaller outflows, more or larger inflows): the press goes through, with the
  *     fresh result on show.
  */
@@ -103,13 +104,16 @@ export function recheckVerdict(shown: { run: PreviewRun; view: PreviewView }, ne
     const now = inNow.get(k);
     if (now === undefined || now < was) return 'worse';
   }
-  const allowedBefore = new Map(shown.view.permissions.map((p) => [permissionKey(p), p.units]));
+  const allowedBefore = new Map(shown.view.permissions.map((p) => [permissionKey(p), p]));
   for (const p of next.view.permissions) {
-    const k = permissionKey(p);
-    if (!allowedBefore.has(k)) return 'worse';
-    const was = allowedBefore.get(k);
-    // null: no limit, the most there is.
-    if (was !== null && (p.units === null || p.units > (was as bigint))) return 'worse';
+    const was = allowedBefore.get(permissionKey(p));
+    if (was === undefined) return 'worse';
+    // Units null: no limit, the most there is.
+    const larger = was.units !== null && (p.units === null || p.units > was.units);
+    const sameOrLarger = p.units === null || (was.units !== null && p.units >= was.units);
+    // Permit2's expiry (not shown): later at the same or a larger amount is more time to take it.
+    const later = p.expiration !== null && (was.expiration === null || p.expiration > was.expiration);
+    if (larger || (later && sameOrLarger)) return 'worse';
   }
   return 'same';
 }

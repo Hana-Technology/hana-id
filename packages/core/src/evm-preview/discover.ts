@@ -118,24 +118,89 @@ export function nominatePermissions(logs: readonly SimLog[], user: string): Perm
   return out;
 }
 
+/** What a permission reads after the user's call (measure.ts): an allowance, an operator flag, Permit2's amount and expiry. */
+export type PermissionAfter = bigint | boolean | { readonly amount: bigint; readonly expiration: bigint };
+
+const UINT160 = 1n << 160n;
+const UINT48 = 1n << 48n;
+
+/** A log's data as exactly `n` 32-byte words, or null. */
+function dataWords(log: SimLog, n: number): bigint[] | null {
+  if (!new RegExp(`^0x[0-9a-f]{${64 * n}}$`, 'iu').test(log.data)) return null;
+  return Array.from({ length: n }, (_, i) => BigInt(`0x${log.data.slice(2 + 64 * i, 66 + 64 * i)}`));
+}
+
+/**
+ * What a permission log says the permission now is, or null when its data isn't exactly the event's: an ERC-20
+ * `Approval`'s value (one word); `ApprovalForAll`'s flag (one word, 0 or 1); Permit2's `Approval` (amount, expiry) or
+ * `Permit` (amount, expiry, nonce), the expiry 0 standing for the block's own time, as Permit2 stores it.
+ */
+function loggedValue(log: SimLog, q: PermissionQuery, blockTime: bigint): PermissionAfter | null {
+  if (q.kind === 'allowance') return dataWords(log, 1)?.[0] ?? null;
+  if (q.kind === 'operator') {
+    const v = dataWords(log, 1)?.[0];
+    return v === 0n ? false : v === 1n ? true : null;
+  }
+  const w = dataWords(log, log.topics[0] === PERMIT2_PERMIT_TOPIC ? 3 : 2);
+  if (w === null) return null;
+  const [amount = 0n, expiration = 0n] = w;
+  if (amount >= UINT160 || expiration >= UINT48 || (w[2] ?? 0n) >= UINT48) return null;
+  return { amount, expiration: expiration === 0n ? blockTime : expiration };
+}
+
+/**
+ * Whether what the contract reads after the call agrees with what its last log for that permission says it set (M1 of
+ * PR 270's review): the log is used only to distrust the read, never as an amount. An ERC-20 allowance and an operator:
+ * equal. Permit2 (its own logs only, its known code): the same expiry, and an amount no larger than logged, since its
+ * `transferFrom` spends from an allowance with no log of its own (a router's permit, then the pull).
+ */
+function agrees(logged: PermissionAfter, read: PermissionAfter): boolean {
+  if (typeof logged === 'bigint' || typeof logged === 'boolean') return logged === read;
+  if (typeof read !== 'object') return false;
+  return read.expiration === logged.expiration && read.amount <= logged.amount;
+}
+
+/**
+ * The permissions whose logs the reads account for: read (in `read`, by key), with the last log naming each agreeing
+ * with what was read after the call (`agrees`). A contract that logs a grant its own view doesn't show (or a log whose
+ * data isn't the event's shape) is not covered: the run stays partial.
+ */
+function coveredPermissions(logs: readonly SimLog[], user: string, read: ReadonlyMap<string, PermissionAfter>, blockTime: bigint): Set<string> {
+  const last = new Map<string, { log: SimLog; q: PermissionQuery }>();
+  for (const log of logs) {
+    if (log.address === NATIVE_LOG_ADDRESS) continue;
+    const q = permissionOf(log, user);
+    if (q !== null) last.set(permissionKey(q), { log, q });
+  }
+  const out = new Set<string>();
+  for (const [key, { log, q }] of last) {
+    const now = read.get(key);
+    const said = loggedValue(log, q, blockTime);
+    if (now !== undefined && said !== null && agrees(said, now)) out.add(key);
+  }
+  return out;
+}
+
 /**
  * Whether the user's call logged a change the engine may not have measured: any log that names the user's address in
  * any topic, other than an ERC-20 Transfer (its token is read), the coin's synthetic logs (the coin is always read) and
- * a permission log (permissionOf) whose permission was read (`read`: its key is in it; phase 3). That covers
- * permissions it couldn't read, operators of ERC-777 and ERC-6909, collectibles, ERC-6909 transfers, ownership and
- * roles, and a wrapped coin's Deposit and Withdrawal, without a list of events to keep current. Also a log of a
- * standard event (STANDARD_SHAPES) with another number of topics, whoever it names: it can't be attributed. A change
- * made with no log at all can't be seen here (D976: the known gaps).
+ * a permission log (permissionOf) whose permission was read and agrees with the last such log (`read`: what each
+ * permission read after the call, by key; `blockTime`: the simulated block's timestamp; phase 3). That covers
+ * permissions it couldn't read or whose contract's view disagrees with its own log, operators of ERC-777 and ERC-6909,
+ * collectibles, ERC-6909 transfers, ownership and roles, and a wrapped coin's Deposit and Withdrawal, without a list of
+ * events to keep current. Also a log of a standard event (STANDARD_SHAPES) with another number of topics, whoever it
+ * names: it can't be attributed. A change made with no log at all can't be seen here (D976: the known gaps).
  */
-export function unmeasuredChange(logs: readonly SimLog[], user: string, read: ReadonlySet<string> = new Set()): boolean {
+export function unmeasuredChange(logs: readonly SimLog[], user: string, read: ReadonlyMap<string, PermissionAfter> = new Map(), blockTime = 0n): boolean {
   const me = word(user);
+  const covered = coveredPermissions(logs, user, read, blockTime);
   for (const log of logs) {
     if (log.address === NATIVE_LOG_ADDRESS) continue;
     const shape = STANDARD_SHAPES.find((e) => e.topic === log.topics[0]);
     if (shape && !shape.topics.includes(log.topics.length)) return true;
     if (isErc20Transfer(log) || !namesUser(log, me)) continue;
     const q = permissionOf(log, user);
-    if (q !== null && read.has(permissionKey(q))) continue;
+    if (q !== null && covered.has(permissionKey(q))) continue;
     return true;
   }
   return false;

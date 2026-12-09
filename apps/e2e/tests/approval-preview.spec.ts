@@ -146,8 +146,10 @@ async function shot(popup: Page, name: string): Promise<void> {
   await popup.setViewportSize(POPUP);
   await fontsLoaded(popup);
   // `-v3`: phase 2's screens after PR 265's re-check (2 inflows in view, arriving tokens' addresses in the folded
-  // details), beside the earlier sets. Phase 3's are new (`p3-*`): no suffix.
-  await popup.screenshot({ path: `${SHOTS}/${name}${name.startsWith('p2-') ? '-v3' : ''}.png`, fullPage: true, animations: 'disabled' });
+  // details), beside the earlier sets; `-v4` for the one PR 270's review reworded (short of funds). Phase 3's (`p3-*`):
+  // `-v2`, after PR 270's review.
+  const suffix = name === 'p2-6-would-fail-funds' ? '-v4' : name.startsWith('p2-') ? '-v3' : '-v2';
+  await popup.screenshot({ path: `${SHOTS}/${name}${suffix}.png`, fullPage: true, animations: 'disabled' });
 }
 
 const slot = (popup: Page) => popup.locator('.preview-slot');
@@ -309,7 +311,7 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     // Short of funds.
     const poor = baseWorld(BASE_SEPOLIA, { user: { kind: 'error', code: -32000, message: `insufficient funds for gas * price + value: address ${ME} have 0 want 1` } });
     await scene('p2-6-would-fail-funds', same(poor), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
-      await expect(card(popup).locator('.preview-line.would-fail-funds')).toHaveText('This would fail if sent now. Your account doesn’t have enough ETH for it and its fee.');
+      await expect(card(popup).locator('.preview-line.would-fail-funds')).toHaveText('This would fail if sent now. Your account doesn’t have enough ETH for it and its fee. It could still go through later, so approve only if you expected this from SwapDemo.');
     });
 
     // The two providers disagree.
@@ -388,8 +390,8 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
       perms: new Map([[permKey('permit2', USDC_BASE_SEPOLIA, UNKNOWN), { before: [0n, 0n, 0n], after: [(1n << 160n) - 1n, 1_900_000_000n, 1n] }]]),
     });
     await scene('p3-2-you-allow-permit2', same(permitting), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
-      await expect(popup.getByRole('group', { name: 'Estimate: You allow no limit on USDC through Permit2' })).toBeVisible();
-      await expect(card(popup).locator('.preview-via')).toHaveText('Through Permit2');
+      await expect(popup.getByRole('group', { name: 'Estimate: You allow no limit on USDC through a shared permission service (Permit2)' })).toBeVisible();
+      await expect(card(popup).locator('.preview-via')).toHaveText('Through a shared permission service (Permit2)');
       // The program is written out whole in its own row: here, its short form.
       await expect(card(popup).locator('dl.preview-allow-id code.short-id')).toHaveCount(1);
     });
@@ -410,8 +412,30 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     // account's coin is read; short of the value and the most fee, it says so.
     const poorUnnamed = baseWorld(BASE_SEPOLIA, { before: { native: 1_000n }, user: { kind: 'error', code: -32003, message: 'Insufficient funds for gas * price + value' } });
     await scene('p3-4-would-fail-funds-unnamed', same(poorUnnamed), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
-      await expect(card(popup).locator('.preview-line.would-fail-funds')).toHaveText('This would fail if sent now. Your account doesn’t have enough ETH for it and its fee.');
+      await expect(card(popup).locator('.preview-line.would-fail-funds')).toHaveText('This would fail if sent now. Your account doesn’t have enough ETH for it and its fee. It could still go through later, so approve only if you expected this from SwapDemo.');
     });
+
+    // Review L3 of PR 270: allowances sprayed on 18 worthless tokens the user doesn't have (each read: 0 before and
+    // after): 2 in view with no address rows, then a count; all 18 with their addresses in the folded details; the
+    // window's facts stay on the first screen.
+    const junk = Array.from({ length: 18 }, (_, i) => `0x7a3f${(i + 1).toString(16).padStart(36, '0')}`);
+    const sprayed = baseWorld(BASE_SEPOLIA, {
+      change: { [USDC_BASE_SEPOLIA]: -25_000_000n },
+      user: { kind: 'ok', gasUsed: 150_000n, logs: [transferLog(USDC_BASE_SEPOLIA, ME, UNKNOWN, 25_000_000n), ...junk.map((t) => approvalLog(t, ME, SPENDER, MAX))] },
+      perms: new Map(junk.map((t) => [permKey('allowance', t, SPENDER), { before: [0n], after: [MAX] }])),
+    });
+    await scene('p3-6-many-allowances-folded', same(sprayed), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
+      await expect(popup.getByRole('group', { name: 'Estimate: You send 25 USDC' })).toBeVisible();
+      await expect(card(popup).locator('.preview-row.allow')).toHaveCount(2);
+      await expect(card(popup).locator('.group.allow .preview-more-line')).toHaveText('And 16 more for tokens you don’t have, under “More details”.');
+      await popup.evaluate(() => window.scrollTo(0, 0));
+      for (const label of ['Your account', 'Network', 'Network fee']) await expect(popup.locator('.request dt:not(details *)', { hasText: new RegExp(`^${label}$`, 'u') }).locator('xpath=following-sibling::dd[1]'), label).toBeInViewport({ ratio: 1 });
+    });
+    await popup.locator('summary.details-toggle').click();
+    await expect(popup.locator('.preview-fold .preview-more-allowed .preview-row.allow')).toHaveCount(18);
+    await expect(popup.locator('.preview-fold .preview-more-allowed dl.preview-allow-id')).toHaveCount(36);
+    await shot(popup, 'p3-6b-many-allowances-fold-open');
+    await popup.locator('summary.details-toggle').click();
 
     // Window E: the providers can't run it: one quiet line, no card.
     const refuses = baseWorld(BASE_SEPOLIA, { user: { kind: 'error', code: -32601, message: 'the method eth_simulateV1 does not exist/is not available' } });

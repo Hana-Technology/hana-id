@@ -2,7 +2,7 @@
 // checked twice: in the block the provider returns, and from inside the EVM by the reader (before and after the
 // user's call). A provider that didn't apply an override, simulated another chain or another base block is refused.
 import { checksumAddress, parseHex0x } from '../decode/hex.ts';
-import { type PermissionQuery, nominateEmitters, nominatePermissions, nominateTokens, permissionKey, revertReason, unmeasuredChange } from './discover.ts';
+import { type PermissionAfter, type PermissionQuery, nominateEmitters, nominatePermissions, nominateTokens, permissionKey, revertReason, unmeasuredChange } from './discover.ts';
 import { Malformed, type RpcError, type SimBlock } from './parse.ts';
 import { type ReadQuery, type Reading, parseReading } from './reader.ts';
 import { effectiveGasPrice, type RoundPlan, simulatedBlock } from './request.ts';
@@ -129,13 +129,13 @@ export function readRound(sim: SimBlock, plan: RoundPlan, tokens: readonly strin
     deltas.push({ asset: { kind: 'erc20', token: checksum(t) }, before: balance(before, i) as bigint, after: balance(after, i) as bigint });
   });
   const changes: PermissionChange[] = [];
-  const read = new Set<string>();
+  const read = new Map<string, PermissionAfter>();
   permissions.forEach((q, j) => {
     const i = tokens.length + j;
     const was = permissionValue(q, before.answers[i] ?? null);
     const now = permissionValue(q, after.answers[i] ?? null);
     if (was === null || now === null) return;
-    read.add(permissionKey(q));
+    read.set(permissionKey(q), now);
     changes.push(permissionChange(q, was, now));
   });
   return {
@@ -146,7 +146,7 @@ export function readRound(sim: SimBlock, plan: RoundPlan, tokens: readonly strin
     emitters: nominateEmitters(user.logs, plan.user),
     named: nominatePermissions(user.logs, plan.user),
     logsOther: unmeasuredChange(user.logs, plan.user),
-    unmeasured: unmeasuredChange(user.logs, plan.user, read),
+    unmeasured: unmeasuredChange(user.logs, plan.user, read, b.timestamp),
     deltas,
     permissions: changes,
   };

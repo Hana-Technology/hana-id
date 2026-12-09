@@ -484,6 +484,21 @@ describe('switched on: the slot’s states', () => {
     watch(document.querySelector('.request')!);
   });
 
+  it('re-check nit of PR 270: an arriving unlisted token that is also the folded allowances’ spender is written out whole once in the folded details (both folded cards share what they wrote)', async () => {
+    const junk = Array.from({ length: 3 }, (_, i) => `0x7a3e${(i + 1).toString(16).padStart(36, '0')}`);
+    const base = ok([[UNLISTED_TOKEN, 5n]], 'ok', junk.map((t): PermissionChange => ({ kind: 'erc20_allowance', token: t, spender: UNLISTED_TOKEN, before: 0n, after: MAX }))) as Extract<PreviewRun, { kind: 'ok' }>;
+    start(PREVIEW_ENV, scripted({ ...base, deltas: [...base.deltas, ...junk.map((t) => ({ asset: { kind: 'erc20' as const, token: t }, before: 0n, after: 0n }))] }));
+    send(evmRequest());
+    await flush();
+    const fold = document.querySelector('details .preview-fold')!;
+    expect(fold.querySelector('.preview-more:not(.preview-more-allowed)')).not.toBeNull();
+    expect(fold.querySelector('.preview-more-allowed')).not.toBeNull();
+    expect([...document.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === UNLISTED_TOKEN)).toHaveLength(1);
+    // The arriving card has it whole; every folded allowance's "Who can spend it" is its short form, pointing up.
+    expect(fold.querySelector('.preview-more:not(.preview-more-allowed) code.id-full')?.textContent?.toLowerCase()).toBe(UNLISTED_TOKEN);
+    expect([...fold.querySelectorAll('.preview-more-allowed dl.preview-allow-id')].filter((dl) => dl.querySelector('dt')?.textContent === 'Who can spend it').map((dl) => dl.querySelector('.sr-only')?.textContent)).toEqual([' (written out above)', ' (written out above)', ' (written out above)']);
+  });
+
   it('nit of PR 270’s review: an arriving unlisted token also allowed in the card: its pointer says “above”, and no folded card repeats it', async () => {
     start(PREVIEW_ENV, scripted(ok([[USDC, -1_000_000n], [UNLISTED_TOKEN, 5n]], 'ok', [{ kind: 'erc20_allowance', token: UNLISTED_TOKEN, spender: SPENDER_LC, before: 0n, after: MAX }])));
     send(evmRequest());

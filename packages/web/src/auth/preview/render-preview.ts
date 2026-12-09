@@ -370,24 +370,24 @@ export function splitInflows(rows: readonly EstimatedMovement[]): { inView: Esti
  * The folded details' card: every inflow (the coin and listed tokens first, as in view), each unlisted one with its
  * contract. An estimate too, with its tag and first line.
  */
-function moreCard(d: Dom, ins: readonly EstimatedMovement[], fold: HTMLElement): HTMLElement {
+function moreCard(d: Dom, ins: readonly EstimatedMovement[], fold: HTMLElement, written: Set<string>): HTMLElement {
   return d.h(
     'section',
     { class: 'preview-card preview-more', attrs: { 'data-basis': 'estimate', 'aria-label': `${PREVIEW_TEXT.moreTitle} (${PREVIEW_TEXT.tag.toLowerCase()})` } },
     cardHead(d, PREVIEW_TEXT.moreTitle),
     d.h('p', { class: 'preview-intro muted' }, PREVIEW_TEXT.intro),
-    d.h('div', { class: 'group in' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.in), ...rowsWithTokens(d, ins, fold, new Set())),
+    d.h('div', { class: 'group in' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.in), ...rowsWithTokens(d, ins, fold, written)),
   );
 }
 
 /** The folded details' card for the permissions folded away (review L3 of PR 270), each with its contract and who may take it. */
-function moreAllowedCard(d: Dom, ps: readonly EstimatedPermission[], fold: HTMLElement): HTMLElement {
+function moreAllowedCard(d: Dom, ps: readonly EstimatedPermission[], fold: HTMLElement, written: Set<string>): HTMLElement {
   return d.h(
     'section',
     { class: 'preview-card preview-more preview-more-allowed', attrs: { 'data-basis': 'estimate', 'aria-label': `${PREVIEW_TEXT.moreAllowedTitle} (${PREVIEW_TEXT.tag.toLowerCase()})` } },
     cardHead(d, PREVIEW_TEXT.moreAllowedTitle),
     d.h('p', { class: 'preview-intro muted' }, PREVIEW_TEXT.intro),
-    d.h('div', { class: 'group allow' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.allow), ...allowRows(d, ps, fold, new Set())),
+    d.h('div', { class: 'group allow' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.allow), ...allowRows(d, ps, fold, written)),
   );
 }
 
@@ -424,10 +424,13 @@ export function previewSlot(d: Dom, ctx: PreviewSlotContext): PreviewSlot {
       // out nowhere else on the window.
       const { inView, rest } = splitInflows(view.rows);
       const ins = [...inView.filter((m) => m.direction === 'in'), ...rest];
-      if (rest.length > 0 || ins.some((m) => m.token.kind === 'unlisted' && !wholeElsewhere(m.token.id, el, fold) && !wholeIn(el, m.token.id))) fold.append(moreCard(d, ins, fold));
+      // One set for both folded cards (D859: an address written out whole once on the window, the folded details
+      // included: wholeElsewhere looks outside the fold only).
+      const foldWritten = new Set<string>();
+      if (rest.length > 0 || ins.some((m) => m.token.kind === 'unlisted' && !wholeElsewhere(m.token.id, el, fold) && !wholeIn(el, m.token.id))) fold.append(moreCard(d, ins, fold, foldWritten));
       // The permissions folded away (review L3 of PR 270).
       const allowed = splitPermissions(view.permissions);
-      if (allowed.folded.length > 0) fold.append(moreAllowedCard(d, allowed.folded, fold));
+      if (allowed.folded.length > 0) fold.append(moreAllowedCard(d, allowed.folded, fold, foldWritten));
     },
   };
 }

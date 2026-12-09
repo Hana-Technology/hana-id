@@ -29759,6 +29759,12 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   measures and yields when rows that must stay in view (a listed token's, a Permit2, a collection's or a held
   token's permission, with their addresses) take the room; "Your account" and "Network" are unchanged. Not asked
   separately and left as built: "You get" shows its count pill only when arrivals fold. Address impact: none.
+- 2026-12-09, **PR 270's review of the summary row** (at `9cad24bf`): pressing "See all" moved the page without
+  restarting the Approve guard (L1): it now restarts it (`PreviewSlotContext.onJump`), with a unit test and an e2e.
+  security.md's bounded-on-screen bullet now names the measured scenes and the accepted exception (L2). Measured for
+  the Tech Lead: in p3-7 (no limit on USDC, one Permit2 permission, 6 folded) not only the fee but all three facts
+  are below the first screen of 680 px: "Your account" at 803–822 px, "Network" 830–850, "Network fee" 858–877 at
+  420 px wide (821–895 at 403 px). Address impact: none.
 
 ### D977. sandbox-dev's `rpcFallback` is dRPC (`near-testnet.drpc.org`), and the API's fallbacks are dRPC then `rpc.testnet.near.org`: every two-provider read waited 3.2 to 3.7 s on the old one; a member's sign-in paid it every time
 - Date 2026-12-08 · Status: **the Tech Lead chose this, 2026-12-08** ("yes if you recommend this", to "Swap

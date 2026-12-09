@@ -135,6 +135,12 @@ export const PREVIEW_TEXT = Object.freeze({
 export interface PreviewSlotContext {
   readonly appName: string;
   readonly nativeSymbol: string;
+  /**
+   * A summary row's button moved the page (it opened the details and scrolled to its card): the page restarts the
+   * Approve guard, so a double-click's second click can't land on Approve if the jump brought it under the pointer
+   * (review L1 of PR 270's note round).
+   */
+  readonly onJump?: () => void;
 }
 
 /** The test-run slot on one window, and the place in its folded details for a failing contract's own words. */
@@ -204,7 +210,7 @@ const groupTitle = (d: Dom, title: string, count: string | null): HTMLElement =>
  * what they are, an amount when given, and "See all N ›". It is a button: it opens the folded details and takes the
  * reader to `target` there (its card); it answers nothing.
  */
-function summaryRow(d: Dom, o: { dir: 'allow' | 'in'; discs: { letter: string; cls: string }[]; name: string; sub: string | null; amount: HTMLElement | null; all: number; label: string; fold: HTMLElement; target: string }): HTMLElement {
+function summaryRow(d: Dom, o: { dir: 'allow' | 'in'; discs: { letter: string; cls: string }[]; name: string; sub: string | null; amount: HTMLElement | null; all: number; label: string; fold: HTMLElement; target: string; onJump: (() => void) | undefined }): HTMLElement {
   // Up to 4, each its own disc; past that the first three and "+N" (a "+1" would take a disc's room for nothing).
   const shown = o.discs.length > 4 ? o.discs.slice(0, 3) : o.discs;
   const discs = [...shown.map((t) => d.h('span', { class: `tok ${t.cls}` }, t.letter)), o.discs.length > 4 ? d.h('span', { class: 'tok more' }, `+${o.discs.length - 3}`) : null];
@@ -215,7 +221,10 @@ function summaryRow(d: Dom, o: { dir: 'allow' | 'in'; discs: { letter: string; c
     d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, o.name), o.sub ? d.h('span', { class: 'move-sub' }, o.sub) : null),
     d.h('span', { class: 'preview-summary-end' }, o.amount, d.h('span', { class: 'preview-see-all' }, PREVIEW_TEXT.seeAll(o.all), d.h('span', { class: 'chevron', attrs: { 'aria-hidden': 'true' } }, ' ›'))),
   );
-  b.addEventListener('click', () => openFoldAt(o.fold, o.target));
+  b.addEventListener('click', () => {
+    openFoldAt(o.fold, o.target);
+    o.onJump?.();
+  });
   return b;
 }
 
@@ -230,7 +239,7 @@ function openFoldAt(fold: HTMLElement, target: string): void {
 }
 
 /** The summary row of the folded allowances: the strongest permission among them on its right. */
-function allowSummary(d: Dom, ps: readonly EstimatedPermission[], more: boolean, all: number, fold: HTMLElement): HTMLElement {
+function allowSummary(d: Dom, ps: readonly EstimatedPermission[], more: boolean, all: number, fold: HTMLElement, onJump: (() => void) | undefined): HTMLElement {
   const open = ps.filter((p) => p.units === null).length;
   const units = new Set(ps.map((p) => String(p.units)));
   const first = ps[0] as EstimatedPermission;
@@ -257,11 +266,12 @@ function allowSummary(d: Dom, ps: readonly EstimatedPermission[], more: boolean,
     label: PREVIEW_TEXT.foldedAllowedName(how, tokens),
     fold,
     target: 'section.preview-more-allowed',
+    onJump,
   });
 }
 
 /** The summary row of the folded arrivals: lighter (no amount: they are different tokens), the same look otherwise. */
-function arrivingSummary(d: Dom, ms: readonly EstimatedMovement[], more: boolean, all: number, fold: HTMLElement): HTMLElement {
+function arrivingSummary(d: Dom, ms: readonly EstimatedMovement[], more: boolean, all: number, fold: HTMLElement, onJump: (() => void) | undefined): HTMLElement {
   const unlisted = ms.filter((m) => m.token.kind === 'unlisted').length;
   const what = PREVIEW_TEXT.foldedArriving(ms.length, more, unlisted === ms.length, ms.some((m) => m.token.kind === 'native'));
   const some = unlisted > 0 && unlisted < ms.length;
@@ -275,6 +285,7 @@ function arrivingSummary(d: Dom, ms: readonly EstimatedMovement[], more: boolean
     label: PREVIEW_TEXT.foldedArrivingName(what, some),
     fold,
     target: 'section.preview-more:not(.preview-more-allowed)',
+    onJump,
   });
 }
 
@@ -459,7 +470,7 @@ function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotConte
   const allowed = splitPermissions(view.permissions);
   if (view.permissions.length > 0) {
     const shown = allowed.inView.flatMap((p) => (allowed.folded.includes(p) ? [allowRow(d, p, PREVIEW_TEXT.allowIn)] : allowRows(d, [p], slot, written)));
-    const summary = allowed.rest.length > 0 ? allowSummary(d, allowed.rest, allowed.inView.some((p) => allowed.folded.includes(p)), allowed.folded.length, fold) : null;
+    const summary = allowed.rest.length > 0 ? allowSummary(d, allowed.rest, allowed.inView.some((p) => allowed.folded.includes(p)), allowed.folded.length, fold, ctx.onJump) : null;
     const count = view.permissions.length > 1 ? PREVIEW_TEXT.groupCount(view.permissions.length, allowNoun(view.permissions)) : null;
     groups.push(d.h('div', { class: 'group allow' }, groupTitle(d, MOVE_TEXT.allow, count), ...shown, summary));
   }
@@ -470,7 +481,7 @@ function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotConte
   // Folded arrivals: one summary row, and the whole group's count beside its title.
   const allIns = [...ins, ...rest];
   const insCount = rest.length > 0 ? PREVIEW_TEXT.groupCount(allIns.length, allIns.some((m) => m.token.kind === 'native') ? 'coins and tokens' : 'tokens') : null;
-  if (allIns.length > 0) groups.push(group('in', ins.map((m) => estimateRow(d, m, m.token.kind === 'unlisted' ? PREVIEW_TEXT.addressIn(pointer(m.token.id)) : null)), rest.length > 0 ? arrivingSummary(d, rest, ins.length > 0, allIns.length, fold) : null, insCount));
+  if (allIns.length > 0) groups.push(group('in', ins.map((m) => estimateRow(d, m, m.token.kind === 'unlisted' ? PREVIEW_TEXT.addressIn(pointer(m.token.id)) : null)), rest.length > 0 ? arrivingSummary(d, rest, ins.length > 0, allIns.length, fold, ctx.onJump) : null, insCount));
   return d.h(
     'section',
     { class: 'preview-card', attrs: { 'data-basis': 'estimate', 'data-complete': String(view.complete), 'aria-label': `${PREVIEW_TEXT.title} (${PREVIEW_TEXT.tag.toLowerCase()})` } },

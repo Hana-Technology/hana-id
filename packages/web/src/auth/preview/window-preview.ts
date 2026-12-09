@@ -130,7 +130,10 @@ export interface WindowPreviewDeps {
   /** The source for the request's chain, or null (then the quiet line). */
   readonly source: (chainId: number) => PreviewSource | null;
   readonly now: () => number;
-  /** The slot gained something to read (rows, or a warning): the page restarts the Approve guard. */
+  /**
+   * The slot gained something to read (rows, or a warning), or its summary row's button moved the page (review L1 of
+   * PR 270's note round): the page restarts the Approve guard.
+   */
   readonly onAdded: () => void;
 }
 
@@ -181,7 +184,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
       try {
         if (!previewWanted(s, decoded, deps.chains)) return null;
         summary = s;
-        slot = previewSlot(deps.d, { appName: deps.appName, nativeSymbol: evmChainInfo(evm.chainId)?.nativeSymbol ?? 'ETH' });
+        slot = previewSlot(deps.d, { appName: deps.appName, nativeSymbol: evmChainInfo(evm.chainId)?.nativeSymbol ?? 'ETH', onJump: () => deps.onAdded() });
         return { slot: slot.el, fold: slot.fold };
       } catch {
         slot = null;

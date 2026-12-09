@@ -665,6 +665,45 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     await expect.poll(async () => (await results(page)).map((r) => [r.id, r.approved])).toEqual([[id, true]]);
   });
 
+  test('review L1 of PR 270’s note round: “See all” on a short page, pressed low in the window, restarts the guard: a click where it was pressed, or straight after on Approve, does nothing; a fresh wait and move, then Approve answers', async ({ page, context }) => {
+    const providers = await provide(context);
+    // 2 allowances on tokens the user doesn't have: a small folded card, so the page's end stops the jump.
+    const two = ['0x7a3f000000000000000000000000000000000001', '0x7a3f000000000000000000000000000000000002'];
+    providers.script = same(
+      baseWorld(BASE_SEPOLIA, {
+        change: { [USDC_BASE_SEPOLIA]: -25_000_000n },
+        user: { kind: 'ok', gasUsed: 120_000n, logs: [transferLog(USDC_BASE_SEPOLIA, ME, UNKNOWN, 25_000_000n), ...two.map((t) => approvalLog(t, ME, SPENDER, MAX))] },
+        perms: new Map(two.map((t) => [permKey('allowance', t, SPENDER), { before: [0n], after: [MAX] }])),
+      }),
+    );
+    const popup = await openWindow(page, PREVIEW_AUTH_ORIGIN);
+    const id = await show(popup, BASE_SEPOLIA, evmTx(BASE_SEPOLIA, { data: call('swap(address,uint256)', USDC_BASE_SEPOLIA, 25_000_000n) }));
+    const summary = popup.locator('.preview-slot button.preview-summary.allow');
+    await expect(summary).toHaveAttribute('aria-label', 'Estimate: You allow no limit on 2 unlisted tokens you don’t have; all listed under “More details”');
+    await arm(popup);
+    await expect(approveButton(popup)).toBeEnabled();
+    // Scrolled as far down as the page goes (the row as low in the window as it can be), then pressed there.
+    await popup.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const box = (await summary.boundingBox())!;
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await popup.mouse.click(at.x, at.y);
+    await expect(popup.locator('details.request-details')).toHaveJSProperty('open', true);
+    // The jump restarted the guard: Approve is off until a fresh wait and move.
+    await expect(approveButton(popup)).toBeDisabled();
+    // A second click where the row was, the pointer not moved, answers nothing, whatever is under it now; nor does a
+    // quick click on Approve itself (as if the jump had brought it under the pointer: here the page's end stops the
+    // scroll on the folded card, which the app's call data and the window's layout decide).
+    await popup.mouse.click(at.x, at.y);
+    await approveButton(popup).scrollIntoViewIfNeeded();
+    const ok = (await approveButton(popup).boundingBox())!;
+    await popup.mouse.click(ok.x + ok.width / 2, ok.y + ok.height / 2);
+    await popup.waitForTimeout(300);
+    expect(await results(page)).toEqual([]);
+    await arm(popup);
+    await approveButton(popup).click();
+    await expect.poll(async () => (await results(page)).map((r) => [r.id, r.approved])).toEqual([[id, true]]);
+  });
+
   test('the same at Approve after 10 s: it tries again, then answers', async ({ page, context }) => {
     const providers = await provide(context);
     providers.script = same(swapWorld());

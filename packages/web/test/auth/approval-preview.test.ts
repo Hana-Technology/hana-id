@@ -502,6 +502,26 @@ describe('switched on: the slot’s states', () => {
     watch(document.querySelector('.request')!);
   });
 
+  it('review L1 of PR 270’s note round: pressing a summary row moves the page, so it restarts the Approve guard: a click right after does nothing; after a fresh wait and move it approves', async () => {
+    start(PREVIEW_ENV, scripted(sprayed(junkTokens(2), () => MAX)));
+    const r = evmRequest();
+    send(r);
+    await flush();
+    arm();
+    expect(primary()?.disabled).toBe(false);
+    // The guard armed (a move after the rows landed); the row pressed: the details open, the page jumps.
+    click(document.querySelector('.preview-slot button.preview-summary.allow'));
+    expect(document.querySelector<HTMLDetailsElement>('details.request-details')?.open).toBe(true);
+    expect(primary()?.disabled).toBe(true);
+    // A second click with no fresh move (a double-click whose second half lands on Approve): nothing.
+    vi.advanceTimersByTime(GUARD_DELAY_MS + 100);
+    click(primary());
+    expect(results()).toEqual([]);
+    arm();
+    click(primary());
+    expect(results()).toEqual([{ v: 1, t: 'hana:approve-result', id: r.id, approved: true, digest: approvalDigest(digestInput(r)) }]);
+  });
+
   it('the summary row’s amount is the strongest true one: no limit on all, on some, the same limit on each, a different limit on each', async () => {
     const junk = junkTokens(4);
     const cases: [(i: number) => bigint, string, string][] = [
@@ -1115,7 +1135,23 @@ describe('the safety rules over every fixture × every outcome', () => {
         const { summary } = both(decoded, run);
         if (summary) expect(JSON.stringify(summary, (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v))).toBe(before);
       }
-    const words = JSON.stringify(PREVIEW_TEXT, (_k, v: unknown) => (typeof v === 'function' ? [(v as (a: string) => unknown)('{App}')].flat().join('') : v));
+    // Every branch of the summary rows' words too (the walk calls each function with one argument only).
+    const T = PREVIEW_TEXT;
+    const branches = [
+      ...(['all', 'some', 'differ', { each: '5,000 units' }] as const).map((how) => T.foldedAllowedName(how, T.foldedAllowed(18, false))),
+      T.foldedAllowed(17, true),
+      T.foldedArriving(3, true, false, true),
+      T.foldedArriving(1, true, false, false),
+      T.foldedArriving(15, false, true, false),
+      T.foldedArrivingName(T.foldedArriving(13, true, false, false), true),
+      T.groupCount(9, 'coins and tokens'),
+      T.each('5,000 units'),
+      T.seeAll(18),
+    ];
+    expect(branches).toContain('Estimate: You get 13 more tokens, some not on Journear’s list; all listed under “More details”');
+    expect(branches).toContain('3 more coins and tokens');
+    expect(branches).toContain('1 more token');
+    const words = JSON.stringify([PREVIEW_TEXT, branches], (_k, v: unknown) => (typeof v === 'function' ? [(v as (a: string) => unknown)('{App}')].flat().join('') : v));
     for (const soft of [/\bchecked\b/iu]) expect(words, 'no “checked” in the estimate card: the amount is an estimate').not.toMatch(soft);
     for (const soft of [/\bsafe/iu, /\bverified\b/iu, /\bno risk/iu, /\bsecure/iu, /\bguarantee/iu, /\bnothing changes\b/iu, /\bharmless\b/iu]) expect(words).not.toMatch(soft);
     // Plain wording: no straight apostrophes or chain jargon in the words themselves.

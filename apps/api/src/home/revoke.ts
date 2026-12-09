@@ -158,10 +158,11 @@ async function revokeShareRow(env: Env, ctx: Ctx, who: Who, shareId: Uint8Array,
   if (!sameBytes(root.pathHash, row.pathHash)) return unknown();
   lap(ctx, 'row');
   const [share] = await env.DB.batch([
-    env.DB.prepare('UPDATE vault_shares SET revoked_at = ?3 WHERE share_id = ?1 AND path_hash = ?2 AND revoked_at IS NULL').bind(shareId, root.pathHash, now),
+    // RETURNING: the share ended is this statement's own row (`meta.changes` also counts the record the trigger wrote, D996).
+    env.DB.prepare('UPDATE vault_shares SET revoked_at = ?3 WHERE share_id = ?1 AND path_hash = ?2 AND revoked_at IS NULL RETURNING 1 AS ended').bind(shareId, root.pathHash, now),
     env.DB.prepare("UPDATE vault_consents SET revoked_at = ?3, revoked_by = 'share' WHERE share_id = ?1 AND path_hash = ?2 AND revoked_at IS NULL").bind(shareId, root.pathHash, now),
   ]);
-  return done(ctx, 200, { revoked: (share?.meta.changes ?? 0) === 1 });
+  return done(ctx, 200, { revoked: (share?.results.length ?? 0) === 1 });
 }
 
 /**

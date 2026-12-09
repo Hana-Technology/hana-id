@@ -408,6 +408,49 @@ describe('the store: read, write, the housekeeping, forgetting', { retry: 0 }, (
     expect(await keys(store)).toEqual([keyOf(who(1), 'app_2'), pin].sort());
   });
 
+  it('forgetUpTo (D996): this app’s copies saved up to the moment, and what is not an entry; one saved after it, another app’s and everything else stay', async () => {
+    const w = world();
+    const store = await w.open();
+    const pin = rootPinKey(SIGNER, APP, SCOPE, 'a'.repeat(64));
+    await store.put(pin, { v: 1, t: 'root-pin', root: 'b'.repeat(64) });
+    await w.copies.write(who(1), PATH, ADDR);
+    await w.other.write(who(1), PATH, ADDR);
+    w.state.now = NOW + 1000;
+    await w.copies.write(who(2), PATH, ADDR);
+    w.state.now = NOW + 1001;
+    await w.copies.write(who(3), PATH, ADDR);
+    w.state.now = NOW + 5000;
+    await w.copies.write(who(4), PATH, ADDR);
+    await store.put(`${keyOf(who(5))}`, { v: 1, t: 'saved-lines', nonsense: true } as never);
+    await w.copies.forgetUpTo(NOW + 1000);
+    expect(await keys(store)).toEqual([keyOf(who(1), 'app_2'), keyOf(who(3)), keyOf(who(4)), pin].sort());
+    // Nothing that old: nothing goes. Everything that old: all of this app's.
+    await w.copies.forgetUpTo(NOW);
+    expect(await keys(store)).toEqual([keyOf(who(1), 'app_2'), keyOf(who(3)), keyOf(who(4)), pin].sort());
+    await w.copies.forgetUpTo(NOW + 5000);
+    expect(await keys(store)).toEqual([keyOf(who(1), 'app_2'), pin].sort());
+    // No store: nothing, never a throw.
+    await world().copies.forgetUpTo(NOW);
+  });
+
+  it('forgetUpTo deletes only the entry it read: one a sign-in wrote in its place meanwhile stays', async () => {
+    const w = world();
+    const real = await w.open();
+    await w.copies.write(who(1), PATH, ADDR);
+    // Between the listing and the delete another tab's sign-in writes a new copy under the same key.
+    const newer = await seal({ at: NOW + 9000 });
+    w.state.store = {
+      ...real,
+      deleteIf: async (key, match) => {
+        await real.put(key, newer as never);
+        return real.deleteIf(key, match);
+      },
+    };
+    await w.copies.forgetUpTo(NOW + 1000);
+    expect(await keys(real)).toEqual([keyOf(who(1))]);
+    expect(((await real.get(keyOf(who(1)))) as { savedAtMs: number }).savedAtMs).toBe(NOW + 9000);
+  });
+
   it('an app that keeps nothing on the device, storage that is not there, or a vault not yet connected: nothing read, nothing written, never a throw', async () => {
     const off = world({ enabled: false });
     const store = await off.open();

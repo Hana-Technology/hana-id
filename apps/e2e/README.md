@@ -519,7 +519,11 @@ key's own, with nothing of it in any event the page got and the marks `hana-earl
 API's "revoked" (`/__e2e/apps/<pk>/revoke`, then a reload) forget it; a session that ran out unseen (its record's
 `expiresAtMs` set into the past in the frame, the record left in place, then a reload) asks the real API once with
 the vault's signed question: revoked meanwhile forgets the copy (`410 share_revoked`), not revoked keeps it (`409
-bad_counter`), nothing is unlocked and no share's counter moves; an entry made older than 90 days or garbled
+bad_counter`), nothing is unlocked and no share's counter moves; the same after the share's row is pruned
+(`/__e2e/apps/<pk>/prune` deletes the app's share rows, as the API's cron does a day on; D996): signed out first, the
+API's record still answers `410 share_revoked` and the copy and the `ask|…` entry go; never signed out, `404
+unknown_share`, the copy stays and no entry is left; the question aborted in the page (no answer) leaves one `ask|…`
+entry, and the next load asks again and acts on the answer; an entry made older than 90 days or garbled
 shows nothing and is replaced; a sixth account pushes out the first; an entry planted from inside the frame (sealed
 in the test with the vault's own `sealSavedCopy`) is shown shortened and not selectable until the key replaces it
 (Journear's lookup made unreachable for that page with a route, set before the sign-in), or comes down as soon as

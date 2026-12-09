@@ -590,14 +590,30 @@ describe('POST /v1/vault/unlock', () => {
       expect(await answer(share)).toEqual([410, 'share_revoked']);
       expect(await storedShare(share.shareId)).toMatchObject({ counter: 0, revoked_at: revokedAt });
     }
-    // Pruned (the row is gone), or never there.
+    // Pruned (the row is gone) without ever being revoked, or never there.
     const pruned = await createShare(app, near);
     await env.DB.prepare('DELETE FROM vault_shares WHERE share_id = ?1').bind(Uint8Array.from(pruned.shareId)).run();
     expect(await answer(pruned)).toEqual([404, 'unknown_share']);
+    expect(await answer({ spk: pruned.spk, shareId: [...crypto.getRandomValues(new Uint8Array(16))] })).toEqual([404, 'unknown_share']);
     // Signed by the session key: another key's signature is refused before any state is named.
     const other = await createShare(app, near);
     const res = await act(app, { spk: other.spk, shareId: revoked.shareId }, 'revoke', ASK);
     expect(res.status).toBe(401);
+    // D996: revoked, then pruned. The record of the revoke outlives the row, so the answer is still exactly
+    // `410 share_revoked`, and still only to the share's own key (anyone else is told what an unknown share is told).
+    // The vault needs no change for it. test/revoked-shares.test.ts has every path and refusal.
+    const records = async () => (await env.DB.prepare('SELECT COUNT(*) AS n FROM revoked_shares WHERE app_id = ?1').bind(app.id).first<{ n: number }>())!.n;
+    const signedOut = await createShare(app, near);
+    expect((await act(app, signedOut, 'revoke', 1)).status).toBe(200);
+    const kept = await records();
+    for (const share of [both, revoked, signedOut]) await env.DB.prepare('DELETE FROM vault_shares WHERE share_id = ?1').bind(Uint8Array.from(share.shareId)).run();
+    expect(await answer(signedOut)).toEqual([410, 'share_revoked']);
+    expect(await answer(signedOut)).toEqual([410, 'share_revoked']);
+    expect(await answer({ spk: other.spk, shareId: signedOut.shareId })).toEqual([404, 'unknown_share']);
+    // (`both` and `revoked` were revoked by the test writing the column, as any revoke does: recorded too.)
+    for (const share of [both, revoked]) expect(await answer(share)).toEqual([410, 'share_revoked']);
+    expect(await records()).toBe(kept);
+    expect(await storedShare(signedOut.shareId)).toBeNull();
   });
 
   it('410 share_expired past the idle or the absolute limit', async () => {

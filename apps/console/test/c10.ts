@@ -61,6 +61,13 @@ export async function postAs<T = Record<string, unknown>>(m: Pick<Member, 'cs'>,
   }
 }
 
+/**
+ * Audit rows without the shared budget's refusals that postAs tried again: a call the API's ConsoleRpc budget refused
+ * (429 "Too many console calls": 30 statements a second across orgs, spent by whatever runs at that moment) is audited
+ * as refused, `{"code":"rate_limited"}`, before postAs's next try. A test that counts a call's rows counts its own.
+ */
+export const withoutBudgetRefusals = <R extends { outcome: string; details_json: string }>(rows: R[]): R[] => rows.filter((r) => !(r.outcome === 'failed' && r.details_json === '{"code":"rate_limited"}'));
+
 export interface Created {
   id: string;
   kind: string;

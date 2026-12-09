@@ -139,6 +139,16 @@ interface HookModule {
 const load = async <T>(file: string): Promise<T> => (await import(pathToFileURL(join(repoRoot, 'scripts', file)).href)) as T;
 const V = await load<VerifyModule>('verify.mjs');
 const H = await load<HookModule>('verify-hook.mjs');
+// Every module a test reads is loaded here, while the file is collected, never inside a test: a module load in a test
+// waits on vitest's main process (it transforms the file), which every worker shares. The only two tests here that
+// loaded a module did, and took 6 ms alone but went past 5 s under `pnpm verify` at load averages of 30 to 180
+// (2026-12-09).
+const PW = (await import(pathToFileURL(join(repoRoot, 'scripts', 'playwright-tests.mjs')).href)) as {
+  attemptRecord(test: unknown, result: unknown, rootDir: string): Record<string, unknown>;
+  default: new () => { onBegin(c: { rootDir: string }): void; onTestEnd(t: unknown, r: unknown): void; onEnd(r: { status: string }): void };
+};
+const ports = (await import(pathToFileURL(join(repoRoot, 'apps/e2e/src/ports.ts')).href)) as { portsFrom(b: number): Record<string, number>; DEFAULT_PORT_BASE: number; BROWSER_BLOCKED_PORTS: ReadonlySet<number> };
+const cp = (await import(pathToFileURL(join(repoRoot, 'apps/e2e/src/checkout-port.ts')).href)) as { checkoutPortBase(root: string, linked?: boolean): number };
 
 const names = (s: Selection) => (s.all ? 'all' : s.names);
 
@@ -633,16 +643,14 @@ describe('.github/workflows/ci.yml: every job has its step, with the same comman
 });
 
 describe("the Playwright stacks' ports (D942)", () => {
-  it("knows the stack's ports, its default base and the browsers' bad ports as apps/e2e does", async () => {
-    const ports = (await import(pathToFileURL(join(repoRoot, 'apps/e2e/src/ports.ts')).href)) as { portsFrom(b: number): Record<string, number>; DEFAULT_PORT_BASE: number; BROWSER_BLOCKED_PORTS: ReadonlySet<number> };
+  it("knows the stack's ports, its default base and the browsers' bad ports as apps/e2e does", () => {
     expect([...V.STACK_PORT_OFFSETS]).toEqual(Object.values(ports.portsFrom(0)).sort((a, b) => a - b));
     expect(V.STACK_SPAN).toBe(51);
     expect(V.DEFAULT_PORT_BASE).toBe(ports.DEFAULT_PORT_BASE);
     expect([...V.BROWSER_BLOCKED_PORTS]).toEqual([...ports.BROWSER_BLOCKED_PORTS]);
   });
 
-  it("picks a checkout's default base as apps/e2e/src/checkout-port.ts does: 4410 in the main checkout, a hashed one in a worktree", async () => {
-    const cp = (await import(pathToFileURL(join(repoRoot, 'apps/e2e/src/checkout-port.ts')).href)) as { checkoutPortBase(root: string, linked?: boolean): number };
+  it("picks a checkout's default base as apps/e2e/src/checkout-port.ts does: 4410 in the main checkout, a hashed one in a worktree", () => {
     const dir = testTempDir('hana-verify-ports-');
     const main = join(dir, 'main');
     mkdirSync(join(main, '.git'), { recursive: true });
@@ -1285,24 +1293,20 @@ describe('one retry for a failing test (D985)', () => {
     expect(V.playwrightLogResults('{"kind":"start"}\n')).toEqual({ flaky: [], failed: [], neverRetried: [], attachments: [] });
   });
 
-  it('the attempts reporter names a test as the JSON report does, and writes nothing without its file', async () => {
-    const R = (await import(pathToFileURL(join(repoRoot, 'scripts', 'playwright-tests.mjs')).href)) as {
-      attemptRecord(test: unknown, result: unknown, rootDir: string): Record<string, unknown>;
-      default: new () => { onBegin(c: { rootDir: string }): void; onTestEnd(t: unknown, r: unknown): void; onEnd(r: { status: string }): void };
-    };
+  it('the attempts reporter names a test as the JSON report does, and writes nothing without its file', () => {
     const test = { titlePath: () => ['', 'webkit', 'a.spec.ts', 'never retried (D985)', 'guard'], location: { file: '/e2e/tests/a.spec.ts', line: 9 }, expectedStatus: 'passed', retries: 0 };
     const result = { status: 'failed', retry: 0, attachments: [{ name: 'trace', path: '/r/trace.zip' }, { name: 'stdout', body: 'x' }] };
-    expect(R.attemptRecord(test, result, '/e2e/tests')).toEqual({ kind: 'attempt', test: 'a.spec.ts:9 › never retried (D985) › guard [webkit]', status: 'failed', expected: 'passed', retry: 0, retries: 0, attachments: ['/r/trace.zip'] });
+    expect(PW.attemptRecord(test, result, '/e2e/tests')).toEqual({ kind: 'attempt', test: 'a.spec.ts:9 › never retried (D985) › guard [webkit]', status: 'failed', expected: 'passed', retry: 0, retries: 0, attachments: ['/r/trace.zip'] });
     const path = join(testTempDir('hana-verify-pw-log-'), 't.jsonl');
     vi.stubEnv('HANA_VERIFY_TEST_LOG', path);
-    const rep = new R.default();
+    const rep = new PW.default();
     rep.onBegin({ rootDir: '/e2e/tests' });
     rep.onTestEnd(test, result);
     rep.onEnd({ status: 'failed' });
     vi.unstubAllEnvs();
     expect(V.playwrightLogResults(readFileSync(path, 'utf8'))).toEqual({ flaky: [], failed: ['a.spec.ts:9 › never retried (D985) › guard [webkit]'], neverRetried: ['a.spec.ts:9 › never retried (D985) › guard [webkit]'], attachments: ['/r/trace.zip'] });
     vi.stubEnv('HANA_VERIFY_TEST_LOG', '');
-    new R.default().onTestEnd(test, result);
+    new PW.default().onTestEnd(test, result);
     vi.unstubAllEnvs();
   });
 

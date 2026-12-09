@@ -22,7 +22,7 @@
 // the client (`c`) and the nonce (`n`) its ID token must carry; `/login/callback` refuses it.
 //
 // SECURITY: relayKey and followKey are session secrets. They live here only between pages and are deleted on read.
-import { type CaseBProof, FOLLOW_KEY_BYTES, RELAY_ID_PATTERN, RELAY_KEY_BYTES, base64UrlDecode, base64UrlEncode, isTimings } from '@hana-id/core';
+import { type CaseBProof, FOLLOW_KEY_BYTES, RELAY_ID_PATTERN, RELAY_KEY_BYTES, RELAY_TIMINGS_MAX_KEYS, base64UrlDecode, base64UrlEncode, isTimings } from '@hana-id/core';
 
 export const LOGIN_ENTRY_PREFIX = 'hana.login.';
 /** Entries older than this are deleted unused (a login never takes that long). */
@@ -183,6 +183,33 @@ export function storeLoginEntry(storage: Storage, relayId: string, relayKey: Uin
     ...(follow.exit ? { ex: 1 as const } : {}),
   };
   storage.setItem(LOGIN_ENTRY_PREFIX + relayId, JSON.stringify(entry));
+}
+
+/** D994: token_first's first Google leg, as the callback page measured it (callback-page.ts `firstLegTimings`). */
+export const FIRST_LEG_TIMINGS: readonly string[] = Object.freeze(['firstLoad', 'firstPrep']);
+
+/**
+ * D994: the timings one relay value may carry: at most RELAY_TIMINGS_MAX_KEYS (the relay format refuses a larger
+ * record, `isRelayPayload`, and a vault loaded before this build enforces the limit as it is: the sign-in would end on
+ * it). Over the limit, the first Google leg's two go first, then whatever came last: a measurement is dropped, never
+ * the sign-in. EVERY page that puts timings into a relay value passes them through here (the Google callback's
+ * `relayLeg`, the email step's `relay`).
+ */
+export function fitRelayTimings(timings: Record<string, number>): Record<string, number> {
+  const keys = Object.keys(timings);
+  if (keys.length <= RELAY_TIMINGS_MAX_KEYS) return timings;
+  const kept = keys.filter((k) => !FIRST_LEG_TIMINGS.includes(k)).slice(0, RELAY_TIMINGS_MAX_KEYS);
+  return Object.fromEntries(kept.map((k) => [k, timings[k] as number]));
+}
+
+/**
+ * D994: a login's timings without the first Google leg's two, for an entry parked after a cancel on Google's screen
+ * (callback-page.ts `goBack`): that leg was abandoned, and what the user does next (email, or Google again, which
+ * measures its own first leg) must not carry its numbers. `undefined` stays `undefined` (a pk_live_ app's login).
+ */
+export function withoutFirstLeg(timings: Record<string, number> | null | undefined): Record<string, number> | undefined {
+  if (!timings) return undefined;
+  return Object.fromEntries(Object.entries(timings).filter(([k]) => !FIRST_LEG_TIMINGS.includes(k)));
 }
 
 /**

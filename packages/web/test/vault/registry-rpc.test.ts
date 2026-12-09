@@ -113,11 +113,12 @@ describe('rpcFallback (Q9)', () => {
     expect(views(browser, 'get_scope').map((c) => c.endpoint)).toEqual([RPC_FALLBACK]);
   });
 
-  it('a working primary answers alone: the fallback gets nothing', async () => {
+  it('a working primary answers alone: the fallback gets no read of the sign-in, only the warm-up’s one `get_config` (D994)', async () => {
     const browser = new Browser();
     const t = await tab(browser, { env });
     expect((await login(t, g)).reply.error).toBeUndefined();
-    expect(browser.backend.rpcCalls.every((c) => c.endpoint === ENV.rpc)).toBe(true);
+    const fallback = browser.backend.rpcCalls.filter((c) => c.endpoint !== ENV.rpc);
+    expect(fallback.map((c) => [c.endpoint, c.method, c.params.method_name])).toEqual([[RPC_FALLBACK, 'query', 'get_config']]);
   });
 
   it('re-syncs a session through the fallback when the primary is down (failure handling)', async () => {

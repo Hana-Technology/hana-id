@@ -554,7 +554,17 @@ token's account and claim names. `tests/token-first.spec.ts` covers the flow its
 retry, tokeninfo unreadable (an app with email login ends `tokeninfo_unavailable`; a Google-only app falls back to the
 chooser and records nothing), the address in the issuer's directory (google-record for a Google-only app, google-match
 for one with email login, read through `GET {ISSUER}/__e2e/directory?sub=`: no CORS, refused with an `Origin`) and
-that every token on the mocked chain is openid only. `tests/google-cancel.spec.ts` covers a cancel on Google's
+that every token on the mocked chain is openid only. D994's sign-in speed cuts: `tests/signin-marks.spec.ts` (the
+`hana-signin:*` marks in the window and the vault frame, fixed names only, and the pk_test_ timings),
+`tests/callback-side-by-side.spec.ts` (slot 1's value for a token tokeninfo couldn't check is never asked for; never
+retried), `tests/signin-warm.spec.ts` (the vault frame's two warm-up requests leave while the Google page is open,
+under the vault page's real policy) and `tests/static-cache.spec.ts` (the content-hashed files are kept by a browser
+for one hour, the pages and `vault.js` are not; the stack's stand-in for the assets binding honours the build's
+`_headers` as Cloudflare does, `test/assets-headers.test.ts`; and the pages' integrity values: a module, a stylesheet
+or a chunk whose bytes the test changes for its own page is refused, the chunk in Chromium only, which the test
+records for Firefox and WebKit). The Google stub can cancel D273's interactive retry (an account's `retryCancelled`):
+`tests/google-cancel.spec.ts` uses it for an email sign-in after that cancel in a pk_test_ app (the timings fit the
+relay's limit, D994). `tests/google-cancel.spec.ts` covers a cancel on Google's
 screen (the stub's `#deny`, Google's `access_denied`; D341): back to the chooser (an app with email login, a
 Google-only app) or to case B's choices, Google again signs in under a fresh OAuth state, email from the chooser
 signs in, and closing the popup there (or case B's Cancel) gives `login_cancelled`. `tests/popup-close.spec.ts` covers

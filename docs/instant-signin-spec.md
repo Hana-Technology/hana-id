@@ -1239,9 +1239,13 @@ record this sign-in looked up and found equal to its derived address.
 *(Step 0, 2026-12-09.)* The confirm no longer depends on the display: it is sent once the key has arrived and the
 lookup has answered, in either order, whether or not anything was shown or the chain reads were in time, provided the
 one rule held at `chain`, the path did not move, the lookup named that path, every record it served equals the key's
-address, the page has not stopped after a mismatch, the sign-in has not failed, and the chain is not one this
+address, the page has not stopped after a mismatch, the sign-in has not failed yet, and the chain is not one this
 sign-in's own write covers. Up to three tries, 2 s apart, on a network failure, a time-out or a server error; a
-refusal is final; a missed one is the next full sign-in's to send (nothing is saved). A check that ends only after
+refusal is final; a missed one is the next full sign-in's to send (nothing is saved). The first try goes as soon as
+the key and the lookup's answer are both in, before the sign-in is done: a sign-in that then fails at a later step
+(the user declines the email-sharing step, say) may already have confirmed; only the later tries are dropped. That is
+still true to the confirm's meaning (this key did derive those addresses, after the one rule held), and the code
+before step 0 had the same timing (its confirm also went at the key, before `done`). A check that ends only after
 the key and disagrees with it is a mismatch with "nothing sent" (decision 15): the record is withdrawn naming the
 key's address, the page stops checking and the browser marks the chain; the sign-in is not touched.
 

@@ -485,7 +485,7 @@ wallet:
 POST /v1/login until the early check has ended, as `holdLogin` does in the specs above (that forced the one order in
 which the vault before step 0 confirmed records, and hid the defect seen on sandbox-dev): (1) the lookup reaches the
 API only after the sign-in answered: the records still reach `confirmed`; (2) the second provider's first fingerprint
-read fails (503): it is made again, `wallet_found`, then `confirmed`; (3) the lookup answers after 3 s, past the old
+read fails (503): it is made again (at least two reads), then `confirmed` (no timing asserted); (3) the lookup answers after 3 s, past the old
 2.5 s limit, with a fixed 9 s derivation: the window's lines and the page's addresses still come, then `confirmed`.
 Where the key must come later, /v1/login gets a fixed delay, never a hold on the check.
 `tests/instant-signin-sweep.spec.ts` (the spec's "Tests for B") records every channel of every frame

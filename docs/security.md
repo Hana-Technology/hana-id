@@ -2597,9 +2597,15 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   own addresses, and only for the lookup's `on_chain` records equal to them, when all of these hold: the one rule held
   at `chain` (no link attached, the token's own identity), the key's path is that path (no move), the lookup named
   that path, **every** record it served (`on_chain` or `confirmed`) equals the key's address in canonical form, this
-  page has not stopped after a mismatch, the sign-in has not failed, and this sign-in's own write doesn't cover the
-  chain. At most once per sign-in, up to 3 tries 2 s apart on a network failure, a time-out (15 s) or a 5xx; a 4xx or
-  any 200 answer is final. Tests in `early-signin.test.ts` "step 0" (each case where it must not be sent) and
+  page has not stopped after a mismatch, the sign-in has not failed **yet**, and this sign-in's own write doesn't cover
+  the chain. At most once per sign-in, up to 3 tries 2 s apart on a network failure, a time-out (15 s) or a 5xx; a 4xx
+  or any 200 answer is final. **"Not failed" is checked when the key arrives, not at the end:** the first try goes as
+  soon as the key and the lookup's answer are both in, before the sign-in is done, so a sign-in that fails at a later
+  step (the user declines the email-sharing step, a later request fails) may already have sent it; only tries 2 and 3
+  are dropped after a failure. That is still true to what a confirm claims: this key did derive those addresses for
+  that path, after the one rule held, whatever the sign-in's later steps do; and the confirm opens no session and
+  shows nothing. The code before step 0 had the same timing (its confirm went from the key's comparison, also before
+  `done`). Tests in `early-signin.test.ts` "step 0" (each case where it must not be sent) and
   `early-login.test.ts` "step 0".
 - **What a confirm means now, and why that adds no trust in the database.** Before step 0 a confirm meant "a later
   sign-in's key agreed with the row, **and** that vault had just seen both providers hold the entry the row
@@ -4113,8 +4119,8 @@ Passport Home: when a wallet's record and Home's listing both name another addre
 POST /v1/login until the window has shown what the check found, which forces the one order in which the vault before
 step 0 worked; that hid the defect seen on sandbox-dev (no record ever confirmed). This spec never holds it: (1) the
 lookup reaches the API only after the sign-in has answered (and after 1.5 s): the records still reach `confirmed`, by
-a session that is not the writer; (2) the second provider's first fingerprint read fails (503): it is made again, the
-sign-in gets `wallet_found`, and the records reach `confirmed`; (3) the lookup answers after 3 s (past the old 2.5 s
+a session that is not the writer; (2) the second provider's first fingerprint read fails (503): it is made again (at
+least two reads; no timing asserted), and the records reach `confirmed`; (3) the lookup answers after 3 s (past the old 2.5 s
 limit) with a fixed 9 s derivation: the window's lines and the page's `unconfirmedAddresses` still come, then
 `confirmed`. In (2) and (3) /v1/login is delayed by a fixed time, never held on the check. All three fail on the
 vault before step 0.

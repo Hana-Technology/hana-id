@@ -30793,7 +30793,10 @@ From `next` @ `bd5c7796`; docs only, not merged.
   not move, the lookup named that path, every record it served equals the key's address, the page has not stopped
   after a mismatch, the sign-in has not failed and this sign-in's own record write doesn't cover the chain (the writer
   now tells the early part before it sends); up to 3 tries 2 s apart on a network failure, a time-out or a 5xx (a 4xx
-  or a 200 is final; the API allows 3 a day per session key). A check that ends after the key and disagrees with it is
+  or a 200 is final; the API allows 3 a day per session key). "Not failed" holds when the key arrives: the first try
+  can go before `done`, so a sign-in that fails at a later step may already have confirmed (this key did derive those
+  addresses; the old code had the same timing); only tries 2 and 3 are dropped (PR 266's review). A check that ends
+  after the key and disagrees with it is
   compared then, as "nothing sent": withdrawn, the page stopped, the browser's mark. A new mark,
   `hana-early:looked-up`, times the lookup's round trip. **What a confirm means now:** "a later key agreed with the
   row", no longer also "that vault saw the chain agree"; security.md "Instant sign-in: the vault's early check" argues

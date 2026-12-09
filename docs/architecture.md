@@ -2410,8 +2410,10 @@ On, a full sign-in:
    `POST /v1/wallets/fingerprints/confirm` once the key has arrived and the lookup has answered, in either order, for
    the lookup's `on_chain` records equal to the key's address, when the one rule held at `chain`, the path did not
    move, the lookup named that path, every record it served equals the key's address, the page has not stopped, the
-   sign-in has not failed and this sign-in's own write doesn't cover the chain; up to 3 tries 2 s apart on a network
-   failure, a time-out or a 5xx. A chain that differs (a derived address not in its canonical form differs too, but is never
+   sign-in has not failed yet and this sign-in's own write doesn't cover the chain; up to 3 tries 2 s apart on a network
+   failure, a time-out or a 5xx. The first try can go before `done`, so a sign-in that fails at a later step (the
+   email-sharing step declined) may already have confirmed (this key did derive those addresses; the code before step
+   0 did the same); only tries 2 and 3 are dropped after a failure. A chain that differs (a derived address not in its canonical form differs too, but is never
    withdrawn): `mismatch`; the page runs no early check again until it is reloaded, this browser stores a mark for that
    wallet, records generation and chain (`early|signer|app|hash`, in the app's record store), and
    `POST /v1/wallets/fingerprints/withdraw` names the key's own address. If no chain that differs was sent to the page

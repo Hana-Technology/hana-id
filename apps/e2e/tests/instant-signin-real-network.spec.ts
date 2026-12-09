@@ -15,7 +15,7 @@
 import type { Page, Route } from '@playwright/test';
 import { API_URL, NEAR_RPC_FALLBACK } from '../src/stack.ts';
 import { type App, LOGIN_ENDPOINT, closeOf, expect, newApp, okValue, openPartner, runAction, test, waitPersisted } from './fixtures.ts';
-import { CONFIRM_MARGIN_MS, control, earlyEvents, googleStart, newSub, rows, short, stages, statesOf } from './instant-signin-steps.ts';
+import { CONFIRM_MARGIN_MS, control, earlyEvents, googleStart, newSub, rows, short, statesOf } from './instant-signin-steps.ts';
 
 const LOOKUP_ENDPOINT = new RegExp(`^${API_URL.replace(/[.]/gu, '\\.')}/v1/wallets/lookup$`, 'u');
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -97,7 +97,7 @@ test.describe('step 0: records confirm, and show, on a real network’s order (n
     await page.unroute(LOOKUP_ENDPOINT, handler);
   });
 
-  test('2. one of the second provider’s reads fails once: made again, the check passes, the records reach `confirmed`', async ({ page }) => {
+  test('2. one of the second provider’s reads fails once: made again, and the records reach `confirmed`', async ({ page }) => {
     test.setTimeout(120_000);
     const w = await written(page, 'flaky');
     let fingerprintReads = 0;
@@ -123,9 +123,9 @@ test.describe('step 0: records confirm, and show, on a real network’s order (n
     await page.unroute(rpcUrl, rpc);
     expect(again).toMatchObject({ evm: w.evm });
     expect(failed).toBe(1);
+    // The failed read was made again (no timing asserted: whether the check also ended before the key depends on the
+    // machine's load, so `wallet_found` is not asserted here; the unit tests pin the retry's result).
     expect(fingerprintReads).toBeGreaterThanOrEqual(2);
-    // The check passed after the second try: the sign-in's stage says the wallet was found.
-    expect(await stages(page)).toContain('wallet_found');
     await expect.poll(() => statesOf(w.evm), { timeout: 20_000 }).toEqual(['stellar:confirmed', 'evm:confirmed', 'near:confirmed']);
   });
 

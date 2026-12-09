@@ -7,13 +7,14 @@
 //!   account, link, `opened` mark, wallet fingerprint, pending change, governance setting and exit client survives
 //!   and no address changes. No existing storage entry is read or rewritten: only the root struct grows.
 //!   It **refuses** (`The provider name passkey is taken`, which reverts the deploy) a state in which the name
-//!   `passkey` is already in use: an issuer of that name, or a console audience, shared client or exit client (in
-//!   force or waiting) whose provider is `passkey`. From v6 on that name means "the contract verified a passkey",
-//!   so nothing that a token could reach may carry it. No deployment has such a state; the check is what makes that
-//!   a fact and not an assumption.
+//!   `passkey` is already in use: an issuer of that name (self-issued or not), or a console audience, shared client
+//!   or exit client (in force or waiting) whose provider is `passkey`. From v6 on that name means "the contract
+//!   verified a passkey", so nothing that a token could reach may carry it. No deployment has such a state; the
+//!   check is what makes that a fact and not an assumption.
 //!   On a v4 or v3 state it runs the older steps first (kept from the last versions, so their rehearsals and
 //!   fixtures still run; every deployment is on v5). On a v6 state (a later v6 → v6 fix) it keeps the state as it
-//!   is, after the same check: running it twice changes nothing.
+//!   is, after the same check less the exit list (v6's own `set_exit_clients` lets `("passkey", "hana-home")` in):
+//!   running it twice changes nothing.
 //!
 //! There is no v2 or earlier migration any more. A v2 state doesn't parse as any later layout (it is shorter), so
 //! `migrate` refuses it.
@@ -229,7 +230,7 @@ impl HanaSigner {
             assert!(v3.state_version == 3, "Unexpected state version");
             (Self::from_v5(Self::from_v4(Self::from_v3(v3))), 3)
         };
-        this.assert_passkey_name_free();
+        this.assert_passkey_name_free(from_version < STATE_VERSION);
         emit_migrated(from_version);
         this
     }
@@ -414,13 +415,16 @@ impl HanaSigner {
     }
 
     /// Panics unless nothing a token could reach carries the provider name `passkey` (see the module's header). The
-    /// lists are in the root struct, and the issuer is one storage read.
-    fn assert_passkey_name_free(&self) {
+    /// lists are in the root struct, and the issuer is one storage read. `from_older`: the state was written by v5
+    /// code or older, which knew no passkeys, so an exit client of that name is refused too; on a v6 state the exit
+    /// list may hold `("passkey", "hana-home")`, which v6's own `set_exit_clients` let in.
+    fn assert_passkey_name_free(&self, from_older: bool) {
         let named = |provider: &String| provider == webauthn::PROVIDER;
         let taken = self.issuers.contains_key(webauthn::PROVIDER)
-            || self.console_audiences.iter().chain(&self.shared_clients).chain(&self.exit_clients).any(|client| named(&client.0))
-            || self.pending_console_audiences.iter().chain(&self.pending_shared_clients).chain(&self.pending_exit_clients).any(|pending| named(&pending.provider))
-            || self.self_issued.iter().any(|issuer| named(&issuer.provider));
+            || self.self_issued.iter().any(|issuer| named(&issuer.provider))
+            || self.console_audiences.iter().chain(&self.shared_clients).any(|client| named(&client.0))
+            || self.pending_console_audiences.iter().chain(&self.pending_shared_clients).any(|pending| named(&pending.provider))
+            || (from_older && (self.exit_clients.iter().any(|client| named(&client.0)) || self.pending_exit_clients.iter().any(|pending| named(&pending.provider))));
         assert!(!taken, "The provider name passkey is taken");
     }
 }

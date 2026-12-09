@@ -10,6 +10,7 @@ mod exit;
 mod fingerprints;
 mod issuer_tokens;
 mod link_counter;
+mod passkeys;
 
 use near_sdk::serde_json::{self, json, Value};
 use near_sdk::test_utils::get_created_receipts;

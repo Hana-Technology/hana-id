@@ -10,6 +10,11 @@
 //                 vault bundle        GET {vaultOrigin}/vault.js                          first line `/* hana-build <id> */`
 //                 auth worker         GET {authOrigin}/.well-known/hana-build             `build`
 //                 auth pages          GET {authOrigin}/login                              `<meta name="hana-build">`
+//                 auth integrity      GET every auth page, then each script and stylesheet it names (about 40 GETs):
+//                                     the served bytes' sha384 against the `integrity` value on the page's tag
+//                                     (lib/deploy-check-integrity.ts, D994). It reads no build id: it catches a file
+//                                     rewritten between the build and the browser, which would leave sign-in pages
+//                                     empty or unstyled with every build id still agreeing
 //   issuer        email issuer        GET {emailIssuer.url}/v1/email/health               `build`
 //   console       console worker      GET {console.origin}/.well-known/hana-build         `build`
 //                 console spa         GET {console.origin}/                               `<meta name="hana-build">`
@@ -63,13 +68,15 @@ import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { CliError, parseCli } from './cli.ts';
 import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { type PinnedDelegatesWithHash, checkEvmSponsor } from './deploy-check-evm.ts';
+import { type IntegrityResult, checkPageIntegrity } from './deploy-check-integrity.ts';
 import { checkReviewedNear } from './reviewed-near-check.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 
 export const DEPLOY_CHECK_USAGE = `Usage: deploy-check.ts <env> [--only <groups>] [--skip <groups>] [--d1] [--skip-head] [--strict]
   After a deploy: reads the build id of every deployed piece of envs/<env>.json and checks they all name one commit,
   this checkout's HEAD. Exits 1 when a piece can't be read, isn't stamped, or names another commit. Groups (each read
-  only when the manifest has it): api, pages (the vault and auth Workers and bundles), issuer, console (Worker and
+  only when the manifest has it): api, pages (the vault and auth Workers and bundles, and that every script and
+  stylesheet the auth pages name matches the integrity value on its tag), issuer, console (Worker and
   SPA), console-auth, files, admin (through wrangler: the API's Cloudflare login), watchdog (through wrangler on its
   own account: read only when --only names it, logged in to that account), evm (only with the manifest's evm.sponsor:
   each chain's RPC, the delegate's code against its artifact and core's pin, the relayer's balance, the targets' code),
@@ -460,6 +467,8 @@ export interface DeployCheckDeps {
   pinnedDelegates?: PinnedDelegatesWithHash;
   /** The repository root whose contracts/evm-delegate artifacts the `evm` group compares with (default this checkout). */
   evmRoot?: string;
+  /** The `pages` group's integrity read of the auth origin (default lib/deploy-check-integrity.ts, through `fetch`). */
+  pageIntegrity?: (authOrigin: string, fetchFn: typeof fetch, opts: { skipHead: boolean }) => Promise<IntegrityResult>;
 }
 
 function defaultPnpm(dir: string, argv: string[], env: Readonly<Record<string, string>> = {}): RunResult {
@@ -682,6 +691,14 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
   for (const o of observed) log(`  ${o.name.padEnd(width)}  ${o.build ? o.build.id.padEnd(18) : 'none'.padEnd(18)}  ${o.url}`);
   for (const n of selection.notes) log(`note: ${n}`);
   const { failures, warnings } = judge(observed, args.flag('skip-head') ? null : head, { strict: args.flag('strict') });
+
+  // D994: the auth pages' scripts and stylesheet against the integrity values the pages name them with.
+  if (selection.groups.includes('pages') && m.authOrigin) {
+    const integrity = await (deps.pageIntegrity ?? checkPageIntegrity)(m.authOrigin, deps.fetch ?? fetch, { skipHead: args.flag('skip-head') });
+    for (const l of integrity.lines) log(l);
+    for (const n of integrity.notes) log(`note: ${n}`);
+    failures.push(...integrity.failures);
+  }
 
   // Usage capture (the API says in its health answer): required on a production network.
   if (selection.groups.includes('api')) {

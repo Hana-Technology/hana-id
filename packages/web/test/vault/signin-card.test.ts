@@ -41,6 +41,7 @@ function make() {
   const view: LauncherView = {
     show: (label, click, card) => {
       shown = { label, card: card ?? null, click };
+      if (card?.lines?.some((l) => l.copy)) calls.owed.push('draw');
     },
     hide: () => {
       shown = null;
@@ -48,7 +49,8 @@ function make() {
   };
   const ui: { launcher: string; label: string; clickable: boolean }[] = [];
   const launcher = new Launcher(view, (u) => ui.push(u), timers);
-  const calls = { retry: 0, drawn: 0, marks: [] as string[], copyDrawn: [] as string[] };
+  /** `owed`: what the cards told the vault's store about the copy warning they owe, in order, with the launcher's draws of a copy control (`draw`). */
+  const calls = { retry: 0, drawn: 0, marks: [] as string[], copyDrawn: [] as string[], owed: [] as string[] };
   /** The vault document's visibility (a frame's follows its tab). */
   const page = { visible: true };
   const newCard = () =>
@@ -56,6 +58,10 @@ function make() {
       retry: () => void (calls.retry += 1),
       drawn: () => void (calls.drawn += 1),
       copyDrawn: (chains) => void calls.copyDrawn.push(chains.join(',')),
+      copyOwed: () => {
+        calls.owed.push('open');
+        return { confirmed: () => void calls.owed.push('confirmed'), ended: () => void calls.owed.push('ended'), tapped: () => void calls.owed.push('tapped') };
+      },
       mark: (n) => void calls.marks.push(n),
       visible: () => page.visible,
     });
@@ -705,3 +711,147 @@ describe('SigninCard, D997: offered and not confirmed', () => {
   });
 });
 
+// The same warning as a debt in the vault's store (copy-warning.ts), so a reload or a closed tab does not lose it:
+// opened before the first copy control is drawn, settled only by the key confirming every offered address or by the
+// user's tap. What the store does with it is held in copy-warning.test.ts; here, what the card tells it and when.
+describe('SigninCard, D997: the warning is owed across reloads', () => {
+  const ALL = ['stellar', 'evm', 'near'] as const;
+  const offering = (chains: (keyof typeof WHOLE)[] = ['stellar', 'evm', 'near']) => {
+    const m = make();
+    const c = m.newCard();
+    c.left('found');
+    c.port().lines({ lines: LINES, ready: false, copy: Object.fromEntries(chains.map((k) => [k, WHOLE[k]])) });
+    return { m, c };
+  };
+  /** What the store was told, without the draws. */
+  const told = (m: ReturnType<typeof make>) => m.calls.owed.filter((x) => x !== 'draw');
+
+  it('opened once, BEFORE the first copy control is drawn, and not again at later redraws', () => {
+    const { m, c } = offering(['evm']);
+    expect(m.calls.owed.slice(0, 2)).toEqual(['open', 'draw']);
+    c.port().lines({ lines: LINES, ready: false, copy: WHOLE });
+    m.shown()!.card!.lines!.find((l) => l.chain === 'evm')!.copy!.onCopied();
+    m.timers.run(CARD_SLOW_MS);
+    expect(told(m)).toEqual(['open']);
+    expect(m.calls.owed.filter((x) => x === 'draw').length).toBeGreaterThan(2);
+  });
+
+  it('never opened without a copy control: lines with no copy, a copy offered before the window left, the key’s own lines', () => {
+    const m = make();
+    const c = m.newCard();
+    c.port().lines({ lines: LINES, ready: false, copy: WHOLE });
+    c.failed('internal');
+    const d = m.newCard();
+    d.left('found');
+    d.port().lines({ lines: LINES, ready: false });
+    d.port().lines({ lines: LINES, ready: true, copy: WHOLE } as never);
+    d.succeeded();
+    expect(m.calls.owed).toEqual([]);
+  });
+
+  it('the key confirms every offered address: confirmed, at that moment (before the ready words), and nothing after', () => {
+    const { m, c } = offering();
+    c.port().lines({ lines: LINES, ready: true, confirmed: ALL });
+    expect(told(m)).toEqual(['open', 'confirmed']);
+    c.succeeded();
+    m.timers.run(CARD_READY_MS);
+    c.dispose();
+    expect(told(m)).toEqual(['open', 'confirmed']);
+  });
+
+  it('the key confirms only some of the offered addresses: not confirmed; the stop that follows leaves it owed', () => {
+    const { m, c } = offering(['stellar', 'evm']);
+    c.port().lines({ lines: LINES, ready: true, confirmed: ['stellar'] });
+    expect(told(m)).toEqual(['open']);
+    c.failed('wallet_check_failed');
+    expect(told(m)).toEqual(['open', 'ended']);
+  });
+
+  it.each(['internal', 'wallet_check_failed'])('a failure card with the warning (%s): owed while it shows; its tap settles it, once, and asks for the sign-in', (code) => {
+    const { m, c } = offering();
+    c.failed(code);
+    expect(told(m)).toEqual(['open', 'ended']);
+    m.timers.run(CARD_FAILED_MS);
+    expect(told(m)).toEqual(['open', 'ended']);
+    m.shown()!.click!();
+    expect(told(m)).toEqual(['open', 'ended', 'tapped']);
+    expect(m.calls.retry).toBe(1);
+    c.dispose();
+    expect(told(m)).toEqual(['open', 'ended', 'tapped']);
+  });
+
+  it.each(['login_cancelled', 'session_consumed'])('a cancel (%s): owed while the notice shows; the notice’s tap settles it', (code) => {
+    const { m, c } = offering();
+    c.failed(code);
+    expect(told(m)).toEqual(['open', 'ended']);
+    m.shown()!.click!();
+    expect(told(m)).toEqual(['open', 'ended', 'tapped']);
+  });
+
+  it('a newer sign-in, a sign-out or a new session never settles it: the failure card becomes the notice, still owed, until the notice is tapped', () => {
+    for (const end of ['clearFailure', 'dispose'] as const) {
+      const { m, c } = offering();
+      c.failed('internal');
+      c[end]();
+      c.dispose();
+      expect(told(m)).toEqual(['open', 'ended']);
+      m.shown()!.click!();
+      expect(told(m)).toEqual(['open', 'ended', 'tapped']);
+    }
+    const { m, c } = offering();
+    c.dispose();
+    expect(told(m)).toEqual(['open', 'ended']);
+  });
+
+  it('a sign-in that finished with no key line for an offered address: owed (fail closed)', () => {
+    const { m, c } = offering();
+    c.port().lines(null);
+    c.succeeded();
+    expect(told(m)).toEqual(['open', 'ended']);
+  });
+
+  it('a failure card WITHOUT the warning settles nothing by its tap or its time', () => {
+    const m = make();
+    const c = m.newCard();
+    c.left('found');
+    c.port().lines({ lines: LINES, ready: false });
+    c.failed('internal');
+    m.shown()!.click!();
+    expect(m.calls.owed).toEqual([]);
+    // And one whose copy the key had confirmed: its tap is a plain retry.
+    const b = offering();
+    b.c.port().lines({ lines: LINES, ready: true, confirmed: ALL });
+    b.c.failed('internal');
+    b.m.shown()!.click!();
+    expect(told(b.m)).toEqual(['open', 'confirmed']);
+  });
+
+  it('a store that throws at any call never touches the card: the control is drawn, the warning shows, the tap works', () => {
+    const timers = new ManualTimers();
+    let shown: { card: LauncherCard | null; click: (() => void) | null } | null = null;
+    const launcher = new Launcher({ show: (_l, click, card) => void (shown = { card: card ?? null, click }), hide: () => void (shown = null) }, () => undefined, timers);
+    const boom = () => {
+      throw new Error('storage');
+    };
+    let retries = 0;
+    const throwing = [() => boom(), () => ({ confirmed: boom, ended: boom, tapped: boom })];
+    for (const copyOwed of throwing) {
+      const c = new SigninCard(launcher, timers, { retry: () => void (retries += 1), drawn: () => undefined, copyOwed });
+      c.left('found');
+      c.port().lines({ lines: LINES, ready: false, copy: WHOLE });
+      expect(shown!.card!.lines!.every((l) => l.copy)).toBe(true);
+      c.failed('internal');
+      expect(shown!.card!.heading).toBe(CARD_TEXT.failedAfterCopy);
+      shown!.click!();
+      expect(shown).toBeNull();
+    }
+    expect(retries).toBe(2);
+    // And a confirmation that throws leaves the ready words as they are.
+    const c = new SigninCard(launcher, timers, { retry: () => undefined, drawn: () => undefined, copyOwed: () => ({ confirmed: boom, ended: boom, tapped: boom }) });
+    c.left('found');
+    c.port().lines({ lines: LINES, ready: false, copy: WHOLE });
+    c.port().lines({ lines: LINES, ready: true, confirmed: ALL });
+    c.succeeded();
+    expect(shown!.card).toMatchObject({ state: 'ready' });
+  });
+});

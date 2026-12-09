@@ -39,6 +39,10 @@
 // A warning about a copy NEVER times out: it stays until the user taps it. Someone who taps "Copy" usually goes to
 // another tab or app to paste; a warning on a clock would show and go unseen, the address still on the clipboard.
 // The card decides this from what it drew itself (fail closed: it needs nobody's word that a copy was offered).
+// The warning also outlives this document: before the first copy control is drawn the card opens a debt in the vault's
+// store (copy-warning.ts `CopyWarningOwed`), settled only by the key confirming every offered address or by the
+// user's tap on the warning. A reload, a closed tab or a destroyed frame leaves it, and the next vault that starts
+// here for the app shows the notice.
 //
 // A failure card WITHOUT the copy warning keeps its CARD_FAILED_MS, counted only while the document is on show: in
 // steps of CARD_FAILED_TICK_MS, a step counting only if the document was on show at its start and at its end, and
@@ -52,6 +56,7 @@
 // the address, the page is not told that a copy was offered or made either. Only an end that leaves a copy unconfirmed
 // can show it: the notice's fixed words are its label, and a safety stop's error carries the same fixed sentence.
 import { EARLY_CHAINS, type EarlyChain, type EarlyLine, shortAddressEnds } from '@hana-id/core';
+import type { CopyWarningOwed } from './copy-warning.ts';
 import type { EarlyCardPort } from './early-addresses.ts';
 import type { Launcher, LauncherCard, LauncherCardLine, LauncherHandle } from './launcher.ts';
 import type { Timers } from './runtime.ts';
@@ -142,6 +147,11 @@ export interface SigninCardDeps {
   drawn(): void;
   /** D997: the card drew these chains' copy control (the early part hears it as `offeredForCopy`). */
   copyDrawn?(chains: readonly EarlyChain[]): void;
+  /**
+   * D997: the card is about to draw its first copy control: the warning is owed from now, across reloads, until the
+   * card settles it (copy-warning.ts). Absent: the warning lives only in this card.
+   */
+  copyOwed?(): CopyWarningOwed;
   mark?(name: string): void;
   /** Whether the vault's document is on show (`document.visibilityState`; a frame's follows its tab). Absent: shown. */
   visible?(): boolean;
@@ -162,6 +172,10 @@ export class SigninCard {
    * empty when the card ends: the user is told not to use a copied address.
    */
   private readonly copyOpen = new Set<EarlyChain>();
+  /** D997: the same debt in the vault's store, from the first copy control until the key confirms or the user taps. */
+  private owed: CopyWarningOwed | null = null;
+  /** That debt was told the sign-in ended unconfirmed (once): only a tap settles it now. */
+  private owedEnded = false;
   private copyMarked = false;
   /** D997: the failure card on show carries the copy warning; the notice (shown at most once), and a card taken away. */
   private failureWarns = false;
@@ -191,7 +205,11 @@ export class SigninCard {
         this.offered = u && u.lines.length > 0 ? { lines: [...u.lines], ready: u.ready, copy: u.ready || !u.copy ? {} : { ...u.copy } } : null;
         // D997: the key confirms an address offered for copying only on the display's word that the key's WHOLE
         // address is the one that was offered, and only with the key's own line for that chain.
-        if (u?.ready && this.phase === 'loading') for (const c of u.confirmed ?? []) if (u.lines.some((l) => l.chain === c)) this.copyOpen.delete(c);
+        if (u?.ready && this.phase === 'loading') {
+          for (const c of u.confirmed ?? []) if (u.lines.some((l) => l.chain === c)) this.copyOpen.delete(c);
+          // Every offered address confirmed: nothing is owed any more, here or after a reload.
+          if (this.copyOpen.size === 0) this.settleOwed('confirmed');
+        }
         if (!this.offered || this.copied === null || this.offered.copy[this.copied] === undefined) this.endCopied();
         this.render();
       },
@@ -252,8 +270,12 @@ export class SigninCard {
       return void this.end(true);
     }
     this.copyOpen.clear();
+    // The warning is on this card from here: owed until it is tapped (a reload meanwhile shows the notice).
+    if (warn) this.settleOwed('ended');
     const tap = () => {
       this.removeFailure();
+      // The tap on a card that carried the warning settles the debt (a card without it has none).
+      this.settleOwed('tapped');
       this.deps.retry();
     };
     // D997: the page is told the same fixed words either way (the label never says that a copy was offered).
@@ -326,7 +348,21 @@ export class SigninCard {
   private warnCopy(): void {
     if (this.copyOpen.size === 0) return;
     this.copyOpen.clear();
+    this.settleOwed('ended');
     this.showNotice();
+  }
+
+  /** D997: tells the vault's store what became of the warning this card owes (never touches the card). */
+  private settleOwed(how: 'confirmed' | 'ended' | 'tapped'): void {
+    const owed = this.owed;
+    if (!owed || (how === 'ended' && this.owedEnded)) return;
+    if (how === 'ended') this.owedEnded = true;
+    else this.owed = null;
+    try {
+      owed[how]();
+    } catch {
+      // The warning on show does not depend on the store.
+    }
   }
 
   /**
@@ -339,6 +375,7 @@ export class SigninCard {
     const remove = () => {
       this.notice?.remove();
       this.notice = null;
+      this.settleOwed('tapped');
     };
     this.notice = this.launcher.push(CARD_TEXT.stoppedCopyLine, remove, { state: 'copy-warning', heading: CARD_TEXT.stoppedCopyLine });
   }
@@ -372,6 +409,8 @@ export class SigninCard {
   /** `clear`: take the loading words down (not when the ready words have just replaced them). */
   private end(clear: boolean): void {
     this.phase = 'ended';
+    // D997: a debt nothing settled (no path leaves one) stops waiting for the key: it stays owed, towards the warning.
+    this.settleOwed('ended');
     // D997: no whole address outlives the loading card.
     this.endCopied();
     if (this.offered) this.offered = { ...this.offered, copy: {} };
@@ -385,6 +424,16 @@ export class SigninCard {
     this.statusSet = true;
     const lines = this.offered ? cardLines(this.offered.lines, this.offered.ready, this.offered.copy, this.copied, (chain) => this.onCopied(chain)) : [];
     const withLines = lines.length > 0 ? { lines } : {};
+    // D997: the copy controls about to be drawn. The warning is owed from before the first can be tapped.
+    const offeredForCopy = lines.filter((l) => l.copy).map((l) => l.chain as EarlyChain);
+    if (offeredForCopy.length > 0 && !this.owed) {
+      try {
+        this.owedEnded = false;
+        this.owed = this.deps.copyOwed?.() ?? null;
+      } catch {
+        // The card's own warning does not depend on the store.
+      }
+    }
     if (this.slow) {
       // The page is told the whole sentence; the frame keeps the lines under a shorter heading.
       this.launcher.status(CARD_TEXT.slow, { state: 'slow', heading: lines.length > 0 ? CARD_TEXT.slowWithLines : CARD_TEXT.slow, ...withLines });
@@ -409,7 +458,6 @@ export class SigninCard {
       }
     }
     // D997: the copy controls on show are reported (an address offered so stops the sign-in if the key contradicts it).
-    const offeredForCopy = lines.filter((l) => l.copy).map((l) => l.chain as EarlyChain);
     if (offeredForCopy.length > 0) {
       for (const c of offeredForCopy) this.copyOpen.add(c);
       try {

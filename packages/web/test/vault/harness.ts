@@ -1102,6 +1102,40 @@ export class Browser {
   openStore = (): Promise<RecordStore> => (this.storeFails ? Promise.reject(new Error('blocked')) : openRecordStore(this.idb));
 }
 
+/**
+ * One tab's side of the browser's locks: what the tab holds, or waits for, is let go when the tab closes, as a real
+ * document's Web Locks are when it goes away (the lock's own callback may go on in the closed tab: nothing waits on it).
+ */
+function tabLocks(shared: Locks, gone: Promise<void>, isGone: () => boolean): Locks {
+  const settled = (run: Promise<unknown>): Promise<void> =>
+    Promise.race([
+      run.then(
+        () => undefined,
+        () => undefined,
+      ),
+      gone,
+    ]);
+  return {
+    request: <T>(name: string, callback: () => Promise<T>): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        void shared.request(name, () => {
+          if (isGone()) return Promise.resolve();
+          const run = callback();
+          run.then(resolve, reject);
+          return settled(run);
+        });
+      }),
+    requestIfAvailable: <T>(name: string, callback: (held: boolean) => Promise<T>): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        void shared.requestIfAvailable(name, (held) => {
+          const run = callback(held);
+          run.then(resolve, reject);
+          return held ? settled(run) : Promise.resolve();
+        });
+      }),
+  };
+}
+
 // ---- one vault (a tab's iframe) ----
 
 export interface Reply {
@@ -1177,6 +1211,9 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
   const visibilityListeners: (() => void)[] = [];
   const restoreListeners: (() => void)[] = [];
   const pageHideListeners: ((e: { persisted: boolean }) => void)[] = [];
+  let tabGone = false;
+  let goneNow: () => void = () => undefined;
+  const gone = new Promise<void>((resolve) => (goneNow = resolve));
   const config = o.config ?? makeConfig();
   // The page a tab loads inlines what the API serves at that moment.
   browser.backend.autoApprovePolicy = config.settings.autoApprovePolicy;
@@ -1205,7 +1242,7 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
       onPageHide: (l: (e: { persisted: boolean }) => void) => pageHideListeners.push(l),
     },
     openStore: browser.openStore,
-    locks: browser.locks,
+    locks: tabLocks(browser.locks, gone, () => tabGone),
     channel: (name) => browser.bus.channel(name),
     launcherView: launcher,
     fetch: browser.backend.fetch,
@@ -1298,6 +1335,8 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
     },
     close: () => {
       closed = true;
+      tabGone = true;
+      goneNow();
       port1.close();
       port2.close();
       for (const w of waiters.splice(0)) w();

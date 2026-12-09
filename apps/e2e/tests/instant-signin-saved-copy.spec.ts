@@ -17,7 +17,7 @@ import { ckdKeyHash, deriveWalletAddresses, identityKeyHex } from '@hana-id/core
 import { DERIVATION_VERSION, type SavedLinesRecord } from '../../../packages/web/src/vault/record.ts';
 import { SAVED_COPY_MAX_AGE_MS, SAVED_COPY_MAX_IDENTITIES, type SavedCopyBinding, openSavedCopy, sealSavedCopy } from '../../../packages/web/src/vault/saved-lines.ts';
 import { API_URL, E2E_ENV, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
-import { type App, LOGIN_ENDPOINT, VAULT_FRAME, clickAction, closeOf, errorOf, expect, launcher, newApp, okValue, openPartner, peek, pruneShares, revokeShares, runAction, shares, status, test, vaultAskKeys, vaultFrame, vaultRecordKeys, vaultSavedCopyKeys, waitPersisted, walletDirectory } from './fixtures.ts';
+import { type App, LOGIN_ENDPOINT, VAULT_FRAME, clickAction, closeOf, errorOf, expect, launcher, newApp, okValue, openPartner, peek, pruneShares, revokeShares, runAction, shares, status, test, vaultAskKeys, vaultCopyWarningKeys, vaultFrame, vaultRecordKeys, vaultSavedCopyKeys, waitPersisted, waitReady, walletDirectory } from './fixtures.ts';
 import { CONFIRM_MARGIN_MS, type Chain, type Wallet, card, cardShots, cardWords, control, delay, earlyEvents, forge, newSub, otherDevice, securityEvents, short, statesOf, vaultMarks, watchCard } from './instant-signin-steps.ts';
 
 const DERIVE_MS = 5_000;
@@ -72,14 +72,14 @@ async function inStore<A, T>(page: Page, edit: string, arg: A): Promise<T> {
             // Everything but what outlives a session that ran out: the root pins, the saved copies, the mismatch marks.
             const keys = store.getAllKeys();
             keys.onsuccess = () => {
-              for (const k of keys.result) if (!['pin|', 'own|', 'early|', 'ask|'].some((p) => String(k).startsWith(p))) store.delete(k);
+              for (const k of keys.result) if (!['pin|', 'own|', 'early|', 'ask|', 'copy|'].some((p) => String(k).startsWith(p))) store.delete(k);
             };
           } else if (edit === 'expire-record') {
             // The stay-signed-in record stays, with its end in the past: a browser that was shut before the session ran out.
             const keys = store.getAllKeys();
             keys.onsuccess = () => {
               for (const k of keys.result) {
-                if (['pin|', 'own|', 'early|', 'near|', 'ask|'].some((p) => String(k).startsWith(p))) continue;
+                if (['pin|', 'own|', 'early|', 'near|', 'ask|', 'copy|'].some((p) => String(k).startsWith(p))) continue;
                 const get = store.get(k);
                 get.onsuccess = () => {
                   store.put({ ...(get.result as object), expiresAtMs: 1 }, k);
@@ -666,6 +666,31 @@ test.describe('never retried (D985): D997, the card offers the whole address for
     return undelay;
   }
 
+  /** The partner's page loads again (the vault's document with it), and the new vault is ready. */
+  async function reloaded(page: Page): Promise<void> {
+    await page.reload();
+    await waitReady(page);
+  }
+  /** A start that owes no warning: well after `ready`, the card is not on show. */
+  async function noWarningAtStart(page: Page): Promise<void> {
+    await page.waitForTimeout(1_500);
+    await expect(card(page)).toBeHidden();
+    await expect(launcher(page).locator('[data-card="copy-warning"]')).toHaveCount(0);
+  }
+  /** The owed warning at a start: the notice, alone, fitting the frame; a tap dismisses it and settles the debt. */
+  async function warnedAtStart(page: Page): Promise<void> {
+    await expect(card(page)).toHaveAttribute('data-card', 'copy-warning', { timeout: 15_000 });
+    await expect(card(page)).toHaveText(COPY_OTHER);
+    await expect(copyHits(page)).toHaveCount(0);
+    await expectCardFits(page);
+    expect(await vaultCopyWarningKeys(page)).toHaveLength(1);
+    const pages = page.context().pages().length;
+    await card(page).click();
+    await expect(card(page)).toBeHidden();
+    expect(page.context().pages().length).toBe(pages);
+    await expect.poll(() => vaultCopyWarningKeys(page), { timeout: 10_000 }).toEqual([]);
+  }
+
   test('both agree: each line says “Copy”; a tap puts the whole address on the clipboard and the line says “Copied”; the page is told nothing; the key’s own lines replace them; nothing is reported', async ({ page }) => {
     test.setTimeout(180_000);
     const wallet = await bothSources(page);
@@ -723,6 +748,34 @@ test.describe('never retried (D985): D997, the card offers the whole address for
     for (const c of CHAINS) expect(shots.find((x) => x.startsWith('ready|'))!).toContain(short(c, wallet[c]));
     expect(await discardedEvents(app)).toEqual([]);
     expect((await securityEvents(app.appId)).filter((e) => e.kind.includes('mismatch'))).toEqual([]);
+    // The key confirmed what was offered: nothing is owed, and a reload shows no warning.
+    await expect.poll(() => vaultCopyWarningKeys(page), { timeout: 10_000 }).toEqual([]);
+    await reloaded(page);
+    await noWarningAtStart(page);
+  });
+
+  test('the page reloads in the middle of the sign-in, the copy on offer: the next start shows the notice “If you copied an address just now, don’t use it.” until it is tapped; reloaded again: nothing', async ({ page }) => {
+    test.setTimeout(180_000);
+    const wallet = await bothSources(page);
+    const undelay = await offered(page, 'third');
+    await tapLine(page, 'evm');
+    expect(await pasted(page)).toBe(wallet.evm);
+    // The debt was written when the controls were drawn: a key that names the app and a random id, nothing of the wallet.
+    const keys = await vaultCopyWarningKeys(page);
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toMatch(new RegExp(`^copy\\|[^|]+\\|${escaped(app.appId)}\\|[^|]+\\|[0-9a-f]{32}$`, 'u'));
+    for (const a of [wallet.stellar, wallet.evm, wallet.near, ...CHAINS.map((c) => short(c, wallet[c]))]) expect(keys[0]).not.toContain(a);
+    // The document goes away with the sign-in still loading (the browser lets its lock go).
+    await reloaded(page);
+    await undelay();
+    await warnedAtStart(page);
+    // The page was told the notice's fixed words as the launcher's label, and no address.
+    const told = await pageTold(page);
+    for (const a of [wallet.stellar, wallet.evm, wallet.near, ...CHAINS.map((c) => short(c, wallet[c]))]) expect(told).not.toContain(a);
+    await reloaded(page);
+    await noWarningAtStart(page);
+    // A closed page alone alerts nobody (it is counted).
+    expect(await discardedEvents(app)).toEqual([]);
   });
 
   test('the sign-in fails while the copy is on offer: “Sign-in didn’t finish. Don’t use an address you copied just now.” with “Sign in again”; staff are told an address was offered and not confirmed', async ({ page }) => {
@@ -799,6 +852,11 @@ test.describe('never retried (D985): D997, the card offers the whole address for
     await expect.poll(async () => (await securityEvents(app.appId)).map((e) => e.kind).sort(), { timeout: 15_000 }).toEqual(['early_addresses_discarded', 'fingerprint_mismatch']);
     expect(await discardedEvents(app)).toEqual([{ chains: ['stellar', 'evm', 'near'], sentToPage: false, offeredForCopy: true, reason: 'mismatch', supportId: expect.anything(), requestId: expect.any(String) }]);
     await expect.poll(() => statesOf(wallet.evm), { timeout: 15_000 }).toContain('evm:withdrawn');
+    // The page reloads (common after a refused `login()`): the warning is still owed, and the new vault shows it.
+    await reloaded(page);
+    await warnedAtStart(page);
+    await reloaded(page);
+    await noWarningAtStart(page);
   });
 });
 

@@ -104,6 +104,32 @@ test('an app with email login: Cancel at Google, then email from the chooser sig
   expect((await okValue<{ evm: string }>(page, 'login')).evm).toMatch(/^0x/u);
 });
 
+// D994 (PR 278's review): a pk_test_ app's login carries timings, the first Google leg adds two, and after a cancel
+// the email step adds five: nine was one more than the relay takes, and this email sign-in ended on "couldn't be
+// reached" with its code spent. The timings now fit, and the cancelled leg's two are not carried.
+test('D273’s retry cancelled on Google’s page, then email from the chooser: signed in with email, the timings without the cancelled Google leg', async ({ page, google }, info) => {
+  google.accounts = [{ sub: newSub(), label: 'RetryCancel', email: `e2egcretry${rand()}@gmail.com`, emailVerified: true, silentIdError: 'interaction_required', retryCancelled: true }];
+  await openPartner(page, await newApp({ loginMethods: 'google,email' }));
+  const popupP = page.waitForEvent('popup');
+  await clickAction(page, 'login', 'login');
+  const popup = await popupP;
+  await popup.click('#continue-google');
+  await popup.waitForURL(`${GOOGLE_AUTH_URL}**`);
+  // The account is picked (the first leg runs: tokeninfo, slot 1), the silent step needs the user, and the user
+  // cancels Google's own page for it: back on the chooser.
+  await popup.click('#account-0');
+  await popup.waitForURL(/\/login\/email#/u);
+  await expect(popup.locator('#google-cancelled')).toHaveText(CANCELLED);
+  expect(google.kinds).toEqual(['token_first', 'id', 'proof']);
+  await popup.click('#continue-email');
+  await emailCode(popup, gmail(info, 'retry'));
+  expect((await okValue<{ evm: string }>(page, 'login')).evm).toMatch(/^0x/u);
+  const timings = await page.evaluate(() => (window as any).e2e.hana.lastLogin?.timings as Record<string, number> | undefined);
+  expect(timings).toBeTruthy();
+  for (const k of ['emailLoad', 'emailEntry', 'emailStart', 'emailCode', 'emailVerify', 'authCheck', 'choose']) expect(timings, k).toHaveProperty(k);
+  for (const k of ['firstLoad', 'firstPrep']) expect(timings, k).not.toHaveProperty(k);
+});
+
 // ---- case B ----
 
 type Mail = { text: string; kind: string };

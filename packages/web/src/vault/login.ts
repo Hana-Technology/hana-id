@@ -499,6 +499,9 @@ export interface LoginSuccess {
 export const POPUP_STAGES = [
   'authCheck',
   'choose',
+  // D994: token_first's first callback load (the access token's), carried in the sign-in's stored entry.
+  'firstLoad',
+  'firstPrep',
   'callbackRedirect',
   'callbackFetch',
   'callbackBoot',
@@ -509,6 +512,23 @@ export const POPUP_STAGES = [
   'emailCode',
   'emailVerify',
 ] as const;
+
+/**
+ * D994: the vault's own User Timing marks of a sign-in, beside `hana-early:*` (early-signin.ts EARLY_MARKS), for
+ * measuring with the browser's tools in any app: `token` (the relay's read returned the sign-in window's answer),
+ * `accessRead` (follow-up slot 1's read, the access token, answered), `match` (a google-match request left for the
+ * email issuer) and `matched` (it answered, or failed). Fixed names only: never a token, a key, a `sub` or an address.
+ */
+export const SIGNIN_MARKS = Object.freeze({ token: 'hana-signin:token', accessRead: 'hana-signin:access-read', match: 'hana-signin:match', matched: 'hana-signin:matched' });
+
+/** Sets one of SIGNIN_MARKS on this frame's User Timing; a browser without it, or a mark that throws, changes nothing. */
+function signinMark(name: (typeof SIGNIN_MARKS)[keyof typeof SIGNIN_MARKS]): void {
+  try {
+    globalThis.performance?.mark?.(name);
+  } catch {
+    // No User Timing API: no mark.
+  }
+}
 
 /**
  * The API's own timings from a pk_test_ response, as detail entries `<prefix>Server` (its total) and
@@ -1015,6 +1035,8 @@ abstract class PopupTask<T> {
     if (stage === 'google') this.leftForGoogleAt = this.ctx.perfNow();
     // D979: the popup is on its way to Google: fetch Google's keys while the user is there.
     if (stage === 'google') this.ctx.prefetchJwks?.();
+    // D994 (cut 9): and open the connections the sign-in needs when the token arrives.
+    if (stage === 'google') this.warmForToken();
     // Back on Hana's callback with its opener: no browsing context switch happened on this trip to Google.
     if (stage === 'back') this.leftForGoogleAt = Number.NEGATIVE_INFINITY;
     // D990: the window read the `leave` notice and is closing itself. Taken only once the vault let it go: a `left`
@@ -1068,6 +1090,11 @@ abstract class PopupTask<T> {
   /** D990: the window has left after the `leave` notice (PendingLogin tells the vault). Never throws. */
   protected windowGone(): void {
     // A link task never lets its window go.
+  }
+
+  /** D994 (cut 9): the user is on the way to Google (PendingLogin opens its connections early). Never throws. */
+  protected warmForToken(): void {
+    // A link task opens nothing early.
   }
 
   /** Whether `e` comes from the popup this task answered, on authOrigin. */
@@ -1406,6 +1433,31 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     }
   }
 
+  /** D994 (cut 9): warmForToken ran (once a sign-in). */
+  private warmed = false;
+
+  /**
+   * D994 (cut 9): while the user is at Google, open the two connections a Google sign-in first uses when the token
+   * arrives, so their DNS, TLS and preflight are not paid on the path to the wallet: the env's second NEAR provider
+   * (the first is warm from the scope check), with one request shaped as a `get_config` view (near.ts `warmSecond`),
+   * and, in an app with email login, the email issuer, with an `OPTIONS` to google-match's address (issuer.ts `warm`).
+   * Both from this frame (a browser keeps a frame's connections apart from the page's) and inside its connect-src as
+   * written. Without input: no token, no identity, no app key, no session. Neither answer's body is read, parsed,
+   * kept or judged by the vault, and a failure changes nothing; what the browser itself keeps from them is the open
+   * connection and its own preflight answers, which is the point. They end with the sign-in (its signal). Once a
+   * sign-in.
+   */
+  protected override warmForToken(): void {
+    if (this.warmed) return;
+    this.warmed = true;
+    try {
+      void this.ctx.near.warmSecond(this.abortCtl.signal).catch(() => undefined);
+      if (this.emailOffered) void this.ctx.issuer?.warm?.(this.abortCtl.signal).catch(() => undefined);
+    } catch {
+      // A warm-up never touches the sign-in.
+    }
+  }
+
   /** D982 piece 4a: the two providers' reads, shared by the early check and D980's early path; null when it is off. */
   private sharedViews: IndependentViews | null = null;
   /** D982 piece 4a: instant sign-in's early check and what follows it, or null (off, or this page stopped). */
@@ -1447,6 +1499,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     // Google; with email offered, only once the popup says it is going to Google (notePopup), so an email sign-in
     // never contacts Google.
     if (!emailOn || this.request.method === 'google') ctx.prefetchJwks?.();
+    if (!emailOn || this.request.method === 'google') this.warmForToken();
     mark('app');
     const appRtt = ctx.appRtt?.(app);
     if (appRtt !== undefined) timings.appRtt = Math.max(0, appRtt);
@@ -1533,6 +1586,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       const relayed = await this.popupWait(() => this.readRelay(relayId, relayReadKey, relayKey));
       ctx.progress('token');
       mark('google');
+      signinMark(SIGNIN_MARKS.token);
       // The popup's and the relay's own parts of hello → token, each measured on one clock and passed as a duration.
       for (const stage of POPUP_STAGES) {
         const ms = relayed.popupTimings?.[stage];
@@ -1588,6 +1642,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         if (this.matched !== null && decided.who === google && decided.link === null && this.follow?.noticesSent === noticesBefore) early = started;
       }
       mark('verify');
+      // D994: google-match as the browser saw it (details inside `verify`; none when it didn't run).
+      Object.assign(timings, this.matchDetail);
 
       // Step 8: the only path this session ever uses, in a scope the registry confirmed.
       const scope = await scopeCheck;
@@ -1915,6 +1971,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     return { read, stop };
   }
 
+  /** D994: `accessRead` and `matchRtt` (timings.ts LOGIN_TIMING_DETAILS), filled by matchGoogle and googleMatch. */
+  private readonly matchDetail: Record<string, number> = {};
+
   /**
    * A Google login of an app with email (step 7, batch 8b): google-match before any chain call, then the case's
    * screen through the follow-up channel. Returns who opens the session (Google, or the email identity when the user
@@ -1934,10 +1993,13 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     /** Slot 1's (or a consent answer's) Google error instead of an access token. */
     let accessError: string | null = null;
     if (!accessToken && first.access === 'follow') {
+      const readAt = this.ctx.perfNow();
       const early = accessRead ? await accessRead : null;
       if (early && !early.ok) throw early.error;
       const a = early ? early.value : await follow.answer(0, this.abortCtl.signal, () => this.abortError);
       this.check();
+      this.matchDetail.accessRead = Math.max(0, this.ctx.perfNow() - readAt);
+      signinMark(SIGNIN_MARKS.accessRead);
       if ('accessToken' in a && !('idToken' in a)) accessToken = a.accessToken;
       else if ('error' in a) accessError = a.error;
     }
@@ -2039,8 +2101,20 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     let waited = 0;
     let backoff = MATCH_RETRY_FIRST_MS;
     for (;;) {
+      // D994: this attempt's round trip on the vault's clock, answered or failed (the waits between attempts aren't in it).
+      const sent = ctx.perfNow();
+      const answered = (): void => {
+        this.matchDetail.matchRtt = (this.matchDetail.matchRtt ?? 0) + Math.max(0, ctx.perfNow() - sent);
+        signinMark(SIGNIN_MARKS.matched);
+      };
+      signinMark(SIGNIN_MARKS.match);
       try {
-        const m = await issuer.googleMatch({ pk: ctx.config.publishableKey, accessToken, googleIdToken: google.token, commitment, link: true, ...(linkTicket ? { linkTicket } : {}) }, this.abortCtl.signal);
+        let m: GoogleMatch;
+        try {
+          m = await issuer.googleMatch({ pk: ctx.config.publishableKey, accessToken, googleIdToken: google.token, commitment, link: true, ...(linkTicket ? { linkTicket } : {}) }, this.abortCtl.signal);
+        } finally {
+          answered();
+        }
         this.check();
         return m;
       } catch (e) {

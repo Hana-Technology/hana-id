@@ -2,7 +2,7 @@
 // caller (piece 4b) is handed, and what follows the key: confirm, withdraw, discard, with their signed bodies checked
 // against core's verifiers. Fail-closed checks: never retried.
 import { describe, expect, it } from 'vitest';
-import { type WalletAddresses, deriveWalletAddresses } from '@hana-id/core';
+import { ApiError, type WalletAddresses, deriveWalletAddresses } from '@hana-id/core';
 import {
   FINGERPRINT_CHAINS,
   type FingerprintMessageContext,
@@ -13,7 +13,11 @@ import {
   verifyWalletWithdraw,
 } from '@hana-id/core/wallet-fingerprint';
 import type { EarlyApi } from '../../src/vault/api.ts';
+import { EARLY_LOOKUP_TIMEOUT_MS } from '../../src/vault/early-check.ts';
 import {
+  EARLY_BACKGROUND_TIMEOUT_MS,
+  EARLY_CONFIRM_RETRY_MS,
+  EARLY_CONFIRM_TRIES,
   EARLY_MARKS,
   EARLY_REPORT_WAIT_MS,
   type EarlyMarkStore,
@@ -160,7 +164,7 @@ describe('one sign-in’s early part', { retry: 0 }, () => {
     t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
     await t.idle();
     t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
-    expect(t.marks).toEqual([EARLY_MARKS.start, EARLY_MARKS.checked, EARLY_MARKS.released, EARLY_MARKS.settled]);
+    expect(t.marks).toEqual([EARLY_MARKS.start, EARLY_MARKS.lookedUp, EARLY_MARKS.checked, EARLY_MARKS.released, EARLY_MARKS.settled]);
   });
 
   it('the salt is a copy: zeroing the sign-in’s own after start changes nothing sent', async () => {
@@ -409,7 +413,7 @@ describe('when the key arrives', { retry: 0 }, () => {
     expect(out).toMatchObject({ kind: 'confirmed', pageEnd: 'confirmed' });
     t.e.done();
     expect(v.outcomes).toEqual([out]);
-    expect(t.marks).toEqual([EARLY_MARKS.start, EARLY_MARKS.checked, EARLY_MARKS.released, EARLY_MARKS.settled]);
+    expect(t.marks).toEqual([EARLY_MARKS.start, EARLY_MARKS.lookedUp, EARLY_MARKS.checked, EARLY_MARKS.released, EARLY_MARKS.settled]);
   });
 
   it('a derived address not in canonical form differs for its chain but is never withdrawn (L2)', async () => {
@@ -813,5 +817,374 @@ describe('the record write’s plan (piece 4c, `writePlan`)', { retry: 0 }, () =
     // which this sign-in may write, are never in it.
     const confirms = t.calls.filter((c) => c.route === 'confirm');
     expect(confirms.map((c) => Object.keys(c.body.addresses as object))).toEqual([['stellar']]);
+  });
+});
+
+describe('step 0: the confirm, decoupled from the display (2026-12-09)', { retry: 0 }, () => {
+  /** A lookup the test answers by hand; `signal` is the one the request was given. */
+  function heldLookup() {
+    const h: { answer: ((v: Record<string, unknown>) => void) | null; signal: AbortSignal | null; fn: EarlyApi['earlyLookup'] } = {
+      answer: null,
+      signal: null,
+      fn: (_body, signal) =>
+        new Promise<Record<string, unknown>>((r) => {
+          h.answer = r;
+          h.signal = signal ?? null;
+        }),
+    };
+    return h;
+  }
+  /** Real timers, except the confirm's wait between tries, which runs at once (its length recorded). */
+  function quickRetries() {
+    const waits: number[] = [];
+    const timers: Timers = {
+      setTimeout: (fn, ms) => {
+        if (ms === EARLY_CONFIRM_RETRY_MS) {
+          waits.push(ms);
+          return setTimeout(fn, 0);
+        }
+        return setTimeout(fn, ms);
+      },
+      clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    };
+    return { timers, waits };
+  }
+  const confirms = (t: { calls: Call[] }) => t.calls.filter((c) => c.route === 'confirm');
+
+  it('the lookup answers after the key (nothing was shown): the confirm is sent then, for every `on_chain` record equal to the key’s address, signed', async () => {
+    const l = heldLookup();
+    const v = watcher();
+    const t = await world({ observer: v.observer, state: 'on_chain', api: { earlyLookup: l.fn } });
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await soon(() => l.answer !== null);
+    expect(t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) }).kind).toBe('void');
+    t.e.done();
+    // (No idle barrier here: the held lookup is part of the tracked work.)
+    await new Promise((r) => setTimeout(r, 50));
+    expect(confirms(t)).toEqual([]);
+    // Answered long after the old 1 s limit would have aborted it: the request was never aborted.
+    expect(l.signal!.aborted).toBe(false);
+    l.answer!(wireOf(lookupAnswer(t.path, { state: 'on_chain' })));
+    await soon(() => confirms(t).length === 1);
+    await t.idle();
+    const c = confirms(t)[0]!.body;
+    expect(c.addresses).toEqual({ stellar: ADDR.stellar, evm: ADDR.evm, near: ADDR.near });
+    expect(verifyWalletConfirm(t.ctx(c.issuedAtMs), FINGERPRINT_CHAINS.map((chain) => ({ chain, address: ADDR[chain] })), sig(c))).toBe(true);
+    // Nothing was ever handed to the display.
+    expect([v.results, v.outcomes]).toEqual([[], []]);
+    expect(confirms(t)).toHaveLength(1);
+  });
+
+  it('a provider down (the check has no result): the lookup is not aborted with the check, and the confirm is still sent', async () => {
+    const l = heldLookup();
+    const t = await world({ state: 'on_chain', api: { earlyLookup: l.fn } });
+    t.p.down = true;
+    t.s.down = true;
+    await soon(() => l.answer !== null);
+    expect((await t.e.check).kind).toBe('none');
+    expect(l.signal!.aborted).toBe(false);
+    l.answer!(wireOf(lookupAnswer(t.path, { state: 'on_chain' })));
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    await soon(() => confirms(t).length === 1);
+    expect(Object.keys(confirms(t)[0]!.body.addresses as object)).toEqual([...FINGERPRINT_CHAINS]);
+  });
+
+  it('a provider that hangs (the check still running at the key): the confirm comes from the lookup alone', async () => {
+    const t = await world({ state: 'on_chain' });
+    t.s.hang = true;
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await soon(() => t.calls.some((c) => c.route === 'lookup'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) }).kind).toBe('void');
+    await soon(() => confirms(t).length === 1);
+    expect(confirms(t)).toHaveLength(1);
+  });
+
+  it('only `on_chain` records are named; all already `confirmed`: none sent', async () => {
+    const answer = lookupAnswer(pathOf(ME), { state: 'confirmed' });
+    answer.entries[1]!.state = 'on_chain';
+    const t = await world({ answer });
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await t.idle();
+    t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    await soon(() => confirms(t).length === 1);
+    expect(confirms(t).map((c) => Object.keys(c.body.addresses as object))).toEqual([['evm']]);
+  });
+
+  it('never sent: a link, another identity, no `chain` step, a moved path, another path, a lookup naming another path or unknown, an address that differs (any served one), a stopped page, a failure first', async () => {
+    type Case = { name: string; o?: Parameters<typeof world>[0]; at?: { linked?: boolean; sameIdentity?: boolean; path?: string } | null; key?: Partial<{ path: string; pathMoved: boolean; addresses: { stellar: string; evm: string; near: string } }>; before?: (t: Awaited<ReturnType<typeof world>>) => void };
+    const cases: Case[] = [
+      { name: 'link', at: { linked: true } },
+      { name: 'another identity', at: { sameIdentity: false } },
+      { name: 'no chain step', at: null },
+      { name: 'path moved', key: { pathMoved: true } },
+      { name: 'ended on another path', key: { path: pathOf(ROOT) } },
+      { name: 'lookup names another path', o: { answer: lookupAnswer(pathOf(ROOT), { state: 'on_chain' }) } },
+      { name: 'lookup unknown', o: { answer: { known: false } } },
+      { name: 'one address differs', key: { addresses: { ...ADDR, near: OTHER.near } } },
+      { name: 'a served confirmed record differs', o: { answer: (() => { const a = lookupAnswer(pathOf(ME), { state: 'on_chain', addresses: { ...ADDR, near: OTHER.near } }); a.entries[2]!.state = 'confirmed'; return a; })() } },
+      { name: 'non-canonical key address', key: { addresses: { ...ADDR, evm: ADDR.evm.toLowerCase() } } },
+      { name: 'page stopped', before: (t) => (t.page.stopped = true) },
+      { name: 'failed first', before: (t) => t.e.fail({ code: 'api_unavailable' }) },
+    ];
+    for (const c of cases) {
+      const t = await world({ state: 'on_chain', ...c.o });
+      await t.e.check;
+      if (c.at !== null) t.e.atChain({ path: c.at?.path ?? t.path, linked: c.at?.linked ?? false, sameIdentity: c.at?.sameIdentity ?? true });
+      await t.idle();
+      c.before?.(t);
+      t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR), ...c.key } as never);
+      t.e.done();
+      await t.idle();
+      expect(confirms(t).length, c.name).toBe(0);
+    }
+  });
+
+  it('never sent after a mismatch on this page found when the late check ends (the page’s “stopped” flag)', async () => {
+    // A late check that disagrees stops the page; a lookup answer that equals the key on the other chains changes nothing.
+    const w = new World();
+    w.record(pathOf(ME), { ...ADDR, evm: OTHER.evm });
+    const l = heldLookup();
+    const t = await world({ world: w, api: { earlyLookup: l.fn } });
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await soon(() => l.answer !== null);
+    t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    l.answer!(wireOf(lookupAnswer(t.path, { state: 'on_chain', addresses: { ...ADDR, evm: OTHER.evm } })));
+    await t.e.check;
+    await t.idle();
+    expect(t.page.stopped).toBe(true);
+    expect(confirms(t)).toEqual([]);
+  });
+
+  it('the writer’s own chains: told before a late lookup answer, they are never confirmed; told before the try, they are dropped from it', async () => {
+    const l = heldLookup();
+    const t = await world({ state: 'on_chain', api: { earlyLookup: l.fn } });
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await soon(() => l.answer !== null);
+    t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    t.e.done();
+    t.e.writingChains(['evm', 'near']);
+    l.answer!(wireOf(lookupAnswer(t.path, { state: 'on_chain' })));
+    await soon(() => confirms(t).length === 1);
+    await t.idle();
+    expect(confirms(t).map((c) => Object.keys(c.body.addresses as object))).toEqual([['stellar']]);
+    // Every chain written by this sign-in: nothing at all.
+    const l2 = heldLookup();
+    const t2 = await world({ state: 'on_chain', api: { earlyLookup: l2.fn } });
+    t2.e.atChain({ path: t2.path, linked: false, sameIdentity: true });
+    await soon(() => l2.answer !== null);
+    t2.e.settle({ path: t2.path, pathMoved: false, addresses: derived(ADDR) });
+    t2.e.writingChains([...FINGERPRINT_CHAINS]);
+    l2.answer!(wireOf(lookupAnswer(t2.path, { state: 'on_chain' })));
+    await t2.e.check;
+    await t2.idle();
+    expect(confirms(t2)).toEqual([]);
+  });
+
+  it(`up to ${EARLY_CONFIRM_TRIES} tries on a network or server failure, ${EARLY_CONFIRM_RETRY_MS} ms apart, each freshly signed; a refusal (4xx, a 200) is final`, async () => {
+    for (const [name, answers, sent] of [
+      ['network twice, then ok', [new TypeError('fetch failed'), new TypeError('fetch failed'), { confirmed: ['stellar', 'evm', 'near'] }], 3],
+      ['5xx every time', [new ApiError(503, 'session_not_visible', 'x', null, null), new ApiError(502, 'near_unavailable', 'x', null, null), new ApiError(503, 'fingerprints_unavailable', 'x', null, null), { confirmed: [] }], 3],
+      ['429', [new ApiError(429, 'rate_limited', 'x', null, null)], 1],
+      ['401', [new ApiError(401, 'invalid_signature', 'x', null, null)], 1],
+      ['a refusal (200, nothing confirmed)', [{ confirmed: [] }], 1],
+      ['a malformed 200', [{ nope: 1 }], 1],
+    ] as const) {
+      const q = quickRetries();
+      let n = 0;
+      const earlyConfirm: EarlyApi['earlyConfirm'] = async () => {
+        const a = answers[Math.min(n, answers.length - 1)];
+        n += 1;
+        if (a instanceof Error) throw a;
+        return a as Record<string, unknown>;
+      };
+      const t = await world({ state: 'on_chain', timers: q.timers, api: { earlyConfirm } });
+      await t.e.check;
+      t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+      await t.idle();
+      t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+      await soon(() => n >= sent);
+      await t.idle();
+      expect(n, name).toBe(sent);
+      expect(q.waits, name).toEqual(new Array(sent - 1).fill(EARLY_CONFIRM_RETRY_MS));
+    }
+  });
+
+  it('a try that never answers counts as failed at EARLY_BACKGROUND_TIMEOUT_MS, and the next try goes', async () => {
+    // The lookup's limit has the same length: every such timer is kept by hand, and the latest (the try's) fired.
+    const kept: (() => void)[] = [];
+    const timers: Timers = {
+      setTimeout: (fn, ms) => {
+        if (ms === EARLY_BACKGROUND_TIMEOUT_MS) {
+          kept.push(fn);
+          return 99;
+        }
+        if (ms === EARLY_CONFIRM_RETRY_MS) return setTimeout(fn, 0);
+        return setTimeout(fn, ms);
+      },
+      clearTimeout: (h) => (h === 99 ? undefined : clearTimeout(h as ReturnType<typeof setTimeout>)),
+    };
+    let n = 0;
+    const t = await world({
+      state: 'on_chain',
+      timers,
+      api: {
+        earlyConfirm: () => {
+          n += 1;
+          return n === 1 ? new Promise(() => undefined) : Promise.resolve({ confirmed: ['stellar', 'evm', 'near'] });
+        },
+      },
+    });
+    await t.e.check;
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await t.idle();
+    t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    await soon(() => n === 1);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(n).toBe(1);
+    kept.at(-1)!();
+    await soon(() => n === 2);
+    expect(n).toBe(2);
+  });
+
+  it('the lookup ends only with the sign-in (its failure, its signal, the page going away) or at EARLY_LOOKUP_TIMEOUT_MS; an aborted one sets no mark', async () => {
+    for (const end of ['fail', 'signal', 'unload', 'timer'] as const) {
+      const l = heldLookup();
+      let fireTimer: (() => void) | null = null;
+      const timers: Timers = {
+        setTimeout: (fn, ms) => {
+          if (ms === EARLY_LOOKUP_TIMEOUT_MS && fireTimer === null) {
+            fireTimer = fn;
+            return 77;
+          }
+          return setTimeout(fn, ms);
+        },
+        clearTimeout: (h) => (h === 77 ? undefined : clearTimeout(h as ReturnType<typeof setTimeout>)),
+      };
+      const t = await world({ state: 'on_chain', timers, api: { earlyLookup: l.fn } });
+      await soon(() => l.answer !== null);
+      expect(l.signal!.aborted).toBe(false);
+      if (end === 'fail') t.e.fail({ code: 'login_cancelled' });
+      else if (end === 'signal') t.ctl.abort();
+      else if (end === 'unload') t.e.unload();
+      else (fireTimer as unknown as () => void)();
+      expect(l.signal!.aborted, end).toBe(true);
+      l.answer!(wireOf(lookupAnswer(t.path, { state: 'on_chain' })));
+      await t.idle();
+      expect(t.marks).not.toContain(EARLY_MARKS.lookedUp);
+    }
+  });
+
+  it('a failure of the sign-in between two tries: no further try', async () => {
+    const q = quickRetries();
+    let n = 0;
+    let t!: Awaited<ReturnType<typeof world>>;
+    const earlyConfirm: EarlyApi['earlyConfirm'] = async () => {
+      n += 1;
+      // The sign-in fails while the first try is out (before `done`): its retry is not made.
+      t.e.fail({ code: 'api_unavailable' });
+      throw new TypeError('fetch failed');
+    };
+    t = await world({ state: 'on_chain', timers: q.timers, api: { earlyConfirm } });
+    await t.e.check;
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await t.idle();
+    t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    await soon(() => n >= 1);
+    await t.idle();
+    expect(n).toBe(1);
+  });
+
+  it('after the sign-in was done, a stray `fail` stops neither the lookup nor its confirm', async () => {
+    const l = heldLookup();
+    const t = await world({ state: 'on_chain', api: { earlyLookup: l.fn } });
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await soon(() => l.answer !== null);
+    t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    t.e.done();
+    t.e.fail({ code: 'api_unavailable' });
+    expect(l.signal!.aborted).toBe(false);
+    l.answer!(wireOf(lookupAnswer(t.path, { state: 'on_chain' })));
+    await soon(() => confirms(t).length === 1);
+    expect(confirms(t)).toHaveLength(1);
+  });
+
+  it('`hana-early:looked-up` marks the lookup’s answer (its round trip from `start`), whenever it comes, a failed one too', async () => {
+    const l = heldLookup();
+    const t = await world({ api: { earlyLookup: l.fn } });
+    await soon(() => l.answer !== null);
+    expect(t.marks).toEqual([EARLY_MARKS.start]);
+    l.answer!({ error: 'x' });
+    await t.e.check;
+    expect(t.marks.slice(0, 2)).toEqual([EARLY_MARKS.start, EARLY_MARKS.lookedUp]);
+  });
+});
+
+describe('step 0: a check that ends after the key (2026-12-09)', { retry: 0 }, () => {
+  async function lateCheck(o: { record: Partial<Record<'stellar' | 'evm' | 'near', string>>; key: { stellar: string; evm: string; near: string }; pathMoved?: boolean; state?: 'on_chain' | 'confirmed' }) {
+    const w = new World();
+    w.record(pathOf(ME), o.record);
+    let answer: ((v: Record<string, unknown>) => void) | null = null;
+    const v = watcher({ window: true });
+    const stored = new Set<string>();
+    const page = new EarlyPage({ has: async (k) => stored.has(k), add: async (k) => void stored.add(k) });
+    const t = await world({ world: w, page, observer: v.observer, api: { earlyLookup: () => new Promise((r) => (answer = r)) } });
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await soon(() => answer !== null);
+    expect(t.e.settle({ path: t.path, pathMoved: o.pathMoved ?? false, addresses: derived(o.key) }).kind).toBe('void');
+    t.e.done();
+    answer!(wireOf(lookupAnswer(t.path, { state: o.state ?? 'confirmed', addresses: o.record })));
+    await t.e.check;
+    await t.idle();
+    return { ...t, v, stored };
+  }
+
+  it('it disagrees with the key: the record withdrawn (the key’s address, nothing sent or shown), the page stopped, the chain marked; nothing told to the display; the sign-in untouched', async () => {
+    const t = await lateCheck({ record: { ...ADDR, evm: OTHER.evm }, key: derived(ADDR) });
+    const w = t.calls.filter((c) => c.route === 'withdraw');
+    expect(w.map((c) => c.body)).toMatchObject([{ chain: 'evm', address: ADDR.evm, sentToPage: false, shownInWindow: false }]);
+    expect(verifyWalletWithdraw(t.ctx(w[0]!.body.issuedAtMs), { chain: 'evm', address: ADDR.evm, sentToPage: false, shownInWindow: false }, sig(w[0]!.body))).toBe(true);
+    expect(t.page.stopped).toBe(true);
+    expect(t.stored).toEqual(new Set([EarlyPage.keyOf(t.path, 1, 'evm')]));
+    expect([t.v.results, t.v.outcomes]).toEqual([[], []]);
+    expect(t.calls.some((c) => c.route === 'confirm' || c.route === 'discarded')).toBe(false);
+  });
+
+  it('it agrees: nothing withdrawn, the page goes on; `on_chain` records are confirmed', async () => {
+    const t = await lateCheck({ record: ADDR, key: derived(ADDR), state: 'on_chain' });
+    expect(t.calls.filter((c) => c.route === 'withdraw')).toEqual([]);
+    expect(t.page.stopped).toBe(false);
+    await soon(() => t.calls.some((c) => c.route === 'confirm'));
+    expect(t.calls.filter((c) => c.route === 'confirm')).toHaveLength(1);
+  });
+
+  it('a moved path: nothing compared, nothing withdrawn, the page goes on', async () => {
+    const t = await lateCheck({ record: { ...ADDR, evm: OTHER.evm }, key: derived(ADDR), pathMoved: true });
+    // (The held lookup is not in `calls`.)
+    expect(t.calls.map((c) => c.route)).toEqual([]);
+    expect(t.page.stopped).toBe(false);
+  });
+
+  it('a non-canonical key address differs but is never withdrawn (L2)', async () => {
+    const t = await lateCheck({ record: ADDR, key: derived({ ...ADDR, evm: ADDR.evm.toLowerCase() }) });
+    expect(t.calls.filter((c) => c.route === 'withdraw')).toEqual([]);
+    expect(t.page.stopped).toBe(true);
+  });
+
+  it('the sign-in failed before the check ended: nothing compared, nothing sent', async () => {
+    const w = new World();
+    w.record(pathOf(ME), { ...ADDR, evm: OTHER.evm });
+    let answer: ((v: Record<string, unknown>) => void) | null = null;
+    const t = await world({ world: w, api: { earlyLookup: () => new Promise((r) => (answer = r)) } });
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await soon(() => answer !== null);
+    t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    t.e.fail({ code: 'api_unavailable' });
+    answer!(wireOf(lookupAnswer(t.path, { addresses: { ...ADDR, evm: OTHER.evm } })));
+    await t.e.check;
+    await t.idle();
+    expect(t.calls.map((c) => c.route)).toEqual([]);
+    expect(t.page.stopped).toBe(false);
   });
 });

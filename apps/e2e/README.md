@@ -481,6 +481,13 @@ wallet:
 - the next sign-in shows no line for that chain and signs in normally;
 - Passport Home's withdrawal, with the listing routed to name the planted address.
 
+`tests/instant-signin-real-network.spec.ts` (step 0, D982's line of 2026-12-09; Chromium, never retried) never holds
+POST /v1/login until the early check has ended, as `holdLogin` does in the specs above (that forced the one order in
+which the vault before step 0 confirmed records, and hid the defect seen on sandbox-dev): (1) the lookup reaches the
+API only after the sign-in answered: the records still reach `confirmed`; (2) the second provider's first fingerprint
+read fails (503): it is made again, `wallet_found`, then `confirmed`; (3) the lookup answers after 3 s, past the old
+2.5 s limit, with a fixed 9 s derivation: the window's lines and the page's addresses still come, then `confirmed`.
+Where the key must come later, /v1/login gets a fixed delay, never a hold on the check.
 `tests/instant-signin-sweep.spec.ts` (the spec's "Tests for B") records every channel of every frame
 (`tests/surfaces.ts`: messages, the DOM, title and window name, storage, IndexedDB, cookies, URLs, request bodies
 and headers, console, the page's reads) during a sign-in held before the key, and looks for each address in every form
@@ -494,8 +501,8 @@ routes are the test stack's own; the Worker has none of them.
 `tests/instant-signin-timing.spec.ts` (the spec's "each run records the time from the token to the display",
 Chromium) makes a wallet's records the product's way (`writeAndConfirm`), then times three sign-ins: the partner
 page's `loginProgress` `token` to its `unconfirmedAddresses` event, on the page's own clock (`window.e2e.timeline`:
-names and `performance.now()` only), and the vault's `hana-early:start` to `:checked` and `:released` marks, on the
-vault's. **Report only**: it prints the numbers, attaches `instant-signin-timing.json` and adds a `timing`
+names and `performance.now()` only), and the vault's `hana-early:start` to `:looked-up` (the lookup's round trip),
+`:checked` and `:released` marks, on the vault's. **Report only**: it prints the numbers, attaches `instant-signin-timing.json` and adds a `timing`
 annotation, and never compares them with a limit (the local chain answers at once, so they are the vault's own cost;
 sandbox-dev's are taken by hand, `docs/operations.md` "Instant sign-in: timing the early display"). It fails only if
 the early display never comes.

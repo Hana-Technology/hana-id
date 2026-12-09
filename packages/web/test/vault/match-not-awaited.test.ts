@@ -750,6 +750,80 @@ describe('the late answer', () => {
     expect(b.backend.calls.filter((c) => c.path === STATE).map((c) => (c.body as { sealedEmail?: string }).sealedEmail)).toEqual([SEALED]);
   });
 
+  // The match answering after the sign-in is over and its session gone or replaced (PR 279's review): the late address
+  // belongs to the session it was sealed for and to nothing else.
+  const recordOf = async (b: Browser, t: Tab) => (await (await openRecordStore(b.idb)).get((t.vault as unknown as { recordId: string }).recordId)) as { sessionPk: Uint8Array; sealedEmail?: string } | undefined;
+
+  it('answered after a sign-out: nothing is attached (not to the ended session either), and no record is written', { retry: 0 }, async () => {
+    const { b, t, pending, match } = await ahead(() => ({ decision: 'case_b', googleHosted: true, linkable: true, sealedEmail: SEALED }), { hold: true });
+    expect((await pending).error).toBeUndefined();
+    await persisted(t);
+    const ended = session(t)!;
+    expect(ended.sealedEmail).toBeFalsy();
+    expect(await recordOf(b, t)).toBeDefined();
+    expect((await t.request('hana_logout')).error).toBeUndefined();
+    expect(session(t)).toBeNull();
+    expect(await recordOf(b, t)).toBeUndefined();
+    match!.release();
+    await until(() => b.backend.matchCalls.length === 1, 'the match');
+    await sleepReal(60);
+    expect(session(t)).toBeNull();
+    expect(ended.sealedEmail).toBeFalsy();
+    expect(await recordOf(b, t)).toBeUndefined();
+    // A reload finds nothing to unlock.
+    const u = await tab(b);
+    await sleepReal(30);
+    expect(session(u)).toBeNull();
+  });
+
+  it('answered after another identity signed in: the new session keeps its own address, in memory and in its record; the replaced session gets nothing', { retry: 0 }, async () => {
+    const G2 = { provider: 'google', sub: '220248495921238986421' };
+    const OTHER = `se1.${'C'.repeat(60)}`;
+    const { b, t, pending, match } = await ahead(() => ({ decision: 'case_b', googleHosted: true, linkable: true, sealedEmail: SEALED }), { hold: true });
+    expect((await pending).error).toBeUndefined();
+    await persisted(t);
+    const replaced = session(t)!;
+    // Another Google account signs in in the same tab; its own match answers at once with its own address.
+    b.backend.opened.add(hex(G2));
+    b.backend.googleMatch = () => ({ decision: 'case_b', googleHosted: true, linkable: true, sealedEmail: OTHER });
+    const second = t.request('hana_login', { method: 'google' });
+    const run2 = await popupHello(t);
+    await b.backend.writeRelay(run2.params.relayId as string, run2.params.relayKey as Uint8Array, { idToken: await g.token(tokenClaims(run2.params, { sub: G2.sub }, b.timers.now)), accessToken: ACCESS } as never);
+    expect((await second).error).toBeUndefined();
+    await until(() => session(t)?.sealedEmail === OTHER, 'the new session’s own address');
+    expect(session(t)?.path).toBe(pathOf(G2));
+    await persisted(t);
+    await until(() => !session(t)?.emailArriving, 'the new session’s attach');
+    // Now the first sign-in's match answers, with the first account's address.
+    match!.release();
+    await sleepReal(60);
+    expect(session(t)?.sealedEmail).toBe(OTHER);
+    expect(replaced.sealedEmail).toBeFalsy();
+    expect((await recordOf(b, t))?.sealedEmail).toBe(OTHER);
+    // A reload unlocks the new session from its record, with its own address.
+    const u = await tab(b);
+    await until(() => session(u) !== null, 'the unlock');
+    expect(session(u)?.path).toBe(pathOf(G2));
+    expect(session(u)?.sealedEmail).toBe(OTHER);
+  });
+
+  it('the saved record is another session’s by then (another tab’s newer sign-in this tab has not taken up yet): the late address is kept in memory only, never written into that record', { retry: 0 }, async () => {
+    const { b, t, pending, match } = await ahead(() => ({ decision: 'case_b', googleHosted: true, linkable: true, sealedEmail: SEALED }), { hold: true });
+    expect((await pending).error).toBeUndefined();
+    await persisted(t);
+    const store = await openRecordStore(b.idb);
+    const id = (t.vault as unknown as { recordId: string }).recordId;
+    const mine = (await store.get(id)) as { sessionPk: Uint8Array; sealedEmail?: string };
+    expect(mine.sealedEmail).toBeUndefined();
+    // Another session's record in its place (the same shape, another session key).
+    await store.put(id, { ...mine, sessionPk: mine.sessionPk.map((x) => x ^ 0xff) } as never);
+    match!.release();
+    await until(() => session(t)?.sealedEmail === SEALED, 'the address in memory');
+    await until(() => !session(t)?.emailArriving, 'the attach');
+    await sleepReal(60);
+    expect(((await store.get(id)) as { sealedEmail?: string }).sealedEmail).toBeUndefined();
+  });
+
   it('a failed match (the issuer unreachable): the sign-in is untouched; the identity token is minted without an address and never hangs', { retry: 0 }, async () => {
     const { b, t, run, pending } = await ahead(() => {
       throw new TypeError('Failed to fetch');

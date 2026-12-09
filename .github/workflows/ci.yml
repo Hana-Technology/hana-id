@@ -357,8 +357,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: rustup show active-toolchain
-      # The tests build hana-signer (1.95.0), and mock-mpc, hana-guestbook, hana-stamps and the older hana-signer
-      # commits the upgrade tests deploy (1.85.1), each with its own pinned toolchain.
+      # The tests build hana-signer and the test-only webauthn-probe (1.95.0), and mock-mpc, hana-guestbook, hana-stamps
+      # and the older hana-signer commits the upgrade tests deploy (1.85.1), each with its own pinned toolchain.
       - run: rustup toolchain install 1.95.0 --target wasm32-unknown-unknown --profile minimal
       - run: rustup toolchain install 1.85.1 --target wasm32-unknown-unknown --profile minimal
       - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
@@ -367,6 +367,7 @@ jobs:
             contracts/integration-tests
             contracts/hana-signer
             contracts/mock-mpc
+            contracts/webauthn-probe
             contracts/hana-guestbook
             contracts/hana-stamps
           save-if: ${{ github.event_name == 'push' }}

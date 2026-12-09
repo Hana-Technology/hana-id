@@ -43,6 +43,10 @@ mod oidc;
 mod registry;
 mod self_issued;
 mod sessions;
+// Passkey proofs (docs/passkey-spec.md, piece 2 of its build plan): a pure module that no method calls yet. Piece 3
+// wires it into the funnel; until then the built wasm holds nothing of it, which is why its items may be unused.
+#[allow(dead_code)]
+mod webauthn;
 #[cfg(test)]
 mod test_rsa;
 #[cfg(test)]

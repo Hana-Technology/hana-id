@@ -25,12 +25,21 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** Files outside contracts/ that the Rust tests read (contracts/integration-tests/tests/common/mod.rs; the wallet
- * fingerprint vectors, contracts/hana-signer/src/tests/email/fingerprints.rs). */
+ * fingerprint vectors, contracts/hana-signer/src/tests/email/fingerprints.rs; the passkey verifier's shared vectors,
+ * Wycheproof files, differential corpus and the TypeScript side's refusal texts,
+ * contracts/hana-signer/src/tests/webauthn/support.rs and contracts/integration-tests/tests/webauthn.rs). */
 export const RUST_EXTERNAL_INPUTS = [
   'scripts/lib/contract.ts',
   'apps/api/src/gas.ts',
   'apps/api/src/relayer-config.ts',
   'packages/core/test/vectors/wallet-fingerprint-v1.json',
+  'packages/core/test/vectors/passkey-v1.json',
+  'packages/core/test/vectors/passkey-proof-v1.json',
+  'packages/core/test/vectors/passkey-diff-v1.json',
+  'packages/core/test/vectors/wycheproof/ecdsa-p256-sha256-p1363.json',
+  'packages/core/test/vectors/wycheproof/ecdsa-p256-sha256-der.json',
+  'packages/core/test/vectors/wycheproof/rsa-2048-sha256-pkcs1v15.json',
+  'packages/core/src/passkey/errors.ts',
 ];
 
 /** A change to these runs every job: they decide what CI runs. */

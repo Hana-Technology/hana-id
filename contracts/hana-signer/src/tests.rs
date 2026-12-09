@@ -4,6 +4,7 @@
 
 mod email;
 mod weak_keys;
+mod webauthn;
 
 use ed25519_dalek::{Signer, SigningKey};
 use near_sdk::mock::MockAction;

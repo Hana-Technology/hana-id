@@ -223,7 +223,19 @@ describe('the Rust tests’ inputs outside contracts/', () => {
         found.add([...(m[1] ?? '').matchAll(/\.join\("([^"]+)"\)/gu)].map((j) => j[1]).join('/'));
       }
     }
-    expect([...found].sort()).toEqual(['apps/api/src/gas.ts', 'apps/api/src/relayer-config.ts', 'packages/core/test/vectors/wallet-fingerprint-v1.json', 'scripts/lib/contract.ts']);
+    expect([...found].sort()).toEqual([
+      'apps/api/src/gas.ts',
+      'apps/api/src/relayer-config.ts',
+      'packages/core/src/passkey/errors.ts',
+      'packages/core/test/vectors/passkey-diff-v1.json',
+      'packages/core/test/vectors/passkey-proof-v1.json',
+      'packages/core/test/vectors/passkey-v1.json',
+      'packages/core/test/vectors/wallet-fingerprint-v1.json',
+      'packages/core/test/vectors/wycheproof/ecdsa-p256-sha256-der.json',
+      'packages/core/test/vectors/wycheproof/ecdsa-p256-sha256-p1363.json',
+      'packages/core/test/vectors/wycheproof/rsa-2048-sha256-pkcs1v15.json',
+      'scripts/lib/contract.ts',
+    ]);
     for (const f of found) expect(classify(f).rust, f).toBe(true);
   });
 

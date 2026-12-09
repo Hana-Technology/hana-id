@@ -13,7 +13,8 @@
 //    caller's IP address and the app.
 //    Only a refusal of the contract's own passkey check counts (isPasskeyVerifierMismatch, PASSKEY_VERIFIER_PANICS):
 //    the session's times, the registry, a link state, a pause and the like are not verdicts on a proof, and neither
-//    is the check's refusal of a proof's time (a slow relay can run past a proof's end).
+//    is the check's refusal of a proof's time (a slow relay can run past a proof's end) or of its web address or
+//    passkey domain (this API's read of the contract's list is cached for a minute; an owner's removal is no attack).
 // 3. THE BLOCK AND THE STOP. PASSKEY_MISMATCH.perIpHour from one IP address in a clock hour: that address's passkey
 //    relays are refused for an hour. An APP is stopped by a row in `passkey_relay_stops`: one a person wrote (it holds
 //    until deleted), or an automatic one, which lifts by itself after an hour: PASSKEY_MISMATCH.perAppHour
@@ -63,14 +64,24 @@ export const PASSKEY_AUTO_STOP_MS = HOUR;
  */
 export const PASSKEY_TIME_REFUSALS: readonly string[] = ['The passkey proof has expired', 'The passkey proof expires too far ahead'];
 /**
+ * The passkey check's two refusals that depend on the contract's ADDRESS LIST, which this API reads through a cache
+ * of up to PASSKEY_CONFIG_TTL_MS (chain.ts): for that long after the owner drops an address, an isolate can accept a
+ * proof for it that the contract refuses. They are never a mismatch either (D1003, after the security review of
+ * PR 292): an owner's own removal must not block addresses or stop an app. Such a refusal still drops the cached
+ * read (login.ts), so the next proof is judged on the list in force. A test holds both in the generated list.
+ */
+export const PASSKEY_STATE_REFUSALS: readonly string[] = ['The client data names a web address that is not allowed', 'The authenticator data names another passkey domain'];
+/** The refusals of the contract's passkey check that are no verdict on a proof: the two about time, the two about the address list. */
+export const PASSKEY_UNCOUNTED_REFUSALS: readonly string[] = [...PASSKEY_TIME_REFUSALS, ...PASSKEY_STATE_REFUSALS];
+/**
  * THE POSITIVE LIST (the Tech Lead, 2026-12-07, D972; filled by the contract piece, D1003). The refusal texts of the
  * contract's own passkey check (verifier-panics.ts, generated from `Refusal::message` in the contract's source and
- * held current by a test), less the two about time. The contract refuses a proof with exactly one of them and
+ * held current by a test), less the two about time and the two about the address list. The contract refuses a proof with exactly one of them and
  * reuses none of its other texts for it (a test), so these are the only refusals that are a verdict on a proof: the
  * only ones that count as a mismatch, block an address, or stop an app automatically (PASSKEY_MISMATCH.perAppHour for
  * one app in a clock hour write a stop that lifts after PASSKEY_AUTO_STOP_MS).
  */
-export const PASSKEY_VERIFIER_PANICS: readonly string[] = PASSKEY_REFUSAL_TEXTS.filter((t) => !PASSKEY_TIME_REFUSALS.includes(t));
+export const PASSKEY_VERIFIER_PANICS: readonly string[] = PASSKEY_REFUSAL_TEXTS.filter((t) => !PASSKEY_UNCOUNTED_REFUSALS.includes(t));
 /** Whether a refusal is one of the contract's own passkey refusals. */
 export const isListedPasskeyRefusal = (error: string, listed: readonly string[] = PASSKEY_VERIFIER_PANICS): boolean => listed.some((p) => error.includes(p));
 
@@ -312,11 +323,21 @@ type Failure = Extract<RelayResult, { ok: false }>;
  * Every other refusal the contract can give is no verdict on a proof: the session's times ("Session expiry must be
  * within 7 days"), a session key in use, the registry and the login-method refusals (a partner switching passkeys off
  * inside this API's cached registry read included), every link state, a pause, the proof's own time
- * (PASSKEY_TIME_REFUSALS). A request anyone can build to make the contract refuse for a reason of its own therefore
+ * (PASSKEY_TIME_REFUSALS), an address the owner has just dropped from the contract's list (PASSKEY_STATE_REFUSALS). A request anyone can build to make the contract refuse for a reason of its own therefore
  * never counts toward an address's block or an app's stop (it still costs the relayer a failed transaction; the
  * open-relay slots and the API's own checks of the same fields are what limit that). A text this API does not know
  * (the contract changed and the lists were not regenerated: the tests fail first) does not count either.
  */
+/**
+ * Whether a failed passkey relay was refused by the contract's passkey check for the proof's web address or passkey
+ * domain (PASSKEY_STATE_REFUSALS): not a mismatch, and the sign that this isolate's cached read of the contract's
+ * list is out of date.
+ */
+export function isPasskeyStateRefusal(env: Pick<Env, 'SIGNER_ACCOUNT'>, result: Failure): boolean {
+  if (result.code !== 'contract_rejected' || result.executor !== env.SIGNER_ACCOUNT) return false;
+  return isListedPasskeyRefusal(result.error, PASSKEY_STATE_REFUSALS);
+}
+
 export function isPasskeyVerifierMismatch(env: Pick<Env, 'SIGNER_ACCOUNT'>, result: Failure): boolean {
   if (result.code !== 'contract_rejected' || result.executor !== env.SIGNER_ACCOUNT) return false;
   if (signerPanic(env, result)) return false;

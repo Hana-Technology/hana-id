@@ -1,10 +1,12 @@
 // What the API reads from hana-signer for a passkey proof (docs/passkey-spec.md "Verifier wiring"): the passkey
 // domains and web addresses in force (`get_passkey_config`) and an ordinary proof's record (`get_passkey`).
 //
-// PROVISIONAL SHAPES (D972). The contract's passkey change (pieces 2 and 3 of the spec's build plan) is not built, so
-// these two views do not exist on any deployed contract and the spec names them without their JSON. The shapes read
-// here are this build's assumption, kept in this one file, and each is read strictly: anything else is "unreadable"
-// (the request is refused, nothing is relayed). The piece that builds the contract fixes them; this file follows.
+// THE SHAPES (D972, fixed by the contract piece, D1001). The contract's layout v6 has these two views and answers in
+// exactly the shapes read here (contracts/hana-signer/src/passkeys.rs `get_passkey_config`, `get_passkey`;
+// docs/contract-interface.md "Passkeys (v6)"); `pending_origins` are additions to the list in force, never a
+// replacement. No deployed contract is v6 yet: against an older one the views do not exist and the read is
+// "unreadable". Each answer is read strictly: anything else is "unreadable" (the request is refused, nothing is
+// relayed).
 //
 //   get_passkey_config()                 → { origins: [[rp_id, origin], …], pending_origins: [{ rp_id, origin, effective_at_ms }, …] }
 //   get_passkey({ cred, key_id })        → { alg: 1 | 2, key: hex } | null        (cred and key_id as 64 hex characters)

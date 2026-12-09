@@ -11,7 +11,8 @@ import { ipKey, limiter } from '../src/handlers.ts';
 import { clearPanicCache } from '../src/panic-cache.ts';
 import { RateLimiter } from '../src/rate-limiter.ts';
 import { PASSKEY_ORIGIN_MARGIN_MS, PasskeyViewError, forgetPasskeyConfig, parsePasskeyConfig, parsePasskeyRecord } from '../src/passkey/chain.ts';
-import { PASSKEY_AUTO_STOP_MS, PASSKEY_FIRST_TIME, PASSKEY_MISMATCH, PASSKEY_OPEN, PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN_IP_LEASE, PASSKEY_OPEN_LEASE_MS, PASSKEY_RELAY_DEADLINE_MS, PASSKEY_TIME_REFUSALS, PASSKEY_VERIFIER_PANICS, isListedPasskeyRefusal, isPasskeyVerifierMismatch, passkeyFirstLimiterKey, passkeyOpenLimiterKey, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, reservePasskeyRelay, settledPasskeyRelay } from '../src/passkey/limits.ts';
+import { PASSKEY_REFUSAL_TEXTS } from '../src/passkey/verifier-panics.ts';
+import { PASSKEY_AUTO_STOP_MS, PASSKEY_FIRST_TIME, PASSKEY_MISMATCH, PASSKEY_OPEN, PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN_IP_LEASE, PASSKEY_OPEN_LEASE_MS, PASSKEY_RELAY_DEADLINE_MS, PASSKEY_STATE_REFUSALS, PASSKEY_TIME_REFUSALS, PASSKEY_UNCOUNTED_REFUSALS, PASSKEY_VERIFIER_PANICS, isListedPasskeyRefusal, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyFirstLimiterKey, passkeyOpenLimiterKey, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, reservePasskeyRelay, settledPasskeyRelay } from '../src/passkey/limits.ts';
 import { env as startupEnv } from 'cloudflare:workers';
 import { PASSKEY_WARM, passkeyKnownAnswer, warmPasskeyVerifier } from '../src/passkey/warm.ts';
 import { SIGNER_PANICS_BEFORE_PASSKEYS } from '../src/passkey/signer-panics.ts';
@@ -630,13 +631,37 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     expect(await limiter(env, passkeyOpenLimiterKey(app.id)).leases(PASSKEY_OPEN_APP_LEASE, Date.now())).toBe(0);
   });
 
-  it('a refusal about the proof’s time, or one this API does not know, is no mismatch however often: no event, no block, no stop', async () => {
+  it('a refusal about the proof’s web address or passkey domain (an address the owner dropped inside the cached read) is no mismatch, and the settings are read again each time', async () => {
     await startOfMinuteClock();
     const known = es256Passkey();
     const { app, near } = await setup([known]);
-    const ip = newIp();
-    for (const panic of [...PASSKEY_TIME_REFUSALS, 'The passkey proof is refused']) {
+    for (const panic of PASSKEY_STATE_REFUSALS) {
       near.refuseWith = panic;
+      expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status, panic).toBe(422);
+      // The cached read was dropped: the next proof reads the list again, once.
+      near.viewCalls.length = 0;
+      expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status, panic).toBe(422);
+      expect(near.viewCalls.filter((v) => v.method === 'get_passkey_config'), panic).toHaveLength(1);
+    }
+    // A refusal that is neither a mismatch nor about the list leaves the cached read alone.
+    near.refuseWith = PASSKEY_TIME_REFUSALS[0]!;
+    await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }));
+    near.viewCalls.length = 0;
+    await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }));
+    expect(near.viewCalls.filter((v) => v.method === 'get_passkey_config')).toHaveLength(0);
+    near.refuseWith = null;
+    expect(await events(app.id, 'passkey_verifier_mismatch')).toEqual([]);
+  });
+
+  it('a refusal about the proof’s time or its address, or one this API does not know, is no mismatch however often: no event, no block, no stop', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    // One address per text: an address's ordinary sign-in limit is not what is tried here.
+    let ip = newIp();
+    for (const panic of [...PASSKEY_TIME_REFUSALS, ...PASSKEY_STATE_REFUSALS, 'The passkey proof is refused']) {
+      near.refuseWith = panic;
+      ip = newIp();
       // More than would block an address (three) from one address, then more than would stop the app from others.
       for (let i = 0; i < PASSKEY_MISMATCH.perIpHour + 1; i++) expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip })).status, panic).toBe(422);
       for (let i = 0; i < PASSKEY_MISMATCH.perAppHour; i++) expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status, panic).toBe(422);
@@ -992,18 +1017,29 @@ describe('what counts as a verifier mismatch: only a refusal of the contract’s
     expect(SIGNER_PANICS_BEFORE_PASSKEYS.length).toBeGreaterThan(100);
     for (const text of [...SIGNER_PANICS_BEFORE_PASSKEYS, 'Paused']) expect(isPasskeyVerifierMismatch(env, failure(text)), text).toBe(false);
     for (const text of ['Session expiry must be within 7 days', 'Session key already in use', 'Token is for an unregistered app', 'Token is for another app', 'Client is not in this scope', 'No such scope', 'Wrong epoch', 'A passkey proof is not accepted here', 'A passkey login can\'t carry a link', 'Nothing to open here']) expect(SIGNER_PANICS_BEFORE_PASSKEYS, text).toContain(text);
-    for (const text of [...PASSKEY_TIME_REFUSALS, 'Passkey proof expired', 'anything else']) expect(isPasskeyVerifierMismatch(env, failure(text)), text).toBe(false);
-    // The positive list: the passkey check's 37 texts less the two about time, each a mismatch.
-    expect(PASSKEY_VERIFIER_PANICS).toHaveLength(35);
+    for (const text of [...PASSKEY_TIME_REFUSALS, ...PASSKEY_STATE_REFUSALS, 'Passkey proof expired', 'anything else']) expect(isPasskeyVerifierMismatch(env, failure(text)), text).toBe(false);
+    // The positive list: the passkey check's 37 texts less the two about time and the two about the address list,
+    // each a mismatch.
+    expect(PASSKEY_VERIFIER_PANICS).toHaveLength(33);
+    expect(PASSKEY_UNCOUNTED_REFUSALS).toEqual([...PASSKEY_TIME_REFUSALS, ...PASSKEY_STATE_REFUSALS]);
+    expect([...PASSKEY_VERIFIER_PANICS, ...PASSKEY_UNCOUNTED_REFUSALS].sort()).toEqual([...PASSKEY_REFUSAL_TEXTS].sort());
+    // The address refusals are told apart from everything else: in the signer's own receipt only.
+    for (const text of PASSKEY_STATE_REFUSALS) {
+      expect(isPasskeyStateRefusal(env, failure(text)), text).toBe(true);
+      expect(isPasskeyStateRefusal(env, { ...failure(text), executor: 'someone.else' } as ReturnType<typeof failure>), text).toBe(false);
+      expect(isPasskeyStateRefusal(env, { ...failure(text), code: 'relay_failed' } as ReturnType<typeof failure>), text).toBe(false);
+    }
+    for (const text of [...PASSKEY_VERIFIER_PANICS, ...PASSKEY_TIME_REFUSALS, 'Paused']) expect(isPasskeyStateRefusal(env, failure(text)), text).toBe(false);
     for (const text of PASSKEY_VERIFIER_PANICS) expect(isPasskeyVerifierMismatch(env, failure(text)), text).toBe(true);
-    for (const text of ['Invalid passkey signature', 'No such passkey', 'The client data names a web address that is not allowed', 'The authenticator data names another passkey domain']) expect(PASSKEY_VERIFIER_PANICS, text).toContain(text);
-    for (const text of PASSKEY_TIME_REFUSALS) expect(PASSKEY_VERIFIER_PANICS, text).not.toContain(text);
+    for (const text of ['Invalid passkey signature', 'No such passkey', 'The client data carries another challenge']) expect(PASSKEY_VERIFIER_PANICS, text).toContain(text);
+    for (const text of PASSKEY_UNCOUNTED_REFUSALS) expect(PASSKEY_VERIFIER_PANICS, text).not.toContain(text);
+    expect(PASSKEY_STATE_REFUSALS).toEqual(['The client data names a web address that is not allowed', 'The authenticator data names another passkey domain']);
     // The contract reuses no text between the two lists, and no text of one sits inside a text of the other (they
     // are matched as substrings of the receipt's failure).
     const others = [...SIGNER_PANICS_BEFORE_PASSKEYS, 'Paused'];
-    for (const mine of [...PASSKEY_VERIFIER_PANICS, ...PASSKEY_TIME_REFUSALS]) for (const other of others) expect(mine.includes(other) || other.includes(mine), `${mine} / ${other}`).toBe(false);
+    for (const mine of [...PASSKEY_VERIFIER_PANICS, ...PASSKEY_UNCOUNTED_REFUSALS]) for (const other of others) expect(mine.includes(other) || other.includes(mine), `${mine} / ${other}`).toBe(false);
     // No listed text sits inside another listed text of the other kind (a time refusal is never read as a verdict).
-    for (const time of PASSKEY_TIME_REFUSALS) for (const listed of PASSKEY_VERIFIER_PANICS) expect(time.includes(listed), `${time} / ${listed}`).toBe(false);
+    for (const time of PASSKEY_UNCOUNTED_REFUSALS) for (const listed of PASSKEY_VERIFIER_PANICS) expect(time.includes(listed) || listed.includes(time), `${time} / ${listed}`).toBe(false);
     // The list's texts are matched as substrings and case-sensitively: `Invalid aud` (lib.rs's assert_aud) does not
     // swallow the passkey check's own aud refusal.
     expect(SIGNER_PANICS_BEFORE_PASSKEYS).toContain('Invalid aud');

@@ -20,7 +20,7 @@ import { getAccount, getIdentity } from './link-views.ts';
 import { type LoginToken, verifyLoginToken } from './login-token.ts';
 import { log } from './log.ts';
 import { signerPanic } from './panics.ts';
-import { type FirstTimeHit, type RelaySlot, hitPasskeyFirstTime, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
+import { type FirstTimeHit, type RelaySlot, hitPasskeyFirstTime, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
 import { forgetPasskeyConfig } from './passkey/chain.ts';
 import { passkeyRequestKey, passkeysOn, verifyPasskeyLogin } from './passkey/verify.ts';
 import { recalledPanic, rememberPanic, requestKey } from './panic-cache.ts';
@@ -379,7 +379,10 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
         relayed,
         (r) => !r.ok && isPasskeyVerifierMismatch(env, r),
         async (r, wasMismatch) => {
-          if (!wasMismatch || r.ok) return;
+          if (r.ok) return;
+          // An address the owner dropped inside this isolate's cached read: no mismatch, but read the list again.
+          if (isPasskeyStateRefusal(env, r)) forgetPasskeyConfig();
+          if (!wasMismatch) return;
           forgetPasskeyConfig();
           await recordPasskeyMismatch(env, request, app, r.nearTx, r.error, Date.now(), requestId);
         },

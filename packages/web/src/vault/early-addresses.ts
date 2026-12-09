@@ -32,7 +32,7 @@
 // right is the key's: the display compares the key's own addresses itself and never takes `confirmed` on the early
 // part's word alone.
 import { EARLY_CHAINS, type EarlyChain, type EarlyLine, type FollowNotice, type UnconfirmedPortAddresses, earlyLines, isCanonicalAddress, isEarlyAttempt, isEarlyLines } from '@hana-id/core';
-import { type EarlyObserver, type EarlyOutcome, type EarlyResult, type EarlySentControl, sendableAddresses, windowAddresses } from './early-signin.ts';
+import { type EarlyAddress, type EarlyCopyControl, type EarlyObserver, type EarlyOutcome, type EarlyResult, type EarlySentControl, sendableAddresses, windowAddresses } from './early-signin.ts';
 import type { Timers } from './runtime.ts';
 
 /** One chain's address as the display holds it: canonical, mapped from the early part's `unverifiedAddress`. */
@@ -70,7 +70,11 @@ export interface EarlyWrite {
  * at the key), or null: draw none (any it drew are taken away). It draws them only while the window has left.
  */
 export interface EarlyCardPort {
-  lines(u: { readonly lines: readonly EarlyLine[]; readonly ready: boolean } | null): void;
+  /**
+   * D993 `copy`: for these chains the card may also offer the WHOLE address for copying (this browser's saved copy and
+   * the on-chain check agree on it exactly). Never with `ready`; held by the card only while it draws that line.
+   */
+  lines(u: { readonly lines: readonly EarlyLine[]; readonly ready: boolean; readonly copy?: Readonly<Partial<Record<EarlyChain, string>>> } | null): void;
 }
 
 /** The window's side: the login's follow-up channel. */
@@ -216,6 +220,10 @@ export class EarlyDisplay {
   private savedSeen = false;
   /** Step 2 (D992): the saved lines ended with the key on the same path: the key's own replace them (`settled`). */
   private savedAtKey = false;
+  /** D993: the chains whose whole address the card may offer for copying (both sources agree), and how it is reported. */
+  private agreed: ReadonlyMap<EarlyChain, string> | null = null;
+  private agreedSeen = false;
+  private copyControl: EarlyCopyControl | null = null;
   /** D990: the window has left: nothing more is written to it, and its last word waits for no verdict. */
   private windowLeft = false;
   private resolveHandled: () => void = () => undefined;
@@ -255,6 +263,17 @@ export class EarlyDisplay {
   }
 
   /**
+   * D993: the card drew these chains' copy control (the window had left). Told to the early part (`offeredForCopy`)
+   * while anything may still show: only chains the display itself offered count.
+   */
+  cardCopyDrawn(chains: readonly EarlyChain[]): void {
+    const agreed = this.agreed;
+    if (!agreed || !this.cardOffered || !this.open()) return;
+    const offered = chains.filter((c) => agreed.has(c));
+    if (offered.length > 0) this.report(() => this.copyControl?.offeredForCopy(offered));
+  }
+
+  /**
    * The check's lines are on screen (in the card, or in the window's notice once it landed): the early part is told,
    * once (`shownInWindow`: it counts only a result with lines to show). Never for saved lines alone.
    */
@@ -273,7 +292,37 @@ export class EarlyDisplay {
       onOutcome: (o) => this.onOutcome(o),
       onSavedLines: (lines) => this.onSavedLines(lines),
       onSavedEnd: (how) => this.onSavedEnd(how),
+      onAgreed: (addresses, control) => this.onAgreed(addresses, control),
     };
+  }
+
+  /**
+   * D993: the early part says the saved copy and the on-chain check agree on these chains. Checked again here, fail
+   * closed: the saved lines are up, the check's result is the one being shown, and each address is canonical, is
+   * exactly the result's window address for its chain, and shortens to exactly the saved line. Anything else offers
+   * no copy at all. For the card only: never the window's notice, never the page.
+   */
+  private onAgreed(addresses: readonly EarlyAddress[], control: EarlyCopyControl): void {
+    if (this.agreedSeen) return;
+    this.agreedSeen = true;
+    const r = this.result;
+    const saved = this.saved;
+    if (!this.open() || !saved || r?.kind !== 'found') return;
+    try {
+      const list = mapped(addresses);
+      if (!list || list.length === 0) return;
+      const shorts = earlyLines(list);
+      const ok = list.every(
+        (a, k) => r.window.some((w) => w.chain === a.chain && w.address === a.address) && saved.some((l) => l.chain === a.chain && l.short === shorts[k]?.short),
+      );
+      if (!ok) return;
+      this.agreed = new Map(list.map((a) => [a.chain, a.address]));
+      this.copyControl = control;
+    } catch {
+      this.agreed = null;
+      return;
+    }
+    if (this.chainReached) this.draw();
   }
 
   /**
@@ -291,6 +340,8 @@ export class EarlyDisplay {
   /** Step 2 (D992): the saved lines end: with the key (`settled` replaces them with the key's own), or now. */
   private onSavedEnd(how: 'key' | 'gone'): void {
     if (!this.saved) return;
+    // D993: no copy is offered once the saved lines end, however they end.
+    this.agreed = null;
     if (how === 'key' && this.keySeen && this.key) {
       this.savedAtKey = true;
       return;
@@ -331,7 +382,10 @@ export class EarlyDisplay {
     if (this.card) {
       if (lines.length > 0) {
         this.cardOffered = true;
-        this.toCard({ lines, ready: false });
+        // D993: the whole address for copying, only for a chain both sources give and agree on, while both show.
+        const copy: Partial<Record<EarlyChain, string>> = {};
+        if (this.agreed && this.saved && this.showing) for (const l of lines) if (this.agreed.has(l.chain)) copy[l.chain] = this.agreed.get(l.chain) as string;
+        this.toCard(Object.keys(copy).length > 0 ? { lines, ready: false, copy } : { lines, ready: false });
       } else {
         this.takeFromCard();
       }
@@ -513,13 +567,14 @@ export class EarlyDisplay {
     // Step 2 (D992): saved lines never outlive such an end either (the early part ends them first; held here too).
     this.saved = null;
     this.savedAtKey = false;
+    this.agreed = null;
     this.takeFromCard();
     if (r?.kind === 'new' && this.key && o?.kind === 'void') this.windowEnded = true;
     else this.endWindow({ t: 'early_discard' });
     this.resolveHandled();
   }
 
-  private toCard(u: { lines: readonly EarlyLine[]; ready: boolean }): void {
+  private toCard(u: { lines: readonly EarlyLine[]; ready: boolean; copy?: Readonly<Partial<Record<EarlyChain, string>>> }): void {
     this.report(() => this.card?.lines(u));
   }
 

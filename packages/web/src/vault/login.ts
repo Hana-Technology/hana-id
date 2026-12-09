@@ -1679,7 +1679,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           const revoke = chain.revoker(this.ctx.timers);
           if (!(await revoke(EARLY_REVOKE_WAIT_MS))) this.ctx.timers.setTimeout(() => void revoke(EARLY_REVOKE_WAIT_MS), EARLY_REVOKE_RETRY_MS);
           // D990: the card in the page can show only its heading and button with a released SDK: the full words are here.
-          throw fail('wallet_check_failed', `${CARD_TEXT.stopped}. ${CARD_TEXT.stoppedLine}`);
+          // D993: when Journear's card had offered a wrong address for copying, the error says not to use it.
+          throw fail('wallet_check_failed', `${CARD_TEXT.stopped}. ${CARD_TEXT.stoppedLine}${earlyEnd.copyOffered ? ` ${CARD_TEXT.stoppedCopyLine}` : ''}`);
         }
         const linked = linkedRef ? await this.madeLink(linkedRef, link as LinkPlan) : null;
         // In the background (memory at once, storage after): the login never waits on IndexedDB for it.
@@ -1762,6 +1763,11 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       onSavedEnd: (how) => {
         each(() => display?.onSavedEnd?.(how));
         each(() => extra?.onSavedEnd?.(how));
+      },
+      // D993: the test observer hears the chains only through the same frozen objects (no address in their JSON).
+      onAgreed: (addresses, control) => {
+        each(() => display?.onAgreed?.(addresses, control));
+        each(() => extra?.onAgreed?.(addresses, control));
       },
     };
   }

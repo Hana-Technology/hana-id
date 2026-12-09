@@ -10,6 +10,13 @@
 // D990: what is drawn may be a card (`LauncherCard`: a heading, shortened address lines, a button's words) instead of
 // the label alone. The label is what the page is told (`ui`): always fixed words; the card's lines are drawn in the
 // frame only and never put in the label.
+//
+// D993: a card's line may carry a copy control (`LauncherCardLine.copy`): a second, real button laid over that line,
+// whose trusted click puts the line's WHOLE address on the clipboard. The address is never drawn (the line keeps its
+// shortened form), never put in the label or an attribute, and exists in the document only for the moment of the copy.
+// The frame has no `allow` attribute in any released SDK, so Chromium refuses `navigator.clipboard` in it (checked
+// 2026-12-09): the copy is `document.execCommand('copy')` on a selected off-screen field, which Chromium, Firefox and
+// WebKit all allow in a cross-site frame within a trusted click; the async clipboard is only the fallback.
 import type { Timers } from './runtime.ts';
 
 /** One line of a card: a chain's plain name, a shortened address, its mark ("Still loading"), and what a screen reader says. */
@@ -20,6 +27,12 @@ export interface LauncherCardLine {
   short: string;
   mark: string | null;
   spoken: string;
+  /**
+   * D993: the line's copy control. `text` is the whole address a trusted click on the line copies; `label` what a
+   * screen reader hears for the control; `copiedSpoken` what it hears after a copy; `onCopied` runs once it is on the
+   * clipboard.
+   */
+  copy?: { readonly text: string; readonly label: string; readonly copiedSpoken: string; onCopied(): void };
 }
 
 /** D990: what the frame draws instead of the label alone. Never sent to the page. */
@@ -159,6 +172,50 @@ export class Launcher {
   }
 }
 
+/**
+ * D993: puts `text` on the clipboard from inside a trusted click; `done(true)` once it is there. `execCommand('copy')`
+ * on a selected off-screen field first (it needs no permissions policy, so it works in the vault's cross-site frame
+ * with every released SDK); the async clipboard API only when that fails. The field is removed at once.
+ */
+export function copyText(doc: Document, text: string, done: (ok: boolean) => void): void {
+  let ok = false;
+  try {
+    const field = doc.createElement('textarea');
+    field.value = text;
+    field.setAttribute('readonly', '');
+    field.setAttribute('aria-hidden', 'true');
+    field.tabIndex = -1;
+    const f = field.style;
+    f.position = 'fixed';
+    f.left = '-9999px';
+    f.top = '0';
+    f.opacity = '0';
+    // 16 px: iOS zooms the page on a focused field with smaller text.
+    f.fontSize = '16px';
+    doc.body.append(field);
+    try {
+      field.select();
+      field.setSelectionRange(0, text.length);
+      ok = doc.execCommand('copy') === true;
+    } finally {
+      field.remove();
+    }
+  } catch {
+    ok = false;
+  }
+  if (ok) return void done(true);
+  try {
+    const clipboard = doc.defaultView?.navigator?.clipboard;
+    if (!clipboard) return void done(false);
+    clipboard.writeText(text).then(
+      () => done(true),
+      () => done(false),
+    );
+  } catch {
+    done(false);
+  }
+}
+
 /** D990: the ink surface's muted text (tokens.css --jp-gray-4 on ink), for the card's chain names and marks. */
 const CARD_MUTED = '#a9bab8';
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
@@ -171,6 +228,9 @@ const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
  * address lines in compact rows (the chain's name, the shortened address, its mark), or a button's words. Nothing in a
  * card can be selected, copied, dragged or given a context menu; each line's visible parts are hidden from screen
  * readers, which hear its spoken form (the two ends only).
+ *
+ * D993: a line with a copy control gets a second button (`.jp-card-copy`, outside the first, laid exactly over the
+ * line): the one way anything of a card reaches the clipboard, and only in a trusted click.
  */
 /**
  * D990: how long after the frame shows from hidden the live status gets its first words: the SDK shows the iframe on the
@@ -210,8 +270,32 @@ export function domLauncherView(doc: Document, timers: Pick<Timers, 'setTimeout'
   live.setAttribute('aria-live', 'polite');
   live.className = 'jp-card-live';
   let spoken = '';
+  /** The card heading last spoken (empty: no card on show). */
+  let heading = '';
   let liveTimer: unknown = null;
   let onClick: (() => void) | null = null;
+  button.className = 'jp-launcher';
+  /** D993: the copy controls on show, each with the line it lies over; and the chain to focus again after a redraw. */
+  let copies: { hit: HTMLButtonElement; row: HTMLElement }[] = [];
+  let refocus: string | null = null;
+  const clearCopies = (): void => {
+    for (const c of copies) c.hit.remove();
+    copies = [];
+  };
+  /** Lays each control over its line (the frame is laid out by now) and attaches it. */
+  const placeCopies = (): void => {
+    for (const { hit, row } of copies) {
+      const r = row.getBoundingClientRect();
+      const h = hit.style;
+      h.left = `${r.left}px`;
+      h.top = `${r.top}px`;
+      h.width = `${r.width}px`;
+      h.height = `${r.height}px`;
+      if (!hit.isConnected) doc.body?.append(hit);
+      if (refocus !== null && hit.dataset.chain === refocus) hit.focus();
+    }
+    refocus = null;
+  };
   button.addEventListener('click', (e) => {
     if (!e.isTrusted || !onClick) return;
     onClick();
@@ -257,6 +341,7 @@ export function domLauncherView(doc: Document, timers: Pick<Timers, 'setTimeout'
   srOnly(live);
   const drawCard = (card: LauncherCard, fromHidden: boolean): void => {
     const lines = card.lines ?? [];
+    clearCopies();
     s.textAlign = lines.length > 0 ? 'left' : 'center';
     const small = lines.length >= 3;
     // Three lines fit the 72 px frame: 4 + 16 + 3 × 15 + 4 = 69 px (no gap between rows).
@@ -285,11 +370,45 @@ export function domLauncherView(doc: Document, timers: Pick<Timers, 'setTimeout'
       const name = el('span', l.name, { font: `400 ${size}px/${lh}px system-ui, -apple-system, "Segoe UI", sans-serif`, color: CARD_MUTED });
       name.style.minWidth = '96px';
       seen.append(name, el('span', l.short, { font: `500 ${size}px/${lh}px ${MONO}` }));
-      if (l.mark) seen.append(el('span', `· ${l.mark}`, { font: `400 ${size - 1}px/${lh}px system-ui, -apple-system, "Segoe UI", sans-serif`, color: CARD_MUTED }));
+      const copy = l.copy;
+      if (l.mark && copy) {
+        // D993: the control's word, in the card's own ink (not muted) and underlined, as a thing to tap.
+        const word = el('span', l.mark, { font: `600 ${size - 1}px/${lh}px system-ui, -apple-system, "Segoe UI", sans-serif` });
+        word.style.textDecoration = 'underline';
+        word.className = 'jp-card-copy-word';
+        seen.append(word);
+      } else if (l.mark) seen.append(el('span', `· ${l.mark}`, { font: `400 ${size - 1}px/${lh}px system-ui, -apple-system, "Segoe UI", sans-serif`, color: CARD_MUTED }));
       row.append(seen, srOnly(el('span', l.spoken, {})));
       row.dataset.chain = l.chain;
       row.className = 'jp-card-line';
       box.append(row);
+      if (copy) {
+        const hit = doc.createElement('button');
+        hit.type = 'button';
+        hit.className = 'jp-card-copy';
+        hit.dataset.chain = l.chain;
+        hit.setAttribute('aria-label', copy.label);
+        const h = hit.style;
+        h.position = 'fixed';
+        h.margin = '0';
+        h.padding = '0';
+        h.border = '0';
+        h.borderRadius = '4px';
+        h.background = 'transparent';
+        h.cursor = 'pointer';
+        hit.addEventListener('click', (e) => {
+          if (!e.isTrusted) return;
+          copyText(doc, copy.text, (ok) => {
+            if (!ok) return;
+            // The redraw `onCopied` causes replaces this control: the new one for the chain takes the focus.
+            refocus = l.chain;
+            say(copy.copiedSpoken);
+            copy.onCopied();
+            refocus = null;
+          });
+        });
+        copies.push({ hit, row });
+      }
     }
     if (card.button) {
       const pill = el('span', card.button, { font: '600 13px/17px system-ui, -apple-system, "Segoe UI", sans-serif', color: '#0b1f1e' });
@@ -301,7 +420,11 @@ export function domLauncherView(doc: Document, timers: Pick<Timers, 'setTimeout'
     }
     button.dataset.card = card.state;
     button.replaceChildren(box);
-    say(card.heading, fromHidden);
+    // Once per heading: a redraw under the same heading (a line's "Copied", D993) doesn't speak over what was just said.
+    if (card.heading !== heading) {
+      heading = card.heading;
+      say(card.heading, fromHidden);
+    }
   };
   return {
     show(label, click, card) {
@@ -309,21 +432,26 @@ export function domLauncherView(doc: Document, timers: Pick<Timers, 'setTimeout'
       attach();
       if (card) drawCard(card, fromHidden);
       else {
+        clearCopies();
         s.textAlign = 'center';
         s.padding = '';
         delete button.dataset.card;
         button.textContent = label;
+        heading = '';
         say('');
       }
       onClick = click;
       button.disabled = click === null;
       s.cursor = click === null ? 'default' : 'pointer';
       s.display = 'block';
+      placeCopies();
     },
     hide() {
+      clearCopies();
       onClick = null;
       s.display = 'none';
       delete button.dataset.card;
+      heading = '';
       say('');
     },
   };

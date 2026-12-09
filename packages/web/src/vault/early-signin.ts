@@ -28,6 +28,10 @@
 // Step 2 (D992): a second source for what is shown, this browser's own saved copy (saved-lines.ts), under the same one
 // rule and never anything more:
 //
+//   (D993)    where the copy and the on-chain check agree exactly on a chain whose record is confirmed, the display
+//             is told (`onAgreed`): Journear's card may then offer that chain's whole address for COPYING before the
+//             key (never to the partner's page). An address offered so that the key then contradicts stops the
+//             sign-in, as one the page was sent does.
 //   start     the copy of the token's identity is read from the vault's store, beside the lookup (nothing waits
 //             for it before the `chain` step; a failed read is "no copy").
 //   atChain   let through only with no link attached, the token's own identity, a wallet the sign-in itself read as
@@ -92,6 +96,11 @@ export const EARLY_MARK_READ_MS = 1_000;
  * does, so the wait is bounded there.
  */
 export const EARLY_SAVED_READ_MS = 1_000;
+/**
+ * D993: whether Journear's card may offer a whole address for copying before the key, where this browser's saved copy
+ * and the on-chain check agree exactly. False: the card shows shortened, uncopyable lines only, as before D993.
+ */
+export const EARLY_COPY_WHEN_AGREE = true;
 
 // ---- what piece 4b consumes ----
 
@@ -110,8 +119,9 @@ export interface EarlyAddress {
    */
   readonly displayable: boolean;
   /**
-   * The full address the check passed. For piece 4b's partner-page event and shortened window lines ONLY; never a
-   * signing, sending, deposit or record address inside the vault.
+   * The full address the check passed. For piece 4b's partner-page event and shortened window lines, and (D993) the
+   * card's copy control where this browser's saved copy agrees, ONLY; never a signing, sending, deposit or record
+   * address inside the vault.
    */
   readonly unverifiedAddress: string;
   toString(): string;
@@ -134,6 +144,12 @@ export interface EarlySentControl {
   shownInWindow(): void;
 }
 
+/** D993: what the display reports of the addresses `onAgreed` gave it (only before the key arrives). */
+export interface EarlyCopyControl {
+  /** Journear's card drew these chains with their copy control (only chains `onAgreed` named count). */
+  offeredForCopy(chains: readonly FingerprintChain[]): void;
+}
+
 /**
  * How the page's addresses end, when any were sent (`unconfirmedAddressesEnd`): `confirmed` (every chain sent equals
  * the key's, and the sign-in is done), `discard` (anything else), or null (nothing was sent to the page).
@@ -145,12 +161,23 @@ export type EarlyOutcome =
   | { readonly kind: 'confirmed'; readonly attempt: string; readonly chains: readonly FingerprintChain[]; readonly pageEnd: EarlyPageEnd }
   /**
    * A checked chain differs from the key's own address on the same path (`chains`: those that differ). `refuse`: one of
-   * them was sent to the page: told at once, the page's end is `discard`, and login.ts awaits `reported` (bounded by
-   * EARLY_REPORT_WAIT_MS), revokes the session and fails the sign-in with `wallet_check_failed` (decision 15).
-   * Otherwise (nothing that differs reached the page: "nothing sent") the sign-in finishes, the reports go in the
-   * background, and this is told once it is done, the page's sent chains (all equal to the key's) ending `confirmed`.
+   * them was sent to the page, or (D993, `copyOffered`) the card offered it for copying: told at once, the page's end
+   * is `discard` when it had addresses, and login.ts awaits `reported` (bounded by EARLY_REPORT_WAIT_MS), revokes the
+   * session and fails the sign-in with `wallet_check_failed` (decision 15).
+   * Otherwise (nothing that differs reached the page or was offered for copying: "nothing sent") the sign-in finishes,
+   * the reports go in the background, and this is told once it is done, the page's sent chains (all equal to the
+   * key's) ending `confirmed`.
    */
-  | { readonly kind: 'mismatch'; readonly attempt: string; readonly chains: readonly FingerprintChain[]; readonly refuse: boolean; readonly reported: Promise<void>; readonly pageEnd: EarlyPageEnd }
+  | {
+      readonly kind: 'mismatch';
+      readonly attempt: string;
+      readonly chains: readonly FingerprintChain[];
+      readonly refuse: boolean;
+      /** D993: a chain that differs had its copy control drawn in Journear's card. */
+      readonly copyOffered: boolean;
+      readonly reported: Promise<void>;
+      readonly pageEnd: EarlyPageEnd;
+    }
   /**
    * Nothing confirmed: not compared (a moved path, a first-ever sign-in, a check still running) or the sign-in failed.
    * Told at once (a page that had addresses discards them now, even while the sign-in still waits on the user).
@@ -196,6 +223,12 @@ export interface EarlyObserver {
    * on-chain check disagreed, the path moved, the sign-in is refused or ended).
    */
   onSavedEnd?(how: 'key' | 'gone'): void;
+  /**
+   * D993: after `onResult` only, at most once, and only while the saved lines are up: these chains' addresses are
+   * exactly this browser's saved copy's AND the on-chain check's (a confirmed record, both providers, displayable).
+   * For the card's copy control only: nothing here may reach the partner's page or the sign-in window.
+   */
+  onAgreed?(addresses: readonly EarlyAddress[], control: EarlyCopyControl): void;
 }
 
 /** Only these may be shown in the sign-in window's shortened lines (decision 11, D988 calls 1 and 3, decision 16). */
@@ -327,6 +360,8 @@ export const EARLY_MARKS = Object.freeze({
   savedRead: 'hana-early:saved-read',
   /** Step 2 (D992): the one rule let the saved copy's lines through (its `released`): from here the card can draw them. */
   savedLines: 'hana-early:saved-lines',
+  /** D993: this browser's saved copy and the on-chain check agree on at least one chain: from here the card can offer the copy. */
+  agreed: 'hana-early:agreed',
 });
 
 /** What the confirm needs of the lookup's answer: no salt (the check zeroes those). */
@@ -433,6 +468,9 @@ export class EarlySignin {
   private savedLet: Promise<void> = Promise.resolve();
   /** Chains where the on-chain check's address is not the saved copy's: nothing is shown or sent for them. */
   private readonly savedDiffers = new Set<FingerprintChain>();
+  /** D993: the chains `onAgreed` named, and of those the ones whose copy control the card drew. */
+  private agreedChains: readonly FingerprintChain[] = [];
+  private readonly copyChains = new Set<FingerprintChain>();
 
   constructor(
     private readonly i: EarlyStartInput,
@@ -718,6 +756,42 @@ export class EarlySignin {
     } catch {
       // A display failure never touches the sign-in.
     }
+    this.tellAgreed(result);
+  }
+
+  /**
+   * D993: the chains where two independent sources agree exactly, told to the display for the card's copy control.
+   * The rule, per chain, every part required:
+   *   - this browser's saved copy is up (let through under the one rule, on this path, and not contradicted by the
+   *     check on ANY chain: `crossCheck` took it down otherwise);
+   *   - the check may show the chain in the window (`windowAddresses`: verified on both providers, its record
+   *     `confirmed`, displayable: not marked by this browser, not withheld by the member pin rule);
+   *   - the copy has a line for the chain, and its salted hash of the full address is exactly the check's address.
+   * Anything else (no copy, a check with no result, a record only `on_chain`, a provider that failed) names nothing.
+   */
+  private tellAgreed(result: EarlyResult): void {
+    if (!EARLY_COPY_WHEN_AGREE || this.over || this.saved.at !== 'up' || result.kind !== 'found') return;
+    const copy = this.saved.copy;
+    let agreed: EarlyAddress[] = [];
+    try {
+      agreed = windowAddresses(result).filter((a) => copy.lines.some((l) => l.chain === a.chain) && copy.matches(a.chain, a.unverifiedAddress));
+    } catch {
+      agreed = [];
+    }
+    if (agreed.length === 0) return;
+    this.agreedChains = Object.freeze(agreed.map((a) => a.chain));
+    this.mark(EARLY_MARKS.agreed);
+    const control: EarlyCopyControl = {
+      offeredForCopy: (chains) => {
+        if (this.over || this.saved.at !== 'up') return;
+        for (const c of chains) if (this.agreedChains.includes(c)) this.copyChains.add(c);
+      },
+    };
+    try {
+      this.deps.observer?.onAgreed?.(Object.freeze(agreed), control);
+    } catch {
+      // A display failure never touches the sign-in.
+    }
   }
 
   /**
@@ -747,7 +821,8 @@ export class EarlySignin {
     // Only a confirming outcome (`confirmed`, or a mismatch on chains the page never got: its page end `confirmed` or
     // none) waits for the sign-in to be done: its last steps can still fail, and may wait on the user (the email-sharing
     // step). A `void`, and anything the page must discard, is told now, never minutes late.
-    if (released && outcome.kind !== 'void' && outcome.pageEnd !== 'discard') {
+    // D993: a refusing mismatch is told now too, whether or not the page had addresses.
+    if (released && outcome.kind !== 'void' && outcome.pageEnd !== 'discard' && !(outcome.kind === 'mismatch' && outcome.refuse)) {
       this.phase = { at: 'held', outcome };
     } else {
       this.phase = { at: 'over' };
@@ -813,17 +888,19 @@ export class EarlySignin {
     // page (the Tech Lead's rule: a wrong address the page was never sent is "nothing sent").
     this.deps.page.stopped = true;
     for (const c of differs) this.deps.page.mark(gate.path, check.generation, c.chain);
-    const refuse = differs.some((c) => this.sentChains.includes(c.chain));
+    // D993: an address the card offered for copying counts as the page's does: the user may have copied it.
+    const copyOffered = differs.some((c) => this.copyChains.has(c.chain));
+    const refuse = copyOffered || differs.some((c) => this.sentChains.includes(c.chain));
     const withdrawn = differs.filter(canonical);
     const reports = () => [...withdrawn.map((c) => this.withdraw(c.chain, o.addresses[c.chain], this.sentChains.includes(c.chain))), ...(refuse ? [this.discarded('mismatch')] : [])];
     const chains = Object.freeze(differs.map((c) => c.chain));
     if (!refuse) {
       this.background(() => Promise.all(reports()).then(() => undefined));
-      return { kind: 'mismatch', attempt: this.attempt, chains, refuse: false, reported: Promise.resolve(), pageEnd: sent ? 'confirmed' : null };
+      return { kind: 'mismatch', attempt: this.attempt, chains, refuse: false, copyOffered: false, reported: Promise.resolve(), pageEnd: sent ? 'confirmed' : null };
     }
     const reported = this.bounded(Promise.all(reports()).then(() => undefined), EARLY_REPORT_WAIT_MS);
     this.track(reported);
-    return { kind: 'mismatch', attempt: this.attempt, chains, refuse: true, reported, pageEnd: 'discard' };
+    return { kind: 'mismatch', attempt: this.attempt, chains, refuse: true, copyOffered, reported, pageEnd: sent ? 'discard' : null };
   }
 
   /**

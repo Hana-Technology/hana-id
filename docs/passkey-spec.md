@@ -13,6 +13,9 @@ the deployed contract does the same with or without it; piece 3 wires it in. Wha
 [Notes from the build of piece 2](#notes-from-the-build-of-piece-2). The same day the Tech Lead decided two things
 recorded below: the passkey change's layout is **v6** (D998) and the contract's longest session becomes **7 days**
 in the same upgrade (D999).)* Last verified against code:
+2026-12-09 (the same branch after the security review of PR 287: a fourth difference between the two verifiers in
+"Notes from the build of piece 2", "What piece 3 must do that the module cannot", "To confirm" 27 to 30 recorded as
+recommended by both, the longer differential run in `pnpm verify --full`);
 2026-12-09 (branch `feat/passkey-contract-p2`, from `next` @ `e8e075f7`, not merged, not deployed: piece 2; "To
 confirm" 1 and 2 answered from the sandbox, 3 and 26 in part, 27 to 30 opened; the measured gas of a verification);
 2026-12-08 (branch `docs/instant-signin-b-design`, from `next` @ `bd5c7796`, docs only, not merged: a dated note under
@@ -949,7 +952,8 @@ and `security.md` "Passkey proofs in the contract" says what it checks and what 
   `webauthn.rs`, `MESSAGES` in `packages/core/src/passkey/errors.ts`; a contract test reads the TypeScript file and
   compares). They are the list [To confirm](#to-confirm) 26 asks for. Nothing panics with them yet: the module
   answers a result, and piece 3's funnel panics with the text.
-- **Where the two verifiers name a different fault** (both refuse; only inputs with more than one fault):
+- **Where the two verifiers name a different fault** (both refuse; items 1 to 3 only for inputs with more than one
+  fault, item 4 for one fault the contract's own storage cannot produce):
   1. the contract reads an ordinary proof's record at check 2, the TypeScript verifier after checks 3 to 6 (as the
      section above says);
   2. the TypeScript verifier refuses an `expires_at_ms` above 2^53 − 1 while it reads the proof (JavaScript numbers),
@@ -958,7 +962,17 @@ and `security.md` "Passkey proofs in the contract" says what it checks and what 
   3. the text limit: the contract counts 4,096 **bytes**, as this spec says; the TypeScript verifier counts 4,096
      UTF-16 units. They differ only for a text that is not ASCII, which both refuse: the contract as too long or as
      not base64url, TypeScript as not base64url. [To confirm](#to-confirm) 27.
-  The differential test lists exactly these three and fails on any other difference.
+  4. *(added 2026-12-09, from the security review of PR 287)* an ordinary proof whose **record is an ES256 key with
+     every byte of the rule right and an X on no point of the curve**, filed under its own fingerprint. The
+     TypeScript verifier checks a record against the whole key rule and answers `record_mismatch`
+     (`packages/core/src/passkey/verify.ts`, the record branch). The contract checks the record's bytes
+     (`record_key_in_form` in `webauthn.rs`) and leaves "on the curve" to the signature check: the curve check costs
+     3.2 TGas, twice an ES256 verification, and would be paid on every sign-in. No signature verifies under such a
+     key (the host function answers `false`), so the contract answers `signature_invalid`, or the signature's own
+     fault of form if it has one. A record is written only from a registering proof's key, which is checked to be on
+     the curve, so only a reader other than the contract's storage can hand one in. The corpus holds one such
+     record and proofs under it (6 of the 1,200; 175 of the longer run's 40,000).
+  The differential test lists exactly these four and fails on any other difference.
 - **An ordinary proof's signature does not cover `cred`.** `cred` only names the record's place. The module verifies
   under the key the reader returns and reports that key's own `sub`; it cannot tell under which `cred` the key was
   recorded. That a record under `(cred, key_id)` was written by a registering proof that signed that `cred` is
@@ -981,7 +995,8 @@ and `security.md` "Passkey proofs in the contract" says what it checks and what 
   `webauthn.rs` built natively and compare; a sandbox test gives the same corpus to the wasm. Seeded properties in
   the crate cover every prefix, extension and single-bit change of a proof, and the JSON scanner against a
   generator that knows each document's verdict and against `serde_json`. A longer run is two commands
-  (`architecture.md`); it is not yet a step of `pnpm verify --full`, as the TypeScript fuzz is not either.
+  (`architecture.md`). *(2026-12-09, after the review of PR 287: `pnpm verify --full` now runs it, 40,000 inputs
+  under a fixed seed, about 70 seconds: its step `passkey-diff`.)*
 
 ### Allowed passkey domains and web addresses
 
@@ -1644,6 +1659,38 @@ true**, under `(cred, key_id)` with the result's key; the storage reader; what `
 (`nothing_in_the_contract_reaches_the_module_yet`) and the `#[allow(dead_code)]` on the module; measuring the wasm's
 size and each call's gas; and the 7-day session cap (D999) under layout v6 (D998).
 
+**What piece 3 must do that the module cannot** *(2026-12-09, from the security review of PR 287 at `b2e5f70f`; a
+checklist piece 3 must satisfy, each line with a test. The module verifies one proof's bytes against what it is
+handed; everything below is outside what it can see.)*
+
+1. **The time.** Pass the block time in milliseconds as `now_ms`. Never a value a caller supplied.
+2. **The pairs.** Pass `origins` as `(rp_id, origin)`, in that order.
+3. **The reader.** Only the contract's own storage is the record reader.
+4. **The record's write.** Write a record only from a result whose `Verified.registering` is `true`, under
+   `(cred, key_id)` taken from `Verified`, insert-if-absent, never overwritten and never deleted.
+5. **The nonce.** Check the nonce against the purpose's preimage in every method that accepts a proof. The challenge
+   holds no signer account, scope or session key: all binding to the deployment, the app and the session comes from
+   the nonce plus `aud`.
+6. **The app.** Check `aud` in the registry, and that its scope is the preimage's scope.
+7. **The session key's signature.** The session key signs `sha256(proof text)`.
+8. **Uses that are not session-bound.** Every use of an ordinary proof that is not bound to a session needs a nonce
+   that commits to the identity key.
+9. **Replay.** A proof verifies again for up to an hour. Single-use session keys and account epochs are what stop a
+   replay; the module does not.
+10. **The provider name.** Reserve `passkey`: refuse `set_issuer("passkey")` and any token claiming it; `migrate`
+    refuses if such an issuer exists.
+11. **The address list.** Its shape rules (https, the host is the `rp_id` or under it, no path) and the timelock on
+    additions.
+12. **Abuse limits.** Anyone can force about 17.5 TGas with a self-made RS256 proof. Any key holder can write
+    unlimited `(cred, key_id)` records and RSA list entries under any `cred`.
+13. **The wiring.** Panic with exactly `Refusal::message`; add "not paused"; refuse proofs where they are not
+    accepted; then drop `#[allow(dead_code)]` and the test `nothing_in_the_contract_reaches_the_module_yet`.
+
+Two things the module's result must not be read as saying (the field `Verified.cred` says so itself): for an
+ordinary proof `cred` is chosen by whoever wrote the proof and is authenticated by nothing, so it must never drive a
+decision (the identity is `key_id` / `sub` only); for a registering proof `cred` is signed, but never checked
+against the authenticator's real credential id.
+
 **Piece 5 is built in parts** (D972, 2026-12-07). The first part came before pieces 2 and 3, so it reads the
 contract's two passkey views in shapes the build assumed ([To confirm](#to-confirm) 26) and stays behind a switch
 (`PASSKEYS`, which no generated config sets). It covers `POST /v1/login`: verification before the relay, the
@@ -1856,10 +1903,10 @@ Each is checked before or during the piece named; none changes the design's shap
 | 24 | Whether any real authenticator returns an ES256 signature the page's strict DER conversion refuses. Each refusal is recorded; the rule is widened only for a form seen on a device | Piece 8, the device round |
 | 25 | **Whether an ES256 check fits the Workers free plan's 10 ms of CPU a request.** Measured 2026-12-07 inside workerd (the API's own test runtime, on a laptop; its clock has 1 ms steps; fresh isolates): the **first** ES256 check an isolate makes took 10 to 25 ms (noble builds its tables then), the second 0 to 6 ms, and after that about 0.5 to 1 ms a check and about 0.7 to 1.4 ms for a whole proof. RS256: at most 1 ms first, about 0.1 ms after. Warm, both fit with a wide margin; the first ES256 check does not fit 10 ms on its own. **Decided by the Tech Lead, 2026-12-07, and built: one known-answer check at Worker startup** (`apps/api/src/passkey/warm.ts`), which has its own 1 second budget and is no request's. It runs only where `PASSKEYS` is on (read from the runtime's module-level `env`), so an env with the switch off pays nothing; a failure never stops the Worker (logged once, the first real check then builds the tables). **Re-measured the same day with the real startup check** (4 fresh isolates, the machine under heavy load): the startup check 14 to 28 ms (it makes two checks: the right answer and a wrong one), then a request's first ES256 check 0 to 2 ms in three runs and 15 ms in one (the times are wall clock on a loaded laptop, an upper bound on CPU); without it the first check took 11 and 21 ms. **Still to confirm: a run on a deployed free-plan Worker** (Cloudflare's machines differ from the laptop, and local workerd enforces no limit): the startup inside its budget, and the first request inside 10 ms. A paid plan is not needed either way; it would be the Tech Lead's decision if it ever were. The measurement is `apps/api/test/passkey-cpu.test.ts` (run on request only; `VITE_PASSKEY_CPU=startup` runs the Worker's own startup check first) | Before the `PASSKEYS` switch goes on in sandbox-dev (piece 9 at the latest) |
 | 26 | **The contract's side of what the API's first part assumed** (D972): the JSON of `get_passkey_config` (`{origins: [[rp_id, origin]], pending_origins: [{rp_id, origin, effective_at_ms}]}`) and of `get_passkey({cred, key_id})` (hex in; `{alg, key}` with the key in hex, or `null`), and the panic texts of the proof checks, which become `PASSKEY_VERIFIER_PANICS`: the positive list that alone can stop an app automatically (the Tech Lead, 2026-12-07; empty until then, so the brake only alerts). Piece 3 fixes them; `apps/api/src/passkey/chain.ts` and `isPasskeyVerifierMismatch` follow (the generated list of today's refusals, `signer-panics.ts`, must not simply take the new passkey refusals in: they are what is to be counted). **Open point:** the API reads `pending_origins` as additions to the list in force. If piece 3 makes a waiting change a **replacement** list instead, the API's reading is wrong in the unsafe direction (it would keep accepting an address the contract has dropped, each such proof a paid refusal); piece 3 states which, and `passkeyOrigins` follows. *(2026-12-09: the refusal texts of the proof checks now exist, `Refusal::message` in `webauthn.rs`, equal to the TypeScript messages; they become panic texts, and `PASSKEY_VERIFIER_PANICS`, when piece 3 wires the module. The views are still piece 3's.)* | Piece 3 |
-| 27 | **The text limit is counted differently on the two sides** (found in piece 2): the contract counts 4,096 bytes, as this spec says; `packages/core/src/passkey/proof.ts` counts 4,096 UTF-16 units. Every proof text that can be accepted is ASCII, where the two are the same, and a text that is not ASCII is refused by both, so no accepted proof differs; only the refusal's name can. Recommended: make the TypeScript side count bytes, in the next change to that module, so the differential test needs one exception fewer | With piece 5's next part |
-| 28 | **Keep the contract's "on the curve" check of a registering ES256 key, at 3.2 TGas a sign-up?** (measured in piece 2: big-number arithmetic in wasm, about twice the rest of an ES256 verification). It is required by the identity rule and the shared vectors as they stand (`key_not_on_curve`), and it is what makes the refusal exact. Without it nothing unsafe is accepted: the host function answers `false` for an X with no point, so such a proof is refused as an invalid signature and no record is written. Recommended: keep it (a sign-up happens once per passkey per device, and the exact rule is what the vectors and the audit read); revisit only if sign-up gas matters | Before piece 3 freezes the gas table |
-| 29 | **The API's generated list of the contract's refusals misses some** (found in piece 2; not changed there): `apps/api/scripts/signer-panics.ts` stops reading each source file at its first `#[cfg(test)]`, which in `lib.rs` is the line that declares the test module near the top, so the refusals written in `lib.rs` after it (`Invalid aud`, `Only the owner can do this`, `Too many sponsors` and the rest) are not in `SIGNER_PANICS_BEFORE_PASSKEYS`. The effect today is on the alarm only: such a refusal of a passkey login would be counted as a verifier mismatch. Recommended: cut only at a `#[cfg(test)]` that opens an inline `mod … {`, regenerate the list, and add a test that a text from `lib.rs`'s body is in it | Piece 5's next part, before the switch goes on |
-| 30 | **`cargo-fuzz` or not** (piece 2 chose not): the fuzzing built is the differential corpus and seeded properties, which run in the ordinary test suites. A coverage-guided fuzzer would find deeper inputs than a seeded generator; it needs a nightly toolchain and its own crate. Recommended: add it as a separate, non-shipping crate (like `webauthn-probe`) before the audit freeze if time allows, and wire the longer differential run into `pnpm verify --full` either way | Before the audit freeze |
+| 27 | **The text limit is counted differently on the two sides** (found in piece 2): the contract counts 4,096 bytes, as this spec says; `packages/core/src/passkey/proof.ts` counts 4,096 UTF-16 units. Every proof text that can be accepted is ASCII, where the two are the same, and a text that is not ASCII is refused by both, so no accepted proof differs; only the refusal's name can. Recommended: make the TypeScript side count bytes, in the next change to that module, so the differential test needs one exception fewer *(2026-12-09: recommended by both the builder and the security reviewer of PR 287; proceeding unless the Tech Lead objects (told 2026-12-09): the TypeScript side counts UTF-8 bytes, in piece 5's next part.)* | With piece 5's next part |
+| 28 | **Keep the contract's "on the curve" check of a registering ES256 key, at 3.2 TGas a sign-up?** (measured in piece 2: big-number arithmetic in wasm, about twice the rest of an ES256 verification). It is required by the identity rule and the shared vectors as they stand (`key_not_on_curve`), and it is what makes the refusal exact. Without it nothing unsafe is accepted: the host function answers `false` for an X with no point, so such a proof is refused as an invalid signature and no record is written. Recommended: keep it (a sign-up happens once per passkey per device, and the exact rule is what the vectors and the audit read); revisit only if sign-up gas matters *(2026-12-09: recommended by both the builder and the security reviewer of PR 287; proceeding unless the Tech Lead objects (told 2026-12-09): the on-curve check is kept.)* | Before piece 3 freezes the gas table |
+| 29 | **The API's generated list of the contract's refusals misses some** (found in piece 2; not changed there): `apps/api/scripts/signer-panics.ts` stops reading each source file at its first `#[cfg(test)]`, which in `lib.rs` is the line that declares the test module near the top, so the refusals written in `lib.rs` after it (`Invalid aud`, `Only the owner can do this`, `Too many sponsors` and the rest) are not in `SIGNER_PANICS_BEFORE_PASSKEYS`. The effect today is on the alarm only: such a refusal of a passkey login would be counted as a verifier mismatch. Recommended: cut only at a `#[cfg(test)]` that opens an inline `mod … {`, regenerate the list, and add a test that a text from `lib.rs`'s body is in it *(2026-12-09: recommended by both the builder and the security reviewer of PR 287; proceeding unless the Tech Lead objects (told 2026-12-09): the generator is fixed now, in a branch of its own (`fix/signer-panics-scan`), AND piece 3 writes the positive list `PASSKEY_VERIFIER_PANICS` from `Refusal::message`; both before the `PASSKEYS` switch goes on.)* | Piece 5's next part, before the switch goes on |
+| 30 | **`cargo-fuzz` or not** (piece 2 chose not): the fuzzing built is the differential corpus and seeded properties, which run in the ordinary test suites. A coverage-guided fuzzer would find deeper inputs than a seeded generator; it needs a nightly toolchain and its own crate. Recommended: add it as a separate, non-shipping crate (like `webauthn-probe`) before the audit freeze if time allows, and wire the longer differential run into `pnpm verify --full` either way *(2026-12-09: recommended by both the builder and the security reviewer of PR 287; proceeding unless the Tech Lead objects (told 2026-12-09): cargo-fuzz as a separate, non-shipping crate before the audit freeze; the longer differential run is wired into `pnpm verify --full` now, in piece 2's branch: its step `passkey-diff` writes 40,000 inputs under a fixed seed with the TypeScript verifier's verdicts and gives them to the contract's verifier built natively, about 70 seconds (30 to write, 40 to compare, on a busy machine).)* | Before the audit freeze |
 
 ## Docs to update when built
 

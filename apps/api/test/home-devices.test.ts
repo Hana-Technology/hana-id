@@ -744,8 +744,10 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
       statements.push(sql.replace(/\s+/gu, ' ').slice(0, 60));
       rows += meta?.rows_read ?? 0;
     };
-    const wrap = (st: D1PreparedStatement, sql: string): D1PreparedStatement =>
-      ({
+    // The real statement behind each wrapped one: a batch is sent as the real statements, each counted with its rows.
+    const real = new WeakMap<object, { st: D1PreparedStatement; sql: string }>();
+    const wrap = (st: D1PreparedStatement, sql: string): D1PreparedStatement => {
+      const wrapped = {
         bind: (...v: unknown[]) => wrap(st.bind(...v), sql),
         first: async (col?: string) => {
           const r = await st.all();
@@ -763,8 +765,17 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
           note(sql, r.meta);
           return r;
         },
-      }) as unknown as D1PreparedStatement;
-    const wrapped = { prepare: (sql: string) => wrap(db.prepare(sql), sql), batch: (s: D1PreparedStatement[]) => db.batch(s) } as unknown as D1Database;
+      } as unknown as D1PreparedStatement;
+      real.set(wrapped, { st, sql });
+      return wrapped;
+    };
+    const batch = async (stmts: D1PreparedStatement[]) => {
+      const sent = stmts.map((s) => real.get(s)!);
+      const results = await db.batch(sent.map((s) => s.st));
+      results.forEach((r, i) => note(sent[i]!.sql, r.meta));
+      return results;
+    };
+    const wrapped = { prepare: (sql: string) => wrap(db.prepare(sql), sql), batch } as unknown as D1Database;
     return { db: wrapped, statements, rowsRead: () => rows };
   }
 
@@ -793,7 +804,9 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
     expect(counted.statements).toHaveLength(withConsent ? 9 : 8);
     // D912's statement reads the app's own row through the scope index (3 rows alone; about 2 more per other app); D915's
     // settings read joins the app's scope (one row more), so a shared-wallet app is never served a policy.
-    expect(counted.rowsRead()).toBeLessThanOrEqual(withConsent ? 18 : 15);
+    // The gate's two statements as one batch (2026-12-09, D982's dated line): the origins statement finds the app by
+    // the key, through the key's row and the app's, so it reads 2 rows more than it did by the row's id.
+    expect(counted.rowsRead()).toBeLessThanOrEqual(withConsent ? 20 : 17);
   });
 
   it('an idle share still reads live: time-based ends stay the vault’s own (D55), and the read moves nothing', async () => {

@@ -1204,12 +1204,17 @@ describe('a relay with an overall deadline (`notAfterMs`, D972: passkey logins o
     near.install();
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
+    // The deadline is the test's: far off until the broadcast is made, then 200 ms away. A deadline counted from the
+    // start in real time (400 ms) could pass before the broadcast on a busy machine, which is the `notSent` case.
+    const clock = movableClock();
+    const notAfterMs = clock.now + 150_000;
     near.onSendTx = async () => {
+      clock.advance(notAfterMs - clock.now - 200);
       await held;
       return undefined;
     };
     const started = performance.now();
-    const res = (await freshKeyStub().relay('session', 0, revokeCall(1), 'r', undefined, Date.now() + 400)) as RelayResult;
+    const res = (await freshKeyStub().relay('session', 0, revokeCall(1), 'r', undefined, notAfterMs)) as RelayResult;
     expect(res).toMatchObject({ ok: false, status: 504, code: 'timeout' });
     expect(res.ok === false && res.nearTx).toBeTruthy();
     expect(res.ok === false && res.notSent).toBeFalsy();
@@ -1222,19 +1227,24 @@ describe('a relay with an overall deadline (`notAfterMs`, D972: passkey logins o
     near.sendTxTimesOut = true;
     near.install();
     // Every `tx` status read hangs (a node that accepts the connection and never answers); everything else is the mock's.
+    // The deadline is the test's: far off until the first poll is made, then 200 ms away, so the poll is in flight when
+    // it passes. A deadline counted from the start in real time (500 ms) passed before the broadcast at a load average
+    // of 59 (2026-12-09): nothing sent, no hash, the `notSent` case of another test.
+    const clock = movableClock();
+    const notAfterMs = clock.now + 150_000;
     const mock = globalThis.fetch as unknown as { getMockImplementation(): typeof fetch };
     const inner = mock.getMockImplementation();
     let polls = 0;
     vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const body = typeof init?.body === 'string' ? init.body : '';
       if (body.includes('"method":"tx"')) {
-        polls++;
+        if (polls++ === 0) clock.advance(notAfterMs - clock.now - 200);
         return new Promise<Response>(() => undefined);
       }
       return inner(input, init);
     });
     const started = performance.now();
-    const res = (await freshKeyStub().relay('session', 0, revokeCall(1), 'r', undefined, Date.now() + 500)) as RelayResult;
+    const res = (await freshKeyStub().relay('session', 0, revokeCall(1), 'r', undefined, notAfterMs)) as RelayResult;
     expect(res).toMatchObject({ ok: false, status: 504, code: 'timeout' });
     expect(res.ok === false && res.nearTx).toBeTruthy();
     expect(res.ok === false && res.notSent).toBeFalsy();

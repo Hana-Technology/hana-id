@@ -67,10 +67,13 @@ describe('token_first in an app without email login (google-record, D269)', () =
     expect(Object.keys(r).sort()).toEqual(['accessToken', 'commitment', 'googleIdToken', 'pk']);
     expect(r).toMatchObject({ pk: 'pk_test_1111111111111111111111', accessToken: ACCESS, googleIdToken: token });
     expect(r.commitment).toMatchObject({ scopeId: SCOPE, keyIndex: 0, maxUses: run.params.maxUses, expiresAtMs: run.params.expiresAtMs });
-    // Never google-match; one follow-up notice since D865, the vault's last word (no banners), that the popup waits for.
+    // Never google-match; two follow-up notices since D990: `leave` at the chain step (no banners: the window may go),
+    // then the vault's last word (no banners), for a window that stayed.
     expect(b.backend.matchCalls).toEqual([]);
-    await t.waitUntil(() => b.backend.relayWrites.length === 1, 'the last word');
-    const { id } = followSlot(run.params.followKey as Uint8Array, 2);
+    await t.waitUntil(() => b.backend.relayWrites.length === 2, 'the leave notice and the last word');
+    const leave = followSlot(run.params.followKey as Uint8Array, 2);
+    expect(await decryptRelayValue(run.params.relayKey as Uint8Array, leave.id, await b.backend.takeRelay(leave.id), isFollowNotice)).toEqual({ t: 'leave', banners: [] });
+    const { id } = followSlot(run.params.followKey as Uint8Array, 4);
     expect(await decryptRelayValue(run.params.relayKey as Uint8Array, id, await b.backend.takeRelay(id), isFollowNotice)).toEqual({ t: 'done', banners: [] });
     // The ID token that went on chain is the relayed openid one.
     expect((b.backend.calls.find((c) => c.path === '/v1/login')?.body as { jwt: string }).jwt).toBe(token);
@@ -215,7 +218,7 @@ describe('token_first in an app with email login (google-match, no explainer)', 
       const { id } = followSlot(run.params.followKey as Uint8Array, n);
       return decryptRelayValue(run.params.relayKey as Uint8Array, id, await t.browser.backend.takeRelay(id), isFollowNotice);
     };
-    // A match: the vault's next notice is its last word, never email_consent.
+    // A match: the vault's next notices are the window's leave (D990) and its last word, never email_consent.
     const ok = new Browser();
     enableEmail(ok.backend, issuer);
     const t = await tab(ok);
@@ -223,7 +226,8 @@ describe('token_first in an app with email login (google-match, no explainer)', 
     const run = await popupHello(t);
     await tokenFirstAnswer(t, run);
     expect((await pending).error).toBeUndefined();
-    expect((await notice(t, run, 2)).t).toBe('done');
+    expect((await notice(t, run, 2)).t).toBe('leave');
+    expect((await notice(t, run, 4)).t).toBe('done');
     // Another account (the access token's sub isn't the ID token's): the screen says so.
     const bad = new Browser();
     enableEmail(bad.backend, issuer);

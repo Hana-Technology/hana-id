@@ -3,19 +3,20 @@
 // next six each found the wallet but none confirmed it (the lookup was cut at 1 s, the whole check at 2.5 s, and the
 // confirm went only when the check had passed before the key), so no early address was ever shown. The other instant
 // sign-in specs hold /v1/login until the window has shown what the check found (`holdLogin`), which forces the one
-// order in which the old code worked: that hid the race. Here:
+// order in which the old code worked: that hid the race (since D990 those specs delay it by a fixed time instead; the
+// sweep and the wrong-record spec still hold it, to scan or stop the sign-in before the key). Here:
 //   1. the lookup answers only after the sign-in is done (and after the old 1 s limit): the records still reach
 //      `confirmed`, by a session that is not the writer;
 //   2. one of the second provider's reads fails once: it is made again, the check passes (`wallet_found`), and the
 //      records reach `confirmed`;
-//   3. the lookup answers after the old 2.5 s limit but before the key: the window's lines and the page's unconfirmed
+//   3. the lookup answers after the old 2.5 s limit but before the key: the card's lines (D990) and the page's unconfirmed
 //      addresses still come, then `confirmed`.
 // In 2 and 3, /v1/login is delayed by a fixed time (a real derivation takes about 5.6 s on sandbox-dev), never held
 // until something of the early check happened. Every sign-in that makes the records here is unheld too.
 import type { Page, Route } from '@playwright/test';
 import { API_URL, NEAR_RPC_FALLBACK } from '../src/stack.ts';
 import { type App, LOGIN_ENDPOINT, closeOf, expect, newApp, okValue, openPartner, runAction, test, waitPersisted } from './fixtures.ts';
-import { CONFIRM_MARGIN_MS, control, earlyEvents, googleStart, newSub, rows, short, statesOf } from './instant-signin-steps.ts';
+import { CONFIRM_MARGIN_MS, card, control, earlyEvents, googleStart, newSub, rows, short, statesOf } from './instant-signin-steps.ts';
 
 const LOOKUP_ENDPOINT = new RegExp(`^${API_URL.replace(/[.]/gu, '\\.')}/v1/wallets/lookup$`, 'u');
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -141,12 +142,13 @@ test.describe('step 0: records confirm, and show, on a real network’s order (n
     const unLogin = await delay(page, LOGIN_ENDPOINT, 9_000);
     const from = (await earlyEvents(page)).length;
     const popup = await googleStart(page, 'slow-3');
-    await expect(popup.getByRole('heading', { name: 'Loading your wallet' })).toBeVisible({ timeout: 15_000 });
-    await expect(popup.locator('#early-lines')).toContainText(short('evm', w.evm), { timeout: 15_000 });
+    // D990: the window closes itself at the chain step; the lines are in Journear's card (the vault frame's button).
+    await closeOf(popup);
+    await expect(card(page)).toContainText('Loading your wallet…', { timeout: 15_000 });
+    await expect(card(page).locator('.jp-card-line[data-chain="evm"]')).toContainText(short('evm', w.evm), { timeout: 15_000 });
     // Before the key: the sign-in has not answered yet.
     expect(await page.evaluate(() => (window as any).e2e.hana.addresses)).toBeNull();
     await expect.poll(async () => (await earlyEvents(page)).slice(from).map((e) => e.name), { timeout: 15_000 }).toEqual(['unconfirmedAddresses']);
-    await closeOf(popup);
     expect(await okValue(page, 'slow-3')).toMatchObject({ stellar: w.stellar, evm: w.evm });
     await unLookup();
     await unLogin();

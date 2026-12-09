@@ -1,23 +1,27 @@
 // Instant sign-in's timing on the local stack (D982, the spec's "Tests for B": "each run records the time from the token
-// to the display"). Report only: it prints and attaches the numbers and never asserts a speed, so a slow machine can't
-// fail it (it fails only if the early display never comes, which instant-signin.spec.ts checks too). The numbers are
-// the local stack's (the mocked chain answers at once), so they show the vault's own cost, not sandbox-dev's: the five
-// timed sign-ins on sandbox-dev are by hand (docs/operations.md "Instant sign-in: timing the early display").
+// to the display"; D990 step 1b: "the added time from `hana-early:looked-up` to the lines showing"). Report only: it
+// prints and attaches the numbers and never asserts a speed, so a slow machine can't fail it (it fails only if the
+// early display never comes, which instant-signin.spec.ts checks too). The numbers are the local stack's (the mocked
+// chain answers at once), so they show the vault's own cost, not sandbox-dev's: the timed sign-ins on sandbox-dev are by
+// hand (docs/operations.md "Instant sign-in: timing the early display").
 //
 // Per run, each duration on one clock, never a time compared across pages:
 //   - tokenToDisplayMs: the partner page's `loginProgress` `token` → its `unconfirmedAddresses` event (the page's clock);
 //   - lookupMs, checkMs, releasedMs: the vault's marks `hana-early:start` → `:looked-up` (the lookup's round trip, step 0),
-//     → `:checked` and → `:released` (the vault's clock).
-// POST /v1/login is held until the display came, as a real derivation's seconds would let it come first; nothing
-// before the display waits on the hold.
-import { type App, closeOf, expect, newApp, okValue, openPartner, runAction, test, vaultFrame, waitPersisted } from './fixtures.ts';
-import { control, earlyEvents, googleStart, holdLogin, newSub, writeAndConfirm } from './instant-signin-steps.ts';
+//     → `:checked` and → `:released` (the vault's clock);
+//   - lookedUpToCardMs: `hana-early:looked-up` → `hana-early:card-lines`, the card first drawing the shortened lines
+//     (D990, the vault's clock): the check's own seconds plus any wait for the window to leave.
+// POST /v1/login is delayed by a fixed time (a real derivation's), never held until the display came.
+import { type App, LOGIN_ENDPOINT, closeOf, expect, newApp, okValue, openPartner, runAction, test, vaultFrame, waitPersisted } from './fixtures.ts';
+import { card, control, delay, earlyEvents, googleStart, newSub, writeAndConfirm } from './instant-signin-steps.ts';
 
 /** How many timed sign-ins after the records are made and confirmed. */
 const RUNS = 3;
-const MARKS = ['hana-early:start', 'hana-early:looked-up', 'hana-early:checked', 'hana-early:released', 'hana-early:settled'] as const;
+const MARKS = ['hana-early:start', 'hana-early:looked-up', 'hana-early:checked', 'hana-early:released', 'hana-early:settled', 'hana-early:card-lines'] as const;
+/** A real derivation's time (about 5.6 s on sandbox-dev), as a fixed delay. */
+const DERIVE_MS = 5_000;
 
-type Timing = { run: number; tokenToDisplayMs: number; lookupMs: number | null; checkMs: number | null; releasedMs: number | null };
+type Timing = { run: number; tokenToDisplayMs: number; lookupMs: number | null; checkMs: number | null; releasedMs: number | null; lookedUpToCardMs: number | null };
 
 const median = (xs: number[]): number => {
   const s = [...xs].sort((a, b) => a - b);
@@ -41,9 +45,10 @@ test('instant sign-in timing, report only: from the token to the early display, 
     for (let run = 1; run <= RUNS; run++) {
       const from = await page.evaluate(() => (window as any).e2e.timeline.length as number);
       const earlyFrom = (await earlyEvents(page)).length;
-      const hold = await holdLogin(page);
+      const undelay = await delay(page, LOGIN_ENDPOINT, DERIVE_MS);
       const popup = await googleStart(page, `tm-run-${run}`);
-      await hold.held;
+      await closeOf(popup);
+      await expect(card(page).locator('.jp-card-line')).toHaveCount(3, { timeout: 15_000 });
       await expect.poll(async () => (await earlyEvents(page)).slice(earlyFrom).map((e) => e.name), { timeout: 15_000 }).toEqual(['unconfirmedAddresses']);
       const line = await page.evaluate((n) => ((window as any).e2e.timeline as { name: string; at: number }[]).slice(n), from);
       const token = line.find((e) => e.name === 'loginProgress:token');
@@ -60,11 +65,13 @@ test('instant sign-in timing, report only: from the token to the early display, 
         const end = marks[to] ?? null;
         return start !== null && end !== null && end >= start ? Math.round(end - start) : null;
       };
-      timings.push({ run, tokenToDisplayMs: Math.round(shown!.at - token!.at), lookupMs: span('hana-early:looked-up'), checkMs: span('hana-early:checked'), releasedMs: span('hana-early:released') });
+      const lookedUp = marks['hana-early:looked-up'] ?? null;
+      const drawn = marks['hana-early:card-lines'] ?? null;
+      const lookedUpToCardMs = lookedUp !== null && drawn !== null && drawn >= lookedUp ? Math.round(drawn - lookedUp) : null;
+      timings.push({ run, tokenToDisplayMs: Math.round(shown!.at - token!.at), lookupMs: span('hana-early:looked-up'), checkMs: span('hana-early:checked'), releasedMs: span('hana-early:released'), lookedUpToCardMs });
 
-      await hold.release();
-      await closeOf(popup);
       const wallet = await okValue<{ evm: string }>(page, `tm-run-${run}`);
+      await undelay();
       await waitPersisted(page, wallet.evm);
       await runAction(page, `tm-out-${run}`, 'logout');
       await okValue(page, `tm-out-${run}`);
@@ -73,10 +80,11 @@ test('instant sign-in timing, report only: from the token to the early display, 
     const summary = {
       runs: timings,
       medianTokenToDisplayMs: median(timings.map((t) => t.tokenToDisplayMs)),
+      medianLookedUpToCardMs: median(timings.flatMap((t) => (t.lookedUpToCardMs === null ? [] : [t.lookedUpToCardMs]))),
       note: 'local stack (mocked chain): the vault’s own cost, not a deployed environment’s',
     };
     // Report only: printed, attached and annotated, never compared with a limit.
-    console.log(`instant sign-in timing (local stack, ${RUNS} runs): token → early display ${timings.map((t) => `${t.tokenToDisplayMs} ms`).join(', ')}; median ${summary.medianTokenToDisplayMs} ms; lookup round trip ${timings.map((t) => (t.lookupMs === null ? '?' : `${t.lookupMs} ms`)).join(', ')}; vault early check ${timings.map((t) => (t.checkMs === null ? '?' : `${t.checkMs} ms`)).join(', ')}`);
+    console.log(`instant sign-in timing (local stack, ${RUNS} runs): token → early display ${timings.map((t) => `${t.tokenToDisplayMs} ms`).join(', ')}; median ${summary.medianTokenToDisplayMs} ms; lookup round trip ${timings.map((t) => (t.lookupMs === null ? '?' : `${t.lookupMs} ms`)).join(', ')}; vault early check ${timings.map((t) => (t.checkMs === null ? '?' : `${t.checkMs} ms`)).join(', ')}; looked-up → card lines ${timings.map((t) => (t.lookedUpToCardMs === null ? '?' : `${t.lookedUpToCardMs} ms`)).join(', ')}, median ${summary.medianLookedUpToCardMs} ms`);
     info.annotations.push({ type: 'timing', description: `token → early display, median ${summary.medianTokenToDisplayMs} ms over ${RUNS} runs (report only)` });
     await info.attach('instant-signin-timing.json', { body: JSON.stringify(summary, null, 2), contentType: 'application/json' });
     expect(timings).toHaveLength(RUNS);

@@ -172,8 +172,9 @@ describe('D980: the path reads start beside google-match', () => {
     const reply = await pending;
     expect((reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(E)));
     // Nothing read again for the path between google-match and /v1/login: those reads were the path's (the pin's own
-    // check reads nothing: the pin names the root the path opens).
-    expect(atLogin).toEqual(during);
+    // check reads nothing: the pin names the root the path opens). The one more `get_account` is D990's: the wallet's
+    // banners for the window's `leave` notice, read beside the sign-in once the path is known.
+    expect(atLogin).toEqual({ ...during, a: during.a + 1 });
     expect(b.backend.count('/v1/login')).toBe(2);
   });
 

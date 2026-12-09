@@ -8,6 +8,11 @@
 //   api           api                 GET {apiUrl}/v1/health                              `build`
 //   pages         vault worker        GET {vaultOrigin}/.well-known/hana-build            `build`
 //                 vault bundle        GET {vaultOrigin}/vault.js                          first line `/* hana-build <id> */`
+//                                     (the build's pointer to the vault's content-hashed module, D994)
+//                 vault integrity     GET {vaultOrigin}/vault.js, then the module it names: the served bytes' sha384
+//                                     against the pointer's value, and the module's own build id; with a public
+//                                     test app key in the manifest (near.demoStampsPublishableKey), that app's vault
+//                                     page too: its one script tag must be the pointer's (lib/deploy-check-integrity.ts)
 //                 auth worker         GET {authOrigin}/.well-known/hana-build             `build`
 //                 auth pages          GET {authOrigin}/login                              `<meta name="hana-build">`
 //                 auth integrity      GET every auth page, then each script and stylesheet it names (about 40 GETs):
@@ -68,15 +73,15 @@ import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { CliError, parseCli } from './cli.ts';
 import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { type PinnedDelegatesWithHash, checkEvmSponsor } from './deploy-check-evm.ts';
-import { type IntegrityResult, checkPageIntegrity } from './deploy-check-integrity.ts';
+import { type IntegrityResult, checkPageIntegrity, checkVaultIntegrity } from './deploy-check-integrity.ts';
 import { checkReviewedNear } from './reviewed-near-check.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 
 export const DEPLOY_CHECK_USAGE = `Usage: deploy-check.ts <env> [--only <groups>] [--skip <groups>] [--d1] [--skip-head] [--strict]
   After a deploy: reads the build id of every deployed piece of envs/<env>.json and checks they all name one commit,
   this checkout's HEAD. Exits 1 when a piece can't be read, isn't stamped, or names another commit. Groups (each read
-  only when the manifest has it): api, pages (the vault and auth Workers and bundles, and that every script and
-  stylesheet the auth pages name matches the integrity value on its tag), issuer, console (Worker and
+  only when the manifest has it): api, pages (the vault and auth Workers and bundles, and that the vault's script and
+  every script and stylesheet the auth pages name match the integrity values they are named with), issuer, console (Worker and
   SPA), console-auth, files, admin (through wrangler: the API's Cloudflare login), watchdog (through wrangler on its
   own account: read only when --only names it, logged in to that account), evm (only with the manifest's evm.sponsor:
   each chain's RPC, the delegate's code against its artifact and core's pin, the relayer's balance, the targets' code),
@@ -469,6 +474,8 @@ export interface DeployCheckDeps {
   evmRoot?: string;
   /** The `pages` group's integrity read of the auth origin (default lib/deploy-check-integrity.ts, through `fetch`). */
   pageIntegrity?: (authOrigin: string, fetchFn: typeof fetch, opts: { skipHead: boolean }) => Promise<IntegrityResult>;
+  /** The `pages` group's integrity read of the vault origin (default lib/deploy-check-integrity.ts, through `fetch`). */
+  vaultIntegrity?: (vaultOrigin: string, fetchFn: typeof fetch, opts: { skipHead: boolean; pagePk?: string }) => Promise<IntegrityResult>;
 }
 
 function defaultPnpm(dir: string, argv: string[], env: Readonly<Record<string, string>> = {}): RunResult {
@@ -692,12 +699,18 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
   for (const n of selection.notes) log(`note: ${n}`);
   const { failures, warnings } = judge(observed, args.flag('skip-head') ? null : head, { strict: args.flag('strict') });
 
-  // D994: the auth pages' scripts and stylesheet against the integrity values the pages name them with.
-  if (selection.groups.includes('pages') && m.authOrigin) {
-    const integrity = await (deps.pageIntegrity ?? checkPageIntegrity)(m.authOrigin, deps.fetch ?? fetch, { skipHead: args.flag('skip-head') });
-    for (const l of integrity.lines) log(l);
-    for (const n of integrity.notes) log(`note: ${n}`);
-    failures.push(...integrity.failures);
+  // D994: the vault's module, then the auth pages' scripts and stylesheet, against the integrity values their pages
+  // name them with.
+  if (selection.groups.includes('pages') && m.vaultOrigin && m.authOrigin) {
+    const skipHead = args.flag('skip-head');
+    const pagePk = m.near?.demoStampsPublishableKey;
+    const vault = await (deps.vaultIntegrity ?? checkVaultIntegrity)(m.vaultOrigin, deps.fetch ?? fetch, { skipHead, ...(pagePk ? { pagePk } : {}) });
+    const integrity = await (deps.pageIntegrity ?? checkPageIntegrity)(m.authOrigin, deps.fetch ?? fetch, { skipHead });
+    for (const r of [vault, integrity]) {
+      for (const l of r.lines) log(l);
+      for (const n of r.notes) log(`note: ${n}`);
+      failures.push(...r.failures);
+    }
   }
 
   // Usage capture (the API says in its health answer): required on a production network.

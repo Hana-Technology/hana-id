@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { KEPT_CACHE, assetHeaders } from '../../../packages/web/scripts/build-auth-pages.ts';
+import { vaultAssetHeaders } from '../../../packages/web/scripts/build-vault.ts';
 import { ASSET_CACHE_DEFAULT, assetsFetcher, parseAssetHeaders } from '../src/server/hosts.ts';
 
 let root: string;
@@ -61,7 +62,29 @@ describe('the stand-in serves files as Cloudflare’s assets do', () => {
     expect(await cache('/assets/missing-ABCDEFGH.js')).toEqual([404, null]);
   });
 
-  it('a root without a rules file (the vault’s): every file is asked for again', async () => {
+  it('the vault root’s rules file (D994’s vault change): one rule; the hashed module is kept for the hour, the pointer at /vault.js is asked for again', async () => {
+    expect(parseAssetHeaders(vaultAssetHeaders())).toEqual([{ path: '/assets/*.js', headers: [['cache-control', KEPT_CACHE]] }]);
+    const vault = mkdtempSync(join(tmpdir(), 'hana-e2e-assets-vault-'));
+    try {
+      mkdirSync(join(vault, 'assets'));
+      writeFileSync(join(vault, '_headers'), vaultAssetHeaders());
+      writeFileSync(join(vault, 'vault.js'), '/* pointer */');
+      writeFileSync(join(vault, 'assets', 'vault-ABCDEFGH.js'), '1');
+      const fetcher = assetsFetcher(vault);
+      const cache = async (path: string) => {
+        const res = await get(fetcher, path);
+        await res.body?.cancel();
+        return [res.status, res.headers.get('cache-control')];
+      };
+      expect(await cache('/assets/vault-ABCDEFGH.js')).toEqual([200, KEPT_CACHE]);
+      expect(await cache('/vault.js')).toEqual([200, ASSET_CACHE_DEFAULT]);
+      expect(await cache('/_headers')).toEqual([404, null]);
+    } finally {
+      rmSync(vault, { recursive: true, force: true });
+    }
+  });
+
+  it('a root without a rules file: every file is asked for again', async () => {
     const bare = mkdtempSync(join(tmpdir(), 'hana-e2e-assets-bare-'));
     try {
       writeFileSync(join(bare, 'vault.js'), '/* v */');

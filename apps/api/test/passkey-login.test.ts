@@ -947,6 +947,10 @@ describe('what counts as a verifier mismatch: only a refusal that is none of the
     for (const text of [...SIGNER_PANICS_BEFORE_PASSKEYS, 'Paused']) expect(isPasskeyVerifierMismatch(env, failure(text)), text).toBe(false);
     for (const text of ['Session expiry must be within 24 hours', 'Session key already in use', 'Token is for an unregistered app', 'Token is for another app', 'Client is not in this scope', 'No such scope', 'Wrong epoch']) expect(SIGNER_PANICS_BEFORE_PASSKEYS, text).toContain(text);
     for (const text of ['Invalid passkey signature', 'No such passkey', 'Passkey proof expired', 'anything else']) expect(isPasskeyVerifierMismatch(env, failure(text)), text).toBe(true);
+    // The list's texts are matched as substrings and case-sensitively: `Invalid aud` (lib.rs's assert_aud, in the
+    // list since the scan reads lib.rs's body, 2026-12-09) must not swallow the passkey check's own aud refusal.
+    expect(SIGNER_PANICS_BEFORE_PASSKEYS).toContain('Invalid aud');
+    expect(isPasskeyVerifierMismatch(env, failure('The passkey proof has an invalid aud'))).toBe(true);
     // No text in the list is so short or plain that it would swallow a passkey refusal by accident.
     for (const text of SIGNER_PANICS_BEFORE_PASSKEYS) expect(text.length >= 10 && text.includes(' '), text).toBe(true);
     expect(SIGNER_PANICS_BEFORE_PASSKEYS.some((t) => /passkey/iu.test(t))).toBe(false);

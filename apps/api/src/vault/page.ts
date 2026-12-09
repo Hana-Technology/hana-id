@@ -2,7 +2,10 @@
 // hidden iframe that holds the keys. The HTML is rendered per request so it can inline the app's D1 config (no chain
 // RPC, so a reload unlocks with one API call) and set `frame-ancestors` to the app's origins (frame-only ones included:
 // they are ancestors by definition; the vault itself refuses one at the top, D934). Its script is a static
-// asset from @hana-id/web, loaded with `'self'`; until that bundle is built the script path simply 404s.
+// asset from @hana-id/web, loaded with `'self'`. This Worker does not hold the build's files, so it names the script
+// by its fixed address (VAULT_SCRIPT_TAG); the vault origin's Worker, which does, replaces that tag with the build's
+// content-hashed module and its integrity value before the page leaves (src/pages/host.ts `vaultPage`, D994's vault
+// change, 2026-12-09), or refuses the page when it can't.
 import { type App, PUBLISHABLE_KEY_RE, appRowByKey, appSuspended, appWithOrigins } from '../apps.ts';
 import { settle } from '../settle.ts';
 import type { Env } from '../env.ts';
@@ -12,8 +15,17 @@ import { mainnetDemoOn } from '../mainnet-demo-setting.ts';
 import { type AppSettings, effectiveSettings, getSettingsRow } from './settings.ts';
 
 export const VAULT_PAGE_PATH = '/vault';
-/** The vault bundle @hana-id/web serves from the static-assets binding. */
+/**
+ * The vault script's fixed address. Since D994's vault change the file there is the build's pointer to its
+ * content-hashed module (@hana-id/env/build-id `vaultPointer`: comments only, it runs nothing); no served page loads it.
+ */
 export const VAULT_SCRIPT_PATH = '/vault.js';
+/**
+ * The script tag as this Worker renders it. The vault origin's Worker replaces exactly this text, once, with the
+ * tag of the build's module (src/pages/host.ts): the two Workers are deployed apart, so the text is a contract
+ * between them and must not change without both (a page without it is refused there, 503).
+ */
+export const VAULT_SCRIPT_TAG = `<script type="module" src="${VAULT_SCRIPT_PATH}"></script>`;
 export const GOOGLE_CERTS_ORIGIN = 'https://www.googleapis.com';
 
 /** Every Hana page's base policy. */
@@ -94,7 +106,7 @@ export function renderVaultHtml(config: VaultConfig): string {
     '<meta charset="utf-8">',
     '<title>Journear Passport</title>',
     `<script type="application/json" id="hana-config">${jsonForHtml(config)}</script>`,
-    `<script type="module" src="${VAULT_SCRIPT_PATH}"></script>`,
+    VAULT_SCRIPT_TAG,
     '</head>',
     '<body></body>',
     '</html>',

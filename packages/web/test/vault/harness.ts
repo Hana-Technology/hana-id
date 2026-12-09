@@ -37,7 +37,7 @@ import {
 import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import type { VaultConfig } from '../../src/vault/config.ts';
-import type { LauncherView } from '../../src/vault/launcher.ts';
+import type { LauncherCard, LauncherView } from '../../src/vault/launcher.ts';
 import { type RecordStore, openRecordStore } from '../../src/vault/record.ts';
 import { type Channel, type Locks, type Timers, type WindowMessageEvent, type WindowRef, localLocks } from '../../src/vault/runtime.ts';
 import { type NavigationMarks, Vault, type VaultOptions } from '../../src/vault/vault.ts';
@@ -991,17 +991,28 @@ export class FakeWindow implements WindowRef {
 
 export class FakeLauncherView implements LauncherView {
   label: string | null = null;
+  /** D990: the card drawn with the label, if any (the frame's own drawing: never sent to the page). */
+  card: LauncherCard | null = null;
   private onClick: (() => void) | null = null;
   readonly history: string[] = [];
+  readonly cards: LauncherCard[] = [];
 
-  show(label: string, onClick: (() => void) | null): void {
+  show(label: string, onClick: (() => void) | null, card?: LauncherCard): void {
     this.label = label;
     this.onClick = onClick;
+    this.card = card ?? null;
     this.history.push(label);
+    if (card) this.cards.push(card);
+  }
+
+  /** Whether what is shown has a click action. */
+  get clickable(): boolean {
+    return this.onClick !== null;
   }
 
   hide(): void {
     this.label = null;
+    this.card = null;
     this.onClick = null;
   }
 

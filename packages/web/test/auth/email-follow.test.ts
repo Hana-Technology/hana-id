@@ -3,10 +3,11 @@
 // D139), and the follow-up mode: the vault's notices read from their slots (link_code, use_email, prove, done with
 // banners and their Cancel, stop) and the popup's answers written to the next slot.
 import { ApiError, type FollowNotice, type LinkBanner, RECENT_LINK_MS, type RelayCiphertext, decryptRelayPayload, encryptRelayValue, followSlot, relayIdFor, sessionNonce } from '@hana-id/core';
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthApi } from '../../src/auth/api.ts';
 import type { EmailApi } from '../../src/auth/email-api.ts';
-import { BANNER_ACTION_TEXT, CHANGE_TEXT, EARLY_TEXT, type EmailPage, FOLLOW_LIMIT_MS, FRESH_TEXT, HOME_SIGN_INS_SECTION, KEEP_WRITE_MS, OLDER_LINK_NOTE, changeFailure, kindName, earlyLineSpoken, olderLinkText, startEmailPage } from '../../src/auth/email-page.ts';
+import { BANNER_ACTION_TEXT, CHANGE_TEXT, EARLY_TEXT, type EmailPage, FOLLOW_LIMIT_MS, FRESH_TEXT, HOME_SIGN_INS_SECTION, KEEP_WRITE_MS, LEAVE_TEXT, OLDER_LINK_NOTE, changeFailure, kindName, earlyLineSpoken, olderLinkText, startEmailPage } from '../../src/auth/email-page.ts';
 import { HOME_SIGN_INS_TITLE, SIGN_IN_TEXT } from '../../src/auth/home-sign-ins.ts';
 import { EMAIL_ENTRY_PREFIX, readEmailContext } from '../../src/auth/email-storage.ts';
 import type { GoogleEmailFlow } from '../../src/auth/google.ts';
@@ -1839,5 +1840,83 @@ describe('instant sign-in: the wait with the wallet’s shortened addresses', ()
   it('earlyLineSpoken: the chain’s plain name and the two ends only', () => {
     expect(earlyLineSpoken({ chain: 'evm', short: '0x3623…fE72' }, false)).toBe('Ethereum-style address starting 0x3623, ending fE72, still loading');
     expect(earlyLineSpoken({ chain: 'near', short: '3f2a…9c01' }, true)).toBe('NEAR address starting 3f2a, ending 9c01, confirmed');
+  });
+});
+
+describe('D990: the window leaves at the sign-in’s chain step (the `leave` notice)', () => {
+  const DAY = 24 * 60 * 60_000;
+  const vaultOf = (s: Setup) => (s.win.opener as unknown as { frames: Record<string, { postMessage: ReturnType<typeof vi.fn> }> }).frames[VAULT_FRAME]!;
+  const stagesOf = (s: Setup) => vaultOf(s).postMessage.mock.calls.filter((c) => (c[0] as { t?: string }).t === 'hana:auth-progress').map((c) => (c[0] as { stage: string }).stage);
+  const recent: LinkBanner = { provider: 'email', status: 'active', effectiveAtMs: NOW - DAY, fresh: false };
+  const pending: LinkBanner = { provider: 'email', status: 'pending', effectiveAtMs: NOW + DAY, fresh: false };
+  const olderOne: LinkBanner = { provider: 'email', status: 'active', effectiveAtMs: NOW - 30 * DAY, fresh: false };
+  /** The page's own key for an older line it was told is dismissed (email-page.ts `olderId`: sha256 over the text, hex). */
+  const olderKey = (b: LinkBanner) => `hana.ol.${createHash('sha256').update(`hana-id/older-link/v1|${b.provider}|${b.effectiveAtMs}`).digest('hex')}`;
+
+  it('nothing worth showing: says it is signed in, tells the vault `left`, closes itself, and answers nothing', async () => {
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'leave', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(stagesOf(s)).toEqual(['left']);
+    expect(s.page.stage).toBe('done');
+    expect(seen(document.getElementById('signin-left'))).toBe(`${LEAVE_TEXT.heading}${LEAVE_TEXT.text}`);
+    // No answer in the next slot: the notice needs none.
+    expect(s.api.writeRelay).not.toHaveBeenCalled();
+  });
+
+  it('a window that can’t close itself (some mobile browsers): the words stay on screen, nothing else happens', async () => {
+    const s = setup({ next: 2 });
+    let tried = 0;
+    s.win.close = () => {
+      tried += 1;
+    };
+    await s.vaultSays(2, { t: 'leave', banners: [] });
+    await vi.waitFor(() => expect(tried).toBe(1));
+    expect(s.win.closed).toBe(false);
+    expect(pageText()).toContain('Signed in');
+    expect(pageText()).toContain('You can close this window. Your wallet is loading in the app.');
+    expect(stagesOf(s)).toEqual(['left']);
+  });
+
+  for (const [name, banners] of [
+    ['a pending link (its Cancel)', [pending]],
+    ['a link added in the last 7 days', [recent]],
+    ['an older link not yet dismissed in this browser', [olderOne]],
+  ] as const) {
+    it(`stays for ${name}: says nothing to the vault, and reads the next notice as before (the last word’s banners)`, async () => {
+      const s = setup({ next: 2 });
+      await s.vaultSays(2, { t: 'leave', banners: [...banners] });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(s.win.closed).toBe(false);
+      expect(stagesOf(s)).toEqual([]);
+      expect(s.page.stage).toBe('following');
+      // The last word comes in slot 4, with the banners and their actions: shown as without D990.
+      await s.vaultSays(4, { t: 'done', banners: [...banners] });
+      await vi.waitFor(() => expect(s.page.stage).toBe('banners'));
+      expect(s.win.closed).toBe(false);
+    });
+  }
+
+  it('an older link this browser already dismissed (Done) is no reason to stay: it leaves', async () => {
+    window.localStorage.setItem(olderKey(olderOne), String(NOW));
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'leave', banners: [olderOne] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(stagesOf(s)).toEqual(['left']);
+  });
+
+  it('a notice that needs no answer before it (the sign-in is new) doesn’t keep the window: the leave that follows lets it go', async () => {
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'early_new' });
+    await s.vaultSays(4, { t: 'leave', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(stagesOf(s)).toEqual(['left']);
+  });
+
+  it('a leave carrying an action is refused as unreadable (the core check): the window stops, it never leaves', async () => {
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'leave', banners: [{ ...recent, action: { kind: 'unlink', prove: { method: 'google', nonce: 'N'.repeat(43), loginHint: SUBJECT } } }] } as FollowNotice);
+    await vi.waitFor(() => expect(s.page.stage).toBe('error'));
+    expect(stagesOf(s)).toEqual([]);
   });
 });

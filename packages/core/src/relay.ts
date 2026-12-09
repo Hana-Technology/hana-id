@@ -213,6 +213,14 @@ export interface LinkBanner {
  * - `early_new`: a first sign-in, the wallet is being created;
  * - `early_confirmed`: the key arrived; `lines` are the shortened forms of the key's own addresses (1 to 3);
  * - `early_discard`: what `early_found` or `early_new` showed no longer holds: back to the plain wait.
+ *
+ * One notice lets the window go (D990, instant sign-in's step 1): `leave`, written once the sign-in has reached its
+ * `chain` step with no link attached in an app without the `at_login` email sheet, when nothing after that point can
+ * need the window. `banners` are the wallet's link banners as the vault read them then, without any action (no proof
+ * is asked here): the popup keeps only those worth showing in this browser (an older link already dismissed here is
+ * not). None: it says "Signed in" and closes itself (`hana:auth-progress` `left`); some: it stays and reads the next
+ * notice as before (the last word, `done`, comes with the banners and their actions). It needs no answer. From the
+ * moment it is written, the vault takes a closed window as "left", never as a cancel.
  */
 export type FollowNotice =
   | { t: 'link_code'; challengeId: string; expiresAtMs: number; to: string }
@@ -229,7 +237,8 @@ export type FollowNotice =
   | { t: 'early_found'; lines: EarlyLine[] }
   | { t: 'early_new' }
   | { t: 'early_confirmed'; lines: EarlyLine[] }
-  | { t: 'early_discard' };
+  | { t: 'early_discard' }
+  | { t: 'leave'; banners: LinkBanner[] };
 
 /** The follow-up notices that need no answer: the popup shows them and reads the next notice slot at once. */
 export const isUnansweredNotice = (n: FollowNotice): n is Extract<FollowNotice, { t: 'early_found' | 'early_new' | 'early_confirmed' | 'early_discard' }> =>
@@ -328,6 +337,9 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
     case 'early_new':
     case 'early_discard':
       return keys.length === 1;
+    case 'leave':
+      // The banners say only what is there: an action (a proof to ask for) comes with `done`, never here.
+      return keys.length === 2 && only('t', 'banners') && isBanners(v.banners) && v.banners.every((b) => b.action === undefined);
     default:
       return false;
   }

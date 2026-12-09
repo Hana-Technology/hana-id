@@ -13,12 +13,18 @@
 //   one `unconfirmedAddressesEnd` (the early part's `attempt`): `confirmed` only at the sign-in's success, just before
 //   `loginProgress: done`, and only when every address sent is exactly the key's own and the session's; `discard` for
 //   anything else, at once.
+// - Journear's card in the partner's page (D990, the vault frame's launcher; signin-card.ts) is offered the same
+//   shortened lines as the window (`windowAddresses(result)`, never a whole address, never in the label the page is
+//   told), from the moment the one rule lets the result through until the key arrives. The card draws them only once
+//   the window has left; when it does, the early part is told as for the window (`shownInWindow`: decision 15's split
+//   counts the card as Journear's own drawing). At the key, a held outcome replaces them with the key's own shortened
+//   lines; anything else takes them away.
 // - Nothing new goes to the window or the page once the key has arrived, the outcome has come or the sign-in ended.
 //
 // Nothing here stores an address beyond the sign-in (memory only). Whether a record may be shown is the early check's
 // job; whether what was shown was right is the key's: the display compares the key's own addresses itself and never
 // takes `confirmed` on the early part's word alone.
-import { EARLY_CHAINS, type EarlyChain, type FollowNotice, type UnconfirmedPortAddresses, earlyLines, isCanonicalAddress, isEarlyAttempt } from '@hana-id/core';
+import { EARLY_CHAINS, type EarlyChain, type EarlyLine, type FollowNotice, type UnconfirmedPortAddresses, earlyLines, isCanonicalAddress, isEarlyAttempt } from '@hana-id/core';
 import { type EarlyObserver, type EarlyOutcome, type EarlyResult, type EarlySentControl, sendableAddresses, windowAddresses } from './early-signin.ts';
 import type { Timers } from './runtime.ts';
 
@@ -52,6 +58,14 @@ export interface EarlyWrite {
   refill(n: FollowNotice): Promise<boolean>;
 }
 
+/**
+ * D990: Journear's card in the partner's page. `lines` gets the shortened lines it may draw (`ready`: the key's own,
+ * at the key), or null: draw none (any it drew are taken away). It draws them only while the window has left.
+ */
+export interface EarlyCardPort {
+  lines(u: { readonly lines: readonly EarlyLine[]; readonly ready: boolean } | null): void;
+}
+
 /** The window's side: the login's follow-up channel. */
 export interface EarlyWindow {
   /** Writes `n` in the next notice slot, if `reserve` notice slots (this one included) are still free; else null. */
@@ -71,6 +85,35 @@ export const EARLY_VERDICT_WAIT_MS = 2_000;
  * those that didn't (each phase; in the background, never holding the sign-in's answer).
  */
 export const EARLY_HOLE_WAIT_MS = 6_000;
+
+/** `p`'s value, or `fallback` after EARLY_HOLE_WAIT_MS. Never rejects. */
+function within<T>(timers: Timers, p: Promise<T>, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = timers.setTimeout(() => resolve(fallback), EARLY_HOLE_WAIT_MS);
+    p.then(
+      (v) => {
+        timers.clearTimeout(timer);
+        resolve(v);
+      },
+      () => {
+        timers.clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
+}
+
+/**
+ * D982 piece 8 (and D990's `leave`): each write that didn't land within EARLY_HOLE_WAIT_MS has its slot written again
+ * with `early_discard`, so the window, which reads its notices strictly in slot order, never stops at a hole before
+ * the last word. Never rejects; bounded (two phases of EARLY_HOLE_WAIT_MS).
+ */
+export async function fillWriteHoles(writes: readonly EarlyWrite[], timers: Timers): Promise<void> {
+  const all = [...writes];
+  if (all.length === 0) return;
+  const landed = await Promise.all(all.map((w) => within(timers, w.landed, false)));
+  await Promise.all(all.map((w, k) => (landed[k] ? Promise.resolve(true) : within(timers, w.refill({ t: 'early_discard' }), false))));
+}
 
 /** `list`'s addresses mapped to the display's (`unverifiedAddress` → `address`): canonical, known, distinct chains, in order; null for anything else. */
 function mapped(list: unknown): EarlyChainAddress[] | null {
@@ -151,6 +194,12 @@ export class EarlyDisplay {
   private readonly writes: EarlyWrite[] = [];
   /** `confirmed` that waits for the sign-in's success to tell the page (checked again there). */
   private confirmedForPage = false;
+  /** D990: lines were offered to the card and not yet taken away. */
+  private cardOffered = false;
+  /** D990: the card drew them (reported once). */
+  private cardDrawnReported = false;
+  /** D990: the window has left: nothing more is written to it, and its last word waits for no verdict. */
+  private windowLeft = false;
   private resolveHandled: () => void = () => undefined;
   /** Settles when the window's verdict is decided (its notice written, if any). */
   private readonly handled = new Promise<void>((resolve) => {
@@ -167,7 +216,24 @@ export class EarlyDisplay {
     private readonly timers: Timers,
     /** Sends `loginProgress: wallet_found | wallet_new` (the vault: SDK 0.6.0 and later, this sign-in still current). */
     private readonly stage: (s: EarlyStage) => void = () => undefined,
+    /** D990: Journear's card in the partner's page (none: nothing is offered to it). */
+    private readonly card: EarlyCardPort | null = null,
   ) {}
+
+  /** D990: the window has left: nothing more is written to it. */
+  windowGone(): void {
+    this.windowLeft = true;
+  }
+
+  /**
+   * D990: the card drew the lines it was offered (the window had left). Told to the early part as the window's lines
+   * are (`shownInWindow`), once, and only while they may still show (before the key).
+   */
+  cardDrawn(): void {
+    if (this.cardDrawnReported || !this.cardOffered || !this.open()) return;
+    this.cardDrawnReported = true;
+    this.report(() => this.control?.shownInWindow());
+  }
 
   /** The hooks for the early part (early-signin.ts). Each runs at most once; nothing here throws into it. */
   observer(): EarlyObserver {
@@ -208,6 +274,19 @@ export class EarlyDisplay {
    */
   settled(outcome: EarlyOutcome | null): void {
     const r = this.result;
+    const heldOutcome = outcome !== null && (outcome.kind === 'confirmed' || (outcome.kind === 'mismatch' && !outcome.refuse));
+    // D990: the card's lines become the key's own (a held outcome: the line a mismatch showed is replaced), or go.
+    if (this.cardOffered) {
+      const key = this.key;
+      let own: EarlyLine[] | null = null;
+      try {
+        if (heldOutcome && r?.kind === 'found' && key) own = earlyLines(r.window.map((a) => ({ chain: a.chain, address: key[a.chain] })));
+      } catch {
+        own = null;
+      }
+      if (own && own.length > 0) this.toCard({ lines: own, ready: true });
+      else this.takeFromCard();
+    }
     if (this.windowEnded || !r) {
       this.resolveHandled();
       return;
@@ -274,8 +353,13 @@ export class EarlyDisplay {
     if (this.showing || !r || !this.open()) return;
     this.showing = true;
     this.report(() => this.stage(r.kind === 'found' ? 'wallet_found' : 'wallet_new'));
-    // The window: shortened lines only.
-    if (this.window) {
+    // D990: the card gets the same shortened lines (never a whole address); it draws them once the window has left.
+    if (r.kind === 'found' && r.window.length > 0 && this.card) {
+      this.cardOffered = true;
+      this.toCard({ lines: earlyLines(r.window), ready: false });
+    }
+    // The window: shortened lines only (none once it has left).
+    if (this.window && !this.windowLeft) {
       const w = this.window.noticeIfRoom(r.kind === 'found' ? { t: 'early_found', lines: earlyLines(r.window) } : { t: 'early_new' }, FOUND_RESERVE);
       if (w) {
         this.windowTaken = true;
@@ -324,9 +408,21 @@ export class EarlyDisplay {
     // ("Creating your wallet" stays until the last word). A refusal too: its `stop` can be seconds away (the reports,
     // the revocation), and lines from a record known to be wrong must not stay on screen until then.
     this.endPage('discard');
+    this.takeFromCard();
     if (r?.kind === 'new' && this.key && o?.kind === 'void') this.windowEnded = true;
     else this.endWindow({ t: 'early_discard' });
     this.resolveHandled();
+  }
+
+  private toCard(u: { lines: readonly EarlyLine[]; ready: boolean }): void {
+    this.report(() => this.card?.lines(u));
+  }
+
+  /** D990: the card's lines go (back to words only). */
+  private takeFromCard(): void {
+    if (!this.cardOffered) return;
+    this.cardOffered = false;
+    this.report(() => this.card?.lines(null));
   }
 
   private report(fn: () => void): void {
@@ -340,6 +436,7 @@ export class EarlyDisplay {
   private endWindow(n: FollowNotice): void {
     if (!this.windowTaken || this.windowEnded) return;
     this.windowEnded = true;
+    if (this.windowLeft) return;
     const w = this.window?.noticeIfRoom(n, n.t === 'early_confirmed' ? VERDICT_RESERVE : 1);
     if (w) this.writes.push(w);
   }
@@ -354,27 +451,7 @@ export class EarlyDisplay {
    * rejects; bounded (two phases of EARLY_HOLE_WAIT_MS).
    */
   async fillHoles(): Promise<void> {
-    const writes = [...this.writes];
-    if (writes.length === 0) return;
-    const landed = await Promise.all(writes.map((w) => this.within(w.landed, false)));
-    await Promise.all(writes.map((w, k) => (landed[k] ? Promise.resolve(true) : this.within(w.refill({ t: 'early_discard' }), false))));
-  }
-
-  /** `p`'s value, or `fallback` after EARLY_HOLE_WAIT_MS. Never rejects. */
-  private within<T>(p: Promise<T>, fallback: T): Promise<T> {
-    return new Promise<T>((resolve) => {
-      const timer = this.timers.setTimeout(() => resolve(fallback), EARLY_HOLE_WAIT_MS);
-      p.then(
-        (v) => {
-          this.timers.clearTimeout(timer);
-          resolve(v);
-        },
-        () => {
-          this.timers.clearTimeout(timer);
-          resolve(fallback);
-        },
-      );
-    });
+    await fillWriteHoles(this.writes, this.timers);
   }
 
   private endPage(outcome: 'confirmed' | 'discard'): void {

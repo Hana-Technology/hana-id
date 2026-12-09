@@ -1003,20 +1003,21 @@ describe('switched on: Approve’s re-check (decision 5 of D976, R9)', () => {
 const summaryOf = (decoded: DecodedApproval): ApprovalSummary => summarizeApproval(decoded, { address: ME });
 
 describe('the safety rules over every fixture × every outcome', () => {
-  const FIXTURES: [string, () => DecodedApproval][] = [
-    ['an unknown program', () => decode()],
-    ['an unknown program, with coin', () => decode({ value: '0x2386f26fc10000' })],
-    ['an unknown program on Sepolia', () => decode({}, 11155111)],
-    ['a multicall', () => decode({ data: call('multicall(bytes[])', 32n, 0n) })],
-    ['a listed token transfer', () => decode({ to: USDC, data: call('transfer(address,uint256)', OTHER, 25_000_000n) })],
-    ['an unlisted token transfer', () => decode({ to: UNLISTED_TOKEN, data: call('transfer(address,uint256)', OTHER, 5n) })],
-    ['an unlisted approve, no limit', () => decode({ to: UNLISTED_TOKEN, data: call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n) })],
-    ['transferFrom on an unknown contract', () => decode({ data: call('transferFrom(address,address,uint256)', ME, OTHER, 1n) })],
-    ['setApprovalForAll with 1 wei', () => decode({ to: UNLISTED_TOKEN, value: '0x1', data: call('setApprovalForAll(address,bool)', SPENDER, 1n) })],
-    ['a coin send', () => decode({ to: OTHER, value: '0x1', data: '0x' })],
-    ['an unknown program that is also the unlisted token', () => decode({ to: UNLISTED_TOKEN })],
-    ['a message', () => decodeApprovalRequest({ kind: 'personal_sign', chain: 'evm', address: ME, context: {}, bytes: utf8('Sign in') })],
-    ['raw signing', () => decodeApprovalRequest({ kind: 'raw', chain: 'evm', address: ME, context: {}, bytes: new Uint8Array(32).fill(1) })],
+  // [name, the request, whether the window's preview applies to it]
+  const FIXTURES: [string, () => DecodedApproval, boolean][] = [
+    ['an unknown program', () => decode(), true],
+    ['an unknown program, with coin', () => decode({ value: '0x2386f26fc10000' }), true],
+    ['an unknown program on Sepolia', () => decode({}, 11155111), true],
+    ['a multicall', () => decode({ data: call('multicall(bytes[])', 32n, 0n) }), true],
+    ['a listed token transfer', () => decode({ to: USDC, data: call('transfer(address,uint256)', OTHER, 25_000_000n) }), false],
+    ['an unlisted token transfer', () => decode({ to: UNLISTED_TOKEN, data: call('transfer(address,uint256)', OTHER, 5n) }), true],
+    ['an unlisted approve, no limit', () => decode({ to: UNLISTED_TOKEN, data: call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n) }), true],
+    ['transferFrom on an unknown contract', () => decode({ data: call('transferFrom(address,address,uint256)', ME, OTHER, 1n) }), true],
+    ['setApprovalForAll with 1 wei', () => decode({ to: UNLISTED_TOKEN, value: '0x1', data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), true],
+    ['a coin send', () => decode({ to: OTHER, value: '0x1', data: '0x' }), false],
+    ['an unknown program that is also the unlisted token', () => decode({ to: UNLISTED_TOKEN }), true],
+    ['a message', () => decodeApprovalRequest({ kind: 'personal_sign', chain: 'evm', address: ME, context: {}, bytes: utf8('Sign in') }), false],
+    ['raw signing', () => decodeApprovalRequest({ kind: 'raw', chain: 'evm', address: ME, context: {}, bytes: new Uint8Array(32).fill(1) }), false],
   ];
   const OUTCOMES: [string, PreviewRun | 'loading'][] = [['loading', 'loading'], ...Object.entries(RUNS), ['more leaving', ok([['native', -(10n ** 17n)], [USDC, -500_000_000n]])], ['the program’s own token in', ok([[UNLISTED_TOKEN, 7n]])], ['the most rows', MAX_ROWS]];
 
@@ -1046,74 +1047,81 @@ describe('the safety rules over every fixture × every outcome', () => {
     return { plain, withPreview, summary };
   }
 
-  it('R1 additive only: taking out the slot and its fold gives today’s window exactly; the slot comes after every warning and the exact card', () => {
+  // One test per fixture, here and in the rules below (each renders the window at every outcome): a single test over
+  // all of them took 3 s on an idle machine and outran vitest's 5 s limit under load (2026-12-09).
+  it.each(FIXTURES)('R1 additive only: taking out the slot and its fold gives today’s window exactly; the slot comes after every warning and the exact card: %s', (name, make, previews) => {
     let slots = 0;
-    for (const [name, make] of FIXTURES)
-      for (const [o, run] of OUTCOMES) {
-        const { plain, withPreview } = both(make(), run);
-        const stripped = withPreview.cloneNode(true) as HTMLElement;
-        for (const x of [...stripped.querySelectorAll('.preview-slot, .preview-fold')]) x.remove();
-        expect(stripped.outerHTML, `${name} × ${o}`).toBe(plain.outerHTML);
-        const s = withPreview.querySelector('.preview-slot');
-        if (!s) continue;
-        slots++;
-        for (const before of withPreview.querySelectorAll(':scope > .risk-box, :scope > section.moves, :scope > h2.summary-headline')) expect(before.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING, `${name} × ${o}`).toBeTruthy();
-        watch(withPreview);
-      }
-    // The preview did show on the fixtures it applies to.
-    expect(slots).toBeGreaterThanOrEqual(6 * OUTCOMES.length);
+    for (const [o, run] of OUTCOMES) {
+      const { plain, withPreview } = both(make(), run);
+      const stripped = withPreview.cloneNode(true) as HTMLElement;
+      for (const x of [...stripped.querySelectorAll('.preview-slot, .preview-fold')]) x.remove();
+      expect(stripped.outerHTML, `${name} × ${o}`).toBe(plain.outerHTML);
+      const s = withPreview.querySelector('.preview-slot');
+      if (!s) continue;
+      slots++;
+      for (const before of withPreview.querySelectorAll(':scope > .risk-box, :scope > section.moves, :scope > h2.summary-headline')) expect(before.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING, `${name} × ${o}`).toBeTruthy();
+      watch(withPreview);
+    }
+    // The preview did show on the fixtures it applies to, at every outcome (and on no other).
+    expect(slots).toBe(previews ? OUTCOMES.length : 0);
   });
 
-  it('review L2 of PR 265: with Journear’s own notes, the most rows a run can give keeps every outflow (with its contract) and at most 2 inflows (with none) in view; every inflow in the folded details', () => {
-    for (const [name, make] of FIXTURES)
-      for (const [o, run] of OUTCOMES) {
-        const { plain, withPreview, summary } = both(make(), run, true);
-        const stripped = withPreview.cloneNode(true) as HTMLElement;
-        for (const x of [...stripped.querySelectorAll('.preview-slot, .preview-fold')]) x.remove();
-        expect(stripped.outerHTML, `${name} × ${o} (notes)`).toBe(plain.outerHTML);
-        const s = withPreview.querySelector('.preview-slot');
-        expect(withPreview.querySelector('.own-note'), `${name} × ${o}`).not.toBeNull();
-        if (!s || run === 'loading' || !summary) continue;
-        const view = previewView(summary, make(), run);
-        const outs = view.rows.filter((m) => m.direction === 'out').length;
-        const ins = view.rows.filter((m) => m.direction === 'in').length;
-        expect(s.querySelectorAll('.preview-row.out').length, `${name} × ${o}`).toBe(outs);
-        const split = splitInflows(view.rows);
-        expect(s.querySelectorAll('.preview-row.in').length, `${name} × ${o}`).toBe(split.inView.filter((m) => m.direction === 'in').length);
-        expect(s.querySelectorAll('.preview-row.in').length).toBeLessThanOrEqual(2);
-        // Contract rows in view: the unlisted outflows' only.
-        const unlistedOut = view.rows.filter((m) => m.direction === 'out' && m.token.kind === 'unlisted').length;
-        expect(s.querySelectorAll('dl.preview-token').length, `${name} × ${o}`).toBe(unlistedOut);
-        for (const r of s.querySelectorAll('.preview-row.in')) expect(r.querySelector('.preview-pointer') !== null, `${name} × ${o}`).toBe(r.getAttribute('aria-label')?.includes('unlisted') === true);
-        // The folded details: every inflow, when any is left out of view or an unlisted one's contract is nowhere else.
-        const fold = withPreview.querySelector('details .preview-fold')!;
-        const foldIns = fold.querySelectorAll('.preview-row.in').length;
-        expect([0, ins], `${name} × ${o}`).toContain(foldIns);
-        if (ins > 2) expect(foldIns).toBe(ins);
-        expect(fold.querySelectorAll('.preview-row.out').length).toBe(0);
-        // Each unlisted token's contract is written out whole on the window (D859): in view, in the fold or elsewhere.
-        for (const m of view.rows.filter((r) => r.token.kind === 'unlisted')) {
-          const id = (m.token as { id: string }).id;
-          const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id);
+  it('the preview applies to at least 6 of the fixtures', () => {
+    expect(FIXTURES.filter(([, , previews]) => previews).length).toBeGreaterThanOrEqual(6);
+  });
+
+  it.each(FIXTURES)('review L2 of PR 265: with Journear’s own notes, the most rows a run can give keeps every outflow (with its contract) and at most 2 inflows (with none) in view; every inflow in the folded details: %s', (name, make) => {
+    for (const [o, run] of OUTCOMES) {
+      const { plain, withPreview, summary } = both(make(), run, true);
+      const stripped = withPreview.cloneNode(true) as HTMLElement;
+      for (const x of [...stripped.querySelectorAll('.preview-slot, .preview-fold')]) x.remove();
+      expect(stripped.outerHTML, `${name} × ${o} (notes)`).toBe(plain.outerHTML);
+      const s = withPreview.querySelector('.preview-slot');
+      expect(withPreview.querySelector('.own-note'), `${name} × ${o}`).not.toBeNull();
+      if (!s || run === 'loading' || !summary) continue;
+      const view = previewView(summary, make(), run);
+      const outs = view.rows.filter((m) => m.direction === 'out').length;
+      const ins = view.rows.filter((m) => m.direction === 'in').length;
+      expect(s.querySelectorAll('.preview-row.out').length, `${name} × ${o}`).toBe(outs);
+      const split = splitInflows(view.rows);
+      expect(s.querySelectorAll('.preview-row.in').length, `${name} × ${o}`).toBe(split.inView.filter((m) => m.direction === 'in').length);
+      expect(s.querySelectorAll('.preview-row.in').length).toBeLessThanOrEqual(2);
+      // Contract rows in view: the unlisted outflows' only.
+      const unlistedOut = view.rows.filter((m) => m.direction === 'out' && m.token.kind === 'unlisted').length;
+      expect(s.querySelectorAll('dl.preview-token').length, `${name} × ${o}`).toBe(unlistedOut);
+      for (const r of s.querySelectorAll('.preview-row.in')) expect(r.querySelector('.preview-pointer') !== null, `${name} × ${o}`).toBe(r.getAttribute('aria-label')?.includes('unlisted') === true);
+      // The folded details: every inflow, when any is left out of view or an unlisted one's contract is nowhere else.
+      const fold = withPreview.querySelector('details .preview-fold')!;
+      const foldIns = fold.querySelectorAll('.preview-row.in').length;
+      expect([0, ins], `${name} × ${o}`).toContain(foldIns);
+      if (ins > 2) expect(foldIns).toBe(ins);
+      expect(fold.querySelectorAll('.preview-row.out').length).toBe(0);
+      // Each unlisted token's contract is written out whole on the window (D859): in view, in the fold or elsewhere.
+      for (const m of view.rows.filter((r) => r.token.kind === 'unlisted')) {
+        const id = (m.token as { id: string }).id;
+        const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id);
+        expect(wholes.length, `${name} × ${o}: ${id}`).toBe(1);
+      }
+      // Phase 3: every permission is a row in view, and each spender, unlisted token and collection it names is written
+      // out whole once on the window.
+      const allowed = splitPermissions(view.permissions);
+      expect(s.querySelectorAll('.preview-row.allow').length, `${name} × ${o}`).toBe(allowed.inView.length);
+      expect(fold.querySelectorAll('.preview-row.allow').length).toBe(allowed.folded.length);
+      for (const p of view.permissions)
+        for (const id of [p.spender, ...(p.token.kind === 'listed' ? [] : [p.token.id])]) {
+          const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id.toLowerCase());
           expect(wholes.length, `${name} × ${o}: ${id}`).toBe(1);
         }
-        // Phase 3: every permission is a row in view, and each spender, unlisted token and collection it names is written
-        // out whole once on the window.
-        const allowed = splitPermissions(view.permissions);
-        expect(s.querySelectorAll('.preview-row.allow').length, `${name} × ${o}`).toBe(allowed.inView.length);
-        expect(fold.querySelectorAll('.preview-row.allow').length).toBe(allowed.folded.length);
-        for (const p of view.permissions)
-          for (const id of [p.spender, ...(p.token.kind === 'listed' ? [] : [p.token.id])]) {
-            const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id.toLowerCase());
-            expect(wholes.length, `${name} × ${o}: ${id}`).toBe(1);
-          }
-        // Past 2 arrivals: the summary row, the whole count beside the title.
-        const summaryIn = s.querySelector('button.preview-summary.in');
-        if (ins > 2) {
-          expect(summaryIn?.querySelector('.preview-see-all')?.textContent, `${name} × ${o}`).toBe(`See all ${ins} ›`);
-          expect(s.querySelector('.group.in h4 .preview-count')?.textContent).toMatch(new RegExp(`^${ins} (tokens|coins and tokens)$`, 'u'));
-        } else expect(summaryIn).toBeNull();
-      }
+      // Past 2 arrivals: the summary row, the whole count beside the title.
+      const summaryIn = s.querySelector('button.preview-summary.in');
+      if (ins > 2) {
+        expect(summaryIn?.querySelector('.preview-see-all')?.textContent, `${name} × ${o}`).toBe(`See all ${ins} ›`);
+        expect(s.querySelector('.group.in h4 .preview-count')?.textContent).toMatch(new RegExp(`^${ins} (tokens|coins and tokens)$`, 'u'));
+      } else expect(summaryIn).toBeNull();
+    }
+  });
+
+  it('review L2 of PR 265: with Journear’s own notes, the most rows a run can give keeps every outflow (with its contract) and at most 2 inflows (with none) in view; every inflow in the folded details: the case the review named', () => {
     // The case the review named: 18 unlisted tokens arriving.
     const { withPreview } = both(decode(), MAX_ROWS, true);
     // V1: all 18 unlisted ones in the summary row.
@@ -1127,14 +1135,16 @@ describe('the safety rules over every fixture × every outcome', () => {
     expect(more?.querySelectorAll('dl.preview-token')).toHaveLength(18);
   });
 
-  it('R2 never softer: the summary is only read (frozen), and no preview word says safe', () => {
-    for (const [, make] of FIXTURES)
-      for (const [, run] of OUTCOMES) {
-        const decoded = make();
-        const before = JSON.stringify(summaryOf(decoded), (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v));
-        const { summary } = both(decoded, run);
-        if (summary) expect(JSON.stringify(summary, (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v))).toBe(before);
-      }
+  it.each(FIXTURES)('R2 never softer: the summary is only read (frozen), and no preview word says safe: %s', (_name, make) => {
+    for (const [, run] of OUTCOMES) {
+      const decoded = make();
+      const before = JSON.stringify(summaryOf(decoded), (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v));
+      const { summary } = both(decoded, run);
+      if (summary) expect(JSON.stringify(summary, (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v))).toBe(before);
+    }
+  });
+
+  it('R2 never softer: the summary is only read (frozen), and no preview word says safe: every word', () => {
     // Every branch of the summary rows' words too (the walk calls each function with one argument only).
     const T = PREVIEW_TEXT;
     const branches = [
@@ -1158,34 +1168,32 @@ describe('the safety rules over every fixture × every outcome', () => {
     expect(words).not.toMatch(/[a-z]'[a-z]/u);
   });
 
-  it('R3 estimate and exact never mixed: every estimated row sits in the estimate card under its tag and first line, named “Estimate:”; the exact card has none', () => {
-    for (const [name, make] of FIXTURES)
-      for (const [o, run] of OUTCOMES) {
-        const { withPreview } = both(make(), run);
-        for (const r of withPreview.querySelectorAll('.preview-row')) {
-          const card = r.closest('.preview-card');
-          expect(card?.getAttribute('data-basis'), `${name} × ${o}`).toBe('estimate');
-          expect(card?.querySelector('.preview-tag')?.textContent).toBe('Estimate');
-          expect(card?.querySelector('.preview-intro')?.textContent).toBe(PREVIEW_TEXT.intro);
-          expect(r.getAttribute('aria-label')?.startsWith('Estimate: ')).toBe(true);
-        }
-        for (const m of withPreview.querySelectorAll('section.moves')) expect(m.querySelector('.preview-row, .preview-card')).toBeNull();
+  it.each(FIXTURES)('R3 estimate and exact never mixed: every estimated row sits in the estimate card under its tag and first line, named “Estimate:”; the exact card has none: %s', (name, make) => {
+    for (const [o, run] of OUTCOMES) {
+      const { withPreview } = both(make(), run);
+      for (const r of withPreview.querySelectorAll('.preview-row')) {
+        const card = r.closest('.preview-card');
+        expect(card?.getAttribute('data-basis'), `${name} × ${o}`).toBe('estimate');
+        expect(card?.querySelector('.preview-tag')?.textContent).toBe('Estimate');
+        expect(card?.querySelector('.preview-intro')?.textContent).toBe(PREVIEW_TEXT.intro);
+        expect(r.getAttribute('aria-label')?.startsWith('Estimate: ')).toBe(true);
       }
+      for (const m of withPreview.querySelectorAll('section.moves')) expect(m.querySelector('.preview-row, .preview-card')).toBeNull();
+    }
   });
 
-  it('never a silent drop: every estimated outflow is a row, or the window says too many or couldn’t', () => {
-    for (const [name, make] of FIXTURES)
-      for (const [o, run] of OUTCOMES) {
-        if (run === 'loading' || (run.kind !== 'ok' && run.kind !== 'partial')) continue;
-        const { withPreview, summary } = both(make(), run);
-        if (!withPreview.querySelector('.preview-slot')) continue;
-        const view = previewView(summary as ApprovalSummary, make(), run);
-        expect(withPreview.querySelectorAll('.preview-row.out').length, `${name} × ${o}`).toBe(view.rows.filter((m) => m.direction === 'out').length);
-        // Every inflow: in view, or (all of them again) in the folded details.
-        const ins = view.rows.filter((m) => m.direction === 'in').length;
-        expect(withPreview.querySelectorAll('.preview-slot .preview-row.in').length + withPreview.querySelectorAll('.preview-fold .preview-row.in').length, `${name} × ${o}`).toBeGreaterThanOrEqual(ins);
-        if (ins > 2) expect(withPreview.querySelectorAll('.preview-fold .preview-row.in').length).toBe(ins);
-      }
+  it.each(FIXTURES)('never a silent drop: every estimated outflow is a row, or the window says too many or couldn’t: %s', (name, make) => {
+    for (const [o, run] of OUTCOMES) {
+      if (run === 'loading' || (run.kind !== 'ok' && run.kind !== 'partial')) continue;
+      const { withPreview, summary } = both(make(), run);
+      if (!withPreview.querySelector('.preview-slot')) continue;
+      const view = previewView(summary as ApprovalSummary, make(), run);
+      expect(withPreview.querySelectorAll('.preview-row.out').length, `${name} × ${o}`).toBe(view.rows.filter((m) => m.direction === 'out').length);
+      // Every inflow: in view, or (all of them again) in the folded details.
+      const ins = view.rows.filter((m) => m.direction === 'in').length;
+      expect(withPreview.querySelectorAll('.preview-slot .preview-row.in').length + withPreview.querySelectorAll('.preview-fold .preview-row.in').length, `${name} × ${o}`).toBeGreaterThanOrEqual(ins);
+      if (ins > 2) expect(withPreview.querySelectorAll('.preview-fold .preview-row.in').length).toBe(ins);
+    }
   });
 
   it('D859: an arriving unlisted token that is also the program is written out whole once, in the program’s row; its row points there', () => {

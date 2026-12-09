@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toHomeLogin } from '../src/home/login.ts';
 import { toLogin } from '../src/login.ts';
 import { MAX_SESSION_MS, SESSION_EDGE_MARGIN_MS, SESSION_EXPIRY_ERROR, toCreateSession } from '../src/validate.ts';
+import { SHARE_TOMBSTONE_MS } from '../src/vault/cron.ts';
 import { appHeaders, call, chain, seedApp, sessionBody, uid } from './helpers.ts';
 import { hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
 
@@ -24,6 +25,13 @@ describe('the session-end rule, at each edge to the millisecond', () => {
     expect(SESSION_EDGE_MARGIN_MS).toBe(60_000);
     expect(MAX_SESSION_MS).toBe(24 * 3_600_000);
     expect(SESSION_EXPIRY_ERROR).toBe('expiresAtMs must be at least 1 minute and at most 23 hours 59 minutes from now');
+  });
+
+  it('a share’s row outlives the longest session: the cron’s tombstone time is never shorter than the session cap', () => {
+    // A revoked or expired share's row is kept SHARE_TOMBSTONE_MS (vault/cron.ts) because its on-chain session may
+    // still be live, and the identity token's mint refuses a signed-out device only while the row exists. Raising
+    // the cap (7-day sessions) without raising this fails here.
+    expect(SHARE_TOMBSTONE_MS).toBeGreaterThanOrEqual(MAX_SESSION_MS);
   });
 
   it('POST /v1/sessions’ check (toCreateSession): refused under 60 s and over 24 h less 60 s, taken at both edges and between', () => {

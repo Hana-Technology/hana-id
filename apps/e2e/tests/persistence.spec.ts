@@ -138,7 +138,9 @@ test.describe('never retried (D985)', () => {
     const pins = await vaultPinKeys(a);
     expect(pins).toHaveLength(1);
     expect(pins[0]).toMatch(/^pin\|[^|]+\|[^|]+\|[^|]+\|[0-9a-f]{64}$/u);
-    expect((await shares(app)).every((s) => s.revoked)).toBe(true);
+    // The share's revoke is signed and sent before the logout replies, but not awaited (docs/architecture.md "Revoke and
+    // logout", D949): it lands on the API soon after. Seen under load on 2026-12-09: read at once, it was still live.
+    await expect.poll(async () => (await shares(app)).every((s) => s.revoked)).toBe(true);
 
     await b.reload();
     await waitReady(b);

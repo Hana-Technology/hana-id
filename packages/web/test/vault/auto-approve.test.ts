@@ -1095,50 +1095,60 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
       expect(autoSigned(b)).toBe(0);
     });
 
-    it('not told when something else also stands in the way: today’s limit is used up, the consent was stopped from another device, the consent has run out, or the user never allowed auto-approve', async () => {
-      // Today's limit (3 auto-signatures) used up, then the pause.
-      const limit = await session(new Browser(), POLICY(), DAY_LONG);
-      await grant(limit);
-      for (const nonce of ['0x1', '0x2', '0x3']) expect((await covered(limit, nonce)).result).toMatch(/^0x02/u);
-      limit.t.browser.timers.advance(2 * HOUR + 60_000);
-      await approveCovered(limit, '0x4', 'other');
+    // One test per case: four sign-ins in one test took 0.7 s on an idle machine, the next most likely to outrun vitest's
+    // 5 s limit under load (2026-12-09).
+    describe('not told when something else also stands in the way: today’s limit is used up, the consent was stopped from another device, the consent has run out, or the user never allowed auto-approve', () => {
+      it('today’s limit used up', async () => {
+        // Today's limit (3 auto-signatures) used up, then the pause.
+        const limit = await session(new Browser(), POLICY(), DAY_LONG);
+        await grant(limit);
+        for (const nonce of ['0x1', '0x2', '0x3']) expect((await covered(limit, nonce)).result).toMatch(/^0x02/u);
+        limit.t.browser.timers.advance(2 * HOUR + 60_000);
+        await approveCovered(limit, '0x4', 'other');
+      });
 
-      // Stopped at the API (another device, or Home) while paused: the vault learns it on this request.
-      const stopped = await session(new Browser(), POLICY(), DAY_LONG);
-      await grant(stopped);
-      stopped.t.browser.timers.advance(2 * HOUR + 60_000);
-      [...stopped.t.browser.backend.consents.values()].at(-1)!.revoked = true;
-      const r1 = covered(stopped, '0x1');
-      const w1 = await shown(stopped);
-      expect(w1.m.autoApprovePaused).toBeUndefined();
-      answer(stopped.t, w1.popup, w1.m, false);
-      expect((await r1).error?.code).toBe(4001);
+      it('the consent stopped from another device', async () => {
+        // Stopped at the API (another device, or Home) while paused: the vault learns it on this request.
+        const stopped = await session(new Browser(), POLICY(), DAY_LONG);
+        await grant(stopped);
+        stopped.t.browser.timers.advance(2 * HOUR + 60_000);
+        [...stopped.t.browser.backend.consents.values()].at(-1)!.revoked = true;
+        const r1 = covered(stopped, '0x1');
+        const w1 = await shown(stopped);
+        expect(w1.m.autoApprovePaused).toBeUndefined();
+        answer(stopped.t, w1.popup, w1.m, false);
+        expect((await r1).error?.code).toBe(4001);
+      });
 
-      // Run out (the test policy's consent lasts 6 hours): the consent screen comes first; turned down, the request
-      // is asked with the "not on" note and no word of a pause.
-      const expired = await session(new Browser(), POLICY(), DAY_LONG);
-      await grant(expired);
-      expired.t.browser.timers.advance(6 * HOUR + 60_000);
-      const r2 = covered(expired, '0x1');
-      const c2 = await consentScreen(expired);
-      answerConsent(expired.t, c2.popup, c2.m, false);
-      const w2 = await shown(expired, 0, c2.popup);
-      expect(w2.m.autoApprove).toMatchObject({ active: false });
-      expect(w2.m.autoApprovePaused).toBeUndefined();
-      answer(expired.t, w2.popup, w2.m, false);
-      expect((await r2).error?.code).toBe(4001);
+      it('the consent run out', async () => {
+        // Run out (the test policy's consent lasts 6 hours): the consent screen comes first; turned down, the request
+        // is asked with the "not on" note and no word of a pause.
+        const expired = await session(new Browser(), POLICY(), DAY_LONG);
+        await grant(expired);
+        expired.t.browser.timers.advance(6 * HOUR + 60_000);
+        const r2 = covered(expired, '0x1');
+        const c2 = await consentScreen(expired);
+        answerConsent(expired.t, c2.popup, c2.m, false);
+        const w2 = await shown(expired, 0, c2.popup);
+        expect(w2.m.autoApprove).toMatchObject({ active: false });
+        expect(w2.m.autoApprovePaused).toBeUndefined();
+        answer(expired.t, w2.popup, w2.m, false);
+        expect((await r2).error?.code).toBe(4001);
+      });
 
-      // Never allowed, 2 hours after the sign-in: the same.
-      const never = await session(new Browser(), POLICY(), DAY_LONG);
-      never.t.browser.timers.advance(2 * HOUR + 60_000);
-      const r3 = covered(never, '0x1');
-      const c3 = await consentScreen(never);
-      answerConsent(never.t, c3.popup, c3.m, false);
-      const w3 = await shown(never, 0, c3.popup);
-      expect(w3.m.autoApprove).toMatchObject({ active: false });
-      expect(w3.m.autoApprovePaused).toBeUndefined();
-      answer(never.t, w3.popup, w3.m, false);
-      expect((await r3).error?.code).toBe(4001);
+      it('auto-approve never allowed', async () => {
+        // Never allowed, 2 hours after the sign-in: the same.
+        const never = await session(new Browser(), POLICY(), DAY_LONG);
+        never.t.browser.timers.advance(2 * HOUR + 60_000);
+        const r3 = covered(never, '0x1');
+        const c3 = await consentScreen(never);
+        answerConsent(never.t, c3.popup, c3.m, false);
+        const w3 = await shown(never, 0, c3.popup);
+        expect(w3.m.autoApprove).toMatchObject({ active: false });
+        expect(w3.m.autoApprovePaused).toBeUndefined();
+        answer(never.t, w3.popup, w3.m, false);
+        expect((await r3).error?.code).toBe(4001);
+      });
     });
 
     it('not told for an app with no auto-approve rules, however long nobody pressed anything', async () => {
@@ -1210,7 +1220,9 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
       expect(autoSigned(s)).toBe(1);
     });
 
-    it('a request that waited in the queue says what is true when it is shown: no line once the user stopped auto-approve, the app’s rules were taken away, the consent ran out, or the API said auto-approve is on again (an Approve in another tab)', async () => {
+    // One test per case: the five sign-ins in one test took over 1 s on an idle machine and outran vitest's 5 s limit
+    // under load, ending with its requests still waiting (2026-12-09).
+    describe('a request that waited in the queue says what is true when it is shown: no line once the user stopped auto-approve, the app’s rules were taken away, the consent ran out, or the API said auto-approve is on again (an Approve in another tab)', () => {
       /** Two covered requests waiting while paused, the first on screen (told); `between` happens; the second's message. */
       async function secondAfter(x: Session, between: () => Promise<void>): Promise<Record<string, unknown>> {
         const r1 = covered(x, '0x1');
@@ -1228,70 +1240,80 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
         expect((await r2).error?.code).toBe(4001);
         return two.m;
       }
-      // Nothing in between: the second is told too (the check of this test's other cases).
-      const same = await session(new Browser(), POLICY(), DAY_LONG);
-      await grant(same);
-      same.t.browser.timers.advance(2 * HOUR + 60_000);
-      expect((await secondAfter(same, async () => undefined)).autoApprovePaused).toBe(true);
 
-      // The consent runs out (6 hours after the Allow) while the first window is up.
-      const late = await session(new Browser(), POLICY(), DAY_LONG);
-      await grant(late);
-      late.t.browser.timers.advance(6 * HOUR - 60_000);
-      expect((await secondAfter(late, async () => late.t.browser.timers.advance(2 * 60_000))).autoApprovePaused).toBeUndefined();
-
-      // Another tab's Approve reached the API, and this tab's background read hears that auto-approve is on again.
-      const other = await session(new Browser(), POLICY(), DAY_LONG);
-      await grant(other);
-      other.t.browser.timers.advance(2 * HOUR + 60_000);
-      const heard = await secondAfter(other, async () => {
-        shareOf(other).lastApprovedAtMs = other.t.browser.timers.now;
-        const read = () => (other.t.vault as unknown as { consentRead: { status: string } | null }).consentRead?.status;
-        expect(read()).toBe('idle');
-        other.t.browser.timers.advance(POLICY_REFRESH_MS);
-        for (let i = 0; i < 400 && read() !== 'active'; i++) await sleepReal(5);
-        expect(read()).toBe('active');
+      it('nothing in between: the second is told too (the check of the other cases)', async () => {
+        const same = await session(new Browser(), POLICY(), DAY_LONG);
+        await grant(same);
+        same.t.browser.timers.advance(2 * HOUR + 60_000);
+        expect((await secondAfter(same, async () => undefined)).autoApprovePaused).toBe(true);
       });
-      expect(heard.autoApprovePaused).toBeUndefined();
 
-      // Stopped by the user (here from the page's own call) while the first window is up.
-      const s = await session(new Browser(), POLICY(), DAY_LONG);
-      await grant(s);
-      s.t.browser.timers.advance(2 * HOUR + 60_000);
-      const a1 = covered(s, '0x1');
-      const a2 = covered(s, '0x2');
-      await waitLabel(s.t, 'Review in Journear Passport');
-      await sleepReal(50);
-      const first = await shown(s);
-      expect(first.m).toMatchObject({ queued: 2, autoApprovePaused: true });
-      expect((await s.t.request('hana_revokeAutoApprove')).result).toBeNull();
-      answer(s.t, first.popup, first.m, false);
-      expect((await a1).error?.code).toBe(4001);
-      const second = await shown(s, 1, first.popup);
-      expect(second.m.autoApprovePaused).toBeUndefined();
-      answer(s.t, first.popup, second.m, false);
-      expect((await a2).error?.code).toBe(4001);
+      it('the consent ran out', async () => {
+        // The consent runs out (6 hours after the Allow) while the first window is up.
+        const late = await session(new Browser(), POLICY(), DAY_LONG);
+        await grant(late);
+        late.t.browser.timers.advance(6 * HOUR - 60_000);
+        expect((await secondAfter(late, async () => late.t.browser.timers.advance(2 * 60_000))).autoApprovePaused).toBeUndefined();
+      });
 
-      // The app's rules removed (the background read drops the policy) while the first window is up.
-      const p = await session(new Browser(), POLICY(), DAY_LONG);
-      await grant(p);
-      p.t.browser.timers.advance(2 * HOUR + 60_000);
-      const b1 = covered(p, '0x1');
-      const b2 = covered(p, '0x2');
-      await waitLabel(p.t, 'Review in Journear Passport');
-      await sleepReal(50);
-      const one = await shown(p);
-      expect(one.m).toMatchObject({ queued: 2, autoApprovePaused: true });
-      p.t.browser.backend.autoApprovePolicy = null;
-      p.t.browser.timers.advance(POLICY_REFRESH_MS);
-      for (let i = 0; i < 200 && (await p.t.request('hana_autoApproveStatus')).result !== null; i++) await sleepReal(5);
-      expect((await p.t.request('hana_autoApproveStatus')).result).toBeNull();
-      answer(p.t, one.popup, one.m, false);
-      expect((await b1).error?.code).toBe(4001);
-      const two = await shown(p, 1, one.popup);
-      expect(two.m.autoApprovePaused).toBeUndefined();
-      answer(p.t, one.popup, two.m, false);
-      expect((await b2).error?.code).toBe(4001);
+      it('an Approve in another tab', async () => {
+        // Another tab's Approve reached the API, and this tab's background read hears that auto-approve is on again.
+        const other = await session(new Browser(), POLICY(), DAY_LONG);
+        await grant(other);
+        other.t.browser.timers.advance(2 * HOUR + 60_000);
+        const heard = await secondAfter(other, async () => {
+          shareOf(other).lastApprovedAtMs = other.t.browser.timers.now;
+          const read = () => (other.t.vault as unknown as { consentRead: { status: string } | null }).consentRead?.status;
+          expect(read()).toBe('idle');
+          other.t.browser.timers.advance(POLICY_REFRESH_MS);
+          for (let i = 0; i < 400 && read() !== 'active'; i++) await sleepReal(5);
+          expect(read()).toBe('active');
+        });
+        expect(heard.autoApprovePaused).toBeUndefined();
+      });
+
+      it('stopped by the user', async () => {
+        // Stopped by the user (here from the page's own call) while the first window is up.
+        const s = await session(new Browser(), POLICY(), DAY_LONG);
+        await grant(s);
+        s.t.browser.timers.advance(2 * HOUR + 60_000);
+        const a1 = covered(s, '0x1');
+        const a2 = covered(s, '0x2');
+        await waitLabel(s.t, 'Review in Journear Passport');
+        await sleepReal(50);
+        const first = await shown(s);
+        expect(first.m).toMatchObject({ queued: 2, autoApprovePaused: true });
+        expect((await s.t.request('hana_revokeAutoApprove')).result).toBeNull();
+        answer(s.t, first.popup, first.m, false);
+        expect((await a1).error?.code).toBe(4001);
+        const second = await shown(s, 1, first.popup);
+        expect(second.m.autoApprovePaused).toBeUndefined();
+        answer(s.t, first.popup, second.m, false);
+        expect((await a2).error?.code).toBe(4001);
+      });
+
+      it('the app’s rules taken away', async () => {
+        // The app's rules removed (the background read drops the policy) while the first window is up.
+        const p = await session(new Browser(), POLICY(), DAY_LONG);
+        await grant(p);
+        p.t.browser.timers.advance(2 * HOUR + 60_000);
+        const b1 = covered(p, '0x1');
+        const b2 = covered(p, '0x2');
+        await waitLabel(p.t, 'Review in Journear Passport');
+        await sleepReal(50);
+        const one = await shown(p);
+        expect(one.m).toMatchObject({ queued: 2, autoApprovePaused: true });
+        p.t.browser.backend.autoApprovePolicy = null;
+        p.t.browser.timers.advance(POLICY_REFRESH_MS);
+        for (let i = 0; i < 200 && (await p.t.request('hana_autoApproveStatus')).result !== null; i++) await sleepReal(5);
+        expect((await p.t.request('hana_autoApproveStatus')).result).toBeNull();
+        answer(p.t, one.popup, one.m, false);
+        expect((await b1).error?.code).toBe(4001);
+        const two = await shown(p, 1, one.popup);
+        expect(two.m.autoApprovePaused).toBeUndefined();
+        answer(p.t, one.popup, two.m, false);
+        expect((await b2).error?.code).toBe(4001);
+      });
     });
 
     it('a sign-in that isn’t saved: told for a covered request once the tab saw no press for 2 hours; not for one the policy doesn’t cover or one past today’s limit; of several waiting, each is told until one is approved', async () => {

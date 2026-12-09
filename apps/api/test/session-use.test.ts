@@ -88,6 +88,22 @@ describe('POST /v1/derive and /v1/sessions/revoke: counter and use-limit pre-che
     expect(body.code).toBe(code);
     expect(body.nextCounter).toBe(nextCounter);
   }
+  /** A promise and the function that settles it: the mock chain calls `fire` when a request reaches it. */
+  function signal(): { fire: () => void; seen: Promise<void> } {
+    let fire!: () => void;
+    const seen = new Promise<void>((resolve) => (fire = resolve));
+    return { fire, seen };
+  }
+  /**
+   * Waits until `request` reaches the point the test holds it at (`seen`), however long that takes on a loaded machine
+   * (the test's own timeout bounds it, not a 1 s poll); fails at once if the request answers before getting there.
+   */
+  async function reached(seen: Promise<void>, request: Promise<Response>, what: string): Promise<void> {
+    const early = request.then(async (r) => {
+      throw new Error(`${what} answered ${r.status} before it got there: ${await r.clone().text()}`);
+    });
+    await Promise.race([seen, early]);
+  }
 
   it('rejects a replayed derive (409 counter_used) without relaying it, confirming on a fresh read', async () => {
     const { near, derive } = await setup();
@@ -210,10 +226,12 @@ describe('POST /v1/derive and /v1/sessions/revoke: counter and use-limit pre-che
     let open!: () => void;
     const gate = new Promise<void>((resolve) => (open = resolve));
     let executedOnS1!: string;
+    const onChain = signal();
     near.onSendTx = async (tx) => {
       if (tx.args.counter !== 3 || executedOnS1) return undefined;
       near.sessions.set(key, { ...s1, used: 3 });
       executedOnS1 = tx.hash;
+      onChain.fire();
       await gate;
       return undefined;
     };
@@ -221,7 +239,8 @@ describe('POST /v1/derive and /v1/sessions/revoke: counter and use-limit pre-che
     near.contract.derive_key = (a, tx) => (tx.hash === executedOnS1 ? { big_y: 'bls12381g1:Y', big_c: 'bls12381g1:C' } : succeed(a, tx));
     at(t0);
     const old = derive(3);
-    await vi.waitFor(() => expect(executedOnS1).toBeDefined());
+    await reached(onChain.seen, old, 'derive 3');
+    expect(executedOnS1).toBeDefined();
     // S1 expired and the key opened S2; derive 1 on S2 goes through this isolate (which caches S2, used 1).
     at(t0 + 6_000);
     near.sessions.set(key, { path: `${app.scope}#google#1#1`, scope_id: app.scope, expires_at_ms: t0 + HOUR, max_uses: 10, used: 0 });
@@ -243,21 +262,30 @@ describe('POST /v1/derive and /v1/sessions/revoke: counter and use-limit pre-che
     let openTx!: () => void;
     const txGate = new Promise<void>((resolve) => (openTx = resolve));
     let relayed = false;
+    const onChain = signal();
     near.onSendTx = async (tx) => {
       if (tx.args.counter !== 2) return undefined;
       relayed = true;
+      onChain.fire();
       await txGate;
       return undefined;
     };
     const second = derive(2);
-    await vi.waitFor(() => expect(relayed).toBe(true));
+    await reached(onChain.seen, second, 'derive 2');
+    expect(relayed).toBe(true);
     // A replay of counter 1 is refused by the cache and confirmed on a fresh read, which answers used 1 but is slow.
     let openView!: () => void;
     const viewGate = new Promise<void>((resolve) => (openView = resolve));
-    near.onView = (method) => (method === 'get_session' ? viewGate : undefined);
+    const read = signal();
+    near.onView = (method) => {
+      if (method !== 'get_session') return undefined;
+      read.fire();
+      return viewGate;
+    };
     const views = sessionViews(near);
     const replay = derive(1);
-    await vi.waitFor(() => expect(sessionViews(near)).toBe(views + 1));
+    await reached(read.seen, replay, 'the replay of derive 1');
+    expect(sessionViews(near)).toBe(views + 1);
     // Derive 2 executes and returns while that read is still in flight.
     openTx();
     expect((await second).status).toBe(200);
@@ -357,13 +385,17 @@ describe('POST /v1/derive and /v1/sessions/revoke: counter and use-limit pre-che
     const { near, derive } = await setup();
     let open!: () => void;
     const gate = new Promise<void>((resolve) => (open = resolve));
+    const onChain = signal();
     near.onSendTx = async () => {
+      onChain.fire();
       await gate;
       return undefined;
     };
     // Same counter, other BLS keys (a client retry or a racing copy): at most one can succeed on chain.
     const first = derive(1);
-    await vi.waitFor(() => expect(heldCounters()).toBe(1));
+    // Held from its pre-check until it is done, so held while the chain holds it.
+    await reached(onChain.seen, first, 'the first derive 1');
+    expect(heldCounters()).toBe(1);
     const second = derive(1, appKey(5n));
     await new Promise((r) => setTimeout(r, 20));
     open();
@@ -378,7 +410,9 @@ describe('POST /v1/derive and /v1/sessions/revoke: counter and use-limit pre-che
     const { near, derive } = await setup();
     let open!: () => void;
     const gate = new Promise<void>((resolve) => (open = resolve));
+    const onChain = signal();
     near.onSendTx = async () => {
+      onChain.fire();
       await gate;
       return undefined;
     };
@@ -387,7 +421,9 @@ describe('POST /v1/derive and /v1/sessions/revoke: counter and use-limit pre-che
     // The first attempt fails without using the session (e.g. out of gas before use_session).
     near.contract.derive_key = (a, tx) => (++calls === 1 ? { Failure: { ActionError: { index: 0, kind: { FunctionCallError: { ExecutionError: 'Exceeded the prepaid gas.' } } } } } : succeed(a, tx));
     const first = derive(1);
-    await vi.waitFor(() => expect(heldCounters()).toBe(1));
+    // Held from its pre-check until it is done, so held while the chain holds it.
+    await reached(onChain.seen, first, 'the first derive 1');
+    expect(heldCounters()).toBe(1);
     const second = derive(1);
     await new Promise((r) => setTimeout(r, 20));
     open();

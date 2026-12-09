@@ -195,11 +195,13 @@ export async function revokeAccountShares(env: Env, scopeId: string, root: { pro
     const marks = hashes.map((_, i) => `?${i + 3}`).join(', ');
     const res = await env.DB.prepare(
       `UPDATE vault_shares SET revoked_at = ?1
-        WHERE revoked_at IS NULL AND app_id IN (SELECT id FROM apps WHERE scope_id = ?2) AND path_hash IN (${marks})`,
+        WHERE revoked_at IS NULL AND app_id IN (SELECT id FROM apps WHERE scope_id = ?2) AND path_hash IN (${marks})
+        RETURNING 1 AS ended`,
     )
       .bind(now, scopeId, ...hashes)
-      .run();
-    log({ event: 'link_shares_revoked', requestId: ctx.requestId, appId: ctx.appId, endpoint: ctx.endpoint, removed: res.meta.changes ?? 0 });
+      .all();
+    // The shares ended are the statement's own rows (`meta.changes` also counts the records the trigger wrote, D996).
+    log({ event: 'link_shares_revoked', requestId: ctx.requestId, appId: ctx.appId, endpoint: ctx.endpoint, removed: res.results.length });
     return true;
   } catch {
     log({ event: 'link_shares_revoke_failed', requestId: ctx.requestId, appId: ctx.appId, endpoint: ctx.endpoint, code: 'internal' }, 'error');

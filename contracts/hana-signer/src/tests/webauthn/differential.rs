@@ -10,8 +10,11 @@
 //! PASSKEY_DIFF_OUT=/tmp/diff.json PASSKEY_DIFF_CASES=200000 PASSKEY_DIFF_SEED=7 pnpm --filter @hana-id/core test passkey-diff
 //! PASSKEY_DIFF_CORPUS=/tmp/diff.json cargo test webauthn::differential
 //! ```
+//!
+//! `pnpm verify --full` does that with 40,000 cases (its step `passkey-diff`; `PASSKEY_DIFF` in scripts/verify.mjs
+//! names this file's test in full, and scripts/test/verify.test.ts fails if the name here changes).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use near_sdk::serde_json::{self, Value};
 
@@ -19,8 +22,9 @@ use super::support::*;
 use crate::webauthn::*;
 
 // Both sides refuse an input with two faults, but each may name another of the two: a refusal code is normative
-// only for an input with ONE fault (docs/passkey-spec.md "What the contract verifies"). The three known ways, and the
-// only ones this test lets pass:
+// only for an input with ONE fault (docs/passkey-spec.md "What the contract verifies"). The known ways, and the only
+// ones this test lets pass (three of them are a matter of order; the fourth is one fault named differently, for an
+// input the contract's own storage cannot produce):
 
 /// 1. Refusals of the contract's check 2 for an ordinary proof (the record, and the signature's size for the
 ///    record's algorithm). The TypeScript verifier reads the record after checks 3 to 6 (its caller fetches it from
@@ -50,6 +54,23 @@ const CHECKS_3_TO_6: [&str; 14] = [
     "backup_flags",
 ];
 
+/// 4. An ordinary proof whose record is an ES256 key with every byte of the rule right and an X on no point of the
+///    curve. A record is written only from a registering proof's key, which is checked to be on the curve, so only
+///    a reader other than the contract's storage can hand one in (the corpus holds one such record). The TypeScript
+///    verifier checks a record against the whole key rule and answers `record_mismatch`. The contract checks the
+///    record's bytes and leaves "on the curve" to the signature check (`record_key_in_form`: the curve check costs
+///    twice a verification, on every sign-in), which no signature passes: it answers `signature_invalid`, or the
+///    signature's own fault of form when it has one. Both refuse; nothing is verified under such a key.
+const AFTER_AN_OFF_CURVE_RECORD: [&str; 4] = ["signature_invalid", "sig_size", "sig_range", "sig_high_s"];
+
+/// Whether `text` is an ordinary proof whose record is such a key, filed under its own fingerprint.
+fn names_an_off_curve_record(text: &str, records: &HashMap<([u8; 32], [u8; 32]), PasskeyKey>) -> bool {
+    let Ok(Proof { form: Form::Ordinary { cred, key_id }, .. }) = decode(text) else {
+        return false;
+    };
+    records.get(&(cred, key_id)).is_some_and(|key| key.alg == ALG_ES256 && key.id() == key_id && key_problem(key.alg, &key.key) == Some(Refusal::KeyNotOnCurve))
+}
+
 #[test]
 fn the_contract_and_the_typescript_verifier_agree_on_every_input_of_the_corpus() {
     let fixed = std::env::var("PASSKEY_DIFF_CORPUS").is_err();
@@ -64,7 +85,7 @@ fn the_contract_and_the_typescript_verifier_agree_on_every_input_of_the_corpus()
 
     let mut wrong = Vec::new();
     let mut verdicts: BTreeMap<String, usize> = BTreeMap::new();
-    let (mut accepted, mut order) = (0usize, 0usize);
+    let (mut accepted, mut order, mut off_curve) = (0usize, 0usize, 0usize);
     for (i, case) in cases.iter().enumerate() {
         let now = case.get("now_ms").and_then(Value::as_u64).unwrap_or(now_ms);
         fresh();
@@ -88,15 +109,17 @@ fn the_contract_and_the_typescript_verifier_agree_on_every_input_of_the_corpus()
                 }
             }
             (Err(refusal), code) if refusal.code() == code => {}
-            // Both refuse, each naming another fault of an input with two: only in the three known ways.
+            // Both refuse, each naming another fault of an input with two: only in the three known ways. Then the
+            // fourth: the record that is on no point of the curve.
             (Err(refusal), code) if CHECK_2.contains(&refusal.code()) && CHECKS_3_TO_6.contains(&code) => order += 1,
             (Err(refusal), "expires_too_far") if case["far"].as_bool() == Some(true) && AFTER_THE_END_TIME.contains(&refusal.code()) => order += 1,
             (Err(Refusal::TextTooLong), "text_base64") if !s(case, "proof").is_ascii() && s(case, "proof").chars().count() <= MAX_PROOF_BYTES => order += 1,
+            (Err(refusal), "record_mismatch") if AFTER_AN_OFF_CURVE_RECORD.contains(&refusal.code()) && names_an_off_curve_record(s(case, "proof"), &records) => off_curve += 1,
             (got, ts) => wrong.push(format!("#{i} ({}): the contract says {}, the TypeScript verifier {ts}: {}", s(case, "what"), code_of(got), s(case, "proof"))),
         }
     }
     assert!(wrong.is_empty(), "{} of {} disagree:\n{}", wrong.len(), cases.len(), wrong.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
-    println!("differential corpus {}: {} cases, {accepted} accepted by both, {order} named differently for the order of checks; verdicts {verdicts:?}", path.display(), cases.len());
+    println!("differential corpus {}: {} cases, {accepted} accepted by both, {order} named differently for the order of checks, {off_curve} for a record on no point of the curve; verdicts {verdicts:?}", path.display(), cases.len());
 
     if fixed {
         // The fixed corpus is worth its name: more than a thousand inputs, hundreds of them accepted, every refusal
@@ -104,9 +127,10 @@ fn the_contract_and_the_typescript_verifier_agree_on_every_input_of_the_corpus()
         assert!(cases.len() >= 1000, "{} cases", cases.len());
         assert!(accepted >= 250, "{accepted} accepted");
         assert!(order * 20 <= cases.len(), "{order} of {} named differently", cases.len());
-        // (All but two: a key of the wrong length, since a proof's key is read at its one length, and a record that
-        // is not the key it is filed under, which the contract's own storage can't give.)
-        let missing: Vec<&str> = Refusal::ALL.iter().map(|r| r.code()).filter(|c| !verdicts.contains_key(*c) && !["key_length", "record_mismatch"].contains(c)).collect();
+        // (All but one: a key of the wrong length, since a proof's key is read at its one length. `record_mismatch`
+        // is reached on the TypeScript side only, by the fourth difference above, which the corpus must hold.)
+        let missing: Vec<&str> = Refusal::ALL.iter().map(|r| r.code()).filter(|c| !verdicts.contains_key(*c) && *c != "key_length").collect();
         assert!(missing.is_empty(), "the corpus never reaches {missing:?}");
+        assert!(off_curve >= 1, "the corpus has no proof under the record that is on no point of the curve");
     }
 }

@@ -11,18 +11,22 @@
 //   PASSKEY_DIFF_OUT=/tmp/diff.json PASSKEY_DIFF_CASES=200000 PASSKEY_DIFF_SEED=7 pnpm --filter @hana-id/core test passkey-diff
 //                                                                          write a larger one elsewhere, then
 //   PASSKEY_DIFF_CORPUS=/tmp/diff.json cargo test webauthn::differential   (in contracts/hana-signer) compare
-import { readFileSync, writeFileSync } from 'node:fs';
+//
+// `pnpm verify --full` does the last two with 40,000 cases (its step `passkey-diff`, PASSKEY_DIFF in
+// scripts/verify.mjs).
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { DIFF_CASES, DIFF_SEED, type DiffCorpus, diffCorpusText, generateDiffCorpus } from './passkey-diff.ts';
+import { toHex } from '../src/bytes.ts';
+import { DIFF_CASES, DIFF_OFF_CURVE_RECORD, DIFF_SEED, type DiffCorpus, OFF_CURVE_RECORD_FAULT, diffCorpusText, generateDiffCorpus } from './passkey-diff.ts';
 
 const FILE = fileURLToPath(new URL('vectors/passkey-diff-v1.json', import.meta.url));
 vi.setConfig({ testTimeout: 600_000 });
 
 /** Refusals no proof can meet here: a key of the wrong length (a proof's key is read at its one length; the code is
- *  for a key handed in on its own), a lying record reader, and the codes of the builders and of the caller's own
- *  expectations. */
-const UNREACHABLE = ['key_length', 'record_mismatch', 'sig_der', 'aud_mismatch', 'nonce_mismatch', 'input_invalid'];
+ *  for a key handed in on its own), and the codes of the builders and of the caller's own expectations. */
+const UNREACHABLE = ['key_length', 'sig_der', 'aud_mismatch', 'nonce_mismatch', 'input_invalid'];
 const ALL_CODES = readFileSync(fileURLToPath(new URL('../src/passkey/errors.ts', import.meta.url)), 'utf8')
   .split('const MESSAGES')[1]!
   .split('\n};')[0]!
@@ -65,6 +69,10 @@ describe('the passkey differential corpus', () => {
       expect(count((c) => c.what === what && c.verdict === 'ok'), what).toBeGreaterThan(2);
       expect(count((c) => c.what === what && c.verdict !== 'ok'), what).toBeGreaterThan(20);
     }
+    // The record no signature verifies under (an X on no point of the curve) is in the corpus, and this side refuses
+    // it as a record that is not a key; the contract names the signature (differential.rs, the fourth difference).
+    expect(corpus.records.filter((r) => r.public_key === toHex(DIFF_OFF_CURVE_RECORD.key))).toHaveLength(DIFF_OFF_CURVE_RECORD.creds.length);
+    expect(count((c) => c.what === OFF_CURVE_RECORD_FAULT && c.verdict === 'record_mismatch')).toBeGreaterThan(0);
     const reached = new Set(corpus.cases.map((c) => c.verdict));
     expect(ALL_CODES.filter((code) => !reached.has(code) && !UNREACHABLE.includes(code))).toEqual([]);
     expect(ALL_CODES).toHaveLength(42);
@@ -77,6 +85,7 @@ describe('the passkey differential corpus', () => {
     const cases = Number(process.env.PASSKEY_DIFF_CASES ?? '20000');
     const seed = Number(process.env.PASSKEY_DIFF_SEED ?? '1');
     expect(Number.isSafeInteger(cases) && cases > 0 && Number.isSafeInteger(seed)).toBe(true);
+    mkdirSync(dirname(out!), { recursive: true });
     writeFileSync(out!, diffCorpusText(await generateDiffCorpus(seed, cases)));
   });
 });

@@ -173,6 +173,11 @@ fn the_grammar_accepts_exactly_json_objects_in_utf8() {
         r#"{"a":"\uD800 \uDC00"}"#,
         r#"{"a":"\uDC00\uD800"}"#,
         r#"{"a":"\uD83D\n\uDE00"}"#,
+        // A surrogate escape next to the raw character whose half it would be: an escape pairs only with an escape.
+        r#"{"a":"\uD83D😀"}"#,
+        r#"{"a":"😀\uDE00"}"#,
+        r#"{"\uD83D😀":1}"#,
+        r#"{"😀\uDE00":1}"#,
         r#"{"\uD800":1}"#,
         r#"{"\uDC00":1}"#,
         "{\"a\":\"\n\"}",

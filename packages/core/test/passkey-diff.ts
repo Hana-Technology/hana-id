@@ -29,8 +29,10 @@ export const DIFF_ORIGINS = [
   { rp_id: 'localhost', origin: 'http://localhost:8788' },
   { rp_id: 'example', origin: 'https://auth.example' },
 ] as const;
-/** The fixed corpus (test/vectors/passkey-diff-v1.json). */
-export const DIFF_SEED = 0x0d1ff;
+/** The fixed corpus (test/vectors/passkey-diff-v1.json). The seed means nothing: when the generator changes, the
+ *  corpus changes with it, and the seed moves to the next one whose corpus passes passkey-diff.test.ts "is worth
+ *  comparing" (0x0d1ff until the off-curve record and two surrogate cases were added, 2026-12-09). */
+export const DIFF_SEED = 0x0d200;
 export const DIFF_CASES = 1200;
 
 const HOUR_MS = 3_600_000;
@@ -463,6 +465,22 @@ const judgedAt = (d: Draft, offset: number): void => {
   if (d.expires <= BigInt(Number.MAX_SAFE_INTEGER) && Number(d.expires) + offset >= 0) d.nowMs = Number(d.expires) + offset;
 };
 
+export const OFF_CURVE_RECORD_FAULT = 'a record whose key is on no point of the curve';
+/**
+ * A record nobody can sign for: an ES256 key in the identity rule's byte form (33 bytes, 0x02, X below p) whose X is
+ * on no point of the curve. A record is only ever written from a registering proof's key, which is checked to be on
+ * the curve, so the contract's own storage cannot hold one; a reader that hands one in is refused by both sides, each
+ * naming another fault: the TypeScript verifier checks the record against the whole key rule (`record_mismatch`), the
+ * contract checks its bytes, leaves "on the curve" to the signature check, which no signature passes
+ * (`signature_invalid`). differential.rs lets exactly this pass, as the fourth known difference.
+ */
+export const DIFF_OFF_CURVE_RECORD = ((): { alg: PasskeyAlg; key: Bytes; keyId: Bytes; creds: Bytes[] } => {
+  let x = 1n;
+  while (onCurve(x)) x += 1n;
+  const key = concatBytes(Uint8Array.of(2), be(x, 32));
+  return { alg: 1, key, keyId: keyIdOf(1, key), creds: credsOf('es256 record off the curve') };
+})();
+
 const FAULTS: Fault[] = [
   // ---- claims ----
   ['ends now', (d) => void (d.expires = BigInt(DIFF_NOW_MS))],
@@ -517,9 +535,9 @@ const FAULTS: Fault[] = [
   ['an unknown field nested 9 levels with the outer object', (d, rng) => withClient(d, (m) => [...m, ['deep', chain(rng, 8)]], rng)],
   ['a byte-order mark first', (d) => void (d.clientBytes = (b) => concatBytes(Uint8Array.of(0xef, 0xbb, 0xbf), b))],
   ['not UTF-8 inside an unknown string', (d, rng) => rawClient(d, (c, o) => concatBytes(utf8(std(c, o).slice(0, -1)), utf8(',"x":"'), rng.pick([Uint8Array.of(0x80), Uint8Array.of(0xc3), Uint8Array.of(0xed, 0xa0, 0x80), Uint8Array.of(0xc0, 0xaf), Uint8Array.of(0xf8, 0x88, 0x80, 0x80, 0x80), Uint8Array.of(0xff)]), utf8('"}')))],
-  ['a surrogate escape alone or in the wrong order', (d, rng) => rawClient(d, (c, o) => std(c, o, `,"x":"${rng.pick(['\\uD800', '\\uDBFF', '\\uDC00', '\\uDFFF', '\\uD800\\uD800', '\\uD800\\u0041', '\\uD800x\\uDC00', '\\uDC00\\uD800', '\\ud83d \\ude00'])}"`))],
+  ['a surrogate escape alone or in the wrong order', (d, rng) => rawClient(d, (c, o) => std(c, o, `,"x":"${rng.pick(['\\uD800', '\\uDBFF', '\\uDC00', '\\uDFFF', '\\uD800\\uD800', '\\uD800\\u0041', '\\uD800x\\uDC00', '\\uDC00\\uD800', '\\ud83d \\ude00', '\\uD83D😀', '😀\\uDE00'])}"`))],
   ['a surrogate pair written as two escapes (nothing wrong)', (d, rng) => rawClient(d, (c, o) => std(c, o, `,"x":"${rng.pick(['\\uD83D\\uDE00', '\\ud83d\\ude00', '\\uD800\\uDC00', '\\uDBFF\\uDFFF'])}"`))],
-  ['a surrogate escape in a key', (d, rng) => rawClient(d, (c, o) => std(c, o, `,"${rng.pick(['\\uD800', '\\uDC00'])}":1`))],
+  ['a surrogate escape in a key', (d, rng) => rawClient(d, (c, o) => std(c, o, `,"${rng.pick(['\\uD800', '\\uDC00', '\\uD83D😀', '😀\\uDE00'])}":1`))],
   ['a raw control character in a string', (d, rng) => rawClient(d, (c, o) => std(c, o, `,"x":"${rng.pick(['\n', '\t', '\0', '\x1f', '\r'])}"`))],
   ['an escape JSON does not have', (d, rng) => rawClient(d, (c, o) => std(c, o, `,"x":"${rng.pick(['\\x41', '\\a', "\\'", '\\0', '\\u', '\\u12', '\\u123g', '\\U0041', '\\u{41}', '\\'])}"`))],
   ['a number JSON does not have', (d, rng) => rawClient(d, (c, o) => std(c, o, `,"x":${rng.pick(['01', '-01', '00', '+1', '-', '.5', '1.', '1.e5', '1e', '1e+', '0x10', '1_000', '--1', 'NaN', 'Infinity', '-Infinity', '1e1.5'])}`))],
@@ -652,6 +670,13 @@ const FAULTS: Fault[] = [
     d.cred = rng.pick(other.creds);
     d.keyId = other.keyId;
   }],
+  [OFF_CURVE_RECORD_FAULT, (d, rng, keys) => {
+    // Signed by a real ES256 key, so the signature has the record's size and a right form.
+    useKind(d, rng, keys, 1);
+    asOrdinary(d, rng);
+    d.cred = rng.pick(DIFF_OFF_CURVE_RECORD.creds);
+    d.keyId = DIFF_OFF_CURVE_RECORD.keyId;
+  }],
   // ---- the structure ----
   ['another version', (d, rng) => void (d.version = rng.pick([0, 2, 3, 0xff]))],
   ['a form byte that is not one', (d, rng) => void (d.formByte = rng.pick([2, 3, 0x80, 0xff]))],
@@ -770,7 +795,7 @@ export async function generateDiffCorpus(seed: number, count: number): Promise<D
   const rng = generator(seed);
   const keys = testKeys();
   const records = new Map<string, PasskeyKey>();
-  for (const k of keys) for (const cred of k.creds) records.set(`${toHex(cred)}/${toHex(k.keyId)}`, { alg: k.alg, key: k.key });
+  for (const k of [...keys, DIFF_OFF_CURVE_RECORD]) for (const cred of k.creds) records.set(`${toHex(cred)}/${toHex(k.keyId)}`, { alg: k.alg, key: k.key });
   const origins = DIFF_ORIGINS.map((o) => ({ rpId: o.rp_id, origin: o.origin }));
   const cases: DiffCase[] = [];
   while (cases.length < count) {

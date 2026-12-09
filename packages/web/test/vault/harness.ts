@@ -1206,7 +1206,9 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
     // runs a 300 ms timer on the next real tick, which would race the fake chain's answers and make "went ahead" or
     // "waited" depend on the machine). A sign-in here decides on the providers' answers alone; a test of the grace
     // itself advances the clock by this much (or sets its own `standingGraceMs`).
-    popupWatch: { standingGraceMs: TEST_STANDING_GRACE_MS, ...o.options?.popupWatch },
+    // The hold for a background match still unanswered at the key likewise (ADDRESS_HOLD_MS is under TestTimers'
+    // warp, so it would end on the next tick): a test ends it by advancing the clock, or by letting the match answer.
+    popupWatch: { standingGraceMs: TEST_STANDING_GRACE_MS, addressHoldMs: TEST_ADDRESS_HOLD_MS, ...o.options?.popupWatch },
   });
   const { port1, port2 } = new MessageChannel();
   const events: { event: string; data: unknown }[] = [];
@@ -1295,6 +1297,11 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
 
 /** D995: the standing grace every test tab runs with (`openTab`), on the test's clock: over TestTimers' 5 s warp. */
 export const TEST_STANDING_GRACE_MS = 60_000;
+/**
+ * D995: the hold for a late address, on the test's clock (see readyTab); production's value is ADDRESS_HOLD_MS. Longer
+ * than TestTimers' warp and shorter than the background match's own 30 s bound, so a test of the bound meets it first.
+ */
+export const TEST_ADDRESS_HOLD_MS = 12_000;
 
 export interface LoginRun {
   popup: FakeWindow;

@@ -213,12 +213,38 @@ export function yieldTask(fn: () => void, timers: Pick<Timers, 'setTimeout'>): v
 export const STANDING_GRACE_MS = 300;
 
 /**
+ * D995 (the bounded hold, built after PR 279's re-check): how long a sign-in that went ahead of its email match holds
+ * its finished result for a match that has still not answered when the wallet is ready, in an app that asks for the
+ * address on request (`identityEmail: 'on_request'`). Normally the match answered seconds before the key and nothing
+ * is held. A match still running then has outlasted the whole chain step (a 429 or 503 being retried, a slow answer
+ * from Google, slot 1 late in the fallback flow), and without the hold a page that reloads or leaves the moment
+ * `login()` resolves would end it: the session would have no sealed address until the next sign-in. 2.5 s is one more
+ * match round trip (2.4 s median on sandbox-dev, 2026-12-08): enough for the first retry after a busy answer
+ * (`MATCH_RETRY_FIRST_MS` plus a fast answer) or a match that started late to finish, and still less than the wait
+ * before D995, which was the whole match before the chain step began. Past it the sign-in resolves and the address is
+ * attached if it comes (`lateMatch`). Never extended; ends at once with the sign-in (a cancel, a sign-out, a newer
+ * sign-in, the sign-in's own deadline).
+ */
+export const ADDRESS_HOLD_MS = 2_500;
+
+/**
  * D995: the vault frame's performance marks for sign-in step 4 (names only, never an identity or an address):
  * `asked` when the two providers are asked, `ahead` when the sign-in goes on without waiting for the match, `waited`
  * when it waits as before, `late` when the background match answered, `disagreed` when that answer said to join an
- * email wallet (the issuer logs `late_match_disagrees` then).
+ * email wallet (the issuer logs `late_match_disagrees` then), `held` when a finished sign-in begins to hold its result
+ * for a match still unanswered (ADDRESS_HOLD_MS) and `released` when that hold ends: the time between the two is how
+ * long it held. (No timing detail for it: the port's timings record has no room for another name, TIMINGS_MAX_KEYS,
+ * which released SDKs enforce.)
  */
-export const LATE_MATCH_MARKS = Object.freeze({ asked: 'hana-match:asked', ahead: 'hana-match:ahead', waited: 'hana-match:waited', late: 'hana-match:late', disagreed: 'hana-match:disagreed' });
+export const LATE_MATCH_MARKS = Object.freeze({
+  asked: 'hana-match:asked',
+  ahead: 'hana-match:ahead',
+  waited: 'hana-match:waited',
+  late: 'hana-match:late',
+  disagreed: 'hana-match:disagreed',
+  held: 'hana-match:held',
+  released: 'hana-match:released',
+});
 
 /** D347: how the vault watches the login popup's window for a close. */
 export interface PopupWatch {
@@ -241,8 +267,10 @@ export interface PopupWatch {
   leaveBannersWaitMs: number;
   /** D995: how long past slot 1's read a sign-in waits for the two providers' standing answer (STANDING_GRACE_MS). */
   standingGraceMs: number;
+  /** D995: how long a finished sign-in holds its result for a background match still unanswered (ADDRESS_HOLD_MS). */
+  addressHoldMs: number;
 }
-export const POPUP_WATCH: Readonly<PopupWatch> = Object.freeze({ pollMs: 250, severWindowMs: 8_000, earlyCloseDeadlineMs: 90_000, graceMs: 1_000, leaveBannersWaitMs: LEAVE_BANNERS_WAIT_MS, standingGraceMs: STANDING_GRACE_MS });
+export const POPUP_WATCH: Readonly<PopupWatch> = Object.freeze({ pollMs: 250, severWindowMs: 8_000, earlyCloseDeadlineMs: 90_000, graceMs: 1_000, leaveBannersWaitMs: LEAVE_BANNERS_WAIT_MS, standingGraceMs: STANDING_GRACE_MS, addressHoldMs: ADDRESS_HOLD_MS });
 export const KEY_INDEX = 0;
 /** The relay long-poll's wait, in seconds (the API's maximum). */
 export const RELAY_WAIT_S = 25;
@@ -1908,6 +1936,17 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         } catch {
           earlyWrite = null;
         }
+        // D995, the bounded hold: the wallet is ready and the window has had its last word, but this sign-in's
+        // background match has not answered, in an app that asks for the address on request: the result is held for
+        // it, ADDRESS_HOLD_MS at most, so that a page that reloads or leaves the moment `login()` resolves does not
+        // leave the session without its sealed address. Nothing is held in the usual sign-in (the match answered long
+        // before the key), in an app whose setting is off, or in an `at_login` app (the vault waits for the address
+        // itself before its sheet, `loginEmailShare`). An abort ends the hold at once and the sign-in as any abort
+        // after the key does.
+        if (late && !late.answer && app.identityEmail === 'on_request') {
+          await this.holdForAddress(late);
+          this.check();
+        }
         return {
           earlyWrite,
           saveCopy: !!ctx.early && earlySwitches(app).check,
@@ -1923,7 +1962,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           linked,
           supportId,
           // D995: the background match's sealed address, when it has answered by now (it nearly always has: the
-          // match takes about 2 s, the key about 7); else the vault attaches it when it comes (`lateMatch`).
+          // match takes about 2 s, the key about 7; else the hold above waited for it); else the vault attaches it
+          // when it comes (`lateMatch`).
           sealedEmail: sealedEmail ?? late?.answer?.sealedEmail ?? null,
           sealedEmailLater: sealedEmailLater ?? (late && !late.answer ? late.later : null),
           lateMatch: sealedEmailLater === null && late !== null && !late.answer,
@@ -2202,6 +2242,35 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       };
       if (slot1) slot1.then(arm, arm);
       else arm();
+    });
+  }
+
+  /**
+   * D995, the bounded hold: waits for the background match (`late.later`, which never rejects), `addressHoldMs` at
+   * most, and ends at once when the sign-in is aborted (the caller's `check()` then throws, as after any wait). It
+   * stops nothing itself: a match still running at the bound goes on in the background as before. The marks
+   * `hana-match:held` and `hana-match:released` say when it began and ended. Never rejects. (An abort also stops the
+   * match, whose end would end the hold a moment later; the hold's own listener is the direct path.)
+   */
+  private holdForAddress(late: LateMatch): Promise<void> {
+    const { ctx } = this;
+    const signal = this.abortCtl.signal;
+    this.markLate(LATE_MATCH_MARKS.held);
+    return new Promise<void>((resolve) => {
+      let done = false;
+      let timer: unknown = null;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (timer !== null) ctx.timers.clearTimeout(timer);
+        signal.removeEventListener('abort', finish);
+        this.markLate(LATE_MATCH_MARKS.released);
+        resolve();
+      };
+      if (signal.aborted) return finish();
+      signal.addEventListener('abort', finish, { once: true });
+      timer = ctx.timers.setTimeout(finish, this.watch.addressHoldMs);
+      void late.later.then(finish, finish);
     });
   }
 

@@ -33,7 +33,7 @@ import { deriveWalletAddresses, extractPrk } from '@hana-id/core/derivation';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { lateMatchOn } from '../../src/vault/early-wire.ts';
-import { LATE_MATCH_MARKS, LOGIN_PENDING_MS, POPUP_WATCH, type PopupWatch, RECORD_TIMEOUT_MS, STANDING_GRACE_MS } from '../../src/vault/login.ts';
+import { ADDRESS_HOLD_MS, LATE_MATCH_MARKS, LOGIN_PENDING_MS, POPUP_WATCH, type PopupWatch, RECORD_TIMEOUT_MS, STANDING_GRACE_MS } from '../../src/vault/login.ts';
 import { openRecordStore } from '../../src/vault/record.ts';
 import { POLICY_FRESH_MS } from '../../src/vault/vault.ts';
 import {
@@ -48,6 +48,7 @@ import {
   SCOPE,
   START_MS,
   SUB,
+  TEST_ADDRESS_HOLD_MS,
   TEST_STANDING_GRACE_MS,
   type Tab,
   type TabOptions,
@@ -1355,10 +1356,11 @@ describe('an `at_login` email-sharing app: the wallet is ready sooner, the windo
     return b;
   }
 
-  it('/v1/login is answered with the match unanswered; no `leave`; the sheet waits for the late address and shows it', { retry: 0 }, async () => {
+  it('/v1/login is answered with the match unanswered; no `leave`; the sheet waits for the late address and shows it (the vault’s own wait: the sign-in’s result is not held)', { retry: 0 }, async () => {
     const b = atLogin();
     const match = holdMatch(b);
-    const t = await tab(b);
+    const marks: string[] = [];
+    const t = await tab(b, { marks });
     const { run, pending } = await start(t);
     expect(run.params.emailShare).toBe(true);
     await until(() => b.backend.count('/v1/login') === 1 && b.backend.calls.some((c) => c.path === '/v1/vault/shares'), 'the key and its share');
@@ -1373,6 +1375,7 @@ describe('an `at_login` email-sharing app: the wallet is ready sooner, the windo
     expect((await pending).error).toBeUndefined();
     expect((await notice(t, run, 2)).t).toBe('done');
     expect(b.backend.matchCalls.map((c) => c.link)).toEqual([false]);
+    expect(marks).not.toContain(LATE_MATCH_MARKS.held);
   });
 
   it('the match failed: no sheet (asked again next time); the sign-in finishes', { retry: 0 }, async () => {
@@ -1386,6 +1389,175 @@ describe('an `at_login` email-sharing app: the wallet is ready sooner, the windo
     expect(await sheet(t, run)).toMatchObject({ t: 'hana:email-share-close' });
     expect((await pending).error).toBeUndefined();
     expect(b.backend.count(STATE)).toBe(0);
+  });
+});
+
+describe('the bounded hold: a finished sign-in waits a moment for a match still unanswered (an app that asks for the email on request)', () => {
+  const ON = { identityEmail: 'on_request' };
+  /** A returning Google user's sign-in whose match is held; `settled` says whether `hana_login` was answered. */
+  async function held(o: { app?: Record<string, unknown>; watch?: Partial<PopupWatch> } = {}) {
+    const b = browser({ app: { ...ON, ...o.app } });
+    const match = holdMatch(b);
+    const marks: string[] = [];
+    const t = await tab(b, { marks, ...(o.watch ? { watch: o.watch } : {}) });
+    const s = await start(t, {}, { leaveFirst: true });
+    let settled = false;
+    void s.pending.then(() => (settled = true));
+    return { b, t, match, marks, ...s, settled: () => settled };
+  }
+  const holding = (h: { marks: string[] }) => until(() => h.marks.includes(LATE_MATCH_MARKS.held), 'the hold');
+  const stored = async (b: Browser, t: Tab) => (await (await openRecordStore(b.idb)).get((t.vault as unknown as { recordId: string }).recordId)) as { sealedEmail?: string } | undefined;
+
+  it('production’s bound is 2.5 s', () => {
+    expect([ADDRESS_HOLD_MS, POPUP_WATCH.addressHoldMs]).toEqual([2_500, 2_500]);
+  });
+
+  it('the match unanswered when the wallet is ready: `hana_login` is not answered yet; the match answers; the sign-in resolves with the address already in the session and its record (a reload has it)', { retry: 0 }, async () => {
+    const h = await held();
+    await holding(h);
+    await sleepReal(40);
+    expect(h.settled()).toBe(false);
+    expect(session(h.t)).toBeNull();
+    h.match.release();
+    const reply = await h.pending;
+    expect(reply.error).toBeUndefined();
+    expect(session(h.t)?.sealedEmail).toBe(SEALED);
+    expect(session(h.t)?.emailArriving ?? null).toBeNull();
+    // Measurable: the hold's two marks, in order, once each; and the match's own time is in the timings.
+    expect(h.marks.filter((m) => m === LATE_MATCH_MARKS.held || m === LATE_MATCH_MARKS.released)).toEqual([LATE_MATCH_MARKS.held, LATE_MATCH_MARKS.released]);
+    expect(h.marks.indexOf(LATE_MATCH_MARKS.late)).toBeLessThan(h.marks.indexOf(LATE_MATCH_MARKS.released));
+    expect(typeof result(reply).timings.matchLate).toBe('number');
+    await persisted(h.t);
+    expect((await stored(h.b, h.t))?.sealedEmail).toBe(SEALED);
+    const u = await tab(h.b);
+    await until(() => session(u) !== null, 'the unlock');
+    expect(session(u)?.sealedEmail).toBe(SEALED);
+    expect(h.b.backend.matchCalls.map((c) => c.link)).toEqual([false]);
+  });
+
+  it('the bound: not a millisecond less, then the sign-in resolves without the address; the match still runs and its answer is attached when it comes, as before the hold', { retry: 0 }, async () => {
+    const h = await held();
+    await holding(h);
+    await until(() => h.b.timers.dueAt().includes(h.b.timers.now + TEST_ADDRESS_HOLD_MS), 'the hold’s timer');
+    h.b.timers.advance(TEST_ADDRESS_HOLD_MS - 1);
+    await sleepReal(40);
+    expect(h.settled()).toBe(false);
+    h.b.timers.advance(1);
+    const reply = await h.pending;
+    expect(reply.error).toBeUndefined();
+    expect(session(h.t)?.sealedEmail).toBeFalsy();
+    expect(session(h.t)?.emailArriving).toBeTruthy();
+    expect(h.marks.filter((m) => m === LATE_MATCH_MARKS.held || m === LATE_MATCH_MARKS.released)).toEqual([LATE_MATCH_MARKS.held, LATE_MATCH_MARKS.released]);
+    expect(h.marks).not.toContain(LATE_MATCH_MARKS.late);
+    expect('matchLate' in result(reply).timings).toBe(false);
+    h.match.release();
+    await until(() => session(h.t)?.sealedEmail === SEALED, 'the late address');
+  });
+
+  it('the usual sign-in (the match answered before the key): nothing is held, no mark, no timer', { retry: 0 }, async () => {
+    const b = browser({ app: ON });
+    const marks: string[] = [];
+    const t = await tab(b, { marks });
+    const { pending } = await start(t, {}, { leaveFirst: true });
+    const reply = await pending;
+    expect(reply.error).toBeUndefined();
+    expect(session(t)?.sealedEmail).toBe(SEALED);
+    expect(marks).toContain(LATE_MATCH_MARKS.ahead);
+    expect(marks).not.toContain(LATE_MATCH_MARKS.held);
+    expect(marks).not.toContain(LATE_MATCH_MARKS.released);
+    expect(b.timers.dueAt()).not.toContain(b.timers.now + TEST_ADDRESS_HOLD_MS);
+  });
+
+  for (const [name, app] of [['off', { identityEmail: 'off' }], ['absent (an older API)', { identityEmail: undefined }]] as const) {
+    it(`the app’s email setting ${name}: nothing is held; the sign-in resolves with the match unanswered, as before`, { retry: 0 }, async () => {
+      const h = await held({ app });
+      const reply = await h.pending;
+      expect(reply.error).toBeUndefined();
+      expect(h.marks).not.toContain(LATE_MATCH_MARKS.held);
+      expect(session(h.t)?.emailArriving).toBeTruthy();
+      h.match.release();
+      await until(() => session(h.t)?.sealedEmail === SEALED, 'the late address');
+    });
+  }
+
+  it('the window is not kept by the hold: `leave` went out at the chain step and the last word is written while the result is still held (the same notices as without a hold)', { retry: 0 }, async () => {
+    const h = await held();
+    await holding(h);
+    await until(() => written(h.t, h.run, 4), 'the last word');
+    expect(h.settled()).toBe(false);
+    h.match.release();
+    expect((await h.pending).error).toBeUndefined();
+    expect(await notices(h.t, h.run)).toEqual(['leave', 'done']);
+  });
+
+  it('hana_cancelLogin during the hold: cancelled at once, no session, no record; the match is stopped and its answer dropped', { retry: 0 }, async () => {
+    const h = await held();
+    await holding(h);
+    expect((await h.t.request('hana_cancelLogin')).error).toBeUndefined();
+    expect((await h.pending).error).toMatchObject({ code: 'login_cancelled' });
+    expect(session(h.t)).toBeNull();
+    h.match.release();
+    await sleepReal(40);
+    expect(session(h.t)).toBeNull();
+    expect(await stored(h.b, h.t)).toBeUndefined();
+  });
+
+  it('a sign-out during the hold: the sign-in ends cancelled and nothing is attached or saved', { retry: 0 }, async () => {
+    const h = await held();
+    await holding(h);
+    expect((await h.t.request('hana_logout')).error).toBeUndefined();
+    expect((await h.pending).error).toMatchObject({ code: 'login_cancelled' });
+    h.match.release();
+    await sleepReal(40);
+    expect(session(h.t)).toBeNull();
+    expect(await stored(h.b, h.t)).toBeUndefined();
+  });
+
+  it('a newer sign-in during the hold: the held one ends cancelled; its match’s answer never reaches the newer session', { retry: 0 }, async () => {
+    const OTHER = `se1.${'C'.repeat(60)}`;
+    const h = await held();
+    await holding(h);
+    h.b.backend.googleMatch = () => ({ decision: 'case_b', googleHosted: true, linkable: true, sealedEmail: OTHER });
+    const next = await start(h.t);
+    expect((await h.pending).error).toMatchObject({ code: 'login_cancelled' });
+    expect((await next.pending).error).toBeUndefined();
+    expect(session(h.t)?.sealedEmail).toBe(OTHER);
+    h.match.release();
+    await sleepReal(40);
+    expect(session(h.t)?.sealedEmail).toBe(OTHER);
+  });
+
+  it('N6: the hold ends with the sign-in’s own deadline and never extends it (`login_timeout`)', { retry: 0 }, async () => {
+    // A hold far longer than the sign-in may last, and a match that never ends on its own: only the deadline is left.
+    const h = await held({ watch: { addressHoldMs: 10 * LOGIN_PENDING_MS } });
+    await holding(h);
+    h.b.timers.advance(LOGIN_PENDING_MS);
+    expect((await h.pending).error).toMatchObject({ code: 'login_timeout' });
+    expect(session(h.t)).toBeNull();
+    h.match.release();
+  });
+
+  it('the match ending on its own (its 30 s bound, or a failure) ends the hold: the sign-in resolves without the address', { retry: 0 }, async () => {
+    const h = await held({ watch: { addressHoldMs: 10 * LOGIN_PENDING_MS } });
+    await holding(h);
+    h.b.timers.advance(RECORD_TIMEOUT_MS);
+    const reply = await h.pending;
+    expect(reply.error).toBeUndefined();
+    expect(session(h.t)?.sealedEmail).toBeFalsy();
+    h.match.release();
+    await sleepReal(40);
+    expect(session(h.t)?.sealedEmail).toBeFalsy();
+  });
+
+  it('staff’s switch off: the match is awaited as before D995 and nothing is held', { retry: 0 }, async () => {
+    const b = browser({ app: { ...ON, lateMatch: false } });
+    const marks: string[] = [];
+    const t = await tab(b, { marks });
+    const reply = await (await start(t)).pending;
+    expect(reply.error).toBeUndefined();
+    expect(b.backend.matchCalls.map((c) => c.link)).toEqual([true]);
+    expect(marks).not.toContain(LATE_MATCH_MARKS.held);
+    expect(session(t)?.sealedEmail).toBe(SEALED);
   });
 });
 

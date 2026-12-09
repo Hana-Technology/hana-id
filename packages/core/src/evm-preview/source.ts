@@ -5,20 +5,26 @@
 //   2. block N, only from the provider that was ahead. Both must report exactly the same block N, else "stale": a
 //      reorganisation or a lagging provider is ordinary, and one provider can always cause it, so it is quiet
 //   3. round 1: in one simulated block on N, the reader (the coin and Journear's listed tokens for the chain), the
-//      user's transaction, the reader again (request.ts). Its logs nominate further tokens (discover.ts)
-//   4. round 2, only when either provider's logs nominated a token not yet read: the same with those tokens too.
-//      More than MAX_TOKENS: "too many" only when EACH provider's own nominations are over it; when only their union
-//      is (one provider nominating tokens the other doesn't), nothing: one provider can't force the amber line
+//      user's transaction, the reader again (request.ts). Its logs nominate further tokens, and the permissions they
+//      name (D976 phase 3: allowances, Permit2 allowances, collection operators; discover.ts)
+//   4. round 2, only when either provider's logs nominated a token not yet read or named a permission: the same with
+//      those too. More than MAX_TOKENS tokens or MAX_PERMISSIONS permissions: "too many" only when EACH provider's own
+//      nominations are over a cap; when only their union is (one provider nominating what the other doesn't),
+//      nothing: one provider can't force the amber line
+//   4'. instead of round 2, when round 1 answered "insufficient funds" without naming whose (the spec's and anvil's
+//      texts): the user's coin at block N (`eth_getBalance`). Short of the transaction's value plus its gas limit at
+//      its fee cap (what every node checks before running it): "would fail, short of funds"; else nothing can be said
 //
 // The two providers' runs are then combined by agree.ts. `run` never rejects: every failure is an `unavailable` run.
 import type { DecodedEvmTx } from '../decode/evm.ts';
 import { toHex0x } from '../decode/hex.ts';
 import { KNOWN_TOKENS, type KnownTokenList } from '../known-tokens.ts';
 import { agreeRuns } from './agree.ts';
-import { MAX_BLOCK_GAP, MAX_CALLS_PER_ENDPOINT, MAX_TOKENS, PREVIEW_CHAINS, isPreviewChain, readerGas } from './limits.ts';
-import { classifyError, readRound, type RoundOutcome } from './measure.ts';
-import { type BlockHeader, Malformed, parseEnvelope, parseHeader, parseSimulation } from './parse.ts';
-import { blockBody, type RoundPlan, roundBody, roundGasLimits } from './request.ts';
+import { type PermissionQuery, permissionKey } from './discover.ts';
+import { MAX_BLOCK_GAP, MAX_CALLS_PER_ENDPOINT, MAX_PERMISSIONS, MAX_TOKENS, PREVIEW_CHAINS, isPreviewChain, readerGas } from './limits.ts';
+import { classifyError, readRound, type RoundOutcome, roundQueries } from './measure.ts';
+import { type BlockHeader, Malformed, parseEnvelope, parseHeader, parseSimulation, quantity } from './parse.ts';
+import { balanceBody, blockBody, feeCap, type RoundPlan, roundBody, roundGasLimits } from './request.ts';
 import type { PreviewRequest, PreviewRun, PreviewSource, PreviewTransport, PreviewUnavailableWhy } from './types.ts';
 
 export interface PreviewSourceOptions {
@@ -69,10 +75,18 @@ export class Endpoint {
     return h;
   }
 
-  async round(plan: RoundPlan, tokens: readonly string[], signal: AbortSignal, soft: ReadonlySet<string> = new Set()): Promise<RoundOutcome> {
-    const answer = await this.call((id) => roundBody(id, plan, tokens), signal);
+  async round(plan: RoundPlan, tokens: readonly string[], signal: AbortSignal, soft: ReadonlySet<string> = new Set(), permissions: readonly PermissionQuery[] = []): Promise<RoundOutcome> {
+    const queries = roundQueries(tokens, permissions);
+    const answer = await this.call((id) => roundBody(id, plan, queries), signal);
     if ('error' in answer) return classifyError(answer.error, plan.user);
-    return readRound(parseSimulation(answer.result, roundGasLimits(plan, tokens)), plan, tokens, soft);
+    return readRound(parseSimulation(answer.result, roundGasLimits(plan, queries)), plan, tokens, soft, permissions);
+  }
+
+  /** `address`'s coin at block `n`. */
+  async balance(address: string, n: bigint, signal: AbortSignal): Promise<bigint> {
+    const answer = await this.call((id) => balanceBody(id, address, n), signal);
+    if ('error' in answer) throw new Stop('refused');
+    return quantity(answer.result, 'balance');
   }
 }
 
@@ -109,8 +123,10 @@ const sameHeader = (a: BlockHeader, b: BlockHeader): boolean =>
 /** One provider's round as a run on its own. */
 function asRun(o: RoundOutcome, baseBlock: bigint): PreviewRun {
   if (o.kind === 'unavailable') return o;
+  // Not confirmed by the user's own coin (flow 4' above): nothing can be said.
+  if (o.kind === 'maybe_short') return { kind: 'unavailable', why: 'refused' };
   if (o.kind === 'failed') return { kind: 'reverted', baseBlock, why: o.why, ...(o.reason === undefined ? {} : { reason: o.reason }) };
-  return { kind: o.unmeasured ? 'partial' : 'ok', baseBlock, gasUsed: o.gasUsed, feePaidWei: o.feePaidWei, deltas: o.deltas };
+  return { kind: o.unmeasured ? 'partial' : 'ok', baseBlock, gasUsed: o.gasUsed, feePaidWei: o.feePaidWei, deltas: o.deltas, permissions: o.permissions };
 }
 
 /** Journear's listed tokens on the chain (tokens, not collectibles), lowercase, sorted. */
@@ -161,7 +177,7 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     if (!sameHeader(ha, hb)) return { kind: 'unavailable', why: 'stale' };
 
     const tx = req.tx as DecodedEvmTx & { readonly to: string };
-    if (tx.gasLimit + 2n * readerGas(MAX_TOKENS) > ha.gasLimit) return { kind: 'unavailable', why: 'unsupported' };
+    if (tx.gasLimit + 2n * readerGas(MAX_TOKENS + MAX_PERMISSIONS) > ha.gasLimit) return { kind: 'unavailable', why: 'unsupported' };
     const user = req.from.toLowerCase();
     // The user as the block's fee recipient would get their own call's tip back: a false coin "in" row.
     if (ha.miner === user) return { kind: 'unavailable', why: 'unsupported' };
@@ -182,32 +198,53 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
 
     // 3. Round 1: the coin and the listed tokens.
     if (listed.length > MAX_TOKENS) return { kind: 'too_many', baseBlock: n };
-    const [ra, rb] = await both(eps, (e) => e.round(plan, listed, signal));
+    let [ra, rb] = await both(eps, (e) => e.round(plan, listed, signal));
+    // 4'. "Insufficient funds" that names no one: is it the user's transaction? Their own coin at N decides.
+    if ((ra.kind === 'maybe_short' || rb.kind === 'maybe_short') && ra.kind !== 'unavailable' && rb.kind !== 'unavailable') {
+      const need = tx.value + tx.gasLimit * feeCap(tx);
+      const first: readonly [RoundOutcome, RoundOutcome] = [ra, rb];
+      [ra, rb] = await both(eps, async (e): Promise<RoundOutcome> => {
+        const o = first[eps.indexOf(e)] as RoundOutcome;
+        if (o.kind !== 'maybe_short') return o;
+        return (await e.balance(user, n, signal)) < need ? { kind: 'failed', why: 'insufficient_funds' } : { kind: 'unavailable', why: 'refused' };
+      });
+    }
     if (ra.kind !== 'ok' || rb.kind !== 'ok') return agreeRuns(asRun(ra, n), asRun(rb, n));
     // Tokens a Transfer log nominated (firm: unreadable means unavailable), then contracts only another log naming the
-    // user nominated (soft: unreadable means left out), each provider's own and then both together.
+    // user nominated (soft: unreadable means left out), each provider's own and then both together; and the
+    // permissions the logs name (unreadable: left out, the run stays partial).
     type Ok = Extract<RoundOutcome, { kind: 'ok' }>;
     const ownFirm = (o: Ok) => o.nominated.filter((t) => !listed.includes(t));
     const ownSoft = (o: Ok) => o.emitters.filter((t) => !listed.includes(t) && !o.nominated.includes(t));
     const firm = [...new Set([...ownFirm(ra), ...ownFirm(rb)])];
     const soft = [...new Set([...ownSoft(ra), ...ownSoft(rb)])].filter((t) => !firm.includes(t));
-    if (firm.length + soft.length === 0) return agreeRuns(asRun(ra, n), asRun(rb, n));
+    const named = new Map<string, PermissionQuery>();
+    for (const q of [...ra.named, ...rb.named]) if (!named.has(permissionKey(q))) named.set(permissionKey(q), q);
+    const permissions = [...named.values()];
+    if (firm.length + soft.length + permissions.length === 0) return agreeRuns(asRun(ra, n), asRun(rb, n));
 
-    // 4. Round 2: the nominated tokens too.
+    // 4. Round 2: the nominated tokens and the named permissions too.
     const tokens = [...listed, ...firm, ...soft];
-    if (tokens.length > MAX_TOKENS) {
-      // Too many only when each provider is over the cap on its own; otherwise one of them nominated tokens the other
+    if (tokens.length > MAX_TOKENS || permissions.length > MAX_PERMISSIONS) {
+      // Too many only when each provider is over a cap on its own; otherwise one of them nominated what the other
       // didn't (their logs differ), which alone can't be allowed to turn into the amber line.
-      const over = (o: Ok) => listed.length + new Set([...ownFirm(o), ...ownSoft(o)]).size > MAX_TOKENS;
+      const over = (o: Ok) => listed.length + new Set([...ownFirm(o), ...ownSoft(o)]).size > MAX_TOKENS || o.named.length > MAX_PERMISSIONS;
       return over(ra) && over(rb) ? { kind: 'too_many', baseBlock: n } : { kind: 'unavailable', why: 'malformed' };
     }
     const softSet = new Set(soft);
-    const [sa, sb] = await both(eps, (e) => e.round(plan, tokens, signal, softSet));
+    const [sa, sb] = await both(eps, (e) => e.round(plan, tokens, signal, softSet, permissions));
     const firmRead = [...listed, ...firm];
     for (const [s, r] of [[sa, ra], [sb, rb]] as const) {
       if (s.kind === 'unavailable') return s;
-      // The same call on the same state: it can't fail now, nominate a token it didn't before or change its logs.
-      if (s.kind !== 'ok' || s.unmeasured !== r.unmeasured || s.nominated.some((t) => !firmRead.includes(t)) || s.emitters.some((t) => !tokens.includes(t))) {
+      // The same call on the same state: it can't fail now, nominate a token or name a permission it didn't before,
+      // or change its logs.
+      if (
+        s.kind !== 'ok' ||
+        s.logsOther !== r.logsOther ||
+        s.nominated.some((t) => !firmRead.includes(t)) ||
+        s.emitters.some((t) => !tokens.includes(t)) ||
+        s.named.some((q) => !named.has(permissionKey(q)))
+      ) {
         throw new Malformed('round 2 differs from round 1');
       }
     }

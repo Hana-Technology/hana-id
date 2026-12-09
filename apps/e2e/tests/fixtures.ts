@@ -616,3 +616,29 @@ export async function fontsLoaded(page: Page): Promise<void> {
     await document.fonts.ready;
   });
 }
+
+/**
+ * D976, the Tech Lead's decision of 2026-12-09 ("go with option 2"): an approval window's "Your account" and "Network"
+ * (the block right under the app's header) wholly on the first screen of the 420×680 popup, scrolled to the top, after
+ * the fonts load, and 17 px narrower (a classic scrollbar), whatever the request below them holds. Gives each value's
+ * top and bottom (px) per width; leaves the popup at 420×680.
+ */
+export async function whoWhereOnFirstScreen(popup: Page): Promise<Record<number, Record<string, [number, number]>>> {
+  const out: Record<number, Record<string, [number, number]>> = {};
+  await fontsLoaded(popup);
+  const labels = await popup.locator('div.request > dl.account-facts dt').allTextContents();
+  expect(labels[0], 'the account first, in the block under the header').toBe('Your account');
+  for (const width of [420, 403]) {
+    await popup.setViewportSize({ width, height: 680 });
+    await popup.evaluate(() => window.scrollTo(0, 0));
+    out[width] = {};
+    for (const label of labels) {
+      const value = popup.locator('div.request > dl.account-facts dt', { hasText: new RegExp(`^${label}$`, 'u') }).locator('xpath=following-sibling::dd[1]');
+      await expect(value, `${label} at ${width} px`).toBeInViewport({ ratio: 1 });
+      const box = await value.boundingBox();
+      (out[width] as Record<string, [number, number]>)[label] = [Math.round(box?.y ?? -1), Math.round((box?.y ?? -1) + (box?.height ?? 0))];
+    }
+  }
+  await popup.setViewportSize({ width: 420, height: 680 });
+  return out;
+}

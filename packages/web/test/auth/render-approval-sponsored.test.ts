@@ -92,7 +92,7 @@ describe('a sponsored action’s window', () => {
     expect(el.querySelectorAll('.warning-box')).toHaveLength(1);
     expect(el.querySelector('.warning-box p.risk-lead.summary-warning.account-setup')?.textContent).toBe(SETUP);
     // D884: the fee the user doesn't pay is not in the main view; the network is.
-    expect(fact(el.querySelector('dl.summary-facts')!, 'Network fee')).toBeNull();
+    expect(el.querySelector('dl.summary-facts')).toBeNull();
     // (The amber setup note keeps its own words, "free network fees", D884.)
     expect(aboveFold(el)).not.toMatch(/Network fee|Free\.|sponsor|pays/u);
     expect(fact(el, 'Network')).toBe('Local test network');
@@ -142,11 +142,13 @@ describe('a sponsored action’s window', () => {
       `No limit. ${shortId(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(TOKEN)} (an unlisted token), now or later. Approve only if you trust them completely.`,
     );
     expect(el.querySelector('.warning-box p.risk-lead')?.textContent).toBe(SETUP);
-    // The red box comes right under the headline, the amber one right under it (D974: both before the facts).
+    // The red box comes right under the headline, the amber one right under it (D974: both before the facts; the
+    // account and network's block above the headline, D976 2026-12-09).
     const kids = [...el.children];
-    expect(kids.indexOf(el.querySelector('.danger-box') as Element)).toBe(1);
-    expect(kids.indexOf(el.querySelector('.warning-box') as Element)).toBe(2);
-    expect(kids.indexOf(el.querySelector('.warning-box') as Element)).toBeLessThan(kids.indexOf(el.querySelector('.summary-facts') as Element));
+    expect(kids[0]?.matches('dl.account-facts')).toBe(true);
+    expect(kids.indexOf(el.querySelector('.danger-box') as Element)).toBe(2);
+    expect(kids.indexOf(el.querySelector('.warning-box') as Element)).toBe(3);
+    expect(el.querySelector('.summary-facts')).toBeNull();
   });
 
   it('several calls: grouped lines; every call in the details, numbered', () => {
@@ -236,7 +238,7 @@ describe('/approve: a sponsored action is checked against this build', () => {
     const m = request({ authNonce: 0n, calls: [sponsoredCall(TOKEN, TRANSFER)] });
     win.message(m, ENV.vaultOrigin, vault);
     expect(shownText(document.querySelector('h2.summary-headline'))).toBe(`Send 5,000,000 units of an unlisted token to ${shortId(RECIPIENT)}`);
-    expect(shownText(document.querySelector('dl.summary-facts dd'))).toBe(`${shortId(SPONSOR_ME)} (Ethereum-style)`);
+    expect(shownText(document.querySelector('dl.account-facts dd'))).toBe(`${shortId(SPONSOR_ME)} (Ethereum-style)`);
     expect(approveButton()).not.toBeNull();
     vi.advanceTimersByTime(GUARD_DELAY_MS);
     win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });

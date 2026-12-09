@@ -5,7 +5,7 @@ import { NATIVE_LOG_ADDRESS, TRANSFER_TOPIC, nominateTokens, revertReason } from
 import { READER_FUNDING_HEADROOM, readerGas } from '../../src/evm-preview/limits.ts';
 import { classifyError, readRound } from '../../src/evm-preview/measure.ts';
 import { Malformed, type SimBlock } from '../../src/evm-preview/parse.ts';
-import { READER_CODE, READER_HEADER_WORDS, assemble, parseReading, readerInput } from '../../src/evm-preview/reader.ts';
+import { READER_CODE, READER_HEADER_WORDS, type ReadQuery, assemble, parseReading, readerInput } from '../../src/evm-preview/reader.ts';
 import { blockBody, effectiveGasPrice, type RoundPlan, roundBody, simulatedBaseFee, simulatedBlock } from '../../src/evm-preview/request.ts';
 import { LISTED_USDC, TO, UNLISTED, USER, header, legacyTxOf, transferLog, txOf, word } from './fake-node.ts';
 
@@ -16,12 +16,13 @@ const w = (n: bigint) => n.toString(16).padStart(64, '0');
 
 describe('the reader', () => {
   it('is the reviewed code (a change to it must be deliberate: the anvil lane runs it)', () => {
-    // `cast disassemble` of it is the listing in reader.ts, byte for byte (checked 2026-12-08, after the review of
-    // PR 230 added BLOBBASEFEE as word 8).
+    // `cast disassemble` of it is the listing in reader.ts, byte for byte (checked 2026-12-09, D976 phase 3: one loop of
+    // queries, each a contract, a selector, its sizes and up to 3 argument words; before it, 2026-12-08, after the
+    // review of PR 230 added BLOBBASEFEE as word 8).
     expect(READER_CODE).toBe(
-      '0x466040526001430340606052436080524260a0524860c0524160e052446101005245610120524a6101405260003531610160526370' +
-        'a0823160e01b60005260003560045260205b8036111560775760208160011b61016001602460008435620186a0fa3d602014168160' +
-        '011b61014001526020016046565b3660011b610100016040f3',
+      '0x46608052600143034060a0524360c0524260e05248610100524161012052446101405245610160524a61018052600035316101a052' +
+        '6101c060205b80361115608b57806020013560005280608001356004528060a001356024528060c00135604452606082602001826040' +
+        '013560008435620186a0fa81606001353d14168252906080019060e001603a565b50608090036080f3',
     );
   });
   it('jumps only to JUMPDESTs (the assembler checks labels)', () => {
@@ -37,18 +38,36 @@ describe('the reader', () => {
     expect(() => assemble(['NOPE'])).toThrow();
     expect(() => assemble([{ label: 'x' }, 'STOP' as never])).toThrow();
   });
-  it('takes the user then each token as one word each', () => {
-    expect(readerInput(USER, [LISTED_USDC])).toBe(`0x${w(BigInt(USER))}${w(BigInt(LISTED_USDC))}`);
+  it('takes the user, then 7 words per query: contract, selector, argument and answer sizes, 3 argument words', () => {
+    const SPENDER = '0x4444444444444444444444444444444444444444';
+    const sel = (h: string) => h.padEnd(64, '0');
+    const W = (a: string) => w(BigInt(a));
+    expect(readerInput(USER, [{ kind: 'balance', token: LISTED_USDC }])).toBe(`0x${W(USER)}${W(LISTED_USDC)}${sel('70a08231')}${w(0x24n)}${w(0x20n)}${W(USER)}${w(0n)}${w(0n)}`);
+    expect(readerInput(USER, [{ kind: 'allowance', token: UNLISTED, spender: SPENDER }])).toBe(`0x${W(USER)}${W(UNLISTED)}${sel('dd62ed3e')}${w(0x44n)}${w(0x20n)}${W(USER)}${W(SPENDER)}${w(0n)}`);
+    expect(readerInput(USER, [{ kind: 'operator', collection: UNLISTED, operator: SPENDER }])).toBe(`0x${W(USER)}${W(UNLISTED)}${sel('e985e9c5')}${w(0x44n)}${w(0x20n)}${W(USER)}${W(SPENDER)}${w(0n)}`);
+    // Permit2's allowance(user, token, spender), on Permit2 itself, answering 3 words.
+    expect(readerInput(USER, [{ kind: 'permit2', token: UNLISTED, spender: SPENDER }])).toBe(`0x${W(USER)}${W('0x000000000022D473030F116dDEE9F6B43aC78BA3')}${sel('927da105')}${w(0x64n)}${w(0x60n)}${W(USER)}${W(UNLISTED)}${W(SPENDER)}`);
   });
-  it('output: exactly 10 + 2n words, flags 0 or 1, a clean fee recipient word', () => {
-    const words = [84532n, 0xabn, 2n, 3n, 4n, BigInt(TO), 6n, 7n, 5n, 8n, 1n, 9n, 0n, 0n];
+  it('output: exactly 10 + 4n words, flags 0 or 1, nothing past a read\'s answer, a clean fee recipient word', () => {
+    const qs: ReadQuery[] = [{ kind: 'balance', token: LISTED_USDC }, { kind: 'balance', token: UNLISTED }, { kind: 'permit2', token: UNLISTED, spender: TO }];
+    const head = [84532n, 0xabn, 2n, 3n, 4n, BigInt(TO), 6n, 7n, 5n, 8n];
+    // The second read failed and left its revert bytes behind: ignored.
+    const words = [...head, 1n, 9n, 0n, 0n, 0n, 77n, 78n, 0n, 1n, 10n, 11n, 12n];
     const hex = `0x${words.map(w).join('')}`;
-    expect(parseReading(hex, 2)).toEqual({ chainId: 84532n, parentHash: `0x${w(0xabn)}`, number: 2n, timestamp: 3n, baseFee: 4n, coinbase: TO, prevRandao: `0x${w(6n)}`, gasLimit: 7n, blobBaseFee: 5n, native: 8n, tokens: [9n, null] });
-    expect(parseReading(hex, 1)).toBeNull(); // another length
-    expect(parseReading(`${hex}00`, 2)).toBeNull();
-    expect(parseReading(`0x${[...words.slice(0, 10), 2n, 9n, 0n, 0n].map(w).join('')}`, 2)).toBeNull(); // flag 2
-    expect(parseReading(`0x${[...words.slice(0, 5), (1n << 200n) | BigInt(TO), ...words.slice(6)].map(w).join('')}`, 2)).toBeNull();
+    expect(parseReading(hex, qs)).toEqual({ chainId: 84532n, parentHash: `0x${w(0xabn)}`, number: 2n, timestamp: 3n, baseFee: 4n, coinbase: TO, prevRandao: `0x${w(6n)}`, gasLimit: 7n, blobBaseFee: 5n, native: 8n, answers: [[9n], null, [10n, 11n, 12n]] });
+    expect(parseReading(hex, qs.slice(0, 2))).toBeNull(); // another length
+    expect(parseReading(`${hex}00`, qs)).toBeNull();
+    expect(parseReading(`0x${[...head, 2n, 9n, 0n, 0n, ...words.slice(14)].map(w).join('')}`, qs)).toBeNull(); // flag 2
+    // A 32-byte read that succeeded wrote one word: a second one is not the reader's output.
+    expect(parseReading(`0x${[...head, 1n, 9n, 1n, 0n, ...words.slice(14)].map(w).join('')}`, qs)).toBeNull();
+    expect(parseReading(`0x${[...head.slice(0, 5), (1n << 200n) | BigInt(TO), ...words.slice(6)].map(w).join('')}`, qs)).toBeNull();
     expect(READER_HEADER_WORDS).toBe(10);
+  });
+  it('calls the selectors of the signatures it names', async () => {
+    const { keccak256, toHex } = await import('viem');
+    const { READ_SELECTORS } = await import('../../src/evm-preview/reader.ts');
+    const sig = (s: string) => keccak256(toHex(s)).slice(0, 10);
+    expect(READ_SELECTORS).toEqual({ balance: sig('balanceOf(address)'), allowance: sig('allowance(address,address)'), operator: sig('isApprovedForAll(address,address)'), permit2: sig('allowance(address,address,address)') });
   });
 });
 
@@ -67,9 +86,9 @@ const plan = (over: Partial<RoundPlan> = {}): RoundPlan => ({
 describe('the requests', () => {
   it('a round, exactly: one block on N, the overrides from N, the user\'s nonce only, each read from its own sender funded alike', () => {
     const p = plan();
-    const body = JSON.parse(roundBody(5, p, [LISTED_USDC]));
+    const body = JSON.parse(roundBody(5, p, [{ kind: 'balance', token: LISTED_USDC }]));
     const gas = readerGas(1);
-    const read = (from: string) => ({ from, to: p.helper, gas: `0x${gas.toString(16)}`, maxFeePerGas: '0xf4240', maxPriorityFeePerGas: '0x0', nonce: '0x0', value: '0x0', input: readerInput(USER, [LISTED_USDC]) });
+    const read = (from: string) => ({ from, to: p.helper, gas: `0x${gas.toString(16)}`, maxFeePerGas: '0xf4240', maxPriorityFeePerGas: '0x0', nonce: '0x0', value: '0x0', input: readerInput(USER, [{ kind: 'balance', token: LISTED_USDC }]) });
     // Each sender: its own call's gas at the base fee plus the same headroom, so BALANCE(ORIGIN) reads the same in both.
     const funding = `0x${(gas * 1_000_000n + READER_FUNDING_HEADROOM).toString(16)}`;
     expect(body).toEqual({
@@ -156,7 +175,7 @@ describe('one provider\'s round', () => {
   const p = plan();
   const b = simulatedBlock(p);
   const reading = (native: bigint, tokens: (bigint | null)[], over: Partial<Record<number, bigint>> = {}) => {
-    const words = [84532n, BigInt(p.base.hash), b.number, b.timestamp, b.baseFee, BigInt(b.feeRecipient), BigInt(b.prevRandao), b.gasLimit, 1n, native, ...tokens.flatMap((t) => (t === null ? [0n, 0n] : [1n, t]))];
+    const words = [84532n, BigInt(p.base.hash), b.number, b.timestamp, b.baseFee, BigInt(b.feeRecipient), BigInt(b.prevRandao), b.gasLimit, 1n, native, ...tokens.flatMap((t) => (t === null ? [0n, 0n, 0n, 0n] : [1n, t, 0n, 0n]))];
     for (const [i, v] of Object.entries(over)) words[Number(i)] = v as bigint;
     return `0x${words.map(w).join('')}`;
   };
@@ -174,11 +193,14 @@ describe('one provider\'s round', () => {
       feePaidWei: fee,
       nominated: [],
       emitters: [],
+      named: [],
+      logsOther: false,
       unmeasured: false,
       deltas: [
         { asset: { kind: 'native' }, before: E, after: E - 3n - fee },
         { asset: { kind: 'erc20', token: USDC_CHECKSUMMED }, before: 7n, after: 2n },
       ],
+      permissions: [],
     });
   });
 
@@ -227,9 +249,10 @@ describe('one provider\'s round', () => {
     expect(classifyError({ code: -38014, message: named }, USER)).toEqual({ kind: 'failed', why: 'insufficient_funds' });
     expect(classifyError({ code: -32003, message: named }, USER)).toEqual({ kind: 'failed', why: 'insufficient_funds' });
     expect(classifyError({ code: -32000, message: named }, USER)).toEqual({ kind: 'failed', why: 'insufficient_funds' });
-    // Short of funds without naming the user (the spec's and anvil's texts): which call failed is unknown.
-    expect(classifyError({ code: -38014, message: '' }, USER)).toEqual({ kind: 'unavailable', why: 'refused' });
-    expect(classifyError({ code: -32003, message: 'Insufficient funds for gas * price + value' }, USER)).toEqual({ kind: 'unavailable', why: 'refused' });
+    // Short of funds without naming the user (the spec's and anvil's texts): which call failed is unknown, so the
+    // user's own coin decides (phase 3; source.ts).
+    expect(classifyError({ code: -38014, message: '' }, USER)).toEqual({ kind: 'maybe_short' });
+    expect(classifyError({ code: -32003, message: 'Insufficient funds for gas * price + value' }, USER)).toEqual({ kind: 'maybe_short' });
     expect(classifyError({ code: -38013, message: '' }, USER)).toEqual({ kind: 'failed', why: 'out_of_gas' });
     expect(classifyError({ code: -32000, message: 'intrinsic gas too low' }, USER)).toEqual({ kind: 'failed', why: 'out_of_gas' });
     expect(classifyError({ code: -32601, message: '' }, USER)).toEqual({ kind: 'unavailable', why: 'unsupported' });

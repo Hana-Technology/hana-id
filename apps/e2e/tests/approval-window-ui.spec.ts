@@ -6,7 +6,7 @@
 // the write permission ("Couldn't copy"), where Firefox and WebKit allow it on the click, as browsers do for a page.
 import { type Page } from '@playwright/test';
 import { EVM_CHAIN_ID } from '../src/stack.ts';
-import { approve, clickLauncher, expect, login, newApp, openPartner, runAction, test } from './fixtures.ts';
+import { approve, clickLauncher, expect, login, newApp, openPartner, runAction, test, whoWhereOnFirstScreen } from './fixtures.ts';
 
 // Never retried (D985): timing-dependent security checks (the Approve guard and its line), where a pass on a second try
 // is a regression, not flakiness. `pnpm verify` gives every other spec one retry.
@@ -20,6 +20,7 @@ async function popupFor(page: Page): Promise<Page> {
   await runAction(page, 'send', 'ethSignTx', evmTx());
   const popup = await clickLauncher(page, 'Review in Journear Passport');
   await expect(popup.locator('h2.summary-headline')).toBeVisible();
+  await whoWhereOnFirstScreen(popup);
   return popup;
 }
 

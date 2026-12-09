@@ -47,7 +47,7 @@ async function plainOf(r: SavedLinesRecord, sub = SUB, b = binding()): Promise<s
   return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: Uint8Array.from(r.iv), additionalData: aad }, key, Uint8Array.from(r.ct)));
 }
 
-describe('the built choices are one constant each (D992, pending the Tech Lead’s confirmation)', { retry: 0 }, () => {
+describe('the built choices are one constant each (D992, confirmed by the Tech Lead)', { retry: 0 }, () => {
   it('90 days, 5 identities, forgotten at a sign-out, every chain', () => {
     expect(SAVED_COPY_MAX_AGE_MS).toBe(90 * DAY);
     expect(SAVED_COPY_MAX_IDENTITIES).toBe(5);

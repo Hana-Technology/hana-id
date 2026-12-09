@@ -25,13 +25,14 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from '
 import { join, resolve, sep } from 'node:path';
 import { type Manifest, loadEnv, repoRoot } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
+import { NEW_WORKER_FLAG, NEW_WORKER_HELP, mainAccountEnv, requireWorkerOnAccount } from './cloudflare-account.ts';
 import { CloudflareApi, CloudflareApiError, readCloudflareToken, resolveAccount } from './cloudflare-api.ts';
 import { NEON_API_KEY_FILE, NeonApi, readNeonApiKey, scrub } from './neon-api.ts';
 import { FILE_MODE, assertPrivate, ensureSecretDir, secretsDir } from './secrets.ts';
 import { ownerUrlProblem, redact, type SqlConn } from './usage-migrate.ts';
 import { DRY_RUN_LINE, writeNewSecretFile } from './vault-kek.ts';
 
-export const USAGE_SETUP_USAGE = `Usage: usage-setup.ts <env> <roles | hyperdrive | user-id-key> [--yes] [--account-id <id>]
+export const USAGE_SETUP_USAGE = `Usage: usage-setup.ts <env> <roles | hyperdrive | user-id-key> [--yes] [--account-id <id>] [--new-worker]
   roles        LOGIN for usage_writer and usage_admin (SQL as the Neon owner, over DATABASE_URL_DIRECT from
                .secrets/<env>/neon.json), then resets each role's password through Neon's API (project_id and
                branch_id from neon.json, the key from .secrets/<env>/neon-api-key, 0600; Neon generates the
@@ -46,6 +47,7 @@ export const USAGE_SETUP_USAGE = `Usage: usage-setup.ts <env> <roles | hyperdriv
   user-id-key  generates USER_ID_KEY into .secrets/<env>/user-id-key (0600, never replaced) and sets it on the API
                Worker; make an offline backup of the file
   --yes        do it (without it, only print the plan)
+${NEW_WORKER_HELP} (user-id-key only)
 
 Testnet envs only. Never prints a password, a URL or a key.`;
 
@@ -85,14 +87,16 @@ export interface UsageSetupDeps {
   /** Neon's API, in process (the key only in a request header). */
   fetch: (url: string, init: RequestInit) => Promise<Response>;
   sleep: (ms: number) => Promise<void>;
-  /** Runs `wrangler <args>` from apps/api (stdin `input`); output captured, never echoed by this function. */
-  wrangler(args: string[], input?: string): WranglerResult;
+  /** Runs `wrangler <args>` from apps/api (stdin `input`, `env` added: the account); output captured, never echoed by this function. */
+  wrangler(args: string[], input?: string, env?: Readonly<Record<string, string>>): WranglerResult;
   randomBytes(n: number): Uint8Array;
   log(line: string): void;
   /** CLOUDFLARE_ACCOUNT_ID and the like (default: process.env). */
   env?: Record<string, string | undefined>;
   /** Directory holding .secrets/ (default: the repo root). */
   secretsRoot?: string;
+  /** Where apps/<app>/wrangler.jsonc are read for the config-pins-the-account check (default: the repo root). */
+  configRoot?: string;
   loadManifest?: (name: string) => Manifest;
 }
 
@@ -104,8 +108,8 @@ export function defaultUsageSetupDeps(connect: UsageSetupDeps['connect'], readNe
     connect,
     fetch: (url, init) => fetch(url, init),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-    wrangler: (args, input) => {
-      const res = spawnSync('pnpm', ['exec', 'wrangler', ...args], { cwd: apiDir, input, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+    wrangler: (args, input, env) => {
+      const res = spawnSync('pnpm', ['exec', 'wrangler', ...args], { cwd: apiDir, input, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, ...(env && Object.keys(env).length ? { env: { ...process.env, ...env } } : {}) });
       if (res.error) throw res.error;
       return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
     },
@@ -187,13 +191,14 @@ export function hyperdriveNames(m: Pick<Manifest, 'name' | 'usage'>): Record<Led
 
 /** Runs `usage-setup <argv>`. */
 export async function usageSetup(argv: readonly string[], deps: UsageSetupDeps): Promise<void> {
-  const args = parseCli(argv, { booleans: ['yes', 'help'], strings: ['account-id'] });
+  const args = parseCli(argv, { booleans: ['yes', 'help', NEW_WORKER_FLAG], strings: ['account-id'] });
   if (args.flag('help')) return void deps.log(USAGE_SETUP_USAGE);
   const [envName, command, ...rest] = args.positionals;
   if (!envName || !command) throw new CliError('Expected <env> <roles | hyperdrive | user-id-key>');
   if (rest.length) throw new CliError(`Unexpected argument ${rest.join(' ')}`);
   if (command !== 'roles' && command !== 'hyperdrive' && command !== 'user-id-key') throw new CliError(`Unknown command ${command}`);
   if (args.str('account-id') !== undefined && command !== 'hyperdrive') throw new CliError('--account-id is for hyperdrive only');
+  if (args.flag(NEW_WORKER_FLAG) && command !== 'user-id-key') throw new CliError(`--${NEW_WORKER_FLAG} is for user-id-key only`);
   const m = (deps.loadManifest ?? loadEnv)(envName);
   if (m.network !== 'testnet') throw new Error(`envs/${m.name}.json is not a testnet env`);
   const dir = secretsDir(m.name, deps.secretsRoot ?? repoRoot);
@@ -206,6 +211,21 @@ export async function usageSetup(argv: readonly string[], deps: UsageSetupDeps):
     const worker = m.cloudflare.workerName;
     deps.log(`Plan (env ${m.name}): ${exists ? `keep ${shown(USER_ID_KEY_FILE)}` : `generate USER_ID_KEY into ${shown(USER_ID_KEY_FILE)} (0600)`}, set USER_ID_KEY on Worker ${worker}.`);
     if (!apply) return void deps.log(DRY_RUN_LINE);
+    // The API's account named to wrangler when the manifest names it; a shell naming another is refused first, and the
+    // Worker must be on that account (PR 273's review), both before the key file is made.
+    const account = mainAccountEnv(m, deps.env ?? process.env);
+    requireWorkerOnAccount({
+      worker,
+      cwd: apiDir,
+      account,
+      field: `envs/${m.name}.json cloudflare.accountId`,
+      newWorker: args.flag(NEW_WORKER_FLAG),
+      list: (w, _cwd, e) => {
+        const r = deps.wrangler(['secret', 'list', '--name', w, '--format', 'json'], undefined, e);
+        return { status: r.status, output: r.status === 0 ? '' : `${r.stdout}\n${r.stderr}` };
+      },
+      config: { root: deps.configRoot ?? repoRoot, dir: 'apps/api', accountField: 'cloudflare.accountId' },
+    });
     if (!exists) {
       const raw = deps.randomBytes(32);
       if (raw.length !== 32) throw new Error('randomBytes returned the wrong length');
@@ -216,7 +236,7 @@ export async function usageSetup(argv: readonly string[], deps: UsageSetupDeps):
     assertPrivate(file);
     const value = readFileSync(file, 'utf8').trim();
     if (!USER_ID_KEY_RE.test(value) || Buffer.from(value, 'base64').length !== 32) throw new Error(`${shown(USER_ID_KEY_FILE)} is not base64 of 32 bytes`);
-    const res = deps.wrangler(['secret', 'put', 'USER_ID_KEY', '--name', worker], value);
+    const res = deps.wrangler(['secret', 'put', 'USER_ID_KEY', '--name', worker], value, account);
     if (res.status !== 0) throw new Error(`wrangler secret put USER_ID_KEY failed (exit ${res.status})`);
     return void deps.log(`Set USER_ID_KEY on Worker ${worker}.`);
   }

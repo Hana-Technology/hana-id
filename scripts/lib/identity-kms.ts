@@ -25,7 +25,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type AwsKmsSignerConfig, IDENTITY_SECRET_FILES, KMS_KEY_ARN_RE, type Manifest, identityIssuerFor, kmsArnParts, manifestPath, p256Thumbprint, repoRoot } from '@hana-id/env';
 import { CliError, type parseCli } from './cli.ts';
-import { type IdentityKeyDeps, insertManifestBlock, newSubKey, replaceManifestBlock, withIdentityPins } from './identity-key.ts';
+import { type AccountEnv, type IdentityKeyDeps, insertManifestBlock, newSubKey, replaceManifestBlock, withIdentityPins } from './identity-key.ts';
 import { assertPrivate, parseSecretJson, secretsDir } from './secrets.ts';
 import { DRY_RUN_LINE, writeNewSecretFile } from './vault-kek.ts';
 
@@ -90,7 +90,7 @@ export function readAwsAccessKeyFile(file: string, iamUser: string): { accessKey
 const describeKey = (role: string, k: KmsKey) => `${role} kid ${k.kid} (${k.arn})`;
 
 /** Runs one KMS command for env `m` (argv already parsed by identity-key.ts). */
-export function identityKms(m: Manifest, command: KmsCommand, args: Args, deps: IdentityKeyDeps): void {
+export function identityKms(m: Manifest, command: KmsCommand, args: Args, deps: IdentityKeyDeps, account: AccountEnv = {}): void {
   // kms-add's --key is a public-key file; kms-retire's --key is a role (as `retire --key`).
   const allowed: Record<KmsCommand, string[]> = {
     'kms-init': ['active', 'standby', 'iam-user', 'local'],
@@ -156,7 +156,7 @@ export function identityKms(m: Manifest, command: KmsCommand, args: Args, deps: 
     writeText(m.name, text);
     deps.log(`Wrote identityToken to envs/${m.name}.json${watched ? ' and pinned both keys in watchdog.pinnedIdentityKeys' : ''}. ${pinFirst}`);
     if (local) return void deps.log(`IDENTITY_SUB_KEY not set on the Worker (--local).`);
-    deps.putSecret(m, 'IDENTITY_SUB_KEY', subKey);
+    deps.putSecret(m, 'IDENTITY_SUB_KEY', subKey, account);
     deps.log(`Set IDENTITY_SUB_KEY (32 bytes) on Worker ${worker}.`);
     return;
   }
@@ -175,7 +175,7 @@ export function identityKms(m: Manifest, command: KmsCommand, args: Args, deps: 
     deps.log(`Plan (env ${m.name}): set IDENTITY_AWS_ACCESS_KEY_ID and IDENTITY_AWS_SECRET_ACCESS_KEY on Worker ${worker} in one request, from .secrets/${m.name}/${IDENTITY_SECRET_FILES.awsAccessKey} (IAM user ${signer.credentials.iamUser}, created ${key.createDate}; values not shown).`);
     if (!apply) return void deps.log(DRY_RUN_LINE);
     if (!deps.putSecretsBulk) throw new Error('No bulk secret writer');
-    deps.putSecretsBulk(m, { IDENTITY_AWS_ACCESS_KEY_ID: key.accessKeyId, IDENTITY_AWS_SECRET_ACCESS_KEY: key.secretAccessKey });
+    deps.putSecretsBulk(m, { IDENTITY_AWS_ACCESS_KEY_ID: key.accessKeyId, IDENTITY_AWS_SECRET_ACCESS_KEY: key.secretAccessKey }, account);
     deps.log(`Set IDENTITY_AWS_ACCESS_KEY_ID and IDENTITY_AWS_SECRET_ACCESS_KEY on Worker ${worker}. Mint one token to check, then deactivate the previous access key in IAM (docs/operations.md).`);
     return;
   }

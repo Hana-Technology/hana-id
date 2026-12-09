@@ -25,8 +25,6 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // The last migration: the API's deploy requires this file's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 1);
   await applyD1Migrations(db, migrations.slice(0, at));
   await db.batch([
     db.prepare("INSERT INTO fingerprint_withdrawals (at, held, source, scope_id, user_id, counted) VALUES (1, 0, 'vault', 's_a', 'hu_a', 1)"),
@@ -55,7 +53,8 @@ describe('migration 0042_instant_signin_spike_age', () => {
 
   it('applying the migrations again changes nothing', async () => {
     const s = await schema();
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    // Up to this file again: a later migration (0043 rebuilds env_settings and env_setting_changes) is not this test's subject.
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(s);
   });
 });

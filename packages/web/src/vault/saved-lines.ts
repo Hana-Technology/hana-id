@@ -32,7 +32,7 @@
 // - No full address, no path, no `sub`, no token and no key material is stored or logged. No value here is derived
 //   from the wallet key. Address impact: none.
 //
-// The choices marked "decision n" are the design's recommended ones, built pending the Tech Lead's confirmation
+// The choices marked "decision n" are the design's recommended ones, confirmed by the Tech Lead on 2026-12-09
 // (D992, which lists every choice and where it is made): the age, the count, the chains and forgetting at a sign-out
 // are one constant each here; what is kept, what opens it and that it never leaves Journear's own drawing are how this
 // file, early-signin.ts and early-addresses.ts are shaped.

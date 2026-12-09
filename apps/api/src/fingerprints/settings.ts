@@ -12,6 +12,8 @@
 //   confirms go on in a held scope (an abuser takes away only their own early display). Set by the API, released by
 //   staff only (`instant-signin:release`, `instant-signin:on`).
 // - `member_pin_rule` (decision 16): off unless its row says 1; served in the lookup's answer as `memberPinRule`.
+// - `early_close` (D990, migration 0043): the sign-in window's early close, ON unless its row says 0 (staff's
+//   `admin <env> early-close:off`); served by GET /v1/app on the vault's read as `earlyClose: false` only when off.
 // - `apps.early_addresses` (decision 12's first layer, per app): served by GET /v1/app as `earlyAddresses: true` only
 //   when it is 1 and the env's switch is on; otherwise the field is left out, so the answer is exactly as before.
 //
@@ -113,6 +115,16 @@ export function earlyAddressesOn(row: { early_addresses?: number; instant_signin
  */
 export function instantSigninOn(row: { instant_signin?: number | null } | null): true | undefined {
   return row?.instant_signin === 1 ? true : undefined;
+}
+
+/**
+ * GET /v1/app's `earlyClose` for the vault's read (D990, the Tech Lead's option A): `false` only when the env's
+ * `early_close` row says 0 (staff's `admin <env> early-close:off`); undefined (left out: on) otherwise, a missing row
+ * and a read before migration 0043 included (the row can't exist then; the SELECT itself needs no migration). ON by
+ * default: the vault takes a missing field, from this API or an older one, as on.
+ */
+export function earlyCloseOff(row: { early_close?: number | null } | null): false | undefined {
+  return row?.early_close === 0 ? false : undefined;
 }
 
 /**

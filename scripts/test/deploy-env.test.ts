@@ -48,31 +48,36 @@ const KEY = 'pk_test_Krd4BctwkZYeHB2yTqnV3HgAGX6huXXWZ';
 const MANIFEST = readFileSync(manifestPath(ENV), 'utf8');
 const T0 = Date.parse('2026-12-03T10:00:00Z');
 
+/** sandbox-dev's main Cloudflare account (envs/sandbox-dev.json cloudflare.accountId): every command on it names it. */
+const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';
+const ON = `CLOUDFLARE_ACCOUNT_ID=${ACCOUNT} `;
+
 /** The manual procedure (docs/operations.md "One-command deploy"; D950's order), as typed. */
 const MANUAL = [
   'corepack pnpm install --frozen-lockfile',
-  ...['api', 'console', 'email-issuer', 'watchdog', 'files', 'console-auth', 'admin'].map((a) => `corepack pnpm --filter @hana-id/${a} gen ${ENV}`),
-  'corepack pnpm --filter @hana-id/files run deploy',
-  'corepack pnpm --filter @hana-id/api run deploy',
-  'corepack pnpm --filter @hana-id/api run deploy:pages',
-  'corepack pnpm --filter @hana-id/email-issuer run deploy',
-  'corepack pnpm --filter @hana-id/console run deploy',
-  'corepack pnpm --filter @hana-id/console-auth run deploy',
-  'corepack pnpm --filter @hana-id/admin run deploy',
-  `HANA_DEMO_ENV=${ENV} corepack pnpm --filter @hana-id/demo run deploy`,
-  `HANA_STAMPS_ENV=${ENV} HANA_STAMPS_PUBLISHABLE_KEY=${KEY.slice(0, 12)}… corepack pnpm --filter @hana-id/stamps run deploy`,
-  'corepack pnpm --filter @hana-id/watchdog run deploy',
-  `corepack pnpm --filter @hana-id/scripts run deploy-check ${ENV} --d1`,
-  `corepack pnpm --filter @hana-id/scripts run deploy-check ${ENV} --only watchdog --d1`,
+  // sandbox-dev's watchdog shares the API's account (D125), so its commands name the same one.
+  ...['api', 'console', 'email-issuer', 'watchdog', 'files', 'console-auth', 'admin'].map((a) => `${ON}corepack pnpm --filter @hana-id/${a} gen ${ENV}`),
+  `${ON}corepack pnpm --filter @hana-id/files run deploy`,
+  `${ON}corepack pnpm --filter @hana-id/api run deploy`,
+  `${ON}corepack pnpm --filter @hana-id/api run deploy:pages`,
+  `${ON}corepack pnpm --filter @hana-id/email-issuer run deploy`,
+  `${ON}corepack pnpm --filter @hana-id/console run deploy`,
+  `${ON}corepack pnpm --filter @hana-id/console-auth run deploy`,
+  `${ON}corepack pnpm --filter @hana-id/admin run deploy`,
+  `HANA_DEMO_ENV=${ENV} ${ON}corepack pnpm --filter @hana-id/demo run deploy`,
+  `HANA_STAMPS_ENV=${ENV} HANA_STAMPS_PUBLISHABLE_KEY=${KEY.slice(0, 12)}… ${ON}corepack pnpm --filter @hana-id/stamps run deploy`,
+  `${ON}corepack pnpm --filter @hana-id/watchdog run deploy`,
+  `${ON}corepack pnpm --filter @hana-id/scripts run deploy-check ${ENV} --d1`,
+  `${ON}corepack pnpm --filter @hana-id/scripts run deploy-check ${ENV} --only watchdog --d1`,
   `corepack pnpm --filter @hana-id/scripts run deploy-check ${ENV} --only near-reviewed`,
 ];
 /** The read-only pre-flight, between the gens and the first deploy. */
 const PREFLIGHT = [
-  `corepack pnpm --filter @hana-id/scripts run deploy-check ${ENV} --skip-head`,
-  `corepack pnpm --dir apps/api exec wrangler d1 migrations list hana-id-sandbox-dev --remote`,
-  `corepack pnpm --dir apps/email-issuer exec wrangler d1 migrations list hana-id-email-issuer-sandbox-dev --remote`,
-  `corepack pnpm --dir apps/console exec wrangler d1 migrations list hana-id-console-sandbox-dev --remote`,
-  `corepack pnpm --dir apps/watchdog exec wrangler d1 migrations list hana-id-watchdog-sandbox-dev --remote`,
+  `${ON}corepack pnpm --filter @hana-id/scripts run deploy-check ${ENV} --skip-head`,
+  `${ON}corepack pnpm --dir apps/api exec wrangler d1 migrations list hana-id-sandbox-dev --remote`,
+  `${ON}corepack pnpm --dir apps/email-issuer exec wrangler d1 migrations list hana-id-email-issuer-sandbox-dev --remote`,
+  `${ON}corepack pnpm --dir apps/console exec wrangler d1 migrations list hana-id-console-sandbox-dev --remote`,
+  `${ON}corepack pnpm --dir apps/watchdog exec wrangler d1 migrations list hana-id-watchdog-sandbox-dev --remote`,
   `corepack pnpm --filter @hana-id/scripts run usage-migrate ${ENV}`,
   `corepack pnpm --filter @hana-id/scripts run deploy-check ${ENV} --only near-reviewed`,
 ];
@@ -197,6 +202,100 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
 
 const deploysOf = (ran: string[]) => ran.filter((r) => / run deploy(?::pages)?$/u.test(r));
 
+describe("deploy:env: the manifest's Cloudflare account (2026-12-09)", () => {
+  // The manifest without cloudflare.accountId: as before, no command names an account.
+  const withoutAccount = (() => {
+    const raw = JSON.parse(MANIFEST) as { cloudflare: Record<string, unknown>; watchdog: { cloudflare: Record<string, unknown> } };
+    const { accountId: _a, ...cloudflare } = raw.cloudflare;
+    return JSON.stringify({ ...raw, cloudflare });
+  })();
+
+  // A watchdog on its own account (D86), as outside sandbox-dev.
+  const WD = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+  const ownWatchdog = (() => {
+    const raw = JSON.parse(MANIFEST) as { watchdog: { cloudflare: Record<string, unknown> } };
+    const { sameAccountAsApi: _s, ...cloudflare } = raw.watchdog.cloudflare;
+    return JSON.stringify({ ...raw, watchdog: { ...raw.watchdog, cloudflare: { ...cloudflare, accountId: WD } } });
+  })();
+
+  it("gives every command on the API account CLOUDFLARE_ACCOUNT_ID, and the watchdog's its own (D86; PR 273's review)", async () => {
+    const seen: Cmd[] = [];
+    const h = await harness([ENV, '--yes'], { manifest: ownWatchdog, respond: (c) => (seen.push(c), undefined) });
+    expect(h.code).toBe(0);
+    const named = seen.filter((c) => c.env.CLOUDFLARE_ACCOUNT_ID === ACCOUNT).map((c) => c.argv.join(' '));
+    const watchdog = seen.filter((c) => c.argv.join(' ').includes('watchdog'));
+    expect(watchdog.map((c) => c.argv.join(' '))).toEqual([
+      `corepack pnpm --filter @hana-id/watchdog gen ${ENV}`,
+      'corepack pnpm --dir apps/watchdog exec wrangler d1 migrations list hana-id-watchdog-sandbox-dev --remote',
+      'corepack pnpm --filter @hana-id/watchdog run deploy',
+      `corepack pnpm --filter @hana-id/scripts run deploy-check ${ENV} --only watchdog --d1`,
+    ]);
+    // wrangler's `d1 migrations list --remote` asks the login before it reads the config's account_id: named, always.
+    for (const c of watchdog) expect(c.env.CLOUDFLARE_ACCOUNT_ID).toBe(WD);
+    // The admin read that failed on 2026-12-09 runs inside deploy-check: both its runs get the account.
+    expect(named).toContain(`corepack pnpm --filter @hana-id/scripts run deploy-check ${ENV} --skip-head`);
+    expect(named).toContain(`corepack pnpm --filter @hana-id/scripts run deploy-check ${ENV} --d1`);
+    expect(named.filter((c) => / run deploy(?::pages)?$/u.test(c))).toHaveLength(9);
+    expect(named.filter((c) => / gen /u.test(c))).toHaveLength(6);
+    // Neither install, the Neon ledger list nor the NEAR reads touch Cloudflare.
+    expect(seen.filter((c) => /install|usage-migrate|near-reviewed/u.test(c.argv.join(' '))).every((c) => c.env.CLOUDFLARE_ACCOUNT_ID === undefined)).toBe(true);
+  });
+
+  it("a manifest without cloudflare.accountId: no command on the API's account names one, as before; the watchdog's name its own", async () => {
+    const seen: Cmd[] = [];
+    const h = await harness([ENV, '--yes'], { manifest: withoutAccount, respond: (c) => (seen.push(c), undefined) });
+    expect(h.code).toBe(0);
+    const named = seen.filter((c) => 'CLOUDFLARE_ACCOUNT_ID' in c.env).map((c) => c.argv.join(' '));
+    expect(named).toEqual(seen.filter((c) => c.argv.join(' ').includes('watchdog')).map((c) => c.argv.join(' ')));
+    expect(named).toHaveLength(4);
+  });
+
+  it("a watchdog on its own account: the shell's CLOUDFLARE_ACCOUNT_ID must be unset (each account's commands are checked against it)", async () => {
+    const h = await harness([ENV, '--yes'], { manifest: ownWatchdog, env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } });
+    expect(h.code).toBe(1);
+    expect(h.ran).toEqual([]);
+    expect(h.out).toContain(`REFUSED: CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than envs/${ENV}.json watchdog.cloudflare.accountId (${WD}).`);
+    expect((await harness([ENV, '--yes'], { manifest: ownWatchdog, env: { CLOUDFLARE_ACCOUNT_ID: WD } })).out).toContain(`cloudflare.accountId (${ACCOUNT})`);
+    expect((await harness([ENV, '--yes'], { manifest: ownWatchdog })).code).toBe(0);
+  });
+
+  it("refuses a shell CLOUDFLARE_ACCOUNT_ID naming another account before anything runs; the manifest's own is fine", async () => {
+    const other = 'ffffffffffffffffffffffffffffffff';
+    const h = await harness([ENV, '--yes'], { env: { CLOUDFLARE_ACCOUNT_ID: other } });
+    expect(h.code).toBe(1);
+    expect(h.ran).toEqual([]);
+    expect(h.out).toContain(`REFUSED: CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than envs/${ENV}.json cloudflare.accountId (${ACCOUNT}). The scripts name the manifest's account themselves: unset CLOUDFLARE_ACCOUNT_ID (or set it to ${ACCOUNT}) and run this again.`);
+    expect(h.out).not.toContain(other);
+    expect((await harness([ENV, '--yes'], { env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } })).code).toBe(0);
+    // Without an account in the manifest the API's commands leave the shell's alone, as before; the watchdog's account
+    // is still checked (its gen refused such a shell before, part way through the run).
+    const bare = await harness([ENV, '--yes'], { manifest: withoutAccount, env: { CLOUDFLARE_ACCOUNT_ID: other } });
+    expect(bare.code).toBe(1);
+    expect(bare.out).toContain(`watchdog.cloudflare.accountId (${ACCOUNT})`);
+    expect(bare.out).not.toContain(`envs/${ENV}.json cloudflare.accountId`);
+  });
+
+  it("no API account in the manifest and the watchdog on its own: the refusal says to name cloudflare.accountId (PR 273's re-check)", async () => {
+    const raw = JSON.parse(ownWatchdog) as { cloudflare: Record<string, unknown> };
+    const { accountId: _a, ...cloudflare } = raw.cloudflare;
+    const bareOwn = JSON.stringify({ ...raw, cloudflare });
+    // A shell set to the API's account (the old advice for a login with several accounts) can't serve the watchdog too.
+    const h = await harness([ENV, '--yes'], { manifest: bareOwn, env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } });
+    expect(h.code).toBe(1);
+    expect(h.ran).toEqual([]);
+    expect(h.out).toContain(`watchdog.cloudflare.accountId (${WD}).`);
+    expect(h.out).toContain(`name cloudflare.accountId in envs/${ENV}.json`);
+    // With the API's account named, the advice isn't given (unsetting the shell's is enough).
+    expect((await harness([ENV, '--yes'], { manifest: ownWatchdog, env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } })).out).not.toContain('name cloudflare.accountId in');
+  });
+
+  it('--from check (how the 2026-12-09 run was resumed) names the account on the check', async () => {
+    const h = await harness([ENV, '--yes', '--from', 'check']);
+    expect(h.code).toBe(0);
+    expect(h.ran).toContain(`${ON}corepack pnpm --filter @hana-id/scripts run deploy-check ${ENV} --d1`);
+  });
+});
+
 describe('deploy:env: the order', () => {
   it('runs the manual procedure exactly, in order, with the read-only pre-flight before the first deploy', async () => {
     const h = await harness([ENV, '--yes']);
@@ -223,8 +322,8 @@ describe('deploy:env: the order', () => {
     const seen: Cmd[] = [];
     await harness([ENV, '--yes'], { respond: (c) => (seen.push(c), undefined) });
     const stamps = seen.find((c) => c.argv.includes('@hana-id/stamps'))!;
-    expect(stamps.env).toEqual({ HANA_STAMPS_ENV: ENV, HANA_STAMPS_PUBLISHABLE_KEY: KEY });
-    expect(seen.find((c) => c.argv.includes('@hana-id/demo'))!.env).toEqual({ HANA_DEMO_ENV: ENV });
+    expect(stamps.env).toEqual({ HANA_STAMPS_ENV: ENV, HANA_STAMPS_PUBLISHABLE_KEY: KEY, CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
+    expect(seen.find((c) => c.argv.includes('@hana-id/demo'))!.env).toEqual({ HANA_DEMO_ENV: ENV, CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
     expect(seen.filter((c) => c !== stamps).some((c) => Object.keys(c.env).some((k) => /KEY/u.test(k)))).toBe(false);
   });
 
@@ -245,7 +344,7 @@ describe('deploy:env: a failure', () => {
     const h = await harness([ENV, '--yes'], { respond: (c, s) => (s.includes('@hana-id/console run deploy') ? { code: 1, output: 'boom\n' } : undefined) });
     expect(h.code).toBe(1);
     expect(deploysOf(h.ran)).toEqual(MANUAL.slice(8, 13));
-    expect(h.ran.at(-1)).toBe('corepack pnpm --filter @hana-id/console run deploy');
+    expect(h.ran.at(-1)).toBe(`${ON}corepack pnpm --filter @hana-id/console run deploy`);
     expect(h.out).toContain('FAILED at console: exit 1');
     expect(h.out).toContain('Deployed by this run, on 6576104a9541: files, api, pages, email-issuer.');
     expect(h.out).toContain('May be partly deployed: console. Treat it as deployed when rolling back.');
@@ -360,7 +459,7 @@ describe('deploy:env: a deploy counts only with wrangler\'s "Current Version ID:
     expect(h.code).toBe(1);
     expect(h.out).toContain('FAILED at demo: wrangler did not print "Current Version ID:", so it did not finish (a question answered "no", exit 0)');
     expect(h.out).toContain('May be partly deployed: demo.');
-    expect(h.ran.at(-1)).toBe('HANA_DEMO_ENV=sandbox-dev corepack pnpm --filter @hana-id/demo run deploy');
+    expect(h.ran.at(-1)).toBe(`HANA_DEMO_ENV=sandbox-dev ${ON}corepack pnpm --filter @hana-id/demo run deploy`);
     expect(h.out).not.toMatch(/^OK: /mu);
   });
 
@@ -397,14 +496,14 @@ describe('deploy:env: a deploy counts only with wrangler\'s "Current Version ID:
 
 describe('deploy:env: known refusal texts fail a step whatever its exit status', () => {
   it.each([
-    ['the deploy wrapper', 'corepack pnpm --filter @hana-id/api run deploy', { code: 0, output: 'Deploy refused: hana-id-sandbox-dev lacks 0036_x.sql: this code reads what they create.\n' }, 'FAILED at api: refused: Deploy refused: hana-id-sandbox-dev lacks 0036_x.sql'],
+    ['the deploy wrapper', `${ON}corepack pnpm --filter @hana-id/api run deploy`, { code: 0, output: 'Deploy refused: hana-id-sandbox-dev lacks 0036_x.sql: this code reads what they create.\n' }, 'FAILED at api: refused: Deploy refused: hana-id-sandbox-dev lacks 0036_x.sql'],
     // The gens' own lines (@hana-id/env/gen-report, which every gen prints from: see "the gens print from gen-report").
-    ['a gen placeholder', `corepack pnpm --filter @hana-id/console gen ${ENV}`, { code: 0, output: `wrote apps/console/wrangler.jsonc (env sandbox-dev, worker w${LOCAL_D1_PLACEHOLDER}; served on x)\n` }, 'FAILED at gen-console: gen said: wrote apps/console/wrangler.jsonc'],
-    ['usage capture off', `corepack pnpm --filter @hana-id/api gen ${ENV}`, { code: 0, output: `wrote x\n${usageCaptureLine(null)}\n` }, 'FAILED at gen-api: gen said: usage capture: off'],
-    ['the admin feed off', `corepack pnpm --filter @hana-id/admin gen ${ENV}`, { code: 0, output: `wrote x\n${adminFeedLine(null)}\n` }, 'FAILED at gen-admin: gen said: feed and watcher: off'],
-    ['the admin gen without its line', `corepack pnpm --filter @hana-id/admin gen ${ENV}`, { code: 0, output: 'wrote x\n' }, 'FAILED at gen-admin: the admin gen did not print "feed and watcher: on"'],
-    ['the rehearsal database', `corepack pnpm --filter @hana-id/api gen ${ENV}`, { code: 0, output: `${rehearsalLine(ENV, 'r')}\n${usageCaptureLine('x')}\n` }, 'FAILED at gen-api: gen said: The D1 binding points at the rehearsal database'],
-    ['a check\'s FAIL line', `corepack pnpm --filter @hana-id/scripts run deploy-check ${ENV} --d1`, { code: 0, output: 'FAIL: api: runs 0db0232781b3\n' }, 'FAILED at check: FAIL: api: runs 0db0232781b3'],
+    ['a gen placeholder', `${ON}corepack pnpm --filter @hana-id/console gen ${ENV}`, { code: 0, output: `wrote apps/console/wrangler.jsonc (env sandbox-dev, worker w${LOCAL_D1_PLACEHOLDER}; served on x)\n` }, 'FAILED at gen-console: gen said: wrote apps/console/wrangler.jsonc'],
+    ['usage capture off', `${ON}corepack pnpm --filter @hana-id/api gen ${ENV}`, { code: 0, output: `wrote x\n${usageCaptureLine(null)}\n` }, 'FAILED at gen-api: gen said: usage capture: off'],
+    ['the admin feed off', `${ON}corepack pnpm --filter @hana-id/admin gen ${ENV}`, { code: 0, output: `wrote x\n${adminFeedLine(null)}\n` }, 'FAILED at gen-admin: gen said: feed and watcher: off'],
+    ['the admin gen without its line', `${ON}corepack pnpm --filter @hana-id/admin gen ${ENV}`, { code: 0, output: 'wrote x\n' }, 'FAILED at gen-admin: the admin gen did not print "feed and watcher: on"'],
+    ['the rehearsal database', `${ON}corepack pnpm --filter @hana-id/api gen ${ENV}`, { code: 0, output: `${rehearsalLine(ENV, 'r')}\n${usageCaptureLine('x')}\n` }, 'FAILED at gen-api: gen said: The D1 binding points at the rehearsal database'],
+    ['a check\'s FAIL line', `${ON}corepack pnpm --filter @hana-id/scripts run deploy-check ${ENV} --d1`, { code: 0, output: 'FAIL: api: runs 0db0232781b3\n' }, 'FAILED at check: FAIL: api: runs 0db0232781b3'],
   ])('%s', async (_, at, result, message) => {
     const h = await harness([ENV, '--yes'], { respond: (c, s) => (s === at ? result : undefined) });
     expect(h.code).toBe(1);
@@ -445,7 +544,7 @@ describe('deploy:env: known refusal texts fail a step whatever its exit status',
     const h = await harness([ENV, '--yes'], { manifest: JSON.stringify(m), respond: (c, s) => (s.includes('@hana-id/api gen') ? { code: 0, output: `wrote x\n${usageCaptureLine(null)}\n` } : undefined) });
     expect(h.out).not.toContain('REFUSED');
     expect(h.code).toBe(0);
-    expect(h.ran).toContain(`corepack pnpm --filter @hana-id/api gen ${ENV}`);
+    expect(h.ran).toContain(`${ON}corepack pnpm --filter @hana-id/api gen ${ENV}`);
     expect(h.ran.some((r) => r.includes('usage-migrate'))).toBe(false);
   });
 });
@@ -592,7 +691,7 @@ describe('deploy:env: refusals before anything runs', () => {
 });
 
 describe('deploy:env: the live API must answer the login relay\'s fixed route before the pages (D984, PR 243\'s review)', () => {
-  const PAGES = 'corepack pnpm --filter @hana-id/api run deploy:pages';
+  const PAGES = `${ON}corepack pnpm --filter @hana-id/api run deploy:pages`;
   const URL_ = `${API}/v1/login-relay`;
   const oldApi = () => new Response('{"error":"Not found"}', { status: 404, headers: { 'content-type': 'application/json' } });
 
@@ -603,7 +702,7 @@ describe('deploy:env: the live API must answer the login relay\'s fixed route be
       { url: URL_, method: 'OPTIONS', headers: { origin: VAULT, 'access-control-request-method': 'GET', 'access-control-request-headers': 'x-hana-relay-id, x-hana-relay-key' }, redirect: 'manual' },
     ]);
     const at = h.order.indexOf(`fetch ${URL_}`);
-    expect(h.order[at - 1]).toBe('corepack pnpm --filter @hana-id/api run deploy');
+    expect(h.order[at - 1]).toBe(`${ON}corepack pnpm --filter @hana-id/api run deploy`);
     expect(h.order[at + 1]).toBe(PAGES);
     expect(h.out).toMatch(/^relay-route\s+pass \(the API answers \/v1\/login-relay \(x-hana-relay-id allowed\)\)/mu);
   });
@@ -658,7 +757,7 @@ describe('deploy:env: the live API must answer the login relay\'s fixed route be
       expect(h.fetched).toHaveLength(late + 1);
       expect(h.slept).toEqual([10_000, 20_000].slice(0, late));
       expect(h.out).toMatch(new RegExp(`^relay-route\\s+pass \\(the API answers /v1/login-relay \\(x-hana-relay-id allowed\\) \\(after ${late + 1} tries\\)\\)`, 'mu'));
-      expect(deploysOf(h.ran)).toContain('corepack pnpm --filter @hana-id/api run deploy:pages');
+      expect(deploysOf(h.ran)).toContain(`${ON}corepack pnpm --filter @hana-id/api run deploy:pages`);
     }
   });
 

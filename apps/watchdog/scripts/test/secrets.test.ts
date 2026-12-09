@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { KeyPair } from '@near-js/crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TEST_MANIFEST } from '../gen-wrangler.ts';
-import { addKeyCommand, initSecrets, main, missingSecrets, readWatchdogSecrets, secretFile, secretProblems } from '../secrets.ts';
+import { addKeyCommand, initSecrets, main, missingSecrets, optionalNotSet, readWatchdogSecrets, secretFile, secretProblems } from '../secrets.ts';
 
 const dirs: string[] = [];
 const tmp = (): string => {
@@ -56,7 +56,10 @@ describe('validation', () => {
   });
 
   it('lists what the env still needs, by its paging app', () => {
-    expect(missingSecrets(TEST_MANIFEST, {})).toEqual(['WATCHDOG_KEY', 'WATCHDOG_STATUS_TOKEN', 'SENDGRID_API_KEY', 'SLACK_WEBHOOK_URL', 'NTFY_TOPIC_URL', 'HEARTBEAT_URL']);
+    // The Slack webhook is optional (its channel off without it), as env-secrets and deploy:prepare say.
+    expect(missingSecrets(TEST_MANIFEST, {})).toEqual(['WATCHDOG_KEY', 'WATCHDOG_STATUS_TOKEN', 'SENDGRID_API_KEY', 'NTFY_TOPIC_URL', 'HEARTBEAT_URL']);
+    expect(optionalNotSet({})).toEqual(['SLACK_WEBHOOK_URL (optional: the Slack alert channel is off)']);
+    expect(optionalNotSet({ SLACK_WEBHOOK_URL: 'https://hooks.slack.com/services/T/B/x' })).toEqual([]);
     const pushover = { ...TEST_MANIFEST, watchdog: { ...TEST_MANIFEST.watchdog!, pager: 'pushover' as const } };
     expect(missingSecrets(pushover, { WATCHDOG_KEY: 'x' })).toContain('PUSHOVER_USER');
   });
@@ -84,6 +87,8 @@ describe('main', () => {
     expect(text).toContain('watchdog public key: ed25519:');
     expect(text).toContain('set: WATCHDOG_KEY, WATCHDOG_STATUS_TOKEN');
     expect(text).toContain('missing: SENDGRID_API_KEY');
+    expect(text).not.toMatch(/missing: .*SLACK_WEBHOOK_URL/u);
+    expect(text).toContain('not set: SLACK_WEBHOOK_URL (optional: the Slack alert channel is off)');
     expect(text).not.toContain(saved.WATCHDOG_KEY!.slice(8));
     expect(text).not.toContain(saved.WATCHDOG_STATUS_TOKEN!);
   });

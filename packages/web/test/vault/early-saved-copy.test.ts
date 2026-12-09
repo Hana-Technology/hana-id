@@ -417,6 +417,27 @@ describe('never retried (D992): the next full sign-in shows the copy with the ca
     expect(r.t.launcher.cards).toEqual([]);
   });
 
+  it('the early close switched off (GET /v1/app `earlyClose: false`): no `leave`; the window, which stays, gets the copy’s lines, then the key’s own; no card; the copy is written again', async () => {
+    const { b, sent } = world({ app: { ...ENV_ONLY, earlyClose: false } });
+    const r = await tab(b);
+    await signIn(r);
+    const first = (await (await store(b)).get(keyOf(G))) as SavedLinesRecord;
+    b.timers.advance(1_000);
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    await r.t.waitUntil(() => r.saved.length === 1, 'the saved lines');
+    await sleepReal(30);
+    release();
+    const reply = await pending;
+    expect((reply.result as { addresses: unknown }).addresses).toMatchObject(OWN);
+    expect(await notices(r.t, run)).toEqual([{ t: 'early_found', lines: lines(OWN) }, { t: 'early_confirmed', lines: lines(OWN) }, expect.objectContaining({ t: 'done' })]);
+    expect(r.saved).toEqual(['lines:stellar,evm,near', 'end:key']);
+    expect(r.t.launcher.cards).toEqual([]);
+    await idle(r);
+    expect(sent.filter((x) => EARLY_REPORTS.includes(x.path))).toEqual([]);
+    expect(((await (await store(b)).get(keyOf(G))) as SavedLinesRecord).savedAtMs).toBeGreaterThan(first.savedAtMs);
+  });
+
   it('a session that merely ran out keeps the copy: the sign-in after it shows the lines', async () => {
     const { b } = world();
     const r = await tab(b);
@@ -566,7 +587,8 @@ describe('never retried (D992): released SDKs see nothing new', { retry: 0 }, ()
     expect(withCopy.addresses).toEqual(without.addresses);
     // The first sign-in ends an empty state and the second replaces a session: only what a newer sign-in always adds
     // (the old session's end) may differ, never anything about the copy.
-    const core = (names: string[]) => names.filter((n) => n.startsWith('progress:') || n.startsWith('ui:') || n === 'reply' || n.startsWith('unconfirmed'));
+    // (The ready card hides by a timer after the reply, `ui` with an empty label: it falls on either side of the cut.)
+    const core = (names: string[]) => names.filter((n) => n.startsWith('progress:') || (n.startsWith('ui:') && n !== 'ui:') || n === 'reply' || n.startsWith('unconfirmed'));
     expect(core(withCopy.names)).toEqual(core(without.names));
     expect(withCopy.names.filter((n) => n.startsWith('unconfirmed') || n.startsWith('progress:wallet_'))).toEqual([]);
   });

@@ -1340,6 +1340,7 @@ fn owner_only_calls() -> Vec<(&'static str, Box<dyn Fn(&mut HanaSigner)>)> {
         ("enable_public_registration", Box::new(|c| c.enable_public_registration())),
         ("set_shared_clients", Box::new(|c| c.set_shared_clients(vec![]))),
         ("set_exit_clients", Box::new(|c| c.set_exit_clients(vec![]))),
+        ("set_passkey_origins", Box::new(|c| c.set_passkey_origins(vec![]))),
         ("set_issuer", Box::new(|c| c.set_issuer("evil".into(), vec!["https://evil.example".into()]))),
         ("mark_self_issued", Box::new(|c| c.mark_self_issued("google".into()))),
         ("accept_unrecorded_wallets", Box::new(|c| c.accept_unrecorded_wallets())),

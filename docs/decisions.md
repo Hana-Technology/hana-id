@@ -33144,6 +33144,10 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
   11. **The staff command `instant-signin:check` accepts `state_version` 5 or later** (it required exactly 5, and
       would have failed on every env after this upgrade): `scripts/lib/instant-signin-check.ts`, with a test. The
       upgrade tool reads the version from `governance.rs` and needed no change.
+  12. **`set_passkey_origins` is in the staff tool's list of owner calls** (`OWNER_METHODS` in
+      `scripts/lib/contract.ts`, and the contract's own `owner_only_calls()` test list that it is checked
+      against), so `admin owner:call` can send it; and `pnpm verify` runs the new sandbox tests (`--test passkeys`)
+      with the other short ones.
 - **ADDRESS IMPACT: NONE for any existing wallet.** The path of a token identity is built by the same line from
   the same four values (`{scope_id}#{provider}#{sub}#{key_index}`); the test
   `existing_token_logins_ask_the_mpc_for_exactly_the_paths_they_always_did` was written and committed before any

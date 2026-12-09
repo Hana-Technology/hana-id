@@ -21,7 +21,7 @@ type StepOut = { ok: boolean; ms: number; failed?: string; cwd?: string; flaky?:
 type Result = { result: string; ms: number; start: number; flaky?: string[]; carried?: boolean; startedAt?: string; finishedAt?: string; evidence?: string | null; out?: StepOut };
 type Run = { done: Promise<StepOut>; stop: (o?: { now?: boolean }) => void };
 type FailureRecord = { step: string; title: string; run: string; tests: string[]; log: string | null; evidence: string | null; refuses: string | null };
-type Plan = { mode: string; selection: Selection; jobs: { rust: boolean; web: boolean; evm: boolean }; steps: Step[]; workers: number | null };
+type Plan = { mode: string; selection: Selection; jobs: { rust: boolean; web: boolean; evm: boolean }; steps: Step[]; workers: number | null; testWorkers: number | null };
 type CarriedPart = { fingerprint: string; startedAt: string; finishedAt: string; run: string; flaky: string[] };
 type State = { head: string; tree: string; clean: boolean; dir: string };
 type Mode = 'quick' | 'default' | 'full';
@@ -40,7 +40,7 @@ interface VerifyModule {
   hasForge(): boolean;
   hasAnvil(): boolean;
   hasEvmDeps(root?: string): boolean;
-  plan(o: { mode: Mode; files: string[] | null; pkgs: Pkg[]; reads: Reads; dirty?: boolean; cpus?: number; forge?: boolean; evmDeps?: boolean; anvil?: boolean; portBase?: number | (() => number); sandboxTests?: string[]; load?: number; workers?: number | null }): Plan;
+  plan(o: { mode: Mode; files: string[] | null; pkgs: Pkg[]; reads: Reads; dirty?: boolean; cpus?: number; forge?: boolean; evmDeps?: boolean; anvil?: boolean; portBase?: number | (() => number); sandboxTests?: string[]; load?: number; workers?: number | null; testWorkers?: number | null }): Plan;
   parseArgs(argv: string[]): { mode: Mode; all: boolean; base: string; plan: boolean; json: boolean; files: string[] | null; resume: boolean };
   summaryTable(rows: string[][]): string;
   summaryRows(steps: Step[], results: Map<string, Result>, failed: object | null, wallMs: number): string[][];
@@ -112,6 +112,8 @@ interface VerifyModule {
   loadShare(cpus: number, load: number): number;
   parseWorkers(value: string | undefined): number | null;
   E2E_MIN_WORKERS: number;
+  unitWorkers(cpus: number, load?: number, override?: number | null): number | null;
+  UNIT_MIN_WORKERS: number;
   WORKERS_ENV: string;
   sandboxBinaries(root?: string): string[];
   STACK_PORT_OFFSETS: readonly number[];
@@ -139,6 +141,16 @@ interface HookModule {
 const load = async <T>(file: string): Promise<T> => (await import(pathToFileURL(join(repoRoot, 'scripts', file)).href)) as T;
 const V = await load<VerifyModule>('verify.mjs');
 const H = await load<HookModule>('verify-hook.mjs');
+// Every module a test reads is loaded here, while the file is collected, never inside a test: a module load in a test
+// waits on vitest's main process (it transforms the file), which every worker shares. The only two tests here that
+// loaded a module did, and took 6 ms alone but went past 5 s under `pnpm verify` at load averages of 30 to 180
+// (2026-12-09).
+const PW = (await import(pathToFileURL(join(repoRoot, 'scripts', 'playwright-tests.mjs')).href)) as {
+  attemptRecord(test: unknown, result: unknown, rootDir: string): Record<string, unknown>;
+  default: new () => { onBegin(c: { rootDir: string }): void; onTestEnd(t: unknown, r: unknown): void; onEnd(r: { status: string }): void };
+};
+const ports = (await import(pathToFileURL(join(repoRoot, 'apps/e2e/src/ports.ts')).href)) as { portsFrom(b: number): Record<string, number>; DEFAULT_PORT_BASE: number; BROWSER_BLOCKED_PORTS: ReadonlySet<number> };
+const cp = (await import(pathToFileURL(join(repoRoot, 'apps/e2e/src/checkout-port.ts')).href)) as { checkoutPortBase(root: string, linked?: boolean): number };
 
 const names = (s: Selection) => (s.all ? 'all' : s.names);
 
@@ -633,16 +645,14 @@ describe('.github/workflows/ci.yml: every job has its step, with the same comman
 });
 
 describe("the Playwright stacks' ports (D942)", () => {
-  it("knows the stack's ports, its default base and the browsers' bad ports as apps/e2e does", async () => {
-    const ports = (await import(pathToFileURL(join(repoRoot, 'apps/e2e/src/ports.ts')).href)) as { portsFrom(b: number): Record<string, number>; DEFAULT_PORT_BASE: number; BROWSER_BLOCKED_PORTS: ReadonlySet<number> };
+  it("knows the stack's ports, its default base and the browsers' bad ports as apps/e2e does", () => {
     expect([...V.STACK_PORT_OFFSETS]).toEqual(Object.values(ports.portsFrom(0)).sort((a, b) => a - b));
     expect(V.STACK_SPAN).toBe(51);
     expect(V.DEFAULT_PORT_BASE).toBe(ports.DEFAULT_PORT_BASE);
     expect([...V.BROWSER_BLOCKED_PORTS]).toEqual([...ports.BROWSER_BLOCKED_PORTS]);
   });
 
-  it("picks a checkout's default base as apps/e2e/src/checkout-port.ts does: 4410 in the main checkout, a hashed one in a worktree", async () => {
-    const cp = (await import(pathToFileURL(join(repoRoot, 'apps/e2e/src/checkout-port.ts')).href)) as { checkoutPortBase(root: string, linked?: boolean): number };
+  it("picks a checkout's default base as apps/e2e/src/checkout-port.ts does: 4410 in the main checkout, a hashed one in a worktree", () => {
     const dir = testTempDir('hana-verify-ports-');
     const main = join(dir, 'main');
     mkdirSync(join(main, '.git'), { recursive: true });
@@ -1142,6 +1152,64 @@ describe('Playwright workers: load-aware, or set by HANA_E2E_WORKERS (D985)', ()
   });
 });
 
+describe('unit-test workers: load-aware, or set by HANA_TEST_WORKERS (D985)', () => {
+  const pkgs = V.workspacePackages();
+  const reads = V.scanReads(pkgs);
+  const unitSteps = (p: Plan) => p.steps.filter((s) => s.id === 'unit' || s.id === 'unit-api');
+  const envOf = (p: Plan) => unitSteps(p).map((s) => s.run[0]!.env.HANA_TEST_WORKERS ?? null);
+
+  it('up to half the cores busy: vitest\'s own number, as on an idle machine', () => {
+    for (const load of [0, 4, 8]) expect(V.unitWorkers(16, load)).toBeNull();
+    expect(V.unitWorkers(1, 0)).toBeNull();
+  });
+
+  it('from there to every core busy, fewer workers per package in step (of the cores less one), never under 2', () => {
+    expect(V.unitWorkers(16, 9)).toBe(13);
+    expect(V.unitWorkers(16, 12)).toBe(7);
+    expect(V.unitWorkers(16, 14)).toBe(3);
+    expect(V.unitWorkers(16, 16)).toBe(V.UNIT_MIN_WORKERS);
+    expect(V.unitWorkers(16, 180)).toBe(V.UNIT_MIN_WORKERS);
+    expect(V.unitWorkers(2, 40)).toBe(V.UNIT_MIN_WORKERS);
+    expect(V.UNIT_MIN_WORKERS).toBe(2);
+    // Never more than vitest's own number.
+    for (let load = 0; load <= 40; load++) expect(V.unitWorkers(16, load) ?? 15).toBeLessThanOrEqual(15);
+  });
+
+  it('HANA_TEST_WORKERS sets the number outright; anything but 1 … 64 is refused', () => {
+    expect(V.unitWorkers(16, 180, 6)).toBe(6);
+    expect(V.unitWorkers(16, 0, 1)).toBe(1);
+    expect(R.parseTestWorkers(undefined)).toBeNull();
+    expect(R.parseTestWorkers('')).toBeNull();
+    expect(R.parseTestWorkers('64')).toBe(64);
+    for (const bad of ['0', '-1', '2.5', 'two', ' 3', '65', '03']) expect(() => R.parseTestWorkers(bad), bad).toThrow(/HANA_TEST_WORKERS must be a whole number/u);
+  });
+
+  it('the plan gives the unit steps (only) the number; the same commands otherwise, so the same tests run', () => {
+    const at = (o: { load?: number; testWorkers?: number | null }) => V.plan({ mode: 'full', files: null, pkgs, reads, cpus: 16, forge: true, evmDeps: true, anvil: true, portBase: 4830, load: o.load, testWorkers: o.testWorkers });
+    const idle = at({});
+    expect(envOf(idle)).toEqual([null, null]);
+    expect(idle.testWorkers).toBeNull();
+    const busy = at({ load: 30 });
+    expect(envOf(busy)).toEqual(['2', '2']);
+    expect(busy.testWorkers).toBe(2);
+    expect(envOf(at({ load: 12 }))).toEqual(['7', '7']);
+    expect(envOf(at({ load: 0, testWorkers: 4 }))).toEqual(['4', '4']);
+    // Nothing else changes: every step's commands, arguments and env, but for the workers (Playwright's are load-aware too).
+    const strip = (p: Plan) => p.steps.map((s) => ({ ...s, run: s.run.map((c) => ({ ...c, args: c.args.filter((a) => !a.startsWith('--workers=')), env: Object.fromEntries(Object.entries(c.env).filter(([k]) => k !== 'HANA_TEST_WORKERS')) })) }));
+    expect(strip(at({ load: 12 }))).toEqual(strip(idle));
+    expect(busy.steps.filter((s) => s.id !== 'unit' && s.id !== 'unit-api').every((s) => s.run.every((c) => !('HANA_TEST_WORKERS' in c.env)))).toBe(true);
+    // A pass carries across loads (--resume): the workers are not part of a step's fingerprint.
+    expect(busy.steps.map((s) => V.stepFingerprint(s))).toEqual(idle.steps.map((s) => V.stepFingerprint(s)));
+  });
+
+  it('vitest reads the number only under verify (beside HANA_TEST_RETRY=1), as its maxWorkers', () => {
+    expect(R.verifyRetry({ HANA_TEST_WORKERS: '3' })).toEqual({});
+    expect(R.verifyRetry({ HANA_TEST_RETRY: '1', HANA_TEST_WORKERS: '3' }).maxWorkers).toBe(3);
+    expect(R.verifyRetry({ HANA_TEST_RETRY: '1' })).not.toHaveProperty('maxWorkers');
+    expect(() => R.verifyRetry({ HANA_TEST_RETRY: '1', HANA_TEST_WORKERS: 'many' })).toThrow(/HANA_TEST_WORKERS must be a whole number/u);
+  });
+});
+
 describe('one retry for a failing test (D985)', () => {
   const pkgs = V.workspacePackages();
   const reads = V.scanReads(pkgs);
@@ -1285,24 +1353,20 @@ describe('one retry for a failing test (D985)', () => {
     expect(V.playwrightLogResults('{"kind":"start"}\n')).toEqual({ flaky: [], failed: [], neverRetried: [], attachments: [] });
   });
 
-  it('the attempts reporter names a test as the JSON report does, and writes nothing without its file', async () => {
-    const R = (await import(pathToFileURL(join(repoRoot, 'scripts', 'playwright-tests.mjs')).href)) as {
-      attemptRecord(test: unknown, result: unknown, rootDir: string): Record<string, unknown>;
-      default: new () => { onBegin(c: { rootDir: string }): void; onTestEnd(t: unknown, r: unknown): void; onEnd(r: { status: string }): void };
-    };
+  it('the attempts reporter names a test as the JSON report does, and writes nothing without its file', () => {
     const test = { titlePath: () => ['', 'webkit', 'a.spec.ts', 'never retried (D985)', 'guard'], location: { file: '/e2e/tests/a.spec.ts', line: 9 }, expectedStatus: 'passed', retries: 0 };
     const result = { status: 'failed', retry: 0, attachments: [{ name: 'trace', path: '/r/trace.zip' }, { name: 'stdout', body: 'x' }] };
-    expect(R.attemptRecord(test, result, '/e2e/tests')).toEqual({ kind: 'attempt', test: 'a.spec.ts:9 › never retried (D985) › guard [webkit]', status: 'failed', expected: 'passed', retry: 0, retries: 0, attachments: ['/r/trace.zip'] });
+    expect(PW.attemptRecord(test, result, '/e2e/tests')).toEqual({ kind: 'attempt', test: 'a.spec.ts:9 › never retried (D985) › guard [webkit]', status: 'failed', expected: 'passed', retry: 0, retries: 0, attachments: ['/r/trace.zip'] });
     const path = join(testTempDir('hana-verify-pw-log-'), 't.jsonl');
     vi.stubEnv('HANA_VERIFY_TEST_LOG', path);
-    const rep = new R.default();
+    const rep = new PW.default();
     rep.onBegin({ rootDir: '/e2e/tests' });
     rep.onTestEnd(test, result);
     rep.onEnd({ status: 'failed' });
     vi.unstubAllEnvs();
     expect(V.playwrightLogResults(readFileSync(path, 'utf8'))).toEqual({ flaky: [], failed: ['a.spec.ts:9 › never retried (D985) › guard [webkit]'], neverRetried: ['a.spec.ts:9 › never retried (D985) › guard [webkit]'], attachments: ['/r/trace.zip'] });
     vi.stubEnv('HANA_VERIFY_TEST_LOG', '');
-    new R.default().onTestEnd(test, result);
+    new PW.default().onTestEnd(test, result);
     vi.unstubAllEnvs();
   });
 
@@ -1550,7 +1614,7 @@ process.exit(101);
       } finally {
         vi.unstubAllEnvs();
       }
-      expect(V.inheritedEnv({ HOME: '/h', HANA_TEST_RETRY: '1', HANA_VERIFY_TEST_LOG: '/x', PLAYWRIGHT_JSON_OUTPUT_FILE: '/y' })).toEqual({ HOME: '/h' });
+      expect(V.inheritedEnv({ HOME: '/h', HANA_TEST_RETRY: '1', HANA_VERIFY_TEST_LOG: '/x', PLAYWRIGHT_JSON_OUTPUT_FILE: '/y', HANA_TEST_WORKERS: '3' })).toEqual({ HOME: '/h' });
     });
 
     // A stand-in Playwright: writes the attempts file as scripts/playwright-tests.mjs does, then waits to be stopped.
@@ -1651,7 +1715,8 @@ process.exit(101);
 });
 
 type RetryModule = {
-  verifyRetry(env?: Record<string, string | undefined>): { retry?: number; reporters?: unknown[] };
+  verifyRetry(env?: Record<string, string | undefined>): { retry?: number; reporters?: unknown[]; maxWorkers?: number };
+  parseTestWorkers(value: string | undefined): number | null;
   retryReporter(path: string | null, root?: string): { onTestCaseResult(t: unknown): void; onTestRunEnd(modules: unknown[], unhandled?: unknown[]): void };
 };
 const R = await load<RetryModule>('vitest-retry.mjs');

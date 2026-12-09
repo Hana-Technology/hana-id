@@ -92,7 +92,16 @@ export async function startSandbox(bin: string): Promise<Sandbox> {
 async function startOnce(bin: string): Promise<Sandbox> {
   const home = mkdtempSync(join(tmpdir(), 'hana-meta-sandbox-'));
   const init = spawn(bin, ['--home', home, 'init'], { stdio: 'ignore' });
-  await new Promise<void>((res, rej) => init.on('exit', (code) => (code === 0 ? res() : rej(new Error(`near-sandbox init exited ${code}`)))));
+  try {
+    await new Promise<void>((res, rej) => {
+      init.on('error', rej);
+      init.on('exit', (code) => (code === 0 ? res() : rej(new Error(`near-sandbox init exited ${code}`))));
+    });
+  } catch (e) {
+    // No node to stop: the home is removed here (it was left in the temp folder before).
+    rmSync(home, { recursive: true, force: true });
+    throw e;
+  }
   const rpcPort = await freePort();
   const netPort = await freePort();
   const node: ChildProcess = spawn(bin, ['--home', home, 'run', '--rpc-addr', `127.0.0.1:${rpcPort}`, '--network-addr', `127.0.0.1:${netPort}`], { stdio: 'ignore' });

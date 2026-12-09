@@ -16,7 +16,7 @@ import { startApprovePage } from '../../src/auth/approve-page.ts';
 import { dom } from '../../src/auth/dom.ts';
 import { authPageMetaCsp, connectSources, demoBalanceBuild, previewOrigins } from '../../src/auth/pages.ts';
 import { renderApproval } from '../../src/auth/render-approval.ts';
-import { PREVIEW_TEXT, previewSlot, splitPermissions } from '../../src/auth/preview/render-preview.ts';
+import { FOLD_VARIANT, PREVIEW_TEXT, previewSlot, splitInflows, splitPermissions } from '../../src/auth/preview/render-preview.ts';
 import { PREVIEW_TIMEOUT_MS, RECHECK_AFTER_MS, RECHECK_TIMEOUT_MS, recheckVerdict, windowPreview, windowPreviewSource } from '../../src/auth/preview/window-preview.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, flush, pageText, remoteWindow, resetDom } from './helpers.ts';
@@ -375,7 +375,9 @@ describe('switched on: the slot’s states', () => {
     await flush();
     const card = document.querySelector<HTMLElement>('.preview-card')!;
     const allow = card.querySelector('.group.allow')!;
-    expect(allow.querySelector('h4.group-title')?.textContent).toBe('You allow');
+    // The whole group's count beside its title (the Tech Lead's note on p3-6): tokens and a collection, so "permissions".
+    expect(allow.querySelector('h4.group-title')?.textContent).toBe('You allow 3 permissions');
+    expect(allow.querySelector('h4.group-title .jp-badge.preview-count')?.textContent).toBe('3 permissions');
     // After what leaves (review L3 of PR 270: before what arrives).
     expect(card.querySelector('.group.out')!.compareDocumentPosition(allow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const rows = [...allow.querySelectorAll('.preview-row.allow')];
@@ -447,41 +449,121 @@ describe('switched on: the slot’s states', () => {
     watch(document.querySelector('.request')!);
   });
 
-  it('review L3 of PR 270: allowances on unlisted tokens the user doesn’t have: 1 in view, then a count; every one past them in the folded details; the rest always in view; “You allow” before “You get”', async () => {
-    const junk = Array.from({ length: 6 }, (_, i) => `0x7a3e${(i + 1).toString(16).padStart(36, '0')}`);
-    // The user holds none of the junk tokens (their balances read: 0 before and after), some of UNLISTED_TOKEN.
-    const base = ok([[USDC, -25_000_000n], [UNLISTED_TOKEN, 9n]], 'ok', [
-      ...junk.map((t): PermissionChange => ({ kind: 'erc20_allowance', token: t, spender: SPENDER_LC, before: 0n, after: MAX })),
-      allowUsdc(MAX),
-      { kind: 'erc20_allowance', token: UNLISTED_TOKEN, spender: SPENDER_LC, before: 0n, after: MAX },
-      OPERATOR,
-    ]) as Extract<PreviewRun, { kind: 'ok' }>;
-    const withJunk: PreviewRun = { ...base, deltas: [...base.deltas, ...junk.map((t) => ({ asset: { kind: 'erc20' as const, token: t }, before: 0n, after: 0n }))] };
-    start(PREVIEW_ENV, scripted(withJunk));
+  /** A run giving allowances on `junk` (the user holds none of them: balances read 0 before and after) besides `others`. */
+  const sprayed = (junk: readonly string[], after: (i: number) => bigint, others: PermissionChange[] = [], deltas: [string, bigint][] = [[USDC, -25_000_000n]]): PreviewRun => {
+    const base = ok(deltas, 'ok', [...junk.map((t, i): PermissionChange => ({ kind: 'erc20_allowance', token: t, spender: SPENDER_LC, before: 0n, after: after(i) })), ...others]) as Extract<PreviewRun, { kind: 'ok' }>;
+    return { ...base, deltas: [...base.deltas, ...junk.map((t) => ({ asset: { kind: 'erc20' as const, token: t }, before: 0n, after: 0n }))] };
+  };
+  const junkTokens = (n: number) => Array.from({ length: n }, (_, i) => `0x7a3e${(i + 1).toString(16).padStart(36, '0')}`);
+
+  it('the Tech Lead’s note on p3-6 (V1, the variant shipped): allowances on unlisted tokens the user doesn’t have are one summary row that looks like many, a button that opens their card; the rest always in view; the count beside the title; “You allow” before “You get”', async () => {
+    expect(FOLD_VARIANT).toBe('V1');
+    const junk = junkTokens(6);
+    // The user holds none of the junk tokens, some of UNLISTED_TOKEN.
+    start(PREVIEW_ENV, scripted(sprayed(junk, () => MAX, [allowUsdc(MAX), { kind: 'erc20_allowance', token: UNLISTED_TOKEN, spender: SPENDER_LC, before: 0n, after: MAX }, OPERATOR], [[USDC, -25_000_000n], [UNLISTED_TOKEN, 9n]])));
     send(evmRequest());
     await flush();
     const card = document.querySelector<HTMLElement>('.preview-slot .preview-card')!;
     const groups = [...card.querySelectorAll(':scope > .group')].map((g) => g.querySelector('h4')?.textContent);
-    expect(groups).toEqual(['You send', 'You allow', 'You get']);
+    // The whole group's count: 9 (6 folded, 3 in view), tokens and a collection: "permissions". One arrival: no count.
+    expect(groups).toEqual(['You send', 'You allow 9 permissions', 'You get']);
+    // USDC (listed), UNLISTED_TOKEN (held), the collection: rows with their addresses. No junk row (V1).
     const inView = [...card.querySelectorAll('.preview-row.allow')].map((r) => r.getAttribute('aria-label'));
-    // USDC (listed), UNLISTED_TOKEN (held), the collection; and the first junk allowance.
-    expect(inView).toHaveLength(4);
-    expect(inView).toContain('Estimate: You allow no limit on USDC');
-    expect(inView).toContain('Estimate: You allow all your collectibles');
-    expect(card.querySelector('.group.allow .preview-more-line')?.textContent).toBe('And 5 more for tokens you don’t have, under “More details”.');
-    // The junk allowance in view carries no address rows, only a pointer for screen readers; the others keep theirs.
-    const pointers = [...card.querySelectorAll('.preview-row.allow .preview-pointer')].map((p) => p.textContent);
-    expect(pointers).toEqual([' Its token and who can spend it are under “More details”.']);
+    expect(inView).toEqual(['Estimate: You allow no limit on USDC', 'Estimate: You allow no limit on an unlisted token', 'Estimate: You allow all your collectibles']);
+    expect(card.querySelectorAll('.group.allow .preview-pointer')).toHaveLength(0);
     expect([...card.querySelectorAll('dl.preview-allow-id dt')].map((x) => x.textContent)).toEqual(['Who can spend it', 'Token', 'Who can spend it', 'Collection', 'Who can take them']);
-    // Every junk allowance (the 1 in view too) in the folded details, each with its token and who can spend it.
-    const folded = document.querySelector('details .preview-fold section.preview-more-allowed')!;
+    // The summary row: last in its group, a real button (never a submit), its discs (3, then "+3"), what they are,
+    // the strongest permission among them, "See all 6"; its name for screen readers says the count.
+    const summary = card.querySelector<HTMLButtonElement>('.group.allow > button.preview-summary.allow')!;
+    expect(summary.parentElement?.lastElementChild).toBe(summary);
+    expect(summary.type).toBe('button');
+    expect(summary.getAttribute('aria-label')).toBe('Estimate: You allow no limit on 6 unlisted tokens you don’t have; all listed under “More details”');
+    expect([...summary.querySelectorAll('.tok-stack .tok')].map((t) => t.textContent)).toEqual(['?', '?', '?', '+3']);
+    expect(summary.querySelector('.tok-stack')?.getAttribute('aria-hidden')).toBe('true');
+    expect(summary.querySelector('.name')?.textContent).toBe('6 unlisted tokens');
+    expect(summary.querySelector('.move-sub')?.textContent).toBe('Not on Journear’s list · you don’t have any of them');
+    expect(summary.querySelector('.amt')?.textContent).toBe('No limiton all of them');
+    expect(summary.querySelector('.preview-see-all')?.textContent).toBe('See all 6 ›');
+    // Every junk allowance in the folded details, each with its token and who can spend it.
+    const details = document.querySelector<HTMLDetailsElement>('details.request-details')!;
+    const folded = details.querySelector<HTMLElement>('.preview-fold section.preview-more-allowed')!;
     expect(folded.querySelector('.preview-title')?.textContent).toBe('Test run: allowed on tokens you don’t have');
     expect(folded.querySelector('.preview-tag')?.textContent).toBe('Estimate');
     expect(folded.querySelectorAll('.preview-row.allow')).toHaveLength(6);
     expect(folded.querySelectorAll('dl.preview-allow-id')).toHaveLength(12);
+    // Pressed: the details open, and its card takes the focus. Nothing is answered.
+    expect(details.open).toBe(false);
+    summary.click();
+    expect(details.open).toBe(true);
+    expect(document.activeElement).toBe(folded);
+    expect(results()).toEqual([]);
     // Each junk token's contract written out whole once on the window; the spender too.
     for (const id of [...junk, SPENDER]) expect([...document.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id.toLowerCase()), id).toHaveLength(1);
     watch(document.querySelector('.request')!);
+  });
+
+  it('the summary row’s amount is the strongest true one: no limit on all, on some, the same limit on each, a different limit on each', async () => {
+    const junk = junkTokens(4);
+    const cases: [(i: number) => bigint, string, string][] = [
+      [(i) => (i === 0 ? 5_000n : MAX), 'No limiton some of them', 'Estimate: You allow no limit on some of 4 unlisted tokens you don’t have; all listed under “More details”'],
+      [() => 5_000n, 'up to5,000 units each', 'Estimate: You allow up to 5,000 units each on 4 unlisted tokens you don’t have; all listed under “More details”'],
+      [(i) => BigInt(1_000 * (i + 1)), 'Limiteda different amount on each', 'Estimate: You allow a different limit on each of 4 unlisted tokens you don’t have; all listed under “More details”'],
+    ];
+    for (const [after, amount, name] of cases) {
+      resetDom();
+      start(PREVIEW_ENV, scripted(sprayed(junk, after)));
+      send(evmRequest());
+      await flush();
+      const summary = document.querySelector('.preview-slot button.preview-summary.allow')!;
+      expect(summary.querySelector('.amt')?.textContent).toBe(amount);
+      expect(summary.getAttribute('aria-label')).toBe(name);
+      // Four discs: all of them shown (a "+1" disc would take the same room).
+      expect([...summary.querySelectorAll('.tok-stack .tok')].map((t) => t.textContent)).toEqual(['?', '?', '?', '?']);
+    }
+  });
+
+  it('the count’s noun: “tokens” when each is a different token, “collections” likewise, else “permissions”; one permission has none', async () => {
+    const OTHER = '0x5555555555555555555555555555555555555556';
+    const cases: [PermissionChange[], string][] = [
+      [[allowUsdc(MAX), PERMIT2_UNLISTED], 'You allow 2 tokens'],
+      [[OPERATOR, { ...OPERATOR, collection: OTHER }], 'You allow 2 collections'],
+      [[allowUsdc(MAX), { kind: 'erc20_allowance', token: USDC, spender: UNLISTED_TOKEN, before: 0n, after: MAX }], 'You allow 2 permissions'],
+      [[allowUsdc(MAX)], 'You allow'],
+    ];
+    for (const [perms, title] of cases) {
+      resetDom();
+      start(PREVIEW_ENV, scripted(ok([[USDC, -25_000_000n]], 'ok', perms)));
+      send(evmRequest());
+      await flush();
+      expect(document.querySelector('.preview-slot .group.allow h4')?.textContent).toBe(title);
+    }
+  });
+
+  it('the splits, both variants: two or more foldable allowances fold; V2 keeps one sample row first only when 2 or more are left for the summary row; arrivals likewise past 2, the coin and listed tokens always rows', () => {
+    const perm = (token: string, emptyBalance: boolean, via: 'token' | 'permit2' = 'token') => ({ via, token: { kind: 'unlisted' as const, id: token }, spender: SPENDER_LC, units: null, expiration: null, emptyBalance }) as unknown as Parameters<typeof splitPermissions>[0][number];
+    const [a, b, c] = junkTokens(3).map((t) => perm(t, true));
+    const held = perm(UNLISTED_TOKEN, false);
+    const viaPermit2 = perm(COLLECTION, true, 'permit2');
+    // One foldable: no fold.
+    expect(splitPermissions([held, a!], 0)).toEqual({ inView: [held, a], rest: [], folded: [] });
+    // Two: both in the summary row, also in V2 (a sample would leave one).
+    expect(splitPermissions([held, a!, b!], 0)).toEqual({ inView: [held], rest: [a, b], folded: [a, b] });
+    expect(splitPermissions([held, a!, b!], 1)).toEqual({ inView: [held], rest: [a, b], folded: [a, b] });
+    // Three: V2 keeps the first as a row.
+    expect(splitPermissions([a!, viaPermit2, b!, c!], 1)).toEqual({ inView: [a, viaPermit2], rest: [b, c], folded: [a, b, c] });
+    expect(splitPermissions([a!, viaPermit2, b!, c!], 0)).toEqual({ inView: [viaPermit2], rest: [a, b, c], folded: [a, b, c] });
+    const mv = (kind: 'native' | 'listed' | 'unlisted', n: number, direction: 'in' | 'out' = 'in') => ({ direction, units: BigInt(n), token: kind === 'unlisted' ? { kind, id: `0x${n}` } : { kind, symbol: kind === 'native' ? 'ETH' : 'USDC', id: USDC, decimals: 6 } }) as unknown as Parameters<typeof splitInflows>[0][number];
+    const out = mv('listed', 1, 'out');
+    const [u1, u2, u3, u4] = [2, 3, 4, 5].map((n) => mv('unlisted', n));
+    const coin = mv('native', 6);
+    // Up to 2 arrivals: all rows.
+    expect(splitInflows([out, u1!, u2!], 0)).toEqual({ inView: [out, u1, u2], rest: [] });
+    // Past 2: the coin stays a row (it was among the first 2); V1: every unlisted one in the summary row.
+    expect(splitInflows([out, u1!, u2!, coin, u3!], 0)).toEqual({ inView: [out, coin], rest: [u1, u2, u3] });
+    // V2: one unlisted sample from the first 2 when 2 or more are left.
+    expect(splitInflows([out, u1!, u2!, coin, u3!], 1)).toEqual({ inView: [out, coin, u1], rest: [u2, u3] });
+    expect(splitInflows([out, u1!, u2!, u3!, u4!], 1)).toEqual({ inView: [out, u1], rest: [u2, u3, u4] });
+    expect(splitInflows([out, u1!, coin, u2!], 1)).toEqual({ inView: [out, coin], rest: [u1, u2] });
   });
 
   it('re-check nit of PR 270: an arriving unlisted token that is also the folded allowances’ spender is written out whole once in the folded details (both folded cards share what they wrote)', async () => {
@@ -976,7 +1058,9 @@ describe('the safety rules over every fixture × every outcome', () => {
         const outs = view.rows.filter((m) => m.direction === 'out').length;
         const ins = view.rows.filter((m) => m.direction === 'in').length;
         expect(s.querySelectorAll('.preview-row.out').length, `${name} × ${o}`).toBe(outs);
-        expect(s.querySelectorAll('.preview-row.in').length, `${name} × ${o}`).toBe(Math.min(ins, 2));
+        const split = splitInflows(view.rows);
+        expect(s.querySelectorAll('.preview-row.in').length, `${name} × ${o}`).toBe(split.inView.filter((m) => m.direction === 'in').length);
+        expect(s.querySelectorAll('.preview-row.in').length).toBeLessThanOrEqual(2);
         // Contract rows in view: the unlisted outflows' only.
         const unlistedOut = view.rows.filter((m) => m.direction === 'out' && m.token.kind === 'unlisted').length;
         expect(s.querySelectorAll('dl.preview-token').length, `${name} × ${o}`).toBe(unlistedOut);
@@ -1003,14 +1087,19 @@ describe('the safety rules over every fixture × every outcome', () => {
             const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id.toLowerCase());
             expect(wholes.length, `${name} × ${o}: ${id}`).toBe(1);
           }
-        if (ins > 2) expect(s.querySelector('.preview-more-line')?.textContent).toBe(`And ${ins - 2} more arriving, listed under “More details”.`);
-        else expect(s.querySelector('.preview-more-line')).toBeNull();
+        // Past 2 arrivals: the summary row, the whole count beside the title.
+        const summaryIn = s.querySelector('button.preview-summary.in');
+        if (ins > 2) {
+          expect(summaryIn?.querySelector('.preview-see-all')?.textContent, `${name} × ${o}`).toBe(`See all ${ins} ›`);
+          expect(s.querySelector('.group.in h4 .preview-count')?.textContent).toMatch(new RegExp(`^${ins} (tokens|coins and tokens)$`, 'u'));
+        } else expect(summaryIn).toBeNull();
       }
     // The case the review named: 18 unlisted tokens arriving.
     const { withPreview } = both(decode(), MAX_ROWS, true);
-    expect(withPreview.querySelector('.preview-slot .preview-more-line')?.textContent).toBe('And 16 more arriving, listed under “More details”.');
-    // The listed and coin rows first; the unlisted after.
-    expect([...withPreview.querySelectorAll('.preview-slot .preview-row.in')].map((r) => r.getAttribute('aria-label'))).toEqual(['Estimate: You get 3 units of an unlisted token', 'Estimate: You get 4 units of an unlisted token']);
+    // V1: all 18 unlisted ones in the summary row.
+    expect(withPreview.querySelector('.preview-slot button.preview-summary.in')?.getAttribute('aria-label')).toBe('Estimate: You get 18 unlisted tokens; all listed under “More details”');
+    expect(withPreview.querySelector('.preview-slot .group.in h4')?.textContent).toBe('You get 18 tokens');
+    expect(withPreview.querySelectorAll('.preview-slot .preview-row.in')).toHaveLength(0);
     const more = withPreview.querySelector('details .preview-fold section.preview-card.preview-more');
     expect(more?.getAttribute('data-basis')).toBe('estimate');
     expect(more?.querySelector('.preview-tag')?.textContent).toBe('Estimate');

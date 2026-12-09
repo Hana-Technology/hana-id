@@ -29730,6 +29730,28 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   wrapped, 34 px to spare, and the e2e spec also checks at 403 px wide (a classic 17 px scrollbar, as on Windows),
   after the fonts load. The screen `p3-6` changes (one row fewer; the count says 17): it was in the set approved at
   `9ac8231e`, so it goes back to the Tech Lead. Address impact: none.
+- 2026-12-09, **the Tech Lead on screen `p3-6` (1 row, then "And 17 more …")**, verbatim: "I feel that the text 'And 17
+  more ...' etc doesn't clearly communicate that the user will be approving for more than 1 token, the user may glance
+  pass and think it's just for 1 token, I'm thinking the token / graphical / layout itself should also indicate more
+  visually rather than just text". Asked for (main session's brief): the group's title carries the whole group's count
+  as a small pill whenever "You allow" holds more than one permission; the folded allowances become one summary row
+  that looks like many (overlapping discs, "N unlisted tokens", the strongest permission among them) and is a real
+  button that opens "More details" at their card; the same idea for "You get" when arrivals are folded. Two variants
+  for the Tech Lead to choose from: V1 (count pill and summary row only) and V2 (one sample row before the summary
+  row); V1 built as the default behind one constant. Rules that stand: the window's facts on the first screen (420 and
+  403 px wide), each address written out once (D859), the count in screen-reader names, no reassuring words, the
+  re-check untouched. Address impact: none.
+- 2026-12-09, **built on `feat/evm-preview-p3`** (pending the Tech Lead's choice of variant and ok of the words):
+  `FOLD_VARIANT` in `render-preview.ts`, V1 shipped. Two or more allowances on unlisted tokens the user doesn't have
+  fold (no longer "past 1"); past 2 arrivals, the coin and listed tokens among the first 2 stay rows and the rest
+  fold. The summary row's right side says "No limit" "on all of them" (not a row's "all of it, now or later": with it
+  the name wrapped and the window's fee fell 5 px short of the margin at 403 px; each row in the folded details still
+  says it). Up to 4 discs show each; past that three and "+N". Measured (room under the fee, 420 / 403 px): V1 45 /
+  45 px with 18 allowances, 63 / 63 px with 15 arrivals; V2 1 / −22 px and 19 / 19 px: **V2 breaks the first-screen
+  rule** for the 18 allowances. Recommendation: V1 (the count reads at a glance in the pill and the row; a sample row
+  repeats what the row says and costs the room). Found: with a listed token's and a Permit2 permission in view besides
+  the sprayed ones (p3-7), the fee is off the first screen in either variant, because those rows and their addresses
+  always stay in view: a rule conflict for the Tech Lead, not caused by the fold. Address impact: none.
 
 ### D977. sandbox-dev's `rpcFallback` is dRPC (`near-testnet.drpc.org`), and the API's fallbacks are dRPC then `rpc.testnet.near.org`: every two-provider read waited 3.2 to 3.7 s on the old one; a member's sign-in paid it every time
 - Date 2026-12-08 · Status: **the Tech Lead chose this, 2026-12-08** ("yes if you recommend this", to "Swap

@@ -11,6 +11,9 @@
 //
 //   HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/approval-preview.spec.ts
 //
+// The folded rows' look has two variants (render-preview.ts FOLD_VARIANT, V1 the default). With the constant switched
+// to V2 for a run, set HANA_FOLD_VARIANT=V2 too: the scenes then expect V2's rows (and name its screens "-V2").
+//
 // The guard checks here are timing-dependent: never retried.
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
@@ -23,6 +26,17 @@ test.describe.configure({ retries: 0 });
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const POPUP = { width: 420, height: 680 } as const;
+/** The folded rows' variant the window was built with (render-preview.ts FOLD_VARIANT): V2 keeps one sample row. */
+const V2 = process.env.HANA_FOLD_VARIANT === 'V2';
+const VARIANT = V2 ? 'V2' : 'V1';
+/** The screens that differ between the variants, saved as "<name>-V1.png" or "-V2.png" for the Tech Lead to choose. */
+const VARIANT_SHOTS: Record<string, string> = {
+  'p2-13-many-arriving': 'p2-13-arrivals',
+  'p2-13b-many-arriving-fold-open': 'p2-13b-arrivals-fold-open',
+  'p3-6-many-allowances-folded': 'p3-6',
+  'p3-6b-many-allowances-fold-open': 'p3-6b-fold-open',
+  'p3-7-mixed-allowances': 'p3-7-mixed',
+};
 
 /** The user's account (any address: the window shows it, the providers' answers don't depend on it). */
 const ME = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
@@ -148,8 +162,48 @@ async function shot(popup: Page, name: string): Promise<void> {
   // `-v3`: phase 2's screens after PR 265's re-check (2 inflows in view, arriving tokens' addresses in the folded
   // details), beside the earlier sets; `-v4` for the one PR 270's review reworded (short of funds). Phase 3's (`p3-*`):
   // `-v2`, after PR 270's review; `-v3` for the folded allowances (`p3-6*`), 1 in view after PR 270's failed verify.
-  const suffix = name === 'p2-6-would-fail-funds' ? '-v4' : name.startsWith('p2-') ? '-v3' : name.startsWith('p3-6') ? '-v3' : '-v2';
-  await popup.screenshot({ path: `${SHOTS}/${name}${suffix}.png`, fullPage: true, animations: 'disabled' });
+  const suffix = name === 'p2-6-would-fail-funds' ? '-v4' : name.startsWith('p2-') ? '-v3' : '-v2';
+  const file = VARIANT_SHOTS[name] ? `${VARIANT_SHOTS[name]}-${VARIANT}` : `${name}${suffix}`;
+  await popup.screenshot({ path: `${SHOTS}/${file}.png`, fullPage: true, animations: 'disabled' });
+}
+
+/**
+ * The window's own facts ("Your account", "Network", "Network fee") wholly on the first screen of the 420×680 popup,
+ * scrolled to the top, after the fonts load, also 17 px narrower (a classic scrollbar, as on Windows), with at least a
+ * line's height to spare under the fee (so one more wrapped line anywhere above it still fits).
+ */
+async function firstScreen(popup: Page): Promise<void> {
+  await fontsLoaded(popup);
+  for (const width of [POPUP.width, POPUP.width - 17]) {
+    await popup.setViewportSize({ width, height: POPUP.height });
+    await popup.evaluate(() => window.scrollTo(0, 0));
+    for (const label of ['Your account', 'Network', 'Network fee']) await expect(popup.locator('.request dt:not(details *)', { hasText: new RegExp(`^${label}$`, 'u') }).locator('xpath=following-sibling::dd[1]'), `${label} at ${width} px`).toBeInViewport({ ratio: 1 });
+    const fee = await popup.locator('.request dt:not(details *)', { hasText: /^Network fee$/u }).locator('xpath=following-sibling::dd[1]').boundingBox();
+    expect(POPUP.height - (fee?.y ?? 0) - (fee?.height ?? 0), `room under the fee at ${width} px`).toBeGreaterThanOrEqual(20);
+  }
+  await popup.setViewportSize(POPUP);
+}
+
+/**
+ * A summary row's button (the folded rows): pressed (a click, or Enter from the keyboard), it opens "More details" and
+ * brings its card to the top, focused; no decision button is then under the pointer where it was pressed.
+ */
+async function seeAll(popup: Page, summary: ReturnType<Page['locator']>, cardSelector: string, by: 'click' | 'keyboard'): Promise<void> {
+  await popup.evaluate(() => window.scrollTo(0, 0));
+  const box = await summary.boundingBox();
+  if (!box) throw new Error('no summary row');
+  if (by === 'click') await summary.click();
+  else {
+    await summary.focus();
+    await popup.keyboard.press('Enter');
+  }
+  await expect(popup.locator('details.request-details')).toHaveJSProperty('open', true);
+  await expect(popup.locator('summary.details-toggle')).toHaveText('Hide details');
+  const target = popup.locator(`.preview-fold ${cardSelector}`);
+  await expect(target).toBeFocused();
+  await expect(target).toBeInViewport();
+  const under = await popup.evaluate(([x, y]) => document.elementFromPoint(x as number, y as number)?.closest('button')?.className ?? '', [box.x + box.width / 2, box.y + box.height / 2]);
+  expect(under, 'no decision button under the pointer after the jump').not.toMatch(/\b(primary|secondary)\b/u);
 }
 
 const slot = (popup: Page) => popup.locator('.preview-slot');
@@ -347,16 +401,22 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
       change: { [USDC_BASE_SEPOLIA]: -25_000_000n, ...Object.fromEntries(airdrop.map((t, i) => [t, BigInt(1_000 * (i + 1))])) },
       user: { kind: 'ok', gasUsed: 150_000n, logs: [transferLog(USDC_BASE_SEPOLIA, ME, UNKNOWN, 25_000_000n), ...airdrop.map((t, i) => transferLog(t, UNKNOWN, ME, BigInt(1_000 * (i + 1))))] },
     });
+    // The Tech Lead's note on p3-6 (2026-12-09), for arrivals too: the whole count beside the title, and the folded
+    // ones one summary row that looks like many (V2: one sample row first).
+    const arriving = `${V2 ? '14 more' : '15'} unlisted tokens`;
     await scene('p2-13-many-arriving', same(manyIn), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
       await expect(popup.getByRole('group', { name: 'Estimate: You send 25 USDC' })).toBeVisible();
-      await expect(slot(popup).locator('.preview-row.in')).toHaveCount(2);
+      await expect(card(popup).locator('.group.in h4')).toHaveText('You get 15 tokens');
+      await expect(slot(popup).locator('.preview-row.in')).toHaveCount(V2 ? 1 : 0);
       await expect(slot(popup).locator('dl.preview-token')).toHaveCount(0);
-      await expect(slot(popup).locator('.preview-more-line')).toHaveText('And 13 more arriving, listed under “More details”.');
-      // With the cap reached, the window's facts are on the first screen of the 420×680 popup, scrolled to the top.
-      await popup.evaluate(() => window.scrollTo(0, 0));
-      for (const label of ['Your account', 'Network', 'Network fee']) await expect(popup.locator('.request dt:not(details *)', { hasText: new RegExp(`^${label}$`, 'u') }).locator('xpath=following-sibling::dd[1]'), label).toBeInViewport({ ratio: 1 });
+      const summary = popup.getByRole('button', { name: `Estimate: You get ${arriving}; all listed under “More details”` });
+      await expect(summary.locator('.what')).toHaveText(`${arriving}Not on Journear’s list`);
+      await expect(summary.locator('.preview-summary-end')).toHaveText('See all 15 ›');
+      await expect(summary.locator('.tok')).toHaveCount(4);
+      await expect(summary.locator('.tok.more')).toHaveText(`+${V2 ? 11 : 12}`);
+      await firstScreen(popup);
     });
-    await popup.locator('summary.details-toggle').click();
+    await seeAll(popup, popup.locator('.preview-slot button.preview-summary.in'), 'section.preview-more:not(.preview-more-allowed)', 'click');
     await expect(popup.locator('.preview-fold .preview-more .preview-row.in')).toHaveCount(15);
     await expect(popup.locator('.preview-fold .preview-more dl.preview-token')).toHaveCount(15);
     await shot(popup, 'p2-13b-many-arriving-fold-open');
@@ -374,7 +434,7 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     });
     await scene('p3-1-you-allow', same(allowing), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
       await expect(popup.getByRole('group', { name: 'Estimate: You send 25 USDC' })).toBeVisible();
-      await expect(card(popup).locator('.group.allow h4')).toHaveText('You allow');
+      await expect(card(popup).locator('.group.allow h4')).toHaveText('You allow 2 permissions');
       await expect(popup.getByRole('group', { name: 'Estimate: You allow no limit on USDC' })).toBeVisible();
       await expect(popup.getByRole('group', { name: 'Estimate: You allow all your collectibles' })).toBeVisible();
       await expect(card(popup).locator('dl.preview-allow-id dt')).toHaveText(['Who can spend it', 'Collection', 'Who can take them']);
@@ -415,9 +475,10 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
       await expect(card(popup).locator('.preview-line.would-fail-funds')).toHaveText('This would fail if sent now. Your account doesn’t have enough ETH for it and its fee. It could still go through later, so approve only if you expected this from SwapDemo.');
     });
 
-    // Review L3 of PR 270: allowances sprayed on 18 worthless tokens the user doesn't have (each read: 0 before and
-    // after): 1 in view with no address rows, then a count; all 18 with their addresses in the folded details; the
-    // window's facts stay on the first screen, also with a classic 17 px scrollbar (Windows) narrowing the page.
+    // Review L3 of PR 270 and the Tech Lead's note on it: allowances sprayed on 18 worthless tokens the user doesn't
+    // have (each read: 0 before and after): the count beside the title, one summary row that looks like many (V2: one
+    // sample row first, with no address rows), pressed from the keyboard; all 18 with their addresses in the folded
+    // details; the window's facts stay on the first screen.
     const junk = Array.from({ length: 18 }, (_, i) => `0x7a3f${(i + 1).toString(16).padStart(36, '0')}`);
     const sprayed = baseWorld(BASE_SEPOLIA, {
       change: { [USDC_BASE_SEPOLIA]: -25_000_000n },
@@ -426,21 +487,52 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     });
     await scene('p3-6-many-allowances-folded', same(sprayed), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
       await expect(popup.getByRole('group', { name: 'Estimate: You send 25 USDC' })).toBeVisible();
-      await expect(card(popup).locator('.preview-row.allow')).toHaveCount(1);
-      await expect(card(popup).locator('.group.allow .preview-more-line')).toHaveText('And 17 more for tokens you don’t have, under “More details”.');
-      // The fonts in place before measuring (a line's wrapping depends on them).
-      await fontsLoaded(popup);
-      for (const width of [POPUP.width, POPUP.width - 17]) {
-        await popup.setViewportSize({ width, height: POPUP.height });
-        await popup.evaluate(() => window.scrollTo(0, 0));
-        for (const label of ['Your account', 'Network', 'Network fee']) await expect(popup.locator('.request dt:not(details *)', { hasText: new RegExp(`^${label}$`, 'u') }).locator('xpath=following-sibling::dd[1]'), `${label} at ${width} px`).toBeInViewport({ ratio: 1 });
-      }
-      await popup.setViewportSize(POPUP);
+      await expect(card(popup).locator('.group.allow h4')).toHaveText('You allow 18 tokens');
+      await expect(card(popup).locator('.preview-row.allow')).toHaveCount(V2 ? 1 : 0);
+      const tokens = `${V2 ? '17 more' : '18'} unlisted tokens`;
+      const summary = popup.getByRole('button', { name: `Estimate: You allow no limit on ${tokens} you don’t have; all listed under “More details”` });
+      await expect(summary.locator('.what')).toHaveText(`${tokens}Not on Journear’s list · you don’t have any of them`);
+      await expect(summary.locator('.preview-summary-end')).toHaveText('No limiton all of themSee all 18 ›');
+      await expect(summary.locator('.tok')).toHaveCount(4);
+      await expect(summary.locator('.tok.more')).toHaveText(`+${V2 ? 14 : 15}`);
+      await firstScreen(popup);
     });
-    await popup.locator('summary.details-toggle').click();
+    await seeAll(popup, popup.locator('.preview-slot button.preview-summary.allow'), 'section.preview-more-allowed', 'keyboard');
     await expect(popup.locator('.preview-fold .preview-more-allowed .preview-row.allow')).toHaveCount(18);
     await expect(popup.locator('.preview-fold .preview-more-allowed dl.preview-allow-id')).toHaveCount(36);
     await shot(popup, 'p3-6b-many-allowances-fold-open');
+    await popup.locator('summary.details-toggle').click();
+
+    // The Tech Lead's note, mixed: no limit on USDC (listed), a permission through Permit2 on another token, and 6
+    // sprayed ones: the first two stay rows with their addresses; the 6 are the summary row (V2: one sample first).
+    const permitted = '0x7a3e000000000000000000000000000000000001';
+    const mixed = baseWorld(BASE_SEPOLIA, {
+      change: { [USDC_BASE_SEPOLIA]: -25_000_000n },
+      user: {
+        kind: 'ok',
+        gasUsed: 160_000n,
+        logs: [transferLog(USDC_BASE_SEPOLIA, ME, UNKNOWN, 25_000_000n), approvalLog(USDC_BASE_SEPOLIA, ME, SPENDER, MAX), permit2Log(ME, permitted, UNKNOWN, (1n << 160n) - 1n, 1_900_000_000n, 'permit'), ...junk.slice(0, 6).map((t) => approvalLog(t, ME, SPENDER, MAX))],
+      },
+      perms: new Map([
+        [permKey('allowance', USDC_BASE_SEPOLIA, SPENDER), { before: [0n], after: [MAX] }],
+        [permKey('permit2', permitted, UNKNOWN), { before: [0n, 0n, 0n], after: [(1n << 160n) - 1n, 1_900_000_000n, 1n] }],
+        ...junk.slice(0, 6).map((t): [string, { before: bigint[]; after: bigint[] }] => [permKey('allowance', t, SPENDER), { before: [0n], after: [MAX] }]),
+      ]),
+    });
+    await scene('p3-7-mixed-allowances', same(mixed), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
+      await expect(card(popup).locator('.group.allow h4')).toHaveText('You allow 8 tokens');
+      await expect(popup.getByRole('group', { name: 'Estimate: You allow no limit on USDC' })).toBeVisible();
+      await expect(popup.getByRole('group', { name: 'Estimate: You allow no limit on an unlisted token through a shared permission service (Permit2)' })).toBeVisible();
+      await expect(card(popup).locator('.preview-row.allow')).toHaveCount(V2 ? 3 : 2);
+      const tokens = `${V2 ? '5 more' : '6'} unlisted tokens`;
+      const summary = popup.getByRole('button', { name: `Estimate: You allow no limit on ${tokens} you don’t have; all listed under “More details”` });
+      await expect(summary).toContainText('See all 6');
+      await expect(summary.locator('.tok.more')).toHaveText(`+${V2 ? 2 : 3}`);
+      // Not measured for the first screen: the rows that always stay in view (a listed token's, Permit2's), with their
+      // addresses, already take the window's facts below it, in either variant.
+    });
+    await seeAll(popup, popup.locator('.preview-slot button.preview-summary.allow'), 'section.preview-more-allowed', 'click');
+    await expect(popup.locator('.preview-fold .preview-more-allowed .preview-row.allow')).toHaveCount(6);
     await popup.locator('summary.details-toggle').click();
 
     // Window E: the providers can't run it: one quiet line, no card.

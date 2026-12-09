@@ -934,8 +934,8 @@ section.moves h3.group-title {
    grows the slot: nothing above it moves. The card looks like the exact one but dashed and on the subtle background,
    with its "Estimate" tag, so it can't be taken for it. Its warnings are the system's alerts, inside it, at its top.
    It is set a little tighter than the exact card (rows 4px apart, 8px above and below), so that with the most
-   arriving rows it shows (2 and the "more arriving" line) the window's facts below it stay on the popup's first
-   screen (PR 265's re-check; the e2e spec measures it at 420×680). */
+   arriving rows it shows (the folded ones' summary row) the window's facts below it stay on the popup's first
+   screen (PR 265's re-check; the e2e spec measures it at 420×680 and 403 px wide). */
 div.preview-slot {
   min-width: 0;
   min-height: calc(var(--jp-text-sm) * 1.5);
@@ -996,6 +996,77 @@ section.preview-card h4.group-title {
   letter-spacing: var(--jp-tracking-caps);
   text-transform: uppercase;
   color: var(--jp-fg-muted);
+}
+
+/* A group's whole count beside its title (the Tech Lead's note on p3-6, D976): "You allow · 18 tokens". */
+section.preview-card h4.group-title .preview-count {
+  margin-left: var(--jp-space-1);
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+/* Folded rows as one row that looks like many: their discs overlapping, and the row a button ("See all N ›") that
+   opens the folded details at their card. Same height budget as one row with a two-line sub: the window's facts stay
+   on the first screen (the e2e spec measures it at 420 and 403 px wide). */
+section.preview-card button.preview-summary {
+  width: 100%;
+  margin: 0;
+  padding: var(--jp-space-1) var(--jp-space-2);
+  box-sizing: border-box;
+  border: 1px solid var(--jp-border-strong);
+  border-radius: var(--jp-radius-md);
+  background: var(--jp-surface);
+  color: var(--jp-fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+section.preview-card button.preview-summary:hover {
+  border-color: var(--jp-link);
+}
+
+section.preview-card button.preview-summary:focus-visible {
+  outline: 2px solid var(--jp-focus);
+  outline-offset: 2px;
+}
+
+.preview-summary .tok-stack {
+  display: flex;
+  flex: none;
+}
+
+.preview-summary .tok-stack .tok {
+  width: 28px;
+  height: 28px;
+  background: var(--jp-surface);
+  box-shadow: 0 0 0 2px var(--jp-surface);
+}
+
+/* Fanned: each disc 11 px to the right of the one before, the "+N" on top. */
+.preview-summary .tok-stack .tok + .tok {
+  margin-left: -17px;
+}
+
+.preview-summary .tok-stack .tok.more {
+  font-size: var(--jp-text-xs);
+  background: var(--jp-bg-subtle);
+  border: 1px solid var(--jp-border-strong);
+}
+
+.preview-summary .preview-summary-end {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex: none;
+  text-align: right;
+}
+
+.preview-summary .preview-see-all {
+  font-size: var(--jp-text-xs);
+  font-weight: var(--jp-weight-semibold);
+  color: var(--jp-link);
+  white-space: nowrap;
 }
 
 /* An unlisted token's contract, under its row (outflows in view; every inflow in the fold), and under a "You allow" row

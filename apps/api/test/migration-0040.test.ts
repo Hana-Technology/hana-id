@@ -61,7 +61,7 @@ beforeAll(async () => {
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
   // The one before the last (0041, the alerts piece's, comes after it).
-  expect(at).toBe(migrations.length - 5);
+  expect(at).toBe(migrations.length - 6);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();
   await db.batch(

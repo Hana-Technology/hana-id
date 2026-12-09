@@ -58,6 +58,7 @@ import {
   parseReason,
   instantSigninCheckRecord,
   earlyCloseSet,
+  lateMatchSet,
 } from './lib/admin-instant-signin.ts';
 import { CliError, parseCli, run } from './lib/cli.ts';
 import { scopeRegister } from './lib/admin-scope.ts';
@@ -123,6 +124,10 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
   early-close:off --reason "<why>" [--yes]   the sign-in window stays to the last word again (D990: it closes at the
                chain step by default); early-close:on --reason "<why>" [--yes] back to the default. One audit line each;
                needs migration 0043; shown by instant-signin:status. Dry run without --yes
+  late-match:off --reason "<why>" [--yes]   every Google sign-in of an app with email login waits for the email match
+               again (D995: a returning user whose own wallet both NEAR providers confirm goes ahead by default, the
+               match in the background); late-match:on --reason "<why>" [--yes] back to the default. One audit line
+               each; needs migration 0045; shown by instant-signin:status. Dry run without --yes
   instant-signin:release <scope id | *> --reason "<why>" [--yes]   ends a scope's held reports (D986: its later reports are
                taken as final again; refused while it has disputed records; '*' or instant-signin:on: every hold)
   instant-signin:resolve-disputed <scope id | *> --as withdrawn|restored [--support-id <HANA-XXXX-XXXX> | --release] --reason "<why>" [--yes]   the scope's disputed
@@ -249,6 +254,8 @@ const COMMANDS = [
   'instant-signin:check-record',
   'early-close:on',
   'early-close:off',
+  'late-match:on',
+  'late-match:off',
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -478,6 +485,19 @@ async function main(): Promise<void> {
       const ids = appDeps(m, remote);
       const reason = parseReason(args.str('reason'));
       await earlyCloseSet(m, command === 'early-close:on', { reason, yes: args.flag('yes'), where }, {
+        d1: (statement) => d1Execute(m, statement, { remote }),
+        now: () => Date.now(),
+        log: (line) => console.log(line),
+        actor: ids.actor,
+        newRequestId: ids.ids.request,
+      });
+      return;
+    }
+    case 'late-match:on':
+    case 'late-match:off': {
+      const ids = appDeps(m, remote);
+      const reason = parseReason(args.str('reason'));
+      await lateMatchSet(m, command === 'late-match:on', { reason, yes: args.flag('yes'), where }, {
         d1: (statement) => d1Execute(m, statement, { remote }),
         now: () => Date.now(),
         log: (line) => console.log(line),

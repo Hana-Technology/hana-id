@@ -29,12 +29,46 @@ import {
 
 test('one click on the partner button plus the chooser logs in', async ({ page, google, requests }) => {
   const app = await newApp();
+  // Every NEAR view read, with its time from the click (printed on a failure: a run with more reads than below can be
+  // read back in order).
+  const reads: { m: string; at: number }[] = [];
+  let t0 = Date.now();
+  page.context().on('request', (r) => {
+    if (r.method() === 'POST' && r.url().startsWith(NEAR_RPC)) reads.push({ m: String((r.postDataJSON() as { params?: { method_name?: unknown } } | null)?.params?.method_name), at: Date.now() - t0 });
+  });
+  const names = () => reads.map((r) => r.m);
+  // Instant sign-in's switch is the stack's, for every app: a spec running beside this one may have it on (the
+  // `instant-signin-*` specs turn it on and off). The sign-in's own GET /v1/app (the first after the click) says which
+  // this sign-in ran with; a later read (a spec flipping the switch meanwhile) doesn't change it.
+  const apps: { at: number; instant: boolean }[] = [];
+  page.on('response', (r) => {
+    if (r.request().method() !== 'GET' || !r.url().startsWith(`${API_URL}/v1/app`)) return;
+    const at = Date.now();
+    void r.json().then(
+      (b: { instantSignin?: unknown }) => void apps.push({ at, instant: b.instantSignin === true }),
+      () => undefined,
+    );
+  });
+  let held = 'not yet';
+  const log = () => JSON.stringify({ apps, held, reads });
   expect(await openPartner(page, app)).toBe('ok');
   expect(await status(page)).toBe('logged_out');
 
+  // D990: the window leaves at the chain step. POST /v1/login answers once it has closed, as a real sign-in's seconds
+  // of key derivation would: one path, so the reads are exact. A window that stayed (its banners read failed or took
+  // more than 1.5 s on a loaded machine) closes only after `done`, which needs the answer: then the answer goes after
+  // 5 s, and the last word's own read is expected too.
+  let windowClosed!: () => void;
+  const closed = new Promise<void>((r) => (windowClosed = r));
+  await page.route(LOGIN_ENDPOINT, async (route) => {
+    held = await Promise.race([closed.then(() => 'until the window closed'), new Promise<string>((r) => setTimeout(() => r('5 s cap: the window stayed'), 5_000))]);
+    await route.continue();
+  });
   const popupP = page.waitForEvent('popup');
+  t0 = Date.now();
   await clickAction(page, 'login', 'login');
   const popup = await popupP;
+  popup.on('close', () => windowClosed());
   await chooseAccount(popup);
   const addresses = await okValue<{ stellar: string; evm: string }>(page, 'login');
 
@@ -52,11 +86,24 @@ test('one click on the partner button plus the chooser logs in', async ({ page, 
   expect(requests.count(`${API_URL}/v1/login-relay/`)).toBe(0);
   expect(requests.count(LOGIN_ENDPOINT)).toBe(1);
   expect(requests.count(`${API_URL}/v1/derive`)).toBe(0);
-  // A clean shared-mode login reads NEAR five times: the vault's registry check of its scope (Q7: get_scope) and of the
-  // shared client (D117: get_config), in parallel; the path through `get_identity` (batch 7); and, after the login,
-  // the wallet's sign-in methods twice (`get_account`: for `linkChanged`, and since D865 for the popup's last word,
-  // which every login with the follow-up key now reads). Re-syncs are only for failures.
-  expect(requests.count(NEAR_RPC)).toBe(5);
+  // A clean shared-mode login reads NEAR this way: the vault's registry check of its scope (Q7: get_scope) and of the
+  // shared client (D117: get_config), in parallel; the path through `get_identity` (batch 7); the wallet's sign-in
+  // methods (`get_account`) twice: for the window's `leave` notice (D990, right after the path) and after the login
+  // for `linkChanged`. The window had left, so no last word reads them again (D865). Re-syncs are only for failures.
+  // With the switch on, the early check adds its own two reads: the identity on the second provider and the wallet's
+  // fingerprint records (D980, D982); nothing else changes.
+  const accounts = held.startsWith('until') ? 2 : 3;
+  console.log(`login.spec: /v1/login held ${held}; expecting ${accounts} get_account reads`);
+  await expect.poll(() => names().filter((m) => m === 'get_account').length, { message: log() }).toBe(accounts);
+  await page.waitForTimeout(500);
+  // The first answer after the click; a sign-in that used the page's cached answer: the last one before it.
+  const clickAt = t0;
+  const mine = apps.find((a) => a.at >= clickAt) ?? apps.filter((a) => a.at < clickAt).at(-1);
+  expect(mine, log()).toBeDefined();
+  const early = mine!.instant ? ['get_identity', 'get_wallet_fingerprints'] : [];
+  expect(names().filter((m) => m !== 'get_account').sort(), log()).toEqual(['get_config', 'get_identity', 'get_scope', ...early].sort());
+  expect(names().filter((m) => m === 'get_account').length, log()).toBe(accounts);
+  expect(requests.count(NEAR_RPC), log()).toBe(reads.length);
 });
 
 test('D381: a session key WebCrypto refuses once (WebKit Linux’s Ed25519 OperationError) is asked for again: the popup stays and signs in', async ({ page }) => {

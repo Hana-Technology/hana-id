@@ -1,0 +1,232 @@
+// Instant sign-in step 1 (D990): Journear's card in the partner's page while the wallet loads, after the sign-in
+// window has left. The card is the vault frame's launcher (launcher.ts, the fixed 320×72 px frame every released SDK
+// shows on `ui {launcher: 'show'}`): Journear's origin, so the partner's code can't read what is drawn in it.
+//
+//   window left    → "Loading your wallet…" ("Creating your wallet…" for a first sign-in), no click action; with the
+//                     early check's shortened lines (early-addresses.ts `EarlyCardPort`) drawn under it, each marked
+//                     "Still loading", in compact rows, from the moment the one rule lets them through until the key
+//   20 s later     → "Still loading your wallet. This is taking longer than usual." (with lines: "This is taking
+//                     longer than usual." over the same lines)
+//   success        → "Your wallet is ready" for a few seconds (with the key's own shortened lines when lines showed),
+//                     then hidden; drawn below any intent (an approval's "Review in …" is never hidden by it)
+//   failure        → "Sign-in didn’t finish. Tap to try again." (the page is told "Try signing in again"): a tap (a
+//                     trusted click in the frame) opens a fresh sign-in window from the vault, as "Continue signing
+//                     in" does; it goes after 30 s, at a sign-out or when a session starts (`login()`'s rejection is
+//                     the page's lasting signal). Shown from the moment the vault wrote `leave`, even before the window
+//                     says it left
+//   safety stop    → `wallet_check_failed`: heading "Sign-in stopped", button "Sign in again" (the frame can't grow with
+//                     released SDKs: the line "We stopped it to keep your wallet safe. No money was moved." is in
+//                     `login()`'s error); a tap as above
+//   cancelled      → nothing (the user's or the app's own act: a cancel, a newer sign-in, a sign-out); `session_consumed`
+//                     keeps its own "Continue signing in"
+//
+// SECURITY: the label the page is told (`ui`, `launcher`) is always one of the fixed words below, the same for a first
+// and a returning wallet ("Loading your wallet…"); an address or a shortened one is drawn only in the frame, never in a
+// label. Nothing here opens a window except in the frame's own trusted click (launcher.ts).
+import { EARLY_CHAINS, type EarlyChain, type EarlyLine, shortAddressEnds } from '@hana-id/core';
+import type { EarlyCardPort } from './early-addresses.ts';
+import type { Launcher, LauncherCard, LauncherCardLine, LauncherHandle } from './launcher.ts';
+import type { Timers } from './runtime.ts';
+
+/** The card's words (approved by the Tech Lead on 2026-12-09, D990). */
+export const CARD_TEXT = Object.freeze({
+  loading: 'Loading your wallet…',
+  creating: 'Creating your wallet…',
+  stillLoading: 'Still loading',
+  slow: 'Still loading your wallet. This is taking longer than usual.',
+  /** The slow heading over the shortened lines (the whole sentence and three lines don't fit in 72 px). */
+  slowWithLines: 'This is taking longer than usual.',
+  ready: 'Your wallet is ready',
+  failed: 'Sign-in didn’t finish. Tap to try again.',
+  /** The failure card's label, the words the page is told (partner pages mirror it; the frame draws `failed`). */
+  failedLabel: 'Try signing in again',
+  stopped: 'Sign-in stopped',
+  stoppedLine: 'We stopped it to keep your wallet safe. No money was moved.',
+  stoppedButton: 'Sign in again',
+});
+
+/** The chains' plain names, as the sign-in window shows them (auth/email-page.ts). */
+export const CARD_CHAIN_NAMES: Readonly<Record<EarlyChain, string>> = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR' });
+
+/** After the window left, how long before the card says it is taking longer than usual. */
+export const CARD_SLOW_MS = 20_000;
+/** How long "Your wallet is ready" shows before the card hides. */
+export const CARD_READY_MS = 3_000;
+/** How long a failure card stays when nobody taps it (`login()`'s rejection is the page's lasting signal). */
+export const CARD_FAILED_MS = 30_000;
+/** The mark set when the card first draws shortened lines (piece 8's marks: `hana-early:looked-up` → this). */
+export const CARD_LINES_MARK = 'hana-early:card-lines';
+
+/** What a screen reader hears for one line: "Ethereum-style address starting 0x3623, ending fE72, still loading". */
+export function cardLineSpoken(line: EarlyLine, ready: boolean): string {
+  const { start, end } = shortAddressEnds(line.short);
+  return `${CARD_CHAIN_NAMES[line.chain]} address starting ${start}, ending ${end}, ${ready ? 'ready' : 'still loading'}`;
+}
+
+function cardLines(lines: readonly EarlyLine[], ready: boolean): LauncherCardLine[] {
+  return [...lines]
+    .sort((a, b) => EARLY_CHAINS.indexOf(a.chain) - EARLY_CHAINS.indexOf(b.chain))
+    .map((l) => ({ chain: l.chain, name: CARD_CHAIN_NAMES[l.chain], short: l.short, mark: ready ? null : CARD_TEXT.stillLoading, spoken: cardLineSpoken(l, ready) }));
+}
+
+export interface SigninCardDeps {
+  /** In the frame's trusted click: a fresh sign-in window from the vault. */
+  retry(): void;
+  /** The card drew the early lines it was offered (the early part hears it as `shownInWindow`). */
+  drawn(): void;
+  mark?(name: string): void;
+}
+
+/** One sign-in's card. The vault makes one per sign-in and disposes of the previous one when a new sign-in starts. */
+export class SigninCard {
+  private phase: 'waiting' | 'loading' | 'ended' = 'waiting';
+  private kind: 'found' | 'new' = 'found';
+  /** The vault wrote `leave`: the window may be closing; a failure from here is the card's to show. */
+  private windowReleased = false;
+  private offered: { lines: readonly EarlyLine[]; ready: boolean } | null = null;
+  private slow = false;
+  private slowTimer: unknown = null;
+  private statusSet = false;
+  private readyTimer: unknown = null;
+  private failure: LauncherHandle | null = null;
+  private failureTimer: unknown = null;
+  private marked = false;
+
+  constructor(
+    private readonly launcher: Launcher,
+    private readonly timers: Timers,
+    private readonly deps: SigninCardDeps,
+  ) {}
+
+  /** The early display's side (only shortened lines; never drawn before the window has left). */
+  port(): EarlyCardPort {
+    return {
+      lines: (u) => {
+        this.offered = u && u.lines.length > 0 ? { lines: [...u.lines], ready: u.ready } : null;
+        this.render();
+      },
+    };
+  }
+
+  /** Whether the card is showing the loading wallet (the window has left and the sign-in is still going). */
+  get loading(): boolean {
+    return this.phase === 'loading';
+  }
+
+  /** The vault wrote the `leave` notice: the window may close itself at any moment from now. */
+  released(): void {
+    if (this.phase === 'waiting') this.windowReleased = true;
+  }
+
+  /** The window left (after the vault's `leave` notice) while the sign-in goes on. */
+  left(kind: 'found' | 'new' | null): void {
+    if (this.phase !== 'waiting') return;
+    this.phase = 'loading';
+    this.windowReleased = true;
+    this.kind = kind ?? 'found';
+    this.slowTimer = this.timers.setTimeout(() => {
+      this.slowTimer = null;
+      this.slow = true;
+      this.render();
+    }, CARD_SLOW_MS);
+    this.render();
+  }
+
+  /** The sign-in succeeded (just after `loginProgress: done`). */
+  succeeded(): void {
+    if (this.phase === 'loading') {
+      // The ready words replace the loading words in the same place (below any intent), for CARD_READY_MS.
+      const lines = this.offered?.ready ? cardLines(this.offered.lines, true) : [];
+      this.launcher.status(CARD_TEXT.ready, { state: 'ready', heading: CARD_TEXT.ready, ...(lines.length > 0 ? { lines } : {}) });
+      this.readyTimer = this.timers.setTimeout(() => {
+        this.readyTimer = null;
+        this.clearStatus();
+      }, CARD_READY_MS);
+      this.end(false);
+      return;
+    }
+    this.end(true);
+  }
+
+  /** The sign-in failed with `code` (its error has been answered or is being answered). */
+  failed(code: string): void {
+    const shown = this.phase === 'loading' || (this.phase === 'waiting' && this.windowReleased);
+    if (!shown || code === 'login_cancelled' || code === 'session_consumed') return void this.end(true);
+    const tap = () => {
+      this.clearFailure();
+      this.deps.retry();
+    };
+    this.failure =
+      code === 'wallet_check_failed'
+        ? this.launcher.push(CARD_TEXT.stopped, tap, { state: 'stopped', heading: CARD_TEXT.stopped, button: CARD_TEXT.stoppedButton })
+        : this.launcher.push(CARD_TEXT.failedLabel, tap, { state: 'failed', heading: CARD_TEXT.failed });
+    this.failureTimer = this.timers.setTimeout(() => {
+      this.failureTimer = null;
+      this.clearFailure();
+    }, CARD_FAILED_MS);
+    this.end(true);
+  }
+
+  /** A sign-out, or a session started (another tab, a retry): the failure card has nothing left to say. */
+  clearFailure(): void {
+    if (this.failureTimer !== null) this.timers.clearTimeout(this.failureTimer);
+    this.failureTimer = null;
+    this.failure?.remove();
+    this.failure = null;
+  }
+
+  /** A newer sign-in started, or a sign-out: everything this card shows goes. Idempotent. */
+  dispose(): void {
+    this.end(true);
+    this.clearFailure();
+    if (this.readyTimer !== null) {
+      this.timers.clearTimeout(this.readyTimer);
+      this.readyTimer = null;
+      this.clearStatus();
+    }
+  }
+
+  private clearStatus(): void {
+    if (!this.statusSet) return;
+    this.statusSet = false;
+    this.launcher.status(null);
+  }
+
+  /** `clear`: take the loading words down (not when the ready words have just replaced them). */
+  private end(clear: boolean): void {
+    this.phase = 'ended';
+    if (this.slowTimer !== null) this.timers.clearTimeout(this.slowTimer);
+    this.slowTimer = null;
+    if (clear && this.readyTimer === null) this.clearStatus();
+  }
+
+  private render(): void {
+    if (this.phase !== 'loading') return;
+    this.statusSet = true;
+    const lines = this.offered ? cardLines(this.offered.lines, this.offered.ready) : [];
+    const withLines = lines.length > 0 ? { lines } : {};
+    if (this.slow) {
+      // The page is told the whole sentence; the frame keeps the lines under a shorter heading.
+      this.launcher.status(CARD_TEXT.slow, { state: 'slow', heading: lines.length > 0 ? CARD_TEXT.slowWithLines : CARD_TEXT.slow, ...withLines });
+    } else {
+      const heading = this.kind === 'new' ? CARD_TEXT.creating : CARD_TEXT.loading;
+      // The page is told the same fixed words for a first and a returning wallet; the frame draws the rest.
+      this.launcher.status(CARD_TEXT.loading, { state: this.kind === 'new' ? 'creating' : 'loading', heading, ...withLines });
+    }
+    if (lines.length > 0 && !this.offered?.ready) {
+      try {
+        this.deps.drawn();
+      } catch {
+        // Never touches the card.
+      }
+      if (!this.marked) {
+        this.marked = true;
+        try {
+          this.deps.mark?.(CARD_LINES_MARK);
+        } catch {
+          // A page without the User Timing API: no mark.
+        }
+      }
+    }
+  }
+}

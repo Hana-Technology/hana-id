@@ -7,24 +7,28 @@
 // in two of them, as a bad restore, a compromised API or someone writing to D1 could:
 //
 //   - EVM, in D1 AND on chain (the entry recomputed from the planted address and the row's own salt): the worst case,
-//     a record both NEAR providers verify, so the window shows it and the opted-in page is sent it;
+//     a record both NEAR providers verify, so the card shows it and the opted-in page is sent it;
 //   - Stellar, in D1 only: the record doesn't recompute to what both providers hold, so it is never shown, and the
 //     vault reports it (`fingerprint_record_unverified`).
 //
 // The sign-in under test runs on another browser profile that never held the wallet (all of it recorded: surfaces.ts):
-// the window shows the planted EVM line, the page gets `unconfirmedAddresses`; once the key derives the real address the
-// sign-in stops (`wallet_check_failed`, "Sign-in stopped"), the page gets `unconfirmedAddressesEnd` with `discard`, no
+// Journear's card shows the planted EVM line (D990: the window closed itself at the chain step), the page gets
+// `unconfirmedAddresses`; once the key derives the real address the sign-in stops (`wallet_check_failed`, the card's
+// "Sign-in stopped" and "Sign in again"), the page gets `unconfirmedAddressesEnd` with `discard`, no
 // session is left (on the chain, in the page, after a reload), the EVM record is withdrawn and staff get
 // `fingerprint_mismatch`; the planted addresses are on no surface but the page's two events. The next sign-in shows no
 // line for EVM or Stellar (NEAR's only) and signs in with the wallet's own addresses.
 import type { BrowserContext, Page, Request } from '@playwright/test';
 import { API_URL, AUTH_ORIGIN, GOOGLE_CLIENT_ID, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
-import { chooseAccount, expect, newApp, okValue, openPartner, settled, test } from './fixtures.ts';
+import { LOGIN_ENDPOINT, chooseAccount, closeOf, expect, newApp, okValue, openPartner, settled, test } from './fixtures.ts';
 import { routeApps } from './home-steps.ts';
-import { control, earlyEvents, forge, googleStart, holdLogin, newSub, otherDevice, securityEvents, short, statesOf, writeAndConfirm } from './instant-signin-steps.ts';
+import { card, control, delay, earlyEvents, forge, googleStart, newSub, otherDevice, securityEvents, short, statesOf, writeAndConfirm } from './instant-signin-steps.ts';
 import { type Needle, type Record_, allowEvents, dumpSurfaces, findAddresses, needlesFor, recordSurfaces, watchContext } from './surfaces.ts';
 
-const STOP_TEXT = 'The sign-in stopped to keep your wallet safe. No money was moved. Please sign in again from the app.';
+/** login()'s error (D990: the card shows its heading and button only). */
+const STOP_TEXT = 'Sign-in stopped. We stopped it to keep your wallet safe. No money was moved.';
+/** A real derivation's time, as a fixed delay (never a hold until the early check ended). */
+const DERIVE_MS = 6_000;
 
 /**
  * The planted addresses may be in `data.addresses` of an `unconfirmedAddresses` event on the page's port when it is
@@ -42,7 +46,7 @@ test.describe('never retried (D985)', () => {
   test.describe.configure({ retries: 0 });
   test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium: one browser is enough for the stack’s wiring');
 
-  test('a wrong record: the window’s line and the page’s event, then the stop (wallet_check_failed, discard, no session), the record withdrawn and staff alerted; the next sign-in shows no line for it and signs in normally', async ({ page, google, context }) => {
+  test('a wrong record: the card’s line and the page’s event, then the stop (wallet_check_failed, discard, no session), the record withdrawn and staff alerted; the next sign-in shows no line for it and signs in normally', async ({ page, google, context }) => {
     test.setTimeout(150_000);
     const sub = newSub();
     google.accounts = [{ sub, label: 'WR', email: `e2e-wr-${sub.slice(0, 8)}@mail-e2e.example.com`, emailVerified: true }];
@@ -66,23 +70,24 @@ test.describe('never retried (D985)', () => {
       const pageB = await device.newPage();
       await openPartner(pageB, app, { unconfirmed: true });
 
-      // The stopped sign-in: the planted EVM line in the window and the planted address in the page's event.
-      let hold = await holdLogin(pageB);
+      // The stopped sign-in: the planted EVM line in Journear's card (D990: the window has closed itself at the chain
+      // step) and the planted address in the page's event. /v1/login is delayed by a fixed time, as a derivation takes.
+      let undelay = await delay(pageB, LOGIN_ENDPOINT, DERIVE_MS);
       let popup = await googleStart(pageB, 'stopped');
-      await hold.held;
-      const lines = popup.locator('#early-lines');
-      await expect(lines).toContainText(short('evm', planted.evm), { timeout: 15_000 });
-      await expect(lines).toContainText(short('near', wallet.near));
-      await expect(lines).not.toContainText(short('stellar', planted.stellar));
-      await expect(lines).not.toContainText(short('stellar', wallet.stellar));
+      await closeOf(popup);
+      const lines = card(pageB).locator('.jp-card-line');
+      await expect(card(pageB).locator('.jp-card-line[data-chain="evm"]')).toContainText(short('evm', planted.evm), { timeout: 15_000 });
+      await expect(card(pageB).locator('.jp-card-line[data-chain="near"]')).toContainText(short('near', wallet.near));
+      expect(await lines.evaluateAll((rs) => rs.map((r) => (r as HTMLElement).dataset.chain))).toEqual(['evm', 'near']);
       await expect.poll(async () => (await earlyEvents(pageB)).map((e) => e.name), { timeout: 10_000 }).toEqual(['unconfirmedAddresses']);
       const [start] = await earlyEvents(pageB);
       expect(start!.chains).toEqual({ evm: { address: planted.evm, display: short('evm', planted.evm) }, near: { address: wallet.near, display: short('near', wallet.near) } });
-      await hold.release();
-      await expect(popup.locator('h1')).toHaveText('Sign-in stopped', { timeout: 20_000 });
-      await expect(popup.getByText(STOP_TEXT)).toBeVisible();
+      // The stop: the card's heading and button (the frame can't grow), login()'s error the full words.
+      await expect(card(pageB)).toHaveAttribute('data-card', 'stopped', { timeout: 20_000 });
+      await expect(card(pageB)).toHaveText('Sign-in stoppedSign in again');
       const failed = await settled(pageB, 'stopped');
-      expect(failed).toMatchObject({ state: 'error', code: 'wallet_check_failed' });
+      expect(failed).toMatchObject({ state: 'error', code: 'wallet_check_failed', message: STOP_TEXT });
+      await undelay();
       await expect.poll(async () => (await earlyEvents(pageB)).map((e) => e.outcome ?? e.name)).toEqual(['unconfirmedAddresses', 'discard']);
       expect((await earlyEvents(pageB))[1]!.attempt).toBe(start!.attempt);
       // No key, no session: not on the page, not on chain, not after a reload.
@@ -97,32 +102,30 @@ test.describe('never retried (D985)', () => {
       const mismatch = (await securityEvents(app.appId)).find((e) => e.kind === 'fingerprint_mismatch')!;
       expect(mismatch.detail).toMatchObject({ chain: 'evm', sentToPage: true, shownInWindow: true });
       // The planted addresses: on the page's two events and nowhere else (the failed login(), the page's reads, every
-      // message, storage, IndexedDB, URL and console line of the page, the vault's frame and the window).
+      // message, storage, IndexedDB, URL and console line of the page and the vault's frame, its card's markup among them).
       const reads = await pageB.evaluate(() => JSON.stringify({ addresses: (window as any).e2e.hana.addresses, events: (window as any).e2e.events, results: (window as any).e2e.results, lastLogin: (window as any).e2e.hana.lastLogin }));
-      const stoppedDump = await dumpSurfaces([pageB, popup]);
+      const stoppedDump = await dumpSurfaces([pageB]);
       await seen.settled();
       const stopped = [...stoppedDump, ...seen, { origin: PARTNER_ORIGIN, surface: 'page reads', text: reads }];
       const stoppedEvent = { evm: planted.evm, near: wallet.near };
       expect(findAddresses(onlyTheEvents(stopped, [stoppedEvent]), needles)).toEqual([]);
-      // The stop's End and the page's DOM were in that scan; the window's markup too, with no allowance at all.
-      expect(stopped.some((r) => r.origin === AUTH_ORIGIN && r.surface === 'dom' && r.text.includes('Sign-in stopped'))).toBe(true);
-      if (!popup.isClosed()) await popup.close();
+      // The stop's End and the page's DOM were in that scan; the card's markup too (the vault frame), with no allowance.
+      expect(stopped.some((r) => r.origin === VAULT_ORIGIN && r.surface === 'dom' && r.text.includes('Sign-in stopped'))).toBe(true);
 
       // A reload: still signed out (nothing stored).
       await openPartner(pageB, app, { unconfirmed: true });
       expect(await pageB.evaluate(() => (window as any).e2e.status())).toBe('logged_out');
 
       // The next sign-in: no line for EVM (withdrawn) or Stellar (unverified), NEAR's alone; then the wallet's own.
-      hold = await holdLogin(pageB);
+      undelay = await delay(pageB, LOGIN_ENDPOINT, DERIVE_MS);
       popup = await googleStart(pageB, 'next');
-      await hold.held;
-      await expect(popup.getByRole('heading', { name: 'Loading your wallet' })).toBeVisible({ timeout: 15_000 });
-      await expect(popup.locator('#early-lines')).toContainText(short('near', wallet.near), { timeout: 15_000 });
-      for (const s of [short('evm', planted.evm), short('evm', wallet.evm), short('stellar', planted.stellar), short('stellar', wallet.stellar)]) await expect(popup.locator('#early-lines')).not.toContainText(s);
+      await closeOf(popup);
+      await expect(card(pageB).locator('.jp-card-line[data-chain="near"]')).toContainText(short('near', wallet.near), { timeout: 15_000 });
+      for (const s of [short('evm', planted.evm), short('evm', wallet.evm), short('stellar', planted.stellar), short('stellar', wallet.stellar)]) await expect(card(pageB)).not.toContainText(s);
       await expect.poll(async () => (await earlyEvents(pageB)).map((e) => e.name), { timeout: 10_000 }).toEqual(['unconfirmedAddresses']);
       expect(Object.keys((await earlyEvents(pageB))[0]!.chains!)).toEqual(['near']);
-      await hold.release();
       expect(await okValue(pageB, 'next')).toMatchObject({ stellar: wallet.stellar, evm: wallet.evm });
+      await undelay();
       await expect.poll(async () => (await earlyEvents(pageB)).map((e) => e.outcome ?? e.name)).toEqual(['unconfirmedAddresses', 'confirmed']);
       // Its record answer still names the planted Stellar address on a confirmed row: the vault reports it (piece 4c,
       // the key's own address, sent to no page), so it is withdrawn too.

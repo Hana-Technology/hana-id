@@ -102,6 +102,16 @@ export class Launcher {
     this.render();
   }
 
+  /** Ends the flash on show now if it is `card` (the same object): a newer sign-in's card isn't hidden behind it. */
+  endFlash(card: LauncherCard): void {
+    if (this.flashLabel === null || this.flashCard !== card) return;
+    if (this.flashTimer !== null) this.timers.clearTimeout(this.flashTimer);
+    this.flashLabel = null;
+    this.flashCard = undefined;
+    this.flashTimer = null;
+    this.render();
+  }
+
   /**
    * D990: shows `label` (or `card`) with no click action whenever no flash and no intent shows; null takes it away.
    * The same label again with another card redraws without telling the page again.
@@ -286,6 +296,7 @@ export function domLauncherView(doc: Document): LauncherView {
     hide() {
       onClick = null;
       s.display = 'none';
+      delete button.dataset.card;
     },
   };
 }

@@ -77,6 +77,7 @@ export class SigninCard {
   private statusSet = false;
   private retryIntent: LauncherHandle | null = null;
   private marked = false;
+  private readyCard: LauncherCard | null = null;
 
   constructor(
     private readonly launcher: Launcher,
@@ -114,19 +115,18 @@ export class SigninCard {
 
   /** The sign-in succeeded (just after `loginProgress: done`). */
   succeeded(): void {
-    const was = this.phase;
+    // The next words go up before the loading words come down: the page is never told the card hid in between.
+    if (this.phase === 'loading') {
+      const lines = this.offered?.ready ? cardLines(this.offered.lines, true) : [];
+      this.readyCard = { state: 'ready', heading: CARD_TEXT.ready, ...(lines.length > 0 ? { lines } : {}) };
+      this.launcher.flash(CARD_TEXT.ready, CARD_READY_MS, this.readyCard);
+    }
     this.end();
-    if (was !== 'loading') return;
-    const lines = this.offered?.ready ? cardLines(this.offered.lines, true) : [];
-    this.launcher.flash(CARD_TEXT.ready, CARD_READY_MS, { state: 'ready', heading: CARD_TEXT.ready, ...(lines.length > 0 ? { lines } : {}) });
   }
 
   /** The sign-in failed with `code` (its error has been answered or is being answered). */
   failed(code: string): void {
-    const was = this.phase;
-    this.end();
-    if (was !== 'loading') return;
-    if (code === 'login_cancelled' || code === 'session_consumed') return;
+    if (this.phase !== 'loading' || code === 'login_cancelled' || code === 'session_consumed') return void this.end();
     const tap = () => {
       this.retryIntent?.remove();
       this.retryIntent = null;
@@ -136,6 +136,7 @@ export class SigninCard {
       code === 'wallet_check_failed'
         ? this.launcher.push(CARD_TEXT.stopped, tap, { state: 'stopped', heading: CARD_TEXT.stopped, button: CARD_TEXT.stoppedButton })
         : this.launcher.push(CARD_TEXT.failed, tap, { state: 'failed', heading: CARD_TEXT.failed });
+    this.end();
   }
 
   /** A newer sign-in started (or the vault is done with this one): everything this card shows goes. Idempotent. */
@@ -143,6 +144,9 @@ export class SigninCard {
     this.end();
     this.retryIntent?.remove();
     this.retryIntent = null;
+    // "Your wallet is ready" belongs to this sign-in: a newer one's card shows at once, not after it.
+    if (this.readyCard) this.launcher.endFlash(this.readyCard);
+    this.readyCard = null;
   }
 
   private end(): void {

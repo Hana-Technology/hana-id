@@ -17,7 +17,7 @@ use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey as P256Key};
 
 use super::*;
-use crate::passkeys::{origin_shape_problem, PasskeyConfigView, PasskeyRecord, PasskeyView, PendingPasskeyOrigin, MAX_PASSKEY_ORIGINS, OPENED_RECORD_BYTES};
+use crate::passkeys::{origin_shape_problem, PasskeyConfigView, PasskeyRecord, PasskeyView, PendingPasskeyOrigin, MAX_PASSKEY_ORIGINS, MAX_RSA_PASSKEYS_PAGE, OPENED_RECORD_BYTES};
 use crate::sessions::{passkey_ckd_request_bytes, passkey_create_proof_bytes, MAX_SESSION_MS};
 use crate::tests::webauthn::support::{self as wa, ProofVectors};
 use crate::webauthn::{Form, PasskeyKey, Proof, Refusal, ALG_ES256, ALG_RS256};
@@ -753,6 +753,63 @@ fn a_proof_whose_login_fails_leaves_no_record() {
     let (c, err) = login_now(passkey_setup(), &key.proof(&sess(8).claims(true)), sess(9));
     assert_eq!(err.as_deref(), Some("Token nonce doesn't commit to this session"));
     assert_eq!(record_of(&c, &key), None);
+}
+
+/// Three guards that their callers already cover today, each held on its own so it stays when a caller changes
+/// (the mutation pass of 2026-12-09 found each could be removed with every other test passing).
+#[test]
+fn the_funnels_own_guards_hold_without_their_callers() {
+    use crate::webauthn::Verified;
+    let key = Passkey::es(0);
+    // 1. `verify_session_proof` refuses a passkey proof on a paused contract by itself, before `open_session`'s own
+    //    check is asked.
+    let mut c = passkey_setup();
+    let proof = key.proof(&sess(21).claims(true));
+    ctx(RELAYER, NOW_MS);
+    assert!(c.verify_session_proof(&proof).1.is_some());
+    ctx(ADMIN, NOW_MS);
+    c.pause();
+    ctx(RELAYER, NOW_MS);
+    expect_panic("Paused", || ignore(c.verify_session_proof(&proof)));
+
+    // 2. `record_passkey` writes nothing for a result that is not a registering one, even where no record exists
+    //    (the verifier never returns such a result without a record; this holds if it ever did).
+    let mut c = passkey_setup();
+    let k = key.key();
+    let mut verified = Verified {
+        registering: false,
+        aud: "passkey:s1".into(),
+        sub: key.sub(),
+        nonce: [7; 32],
+        expires_at_ms: NOW_MS + 1,
+        key_id: k.id(),
+        key: k,
+        cred: key.cred,
+        rp_id: RP.into(),
+        origin: ORIGIN.into(),
+        backup_eligible: false,
+        backed_up: false,
+    };
+    ctx(RELAYER, NOW_MS);
+    assert_eq!(c.record_passkey(&verified), 0);
+    assert_eq!(record_of(&c, &key), None);
+    assert_eq!(events_named("passkey_recorded"), Vec::<Value>::new());
+    verified.registering = true;
+    assert_eq!(c.record_passkey(&verified), 143);
+    assert!(record_of(&c, &key).is_some());
+
+    // 3. `get_rsa_passkeys` answers at most 100 a call, whatever `limit` says.
+    let mut c = passkey_setup();
+    let cred = [9u8; 32];
+    for i in 0..(MAX_RSA_PASSKEYS_PAGE + 5) {
+        c.rsa_passkey_list.insert((cred, i), [(i % 251) as u8; 32]);
+    }
+    c.rsa_passkey_counts.insert(cred, MAX_RSA_PASSKEYS_PAGE + 5);
+    assert_eq!(MAX_RSA_PASSKEYS_PAGE, 100);
+    assert_eq!(c.get_rsa_passkeys(hex(&cred), 0, u32::MAX).len(), 100);
+    assert_eq!(c.get_rsa_passkeys(hex(&cred), 0, 101).len(), 100);
+    assert_eq!(c.get_rsa_passkeys(hex(&cred), 0, 99).len(), 99);
+    assert_eq!(c.get_rsa_passkeys(hex(&cred), 100, u32::MAX), (100..105u32).map(|i| hex(&[(i % 251) as u8; 32])).collect::<Vec<_>>());
 }
 
 #[test]

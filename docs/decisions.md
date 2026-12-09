@@ -31780,7 +31780,7 @@ From `next` @ `2833caf6`; docs only, not merged.
   browser"), security.md (same title), operations.md ("Measuring a sign-in in the browser"), `apps/smoke/README.md`,
   integration.md · Relates to D270 and D273 (token_first), D979 (the JWKS prefetch and the modulepreload hints), D984
   (the issuer's preflight lifetime), D263 and Q9 (the two providers), D384 (the build id), D990 (`leave`) · Number
-  note: D991 was the highest on `origin/next` (`67e6271c`) and on PR 270's and 275's branches on 2026-12-09; D992 is
+  note: D991 was the highest on `origin/next` (`df70f57b`) and on PR 270's and 275's branches on 2026-12-09; D992 is
   in use on `feat/instant-signin-saved-copy` (not pushed); D993 is left for `perf/signin-api-cuts`.
 - What was built, what each is expected to save (the design's estimates; none measured on a deployed env yet), and how
   sure:

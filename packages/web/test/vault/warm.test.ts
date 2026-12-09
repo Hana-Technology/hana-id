@@ -6,6 +6,7 @@
 import { type RelayPayload, base64Decode, followSlot, fromUtf8 } from '@hana-id/core';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { WARM_TIMEOUT_MS, issuerApi } from '../../src/vault/issuer.ts';
+import type { HanaEnv } from '../../src/hana-env.ts';
 import { WARM_VIEW } from '../../src/vault/login.ts';
 import {
   ACCESS_TOKEN,
@@ -39,10 +40,10 @@ afterEach(() => {
   }
 });
 
-const TWO = { ...ENV, rpcFallback: RPC_FALLBACK };
-const TWO_EMAIL = { ...EMAIL_ENV, rpcFallback: RPC_FALLBACK };
+const TWO: HanaEnv = { ...ENV, rpcFallback: RPC_FALLBACK };
+const TWO_EMAIL: HanaEnv = { ...EMAIL_ENV, rpcFallback: RPC_FALLBACK };
 
-async function tab(browser: Browser, env = TWO): Promise<Tab> {
+async function tab(browser: Browser, env: HanaEnv = TWO): Promise<Tab> {
   const t = await readyTab(browser, { googleJwk: g.jwk, env });
   tabs.push(t);
   return t;

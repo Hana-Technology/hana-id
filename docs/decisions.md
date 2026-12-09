@@ -31263,11 +31263,7 @@ From `next` @ `2833caf6`; docs only, not merged.
   checks (an event count, a query that must answer no rows): where a migration's section lists them, they are run by
   hand around `deploy:migrate`.
 - **Why secrets stay manual**: D415 (secrets and keys are never automated), and a new secret is a decision about a
-  value a person makes and backs up offline. `deploy:prepare` doesn't say which secrets are missing: the repository
-  has no list of each build's secrets by name only (`env-secrets` works it out by reading the secret files, which these
-  commands never do), so the summary says "not checked" and why. Proposed, not built: a names-only table of each
-  Worker's secrets, held to `env-secrets`' inventory by a test, which `deploy:prepare` could compare with `wrangler
-  secret list` (names only).
+  value a person makes and backs up offline. `deploy:prepare` names them instead (below, "the two follow-ups").
 - **Why the typed confirmation stays**: it is the one point where a person says "this env, now" before something
   changes; with two commands that change things (the databases, then the Workers) it is asked twice, once each, and
   the summary the person read is the plan the command then follows.
@@ -31286,8 +31282,8 @@ From `next` @ `2833caf6`; docs only, not merged.
   answered by the typed env name (`CI=1`). (6) **`deploy:env` is unchanged in what it runs**: without `--dry-run` it
   already prints the whole plan before its question, so the separate dry run is optional and nothing was folded in;
   after a pass it prints the day's `git tag -a <env>-<yyyy-mm-dd> <commit> -m "<env>: …"` and `git push origin …`
-  for the person (it tags nothing); a run whose question reads no answer (no terminal) now says to run it in your own
-  terminal or pass `--yes`.
+  for the person (it tags nothing); a run whose question reads no answer now says to run it in your own terminal or
+  pass `--yes`.
 - **2026-12-09, after PR 264's review** (at `a6f390c1`, "ready after changes"; each with tests): H1, a migration the
   operator never saw could be applied (a file added, or a `git pull`, while the question waited, applied with the
   rest): now the checkout and each database's list are checked just before it, and what was applied is held to the
@@ -31297,6 +31293,17 @@ From `next` @ `2833caf6`; docs only, not merged.
   by itself under CI, the text bookmark line, the comparison's after-0027 verdict), the real runner decodes its output
   once (a character split across chunks), `deploy:migrate` prints `deploy:env`'s notes and contract warning, and the
   watchdog's D1 on its own Cloudflare account is documented (the run stops before any change; by hand there).
+- **2026-12-09, the two follow-ups the review and the coordinator agreed** (a separate commit on the PR, **pending the
+  Tech Lead's yes**; dropping it leaves the rest whole): (a) **secrets by name only**: `workerSecretNames` in
+  `scripts/lib/env-secrets.ts` lists each Worker's secrets for this build (name, required or optional, what an
+  optional one is for) without reading any file, held by a test to `env-secrets`' inventory of an empty `.secrets`
+  folder for five manifests; `deploy:prepare` compares it with each deployed Worker's `wrangler secret list` names and
+  shows `MISSING on the deployed <worker> Worker: <NAME>` (also as a warning before the next command), `optional, not
+  set: api FINGERPRINT_SALT_KEY (needed for: instant sign-in)`, or `not checked: <worker>: …`. Decided: an optional
+  secret not set is shown, not warned about (nothing breaks without it; its feature's section says when to set it);
+  the identity key counts in either slot; a missing secret doesn't stop prepare or remove the record. (b)
+  **`deploy:env` refuses without a terminal and without `--yes`**, after printing its plan (the useful part) and before
+  anything runs; before, the question read no answer and the run stopped. Address impact: none.
 - Rejected: one command for migrations and the deploy together (two typed confirmations, each before its own kind of
   change, were the sketch the Tech Lead approved); uploading secrets from `deploy:migrate` (D415).
 - Address impact: **none.** Nothing here changes a path, a key, the derivation or a contract.

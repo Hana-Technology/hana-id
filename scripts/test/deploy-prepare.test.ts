@@ -12,6 +12,8 @@ import type { Stamp } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
 import type { Cmd, GitRun, RunResult } from '../lib/deploy-env.ts';
 import { showCmd } from '../lib/deploy-env.ts';
+import { workerSecretNames } from '../lib/env-secrets.ts';
+import { loadEnv } from '@hana-id/env';
 import {
   type MigrateDeps,
   type PrepareDeps,
@@ -19,9 +21,9 @@ import {
   PREPARE_MAX_AGE_MS,
   RECORD_FILE,
   RECORD_FORMAT,
-  SECRETS_NOT_CHECKED,
   appsToLookAt,
   bookmarkOf,
+  compareSecrets,
   deployMigrate,
   deployPrepare,
   isIdentical,
@@ -57,6 +59,17 @@ const APP_NAMES = `corepack pnpm --dir apps/api exec wrangler d1 execute ${D1.ap
 const SNAP = `corepack pnpm --filter @hana-id/scripts run ledger-check ${ENV} snapshot --remote`;
 const COMPARE = `corepack pnpm --filter @hana-id/scripts run ledger-check ${ENV} compare --remote --before ${FRESH}`;
 const ALL_LISTS = [LEDGER_LIST, list('api'), list('issuer'), list('console'), list('watchdog')];
+/** sandbox-dev's Workers with secrets, as deploy:prepare reads their names (workerTargets' order). */
+const WORKERS = { api: 'hana-id-api-sandbox-dev', issuer: 'hana-id-email-issuer-sandbox-dev', console: 'hana-id-console-sandbox-dev', admin: 'hana-id-admin-sandbox-dev', watchdog: 'hana-id-watchdog-sandbox-dev' } as const;
+const WORKER_DIRS = { api: 'apps/api', issuer: 'apps/email-issuer', console: 'apps/console', admin: 'apps/admin', watchdog: 'apps/watchdog' } as const;
+const secretList = (w: keyof typeof WORKERS) => `corepack pnpm --dir ${WORKER_DIRS[w]} exec wrangler secret list --name ${WORKERS[w]} --format json`;
+const SECRET_LISTS = (['api', 'issuer', 'console', 'admin', 'watchdog'] as const).map(secretList);
+/** Each Worker's deployed secret names: every required one of this build, no optional one. */
+const deployedSecrets = (): Record<string, string[]> => {
+  const out: Record<string, string[]> = {};
+  for (const x of workerSecretNames(loadEnv(ENV))) if (x.required) (out[x.worker] ??= []).push(x.name);
+  return out;
+};
 
 /** The checkout as git reports it; a test may change it mid-run (a git pull, a new file). */
 interface GitState {
@@ -90,12 +103,15 @@ interface World {
   apps: { id: string; name: string }[];
   /** The file ledger-check says it wrote. */
   snapshotFile: string;
+  /** Each Worker's secret names, as `wrangler secret list` answers (by our Worker id). */
+  secrets: Record<string, string[]>;
 }
 
 const world = (o: Partial<World['pending']> = {}): World => ({
   pending: { ledger: ['0012_relay_fees.sql'], api: ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql'], issuer: [], console: [], watchdog: [], ...o },
   apps: [{ id: 'app_1', name: 'Acme Wallet' }],
   snapshotFile: SNAPSHOT,
+  secrets: deployedSecrets(),
 });
 
 // The outputs below are the shapes the real tools printed on sandbox-dev (2026-12-09; docs/go-live-after-freeze.md).
@@ -143,6 +159,8 @@ function respond(w: World, c: Cmd): RunResult {
     w.pending.ledger = [];
     return { code: 0, output: `${done.map((f) => `applied ${f}`).join('\n')}\n${ENV}: applied ${done.length} migration(s)\n` };
   }
+  const worker = (Object.keys(WORKERS) as (keyof typeof WORKERS)[]).find((k) => s === secretList(k));
+  if (worker) return { code: 0, output: `${JSON.stringify((w.secrets[worker] ?? []).map((name) => ({ name, type: 'secret_text' })), null, 2)}\n` };
   if (s === APP_NAMES) return { code: 0, output: `${JSON.stringify([{ results: w.apps, success: true }])}\n` };
   if (s === SNAP) return { code: 0, output: `${ENV}: ${D1.api} (remote), 2026-12-09T10:00:00.000Z: snapshot written to ${w.snapshotFile}\n  app_changes: 35 rows, max(seq) 35, sha256 ab\n` };
   if (s.startsWith(`corepack pnpm --filter @hana-id/scripts run ledger-check ${ENV} compare`)) return { code: 0, output: compareOutput(IDENTICAL) };
@@ -266,7 +284,7 @@ describe('deploy:prepare: reads only, then one summary', () => {
   it('runs the reads in order: app names, every database\'s list, a bookmark of each D1 that changes, the snapshot', async () => {
     const h = await prepare([ENV]);
     expect(h.code).toBe(0);
-    expect(h.ran).toEqual([APP_NAMES, ...ALL_LISTS, bookmark('api'), SNAP]);
+    expect(h.ran).toEqual([APP_NAMES, ...ALL_LISTS, ...SECRET_LISTS, bookmark('api'), SNAP]);
     expect(changes(h.ran)).toEqual([]);
   });
 
@@ -291,10 +309,13 @@ describe('deploy:prepare: reads only, then one summary', () => {
     expect(summary).toContain(`    ${D1.console}: bookmark ${BOOKMARK2}, at `);
     expect(summary).toContain('usage ledger: Neon keeps its own history');
     expect(summary).toContain('  Ledger snapshot: .secrets/sandbox-dev/ledger-snapshot-20261209T100000000Z.json');
-    expect(summary).toContain(`  Secrets:         ${SECRETS_NOT_CHECKED}`);
+    expect(summary).toContain('  Secrets (names only, from wrangler secret list; no value or secret file is read):');
+    expect(summary).toContain('    optional, not set: api FINGERPRINT_SALT_KEY (needed for: instant sign-in)');
+    expect(summary).toContain('    every secret this build needs is set on the deployed Workers');
+    expect(summary).not.toContain('MISSING');
     expect(summary).toContain('  Record:          .secrets/sandbox-dev/deploy-prepare.json (for deploy:migrate: this commit only, for 30 minutes)');
     expect(summary).toMatch(/Next: apply the 4 database changes above[^\n]*\n {2}corepack pnpm deploy:migrate sandbox-dev\n/u);
-    expect(summary).toContain('then deploy: corepack pnpm deploy:env sandbox-dev');
+    expect(summary).toContain('Then deploy: corepack pnpm deploy:env sandbox-dev');
   });
 
   it('writes the record: env, commit, time, waiting lists per database, bookmarks, snapshot; nothing secret', async () => {
@@ -318,7 +339,7 @@ describe('deploy:prepare: reads only, then one summary', () => {
   it('with nothing waiting: no bookmark, no snapshot, and the next command is deploy:env', async () => {
     const h = await prepare([ENV], { w: world({ ledger: [], api: [] }) });
     expect(h.code).toBe(0);
-    expect(h.ran).toEqual([APP_NAMES, ...ALL_LISTS]);
+    expect(h.ran).toEqual([APP_NAMES, ...ALL_LISTS, ...SECRET_LISTS]);
     expect(h.out).toContain('  Restore points:  none needed: no D1 changes');
     expect(h.out).toContain('  Ledger snapshot: not needed: the API D1 has no change waiting');
     expect(h.out).toMatch(/Next: no database change is waiting\.[^\n]*\n {2}corepack pnpm deploy:env sandbox-dev$/u);
@@ -327,8 +348,34 @@ describe('deploy:prepare: reads only, then one summary', () => {
 
   it('takes the ledger snapshot only when the API D1 changes (the comparison reads the API\'s ledger tables)', async () => {
     const h = await prepare([ENV], { w: world({ api: [], console: ['0008_console_x.sql'] }) });
-    expect(h.ran).toEqual([APP_NAMES, ...ALL_LISTS, bookmark('console')]);
+    expect(h.ran).toEqual([APP_NAMES, ...ALL_LISTS, ...SECRET_LISTS, bookmark('console')]);
     expect(h.written[0]!.value.snapshot).toBeNull();
+  });
+
+  it('names a secret this build needs that a deployed Worker lacks (by name only), and a Worker it could not read', async () => {
+    const w = world();
+    w.secrets.api = w.secrets.api!.filter((n) => n !== 'VAULT_KEK');
+    const h = await prepare([ENV], { w, override: (s) => (s === secretList('watchdog') ? { code: 1, output: 'Authentication error [code: 10000]\n' } : undefined) });
+    expect(h.code).toBe(0);
+    expect(h.out).toContain('    MISSING on the deployed api Worker: VAULT_KEK');
+    expect(h.out).toContain('    not checked: watchdog: its secret names could not be read (exit 1); on its own Cloudflare account?');
+    expect(h.out).toContain("!!! WARNING: this build needs secrets the deployed Workers don't have: api VAULT_KEK.");
+    expect(h.out).toContain('Then add the secrets named MISSING above (env-secrets), then deploy: corepack pnpm deploy:env sandbox-dev');
+    expect(h.out).not.toContain('every secret this build needs is set');
+    // The record is still written: secrets are added by hand between deploy:migrate and deploy:env.
+    expect(h.written).toHaveLength(1);
+  });
+
+  it('compareSecrets: the standby slot counts for the identity key; a KMS-only name is never asked for', () => {
+    const f = compareSecrets(
+      [
+        { worker: 'api', name: 'IDENTITY_SIGNING_KEY', required: true, alsoAs: 'IDENTITY_SIGNING_KEY_STANDBY' },
+        { worker: 'issuer', name: 'ISSUER_SIGNING_KEY', required: false, neverOnWorker: true },
+        { worker: 'api', name: 'FINGERPRINT_SALT_KEY', required: false, neededFor: 'instant sign-in' },
+      ],
+      new Map([['api', ['IDENTITY_SIGNING_KEY_STANDBY']], ['issuer', []]]),
+    );
+    expect(f).toEqual({ missing: [], optional: ['api FINGERPRINT_SALT_KEY (needed for: instant sign-in)'], unread: [] });
   });
 
   it('carries deploy:env\'s contract warning and its note on migration files changed since the last deploy tag', async () => {

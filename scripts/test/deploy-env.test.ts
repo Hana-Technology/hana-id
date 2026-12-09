@@ -150,7 +150,7 @@ interface Harness {
   terminal: string[];
 }
 
-async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response> } = {}): Promise<Harness> {
+async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response> } = {}): Promise<Harness> {
   const ran: string[] = [];
   const fetched: Fetched[] = [];
   const slept: number[] = [];
@@ -185,6 +185,7 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
       asked.push(q);
       return o.answer ?? ENV;
     },
+    interactive: () => o.interactive ?? true,
     log: (l) => lines.push(l),
     logDir: () => logDir,
     now: () => (t += 1000),
@@ -801,6 +802,15 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
     expect(none.code).toBe(1);
     expect(none.ran).toEqual([]);
     expect(none.out).toContain('Stopped: nothing was run. No answer was read: run it in your own terminal, or pass --yes.');
+    // No terminal and no --yes: refused after the plan, before anything runs, without asking (D989).
+    const noTty = await harness([ENV], { interactive: false });
+    expect(noTty.code).toBe(1);
+    expect(noTty.ran).toEqual([]);
+    expect(noTty.asked).toEqual([]);
+    expect(noTty.out).toContain('Steps (in order;');
+    expect(noTty.out).toContain('REFUSED: there is no terminal to ask on, and this asks you to type sandbox-dev before it deploys: run it in your own terminal, or pass --yes.\nNothing was run.');
+    expect((await harness([ENV, '--yes'], { interactive: false })).code).toBe(0);
+    expect((await harness([ENV, '--dry-run'], { interactive: false })).code).toBe(0);
     const yes = await harness([ENV], { answer: ' sandbox-dev ' });
     expect(yes.code).toBe(0);
     expect(yes.ran.length).toBeGreaterThan(20);

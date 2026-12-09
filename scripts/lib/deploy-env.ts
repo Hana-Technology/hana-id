@@ -560,6 +560,8 @@ export interface DeployEnvDeps {
   run?: (c: Cmd, logPath: string, o: RunOptions) => Promise<RunResult>;
   /** Asks the one question; returns the answer. */
   ask?: (question: string) => Promise<string>;
+  /** Whether there is a terminal to ask on (stdin is a TTY); without one and without --yes the run is refused (D989). */
+  interactive?: () => boolean;
   log?: (line: string) => void;
   /** The log folder (made on first use). */
   logDir?: () => string;
@@ -768,6 +770,12 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   if (dryRun) {
     log('\nDry run: nothing was run. Migrations, contract deploys and secret uploads are never run by this script.');
     return 0;
+  }
+  if (!args.flag('yes') && !(deps.interactive ?? (() => process.stdin.isTTY === true))()) {
+    // After the plan (the useful part), before anything runs: the question can't be asked here (D989).
+    log(`\nREFUSED: there is no terminal to ask on, and this asks you to type ${env} before it deploys: run it in your own terminal, or pass --yes.`);
+    log('Nothing was run.');
+    return 1;
   }
   if (!args.flag('yes')) {
     const answer = (await (deps.ask ?? askOnTerminal)(`\nThis deploys ${build} to ${env}. Type the env name (${env}) to go on: `)).trim();

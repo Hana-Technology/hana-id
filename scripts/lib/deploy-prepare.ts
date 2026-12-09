@@ -5,7 +5,8 @@
 //                          `verify --full` pass), then the app names the naming rule hides, every database's waiting
 //                          migrations (the Neon usage ledger, the API's, the email issuer's, the console's and the
 //                          watchdog's D1), a Time Travel bookmark of each D1 that has some, and the ledger snapshot
-//                          (`ledger-check <env> snapshot --remote`) when the API's D1 has some. One summary, a small
+//                          (`ledger-check <env> snapshot --remote`) when the API's D1 has some; each Worker's secret
+//                          NAMES (`wrangler secret list`) against this build's (env-secrets' workerSecretNames). One summary, a small
 //                          record in .secrets/<env>/deploy-prepare.json (0600, no secret in it) and the next command.
 //   deploy:migrate <env>   applies what the record lists, and only that: refused without a record of this env and this
 //                          commit, made within PREPARE_MAX_AGE_MS, whose waiting list is still exactly what the
@@ -28,8 +29,9 @@ import { WRANGLER_ENV_REFUSED } from '@hana-id/env/local-build';
 import { type Stamp, gitIn } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
 import { parseD1Json } from './d1.ts';
-import { GROUPS, d1Targets, pendingMigrations } from './deploy-check.ts';
+import { GROUPS, d1Targets, pendingMigrations, secretNamesOf } from './deploy-check.ts';
 import { type Cmd, type GitRun, NOTED_VARIABLES, type RunResult, askOnTerminal, defaultManifestText, defaultReadStamp, judgeD1List, judgeLedgerList, preflight, showCmd, signalStatus, verifyLines } from './deploy-env.ts';
+import { type SecretName, type WorkerTarget, workerSecretNames, workerTargets } from './env-secrets.ts';
 import { readSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
 
 export const DEPLOY_PREPARE_USAGE = `Usage: pnpm deploy:prepare <env>
@@ -56,10 +58,6 @@ export const PREPARE_MAX_AGE_MS = 30 * 60_000;
 export const CLOCK_SKEW_MS = 2 * 60_000;
 export const RECORD_FILE = 'deploy-prepare.json';
 export const RECORD_FORMAT = 'hana-id/deploy-prepare/v1';
-
-/** Why the secrets aren't checked (D989): there is no names-only list of what a build needs. */
-export const SECRETS_NOT_CHECKED =
-  "not checked. The repository has no list, by name only, of the secrets each build's Workers need: env-secrets works it out by reading the secret files themselves, which this command never does. If this release adds a secret, its section in docs/operations.md names it; add it with env-secrets after deploy:migrate and before deploy:env.";
 
 /** One database whose migrations deploy:migrate applies, in the order it applies them. */
 export interface DbEntry {
@@ -201,6 +199,35 @@ export function appsToLookAt(rows: readonly { id?: unknown; name?: unknown }[]):
   return out;
 }
 
+// ---- secrets, by name only (D989 follow-up) ----
+
+/** `wrangler secret list --name <worker> --format json` from the Worker's folder (its generated config's account): names only. */
+export const secretListCmd = (t: WorkerTarget): Cmd => wrangler(t.dir, 'secret', 'list', '--name', t.workerName, '--format', 'json');
+
+export interface SecretFindings {
+  /** Required by this build, not on the deployed Worker: "<worker> <NAME>". */
+  missing: { worker: string; name: string }[];
+  /** Optional and not set: "<worker> <NAME> (needed for: …)". */
+  optional: string[];
+  /** Workers whose names could not be read, with why. */
+  unread: string[];
+}
+
+/** This build's secret names (`workerSecretNames`) against each deployed Worker's (`wrangler secret list`). */
+export function compareSecrets(table: readonly SecretName[], deployed: ReadonlyMap<string, readonly string[] | { why: string }>): SecretFindings {
+  const out: SecretFindings = { missing: [], optional: [], unread: [] };
+  for (const [worker, names] of deployed) if (!Array.isArray(names)) out.unread.push(`${worker}: ${(names as { why: string }).why}`);
+  for (const s of table) {
+    if (s.neverOnWorker) continue;
+    const names = deployed.get(s.worker);
+    if (!Array.isArray(names)) continue;
+    if (names.includes(s.name) || (s.alsoAs !== undefined && names.includes(s.alsoAs))) continue;
+    if (s.required) out.missing.push({ worker: s.worker, name: s.name });
+    else out.optional.push(`${s.worker} ${s.name} (needed for: ${s.neededFor ?? 'an optional feature'})`);
+  }
+  return out;
+}
+
 /** A path as shown: relative to the repository root when inside it. */
 const rel = (p: string): string => (p.startsWith(`${repoRoot}/`) ? p.slice(repoRoot.length + 1) : p);
 
@@ -286,6 +313,16 @@ export async function deployPrepare(argv: readonly string[], deps: PrepareDeps =
     } else e.pending = p.pending;
   }
 
+  // c. Secrets, by name only: this build's table against each deployed Worker's names (never a value or a file).
+  const table = workerSecretNames(m);
+  const deployed = new Map<string, string[] | { why: string }>();
+  for (const t of workerTargets(m).filter((x) => table.some((s) => s.worker === x.id))) {
+    const r = await step(`secret names: ${t.id} Worker (${t.workerName})`, secretListCmd(t));
+    const names = r.code === 0 ? secretNamesOf(r.output) : null;
+    deployed.set(t.id, names ?? { why: `its secret names could not be read (exit ${r.code})${t.id === 'watchdog' ? '; on its own Cloudflare account?' : ''}` });
+  }
+  const secrets = compareSecrets(table, deployed);
+
   // d. A restore point of each D1 that will change.
   const restorePoints: RestorePoint[] = [];
   for (const e of dbs.filter((x) => x.db && x.pending.length)) {
@@ -324,7 +361,14 @@ export async function deployPrepare(argv: readonly string[], deps: PrepareDeps =
   } else say(`  Restore points:  ${waiting.some((e) => e.db) ? 'NOT READ' : 'none needed: no D1 changes'}`);
   if (waiting.some((e) => e.key === 'ledger')) say('    usage ledger: Neon keeps its own history (point-in-time restore; docs/operations.md "Usage ledger")');
   say(`  Ledger snapshot: ${snapshot ? rel(snapshot) : api?.pending.length ? 'FAILED' : 'not needed: the API D1 has no change waiting'}`);
-  say(`  Secrets:         ${SECRETS_NOT_CHECKED}`);
+  say('  Secrets (names only, from wrangler secret list; no value or secret file is read):');
+  for (const x of secrets.missing) say(`    MISSING on the deployed ${x.worker} Worker: ${x.name}`);
+  for (const x of secrets.optional) say(`    optional, not set: ${x}`);
+  for (const x of secrets.unread) say(`    not checked: ${x}`);
+  if (!secrets.missing.length && !secrets.unread.length) say('    every secret this build needs is set on the deployed Workers');
+  const secretWarning = () => {
+    if (secrets.missing.length) say(`\n!!! WARNING: this build needs secrets the deployed Workers don't have: ${secrets.missing.map((x) => `${x.worker} ${x.name}`).join(', ')}. Add each before deploy:env (its section in docs/operations.md says how it is made): corepack pnpm --filter @hana-id/scripts run env-secrets ${env} --worker <worker> --secret <NAME> --yes`);
+  };
   for (const n of pre.notes) say(`  Note:            ${n}`);
   const warnings = () => {
     for (const w of pre.warnings) say(`\n!!! WARNING: ${w}`);
@@ -332,6 +376,7 @@ export async function deployPrepare(argv: readonly string[], deps: PrepareDeps =
 
   if (failures.length) {
     warnings();
+    secretWarning();
     say();
     for (const f of failures) say(`FAILED: ${f}`);
     say('\nNo record was written, so deploy:migrate will refuse. Nothing was changed. Fix the above, then run this again:');
@@ -345,13 +390,15 @@ export async function deployPrepare(argv: readonly string[], deps: PrepareDeps =
   (deps.writeRecord ?? writeSecretJson)(file, record);
   say(`  Record:          ${rel(file)} (for deploy:migrate: this commit only, for ${PREPARE_MAX_AGE_MS / 60_000} minutes)`);
   warnings();
+  secretWarning();
   say();
+  const secretStep = secrets.missing.length ? 'add the secrets named MISSING above (env-secrets)' : secrets.unread.length ? 'add any secret this release needs (some Workers were not checked)' : '';
   if (waiting.length) {
     say(`Next: apply the ${count} database change${count === 1 ? '' : 's'} above (it shows them again and asks you to type ${env}):`);
     say(`  corepack pnpm deploy:migrate ${env}`);
-    say(`Then add any new secret this release needs, then deploy: corepack pnpm deploy:env ${env}`);
+    say(`Then ${secretStep ? `${secretStep}, then ` : ''}deploy: corepack pnpm deploy:env ${env}`);
   } else {
-    say('Next: no database change is waiting. Add any new secret this release needs, then deploy:');
+    say(`Next: no database change is waiting. ${secretStep ? `${secretStep[0]!.toUpperCase()}${secretStep.slice(1)}, then deploy:` : 'Deploy:'}`);
     say(`  corepack pnpm deploy:env ${env}`);
   }
   for (const l of out) log(l);
@@ -606,7 +653,7 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
   log('');
   log(`OK: ${changed.join('; ')}${api ? '; the ledger check reads identical' : ''}.`);
   if (points.length) log(`Restore points taken before the change: ${points.map((p) => `${p.db} ${p.bookmark}`).join(', ')}.`);
-  log(`Next: add any new secret this release needs, then deploy: corepack pnpm deploy:env ${env}`);
+  log(`Next: add any secret deploy:prepare named MISSING, then deploy: corepack pnpm deploy:env ${env}`);
   return 0;
 }
 

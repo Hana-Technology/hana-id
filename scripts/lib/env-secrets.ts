@@ -335,6 +335,70 @@ export function secretInventory(m: Manifest, root: string = repoRoot, only?: Wor
   return out;
 }
 
+/** One secret a Worker of this build needs or can use, by name only (`workerSecretNames`, D989). */
+export interface SecretName {
+  worker: WorkerId;
+  name: string;
+  required: boolean;
+  /** Another name that counts as this one on the Worker (the identity key's standby slot, D177). */
+  alsoAs?: string;
+  /** For an optional secret: what it is needed for, as `deploy:prepare` shows it. */
+  neededFor?: string;
+  /** A name the inventory lists but no Worker ever holds (a KMS signer's key). */
+  neverOnWorker?: true;
+}
+
+/**
+ * Every secret each Worker of this build needs (or can use), by name only: what `secretInventory` lists for an env with
+ * an empty .secrets folder, without reading any file (D989; `scripts/test/env-secrets.test.ts` holds the two together
+ * for several manifests). `deploy:prepare` compares it with `wrangler secret list` (names only). A secret that exists
+ * only during a rotation (VAULT_KEK_PREVIOUS) is not listed.
+ */
+export function workerSecretNames(m: Manifest): SecretName[] {
+  const out: SecretName[] = [];
+  const req = (worker: WorkerId, name: string, extra: Partial<SecretName> = {}) => out.push({ worker, name, required: true, ...extra });
+  const opt = (worker: WorkerId, name: string, neededFor: string, extra: Partial<SecretName> = {}) => out.push({ worker, name, required: false, neededFor, ...extra });
+  req('api', 'RELAYER_KEYS');
+  opt('api', 'COINGECKO_API_KEY', 'the mainnet demo\'s prices from a CoinGecko key (else its public API)');
+  req('api', 'OWNER_RELAYER_KEYS');
+  opt('api', 'HOME_RELAYER_KEYS', 'Passport Home sign-in');
+  if (m.near?.relay) opt('api', 'NEAR_RELAY_KEYS', 'the NEAR relay');
+  if (m.evm?.sponsor) opt('api', 'EVM_RELAY_KEYS', 'EVM gas sponsorship');
+  req('api', 'KEYS_UPDATER_KEY');
+  req('api', 'VAULT_KEK');
+  const t = m.identityToken;
+  if (t?.signer.kind === 'worker-secret') req('api', 'IDENTITY_SIGNING_KEY', { alsoAs: 'IDENTITY_SIGNING_KEY_STANDBY' });
+  if (t) req('api', 'IDENTITY_SUB_KEY');
+  if (t?.signer.kind === 'aws-kms') for (const n of ['IDENTITY_AWS_ACCESS_KEY_ID', 'IDENTITY_AWS_SECRET_ACCESS_KEY']) req('api', n);
+  opt('api', 'IDENTITY_SEAL_KEY', 'email sharing');
+  opt('api', 'EMAIL_CONSENT_KEY', 'email sharing');
+  if (m.usage !== undefined) req('api', 'USER_ID_KEY');
+  else opt('api', 'USER_ID_KEY', 'the usage ledger');
+  opt('api', 'FINGERPRINT_SALT_KEY', 'instant sign-in');
+  const e = m.emailIssuer;
+  if (e) {
+    if (e.signer.kind === 'worker-secret') req('issuer', 'ISSUER_SIGNING_KEY');
+    else out.push({ worker: 'issuer', name: 'ISSUER_SIGNING_KEY', required: false, neverOnWorker: true });
+    for (const n of ['EMAIL_SUB_KEY', 'EMAIL_CODE_KEY', 'EMAIL_RL_KEY']) req('issuer', n);
+    opt('issuer', 'IDENTITY_SEAL_KEY', 'email sharing');
+    if (e.sender === 'sendgrid') req('issuer', 'SENDGRID_API_KEY');
+    else opt('issuer', 'SENDGRID_API_KEY', 'sending email through SendGrid');
+  }
+  if (m.watchdog) {
+    for (const n of ['WATCHDOG_KEY', 'WATCHDOG_STATUS_TOKEN', 'SENDGRID_API_KEY', 'SLACK_WEBHOOK_URL']) req('watchdog', n);
+    for (const n of { ntfy: ['NTFY_TOPIC_URL'], pushover: ['PUSHOVER_TOKEN', 'PUSHOVER_USER'], pagerduty: ['PAGERDUTY_ROUTING_KEY'] }[m.watchdog.pager]) req('watchdog', n);
+    req('watchdog', 'HEARTBEAT_URL');
+    opt('watchdog', 'NTFY_TOKEN', 'a private ntfy topic');
+  }
+  if (m.console) req('console', 'CONSOLE_GOOGLE_CLIENT_SECRET');
+  if (m.admin) {
+    for (const n of ['EMAIL_API_KEY', 'CANCEL_LINK_KEY', 'INVITE_LINK_KEY']) req('admin', n);
+    if (m.watchdog?.url) req('admin', 'WATCHDOG_STATUS_TOKEN');
+    opt('admin', 'COINGECKO_API_KEY', 'live prices from a CoinGecko key (else its public API)');
+  }
+  return out;
+}
+
 /**
  * Why a Worker's generated config can't be the upload target, or null: it is missing, names another Worker, or pins
  * another account than the manifest (generated before the manifest's move commit).

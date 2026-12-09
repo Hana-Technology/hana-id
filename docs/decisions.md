@@ -28905,6 +28905,18 @@ From `next` @ `9abc0486`; not merged, not deployed.
 - 2026-12-08: migration 0039 and this API are **on sandbox-dev** (`develop` @ `11f0c820`), with the switch still off
   (`PASSKEYS` set nowhere): `passkey_seen` and `passkey_relay_stops` exist and are empty, and `security_events`' CHECK
   lists `passkey_first_time_high` and `passkey_verifier_mismatch` (`operations.md` "What sandbox-dev runs").
+- 2026-12-09 (branch `fix/signer-panics-scan`; found in the contract's passkey piece 2, `passkey-spec.md` "To
+  confirm" 29 on that branch): **14's generated list was short.** `scripts/signer-panics.ts` stopped reading each
+  file at its first `#[cfg(test)]`, which in `lib.rs` is the `mod test_rsa;` declaration near the top, so the
+  refusals written in `lib.rs`'s body were missing. It now reads the contract's module tree from `lib.rs` and cuts
+  each `#[cfg(test)]` item on its own (a `mod tests;` declaration, whose file is then not read, an inline
+  `mod unit { … }`, a test `fn`); any other `cfg`, a `#[path]` module or a module with no file makes it throw. Eight
+  texts joined the list: `Invalid aud`, `Only the owner can do this`, `Too many sponsors`, `Too many shared clients`,
+  `Duplicate shared client`, `Too many console audiences`, `Duplicate console audience`, `Attached deposit doesn't
+  cover storage: need`; none left it. No behaviour changes where anything runs (`PASSKEYS` is set nowhere and the
+  contract has no passkey check); with the switch on, these eight would no longer count as mismatches, which is
+  what 14 meant. Not a new decision: the fix of 14's list. A test now reads the contract a second way (line by
+  line) and fails if a refusal in non-test code is missing from the list, or a test-only text is in it.
 - Address impact: **none.** The identity rule, the challenge forms and the proof's bytes are the core module's,
   unchanged (the vectors file's hash is as it was); nothing here derives a path or a key.
 

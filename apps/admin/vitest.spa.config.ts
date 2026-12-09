@@ -9,5 +9,8 @@ export default defineConfig({
     ...verifyRetry(),
     include: ['test-spa/**/*.test.ts'],
     environment: 'node',
+    // Two files load the Worker's preview module in a `beforeAll` (its first transform is slow): the default 10 s ran
+    // out on a loaded machine (2026-12-09). The same bound as the ops and API configs.
+    hookTimeout: 60_000,
   },
 });

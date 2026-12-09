@@ -516,7 +516,10 @@ It checks: a first sign-in shows words only and stores one `own|…` entry with 
 in it; the second shows the three shortened lines with "Still loading" while `login()` is still pending, then the
 key's own, with nothing of it in any event the page got and the marks `hana-early:saved-read`, `:saved-lines` and
 `:card-lines` in order; another browser profile and another Google account see nothing of it; a sign-out and the
-API's "revoked" (`/__e2e/apps/<pk>/revoke`, then a reload) forget it; an entry made older than 90 days or garbled
+API's "revoked" (`/__e2e/apps/<pk>/revoke`, then a reload) forget it; a session that ran out unseen (its record's
+`expiresAtMs` set into the past in the frame, the record left in place, then a reload) asks the real API once with
+the vault's signed question: revoked meanwhile forgets the copy (`410 share_revoked`), not revoked keeps it (`409
+bad_counter`), nothing is unlocked and no share's counter moves; an entry made older than 90 days or garbled
 shows nothing and is replaced; a sixth account pushes out the first; an entry planted from inside the frame (sealed
 in the test with the vault's own `sealSavedCopy`) is shown shortened and not selectable until the key replaces it
 (Journear's lookup made unreachable for that page with a route, set before the sign-in), or comes down as soon as
@@ -547,7 +550,17 @@ token's account and claim names. `tests/token-first.spec.ts` covers the flow its
 retry, tokeninfo unreadable (an app with email login ends `tokeninfo_unavailable`; a Google-only app falls back to the
 chooser and records nothing), the address in the issuer's directory (google-record for a Google-only app, google-match
 for one with email login, read through `GET {ISSUER}/__e2e/directory?sub=`: no CORS, refused with an `Origin`) and
-that every token on the mocked chain is openid only. `tests/google-cancel.spec.ts` covers a cancel on Google's
+that every token on the mocked chain is openid only. D994's sign-in speed cuts: `tests/signin-marks.spec.ts` (the
+`hana-signin:*` marks in the window and the vault frame, fixed names only, and the pk_test_ timings),
+`tests/callback-side-by-side.spec.ts` (slot 1's value for a token tokeninfo couldn't check is never asked for; never
+retried), `tests/signin-warm.spec.ts` (the vault frame's two warm-up requests leave while the Google page is open,
+under the vault page's real policy) and `tests/static-cache.spec.ts` (the content-hashed files are kept by a browser
+for one hour, the pages and `vault.js` are not; the stack's stand-in for the assets binding honours the build's
+`_headers` as Cloudflare does, `test/assets-headers.test.ts`; and the pages' integrity values: a module, a stylesheet
+or a chunk whose bytes the test changes for its own page is refused, the chunk in Chromium only, which the test
+records for Firefox and WebKit). The Google stub can cancel D273's interactive retry (an account's `retryCancelled`):
+`tests/google-cancel.spec.ts` uses it for an email sign-in after that cancel in a pk_test_ app (the timings fit the
+relay's limit, D994). `tests/google-cancel.spec.ts` covers a cancel on Google's
 screen (the stub's `#deny`, Google's `access_denied`; D341): back to the chooser (an app with email login, a
 Google-only app) or to case B's choices, Google again signs in under a fresh OAuth state, email from the chooser
 signs in, and closing the popup there (or case B's Cancel) gives `login_cancelled`. `tests/popup-close.spec.ts` covers

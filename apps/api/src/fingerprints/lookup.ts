@@ -41,7 +41,13 @@
 //      token's (a member's lookups count against its account root's budget too, so an account with N members gets
 //      LOOKUP_IDENTITY_PER_HOUR an hour, not N times it: whole-feature review, item 5);
 //   8. the rows of that path's wallet (key index 0, the current generation, derivation version 1) in `on_chain` or
-//      `confirmed`; none is `{known: false}`. The API records the lookup (`wallet_lookups`: the session key, the
+//      `confirmed`; none is `{known: false}`. Since 2026-12-09 (D982's dated line) the rows of the wallet the token's
+//      own identity roots are read beside 7's `get_identity`, both starting only once 5b and step 6's three budgets
+//      (the identity's, the app's, the session-key count) admitted the request. Step 7's second budget, a member's
+//      root's (`pathBudget`), is not one of them: it needs the path, so it is judged after this read has started (a
+//      member whose root's budget is used up costs one D1 read, behind the token identity's own 30 an hour, the app's
+//      budget and the session-key count). The rows are used only when the chain then names that same wallet and the read is no older than
+//      EARLY_ROWS_MAX_AGE_MS, else dropped and the path's wallet's rows read as before (`ownRows` below). The API records the lookup (`wallet_lookups`: the session key, the
 //      wallet, the chains answered and which of them were `confirmed`), which the confirm and discard routes need; a lookup past the per-session-key cap at that
 //      write answers `{known: false}`.
 //
@@ -55,12 +61,13 @@ import {
 } from '@hana-id/core/wallet-fingerprint';
 import type { App } from '../apps.ts';
 import type { Env } from '../env.ts';
-import { type ChainGateRejection, type Ctx, type ScopeRejection, chainGate, checkClientScope, done, lap, limiter, loginTokenRefusal, newCtx, reject } from '../handlers.ts';
+import { type ChainGateRejection, type Ctx, type ScopeRejection, chainGate, checkClientScope, done, lap, limiter, loginTokenRefusal, newCtx, reject, timed as timedPhase } from '../handlers.ts';
 import { GOOGLE_PROVIDER } from '../issuer-keys.ts';
 import { readJson } from '../http.ts';
 import { type LoginToken, verifyLoginToken } from '../login-token.ts';
 import { log } from '../log.ts';
 import { identityKey, sessionNonce } from '../session-crypto.ts';
+import { directoryUser } from '../directory/store.ts';
 import { sessionStanding } from '../session-standing.ts';
 import { type Settled, settle } from '../settle.ts';
 import { MAX_USES, isToken } from '../validate.ts';
@@ -68,7 +75,7 @@ import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
 import { jwtShape } from '../jwt-shape.ts';
 import { cachedScopeForClient, warmLoginViews } from '../views.ts';
 import { readInstantSignin } from './settings.ts';
-import { bytesOf, exactly, hexOf, hourOf, isObj, isTime, pathWallet, securityEvent, walletRows } from './store.ts';
+import { type FingerprintRow, bytesOf, exactly, hexOf, hourOf, isObj, isTime, pathWallet, securityEvent, walletRows } from './store.ts';
 
 export const WALLET_LOOKUP_ENDPOINT = '/v1/wallets/lookup';
 
@@ -78,6 +85,12 @@ export const LOOKUP_IDENTITY_PER_HOUR = 30;
 export const LOOKUP_APP_FACTOR = 2;
 /** Lookups one session key may make (a sign-in makes one; the rest is room for a retry). */
 export const LOOKUP_PER_SESSION_KEY = 3;
+/**
+ * How long before the chain named the path the rows read beside it may have started and still be answered (step 8).
+ * Past it (a slow or failed-over `get_identity`: a view read may take 8 s per endpoint) the rows are read again once
+ * the path is known, as before, so an answer never carries rows older than this plus one D1 round trip.
+ */
+export const EARLY_ROWS_MAX_AGE_MS = 1_000;
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 
@@ -196,14 +209,7 @@ async function runBudgets(
   now: number,
   exec: ExecutionContext | undefined,
 ): Promise<{ ok: true; tokenIk: string } | { ok: false; response: Response }> {
-  const timed = <T>(phase: string, p: Promise<T>): Promise<T> => {
-    const from = Date.now();
-    const stop = () => {
-      if (ctx.phases) ctx.phases[phase] = Date.now() - from;
-    };
-    p.then(stop, stop);
-    return p;
-  };
+  const timed = <T>(phase: string, p: Promise<T>): Promise<T> => timedPhase(ctx, phase, p);
   const hitIdentity = () =>
     settle(
       timed(
@@ -270,12 +276,25 @@ async function giveBackIdentity(env: Env, ctx: Ctx, ik: string, at: number): Pro
   }
 }
 
+/**
+ * The rows of the wallet the token's own identity roots, for step 8 (D982, 2026-12-09): the user id is worked out from
+ * the verified token with the directory's key (as `pathWallet` does from a path), never from a directory row. Null
+ * when the env has no directory keys (nothing is read). Most sign-ins are an identity on its own path, for which these
+ * are the rows step 8 answers; for a member (its path is its account root's) they are not, and are dropped unread.
+ */
+async function ownRows(env: Env, scopeId: string, token: Pick<LoginToken, 'provider' | 'sub'>): Promise<{ userId: string; rows: FingerprintRow[] } | null> {
+  const user = await directoryUser(env, scopeId, { provider: token.provider, sub: token.sub });
+  if (typeof user === 'string') return null;
+  return { userId: user.internalId, rows: await walletRows(env.DB, user.internalId) };
+}
+
 export async function handleWalletLookup(request: Request, env: Env, requestId: string, exec?: ExecutionContext): Promise<Response> {
   const ctx = newCtx(env, requestId, WALLET_LOOKUP_ENDPOINT, request);
   // 1.
   const gate = await vaultApp(request, env, ctx);
   if (!gate.ok) return gate.response;
   const { app } = gate;
+  // The per-IP limit times itself (`ipLimit`, inside `checks`: a local binding, so about 0).
   const ipLimited = await vaultIpLimit(request, env, ctx, app, 'fingerprints');
   if (ipLimited) return ipLimited;
   // 2.
@@ -285,7 +304,8 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   if (!req) return reject(ctx, 400, 'bad_request', 'Body must be {jwt, sessionPublicKey: 32 bytes, expiresAtMs, salt: 16 to 64 bytes, keyIndex: 0, maxUses, issuedAtMs, signature: 64 bytes}');
   const now = Date.now();
   if (Math.abs(now - req.issuedAtMs) > WALLET_FINGERPRINT_MESSAGE_WINDOW_MS) return done(ctx, 400, { error: 'The lookup is too old or too new', code: 'stale_lookup', serverTimeMs: now });
-  const settings = await readInstantSignin(env);
+  // `switch`: the env's switch, one D1 statement, read at every lookup (inside `checks`).
+  const settings = await timedPhase(ctx, 'switch', readInstantSignin(env));
   if (!settings.on) return no(ctx, 'lookup_off');
   // D979's warm reads, as /v1/login (D982, 2026-12-09): the two views 5b reads that take nothing from the request
   // (`get_config`; Google's keys active on chain, `get_issuer("google")` only for a token whose unverified `iss` is
@@ -299,7 +319,9 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   const shape = jwtShape(req.jwt);
   if (shape) warmLoginViews(env, exec, shape.google ? GOOGLE_PROVIDER : null);
   // 3.
-  const verified = await verifyLoginToken(env, req.jwt, now, { appId: app.id, exec });
+  // `tokenCheck` (never `token`: the log drops a field of that name, D473): a JWKS fetch when Google's keys aren't
+  // cached, else CPU only (0 on the Workers clock).
+  const verified = await timedPhase(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { appId: app.id, exec }));
   if (!verified.ok) return loginTokenRefusal(ctx, verified);
   const token = verified.token;
   // 4.
@@ -316,8 +338,18 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   const tokenIk = budgets.tokenIk;
   lap(ctx, 'budgets');
 
-  // 7. The path, from the chain.
-  const standing = await sessionStanding(env, app.scope_id, token.provider, token.sub, 0);
+  // 7. The path, from the chain. Beside it (D982, 2026-12-09), step 8's rows for the token's own wallet (`ownRows`):
+  // both start here, once 5b and step 6's three budgets (the identity's, the app's, the session-key count) admitted
+  // the request, so a request one of those refuses reaches neither the NEAR RPC nor these rows. Not behind the fourth
+  // budget: a member's root's (`pathBudget`, below) needs the path, so it is judged after this read has started, and a
+  // member whose root's budget is used up has cost one D1 read (behind the token identity's own 30 an hour, the app's
+  // budget and the session-key count). Settled (never an unhandled rejection) and handed to `waitUntil`, so a "no"
+  // below doesn't leave the read cut off. What it read is used in step 8 only for the wallet the chain names.
+  const rowsFrom = Date.now();
+  const early = settle(timedPhase(ctx, 'rowsRead', ownRows(env, app.scope_id, token)));
+  exec?.waitUntil(early);
+  const standing = await timedPhase(ctx, 'standing', sessionStanding(env, app.scope_id, token.provider, token.sub, 0));
+  const earlyFresh = Date.now() - rowsFrom <= EARLY_ROWS_MAX_AGE_MS;
   if (!standing.confirmed) return no(ctx, 'lookup_path_unread');
   if (standing.pending) return no(ctx, 'lookup_pending_member');
   // The path's identity's budget too, when it isn't the token's (a member's lookups count against its root: item 5).
@@ -325,7 +357,7 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
     const [, provider, sub] = standing.path.split('#');
     const pathIk = provider && sub ? hexOf(await identityKey(app.scope_id, provider, sub)) : null;
     if (pathIk !== null && pathIk !== tokenIk) {
-      const perPath = await limiter(env, `lookup-id:${pathIk}`).hit([IDENTITY_WINDOW]);
+      const perPath = await timedPhase(ctx, 'pathBudget', (async () => await limiter(env, `lookup-id:${pathIk}`).hit([IDENTITY_WINDOW]))());
       if (!perPath.ok) return await budgetExhausted(env, ctx, app, 'identity', now);
     }
   } catch {
@@ -337,17 +369,26 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
 
   // 8. The rows, then the record of this lookup (guarded by the per-session-key cap). Held reports (D986) don't stop
   // lookups: a held report makes only its own record `disputed`, which no lookup answers.
+  // The rows read beside `get_identity` stand only if they are this wallet's (the chain's path gives the same user id:
+  // an identity on its own path) and fresh enough; a member's root's rows, a read that failed or one started too long
+  // before the chain answered are read now, as before (so a failed early read gets one more try, never a worse answer).
   let entries: { chain: string; address: string; salt: string; state: 'on_chain' | 'confirmed' }[];
   try {
-    const rows = (await walletRows(env.DB, wallet.userId)).filter((r) => r.state === 'on_chain' || r.state === 'confirmed');
+    const own = earlyFresh ? await early : null;
+    const all = own?.ok && own.value?.userId === wallet.userId ? own.value.rows : await timedPhase(ctx, 'rowsRead', walletRows(env.DB, wallet.userId));
+    const rows = all.filter((r) => r.state === 'on_chain' || r.state === 'confirmed');
     entries = rows.map((r) => ({ chain: r.chain, address: r.address, salt: hexOf(r.salt), state: r.state as 'on_chain' | 'confirmed' }));
     const chains = entries.map((e) => e.chain).join(',');
     const confirmed = entries.filter((e) => e.state === 'confirmed').map((e) => e.chain).join(',');
-    const recorded = await env.DB.prepare(
-      'INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains, confirmed) SELECT ?1, ?2, ?7, ?3, ?4, ?5, ?8 WHERE (SELECT COUNT(*) FROM wallet_lookups WHERE session_pk = ?3) < ?6',
-    )
-      .bind(now, app.id, req.sessionPk, wallet.userId, chains, LOOKUP_PER_SESSION_KEY, app.scope_id, confirmed)
-      .run();
+    const recorded = await timedPhase(
+      ctx,
+      'record',
+      env.DB.prepare(
+        'INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains, confirmed) SELECT ?1, ?2, ?7, ?3, ?4, ?5, ?8 WHERE (SELECT COUNT(*) FROM wallet_lookups WHERE session_pk = ?3) < ?6',
+      )
+        .bind(now, app.id, req.sessionPk, wallet.userId, chains, LOOKUP_PER_SESSION_KEY, app.scope_id, confirmed)
+        .run(),
+    );
     if ((recorded.meta.changes ?? 0) !== 1) return await budgetExhausted(env, ctx, app, 'session_key', now);
   } catch {
     return no(ctx, 'lookup_store_unavailable');

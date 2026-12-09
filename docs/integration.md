@@ -861,7 +861,8 @@ button.addEventListener('click', async () => {
     addresses in its own storage in that browser after a sign-in, and shows them in the card, marked "Still
     loading", at the same person's next sign-in there. Your page is told nothing new: no event, no address, the same
     `launcher` words. `login()` and `accountsChanged` remain the only source of addresses for your code. The copy is
-    forgotten when the user signs out (`logout()`), is kept for 90 days otherwise, and is never made for an app
+    forgotten when the user signs out (`logout()`), is otherwise deleted the next time the frame runs on your site
+    after 90 days, and is never made for an app
     with `'none'` persistence or in a browser that blocks the frame's storage.
   - If a browser won't let the window close itself, it says "Almost done. You can close this window. Your wallet is
     loading in the app."
@@ -2521,11 +2522,13 @@ account **different addresses**. Wallets made with test keys are disposable.
 time: `open`, `wait`, `app` (`GET /v1/app`), `keygen`, `popup`,
 `authCheck`, then the sign-in step, then `relayHeld`, `verify`, `scopeWait`, `chain`, `decrypt`, `finish`, `port`. The
 sign-in step depends on the method: `choose` when the popup showed its method chooser; for Google, `google`
-(the user and Google's pages, plus the relay's network legs) and `callbackRedirect`, `callbackFetch`, `callbackBoot`,
-`callbackPrep`; for email, `emailLoad` (the email screen's load), `emailEntry` (typing the address), `emailStart` (the
+(the user and Google's pages, plus the relay's network legs), `firstLoad` and `firstPrep` (when the sign-in asks
+Google twice: the window's page that took Google's first answer, its load and its work) and `callbackRedirect`,
+`callbackFetch`, `callbackBoot`, `callbackPrep`; for email, `emailLoad` (the email screen's load), `emailEntry` (typing the address), `emailStart` (the
 code request), `emailCode` (waiting for the mail and typing the code), `emailVerify` (checking the code) and
 `emailRelay` (the relay's network legs), and no `google`. Breakdown values that aren't added: `appRtt`, `appServer`,
-`appServerGate`, `appServerSettings`, `appServerChain` (inside `app`), `scopeCheck`, `chainPrep`, `loginRtt`,
+`appServerGate`, `appServerSettings`, `appServerChain` (inside `app`), `scopeCheck`, `accessRead`, `matchRtt` (inside
+`verify`, a Google sign-in in an app with email login), `chainPrep`, `loginRtt`,
 `loginServer*`, `vault`.
 
 ## 13. Errors

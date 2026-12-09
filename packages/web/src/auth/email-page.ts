@@ -117,7 +117,7 @@ import type { EmailApi, LinkPurpose, SessionCommitment, Verified } from './email
 import { issuerDetail } from './email-api.ts';
 import { type BannerAction, EMAIL_STEP_LIMIT_MS, type EmailContext, deviceTicketFor, dropEmailContext, dropUnlockTokenFor, liveUnlockToken, readEmailContext, saveDeviceTicket, storeEmailContext } from './email-storage.ts';
 import { GOOGLE_CANCELLED_RELAY_ERROR, GOOGLE_EMAIL_FLOW, type GoogleEmailFlow, googleAccessUrl, googleAuthUrl, googleTokenFirstUrl, loginGoogleRequest } from './google.ts';
-import { type TakenLogin, peekLogin, storeLoginEntry, takeLogin, zeroTaken } from './login-storage.ts';
+import { type TakenLogin, fitRelayTimings, peekLogin, storeLoginEntry, takeLogin, zeroTaken } from './login-storage.ts';
 import { type PageWindow, childFrame, isFramed } from './page-window.ts';
 import { closeOrShare } from './share-handoff.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
@@ -1189,7 +1189,9 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       return;
     }
     const { relayKey } = taken;
-    let body: RelayPayload | null = taken.timings && 'idToken' in payload ? { ...payload, timings: { ...taken.timings, ...spent } } : payload;
+    // D994: never more timings than the relay format takes (an entry parked by a callback page of this or an earlier
+    // build may hold the first Google leg's two): a measurement is dropped, never the sign-in.
+    let body: RelayPayload | null = taken.timings && 'idToken' in payload ? { ...payload, timings: fitRelayTimings({ ...taken.timings, ...spent }) } : payload;
     try {
       const value = await encryptRelayPayload(relayKey, rid, body);
       body = null;

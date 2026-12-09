@@ -2,7 +2,10 @@
 // preview's simulation the way the engine needs (D976: decisions 1 and 6; a free-tier account only if this shows a
 // gap). A person runs it; nothing schedules it.
 //
-// What it sends, and nothing else: `eth_chainId`, `eth_getBlockByNumber`, `eth_getBalance` of the burn address, and
+// What it sends, and nothing else: `eth_chainId`, `eth_getBlockByNumber`, `eth_getBalance` of the burn address,
+// `eth_getCode` of Permit2's public address (D976 phase 3, review of PR 270: the preview trusts Permit2's own logs and
+// reads, so its code there must be the known Permit2: the same from both endpoints and, once a person has pinned it,
+// the pinned hash for the chain; no code at all is harmless, no Permit2 row can then show), and
 // the engine's own `eth_simulateV1` rounds for TWO harmless transactions from the burn address 0x…dEaD to itself, with
 // no value and no data: one with no fee, and one paying exactly the latest block's base fee (no tip). No key, no
 // project data, no user address, no app or session. `eth_simulateV1` sends nothing to the network: it runs on a copy.
@@ -25,8 +28,10 @@
 // over it. They hold only the burn address and public block data.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { keccak_256 } from '@noble/hashes/sha3';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import type { DecodedEip1559Tx } from '@hana-id/core/decode';
-import { type PreviewRun, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewChain, previewSource } from '@hana-id/core/evm-preview';
+import { PERMIT2_ADDRESS, type PreviewRun, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewChain, previewSource } from '@hana-id/core/evm-preview';
 import { CliError, parseCli } from './cli.ts';
 
 export const EVM_PREVIEW_PROBE_USAGE = `Usage: evm-preview-probe.ts --chain <id> --rpc <url> --rpc <url> --origin <authOrigin> [--record <dir>] [--timeout-ms <n>]
@@ -72,6 +77,8 @@ export interface ProbeOptions {
   timeoutMs?: number;
   log: (line: string) => void;
   fetchImpl?: typeof fetch;
+  /** Tests only: the pinned Permit2 code hashes (default PERMIT2_CODE_HASHES). */
+  permit2Hashes?: Readonly<Record<number, string>>;
 }
 
 const json = (v: unknown) => JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? x.toString() : x));
@@ -102,6 +109,27 @@ export function describeFeeRun(run: PreviewRun): { ok: boolean; line: string } {
 }
 
 /** What an endpoint's CORS answers say: whether the window (on `origin`) may call it, and why not. */
+/**
+ * The keccak-256 of Permit2's runtime code at its address, per chain, once a person has checked it (D976 phase 3).
+ * Its code differs by chain (its EIP-712 domain is built in), so each chain has its own. None is pinned yet: no one has
+ * read it from a real network (this repository's agents make no calls to outside services). To pin one: run the probe,
+ * compare the code it reports with the deployed code a block explorer shows for Uniswap's verified Permit2 on that
+ * chain, and add the hash here.
+ */
+export const PERMIT2_CODE_HASHES: Readonly<Record<number, string>> = Object.freeze({});
+
+/** The probe's Permit2 line: its code from both endpoints (`0x…` each), against the pinned hash for the chain. */
+export function describePermit2(chainId: number, codes: readonly [string, string], pinned: Readonly<Record<number, string>> = PERMIT2_CODE_HASHES): { ok: boolean; line: string } {
+  const [a, b] = codes.map((c) => c.toLowerCase());
+  if (a !== b) return { ok: false, line: 'Permit2: the two endpoints return different code at its address' };
+  if (a === '0x' || a === undefined) return { ok: true, line: 'Permit2: no code at its address on this chain (no Permit2 row can show: harmless)' };
+  if (!/^0x([0-9a-f]{2})+$/u.test(a)) return { ok: false, line: 'Permit2: the code returned is not hex' };
+  const hash = `0x${bytesToHex(keccak_256(hexToBytes(a.slice(2))))}`;
+  const want = pinned[chainId];
+  if (want === undefined) return { ok: false, line: `Permit2: code hash ${hash} (both endpoints) is not pinned for chain ${chainId} yet: check it against the verified Permit2 and pin it in PERMIT2_CODE_HASHES` };
+  return want.toLowerCase() === hash ? { ok: true, line: `Permit2: the known code (${hash})` } : { ok: false, line: `Permit2: code hash ${hash}, expected ${want}: not the known Permit2` };
+}
+
 export interface CorsResult {
   ok: boolean;
   line: string;
@@ -222,6 +250,17 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
       o.log(`${origin}: CORS check failed (${(e as Error).message})`);
       failures++;
     }
+  }
+
+  // Permit2's code (phase 3): the preview takes Permit2's own logs and reads as Permit2's.
+  try {
+    const codes = (await Promise.all(o.rpcs.map((u) => ask<string>(u, 'eth_getCode', [PERMIT2_ADDRESS, 'latest'])))) as [string, string];
+    const p = describePermit2(o.chainId, codes, o.permit2Hashes);
+    o.log(p.line);
+    if (!p.ok) failures++;
+  } catch (e) {
+    o.log(`Permit2: reading its code failed (${(e as Error).message})`);
+    failures++;
   }
 
   // The fee transaction pays exactly the latest block's base fee, if the burn address can.

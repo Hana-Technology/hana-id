@@ -187,6 +187,19 @@ describe('what is dropped unread', { retry: 0 }, () => {
       { ...r, ct: new Uint8Array(0) },
       { ...r, ct: new Uint8Array(2_049) },
       { ...r, ct: toHex(r.ct) },
+      // PR 277's review: exactly the six fields, so nothing else can ride along in an entry.
+      { ...r, extra: 1 },
+      { ...r, note: 'x'.repeat(100_000) },
+      { ...r, blob: new Uint8Array(1_000_000) },
+      { ...r, sub: SUB },
+      (({ iv: _iv, ...rest }) => rest)(r),
+      // Re-check of PR 277: each byte field is its whole buffer (no small view carrying a large buffer into the store).
+      { ...r, ct: new Uint8Array(new ArrayBuffer(1_000_000), 0, r.ct.length) },
+      { ...r, ct: new Uint8Array(Uint8Array.from([0, ...r.ct]).buffer, 1) },
+      { ...r, salt: new Uint8Array(new ArrayBuffer(64), 0, r.salt.length) },
+      { ...r, iv: new Uint8Array(Uint8Array.from([...r.iv, 0]).buffer, 0, r.iv.length) },
+      { ...r, iv: new Uint8Array(Uint8Array.from([0, ...r.iv]).buffer, 1) },
+      (({ ct: _ct, ...rest }) => ({ ...rest, extra: new Uint8Array(4) }))(r),
     ]) {
       expect(parseSavedLines(bad), JSON.stringify(bad)?.slice(0, 60)).toBeNull();
       expect(await openSavedCopy(SUB, binding(), bad, NOW)).toBeNull();
@@ -410,6 +423,91 @@ describe('the store: read, write, the housekeeping, forgetting', { retry: 0 }, (
     await early.open();
     expect(await early.copies.write(ME, PATH, ADDR)).toBe(false);
     expect(await early.copies.read(ME)).toBeNull();
+  });
+
+  // PR 277's review (2026-12-09): the 90 days are a deletion limit, kept by a sweep whenever the vault opens its store.
+  it('sweep: expired or future-dated entries of any app and malformed ones of this app go; fresh ones all stay (no cap here); nothing else is touched', async () => {
+    const w = world();
+    const store = await w.open();
+    const pin = rootPinKey(SIGNER, APP, SCOPE, 'a'.repeat(64));
+    await store.put(pin, { v: 1, t: 'root-pin', root: 'b'.repeat(64) });
+    await store.put('early|x', { v: 1, t: 'mark' } as never);
+    const put = async (app: string, n: number, at: number) => store.put(keyOf(who(n), app), await seal({ sub: who(n).sub, at }));
+    // Old ones of this app and of another, one dated ahead; more fresh ones than a write would keep.
+    await put(APP, 1, NOW - SAVED_COPY_MAX_AGE_MS - 1);
+    await put('app_2', 2, NOW - SAVED_COPY_MAX_AGE_MS - 1);
+    await put('app_2', 3, NOW + SAVED_COPY_CLOCK_LEEWAY_MS + 1);
+    for (let n = 10; n < 17; n++) await put(APP, n, NOW - n * 1_000);
+    await put(APP, 20, NOW - SAVED_COPY_MAX_AGE_MS);
+    await put('app_2', 21, NOW - DAY);
+    await store.put(`${savedLinesPrefix(SIGNER, APP, SCOPE)}junk`, { v: 1, t: 'saved-lines' } as never);
+    await store.put(`${savedLinesPrefix(SIGNER, 'app_2', SCOPE)}junk`, { v: 1, t: 'saved-lines' } as never);
+    expect(await w.copies.any()).toBe(true);
+    await w.copies.sweep();
+    expect(await keys(store)).toEqual(
+      [...[10, 11, 12, 13, 14, 15, 16, 20].map((n) => keyOf(who(n))), keyOf(who(21), 'app_2'), `${savedLinesPrefix(SIGNER, 'app_2', SCOPE)}junk`, pin, 'early|x'].sort(),
+    );
+    // Twice is the same; and the count is still a write's business.
+    await w.copies.sweep();
+    expect((await store.list(savedLinesPrefix(SIGNER, APP, SCOPE))).length).toBe(8);
+  });
+
+  it('sweep: also when the app’s instant sign-in is off; without a store nothing happens; one entry’s failure never rejects', async () => {
+    const w = world({ enabled: false });
+    await expect(w.copies.sweep()).resolves.toBeUndefined();
+    expect(await w.copies.any()).toBe(false);
+    const store = await w.open();
+    await store.put(keyOf(who(1)), await seal({ sub: who(1).sub, at: NOW - SAVED_COPY_MAX_AGE_MS - 1 }));
+    await store.put(keyOf(who(2)), await seal({ sub: who(2).sub, at: NOW - SAVED_COPY_MAX_AGE_MS - 1 }));
+    w.state.store = { ...store, deleteIf: (key, same) => (key === keyOf(who(1)) ? Promise.reject(new Error('blocked')) : store.deleteIf(key, same)) };
+    await expect(w.copies.sweep()).resolves.toBeUndefined();
+    expect(await keys(store)).toEqual([keyOf(who(1))]);
+    w.state.store = store;
+    await w.copies.sweep();
+    expect(await keys(store)).toEqual([]);
+    expect(await w.copies.any()).toBe(false);
+  });
+
+  it('entries planted with a date ahead (inside the clock leeway) can’t push out the entry just written: it always stays', async () => {
+    const w = world();
+    const store = await w.open();
+    // Someone with the profile plants more entries than the cap, each dated as far ahead as an entry may be.
+    for (let n = 1; n <= SAVED_COPY_MAX_IDENTITIES + 2; n++) await store.put(keyOf(who(n)), await seal({ sub: who(n).sub, at: NOW + SAVED_COPY_CLOCK_LEEWAY_MS - n }));
+    expect(await w.copies.write(who(50), PATH, ADDR)).toBe(true);
+    const mine = (await store.list(savedLinesPrefix(SIGNER, APP, SCOPE))).map((e) => e.key);
+    expect(mine).toContain(keyOf(who(50)));
+    expect(mine.length).toBe(SAVED_COPY_MAX_IDENTITIES);
+    expect((await w.copies.read(who(50)))?.lines.length).toBe(3);
+    // And a second real sign-in keeps both real entries' owner able to read the newest one.
+    w.state.now = NOW + 1_000;
+    expect(await w.copies.write(who(51), PATH, ADDR)).toBe(true);
+    expect((await w.copies.read(who(51)))?.lines.length).toBe(3);
+    // Once the clock passes them they count as ordinary entries; ones dated beyond the leeway are swept.
+    await store.put(keyOf(who(60)), await seal({ sub: who(60).sub, at: w.state.now + SAVED_COPY_CLOCK_LEEWAY_MS + 1 }));
+    await w.copies.sweep();
+    expect((await store.list(savedLinesPrefix(SIGNER, APP, SCOPE))).map((e) => e.key)).not.toContain(keyOf(who(60)));
+  });
+
+  it('two tabs, the same identity: one tab’s drop landing after the other’s write removes the entry (the safe side: no line next time), and the next write restores it', async () => {
+    const w = world();
+    const store = await w.open();
+    // The second tab: its own object over the same browser store.
+    const tabB = world();
+    tabB.state.store = store;
+    await w.other.write(who(1), PATH, ADDR);
+    await w.copies.write(ME, PATH, ADDR);
+    // Tab A read that entry for its sign-in and found it wrong; tab B finishes a sign-in first and writes a fresh one.
+    expect(await w.copies.read(ME)).not.toBeNull();
+    tabB.state.now = NOW + 5_000;
+    expect(await tabB.copies.write(ME, PATH, ADDR)).toBe(true);
+    await w.copies.drop(ME);
+    // Gone for both tabs: nothing is shown early at the next sign-in. Nothing else is touched.
+    expect(await tabB.copies.read(ME)).toBeNull();
+    expect(await keys(store)).toEqual([keyOf(who(1), 'app_2')]);
+    // The next full sign-in, in either tab, writes it again.
+    tabB.state.now = NOW + 10_000;
+    expect(await tabB.copies.write(ME, PATH, ADDR)).toBe(true);
+    expect((await w.copies.read(ME))?.lines.length).toBe(3);
   });
 
   it('a write is not made once its sign-in is no longer the live one (asked just before the write)', async () => {

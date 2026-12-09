@@ -1032,9 +1032,9 @@ function typedData(decoded: Extract<DecodedApproval, { kind: 'eip712' }>, me: st
       const token = chainId === null ? null : knownEvmToken(chainId, tokenAddr);
       if (token) lines.push(tokenContractLine(tokenAddr, token));
       if (amount === 0n) lines.push(['It cancels the permission of ', ...spender, ' to take ', ...tokenName(tokenAddr, token), '.']);
-      else warnings.push(spendWarning(spender, tokenAddr, token, amount, allowance ? UINT160_MAX : UINT256_MAX, allowance ? { via: 'through Permit2' } : { via: 'through Permit2, once', once: true }));
+      else warnings.push(spendWarning(spender, tokenAddr, token, amount, allowance ? UINT160_MAX : UINT256_MAX, allowance ? { via: 'through a shared permission service (Permit2)' } : { via: 'through a shared permission service (Permit2), once', once: true }));
     }
-    return { ...base, headline: [APP, ' wants you to let someone else spend your tokens through Permit2'], lines, warnings, explainable: true };
+    return { ...base, headline: [APP, ' wants you to let someone else spend your tokens through a shared permission service (Permit2)'], lines, warnings, explainable: true };
   }
   // Permit2's witness transfers: a certain one-time spend (said, with its tokens and amounts), plus a witness Journear
   // can't read, so the request stays unexplained and its details start open.
@@ -1049,9 +1049,9 @@ function typedData(decoded: Extract<DecodedApproval, { kind: 'eip712' }>, me: st
       const tokenAddr = str(s.token) as string;
       const amount = big(s.amount) as bigint;
       const token = chainId === null ? null : knownEvmToken(chainId, tokenAddr);
-      if (amount > 0n) warnings.push(spendWarning(spender, tokenAddr, token, amount, UINT256_MAX, { via: 'through Permit2, once', once: true }));
+      if (amount > 0n) warnings.push(spendWarning(spender, tokenAddr, token, amount, UINT256_MAX, { via: 'through a shared permission service (Permit2), once', once: true }));
     }
-    return { ...base, headline: [APP, ' wants you to let someone else spend your tokens through Permit2, with extra information Journear can’t read'], lines, warnings: [cannotTell('warning', 'it carries extra information Journear can’t read'), ...warnings], explainable: false };
+    return { ...base, headline: [APP, ' wants you to let someone else spend your tokens through a shared permission service (Permit2), with extra information Journear can’t read'], lines, warnings: [cannotTell('warning', 'it carries extra information Journear can’t read'), ...warnings], explainable: false };
   }
   // Anything else: Journear can't explain it. Say so louder when it imitates a permit.
   if (domain.name === 'Permit2' && !isPermit2Domain) {

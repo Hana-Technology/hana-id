@@ -30,6 +30,34 @@ export interface AssetDelta {
   readonly after: bigint;
 }
 
+/**
+ * A permission over the user's assets that the run's logs named (D976 phase 3), read from the contract's own state
+ * just before and just after the user's call, as balances are: the log only says which one to read (its token, spender
+ * or operator), never the amount. Addresses are EIP-55 checksummed.
+ *
+ *   - `erc20_allowance`: the token's `allowance(user, spender)`, from an ERC-20 `Approval(user, spender, …)` log;
+ *   - `permit2_allowance`: Permit2's `allowance(user, token, spender)` (an amount up to 2^160 - 1 and the time it runs
+ *     out, in seconds), from Permit2's own `Approval` or `Permit` log naming the user as owner;
+ *   - `operator`: the collection's `isApprovedForAll(user, operator)` (every item the user holds there), from an
+ *     `ApprovalForAll(user, operator, …)` log.
+ */
+export type PermissionChange =
+  | { readonly kind: 'erc20_allowance'; readonly token: string; readonly spender: string; readonly before: bigint; readonly after: bigint }
+  | {
+      readonly kind: 'permit2_allowance';
+      readonly token: string;
+      readonly spender: string;
+      readonly before: Permit2Allowance;
+      readonly after: Permit2Allowance;
+    }
+  | { readonly kind: 'operator'; readonly collection: string; readonly operator: string; readonly before: boolean; readonly after: boolean };
+
+/** One Permit2 allowance: how much (at most 2^160 - 1) and until when (seconds since 1970; Permit2 refuses after it). */
+export interface Permit2Allowance {
+  readonly amount: bigint;
+  readonly expiration: bigint;
+}
+
 /** Why a run gave nothing to show. Each one shows the same quiet "unavailable" line. */
 export type PreviewUnavailableWhy =
   /** The caller's signal was aborted (the window's time limit). */
@@ -60,7 +88,7 @@ export type PreviewFailWhy = 'revert' | 'out_of_gas' | 'insufficient_funds';
 export type PreviewRun =
   /**
    * The run succeeded: every balance read (the coin, every token on Journear's list for the chain, every token the
-   * run's logs nominated), its gas and the fee it charged.
+   * run's logs nominated), every permission its logs named (read from state), its gas and the fee it charged.
    */
   | {
       readonly kind: 'ok';
@@ -68,11 +96,13 @@ export type PreviewRun =
       readonly gasUsed: bigint;
       readonly feePaidWei: bigint;
       readonly deltas: readonly AssetDelta[];
+      /** Every permission the logs named and the run could read (phase 3), changed or not. */
+      readonly permissions: readonly PermissionChange[];
     }
   /**
-   * The run succeeded, but its logs show a change the engine doesn't measure (an allowance or operator granted by the
-   * user, a collectible or multi-token moving from or to the user, or such a log it can't attribute): the balances are
-   * read as for `ok`, and they are NOT the whole story. Never "nothing found".
+   * The run succeeded, but its logs show a change the engine doesn't measure (a collectible or multi-token moving from
+   * or to the user, a permission it couldn't read, any other log naming the user, or such a log it can't attribute):
+   * the balances and permissions are read as for `ok`, and they are NOT the whole story. Never "nothing found".
    */
   | {
       readonly kind: 'partial';
@@ -80,6 +110,7 @@ export type PreviewRun =
       readonly gasUsed: bigint;
       readonly feePaidWei: bigint;
       readonly deltas: readonly AssetDelta[];
+      readonly permissions: readonly PermissionChange[];
     }
   /** The run touched more tokens than the preview reads: nothing is listed. */
   | { readonly kind: 'too_many'; readonly baseBlock: bigint }

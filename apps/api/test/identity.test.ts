@@ -11,6 +11,7 @@ import { IDENTITY_GLOBAL_LIMITER, IDENTITY_PER_SESSION_MINUTE, identityProofLimi
 import { JWKS_MAX_AGE_S } from '../src/identity/public.ts';
 import { IdentitySignerError, WorkerSecretSigner, clearIdentitySignerCache, identityConfig, publicIdentityConfig, verifyEs256, workerSecretSigner } from '../src/identity/signer.ts';
 import { toMintRequest } from '../src/identity/token.ts';
+import { MAX_SESSION_MS, SESSION_TOO_LONG_ERROR } from '../src/validate.ts';
 import { clearViewCaches } from '../src/views.ts';
 import { GOOGLE_ISS, ORIGIN, appHeaders, call, google, newSessionKey, seedApp, sessionBody, staleMarkers, startOfMinuteClock, uid, minuteHeadroom } from './helpers.ts';
 import { limiterKeys, mint, mintBody, publishedKids, randomPrk, setSlidingBucket, verifyToken } from './identity-helpers.ts';
@@ -360,6 +361,19 @@ describe('POST /v1/identity/token: refusals, in order', () => {
     const spk = newSessionKey();
     setTimeout(() => near.sessions.set(JSON.stringify(spk), { path: `${app.scope}#google#9#0`, scope_id: app.scope, expires_at_ms: Date.now() + HOUR, max_uses: 1, used: 1 }), 400);
     expect((await mint(app, spk)).status).toBe(200);
+  });
+
+  it('403 session_too_long for a session that ends further ahead than the API accepts (one opened by a direct call to the v6 contract); taken once it has 24 hours or less', async () => {
+    const { app, near } = await vaultSetup();
+    await setSettings(app.id, { persistence: 'none' });
+    for (const ahead of [MAX_SESSION_MS + 60_000, 3 * MAX_SESSION_MS, 7 * MAX_SESSION_MS]) {
+      const b = await expectCode(await mint(app, spentSession(near, app.scope, { expiresAtMs: Date.now() + ahead })), 403, 'session_too_long');
+      expect(b.error).toBe(SESSION_TOO_LONG_ERROR);
+    }
+    expect((await mint(app, spentSession(near, app.scope, { expiresAtMs: Date.now() + MAX_SESSION_MS - 60_000 }))).status).toBe(200);
+    // Another scope's session is told so, however long it is.
+    await expectCode(await mint(app, spentSession(near, 'someotherscope', { expiresAtMs: Date.now() + 7 * MAX_SESSION_MS })), 403, 'scope_mismatch');
+    // (The same session in its last day, the clock moved on: vault.test.ts, where no hourly window is shared.)
   });
 
   it('403 scope_mismatch for a session in another scope', async () => {

@@ -110,6 +110,7 @@ describe('the module in the package', () => {
       p.startsWith('packages/core/test/') ||
       p.startsWith('packages/core/test-anvil/') ||
       p === 'scripts/lib/evm-preview-probe.ts' ||
+      p === 'scripts/test/evm-preview-probe.test.ts' ||
       p.startsWith('packages/web/src/auth/preview/') ||
       p === 'packages/web/src/auth/approve-page.ts' ||
       p === 'packages/web/scripts/gen-envs.ts' ||

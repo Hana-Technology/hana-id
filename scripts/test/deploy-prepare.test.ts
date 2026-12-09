@@ -438,7 +438,7 @@ describe('deploy:migrate: the happy path', () => {
     expect(h.code).toBe(0);
     // Lists (before the question), then a fresh bookmark and snapshot, then per database: its list again, its apply
     // (and a D1's list after it); then the comparison against the fresh snapshot.
-    expect(h.ran).toEqual([...ALL_LISTS, bookmark('api'), SNAP, LEDGER_LIST, LEDGER_APPLY, list('api'), apply('api'), list('api'), COMPARE]);
+    expect(h.ran).toEqual([...ALL_LISTS, SNAP, bookmark('api'), LEDGER_LIST, LEDGER_APPLY, list('api'), apply('api'), list('api'), COMPARE]);
     expect(h.asked).toEqual(['\nThis changes 2 databases of sandbox-dev. Type the env name (sandbox-dev) to go on: ']);
     expect(h.out).toContain('  1. usage ledger (Neon): 0012_relay_fees.sql');
     expect(h.out).toContain(`  2. api D1 (${D1.api}): 0040_instant_signin.sql, 0041_instant_signin_alerts.sql`);
@@ -579,6 +579,9 @@ describe('deploy:migrate: refusals (nothing read, nothing changed)', () => {
   it('a fresh bookmark that can\'t be read: nothing is changed without one', async () => {
     const h = await migrate([ENV], { override: (s) => (s === bookmark('api') ? { code: 1, output: 'x' } : undefined) });
     refused(h, `REFUSED: no Time Travel bookmark of ${D1.api} could be read (exit 1): nothing is changed without one`);
+    // The snapshot came first (runbook order) and changes nothing; no apply ran.
+    expect(h.ran).toContain(SNAP);
+    expect(changes(h.ran)).toEqual([]);
   });
 });
 
@@ -598,7 +601,7 @@ describe('deploy:migrate: a failure part-way stops at once and says what changed
       },
     });
     expect(h.code).toBe(1);
-    expect(h.ran).toEqual([...ALL_LISTS, bookmark('api'), bookmark('console'), SNAP, LEDGER_LIST, LEDGER_APPLY, list('api'), apply('api'), list('api')]);
+    expect(h.ran).toEqual([...ALL_LISTS, SNAP, bookmark('api'), bookmark('console'), LEDGER_LIST, LEDGER_APPLY, list('api'), apply('api'), list('api')]);
     expect(h.ran).not.toContain(apply('console'));
     expect(h.ran).not.toContain(COMPARE);
     expect(h.out).toContain(`!!! STOPPED at api D1 (${D1.api}): wrangler d1 migrations apply failed (exit 1)`);
@@ -635,6 +638,28 @@ describe('deploy:migrate: a failure part-way stops at once and says what changed
     const h = await migrate([ENV], { override: (s, w) => (s === apply('api') ? ((w.pending.api = []), { code: 0, output: applyOutput(D1.api, ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql'], 0) }) : undefined) });
     expect(h.code).toBe(1);
     expect(h.out).toContain('wrangler marked a migration failed (❌)');
+  });
+
+  it('wrangler says "No migrations to apply!" after the check found them waiting: another run may have applied them; stops', async () => {
+    // Applied by someone else in the seconds between the re-list and the apply.
+    const h = await migrate([ENV], { override: (s, w) => (s === apply('api') ? ((w.pending.api = []), { code: 0, output: '✅ No migrations to apply!\n' }) : undefined) });
+    expect(h.code).toBe(1);
+    expect(h.ran).toEqual([...ALL_LISTS, SNAP, bookmark('api'), LEDGER_LIST, LEDGER_APPLY, list('api'), apply('api'), list('api')]);
+    expect(h.out).toContain(`!!! STOPPED at api D1 (${D1.api}): wrangler applied nothing ("No migrations to apply!"): the files may already have been applied by another run since the check just before. Find out what applied them before going on`);
+    expect(h.out).toContain(`May be partly changed: api D1 (${D1.api}) (not by this run; nothing is waiting now).`);
+    expect(h.out).not.toContain('changed beyond the approved list');
+    expect(h.out).toContain(`time-travel restore ${D1.api} --bookmark=${BOOKMARK}`);
+    expect(h.ran).not.toContain(COMPARE);
+    // Still waiting when read again, or unreadable: said as it is.
+    const still = await migrate([ENV], { override: (s) => (s === apply('api') ? { code: 0, output: '✅ No migrations to apply!\n' } : undefined) });
+    expect(still.code).toBe(1);
+    expect(still.out).toContain('(not by this run; still waiting now: 0040_instant_signin.sql, 0041_instant_signin_alerts.sql).');
+    let lists = 0;
+    const unread = await migrate([ENV], {
+      override: (s) => (s === apply('api') ? { code: 0, output: '✅ No migrations to apply!\n' } : s === list('api') && ++lists === 3 ? { code: 1, output: 'x' } : undefined),
+    });
+    expect(unread.code).toBe(1);
+    expect(unread.out).toContain('(not by this run; what is waiting now could not be read).');
   });
 
   it('Ctrl-C between two databases: stops before the next one', async () => {
@@ -759,11 +784,12 @@ describe('deploy:migrate: the ledger check must read identical', () => {
     expect(h.out).not.toContain('OK:');
   });
 
-  it('compares against its own fresh snapshot, taken after the answer, not prepare\'s', async () => {
+  it('compares against its own fresh snapshot, taken after the answer and before the bookmarks, not prepare\'s', async () => {
     const h = await migrate([ENV]);
     expect(h.code).toBe(0);
-    expect(h.ran.indexOf(SNAP)).toBeGreaterThan(h.ran.indexOf(bookmark('api')));
-    expect(h.ran.indexOf(SNAP)).toBeLessThan(h.ran.indexOf(LEDGER_APPLY));
+    // Snapshot, then bookmarks (the "Ledger rebuild" runbook's order): a restore to a bookmark brings back all it saw.
+    expect(h.ran.indexOf(SNAP)).toBeLessThan(h.ran.indexOf(bookmark('api')));
+    expect(h.ran.indexOf(bookmark('api'))).toBeLessThan(h.ran.indexOf(LEDGER_APPLY));
     expect(h.ran).toContain(COMPARE);
     expect(h.ran.join('\n')).not.toContain(`--before ${SNAPSHOT}`);
     // A snapshot that fails, or one written outside .secrets/<env>/: nothing is changed.

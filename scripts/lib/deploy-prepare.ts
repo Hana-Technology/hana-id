@@ -530,7 +530,18 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
   const moved = drift();
   if (moved) return refuse([`${moved}: nothing is applied from a checkout other than the one prepared`]);
 
-  // Fresh restore points, just before the first change: a restore to one loses only what was written since.
+  // A fresh ledger snapshot first (prepare's is for the summary): the less the env writes between it and the comparison,
+  // the likelier "identical" (M3 of PR 264's review). It comes before the bookmarks, as in the "Ledger rebuild" runbook
+  // (step 4), so a restore to a bookmark brings back everything the snapshot saw.
+  let snapshot: string | null = null;
+  if (api) {
+    const c = snapshotCmd(env);
+    log(`── ledger snapshot (API D1), just before the change\n$ ${showCmd(c)}`);
+    const r = await run(c, { show: true });
+    snapshot = r.code === 0 ? snapshotPathOf(r.output) : null;
+    if (!snapshot || !isLedgerFile(snapshot, dir)) return refuse([`the ledger snapshot failed (exit ${r.code}${snapshot ? `; it wrote ${snapshot}, not a ledger-check file in .secrets/${env}/` : ''}): nothing is changed without one`]);
+  }
+  // Then fresh restore points, just before the first change: a restore to one loses only what was written since.
   const points: RestorePoint[] = [];
   for (const d of todo.filter((x) => x.db)) {
     log(`── restore point: ${dbLabel(d)}`);
@@ -539,16 +550,6 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
     if (!bookmark) return refuse([`no Time Travel bookmark of ${d.db} could be read (exit ${r.code}): nothing is changed without one`]);
     points.push({ key: d.key, db: d.db!, dir: d.dir!, bookmark, at: new Date(now()).toISOString() });
     log(`   ${d.db}: bookmark ${bookmark}`);
-  }
-  // A fresh ledger snapshot too (prepare's is for the summary): the less the env writes between it and the comparison,
-  // the likelier "identical" (M3 of PR 264's review).
-  let snapshot: string | null = null;
-  if (api) {
-    const c = snapshotCmd(env);
-    log(`── ledger snapshot (API D1), just before the change\n$ ${showCmd(c)}`);
-    const r = await run(c, { show: true });
-    snapshot = r.code === 0 ? snapshotPathOf(r.output) : null;
-    if (!snapshot || !isLedgerFile(snapshot, dir)) return refuse([`the ledger snapshot failed (exit ${r.code}${snapshot ? `; it wrote ${snapshot}, not a ledger-check file in .secrets/${env}/` : ''}): nothing is changed without one`]);
   }
   const ledgerBefore = new Date(now()).toISOString();
 
@@ -604,6 +605,13 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
       const left = 'why' in after ? null : after.pending;
       const detail = left === null ? 'what is still waiting could not be read' : left.length ? `still waiting: ${left.join(', ')}` : '';
       let why: string | null = null;
+      // "No migrations to apply!" right after the check found the approved files waiting: something else applied them
+      // in between. This run changed nothing there, but the database may have changed since its bookmark: say what the
+      // list reads now, keep its restore line, and stop so the operator looks.
+      if (r.code === 0 && listed !== null && !listed.length && !r.output.includes('❌')) {
+        const waiting = left === null ? 'what is waiting now could not be read' : left.length ? `still waiting now: ${left.join(', ')}` : 'nothing is waiting now';
+        return stop(d, `wrangler applied nothing ("No migrations to apply!"): the files may already have been applied by another run since the check just before. Find out what applied them before going on`, `not by this run; ${waiting}`);
+      }
       if (r.code !== 0) why = `wrangler d1 migrations apply failed (exit ${r.code})`;
       else if (r.output.includes('❌')) why = 'wrangler marked a migration failed (❌)';
       else if (listed === null) why = "wrangler's apply printed no list of what it applies";

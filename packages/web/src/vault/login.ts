@@ -483,9 +483,6 @@ export const POPUP_STAGES = [
  */
 export const SIGNIN_MARKS = Object.freeze({ token: 'hana-signin:token', accessRead: 'hana-signin:access-read', match: 'hana-signin:match', matched: 'hana-signin:matched' });
 
-/** D994 (cut 9): the view the warm-up reads on the second NEAR provider: the contract's public config, no arguments. */
-export const WARM_VIEW = 'get_config';
-
 /** Sets one of SIGNIN_MARKS on this frame's User Timing; a browser without it, or a mark that throws, changes nothing. */
 function signinMark(name: (typeof SIGNIN_MARKS)[keyof typeof SIGNIN_MARKS]): void {
   try {
@@ -1386,18 +1383,19 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   /**
    * D994 (cut 9): while the user is at Google, open the two connections a Google sign-in first uses when the token
    * arrives, so their DNS, TLS and preflight are not paid on the path to the wallet: the env's second NEAR provider
-   * (the first is warm from the scope check), with one `get_config` view read on it alone, and, in an app with email
-   * login, the email issuer, with google-match's own preflight (issuer.ts `warm`). Both from this frame (a browser
-   * keeps a frame's connections apart from the page's) and inside its connect-src as written. Read-only and without
-   * input: no token, no identity, no app key, no session; neither answer is read, kept or judged, and a failure
-   * changes nothing. They end with the sign-in (its signal). Once a sign-in.
+   * (the first is warm from the scope check), with one request shaped as a `get_config` view (near.ts `warmSecond`),
+   * and, in an app with email login, the email issuer, with an `OPTIONS` to google-match's address (issuer.ts `warm`).
+   * Both from this frame (a browser keeps a frame's connections apart from the page's) and inside its connect-src as
+   * written. Without input: no token, no identity, no app key, no session. Neither answer's body is read, parsed,
+   * kept or judged by the vault, and a failure changes nothing; what the browser itself keeps from them is the open
+   * connection and its own preflight answers, which is the point. They end with the sign-in (its signal). Once a
+   * sign-in.
    */
   protected override warmForToken(): void {
     if (this.warmed) return;
     this.warmed = true;
     try {
-      const second = this.ctx.near.independent(this.abortCtl.signal)?.second;
-      if (second) void second(WARM_VIEW, {}).catch(() => undefined);
+      void this.ctx.near.warmSecond(this.abortCtl.signal).catch(() => undefined);
       if (this.emailOffered) void this.ctx.issuer?.warm?.(this.abortCtl.signal).catch(() => undefined);
     } catch {
       // A warm-up never touches the sign-in.

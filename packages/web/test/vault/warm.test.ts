@@ -1,13 +1,15 @@
-// D994 (cut 9), the vault's warm-up while the user is at Google (vault/login.ts `warmForToken`, vault/issuer.ts
-// `warm`): one `get_config` view read on the env's second NEAR provider alone, and, in an app with email login,
-// google-match's own preflight (an OPTIONS, no body) at the email issuer. Both carry no input (no token, identity, app
-// key or session), neither answer is read or judged, a failure changes nothing, and each is sent once a sign-in. An
-// email sign-in, a link, and an env without a second provider send none.
+// D994 (cut 9), the vault's warm-up while the user is at Google (vault/login.ts `warmForToken`, vault/near.ts
+// `warmSecond`, vault/issuer.ts `warm`): one request shaped as a `get_config` view to the env's second NEAR provider
+// alone, and, in an app with email login, an OPTIONS (no body) to google-match's address at the email issuer. Both
+// carry no input (no token, identity, app key or session), neither answer's body is read, parsed or judged (so a
+// second provider that answers with another config changes nothing), a failure changes nothing, and each is sent once
+// a sign-in. An email sign-in, a link, and an env without a second provider send none. Never retried (D985): a
+// request seen on one try and not on the next is a regression.
 import { type RelayPayload, base64Decode, followSlot, fromUtf8 } from '@hana-id/core';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { WARM_TIMEOUT_MS, issuerApi } from '../../src/vault/issuer.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { WARM_VIEW } from '../../src/vault/login.ts';
+import { NearView, WARM_SECOND_TIMEOUT_MS, WARM_VIEW } from '../../src/vault/near.ts';
 import {
   ACCESS_TOKEN,
   Browser,
@@ -16,6 +18,7 @@ import {
   type EmailIssuer,
   type Google,
   RPC_FALLBACK,
+  CLIENT_ID,
   type Tab,
   deliverEmailToken,
   deliverToken,
@@ -62,7 +65,7 @@ async function relayGoogle(t: Tab, run: { params: Record<string, unknown> }): Pr
   await t.browser.backend.writeRelay(run.params.relayId as string, relayKey, { idToken: token, access: 'follow' } as RelayPayload);
 }
 
-describe('the second NEAR provider is read once while the user is at Google', () => {
+describe('the second NEAR provider is asked once while the user is at Google', { retry: 0 }, () => {
   it('a Google-only app: one `get_config` view, on the second provider alone, before the token exists; nothing more after it', async () => {
     const b = new Browser();
     const t = await tab(b);
@@ -121,7 +124,7 @@ describe('the second NEAR provider is read once while the user is at Google', ()
   });
 });
 
-describe('an app with email login: the warm-up waits for the window to say it is going to Google', () => {
+describe('an app with email login: the warm-up waits for the window to say it is going to Google', { retry: 0 }, () => {
   it('nothing before that; then one read on the second provider and one bare OPTIONS to google-match, before the token', async () => {
     const b = new Browser();
     enableEmail(b.backend, issuer);
@@ -213,7 +216,7 @@ describe('an app with email login: the warm-up waits for the window to say it is
   });
 });
 
-describe('a link opens nothing early', () => {
+describe('a link opens nothing early', { retry: 0 }, () => {
   it('hana.linkAccount’s window going to Google warms neither the provider nor the issuer', async () => {
     const b = new Browser();
     enableEmail(b.backend, issuer);
@@ -235,6 +238,135 @@ describe('a link opens nothing early', () => {
     // Signing out ends the link.
     expect((await t.request('hana_logout')).error).toBeUndefined();
     expect((await linking).error).toMatchObject({ code: 'login_cancelled' });
+  });
+});
+
+describe('the second provider’s answer to the warm-up decides nothing', { retry: 0 }, () => {
+  /** The second provider answers `get_config` with a well-formed config that is not the chain's. */
+  const lie = (b: Browser, config: Record<string, unknown>) => b.backend.viewLies.set(RPC_FALLBACK, (method) => (method === WARM_VIEW ? config : undefined));
+
+  it('it names the app’s client as shared and links as open; the primary says no shared client is in force: the sign-in is refused, as the primary says', async () => {
+    const b = new Browser();
+    b.backend.sharedClients = [];
+    b.backend.unrecordedWallets = true;
+    lie(b, { shared_clients: [['google', CLIENT_ID]], pending_shared_clients: [], unrecorded_wallets: false });
+    const t = await tab(b);
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    await t.waitUntil(() => second(b).length === 1, 'the warm-up request');
+    await deliverToken(t, g, run);
+    expect((await pending).error).toMatchObject({ code: 'config_mismatch', data: { reason: 'scope_mismatch' } });
+    expect(b.backend.count('/v1/login')).toBe(0);
+    // The only thing the second provider was ever sent.
+    expect(second(b).map((c) => c.params.method_name)).toEqual([WARM_VIEW]);
+  });
+
+  it('it names another client as the only shared one and links as closed; the primary says otherwise: the sign-in completes and a link is still open', async () => {
+    const b = new Browser();
+    enableEmail(b.backend, issuer);
+    lie(b, { shared_clients: [['google', 'another.apps.googleusercontent.com']], pending_shared_clients: [], unrecorded_wallets: true });
+    const t = await tab(b, TWO_EMAIL);
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    await t.waitUntil(() => second(b).length === 1, 'the warm-up request');
+    await relayGoogle(t, run);
+    expect((await pending).error).toBeUndefined();
+    // Links: the primary's `unrecorded_wallets: false` (open) decides; the link task gets past that check to its window.
+    const linking = t.request('hana_linkAccount', { method: 'email' });
+    const link = await popupHello(t);
+    expect((link.params.task as { kind: string }).kind).toBe('link');
+    expect((await t.request('hana_logout')).error).toBeUndefined();
+    expect((await linking).error).toMatchObject({ code: 'login_cancelled' });
+  });
+
+  it('the reverse for links: the primary says closed, the second provider’s warm answer says open: the link is refused', async () => {
+    const b = new Browser();
+    enableEmail(b.backend, issuer);
+    b.backend.unrecordedWallets = true;
+    lie(b, { shared_clients: [['google', CLIENT_ID]], pending_shared_clients: [], unrecorded_wallets: false });
+    const t = await tab(b, TWO_EMAIL);
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    await t.waitUntil(() => second(b).length === 1, 'the warm-up request');
+    await relayGoogle(t, run);
+    expect((await pending).error).toBeUndefined();
+    expect((await t.request('hana_linkAccount', { method: 'email' })).error).toMatchObject({ code: 'link_refused', data: { reason: 'links_unavailable' } });
+  });
+});
+
+describe('NearView.warmSecond', () => {
+  const ENDS = { rpc: 'https://rpc.test', rpcFallback: 'https://rpc-two.test' };
+
+  it('one POST to the second provider, shaped as the reads are; the answer’s body is neither read nor cancelled', async () => {
+    const seen: { url: string; init: RequestInit }[] = [];
+    let pulled = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(c) {
+          pulled += 1;
+          c.enqueue(new TextEncoder().encode('{"jsonrpc":"2.0","result":{"result":[123,125]}}'));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      // Nothing is asked of the stream until something reads it.
+      { highWaterMark: 0 },
+    );
+    const answer = new Response(body, { status: 200 });
+    const near = new NearView(ENDS, 'signer.test', 'relayer.test', async (url, init) => {
+      seen.push({ url: String(url), init: init ?? {} });
+      return answer;
+    });
+    await expect(near.warmSecond()).resolves.toBe(true);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.url).toBe(ENDS.rpcFallback);
+    const { init } = seen[0]!;
+    expect(Object.keys(init).sort()).toEqual(['body', 'cache', 'credentials', 'headers', 'method', 'referrerPolicy', 'signal']);
+    expect(init).toMatchObject({ method: 'POST', headers: { 'content-type': 'application/json' }, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+    const sent = JSON.parse(init.body as string) as { method: string; params: Record<string, unknown> };
+    expect(sent.method).toBe('query');
+    expect(sent.params).toEqual({ request_type: 'call_function', finality: 'optimistic', account_id: 'signer.test', method_name: 'get_config', args_base64: 'e30=' });
+    expect(answer.bodyUsed).toBe(false);
+    expect(pulled).toBe(0);
+    expect(cancelled).toBe(false);
+  });
+
+  it('any answer is the same to it: an error status, a body that is not JSON, a body that never ends', async () => {
+    const endless = () => new ReadableStream<Uint8Array>({ pull: (c) => c.enqueue(new Uint8Array(65_536)) }, { highWaterMark: 0 });
+    for (const answer of [new Response('no', { status: 500 }), new Response('<html>', { status: 200 }), new Response(endless(), { status: 200 })]) {
+      const near = new NearView(ENDS, 'signer.test', 'relayer.test', async () => answer);
+      await expect(near.warmSecond()).resolves.toBe(true);
+      expect(answer.bodyUsed).toBe(false);
+    }
+  });
+
+  it(`ends with the caller’s signal, and by itself after WARM_SECOND_TIMEOUT_MS (${WARM_SECOND_TIMEOUT_MS} ms)`, async () => {
+    expect(WARM_SECOND_TIMEOUT_MS).toBe(5_000);
+    let signal: AbortSignal | undefined;
+    const near = new NearView(ENDS, 'signer.test', 'relayer.test', (_url, init) => {
+      signal = init!.signal!;
+      return new Promise<Response>((_, reject) => signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+    });
+    const ctl = new AbortController();
+    const warm = near.warmSecond(ctl.signal);
+    expect(signal!.aborted).toBe(false);
+    ctl.abort();
+    await expect(warm).rejects.toThrow();
+    expect(signal!.aborted).toBe(true);
+  });
+
+  it('no second provider (none named, the same one twice, not a URL): nothing is sent', async () => {
+    for (const ends of [{ rpc: ENDS.rpc }, { rpc: ENDS.rpc, rpcFallback: `${ENDS.rpc}/` }, { rpc: ENDS.rpc, rpcFallback: 'not a url' }]) {
+      let calls = 0;
+      const near = new NearView(ends, 'signer.test', 'relayer.test', async () => {
+        calls += 1;
+        return new Response('{}');
+      });
+      await expect(near.warmSecond()).resolves.toBe(false);
+      expect(calls).toBe(0);
+    }
   });
 });
 

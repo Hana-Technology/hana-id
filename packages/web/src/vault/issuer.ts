@@ -120,12 +120,14 @@ export interface IssuerApi {
   googleRecord(r: RecordRequest, signal?: AbortSignal): Promise<{ sealedEmail: string | null }>;
   /**
    * D994 (cut 9): readies the next google-match while the user is at Google: one `OPTIONS` to google-match's own
-   * address, the request a browser sends by itself before the POST (its preflight). The issuer answers it before any
-   * handler runs: 204, the CORS headers, no limit counted, nothing read. So the connection is open when the token
-   * arrives (DNS and TLS paid early), and a browser that keeps preflight answers (CORS_MAX_AGE_S at the issuer) has
-   * this address's, so the POST goes out at once. It sends no app key, no token and no body; its answer is dropped
-   * unread and nothing is decided from it; a failure changes nothing. Bounded by WARM_TIMEOUT_MS and the caller's
-   * signal.
+   * address. `OPTIONS` is not a method a browser sends across origins unasked, so on a browser that holds no
+   * preflight answer for this address the issuer sees two requests: the browser's own preflight, then this one. Both
+   * are answered before any handler runs (204, the CORS headers, no limit counted, nothing read). It does two things,
+   * both on purpose: the connection is open when the token arrives (DNS and TLS paid early), and the browser's
+   * preflight cache holds this address's answer (`access-control-max-age`, CORS_MAX_AGE_S at the issuer), which also
+   * allows the POST, so google-match goes out at once. A plain GET (the issuer's health line) would need no preflight
+   * but would do only the first. It sends no app key, no token and no body; the vault reads nothing of the answer and
+   * decides nothing from it; a failure changes nothing. Bounded by WARM_TIMEOUT_MS and the caller's signal.
    */
   warm?(signal?: AbortSignal): Promise<void>;
 }

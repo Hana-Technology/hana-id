@@ -37,7 +37,8 @@ async function fillSlot1(t: Tab, run: LoginRun): Promise<string> {
 const reads = (b: Browser, slot: string): ApiCall[] => b.backend.calls.filter((c) => isRelayCall(c, slot, 'GET'));
 const quiet = () => new Promise((r) => setTimeout(r, 150));
 
-describe('slot 1’s value for an access token tokeninfo refused is never read', () => {
+// A slot read on one try and not on the next is a regression, never flakiness (D985).
+describe('slot 1’s value for an access token tokeninfo refused is never read', { retry: 0 }, () => {
   it.each(['tokeninfo_unavailable', 'tokeninfo_client_mismatch', 'tokeninfo_invalid'])('an app with email login, the window’s stop (%s): the sign-in ends, slot 1 is never asked for, nothing goes to the issuer', async (code) => {
     const b = new Browser();
     enableEmail(b.backend, issuer);

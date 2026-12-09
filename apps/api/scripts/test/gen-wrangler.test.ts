@@ -170,7 +170,10 @@ describe('generated configs are never committed', () => {
     const real = wranglerConfig(manifest, '11111111-2222-4333-8444-555555555555') as Record<string, unknown>;
     // Everything but the env's names, vars and D1 database is the same as any env gets; the Durable Objects are those of
     // an env with evm.sponsor (the EVM relayer bound, D851), so its tests run the object.
-    for (const key of Object.keys(real).filter((k) => !['name', 'vars', 'd1_databases', 'durable_objects', 'migrations'].includes(k))) expect(test[key], key).toEqual(real[key]);
+    for (const key of Object.keys(real).filter((k) => !['name', 'account_id', 'vars', 'd1_databases', 'durable_objects', 'migrations'].includes(k))) expect(test[key], key).toEqual(real[key]);
+    // The real env's account (sandbox-dev names it since 2026-12-09); the tests' config none.
+    expect(real.account_id).toBe(manifest.cloudflare.accountId);
+    expect(test).not.toHaveProperty('account_id');
     const withRelayer = durableObjectsConfig(true);
     expect(test.durable_objects).toEqual(withRelayer.durable_objects);
     expect(test.migrations).toEqual(withRelayer.migrations);
@@ -688,10 +691,14 @@ describe('a dev env on custom domains in another account (D404)', () => {
     expect((config.vars as Record<string, string>).IDENTITY_ISS).toBe(`${CUSTOM_DOMAIN.apiUrl}/v1/identity`);
   });
 
-  it('a workers.dev apiUrl adds no placement and no account (sandbox-dev unchanged)', () => {
+  it("a workers.dev apiUrl adds no placement; sandbox-dev's config pins its account (named in the manifest since 2026-12-09)", () => {
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', '');
     const config = wranglerConfig(loadEnv('sandbox-dev'), LOCAL_D1_ID);
-    for (const k of ['account_id', 'routes', 'workers_dev', 'preview_urls']) expect(config).not.toHaveProperty(k);
+    for (const k of ['routes', 'workers_dev', 'preview_urls']) expect(config).not.toHaveProperty(k);
+    expect(config.account_id).toBe('f0b1e2c42c3e5bd63992958a19d4abca');
+    // Without cloudflare.accountId in the manifest: no account, as before.
+    const { accountId: _a, ...cloudflare } = loadEnv('sandbox-dev').cloudflare;
+    expect(wranglerConfig({ ...loadEnv('sandbox-dev'), cloudflare }, LOCAL_D1_ID)).not.toHaveProperty('account_id');
   });
 
   it('refuses a CLOUDFLARE_ACCOUNT_ID in the shell that names another account', () => {

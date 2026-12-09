@@ -60,7 +60,10 @@ describe('wranglerConfig', () => {
       routes: [{ pattern: 'email.id-dev.hanawallet.io', custom_domain: true }],
       vars: { EMAIL_ISS: `${CUSTOM_DOMAIN.emailIssuerUrl}/v1/email` },
     });
-    expect(wranglerConfig(manifest(), LOCAL_D1_ID)).not.toHaveProperty('account_id');
+    // sandbox-dev's own config pins its account (named since 2026-12-09); a manifest without one, none.
+    expect(wranglerConfig(manifest(), LOCAL_D1_ID)).toMatchObject({ account_id: 'f0b1e2c42c3e5bd63992958a19d4abca' });
+    const { accountId: _a, ...cloudflare } = manifest().cloudflare;
+    expect(wranglerConfig({ ...manifest(), cloudflare }, LOCAL_D1_ID)).not.toHaveProperty('account_id');
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'ffffffffffffffffffffffffffffffff');
     expect(() => wranglerConfig(m, LOCAL_D1_ID)).toThrow(/CLOUDFLARE_ACCOUNT_ID is f+/u);
     vi.unstubAllEnvs();

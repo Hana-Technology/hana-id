@@ -8,7 +8,7 @@ import { KeyPair } from '@near-js/crypto';
 import type { Action } from '@near-js/transactions';
 import { parseCli } from '../lib/cli.ts';
 import { scopeRegister, SCOPE_DRY_RUN_LINE } from '../lib/admin-scope.ts';
-import { CARGO_NEAR_MISSING, cargoBuildWasm, cargoNearProblem, DRY_RUN_LINE, type DeployRpc, deployMain } from '../lib/deploy-run.ts';
+import { CARGO_NEAR_MISSING, CARGO_TARGET_DIR_VARS, cargoBuildWasm, cargoNearProblem, DRY_RUN_LINE, type DeployRpc, deployMain } from '../lib/deploy-run.ts';
 import { signerWasmProblem, wasmFunctionImports } from '../lib/wasm-imports.ts';
 import { keysUpdaterFile, poolKeysFile, readKeysUpdater, readPoolKeys, readRelayerKeys, relayerKeysFile, writeRelayerKeys } from '../lib/keys.ts';
 import { type AccessKeyListEntry, type AccountView, codeHashOf, type TxSigner } from '../lib/near.ts';
@@ -265,7 +265,7 @@ describe('deploy-contract deploys only a cargo-near build of hana-signer', () =>
 
   it('fails the build when cargo-near is missing instead of falling back to plain cargo', () => {
     const lines: string[] = [];
-    expect(() => cargoBuildWasm((l) => lines.push(l), () => null)).toThrow(CARGO_NEAR_MISSING);
+    expect(() => cargoBuildWasm((l) => lines.push(l), () => null, { env: {} })).toThrow(CARGO_NEAR_MISSING);
     expect(CARGO_NEAR_MISSING).toContain('cargo install cargo-near --version 0.22.0 --locked');
     expect(lines).toEqual([]);
   });
@@ -280,8 +280,59 @@ describe('deploy-contract deploys only a cargo-near build of hana-signer', () =>
     expect(cargoNearProblem('cargo-near-near 0.22.0-rc.1')).toMatch(/^cargo-near 0\.22\.0-rc\.1 is installed, but/u);
     expect(cargoNearProblem('cargo-near')).toMatch(/^cargo-near's version could not be read \("cargo-near"\), but .* 0\.22\.0/u);
     const lines: string[] = [];
-    expect(() => cargoBuildWasm((l) => lines.push(l), () => 'cargo-near-near 0.23.0')).toThrow(/cargo-near 0\.23\.0 is installed/u);
+    expect(() => cargoBuildWasm((l) => lines.push(l), () => 'cargo-near-near 0.23.0', { env: {} })).toThrow(/cargo-near 0\.23\.0 is installed/u);
     expect(lines).toEqual([]);
+  });
+
+  describe('the build never hands back a wasm an earlier build left', () => {
+    const PINNED = () => 'cargo-near-near 0.22.0';
+    let out: string;
+    beforeEach(() => {
+      out = join(testTempDir('hana-cargo-'), 'hana_signer.wasm');
+    });
+
+    it('deletes the old wasm before building, and returns the one the build wrote', () => {
+      writeFileSync(out, 'old build');
+      const seen: (string | null)[] = [];
+      const path = cargoBuildWasm(() => {}, PINNED, {
+        env: {},
+        wasm: out,
+        run: (args) => {
+          seen.push(existsSync(out) ? readFileSync(out, 'utf8') : null);
+          expect(args).toEqual(['near', 'build', 'non-reproducible-wasm', '--no-abi']);
+          writeFileSync(out, 'new build');
+          return 0;
+        },
+      });
+      expect(seen).toEqual([null]); // gone when cargo started
+      expect(path).toBe(out);
+      expect(readFileSync(out, 'utf8')).toBe('new build');
+    });
+
+    it('fails when the build leaves no wasm at the expected path (a target directory set in a cargo config), even if one was there before', () => {
+      writeFileSync(out, 'old build');
+      expect(() => cargoBuildWasm(() => {}, PINNED, { env: {}, wasm: out, run: () => 0 })).toThrow(/Build finished but .*hana_signer\.wasm is missing: is a target directory set elsewhere \(build\.target-dir in a cargo config\)\?/u);
+      expect(existsSync(out)).toBe(false);
+    });
+
+    it.each(CARGO_TARGET_DIR_VARS.map((v) => [v]))('refuses with %s set, before building or deleting anything', (v) => {
+      writeFileSync(out, 'old build');
+      let ran = false;
+      expect(() => cargoBuildWasm(() => {}, PINNED, { env: { [v]: '/elsewhere' }, wasm: out, run: () => { ran = true; return 0; } })).toThrow(`${v} is set: cargo would write the wasm somewhere else`);
+      expect(ran).toBe(false);
+      expect(readFileSync(out, 'utf8')).toBe('old build');
+    });
+
+    it('refuses with both set, naming both; an empty value is not set', () => {
+      expect(() => cargoBuildWasm(() => {}, PINNED, { env: { CARGO_TARGET_DIR: '/a', CARGO_BUILD_TARGET_DIR: '/b' }, wasm: out, run: () => 0 })).toThrow('CARGO_TARGET_DIR and CARGO_BUILD_TARGET_DIR are set');
+      expect(cargoBuildWasm(() => {}, PINNED, { env: { CARGO_TARGET_DIR: '' }, wasm: out, run: () => { writeFileSync(out, 'x'); return 0; } })).toBe(out);
+    });
+
+    it('fails on a failed build, with nothing left to mistake for it', () => {
+      writeFileSync(out, 'old build');
+      expect(() => cargoBuildWasm(() => {}, PINNED, { env: {}, wasm: out, run: () => 101 })).toThrow('Wasm build failed (exit 101)');
+      expect(existsSync(out)).toBe(false);
+    });
   });
 });
 

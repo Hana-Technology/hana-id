@@ -2,7 +2,7 @@
 // Dependencies (RPC, keychain home, .secrets root, output, wasm build, manifest write, clock) are injectable so tests
 // can run the whole flow against a stub RPC and a temp directory.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { CONTRACT_RELEASES } from '@hana-id/console-core';
@@ -78,11 +78,18 @@ export const DEFAULT_OWNER_ALLOWANCE_NEAR = '0.5';
 /** Each Home-pool key's allowance by default (D542: one key with 5 NEAR, about the 500-a-day ceiling at 100 Tgas prepaid). */
 export const DEFAULT_HOME_ALLOWANCE_NEAR = '5';
 
-const CONTRACT_DIR = join(repoRoot, 'contracts', 'hana-signer');
+export const CONTRACT_DIR = join(repoRoot, 'contracts', 'hana-signer');
 /** Where cargo-near puts the wasm. Only a cargo-near build is deployed: no plain-cargo fallback (wasm-imports.ts, D966). */
-const BUILT_WASM = join(CONTRACT_DIR, 'target', 'near', 'hana_signer.wasm');
+export const BUILT_WASM = join(CONTRACT_DIR, 'target', 'near', 'hana_signer.wasm');
 const GAS_INIT = 100n * TGAS;
-const GAS_EXECUTE_UPGRADE = 300n * TGAS;
+export const GAS_EXECUTE_UPGRADE = 300n * TGAS;
+
+/**
+ * The one action of an `execute_upgrade` transaction: the raw wasm as the input (not JSON), 300 Tgas, no deposit. The
+ * deploy and the new code's `migrate` then run in one receipt on the signer. deploy-contract and contract:execute (D991)
+ * both send exactly this.
+ */
+export const executeUpgradeAction = (code: Uint8Array) => actionCreators.functionCall('execute_upgrade', new Uint8Array(code), GAS_EXECUTE_UPGRADE, 0n);
 
 /** The RPC calls the deploy uses. */
 export type DeployRpc = Pick<NearRpc, 'chainId' | 'account' | 'accessKeys' | 'view' | 'sendTx'>;
@@ -157,15 +164,40 @@ export function cargoNearProblem(output: string | null): string | null {
   return `${found}, but the contract must be built with cargo-near ${CARGO_NEAR_VERSION} (another version can build a different wasm). Install it: cargo install cargo-near --version ${CARGO_NEAR_VERSION} --locked`;
 }
 
-export function cargoBuildWasm(log: (line: string) => void, versionOutput: () => string | null = cargoNearVersionOutput): string {
+/** Environment variables that move cargo's output away from `target/`, so `BUILT_WASM` would not be this build. */
+export const CARGO_TARGET_DIR_VARS = ['CARGO_TARGET_DIR', 'CARGO_BUILD_TARGET_DIR'] as const;
+
+export interface CargoBuildOptions {
+  /** The environment cargo runs with (default: this process's, with ~/.cargo/bin on PATH). */
+  env?: NodeJS.ProcessEnv;
+  /** Runs `cargo <args>` in the contract directory and returns its exit status (default: spawnSync, output shown). */
+  run?: (args: readonly string[], env: NodeJS.ProcessEnv) => number | null;
+  /** Where cargo-near writes the wasm (default `BUILT_WASM`). */
+  wasm?: string;
+}
+
+/**
+ * Builds hana-signer with the pinned cargo-near and returns the wasm's path. The wasm left by an earlier build is
+ * deleted first, so the path returned is always this build's output: with a target directory set elsewhere
+ * (`CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`, or `build.target-dir` in a cargo config) an old file would otherwise
+ * be hashed and recorded as this commit's build. The two variables are refused outright; a config file's
+ * `build.target-dir` makes the build leave no wasm here, which is refused too.
+ */
+export function cargoBuildWasm(log: (line: string) => void, versionOutput: () => string | null = cargoNearVersionOutput, opts: CargoBuildOptions = {}): string {
+  const env: NodeJS.ProcessEnv = opts.env ?? cargoEnv();
+  const wasm = opts.wasm ?? BUILT_WASM;
+  const moved = CARGO_TARGET_DIR_VARS.filter((v) => (env[v] ?? '') !== '');
+  if (moved.length) throw new Error(`${moved.join(' and ')} ${moved.length > 1 ? 'are' : 'is'} set: cargo would write the wasm somewhere else than ${wasm}, and an older file there could be taken for this build. Unset ${moved.length > 1 ? 'them' : 'it'} for this command.`);
   const problem = cargoNearProblem(versionOutput());
   if (problem) throw new Error(problem);
+  rmSync(wasm, { force: true });
   const args = ['near', 'build', 'non-reproducible-wasm', '--no-abi'];
   log(`  $ cargo ${args.join(' ')}`);
-  const r = spawnSync('cargo', args, { cwd: CONTRACT_DIR, env: cargoEnv(), stdio: 'inherit' });
-  if (r.status !== 0) throw new Error(`Wasm build failed (exit ${r.status})`);
-  if (!existsSync(BUILT_WASM)) throw new Error(`Build finished but ${BUILT_WASM} is missing`);
-  return BUILT_WASM;
+  const run = opts.run ?? ((a: readonly string[], e: NodeJS.ProcessEnv) => spawnSync('cargo', a, { cwd: CONTRACT_DIR, env: e, stdio: 'inherit' }).status);
+  const status = run(args, env);
+  if (status !== 0) throw new Error(`Wasm build failed (exit ${status})`);
+  if (!existsSync(wasm)) throw new Error(`Build finished but ${wasm} is missing: is a target directory set elsewhere (build.target-dir in a cargo config)? Build into contracts/hana-signer/target`);
+  return wasm;
 }
 
 function builtWasm(): string | null {
@@ -379,7 +411,7 @@ async function execute(c: Ctx, step: DeployStep, creds: Partial<Record<Role, Loa
       if (codeHashOf(code) !== step.codeHash) throw new Error(`The wasm's code_hash is ${codeHashOf(code)}, not the proposed ${step.codeHash}`);
       await storageCheck(code);
       // The input is the raw wasm (not JSON): deploy + migrate run in one receipt on the signer.
-      await send(m.signer, [actionCreators.functionCall('execute_upgrade', new Uint8Array(code), GAS_EXECUTE_UPGRADE, 0n)]);
+      await send(m.signer, [executeUpgradeAction(code)]);
       const after = await rpc.account(m.signer);
       if (after?.code_hash !== step.codeHash) throw new Error(`execute_upgrade went through but ${m.signer} runs ${after?.code_hash ?? '(nothing)'}: its migrate failed and the old code stayed. Propose a fixed build.`);
       log(`    ${m.signer} now runs ${step.codeHash}`);

@@ -3277,11 +3277,11 @@ the request log (`request` lines, `phases`; "Logs and latency" above), over a da
 
 | Cut | Read | Expect |
 |---|---|---|
-| The lookup's rows beside `get_identity` (D982's dated line) | `/v1/wallets/lookup`: the `rows` lap, and the parts `standing` and `rowsRead` | `rows` near 0 for an owner's lookup (it was one D1 read); `rowsRead` no larger than `standing`. A `rows` as large as before on most lookups means the early read is being thrown away (chain read over 1 s, or members): tell the Tech Lead |
+| The lookup's rows beside `get_identity` (D982's dated line) | `/v1/wallets/lookup`: the `rows` lap, and the parts `standing` and `rowsRead` | `rows` about `record` (one D1 statement; it was two) for an owner's lookup; `rowsRead` is usually shorter than `standing` (a D1 read against a chain read), and it is the sum of both reads when the early one was dropped. A `rows` as large as before on most lookups means the early read is being thrown away (chain read over 1 s, or members): tell the Tech Lead |
 | The unlock's rows side by side (D78's dated line) | `/v1/vault/unlock` and `/touch`: the `share` lap against `shareRow` and `settingsRow` | `share` about the larger of the two, not their sum |
 | The vault page's reads (D78's dated line) | `vault_page` lines, `latencyMs` | down by about one D1 round trip against the days before the deploy |
 | `/v1/login`'s tail (D979's dated line) | `/v1/login`: `tail` | 0. Anything else is a regression |
-| Where a slow sign-in waited (D979's dated line) | `/v1/login`: `tokenCheck`, `standing`, `counter`, `scope`, `sessionKey`, `chainGate`, `quota` | which one is large says what to cut next: `tokenCheck` is a JWKS fetch, `quota` and `counter` are limiter objects, the rest are chain reads |
+| Where a slow sign-in waited (D979's dated line) | `/v1/login`: `tokenCheck`, `standing`, `counter`, `scope`, `sessionKey`, `chainGate`, `quota` | which one is large says what to cut next: `tokenCheck` is a JWKS fetch, `quota` is the app's limiter object, `counter` is a wait inside the Worker instance for a copy of the same request already in flight (`claimCounter`, `session-use.ts`; no network), the rest are chain reads |
 | The RPC provider order (not changed) | `relayOutcome`, and the chain-read parts above | the evidence a change of `rpc` / `apiRpcFallbacks` in `envs/<env>.json` would need. A `request` line doesn't say which endpoint answered (it is the first one unless a `near_rpc_failover` line says otherwise), so comparing providers means a day or two with each one first; a person makes that change and deploys it |
 
 The amounts are estimates from reading the code, not measurements: none of this was run against a deployed

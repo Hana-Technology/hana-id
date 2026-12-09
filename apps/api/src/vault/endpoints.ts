@@ -409,8 +409,9 @@ async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, re
   // order they were read in before: the share first (unknown, or made for an origin since removed), then the
   // settings; a settings read that fails counts only where it was read before (a share that exists, for an allowed
   // origin). Settled, and handed to `waitUntil`, so an answer that doesn't need it leaves no unhandled rejection and
-  // no read cut off.
-  const settingsRead = keepsAlive ? settle(timed(ctx, 'settingsRow', getSettingsRow(env.DB, app.id))) : null;
+  // no read cut off. Started inside an async call, as the limiter calls are: a statement that throws as it is made
+  // (not as a rejection) is then a failed read like any other, never a 500 and never ahead of the share's "no".
+  const settingsRead = keepsAlive ? settle(timed(ctx, 'settingsRow', (async () => await getSettingsRow(env.DB, app.id))())) : null;
   if (settingsRead) exec?.waitUntil(settingsRead);
   try {
     // Another app's share (same scope or not) is unknown here.

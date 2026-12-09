@@ -2422,9 +2422,9 @@ the vault (piece 4) exist:
    its token check. Its checks after the signature (since 2026-12-09): the audience and chain-gate reads, then the identity
    budget's limiter object (beside those reads only when the audience is known good without a chain read: the app's
    own Google web client or a cached `scope_for_client`), then the app's budget beside the session-key count, judged
-   and charged in the documented order; the path's `get_identity` read comes only after every budget, and beside it
+   and charged in the documented order; the path's `get_identity` read comes only after those (5b and step 6's three budgets: identity, app, session key), and beside it
    (since 2026-12-09) the D1 read of the rows of the token's own wallet, used only when the chain names that wallet
-   (an identity on its own path) and no older than 1 s, else read again once the path is known. The vault checks each against the entry on NEAR and shows the addresses at once; it sends a `confirmed` one
+   (an identity on its own path) and no older than 1 s, else read again once the path is known; a member's root's budget (`pathBudget`) is judged after that rows read has started. The vault checks each against the entry on NEAR and shows the addresses at once; it sends a `confirmed` one
    to an opted-in partner page (`earlyAddresses` on GET /v1/app), marked "not yet confirmed".
 3. **When the key arrives**, the vault compares: equal, and it asks `POST /v1/wallets/fingerprints/confirm` (a
    different, later session confirms an `on_chain` record); different, and it reports

@@ -205,4 +205,3 @@ export async function until(ok: () => boolean, ms = 3000): Promise<boolean> {
   for (const end = Date.now() + ms; !ok() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 5));
   return ok();
 }
-

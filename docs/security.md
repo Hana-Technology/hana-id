@@ -2422,10 +2422,14 @@ holds to:
   a dropped connection can't skip it; only when it counted, only in its own window; a failed give-back leaves it:
   stricter, never looser). The app's budget is asked beside the session-key count (a D1 read that counts nothing),
   only after the audience, the chain gate and the identity budget passed, so an account past its budget still can't
-  use up the app's. The path's `get_identity` read still comes after every budget. **The rows beside the path
+  use up the app's. The path's `get_identity` read still comes after 5b and step 6's three budgets (identity, app, session key). **The rows beside the path
   (2026-12-09).** The D1 read of the wallet's rows starts beside that `get_identity`, at the same point (after 5b and
-  every budget), for the wallet the token's own identity roots: its user id is worked out from the verified token with
-  the directory's key, never taken from a directory row. A request a budget refuses reaches neither read. The rows
+  step 6's three budgets: identity, app, session key), for the wallet the token's own identity roots: its user id is
+  worked out from the verified token with the directory's key, never taken from a directory row. A request one of
+  those three refuses reaches neither read. The fourth budget, a member's root's in step 7 (`pathBudget`), needs the
+  path, so it is judged after the rows read has started: a member whose root's budget is used up costs one D1 read,
+  behind the token identity's own 30 an hour, the app's budget and the session-key count (accepted by the Tech Lead
+  on 2026-12-09: "just accept the one small lookup case"; D982's dated line). The rows
   are answered only when the chain's path gives that same user id (an identity on its own path) and the read started
   no more than 1 s (`EARLY_ROWS_MAX_AGE_MS`) before the chain answered; a member's rows are its root's, read after the
   chain as before, and its own wallet's rows are dropped without being looked at. So the path and the wallet answered

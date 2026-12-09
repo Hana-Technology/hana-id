@@ -1284,7 +1284,10 @@ path from the chain (`get_identity`: its own, or its account root's for an activ
 view or links not open are "no"; when the path is a member's root, the lookup also counts against the root's identity
 budget, so one person's member wallets share one budget) → the wallet's rows in `on_chain` or
 `confirmed` (since 2026-12-09 the rows of the wallet the token's own identity roots are read beside `get_identity`,
-both only once every budget above admitted the request; they are answered only when the chain names that same wallet
+both only once 5b and step 6's three budgets (identity, app, session key) admitted the request. The root's budget of
+a member's lookup (`pathBudget`) is judged after that rows read has started, since it needs the path: a member whose
+root's budget is used up costs one D1 read, behind the token identity's own 30 an hour, the app's budget and the
+session-key count. The rows are answered only when the chain names that same wallet
 and they were read no more than 1 s (`EARLY_ROWS_MAX_AGE_MS`) before the chain answered, else the path's wallet's rows
 are read then, as before; the path answered is always the chain's). `200 {known: true, path, generation,
 entries: [{chain, address, salt, state}], memberPinRule}`; `state` is `on_chain` or `confirmed`, `memberPinRule` the

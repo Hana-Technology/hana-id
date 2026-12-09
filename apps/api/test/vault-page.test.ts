@@ -402,4 +402,3 @@ describe('the vault page reads the app’s origins and settings side by side, on
     expect((await vaultPage(app.key, { env: { DB: both.db } })).status).toBe(503);
   });
 });
-

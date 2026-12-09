@@ -73,9 +73,9 @@ describe('POST /v1/login timings', () => {
     const phases = line?.phases as Record<string, number>;
     for (const p of ['app', 'limits', 'checks', 'relay', ...LOGIN_PARTS, 'tail']) expect(phases).toHaveProperty(p);
     for (const [name, ms] of Object.entries(phases)) expect(PHASES.has(name) && Number.isInteger(ms) && ms >= 0).toBe(true);
-    // `tail` is the time after the relay's answer: with an execution context nothing there waits (the Workers clock
-    // moves only on I/O; in this test runtime the clock is real, so allow a little).
-    expect(phases.tail).toBeLessThan(50);
+    // `tail` is the time after the relay's answer: with an execution context nothing there waits. No bound on its
+    // value here (this runtime's clock is real, so a bound would be a wall-clock one); test/login.test.ts "nothing
+    // after the relay's answer waits on a write" proves it by holding every write.
     const text = lines.join('\n');
     for (const secret of [req.jwt as string, JSON.stringify(req.sessionPublicKey).slice(1, -1), JSON.stringify(req.signature).slice(1, -1), req.pk1 as string]) expect(text).not.toContain(secret);
   });

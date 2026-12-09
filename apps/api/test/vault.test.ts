@@ -1214,6 +1214,34 @@ describe('share actions: the share row and the settings row are read side by sid
     expect((await storedShare(share.shareId))!.revoked_at).not.toBeNull();
   });
 
+  it('a settings statement that throws as it is made (not as a rejection) is a failed read like any other: 404 for an unknown share, 503 for one that exists, never a 500', async () => {
+    const { app, near } = await vaultSetup();
+    const other = await seedApp({ scope: app.scope });
+    const theirs = await createShare(other, near);
+    const share = await createShare(app, near);
+    let thrown = 0;
+    const db = new Proxy(env.DB, {
+      get(t, k) {
+        if (k === 'prepare')
+          return (q: string) => {
+            if (q.includes(SETTINGS)) {
+              thrown += 1;
+              throw new TypeError('prepare failed');
+            }
+            return t.prepare(q);
+          };
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? (v as (...x: unknown[]) => unknown).bind(t) : v;
+      },
+    }) as D1Database;
+    expect(await code(await act(app, theirs, 'unlock', 1, { env: { DB: db } }))).toEqual([404, 'unknown_share']);
+    expect(await code(await act(app, share, 'unlock', 1, { env: { DB: db } }))).toEqual([503, 'config_unavailable']);
+    expect(await code(await act(app, share, 'touch', 1, { env: { DB: db } }))).toEqual([503, 'config_unavailable']);
+    expect(thrown).toBe(3);
+    expect((await storedShare(share.shareId))!).toMatchObject({ counter: 0, revoked_at: null });
+    expect((await act(app, share, 'unlock', 1)).status).toBe(200);
+  });
+
   it('the request log times each limit and each row; the laps `app`, `limits`, `share`, `advance` are still there', async () => {
     const { app, near } = await vaultSetup();
     const share = await createShare(app, near);
@@ -1223,4 +1251,3 @@ describe('share actions: the share row and the settings row are read side by sid
     expect(Object.keys(line!.phases as object)).toEqual(expect.arrayContaining(['app', 'limits', 'ipLimit', 'appLimit', 'shareLimit', 'share', 'shareRow', 'settingsRow', 'advance']));
   });
 });
-

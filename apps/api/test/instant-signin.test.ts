@@ -1138,10 +1138,10 @@ describe('POST /v1/wallets/lookup: the two request-independent views are warmed 
   });
 });
 
-// ---- the lookup's rows beside `get_identity` (D982, 2026-12-09: cut 5's part that keeps `get_identity` after every budget) ----
+// ---- the lookup's rows beside `get_identity` (D982, 2026-12-09: cut 5's part that keeps `get_identity` after 5b and step 6's three budgets) ----
 
 // Never retried: each test is a rule about what a refused request may reach, or about which wallet's rows are answered.
-describe('POST /v1/wallets/lookup: the rows of the token’s own wallet are read beside `get_identity`, only once every budget admitted the request', { retry: 0 }, () => {
+describe('POST /v1/wallets/lookup: the rows of the token’s own wallet are read beside `get_identity`, only once 5b and step 6’s three budgets (identity, app, session key) admitted the request', { retry: 0 }, () => {
   const ROWS = 'FROM wallet_fingerprints';
   const IDENTITY = { name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR };
   const ownView = () => ({ key: 'ab'.repeat(32), status: 'own', opened: true, root: null, account_epoch: 0, effective_at_ms: null });

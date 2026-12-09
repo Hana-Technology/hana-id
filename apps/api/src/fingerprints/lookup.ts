@@ -42,8 +42,11 @@
 //      LOOKUP_IDENTITY_PER_HOUR an hour, not N times it: whole-feature review, item 5);
 //   8. the rows of that path's wallet (key index 0, the current generation, derivation version 1) in `on_chain` or
 //      `confirmed`; none is `{known: false}`. Since 2026-12-09 (D982's dated line) the rows of the wallet the token's
-//      own identity roots are read beside 7's `get_identity`, both starting only once 5b and every budget admitted the
-//      request; they are used only when the chain then names that same wallet and the read is no older than
+//      own identity roots are read beside 7's `get_identity`, both starting only once 5b and step 6's three budgets
+//      (the identity's, the app's, the session-key count) admitted the request. Step 7's second budget, a member's
+//      root's (`pathBudget`), is not one of them: it needs the path, so it is judged after this read has started (a
+//      member whose root's budget is used up costs one D1 read, behind the token identity's own 30 an hour, the app's
+//      budget and the session-key count). The rows are used only when the chain then names that same wallet and the read is no older than
 //      EARLY_ROWS_MAX_AGE_MS, else dropped and the path's wallet's rows read as before (`ownRows` below). The API records the lookup (`wallet_lookups`: the session key, the
 //      wallet, the chains answered and which of them were `confirmed`), which the confirm and discard routes need; a lookup past the per-session-key cap at that
 //      write answers `{known: false}`.
@@ -336,9 +339,12 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   lap(ctx, 'budgets');
 
   // 7. The path, from the chain. Beside it (D982, 2026-12-09), step 8's rows for the token's own wallet (`ownRows`):
-  // both start here, once 5b and every budget admitted the request, so a request a budget refuses reaches neither the
-  // NEAR RPC nor these rows. Settled (never an unhandled rejection) and handed to `waitUntil`, so a "no" below doesn't
-  // leave the read cut off. What it read is used in step 8 only for the wallet the chain names.
+  // both start here, once 5b and step 6's three budgets (the identity's, the app's, the session-key count) admitted
+  // the request, so a request one of those refuses reaches neither the NEAR RPC nor these rows. Not behind the fourth
+  // budget: a member's root's (`pathBudget`, below) needs the path, so it is judged after this read has started, and a
+  // member whose root's budget is used up has cost one D1 read (behind the token identity's own 30 an hour, the app's
+  // budget and the session-key count). Settled (never an unhandled rejection) and handed to `waitUntil`, so a "no"
+  // below doesn't leave the read cut off. What it read is used in step 8 only for the wallet the chain names.
   const rowsFrom = Date.now();
   const early = settle(timedPhase(ctx, 'rowsRead', ownRows(env, app.scope_id, token)));
   exec?.waitUntil(early);

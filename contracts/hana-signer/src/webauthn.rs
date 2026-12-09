@@ -1213,7 +1213,14 @@ pub struct Verified {
     pub key: PasskeyKey,
     /// The key's fingerprint (its hex is `sub`).
     pub key_id: [u8; 32],
-    /// SHA-256 of the credential id, as the proof named it.
+    /// SHA-256 of the credential id, AS THE PROOF NAMED IT: never evidence of which passkey signed.
+    ///
+    /// - Ordinary proof: chosen by whoever wrote the proof and covered by no signature. It only names the record the
+    ///   reader is asked for, and a key verifies under every `cred` it has a record under. It must never drive a
+    ///   decision: the identity is `key_id` / `sub` and nothing else.
+    /// - Registering proof: covered by the signature (it is in the challenge), so it is the value the key's holder
+    ///   chose to be recorded under. It is never checked against the authenticator's real credential id (nothing
+    ///   the contract is given carries one), so it says no more than "this key's holder named it".
     pub cred: [u8; 32],
     /// The passkey domain and the web address the two statements named.
     pub rp_id: String,

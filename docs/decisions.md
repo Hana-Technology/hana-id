@@ -32546,7 +32546,8 @@ From `next` @ `2833caf6`; docs only, not merged.
   ahead in `linking.test.ts` and `early-display.test.ts` are setups whose subject is not the match. Eight tests
   added to `match-not-awaited.test.ts`: the late answer after a sign-out, after another identity signed in and with
   another session's record in place; the two second-tab cases and `takeRecordedEmail`'s guards; every read counted
-  for both kinds of sign-in, with instant sign-in off and on. Ten more single changes by hand: nine failed a test;
+  for both kinds of sign-in, with instant sign-in off and on. A ninth after merging D994: its `accessRead` and
+  `matchRtt` are reported only by a sign-in that waited. Ten more single changes by hand: nine failed a test;
   one changed nothing observable (`takeRecordedEmail`'s first check only saves a read; the check after the read
   decides).
 - Address impact: **none.** Nothing here changes a path, a key, the derivation or a contract's code.

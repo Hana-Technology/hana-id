@@ -388,6 +388,24 @@ pub fn guestbook_wasm() -> Result<Vec<u8>> {
         .map_err(|e| anyhow!(e))
 }
 
+static WEBAUTHN_PROBE_WASM: OnceLock<std::result::Result<Vec<u8>, String>> = OnceLock::new();
+
+/// The test-only `contracts/webauthn-probe`: hana-signer's passkey verifier (`webauthn.rs`, the same source file)
+/// behind plain methods, built with hana-signer's toolchain, SDK and release profile, into `target/wasm-probe`.
+/// `WEBAUTHN_PROBE_WASM=<path>` overrides it.
+pub fn webauthn_probe_wasm() -> Result<Vec<u8>> {
+    WEBAUTHN_PROBE_WASM
+        .get_or_init(|| {
+            if let Ok(path) = std::env::var("WEBAUTHN_PROBE_WASM") {
+                return std::fs::read(&path).map_err(|e| format!("reading WEBAUTHN_PROBE_WASM={path}: {e}"));
+            }
+            let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("wasm-probe");
+            build_wasm_at(&contracts_dir().join("webauthn-probe"), "webauthn_probe.wasm", &target, &["--no-abi"]).map_err(|e| format!("{e:#}"))
+        })
+        .clone()
+        .map_err(|e| anyhow!(e))
+}
+
 static STAMPS_WASM: OnceLock<std::result::Result<Vec<u8>, String>> = OnceLock::new();
 
 /// The Journear Passport stamps contract (`contracts/hana-stamps`) exactly as `deploy-stamps` builds what it deploys

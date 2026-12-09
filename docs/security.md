@@ -4968,7 +4968,7 @@ guarantees (each a test in `packages/web/test/auth/approval-preview.test.ts`, th
   whenever it holds more than one, all of them with their addresses in the folded details. So many tokens arriving, or
   a spray of allowances on worthless tokens, can't push the window's own notes far down. **The first screen** (the Tech
   Lead's decisions of 2026-12-09, D976; the e2e specs measure in Chromium, after the fonts load, at 420 × 680 and 17 px
-  narrower, a classic scrollbar's width): **"Your account" and "Network", always**: they are one block right under the
+  narrower, a classic scrollbar's width): **"Your account" always, and "Network" whenever the request names one (a NEAR message, for one, names none), on every window that can be approved**: they are one block right under the
   app's header, before the title and every box, card and the test run (`dl.account-facts`), measured in every scene of
   the preview spec and in every window the approval-glance, -summary, -window-ui and -plain-shots specs open
   (`whoWhereOnFirstScreen`): 101–142 px in the preview scenes, 140–201 px in the worst padded case built (a long app

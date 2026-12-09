@@ -1,6 +1,9 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CUSTOM_DOMAIN, customDomainManifest, customDomainRaw } from './custom-domain.fixture.ts';
-import { accountIdFields, customDomainPlacement, manifestSchema, siteOf } from './index.ts';
+import { accountIdEnv, accountIdFields, customDomainPlacement, loadEnv, manifestPath, manifestSchema, siteOf } from './index.ts';
+import { watchdogAccountProblems } from './schema.ts';
 
 const messages = (m: unknown) => manifestSchema.safeParse(m).error?.issues.map((i) => `${i.path.join('.')}: ${i.message}`) ?? [];
 const ID = '0123456789abcdef0123456789abcdef';
@@ -18,6 +21,77 @@ describe('accountIdFields (D404)', () => {
     expect(() => accountIdFields(ID, 'cloudflare.accountId', { CLOUDFLARE_ACCOUNT_ID: OTHER })).toThrow(/CLOUDFLARE_ACCOUNT_ID is f+ but cloudflare.accountId is 0123/u);
     expect(() => accountIdFields(undefined, 'x', { CLOUDFLARE_ACCOUNT_ID: 'nope' })).toThrow(/not a Cloudflare account id/u);
     expect(() => accountIdFields('UNSET', 'watchdog.cloudflare.accountId', {})).toThrow(/not a Cloudflare account id/u);
+  });
+});
+
+describe('accountIdEnv: the account a wrangler child process acts on', () => {
+  it("names the manifest's account, and nothing (as before) without one", () => {
+    expect(accountIdEnv(ID, 'envs/x.json cloudflare.accountId', {})).toEqual({ CLOUDFLARE_ACCOUNT_ID: ID });
+    expect(accountIdEnv(ID, 'envs/x.json cloudflare.accountId', { CLOUDFLARE_ACCOUNT_ID: ID })).toEqual({ CLOUDFLARE_ACCOUNT_ID: ID });
+    expect(accountIdEnv(ID, 'envs/x.json cloudflare.accountId', { CLOUDFLARE_ACCOUNT_ID: ` ${ID}\n` })).toEqual({ CLOUDFLARE_ACCOUNT_ID: ID });
+    // No account in the manifest: nothing is set and nothing checked, whatever the shell holds.
+    expect(accountIdEnv(undefined, 'x', {})).toEqual({});
+    expect(accountIdEnv(undefined, 'x', { CLOUDFLARE_ACCOUNT_ID: OTHER })).toEqual({});
+    expect(accountIdEnv(undefined, 'x', { CLOUDFLARE_ACCOUNT_ID: 'not an id' })).toEqual({});
+  });
+
+  it('refuses, in plain words, a CLOUDFLARE_ACCOUNT_ID in the shell naming another account (never overrides it either way)', () => {
+    expect(() => accountIdEnv(ID, 'envs/x.json cloudflare.accountId', { CLOUDFLARE_ACCOUNT_ID: OTHER })).toThrow(
+      `CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than envs/x.json cloudflare.accountId (${ID}). The scripts name the manifest's account themselves: unset CLOUDFLARE_ACCOUNT_ID (or set it to ${ID}) and run this again.`,
+    );
+    // The shell's value is never printed (the deploy scripts name such variables only).
+    let message = '';
+    try {
+      accountIdEnv(ID, 'x', { CLOUDFLARE_ACCOUNT_ID: 'nope-not-printed' });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toMatch(/^CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than x \(0123/u);
+    expect(message).not.toContain('nope-not-printed');
+    expect(() => accountIdEnv('UNSET', 'watchdog.cloudflare.accountId', {})).toThrow(/not a Cloudflare account id/u);
+  });
+
+  it('an empty CLOUDFLARE_ACCOUNT_ID counts as unset', () => {
+    expect(accountIdEnv(ID, 'x', { CLOUDFLARE_ACCOUNT_ID: '' })).toEqual({ CLOUDFLARE_ACCOUNT_ID: ID });
+  });
+});
+
+describe('sandbox-dev names its main Cloudflare account (2026-12-09, D989)', () => {
+  it("records cloudflare.accountId, the watchdog's account unchanged and marked as shared (D125)", () => {
+    const m = loadEnv('sandbox-dev');
+    expect(m.cloudflare.accountId).toBe('f0b1e2c42c3e5bd63992958a19d4abca');
+    expect(m.watchdog?.cloudflare.accountId).toBe('f0b1e2c42c3e5bd63992958a19d4abca');
+    expect(m.watchdog?.cloudflare.sameAccountAsApi).toBe(true);
+  });
+
+  it('the watchdog may share the API account only when the manifest says so, and only on testnet (D86, D125)', () => {
+    const raw = customDomainRaw() as { cloudflare: Record<string, unknown>; watchdog: { cloudflare: Record<string, unknown> } };
+    const wd = (c: Record<string, unknown>) => ({ ...raw, watchdog: { ...raw.watchdog, cloudflare: { ...raw.watchdog.cloudflare, ...c } } });
+    expect(messages(wd({ accountId: CUSTOM_DOMAIN.accountId, sameAccountAsApi: true }))).toEqual([]);
+    expect(messages(wd({ accountId: CUSTOM_DOMAIN.accountId })).join()).toContain("watchdog.cloudflare.accountId must be the watchdog's own account");
+    // The flag with two different ids says something untrue.
+    expect(messages(wd({ sameAccountAsApi: true })).join()).toContain("sameAccountAsApi says the watchdog shares the API's account, but its accountId is not cloudflare.accountId");
+    // Without cloudflare.accountId there is nothing to compare: allowed, as before.
+    const { accountId: _a, ...noMain } = raw.cloudflare;
+    expect(messages({ ...wd({ sameAccountAsApi: true }), cloudflare: noMain })).toEqual([]);
+    expect(messages(wd({ sameAccountAsApi: false })).join()).toContain('sameAccountAsApi');
+    // A mainnet manifest is refused before the refinements run today (the network is testnet-only): the rule itself,
+    // directly. The local*/sandbox* rule is the watchdog gen's (apps/watchdog/scripts/test/gen-wrangler.test.ts).
+    expect(messages({ ...wd({ accountId: CUSTOM_DOMAIN.accountId, sameAccountAsApi: true }), network: 'mainnet' }).join()).toContain("network: Invalid enum value. Expected 'testnet'");
+    const id = CUSTOM_DOMAIN.accountId;
+    expect(watchdogAccountProblems('mainnet', id, { accountId: id, sameAccountAsApi: true })).toEqual([
+      { field: 'sameAccountAsApi', message: 'watchdog.cloudflare.sameAccountAsApi is refused outside testnet: the watchdog runs on its own Cloudflare account (D86)' },
+    ]);
+    expect(watchdogAccountProblems('mainnet', id, { accountId: id }).map((p) => p.field)).toEqual(['accountId']);
+    expect(watchdogAccountProblems('testnet', id, { accountId: id, sameAccountAsApi: true })).toEqual([]);
+  });
+
+  it('no committed manifest other than sandbox-dev sets watchdog.cloudflare.sameAccountAsApi', () => {
+    const dir = dirname(manifestPath('sandbox-dev'));
+    const setting = readdirSync(dir)
+      .filter((f) => f.endsWith('.json'))
+      .filter((f) => (JSON.parse(readFileSync(join(dir, f), 'utf8')) as { watchdog?: { cloudflare?: { sameAccountAsApi?: unknown } } }).watchdog?.cloudflare?.sameAccountAsApi !== undefined);
+    expect(setting).toEqual(['sandbox-dev.json']);
   });
 });
 

@@ -38,6 +38,7 @@ import { FINGERPRINT_GENERATION } from '@hana-id/core/wallet-fingerprint';
 import { type Manifest, loadEnv } from '@hana-id/env';
 import { type RelayerKeyEntry, STATUS_SQL, sessionKeysMissingWrite } from './admin-instant-signin.ts';
 import { CliError, parseCli } from './cli.ts';
+import { mainAccountEnv } from './cloudflare-account.ts';
 import { apiDir, d1Execute } from './d1.ts';
 import { migrationsListArgv, pendingMigrations } from './deploy-check.ts';
 import { endpointLabel } from './reviewed-near-check.ts';
@@ -387,9 +388,9 @@ export interface InstantSigninMainDeps {
   pendingMigrations?: (m: Manifest) => string[] | null;
 }
 
-/** `wrangler d1 migrations list <db> --remote` in apps/api (read only), as deploy-check --d1 runs it. */
-function defaultPending(m: Manifest): string[] | null {
-  const res = spawnSync('pnpm', migrationsListArgv(m.cloudflare.d1Name), { cwd: apiDir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' } });
+/** `wrangler d1 migrations list <db> --remote` in apps/api (read only), as deploy-check --d1 runs it, on the manifest's account when it names one. */
+export function defaultPending(m: Manifest): string[] | null {
+  const res = spawnSync('pnpm', migrationsListArgv(m.cloudflare.d1Name), { cwd: apiDir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', ...mainAccountEnv(m) } });
   if (res.error || res.status !== 0) return null;
   return pendingMigrations(`${res.stdout ?? ''}\n${res.stderr ?? ''}`);
 }

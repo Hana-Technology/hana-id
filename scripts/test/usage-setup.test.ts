@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { PGlite, type PGliteInterface } from '@electric-sql/pglite';
 import { type Manifest, loadEnv, repoRoot } from '@hana-id/env';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { wranglerConfigRoot } from './wrangler-config-fixture.ts';
 import { CliError } from '../lib/cli.ts';
 import { NEON_API, NEON_API_KEY_FILE } from '../lib/neon-api.ts';
 import { applyMigrations, readMigrations, type SqlConn } from '../lib/usage-migrate.ts';
@@ -602,6 +603,75 @@ describe('usage-setup user-id-key', () => {
     rmSync(join(dir, USER_ID_KEY_FILE));
     wranglerReply = () => ({ status: 1, stdout: '', stderr: 'nope' });
     await expect(run(['user-id-key', '--yes'])).rejects.toThrow(/secret put USER_ID_KEY failed/u);
+  });
+});
+
+describe("usage-setup user-id-key: the manifest's Cloudflare account (2026-12-09)", () => {
+  const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';
+  const named = { ...m, cloudflare: { ...m.cloudflare, accountId: ACCOUNT } } as Manifest;
+  const envs: (Readonly<Record<string, string>> | undefined)[] = [];
+  // apps/api/wrangler.jsonc as its gen writes it, pinning the manifest's account (the stale case: its own test).
+  let configRoot = wranglerConfigRoot({ 'apps/api': m.cloudflare.workerName }, ACCOUNT);
+  const over = (manifest: Manifest, env: Record<string, string>): Partial<UsageSetupDeps> => ({
+    loadManifest: () => manifest,
+    env,
+    configRoot,
+    wrangler: (args, input, e) => {
+      calls.push({ args, input });
+      envs.push(e);
+      return wranglerReply(args);
+    },
+  });
+
+  it("uploads USER_ID_KEY on the manifest's account; without one, as before", async () => {
+    envs.length = 0;
+    await run(['user-id-key', '--yes'], over(named, {}));
+    await run(['user-id-key', '--yes'], over(m, {}));
+    // Named: the Worker's secret names listed there first (PR 273's review), then the upload. Not named: the upload only.
+    expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual(['secret list', 'secret put', 'secret put']);
+    expect(calls[0]!.args).toEqual(['secret', 'list', '--name', m.cloudflare.workerName, '--format', 'json']);
+    expect(envs).toEqual([{ CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, { CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, {}]);
+  });
+
+  it('no such Worker on the named account: refused before the key file is made; --new-worker skips the check', async () => {
+    envs.length = 0;
+    wranglerReply = (args) => ({ status: args[1] === 'list' ? 1 : 0, stdout: '', stderr: args[1] === 'list' ? `✘ [ERROR] Worker "${m.cloudflare.workerName}" not found.\n` : '' });
+    await expect(run(['user-id-key', '--yes'], over(named, {}))).rejects.toThrow(`no Worker ${m.cloudflare.workerName} on account ${ACCOUNT}: wrong envs/usage-test.json cloudflare.accountId?`);
+    // Any other failure (a login, the network): "couldn't check", without --new-worker in the advice.
+    calls.length = 0;
+    wranglerReply = (args) => ({ status: args[1] === 'list' ? 1 : 0, stdout: '', stderr: args[1] === 'list' ? '✘ [ERROR] Not logged in.\n' : '' });
+    const other = run(['user-id-key', '--yes'], over(named, {}));
+    await expect(other).rejects.toThrow(`couldn't check that Worker ${m.cloudflare.workerName} is on account ${ACCOUNT} (login or network, or an account id this login can't open: check it with \`wrangler whoami\`)`);
+    await expect(other).rejects.not.toThrow(/new-worker/u);
+    expect(existsSync(join(dir, USER_ID_KEY_FILE))).toBe(false);
+    calls.length = 0;
+    wranglerReply = (args) => ({ status: args[1] === 'list' ? 1 : 0, stdout: '', stderr: args[1] === 'list' ? `✘ [ERROR] Worker "${m.cloudflare.workerName}" not found.\n` : '' });
+    await expect(run(['user-id-key', '--yes'], over(named, {}))).rejects.toThrow(/no Worker/u);
+    expect(existsSync(join(dir, USER_ID_KEY_FILE))).toBe(false);
+    expect(calls.map((c) => c.args[1])).toEqual(['list']);
+    await run(['user-id-key', '--yes', '--new-worker'], over(named, {}));
+    expect(calls.map((c) => c.args[1])).toEqual(['list', 'put']);
+    await expect(run(['roles', '--new-worker'], over(named, {}))).rejects.toThrow(/--new-worker is for user-id-key only/u);
+  });
+
+  it('a stale apps/api/wrangler.jsonc (another account; the gen not run again): refused before the check and the key file, even with --new-worker', async () => {
+    const good = configRoot;
+    const old = 'e'.repeat(32);
+    configRoot = wranglerConfigRoot({ 'apps/api': m.cloudflare.workerName }, old);
+    try {
+      await expect(run(['user-id-key', '--yes', '--new-worker'], over(named, {}))).rejects.toThrow(`apps/api/wrangler.jsonc deploys to ${old}, not cloudflare.accountId ${ACCOUNT}: run its gen again. Nothing was written or uploaded.`);
+      expect(calls).toEqual([]);
+      expect(existsSync(join(dir, USER_ID_KEY_FILE))).toBe(false);
+    } finally {
+      configRoot = good;
+    }
+  });
+
+  it('refuses a shell CLOUDFLARE_ACCOUNT_ID naming another account before writing or uploading anything', async () => {
+    envs.length = 0;
+    await expect(run(['user-id-key', '--yes'], over(named, { CLOUDFLARE_ACCOUNT_ID: 'f'.repeat(32) }))).rejects.toThrow(/names another Cloudflare account/u);
+    expect(envs).toEqual([]);
+    expect(existsSync(join(dir, USER_ID_KEY_FILE))).toBe(false);
   });
 });
 

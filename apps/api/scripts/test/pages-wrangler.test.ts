@@ -252,7 +252,9 @@ describe('page Workers on custom domains in another account (D404)', () => {
     });
     expect(auth).toMatchObject({ name: `${m.cloudflare.workerName}-auth`, account_id: CUSTOM_DOMAIN.accountId, workers_dev: false, routes: [{ pattern: 'auth.id-dev.hanawallet.io', custom_domain: true }] });
     expect((auth.vars as Record<string, string>).EMAIL_ISSUER_URL).toBe(CUSTOM_DOMAIN.emailIssuerUrl);
-    // sandbox-dev's own pages pin no account.
-    expect(pagesWranglerConfig(manifest, 'vault', COMPATIBILITY_DATE)).not.toHaveProperty('account_id');
+    // sandbox-dev's own pages pin its account (named in the manifest since 2026-12-09); without one, none.
+    expect(pagesWranglerConfig(manifest, 'vault', COMPATIBILITY_DATE)).toMatchObject({ account_id: manifest.cloudflare.accountId });
+    const { accountId: _a, ...cloudflare } = manifest.cloudflare;
+    expect(pagesWranglerConfig({ ...manifest, cloudflare }, 'vault', COMPATIBILITY_DATE)).not.toHaveProperty('account_id');
   });
 });

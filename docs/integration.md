@@ -2745,13 +2745,15 @@ const token = await hana.getIdentityToken(); // with `email` when granted
 - Once shared, every new identity token carries `email` and `email_verified: true`; `emailStatus` on Journear Passport's side says
   why a token has none. The **Users** screen of the partner portal shows the address (an Email column, "Not shared"
   otherwise) and finds a user by the full address, only among addresses shared with your org's apps.
-- **Right after a sign-in, ask for the token before your page reloads or leaves.** For a returning Google user of an
-  app with email login, Journear Passport gets the address in the background, about 2 seconds after `login()`
-  resolves; `getIdentityToken()` in that tab waits for it, so its token carries the email. A page that reloads or
-  goes to another page before then stops that work: the session has no address until the user's next sign-in, so its
-  tokens carry no `email` and `requestEmailSharing()` answers `no_address`. A second tab of your site opened in those
-  seconds can get one token without the email (reused there for up to an hour); a token minted there later carries
-  it. Treat a token without `email` as "not known yet", as you do for a user who hasn't shared.
+- **Rarely, a session has no address** and `requestEmailSharing()` answers `no_address`. Journear Passport checks
+  the user's address in the background while the wallet loads, and that check has normally finished seconds before
+  `login()` resolves. When it is unusually slow, `login()` waits up to 2.5 seconds more for it (apps set to ask on
+  request), then resolves; the address is added when it arrives, as long as your page is still open. If the page
+  reloads or leaves first, that session has no address until the user's next sign-in: handle `no_address` as above
+  (ask the user to sign in again). A user who already shares their email still gets `email` in tokens. In an app
+  without email sign-in the check starts when the sign-in finishes, so `requestEmailSharing()` in the first couple
+  of seconds after `login()` can answer `no_address`: try again a moment later, and avoid reloading the page in
+  that time if you plan to ask.
 - The consent is per app and per account (a linked account has one), for one address: a user who later signs in with
   another address (a linked email) is asked again for that one.
 - **Stopping.** The user can stop sharing on the sheet (`requestEmailSharing()` when it is already shared shows "Stop

@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-09 (instant sign-in and the window closing early: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
+Last verified against code: 2026-12-09 (instant sign-in, the window closing early and the card's saved addresses: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -856,6 +856,14 @@ button.addEventListener('click', async () => {
     is involved; the user signs in again).
   - **Don't cover the card** ([section 5](#5-your-page-origins-csp-popups)): it is where the user sees the wallet
     loading and, rarely, that the sign-in stopped.
+  - **A returning user may see their shortened addresses in the card sooner** (built, not deployed; nothing to
+    change in your code). With `'session'` persistence, Journear Passport's frame keeps the wallet's shortened
+    addresses in its own storage in that browser after a sign-in, and shows them in the card, marked "Still
+    loading", at the same person's next sign-in there. Your page is told nothing new: no event, no address, the same
+    `launcher` words. `login()` and `accountsChanged` remain the only source of addresses for your code. The copy is
+    forgotten when the user signs out (`logout()`), is otherwise deleted the next time the frame runs on your site
+    after 90 days, and is never made for an app
+    with `'none'` persistence or in a browser that blocks the frame's storage.
   - If a browser won't let the window close itself, it says "Almost done. You can close this window. Your wallet is
     loading in the app."
 - <a id="a-sign-in-outside-a-click"></a>**A sign-in outside a click.** `login()` (and `eth_requestAccounts`, the Stellar

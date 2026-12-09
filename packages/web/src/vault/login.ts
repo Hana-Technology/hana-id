@@ -456,6 +456,9 @@ export interface LoginSuccess {
 export const POPUP_STAGES = [
   'authCheck',
   'choose',
+  // D994: token_first's first callback load (the access token's), carried in the sign-in's stored entry.
+  'firstLoad',
+  'firstPrep',
   'callbackRedirect',
   'callbackFetch',
   'callbackBoot',
@@ -466,6 +469,23 @@ export const POPUP_STAGES = [
   'emailCode',
   'emailVerify',
 ] as const;
+
+/**
+ * D994: the vault's own User Timing marks of a sign-in, beside `hana-early:*` (early-signin.ts EARLY_MARKS), for
+ * measuring with the browser's tools in any app: `token` (the relay's read returned the sign-in window's answer),
+ * `accessRead` (follow-up slot 1's read, the access token, answered), `match` (a google-match request left for the
+ * email issuer) and `matched` (it answered, or failed). Fixed names only: never a token, a key, a `sub` or an address.
+ */
+export const SIGNIN_MARKS = Object.freeze({ token: 'hana-signin:token', accessRead: 'hana-signin:access-read', match: 'hana-signin:match', matched: 'hana-signin:matched' });
+
+/** Sets one of SIGNIN_MARKS on this frame's User Timing; a browser without it, or a mark that throws, changes nothing. */
+function signinMark(name: (typeof SIGNIN_MARKS)[keyof typeof SIGNIN_MARKS]): void {
+  try {
+    globalThis.performance?.mark?.(name);
+  } catch {
+    // No User Timing API: no mark.
+  }
+}
 
 /**
  * The API's own timings from a pk_test_ response, as detail entries `<prefix>Server` (its total) and
@@ -1462,6 +1482,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       const relayed = await this.popupWait(() => this.readRelay(relayId, relayReadKey, relayKey));
       ctx.progress('token');
       mark('google');
+      signinMark(SIGNIN_MARKS.token);
       // The popup's and the relay's own parts of hello → token, each measured on one clock and passed as a duration.
       for (const stage of POPUP_STAGES) {
         const ms = relayed.popupTimings?.[stage];
@@ -1517,6 +1538,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         if (this.matched !== null && decided.who === google && decided.link === null && this.follow?.noticesSent === noticesBefore) early = started;
       }
       mark('verify');
+      // D994: google-match as the browser saw it (details inside `verify`; none when it didn't run).
+      Object.assign(timings, this.matchDetail);
 
       // Step 8: the only path this session ever uses, in a scope the registry confirmed.
       const scope = await scopeCheck;
@@ -1830,6 +1853,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     return { read, stop };
   }
 
+  /** D994: `accessRead` and `matchRtt` (timings.ts LOGIN_TIMING_DETAILS), filled by matchGoogle and googleMatch. */
+  private readonly matchDetail: Record<string, number> = {};
+
   /**
    * A Google login of an app with email (step 7, batch 8b): google-match before any chain call, then the case's
    * screen through the follow-up channel. Returns who opens the session (Google, or the email identity when the user
@@ -1849,10 +1875,13 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     /** Slot 1's (or a consent answer's) Google error instead of an access token. */
     let accessError: string | null = null;
     if (!accessToken && first.access === 'follow') {
+      const readAt = this.ctx.perfNow();
       const early = accessRead ? await accessRead : null;
       if (early && !early.ok) throw early.error;
       const a = early ? early.value : await follow.answer(0, this.abortCtl.signal, () => this.abortError);
       this.check();
+      this.matchDetail.accessRead = Math.max(0, this.ctx.perfNow() - readAt);
+      signinMark(SIGNIN_MARKS.accessRead);
       if ('accessToken' in a && !('idToken' in a)) accessToken = a.accessToken;
       else if ('error' in a) accessError = a.error;
     }
@@ -1954,8 +1983,20 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     let waited = 0;
     let backoff = MATCH_RETRY_FIRST_MS;
     for (;;) {
+      // D994: this attempt's round trip on the vault's clock, answered or failed (the waits between attempts aren't in it).
+      const sent = ctx.perfNow();
+      const answered = (): void => {
+        this.matchDetail.matchRtt = (this.matchDetail.matchRtt ?? 0) + Math.max(0, ctx.perfNow() - sent);
+        signinMark(SIGNIN_MARKS.matched);
+      };
+      signinMark(SIGNIN_MARKS.match);
       try {
-        const m = await issuer.googleMatch({ pk: ctx.config.publishableKey, accessToken, googleIdToken: google.token, commitment, link: true, ...(linkTicket ? { linkTicket } : {}) }, this.abortCtl.signal);
+        let m: GoogleMatch;
+        try {
+          m = await issuer.googleMatch({ pk: ctx.config.publishableKey, accessToken, googleIdToken: google.token, commitment, link: true, ...(linkTicket ? { linkTicket } : {}) }, this.abortCtl.signal);
+        } finally {
+          answered();
+        }
         this.check();
         return m;
       } catch (e) {

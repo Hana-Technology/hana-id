@@ -2514,11 +2514,13 @@ account **different addresses**. Wallets made with test keys are disposable.
 time: `open`, `wait`, `app` (`GET /v1/app`), `keygen`, `popup`,
 `authCheck`, then the sign-in step, then `relayHeld`, `verify`, `scopeWait`, `chain`, `decrypt`, `finish`, `port`. The
 sign-in step depends on the method: `choose` when the popup showed its method chooser; for Google, `google`
-(the user and Google's pages, plus the relay's network legs) and `callbackRedirect`, `callbackFetch`, `callbackBoot`,
-`callbackPrep`; for email, `emailLoad` (the email screen's load), `emailEntry` (typing the address), `emailStart` (the
+(the user and Google's pages, plus the relay's network legs), `firstLoad` and `firstPrep` (when the sign-in asks
+Google twice: the window's page that took Google's first answer, its load and its work) and `callbackRedirect`,
+`callbackFetch`, `callbackBoot`, `callbackPrep`; for email, `emailLoad` (the email screen's load), `emailEntry` (typing the address), `emailStart` (the
 code request), `emailCode` (waiting for the mail and typing the code), `emailVerify` (checking the code) and
 `emailRelay` (the relay's network legs), and no `google`. Breakdown values that aren't added: `appRtt`, `appServer`,
-`appServerGate`, `appServerSettings`, `appServerChain` (inside `app`), `scopeCheck`, `chainPrep`, `loginRtt`,
+`appServerGate`, `appServerSettings`, `appServerChain` (inside `app`), `scopeCheck`, `accessRead`, `matchRtt` (inside
+`verify`, a Google sign-in in an app with email login), `chainPrep`, `loginRtt`,
 `loginServer*`, `vault`.
 
 ## 13. Errors

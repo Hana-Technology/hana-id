@@ -44,7 +44,9 @@ const CLIENT_LOGIN_STAGES = new Set(['open', 'wait', 'port']);
 const CLIENT_UNLOCK_STAGES = new Set(['mount', 'retry', 'frameStart', 'port']);
 /** The login stages of the other method (and the chooser, which a preselected or Google-only login never shows). */
 const EMAIL_ONLY = new Set(['choose', 'emailLoad', 'emailEntry', 'emailStart', 'emailCode', 'emailVerify', 'emailRelay']);
-const GOOGLE_ONLY = new Set(['choose', 'google', 'callbackRedirect', 'callbackFetch', 'callbackBoot', 'callbackPrep']);
+const GOOGLE_ONLY = new Set(['choose', 'google', 'firstLoad', 'firstPrep', 'callbackRedirect', 'callbackFetch', 'callbackBoot', 'callbackPrep']);
+/** D994: only a sign-in that asked Google twice (token_first) has them (signin-marks.test.ts). */
+const FIRST_LEG = new Set(['firstLoad', 'firstPrep']);
 // Small enough to fit inside the test's own hello → token time (real values are hundreds of ms).
 const POPUP = { authCheck: 0.03, callbackRedirect: 0.01, callbackFetch: 0.02, callbackBoot: 0.01, callbackPrep: 0.005 };
 const SERVER = {
@@ -73,7 +75,8 @@ describe('login timings', () => {
     const timings = (reply.result as { timings: Record<string, number> }).timings;
 
     const vaultStages = LOGIN_TIMING_STAGES.filter((s) => !CLIENT_LOGIN_STAGES.has(s));
-    for (const s of vaultStages.filter((s) => !EMAIL_ONLY.has(s))) expect(timings, s).toHaveProperty(s);
+    for (const s of vaultStages.filter((s) => !EMAIL_ONLY.has(s) && !FIRST_LEG.has(s))) expect(timings, s).toHaveProperty(s);
+    for (const s of FIRST_LEG) expect(timings, s).not.toHaveProperty(s);
     for (const s of EMAIL_ONLY) expect(timings, s).not.toHaveProperty(s);
     // GET /v1/app: the vault's round trip of the request `app` waited for, and the API's own phases.
     expect(timings).toMatchObject({ appServer: 700, appServerGate: 100, appServerSettings: 20, appServerChain: 15 });

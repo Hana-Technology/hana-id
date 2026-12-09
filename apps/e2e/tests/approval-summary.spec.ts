@@ -23,7 +23,7 @@ import { Account, Address, Asset, Keypair, Networks, Operation, StrKey, Transact
 import { type EvmSponsorSubject, SPONSOR_DELEGATES, encodeSponsorSubject } from '@hana-id/core/evm-sponsor';
 import { e2eRelayer } from '../src/relayer-key.ts';
 import { E2E_STAMPS, EVM_CHAIN_ID, LIVE_PARTNER_ORIGIN, LIVE_VAULT_ORIGIN, NEAR_RPC, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
-import { approve, clickLauncher, closeAnswered, expect, fontsLoaded, login, newApp, newLiveApp, okValue, openPartner, runAction, test } from './fixtures.ts';
+import { approve, clickLauncher, closeAnswered, expect, fontsLoaded, login, newApp, newLiveApp, okValue, openPartner, runAction, test, whoWhereOnFirstScreen } from './fixtures.ts';
 import { expectEvenDividers } from './divider-checks.ts';
 import { expectPlainWindow } from './plain-checks.ts';
 
@@ -54,6 +54,12 @@ const evmTx = (over: { to?: string; value?: bigint; data?: string } = {}) => ({
 });
 
 async function popupFor(page: Page, name: string, action: string, ...args: unknown[]): Promise<Page> {
+  const popup = await popupOf(page, name, action, ...args);
+  await whoWhereOnFirstScreen(popup);
+  return popup;
+}
+
+async function popupOf(page: Page, name: string, action: string, ...args: unknown[]): Promise<Page> {
   await runAction(page, name, action, ...args);
   const popup = await clickLauncher(page, 'Review in Journear Passport');
   await expect(popup.locator('h2.summary-headline')).toBeVisible();
@@ -163,7 +169,7 @@ test('the six other EVM chains Sodax lists: the window names each with its own c
   const me = (await page.evaluate(() => (window as any).e2e.addresses().evm)) as `0x${string}`;
   const popup = await popupFor(page, 'send', 'ethSignTx', evmTx());
   const headline = popup.locator('h2.summary-headline');
-  const fact = (name: string) => popup.locator('dl.summary-facts dt', { hasText: new RegExp(`^${name}$`, 'u') }).locator('xpath=following-sibling::dd[1]');
+  const fact = (name: string) => popup.locator(':is(dl.account-facts, dl.summary-facts) dt', { hasText: new RegExp(`^${name}$`, 'u') }).locator('xpath=following-sibling::dd[1]');
   const six: readonly [number, string, string][] = [
     [999, 'HyperEVM', 'HYPE'],
     [1890, 'LightLink', 'ETH'],
@@ -327,10 +333,11 @@ test('D884: a relayed NEAR call’s free fee is only in the details, naming the 
   let popup = await popupFor(page, 'delegate', 'nearSignDelegate', base64Encode(delegate));
   const mainFee = (p: Page) => p.locator('.summary-facts dt', { hasText: 'Network fee' });
   const detailsFee = details(popup).locator('dl.fee-facts dt', { hasText: 'Network fee' }).locator('xpath=following-sibling::dd[1]');
-  await expect(popup.locator('.summary-facts dt')).toHaveText(['Your account', 'Network']);
+  await expect(popup.locator('.account-facts dt')).toHaveText(['Your account', 'Network']);
+  await expect(popup.locator('.summary-facts')).toHaveCount(0);
   await expect(mainFee(popup)).toHaveCount(0);
   // What it costs, still in view (D884's review): nothing about tokens on a plain call.
-  await expect(popup.locator('div.request > dl.facts:not(.summary-facts)')).toHaveText('NEAR leaving your accountNone of your NEAR.');
+  await expect(popup.locator('div.request > dl.facts:not(.summary-facts):not(.account-facts)')).toHaveText('NEAR leaving your accountNone of your NEAR.');
   await expect(detailsFee).toBeHidden();
   await popup.getByText('More details', { exact: true }).click();
   await expect(detailsFee).toHaveText('Free. Sponsored by E2E Partner.');
@@ -345,7 +352,7 @@ test('D884: a relayed NEAR call’s free fee is only in the details, naming the 
   popup = await popupFor(page, 'reviewed', 'nearSignDelegate', base64Encode(reviewedCall));
   await expect(popup.locator('h2.summary-headline')).toHaveText('Collect the Arrival stamp for you');
   await expect(mainFee(popup)).toHaveCount(0);
-  await expect(popup.locator('div.request > dl.facts:not(.summary-facts)')).toHaveCount(0);
+  await expect(popup.locator('div.request > dl.facts:not(.summary-facts):not(.account-facts)')).toHaveCount(0);
   await expect(popup.locator('p.summary-line').first()).toHaveText('Collecting a stamp doesn’t move any money or tokens.');
   await popup.getByText('More details', { exact: true }).click();
   await expect(details(popup).locator('dl.fee-facts dt', { hasText: 'Network fee' }).locator('xpath=following-sibling::dd[1]')).toHaveText('Free. Sponsored by E2E Partner.');

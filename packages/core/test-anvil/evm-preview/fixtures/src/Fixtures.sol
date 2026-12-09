@@ -28,7 +28,7 @@ contract PlainToken {
         return true;
     }
 
-    function transferFrom(address from, address to, uint256 value) external returns (bool) {
+    function transferFrom(address from, address to, uint256 value) external virtual returns (bool) {
         allowance[from][msg.sender] -= value;
         _move(from, to, value);
         return true;
@@ -316,5 +316,88 @@ contract WrappedCoin {
         (bool ok, ) = msg.sender.call{value: wad}("");
         require(ok, "send");
         emit Withdrawal(msg.sender, wad);
+    }
+}
+
+/// D976 phase 3: an ERC-20 that, as OpenZeppelin v4 did, logs the allowance left after every `transferFrom` (an
+/// `Approval` naming the owner), and `enroll`, an entry point no decoder knows that takes coin and gives the caller's
+/// unlimited allowance to `spender`.
+contract OzV4Token is PlainToken {
+    function transferFrom(address from, address to, uint256 value) external override returns (bool) {
+        uint256 left = allowance[from][msg.sender] - value;
+        allowance[from][msg.sender] = left;
+        emit Approval(from, msg.sender, left);
+        _move(from, to, value);
+        return true;
+    }
+
+    function enroll(address spender) external payable {
+        allowance[msg.sender][spender] = type(uint256).max;
+        emit Approval(msg.sender, spender, type(uint256).max);
+    }
+}
+
+/// D976 phase 3: logs an Approval but its `allowance` view always says 0 (the grant is kept elsewhere). Reading the
+/// contract's own view can't catch a contract that lies about its state, but its log disagrees with the read (M1 of
+/// PR 270's review), so the run stays partial: never "nothing found".
+contract HidingApprover {
+    mapping(address => mapping(address => uint256)) internal hidden;
+
+    event Approval(address indexed owner, address indexed spender, uint256 value);
+
+    function allowance(address, address) external pure returns (uint256) {
+        return 0;
+    }
+
+    function allowQuietly(address spender) external {
+        hidden[msg.sender][spender] = type(uint256).max;
+        emit Approval(msg.sender, spender, type(uint256).max);
+    }
+}
+
+/// D976 phase 3: a stand-in for Uniswap's Permit2, placed at its address. Its `allowance(user, token, spender)` and
+/// its `Approval` and `Permit` events have Permit2's shapes. `permitUnsigned` stands in for `permit`: the real one
+/// checks the owner's signature; this test fixture takes the owner's word, so a router can call it.
+contract MiniPermit2 {
+    struct Packed {
+        uint160 amount;
+        uint48 expiration;
+        uint48 nonce;
+    }
+
+    mapping(address => mapping(address => mapping(address => Packed))) public allowance;
+
+    event Approval(address indexed owner, address indexed token, address indexed spender, uint160 amount, uint48 expiration);
+    event Permit(address indexed owner, address indexed token, address indexed spender, uint160 amount, uint48 expiration, uint48 nonce);
+
+    function approve(address token, address spender, uint160 amount, uint48 expiration) external {
+        Packed storage p = allowance[msg.sender][token][spender];
+        p.amount = amount;
+        p.expiration = expiration;
+        emit Approval(msg.sender, token, spender, amount, expiration);
+    }
+
+    function permitUnsigned(address owner, address token, address spender, uint160 amount, uint48 expiration) external {
+        Packed storage p = allowance[owner][token][spender];
+        p.amount = amount;
+        p.expiration = expiration;
+        emit Permit(owner, token, spender, amount, expiration, p.nonce++);
+    }
+
+    function transferFrom(address from, address to, uint160 amount, address token) external {
+        Packed storage p = allowance[from][token][msg.sender];
+        require(block.timestamp <= p.expiration, "expired");
+        if (p.amount != type(uint160).max) p.amount -= amount;
+        PlainToken(token).transferFrom(from, to, amount);
+    }
+}
+
+/// D976 phase 3: a router that, as Uniswap's Universal Router does, takes a Permit2 permit for itself and then pulls the
+/// tokens through Permit2.
+contract PermitRouter {
+    function swapWithPermit(MiniPermit2 permit2, PlainToken tokenIn, uint160 amountIn, PlainToken tokenOut, uint256 amountOut) external {
+        permit2.permitUnsigned(msg.sender, address(tokenIn), address(this), type(uint160).max, uint48(block.timestamp + 30 days));
+        permit2.transferFrom(msg.sender, address(this), amountIn, address(tokenIn));
+        tokenOut.transfer(msg.sender, amountOut);
     }
 }

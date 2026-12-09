@@ -43,7 +43,7 @@ function randomRun(r: Rng): PreviewRun {
     default: {
       const deltas: AssetDelta[] = [{ asset: { kind: 'native' }, before: r.big(), after: r.big() }];
       for (const t of new Set(Array.from({ length: r.int(4) }, () => r.pick(TOKENS.slice(0, 2).concat(TOKENS.slice(3)))))) deltas.push({ asset: { kind: 'erc20', token: t }, before: r.big(), after: r.int(3) ? r.big() : deltas.length ? r.big() : 0n });
-      return { kind: r.int(4) === 0 ? 'partial' : 'ok', baseBlock: BigInt(r.int(3)), gasUsed: BigInt(r.int(3)), feePaidWei: BigInt(r.int(3)) * 1000n, deltas };
+      return { kind: r.int(4) === 0 ? 'partial' : 'ok', permissions: [], baseBlock: BigInt(r.int(3)), gasUsed: BigInt(r.int(3)), feePaidWei: BigInt(r.int(3)) * 1000n, deltas };
     }
   }
 }
@@ -69,7 +69,7 @@ function perturb(run: PreviewRun, r: Rng): PreviewRun {
     }
   }
   if (run.kind === 'reverted' || run.kind === 'too_many') return { ...run, baseBlock: run.baseBlock + 1n };
-  return { kind: 'ok', baseBlock: 0n, gasUsed: 0n, feePaidWei: 0n, deltas: [] };
+  return { kind: 'ok', permissions: [], baseBlock: 0n, gasUsed: 0n, feePaidWei: 0n, deltas: [] };
 }
 
 describe('agreeRuns', () => {
@@ -153,14 +153,14 @@ describe('previewView', () => {
   it('each outcome', () => {
     const s = summary(UNKNOWN_CALL);
     const v = (run: PreviewRun | 'loading') => previewView(s, UNKNOWN_CALL, run);
-    expect(v('loading')).toEqual({ basis: 'estimate', complete: false, rows: [], lines: [{ level: 'muted', code: 'loading' }] });
+    expect(v('loading')).toEqual({ basis: 'estimate', complete: false, rows: [], permissions: [], lines: [{ level: 'muted', code: 'loading' }] });
     expect(v({ kind: 'unavailable', why: 'network' }).lines).toEqual([{ level: 'muted', code: 'unavailable' }]);
     expect(v({ kind: 'disagree' }).lines).toEqual([{ level: 'warning', code: 'disagree' }]);
     expect(v({ kind: 'too_many', baseBlock: 1n }).lines).toEqual([{ level: 'warning', code: 'too_many' }]);
-    expect(v({ kind: 'reverted', baseBlock: 1n, why: 'revert', reason: 'nope' })).toEqual({ basis: 'estimate', complete: false, rows: [], lines: [{ level: 'warning', code: 'would_fail' }], reason: 'nope' });
+    expect(v({ kind: 'reverted', baseBlock: 1n, why: 'revert', reason: 'nope' })).toEqual({ basis: 'estimate', complete: false, rows: [], permissions: [], lines: [{ level: 'warning', code: 'would_fail' }], reason: 'nope' });
     expect(v({ kind: 'reverted', baseBlock: 1n, why: 'insufficient_funds' }).lines).toEqual([{ level: 'warning', code: 'would_fail_funds' }]);
     const E = 10n ** 18n;
-    const ok = v({ kind: 'ok', baseBlock: 1n, gasUsed: 1n, feePaidWei: 7n, deltas: [
+    const ok = v({ kind: 'ok', permissions: [], baseBlock: 1n, gasUsed: 1n, feePaidWei: 7n, deltas: [
       { asset: { kind: 'native' }, before: E, after: E - 7n },
       { asset: { kind: 'erc20', token: UNLISTED }, before: 5n, after: 9n },
       { asset: { kind: 'erc20', token: USDC_CHECKSUMMED }, before: 50n, after: 25n },
@@ -172,14 +172,14 @@ describe('previewView', () => {
       { basis: 'estimate', complete: true, direction: 'in', chain: 'evm', token: { kind: 'unlisted', id: UNLISTED }, units: 4n },
     ]);
     // Only the fee: nothing found (quiet).
-    expect(v({ kind: 'ok', baseBlock: 1n, gasUsed: 1n, feePaidWei: 7n, deltas: [{ asset: { kind: 'native' }, before: E, after: E - 7n }] }).lines).toEqual([{ level: 'muted', code: 'nothing_found' }]);
+    expect(v({ kind: 'ok', permissions: [], baseBlock: 1n, gasUsed: 1n, feePaidWei: 7n, deltas: [{ asset: { kind: 'native' }, before: E, after: E - 7n }] }).lines).toEqual([{ level: 'muted', code: 'nothing_found' }]);
   });
 
   it('more leaving than a "maybe more" card says: danger, first; fewer out or more in: nothing', () => {
     const s = summary(MAYBE_MORE);
     const value = 10n ** 17n;
     const E = 10n ** 18n;
-    const run = (nativeOut: bigint, tokenOut = 0n): PreviewRun => ({ kind: 'ok', baseBlock: 1n, gasUsed: 1n, feePaidWei: 3n, deltas: [
+    const run = (nativeOut: bigint, tokenOut = 0n): PreviewRun => ({ kind: 'ok', permissions: [], baseBlock: 1n, gasUsed: 1n, feePaidWei: 3n, deltas: [
       { asset: { kind: 'native' }, before: E, after: E - nativeOut - 3n },
       { asset: { kind: 'erc20', token: LISTED_USDC }, before: 100n, after: 100n - tokenOut },
     ] });
@@ -260,7 +260,7 @@ describe('previewView', () => {
 
   it('a token is named only from Journear\'s list for that chain and contract', () => {
     const s = summary(UNKNOWN_CALL);
-    const run = (token: string): PreviewRun => ({ kind: 'ok', baseBlock: 1n, gasUsed: 1n, feePaidWei: 0n, deltas: [{ asset: { kind: 'native' }, before: 1n, after: 1n }, { asset: { kind: 'erc20', token }, before: 0n, after: 1n }] });
+    const run = (token: string): PreviewRun => ({ kind: 'ok', permissions: [], baseBlock: 1n, gasUsed: 1n, feePaidWei: 0n, deltas: [{ asset: { kind: 'native' }, before: 1n, after: 1n }, { asset: { kind: 'erc20', token }, before: 0n, after: 1n }] });
     // Sepolia's USDC address on Base Sepolia is not Base Sepolia's USDC.
     expect(previewView(s, UNKNOWN_CALL, run('0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238')).rows[0]?.token).toEqual({ kind: 'unlisted', id: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238' });
     expect(previewView(s, UNKNOWN_CALL, run(TOKENS[2] as string)).rows[0]?.token).toMatchObject({ kind: 'listed', symbol: 'USDC', decimals: 6 });

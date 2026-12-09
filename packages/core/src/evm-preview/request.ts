@@ -1,10 +1,10 @@
 // The JSON-RPC requests the engine sends. They carry only the user's address, the transaction's own fields, the
-// reader's code and calldata (the user's address and token addresses), block numbers and the simulated block's
-// values. Nothing else: no app, session, user id or Support ID.
+// reader's code and calldata (the user's address, and the token, spender and operator addresses it reads), block
+// numbers and the simulated block's values. Nothing else: no app, session, user id or Support ID.
 //
 // One simulation round is ONE `eth_simulateV1` request with ONE simulated block on top of the base block N, holding
-// three calls: the reader (balances before), the user's transaction, the reader again (balances after). Before and
-// after are read in one consistent state, so each difference is exact; the two reads write nothing (STATICCALL).
+// three calls: the reader (balances and permissions before), the user's transaction, the reader again (after). Before
+// and after are read in one consistent state, so each difference is exact; the two reads write nothing (STATICCALL).
 //
 // Realistic values, so a contract that behaves well only under a simulator ("red pill") shows its real behaviour as
 // far as the engine can tell: validation on (nonce, fees, balance and gas are checked as for a real transaction);
@@ -14,7 +14,7 @@
 // balance is never overridden: only their nonce is set to the transaction's (the SDK fills the pending nonce).
 import type { DecodedEvmTx } from '../decode/evm.ts';
 import { READER_FUNDING_HEADROOM, readerGas } from './limits.ts';
-import { READER_CODE, readerInput } from './reader.ts';
+import { READER_CODE, type ReadQuery, readerInput } from './reader.ts';
 import type { BlockHeader } from './parse.ts';
 
 const q = (n: bigint | number): string => `0x${BigInt(n).toString(16)}`;
@@ -80,7 +80,10 @@ export const rpcBody = (id: number, method: string, params: readonly unknown[]):
 export const blockBody = (id: number, which: 'latest' | bigint): string => rpcBody(id, 'eth_getBlockByNumber', [which === 'latest' ? 'latest' : q(which), false]);
 
 /** The gas limit of each call in a round, in order: reader, user, reader. */
-export const roundGasLimits = (plan: RoundPlan, tokens: readonly string[]): readonly bigint[] => [readerGas(tokens.length), plan.tx.gasLimit, readerGas(tokens.length)];
+export const roundGasLimits = (plan: RoundPlan, queries: readonly ReadQuery[]): readonly bigint[] => [readerGas(queries.length), plan.tx.gasLimit, readerGas(queries.length)];
+
+/** `eth_getBalance` of `address` at block `n` (the user's coin, when a round said "short of funds" without naming them). */
+export const balanceBody = (id: number, address: string, n: bigint): string => rpcBody(id, 'eth_getBalance', [address, q(n)]);
 
 /** The user's transaction as a simulated call: its own fields, nothing added. */
 export function userCall(plan: RoundPlan): Record<string, unknown> {
@@ -96,10 +99,10 @@ export function userCall(plan: RoundPlan): Record<string, unknown> {
     : { ...common, gasPrice: q(tx.gasPrice) };
 }
 
-/** One round: the reader for `tokens`, the user's call, the reader again; in one simulated block on N. */
-export function roundBody(id: number, plan: RoundPlan, tokens: readonly string[]): string {
+/** One round: the reader for `queries`, the user's call, the reader again; in one simulated block on N. */
+export function roundBody(id: number, plan: RoundPlan, queries: readonly ReadQuery[]): string {
   const block = simulatedBlock(plan);
-  const gas = readerGas(tokens.length);
+  const gas = readerGas(queries.length);
   const read = (from: string) => ({
     from,
     to: plan.helper,
@@ -109,9 +112,9 @@ export function roundBody(id: number, plan: RoundPlan, tokens: readonly string[]
     maxPriorityFeePerGas: '0x0',
     nonce: '0x0',
     value: '0x0',
-    input: readerInput(plan.user, tokens),
+    input: readerInput(plan.user, queries),
   });
-  // Each sender: its own call's gas at the base fee, plus the same headroom. While a token runs, BALANCE(ORIGIN) is
+  // Each sender: its own call's gas at the base fee, plus the same headroom. While a contract runs, BALANCE(ORIGIN) is
   // the headroom in both reads (the gas is paid before execution).
   const funding = q(gas * block.baseFee + READER_FUNDING_HEADROOM);
   const [before, after] = plan.readers;

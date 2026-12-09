@@ -144,6 +144,15 @@ export async function revokeShares(app: App): Promise<number> {
   return ((await res.json()) as { revoked: number }).revoked;
 }
 
+/**
+ * Deletes the app's share rows on the API, as its cron does to a share that is revoked or past its end once it is a
+ * day old (D996: an explicitly revoked share leaves its record, so its own key is still told `410 share_revoked`).
+ */
+export async function pruneShares(app: App): Promise<number> {
+  const res = await fetch(`${API_URL}/__e2e/apps/${app.pk}/prune`, { method: 'POST' });
+  return ((await res.json()) as { pruned: number }).pruned;
+}
+
 /** The app's share rows on the API; the two times are the stored last use (D971), null for a row from before them. */
 export interface ShareView {
   counter: number;
@@ -319,7 +328,12 @@ export async function clickLauncher(page: Page, label: string | RegExp): Promise
  * copies (`own|…`, D992: they outlive a session that ran out, never a sign-out) by vaultSavedCopyKeys.
  */
 export async function vaultRecordKeys(page: Page): Promise<string[]> {
-  return (await vaultStoreKeys(page)).filter((k) => !k.startsWith('pin|') && !k.startsWith('near|') && !k.startsWith('own|'));
+  return (await vaultStoreKeys(page)).filter((k) => !['pin|', 'near|', 'own|', 'ask|'].some((p) => k.startsWith(p)));
+}
+
+/** The "ask again" entries' keys in the vault frame's IndexedDB (D996): `ask|<record key>`, left by a session that ran out without a final answer. */
+export async function vaultAskKeys(page: Page): Promise<string[]> {
+  return (await vaultStoreKeys(page)).filter((k) => k.startsWith('ask|'));
 }
 
 /** Instant sign-in's saved copies' keys in the vault frame's IndexedDB (D992): `own|<signer>|<app>|<scope>|<identity key>`. */

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { BUILD_ID_RE, assertBuildId, buildMeta, formatBuildId, parseBuildId, parseBuildMeta, parseVaultBanner, vaultBanner } from './build-id.ts';
+import { BUILD_ID_RE, VAULT_POINTER_LIMIT, assertBuildId, buildMeta, formatBuildId, parseBuildId, parseBuildMeta, parseVaultBanner, parseVaultPointer, vaultBanner, vaultPointer } from './build-id.ts';
 import { type Git, localBuild, resolveDeployConfig, stampedDeploy, stampedDeployArgv, wranglerEnv } from './local-build.ts';
 
 const SHA = '0485faa1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7';
@@ -37,6 +37,33 @@ describe('bundle stamps', () => {
     expect(parseVaultBanner(`var a=1;\n${vaultBanner('0485faa1c2d3')}`)).toBeNull();
     expect(parseVaultBanner('var a=1;')).toBeNull();
     expect(parseVaultBanner('/* hana-build nope */')).toBeNull();
+  });
+
+  it('the vault pointer (D994’s vault change): two comment lines that run nothing, the banner first; it round-trips', () => {
+    const ref = { path: '/assets/vault-ABCD2345.js', integrity: `sha384-${'A'.repeat(60)}+/09` };
+    const text = vaultPointer('0485faa1c2d3-dirty', ref);
+    expect(text).toBe(`/* hana-build 0485faa1c2d3-dirty */\n/* hana-vault-script ${ref.path} ${ref.integrity} */\n`);
+    expect(text.length).toBeLessThan(VAULT_POINTER_LIMIT / 2);
+    expect(parseVaultPointer(text)).toEqual(ref);
+    expect(parseVaultPointer(text.trimEnd())).toEqual(ref);
+    // Every reader of the build id at /vault.js reads what it read from the bundle.
+    expect(parseVaultBanner(text)?.id).toBe('0485faa1c2d3-dirty');
+  });
+
+  it('only a path and a value of the builds’ own shapes are written or read', () => {
+    const ok = { path: '/assets/vault-ABCD2345.js', integrity: `sha384-${'A'.repeat(64)}` };
+    for (const path of ['/vault.js', '/assets/vault-abcd2345.js', '/assets/vault-ABCD2345.js?x', 'https://evil.example/assets/vault-ABCD2345.js', '/assets/../vault-ABCD2345.js', '/assets/vault-ABCD2345.js" onload="x', '/assets/vault-ABCD2345.js */ x() /*']) {
+      expect(() => vaultPointer('0485faa1c2d3', { ...ok, path }), path).toThrow(/vault script path/u);
+      expect(parseVaultPointer(`/* hana-build 0485faa1c2d3 */\n/* hana-vault-script ${path} ${ok.integrity} */\n`), path).toBeNull();
+    }
+    for (const integrity of ['', 'sha256-AAAA', `sha384-${'A'.repeat(63)}`, `sha384-${'A'.repeat(63)}"`, `sha384-${'A'.repeat(64)} sha384-${'B'.repeat(64)}`]) {
+      expect(() => vaultPointer('0485faa1c2d3', { ...ok, integrity }), integrity).toThrow(/integrity value/u);
+      expect(parseVaultPointer(`/* hana-build 0485faa1c2d3 */\n/* hana-vault-script ${ok.path} ${integrity} */\n`), integrity).toBeNull();
+    }
+    expect(() => vaultPointer('nope', ok)).toThrow();
+    const good = vaultPointer('0485faa1c2d3', ok);
+    // Not exactly a pointer: a bundle from before the change, code after the lines, no build id, the lines swapped.
+    for (const text of ['/* hana-build 0485faa1c2d3 */\nvar a=1;', `${good}export{};\n`, `${good}\n`, good.replace('0485faa1c2d3', 'nope'), good.split('\n').slice(1).join('\n'), ` ${good}`, '']) expect(parseVaultPointer(text), text).toBeNull();
   });
 
   it('the auth meta round-trips; a page with none, two or a malformed one has no id', () => {

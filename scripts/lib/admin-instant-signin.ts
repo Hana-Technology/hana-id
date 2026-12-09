@@ -42,7 +42,7 @@ import { CliError } from './cli.ts';
 import type { CliActor } from './admin-sql.ts';
 import { sql } from './sql.ts';
 
-export type EnvSwitch = 'instant_signin' | 'member_pin_rule' | 'early_close';
+export type EnvSwitch = 'instant_signin' | 'member_pin_rule' | 'early_close' | 'late_match';
 
 export interface InstantSigninDeps {
   d1: (statement: string) => Record<string, unknown>[];
@@ -114,9 +114,11 @@ export function parseOnOff(v: string | undefined, flag: string): boolean {
   return v === 'on';
 }
 
-export const STATUS_SQL = "SELECT name, value, changed_at, changed_by FROM env_settings WHERE name IN ('instant_signin', 'member_pin_rule', 'early_close')";
+export const STATUS_SQL = "SELECT name, value, changed_at, changed_by FROM env_settings WHERE name IN ('instant_signin', 'member_pin_rule', 'early_close', 'late_match')";
 /** Whether migration 0043 is applied: `env_settings` allows `early_close` (D990). */
 export const EARLY_CLOSE_SCHEMA_SQL = "SELECT COUNT(*) AS n FROM sqlite_schema WHERE type = 'table' AND name = 'env_settings' AND sql LIKE '%early_close%'";
+/** Whether migration 0045 is applied: `env_settings` allows `late_match` (D995). */
+export const LATE_MATCH_SCHEMA_SQL = "SELECT COUNT(*) AS n FROM sqlite_schema WHERE type = 'table' AND name = 'env_settings' AND sql LIKE '%late_match%'";
 export const AUDIT_SQL = 'SELECT at, name, value, actor, reason FROM env_setting_changes ORDER BY seq DESC LIMIT 5';
 export const DISPUTED_SQL = "SELECT COUNT(*) AS n FROM wallet_fingerprints WHERE state = 'disputed'";
 export const STATES_SQL = 'SELECT state, COUNT(*) AS n FROM wallet_fingerprints GROUP BY state ORDER BY state';
@@ -219,6 +221,9 @@ export async function instantSigninStatus(m: Pick<Manifest, 'name' | 'signer' | 
   // D990: on unless its row says 0.
   const ec = switches.get('early_close');
   deps.log(`  early close of the sign-in window (D990): ${ec?.value === 0 ? 'off' : 'on'}${ec ? ` (since ${at(Number(ec.changed_at))}, by ${ec.changed_by})` : ' (never set: on by default)'}`);
+  // D995: on unless its row says 0.
+  const lm = switches.get('late_match');
+  deps.log(`  sign-in without waiting for the email match (D995): ${lm?.value === 0 ? 'off' : 'on'}${lm ? ` (since ${at(Number(lm.changed_at))}, by ${lm.changed_by})` : ' (never set: on by default)'}`);
   const states = deps.d1(STATES_SQL) as unknown as { state: string; n: number }[];
   deps.log(`  records: ${states.length ? states.map((s) => `${s.state} ${s.n}`).join(', ') : 'none'}`);
   const disputed = Number(states.find((s) => s.state === 'disputed')?.n ?? 0);
@@ -753,6 +758,52 @@ export async function earlyCloseSet(m: Pick<Manifest, 'name'>, on: boolean, opts
     on
       ? `${EARLY_CLOSE_REACH} The window closes at the chain step again.`
       : `${EARLY_CLOSE_REACH} The window stays to the last word, as before D990. Instant sign-in’s own switch is unchanged.`,
+  );
+  return true;
+}
+
+/**
+ * What `late-match:on|off` reaches, as the vault does it (vault.ts `newPending`, login.ts `lateMatchAt`): exactly
+ * true, so staff know which sign-ins follow the change.
+ */
+export const LATE_MATCH_REACH =
+  'From now on: a page opened after this, and a sign-in started 10 s or more after the page last read its settings (each sign-in re-reads them at its start). A sign-in whose re-read fails or hasn’t answered by the time it decides (when Google’s answer has arrived and the two NEAR providers have answered) keeps the earlier setting; one that has already decided is unaffected.';
+
+/**
+ * D995 (the Tech Lead's "Staff switch for 3"): `late-match:on|off --reason "<why>" [--yes]`, the env's switch for
+ * sign-in step 4: a returning Google user's sign-in goes ahead without waiting for the email match when both NEAR
+ * providers say the account has its own opened wallet (the match then runs in the background). ON by default (no
+ * row); staff turn it off, and on again, with an audit line each, without a deploy. Needs migration 0045 (before it
+ * `env_settings` refuses the name). A dry run without --yes. Returns whether it wrote. A sign-in reads it when
+ * Google's token arrives and again when the providers have answered (its decision), from the vault's newest GET
+ * /v1/app answer: a page loaded after the change has it; an open page re-reads at the start of each sign-in when its
+ * answer is 10 s old or more (POLICY_FRESH_MS), and uses that answer if it has come by then, its earlier one
+ * otherwise (a failed or slow read). A sign-in that has already decided is unaffected. Off at either reading: the
+ * sign-in waits for the match, as before D995.
+ */
+export async function lateMatchSet(m: Pick<Manifest, 'name'>, on: boolean, opts: { reason: string; yes: boolean; where: string }, deps: Pick<InstantSigninDeps, 'd1' | 'now' | 'log' | 'actor' | 'newRequestId'>): Promise<boolean> {
+  const switches = readSwitches(deps);
+  if (!switches) throw new Error(NO_MIGRATION);
+  if (Number(deps.d1(LATE_MATCH_SCHEMA_SQL)[0]?.n ?? 0) === 0) throw new CliError("This env's D1 doesn't allow the late-match switch yet: apply migration 0045 first (pnpm deploy:migrate, docs/operations.md \"Sign-in step 4: the email match in the background\")");
+  const current = switches.get('late_match')?.value !== 0;
+  if (current === on) {
+    deps.log(`sign-in without waiting for the email match in ${m.name}: already ${on ? 'on' : 'off'}, nothing written`);
+    return false;
+  }
+  const line = `sign-in without waiting for the email match in ${m.name} (${opts.where}): ${current ? 'on' : 'off'} → ${on ? 'on' : 'off'}, reason: ${opts.reason}`;
+  if (!opts.yes) {
+    deps.log(`Dry run: ${line}`);
+    deps.log('Run again with --yes to write it.');
+    return false;
+  }
+  const now = deps.now();
+  const rows = deps.d1(setSwitchSql('late_match', on, { now, actor: deps.actor.id, reason: opts.reason, requestId: deps.newRequestId() }));
+  if (Number(rows[rows.length - 1]?.value ?? -1) !== (on ? 1 : 0)) throw new Error(`The switch did not read back as ${on ? 'on' : 'off'}: check with instant-signin:status`);
+  deps.log(`${at(now)} ${line}`);
+  deps.log(
+    on
+      ? `${LATE_MATCH_REACH} A returning Google user whose own wallet both NEAR providers confirm signs in without waiting for the email match again (it runs in the background).`
+      : `${LATE_MATCH_REACH} Every Google sign-in of an app with email login waits for the email match, as before D995. Instant sign-in’s and the early close’s switches are unchanged.`,
   );
   return true;
 }

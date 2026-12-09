@@ -214,7 +214,8 @@ never the API. Rendered per
 request from D1 only (no chain RPC): a non-executable `<script type="application/json" id="hana-config">` with
 `{v:1, appId, appName, scopeId, origins, settings:{persistence, sessionTtlMs, idleTtlMs, rawSign, autoApprovePolicy},
 publishableKey, serverTimeMs}` (JSON with `<`, `>`, `&`, U+2028, U+2029 escaped; no `signer`), then
-`<script type="module" src="/vault.js">` (the `@hana-id/web` bundle, a static asset). `rawSign` and
+`<script type="module" src="/vault.js">` (the fixed address; the vault origin's Worker replaces this tag with the
+`@hana-id/web` build's content-hashed module and its integrity value, see [Page Workers](#page-workers)). `rawSign` and
 `autoApprovePolicy` use their pending values only from `raw_sign_effective_at` / `auto_approve_effective_at`.
 Headers: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none';
 form-action 'none'; frame-ancestors <app origins>; connect-src <API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK>] https://www.googleapis.com`,
@@ -234,7 +235,7 @@ configs from the manifest (`scripts/pages-wrangler.ts`):
 
 | | Vault Worker | Auth Worker |
 |---|---|---|
-| Serves | `GET`/`HEAD /vault` → this Worker through the `API` service binding, request unchanged (so it is rendered above, with the vault origin in its URL); any other path: a static asset (`/vault.js`) | `/login`, `/login/callback`, `/approve`, `/export` from `<path>.html`, with each page's CSP (`connect-src <API_URL>` on login and callback, none on approve, `<API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK>] https://www.googleapis.com` on export), `frame-ancestors 'none'`, `no-store`, `no-referrer`, `nosniff` and no COOP; any other path: a static asset |
+| Serves | `GET`/`HEAD /vault` → this Worker through the `API` service binding, request unchanged (so it is rendered above, with the vault origin in its URL), then the page's one script tag rewritten for the build's module (`/assets/vault-<hash>.js` with `integrity`, read from the pointer at `/vault.js`; `503` when it can't); any other path: a static asset (the module, kept one hour; the pointer `/vault.js`, never kept) | `/login`, `/login/callback`, `/approve`, `/export` from `<path>.html`, with each page's CSP (`connect-src <API_URL>` on login and callback, none on approve, `<API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK>] https://www.googleapis.com` on export), `frame-ancestors 'none'`, `no-store`, `no-referrer`, `nosniff` and no COOP; any other path: a static asset |
 | Assets | `packages/web/dist/pages/<env>/vault` | `packages/web/dist/pages/<env>/auth` |
 | Vars | `VAULT_ORIGIN` | `AUTH_ORIGIN`, `API_URL`, `NEAR_RPC`, `NEAR_RPC_FALLBACK` (only when the manifest sets `rpcFallback`) |
 
@@ -262,7 +263,7 @@ pnpm --filter @hana-id/scripts run deploy-check <env> --d1   # API, page Workers
 `deploy` and `deploy:pages` run the shared wrapper `packages/env/src/stamped-deploy.ts` (D406, D931), which checks the
 one generated config (`-c <file>`, else `wrangler.jsonc` here) and runs `wrangler deploy -c <it> [--dry-run] --var
 HANA_BUILD:<build id>` (this checkout's commit, `-dirty` for uncommitted changes; `@hana-id/env/local-build`); it takes
-no other argument. `deploy` first checks that the remote D1 has the latest migration and every one before it (`--require-migrations`, always the latest, now `0044_revoked_shares.sql`: the record of explicitly revoked shares, D996, whose two columns, `revoked_key` and `revoked_pk`, every new share names; 0035 because the login path reads `app_origins.frame_only`, D934; 0036 is D967's data migration, the longer default limits; 0037 adds the `home_address_mismatch` security event kind, D967; 0038 adds the two last-use times every share write names, D971; 0039 adds the passkey brakes' two tables and two event kinds, D972, read only with `PASSKEYS` on), which runs
+no other argument. `deploy` first checks that the remote D1 has the latest migration and every one before it (`--require-migrations`, always the latest, now `0045_late_match_switch.sql`: sign-in step 4's staff switch, D995; 0044 is the record of explicitly revoked shares, D996, whose two columns, `revoked_key` and `revoked_pk`, every new share names; 0035 because the login path reads `app_origins.frame_only`, D934; 0036 is D967's data migration, the longer default limits; 0037 adds the `home_address_mismatch` security event kind, D967; 0038 adds the two last-use times every share write names, D971; 0039 adds the passkey brakes' two tables and two event kinds, D972, read only with `PASSKEYS` on), which runs
 `wrangler d1 migrations list … --remote` even with `--dry-run`, so it needs credentials). Never deploy with a raw
 `wrangler deploy`: the Worker then reports `build: null` and `deploy-check` fails.
 

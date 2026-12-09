@@ -13,11 +13,15 @@ afterEach(() => {
   forgetCachedApps();
 });
 
-/** env.DB, counting the statements prepared on it. */
-function countingDb(): { db: D1Database; reads: () => number } {
+/**
+ * env.DB, counting the statements prepared on it (`reads`) and the batches sent (`trips`): since 2026-12-09 the app's
+ * read is its two statements in one batch (src/apps.ts `getAppByKey`; test/app-read-batch.test.ts pins it).
+ */
+function countingDb(): { db: D1Database; reads: () => number; trips: () => number } {
   let n = 0;
-  const db = { prepare: (sql: string) => (n++, env.DB.prepare(sql)) } as unknown as D1Database;
-  return { db, reads: () => n };
+  let b = 0;
+  const db = { prepare: (sql: string) => (n++, env.DB.prepare(sql)), batch: (stmts: D1PreparedStatement[]) => (b++, env.DB.batch(stmts)) } as unknown as D1Database;
+  return { db, reads: () => n, trips: () => b };
 }
 
 const setStatus = (appId: string, status: string) => env.DB.prepare('UPDATE apps SET status = ?2 WHERE id = ?1').bind(appId, status).run();
@@ -25,18 +29,20 @@ const setStatus = (appId: string, status: string) => env.DB.prepare('UPDATE apps
 describe('getAppByKeyCached', () => {
   it('serves one D1 read for APP_CACHE_TTL_MS, then reads again', async () => {
     const app = await seedApp();
-    const { db, reads } = countingDb();
+    const { db, reads, trips } = countingDb();
     let t = 1_000_000;
     const now = () => t;
     expect((await getAppByKeyCached(db, app.key, now))?.id).toBe(app.id);
     const first = reads();
     expect(first).toBe(2);
+    expect(trips()).toBe(1);
     t += APP_CACHE_TTL_MS - 1;
     expect((await getAppByKeyCached(db, app.key, now))?.id).toBe(app.id);
     expect(reads()).toBe(first);
     t += 1;
     await getAppByKeyCached(db, app.key, now);
     expect(reads()).toBe(2 * first);
+    expect(trips()).toBe(2);
   });
 
   it('a clock that went back reads again (an entry is never trusted from the future)', async () => {
@@ -49,12 +55,15 @@ describe('getAppByKeyCached', () => {
 
   it('never caches an unknown key or a failed read', async () => {
     const key = newKey();
-    const { db, reads } = countingDb();
+    const { db, reads, trips } = countingDb();
     expect(await getAppByKeyCached(db, key)).toBeNull();
     expect(await getAppByKeyCached(db, key)).toBeNull();
-    expect(reads()).toBe(2);
+    // Each read is one batch of the two statements, never kept.
+    expect(reads()).toBe(4);
+    expect(trips()).toBe(2);
     expect(cachedAppCount()).toBe(0);
-    const broken = { prepare: () => ({ bind: () => ({ first: async () => Promise.reject(new Error('D1 down')) }) }) } as unknown as D1Database;
+    // A D1 whose batch fails: the batch's error is thrown (a statement sent after it would answer otherwise).
+    const broken = { prepare: () => ({ bind: () => ({ first: async () => null }) }), batch: async () => Promise.reject(new Error('D1 down')) } as unknown as D1Database;
     await expect(getAppByKeyCached(broken, key)).rejects.toThrow('D1 down');
     expect(cachedAppCount()).toBe(0);
   });

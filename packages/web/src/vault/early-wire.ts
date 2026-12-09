@@ -91,6 +91,22 @@ export function earlyCloseOn(app: unknown): boolean {
   return !(isObj(app) && app[EARLY_CLOSE_FIELD] === false);
 }
 
+/**
+ * GET /v1/app's field for the env's switch of sign-in step 4 (D995, the Tech Lead's "Staff switch for 3"): the API
+ * sends `lateMatch: false` on the vault's own read only when staff turned it off
+ * (apps/api/src/fingerprints/settings.ts `lateMatchOff`).
+ */
+export const LATE_MATCH_FIELD = 'lateMatch';
+
+/**
+ * Whether a sign-in may go ahead without waiting for the email match (D995; login.ts `standingOf`): ON unless the
+ * answer says exactly `lateMatch: false`. A missing field (an API before the switch, or the switch never set) is on:
+ * the default the Tech Lead decided. Any other value is on too (only staff's explicit off turns it off).
+ */
+export function lateMatchOn(app: unknown): boolean {
+  return !(isObj(app) && app[LATE_MATCH_FIELD] === false);
+}
+
 // ---- POST /v1/wallets/lookup ----
 
 /** The lookup's body: the sign-in's own session parameters, as /v1/login takes them, and the session key's signature. */

@@ -1751,7 +1751,7 @@ left of piece 5 that needs nothing from piece 3 and that this spec fully says:
 | `passkey` in `login_methods` (a rebuild of `apps` that keeps `passkey_seen` and `passkey_relay_stops`, D972) and in `GET /v1/app` | Pieces 6 and 7: nothing can set it before the console's and the admin CLI's switch exists (7), and an app that lists a method the sign-in window cannot show is undefined before the pages (6). It needs nothing from piece 3 |
 | The limits and the switch in the manifest | Piece 7 |
 | A ledger row for a staff stop, if the Tech Lead wants one ([Before the switch goes on](#before-the-switch-goes-on) line 4) | The Tech Lead's answer and wording |
-| The generator of the contract's refusal list ([To confirm](#to-confirm) 29) | Its own branch, `fix/signer-panics-scan` |
+| The generator of the contract's refusal list ([To confirm](#to-confirm) 29) | Nothing: fixed on its own branch, `fix/signer-panics-scan`, which is in `next` (D972's dated line of 2026-12-09). What is left of 29 is piece 3's half, the positive list |
 | The bot check; late relay outcomes recorded; the CPU run on a deployed Worker ([To confirm](#to-confirm) 25) | Before mainnet (the first two); a deployed env with the switch on (the third) |
 
 The longest chain is 1 → 2 → 3 → 6 → 8 → 9: **51 to 68 working days, about 10 to 14 weeks.** The first draft said 7

@@ -322,7 +322,8 @@ describe('never retried (D992): the copy is written when a full sign-in is done'
     expect((await pending).error).toBeUndefined();
     await idle(r);
     expect(r.t.launcher.cards.every((c) => !c.lines)).toBe(true);
-    expect([r.saved, r.marks, sent]).toEqual([[], [], []]);
+    // No mark of instant sign-in's. (Sign-in step 4's own marks, `hana-match:*`, are another feature's: D995.)
+    expect([r.saved, r.marks.filter((m) => !m.startsWith('hana-match:')), sent]).toEqual([[], [], []]);
     expect(await savedKeys(b)).toEqual([keyOf(G)]);
   });
 

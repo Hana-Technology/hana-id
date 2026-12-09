@@ -556,6 +556,50 @@ describe('POST /v1/vault/unlock', () => {
     expect(res.status).toBe(403);
   });
 
+  // D992 (PR 277's review): the vault's "was this device signed out?" question is a signed revoke with a counter no
+  // share can be at (packages/web vault.ts `SIGNED_OUT_ASK_COUNTER`). It relies on exactly these answers, and on the
+  // request changing nothing: a revoke time is named before an expiry, and a pruned or unknown share is neither.
+  it('a signed revoke with a counter the share can never be at changes nothing and names the share’s state', async () => {
+    const ASK = Number.MAX_SAFE_INTEGER;
+    const { app, near } = await vaultSetup();
+    const answer = async (share: Parameters<typeof act>[1]) => {
+      const res = await act(app, share, 'revoke', ASK);
+      return [res.status, ((await res.json()) as { code?: string }).code];
+    };
+    // Live: refused as a wrong counter; not revoked, the counter unmoved.
+    const live = await createShare(app, near);
+    expect(await answer(live)).toEqual([409, 'bad_counter']);
+    expect(await storedShare(live.shareId)).toMatchObject({ counter: 0, revoked_at: null });
+    expect((await act(app, live, 'unlock', 1)).status).toBe(200);
+    // Ran out (idle or absolute), never revoked.
+    const idle = await createShare(app, near);
+    await setShare(idle.shareId, { idle_until: Date.now() - 1 });
+    const abs = await createShare(app, near);
+    await setShare(abs.shareId, { abs_expires_at: Date.now() - 1 });
+    for (const share of [idle, abs]) {
+      expect(await answer(share)).toEqual([410, 'share_expired']);
+      expect(await storedShare(share.shareId)).toMatchObject({ counter: 0, revoked_at: null });
+    }
+    // Revoked, then ran out: the revoke is what it says; and revoked while still in time.
+    const revokedAt = Date.now() - 5 * MIN;
+    const both = await createShare(app, near);
+    await setShare(both.shareId, { revoked_at: revokedAt, idle_until: Date.now() - 1, abs_expires_at: Date.now() - 1 });
+    const revoked = await createShare(app, near);
+    await setShare(revoked.shareId, { revoked_at: revokedAt });
+    for (const share of [both, revoked]) {
+      expect(await answer(share)).toEqual([410, 'share_revoked']);
+      expect(await storedShare(share.shareId)).toMatchObject({ counter: 0, revoked_at: revokedAt });
+    }
+    // Pruned (the row is gone), or never there.
+    const pruned = await createShare(app, near);
+    await env.DB.prepare('DELETE FROM vault_shares WHERE share_id = ?1').bind(Uint8Array.from(pruned.shareId)).run();
+    expect(await answer(pruned)).toEqual([404, 'unknown_share']);
+    // Signed by the session key: another key's signature is refused before any state is named.
+    const other = await createShare(app, near);
+    const res = await act(app, { spk: other.spk, shareId: revoked.shareId }, 'revoke', ASK);
+    expect(res.status).toBe(401);
+  });
+
   it('410 share_expired past the idle or the absolute limit', async () => {
     const { app, near } = await vaultSetup();
     const idle = await createShare(app, near);

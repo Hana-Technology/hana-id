@@ -223,7 +223,7 @@ export class NearRpc {
       try {
         outcome = await this.call<FinalOutcome>('tx', { tx_hash: hash, sender_account_id: signer.accountId, wait_until: 'FINAL' });
       } catch (err) {
-        if (!isTimeout(err)) throw err;
+        if (!isTimeout(err)) throw new Error(`While waiting for transaction ${hash}: ${(err as Error).message}`);
       }
     }
     const failure = failureText(outcome);

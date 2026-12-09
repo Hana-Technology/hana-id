@@ -645,7 +645,14 @@ async function confirmAndSend(st: Started, deps: UpgradeDeps, judge: () => Promi
     log('\nNothing was sent.');
     return 1;
   }
-  return send();
+  try {
+    return await send();
+  } catch (e) {
+    // A send can fail after the transaction reached the chain (a failed receipt, no answer in time): never say "nothing was sent" here.
+    log(`\n!!! The step stopped after your answer: ${(e as Error).message.slice(0, 500)}`);
+    log(`A transaction may have been sent: when it got that far, its hash is in the line above. Before running any step again, see where things stand (reads only): ${cmd('prepare', env)}`);
+    return 1;
+  }
 }
 
 /** Reads and judges the chain the same way for every step; a read failure is a refusal. */
@@ -694,12 +701,7 @@ export async function contractPropose(argv: readonly string[], deps: UpgradeDeps
       if (settled) return settled;
       const { ours, others } = openUpgradeProposals(m, s, hash);
       if (ours.length) return { refusal: `this build is already proposed: ${ours.map(proposalText).join('; ')}`, after: nextStep(m, s, hash), plan: [] };
-      if (others.length) {
-        return {
-          refusal: `the council has an open proposal for another upgrade: ${others.map(proposalText).join('; ')}. Two open upgrade proposals would race: whichever passes last wins. Reject it first (corepack pnpm --filter @hana-id/scripts run admin ${env} owner:vote <id> --member <m> --reject --yes) or let it expire`,
-          plan: [],
-        };
-      }
+      if (others.length) return { refusal: otherUpgradeRefusal(env, others), plan: [] };
       if (!existsSync(keyPath)) return { refusal: `there is no key file for ${member} at ${rel(keyPath)}`, plan: [] };
       bond = s.policy!.proposal_bond;
       need = needed(s);
@@ -738,6 +740,11 @@ export async function contractPropose(argv: readonly string[], deps: UpgradeDeps
   });
 }
 
+/** propose and approve refuse while another upgrade proposal is open: two would race, and whichever passes last wins. */
+function otherUpgradeRefusal(env: string, others: readonly DaoProposal[]): string {
+  return `the council has an open proposal for another upgrade: ${others.map(proposalText).join('; ')}. Two open upgrade proposals would race: whichever passes last wins. Reject it first (corepack pnpm --filter @hana-id/scripts run admin ${env} owner:vote <id> --member <m> --reject --yes) or let it expire`;
+}
+
 // ---- contract:approve ----
 
 export async function contractApprove(argv: readonly string[], deps: UpgradeDeps = {}): Promise<number> {
@@ -765,6 +772,8 @@ export async function contractApprove(argv: readonly string[], deps: UpgradeDeps
       if (differs === null) return { refusal: `proposal #${id} is not a propose_upgrade on ${m.signer}: ${proposalText(p)}`, plan: [] };
       if (differs.includes('args')) return { refusal: `proposal #${id} proposes another build than the one contract:prepare built here (${hash}): ${proposalText(p)}`, plan: [] };
       if (differs.length) return { refusal: `proposal #${id} differs from what contract:propose makes (its ${differs.join(', ')}): ${proposalText(p)}`, plan: [] };
+      const others = openUpgradeProposals(m, s, hash).others.filter((o) => o.id !== id);
+      if (others.length) return { refusal: otherUpgradeRefusal(env, others), plan: [] };
       if (p.status !== 'InProgress') return { refusal: `proposal #${id} is ${p.status}, not open for approval`, plan: [] };
       if (!isOpen(p, s.policy!, s.blockMs)) return { refusal: `proposal #${id} has expired (the council's proposals last ${Number(BigInt(s.policy!.proposal_period) / 3_600_000_000_000n)} h)`, plan: [] };
       const voted = p.votes?.[member];
@@ -866,14 +875,14 @@ export async function contractExecute(argv: readonly string[], deps: UpgradeDeps
       log(`  sent: ${explorerTx(tx)}`);
     } catch (e) {
       sendError = (e as Error).message.slice(0, 500);
-      log(`  the transaction reported a failure: ${sendError}`);
+      log(`  the transaction reported a failure, or no answer came (it may still have been sent): ${sendError}`);
     }
     const account = await st.rpc.account(m.signer);
     const gov = await st.rpc.view<GovernanceView>(m.signer, 'get_governance');
     if (account?.code_hash !== hash) {
       log(`\n!!! ${m.signer} still runs ${account?.code_hash ?? '(unreadable)'}, not ${hash}.`);
       if (gov.pending_upgrade === null) log('The pending upgrade was used up and the old code stays: the new code\'s migrate failed, or the balance was short. Nothing else changed. Find the cause (the transaction above), then the council proposes again (contract:propose).');
-      else log('The upgrade is still pending: nothing changed. Find the cause above before trying again.');
+      else log(`The upgrade is still pending, so far. If no answer came, the transaction may still land: check before trying again (corepack pnpm contract:prepare ${env} reads where it stands).`);
       return 1;
     }
     log(`\nOK: ${m.signer} runs ${hash}, layout version ${gov.state_version}.${sendError ? ' (The transaction reported a failure above, but the code is the new one: read it.)' : ''}`);

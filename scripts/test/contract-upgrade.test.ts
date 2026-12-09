@@ -202,20 +202,25 @@ async function toPending(): Promise<void> {
 }
 
 /** A proposal on the DAO as another script or person made it. */
-function addProposal(o: { method?: string; args?: object; gas?: bigint; description?: string; status?: string; votes?: Record<string, string>; submitted?: number } = {}): number {
+function addProposal(o: { method?: string; args?: object; gas?: bigint; description?: string; status?: string; votes?: Record<string, string>; submitted?: number; kind?: unknown } = {}): number {
   const id = proposals().length;
   const method = o.method ?? 'propose_upgrade';
   proposals().push({
     id,
     proposer: C,
     description: o.description ?? `hana-id ${ENV}: ${method}(...) on ${m.signer}`,
-    kind: functionCallKind(m.signer, method, o.args ?? { code_hash: hash }, o.gas),
+    kind: o.kind ?? functionCallKind(m.signer, method, o.args ?? { code_hash: hash }, o.gas),
     status: o.status ?? 'InProgress',
     votes: o.votes ?? {},
     submission_time: String(BigInt(o.submitted ?? chain.now) * 1_000_000n),
   });
   return id;
 }
+
+/** This build's propose_upgrade proposal kind, as contract:propose makes it. */
+const upgradeKind = () => functionCallKind(m.signer, 'propose_upgrade', { code_hash: hash });
+/** That kind with its one action changed. */
+const withAction = (f: (a: ReturnType<typeof upgradeKind>['FunctionCall']['actions'][number]) => object) => ({ FunctionCall: { ...upgradeKind().FunctionCall, actions: upgradeKind().FunctionCall.actions.map(f) } });
 
 describe('the full path: prepare, propose, two approvals by two members, execute after the wait, verify', () => {
   it('upgrades the contract with five steps, one transaction per signing step, each by the account it names', async () => {
@@ -533,6 +538,18 @@ describe('contract:propose', () => {
     expect(r.sent).toEqual([]);
   });
 
+  it('says a transaction may have been sent when sending fails after the answer', async () => {
+    const out: string[] = [];
+    const deps = depsFor(out, [], {});
+    const sim = chain.rpc();
+    deps.rpc = () => ({ ...sim, sendTx: async () => { throw new Error('Transaction 9xTx failed: ERR_MIN_BOND'); } });
+    expect(await contractPropose([ENV, '--member', A], deps)).toBe(1);
+    const text = out.join('\n');
+    expect(text).toContain('!!! The step stopped after your answer: Transaction 9xTx failed: ERR_MIN_BOND');
+    expect(text).toContain('A transaction may have been sent');
+    expect(text).not.toContain('Nothing was sent');
+  });
+
   it('expired or closed proposals for this build do not block a new one', async () => {
     addProposal({ status: 'Rejected' });
     addProposal({ submitted: NOW - 8 * 24 * 3_600_000 });
@@ -601,6 +618,9 @@ describe('contract:approve', () => {
     ['a proposal with other gas', -1, () => addProposal({ gas: 200n * 10n ** 12n }), 'differs from what contract:propose makes (its gas)'],
     ['a proposal with another description', -1, () => addProposal({ description: 'please approve' }), 'differs from what contract:propose makes (its description)'],
     ['a proposal of another method', -1, () => addProposal({ method: 'unpause', args: {} }), 'is not a propose_upgrade'],
+    ['a proposal with a deposit', -1, () => addProposal({ kind: withAction((a) => ({ ...a, deposit: '1' })) }), 'differs from what contract:propose makes (its deposit)'],
+    ['a proposal to another receiver', -1, () => addProposal({ kind: { FunctionCall: { ...upgradeKind().FunctionCall, receiver_id: 'someone-else.testnet' } } }), 'is not a propose_upgrade on'],
+    ['a proposal of two calls (propose_upgrade, then another)', -1, () => addProposal({ kind: { FunctionCall: { ...upgradeKind().FunctionCall, actions: [...upgradeKind().FunctionCall.actions, ...functionCallKind(m.signer, 'unpause', {}).FunctionCall.actions] } } }), 'is not a propose_upgrade on'],
     ['a rejected proposal', -1, () => addProposal({ status: 'Rejected' }), 'is Rejected, not open for approval'],
     ['an expired proposal', -1, () => addProposal({ submitted: NOW - 8 * 24 * 3_600_000 }), 'has expired'],
     ['another upgrade pending', 0, () => { gov().pending_upgrade = { code_hash: LIVE, proposed_at_ms: NOW, executable_at_ms: NOW + DELAY }; }, 'another upgrade is pending'],
@@ -610,6 +630,38 @@ describe('contract:approve', () => {
     expect(r.code).toBe(1);
     expect(r.out).toContain(why);
     expect(r.sent).toEqual([]);
+  });
+
+  it('refuses while another upgrade proposal is open, naming it; once that one is rejected, it goes through', async () => {
+    const other = addProposal({ args: { code_hash: LIVE } });
+    const r = await approve(0, B);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`REFUSED: the council has an open proposal for another upgrade: #${other} propose_upgrade`);
+    expect(r.out).not.toContain('#0 propose_upgrade');
+    expect(r.out).toContain('Reject it first');
+    expect(r.sent).toEqual([]);
+    // Once it is rejected (or expires), the approval goes through.
+    proposals()[other]!.status = 'Rejected';
+    expect((await approve(0, B)).code).toBe(0);
+  });
+
+  it('checks for another upgrade proposal again after the question', async () => {
+    const r = await approve(0, B, { answer: () => { addProposal({ args: { code_hash: LIVE } }); return ENV; } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('REFUSED after the question: the council has an open proposal for another upgrade');
+    expect(r.sent).toEqual([]);
+  });
+
+  it('says a transaction may have been sent when sending fails after the answer, never "nothing was sent"', async () => {
+    const out: string[] = [];
+    const deps = depsFor(out, [], {});
+    const sim = chain.rpc();
+    deps.rpc = () => ({ ...sim, sendTx: async () => { throw new Error('Timed out waiting for transaction 9xTx'); } });
+    expect(await contractApprove([ENV, '--proposal', '0', '--member', B], deps)).toBe(1);
+    const text = out.join('\n');
+    expect(text).toContain('!!! The step stopped after your answer: Timed out waiting for transaction 9xTx');
+    expect(text).toContain(`A transaction may have been sent: when it got that far, its hash is in the line above. Before running any step again, see where things stand (reads only): corepack pnpm contract:prepare ${ENV}`);
+    expect(text).not.toContain('Nothing was sent');
   });
 
   it('refuses when the member\'s key file is missing', async () => {
@@ -731,8 +783,9 @@ describe('contract:execute', () => {
     const sim = chain.rpc();
     deps.rpc = () => ({ ...sim, sendTx: async () => { throw new Error('Transaction x failed: Exceeded the prepaid gas'); } });
     expect(await contractExecute([ENV], deps)).toBe(1);
-    expect(out.join('\n')).toContain('the transaction reported a failure: Transaction x failed: Exceeded the prepaid gas');
-    expect(out.join('\n')).toContain('The upgrade is still pending: nothing changed.');
+    expect(out.join('\n')).toContain('the transaction reported a failure, or no answer came (it may still have been sent): Transaction x failed: Exceeded the prepaid gas');
+    expect(out.join('\n')).toContain(`The upgrade is still pending, so far. If no answer came, the transaction may still land: check before trying again (corepack pnpm contract:prepare ${ENV} reads where it stands).`);
+    expect(out.join('\n')).not.toContain('nothing changed');
   });
 });
 
@@ -820,6 +873,18 @@ describe('the pieces', () => {
   it('refuses a local env by name', async () => {
     await expect(step(contractPrepare, ['local-dev'])).rejects.toThrow('local* envs');
     await expect(step(contractPrepare, [])).rejects.toThrow('Name one env');
+  });
+
+  it('NearRpc names the transaction hash when the RPC fails while it waits for the outcome (the transaction may land)', async () => {
+    const kp = KeyPair.fromRandom('ed25519');
+    vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
+      const body = JSON.parse(init.body) as { method: string };
+      if (body.method === 'query') return new Response(JSON.stringify({ result: { nonce: 1, block_hash: '11111111111111111111111111111111', permission: 'FullAccess' } }));
+      if (body.method === 'send_tx') return new Response(JSON.stringify({ error: { cause: { name: 'TIMEOUT_ERROR' }, data: 'timeout' } }));
+      return new Response(JSON.stringify({ error: { cause: { name: 'INTERNAL_ERROR' }, data: 'node restarting' } }));
+    });
+    const err = await new NearRpc('https://rpc.invalid').sendTx({ accountId: 'a.testnet', keyPair: kp }, 'b.testnet', []).catch((e: Error) => e);
+    expect((err as Error).message).toMatch(/^While waiting for transaction [1-9A-HJ-NP-Za-km-z]{43,44}: INTERNAL_ERROR: node restarting$/u);
   });
 
   it('NearRpc reads the code size (view_code) and the final block time', async () => {

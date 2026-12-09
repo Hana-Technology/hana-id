@@ -26,6 +26,11 @@
 //      at once, never 429. Alerts (`lookup_budget_exhausted`): the app's budget once per app and clock hour; the
 //      identity budgets once per env and clock hour with no app or organisation on it (one account can't mail every
 //      partner hourly through the admin feed: review M3); the session-key cap is logged only (one person's retries);
+//   5b and 6 run partly side by side (D982, 2026-12-09, `runBudgets` below): the per-identity budget beside 5b's chain
+//      reads, then the app's budget beside the session-key count. The answers are judged in the order above and the
+//      budgets end up charged exactly as in that order: an identity budget counted for a request 5b then refuses is
+//      given back (`unhit`, only when it counted, only in its own window); the app's budget is still asked only after
+//      both 5b and the identity budget passed;
 //   7. the path from the chain (`get_identity`: the identity's own, or its account root's for an active member; a
 //      pending member, an unread view or links not open on a v2 contract: as session-standing.ts), never from the
 //      directory's identity rows; then the per-identity budget once more for the PATH's identity when it isn't the
@@ -48,7 +53,7 @@ import type { App } from '../apps.ts';
 import type { Env } from '../env.ts';
 import { type Ctx, chainGate, checkClientScope, done, lap, limiter, loginTokenRefusal, newCtx, reject } from '../handlers.ts';
 import { readJson } from '../http.ts';
-import { verifyLoginToken } from '../login-token.ts';
+import { type LoginToken, verifyLoginToken } from '../login-token.ts';
 import { log } from '../log.ts';
 import { identityKey, sessionNonce } from '../session-crypto.ts';
 import { sessionStanding } from '../session-standing.ts';
@@ -134,6 +139,88 @@ export function clearLookupAlerts(): void {
   alerted.clear();
 }
 
+/** The per-identity budget's one window (the token's identity, and a member's account root's: item 5). */
+const IDENTITY_WINDOW = { name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR };
+
+/**
+ * Steps 5b and 6 (D982; measured 2026-12-09 on sandbox-dev: `budgets` 1244 ms of a 1867 ms lookup, when each read and
+ * each budget waited for the one before it). Two rounds instead of five waits:
+ *
+ *   1. 5b's chain reads (`checkClientScope`, `chainGate`) beside the per-identity budget's hit;
+ *   2. only when both passed: the app's budget beside the session-key count (a D1 read, which counts nothing).
+ *
+ * Judged in the documented order (5b, identity, app, session key), with the same "no" for each as before. Charged as
+ * before, whatever refuses:
+ * - 5b refuses: the identity budget's hit, if it counted, is given back (`unhit` with the time taken before the hit and
+ *   handed to it, so only the window it counted in; never when it refused or failed, since then it took nothing or we
+ *   can't know). The app's budget is never asked. A give-back that fails leaves the count (logged): stricter, never
+ *   looser;
+ * - the identity budget refuses (or can't answer): the app's budget is never asked, as before;
+ * - the app's budget refuses: the identity budget stays counted, as before;
+ * - the session-key cap refuses: both stay counted, as before.
+ * Between the hit and its give-back the identity's count is one higher for a moment, so a concurrent lookup of the
+ * same identity can only be refused sooner, never let through. The app's budget, shared by everyone on the app, is
+ * never counted for a request 5b or the identity budget refuses, not even for a moment. Each read's own round trip is
+ * a phase of the request log (`audience`, `identityBudget`, `appBudget`, `sessionCount`; they overlap).
+ */
+async function runBudgets(
+  env: Env,
+  ctx: Ctx,
+  app: App,
+  token: LoginToken,
+  sessionPk: Uint8Array,
+  now: number,
+  exec: ExecutionContext | undefined,
+): Promise<{ ok: true; tokenIk: string } | { ok: false; response: Response }> {
+  const timed = <T>(phase: string, p: Promise<T>): Promise<T> => {
+    const from = Date.now();
+    const stop = () => {
+      if (ctx.phases) ctx.phases[phase] = Date.now() - from;
+    };
+    p.then(stop, stop);
+    return p;
+  };
+  // Round 1.
+  const reads = timed('audience', Promise.all([settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec)), chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, ctx.requestId)]));
+  const identity = settle(
+    timed(
+      'identityBudget',
+      (async () => {
+        const ik = hexOf(await identityKey(app.scope_id, token.provider, token.sub));
+        const at = Date.now();
+        return { ik, at, hit: await limiter(env, `lookup-id:${ik}`).hit([IDENTITY_WINDOW], at) };
+      })(),
+    ),
+  );
+  const [[scope, gov], id] = await Promise.all([reads, identity]);
+  if (!scope.ok || scope.value || gov) {
+    if (id.ok && id.value.hit.ok) await giveBackIdentity(env, ctx, id.value.ik, id.value.at);
+    return { ok: false, response: no(ctx, !scope.ok || scope.value ? 'lookup_audience' : 'lookup_chain_gate') };
+  }
+  // Each refusal (or a limiter that can't answer) is a "no", never a 429 or a 503.
+  if (!id.ok) return { ok: false, response: no(ctx, 'lookup_limiter_unavailable') };
+  if (!id.value.hit.ok) return { ok: false, response: await budgetExhausted(env, ctx, app, 'identity', now) };
+  // Round 2.
+  const [perApp, used] = await Promise.all([
+    settle(timed('appBudget', (async () => await limiter(env, `app:${app.id}`).hit([{ name: 'lookup:minute', windowMs: MINUTE, max: LOOKUP_APP_FACTOR * app.per_minute }]))())),
+    settle(timed('sessionCount', env.DB.prepare('SELECT COUNT(*) AS n FROM wallet_lookups WHERE session_pk = ?1').bind(sessionPk).first<{ n: number }>())),
+  ]);
+  if (!perApp.ok) return { ok: false, response: no(ctx, 'lookup_limiter_unavailable') };
+  if (!perApp.value.ok) return { ok: false, response: await budgetExhausted(env, ctx, app, 'app', now) };
+  if (!used.ok) return { ok: false, response: no(ctx, 'lookup_limiter_unavailable') };
+  if ((used.value?.n ?? 0) >= LOOKUP_PER_SESSION_KEY) return { ok: false, response: await budgetExhausted(env, ctx, app, 'session_key', now) };
+  return { ok: true, tokenIk: id.value.ik };
+}
+
+/** Takes back one counted identity-budget hit made at `at`; a failure leaves the count (stricter) and is logged. */
+async function giveBackIdentity(env: Env, ctx: Ctx, ik: string, at: number): Promise<void> {
+  try {
+    await limiter(env, `lookup-id:${ik}`).unhit([IDENTITY_WINDOW], at);
+  } catch {
+    log({ event: 'rate_limit_unhit_failed', requestId: ctx.requestId, endpoint: ctx.endpoint }, 'warn');
+  }
+}
+
 export async function handleWalletLookup(request: Request, env: Env, requestId: string, exec?: ExecutionContext): Promise<Response> {
   const ctx = newCtx(env, requestId, WALLET_LOOKUP_ENDPOINT, request);
   // 1.
@@ -163,25 +250,10 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   if (!verifyWalletLookup(message, req.jwt, req.signature)) return reject(ctx, 401, 'invalid_signature', 'Invalid session signature');
   lap(ctx, 'checks');
 
-  // 5b. Chain reads, after the signature.
-  const [scope, gov] = await Promise.all([settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec)), chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, requestId)]);
-  if (!scope.ok || scope.value) return no(ctx, 'lookup_audience');
-  if (gov) return no(ctx, 'lookup_chain_gate');
-
-  // 6. Budgets, only now. Each refusal (or a limiter that can't answer) is a "no", never a 429 or a 503.
-  let tokenIk: string;
-  try {
-    const ik = hexOf(await identityKey(app.scope_id, token.provider, token.sub));
-    tokenIk = ik;
-    const perIdentity = await limiter(env, `lookup-id:${ik}`).hit([{ name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR }]);
-    if (!perIdentity.ok) return await budgetExhausted(env, ctx, app, 'identity', now);
-    const perApp = await limiter(env, `app:${app.id}`).hit([{ name: 'lookup:minute', windowMs: MINUTE, max: LOOKUP_APP_FACTOR * app.per_minute }]);
-    if (!perApp.ok) return await budgetExhausted(env, ctx, app, 'app', now);
-    const used = await env.DB.prepare('SELECT COUNT(*) AS n FROM wallet_lookups WHERE session_pk = ?1').bind(req.sessionPk).first<{ n: number }>();
-    if ((used?.n ?? 0) >= LOOKUP_PER_SESSION_KEY) return await budgetExhausted(env, ctx, app, 'session_key', now);
-  } catch {
-    return no(ctx, 'lookup_limiter_unavailable');
-  }
+  // 5b and 6: the chain reads after the signature, then the budgets, partly side by side (`runBudgets`).
+  const budgets = await runBudgets(env, ctx, app, token, req.sessionPk, now, exec);
+  if (!budgets.ok) return budgets.response;
+  const tokenIk = budgets.tokenIk;
   lap(ctx, 'budgets');
 
   // 7. The path, from the chain.
@@ -193,7 +265,7 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
     const [, provider, sub] = standing.path.split('#');
     const pathIk = provider && sub ? hexOf(await identityKey(app.scope_id, provider, sub)) : null;
     if (pathIk !== null && pathIk !== tokenIk) {
-      const perPath = await limiter(env, `lookup-id:${pathIk}`).hit([{ name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR }]);
+      const perPath = await limiter(env, `lookup-id:${pathIk}`).hit([IDENTITY_WINDOW]);
       if (!perPath.ok) return await budgetExhausted(env, ctx, app, 'identity', now);
     }
   } catch {

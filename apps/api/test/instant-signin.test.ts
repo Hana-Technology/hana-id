@@ -9,7 +9,7 @@ import { HOME_EMAIL_AUDIENCE, encodeHomeIdentity, homeMessage, homeNonce } from 
 import { type FingerprintChain, earlyAddressesDiscardedMessage, walletConfirmMessage, walletLookupMessage, walletUnverifiedMessage, walletWithdrawMessage } from '@hana-id/core/wallet-fingerprint';
 import { type WalletRecordChain, signWalletRecord, walletRecordSessionMessage, walletRecordStatement } from '@hana-id/core/wallet-record';
 import { KeyPair } from '@near-js/crypto';
-import { createExecutionContext, createScheduledController, waitOnExecutionContext } from 'cloudflare:test';
+import { createExecutionContext, createScheduledController, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import worker from '../src/index.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,8 +42,9 @@ import {
 } from '../src/fingerprints/withdraw.ts';
 import { HOME_FINGERPRINT_WITHDRAW_ENDPOINT } from '../src/home/fingerprint-withdraw.ts';
 import { limiter } from '../src/handlers.ts';
+import { type HitResult, type Limit, RateLimiter } from '../src/rate-limiter.ts';
 import { identityKey } from '../src/session-crypto.ts';
-import { GOOGLE_ISS, type Chain, appHeaders, call, chain, google, seedApp, sessionBody, sessionKeyPair, uid } from './helpers.ts';
+import { GOOGLE_ISS, type Chain, appHeaders, call, chain, google, minuteHeadroom, seedApp, sessionBody, sessionKeyPair, uid } from './helpers.ts';
 import { hanaHeaders } from './login-helpers.ts';
 import { HOUR, VAULT, pathFor, spentSession, vaultHeaders } from './vault-helpers.ts';
 
@@ -611,6 +612,236 @@ describe('POST /v1/wallets/lookup', () => {
     // The budgets are the lookup's own: the app's vault quota window is untouched.
     const quota = await limiter(env, `app:${t.app.id}`).hit([{ name: 'vault:minute', windowMs: 60_000, max: 1 }]);
     expect(quota.ok).toBe(true);
+  });
+});
+
+// ---- the lookup's budgets, side by side (D982, 2026-12-09: `budgets` was 1244 ms of a 1867 ms lookup) ----
+
+describe('POST /v1/wallets/lookup: 5b and the budgets run side by side, each budget refusing and charged exactly as before', () => {
+  const IDENTITY = { name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR };
+  const identityOf = async (s: Pick<Setup, 'scope'>, sub = G_SUB) => `lookup-id:${hexOf(await identityKey(s.scope, 'google', sub))}`;
+  /** What a limiter object holds in `name`'s windows (every window still stored, so a count is never missed). */
+  const counted = (subject: string, name: string): Promise<number> =>
+    runInDurableObject(limiter(env, subject), (_i, state) => {
+      let n = 0;
+      for (const [, v] of state.storage.kv.list<number>({ prefix: `${name}@` })) n += v;
+      return n;
+    });
+  const identityCount = async (s: Pick<Setup, 'scope'>, sub = G_SUB) => counted(await identityOf(s, sub), 'lookup:hour');
+  const appCount = (s: Pick<Setup, 'app'>) => counted(`app:${s.app.id}`, 'lookup:minute');
+  const fillIdentity = async (s: Pick<Setup, 'scope'>, n: number) => {
+    const subject = await identityOf(s);
+    for (let i = 0; i < n; i++) expect((await limiter(env, subject).hit([IDENTITY])).ok).toBe(true);
+  };
+  /** The lookup's own log lines: its "no" reason (`wallet_lookup`) and its request line's phases. */
+  const logged = (spy: { mock: { calls: unknown[][] } }) => {
+    const lines = spy.mock.calls.flatMap((c) => {
+      try {
+        return [JSON.parse(String(c[0])) as Record<string, unknown>];
+      } catch {
+        return [];
+      }
+    }).filter((l) => l.endpoint === '/v1/wallets/lookup');
+    return { code: lines.find((l) => l.event === 'wallet_lookup')?.code, phases: lines.find((l) => l.event === 'request')?.phases as Record<string, number> | undefined };
+  };
+  const otherScopeClient = (s: Setup) => {
+    const aud = `${uid()}.apps.googleusercontent.com`;
+    s.near.clients[aud] = `s${uid()}`;
+    return { ...s, aud };
+  };
+  const real = RateLimiter.prototype.hit;
+  /** Every limiter hit, by window name, in the order they started; `fail` makes the hits of that window throw. */
+  function watchHits(fail?: string): string[] {
+    const started: string[] = [];
+    vi.spyOn(RateLimiter.prototype, 'hit').mockImplementation(function (this: RateLimiter, limits, ...rest) {
+      started.push(limits[0]!.name);
+      if (limits[0]!.name === fail) throw new Error('limiter down');
+      return real.call(this, limits, ...rest);
+    });
+    return started;
+  }
+  const until = async (ok: () => boolean, ms = 3000): Promise<boolean> => {
+    for (const end = Date.now() + ms; !ok() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 5));
+    return ok();
+  };
+
+  beforeEach(async () => {
+    // The app's window is a minute: no test straddles one (an hour's end is a minute's end too).
+    await minuteHeadroom();
+  });
+
+  it('the identity budget is asked while 5b’s chain reads are still out, and the session-key count while the app’s budget is; the answer and every count are as before', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const started: string[] = [];
+    let identityBeforeScope = false;
+    // scope_for_client is held until the identity budget's hit has started (or 3 s): one after the other, it never would.
+    s.near.onView = async (method) => {
+      if (method === 'scope_for_client') identityBeforeScope = await until(() => started.includes('lookup:hour'));
+    };
+    const { db, sql } = countingDb();
+    let countBeforeApp = false;
+    // The app's hit is held until the session-key count has been sent (or 3 s): the object answers a held call when it settles.
+    const held = async function (this: RateLimiter, limits: Limit[], caller?: number, n?: number): Promise<HitResult> {
+      started.push(limits[0]!.name);
+      if (limits[0]!.name === 'lookup:minute') countBeforeApp = await until(() => sql.some((q) => q.startsWith('SELECT COUNT(*) AS n FROM wallet_lookups')));
+      return real.call(this, limits, caller, n);
+    };
+    vi.spyOn(RateLimiter.prototype, 'hit').mockImplementation(held as unknown as typeof real);
+    const res = await call('/v1/wallets/lookup', { headers: vaultHeaders(s.app), body: await lookupBody(s), env: { DB: db } });
+    expect((await json(res)).known).toBe(true);
+    expect({ identityBeforeScope, countBeforeApp }).toEqual({ identityBeforeScope: true, countBeforeApp: true });
+    expect(started).toEqual(['lookup:hour', 'lookup:minute']);
+    expect([await identityCount(s), await appCount(s)]).toEqual([1, 1]);
+  });
+
+  it('keeps `budgets` (comparable with before) and adds each read’s own round trip: `audience`, `identityBudget`, `appBudget`, `sessionCount`', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const out = vi.spyOn(console, 'log');
+    expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+    const { phases } = logged(out);
+    expect(Object.keys(phases ?? {})).toEqual(expect.arrayContaining(['checks', 'audience', 'identityBudget', 'appBudget', 'sessionCount', 'budgets', 'path', 'rows']));
+    for (const v of Object.values(phases!)) expect(Number.isInteger(v) && v >= 0).toBe(true);
+  });
+
+  it('5b refuses (another scope’s client, a paused chain): the identity budget’s hit is given back, the app’s never asked; both counts stay 0', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const started = watchHits();
+    const unhit = vi.spyOn(RateLimiter.prototype, 'unhit');
+    const out = vi.spyOn(console, 'log');
+    expect(await json(await lookup(s, await lookupBody(otherScopeClient(s))))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_audience');
+    out.mockClear();
+    s.near.paused = true;
+    const { clearViewCaches } = await import('../src/views.ts');
+    clearViewCaches();
+    expect(await json(await lookup(s, await lookupBody(s)))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_chain_gate');
+    expect(started).toEqual(['lookup:hour', 'lookup:hour']);
+    expect(unhit.mock.calls.map((c) => c[0])).toEqual([[IDENTITY], [IDENTITY]]);
+    expect([await identityCount(s), await appCount(s)]).toEqual([0, 0]);
+    s.near.paused = false;
+    clearViewCaches();
+  });
+
+  it(`5b refuses an identity already at ${LOOKUP_IDENTITY_PER_HOUR}: nothing is given back (its hit counted nothing), the count stays at the limit`, async () => {
+    const s = await setup();
+    await fillIdentity(s, LOOKUP_IDENTITY_PER_HOUR);
+    const unhit = vi.spyOn(RateLimiter.prototype, 'unhit');
+    const out = vi.spyOn(console, 'log');
+    expect(await json(await lookup(s, await lookupBody(otherScopeClient(s))))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_audience');
+    expect(unhit).not.toHaveBeenCalled();
+    expect(await identityCount(s)).toBe(LOOKUP_IDENTITY_PER_HOUR);
+    // Still refused for a lookup 5b passes, with the identity's alert, as before.
+    out.mockClear();
+    expect(await json(await lookup(s, await lookupBody(s)))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_budget_identity');
+    expect([await identityCount(s), await appCount(s)]).toEqual([LOOKUP_IDENTITY_PER_HOUR, 0]);
+  });
+
+  it(`one short of ${LOOKUP_IDENTITY_PER_HOUR}: a 5b refusal leaves the last slot, the next lookup takes it, the one after is refused`, async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    await fillIdentity(s, LOOKUP_IDENTITY_PER_HOUR - 1);
+    expect(await json(await lookup(s, await lookupBody(otherScopeClient(s))))).toEqual({ known: false });
+    expect(await identityCount(s)).toBe(LOOKUP_IDENTITY_PER_HOUR - 1);
+    expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+    expect(await identityCount(s)).toBe(LOOKUP_IDENTITY_PER_HOUR);
+    expect(await json(await lookup(s, await lookupBody(s)))).toEqual({ known: false });
+    expect([await identityCount(s), await appCount(s)]).toEqual([LOOKUP_IDENTITY_PER_HOUR, 1]);
+  });
+
+  it('a give-back that fails leaves the count (stricter, never looser) and logs `rate_limit_unhit_failed`, nothing more', async () => {
+    const s = await setup();
+    vi.spyOn(RateLimiter.prototype, 'unhit').mockImplementation(() => {
+      throw new Error('limiter down');
+    });
+    const warn = vi.spyOn(console, 'warn');
+    expect(await json(await lookup(s, await lookupBody(otherScopeClient(s))))).toEqual({ known: false });
+    expect(await identityCount(s)).toBe(1);
+    const lines = warn.mock.calls.map((c) => JSON.parse(String(c[0])) as Record<string, unknown>).filter((l) => l.event === 'rate_limit_unhit_failed');
+    expect(lines).toEqual([expect.objectContaining({ endpoint: '/v1/wallets/lookup', requestId: expect.any(String) })]);
+    expect(Object.keys(lines[0]!).sort()).toEqual(['endpoint', 'event', 'level', 'requestId', 'ts']);
+  });
+
+  it('the identity budget refuses or can’t answer: the app’s budget is never asked (count 0), and 5b’s refusal is still the one logged first', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    await fillIdentity(s, LOOKUP_IDENTITY_PER_HOUR);
+    const out = vi.spyOn(console, 'log');
+    expect(await json(await lookup(s, await lookupBody(s)))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_budget_identity');
+    expect(await appCount(s)).toBe(0);
+
+    const t = await setup();
+    await putRow(t.userId, 'evm', addressesOf().evm, 'confirmed');
+    const started = watchHits('lookup:hour');
+    out.mockClear();
+    expect(await json(await lookup(t, await lookupBody(t)))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_limiter_unavailable');
+    expect(started).toEqual(['lookup:hour']);
+    expect([await identityCount(t), await appCount(t)]).toEqual([0, 0]);
+    // A limiter down and 5b refusing: 5b's reason, nothing given back (nothing is known to have counted).
+    const unhit = vi.spyOn(RateLimiter.prototype, 'unhit');
+    out.mockClear();
+    expect(await json(await lookup(t, await lookupBody(otherScopeClient(t))))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_audience');
+    expect(unhit).not.toHaveBeenCalled();
+  });
+
+  it('the app’s budget refuses: the identity budget stays counted (as before); the app’s limiter down: the same, `lookup_limiter_unavailable`', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const max = LOOKUP_APP_FACTOR * 60;
+    for (let i = 0; i < max; i++) await limiter(env, `app:${s.app.id}`).hit([{ name: 'lookup:minute', windowMs: 60_000, max }]);
+    const out = vi.spyOn(console, 'log');
+    expect(await json(await lookup(s, await lookupBody(s)))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_budget_app');
+    expect([await identityCount(s), await appCount(s)]).toEqual([1, max]);
+
+    const t = await setup();
+    await putRow(t.userId, 'evm', addressesOf().evm, 'confirmed');
+    watchHits('lookup:minute');
+    out.mockClear();
+    expect(await json(await lookup(t, await lookupBody(t)))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_limiter_unavailable');
+    expect([await identityCount(t), await appCount(t)]).toEqual([1, 0]);
+  });
+
+  it(`the session-key cap refuses: both budgets stay counted (as before); the count unreadable: \`lookup_limiter_unavailable\`, both counted`, async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const body = await lookupBody(s);
+    for (let i = 0; i < LOOKUP_PER_SESSION_KEY; i++) expect((await json(await lookup(s, body))).known).toBe(true);
+    const out = vi.spyOn(console, 'log');
+    expect(await json(await lookup(s, body))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_budget_session_key');
+    expect([await identityCount(s), await appCount(s)]).toEqual([LOOKUP_PER_SESSION_KEY + 1, LOOKUP_PER_SESSION_KEY + 1]);
+    expect(await lookupsOf(body.sessionPublicKey as number[])).toHaveLength(LOOKUP_PER_SESSION_KEY);
+
+    const t = await setup();
+    await putRow(t.userId, 'evm', addressesOf().evm, 'confirmed');
+    const down = countingDb({ match: 'SELECT COUNT(*) AS n FROM wallet_lookups', error: 'D1_ERROR: Network connection lost.' });
+    out.mockClear();
+    const tb = await lookupBody(t);
+    expect(await json(await call('/v1/wallets/lookup', { headers: vaultHeaders(t.app), body: tb, env: { DB: down.db } }))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_limiter_unavailable');
+    expect([await identityCount(t), await appCount(t)]).toEqual([1, 1]);
+    expect(await lookupsOf(tb.sessionPublicKey as number[])).toEqual([]);
+  });
+
+  it('the app’s budget refusing and the count unreadable at once: the app’s refusal and its alert, as when the count was read after it', async () => {
+    const s = await setup();
+    const max = LOOKUP_APP_FACTOR * 60;
+    for (let i = 0; i < max; i++) await limiter(env, `app:${s.app.id}`).hit([{ name: 'lookup:minute', windowMs: 60_000, max }]);
+    const down = countingDb({ match: 'SELECT COUNT(*) AS n FROM wallet_lookups', error: 'D1_ERROR: Network connection lost.' });
+    const out = vi.spyOn(console, 'log');
+    expect(await json(await call('/v1/wallets/lookup', { headers: vaultHeaders(s.app), body: await lookupBody(s), env: { DB: down.db } }))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_budget_app');
+    expect((await events('lookup_budget_exhausted', s.scope)).map((e) => JSON.parse(e.detail_json as string).budget)).toEqual(['app']);
   });
 });
 

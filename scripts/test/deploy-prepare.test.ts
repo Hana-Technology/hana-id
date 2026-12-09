@@ -41,6 +41,8 @@ const T0 = Date.parse('2026-12-09T10:00:00Z');
 const SECRETS = join(repoRoot, '.secrets', ENV);
 const RECORD = join(SECRETS, RECORD_FILE);
 const SNAPSHOT = join(SECRETS, 'ledger-snapshot-20261209T100000000Z.json');
+/** deploy:migrate's own snapshot, just before the change. */
+const FRESH = join(SECRETS, 'ledger-snapshot-20261209T100600000Z.json');
 const BOOKMARK = '00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683';
 const BOOKMARK2 = '00000086-0000024c-00004c6d-0000000000000000000000000000abcd';
 
@@ -48,15 +50,24 @@ const D1 = { api: 'hana-id-sandbox-dev', issuer: 'hana-id-email-issuer-sandbox-d
 const DIRS = { api: 'apps/api', issuer: 'apps/email-issuer', console: 'apps/console', watchdog: 'apps/watchdog' } as const;
 const list = (k: keyof typeof D1) => `corepack pnpm --dir ${DIRS[k]} exec wrangler d1 migrations list ${D1[k]} --remote`;
 const apply = (k: keyof typeof D1) => `corepack pnpm --dir ${DIRS[k]} exec wrangler d1 migrations apply ${D1[k]} --remote`;
-const bookmark = (k: keyof typeof D1) => `corepack pnpm --dir ${DIRS[k]} exec wrangler d1 time-travel info ${D1[k]} --json`;
+const bookmark = (k: keyof typeof D1) => `corepack pnpm --dir ${DIRS[k]} exec wrangler d1 time-travel info ${D1[k]}`;
 const LEDGER_LIST = `corepack pnpm --filter @hana-id/scripts run usage-migrate ${ENV}`;
 const LEDGER_APPLY = `${LEDGER_LIST} --yes`;
 const APP_NAMES = `corepack pnpm --dir apps/api exec wrangler d1 execute ${D1.api} --remote --json --command SELECT id, name FROM apps`;
 const SNAP = `corepack pnpm --filter @hana-id/scripts run ledger-check ${ENV} snapshot --remote`;
-const COMPARE = `corepack pnpm --filter @hana-id/scripts run ledger-check ${ENV} compare --remote --before ${SNAPSHOT}`;
+const COMPARE = `corepack pnpm --filter @hana-id/scripts run ledger-check ${ENV} compare --remote --before ${FRESH}`;
 const ALL_LISTS = [LEDGER_LIST, list('api'), list('issuer'), list('console'), list('watchdog')];
 
-function fakeGit(o: { head?: string; status?: string; develop?: string | null; tags?: string[]; diff?: string } = {}): GitRun {
+/** The checkout as git reports it; a test may change it mid-run (a git pull, a new file). */
+interface GitState {
+  head?: string;
+  status?: string;
+  develop?: string | null;
+  tags?: string[];
+  diff?: string;
+}
+
+function fakeGit(o: GitState = {}): GitRun {
   const ok = (stdout: string) => ({ status: 0, stdout: `${stdout}\n` });
   return (args) => {
     const k = args.join(' ');
@@ -77,20 +88,55 @@ const stampOf = (o: Partial<Stamp> = {}): Stamp => ({ commit: HEAD, tree: TREE, 
 interface World {
   pending: Record<'ledger' | keyof typeof D1, string[]>;
   apps: { id: string; name: string }[];
+  /** The file ledger-check says it wrote. */
+  snapshotFile: string;
 }
 
 const world = (o: Partial<World['pending']> = {}): World => ({
   pending: { ledger: ['0012_relay_fees.sql'], api: ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql'], issuer: [], console: [], watchdog: [], ...o },
   apps: [{ id: 'app_1', name: 'Acme Wallet' }],
+  snapshotFile: SNAPSHOT,
 });
 
+// The outputs below are the shapes the real tools printed on sandbox-dev (2026-12-09; docs/go-live-after-freeze.md).
+const box = (header: string, rows: string[][]): string => {
+  const cols = [header.split('|').map((h) => h.trim()), ...rows];
+  const w = cols[0]!.map((_, i) => Math.max(...cols.map((r) => [...r[i]!].length)));
+  const line = (r: string[]) => `│ ${r.map((c, i) => c.padEnd(w[i]! - [...c].length + c.length)).join(' │ ')} │`;
+  const rule = (l: string, m: string, r: string) => `${l}${w.map((n) => '─'.repeat(n + 2)).join(m)}${r}`;
+  return [rule('┌', '┬', '┐'), line(cols[0]!), rule('├', '┼', '┤'), ...rows.map(line), rule('└', '┴', '┘')].join('\n');
+};
+
+/** `wrangler d1 migrations list <db> --remote`. */
 const listOutput = (files: string[]): string =>
-  files.length ? `Migrations to be applied:\n┌──────┐\n${files.map((f) => `│ ${f} │`).join('\n')}\n└──────┘\n` : '✅ No migrations to apply!\n';
+  files.length ? `Migrations to be applied:\n${box('Name', files.map((f) => [f]))}\n` : '✅ No migrations to apply!\n';
+
+/** `wrangler d1 migrations apply <db> --remote` under CI: the list, the question answered by itself, then per file a status table of all of them. */
+function applyOutput(db: string, files: string[], failAt = -1): string {
+  const out = [`Migrations to be applied:\n${box('name', files.map((f) => [f]))}`, `? About to apply ${files.length} migration(s)`, 'Your database may not be available to serve requests during the migration, continue?', '🤖 Using fallback value in non-interactive context: yes'];
+  for (let i = 0; i < files.length; i++) {
+    out.push(`🌀 Executing on remote database ${db} (0f1e2d3c-0000-4000-8000-000000000000):`, '🌀 To execute on your local development database, remove the --remote flag from your wrangler command.');
+    if (i === failAt) {
+      out.push(box('name | status', files.map((f, j) => [f, j < i ? '✅' : j === i ? '❌' : '🕒️'])), `Migration ${files[i]} failed with the following errors:`);
+      break;
+    }
+    out.push(`🚣 Executed ${3 + i} commands in 2.${i}ms`, box('name | status', files.map((f, j) => [f, j <= i ? '✅' : '🕒️'])));
+  }
+  return `${out.join('\n')}\n`;
+}
+
+/** `wrangler d1 time-travel info <db>` (text). */
+const bookmarkOutput = (db: string, b: string): string => `🚧 Time Traveling...\n⚠️ The current bookmark is '${b}'\n⚡️ To restore to this specific bookmark, run:\n \`wrangler d1 time-travel restore ${db} --bookmark=${b}\`\n`;
+
+/** `ledger-check <env> compare` on sandbox-dev (every snapshot there is after 0027). */
+const compareOutput = (verdict: string): string =>
+  `${ENV}: ${D1.api} (remote), 2026-12-09T10:07:00.000Z: snapshot written to ${join(SECRETS, 'ledger-after-20261209T100700000Z.json')}\n  app_changes: 35 rows, max(seq) 35, sha256 ab\nCompared with ${FRESH} (2026-12-09T10:06:00.000Z):\n  WARNING: the snapshot before already has 0027's triggers: it was taken after the migration, so this comparison proves nothing about 0027.\n  ${verdict}\n`;
+const IDENTICAL = 'Verdict: identical, to a snapshot already taken after 0027 (see the warning): it says nothing about the migration itself.';
 
 /** What each command answers, from `w`; an apply empties its database's list. */
 function respond(w: World, c: Cmd): RunResult {
   const s = showCmd(c);
-  const key = (Object.keys(D1) as (keyof typeof D1)[]).find((k) => s.includes(` ${D1[k]} `) || s.endsWith(` ${D1[k]} --json`));
+  const key = (Object.keys(D1) as (keyof typeof D1)[]).find((k) => s.includes(` ${D1[k]} `) || s.endsWith(` ${D1[k]}`));
   if (s === LEDGER_LIST) return { code: 0, output: w.pending.ledger.length ? `pending on ${ENV}: ${w.pending.ledger.join(', ')} (run again with --yes to apply)\n` : `${ENV} is up to date (11 applied)\n` };
   if (s === LEDGER_APPLY) {
     const done = w.pending.ledger;
@@ -98,15 +144,15 @@ function respond(w: World, c: Cmd): RunResult {
     return { code: 0, output: `${done.map((f) => `applied ${f}`).join('\n')}\n${ENV}: applied ${done.length} migration(s)\n` };
   }
   if (s === APP_NAMES) return { code: 0, output: `${JSON.stringify([{ results: w.apps, success: true }])}\n` };
-  if (s === SNAP) return { code: 0, output: `${ENV}: ${D1.api} (remote), 2026-12-09T10:00:00.000Z: snapshot written to ${SNAPSHOT}\n  app_changes: 35 rows\n` };
-  if (s.startsWith(`corepack pnpm --filter @hana-id/scripts run ledger-check ${ENV} compare`)) return { code: 0, output: 'Compared with …:\n  Verdict: identical. Every row, seq, rule, index and trigger is as before.\n' };
+  if (s === SNAP) return { code: 0, output: `${ENV}: ${D1.api} (remote), 2026-12-09T10:00:00.000Z: snapshot written to ${w.snapshotFile}\n  app_changes: 35 rows, max(seq) 35, sha256 ab\n` };
+  if (s.startsWith(`corepack pnpm --filter @hana-id/scripts run ledger-check ${ENV} compare`)) return { code: 0, output: compareOutput(IDENTICAL) };
   if (key && s.includes('migrations list')) return { code: 0, output: listOutput(w.pending[key]) };
   if (key && s.includes('migrations apply')) {
     const done = w.pending[key];
     w.pending[key] = [];
-    return { code: 0, output: `Migrations to be applied:\n${done.map((f) => `│ ${f} │ ✅ │`).join('\n')}\n` };
+    return { code: 0, output: done.length ? applyOutput(D1[key], done) : '✅ No migrations to apply!\n' };
   }
-  if (key && s.includes('time-travel info')) return { code: 0, output: `{\n  "bookmark": "${key === 'api' ? BOOKMARK : BOOKMARK2}"\n}\n` };
+  if (key && s.includes('time-travel info')) return { code: 0, output: bookmarkOutput(D1[key], key === 'api' ? BOOKMARK : BOOKMARK2) };
   throw new Error(`unexpected command ${s}`);
 }
 
@@ -160,9 +206,24 @@ function recordOf(o: Partial<PrepareRecord> = {}, w: World = world()): PrepareRe
 
 async function migrate(
   argv: string[],
-  o: { w?: World; record?: unknown; git?: Parameters<typeof fakeGit>[0]; manifest?: string | null; stamp?: Stamp | null; answer?: string; interactive?: boolean; at?: number; override?: (s: string, w: World) => RunResult | undefined; interruptAfter?: number } = {},
+  o: {
+    w?: World;
+    record?: unknown;
+    git?: GitState;
+    manifest?: string | null;
+    stamp?: Stamp | null;
+    answer?: string;
+    interactive?: boolean;
+    at?: number;
+    override?: (s: string, w: World, g: GitState) => RunResult | undefined;
+    interruptAfter?: number;
+    /** What happens while the question waits (another session, a git pull, the clock). */
+    whileAsked?: (w: World, g: GitState) => number | void;
+  } = {},
 ): Promise<Run & { w: World }> {
   const w = o.w ?? world();
+  w.snapshotFile = FRESH;
+  const g: GitState = { ...o.git };
   const ran: string[] = [];
   const lines: string[] = [];
   const asked: string[] = [];
@@ -170,13 +231,13 @@ async function migrate(
   let t = o.at ?? T0 + 5 * 60_000;
   const deps: MigrateDeps = {
     readManifestText: () => (o.manifest === undefined ? MANIFEST : o.manifest),
-    git: fakeGit(o.git),
+    git: fakeGit(g),
     readStamp: () => (o.stamp === undefined ? stampOf() : o.stamp),
     env: {},
     run: async (c) => {
       const s = showCmd(c);
       ran.push(s);
-      return o.override?.(s, w) ?? respond(w, c);
+      return o.override?.(s, w, g) ?? respond(w, c);
     },
     log: (l) => lines.push(l),
     now: () => (t += 1000),
@@ -187,6 +248,8 @@ async function migrate(
     },
     ask: async (q) => {
       asked.push(q);
+      const waited = o.whileAsked?.(w, g);
+      if (typeof waited === 'number') t += waited;
       return o.answer ?? ENV;
     },
     interactive: () => o.interactive ?? true,
@@ -326,11 +389,14 @@ describe('deploy:migrate: the happy path', () => {
   it('rechecks the lists, asks, takes a fresh bookmark, applies the ledger then each D1, then compares', async () => {
     const h = await migrate([ENV]);
     expect(h.code).toBe(0);
-    expect(h.ran).toEqual([...ALL_LISTS, bookmark('api'), LEDGER_APPLY, apply('api'), list('api'), COMPARE]);
+    // Lists (before the question), then a fresh bookmark and snapshot, then per database: its list again, its apply
+    // (and a D1's list after it); then the comparison against the fresh snapshot.
+    expect(h.ran).toEqual([...ALL_LISTS, bookmark('api'), SNAP, LEDGER_LIST, LEDGER_APPLY, list('api'), apply('api'), list('api'), COMPARE]);
     expect(h.asked).toEqual(['\nThis changes 2 databases of sandbox-dev. Type the env name (sandbox-dev) to go on: ']);
     expect(h.out).toContain('  1. usage ledger (Neon): 0012_relay_fees.sql');
     expect(h.out).toContain(`  2. api D1 (${D1.api}): 0040_instant_signin.sql, 0041_instant_signin_alerts.sql`);
-    expect(h.out).toContain(`  then the ledger check, which must read "identical":\n       $ ${COMPARE}`);
+    expect(h.out).toContain('  then the ledger check, which must read "identical", against a ledger snapshot taken just before the first change:');
+    expect(h.out).toContain('Before each database it checks again that this checkout is unchanged and that exactly the listed files are waiting.');
     expect(h.out).toContain(`OK: usage ledger (Neon) (0012_relay_fees.sql); api D1 (${D1.api}) (0040_instant_signin.sql, 0041_instant_signin_alerts.sql); the ledger check reads identical.`);
     expect(h.out).toMatch(/Next: [^\n]*corepack pnpm deploy:env sandbox-dev$/u);
     expect(h.w.pending).toEqual({ ledger: [], api: [], issuer: [], console: [], watchdog: [] });
@@ -362,7 +428,7 @@ describe('deploy:migrate: the happy path', () => {
     const w = world({ ledger: [], api: [], console: ['0008_console_x.sql'], issuer: ['0005_issuer_x.sql'] });
     const h = await migrate([ENV], { w, record: recordOf({ snapshot: null }, world({ ledger: [], api: [], console: ['0008_console_x.sql'], issuer: ['0005_issuer_x.sql'] })) });
     expect(h.code).toBe(0);
-    expect(h.ran).toEqual([...ALL_LISTS, bookmark('issuer'), bookmark('console'), apply('issuer'), list('issuer'), apply('console'), list('console')]);
+    expect(h.ran).toEqual([...ALL_LISTS, bookmark('issuer'), bookmark('console'), list('issuer'), apply('issuer'), list('issuer'), list('console'), apply('console'), list('console')]);
     expect(h.out).not.toContain('ledger check');
   });
 
@@ -479,13 +545,13 @@ describe('deploy:migrate: a failure part-way stops at once and says what changed
       override: (s, ww) => {
         if (s === apply('api')) {
           ww.pending.api = ['0041_instant_signin_alerts.sql'];
-          return { code: 1, output: '│ 0040_instant_signin.sql │ ✅ │\n│ 0041_instant_signin_alerts.sql │ ❌ │\nMigration 0041_instant_signin_alerts.sql failed\n' };
+          return { code: 1, output: applyOutput(D1.api, ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql'], 1) };
         }
         return undefined;
       },
     });
     expect(h.code).toBe(1);
-    expect(h.ran).toEqual([...ALL_LISTS, bookmark('api'), bookmark('console'), LEDGER_APPLY, apply('api'), list('api')]);
+    expect(h.ran).toEqual([...ALL_LISTS, bookmark('api'), bookmark('console'), SNAP, LEDGER_LIST, LEDGER_APPLY, list('api'), apply('api'), list('api')]);
     expect(h.ran).not.toContain(apply('console'));
     expect(h.ran).not.toContain(COMPARE);
     expect(h.out).toContain(`!!! STOPPED at api D1 (${D1.api}): wrangler d1 migrations apply failed (exit 1)`);
@@ -510,20 +576,22 @@ describe('deploy:migrate: a failure part-way stops at once and says what changed
   });
 
   it('wrangler exits 0 but the files are still waiting (its question answered no): a failure', async () => {
-    const h = await migrate([ENV], { override: (s) => (s === apply('api') ? { code: 0, output: 'About to apply 2 migration(s)\n' } : undefined) });
+    // Asked on a terminal and answered no: the list and the question, then exit 0 with nothing applied.
+    const declined = `Migrations to be applied:\n${box('name', [['0040_instant_signin.sql'], ['0041_instant_signin_alerts.sql']])}\n? About to apply 2 migration(s)\nYour database may not be available to serve requests during the migration, continue? › no\n`;
+    const h = await migrate([ENV], { override: (s) => (s === apply('api') ? { code: 0, output: declined } : undefined) });
     expect(h.code).toBe(1);
     expect(h.out).toContain(`!!! STOPPED at api D1 (${D1.api}): still waiting afterwards: 0040_instant_signin.sql, 0041_instant_signin_alerts.sql`);
     expect(h.ran).not.toContain(COMPARE);
   });
 
   it('a migration marked ❌ with exit 0 is a failure too', async () => {
-    const h = await migrate([ENV], { override: (s, w) => (s === apply('api') ? ((w.pending.api = []), { code: 0, output: '│ 0040_instant_signin.sql │ ❌ │\n' }) : undefined) });
+    const h = await migrate([ENV], { override: (s, w) => (s === apply('api') ? ((w.pending.api = []), { code: 0, output: applyOutput(D1.api, ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql'], 0) }) : undefined) });
     expect(h.code).toBe(1);
     expect(h.out).toContain('wrangler marked a migration failed (❌)');
   });
 
   it('Ctrl-C between two databases: stops before the next one', async () => {
-    const h = await migrate([ENV], { interruptAfter: 7 });
+    const h = await migrate([ENV], { interruptAfter: 9 });
     expect(h.code).toBe(1);
     expect(changes(h.ran)).toEqual([LEDGER_APPLY]);
     expect(h.out).toContain(`!!! STOPPED at api D1 (${D1.api}): interrupted (Ctrl-C) before it started`);
@@ -531,21 +599,134 @@ describe('deploy:migrate: a failure part-way stops at once and says what changed
   });
 });
 
+describe('deploy:migrate: never applies what the person did not see (PR 264 review, H1, M2)', () => {
+  it('a migration file appearing while the question waits: stops before the first change', async () => {
+    const h = await migrate([ENV], {
+      whileAsked: (w, g) => {
+        g.status = '?? apps/api/migrations/0043_y.sql';
+        w.pending.api.push('0043_y.sql');
+      },
+    });
+    expect(h.code).toBe(1);
+    expect(changes(h.ran)).toEqual([]);
+    expect(h.out).toContain('REFUSED: the checkout has uncommitted or untracked changes now (a new migration file, say): nothing is applied from a checkout other than the one prepared');
+  });
+
+  it('HEAD moving while the question waits (a git pull): stops before the first change', async () => {
+    const h = await migrate([ENV], { whileAsked: (_w, g) => void (g.head = OTHER) });
+    expect(h.code).toBe(1);
+    expect(changes(h.ran)).toEqual([]);
+    expect(h.out).toContain('REFUSED: HEAD is now 0db0232781b3, not the prepared 6576104a9541');
+  });
+
+  it('HEAD moving part-way: stops before the next database, saying what changed', async () => {
+    const w = world({ console: ['0008_console_x.sql'] });
+    const h = await migrate([ENV], {
+      w,
+      record: recordOf({}, world({ console: ['0008_console_x.sql'] })),
+      override: (s, _w, g) => {
+        if (s === apply('api')) g.head = OTHER;
+        return undefined;
+      },
+    });
+    expect(h.code).toBe(1);
+    expect(changes(h.ran)).toEqual([LEDGER_APPLY, apply('api')]);
+    expect(h.out).toContain(`!!! STOPPED at console D1 (${D1.console}): before it started: HEAD is now 0db0232781b3, not the prepared 6576104a9541`);
+    expect(h.out).toMatch(/Changed by this run: usage ledger \(Neon\) \(0012_relay_fees\.sql\); api D1/u);
+    expect(h.out).toContain(`Not changed: console D1 (${D1.console}).`);
+  });
+
+  it('a file added to a later database\'s list after the answer (without touching this checkout): stops before that database', async () => {
+    const h = await migrate([ENV], { override: (s, w) => (s === LEDGER_APPLY ? void w.pending.api.push('0043_y.sql') : undefined) ?? undefined });
+    expect(h.code).toBe(1);
+    expect(changes(h.ran)).toEqual([LEDGER_APPLY]);
+    expect(h.out).toContain(`!!! STOPPED at api D1 (${D1.api}): before it started: waiting now 0040_instant_signin.sql, 0041_instant_signin_alerts.sql, 0043_y.sql, not the approved 0040_instant_signin.sql, 0041_instant_signin_alerts.sql`);
+  });
+
+  it('a D1 apply that lists an extra file: stops with "changed beyond the approved list"', async () => {
+    const files = ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0043_y.sql'];
+    const h = await migrate([ENV], { override: (s, w) => (s === apply('api') ? ((w.pending.api = []), { code: 0, output: applyOutput(D1.api, files) }) : undefined) });
+    expect(h.code).toBe(1);
+    expect(h.out).toContain(`!!! STOPPED at api D1 (${D1.api}): changed beyond the approved list: wrangler's apply listed 0040_instant_signin.sql, 0041_instant_signin_alerts.sql, 0043_y.sql (approved: 0040_instant_signin.sql, 0041_instant_signin_alerts.sql)`);
+    expect(h.out).toContain(`May be partly changed: api D1 (${D1.api}).`);
+    expect(h.ran).not.toContain(COMPARE);
+  });
+
+  it('the ledger exiting 0 having applied another set: stops ("changed beyond the approved list")', async () => {
+    const h = await migrate([ENV], { override: (s, w) => (s === LEDGER_APPLY ? ((w.pending.ledger = []), { code: 0, output: `applied 0012_relay_fees.sql\napplied 0013_more.sql\n${ENV}: applied 2 migration(s)\n` }) : undefined) });
+    expect(h.code).toBe(1);
+    expect(changes(h.ran)).toEqual([LEDGER_APPLY]);
+    expect(h.out).toContain('!!! STOPPED at usage ledger (Neon): changed beyond the approved list: usage-migrate applied 0012_relay_fees.sql, 0013_more.sql (approved: 0012_relay_fees.sql)');
+    expect(h.out).toContain('May be partly changed: usage ledger (Neon) (applied: 0012_relay_fees.sql, 0013_more.sql).');
+  });
+
+  it('a D1 apply that worked but whose list then can\'t be read: stops', async () => {
+    let applied = false;
+    const h = await migrate([ENV], {
+      override: (s) => {
+        if (s === apply('api')) applied = true;
+        return applied && s === list('api') ? { code: 1, output: 'Authentication error\n' } : undefined;
+      },
+    });
+    expect(h.code).toBe(1);
+    expect(h.out).toContain(`!!! STOPPED at api D1 (${D1.api}): the list could not be read again afterwards`);
+    expect(h.out).toContain(`May be partly changed: api D1 (${D1.api}) (what is still waiting could not be read).`);
+  });
+
+  it('the record grows too old while the question waits: refused after the answer, nothing changed', async () => {
+    const h = await migrate([ENV], { whileAsked: () => 40 * 60_000 });
+    expect(h.code).toBe(1);
+    expect(changes(h.ran)).toEqual([]);
+    expect(h.out).toMatch(/REFUSED: the record is now 4\d minutes old \(made 2026-12-09T10:00:00\.000Z; the question waited\); it counts for 30/u);
+  });
+});
+
 describe('deploy:migrate: the ledger check must read identical', () => {
-  it('any other verdict stops it loudly, with every restore command', async () => {
-    for (const [code, output] of [
-      [0, '  Verdict: kept. Every row, seq, rule, index and trigger of before is there; …\n'],
-      [1, '  Verdict: ROLL BACK. app_changes: 3 rows lost.\n'],
-      [2, "  Verdict: can't judge. Nothing compared.\n"],
+  it('ROLL BACK, can\'t judge, or no verdict line: stops loudly, with every restore command', async () => {
+    for (const [code, verdict, shown] of [
+      [1, 'Verdict: ROLL BACK. app_changes: 3 rows lost.', 'Verdict: ROLL BACK. app_changes: 3 rows lost.'],
+      [2, "Verdict: can't judge. Nothing compared: don't restore on this; fix what is named above and run compare again.", "Verdict: can't judge."],
+      [0, 'nothing compared', 'no verdict line'],
     ] as const) {
-      const h = await migrate([ENV], { override: (s) => (s === COMPARE ? { code, output } : undefined) });
+      const h = await migrate([ENV], { override: (s) => (s === COMPARE ? { code, output: compareOutput(verdict) } : undefined) });
       expect(h.code).toBe(1);
-      expect(h.out).toContain(`!!! STOPPED: the ledger check did not read "identical": ${output.trim().replace(/\n.*/su, '')} (exit ${code}).`);
+      expect(h.out).toContain(`!!! STOPPED: the ledger check did not read "identical": ${shown}`);
+      expect(h.out).toContain(`(exit ${code}).`);
       expect(h.out).toContain('!!! Every migration above was applied. Do NOT run deploy:env.');
       expect(h.out).toContain(`  corepack pnpm --dir apps/api exec wrangler d1 time-travel restore ${D1.api} --bookmark=${BOOKMARK}`);
       expect(h.out).toContain('restore the Neon branch to');
       expect(h.out).not.toContain('OK:');
     }
+  });
+
+  it('kept: stops (exit 1) with its own plain message, what to check and the next command, and no restore command', async () => {
+    const kept = 'Verdict: kept. Every row, seq, rule, index and trigger of before is there; the differences above are rows written or moved on by the running jobs since the first snapshot, each only as a job moves it.';
+    const h = await migrate([ENV], { override: (s) => (s === COMPARE ? { code: 0, output: compareOutput(kept) } : undefined) });
+    expect(h.code).toBe(1);
+    expect(h.out).toContain('STOPPED: the ledger check read "kept", not "identical"');
+    expect(h.out).toContain('none changed or lost');
+    expect(h.out).toContain('What to check: the rows the comparison names above are the env\'s own recent writes');
+    expect(h.out).toContain('If they are: the migrations are fine. Next: corepack pnpm deploy:env sandbox-dev');
+    expect(h.out).not.toContain('time-travel restore');
+    expect(h.out).not.toContain('!!!');
+    expect(h.out).not.toContain('OK:');
+  });
+
+  it('compares against its own fresh snapshot, taken after the answer, not prepare\'s', async () => {
+    const h = await migrate([ENV]);
+    expect(h.code).toBe(0);
+    expect(h.ran.indexOf(SNAP)).toBeGreaterThan(h.ran.indexOf(bookmark('api')));
+    expect(h.ran.indexOf(SNAP)).toBeLessThan(h.ran.indexOf(LEDGER_APPLY));
+    expect(h.ran).toContain(COMPARE);
+    expect(h.ran.join('\n')).not.toContain(`--before ${SNAPSHOT}`);
+    // A snapshot that fails, or one written outside .secrets/<env>/: nothing is changed.
+    const failed = await migrate([ENV], { override: (s) => (s === SNAP ? { code: 1, output: 'boom\n' } : undefined) });
+    expect(failed.code).toBe(1);
+    expect(changes(failed.ran)).toEqual([]);
+    expect(failed.out).toContain('REFUSED: the ledger snapshot failed (exit 1): nothing is changed without one');
+    const elsewhere = await migrate([ENV], { override: (s) => (s === SNAP ? { code: 0, output: 'snapshot written to /tmp/ledger-x.json\n' } : undefined) });
+    expect(changes(elsewhere.ran)).toEqual([]);
+    expect(elsewhere.out).toContain('not a ledger-check file in .secrets/sandbox-dev/');
   });
 
   it('isIdentical: exit 0 and a verdict line starting "Verdict: identical"', () => {
@@ -619,6 +800,10 @@ describe('spawnCapture (the real runner, on node -e only)', () => {
     expect(r.code).toBe(4);
     expect(r.output).toContain('x=y cf=undefined tty=false');
     expect(r.output).toContain('err');
+    // A character split across two chunks (❌ is three bytes) is kept whole: decoded once at the end.
+    const split = 'process.stdout.write(Buffer.from([0xe2, 0x9d])); setTimeout(() => process.stdout.write(Buffer.from([0x8c, 0x0a])), 50)';
+    const r2 = await spawnCapture({ argv: [process.execPath, '-e', split], env: {} }, { show: false }, { cwd: dir, env: { PATH: process.env.PATH } });
+    expect(r2.output).toBe('❌\n');
     const missing = await spawnCapture({ argv: ['hana-no-such-program-deploy-prepare'], env: {} }, { show: false }, { cwd: dir, env: { PATH: '' } });
     expect(missing.code).toBe(127);
   });

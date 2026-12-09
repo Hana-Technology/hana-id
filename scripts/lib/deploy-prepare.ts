@@ -9,10 +9,13 @@
 //                          record in .secrets/<env>/deploy-prepare.json (0600, no secret in it) and the next command.
 //   deploy:migrate <env>   applies what the record lists, and only that: refused without a record of this env and this
 //                          commit, made within PREPARE_MAX_AGE_MS, whose waiting list is still exactly what the
-//                          databases say now. Asks the person to type the env name (as deploy:env), takes a fresh
-//                          bookmark of each D1 it changes, applies the ledger's files then each D1's, stops at the first
-//                          failure saying which databases changed and which didn't, then runs `ledger-check compare`
-//                          against the record's snapshot and stops loudly unless it reads identical.
+//                          databases say now. Asks the person to type the env name (as deploy:env), checks the age and
+//                          the checkout again, takes a fresh bookmark of each D1 it changes and a fresh ledger snapshot,
+//                          then for each database (the ledger, then each D1): the checkout unchanged and exactly the
+//                          approved files waiting, the apply, and what it applied held to the approved list. Stops at
+//                          the first failure saying which databases changed and which didn't, then runs `ledger-check
+//                          compare` against the fresh snapshot and stops unless it reads identical ("kept" plainly,
+//                          anything else loudly with the restore commands).
 //
 // Neither uploads a secret, deploys a Worker or a contract, or pushes a tag. Commands run without a shell (each argv as
 // printed), through the same scripts a person would type (usage-migrate, ledger-check, wrangler), which keep their
@@ -25,7 +28,7 @@ import { WRANGLER_ENV_REFUSED } from '@hana-id/env/local-build';
 import { type Stamp, gitIn } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
 import { parseD1Json } from './d1.ts';
-import { GROUPS, d1Targets } from './deploy-check.ts';
+import { GROUPS, d1Targets, pendingMigrations } from './deploy-check.ts';
 import { type Cmd, type GitRun, NOTED_VARIABLES, type RunResult, askOnTerminal, defaultManifestText, defaultReadStamp, judgeD1List, judgeLedgerList, preflight, showCmd, signalStatus, verifyLines } from './deploy-env.ts';
 import { readSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
 
@@ -135,7 +138,8 @@ export const d1ListCmd = (e: DbEntry): Cmd => wrangler(e.dir!, 'd1', 'migrations
 export const d1ApplyCmd = (e: DbEntry): Cmd => wrangler(e.dir!, 'd1', 'migrations', 'apply', e.db!, '--remote');
 export const ledgerListCmd = (env: string): Cmd => script('usage-migrate', env);
 export const ledgerApplyCmd = (env: string): Cmd => script('usage-migrate', env, '--yes');
-export const bookmarkCmd = (e: { dir: string | null; db: string | null }): Cmd => wrangler(e.dir!, 'd1', 'time-travel', 'info', e.db!, '--json');
+/** The text form, as a person runs it (its line "⚠️ The current bookmark is '…'" is what the real runs showed). */
+export const bookmarkCmd = (e: { dir: string | null; db: string | null }): Cmd => wrangler(e.dir!, 'd1', 'time-travel', 'info', e.db!);
 export const snapshotCmd = (env: string): Cmd => script('ledger-check', env, 'snapshot', '--remote');
 export const compareCmd = (env: string, snapshot: string): Cmd => script('ledger-check', env, 'compare', '--remote', '--before', snapshot);
 /** The restore of a D1 to a bookmark, as the person types it ("Restoring a D1 database (Time Travel)"). */
@@ -160,7 +164,7 @@ export function readPending(env: string, e: DbEntry, r: RunResult): { pending: s
   return { why: v.why };
 }
 
-/** The bookmark `wrangler d1 time-travel info <db> --json` printed, or null. */
+/** The bookmark `wrangler d1 time-travel info <db>` printed (its text, or the JSON of `--json`), or null. */
 export function bookmarkOf(output: string): string | null {
   const m = /"bookmark"\s*:\s*"([^"]+)"/u.exec(output) ?? /current bookmark is '([^']+)'/u.exec(output);
   const b = m?.[1];
@@ -176,6 +180,11 @@ export function snapshotPathOf(output: string): string | null {
 export const verdictOf = (output: string): string | null => /^\s*(Verdict: [^\n]*)$/mu.exec(output)?.[1]?.trim().slice(0, 300) ?? null;
 /** Only `identical` lets deploy:migrate finish (exit 0 and the verdict line). */
 export const isIdentical = (r: RunResult): boolean => r.code === 0 && /^Verdict: identical\b/u.test(verdictOf(r.output) ?? '');
+/** `kept` (exit 0): every row of before is there; the rest are rows the running env wrote or moved on since. */
+export const isKept = (r: RunResult): boolean => r.code === 0 && /^Verdict: kept\b/u.test(verdictOf(r.output) ?? '');
+
+/** A snapshot file ledger-check wrote in `.secrets/<env>/` (the record's, or deploy:migrate's own). */
+export const isLedgerFile = (p: string, secretsEnvDir: string): boolean => p.startsWith(`${secretsEnvDir}/ledger-`) && p.endsWith('.json') && !p.includes('..');
 
 /** A name with each blank other than the ordinary space shown as [U+XXXX] (as D974's hand check did). */
 export const shownName = (name: string): string => name.replace(/(?! )\p{Zs}|[\u{2800}\u{115f}\u{1160}\u{3164}\u{ffa0}]/gu, (c) => `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`);
@@ -374,11 +383,12 @@ export function recordProblem(v: unknown, o: { env: string; head: string; now: n
   if (age > PREPARE_MAX_AGE_MS) return `the record is ${Math.floor(age / 60_000)} minutes old (made ${r.preparedAt}); it counts for ${PREPARE_MAX_AGE_MS / 60_000}`;
   const api = r.databases.find((d) => d.key === 'api');
   if (api?.pending.length && typeof r.snapshot !== 'string') return 'the record has no ledger snapshot, and the API D1 has changes waiting';
-  if (typeof r.snapshot === 'string' && o.secretsEnvDir !== undefined && !(r.snapshot.startsWith(`${o.secretsEnvDir}/ledger-`) && r.snapshot.endsWith('.json') && !r.snapshot.includes('..'))) return `the record's ledger snapshot is not a ledger-check file in .secrets/${o.env}/`;
+  if (typeof r.snapshot === 'string' && o.secretsEnvDir !== undefined && !isLedgerFile(r.snapshot, o.secretsEnvDir)) return `the record's ledger snapshot is not a ledger-check file in .secrets/${o.env}/`;
   return null;
 }
 
 const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => sameList([...a].sort(), [...b].sort());
 
 /** Runs deploy:migrate; returns the exit code (0: every listed migration applied and the ledger reads identical). */
 export async function deployMigrate(argv: readonly string[], deps: MigrateDeps = {}): Promise<number> {
@@ -418,6 +428,8 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
 
   log(`  commit:   ${pre.head}${pre.why ? ` (${pre.why})` : ''}`);
   log(`  prepared: ${record.preparedAt} (${rel(file)})`);
+  for (const n of pre.notes) log(`  note:     ${n}`);
+  for (const w of pre.warnings) log(`\n!!! WARNING: ${w}`);
   if (!todo.length) {
     log(`\nNothing to apply: deploy:prepare found every database up to date. ${nothing}`);
     log(`Next: corepack pnpm deploy:env ${env}`);
@@ -427,9 +439,10 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
   const plan = (): void => {
     log('\nIt applies, in this order, and stops at the first failure:');
     todo.forEach((d, i) => log(`  ${i + 1}. ${dbLabel(d)}: ${d.pending.join(', ')}\n       $ ${showCmd(applyCmd(d))}`));
-    if (api) log(`  then the ledger check, which must read "identical":\n       $ ${showCmd(compareCmd(env, record.snapshot!))}`);
+    if (api) log(`  then the ledger check, which must read "identical", against a ledger snapshot taken just before the first change:\n       $ ${showCmd(snapshotCmd(env))}\n       $ ${showCmd(compareCmd(env, '<that snapshot>'))}`);
     const d1s = todo.filter((d) => d.db);
     if (d1s.length) log(`  Just before the first change it notes a restore point (Time Travel bookmark) of ${d1s.map((d) => d.db).join(', ')}.`);
+    log('  Before each database it checks again that this checkout is unchanged and that exactly the listed files are waiting.');
   };
   if (dryRun) {
     plan();
@@ -456,6 +469,20 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
     }
   }
 
+  // The question may have waited: the record's age, the checkout and every list again (H1, M2 of PR 264's review).
+  const git = deps.git ?? gitIn(repoRoot);
+  const drift = (): string | null => {
+    const head = git(['rev-parse', '--verify', 'HEAD']);
+    if (head.status !== 0 || head.stdout.trim() !== record.commit) return `HEAD is now ${head.status === 0 ? head.stdout.trim().slice(0, 12) : 'unreadable'}, not the prepared ${record.commit.slice(0, 12)}`;
+    const st = git(['status', '--porcelain=v1', '--untracked-files=all']);
+    if (st.status !== 0 || st.stdout.trim() !== '') return 'the checkout has uncommitted or untracked changes now (a new migration file, say)';
+    return null;
+  };
+  const ageNow = now() - Date.parse(record.preparedAt);
+  if (ageNow > PREPARE_MAX_AGE_MS) return refuse([`the record is now ${Math.floor(ageNow / 60_000)} minutes old (made ${record.preparedAt}; the question waited); it counts for ${PREPARE_MAX_AGE_MS / 60_000}`], `${nothing} Run deploy:prepare again, then this:\n  corepack pnpm deploy:prepare ${env}`);
+  const moved = drift();
+  if (moved) return refuse([`${moved}: nothing is applied from a checkout other than the one prepared`]);
+
   // Fresh restore points, just before the first change: a restore to one loses only what was written since.
   const points: RestorePoint[] = [];
   for (const d of todo.filter((x) => x.db)) {
@@ -465,6 +492,16 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
     if (!bookmark) return refuse([`no Time Travel bookmark of ${d.db} could be read (exit ${r.code}): nothing is changed without one`]);
     points.push({ key: d.key, db: d.db!, dir: d.dir!, bookmark, at: new Date(now()).toISOString() });
     log(`   ${d.db}: bookmark ${bookmark}`);
+  }
+  // A fresh ledger snapshot too (prepare's is for the summary): the less the env writes between it and the comparison,
+  // the likelier "identical" (M3 of PR 264's review).
+  let snapshot: string | null = null;
+  if (api) {
+    const c = snapshotCmd(env);
+    log(`── ledger snapshot (API D1), just before the change\n$ ${showCmd(c)}`);
+    const r = await run(c, { show: true });
+    snapshot = r.code === 0 ? snapshotPathOf(r.output) : null;
+    if (!snapshot || !isLedgerFile(snapshot, dir)) return refuse([`the ledger snapshot failed (exit ${r.code}${snapshot ? `; it wrote ${snapshot}, not a ledger-check file in .secrets/${env}/` : ''}): nothing is changed without one`]);
   }
   const ledgerBefore = new Date(now()).toISOString();
 
@@ -496,39 +533,66 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
 
   for (const d of todo) {
     if (deps.interrupted?.()) return stop(d, 'interrupted (Ctrl-C) before it started', null);
+    // Just before each database: the same checkout, and exactly the approved files waiting (H1).
+    const movedNow = drift();
+    if (movedNow) return stop(d, `before it started: ${movedNow}`, null);
+    const before = readPending(env, d, await run(listCmd(env, d), { show: false }));
+    if ('why' in before) return stop(d, `before it started: ${before.why}`, null);
+    if (!sameList(before.pending, d.pending)) return stop(d, `before it started: waiting now ${before.pending.join(', ') || 'none'}, not the approved ${d.pending.join(', ')}`, null);
     const c = applyCmd(d);
     log(`\n── apply: ${dbLabel(d)}\n$ ${showCmd(c)}`);
     const r = await run(c, { show: true });
     if (!d.db) {
       const applied = [...r.output.matchAll(/^applied (\S+\.sql)$/gmu)].map((x) => x[1]!);
       if (r.code !== 0 || !sameList(applied, d.pending)) {
-        const why = r.code !== 0 ? `usage-migrate failed (exit ${r.code})` : `usage-migrate applied ${applied.join(', ') || 'nothing'}, not ${d.pending.join(', ')}`;
+        const extra = applied.filter((f) => !d.pending.includes(f));
+        const why = r.code !== 0 ? `usage-migrate failed (exit ${r.code})` : extra.length ? `changed beyond the approved list: usage-migrate applied ${applied.join(', ')} (approved: ${d.pending.join(', ')})` : `usage-migrate applied ${applied.join(', ') || 'nothing'}, not ${d.pending.join(', ')}`;
         return stop(d, why, applied.length ? `applied: ${applied.join(', ')}` : '');
       }
     } else {
-      const failedLine = r.output.includes('❌') || r.code !== 0;
-      // wrangler exits 0 when its own question is answered no, and marks a failed statement ❌ without always failing:
-      // the list read again is what says it is done.
+      // What wrangler said it would apply (its "Migrations to be applied" table), then the list read again: wrangler
+      // exits 0 when its question is answered no, and marks a failed file ❌ without always failing.
+      const listed = pendingMigrations(r.output);
       const after = readPending(env, d, await run(d1ListCmd(d), { show: false }));
       const left = 'why' in after ? null : after.pending;
-      if (failedLine || left === null || left.length) {
-        const why = r.code !== 0 ? `wrangler d1 migrations apply failed (exit ${r.code})` : failedLine ? 'wrangler marked a migration failed (❌)' : left === null ? 'the list could not be read again afterwards' : `still waiting afterwards: ${left.join(', ')}`;
-        return stop(d, why, left === null ? 'what is still waiting could not be read' : left.length ? `still waiting: ${left.join(', ')}` : '');
-      }
+      const detail = left === null ? 'what is still waiting could not be read' : left.length ? `still waiting: ${left.join(', ')}` : '';
+      let why: string | null = null;
+      if (r.code !== 0) why = `wrangler d1 migrations apply failed (exit ${r.code})`;
+      else if (r.output.includes('❌')) why = 'wrangler marked a migration failed (❌)';
+      else if (listed === null) why = "wrangler's apply printed no list of what it applies";
+      else if (!sameSet(listed, d.pending)) why = `changed beyond the approved list: wrangler's apply listed ${listed.join(', ') || 'nothing'} (approved: ${d.pending.join(', ')})`;
+      else if (left === null) why = 'the list could not be read again afterwards';
+      else if (left.length) why = `still waiting afterwards: ${left.join(', ')}`;
+      if (why) return stop(d, why, detail);
     }
     changed.push(`${dbLabel(d)} (${d.pending.join(', ')})`);
     log(`   done: ${dbLabel(d)}`);
   }
 
   if (api) {
-    const c = compareCmd(env, record.snapshot!);
+    const c = compareCmd(env, snapshot!);
     log(`\n── ledger check (must read identical)\n$ ${showCmd(c)}`);
     const r = await run(c, { show: true });
+    if (isKept(r)) {
+      // The runbook's "go on" verdict ("Ledger rebuild"), but not the "identical" the Tech Lead asked this to require:
+      // it stops, plainly, without nudging a restore that would throw real writes away (M3).
+      const lines = [
+        '',
+        `STOPPED: the ledger check read "kept", not "identical" (${verdictOf(r.output)}).`,
+        `What it means: every row, rule, index and trigger that was there before the migrations is still there, none changed or lost; the differences are rows ${env} itself wrote or moved on since the snapshot (it keeps running during the change).`,
+        'What to check: the rows the comparison names above are the env\'s own recent writes (an app change, a security event, a job moving a row on), not something the migration did.',
+        `If they are: the migrations are fine. Next: corepack pnpm deploy:env ${env}`,
+        'If they are not, or you are unsure: stop and ask before deploying (docs/operations.md "Ledger rebuild" says what each verdict means). The restore points are above.',
+        `Changed by this run: ${changed.join('; ')}.`,
+      ];
+      for (const l of lines) log(l);
+      return 1;
+    }
     if (!isIdentical(r)) {
       const lines = [
         '',
         '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!',
-        `!!! STOPPED: the ledger check did not read "identical": ${verdictOf(r.output) ?? 'no verdict'} (exit ${r.code}).`,
+        `!!! STOPPED: the ledger check did not read "identical": ${verdictOf(r.output) ?? 'no verdict line'} (exit ${r.code}).`,
         `!!! Every migration above was applied. Do NOT run deploy:env.`,
         '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!',
         `Changed by this run: ${changed.join('; ')}.`,
@@ -556,11 +620,12 @@ export function spawnCapture(c: Cmd, o: { show: boolean }, opts: { cwd?: string;
   return new Promise((resolve) => {
     const base = { ...(opts.env ?? process.env) };
     for (const k of WRANGLER_ENV_REFUSED) delete base[k];
-    const chunks: string[] = [];
+    // Kept as bytes and decoded once: a character (❌, ✅) split across two chunks would otherwise be lost.
+    const chunks: Buffer[] = [];
     const child = spawn(c.argv[0]!, c.argv.slice(1), { cwd: opts.cwd ?? repoRoot, env: { ...base, ...c.env }, stdio: ['ignore', 'pipe', 'pipe'] });
     const keep = (to: NodeJS.WritableStream) => (b: Buffer) => {
       if (o.show) to.write(b);
-      chunks.push(b.toString('utf8'));
+      chunks.push(b);
     };
     child.stdout!.on('data', keep(opts.out ?? process.stdout));
     child.stderr!.on('data', keep(opts.err ?? process.stderr));
@@ -570,7 +635,7 @@ export function spawnCapture(c: Cmd, o: { show: boolean }, opts: { cwd?: string;
       resolve({ code: 127, output: `could not start ${c.argv[0]}: ${e.message}\n` });
     });
     child.on('close', (code, signal) => {
-      if (started) resolve({ code: code ?? signalStatus(signal), output: chunks.join('') });
+      if (started) resolve({ code: code ?? signalStatus(signal), output: Buffer.concat(chunks).toString('utf8') });
     });
   });
 }

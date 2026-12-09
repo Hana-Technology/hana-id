@@ -280,6 +280,14 @@ export function corsView(res: Response): Response {
 export class FakeBackend {
   readonly sessions = new Map<string, ChainSession>();
   readonly shares = new Map<string, FakeShare>();
+  /** D996: the API's record of explicit revokes, for shares whose row is pruned: share id hex → session public key. */
+  readonly revokedRecords = new Map<string, Uint8Array>();
+  /** The cron's pruning of a share's row (D996): a revoked share leaves its record, any other leaves nothing. */
+  pruneShare(share: FakeShare): void {
+    const id = toHex(share.shareId);
+    if (!this.shares.delete(id)) return;
+    if (share.revoked) this.revokedRecords.set(id, Uint8Array.from(share.sessionPk));
+  }
   readonly txs = new Map<string, unknown>();
   /** NEAR block hashes (base58) the fake RPC knows (`block`); any other is UNKNOWN_BLOCK. */
   readonly nearBlocks = new Set<string>();
@@ -879,9 +887,14 @@ export class FakeBackend {
     const wake = 'wake' in b;
     if (wake && (action !== 'unlock' || b.wake !== true)) return apiError(400, 'bad_request');
     const share = this.shares.get(toHex(Uint8Array.from(b.shareId)));
-    if (!share || share.appId !== APP_ID) return apiError(404, 'unknown_share');
     const payload =
       action === 'unlock' ? (wake ? vaultPayload.wake() : vaultPayload.unlock()) : action === 'touch' ? vaultPayload.touch() : action === 'revoke' ? vaultPayload.revoke() : vaultPayload.revokeAll();
+    if (!share || share.appId !== APP_ID) {
+      // D996, as the API's `goneShare`: a pruned share that was revoked is still called revoked, to its own key only.
+      const recorded = this.revokedRecords.get(toHex(Uint8Array.from(b.shareId)));
+      const signed = recorded && (await verifyEd25519(recorded, Uint8Array.from(b.signature), vaultMessage({ signer: ENV.signer, appId: APP_ID, shareId: Uint8Array.from(b.shareId), counter: b.counter, payload })));
+      return signed ? apiError(410, 'share_revoked') : apiError(404, 'unknown_share');
+    }
     const msg = vaultMessage({ signer: ENV.signer, appId: APP_ID, shareId: share.shareId, counter: b.counter, payload });
     if (!(await verifyEd25519(share.sessionPk, Uint8Array.from(b.signature), msg))) return apiError(401, 'invalid_signature');
     if (share.revoked) return apiError(410, 'share_revoked');

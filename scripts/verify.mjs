@@ -538,7 +538,7 @@ export function loadShare(cpus, load) {
 /**
  * vitest workers per unit-test package: null keeps vitest's own number (the cores less one) on a machine with up to half
  * its cores busy, as before. Load-aware (D985, as e2eWorkers): from there to every core busy each package's workers fall
- * in step, to UNIT_MIN_WORKERS: the unit tests run UNIT_CONCURRENCY packages side by side, each with a worker per core,
+ * in step, to UNIT_MIN_WORKERS (or vitest's own number, if fewer): the unit tests run UNIT_CONCURRENCY packages side by side, each with a worker per core,
  * and at load averages of 30 to 180 on 16 cores (2026-12-09) tests of 2 ms went past vitest's 5 s, their processes not
  * running. Fewer workers run the same tests, fewer at a time. `override` (HANA_TEST_WORKERS, parseTestWorkers in
  * scripts/vitest-retry.mjs) sets the number outright.
@@ -548,7 +548,9 @@ export function unitWorkers(cpus, load = 0, override = null) {
   if (override !== null) return override;
   const share = loadShare(cpus, load);
   if (share >= 1) return null;
-  return Math.max(UNIT_MIN_WORKERS, Math.floor(Math.max(cpus - 1, 1) * share));
+  // Never more than vitest's own number: on a 1- or 2-core machine that is 1, under UNIT_MIN_WORKERS.
+  const own = Math.max(cpus - 1, 1);
+  return Math.min(own, Math.max(UNIT_MIN_WORKERS, Math.floor(own * share)));
 }
 
 /** The environment variable that sets Playwright's workers per stack (D985). */

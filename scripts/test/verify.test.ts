@@ -1163,16 +1163,22 @@ describe('unit-test workers: load-aware, or set by HANA_TEST_WORKERS (D985)', ()
     expect(V.unitWorkers(1, 0)).toBeNull();
   });
 
-  it('from there to every core busy, fewer workers per package in step (of the cores less one), never under 2', () => {
+  it('from there to every core busy, fewer workers per package in step (of the cores less one), never under 2 unless vitest\'s own number is less', () => {
     expect(V.unitWorkers(16, 9)).toBe(13);
     expect(V.unitWorkers(16, 12)).toBe(7);
     expect(V.unitWorkers(16, 14)).toBe(3);
     expect(V.unitWorkers(16, 16)).toBe(V.UNIT_MIN_WORKERS);
     expect(V.unitWorkers(16, 180)).toBe(V.UNIT_MIN_WORKERS);
-    expect(V.unitWorkers(2, 40)).toBe(V.UNIT_MIN_WORKERS);
     expect(V.UNIT_MIN_WORKERS).toBe(2);
-    // Never more than vitest's own number.
-    for (let load = 0; load <= 40; load++) expect(V.unitWorkers(16, load) ?? 15).toBeLessThanOrEqual(15);
+    // On 1 or 2 cores vitest's own number is 1, under the floor: it stays 1.
+    expect(V.unitWorkers(2, 40)).toBe(1);
+    expect(V.unitWorkers(1, 40)).toBe(1);
+    expect(V.unitWorkers(3, 40)).toBe(V.UNIT_MIN_WORKERS);
+    // Never more than vitest's own number (the cores less one, at least 1).
+    for (const cpus of [1, 2, 16]) {
+      const own = Math.max(cpus - 1, 1);
+      for (let load = 0; load <= 40; load++) expect(V.unitWorkers(cpus, load) ?? own, `${cpus} cores, load ${load}`).toBeLessThanOrEqual(own);
+    }
   });
 
   it('HANA_TEST_WORKERS sets the number outright; anything but 1 … 64 is refused', () => {

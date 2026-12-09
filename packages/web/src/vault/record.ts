@@ -201,10 +201,50 @@ export const SAVED_LINES_KEY_PREFIX = 'own|';
 export const savedLinesPrefix = (signer: string, appId: string, scopeId: string): string => `${SAVED_LINES_KEY_PREFIX}${signer}|${appId}|${scopeId}|`;
 export const savedLinesKey = (signer: string, appId: string, scopeId: string, identityKeyHex: string): string => `${savedLinesPrefix(signer, appId, scopeId)}${identityKeyHex}`;
 
+// ---- the "ask again" entry (D996) ----
+//
+// A session that ran out in this browser asks the API, once, whether its device was signed out meanwhile (vault.ts
+// `signedOutAsk`): the saved copies above are forgotten on the answer "revoked". The question is signed by the
+// session's own key, and the stay-signed-in record that held that key is discarded at once, so a question that got no
+// answer (offline, a timeout, the API down) could never be asked again. This entry keeps exactly what the question
+// needs, and nothing of the wallet: the session's key pair (non-extractable; its on-chain session ended with the
+// record, so it can sign nothing but questions the API refuses), the share id, the page it was signed in on, and when
+// it was written. It stays until the API's answer is final ("revoked", or "unknown": no row and no record of a
+// revoke, which can never become one), until this browser holds no saved copy of the app, or 90 days.
+
+/** The entry as stored. */
+export interface AskAgainRecord {
+  v: 1;
+  t: 'ask-again';
+  /** When the session ran out here (the vault's server-corrected clock, ms): the entry's age limit. */
+  sinceMs: number;
+  shareId: Uint8Array;
+  /** The session's own key pair, as its record held it (the private key non-extractable). */
+  sessionKeyPair: CryptoKeyPair;
+  /** The partner page the session was signed in on: only that page's vault asks. */
+  parentOrigin: string;
+}
+
+/** Every app's entries start with this (the page-load housekeeping deletes old ones of any app). */
+export const ASK_AGAIN_KEY_PREFIX = 'ask|';
+/** One per stay-signed-in record slot: the newest session that ran out there. */
+export const askAgainKey = (recordId: string): string => `${ASK_AGAIN_KEY_PREFIX}${recordId}`;
+/** As long as a saved copy can live (saved-lines.ts `SAVED_COPY_MAX_AGE_MS`; a test holds the two equal). */
+export const ASK_AGAIN_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+const ASK_AGAIN_FIELDS = ['parentOrigin', 'sessionKeyPair', 'shareId', 'sinceMs', 't', 'v'];
+
+/** The stored value as an entry, or null when it is anything else, or has any field beyond its own (the caller deletes it). */
+export function parseAskAgain(v: unknown): AskAgainRecord | null {
+  if (!isObj(v) || v.v !== 1 || v.t !== 'ask-again') return null;
+  if (Object.keys(v).sort().join() !== ASK_AGAIN_FIELDS.join()) return null;
+  if (!isMs(v.sinceMs) || !isBytes(v.shareId, 16) || !isKeyPair(v.sessionKeyPair) || !isStr(v.parentOrigin)) return null;
+  return v as unknown as AskAgainRecord;
+}
+
 /** The object store, as the vault uses it. Every method may throw (storage blocked, quota, private mode). */
 export interface RecordStore {
   get(key: string): Promise<unknown>;
-  put(key: string, record: RecordV1 | RootPinRecord | NearRecordedMark | EarlyMismatchMark | SavedLinesRecord): Promise<void>;
+  put(key: string, record: RecordV1 | RootPinRecord | NearRecordedMark | EarlyMismatchMark | SavedLinesRecord | AskAgainRecord): Promise<void>;
   delete(key: string): Promise<void>;
   /** Every stored key that starts with `prefix`, with its value, read in one transaction (D992's housekeeping). */
   list(prefix: string): Promise<{ key: string; value: unknown }[]>;

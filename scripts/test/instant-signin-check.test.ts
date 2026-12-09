@@ -342,11 +342,11 @@ describe('check-instant-signin: --d1 (the switch’s row and the migrations, rea
     return checkInstantSignin(env, { ...OPTS, expect }, { fetch: s.fetch, now: () => NOW, statusRows: typeof rows === 'function' ? rows : () => rows, pendingMigrations: () => pending });
   };
 
-  it('the row agrees with GET /v1/app and --expect, 0040 to 0043 and 0045 applied: passes; another pending migration is a note', async () => {
+  it('the row agrees with GET /v1/app and --expect, 0040 to 0045 applied: passes; another pending migration is a note', async () => {
     const r = await d1({}, [{ name: 'instant_signin', value: 0 }, { name: 'member_pin_rule', value: 1 }], ['0099_next.sql']);
     expect(r.failures).toEqual([]);
     expect(r.lines.join('\n')).toContain('d1   env_settings instant_signin: off (as instant-signin:status reads it)');
-    expect(r.lines.join('\n')).toContain('d1   migrations 0040, 0041, 0042, 0043 and 0045: applied');
+    expect(r.lines.join('\n')).toContain('d1   migrations 0040, 0041, 0042, 0043, 0044 and 0045: applied');
     expect(r.notes).toEqual(['other migrations of this checkout not applied: 0099_next.sql (deploy-check sandbox-dev --d1 lists them all)']);
     const on = await d1({ on: true }, [{ name: 'instant_signin', value: 1 }], [], 'on');
     expect(on.failures).toEqual([]);
@@ -360,6 +360,8 @@ describe('check-instant-signin: --d1 (the switch’s row and the migrations, rea
       'd1: 0041_instant_signin_alerts.sql is not applied',
       'd1: 0042_instant_signin_spike_age.sql is not applied',
     ]);
+    // D996: the record of revoked shares is one of them (the saved copy's sign-out promise needs it).
+    expect((await d1({}, [{ name: 'instant_signin', value: 0 }], ['0044_revoked_shares.sql'])).failures).toEqual(['d1: 0044_revoked_shares.sql is not applied']);
     // No row: the switch was never set, which is off (sandbox-dev after its first deploy, 2026-12-09).
     const never = await d1({}, [], []);
     expect(never.failures).toEqual([]);
@@ -393,7 +395,7 @@ describe('check-instant-signin: the command', () => {
     expect(bad.lines.at(-1)).toBe('1 failure(s); nothing was changed');
     // --d1 runs the two reads.
     const withD1 = await main(['sandbox-dev', '--key', KEY, '--d1']);
-    expect(withD1.lines.join('\n')).toContain('d1   migrations 0040, 0041, 0042, 0043 and 0045: applied');
+    expect(withD1.lines.join('\n')).toContain('d1   migrations 0040, 0041, 0042, 0043, 0044 and 0045: applied');
   });
 
   it('refuses a missing or malformed key, a bad origin or --expect, a local env, two envs', async () => {

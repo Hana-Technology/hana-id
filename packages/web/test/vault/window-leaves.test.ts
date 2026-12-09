@@ -802,6 +802,9 @@ describe('the order forced without holding /v1/login', () => {
 // D990, the Tech Lead's option A: the env's early-close switch. GET /v1/app's `earlyClose: false` (staff's
 // `early-close:off`) keeps the window as before D990; a missing field (an older API, never set) is on.
 describe('the early-close switch', () => {
+  /** A close's grace the test's clock holds (over the harness's 5 s warp): it never runs out unless the test says so. */
+  const HELD_GRACE_MS = 10_000;
+
   it('earlyClose: false: no leave, no banners read for it, the window gets the last word', async () => {
     const b = browser({ app: { earlyClose: false } });
     const t = await tab(b);
@@ -815,17 +818,32 @@ describe('the early-close switch', () => {
     expect(t.launcher.cards).toEqual([]);
   });
 
-  it('earlyClose: false with a close after the token: no card (the window was never let go), the sign-in finishes as before', async () => {
+  // The order is pinned, never left to the machine's speed: the harness runs a timer of up to 5 s on the next real tick,
+  // so the window's real 1 s grace (and this file's 20 ms) was 1 ms here, and a relay read slower than that (a busy
+  // machine, 2026-12-09) lost to it: login_cancelled. Here the grace is held by the test's clock, and the vault's read
+  // of the written token is let through only once the watch has read `closed` and armed it. Never retried (D985): a
+  // pass on a second try would be a written answer lost to the close once.
+  it('earlyClose: false with a close after the token: no card (the window was never let go), the sign-in finishes as before', { retry: 0 }, async () => {
     const b = browser({ app: { earlyClose: false } });
-    const t = await tab(b);
+    const t = await tab(b, EMAIL_ENV, { graceMs: HELD_GRACE_MS });
+    let letRead!: () => void;
+    const readHeld = new Promise<void>((r) => (letRead = r));
+    b.backend.overrides.set('/v1/login-relay', async (c) => {
+      if (c.method === 'GET') await readHeld;
+      return undefined;
+    });
     const pending = t.request('hana_login', { method: 'google' });
     const run = await popupHello(t);
     t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage: 'back' }, origin: ENV.authOrigin, source: run.popup });
     const token = await g.token(tokenClaims(run.params, {}, t.browser.timers.now));
     await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, accessToken: 'ya29.test' } as never);
+    const grace = t.browser.timers.now + HELD_GRACE_MS;
     run.popup.closed = true;
+    await t.waitUntil(() => t.browser.timers.dueAt().includes(grace), 'the grace');
+    letRead();
     expect((await pending).error).toBeUndefined();
     expect(t.launcher.cards).toEqual([]);
+    expect(t.browser.timers.dueAt()).not.toContain(grace);
   });
 
   // The review of PR 275: the switch reaches a page already open. A sign-in that starts from an answer 10 s old or

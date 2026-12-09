@@ -2,7 +2,8 @@
 // its two statements, the app's row and its origins in force, go as one batch. Pinned here:
 // - the count: one batch of exactly those two statements, for a known key, an unknown one and every refusal;
 // - the answer: what the two statements sent one after the other answer (`appRowByKey`, then `appWithOrigins`), for
-//   every kind of key; and for a key without a row the batch's second statement answers no origins at all;
+//   every kind of key; for a key without a row the batch's second statement answers no origins in any database the
+//   schema allows, and origins it did answer are discarded (the forced case); the rows read, which D1 bills;
 // - the outcomes through the gates: unknown key 401, suspended app 403, a key of the other environment 403;
 // - each failure: a batch that fails is the read's failure: its own error is thrown, nothing is sent after it, and the
 //   gates answer 503 config_unavailable. The one accepted difference from the two statements (D982's dated line): a key
@@ -107,11 +108,15 @@ describe('getAppByKey: one round trip, the same two reads', () => {
     const [bRow, bOrigins] = (batch.trips[0] as Extract<Trip, { kind: 'batch' }>).statements;
     const [sRow, sOrigins] = steps.trips as Extract<Trip, { kind: 'statement' }>[];
     expect(bRow!.sql).toBe(sRow!.sql);
-    const from = sRow!.sql.slice(sRow!.sql.indexOf('FROM app_keys k'));
-    expect(from).toContain('k.key = ?1 AND (k.revoked_at IS NULL OR k.revoked_at > ?2) AND a.deleted_at IS NULL');
-    // The same statement but for how the app is named: by the row's id (steps), by the key through `from` (batch).
+    // The row statement: the key and its app, then the app's scope and plan rows with no condition of their own, then
+    // every condition, all on the key and the app.
+    const keyAndApp = 'FROM app_keys k JOIN apps a ON a.id = k.app_id';
+    const inForce = 'k.key = ?1 AND (k.revoked_at IS NULL OR k.revoked_at > ?2) AND a.deleted_at IS NULL';
+    expect(sRow!.sql.slice(sRow!.sql.indexOf('FROM app_keys k')).replace(/\s+/gu, ' ')).toBe(`${keyAndApp} JOIN scopes s ON s.scope_id = a.scope_id JOIN plans p ON p.id = a.plan WHERE ${inForce}`);
+    // The same statement but for how the app is named: by the row's id (steps), by the key through the row
+    // statement's key and app tables and all of its conditions (batch), without the scope and plan rows.
     expect(sOrigins!.sql).toBe('SELECT origin, frame_only FROM app_origins WHERE app_id = ?1 AND active_from <= ?2');
-    expect(bOrigins!.sql).toBe(`SELECT origin, frame_only FROM app_origins WHERE app_id = (SELECT a.id ${from}) AND active_from <= ?2`);
+    expect(bOrigins!.sql).toBe(`SELECT origin, frame_only FROM app_origins WHERE app_id = (SELECT a.id ${keyAndApp} WHERE ${inForce}) AND active_from <= ?2`);
   });
 
   it('the answer is the two statements’ answer at every `now`: before an origin is in force, at that moment, after it', async () => {
@@ -178,6 +183,74 @@ describe('getAppByKey: one round trip, the same two reads', () => {
       expect(got !== null, String(t)).toBe(t < now + 1_000);
       expect(shape(trips)).toEqual(['batch(2)']);
     }
+  });
+
+  it('rows read (what D1 bills): the row statement 4, the origins statement 2 more than `appWithOrigins`’s own; nothing for an unknown key', async () => {
+    const now = Date.now();
+    const plain = await seedApp();
+    const more = await appWithEveryOrigin(now + 60_000);
+    const revoked = await seedApp();
+    await env.DB.prepare('UPDATE app_keys SET revoked_at = ?2 WHERE key = ?1').bind(revoked.key, now).run();
+    /** The batch `getAppByKey` sends, sent again to the real D1 for each statement's `rows_read`. */
+    const read = async (key: string): Promise<number[]> => {
+      const sent: D1PreparedStatement[] = [];
+      const spy = { prepare: (sql: string) => env.DB.prepare(sql), batch: async (stmts: D1PreparedStatement[]) => (sent.push(...stmts), env.DB.batch(stmts)) } as unknown as D1Database;
+      await getAppByKey(spy, key, now);
+      expect(sent).toHaveLength(2);
+      return (await env.DB.batch(sent)).map((r) => r.meta.rows_read);
+    };
+    const originRows = async (id: string) => (await env.DB.prepare('SELECT COUNT(*) AS n FROM app_origins WHERE app_id = ?1').bind(id).first<{ n: number }>())!.n;
+    // The key's row and the app's (2), then what `appWithOrigins`'s statement reads for that app: every origin row
+    // of the app (in force or not: the index is by app), and sometimes the next index row, where the scan stops.
+    const byId = async (id: string) => (await env.DB.prepare('SELECT origin, frame_only FROM app_origins WHERE app_id = ?1 AND active_from <= ?2').bind(id, now).all()).meta.rows_read;
+    const check = async (app: { id: string; key: string }) => {
+      const [row, origins] = await read(app.key);
+      expect(row).toBe(4);
+      expect(origins).toBe(2 + (await byId(app.id)));
+      expect(await byId(app.id)).toBeGreaterThanOrEqual(await originRows(app.id));
+      expect(await byId(app.id)).toBeLessThanOrEqual((await originRows(app.id)) + 1);
+    };
+    await check(plain);
+    expect(await originRows(more.id)).toBe(5);
+    await check(more);
+    expect(await read(newKey())).toEqual([0, 0]);
+    // A revoked key: at most its own `app_keys` row in each statement; no app, scope, plan or origin row.
+    for (const n of await read(revoked.key)) expect(n).toBeLessThanOrEqual(1);
+    // The same count however many apps there are: both statements go by the key's and the app's unique indexes.
+    for (let i = 0; i < 12; i++) await seedApp();
+    await check(more);
+  });
+
+  it('the scope and plan rows the origins statement leaves out are always there: the schema refuses every way to lose one', async () => {
+    const app = await seedApp();
+    const row = (await appRowByKey(env.DB, app.key, Date.now()))!;
+    const refused = async (sql: string, ...values: unknown[]) => expect(env.DB.prepare(sql).bind(...values).run(), sql).rejects.toThrow();
+    // The plan: a foreign key, both ends.
+    await refused('UPDATE apps SET plan = ?2 WHERE id = ?1', app.id, 'no_such_plan');
+    await refused('DELETE FROM plans WHERE id = ?1', row.plan);
+    await refused('UPDATE plans SET id = ?2 WHERE id = ?1', row.plan, 'renamed_plan');
+    // The scope: triggers (an app's scope has a row; a scope's id is fixed; a scope with apps is never deleted).
+    await refused('UPDATE apps SET scope_id = ?2 WHERE id = ?1', app.id, 'no_such_scope');
+    await refused('DELETE FROM scopes WHERE scope_id = ?1', row.scope_id);
+    await refused('UPDATE scopes SET scope_id = ?2 WHERE scope_id = ?1', row.scope_id, 'renamed_scope');
+    // The key's app: a key is never moved to an app that is not there... and the app still reads whole.
+    expect(await getAppByKey(env.DB, app.key)).toEqual(await bySteps(app.key, Date.now()));
+  });
+
+  it('origins answered for a key without a row are discarded: null, never an app (a state the schema refuses, forced here)', async () => {
+    const now = Date.now();
+    const app = await appWithEveryOrigin(now + 60_000);
+    // The row statement answering nothing while the origins statement answers the app's origins: what a database
+    // with the app's scope or plan row missing would do.
+    const { db, trips } = tripsDb({ rewrite: (stmts) => [env.DB.prepare('SELECT 1 AS id WHERE 0'), stmts[1]!] });
+    const origins = (await env.DB.batch([env.DB.prepare('SELECT 1 AS id WHERE 0'), env.DB.prepare('SELECT origin, frame_only FROM app_origins WHERE app_id = ?1 AND active_from <= ?2').bind(app.id, now)]))[1]!.results;
+    expect(origins).toHaveLength(3);
+    expect(await getAppByKey(db, app.key, now)).toBeNull();
+    expect(shape(trips)).toEqual(['batch(2)']);
+    // Through the gate: unknown_app, as a key without a row always was.
+    const gate = tripsDb({ rewrite: (stmts) => [env.DB.prepare('SELECT 1 AS id WHERE 0'), stmts[1]!] });
+    const res = await call('/v1/app', { headers: appHeaders(app), env: { DB: gate.db } });
+    expect([res.status, ((await res.json()) as { code?: string }).code]).toEqual([401, 'unknown_app']);
   });
 
   it('two apps’ keys never read each other’s origins', async () => {

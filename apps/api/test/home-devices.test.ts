@@ -805,8 +805,8 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
     // D912's statement reads the app's own row through the scope index (3 rows alone; about 2 more per other app); D915's
     // settings read joins the app's scope (one row more), so a shared-wallet app is never served a policy.
     // The gate's two statements as one batch (2026-12-09, D982's dated line): the origins statement finds the app by
-    // the key, through the row statement's four tables, so it reads 4 rows more than it did by the row's id.
-    expect(counted.rowsRead()).toBeLessThanOrEqual(withConsent ? 22 : 19);
+    // the key, through the key's row and the app's, so it reads 2 rows more than it did by the row's id.
+    expect(counted.rowsRead()).toBeLessThanOrEqual(withConsent ? 20 : 17);
   });
 
   it('an idle share still reads live: time-based ends stay the vault’s own (D55), and the read moves nothing', async () => {

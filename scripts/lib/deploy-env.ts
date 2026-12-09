@@ -523,7 +523,7 @@ export function preflight(o: {
     const changed = (git1(o.git, ['diff', '--name-only', '--no-renames', prev, head, '--', ...MANUAL_PATHS]) ?? '').split('\n').filter(Boolean);
     const contract = changed.filter((f) => f.startsWith('contracts/hana-signer/'));
     const migrations = changed.filter((f) => /\/migrations(?:-usage)?\/\d{4}_[^/]+\.sql$/u.test(f));
-    if (contract.length) out.warnings.push(`contracts/hana-signer changed since ${prev} (${contract.length} file(s)): a contract upgrade is manual (deploy-contract, the council; docs/operations.md "Governance"). This script doesn't deploy or detect it: make sure it is done, or not needed, before you go on`);
+    if (contract.length) out.warnings.push(`contracts/hana-signer changed since ${prev} (${contract.length} file(s)): a contract upgrade is manual: the council's steps, from corepack pnpm contract:prepare ${env} (docs/operations.md "Upgrading the contract"). This script doesn't deploy or detect it: make sure it is done, or not needed, before you go on`);
     out.notes.push(migrations.length ? `migration files changed since ${prev}: ${migrations.join(', ')} (the pre-flight asks each database which are pending)` : `no migration file changed since ${prev}`);
   } else out.notes.push(`no earlier ${env}-YYYY-MM-DD tag below HEAD to compare with`);
   return out;

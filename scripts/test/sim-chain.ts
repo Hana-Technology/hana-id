@@ -18,6 +18,10 @@ interface SimAccount {
   amount: bigint;
   codeHash: string;
   keys: AccessKeyListEntry[];
+  /** view_account's storage_usage (default 1000). */
+  storageUsage?: number;
+  /** view_code's size in bytes (absent: the account has no readable code). */
+  codeBytes?: number;
 }
 
 const EMPTY = '11111111111111111111111111111111';
@@ -45,6 +49,10 @@ export class SimChain {
   readonly daos = new Map<string, { policy: SputnikPolicy; proposals: DaoProposal[] }>();
   /** When set, the next `migrate` after execute_upgrade panics (the deploy rolls back). */
   failMigrate = false;
+  /** The layout version the new code's `migrate` leaves (absent: unchanged). */
+  stateVersionAfterUpgrade: number | null = null;
+  /** The latest final block's time, when it trails `now` (absent: `now`). */
+  blockTime: number | null = null;
   /** The factory's default code hash. */
   factoryCodeHash: string;
 
@@ -82,8 +90,10 @@ export class SimChain {
       chainId: async () => 'testnet',
       account: async (id: string): Promise<AccountView | null> => {
         const a = this.accounts.get(id);
-        return a ? { amount: a.amount.toString(), locked: '0', code_hash: a.codeHash, storage_usage: 1000 } : null;
+        return a ? { amount: a.amount.toString(), locked: '0', code_hash: a.codeHash, storage_usage: a.storageUsage ?? 1000 } : null;
       },
+      codeSize: async (id: string): Promise<number | null> => this.accounts.get(id)?.codeBytes ?? null,
+      blockTimeMs: async (): Promise<number> => this.blockTime ?? this.now,
       accessKeys: async (id: string) => this.keysOf(id).map((k) => structuredClone(k)),
       view: (async (account: string, method: string, args: Record<string, unknown> = {}) => this.view(account, method, args)) as <T>(account: string, method: string, args?: unknown) => Promise<T>,
       sendTx: async (signer: TxSigner, receiver: string, actions: Action[]) => this.send(signer, receiver, actions),
@@ -341,7 +351,12 @@ export class SimChain {
         if (codeHashOf(raw) !== pending.code_hash) throw new Error("Smart contract panicked: Code doesn't match the proposed hash");
         g().pending_upgrade = null;
         // Deploy + migrate are one receipt: a failing migrate keeps the old code (the execute receipt still commits).
-        if (!this.failMigrate) this.accounts.get(this.signer)!.codeHash = pending.code_hash;
+        if (!this.failMigrate) {
+          const acct = this.accounts.get(this.signer)!;
+          acct.codeHash = pending.code_hash;
+          acct.codeBytes = raw.length;
+          if (this.stateVersionAfterUpgrade !== null) g().state_version = this.stateVersionAfterUpgrade;
+        }
         return null;
       }
       case 'propose_owner':

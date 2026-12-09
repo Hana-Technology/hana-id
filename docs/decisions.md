@@ -29715,6 +29715,11 @@ From `next` @ `9abc0486`; not merged, not deployed.
 ## sandbox-dev's second NEAR provider: dRPC instead of NEAR's public endpoint (branch `fix/sandbox-dev-drpc-fallback`), 2026-12-08
 
 From `next` @ `56e9aed2`; not merged, not deployed.
+- 2026-12-09, **the Tech Lead approved phase 3's wording and screens** ("you allow preview: OK") as built at
+  `9ac8231e`, and, asked separately, the change of the live exact card from "through Permit2" to "through a shared
+  permission service (Permit2)" ("yes"). PR 270 merges into `next` with the preview still switched off in every env
+  manifest. Still owed before any switch-on: a person runs the probe against the real providers and pins Permit2's
+  code hash per chain (operations.md). Address impact: none.
 
 ### D977. sandbox-dev's `rpcFallback` is dRPC (`near-testnet.drpc.org`), and the API's fallbacks are dRPC then `rpc.testnet.near.org`: every two-provider read waited 3.2 to 3.7 s on the old one; a member's sign-in paid it every time
 - Date 2026-12-08 · Status: **the Tech Lead chose this, 2026-12-08** ("yes if you recommend this", to "Swap

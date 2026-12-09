@@ -18,6 +18,7 @@ the contract accepts a passkey proof where a session is opened, records the pass
 moves to layout v6 with the 7-day cap. **Not built, and waiting for the Tech Lead:** links with a passkey party, the
 sign-up backup and removing a passkey ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)).)*
 Last verified against code:
+2026-12-09 (branch `feat/passkey-contract-p3`, after the re-check of PR 292, not merged, not deployed: an address refusal is settled by a second look at the contract's list; `set_passkey_origins` takes `expected`);
 2026-12-09 (branch `feat/passkey-contract-p3`, after the security review of PR 292, not merged, not deployed: the six questions with the builder's and the reviewer's view; a direct caller pays for the session's bytes; the stop list is 33 texts; the staff command for the address list; "Removing a lost or copied passkey" notes that open sessions of a removed passkey can last up to 7 days for a direct caller);
 2026-12-09 (branch `feat/passkey-contract-p3`, merged with `next` @ `188bd677`, not merged, not deployed: "Notes
 from the build of piece 3" with the checklist's thirteen points answered and what is left; the measured gas, storage
@@ -1074,12 +1075,15 @@ the views; the gas, storage and size figures.
   two refusals that depend on the contract's address list, "The client data names a web address that is not
   allowed" and "The authenticator data names another passkey domain", stay out too, since the API's read of that
   list is cached for up to 60 s and an owner's removal of an address must not block or stop anyone. 33 texts. Such
-  a refusal still makes the API read the list again.)*
+  a refusal still makes the API read the list again. After the re-check of PR 292: that second look decides. The
+  pair still in force on two providers, read at or after the refusal's block, is a mismatch and counted; any doubt
+  is an uncounted `passkey_verifier_mismatch` event with a reason. D1003 has the rule.)*
 - **The address list is changed through a staff command**, `admin <env> passkey:origins` (after the security
   review of PR 292): `set_passkey_origins` replaces the whole list, a pair left out stops at once and adding it
   back waits the governance delay, so the command reads the list on chain and drops nothing that a `--remove` does
-  not name. The contract method keeps its shape (D1001 records separate add and remove methods as the alternative
-  considered).
+  not name. The contract method stays one replacing call (D1001 records separate add and remove methods as the
+  alternative considered); after the re-check of PR 292 it also takes `expected`, the list its caller read, and
+  refuses if the list on chain is another one when it runs (D1001 item 14).
 
 **Not built, and why: questions for the Tech Lead.** The task for piece 3 said to stop and ask wherever this spec
 is silent or contradicts itself on something that affects security or the stored layout. It does here:
@@ -1129,7 +1133,8 @@ New owner-set configuration: a short list of pairs `(rp_id, origin)`, at most 4.
 | staging (testnet) | `passport-staging.hanawallet.io` | `https://passport-staging.hanawallet.io` |
 | production | a domain of its own, its name not yet chosen (D964 item 7; decision 14, D966) | the production auth origin |
 
-- **Who changes it:** the owner (the council) only, `set_passkey_origins(pairs)`. No upgrade is needed, which is what
+- **Who changes it:** the owner (the council) only, `set_passkey_origins(pairs, expected)` (`expected`: the list
+  as the caller read it; a call that runs after the list changed is refused, D1001 item 14). No upgrade is needed, which is what
   lets production's domain stay undecided while the code is audited.
 - **An addition waits `governance_delay_ms`** (72 hours planned on mainnet), public, with an event, as an exit client
   does (D482). A new address for an existing domain widens who can ask existing passkeys to sign, which is close to

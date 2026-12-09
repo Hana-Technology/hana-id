@@ -721,7 +721,8 @@ relayed arguments are the same, with the proof's text as `jwt`, unchanged.
   address the owner has just dropped can pass here and be refused there. Such a refusal drops the cached read and
   is settled by **a second look at the list** (`passkeyAddressVerdict` in `src/passkey/chain.ts`), made before the
   address's open-relay slot is given back: it is a mismatch, counted like the 33, only when the API had accepted
-  the pair from the list in force (not as an addition just come due), the first two RPC providers each answer
+  the pair from the list in force (not as an addition just come due; said by the verifier of the one read it judged
+  the proof against, `pairInForce`, never of the shared cache later), the first two RPC providers each answer
   `get_passkey_config` from a block at or after the one the refusal ran in (the outcome's receipt `block_hash`;
   blocks compared by their own times), the two answers are the same, and the pair is in force in both. Anything
   else writes a `passkey_verifier_mismatch` event whose detail says `counted: false` and a `reason`

@@ -33423,6 +33423,12 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
     verdict and only then settles the address's open-relay slot, so a confirmed address mismatch keeps the slot as
     every other mismatch does, and side-by-side refused proofs from one address can't outrun the 3-an-hour rule
     through this path. A doubt gives the slot back.
+  - *"Accepted from the list in force" is said by the verifier of its own read* (same review, third point):
+    `verifyPasskeyLogin` returns `pairInForce` from the one read it judged the proof against
+    (`passkeyOriginsRead`, both lists copied from one cached answer at one moment). The first version asked the
+    shared cache again after the verification; another request, or a refusal dropping the cache, could change
+    what that saw, and a mismatch could be missed or a matter of time counted. The shared cache is never asked
+    for this.
   - *An env with one RPC provider never counts an address refusal* (`address_list_one_provider`): one node's word
     is not taken. sandbox-dev has fallbacks; a mainnet env must (mainnet-readiness 4.28).
   - *No new event kind*: `security_events.kind` has a CHECK constraint, so a new kind is a table-rebuild
@@ -33431,7 +33437,7 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
     name is the log line's.
   - Tests (`passkey-login.test.ts`): counted when in force on both; the owner's removal; waiting again; newly in
     force; each doubt, four times from one address without a block or a stop; a read at exactly the refusal's
-    block; six at once from one address; the slots held while the second look is still being read; a doubt giving
+    block; the cache dropped or replaced while the relay is in flight (both ways round); six at once from one address; the slots held while the second look is still being read; a doubt giving
     the slots back.
 - Address impact: none.
 

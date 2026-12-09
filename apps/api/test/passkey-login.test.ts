@@ -10,7 +10,7 @@ import { hex } from '../src/bytes.ts';
 import { ipKey, limiter } from '../src/handlers.ts';
 import { clearPanicCache } from '../src/panic-cache.ts';
 import { RateLimiter } from '../src/rate-limiter.ts';
-import { PASSKEY_ORIGIN_MARGIN_MS, PasskeyViewError, forgetPasskeyConfig, parsePasskeyConfig, parsePasskeyRecord } from '../src/passkey/chain.ts';
+import { PASSKEY_ORIGIN_MARGIN_MS, PasskeyViewError, forgetPasskeyConfig, parsePasskeyConfig, parsePasskeyRecord, passkeyOrigins } from '../src/passkey/chain.ts';
 import { PASSKEY_REFUSAL_TEXTS } from '../src/passkey/verifier-panics.ts';
 import { PASSKEY_AUTO_STOP_MS, PASSKEY_FIRST_TIME, PASSKEY_MISMATCH, PASSKEY_OPEN, PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN_IP_LEASE, PASSKEY_OPEN_LEASE_MS, PASSKEY_RELAY_DEADLINE_MS, PASSKEY_STATE_REFUSALS, PASSKEY_TIME_REFUSALS, PASSKEY_UNCOUNTED_REFUSALS, PASSKEY_VERIFIER_PANICS, isListedPasskeyRefusal, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyFirstLimiterKey, passkeyOpenLimiterKey, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, reservePasskeyRelay, settledPasskeyRelay } from '../src/passkey/limits.ts';
 import { env as startupEnv } from 'cloudflare:workers';
@@ -799,6 +799,57 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     await noStop(app.id);
     forgetPasskeyConfig();
     expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip, bindings: TWO })).status).toBe(200);
+  });
+
+  it('whether the pair was in force is said of the read the proof was judged against, not of the shared cache later: the cache dropped or replaced while the relay is in flight changes neither verdict', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    const [rp_id, origin] = near.passkeyOrigins[0]!;
+    // Judged against a read that held the pair IN FORCE. While the relay is in flight the cached read is dropped
+    // (another request's refusal does that): asked then, the cache would say nothing and a real mismatch would be
+    // missed. The contract refuses; both providers still hold the pair in force: counted.
+    near.refuseWith = PASSKEY_STATE_REFUSALS[0]!;
+    near.onSendTx = () => {
+      forgetPasskeyConfig();
+      return undefined;
+    };
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(422);
+    expect(await reasons(app.id)).toEqual([undefined]);
+    // And replaced by a read that shows the pair only waiting: still counted, on the same grounds (the second
+    // look, not the cache, says what the contract holds: here the pair in force on both providers).
+    near.onSendTx = undefined;
+    let reads = 0;
+    const view = near.views.get_passkey_config!;
+    near.views.get_passkey_config = (args) => (reads++ === 1 ? { origins: [], pending_origins: [{ rp_id, origin, effective_at_ms: Date.now() - 120_000 }] } : view(args));
+    near.onSendTx = async () => {
+      forgetPasskeyConfig();
+      // Another request's read fills the shared cache with a list in which the pair is a waiting addition come due.
+      expect(await passkeyOrigins(TWO as unknown as typeof env, Date.now())).toEqual([{ rpId: rp_id, origin }]);
+      return undefined;
+    };
+    forgetPasskeyConfig();
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(422);
+    expect(reads).toBe(4);
+    expect(await reasons(app.id)).toEqual([undefined, undefined]);
+
+    // The other way round: judged against a read in which the pair was a waiting addition come due. While the
+    // relay is in flight the cache is replaced by a read that holds the pair in force, and the second look shows
+    // it in force on both providers. Asked of the cache then, this would be counted; it is a matter of time.
+    reads = 0;
+    near.views.get_passkey_config = (args) => (reads++ === 0 ? { origins: [], pending_origins: [{ rp_id, origin, effective_at_ms: Date.now() - 120_000 }] } : view(args));
+    near.onSendTx = async () => {
+      forgetPasskeyConfig();
+      expect(await passkeyOrigins(TWO as unknown as typeof env, Date.now())).toEqual([{ rpId: rp_id, origin }]);
+      return undefined;
+    };
+    forgetPasskeyConfig();
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(422);
+    // (No second look is needed for that: two reads, the proof's and the other request's.)
+    expect(reads).toBe(2);
+    expect(await reasons(app.id)).toEqual([undefined, undefined, 'address_newly_in_force']);
+    near.onSendTx = undefined;
+    near.views.get_passkey_config = view;
   });
 
   it('a read at exactly the refusal’s block counts as at or after it: the pair in force there on both providers is a mismatch', async () => {

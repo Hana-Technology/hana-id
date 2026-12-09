@@ -21,7 +21,7 @@ import { type LoginToken, verifyLoginToken } from './login-token.ts';
 import { log } from './log.ts';
 import { signerPanic } from './panics.ts';
 import { type FirstTimeHit, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS, recordPasskeyAddressRefusal, type RelaySlot, hitPasskeyFirstTime, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
-import { type AddressVerdict, forgetPasskeyConfig, passkeyAddressVerdict, passkeyPairCachedInForce } from './passkey/chain.ts';
+import { type AddressVerdict, forgetPasskeyConfig, passkeyAddressVerdict } from './passkey/chain.ts';
 import { passkeyRequestKey, passkeysOn, verifyPasskeyLogin } from './passkey/verify.ts';
 import { recalledPanic, rememberPanic, requestKey } from './panic-cache.ts';
 import { sessionStanding } from './session-standing.ts';
@@ -196,9 +196,10 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     const proved = await timed(ctx, 'tokenCheck', verifyPasskeyLogin(env, req.jwt, now, { scopeId: app.scope_id, nonce: await sha256(sessionNoncePreimage(session)) }));
     if (!proved.ok) return loginTokenRefusal(ctx, proved);
     passkey = proved.proof;
-    // Whether the pair was accepted from the list in force (not as an addition whose time had just come): asked now,
-    // while the read the proof was judged against is still this isolate's (an address refusal is settled on it below).
-    pairWasInForce = passkeyPairCachedInForce({ rpId: passkey.rpId, origin: passkey.origin }, now);
+    // Whether the pair was accepted from the list in force (not as an addition whose time had just come), as the
+    // verifier says of the one read it judged the proof against. Never asked of the shared cache here: other
+    // requests replace and drop that while this one waits (an address refusal is settled on this below).
+    pairWasInForce = proved.pairInForce;
     token = proved.token;
   } else {
     const verified = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { appId: app.id, exec }));

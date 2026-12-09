@@ -37,7 +37,7 @@ export interface SettingsRow {
   instant_signin?: number | null;
   /** D990, migration 0043: the env's early-close switch (NULL: absent, which is on). */
   early_close?: number | null;
-  /** D995, migration 0044: the env's switch for sign-in step 4 (NULL: absent, which is on). */
+  /** D995, migration 0045: the env's switch for sign-in step 4 (NULL: absent, which is on). */
   late_match?: number | null;
 }
 

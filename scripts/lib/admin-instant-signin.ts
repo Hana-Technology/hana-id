@@ -117,7 +117,7 @@ export function parseOnOff(v: string | undefined, flag: string): boolean {
 export const STATUS_SQL = "SELECT name, value, changed_at, changed_by FROM env_settings WHERE name IN ('instant_signin', 'member_pin_rule', 'early_close', 'late_match')";
 /** Whether migration 0043 is applied: `env_settings` allows `early_close` (D990). */
 export const EARLY_CLOSE_SCHEMA_SQL = "SELECT COUNT(*) AS n FROM sqlite_schema WHERE type = 'table' AND name = 'env_settings' AND sql LIKE '%early_close%'";
-/** Whether migration 0044 is applied: `env_settings` allows `late_match` (D995). */
+/** Whether migration 0045 is applied: `env_settings` allows `late_match` (D995). */
 export const LATE_MATCH_SCHEMA_SQL = "SELECT COUNT(*) AS n FROM sqlite_schema WHERE type = 'table' AND name = 'env_settings' AND sql LIKE '%late_match%'";
 export const AUDIT_SQL = 'SELECT at, name, value, actor, reason FROM env_setting_changes ORDER BY seq DESC LIMIT 5';
 export const DISPUTED_SQL = "SELECT COUNT(*) AS n FROM wallet_fingerprints WHERE state = 'disputed'";
@@ -773,7 +773,7 @@ export const LATE_MATCH_REACH =
  * D995 (the Tech Lead's "Staff switch for 3"): `late-match:on|off --reason "<why>" [--yes]`, the env's switch for
  * sign-in step 4: a returning Google user's sign-in goes ahead without waiting for the email match when both NEAR
  * providers say the account has its own opened wallet (the match then runs in the background). ON by default (no
- * row); staff turn it off, and on again, with an audit line each, without a deploy. Needs migration 0044 (before it
+ * row); staff turn it off, and on again, with an audit line each, without a deploy. Needs migration 0045 (before it
  * `env_settings` refuses the name). A dry run without --yes. Returns whether it wrote. A sign-in reads it when
  * Google's token arrives and again when the providers have answered (its decision), from the vault's newest GET
  * /v1/app answer: a page loaded after the change has it; an open page re-reads at the start of each sign-in when its
@@ -784,7 +784,7 @@ export const LATE_MATCH_REACH =
 export async function lateMatchSet(m: Pick<Manifest, 'name'>, on: boolean, opts: { reason: string; yes: boolean; where: string }, deps: Pick<InstantSigninDeps, 'd1' | 'now' | 'log' | 'actor' | 'newRequestId'>): Promise<boolean> {
   const switches = readSwitches(deps);
   if (!switches) throw new Error(NO_MIGRATION);
-  if (Number(deps.d1(LATE_MATCH_SCHEMA_SQL)[0]?.n ?? 0) === 0) throw new CliError("This env's D1 doesn't allow the late-match switch yet: apply migration 0044 first (pnpm deploy:migrate, docs/operations.md \"Sign-in step 4: the email match in the background\")");
+  if (Number(deps.d1(LATE_MATCH_SCHEMA_SQL)[0]?.n ?? 0) === 0) throw new CliError("This env's D1 doesn't allow the late-match switch yet: apply migration 0045 first (pnpm deploy:migrate, docs/operations.md \"Sign-in step 4: the email match in the background\")");
   const current = switches.get('late_match')?.value !== 0;
   if (current === on) {
     deps.log(`sign-in without waiting for the email match in ${m.name}: already ${on ? 'on' : 'off'}, nothing written`);

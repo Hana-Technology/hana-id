@@ -1,7 +1,8 @@
 -- D995, the Tech Lead's call of 2026-12-09 ("Staff switch for 3"): sign-in step 4 (a returning Google user's sign-in
 -- goes ahead without waiting for the email match when both NEAR providers say the account has its own opened wallet;
 -- the match still runs in the background) gets its own switch per environment, ON by default, that staff turn off
--- without a deploy (`admin <env> late-match:off`, with an audit line). Numbered 0044: 0043 is the early close's.
+-- without a deploy (`admin <env> late-match:off`, with an audit line). Numbered 0045: 0043 is the early close's and 0044 the
+-- record of revoked shares (D996), which touches neither table here.
 --
 -- `env_settings` and `env_setting_changes` (0040, rebuilt by 0043) allow only named settings through a CHECK
 -- constraint: both are rebuilt with `late_match` allowed, every row kept. Like `early_close`, `late_match` is ON when

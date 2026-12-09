@@ -1,4 +1,4 @@
-// Migration 0044 (D995, the Tech Lead's "Staff switch for 3"): `env_settings` and `env_setting_changes` allow
+// Migration 0045 (D995, the Tech Lead's "Staff switch for 3"): `env_settings` and `env_setting_changes` allow
 // `late_match`. Applied to a database holding the earlier switches (the early close's included) and audit lines: every
 // row kept exactly; the new name is accepted in both tables and every other name still refused; the audit stays
 // append-only; the only schema change is the two tables' CHECKs; applying the migrations again changes nothing.
@@ -7,7 +7,7 @@ import { env } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 const db = env.FRESH_DB;
-const FILE = '0044_late_match_switch.sql';
+const FILE = '0045_late_match_switch.sql';
 type Obj = { type: string; name: string; sql: string | null };
 const schema = async (): Promise<Map<string, Obj>> =>
   new Map((await db.prepare("SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' ORDER BY name").all<Obj>()).results.map((r) => [r.name, r]));
@@ -51,7 +51,7 @@ beforeAll(async () => {
   await applyD1Migrations(db, migrations.slice(0, at + 1));
 });
 
-describe('migration 0044_late_match_switch', () => {
+describe('migration 0045_late_match_switch', () => {
   it('keeps every switch and audit line exactly; the only schema change is the two tables’ allowed names', async () => {
     expect((await db.prepare('SELECT name, value, changed_at, changed_by FROM env_settings ORDER BY name').all()).results).toEqual(SETTINGS);
     expect((await db.prepare('SELECT seq, at, name, value, actor, reason, request_id FROM env_setting_changes ORDER BY seq').all()).results).toEqual(CHANGES);

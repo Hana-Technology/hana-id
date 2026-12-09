@@ -75,7 +75,7 @@ describe('migration 0043_early_close_switch', () => {
 
   it('applying the migrations again changes nothing', async () => {
     const s = await schema();
-    // Up to this file again: a later migration (0044 rebuilds the two tables once more) is not this test's subject.
+    // Up to this file again: a later migration (0045 rebuilds the two tables once more) is not this test's subject.
     await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(s);
   });

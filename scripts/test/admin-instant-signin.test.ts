@@ -873,9 +873,9 @@ describe('late-match:on|off', () => {
     expect(value('late_match')).toBe(0);
   });
 
-  it('before migration 0044: refused with what to do, nothing written (the early close still works there)', async () => {
-    db = newHotDb({ before: '0044' });
-    await expect(lateMatchSet(M, false, { ...O, reason: 'r', yes: true }, deps())).rejects.toThrow(/apply migration 0044 first/u);
+  it('before migration 0045: refused with what to do, nothing written (the early close still works there)', async () => {
+    db = newHotDb({ before: '0045' });
+    await expect(lateMatchSet(M, false, { ...O, reason: 'r', yes: true }, deps())).rejects.toThrow(/apply migration 0045 first/u);
     expect(audit()).toEqual([]);
     expect(await earlyCloseSet(M, false, { ...O, reason: 'r', yes: true }, deps())).toBe(true);
   });

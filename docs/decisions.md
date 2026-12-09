@@ -28905,6 +28905,21 @@ From `next` @ `9abc0486`; not merged, not deployed.
 - 2026-12-08: migration 0039 and this API are **on sandbox-dev** (`develop` @ `11f0c820`), with the switch still off
   (`PASSKEYS` set nowhere): `passkey_seen` and `passkey_relay_stops` exist and are empty, and `security_events`' CHECK
   lists `passkey_first_time_high` and `passkey_verifier_mismatch` (`operations.md` "What sandbox-dev runs").
+- 2026-12-09 (branch `feat/passkey-p5-next`, not merged, not deployed; piece 5's second part): **the staff commands
+  for a stop are built**, the scope's "a staff command that clears a stop": `passkey:stop:list`, `passkey:stop:set
+  --app <app> [--yes]` and `passkey:stop:clear --app <app> [--yes]` in the admin CLI (`scripts/lib/admin-passkey.ts`,
+  `scripts/test/admin-passkey.test.ts`; `operations.md` "Passkey brakes"; the playbook `passkey-verifier-mismatch`
+  steps 3 and 4 name them). They run the three statements `operations.md` gave, and no other write. The build's
+  choices, each the conservative one: the app is looked up first and a deleted app refused; a write is a dry run
+  until `--yes`; a person's stop already in force is not written again (its first time stays); `set` puts a
+  person's stop in place of an automatic one, live or ended (the reverse of the API's rule, which never lets an
+  automatic stop replace a person's); `clear` deletes only the row it read (the app, its time and its end in the
+  statement), so a stop written in between stays and the command says nothing was cleared; "in force" is the API's
+  own test, and a test reads the API's statement from `limits.ts` to hold the two equal. **Not chosen here, asked
+  of the Tech Lead:** whether a staff stop and its clear write a row in `app_changes` (which the partner's console
+  shows, in words that would be new) with a `--reason`. They write none today, as the hand-typed statement wrote
+  none; recommended: yes, before the switch goes on in an env partners use (`passkey-spec.md` "Before the switch
+  goes on" line 4). What is still left of piece 5, and what each item waits for, is in the spec's build plan.
 - Address impact: **none.** The identity rule, the challenge forms and the proof's bytes are the core module's,
   unchanged (the vectors file's hash is as it was); nothing here derives a path or a key.
 
@@ -32661,6 +32676,21 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
      into hana-signer's `target/`, and the contract's differential test, named in full with `--exact`, reads them.
      About 70 seconds on a busy machine (30 to write, 40 to compare). A test in `scripts/test/verify.test.ts` fails
      if the Rust test is renamed, since `cargo test <name> -- --exact` passes having run nothing.
+- 2026-12-09 (branch `feat/passkey-p5-next`, not merged; piece 5's second part): **"To confirm" 27 is done.** The
+  TypeScript verifier counts the proof text's 4,096 limit in UTF-8 bytes (`passkeyProofBytes` in
+  `packages/core/src/passkey/proof.ts`), as the contract's `proof_bytes` does, and before every other check. The
+  third place where the two verifiers named a different fault is gone. The constant is renamed
+  `PASSKEY_PROOF_MAX_BYTES` (was `…_MAX_CHARS`; only a test used it). A text over the limit in UTF-16 units is over
+  it in bytes, so it is refused without being encoded; a lone surrogate counts as the 3 bytes it would be sent as.
+  The shared vectors are unchanged. The corpus was written again **under the same seed**: the rule beside
+  `DIFF_SEED` moves the seed when the generator changes, and here only the verifier did, so the inputs are byte for
+  byte the same and 4 verdicts changed (`text_base64` → `text_too_long`); the rule's text now says so. The API's
+  outer check of a proof's shape (`isPasskeyProofShape` in `apps/api/src/validate.ts`) needed no change: its
+  pattern admits only ASCII, where characters are bytes. **Left for piece 3**, because this part did not touch the
+  contract's tree: `differential.rs` still has the arm that let the old difference pass (`TextTooLong` against
+  `text_base64`); no input reaches it now, and it should be deleted so that a return of the difference fails the
+  contract's test as well as the TypeScript corpus test, which already fails on it. **Address impact: none** (a
+  refusal's name for a text that both sides refuse; no accepted proof, path or key changes).
 - **ADDRESS IMPACT: NONE.** No existing function of the contract is changed (the only edits to existing contract
   files are one `mod` line in `lib.rs` and one in `tests.rs`); nothing calls the new module (a unit test fails if
   any file names it); the built wasm holds nothing of the module (three builds at one path with `cargo near build

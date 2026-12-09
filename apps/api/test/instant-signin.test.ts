@@ -985,6 +985,96 @@ describe('POST /v1/wallets/lookup: 5b and the budgets, partly side by side, each
   });
 });
 
+// ---- the lookup's warm reads (D979's rule, as /v1/login; D982, 2026-12-09) ----
+
+describe('POST /v1/wallets/lookup: the two request-independent views are warmed beside the token check, never earlier than /v1/login warms them', () => {
+  const methods = (s: Pick<Setup, 'near'>) => s.near.viewCalls.map((v) => v.method);
+  const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/=+$/u, '').replace(/\+/gu, '-').replace(/\//gu, '_');
+  /** A JWT-shaped token (nothing about it valid): `header` and `payload` as given, a junk signature. */
+  const fakeJwt = (header: Record<string, unknown>, payload: Record<string, unknown>) => `${b64(header)}.${b64(payload)}.c2lnbmF0dXJl`;
+
+  beforeEach(() => {
+    clearViewCaches();
+  });
+
+  it('a lookup with a bad session signature still warms `get_config` and `get_issuer` (they start before the signature is checked), but reads nothing that takes request input', async () => {
+    const s = await setup();
+    const res = await lookup(s, await lookupBody(s, { mutate: (b) => (b.signature = Array(64).fill(0)) }));
+    expect(res.status).toBe(401);
+    expect(methods(s).sort()).toEqual(['get_config', 'get_issuer']);
+  });
+
+  it('a passing lookup reads the two warm views first, then 5b’s request-dependent read, each once, and answers as before', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+    const m = methods(s);
+    expect(m.slice(0, 2).sort()).toEqual(['get_config', 'get_issuer']);
+    expect(m.filter((x) => x === 'get_config')).toHaveLength(1);
+    expect(m.filter((x) => x === 'get_issuer')).toHaveLength(1);
+    expect(m.indexOf('scope_for_client')).toBeGreaterThan(1);
+  });
+
+  it('bounded by the 60 s cache: lookups one after another (refused or not) read each view once per instance', async () => {
+    const s = await setup();
+    for (let i = 0; i < 3; i++) expect((await lookup(s, await lookupBody(s, { mutate: (b) => (b.signature = Array(64).fill(0)) }))).status).toBe(401);
+    await Promise.all([0, 1, 2].map(async () => lookup(s, await lookupBody(s, { mutate: (b) => (b.signature = Array(64).fill(0)) }))));
+    expect(methods(s).sort()).toEqual(['get_config', 'get_issuer']);
+  });
+
+  it('nothing is read before what /v1/login asks first, nor with the switch off or a stale request: the vault gate, the body’s shape, `issuedAtMs`, the switch', async () => {
+    const s = await setup();
+    // The vault gate: another origin; an unknown key.
+    expect((await lookup(s, await lookupBody(s), vaultHeaders(s.app, 'https://wallet.example.com', 'https://wallet.example.com'))).status).toBe(403);
+    expect((await lookup(s, await lookupBody(s), { ...vaultHeaders(s.app), 'x-hana-key': 'pk_test_unknownunknownunknownunknownun' })).status).toBe(401);
+    // The body's shape; a stale lookup.
+    expect((await lookup(s, await lookupBody(s, { mutate: (b) => (b.path = 'x') }))).status).toBe(400);
+    expect((await lookup(s, await lookupBody(s, { issuedAtMs: Date.now() - 6 * 60_000 }))).status).toBe(400);
+    expect(methods(s)).toEqual([]);
+    // The switch off (env-wide).
+    const off = await setup({ off: true });
+    await setSwitch('instant_signin', false);
+    expect(await json(await lookup(off, await lookupBody(off)))).toEqual({ known: false });
+    expect(methods(off)).toEqual([]);
+  });
+
+  it('only for a token that looks like a JWT naming a key; `get_issuer` only for Google’s unverified `iss`', async () => {
+    const s = await setup();
+    const withJwt = (jwt: string) => lookupBody(s, { mutate: (b) => (b.jwt = jwt) });
+    // No `kid` in the header: nothing warmed.
+    expect((await lookup(s, await withJwt(fakeJwt({ alg: 'RS256' }, { iss: GOOGLE_ISS })))).status).toBeGreaterThanOrEqual(400);
+    // Not a JWT at all (the `{…}` form): nothing warmed.
+    expect((await lookup(s, await withJwt('{"not":"a jwt"}'))).status).toBeGreaterThanOrEqual(400);
+    expect(methods(s)).toEqual([]);
+    // A key named, an issuer that isn't Google's: `get_config` only.
+    expect((await lookup(s, await withJwt(fakeJwt({ alg: 'RS256', kid: 'k1' }, { iss: 'https://issuer.example' })))).status).toBeGreaterThanOrEqual(400);
+    expect(methods(s)).toEqual(['get_config']);
+  });
+
+  it('a warm read that fails changes nothing: the refused request answers as before, the next lookup reads afresh and is judged in 5b as before', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const config = s.near.views.get_config!;
+    s.near.views.get_config = () => {
+      throw new Error('node down');
+    };
+    expect((await lookup(s, await lookupBody(s, { mutate: (b) => (b.signature = Array(64).fill(0)) }))).status).toBe(401);
+    s.near.views.get_config = config;
+    // Nothing cached from the failure: the next lookup reads get_config again, and 5b judges it.
+    expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+    expect(methods(s).filter((m) => m === 'get_config')).toHaveLength(2);
+    // A paused chain read by the warm read is still 5b's "no".
+    clearViewCaches();
+    s.near.paused = true;
+    try {
+      expect(await json(await lookup(s, await lookupBody(s)))).toEqual({ known: false });
+    } finally {
+      s.near.paused = false;
+      clearViewCaches();
+    }
+  });
+});
+
 // ---- the confirm route ----
 
 interface ConfirmCase {

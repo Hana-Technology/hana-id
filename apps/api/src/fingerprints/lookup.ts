@@ -13,7 +13,8 @@
 //      NOT the app's vault quota, nor any limit /v1/login uses;
 //   2. the body's shape, key index 0, `issuedAtMs` within 5 minutes; with the env's switch off every lookup answers
 //      `{known: false}` here, at once (decision 17);
-//   3. the token (`verifyLoginToken`, as /v1/login: signature, issuer, expiry, the claim allow-list);
+//   3. the token (`verifyLoginToken`, as /v1/login: signature, issuer, expiry, the claim allow-list); beside it, as
+//      /v1/login does (D979), the two request-independent views 5b reads (`get_config`, `get_issuer`) are warmed;
 //   4. its nonce equals the session nonce of these session parameters (the token is bound to this session key);
 //   5. the session key's signature over core `walletLookupMessage` (only the vault that made this session key can sign);
 //   then every "no" is the same `{known: false}`, with no reason:
@@ -64,7 +65,8 @@ import { sessionStanding } from '../session-standing.ts';
 import { type Settled, settle } from '../settle.ts';
 import { MAX_USES, isToken } from '../validate.ts';
 import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
-import { cachedScopeForClient } from '../views.ts';
+import { jwtShape } from '../jwt-shape.ts';
+import { cachedScopeForClient, warmLoginViews } from '../views.ts';
 import { readInstantSignin } from './settings.ts';
 import { bytesOf, exactly, hexOf, hourOf, isObj, isTime, pathWallet, securityEvent, walletRows } from './store.ts';
 
@@ -285,6 +287,17 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   if (Math.abs(now - req.issuedAtMs) > WALLET_FINGERPRINT_MESSAGE_WINDOW_MS) return done(ctx, 400, { error: 'The lookup is too old or too new', code: 'stale_lookup', serverTimeMs: now });
   const settings = await readInstantSignin(env);
   if (!settings.on) return no(ctx, 'lookup_off');
+  // D979's warm reads, as /v1/login (D982, 2026-12-09): the two views 5b reads that take nothing from the request
+  // (`get_config`; Google's keys active on chain, `get_issuer("google")` only for a token whose unverified `iss` is
+  // Google's), started now so they run beside the token, nonce and signature checks. Only past everything /v1/login
+  // asks first (the vault gate with the app's key, the per-IP limit, the body's shape) and more (`issuedAtMs` fresh,
+  // the env's switch on), and only for a token that looks like a JWT naming a key. Each read starts only when this
+  // instance holds no unexpired answer (60 s) and none is in flight, and is handed to `waitUntil` (never throws, never
+  // an unhandled rejection). Their answers are judged where they always were, in 5b (`checkClientScope`, `chainGate`),
+  // which joins the read in flight or finds its answer. Every read that takes request input (the client's scope, the
+  // identity's path) still waits for the token and the signature.
+  const shape = jwtShape(req.jwt);
+  if (shape) warmLoginViews(env, exec, shape.google ? GOOGLE_PROVIDER : null);
   // 3.
   const verified = await verifyLoginToken(env, req.jwt, now, { appId: app.id, exec });
   if (!verified.ok) return loginTokenRefusal(ctx, verified);

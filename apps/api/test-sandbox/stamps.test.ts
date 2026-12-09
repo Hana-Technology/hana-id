@@ -16,6 +16,8 @@ import { ed25519 } from '@noble/curves/ed25519';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { decodeSignedDelegate, nearPublicKeyString, policyRefusal, verifyDelegateSignature } from '../src/near/delegate.ts';
 import { nearRelayVar, parseNearRelayConfig } from '../src/near/relay-config.ts';
+import { failedBlockHash } from '../src/near/outcome.ts';
+import { RELAY_WAIT_UNTIL } from '../src/near/rpc.ts';
 import { failedExecutor, failureText } from '../src/near/tx.ts';
 import { accessKeyNonce, assertSuccess, balanceOf, callerContractWasm, createAccount, failures, finalBlock, NEAR, relayTx, type Sandbox, sandboxBinary, send, signDelegate, type Signer, stampsWasm, startSandbox, TGAS, type User } from './sandbox.ts';
 
@@ -74,6 +76,16 @@ describe.skipIf(!bin || !wasm)('the stamps contract through the relay on near-sa
     const { out: fare } = await relay({ stamp: 'own_fare' });
     expect(failedExecutor(fare!)).toBe(stamps.accountId);
     expect(failureText(fare!)).toContain('ERR_NOT_OWN_FARE');
+    // A FAILED receipt's outcome names the block it ran in (`receipts_outcome[].block_hash`), on a real node, both in
+    // the broadcast's answer and in a later `tx` read at the relay's own wait level: the API settles a passkey address
+    // refusal against that block (passkey/chain.ts passkeyAddressVerdict; without it every such refusal would be
+    // `address_refusal_block_unknown`). The block can be read back by that hash, with its time.
+    const failedIn = failedBlockHash(fare!);
+    expect(failedIn).toMatch(/^[1-9A-HJ-NP-Za-km-z]{43,44}$/u);
+    expect(await sb.rpc.blockTime(failedIn!)).toBeGreaterThan(0);
+    const fareHash = (fare as { transaction?: { hash?: string } }).transaction?.hash;
+    expect(fareHash).toBeTruthy();
+    expect(failedBlockHash(await sb.rpc.txStatus(fareHash!, relayer.accountId, RELAY_WAIT_UNTIL))).toBe(failedIn);
 
     // signature: the vault's NEP-413 signer, verified by the contract on chain.
     const message = `Stamp my passport: ${u.accountId}`;

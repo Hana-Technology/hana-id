@@ -113,6 +113,14 @@ export type AddressVerdict =
   | 'address_refusal_block_unknown';
 
 /**
+ * The second look's timing (`passkeyAddressVerdict`). `retryWaitMs`: how long it waits before its one more read when
+ * a provider answered from a block before the refusal's (about one NEAR block). `deadlineMs`: the whole look ends by
+ * then, as `address_list_unreadable`. An object so that tests can shorten the wait; nothing else writes it.
+ */
+export const addressVerdictTiming = { retryWaitMs: 1_000, deadlineMs: 20_000 };
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
  * Settles a refusal about the proof's web address or passkey domain (limits.ts PASSKEY_STATE_REFUSALS). The cached
  * read is dropped first. It answers `in_force` only when ALL of this holds:
  *   - the API had accepted the pair from the list in force (`wasInForce`: verify.ts `pairInForce`, said of the very
@@ -125,25 +133,49 @@ export type AddressVerdict =
  * Then the contract refused, at that block or before, an address its own list held at that block or after, and the
  * owner can't have dropped and restored it in between (an addition waits the governance delay; an env whose delay is
  * zero is a developer's, and there a drop and a restore inside two blocks would be read as a mismatch).
- * Never throws.
+ * A provider that answered from an older block is asked once more after `addressVerdictTiming.retryWaitMs`; the whole
+ * look ends by `addressVerdictTiming.deadlineMs`. Never throws.
  */
-export async function passkeyAddressVerdict(env: Env, pair: PasskeyOrigin, refusedBlock: string | null | undefined, wasInForce: boolean): Promise<AddressVerdict> {
+export async function passkeyAddressVerdict(env: Env, pair: PasskeyOrigin, refusedBlock: string | null | undefined, wasInForce: boolean, wait: (ms: number) => Promise<void> = sleep): Promise<AddressVerdict> {
   forgetPasskeyConfig();
   if (!wasInForce) return 'address_newly_in_force';
   if (!refusedBlock) return 'address_refusal_block_unknown';
   const urls = rpcEndpoints(env).slice(0, 2);
   if (urls.length < 2) return 'address_list_one_provider';
-  let reads: { config: PasskeyConfig; time: number | null }[];
-  let refusedAt: number | null;
+  // The whole second look, its one retry included, ends by PASSKEY_VERDICT_DEADLINE_MS: the address's slot is held
+  // while it runs, and the slot's lease leaves 25 s for the settle (limits.ts PASSKEY_OPEN_LEASE_MS).
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<AddressVerdict>((resolve) => {
+    timer = setTimeout(() => resolve('address_list_unreadable'), addressVerdictTiming.deadlineMs);
+  });
   try {
-    [refusedAt, ...reads] = await Promise.all([
-      nearRpc(env).blockTime(refusedBlock),
-      ...urls.map(async (url) => {
+    return await Promise.race([deadline, secondLook(env, urls, pair, refusedBlock, wait)]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function secondLook(env: Env, urls: string[], pair: PasskeyOrigin, refusedBlock: string, wait: (ms: number) => Promise<void>): Promise<AddressVerdict> {
+  const readBoth = (): Promise<{ config: PasskeyConfig; time: number | null }[]> =>
+    Promise.all(
+      urls.map(async (url) => {
         const rpc = nearRpcEndpoint(url, { health: new RpcHealth(), viewTimeoutMs: VIEW_TIMEOUT_MS });
         const read = await rpc.viewInBlock<unknown>(env.SIGNER_ACCOUNT, 'get_passkey_config', {});
         return { config: parsePasskeyConfig(read.value), time: read.blockHash ? await rpc.blockTime(read.blockHash) : null };
       }),
-    ]) as [number | null, ...{ config: PasskeyConfig; time: number | null }[]];
+    );
+  let reads: { config: PasskeyConfig; time: number | null }[];
+  let refusedAt: number | null;
+  try {
+    [refusedAt, reads] = await Promise.all([nearRpc(env).blockTime(refusedBlock), readBoth()]);
+    // A provider answered from a block before the refusal's. A node a block behind (a fallback provider often is)
+    // would make this the answer every time, and every real difference about an address uncounted. So, for this
+    // one doubt only: wait about a second (a block) and read both once more. One retry, no more; still behind, the
+    // doubt stands.
+    if (refusedAt !== null && reads.every((r) => r.time !== null) && reads.some((r) => r.time! < refusedAt!)) {
+      await wait(addressVerdictTiming.retryWaitMs);
+      reads = await readBoth();
+    }
   } catch {
     return 'address_list_unreadable';
   }

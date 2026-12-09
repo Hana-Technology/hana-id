@@ -396,6 +396,10 @@ export class FakeBackend {
   /** D980: may answer later (a Promise), so a test can hold google-match and see what runs beside it. */
   googleMatch: ((body: Record<string, unknown>) => Record<string, unknown> | Response | Promise<Record<string, unknown> | Response>) | null = null;
   readonly matchCalls: Record<string, unknown>[] = [];
+  /** D994 (cut 9): every OPTIONS the vault sent the issuer (the warm-up), with how many google-match calls came before. */
+  readonly issuerWarms: { path: string; headers: Record<string, string>; hasBody: boolean; credentials: RequestCredentials | undefined; at: number }[] = [];
+  /** The warm-up fails as a network error. */
+  issuerWarmDown = false;
   /**
    * The email issuer's google-record (token_first, D270): the test's answer (default `{accepted: true}`), a Response, or
    * a promise that never settles (a hung issuer). Each request is recorded.
@@ -580,6 +584,12 @@ export class FakeBackend {
       this.jwksFetches.push(this.calls.length);
       if (this.jwksHold) await this.jwksHold;
       return json(this.jwksStatus, { keys: this.googleJwks });
+    }
+    // D994 (cut 9): the vault's warm-up, google-match's own preflight sent by hand: no body, answered before any handler.
+    if (url.origin === 'https://issuer.test' && init?.method === 'OPTIONS') {
+      this.issuerWarms.push({ path: url.pathname, headers, hasBody: init.body !== undefined && init.body !== null, credentials: init.credentials, at: this.matchCalls.length });
+      if (this.issuerWarmDown) throw new TypeError('Failed to fetch');
+      return new Response(null, { status: 204 });
     }
     if (url.origin === 'https://issuer.test' && url.pathname === '/v1/email/google-match') {
       const b = body as Record<string, unknown>;

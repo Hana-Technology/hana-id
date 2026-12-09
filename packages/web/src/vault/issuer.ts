@@ -118,7 +118,22 @@ export interface IssuerApi {
    * treat every failure as "not recorded".
    */
   googleRecord(r: RecordRequest, signal?: AbortSignal): Promise<{ sealedEmail: string | null }>;
+  /**
+   * D994 (cut 9): readies the next google-match while the user is at Google: one `OPTIONS` to google-match's own
+   * address. `OPTIONS` is not a method a browser sends across origins unasked, so on a browser that holds no
+   * preflight answer for this address the issuer sees two requests: the browser's own preflight, then this one. Both
+   * are answered before any handler runs (204, the CORS headers, no limit counted, nothing read). It does two things,
+   * both on purpose: the connection is open when the token arrives (DNS and TLS paid early), and the browser's
+   * preflight cache holds this address's answer (`access-control-max-age`, CORS_MAX_AGE_S at the issuer), which also
+   * allows the POST, so google-match goes out at once. A plain GET (the issuer's health line) would need no preflight
+   * but would do only the first. It sends no app key, no token and no body; the vault reads nothing of the answer and
+   * decides nothing from it; a failure changes nothing. Bounded by WARM_TIMEOUT_MS and the caller's signal.
+   */
+  warm?(signal?: AbortSignal): Promise<void>;
 }
+
+/** How long the warm-up request gets: it only opens a connection, and nothing waits for it. */
+export const WARM_TIMEOUT_MS = 5_000;
 
 export function issuerApi(issuerUrl: string, fetchFn: Fetch = (...args) => fetch(...args)): IssuerApi {
   const base = `${new URL(issuerUrl).origin}/v1/email`;
@@ -159,6 +174,13 @@ export function issuerApi(issuerUrl: string, fetchFn: Fetch = (...args) => fetch
       const body = await parseApiResponse(res);
       if (body.accepted !== true) throw bad();
       return { sealedEmail: isSealedEmailText(body.sealedEmail) ? body.sealedEmail : null };
+    },
+    async warm(signal) {
+      const timeout = AbortSignal.timeout(WARM_TIMEOUT_MS);
+      // The same address and fetch options as google-match's (no credentials): one connection, one preflight answer.
+      // The answer (204, no body) is left untouched: not read, and not cancelled either, which in some browsers ends
+      // the connection this request was sent to open.
+      await fetchFn(`${base}/google-match`, { method: 'OPTIONS', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     },
   };
 }

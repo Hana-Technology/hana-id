@@ -152,7 +152,9 @@ Login stages, in order:
 | `emailVerify` | `/login/email` | email login only: the issuer's `verify` round trip and encrypting the token, until the relay POST is sent |
 | `emailRelay` | vault | email login only, instead of `google`: what is left of hello → token, the relay's network legs (the page's POST upstream, the vault's read downstream) and any gap between the measured parts |
 | `google` | vault | Google login only: what is left of hello → token: the user at Google and Google's pages, **plus the relay's network legs** no single clock sees (the callback's CORS preflight and POST upstream, the vault's read response downstream, ≈ 1.5 API round trips) |
-| `callbackRedirect` | `/login/callback` | Google's redirect hops before the callback page was fetched (its navigation `fetchStart`) |
+| `firstLoad` | `/login/callback` | only when the sign-in asks Google twice (the access token first, D270): the load that brought Google's first answer, from its navigation's start to the page's script running (Google's redirect hops, the page's fetch, the script's load); carried to the next load in the sign-in's stored entry (D994) |
+| `firstPrep` | `/login/callback` | the same load: from the script running until the next request's entry is stored (Google's tokeninfo and the write to follow-up slot 1) |
+| `callbackRedirect` | `/login/callback` | Google's redirect hops before the callback page was fetched (its navigation `fetchStart`); when the sign-in asked Google twice, this is the second, silent request's whole trip |
 | `callbackFetch` | `/login/callback` | DNS, TLS, the auth page Worker and the HTML (`fetchStart` → `responseEnd`) |
 | `callbackBoot` | `/login/callback` | parsing and loading the callback script (`responseEnd` → script start) |
 | `callbackPrep` | `/login/callback` | taking the relay key and encrypting, until the relay POST is sent |
@@ -167,7 +169,9 @@ Login stages, in order:
 Login breakdown: `appRtt` / `appServer` (inside `app`: the `GET /v1/app` request it waited for, on the vault's clock,
 which may have started before the login / the API's own total) with `appServerGate` (D1 app + IP limiter),
 `appServerSettings` (the settings and login-methods rows) and `appServerChain` (`get_scope`, and `get_config` for a
-shared client, read side by side with the settings; D261), `scopeCheck` (the registry view itself, overlapped), `standing` and `matchLate` (D995, a Google
+shared client, read side by side with the settings; D261), `scopeCheck` (the registry view itself, overlapped), `accessRead` / `matchRtt` (inside
+`verify`, a Google sign-in in an app with email login that waited for google-match, D994: what was left of follow-up slot 1's read once the token
+was checked / the email issuer's google-match as the browser saw it, every attempt added up), `standing` and `matchLate` (D995, a Google
 sign-in of an app with email login: `standing`, inside `verify`, from asking both NEAR providers where the identity
 stands to the decision to go ahead or wait for google-match; `matchLate`, the background google-match of a sign-in that
 went ahead, start to answer, absent when it hadn't answered when the sign-in was reported), `chainPrep` (BLS key + signature, inside

@@ -43,6 +43,14 @@ export const LOGIN_TIMING_STAGES = [
   // user at Google and Google's pages, plus the relay's network legs, which no single clock sees (the callback's
   // CORS preflight and POST upstream, the vault's read response downstream: about 1.5 API round trips).
   'google',
+  // Callback page (/login/callback), the load that brought Google's first answer when the sign-in asks Google twice
+  // (token_first, D270: the access token first, then the ID token), on that load's own clock and carried to the next
+  // load in the sign-in's stored entry (D994): `firstLoad` from the navigation's start to the page's script running
+  // (Google's redirect hops, the auth page Worker's response, the script's load); `firstPrep` from there until the next
+  // request's entry is stored (Google's tokeninfo and the write to follow-up slot 1). A sign-in with one Google answer
+  // has neither. The marks in that page (`hana-signin:*`, auth/callback-page.ts) split `firstPrep` further.
+  'firstLoad',
+  'firstPrep',
   // Callback page (/login/callback), from its own navigation timing: Google's redirect hops before the callback is
   // fetched, the auth page Worker's response (DNS, TLS, the Worker, the HTML), parsing and loading the callback
   // script, then taking the relay key and encrypting Google's answer, up to the relay POST.
@@ -93,6 +101,13 @@ export const LOGIN_TIMING_DETAILS = [
   'appServerChain',
   /** The registry view of the app's scope (overlapped: started at `app`, waited for at `scopeWait`). */
   'scopeCheck',
+  /**
+   * Inside `verify`, a Google sign-in in an app with email login (D994): `accessRead` what was left of follow-up slot
+   * 1's read (the access token) once the ID token was checked; `matchRtt` the email issuer's google-match as the
+   * browser sees it (every attempt's round trip added up, without the waits between retries).
+   */
+  'accessRead',
+  'matchRtt',
   /**
    * D995 (sign-in step 4), a Google sign-in of an app with email login only. `standing`: inside `verify`, from asking
    * both NEAR providers where the identity stands to the decision (go ahead without waiting for google-match, or wait

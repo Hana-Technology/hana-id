@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-09 (instant sign-in, the window closing early, the card's saved addresses and the sign-in that no longer waits for the email check, with "ask for the token before your page leaves" under email sharing: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
+Last verified against code: 2026-12-09 (instant sign-in, the early close, saved addresses and no wait for the email check: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -2522,11 +2522,13 @@ account **different addresses**. Wallets made with test keys are disposable.
 time: `open`, `wait`, `app` (`GET /v1/app`), `keygen`, `popup`,
 `authCheck`, then the sign-in step, then `relayHeld`, `verify`, `scopeWait`, `chain`, `decrypt`, `finish`, `port`. The
 sign-in step depends on the method: `choose` when the popup showed its method chooser; for Google, `google`
-(the user and Google's pages, plus the relay's network legs) and `callbackRedirect`, `callbackFetch`, `callbackBoot`,
-`callbackPrep`; for email, `emailLoad` (the email screen's load), `emailEntry` (typing the address), `emailStart` (the
+(the user and Google's pages, plus the relay's network legs), `firstLoad` and `firstPrep` (when the sign-in asks
+Google twice: the window's page that took Google's first answer, its load and its work) and `callbackRedirect`,
+`callbackFetch`, `callbackBoot`, `callbackPrep`; for email, `emailLoad` (the email screen's load), `emailEntry` (typing the address), `emailStart` (the
 code request), `emailCode` (waiting for the mail and typing the code), `emailVerify` (checking the code) and
 `emailRelay` (the relay's network legs), and no `google`. Breakdown values that aren't added: `appRtt`, `appServer`,
-`appServerGate`, `appServerSettings`, `appServerChain` (inside `app`), `scopeCheck`, `standing`, `matchLate`,
+`appServerGate`, `appServerSettings`, `appServerChain` (inside `app`), `scopeCheck`, `accessRead`, `matchRtt` (inside
+`verify`, a Google sign-in in an app with email login that waited for the email check), `standing`, `matchLate`,
 `chainPrep`, `loginRtt`, `loginServer*`, `vault`.
 
 For a Google sign-in of an app with email sign-in, `verify` also holds a check with Journear's email service (about

@@ -589,6 +589,18 @@ describe('everyone else waits for google-match exactly as before', () => {
     }
   });
 
+  it('D994’s `accessRead` and `matchRtt` are the awaited match’s: a sign-in that waited reports both; one that went ahead reports neither (its match is `matchLate`)', { retry: 0 }, async () => {
+    for (const fresh of [false, true]) {
+      const b = browser({ fresh });
+      const t = await tab(b);
+      const { pending } = await startFollow(t);
+      const reply = await pending;
+      expect(reply.error, String(fresh)).toBeUndefined();
+      const { timings } = result(reply);
+      expect(['accessRead' in timings, 'matchRtt' in timings, 'standing' in timings], fresh ? 'waited' : 'ahead').toEqual([fresh, fresh, true]);
+    }
+  });
+
   it('N3: a provider that answers after the wait ended changes nothing for that sign-in (never switched mid-flight)', { retry: 0 }, async () => {
     const b = browser();
     // The second provider's read of the identity is held; the grace (kept on the test's clock) then runs out.

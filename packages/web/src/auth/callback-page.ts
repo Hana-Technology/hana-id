@@ -9,8 +9,8 @@
 //   without `prompt=none` when Google needs the user, after Hana's explainer, D264);
 // - token_first (D270; the entry says `tokenFirst`): the login's first answer is an access token for `openid email`.
 //   This page reads its client and `sub` from Google's tokeninfo (`accessTokenSub`; another client's token, or no
-//   answer, ends the login: never a request without the hint), relays it to slot 1 at once (so it is never stored
-//   across Google's page), then asks Google silently for the openid-only ID token of that `sub` with the login's nonce
+//   answer, ends the login: never a request without the hint) and, beside that call (D994), relays it to slot 1 (so
+//   it is never stored across Google's page), then asks Google silently for the openid-only ID token of that `sub` with the login's nonce
 //   (`leg: 'id'`, under the login's own slot). A silent failure gets one interactive openid-only retry for the same
 //   account (D273); an ID token of another account ends the login (`google_account_mismatch`). Only that ID token is
 //   relayed for the chain, with `access: 'follow'`; an ID token answered to the access token request never is;
@@ -21,8 +21,9 @@
 // email login, `record`: the access token is for the issuer's directory only, D269) has the follow-up mode too since
 // D865 (an active member's own notice, the link banners, the vault's last word).
 // It doesn't depend on tokeninfo either: when tokeninfo can't answer or refuses the token, the access token is
-// dropped, nothing goes to slot 1, and the login is batch B's openid login with the account chooser (the vault then
-// records nothing); only another client's token still ends it.
+// dropped (the encrypted copy written to slot 1 beside tokeninfo, D994, is never read and expires with the slot), and
+// the login is batch B's openid login with the account chooser (the vault then records nothing); only another
+// client's token still ends it.
 //
 // A cancel on token_first's Google screen (D341: `access_denied` answered to its first request, or to D273's
 // interactive retry) is not relayed: the vault keeps waiting, and this window goes back to the screen the Google step
@@ -33,6 +34,10 @@
 //
 // Every ID token is checked against the claim allow-list before it is relayed (D270): one with any other claim (an
 // `email`, an `hd`) is never relayed; the slot says `token_has_pii` and the login ends.
+//
+// Measuring (D994): each run sets User Timing marks (CALLBACK_MARKS, `hana-signin:*`: fixed names, nothing else), and a
+// pk_test_ app's first leg under token_first carries two durations to the next leg's entry (`firstLoad`, `firstPrep`,
+// core timings.ts), which then ride to the vault beside the callback's own stages.
 //
 // SECURITY: the fragment holds a Google ID token or access token. It is cleared from the URL before anything else,
 // never logged, stored or shown, and dropped once encrypted (an access token is sent only to Google's tokeninfo, in a
@@ -56,7 +61,7 @@ import {
   unverifiedClaims,
   unverifiedSub,
 } from './google.ts';
-import { type TakenLogin, storeLoginEntry, takeLogin, zeroTaken } from './login-storage.ts';
+import { type TakenLogin, fitRelayTimings, storeLoginEntry, takeLogin, withoutFirstLeg, zeroTaken } from './login-storage.ts';
 import { BTN, alert } from './ui.ts';
 import { type PageWindow, isFramed } from './page-window.ts';
 import { closeOrShare } from './share-handoff.ts';
@@ -78,6 +83,37 @@ export interface CallbackPageDeps {
   vaultOrigin?: string;
   /** D400: the timers of the wait for the vault's ack (auth/vault-signal.ts); tests fake them. */
   signalTimers?: SignalTimers;
+  /** D994: sets a User Timing mark (default `performance.mark`); only ever given one of CALLBACK_MARKS. Tests record them. */
+  mark?: (name: CallbackMark) => void;
+}
+
+/**
+ * D994: this page's User Timing marks, beside the vault's (`hana-signin:*`, vault/login.ts SIGNIN_MARKS; `hana-early:*`),
+ * for measuring a sign-in with the browser's tools in any app: `start` (this page's script runs), `tokeninfo` and
+ * `tokeninfoDone` (Google's tokeninfo asked, answered), `slot1` and `slot1Done` (the access token's write to follow-up
+ * slot 1 sent, answered), `toGoogle` (leaving for Google's next request), `relay` and `relayed` (this leg's answer sent
+ * to the relay, taken). Fixed names only: never a token, a key, a `sub`, a slot's id or an address.
+ */
+export const CALLBACK_MARKS = Object.freeze({
+  start: 'hana-signin:callback',
+  tokeninfo: 'hana-signin:tokeninfo',
+  tokeninfoDone: 'hana-signin:tokeninfo-done',
+  slot1: 'hana-signin:slot1',
+  slot1Done: 'hana-signin:slot1-done',
+  toGoogle: 'hana-signin:to-google',
+  relay: 'hana-signin:relay',
+  relayed: 'hana-signin:relayed',
+});
+export type CallbackMark = (typeof CALLBACK_MARKS)[keyof typeof CALLBACK_MARKS];
+
+/** Sets `name`; a browser without User Timing, or a mark that throws, changes nothing about the sign-in. */
+function setMark(deps: Pick<CallbackPageDeps, 'mark'>, name: CallbackMark): void {
+  try {
+    if (deps.mark) deps.mark(name);
+    else globalThis.performance?.mark?.(name);
+  } catch {
+    // A mark never touches the sign-in.
+  }
 }
 
 /**
@@ -129,6 +165,19 @@ export function callbackTimings(nav: CallbackNavigation | null, scriptStart: num
   return out;
 }
 
+/**
+ * D994: a pk_test_ app's first leg under token_first (the load that brought the access token), on that load's clock:
+ * `firstLoad` from the navigation's start to this page's script (Google's redirect hops, the page's fetch, the script's
+ * load; left out when the browser gives no navigation timing) and `firstPrep` from there to `storedAt`, just before the
+ * next leg's entry is stored (tokeninfo and the write to slot 1). Two names only: with /login's and the callback's own
+ * six they fill the relay's limit (RELAY_TIMINGS_MAX_KEYS), which a vault loaded before this build enforces as it is
+ * (login-storage.ts `fitRelayTimings` keeps every relay value inside it).
+ */
+export function firstLegTimings(nav: CallbackNavigation | null, scriptStart: number, storedAt: number): Record<string, number> {
+  const measured = nav !== null && nav.responseEnd > 0 && nav.responseEnd >= nav.fetchStart;
+  return { ...(measured ? { firstLoad: Math.max(0, scriptStart) } : {}), firstPrep: Math.max(0, storedAt - scriptStart) };
+}
+
 export type CallbackOutcome =
   /** Relayed and closed. */
   | 'relayed'
@@ -154,6 +203,7 @@ export async function runCallbackPage(pageDeps: CallbackPageDeps): Promise<Callb
   /** Google's redirect URI for a second request: this page's own origin (the env's authOrigin). */
   const authOrigin = deps.authOrigin ?? (typeof location === 'undefined' ? '' : location.origin);
   const scriptStart = perfNow();
+  setMark(deps, CALLBACK_MARKS.start);
   const d = dom(win.document, SIGN_IN_WINDOW);
   // First: read the fragment and drop it from the URL and history entry.
   const fragment = parseCallbackFragment(win.location.hash);
@@ -269,7 +319,9 @@ function goBack(deps: CallbackRun, taken: TakenLogin, slot: string, loginHint: s
   if (!followKey || !clientId || !nonce || taken.task) return null;
   if (!readEmailContext(win.sessionStorage, slot, now())) return null;
   try {
-    storeLoginEntry(win.sessionStorage, slot, taken.relayKey, now(), taken.timings ?? undefined, {
+    // D994: the abandoned Google leg's two timings are not parked: the email step (or the next Google attempt, which
+    // measures its own) starts from /login's alone.
+    storeLoginEntry(win.sessionStorage, slot, taken.relayKey, now(), withoutFirstLeg(taken.timings), {
       followKey,
       clientId,
       nonce,
@@ -320,15 +372,19 @@ async function stopLogin(deps: CallbackRun, taken: TakenLogin, slot: string, cod
 
 /**
  * token_first's first leg: Google's access token for `openid email`. tokeninfo names its client and `sub`; the token
- * goes to follow-up slot 1 now; then the silent openid-only ID token request for that `sub`, answered to the login's
+ * goes to follow-up slot 1 beside that call (D994); then the silent openid-only ID token request for that `sub`, answered to the login's
  * own slot (`leg: 'id'`). The user cancelling Google's screen goes back to the login's choices (D341); any other
  * error of Google's is relayed: the login ends.
  */
 async function tokenFirstAccess(deps: CallbackRun, fragment: Exclude<CallbackFragment, { kind: 'no_state' }>, taken: TakenLogin, scriptStart: number): Promise<CallbackOutcome> {
   const { win, api } = deps;
   const now = deps.now ?? (() => Date.now());
+  const perfNow = deps.perfNow ?? (() => performance.now());
   const authOrigin = deps.authOrigin ?? (typeof location === 'undefined' ? '' : location.origin);
   const d = dom(win.document, SIGN_IN_WINDOW);
+  /** D994: a pk_test_ app's timings for the next leg's entry: /login's, with this leg's two (firstLegTimings). */
+  const carried = (): Record<string, number> | undefined =>
+    taken.timings ? { ...taken.timings, ...firstLegTimings((deps.navigation ?? browserNavigation)(), scriptStart, perfNow()) } : undefined;
   /** This attempt's OAuth `state` (its next leg's too), and the relay slot it answers (D341: they differ after a cancel). */
   const state = fragment.state;
   const slot = taken.slot ?? state;
@@ -344,18 +400,39 @@ async function tokenFirstAccess(deps: CallbackRun, fragment: Exclude<CallbackFra
   const followKey = taken.followKey as Uint8Array;
   if (!clientId || !nonce) return relayLeg(deps, { kind: 'error', state: slot, error: 'invalid_response' }, taken, scriptStart);
   // The login hint: the access token's own `sub`, from Google (D270). Never a request without it.
-  const info = await (deps.tokenInfo ?? accessTokenSub)(fragment.accessToken, clientId);
-  // A record-only login (no email login, so no match: D269's directory is best effort) doesn't need tokeninfo: when
-  // it can't answer or refuses the token, the access token is dropped (nothing goes to slot 1) and the login is batch
-  // B's openid login, with the account chooser and the login's nonce. Another client's token still ends it (that
-  // isn't an outage). An app with email login stops on every failure: its match needs the account (D255).
-  if (!info.ok && taken.record && info.reason !== 'wrong_client') return recordOnlyFallback(deps, taken, clientId, nonce, state, slot, scriptStart);
-  if (!info.ok) return stopLogin(deps, taken, slot, info.reason === 'wrong_client' ? 'tokeninfo_client_mismatch' : info.reason === 'unavailable' ? 'tokeninfo_unavailable' : 'tokeninfo_invalid');
-  // Slot 1 now: the access token is never kept across Google's next page.
+  // D994 (cut 10): tokeninfo and the write to follow-up slot 1 leave side by side (the write doesn't need tokeninfo's
+  // answer), both are waited for, and only then is anything judged, in the order it was before: tokeninfo's answer
+  // first, then the write's. So the access token is still never kept across Google's next page, and the login's keys
+  // are never zeroed under a write still on its way. The one call the code before didn't make: slot 1 is written for
+  // an access token tokeninfo then refuses or can't check. That value is encrypted under the login's relay key (the
+  // API holds only ciphertext), written once, and never read: the vault reads slot 1 only after an ID token relayed
+  // with `access: 'follow'`, and none is (a stopped login relays an error and drops its keys; the record-only fallback
+  // relays without it). It is gone when the slot expires (120 s). The issuer checks an access token's client itself.
+  setMark(deps, CALLBACK_MARKS.tokeninfo);
+  const asked = (deps.tokenInfo ?? accessTokenSub)(fragment.accessToken, clientId).then((answer) => {
+    setMark(deps, CALLBACK_MARKS.tokeninfoDone);
+    return answer;
+  });
   const slot1 = followSlot(followKey, 1).id;
-  try {
-    await api.writeRelay(slot1, await encryptRelayPayload(taken.relayKey, slot1, { accessToken: fragment.accessToken }));
-  } catch (err) {
+  setMark(deps, CALLBACK_MARKS.slot1);
+  // Never rejects: a failed write is judged below, after tokeninfo's answer.
+  const written: Promise<{ ok: true } | { ok: false; err: unknown }> = (async () => api.writeRelay(slot1, await encryptRelayPayload(taken.relayKey, slot1, { accessToken: fragment.accessToken })))().then(
+    () => {
+      setMark(deps, CALLBACK_MARKS.slot1Done);
+      return { ok: true as const };
+    },
+    (err: unknown) => ({ ok: false as const, err }),
+  );
+  const [info, wrote] = await Promise.all([asked, written]);
+  // A record-only login (no email login, so no match: D269's directory is best effort) doesn't need tokeninfo: when
+  // it can't answer or refuses the token, the access token is dropped (slot 1's copy is never read, above) and the
+  // login is batch B's openid login, with the account chooser and the login's nonce. Another client's token still ends it (that
+  // isn't an outage). An app with email login stops on every failure: its match needs the account (D255).
+  if (!info.ok && taken.record && info.reason !== 'wrong_client') return recordOnlyFallback(deps, taken, clientId, nonce, state, slot, scriptStart, carried());
+  if (!info.ok) return stopLogin(deps, taken, slot, info.reason === 'wrong_client' ? 'tokeninfo_client_mismatch' : info.reason === 'unavailable' ? 'tokeninfo_unavailable' : 'tokeninfo_invalid');
+  // Slot 1 holds the access token by now, or the login can't go on: it is never kept across Google's next page.
+  if (!wrote.ok) {
+    const { err } = wrote;
     const used = err instanceof ApiError && err.code === 'relay_used';
     try {
       // The vault waits on the login's slot: it hears that this login can't go on.
@@ -375,12 +452,13 @@ async function tokenFirstAccess(deps: CallbackRun, fragment: Exclude<CallbackFra
     return 'relay_failed';
   }
   try {
-    storeLoginEntry(win.sessionStorage, state, taken.relayKey, now(), taken.timings ?? undefined, idLegEntry(taken, info.sub, false));
+    storeLoginEntry(win.sessionStorage, state, taken.relayKey, now(), carried(), idLegEntry(taken, info.sub, false));
   } catch {
     // The vault waits on this slot: it hears why (G-L2).
     return relayLeg(deps, { kind: 'error', state: slot, error: 'storage_unavailable' }, taken, scriptStart);
   }
   zeroTaken(taken);
+  setMark(deps, CALLBACK_MARKS.toGoogle);
   await deps.signals.postThenLeave('google', () => win.location.assign(googleAuthUrl({ clientId, authOrigin, nonce, state, forceReauth: false, loginHint: info.sub, silent: true })));
   return 'relayed';
 }
@@ -389,18 +467,31 @@ async function tokenFirstAccess(deps: CallbackRun, fragment: Exclude<CallbackFra
  * A record-only login whose access token tokeninfo couldn't check: Google's openid-only ID token request with the
  * account chooser and the login's nonce, answered to the login's own slot. Its entry is a plain login's (no follow-up
  * key, no `leg`), so the callback relays that ID token with no `access: 'follow'` and closes: the vault reads no slot
- * 1 and records nothing (D269 best effort). The access token is never relayed or stored.
+ * 1 and records nothing (D269 best effort). The access token is never stored, and its encrypted copy in slot 1 (D994:
+ * written beside tokeninfo) is never read: nothing but an ID token relayed with `access: 'follow'` makes the vault
+ * read that slot.
  */
-function recordOnlyFallback(deps: CallbackRun, taken: TakenLogin, clientId: string, nonce: string, state: string, slot: string, scriptStart: number): CallbackOutcome | Promise<CallbackOutcome> {
+function recordOnlyFallback(
+  deps: CallbackRun,
+  taken: TakenLogin,
+  clientId: string,
+  nonce: string,
+  state: string,
+  slot: string,
+  scriptStart: number,
+  /** D994: the next leg's timings (a pk_test_ app's: /login's and this leg's), or none. */
+  timings: Record<string, number> | undefined,
+): CallbackOutcome | Promise<CallbackOutcome> {
   const now = deps.now ?? (() => Date.now());
   const authOrigin = deps.authOrigin ?? (typeof location === 'undefined' ? '' : location.origin);
   try {
-    storeLoginEntry(deps.win.sessionStorage, state, taken.relayKey, now(), taken.timings ?? undefined, slot !== state ? { slot } : {});
+    storeLoginEntry(deps.win.sessionStorage, state, taken.relayKey, now(), timings, slot !== state ? { slot } : {});
   } catch {
     // The vault waits on this slot: it hears why (G-L2).
     return relayLeg(deps, { kind: 'error', state: slot, error: 'storage_unavailable' }, taken, scriptStart);
   }
   zeroTaken(taken);
+  setMark(deps, CALLBACK_MARKS.toGoogle);
   return deps.signals.postThenLeave('google', () => deps.win.location.assign(googleAuthUrl({ clientId, authOrigin, nonce, state, forceReauth: false }))).then(() => 'relayed' as const);
 }
 
@@ -502,7 +593,7 @@ async function relayLeg(deps: CallbackRun, fragment: Exclude<CallbackFragment, {
   // A pk_test_ app's login (/login stored its timings): this page's stages ride in the encrypted slot to the vault.
   // `callbackPrep` ends just before the POST; encrypting takes well under a millisecond.
   const timings = (): Record<string, number> | undefined =>
-    taken.timings ? { ...taken.timings, ...callbackTimings((deps.navigation ?? browserNavigation)(), scriptStart, perfNow()) } : undefined;
+    taken.timings ? fitRelayTimings({ ...taken.timings, ...callbackTimings((deps.navigation ?? browserNavigation)(), scriptStart, perfNow()) }) : undefined;
   try {
     let value;
     try {
@@ -513,7 +604,9 @@ async function relayLeg(deps: CallbackRun, fragment: Exclude<CallbackFragment, {
       value = await encryptRelayPayload(relayKey, fragment.state, { error: 'invalid_response' });
     }
     payload = null;
+    setMark(deps, CALLBACK_MARKS.relay);
     await api.writeRelay(fragment.state, value);
+    setMark(deps, CALLBACK_MARKS.relayed);
   } catch (err) {
     const used = err instanceof ApiError && err.code === 'relay_used';
     d.show(

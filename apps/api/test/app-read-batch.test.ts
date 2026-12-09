@@ -128,7 +128,8 @@ describe('getAppByKey: one round trip, the same two reads', () => {
 
   it('a live key, a suspended app (each bit and the legacy column), an app with no origins: the same fields as before, in one batch', async () => {
     const live = await seedApp({ key: newKey('pk_live_') });
-    const suspended = await Promise.all([1, 2, 4, 7].map((suspendedBy) => seedApp({ suspendedBy })));
+    // One after another: nothing here is sent at once.
+    const suspended = [await seedApp({ suspendedBy: 1 }), await seedApp({ suspendedBy: 2 }), await seedApp({ suspendedBy: 4 }), await seedApp({ suspendedBy: 7 })];
     const legacy = await seedApp({ status: 'suspended' });
     const bare = await seedApp({ origins: [] });
     const conflict = await forgeKeyEnvironment(await seedApp());

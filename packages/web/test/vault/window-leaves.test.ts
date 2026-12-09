@@ -320,7 +320,7 @@ describe('the card', () => {
 // its slot), and the window's own signals.
 describe('the order forced without holding /v1/login', () => {
   /** Holds every `get_account` read until `release`; `fail` fails the held ones and any later one. */
-  function holdBanners(b: Browser, o: { failFirst?: boolean } = {}) {
+  function holdBanners(b: Browser, o: { failFirst?: number } = {}) {
     let open!: () => void;
     let shut!: (e: unknown) => void;
     const gate = new Promise<void>((r, j) => {
@@ -335,7 +335,7 @@ describe('the order forced without holding /v1/login', () => {
       if (body.method !== 'query' || body.params.method_name !== 'get_account') return undefined;
       n += 1;
       seen();
-      if (o.failFirst) return n === 1 ? Promise.reject(new TypeError('Failed to fetch')) : undefined;
+      if (o.failFirst) return n <= o.failFirst ? Promise.reject(new TypeError('Failed to fetch')) : undefined;
       return gate;
     };
     return { release: () => open(), fail: () => shut(new TypeError('Failed to fetch')), seen: was, count: () => n };
@@ -558,11 +558,30 @@ describe('the order forced without holding /v1/login', () => {
     expect(t.launcher.history).toContain(CARD_TEXT.ready);
   });
 
-  it('a failed banners read: early_discard, the window stays; its link banners come with the last word', async () => {
+  it('a banners read that fails once is made once more (D995 item 17): `leave` carries the second answer', async () => {
     const b = browser();
     const E = { provider: 'email', sub: `e1.${'P'.repeat(43)}` };
     b.backend.link(G, E, { active: false, effectiveAtMs: START_MS + 24 * 3_600_000 });
-    holdBanners(b, { failFirst: true });
+    const banners = holdBanners(b, { failFirst: 1 });
+    const t = await tab(b, EMAIL_ENV, { leaveBannersWaitMs: 60_000 });
+    const { run, pending } = await startWith(t, (run) => {
+      b.backend.overrides.set('/v1/login', async () => {
+        await t.waitUntil(() => written(t, run, 2), 'slot 2');
+        return undefined;
+      });
+    });
+    expect((await pending).error).toBeUndefined();
+    const leave = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'leave' }>;
+    expect(leave.t).toBe('leave');
+    expect(leave.banners.map((x) => [x.provider, x.status])).toEqual([['email', 'pending']]);
+    expect(banners.count()).toBeGreaterThanOrEqual(2);
+  });
+
+  it('a banners read that failed twice: early_discard, the window stays; its link banners come with the last word', async () => {
+    const b = browser();
+    const E = { provider: 'email', sub: `e1.${'P'.repeat(43)}` };
+    b.backend.link(G, E, { active: false, effectiveAtMs: START_MS + 24 * 3_600_000 });
+    holdBanners(b, { failFirst: 2 });
     const t = await tab(b, EMAIL_ENV, { leaveBannersWaitMs: 60_000 });
     const { run, pending } = await startWith(t, (run) => {
       // The API answers once slot 2 is settled: the read's failure, not the key, settled it.

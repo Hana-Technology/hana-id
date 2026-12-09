@@ -18,6 +18,7 @@ the contract accepts a passkey proof where a session is opened, records the pass
 moves to layout v6 with the 7-day cap. **Not built, and waiting for the Tech Lead:** links with a passkey party, the
 sign-up backup and removing a passkey ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)).)*
 Last verified against code:
+2026-12-09 (branch `feat/passkey-contract-p3`, after the security review of PR 292, not merged, not deployed: the six questions with the builder's and the reviewer's view; a direct caller pays for the session's bytes; the stop list is 33 texts; the staff command for the address list; "Removing a lost or copied passkey" notes that open sessions of a removed passkey can last up to 7 days for a direct caller);
 2026-12-09 (branch `feat/passkey-contract-p3`, merged with `next` @ `188bd677`, not merged, not deployed: "Notes
 from the build of piece 3" with the checklist's thirteen points answered and what is left; the measured gas, storage
 and size of whole calls; "To confirm" 3, 26 and 29 answered, 22 still open; the automatic stop is on in the API's
@@ -1057,8 +1058,10 @@ the views; the gas, storage and size figures.
 
 - **A passkey login can't carry a link** (`A passkey login can't carry a link`), and **the passkey exit client is
   only `hana-home`** (D1001). Both are the narrowest reading; the first is forced by "Not built" below.
-- **Who pays, exactly** (D1002): the caller of a passkey proof is charged the bytes the record added and, while the
-  path's wallet mark is missing, the 73 bytes that mark will take; sponsors pay nothing.
+- **Who pays, exactly** (D1002): the caller of a passkey proof is charged the bytes the record added, while the
+  path's wallet mark is missing the 73 bytes that mark will take, and *(after the security review of PR 292)* the
+  bytes of the session itself, at every session; sponsors pay nothing, and a token session is charged nothing, as
+  before.
 - **`pending_origins` are additions**, never a replacement list ([To confirm](#to-confirm) 26's open point): the
   API's reading is right.
 - **The RSA list** is a count per `cred` and one entry per index (`get_rsa_passkeys(cred, from, limit)`, at most
@@ -1067,7 +1070,16 @@ the views; the gas, storage and size figures.
   `("passkey", "hana-home")` in. A unit test found the first version refusing its own state.
 - **The API's lists** (D1003): `PASSKEY_VERIFIER_PANICS` is generated from `Refusal::message`, less the two
   refusals about a proof's time (the choice [Before the switch goes on](#before-the-switch-goes-on) 2 left open:
-  those texts stay out), and a mismatch is now exactly a listed text.
+  those texts stay out), and a mismatch is now exactly a listed text. *(After the security review of PR 292: the
+  two refusals that depend on the contract's address list, "The client data names a web address that is not
+  allowed" and "The authenticator data names another passkey domain", stay out too, since the API's read of that
+  list is cached for up to 60 s and an owner's removal of an address must not block or stop anyone. 33 texts. Such
+  a refusal still makes the API read the list again.)*
+- **The address list is changed through a staff command**, `admin <env> passkey:origins` (after the security
+  review of PR 292): `set_passkey_origins` replaces the whole list, a pair left out stops at once and adding it
+  back waits the governance delay, so the command reads the list on chain and drops nothing that a `--remove` does
+  not name. The contract method keeps its shape (D1001 records separate add and remove methods as the alternative
+  considered).
 
 **Not built, and why: questions for the Tech Lead.** The task for piece 3 said to stop and ask wherever this spec
 is silent or contradicts itself on something that affects security or the stored layout. It does here:
@@ -1092,6 +1104,19 @@ is silent or contradicts itself on something that affects security or the stored
 
 So with this piece alone a passkey wallet has **no recovery at all**: one passkey, no backup, no removal. That is
 acceptable only while `PASSKEYS` is off everywhere, which it is.
+
+**The six questions, with the security reviewer's view** (the review of PR 292, 2026-12-09; "open" means the
+Tech Lead decides):
+
+| # | Question | Builder | Reviewer | State |
+|---|---|---|---|---|
+| 1 | Links with a passkey party | A piece of its own; the bytes and shared vectors defined in the spec first | The same | Agreed |
+| 2 | The sign-up backup (`signup_link`) | The same gap, the same order | The same; **the backup must exist before `PASSKEYS` goes on for anyone but staff** | Agreed |
+| 3 | Removing a passkey (`retire_root`) | Not built; needs the link bytes | After links | Agreed |
+| 4 | Must `retired` and `retire_delay_ms` be in v6 before any deploy? | Yes: decide first; adding fields to an undeployed v6 costs nothing, afterwards it is a v7 | Not needed: a v7 `migrate` appends them, and adding fields nobody has designed risks freezing a wrong shape. v6 may go to sandbox-dev **on condition that no real user's passkey wallet exists before v7** | **Open: the Tech Lead decides** |
+| 5 | The two refusals about a proof's time stay out of the API's stop list | Yes | Yes; and the two about the contract's address list go out with them (done, D1003: 33 texts) | Agreed |
+| 6 | Does the cap on auto-approve consents (`maxConsentMs`) follow the session cap to 7 days? (D999's open point) | Asked, no view | No by default: keep auto-approve consents at 24 hours or less, and decide with the simpler-approvals work | **Open: the Tech Lead decides** |
+
 
 ### Allowed passkey domains and web addresses
 
@@ -1464,7 +1489,14 @@ path keeps the removed passkey's `sub` for good; what changes is who may open it
     (`This sign-in was removed from its wallet`), for good. It can't be given a wallet of its own as an unlinked
     member is, because its own path **is** this wallet;
   - sessions it had already opened keep working until they end, 24 hours at most, as for an unlinked member today
-    [code: `links.rs` `unlink_identity`];
+    [code: `links.rs` `unlink_identity`]; *(2026-12-09, from the security review of PR 292, **to carry into this
+    design before it is built**: under layout v6 the contract's cap is 7 days (D999). A session opened through the
+    API still ends within 24 hours, but one opened by a direct call to the contract can last 7 days, so "24 hours
+    at most" becomes "up to 7 days for a direct caller". The removal design must say whether that is accepted, or
+    whether a removed root is also refused at `derive_key` for its open sessions (the session stores the path, not
+    who opened it, so that needs the session to record its opener or a per-root "sessions valid from" time), or
+    whether removal sets `set_sessions_valid_from_ms`-like state for the one wallet. The same holds for an
+    unlinked member's sessions today.)*
   - it no longer counts for "one per kind", so a new passkey can be added with `link_identity` (its usual wait);
   - the root's powers (removing a member, cancelling a waiting link) pass to the **oldest active member**, chosen by
     rule and not by any caller, so two members can't race for them.

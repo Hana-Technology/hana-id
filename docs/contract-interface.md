@@ -1,6 +1,6 @@
 # hana-signer contract interface (batch A, A.2, B, governance and email login)
 
-Last verified against code: 2026-12-09 (branch `feat/passkey-contract-p3`, from `feat/passkey-contract-p2`, merged with `next` @ `188bd677`, not merged, not deployed: **layout v6, passkeys** (piece 3 of `passkey-spec.md`, D998, D1001 to D1004): the new "Passkeys (v6)" under Methods and "Changed in the passkey upgrade (v6, D998)", the passkey session payloads under "Byte layouts", the two session methods payable, the longest session 7 days (D999), events `1.5.0`, "Gas, storage and size of the passkey calls"); 2026-12-09 (branch `feat/passkey-contract-p2`, from `next` @ `e8e075f7`, not merged, not deployed: no method, view, event, state or byte layout of the contract changed; "Layout numbers" now gives v6 to passkeys and v7 to the second signer (D998); the new "Passkey proofs: a module nothing calls yet" and "Gas of a passkey verification (sandbox, 2026-12-09)"; the built wasm holds nothing of the module: built at one path, 626,599 bytes each time: the branch's wasm is byte for byte the wasm of the commit the branch started from with four comment lines put where `lib.rs` now declares the module, sha256 `d04e2a9d…77d0`; against that commit unedited, 23 bytes differ, each the line number of a `lib.rs` panic location, 4 higher); 2026-12-09 (branch `fix/verify-test-timeout`, from `next` @ `c3d8ebae`, docs only here, not merged: v5 deployed to sandbox-dev that day (the overview and "Changed in the wallet fingerprint upgrade": proposal #20, the `execute_upgrade` transaction, code hash `7VG1jN2v…` and `state_version` 5 read from public testnet RPC views, the relayer keys' transaction); a note under the v5 paragraph that each layout number names one layout, v5 is wallet fingerprints, and the parked, local, unpushed `feat/second-signer-s1` (also "v5"; its D565 and D630–D639 live only there) must become v6 before it merges); 2026-12-08 (branch `feat/instant-signin-contract`, from `feat/instant-signin-core` @ `8422f596`, merged with `next` @ `2833caf6` (piece 1 merged, vectors `ed33f841…` with the all-zero refused writes), not merged, not deployed: layout v5 with wallet fingerprints (instant sign-in option B, D982 piece 2; after PR 244's review: events after the storage charge, failed receipts' logs, the all-zero entry refused; D987: small-order and non-canonical session and updater keys refused, code hash `7VG1jN2v…`): `record_wallet_fingerprints`, `get_wallet_fingerprints`, `get_session_opened`, the write payload, events 1.4.0, `migrate` v4 → v5, gas, storage and size measured in the sandbox, [Changed in the wallet fingerprint upgrade](#changed-in-the-wallet-fingerprint-upgrade-v5-d982); no path, key or address changed); 2026-12-08 (branch `docs/deploy-record-20261208`, from `next` @ `1cd702c0`, docs only, not merged: sandbox-dev's code hash `2Vv9ihza…` since that day's governed upgrade (the toolchain step and D969), in the overview, "Gas and size after the toolchain step" and the v4 section; no method, layout or path changed); 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, not merged, not deployed: `derive_key`'s and `create_session_and_derive`'s new refusal `BLS key is the identity point`, the security note "The app key is never the identity", its gas in "Gas and size after the toolchain step", D969; no method, argument, layout, path or state changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
+Last verified against code: 2026-12-09 (branch `feat/passkey-contract-p3`, after the security review of PR 292, not merged, not deployed: "Who pays": a direct caller of a passkey proof also pays for the session's own bytes; the gas and size measured again); 2026-12-09 (branch `feat/passkey-contract-p3`, from `feat/passkey-contract-p2`, merged with `next` @ `188bd677`, not merged, not deployed: **layout v6, passkeys** (piece 3 of `passkey-spec.md`, D998, D1001 to D1004): the new "Passkeys (v6)" under Methods and "Changed in the passkey upgrade (v6, D998)", the passkey session payloads under "Byte layouts", the two session methods payable, the longest session 7 days (D999), events `1.5.0`, "Gas, storage and size of the passkey calls"); 2026-12-09 (branch `feat/passkey-contract-p2`, from `next` @ `e8e075f7`, not merged, not deployed: no method, view, event, state or byte layout of the contract changed; "Layout numbers" now gives v6 to passkeys and v7 to the second signer (D998); the new "Passkey proofs: a module nothing calls yet" and "Gas of a passkey verification (sandbox, 2026-12-09)"; the built wasm holds nothing of the module: built at one path, 626,599 bytes each time: the branch's wasm is byte for byte the wasm of the commit the branch started from with four comment lines put where `lib.rs` now declares the module, sha256 `d04e2a9d…77d0`; against that commit unedited, 23 bytes differ, each the line number of a `lib.rs` panic location, 4 higher); 2026-12-09 (branch `fix/verify-test-timeout`, from `next` @ `c3d8ebae`, docs only here, not merged: v5 deployed to sandbox-dev that day (the overview and "Changed in the wallet fingerprint upgrade": proposal #20, the `execute_upgrade` transaction, code hash `7VG1jN2v…` and `state_version` 5 read from public testnet RPC views, the relayer keys' transaction); a note under the v5 paragraph that each layout number names one layout, v5 is wallet fingerprints, and the parked, local, unpushed `feat/second-signer-s1` (also "v5"; its D565 and D630–D639 live only there) must become v6 before it merges); 2026-12-08 (branch `feat/instant-signin-contract`, from `feat/instant-signin-core` @ `8422f596`, merged with `next` @ `2833caf6` (piece 1 merged, vectors `ed33f841…` with the all-zero refused writes), not merged, not deployed: layout v5 with wallet fingerprints (instant sign-in option B, D982 piece 2; after PR 244's review: events after the storage charge, failed receipts' logs, the all-zero entry refused; D987: small-order and non-canonical session and updater keys refused, code hash `7VG1jN2v…`): `record_wallet_fingerprints`, `get_wallet_fingerprints`, `get_session_opened`, the write payload, events 1.4.0, `migrate` v4 → v5, gas, storage and size measured in the sandbox, [Changed in the wallet fingerprint upgrade](#changed-in-the-wallet-fingerprint-upgrade-v5-d982); no path, key or address changed); 2026-12-08 (branch `docs/deploy-record-20261208`, from `next` @ `1cd702c0`, docs only, not merged: sandbox-dev's code hash `2Vv9ihza…` since that day's governed upgrade (the toolchain step and D969), in the overview, "Gas and size after the toolchain step" and the v4 section; no method, layout or path changed); 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, not merged, not deployed: `derive_key`'s and `create_session_and_derive`'s new refusal `BLS key is the identity point`, the security note "The app key is never the identity", its gas in "Gas and size after the toolchain step", D969; no method, argument, layout, path or state changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
 of the email login calls", D155); 2026-11-02 (branch `feat/batch-c-6`: the security note on unregistered clients names the
 console sink scope; the owner-action nonce is now also recomputed by the API's precheck, against the contract's
 `test_fixture.json`); 2026-11-02 (branch `docs/consistency-pass`: the conventions' gas note points at the
@@ -1363,6 +1363,12 @@ expiry FIFO (insertion order) while the head has expired; entries whose session 
 skipped (and count towards `limit`). Because the FIFO is in insertion order, an expired session can wait behind a
 longer-lived one for at most 7 days (the longest session, D999; 24 h until layout v6).
 
+**Expired sessions and the queue.** The same holds for the three entries each new session prunes: only the head is
+looked at. Sessions opened through the API end within 24 hours; a session opened by a direct call may last 7 days,
+and while it is the head nothing behind it is deleted, ended or not. A direct caller of a passkey proof has paid
+for its session's bytes ("Who pays" under "Passkeys (v6)"); a direct caller of a token has not, and needs a real token for each session.
+What this costs is the signer's balance (`mainnet-readiness.md` rows 4.25 and 4.27), never a sign-in.
+
 #### Passkeys (v6)
 
 `passkey-spec.md` designs this; here is what the contract does (layout v6, D998; `src/passkeys.rs`).
@@ -1413,14 +1419,19 @@ place is worked out from the key it holds. A second registering proof of the sam
 nothing. Event `passkey_recorded {cred, alg}`. An ordinary proof is verified against the record at the place it
 names (`No such passkey` when there is none).
 
-**Who pays** (D1002). Both session methods are payable. The caller of a passkey proof is charged
-`storage_byte_cost` × (the bytes the record added + 73 bytes for the path's wallet mark `opened` when that mark is
-not there yet, which a later `derive_key` writes at no charge): ES256 143 + 73 bytes, RS256 563 + 73 bytes for a
-first sign-up (0.00216 and 0.00636 NEAR at 10^19 yoctoNEAR a byte), 0 for a later sign-in. A sponsor (the relayer)
-pays nothing and gets any deposit back; anyone else must attach at least the cost (`Attached deposit doesn't cover
-storage: need N yoctoNEAR`), the rest is refunded. A token session is charged nothing. A direct caller who opens
-bare sessions without ever deriving is charged the 73 bytes each time (the mark is still missing): they pay more
-than the storage they cause, never less.
+**Who pays** (D1002, as changed after the security review of PR 292). Both session methods are payable. The caller
+of a passkey proof is charged `storage_byte_cost` × (the bytes the record added + 73 bytes for the path's wallet
+mark `opened` when that mark is not there yet, which a later `derive_key` writes at no charge + **the bytes of the
+session itself**, its record and its queue entry, measured: 278 and the scope's id twice, 282 for a two-character
+scope id). So a first ES256 sign-up in such a scope is 143 + 73 + 282 bytes, an RS256 one 563 + 73 + 282 (0.00498
+and 0.00918 NEAR at 10^19 yoctoNEAR a byte), and **every later session 282** (0.00282 NEAR). A sponsor (the
+relayer) pays nothing and gets any deposit back; anyone else must attach at least the cost (`Attached deposit
+doesn't cover storage: need N yoctoNEAR`), the rest is refunded. **A token session is charged nothing, as before
+v6**, whoever calls. A direct caller of a passkey proof therefore pays for every byte the call stores, and for a
+little more in two cases: a caller who opens bare sessions without ever deriving is charged the 73 bytes each time
+(the mark is still missing), and the session's bytes are freed when it is pruned and not paid back. Never less.
+The charge is a price, not a rent: see "expired sessions and the queue" under `prune_sessions` for how long a
+session's bytes can stay.
 
 **Passport Home.** `("passkey", "hana-home")` may be an exit client (`set_exit_clients`; `A passkey exit client
 must be hana-home` for any other `aud`; `Unknown issuer` until a passkey address is in force). One rule more than a
@@ -1779,16 +1790,16 @@ relayer's function-call key with the gas the API attaches. "Signer" is the gas b
 
 | Call | Signer | In all | Budget (signer) |
 |---|---|---|---|
-| `create_session_and_derive`, a Google token (for comparison) | 20.41 Tgas | 22.50 | |
-| `create_session_and_derive`, ES256 sign-up (registering proof, writes the record) | 8.68 Tgas | 10.77 | 11 |
-| `create_session_and_derive`, ES256 sign-in (ordinary proof) | 5.22 Tgas | 7.32 | 11 |
+| `create_session_and_derive`, a Google token (for comparison) | 20.42 Tgas | 22.51 | |
+| `create_session_and_derive`, ES256 sign-up (registering proof, writes the record) | 8.76 Tgas | 10.86 | 11 |
+| `create_session_and_derive`, ES256 sign-in (ordinary proof) | 5.31 Tgas | 7.40 | 11 |
 | `create_session`, ES256 sign-in | 4.77 Tgas | 5.13 | |
-| `create_session_and_derive`, RS256 sign-up | 21.30 Tgas | 23.43 | 27 |
-| `create_session_and_derive`, RS256 sign-in | 20.63 Tgas | 22.74 | 27 |
-| `create_session`, RS256 sign-in | 20.19 Tgas | 20.57 | |
-| The largest proof a caller can make (RS256 registering, authenticator data 512 bytes, client data 1,024; 2,931 characters) | 21.69 Tgas | 23.90 | 28 |
+| `create_session_and_derive`, RS256 sign-up | 21.38 Tgas | 23.50 | 27 |
+| `create_session_and_derive`, RS256 sign-in | 20.72 Tgas | 22.83 | 27 |
+| `create_session`, RS256 sign-in | 20.18 Tgas | 20.55 | |
+| The largest proof a caller can make (RS256 registering, authenticator data 512 bytes, client data 1,024; 2,931 characters) | 21.82 Tgas | 24.03 | 28 |
 | The same refused at the signature (its last check) | 19.39 Tgas | 19.87 | 28 |
-| An expired proof (refused before any hash or signature check) | 5.27 Tgas | 5.64 | |
+| An expired proof (refused before any hash or signature check) | 5.28 Tgas | 5.65 | |
 | `set_passkey_origins`, one pair | 2.11 Tgas | 2.42 | |
 | `execute_upgrade` v5 → v6 (deploy + `migrate`) | 32.59 Tgas | 112.9 | 300 attached |
 
@@ -1801,8 +1812,11 @@ once per `cred`). A whole ES256 sign-up adds 498 bytes (the record, the session,
 an RS256 one 918; the session and its queue entry are pruned after it ends, the record and the mark stay. The root
 struct grows 23 bytes in `migrate` (two empty lists, three map prefixes).
 
-**Size:** 689,846 bytes as deployed (`cargo near build non-reproducible-wasm --no-abi`), 16.4% of the 4 MiB limit;
-v5 was 626,599 (+63,247: the verifier, which v5's build left out because nothing reached it, and the wiring). The
+(Measured again 2026-12-09 after the session's bytes were added to a passkey caller's charge: a passkey session
+measures its storage, about 0.1 Tgas; a token login is unchanged.)
+
+**Size:** 690,016 bytes as deployed (`cargo near build non-reproducible-wasm --no-abi`), 16.5% of the 4 MiB limit;
+v5 was 626,599 (+63,417: the verifier, which v5's build left out because nothing reached it, and the wiring). The
 test fails above 800 KiB.
 
 ## Events (NEP-297)

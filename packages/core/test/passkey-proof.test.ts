@@ -6,7 +6,7 @@ import { p256 } from '@noble/curves/nist';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { type Bytes, base64UrlEncode, bytesEqual, fromHex, sha256, toHex, utf8 } from '../src/bytes.ts';
 import { sessionMessage } from '../src/layouts.ts';
 import { verifyEd25519 } from '../src/session.ts';
@@ -16,7 +16,7 @@ import { PASSKEY_PROOF_PREFIX, ordinaryChallenge, passkeyChallengeText, passkeyC
 import { PasskeyError, type PasskeyRefusal, passkeyRefusalMessage } from '../src/passkey/errors.ts';
 import { PASSKEY_ALG_ES256, PASSKEY_ALG_RS256, P256_N, type PasskeyAlg, type PasskeyKey, bigIntToBytes, bytesToBigInt, passkeyKeyFromSpki, passkeyKeyId, passkeySub } from '../src/passkey/key.ts';
 import {
-  PASSKEY_PROOF_MAX_CHARS,
+  PASSKEY_PROOF_MAX_BYTES,
   type PasskeyProof,
   decodePasskeyProof,
   decodePasskeyProofBytes,
@@ -135,7 +135,7 @@ describe('passkey proof byte form', () => {
     // One byte form: what was decoded encodes back to the same bytes and the same text.
     expect(toHex(encodePasskeyProof(decoded.proof))).toBe(a.borsh_hex);
     expect(decodePasskeyProofBytes(fromHex(a.borsh_hex))).toEqual(decoded);
-    expect(a.proof.length).toBeLessThanOrEqual(PASSKEY_PROOF_MAX_CHARS);
+    expect(a.proof.length).toBeLessThanOrEqual(PASSKEY_PROOF_MAX_BYTES);
   });
 
   it('lays the fields out as the vectors say: every field is where the layout puts it', () => {
@@ -203,6 +203,65 @@ describe('passkey proof byte form', () => {
     ];
     for (const [proof, code] of cases) expect(codeOf(() => encodePasskeyProof(proof)), code).toBe(code);
     expect(codeOf(() => encodePasskeyProof(p))).toBe('ok');
+  });
+
+  // docs/passkey-spec.md "The proof's byte form": "the whole argument, prefix included, is at most 4,096 bytes". The
+  // contract counts a Rust string's bytes (`proof_bytes` in webauthn.rs; its test
+  // `the_text_is_at_most_4096_bytes_and_starts_with_the_prefix` has the same texts), and this side counts the same.
+  it('counts the text limit in UTF-8 bytes, as the contract does, and before everything else', () => {
+    expect(PASSKEY_PROOF_MAX_BYTES).toBe(4096);
+    const body = (length: number): string => 'A'.repeat(length - PASSKEY_PROOF_PREFIX.length);
+    // At the limit the text is read (and refused for what it holds); one byte more and it is not read at all.
+    const atLimit = passkeyProofBytes(`passkey:${body(4096)}`);
+    expect(atLimit.ok && atLimit.bytes.length).toBe(3066);
+    expect(decodePasskeyProof(`passkey:${body(4096)}`)).toEqual({ ok: false, code: 'proof_version' });
+    expect(passkeyProofBytes(`passkey:${body(4097)}`)).toEqual({ ok: false, code: 'text_too_long' });
+    // Bytes, not UTF-16 units: `é` is 1 unit and 2 bytes, `漢` 1 and 3, `😀` 2 and 4. Each text below is over 4,096
+    // bytes and at or under 4,096 units; each of them one byte (or one character) shorter is within the limit and is
+    // refused for what comes next, its prefix or its alphabet.
+    const over: [string, string, number, number][] = [
+      ['é, no prefix', 'é'.repeat(2049), 2049, 4098],
+      ['é after the prefix', `passkey:${'é'.repeat(2045)}`, 2053, 4098],
+      ['one é at the end of 4,095 ASCII characters', `passkey:${body(4095)}é`, 4096, 4097],
+      ['漢', `passkey:${'漢'.repeat(1363)}`, 1371, 4097],
+      ['😀', `passkey:${'😀'.repeat(1023)}`, 2054, 4100],
+    ];
+    for (const [name, text, units, bytes] of over) {
+      expect([text.length, new TextEncoder().encode(text).length], name).toEqual([units, bytes]);
+      expect(passkeyProofBytes(text), name).toEqual({ ok: false, code: 'text_too_long' });
+      expect(decodePasskeyProof(text), name).toEqual({ ok: false, code: 'text_too_long' });
+    }
+    const within: [string, string, number, PasskeyRefusal][] = [
+      ['é, no prefix, exactly 4,096 bytes', 'é'.repeat(2048), 4096, 'text_prefix'],
+      ['é after the prefix, exactly 4,096 bytes', `passkey:${'é'.repeat(2044)}`, 4096, 'text_base64'],
+      ['one é at the end, exactly 4,096 bytes', `passkey:${body(4094)}é`, 4096, 'text_base64'],
+      ['漢, 4,094 bytes', `passkey:${'漢'.repeat(1362)}`, 4094, 'text_base64'],
+      ['😀, exactly 4,096 bytes', `passkey:${'😀'.repeat(1022)}`, 4096, 'text_base64'],
+    ];
+    for (const [name, text, bytes, code] of within) {
+      expect(new TextEncoder().encode(text).length, name).toBe(bytes);
+      expect(passkeyProofBytes(text), name).toEqual({ ok: false, code });
+    }
+    // Too long comes first: over the limit, a missing prefix or a character outside the alphabet is not what is named.
+    expect(passkeyProofBytes('x'.repeat(4097))).toEqual({ ok: false, code: 'text_too_long' });
+    expect(passkeyProofBytes(`passkey:${body(4096)}=`)).toEqual({ ok: false, code: 'text_too_long' });
+    // A lone surrogate is in no UTF-8 text; it counts as the 3 bytes it would be sent as (U+FFFD).
+    expect(passkeyProofBytes(`passkey:${body(4093)}\ud800`)).toEqual({ ok: false, code: 'text_base64' });
+    expect(passkeyProofBytes(`passkey:${body(4094)}\ud800`)).toEqual({ ok: false, code: 'text_too_long' });
+  });
+
+  it('a text over the limit in UTF-16 units is refused without being encoded, however long it is', () => {
+    const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+    try {
+      expect(passkeyProofBytes('é'.repeat(4097))).toEqual({ ok: false, code: 'text_too_long' });
+      expect(passkeyProofBytes(`passkey:${'A'.repeat(2_000_000)}`)).toEqual({ ok: false, code: 'text_too_long' });
+      expect(encode).not.toHaveBeenCalled();
+      // (The spy does see this module's encoder: a text within the limit in units is encoded to be counted.)
+      expect(passkeyProofBytes('é'.repeat(2049))).toEqual({ ok: false, code: 'text_too_long' });
+      expect(encode).toHaveBeenCalledTimes(1);
+    } finally {
+      encode.mockRestore();
+    }
   });
 
   it('reads the text strictly', () => {

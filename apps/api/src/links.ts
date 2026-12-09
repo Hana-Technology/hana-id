@@ -287,7 +287,7 @@ async function linkEndpoint(request: Request, env: Env, endpoint: LinkEndpoint, 
     tokens.push(v.token);
   }
   const checks = await Promise.all([
-    ...tokens.map((t) => settle(checkClientScope(env, t.provider, t.aud, app.scope_id, now))),
+    ...tokens.map((t) => settle(checkClientScope(env, t.provider, t.aud, app.scope_id, now, exec))),
     ...tokens.map((t) => chainGate(env, t.kid === null ? null : { provider: t.provider, kid: t.kid }, requestId).then((g) => ({ ok: true as const, value: g }))),
   ]);
   for (const c of checks.slice(0, tokens.length)) {

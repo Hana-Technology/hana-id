@@ -18,6 +18,10 @@ import { API_URL, AUTH_ORIGIN, GOOGLE_CLIENT_ID, ISSUER_URL, NEAR_RPC, NEAR_RPC_
 import { type RequestLog, chainView, chooseAccount, clickAction, clickClosing, clickMayClose, clickUntilTaken, closeOf, expect, guardedClick, login, newApp, okValue, openPartner, runAction, test, waitPersisted, walletDirectory } from './fixtures.ts';
 import { HOME_CORS, homeRow, homeTab, routeApps, shots, signIn } from './home-steps.ts';
 
+// Never retried (D985): timing-dependent security checks (the guarded key reveal, the key erased on leaving), where a
+// pass on a second try is a regression, not flakiness. `pnpm verify` gives every other spec one retry.
+test.describe.configure({ retries: 0 });
+
 const HOME_LOGIN = `${API_URL}/v1/home/login`;
 const HIDDEN = '••••••••';
 const STELLAR_SEED = /^S[A-Z2-7]{55}$/u;

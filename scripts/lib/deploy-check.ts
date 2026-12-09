@@ -456,6 +456,19 @@ function defaultPnpm(dir: string, argv: string[]): RunResult {
 
 const defaultHasConfig = (dir: string): boolean => ['wrangler.jsonc', 'wrangler.json', 'wrangler.toml'].some((f) => existsSync(join(dir, f)));
 
+/**
+ * The API Worker's secret NAMES (`wrangler secret list`, never a value), with apps/api's generated config (its
+ * account). Throws when there is no config or the list can't be read.
+ */
+export function apiSecretNames(m: Pick<Manifest, 'name' | 'cloudflare'>, run: (dir: string, argv: string[]) => RunResult = defaultPnpm): string[] {
+  const dir = join(repoRoot, 'apps', 'api');
+  if (!defaultHasConfig(dir)) throw new Error(`no wrangler config in apps/api: run \`corepack pnpm --filter @hana-id/api gen ${m.name}\` first`);
+  const res = run(dir, secretListArgv(m.cloudflare.workerName));
+  const names = res.status === 0 ? secretNamesOf(res.output) : null;
+  if (names === null) throw new Error(`could not list the API Worker's secret names (${m.cloudflare.workerName})`);
+  return names;
+}
+
 /** The last lines of wrangler's output, for a failure message. */
 const tail = (output: string): string =>
   output

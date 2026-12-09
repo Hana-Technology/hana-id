@@ -1,9 +1,12 @@
 // The staff SPA's DOM tests (test-spa): public/app.js run as the browser runs it, in a happy-dom window per test, with the admin Worker's
 // API mocked at `fetch` (the routes themselves are tested in workerd: vitest.config.ts).
 import { defineConfig } from 'vitest/config';
+import { verifyRetry } from '../../scripts/vitest-retry.mjs';
 
 export default defineConfig({
   test: {
+    // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
+    ...verifyRetry(),
     include: ['test-spa/**/*.test.ts'],
     environment: 'node',
   },

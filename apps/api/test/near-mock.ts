@@ -53,6 +53,12 @@ export class NearMock {
   readonly akNonce = new Map<string, bigint>();
   readonly sent: SentTx[] = [];
   readonly viewCalls: { method: string; args: Record<string, unknown> }[] = [];
+  /** Each view call's method and the finality it asked for, in order (kept apart so `viewCalls` stays as before). */
+  readonly viewFinalities: { method: string; finality: unknown }[] = [];
+  /** The finality the view being answered asked for (`optimistic` or `final`), for views that answer differently. */
+  viewFinality: unknown = undefined;
+  /** Block times (ms) by block hash for `block` with a `block_id`; others answer `finalBlockTimeMs`, else the time of the read. */
+  readonly blockTimes = new Map<string, number>();
   readonly rpcMethods: string[] = [];
   readonly blockHash = baseEncode(new Uint8Array(32).fill(7));
   /** Hash of the latest final block (`block` with finality final); the access key view answers with `blockHash`. */
@@ -66,6 +72,8 @@ export class NearMock {
   defaultNonce = 100n;
   /** `block` answers this height and gas price (yocto per gas). */
   height = 1000;
+  /** The final block's own time (ms) in `block`'s `timestamp_nanosec`; null: the time of the read (a fresh block). */
+  finalBlockTimeMs: number | null = null;
   gasPrice = '100000000';
   /** Accounts that don't exist (implicit ones until an activation Transfer reaches them). */
   readonly missingAccounts = new Set<string>();
@@ -106,6 +114,12 @@ export class NearMock {
   onRead?: () => Promise<void> | void;
   /** `view_access_key_list` of any account: `[{public_key, access_key: {nonce, permission}}]`. */
   accessKeyList: unknown[] = [];
+  /**
+   * When true, a function call whose key `accessKeyList` lists as a function-call key without this method is refused as
+   * a node refuses it (`InvalidAccessKeyError: MethodNameMismatch`), never included; each refusal is kept here.
+   */
+  enforceKeyMethods = false;
+  readonly keyMethodRefusals: { publicKey: string; method: string }[] = [];
   jwks: unknown = { keys: [] };
   /** When non-empty, each JWKS fetch takes the next answer from here (a status number answers that HTTP status) before falling back to `jwks`. */
   jwksSequence: unknown[] = [];
@@ -181,7 +195,16 @@ export class NearMock {
         return hold ? hold.then(() => reply) : Promise.resolve(reply);
       }
       case 'block':
-        return this.afterRead({ result: { header: { hash: params.finality === 'final' ? this.finalBlockHash : this.blockHash, height: this.height, gas_price: this.gasPrice } } });
+        return this.afterRead({
+          result: {
+            header: {
+              hash: typeof params.block_id === 'string' ? params.block_id : params.finality === 'final' ? this.finalBlockHash : this.blockHash,
+              height: this.height,
+              gas_price: this.gasPrice,
+              timestamp_nanosec: String(BigInt((typeof params.block_id === 'string' ? this.blockTimes.get(params.block_id) : undefined) ?? this.finalBlockTimeMs ?? Date.now()) * 1_000_000n),
+            },
+          },
+        });
       case 'send_tx':
         this.waitUntil.push({ method, waitUntil: params.wait_until });
         return this.sendTx(params);
@@ -217,9 +240,15 @@ export class NearMock {
       const name = params.method_name as string;
       const args = JSON.parse(new TextDecoder().decode(base64Decode(params.args_base64 as string))) as Record<string, unknown>;
       this.viewCalls.push({ method: name, args });
+      this.viewFinalities.push({ method: name, finality: params.finality });
       const view = this.views[name];
       if (!view) return { error: { name: 'HANDLER_ERROR', cause: { name: 'CONTRACT_EXECUTION_ERROR' }, data: `MethodNotFound ${name}` } };
-      return { result: { result: [...new TextEncoder().encode(JSON.stringify(view(args) ?? null))], logs: [], block_height: 1000 } };
+      this.viewFinality = params.finality;
+      try {
+        return { result: { result: [...new TextEncoder().encode(JSON.stringify(view(args) ?? null))], logs: [], block_height: 1000, block_hash: params.finality === 'final' ? this.finalBlockHash : this.blockHash } };
+      } finally {
+        this.viewFinality = undefined;
+      }
     }
     return { error: { name: 'HANDLER_ERROR', cause: { name: 'UNKNOWN' } } };
   }
@@ -239,6 +268,15 @@ export class NearMock {
     const nonce = BigInt(t.nonce);
     const keyOwner = this.keyAccounts.get(publicKey);
     if (keyOwner !== undefined && keyOwner !== t.signerId) return rpcError('INVALID_TRANSACTION', { InvalidAccessKeyError: { AccessKeyNotFound: { account_id: t.signerId, public_key: publicKey } } });
+    if (this.enforceKeyMethods) {
+      const listed = (this.accessKeyList as { public_key: string; access_key: { permission: unknown } }[]).find((k) => k.public_key === publicKey);
+      const perm = listed?.access_key.permission as { FunctionCall?: { method_names: string[] } } | undefined;
+      const names = perm?.FunctionCall?.method_names;
+      if (names && names.length > 0 && !names.includes(fc.methodName)) {
+        this.keyMethodRefusals.push({ publicKey, method: fc.methodName });
+        return rpcError('INVALID_TRANSACTION', { InvalidAccessKeyError: { MethodNameMismatch: { method_name: fc.methodName } } });
+      }
+    }
     const ak = this.nonceOf(publicKey);
     const pool = this.pool.get(publicKey) ?? new Set<bigint>();
     this.pool.set(publicKey, pool);

@@ -162,7 +162,7 @@ async function everyOrdering(
   }
 }
 
-describe('the freeze mirror over every interleaving of two staff members and the hourly check (D918)', () => {
+describe('the freeze mirror over every interleaving of two staff members and the hourly check (D918)', { retry: 0 }, () => {
   const invariants = (r: Awaited<ReturnType<typeof run>>, path: string) => {
     if (r.end.status === 'frozen' && !r.end.mirrorFrozen && !r.errored) throw new Error(`silently unfrozen mirror of a frozen org: ${path}`);
     if (!r.recovered) throw new Error(`not recovered by one check after the grace: ${path} (${JSON.stringify(r.end)})`);

@@ -128,6 +128,11 @@ test('every screen: signed out, signing in, the list, an app, search, the sign-i
   await expect(page).toHaveTitle('Your wallets – Passport Home');
   await expect(page.locator('.home-row[data-scope]')).toHaveCount(6);
   await expect(page.locator('.home-row[data-scope] > .badge')).toHaveText(['Safe if the apps close', 'Safe if the app closes', 'Needs the app', 'Can’t be opened here', 'Not checked yet', 'Safe if the app closes']);
+  // A test app's state badge says "Sandbox" (2026-12-08, the approval window's word; it was "Test app"), whole on its line.
+  const testRow = page.locator('.home-row[data-scope="s6"]');
+  await expect(testRow.locator('.badge-plain')).toHaveText('Sandbox');
+  await expect(testRow).toHaveAttribute('aria-label', /\(Sandbox: test app\), Safe if the app closes$/u);
+  await expect(page.getByText('Test app', { exact: true })).toHaveCount(0);
   await shots(page, '03-app-list', browserName);
 
   // A wallet's page: the row is one button, opened by the keyboard here.
@@ -335,40 +340,44 @@ test('Back and Forward move between Home’s views at one address; Back from the
   await expect(page).toHaveURL(`${EVIL_ORIGIN}/`);
 });
 
-test('after the sign-in ends Back and Forward show what is on screen and read nothing; after Sign out they show nothing of the account (D893)', async ({ page, context }) => {
-  const requests: string[] = [];
-  await routeApps(context, (url) => {
-    requests.push(url.search);
-    return { status: 200, body: LIST };
-  });
-  await context.clock.install();
-  await page.goto(`${AUTH_ORIGIN}/home`);
-  await signIn(page);
-  await page.locator('.home-row[data-scope="s1"]').click();
-  await expect(page.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden');
-  await context.clock.fastForward(15 * 60_000 + 1000);
-  await expect(page.locator('#home-ended')).toBeVisible();
-  const sent = requests.length;
-  await page.goBack();
-  await expect(page.getByRole('heading', { level: 1, name: 'Your wallets' })).toBeVisible();
-  await page.goForward();
-  await expect(page.getByRole('heading', { level: 1, name: 'Wallet details' })).toBeVisible();
-  await expect(page.locator('#home-ended')).toBeVisible();
-  expect(requests.length).toBe(sent);
+test.describe('never retried (D985)', () => {
+  // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+  test.describe.configure({ retries: 0 });
+  test('after the sign-in ends Back and Forward show what is on screen and read nothing; after Sign out they show nothing of the account (D893)', async ({ page, context }) => {
+    const requests: string[] = [];
+    await routeApps(context, (url) => {
+      requests.push(url.search);
+      return { status: 200, body: LIST };
+    });
+    await context.clock.install();
+    await page.goto(`${AUTH_ORIGIN}/home`);
+    await signIn(page);
+    await page.locator('.home-row[data-scope="s1"]').click();
+    await expect(page.locator('#home-address-hidden-stellar')).toHaveText('Stellar: hidden');
+    await context.clock.fastForward(15 * 60_000 + 1000);
+    await expect(page.locator('#home-ended')).toBeVisible();
+    const sent = requests.length;
+    await page.goBack();
+    await expect(page.getByRole('heading', { level: 1, name: 'Your wallets' })).toBeVisible();
+    await page.goForward();
+    await expect(page.getByRole('heading', { level: 1, name: 'Wallet details' })).toBeVisible();
+    await expect(page.locator('#home-ended')).toBeVisible();
+    expect(requests.length).toBe(sent);
 
-  // Sign out: the page goes back to its first entry; Forward and Back then show the signed-out page only.
-  await page.getByRole('button', { name: 'Sign out of Passport Home' }).click();
-  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => history.state as unknown)).toBeNull();
-  await page.goForward();
-  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
-  await expect(page.locator('.home-row')).toHaveCount(0);
-  await expect(page.locator('#home-address-hidden-stellar')).toHaveCount(0);
-  expect(await page.content()).not.toContain(G);
-  await page.goBack();
-  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
-  expect(await page.content()).not.toContain(G);
-  expect(requests.length).toBe(sent);
+    // Sign out: the page goes back to its first entry; Forward and Back then show the signed-out page only.
+    await page.getByRole('button', { name: 'Sign out of Passport Home' }).click();
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => history.state as unknown)).toBeNull();
+    await page.goForward();
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+    await expect(page.locator('.home-row')).toHaveCount(0);
+    await expect(page.locator('#home-address-hidden-stellar')).toHaveCount(0);
+    expect(await page.content()).not.toContain(G);
+    await page.goBack();
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+    expect(await page.content()).not.toContain(G);
+    expect(requests.length).toBe(sent);
+  });
 });
 
 // ---- PR 116's review (D893) ----

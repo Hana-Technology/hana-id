@@ -15,7 +15,7 @@ import { nearRpc } from '../near/rpc.ts';
 import type { Limit } from '../rate-limiter.ts';
 import { type SessionView, isSessionView } from '../views.ts';
 import { type Keks, SHARE_KEY_BYTES, kekFor, loadKeks, unwrapShareKey, wrapShareKey } from './kek.ts';
-import { SHARE_PER_MINUTE, VAULT_LIMIT_PERIOD_S, VAULT_PER_IP_MINUTE, vaultIpKey, vaultShareKey } from './limits.ts';
+import { SHARE_PER_MINUTE, VAULT_LIMIT_PERIOD_S, VAULT_PER_IP_MINUTE, fingerprintIpKey, vaultIpKey, vaultShareKey } from './limits.ts';
 import { NO_SHARE_ID, SHARE_ID_BYTES, type ShareAction, actionPayload, createSharePayload, verifyVaultSignature } from './message.ts';
 import { isTestApp } from '../origins.ts';
 import { beginUsage, finishUsageOnThrow } from '../usage/event.ts';
@@ -116,9 +116,11 @@ const bindingRefusal = (ctx: Ctx, which: string): Response =>
  * The vault gate's per-IP flood limit alone (`VAULT_IP_LIMIT`, D95), for POST /v1/identity/token, which counts its app
  * quota in windows of its own (identity/limits.ts, D176). Null when it accepts; a limiter that fails refuses (503).
  */
-export async function vaultIpLimit(request: Request, env: Env, ctx: Ctx, app: App): Promise<Response | null> {
+export async function vaultIpLimit(request: Request, env: Env, ctx: Ctx, app: App, bucket: 'vault' | 'fingerprints' = 'vault'): Promise<Response | null> {
   try {
-    const ip = await env.VAULT_IP_LIMIT.limit({ key: vaultIpKey(env.ENV_NAME, app.id, ipSubject(request.headers.get('cf-connecting-ip'))) });
+    const subject = ipSubject(request.headers.get('cf-connecting-ip'));
+    const key = bucket === 'vault' ? vaultIpKey(env.ENV_NAME, app.id, subject) : fingerprintIpKey(env.ENV_NAME, app.id, subject);
+    const ip = await env.VAULT_IP_LIMIT.limit({ key });
     return ip.success ? null : bindingRefusal(ctx, 'per IP');
   } catch {
     return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');

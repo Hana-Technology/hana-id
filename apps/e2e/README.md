@@ -258,6 +258,25 @@ folded and with the details open (`fee-{case}-{main|details}-{phone|popup}.png`)
 an EVM message (and one Journear can't read), typed data with and without a network and a NEAR message, for a test app and a live app, at 390 px
 (`msg-{kind}-{test|live}-phone.png`). It checks only the dividers (below), softly, so every screen is still saved.
 
+The test-app badge (2026-12-08, "Sandbox", the Tech Lead's word): `tests/test-app-badge.spec.ts` (every browser)
+checks that a test app's request window has the "Sandbox" badge at the header's right edge on the name's first line
+(the Tech Lead's answer of 2026-12-08), heard right after the app's name with its meaning for screen readers (an ARIA
+snapshot), and the test-app note in the closed fold; that a live app has none; that typed data naming
+no network keeps its amber line and test-app note in view; that with the real-money demo on a test-money request has
+the demo's line in the fold and a real-money one keeps the red banner and its why line; and, at 320 px in light and
+dark with reduced motion, beside a long name, a long website and "2 of 2", that the badge stays at the right edge with
+"2 of 2" under it, meets neither the name nor the website, overflows nothing, has a contrast of at least 4.5:1, doesn't
+move, that screen readers hear the name, the badge, the website, then "Request 2 of 2", and that Approve doesn't move (`tests/home.spec.ts` checks Passport Home's
+row badge says "Sandbox" too). Since the security review of PR 232 it also checks that the badge is its own element
+after the name's paragraph (screen readers hear "Sandbox, marked by Journear Passport: …"), that a relayed NEAR call
+keeps the test-app note in view, and that a live app whose stored name has the badge's words reads "Unnamed app".
+`tests/test-app-badge-shots.spec.ts` saves the
+review's screens with `HANA_SHOTS_DIR=<dir>` (Chromium only; `HANA_SHOTS_LABEL`, default "after", ends each name, so a
+"before" run on a build without the badge sits beside it): a plain transfer, a long name, typed data naming no network, and the
+demo's test-money and real-money requests, a relayed NEAR call, typed data naming no network with the demo on, a live
+app named "Coffee Club Sandbox", and a queued request ("2 of 2" under the badge), also with a long name and a long
+website (set in the page), at 320 px and 420 × 680, light and dark, and the fold open where it gained the line.
+
 The approval and consent windows' dividers (D884's note): `tests/divider-checks.ts` measures the page as drawn: no two
 lines (a list's rule, a box's edge) close together with nothing between them unless both are box edges, no ruled block
 around nothing, the same space above and below every rule, and a rule between any two consecutive operations or
@@ -371,7 +390,9 @@ verifies the tokens the page gets with `jose` against the stack's own JWKS (`{AP
 
 The mocked NEAR RPC (`src/server/chain.ts`) answers the vault's and the export window's reads (`get_session`, tx
 status, and the login's registry check, `get_scope` / `scope_for_client`, D56) and the Worker's (`get_session`,
-`get_scope`, `get_config`).
+`get_scope`, `get_config`). Every contract view answers from one block hash that `block` knows by hash, and each
+`block` answer carries the time it is read as its `timestamp_nanosec` (the API's fingerprint write takes a record's
+on-chain time from the block its final view was read in).
 
 Hana Home's derive, `POST /v1/home/login`, is not mocked (`tests/home-export.spec.ts`): the Worker's own handler runs
 whole (the Home identity gate, the token's signature against the stack's Google key, the nonce, the chain reads,
@@ -424,6 +445,60 @@ again. `tests/link-notice-shots.spec.ts` saves the notice and its "I didn't do t
 member, the Google member and the possibly automatic Google member (google-match routed to fail for that sign-in), at
 390 × 760 and the sign-in window's 480 × 640, with `HANA_SHOTS_DIR=<dir>` (Chromium only, skipped otherwise; its
 selectors take D865's ids too, so it saves the screens before D961 as well).
+`tests/early-window-shots.spec.ts` (instant sign-in, D982 piece 4b) saves the sign-in window's early states the same
+way: the plain wait, "Loading your wallet" with shortened lines still loading, confirmed, back to the plain wait,
+"Creating your wallet", no line, one chain, and the stop after a wallet check, at 390 × 760, 480 × 640 and
+1280 × 800, light and dark. It writes the vault's notices to the stack's relay itself (from the vault's origin), so
+it needs no early check; it also checks the lines can't be selected (never retried, D985).
+`tests/instant-signin.spec.ts` (D982 pieces 4a, 4b and 4c, Chromium, never retried) runs instant sign-in end to
+end with records made by real sign-ins: the env's switch on (`POST /__e2e/instant-signin {on}`,
+`env_settings.instant_signin`; it also clears the Worker's cached read for the wallet record), the mocked chain as
+contract v5 (`get_wallet_fingerprints` on both providers, `get_session_opened`, `get_config`'s `sponsors` naming the
+stack's relayer, the relayer account's `view_access_key_list` with each stack API's session-pool key able to call
+`record_wallet_fingerprints`, and that call applied by the relay stand-in after the contract's own checks), and a
+throwaway `FINGERPRINT_SALT_KEY` per stack. The first sign-in ("Creating your wallet") writes the records (the
+Worker's POST /v1/wallets/record makes `pending` rows, the vault sends POST /v1/wallets/fingerprints, the Worker
+relays); after the confirm's margin (5 s), a second sign-in finds them only `on_chain` (no lines, nothing to the page)
+and confirms them, from a session other than the writer's (`GET /__e2e/fingerprint-rows?address=<evm>`: each chain's
+state, whether written and confirmed, never a salt or a key); the third shows the shortened lines before the key, the
+opted-in page gets `unconfirmedAddresses` (the partner page's `?unconfirmed=1`, `window.e2e.early`) then `confirmed`
+with the same attempt; an app without `earlyAddresses` (`newApp({earlyAddresses})`) gets nothing on its page while
+the window still shows the lines. /v1/login is held until the window has shown what comes before the key. The seed
+route (`POST /__e2e/fingerprints`) is gone: nothing needs records the stack's own sign-ins can't make.
+
+`tests/instant-signin-steps.ts` holds the steps the instant sign-in specs share (the controls, the held POST /v1/login,
+`writeAndConfirm`: the first sign-in writes the records, a second confirms them). `POST /__e2e/instant-signin` is
+counted (on while more `on` than `off` came; `src/server/switch-holders.ts`): the specs run in parallel, each turning
+the env's switch on and off. `tests/global-setup.ts` sends `{reset: true}` at each run's start, so an `on` whose `off`
+never came (a killed worker, a Ctrl-C) doesn't outlive the run on a reused stack.
+`tests/instant-signin-wrong-record.spec.ts` (D982 piece 7) plants another address in a wallet's established records
+with `POST /__e2e/fingerprint-forge {address, chain, onChain}` (D1, and with `onChain` the mocked chain's entry
+recomputed from it; D1's guard trigger is lifted for that one write) and checks, on a profile that never held the
+wallet:
+- the stop: the window's planted line, then "Sign-in stopped"; the page's `unconfirmedAddresses` then `discard`;
+  `wallet_check_failed`; no session left;
+- the record `withdrawn` and the alerts (`GET /__e2e/security-events?appId=|scopeId=`);
+- the next sign-in shows no line for that chain and signs in normally;
+- Passport Home's withdrawal, with the listing routed to name the planted address.
+
+`tests/instant-signin-sweep.spec.ts` (the spec's "Tests for B") records every channel of every frame
+(`tests/surfaces.ts`: messages, the DOM, title and window name, storage, IndexedDB, cookies, URLs, request bodies
+and headers, console, the page's reads) during a sign-in held before the key, and looks for each address in every form
+(`needlesFor`: full, bytes, base64, shortened, 12-character fragments). Allowed: `data.addresses` of the
+`unconfirmedAddresses` event when it is exactly the expected addresses (`allowEvents`; the rest of the event is
+scanned), and the shortened form in the window's own markup. An app that didn't opt in gets nothing on any surface, nor does the opted-in app's page that
+doesn't ask; after a user's cancel (`discard`) the sweep runs again with no allowance but the event already had.
+A canary on each recorded channel proves the recorder (`test/surfaces.test.ts` unit-tests the scan).
+`HANA_SWEEP_DEBUG=1` prints every hit before the rule. The wrong-record spec scans the same way. These Node-stack
+routes are the test stack's own; the Worker has none of them.
+`tests/instant-signin-timing.spec.ts` (the spec's "each run records the time from the token to the display",
+Chromium) makes a wallet's records the product's way (`writeAndConfirm`), then times three sign-ins: the partner
+page's `loginProgress` `token` to its `unconfirmedAddresses` event, on the page's own clock (`window.e2e.timeline`:
+names and `performance.now()` only), and the vault's `hana-early:start` to `:checked` and `:released` marks, on the
+vault's. **Report only**: it prints the numbers, attaches `instant-signin-timing.json` and adds a `timing`
+annotation, and never compares them with a limit (the local chain answers at once, so they are the vault's own cost;
+sandbox-dev's are taken by hand, `docs/operations.md` "Instant sign-in: timing the early display"). It fails only if
+the early display never comes.
 
 Google is never contacted. In the browser, each test's context routes `accounts.google.com/o/oauth2/v2/auth`,
 `www.googleapis.com/oauth2/v3/certs` and `oauth2.googleapis.com/tokeninfo` to an OIDC stub (`src/google-stub.ts`)
@@ -502,7 +577,18 @@ to run one stack per browser side by side, on the base, base + 60 and base + 120
 `browserLanes`, D942; the default tier runs Chromium alone on the base): such a run needs base … base + 170 free, and
 verify checks every one of those ports before it starts. In
 CI a test that fails and then passes on its retry fails the run (`failOnFlakyTests`): the Approve-guard and
-origin cases are timing-dependent security checks.
+origin cases are timing-dependent security checks. `pnpm verify` runs Playwright with `--retries=1` and lets such a
+test pass, naming it loudly at the end of the run (D985, `docs/operations.md` "CI and git"), but never for those checks:
+eight spec files are never retried as a whole (`approval`, `approval-summary`, `approval-window-ui`,
+`approve-in-click`, `export`, `home-export`, `home-shell` and `mainnet-demo` set `test.describe.configure({ retries:
+0 })` at the top), and single tests elsewhere sit in a `test.describe('never retried (D985)')` that sets it (the busy
+refusal, the window closing before the API answers, sign-outs reaching other tabs, auto-approve stopping, a label not
+served early, a message not signed twice, a double click as one request, the guarded key reveal, and the like).
+`test/no-retry.test.ts` fails when a test that looks like such a check (by its title, or a body checking the Approve
+guard's line, Approve or Show key disabled, the guarded key reveal, a double click or a busy refusal) is outside such a
+scope. The traces of each failed attempt are copied beside verify's log of the step before the next run empties
+`test-results`, and `scripts/playwright-tests.mjs` (a reporter verify adds) writes each attempt as it ends, so a run
+verify stops still says what failed. Its workers per browser follow the machine's load (`HANA_E2E_WORKERS` sets them).
 
 ## The staff admin portal (D873)
 

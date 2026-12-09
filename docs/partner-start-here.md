@@ -10,7 +10,7 @@ and every signature needs the user's Approve in a Journear Passport window. This
 > `hana.*`), error codes, event names and the addresses below keep their old names, so no code change is needed.
 > Match on error codes, never on messages.
 
-Last verified against code: 2026-12-08 (sign-in length, wallet-address app names, address warnings: live on sandbox-dev); 2026-12-02 (Wallet settings); 2026-11-18 (SDK 0.5.0).
+Last verified against code: 2026-12-09 (SDK 0.6.0's early addresses: not deployed); 2026-12-08 (sign-in length, app names, address warnings); 2026-11-18 (SDK 0.5.0).
 
 > **This environment, `sandbox-dev`, is testnet only.** Its wallets are test wallets: until Journear Passport's address
 > freeze, Journear may still change how keys are made, which gives every user new addresses. Never keep real funds in them. A test
@@ -151,6 +151,10 @@ saying whom to ask, or, if none of your owners is one, to contact Journear, whic
 
 **Journear, during the pilot**: creates your organisation and your apps, registers your scope (the on-chain record that
 holds your users' wallets and names your on-chain owners; the console calls it your **wallet settings**), sets your security contacts and adds Google test users.
+
+**Optional, from SDK 0.6.0:** your page can show a returning user's addresses a few seconds sooner, while they finish
+signing in. Ask Journear to switch this on for your app. Until an address is confirmed, show it shortened, don't offer
+a copy button, and never use it as a deposit address. See section 4 of the guide.
 
 ## Limits worth knowing in the first week
 

@@ -434,13 +434,14 @@ fn session_allowlist_is_in_a_planned_state_everywhere() -> Result<()> {
     };
     let owned = |m: &[&str]| sorted(m.iter().map(|s| s.to_string()).collect());
     // The three states, as the spec lists them less prune_sessions (D456): each keeps derive_key and revoke_session
-    // (and, since email login batch 6, the link methods); state 2 drops create_session, state 3 create_session_and_derive.
+    // (and, since email login batch 6, the link methods; since D982 the fingerprint write); state 2 drops create_session, state 3 create_session_and_derive.
     let [s1, s2, s3] = SESSION_ALLOWLIST_STATES;
     let mut first = vec!["create_session", "create_session_and_derive", "derive_key", "revoke_session"];
     first.extend_from_slice(LINK_RELAYER_METHODS);
+    first.extend_from_slice(FINGERPRINT_RELAYER_METHODS);
     assert_eq!(owned(s1), owned(&first));
     for state in SESSION_ALLOWLIST_STATES {
-        for m in LINK_RELAYER_METHODS {
+        for m in LINK_RELAYER_METHODS.iter().chain(FINGERPRINT_RELAYER_METHODS) {
             assert!(state.contains(m), "{m} missing from a session-pool state");
         }
     }

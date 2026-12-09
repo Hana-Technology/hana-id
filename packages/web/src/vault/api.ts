@@ -7,6 +7,8 @@
 // Nothing here logs a body.
 import {
   ApiError,
+  LOGIN_RELAY_PATH,
+  RELAY_ID_HEADER,
   type AppConfig,
   type CkdResult,
   type CreateSessionBody,
@@ -48,6 +50,20 @@ import {
   parseApiResponse,
   supportIdFrom,
 } from '@hana-id/core';
+import {
+  EARLY_CONFIRM_ENDPOINT,
+  EARLY_DISCARDED_ENDPOINT,
+  EARLY_UNVERIFIED_ENDPOINT,
+  EARLY_LOOKUP_ENDPOINT,
+  EARLY_WITHDRAW_ENDPOINT,
+  FINGERPRINT_WRITE_ENDPOINT,
+  type EarlyConfirmBody,
+  type EarlyDiscardedBody,
+  type EarlyUnverifiedBody,
+  type EarlyLookupBody,
+  type EarlyWithdrawBody,
+  type FingerprintWriteBody,
+} from './early-wire.ts';
 
 type Fetch = typeof fetch;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -91,6 +107,11 @@ export interface ConsentRevokeBody extends ConsentProof {
 const isConsentRegistered = (v: unknown): v is { counter: number; grantedAtMs: number; expiresAtMs: number } =>
   isObj(v) && Number.isSafeInteger(v.counter) && Number.isSafeInteger(v.grantedAtMs) && Number.isSafeInteger(v.expiresAtMs);
 const isConsentRevoked = (v: unknown): v is { revoked: boolean } => isObj(v) && typeof v.revoked === 'boolean';
+
+/** Instant sign-in's four calls (early-signin.ts). */
+export type EarlyApi = Pick<VaultApi, 'earlyLookup' | 'earlyConfirm' | 'earlyWithdraw' | 'earlyDiscarded' | 'earlyUnverified'>;
+/** The record write's calls (early-write.ts, D982 piece 4c). */
+export type EarlyWriteApi = Pick<VaultApi, 'earlyWrite' | 'earlyWithdraw'>;
 
 export class VaultApi {
   private readonly base: string;
@@ -179,13 +200,14 @@ export class VaultApi {
   }
 
   /**
-   * GET /v1/login-relay/<relayId>?wait=… with the read key. Not app-gated (no x-hana-key). 200 consumes the slot; 204 is
-   * "still empty"; 403 relay_forbidden and 410 relay_gone throw ApiError.
+   * GET /v1/login-relay?wait=… with the slot's id in `x-hana-relay-id` and the read key (D984: one URL for every slot,
+   * so the browser keeps its preflight; the id is in no URL). Not app-gated (no x-hana-key). 200 consumes the slot; 204
+   * is "still empty"; 403 relay_forbidden and 410 relay_gone throw ApiError.
    */
   async relayRead(relayId: string, relayReadKey: Uint8Array, waitS: number, signal?: AbortSignal): Promise<RelayRead> {
-    const res = await this.fetchFn(`${this.base}/v1/login-relay/${relayId}?wait=${waitS}`, {
+    const res = await this.fetchFn(`${this.base}${LOGIN_RELAY_PATH}?wait=${waitS}`, {
       method: 'GET',
-      headers: { 'x-hana-relay-key': base64UrlEncode(relayReadKey) },
+      headers: { [RELAY_ID_HEADER]: relayId, 'x-hana-relay-key': base64UrlEncode(relayReadKey) },
       credentials: 'omit',
       cache: 'no-store',
       referrerPolicy: 'no-referrer',
@@ -199,13 +221,14 @@ export class VaultApi {
   }
 
   /**
-   * POST /v1/login-relay/<relayId>: the vault's follow-up notice to its login popup (build plan batch 8b), ciphertext
-   * under the login's relayKey. Not app-gated. Throws ApiError (409 relay_used, …) or a network error.
+   * POST /v1/login-relay with the slot's id in `x-hana-relay-id` (D984): the vault's follow-up notice to its login popup
+   * (build plan batch 8b), ciphertext under the login's relayKey. Not app-gated. Throws ApiError (409 relay_used, …) or
+   * a network error.
    */
   async relayWrite(relayId: string, value: RelayCiphertext): Promise<void> {
-    const res = await this.fetchFn(`${this.base}/v1/login-relay/${relayId}`, {
+    const res = await this.fetchFn(`${this.base}${LOGIN_RELAY_PATH}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', [RELAY_ID_HEADER]: relayId },
       body: JSON.stringify({ iv: value.iv, ct: value.ct }),
       credentials: 'omit',
       cache: 'no-store',
@@ -216,9 +239,12 @@ export class VaultApi {
     throw new ApiError(res.status, 'bad_response', 'Unexpected relay write response', null, null);
   }
 
-  /** POST /v1/sessions/revoke (revoke_session; D137's recovery of a session meant to carry a link). */
-  async revokeSession(payload: RevokeBody): Promise<void> {
-    await this.request('/v1/sessions/revoke', { method: 'POST', headers: this.headers(true), body: JSON.stringify(payload) });
+  /**
+   * POST /v1/sessions/revoke (revoke_session; D137's recovery of a session meant to carry a link, D982's refusal).
+   * `signal` ends the wait (the refusal gives the call up after EARLY_REVOKE_WAIT_MS).
+   */
+  async revokeSession(payload: RevokeBody, signal?: AbortSignal): Promise<void> {
+    await this.request('/v1/sessions/revoke', { method: 'POST', headers: this.headers(true), body: JSON.stringify(payload), ...(signal ? { signal } : {}) });
   }
 
   /** POST /v1/link (link_identity): `effectiveAtMs` of the pending link. */
@@ -270,6 +296,43 @@ export class VaultApi {
     const { res, body: answer } = await this.request('/v1/wallets/record', { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), ...(signal ? { signal } : {}) });
     if (!isWalletRecordResponse(answer)) throw new ApiError(res.status, 'bad_response', 'Unexpected /v1/wallets/record response', null, str(answer.requestId));
     return answer as unknown as Record<string, unknown>;
+  }
+
+  // ---- instant sign-in (D982 piece 4a; early-signin.ts). Each answers the response body, unchecked (early-wire.ts
+  // parses it); a refusal throws ApiError and a network failure or `signal` throws as fetch does (the caller drops both).
+  // The bodies are early-wire.ts's; the lookup carries the ID token, so nothing here logs a body. ----
+
+  /** POST /v1/wallets/lookup: the wallet's checked-record candidates for this sign-in's session. */
+  async earlyLookup(body: EarlyLookupBody, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    return (await this.request(EARLY_LOOKUP_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), ...(signal ? { signal } : {}) })).body;
+  }
+
+  /** POST /v1/wallets/fingerprints/confirm: this full sign-in's key derived the records' addresses. */
+  async earlyConfirm(body: EarlyConfirmBody): Promise<Record<string, unknown>> {
+    return (await this.request(EARLY_CONFIRM_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body) })).body;
+  }
+
+  /** POST /v1/wallets/fingerprints/withdraw (keepalive: a sign-in that ends right after may unload the frame). */
+  async earlyWithdraw(body: EarlyWithdrawBody): Promise<Record<string, unknown>> {
+    return (await this.request(EARLY_WITHDRAW_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), keepalive: true })).body;
+  }
+
+  /**
+   * POST /v1/wallets/fingerprints (D982 piece 4c, early-write.ts): this sign-in's entries for the wallet's `pending`
+   * rows, signed by the session key over the contract's write message. The body carries no address or salt.
+   */
+  async earlyWrite(body: FingerprintWriteBody, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    return (await this.request(FINGERPRINT_WRITE_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), ...(signal ? { signal } : {}) })).body;
+  }
+
+  /** POST /v1/wallets/early-addresses/discarded (keepalive, as the withdrawal). */
+  async earlyDiscarded(body: EarlyDiscardedBody): Promise<Record<string, unknown>> {
+    return (await this.request(EARLY_DISCARDED_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), keepalive: true })).body;
+  }
+
+  /** POST /v1/wallets/fingerprints/unverified (the alerts piece): served records both providers contradict (keepalive, as the withdrawal). */
+  async earlyUnverified(body: EarlyUnverifiedBody): Promise<Record<string, unknown>> {
+    return (await this.request(EARLY_UNVERIFIED_ENDPOINT, { method: 'POST', headers: this.headers(true), body: JSON.stringify(body), keepalive: true })).body;
   }
 
   /**

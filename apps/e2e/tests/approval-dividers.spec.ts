@@ -53,6 +53,11 @@ async function check(popup: Page, name: string, browserName: string): Promise<vo
 async function popupFor(page: Page, name: string, action: string, ...args: unknown[]): Promise<Page> {
   await runAction(page, name, action, ...args);
   const popup = await clickLauncher(page, 'Review in Journear Passport');
+  // The window's page first (its script runs before DOMContentLoaded and shows "Review request" at once), then the
+  // usual 10 s for what the window shows. Under a loaded machine (load average 40–55, 2026-12-08) WebKit had not even
+  // loaded the page within those 10 s, so the check timed the browser's page load, not the window: this spec is about
+  // the dividers, and a page that never loads still fails, at the test's own limit.
+  await popup.waitForLoadState('domcontentloaded');
   await expect(popup.locator('h2.summary-headline, h1').first()).toBeVisible();
   return popup;
 }

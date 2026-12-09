@@ -313,8 +313,11 @@ describe('renderApproval: NEAR delegate actions and messages', () => {
     expect(detailsFee(tokens)).toEqual([FEE]);
     expect(aboveFold(tokens)).toContain(`NEAR leaving your account${NEAR_DELEGATE_NONE_TOKENS}`);
     expect(aboveFold(tokens)).not.toMatch(/nothing\.|cost to you/iu);
-    // Every relayed call keeps the amber acts-as-you line in view.
-    for (const el of [attached, tokens]) expect(el.querySelector('.warning-box')?.textContent).toContain('This acts as you:');
+    // Every relayed call keeps the amber acts-as-you line in view (D978: after the "may move tokens" line of a token
+    // Journear doesn't know, as its bullet).
+    expect(attached.querySelector('.warning-box')?.textContent).toContain('This acts as you:');
+    expect(tokens.querySelector('.warning-box')?.textContent).toContain('This uses usdc.testnet (ft_transfer). It may move tokens or NEAR you keep with usdc.testnet.');
+    expect(tokens.querySelector('.warning-box .summary-warning.acts-as-you')?.textContent).toBe('Acts as you with usdc.testnet');
     expect(NEAR_DELEGATE_NONE).toBe('None of your NEAR.');
     expect(NEAR_DELEGATE_NONE_TOKENS).toBe('None of your NEAR. It can move tokens you hold.');
   });

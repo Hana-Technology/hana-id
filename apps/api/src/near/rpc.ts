@@ -63,8 +63,25 @@ export function invalidNonce(err: unknown): { akNonce: bigint | null } | null {
   return { akNonce: m?.[1] ? BigInt(m[1]) : null };
 }
 
-/** The tx's block hash is too old (or from a fork): refresh it and retry. */
-export const isExpired = (err: unknown): boolean => err instanceof Error && /\bExpired\b/u.test(err.message + JSON.stringify((err as RpcError).rpc ?? null));
+/**
+ * The tx's reference block is unusable: too old or unknown to the node (`Expired`), or `InvalidChain` (nearcore
+ * `validity_period_validate_is_ancestor`): a node whose head is behind the block, or that is on another fork (also when
+ * its height lookup fails). A node behind is the likely case, e.g. the one we fail over to (D984). Neither ran
+ * anything: refresh the block and retry.
+ */
+export const isExpired = (err: unknown): boolean => err instanceof Error && /\b(?:Expired|InvalidChain)\b/u.test(err.message + JSON.stringify((err as RpcError).rpc ?? null));
+
+/** A final block as the relayer keeps it (D984): its hash, and when the chain made it (ms), if the node said. */
+export interface LatestBlock {
+  hash: string;
+  timeMs: number | null;
+}
+
+/** A block header's `timestamp_nanosec` (nanoseconds since 1970, a decimal string) in ms, or null. */
+export function blockTimeMs(nanos: unknown): number | null {
+  if (typeof nanos !== 'string' || !/^\d{1,25}$/u.test(nanos)) return null;
+  return Number(BigInt(nanos) / 1_000_000n);
+}
 
 export type TxWaitUntil = 'NONE' | 'INCLUDED' | 'EXECUTED_OPTIMISTIC' | 'EXECUTED' | 'FINAL';
 
@@ -305,7 +322,12 @@ export class Rpc {
 
   /** View call (`call_function`); decodes the JSON the contract returned. */
   async view<T>(accountId: string, methodName: string, args: unknown, finality: 'optimistic' | 'final' = 'optimistic'): Promise<T> {
-    const result = await this.call<{ result: number[] }>(
+    return (await this.viewInBlock<T>(accountId, methodName, args, finality)).value;
+  }
+
+  /** `view`, with the hash of the block the node answered from (null when the answer didn't carry one). */
+  async viewInBlock<T>(accountId: string, methodName: string, args: unknown, finality: 'optimistic' | 'final' = 'optimistic'): Promise<{ value: T; blockHash: string | null }> {
+    const result = await this.call<{ result: number[]; block_hash?: unknown }>(
       'query',
       {
         request_type: 'call_function',
@@ -316,7 +338,13 @@ export class Rpc {
       },
       this.viewTimeoutMs,
     );
-    return JSON.parse(new TextDecoder().decode(new Uint8Array(result.result))) as T;
+    return { value: JSON.parse(new TextDecoder().decode(new Uint8Array(result.result))) as T, blockHash: typeof result.block_hash === 'string' ? result.block_hash : null };
+  }
+
+  /** A block's own time (the header's `timestamp_nanosec`, ms) by its hash; null when absent or unreadable. */
+  async blockTime(blockHash: string): Promise<number | null> {
+    const block = await this.call<{ header: { timestamp_nanosec?: unknown } }>('block', { block_id: blockHash }, this.viewTimeoutMs);
+    return blockTimeMs(block.header.timestamp_nanosec);
   }
 
   viewAccessKey(accountId: string, publicKey: string): Promise<AccessKeyView> {
@@ -328,9 +356,10 @@ export class Rpc {
     return this.call<{ keys: AccessKeyListEntry[] }>('query', { request_type: 'view_access_key_list', finality: 'optimistic', account_id: accountId }, this.viewTimeoutMs);
   }
 
-  async latestBlockHash(): Promise<string> {
-    const block = await this.call<{ header: { hash: string } }>('block', { finality: 'final' }, this.viewTimeoutMs);
-    return block.header.hash;
+  /** The latest final block: its hash and its own time (the header's `timestamp_nanosec`; null when absent or unreadable). */
+  async latestBlock(): Promise<LatestBlock> {
+    const block = await this.call<{ header: { hash: string; timestamp_nanosec?: unknown } }>('block', { finality: 'final' }, this.viewTimeoutMs);
+    return { hash: block.header.hash, timeMs: blockTimeMs(block.header.timestamp_nanosec) };
   }
 
   /** The broadcast: see the class comment for what a failover does to its errors. */

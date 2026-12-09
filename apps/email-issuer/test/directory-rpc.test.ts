@@ -477,7 +477,7 @@ describe('the read limit (D951: 300 records in any 5 minutes per staff email, re
     expect((await lim.directoryReadCount(DIRECTORY_READ_POLICY, t + 50)).recent.count).toBe(7);
   });
 
-  it('two tabs at once can’t pass the limit by racing: concurrent takes are granted 300 in all, exactly', async () => {
+  it('two tabs at once can’t pass the limit by racing: concurrent takes are granted 300 in all, exactly', { retry: 0 }, async () => {
     const lim = limiter('race@hana.example');
     const t = AHEAD + 13 * HOUR;
     const all = await Promise.all(Array.from({ length: 20 }, () => lim.takeDirectoryRows(DIRECTORY_READ_POLICY, 25, t)));
@@ -485,7 +485,7 @@ describe('the read limit (D951: 300 records in any 5 minutes per staff email, re
     expect(all.filter((g) => !g.ok)).toHaveLength(8);
   });
 
-  it('through the RPC: parallel searches return at most 300 rows in all; the refusals write no audit row and cost nothing', async () => {
+  it('through the RPC: parallel searches return at most 300 rows in all; the refusals write no audit row and cost nothing', { retry: 0 }, async () => {
     const now = Date.now();
     await seed(...Array.from({ length: 100 }, (_, k) => ({ email: `r${k}@race.example`, seen: now - k })));
     const { email: staff, env: e } = newStaff();
@@ -620,7 +620,7 @@ describe('the call limit (D951 after PR 183’s review, the Tech Lead 2026-12-02
     expect(await limiter(staff).takeDirectoryRows(DIRECTORY_READ_POLICY, 1, t + WINDOW, staff)).toMatchObject({ ok: false, kind: 'calls', retryAfterMs: 1000 });
   });
 
-  it('concurrent calls can’t pass 30 by racing: 45 at once, 30 granted', async () => {
+  it('concurrent calls can’t pass 30 by racing: 45 at once, 30 granted', { retry: 0 }, async () => {
     const lim = limiter(uniqStaff('callrace'));
     const t = AHEAD + DAY + 11 * HOUR;
     const all = await Promise.all(Array.from({ length: 45 }, () => lim.takeDirectoryRows(DIRECTORY_READ_POLICY, 1, t)));
@@ -782,7 +782,7 @@ describe('the wide-search limit (D951 option a, the Tech Lead 2026-12-03: 5 sear
     expect(await take(staff, t + WINDOW, true)).toMatchObject({ ok: false, kind: 'wide', retryAfterMs: 1000 });
   });
 
-  it('concurrent wide searches can’t pass 5 by racing: 12 at once, 5 granted, while narrow ones pass beside them', async () => {
+  it('concurrent wide searches can’t pass 5 by racing: 12 at once, 5 granted, while narrow ones pass beside them', { retry: 0 }, async () => {
     const staff = uniqStaff('widerace');
     const t = AHEAD + DAY + 11 * HOUR;
     const all = await Promise.all([...Array.from({ length: 12 }, () => take(staff, t, true)), ...Array.from({ length: 4 }, () => take(staff, t, false))]);
@@ -1102,7 +1102,7 @@ describe('the daily alert (D951: past 2 000 records in a UTC day the security co
     expect(f.tries()).toBe(4);
   });
 
-  it('a delivery overlapping another (as a read arriving while the alarm awaits the provider) sends it once: the try is recorded before the send', async () => {
+  it('a delivery overlapping another (as a read arriving while the alarm awaits the provider) sends it once: the try is recorded before the send', { retry: 0 }, async () => {
     const staff = uniq('race');
     const t = await upTo2000(staff, DAY0);
     // Five reads at once pass 2 000: one claim.

@@ -97,6 +97,7 @@ import {
   EMAIL_SHARING_SDK_MIN,
   NEAR_SDK_MIN,
   EVM_SPONSOR_SDK_MIN,
+  UNCONFIRMED_SDK_MIN,
   type PortAddresses,
   TEST_APP_NETWORK_RULE,
   decodeNearDelegateAction,
@@ -130,7 +131,11 @@ import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } f
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
 import { VaultError, apiErrorToVault, consentNotRecorded, disconnected, isConsentNotRecorded, notLoggedIn, toProtocolError, userRejected } from './errors.ts';
 import { Launcher, type LauncherHandle, type LauncherView } from './launcher.ts';
-import { type LoginContext, type LoginMode, type LoginRequest, type LoginStage, type LoginSuccess, PendingLink, PendingLogin, type PopupWatch, type RootPins, isOwnLoginPath, pathOwner, serverDetail } from './login.ts';
+import { EarlyPage, type EarlyObserver } from './early-signin.ts';
+import { EarlyWriter } from './early-write.ts';
+import type { EarlyPagePort } from './early-addresses.ts';
+import { earlySwitches } from './early-wire.ts';
+import { EARLY_LOGIN_STAGES, type LoginContext, type LoginMode, type LoginRequest, type LoginStage, type LoginSuccess, PendingLink, PendingLogin, type PopupWatch, type RootPins, isOwnLoginPath, pathOwner, serverDetail } from './login.ts';
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
 import { NearView } from './near.ts';
@@ -141,6 +146,8 @@ import {
   DERIVATION_VERSION,
   RECORD_VERSION,
   type RecordStore,
+  earlyMismatchKey,
+  isEarlyMismatchMark,
   type RecordV1,
   openConsent,
   NEAR_RECORD_CONFLICT_DEFER_MS,
@@ -253,6 +260,11 @@ export interface VaultHost {
   onVisibilityChange?(listener: () => void): void;
   /** Subscribes to the vault window's `pageshow` events of a page restored from the back/forward cache (`persisted`). */
   onPageRestore?(listener: () => void): void;
+  /**
+   * Subscribes to the vault window's `pagehide` events, with `persisted` (into the back/forward cache, so it may come
+   * back) (D982 piece 4a: a sign-in's early part reports before the page really goes away).
+   */
+  onPageHide?(listener: (e: { persisted: boolean }) => void): void;
 }
 
 /** What the vault reads from its own PerformanceNavigationTiming: all on the vault document's clock. */
@@ -295,6 +307,12 @@ export interface VaultOptions {
   deviceLabel?: string | null;
   /** D912: the vault origin's localStorage, where the last answer about the other apps is kept (other-apps.ts); none: not kept. */
   keptStore?: KeptStore | null;
+  /** D982 piece 4a: instant sign-in's display hooks (piece 4b), for a sign-in whose GET /v1/app says `earlyAddresses: true`. */
+  earlyObserver?: EarlyObserver;
+  /** D982 piece 4a: the early check's performance marks (default `performance.mark`; tests record them). */
+  earlyMark?: (name: string) => void;
+  /** D982 piece 4a: handed each piece of the early part's background work as it starts (tests: an idle barrier). */
+  earlyTrack?: (work: Promise<unknown>) => void;
 }
 
 interface Share {
@@ -405,6 +423,8 @@ interface Session {
   idleTimer: unknown;
   /** Set when the session ended because its share was revoked (D695): its refused requests say `signed_out`. */
   signedOut?: true;
+  /** D982 piece 4c: the full sign-in's record write (early-write.ts); never on a session an unlock opened. */
+  earlyWriter?: EarlyWriter | null;
 }
 
 /** The background persist of one login (D79). */
@@ -636,6 +656,8 @@ export const SHARE_WAIT_MS = 8_000;
  * one read, so GET /v1/app stays far below its per-IP limit.
  */
 export const POLICY_FRESH_MS = 10_000;
+/** Instant sign-in: the least time between two re-reads of the app's `earlyAddresses` (a failed read is off until then). */
+export const EARLY_REREAD_MS = 2_000;
 /** While the mainnet demo is on: how often GET /v1/app is re-read so the page sees live prices as they change. */
 export const DEMO_PRICE_REFRESH_MS = 5 * 60_000;
 /** The same while only the fixed table could be had: a live price may be available shortly. */
@@ -732,6 +754,19 @@ export class Vault {
   private sdkTakesNear = false;
   /** D855: whether the SDK on the port takes `sponsoredChains` in a status (EVM_SPONSOR_SDK_MIN or later). */
   private sdkTakesSponsor = false;
+  /** Instant sign-in: whether the SDK on the port knows the unconfirmed-address events (UNCONFIRMED_SDK_MIN or later). */
+  private sdkTakesUnconfirmed = false;
+  /** Instant sign-in: the page asked for unconfirmed addresses on this port (`hana_unconfirmedAddresses`, read-only). */
+  private unconfirmedAsked = false;
+  /**
+   * Instant sign-in: the app's `earlyAddresses` as the newest-sent GET /v1/app said it (`on`: only `true` counts), with
+   * when that read was sent on both clocks (`at` server-corrected, `sent` perfNow). Answers apply in the order their
+   * reads were sent, so an older `true` never overwrites a newer `false`. Off until a read says otherwise; the page
+   * render doesn't count.
+   */
+  private earlyRead: { on: boolean; at: number; sent: number } | null = null;
+  /** When the last re-read for it was started (perfNow): a page that keeps asking can't make reads back to back. */
+  private earlyReadTried = Number.NEGATIVE_INFINITY;
   /** The EVM chains this build sponsors (HanaEnv.evmSponsor, checked: evm-sponsor.ts sponsorChains). */
   private readonly sponsorChains: readonly SponsorChain[];
   /** One sponsored action in flight per account (D855). */
@@ -771,6 +806,11 @@ export class Vault {
   private accountRead: { path: string; read: Promise<AccountResult>; keep: boolean } | null = null;
   /** Root pins (D263) of this frame's logins, in front of the stored ones (the only ones when nothing is stored). */
   private readonly memoryPins = new Map<string, string>();
+  /**
+   * D982 piece 4a: this page's instant sign-in state (no early check again after a mismatch, until a reload) and this
+   * browser's mismatch marks, in this app's record store (none: this page's memory only).
+   */
+  private readonly earlyPage: EarlyPage;
   private continueIntent: LauncherHandle | null = null;
   private exportJob: ExportJob | null = null;
   private appConfigPromise: Promise<AppConfig> | null = null;
@@ -820,6 +860,19 @@ export class Vault {
     this.config = o.config;
     this.host = o.host;
     this.timers = o.timers ?? realTimers;
+    this.earlyPage = new EarlyPage(
+      {
+        has: async (k) => {
+          const store = this.store;
+          return store ? isEarlyMismatchMark(await store.get(earlyMismatchKey(this.env.signer, this.config.appId, k))) : false;
+        },
+        add: async (k) => {
+          await this.store?.put(earlyMismatchKey(this.env.signer, this.config.appId, k), { v: 1, t: 'early-mismatch' });
+        },
+      },
+      // Real time, as readPin: what it races is real I/O.
+      realTimers,
+    );
     this.deviceNow = o.deviceNow ?? (() => Date.now());
     this.perfNow = o.perfNow ?? defaultPerfNow;
     this.clock = new Clock(o.config.serverTimeMs, this.deviceNow);
@@ -854,6 +907,11 @@ export class Vault {
     o.host.onVisibilityChange?.(() => this.onVisibilityChange());
     // A back/forward-cache restore: its timers were frozen, so it is checked as a tab shown again (D681).
     o.host.onPageRestore?.(() => this.onVisibilityChange());
+    // D982 piece 4a: the page really going away (not into the back/forward cache, from which it may come back) ends a
+    // sign-in's early part (its discard report, keepalive), never the sign-in.
+    o.host.onPageHide?.((e) => {
+      if (!e.persisted) this.pending?.pageHidden();
+    });
     // D912: the last answer naming other apps this vault origin kept (never a count of 0; any read replaces it: `sent` -∞).
     const kept = readKeptOtherApps(o.keptStore, o.config.appId, this.clock.now());
     if (kept) this.otherApps = { apps: kept.apps, sent: Number.NEGATIVE_INFINITY };
@@ -935,6 +993,7 @@ export class Vault {
     this.sdkTakesEmailSharing = sdkAtLeast(hello.sdk, EMAIL_SHARING_SDK_MIN);
     this.sdkTakesNear = sdkAtLeast(hello.sdk, NEAR_SDK_MIN);
     this.sdkTakesSponsor = sdkAtLeast(hello.sdk, EVM_SPONSOR_SDK_MIN);
+    this.sdkTakesUnconfirmed = sdkAtLeast(hello.sdk, UNCONFIRMED_SDK_MIN);
     this.port = port;
     const fetchFn = this.o.fetch;
     this.api = new VaultApi({
@@ -1116,6 +1175,9 @@ export class Vault {
         if (asked && shareId) this.applyServedShare(app, asked, shareId, at, sent);
         this.mainnetDemo = app.mainnetDemo === true;
         this.mainnetDemoCheckedAt = Math.max(this.mainnetDemoCheckedAt, at);
+        // Instant sign-in: only `true` counts; a newer answer that says anything else switches it off at once.
+        // The page's switch is the env's and the app's together (earlySwitches: `instantSignin: true` and `earlyAddresses: true`).
+        if (this.earlyRead === null || sent >= this.earlyRead.sent) this.earlyRead = { on: earlySwitches(app).page, at, sent };
         // The vault's own check, whatever the API sent: anything it refuses (or a missing value) means the fixed table.
         this.mainnetDemoPrices = parseMainnetDemoPrices(app.mainnetDemoPrices, this.clock.now()) ?? fixedMainnetDemoPrices();
         this.announceMainnetDemo();
@@ -1520,6 +1582,39 @@ export class Vault {
     return this.mainnetDemo ? { nowMs: this.clock.now(), prices: this.mainnetDemoPrices } : null;
   }
 
+  /**
+   * Instant sign-in: whether this app's pages may receive unconfirmed addresses now: the newest-sent GET /v1/app said
+   * `earlyAddresses: true` within POLICY_FRESH_MS, on the larger of two clocks (as `consentConfirmed`). An answer older
+   * than that is read again first, at most once per EARLY_REREAD_MS; a fresh `false` is kept (no read) for its 10 s.
+   * Fails closed: a failed or late read is off. Never rejects.
+   */
+  private async freshEarlyAddresses(): Promise<boolean> {
+    if (!this.earlyAnswerFresh() && this.perfNow() - this.earlyReadTried >= EARLY_REREAD_MS) {
+      this.earlyReadTried = this.perfNow();
+      await this.refreshPolicy().catch(() => undefined);
+    }
+    return this.earlyAnswerFresh() && this.earlyRead?.on === true;
+  }
+
+  /** The `earlyAddresses` answer was read within POLICY_FRESH_MS, on the larger of two clocks. */
+  private earlyAnswerFresh(): boolean {
+    const r = this.earlyRead;
+    return r !== null && Math.max(this.clock.now() - r.at, this.perfNow() - r.sent) < POLICY_FRESH_MS;
+  }
+
+  /**
+   * Instant sign-in: the page's side of a sign-in's early result. Every page layer is checked at the moment of sending:
+   * the port asked, its SDK is new enough, and the app's setting is fresh and on (the environment's switch is behind it:
+   * the API serves the setting true only while that is on, and the early check itself finds nothing while it is off).
+   */
+  private earlyPort(): EarlyPagePort {
+    return {
+      allowed: async () => this.unconfirmedAsked && this.sdkTakesUnconfirmed && (await this.freshEarlyAddresses()),
+      send: (attempt, addresses) => this.emit('unconfirmedAddresses', { attempt, addresses }),
+      end: (attempt, outcome) => this.emit('unconfirmedAddressesEnd', { attempt, outcome }),
+    };
+  }
+
   /** What the SDK was last told about the mainnet demo: it assumes off until told, so "off" is sent only after "on". */
   private announcedDemo = false;
 
@@ -1898,6 +1993,14 @@ export class Vault {
         return this.linkAccount(r.params.method, r.params.popupBlocked === true);
       case 'hana_requestEmailSharing':
         return this.requestEmailSharing(r.params?.popupBlocked === true);
+      case 'hana_unconfirmedAddresses': {
+        // Instant sign-in: the page's own layer. Kept for the port's life; whether anything is ever sent is decided at
+        // each sign-in (earlyPort). An SDK too old to read the events says no at once and is never recorded as asking;
+        // the answer is the env's and the app's switches together (earlySwitches' `page`), fresh.
+        if (!this.sdkTakesUnconfirmed) return { enabled: false } satisfies PortResultMap['hana_unconfirmedAddresses'];
+        this.unconfirmedAsked = true;
+        return { enabled: await this.freshEarlyAddresses() } satisfies PortResultMap['hana_unconfirmedAddresses'];
+      }
       default:
         throw new VaultError(ErrorCode.unsupportedMethod, 'Unsupported method');
     }
@@ -1906,6 +2009,8 @@ export class Vault {
   // ---- login ----
 
   private newPending(mode: LoginMode, popupBlocked: boolean, request: LoginRequest = {}): PendingLogin {
+    // Instant sign-in: the replaced sign-in's unconfirmed addresses are void before anything of the new one is said.
+    this.pending?.display?.close('failure');
     this.pending?.abort(new VaultError('login_cancelled', 'A newer sign-in replaced this one'));
     this.shareSheet?.cancel();
     this.continueIntent?.remove();
@@ -1913,7 +2018,8 @@ export class Vault {
     this.pendingLink?.abort(new VaultError('login_cancelled', 'A sign-in replaced this one'));
     const pending = new PendingLogin(
       this.loginContext((stage: LoginStage) => {
-        if (this.pending === pending) this.emit('loginProgress', { stage });
+        // D982: instant sign-in's two stages only to an SDK that knows them (an older one would drop the message).
+        if (this.pending === pending && (!EARLY_LOGIN_STAGES.includes(stage) || this.sdkTakesUnconfirmed)) this.emit('loginProgress', { stage });
       }),
       mode,
       popupBlocked,
@@ -1958,6 +2064,8 @@ export class Vault {
       pins: this.rootPins(),
       ...(this.o.googleEmailFlow ? { googleEmailFlow: this.o.googleEmailFlow } : {}),
       ...(this.o.popupWatch ? { popupWatch: this.o.popupWatch } : {}),
+      early: { page: this.earlyPage, ...(this.o.earlyObserver ? { observer: this.o.earlyObserver } : {}), ...(this.o.earlyMark ? { mark: this.o.earlyMark } : {}), ...(this.o.earlyTrack ? { track: this.o.earlyTrack } : {}) },
+      earlyPort: this.earlyPort(),
     };
   }
 
@@ -1978,6 +2086,12 @@ export class Vault {
       set: async (ik, root) => {
         this.memoryPins.set(ik, root);
         await this.store?.put(key(ik), { v: 1, t: 'root-pin', root });
+      },
+      // D982: memory first, synchronously before any await (MemberRemove doesn't wait for the store), then this app's
+      // record store; another app's pin has another key and stays.
+      delete: async (ik) => {
+        this.memoryPins.delete(ik);
+        await this.store?.delete(key(ik));
       },
     };
   }
@@ -2187,6 +2301,18 @@ export class Vault {
    * sooner, and a failure there only means the next reload needs a full login.
    */
   private async finishLogin(pending: PendingLogin): Promise<LoginResult> {
+    try {
+      return await this.finishLoginInner(pending);
+    } catch (e) {
+      // D982 piece 4a: a sign-in that fails after the key arrived ends its early part as a failure (the page discards).
+      pending.earlyFailed(e);
+      // Instant sign-in: a page that had unconfirmed addresses hears `discard` before the sign-in's error.
+      pending.display?.close('failure');
+      throw e;
+    }
+  }
+
+  private async finishLoginInner(pending: PendingLogin): Promise<LoginResult> {
     const success = await pending.done;
     if (pending.aborted) {
       success.prk.fill(0);
@@ -2234,6 +2360,7 @@ export class Vault {
       expiryTimer: null,
       idleTimer: null,
     };
+    s.earlyWriter = this.earlyWriterFor(s, success);
     this.adopt(s);
     if (persistence === 'session') s.persist = this.startPersist(s, success, revoked);
     // The wallet directory (D310, D317): the active path's addresses, in the background, never awaited.
@@ -2244,6 +2371,13 @@ export class Vault {
     // D411: an `at_login` app asks once per user and app, before the wallet opens. Never fails the login.
     if (success.emailShare) await this.loginEmailShare(s, success);
     if (this.session !== s) throw new VaultError('login_cancelled', 'The sign-in ended');
+    // D982 piece 4a: the early part's `confirmed` end only now, when nothing can fail the sign-in any more.
+    pending.earlyDone();
+    // D982 piece 4c: the record write may start now (once the record's answer is in too), in the background.
+    s.earlyWriter?.signedIn();
+    // Instant sign-in: `confirmed` (or `discard`) for a page that had unconfirmed addresses, just before `done`, after
+    // the display's own check of what it sent against the session's addresses.
+    pending.display?.close('success', s.addresses);
     if (this.pending === pending) this.emit('loginProgress', { stage: 'done' });
     this.emit('accountsChanged', { addresses: this.portAddresses(s.addresses) });
     // The link this login made (spec "Notices"); the first read of the wallet's methods then reports pending ones.
@@ -3403,6 +3537,35 @@ export class Vault {
     this.timers.setTimeout(() => void this.sendWalletRecords(s, unlock), 0);
   }
 
+  /**
+   * D982 piece 4c: the record write of a full sign-in whose early part allowed one (early-write.ts), or null. Its sends
+   * go only while this session is still the signed-in one.
+   */
+  private earlyWriterFor(s: Session, success: LoginSuccess): EarlyWriter | null {
+    const plan = success.earlyWrite;
+    const api = this.api;
+    if (!plan || !api || plan.path !== s.path) return null;
+    try {
+      return new EarlyWriter(
+        plan,
+        {
+          envName: this.env.name,
+          signer: this.env.signer,
+          appId: this.config.appId,
+          scopeId: this.config.scopeId,
+          path: s.path,
+          sessionPublicKey: Uint8Array.from(s.sessionPk),
+          addresses: { stellar: s.addresses.stellar, evm: s.addresses.evm, near: s.addresses.near },
+          sign: async (message) => new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, s.keyPair.privateKey, message)),
+          now: () => this.clock.now(),
+        },
+        { api, live: () => this.api === api && this.session === s, ...(this.o.earlyTrack ? { track: this.o.earlyTrack } : {}) },
+      );
+    } catch {
+      return null;
+    }
+  }
+
   private async sendWalletRecords(s: Session, unlock: boolean): Promise<void> {
     const api = this.api;
     const live = () => this.api === api && this.session === s && !s.prk.every((b) => b === 0);
@@ -3426,6 +3589,8 @@ export class Vault {
     }
     if (this.session !== s) return;
     void reportWallets((body, signal) => api.recordWallets(body, signal), signed.body, this.timers).then((answer) => {
+      // D982 piece 4c: the full sign-in's answer (its `fingerprints`) to the record write; never an unlock's.
+      if (!unlock) s.earlyWriter?.recordAnswered(answer);
       if (!withNear) return;
       if (nearRecordedIn(answer)) {
         void this.markNearRecorded(s, null).catch(() => undefined);

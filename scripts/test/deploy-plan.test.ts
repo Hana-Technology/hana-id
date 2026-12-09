@@ -25,7 +25,7 @@ const NEAR = 10n ** 24n;
 const PROD_DELAYS = { issuerKeyDelayMs: 7_200_000, governanceDelayMs: 259_200_000 };
 
 /** Batch B allowlist state 1 (docs/batch-b-spec.md, "Relayer allowlists"). */
-const SESSION = ['create_session', 'create_session_and_derive', 'derive_key', 'revoke_session', 'link_identity', 'cancel_link', 'unlink_identity'];
+const SESSION = ['create_session', 'create_session_and_derive', 'derive_key', 'revoke_session', 'link_identity', 'cancel_link', 'unlink_identity', 'record_wallet_fingerprints'];
 const OWNER = ['propose_change', 'cancel_change', 'remove_client', 'disable_shared_login', 'execute_change'];
 const HOME = ['create_session_and_derive'];
 /** The governance contract's updater key methods (its UPDATER_METHODS) and the v1 key's. */
@@ -275,11 +275,19 @@ describe('buildDeployPlan', () => {
     });
 
     it('an allowlist change (batch 6) swaps the session keys in place: one plan, no delete commands to run first', () => {
-      const batchB = SESSION.filter((x) => !['link_identity', 'cancel_link', 'unlink_identity'].includes(x));
+      const batchB = SESSION.filter((x) => !['link_identity', 'cancel_link', 'unlink_identity', 'record_wallet_fingerprints'].includes(x));
       const p = buildDeployPlan(m, deployed({ relayerAccessKeys: [fc('ed25519:s1', m.signer, batchB), fc('ed25519:s2', m.signer, batchB)], poolKeysInFile: { session: ['ed25519:s1', 'ed25519:s2'], owner: [], home: [] } }), opts);
       expect(p.blockers).toEqual([]);
       expect(p.warnings.join('\n')).toContain(`ed25519:s1 on ${m.relayer} has methods ${batchB.join(', ')}; expected ${SESSION.join(', ')}: replaced`);
       expect(pool(p.steps, 'session')).toMatchObject({ reuse: [], replace: ['ed25519:s1', 'ed25519:s2'], methods: SESSION });
+    });
+
+    it('the instant sign-in allowlist change (D982) swaps session keys without record_wallet_fingerprints in place', () => {
+      const before = SESSION.filter((x) => x !== 'record_wallet_fingerprints');
+      const p = buildDeployPlan(m, deployed({ relayerAccessKeys: [fc('ed25519:s1', m.signer, before), fc('ed25519:s2', m.signer, SESSION)], poolKeysInFile: { session: ['ed25519:s1', 'ed25519:s2'], owner: [], home: [] } }), opts);
+      expect(p.blockers).toEqual([]);
+      expect(p.warnings.join('\n')).toContain(`ed25519:s1 on ${m.relayer} has methods ${before.join(', ')}; expected ${SESSION.join(', ')}: replaced`);
+      expect(pool(p.steps, 'session')).toMatchObject({ reuse: [], replace: ['ed25519:s1'], methods: SESSION });
     });
 
     it('blocks a key listed in both pool files', () => {

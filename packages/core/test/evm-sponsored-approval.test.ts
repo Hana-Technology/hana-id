@@ -3,7 +3,7 @@
 // summary (decode/summary.ts): every call summarised and warned about exactly as the same call in an ordinary EVM
 // transaction, plus the fee line and, only when the authorization is signed, the one-time setup note. Hostile subject
 // bytes included.
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import {
   APPROVAL_KINDS,
   NEVER_AUTO_APPROVED_KINDS,
@@ -72,6 +72,11 @@ import {
 } from './evm-sponsored-fixture.ts';
 
 import { jargonIn, zeroCostIn } from './plain-words.ts';
+
+// D978: a call reads as before (no red "can't check" line) only on a contract whose code Journear knows. The fixtures'
+// TOKEN on chain 31337 stands in for one here (a verified contract: known code, its amounts in units), so the batch's
+// mechanics stay tested; a batch on a contract Journear doesn't know is in approval-unknown-contract.test.ts.
+vi.mock('../src/verified-contracts.ts', async (importOriginal) => (await import('./known-for-tests.ts')).withTestVerified(importOriginal));
 
 const APP = 'Partner App';
 const fallbackHits: string[] = [];
@@ -483,7 +488,19 @@ describe('the sponsored action’s summary (D831, D850)', () => {
     const calls = [sponsoredCall(TOKEN, revoke), sponsoredCall('0x2222222222222222222222222222222222222222', revoke), sponsoredCall('0x4444444444444444444444444444444444444444', revoke), sponsoredCall('0x5555555555555555555555555555555555555555', revoke), sponsoredCall(TOKEN, TRANSFER)];
     const s = sponsored(calls);
     expect(text(s.lines[0]!)).toMatch(/^Send 5,000,000 units of an unlisted token/u);
-    // Left out: only revokes, which move nothing: amber.
+    // Left out: revokes. D978: three of them are on contracts Journear doesn't know, so the batch has the red "can't
+    // check" line, and (review of PR 234) those calls count as moving value, like an unknown call: the left-out line is
+    // red. Revokes on a contract Journear knows still move nothing (the next test).
+    expect(s.warnings.map((w) => [w.level, w.code])).toEqual([
+      ['danger', 'cannot_explain'],
+      ['danger', 'steps_not_listed'],
+    ]);
+  });
+
+  it('revokes on a contract Journear knows rank last and move nothing: the left-out line is amber', () => {
+    const revoke = (n: bigint) => calldata('decreaseAllowance(address,uint256)', SPENDER, n);
+    const s = sponsored([1n, 2n, 3n, 4n].map((n) => sponsoredCall(TOKEN, revoke(n))).concat(sponsoredCall(TOKEN, TRANSFER)));
+    expect(text(s.lines[0]!)).toMatch(/^Send 5,000,000 units of an unlisted token/u);
     expect(s.warnings.map((w) => [w.level, w.code])).toEqual([['warning', 'steps_not_listed']]);
   });
 

@@ -806,7 +806,7 @@ describe('after the security review (D894)', () => {
     await ok(propose(app, await nearDoc()));
   });
 
-  it('concurrency: two proposals at once (one wins, the other is a version conflict and its token is given back); Block racing a cancel; the org’s limits across scopes', async () => {
+  it('concurrency: two proposals at once (one wins, the other is a version conflict and its token is given back); Block racing a cancel; the org’s limits across scopes', { retry: 0 }, async () => {
     const app = await orgApp();
     const [d1, d2] = [await nearDoc(), await nearDoc()];
     const [j1, j2] = [await stepUp(await nonce(app, { doc: d1, version: 0 })), await stepUp(await nonce(app, { doc: d2, version: 0 }))];

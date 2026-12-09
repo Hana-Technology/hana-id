@@ -4,9 +4,12 @@
 // `pnpm --filter @hana-id/core test:anvil` and by `pnpm verify`'s `anvil-preview` lane; without anvil on the PATH every
 // test skips and says so, unless HANA_ANVIL_REQUIRED=1 (then they fail).
 import { defineConfig } from 'vitest/config';
+import { verifyRetry } from '../../scripts/vitest-retry.mjs';
 
 export default defineConfig({
   test: {
+    // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
+    ...verifyRetry(),
     include: ['test-anvil/**/*.test.ts'],
     environment: 'node',
     fileParallelism: false,

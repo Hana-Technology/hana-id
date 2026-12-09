@@ -164,7 +164,9 @@ key, so `OPTIONS` succeeds when any active app allows the origin; the real reque
   key) in dev envs (`ENV_NAME` starting with `local` or `sandbox`), for partner origins and parent origins alike.
 - Preflight carries no key: it allows the two Hana origins, and any origin in force for an active, undeleted app
   (loopback only through a test-scope app in a dev env). Allowed headers: `content-type`, `x-hana-key`,
-  `x-hana-parent-origin`, `x-hana-relay-key`.
+  `x-hana-parent-origin`, `x-hana-relay-key`. Every allowed preflight says `access-control-max-age: 7200` (D984;
+  Chromium's cap, Safari keeps 600 s): a browser may skip the preflight for 2 h, but each real request is judged again,
+  so an origin taken off its app or a suspended app is refused at its next real request.
 - The key comes from `app_keys` (revoked: `401 unknown_app`), the suspension from `suspended_by` and `status`, and test
   and live apps never share a scope (migration 0006's `scopes` and triggers; `docs/api.md` "The app gate").
 
@@ -185,12 +187,16 @@ claim allow-list, with no flag or option to skip it (D271, D274). From `AUTH_ORI
 hour per `(app, sha256(path))`, counted right after the nonce check and before anything is relayed (`429 rate_limited`
 + `retry-after`, `503 rate_limiter_unavailable`; D59).
 
-### `/v1/login-relay/<relayId>` (`src/login-relay.ts`, Durable Object `LoginRelay`)
+### `/v1/login-relay` (`src/login-relay.ts`, Durable Object `LoginRelay`)
 
-How the login callback page hands the (end-to-end encrypted) Google token to the vault. No `x-hana-key`; per IP, 10
-writes and 120 reads per minute. `relayId` is 43 base64url characters (`400 bad_relay_id`).
+How the login callback page hands the (end-to-end encrypted) Google token to the vault. No `x-hana-key`; per IP, 40
+writes and 120 reads per minute. The slot's `relayId` (43 base64url characters, else `400 bad_relay_id`) goes in the
+`x-hana-relay-id` header (D984: one URL for every slot, so a browser keeps its preflight, and the id is in no URL). The
+route before D984, `/v1/login-relay/<relayId>` (the id in the path, any header ignored), still answers the same, for
+pages built before it: one handler, the same checks, the same slots. Deploy the API before the pages (`deploy:env` does);
+roll back the pages before the API. Each request's log line says which route it used (`relayIdIn`).
 
-- `POST` (`AUTH_ORIGIN` only) `{iv, ct}` base64url (12-byte iv, ≤ 8 KiB body, else `413`): `204`, or
+- `POST` (`AUTH_ORIGIN`, `VAULT_ORIGIN`) `{iv, ct}` base64url (12-byte iv, ≤ 12 KiB body, else `413`): `204`, or
   `409 relay_used` if the slot was ever written.
 - `GET ?wait=1..25` (`VAULT_ORIGIN`, `AUTH_ORIGIN`) with `x-hana-relay-key` (b64url of the 32-byte read key; the
   object checks `b64url(sha256(key)) === relayId` first, else `403 relay_forbidden` without consuming): `200 {iv, ct,
@@ -376,9 +382,11 @@ it, so many transactions per key are in flight. Nonces are reserved in blocks of
 holds a reservation R ("no tx of this key was ever sent above R"), and a nonce above R first writes R + 100 − 1 and
 waits for the write to be confirmed, so one relay in 100 waits for storage. A cold start (objects are evicted after
 ~10 s idle) trusts the stored reservation for this key's public key with no chain read (skipping up to 99 nonces) and
-reuses the stored block hash while it is under 5 min old; only a key with no stored reservation (new, or a replaced
+reuses the stored block hash while it is under 60 min old (`BLOCK_HASH_MAX_AGE_MS`, D984, counted from the block's
+own timestamp; a transaction is valid for 86,400 blocks, about 14 h); only a key with no stored reservation (new, or a replaced
 secret at that index) reads the access-key nonce and a final block from chain. On `InvalidNonce` the object re-reads
-the access key (`max(local, chain, ak_nonce from the error)`) and retries once; an expired block hash is refreshed and
+the access key (`max(local, chain, ak_nonce from the error)`) and retries once; a block hash refused as `Expired` (too old or unknown
+to the node) or `InvalidChain` (a node whose head is behind the block, or that is on another fork) is refreshed and
 retried once; a tx superseded twice 2 s apart while unknown is treated as dropped and resent once with a fresh nonce. The object only relays its pool's methods, always to `SIGNER_ACCOUNT`, no deposit, with
 per-method gas from `src/gas.ts` (never the caller's): `create_session` 100 Tgas, `create_session_and_derive` 150 (250
 with a `link_jwt`), `link_identity` 250, `cancel_link` and `unlink_identity` 150 (D155: 4096-bit issuer keys),
@@ -393,7 +401,8 @@ One JSON line per request (`requestId`, `appId`, `endpoint`, `outcome`, `status`
 `relayInstance` (`{cold, coldChainRead, blockRefresh, served, ageMs}` of the relayer key object)) plus relay, vault and
 cron events; field meanings in `docs/api.md` "Logs". The logger only accepts those typed fields: never JWTs,
 signatures, bodies, keys, CKD responses or contract panic text. A login relay request is always logged as
-`/v1/login-relay`, without its relayId (it is also the OAuth `state`), the top-level error line included.
+`/v1/login-relay`, without its relayId (it is also the OAuth `state`), the top-level error line included; `relayIdIn`
+(`header` or `path`) says which route carried it.
 
 ## Notes
 

@@ -412,7 +412,7 @@ describe('vault origin Worker', () => {
   });
 
   it('never forwards anything but /vault to the API (so the vault origin is not the API)', async () => {
-    for (const path of ['/v1/app', '/v1/vault/unlock', '/v1/login', '/v1/login-relay/x', '/vault/', '/vault.html', '/', '/Vault']) {
+    for (const path of ['/v1/app', '/v1/vault/unlock', '/v1/login', '/v1/login-relay/x', '/v1/login-relay', '/vault/', '/vault.html', '/', '/Vault']) {
       const env = vaultEnv();
       const res = await call(vaultWorker, env, `${VAULT}${path}`);
       expect(res.status, path).toBe(404);

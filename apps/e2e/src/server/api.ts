@@ -59,6 +59,22 @@
 //                                     its rpcFallback (optimistic reads see it at once), as testnet's providers lag
 //   GET  /__e2e/app-reads?pk=<pk>     {reads: [ms…]}: when the vault's GET /v1/app reads of that app arrived (D896: a test
 //                                     waits for the vault's labels read to be older than its freshness window)
+//   POST /__e2e/instant-signin        {on} | {reset: true}: the env's instant sign-in switch (`env_settings.instant_signin`,
+//                                     D982), as staff's admin route leaves it; counted (on while more `on` than `off`
+//                                     came), as the tests that use it run in parallel; `reset` (global-setup) makes it 0
+//                                     and off
+//   GET  /__e2e/fingerprint-rows?address=<evm>  [{chain, state, written, confirmed, confirmerIsWriter}]: D982 piece 4c: the
+//                                     wallet's fingerprint rows as the Worker's own record, write and confirm left them
+//   POST /__e2e/fingerprint-forge     {address: <evm>, chain, onChain}: D982 piece 7: the wallet's established record for
+//                                     `chain` is made to name another address (a fresh random wallet's), as a bad restore,
+//                                     a compromised API or someone writing to D1 could: the row's address in D1, and with
+//                                     onChain the slot's entry on the mocked chain too, recomputed from that address and
+//                                     the row's own salt (so both NEAR providers agree with it: the worst case, a record
+//                                     the early check verifies). D1's guard trigger is lifted for that one write, as a
+//                                     direct write to D1 isn't held by it. → {address}: the planted address (test only)
+//   GET  /__e2e/security-events?appId=<id>|scopeId=<id>  [{kind, detail}]: the security events the Worker wrote for
+//                                     that app (or scope: Home's have no app), oldest first (their `detail` never holds an
+//                                     address, a salt, a path or a sub)
 //   GET  /__e2e/wallets?address=<a>   [{userId, supportCode, internalId, scopeId, wallets: [{chain, address}],
 //                                     identities: [{provider, sub, role, status}]}]: the wallet directory's users listing
 //                                     that address (migration 0011, written by the Worker's own POST /v1/wallets/record;
@@ -66,6 +82,7 @@
 import {
   base64UrlDecode,
   ckdPayload,
+  deriveWalletAddresses,
   identityKeyHex,
   linkedCkdPayload,
   revokePayload,
@@ -75,6 +92,8 @@ import {
   toHex,
   verifyEd25519,
 } from '@hana-id/core';
+import { FINGERPRINT_CHAINS, type FingerprintChain, isFingerprintChain, verifyWalletFingerprintWrite, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
+import { ed25519 } from '@noble/curves/ed25519';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS } from '@hana-id/console-core';
 import { base58 } from '@scure/base';
@@ -84,6 +103,7 @@ import type { ApiApp, ApiCtx, ApiEnv, ApiModules } from './api-modules.ts';
 import { CHANGE_DELAY_MS, type Chain, type RelayedTx, mpcAnswer } from './chain.ts';
 import type { D1Shim } from './d1.ts';
 import { json } from './http.ts';
+import { switchHolders } from './switch-holders.ts';
 import type { MockEvm } from './partner.ts';
 import { ExecContext, MemoryNamespace, allowAllLimiter, allowAllRateLimit } from './workers.ts';
 
@@ -187,6 +207,8 @@ export interface AppSpec {
    * guarded add marked frame-only leaves them once in force.
    */
   frameOnly?: string[];
+  /** `apps.early_addresses` (migration 0040, D982): staff's setting for the app's own page to get early addresses. */
+  earlyAddresses?: boolean;
 }
 
 export interface MockApiOptions {
@@ -274,16 +296,92 @@ export class MockApi {
     if (this.control && this.evm) env.EVM_RELAYER = new MemoryNamespace(api.EvmRelayer, () => env, { soonAlarmMs: 250 });
     // The `home` pool (POST /v1/home/login, the Worker's own handler): one throwaway key, and the object that relays.
     env.HOME_RELAYER_KEYS = JSON.stringify([`ed25519:${base58.encode(crypto.getRandomValues(new Uint8Array(64)))}`]);
-    // The `session` pool, for the Worker's own POST /v1/home/link/cancel only (D902): one throwaway key.
-    env.RELAYER_KEYS = JSON.stringify([`ed25519:${base58.encode(crypto.getRandomValues(new Uint8Array(64)))}`]);
+    // The `session` pool, for the Worker's own POST /v1/home/link/cancel (D902) and POST /v1/wallets/fingerprints (D982
+    // piece 4c): one throwaway key, which never signs; its public key is on the mocked relayer account with the write
+    // in its method list, so the Worker's pre-flight (fingerprints/pool.ts) lets the write through.
+    const poolSeed = crypto.getRandomValues(new Uint8Array(32));
+    const poolPublic = ed25519.getPublicKey(poolSeed);
+    env.RELAYER_KEYS = JSON.stringify([`ed25519:${base58.encode(new Uint8Array([...poolSeed, ...poolPublic]))}`]);
+    // Pushed, not set: the stack's Workers (the default and the live-mode one) share the mocked chain, each its own key.
+    this.chain.sessionPoolKeys.push(`ed25519:${base58.encode(poolPublic)}`);
+    // D982: the fingerprint salts' key (a throwaway one per stack), so POST /v1/wallets/record makes `pending` rows.
+    env.FINGERPRINT_SALT_KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
     env.RELAYER_KEY = {
       idFromName: (name: string): string => name,
-      get: (_id: string) => ({ relay: async (pool: unknown, _keyIndex: unknown, call: { method: string; args: Body }) => (pool === 'session' ? this.relayCancel(call) : this.relayHome(pool, call)) }),
+      get: (_id: string) => ({ relay: async (pool: unknown, _keyIndex: unknown, call: { method: string; args: Body }) => (pool === 'session' ? this.relaySession(call) : this.relayHome(pool, call)) }),
     };
     this.env = env;
   }
 
   // ---- apps (D1 rows, read back by apps/api's own queries) ----
+
+  /** How many tests hold the env's instant sign-in switch on (`/__e2e/instant-signin`, switch-holders.ts). */
+  private instantSigninHolders = 0;
+
+  /**
+   * D982 piece 4c: the fingerprint rows of the wallet of `address` (EVM), in the fixed order: each chain's state, and
+   * whether a writer and a confirmer are set and differ (never a salt, a session key or an address). Test only.
+   */
+  fingerprintRows(address: string): { chain: string; state: string; written: boolean; confirmed: boolean; confirmerIsWriter: boolean }[] {
+    const user = this.d1.db.prepare('SELECT user_id FROM end_user_wallets WHERE address = ?').get(address) as { user_id: string } | undefined;
+    if (!user) return [];
+    const rows = this.d1.db
+      .prepare("SELECT chain, state, writer_session_pk AS w, confirmed_by_pk AS c FROM wallet_fingerprints WHERE user_id = ? AND key_index = 0 ORDER BY CASE chain WHEN 'stellar' THEN 0 WHEN 'evm' THEN 1 ELSE 2 END")
+      .all(user.user_id) as { chain: string; state: string; w: Uint8Array | null; c: Uint8Array | null }[];
+    const same = (a: Uint8Array | null, b: Uint8Array | null) => a !== null && b !== null && Buffer.from(a).equals(Buffer.from(b));
+    return rows.map((r) => ({ chain: r.chain, state: r.state, written: r.w !== null, confirmed: r.c !== null, confirmerIsWriter: same(r.w, r.c) }));
+  }
+
+  /**
+   * D982 piece 7 (the `/__e2e/fingerprint-forge` control): the established fingerprint row of the wallet of `address`
+   * (EVM) for `chain` names a fresh random wallet's address; with `onChain`, the slot's entry on the mocked chain is
+   * recomputed for it from the row's own salt. Test only: it stands for a record the product never makes.
+   */
+  forgeFingerprint(address: string, chain: FingerprintChain, onChain: boolean): { address: string } {
+    const user = this.d1.db.prepare('SELECT user_id FROM end_user_wallets WHERE address = ?').get(address) as { user_id: string } | undefined;
+    if (!user) throw new Error('no such wallet');
+    const row = this.d1.db
+      .prepare("SELECT address, salt FROM wallet_fingerprints WHERE user_id = ? AND key_index = 0 AND generation = 1 AND chain = ? AND state IN ('on_chain', 'confirmed')")
+      .get(user.user_id, chain) as { address: string; salt: Uint8Array } | undefined;
+    if (!row) throw new Error('no established record for that chain');
+    const salt = Uint8Array.from(row.salt);
+    const entryFor = (path: string, a: string) => Array.from(walletFingerprint({ signer: E2E_ENV.signer, path, generation: 1, derivationVersion: 1, chain, address: a, salt }));
+    // The wallet's path: the one whose entry for `chain` is the row's (the chain keys its entries by path).
+    let path: string | null = null;
+    for (const [p, held] of this.chain.fingerprints) {
+      const e = held.entries.find((x) => x.chain === chain);
+      if (e && Buffer.from(e.entry).equals(Buffer.from(entryFor(p, row.address)))) path = p;
+    }
+    if (path === null) throw new Error('no entry on chain for that record');
+    const planted = deriveWalletAddresses(crypto.getRandomValues(new Uint8Array(32)))[chain];
+    // Migration 0040's guard (`wallet_fingerprints_fixed`) refuses an established row's new address to any query the
+    // Worker makes; someone writing to D1 directly isn't held by it. So does this control: the trigger is dropped,
+    // the row changed and the trigger put back, in one transaction.
+    const db = this.d1.db;
+    const guard = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'wallet_fingerprints_fixed'").get() as { sql: string };
+    db.exec('BEGIN');
+    try {
+      db.exec('DROP TRIGGER wallet_fingerprints_fixed');
+      db.prepare('UPDATE wallet_fingerprints SET address = ? WHERE user_id = ? AND key_index = 0 AND generation = 1 AND chain = ?').run(planted, user.user_id, chain);
+      db.exec(guard.sql);
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+    if (onChain) {
+      const held = this.chain.fingerprints.get(path)!;
+      held.entries = held.entries.map((x) => (x.chain === chain ? { chain, entry: entryFor(path, planted) } : x));
+    }
+    return { address: planted };
+  }
+
+  /** The security events the Worker wrote for an app, or a scope (Home's have no app), oldest first (test only). */
+  securityEvents(by: { appId: string } | { scopeId: string }): { kind: string; detail: unknown }[] {
+    const [col, v] = 'appId' in by ? ['app_id', by.appId] : ['scope_id', by.scopeId];
+    const rows = this.d1.db.prepare(`SELECT kind, detail_json AS d FROM security_events WHERE ${col} = ? ORDER BY detected_at, id`).all(v) as { kind: string; d: string }[];
+    return rows.map((r) => ({ kind: r.kind, detail: JSON.parse(r.d) as unknown }));
+  }
 
   createApp(spec: AppSpec): { appId: string; pk: string } {
     if (spec.publishableKey !== undefined) {
@@ -331,6 +429,7 @@ export class MockApi {
     if (spec.status === 'suspended') this.d1.db.prepare('UPDATE apps SET suspended_by = 1 WHERE id = ?').run(appId);
     if (spec.loginMethods) this.d1.db.prepare('UPDATE apps SET login_methods = ? WHERE id = ?').run(spec.loginMethods, appId);
     if (spec.mainnetDemo) this.d1.db.prepare('UPDATE apps SET mainnet_demo = 1 WHERE id = ?').run(appId);
+    if (spec.earlyAddresses) this.d1.db.prepare('UPDATE apps SET early_addresses = 1 WHERE id = ?').run(appId);
     if (spec.launched) this.d1.db.prepare('UPDATE apps SET first_login_at = ? WHERE id = ?').run(now, appId);
     this.d1.db.prepare("INSERT INTO app_keys (id, app_id, key, created_by, created_at) VALUES (?, ?, ?, 'e2e', ?)").run(`key_${appId}`, appId, pk, now);
     const insert = this.d1.db.prepare('INSERT INTO app_origins (app_id, origin, active_from) VALUES (?, ?, 0)');
@@ -339,6 +438,8 @@ export class MockApi {
     for (const o of spec.frameOnly ?? []) frameOnly.run(appId, o);
     return { appId, pk };
   }
+
+
 
   /**
    * D896: a partner label document in force for `appId` now: a new entry of the app's org and scope and one version of
@@ -551,6 +652,7 @@ export class MockApi {
     if (pi === 'pending') throw new HttpError(409, 'link_pending');
     const session = { path: `${app.scope_id}#${pi.provider}#${pi.sub}#${b.keyIndex}`, scope_id: app.scope_id, expires_at_ms: b.expiresAtMs, max_uses: b.maxUses, used: 1 };
     this.chain.sessions.set(toHex(sessionPublicKey), session);
+    this.chain.sessionOpened.set(toHex(sessionPublicKey), Date.now());
     // The path's identity has a wallet now (`opened`, D130).
     this.chain.opened.add(identityKeyHex(app.scope_id, pi.provider, pi.sub));
     const result = mpcAnswer(b.pk1, session.path);
@@ -581,6 +683,7 @@ export class MockApi {
     if (pi === 'pending') return panic('Sign-in method link is pending');
     const session = { path: `${a.scope_id}#${pi.provider}#${pi.sub}#${a.key_index}`, scope_id: a.scope_id, expires_at_ms: a.expires_at_ms, max_uses: a.max_uses, used: 1 };
     this.chain.sessions.set(toHex(sessionPublicKey), session);
+    this.chain.sessionOpened.set(toHex(sessionPublicKey), Date.now());
     this.chain.opened.add(identityKeyHex(a.scope_id, pi.provider, pi.sub));
     const result = mpcAnswer(a.pk1, session.path);
     const nearTx = this.chain.newTxHash();
@@ -595,6 +698,40 @@ export class MockApi {
    * and the member still pending, else the contract's panic (reverted). Anything else on this pool is answered as an
    * unconfigured relayer, as before D902.
    */
+  private relaySession(call: { method: string; args: Body }): Body {
+    return call.method === 'record_wallet_fingerprints' ? this.relayFingerprints(call.args) : this.relayCancel(call);
+  }
+
+  /**
+   * D982 piece 4c: `record_wallet_fingerprints` as contract v5 applies it (fingerprints.rs): a live session used at least
+   * once, derivation version 1, 1 to 3 entries in the fixed order, none all zeros, the session key's signature over the
+   * write message for this signer and the session's own path (core's `verifyWalletFingerprintWrite`, the contract's
+   * rule); then each entry written once (Chain.recordFingerprints). Anything else is the contract's panic.
+   */
+  private relayFingerprints(a: Body): Body {
+    const panic = (error: string): Body => ({ ok: false, status: 422, code: 'contract_rejected', error, executor: E2E_ENV.signer, nearTx: this.chain.newTxHash() });
+    if (!isBytes(a.session_public_key, 32) || !isBytes(a.signature, 64) || a.derivation_version !== 1 || !Array.isArray(a.entries)) return panic('Malformed arguments');
+    const sessionPublicKey = bytes(a.session_public_key);
+    const s = this.chain.session(sessionPublicKey);
+    if (!s) return panic('No session');
+    if (s.used < 1) return panic('Session has not been used');
+    const raw = a.entries as unknown[];
+    const entries: { chain: FingerprintChain; entry: Uint8Array }[] = [];
+    for (const e of raw) {
+      const x = e as { chain?: unknown; entry?: unknown };
+      if (typeof x.chain !== 'string' || !(FINGERPRINT_CHAINS as readonly string[]).includes(x.chain) || !isBytes(x.entry, 32)) return panic('Malformed entry');
+      entries.push({ chain: x.chain as FingerprintChain, entry: bytes(x.entry) });
+    }
+    const write = { signer: E2E_ENV.signer, path: s.path, generation: 1, derivationVersion: 1, entries };
+    // The payload builder refuses what the contract refuses (count, order, a chain twice, all zeros).
+    if (!verifyWalletFingerprintWrite(sessionPublicKey, write, bytes(a.signature))) return panic('Invalid signature');
+    const result = this.chain.recordFingerprints(
+      s.path,
+      entries.map((e) => ({ chain: e.chain, entry: [...e.entry] })),
+    );
+    return { ok: true, result, nearTx: this.chain.newTxHash() };
+  }
+
   private relayCancel(call: { method: string; args: Body }): Body {
     if (call.method !== 'cancel_link') return { ok: false, status: 503, code: 'relayer_unconfigured', error: 'The relayer is not configured' };
     const a = call.args;
@@ -730,6 +867,34 @@ export class MockApi {
     if (p === '/__e2e/evm-sponsor') return this.sponsorControl(req, url);
     if (p === '/__e2e/wallets' && req.method === 'GET') return json(200, this.walletUsers(url.searchParams.get('address') ?? ''));
     if (p === '/__e2e/apps' && req.method === 'POST') return json(201, this.createApp((await req.json()) as AppSpec));
+    if (p === '/__e2e/instant-signin' && req.method === 'POST') {
+      // Counted (switch-holders.ts): the suite's instant sign-in tests run in parallel, each turning the env's switch on
+      // and then off in its `finally`; global-setup resets it, so an `on` left by a killed run doesn't outlive it.
+      const next = switchHolders(this.instantSigninHolders, await req.json());
+      if (next === null) return json(400, { error: 'bad_request' });
+      this.instantSigninHolders = next;
+      const on = next > 0;
+      this.d1.db
+        .prepare("INSERT INTO env_settings (name, value, changed_at, changed_by) VALUES ('instant_signin', ?, ?, 'e2e') ON CONFLICT (name) DO UPDATE SET value = excluded.value, changed_at = excluded.changed_at")
+        .run(this.instantSigninHolders > 0 ? 1 : 0, Date.now());
+      // The wallet record's cached read of the switch (RECORD_SWITCH_TTL_MS) sees the change at once.
+      this.api.clearInstantSigninCache();
+      return json(200, { on });
+    }
+    if (p === '/__e2e/fingerprint-rows' && req.method === 'GET') return json(200, this.fingerprintRows(url.searchParams.get('address') ?? ''));
+    if (p === '/__e2e/fingerprint-forge' && req.method === 'POST') {
+      const b = (await req.json()) as { address?: unknown; chain?: unknown; onChain?: unknown };
+      if (typeof b.address !== 'string' || typeof b.chain !== 'string' || !isFingerprintChain(b.chain)) return json(400, { error: 'bad_request' });
+      try {
+        return json(200, this.forgeFingerprint(b.address, b.chain, b.onChain === true));
+      } catch (e) {
+        return json(409, { error: String((e as Error).message) });
+      }
+    }
+    if (p === '/__e2e/security-events' && req.method === 'GET') {
+      const scopeId = url.searchParams.get('scopeId');
+      return json(200, this.securityEvents(scopeId === null ? { appId: url.searchParams.get('appId') ?? '' } : { scopeId }));
+    }
     if (p === '/__e2e/labels' && req.method === 'POST') {
       const { appId, text } = (await req.json()) as { appId?: unknown; text?: unknown };
       if (typeof appId !== 'string' || typeof text !== 'string') return json(400, { error: 'bad_request' });

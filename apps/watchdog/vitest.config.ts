@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 import { testWranglerConfig } from './scripts/gen-wrangler.ts';
+import { verifyRetry } from '../../scripts/vitest-retry.mjs';
 
 // The per-env wrangler.jsonc is generated and gitignored, so the tests use their own, generated from a fixed test
 // manifest by the same generator. Tests never reach a real RPC, Google, Slack, SendGrid, a paging app or a heartbeat
@@ -26,6 +27,8 @@ export default defineConfig(async () => {
       alias: { secp256k1: new URL('./src/shims/secp256k1.ts', import.meta.url).pathname },
     },
     test: {
+      // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
+      ...verifyRetry(),
       include: ['test/**/*.test.ts'],
       setupFiles: ['./test/apply-migrations.ts'],
       // Each run test takes about 10 ms and waits on nothing real (its sleeps, chain and mail are doubles), but a

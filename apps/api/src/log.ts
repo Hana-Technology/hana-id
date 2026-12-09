@@ -35,6 +35,8 @@ export interface LogFields {
   executed?: number;
   /** Vault maintenance (vault/cron.ts): shares pruned, re-wrapped, unreadable, and under an unknown KEK id. */
   pruned?: number;
+  /** Instant sign-in's hourly count of records written (fingerprints/volume.ts): a count, never a wallet. */
+  records?: number;
   /** Consents deleted by the same run (vault/consent-store.ts `pruneConsents`). */
   prunedConsents?: number;
   rewrapped?: number;
@@ -54,6 +56,18 @@ export interface LogFields {
   ipPrefix?: string;
   lapsed?: number;
   what?: string;
+  /**
+   * Instant sign-in's withdrawal trail (D982; review of PR 246, item 7: fingerprints/withdraw.ts `trail`): the scope, the
+   * wallet's Support ID (never an address or a `sub`), the chain, what happened, who reported and when; and the hour a
+   * trail cap or a summary covers.
+   */
+  scopeId?: string;
+  supportId?: string | null;
+  chain?: string;
+  trail?: 'withdrawn' | 'disputed' | 'pending_deleted' | 'pending_disputed' | 'report_on_disputed';
+  source?: string;
+  at?: number;
+  windowStart?: number;
   activated?: number;
   superseded?: number;
   expired?: number;
@@ -74,14 +88,17 @@ export interface LogFields {
   evmOps?: { signatures: number; recoveries: number; fetches: number; keyDerivations: number };
   /** The mainnet demo's price refresh (mainnet-demo-prices.ts, D436): which CoinGecko attempt. Never a URL or key. */
   priceSource?: 'pro' | 'demo' | 'public';
+  /** The login relay (login-relay.ts, D984): which route carried the relayId (never the relayId itself). */
+  relayIdIn?: 'header' | 'path';
 }
 
 /**
  * Field names dropped from every log line, wherever they are nested: Hana Home's identity header (it carries a token), a
- * user's `sub`, a path hash and any token, however a value reaches `log`. `LogFields` already refuses them at compile
- * time; this is the runtime backstop for a spread of untyped fields (docs/hana-home-spec.md, "Logs never contain…").
+ * user's `sub`, a path hash, any token, and the login relay's id and read key (D984), however a value reaches `log`.
+ * `LogFields` already refuses them at compile time; this is the runtime backstop for a spread of untyped fields
+ * (docs/hana-home-spec.md, "Logs never contain…").
  */
-const REDACTED_FIELDS: ReadonlySet<string> = new Set(['x-hana-home', 'xHanaHome', 'x-hana-consent', 'consentId', 'sub', 'pathHash', 'path_hash', 'jwt', 'token', 'idToken', 'id_token']);
+const REDACTED_FIELDS: ReadonlySet<string> = new Set(['x-hana-home', 'xHanaHome', 'x-hana-consent', 'consentId', 'sub', 'pathHash', 'path_hash', 'jwt', 'token', 'idToken', 'id_token', 'x-hana-relay-id', 'x-hana-relay-key', 'relayId']);
 const redact = (key: string, value: unknown): unknown => (REDACTED_FIELDS.has(key) ? undefined : value);
 
 export function log(fields: LogFields, level: 'info' | 'warn' | 'error' = 'info'): void {

@@ -23,7 +23,16 @@ const SHOTS = process.env.HANA_SHOTS_DIR;
 const INSIDE = `Shown inside a page at ${PAGE}.`;
 
 // D974's second pass: a request window's header holds its lines beside the app's tile (`.who`); the consent window's, as before.
-const lines = (popup: Page, sel: string) => popup.locator(`${sel} > p, ${sel} > .who > p`).allTextContents().then((t) => t.map((x) => x.replace(/\s+/gu, ' ').trim()));
+/** The header's lines as read, a test app's badge left out (2026-12-08: tests/test-app-badge.spec.ts checks it). */
+const lines = (popup: Page, sel: string) =>
+  popup
+    .locator(`${sel} > p, ${sel} > .who > p, ${sel} > .who > .app-line`)
+    .evaluateAll((els) => els.map((e) => {
+      const c = e.cloneNode(true) as Element;
+      for (const b of c.querySelectorAll('.test-app-badge')) b.remove();
+      return c.textContent ?? '';
+    }))
+    .then((t) => t.map((x) => x.replace(/\s+/gu, ' ').trim()));
 
 async function shoot(popup: Page, name: string): Promise<void> {
   if (!SHOTS) return;

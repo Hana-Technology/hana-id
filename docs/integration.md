@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-08 (sign-in length, auto-approve pause, approval windows, address-like names, mismatch warnings: live on sandbox-dev since 2026-12-08), SDK 0.5.3.
+Last verified against code: 2026-12-09 (instant sign-in, `wallet_check_failed`: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -101,6 +101,36 @@ refused (when an app is created or renamed, by Journear staff or on **Branding**
   with "Passport" followed by a comma, bracket, bar, slash, colon, dash or "by"/"from"/"of" and another name
   ("Passport | Acme"). Your brand first is fine ("Acme Passport", "Gitcoin
   Passport"), and so is "Passport" with words of your own ("Passport Photos Co", "Passport Travel", "Passport Labs");
+- a space other than the ordinary one (a no-break, thin, wide or other special space, or a blank-looking character),
+  anywhere in the name: only the ordinary space may separate words. Type the spaces again with the space bar. A name
+  saved before this rule keeps working, and users see "Unnamed app" until you rename it;
+- the words Journear Passport marks test apps with (since the security review of PR 232; not deployed yet). The
+  rule: a name can't use "Sandbox", "testnet", "test app" or "test money" (nor "test network"),
+  written as one word or two ("Sand Box", "TestApp", "Test Net"). They count however they're written: in any capitals,
+  full-width or styled letters (𝐒𝐚𝐧𝐝𝐛𝐨𝐱, Ⓢⓐⓝⓓⓑⓞⓧ, 🆂🅰🅽🅳🅱🅾🆇, 🇸🇦🇳🇩🇧🇴🇽), with digits or signs for letters ("Sandb0x",
+  "$andbox", "T3st App"), spaced out ("S a n d b o x"), with anything glued on before or after ("Sandbox™",
+  "Sandbox2.0", "Sandboxs", "MySandbox", "SandboxPay", "Contestapp"). The one exception is the ordinary words "Sandboxed",
+  "Sandboxing" and "Sandboxer", written in plain letters ("Sandboxᵉᵈ", "Sandbox3d" and "Sandboxed™" are refused). Signs that look like
+  letters count as them ("Sandbo×", "Tes† app"). Two words count only when the first is exactly "Test" or "Sand", so "Contest App" is
+  fine. "Test", "Testing", "Demo", "Beta" or "Devnet" alone are fine too. The refusal reads "The name can't have
+  "Sandbox": Journear Passport marks test apps with words like "Sandbox", "test app" and "testnet", so an app's name
+  can't use them. Choose another name." A name saved before this rule keeps working, and users see "Unnamed app"
+  beside your website until you rename it, as for an address-like name.
+  - Refused: "Acme Sandbox", "Sandbox", "Acme Sandboxes", "Acme Sandboxs", "Sand Box Games", "S a n d b o x",
+    "ＳＡＮＤＢＯＸ", "Sandb0x Pay", "$andbox", "Sand8ox", "SaNdBoX", "Acme Sandbox™", "Acme Sandbox℠", "Acme Sandboxᵀᴹ",
+    "Acme Sandbox℡", "Acme Sandbox¹", "Acme Sandbox²", "Acme Sandbox2", "Acme Sandbox2.0", "Sandbox v2", "SANDBOXTM",
+    "Acme 🆂🅰🅽🅳🅱🅾🆇", "Acme 🅢🅐🅝🅓🅑🅞🅧", "Acme 🅂🄰🄽🄳🄱🄾🅇", "Acme 🇸🇦🇳🇩🇧🇴🇽", "Acme Ⓢⓐⓝⓓⓑⓞⓧ", "Acme 𝐒𝐚𝐧𝐝𝐛𝐨𝐱",
+    "MySandbox", "eSandbox Pay", "AcmeSandbox", "SandboxPay", "Sandboxpay", "SandboxEd", "Sandboxtmx", "mysandboxpay",
+    "Sandbox's Games", "Sandbox$", "Sandbo×", "Sandbo✕", "Tes† app", "Sandboxᵉᵈ", "Sandboxₑᵣ", "Sandbox3d", "Sandbox1ng", "Sandbox€r", "SandboxED",
+    "Sandbox-ed", "Sandboxed™", "Sandboxed2", "Sandb0xed", "Acme Test App", "Acme Test app™", "Test™ App", "TestApp", "Acme TestApp™",
+    "AcmeTestApp", "AcmeTest App", "T3st App", "Acme Test Apps", "Acme · test-app", "Contestapp", "Acme Testnet",
+    "Acme Testnet™", "Acme Testnets", "Acme Testne7", "Testnetting", "ProTestnet", "Latestnet", "Acme Test Net",
+    "Acme on the test network", "Acme Test Networks", "Acme Test Money", "Coffee Club (Test app: test money only)";
+  - allowed: "Sandboxed Games", "SANDBOXED GAMES", "SandboxedGames", "Sandboxing Studio", "Sandboxer Tools", "Sandboxers", "Sands Box Office",
+    "Contest Hub", "Contest App", "Contests", "Latest News", "Latest App", "Protest App", "Testament Books",
+    "Attestation Pay", "Acme Test", "Acme Test™", "Acme Test 2", "Coffee Club TEST", "Testing Ground", "Testing Apps",
+    "Test Kitchen", "Test Apparel", "Test Netflix", "App Test Lab", "Money Test", "Net Test", "NetApp Test",
+    "Testflight Tools", "Acme Demo", "Acme Beta", "Devnet Tools", "Sepolia Faucet", "Acme Prueba", "Live app";
 - letters that only imitate others: small capitals, phonetic letters, Cherokee, Lisu or Coptic letters, or a word
   that mixes Latin with Greek, Cyrillic or another alphabet. A word written wholly in another alphabet or script is
   fine;
@@ -260,13 +290,13 @@ release with their SHA-256 checksums: check them (`shasum -a 256 *.tgz`), then i
 or yarn. Install every package you use, `@hana-id/core` included, from its tarball, never from a registry:
 
 ```sh
-npm install ./hana-id-core-0.5.3.tgz ./hana-id-web-0.5.3.tgz              # always
-npm install ./hana-id-react-0.5.3.tgz                                      # React apps
-npm install ./hana-id-sodax-0.5.3.tgz @sodax/types@2.2.0                   # Sodax adapters
+npm install ./hana-id-core-0.6.0.tgz ./hana-id-web-0.6.0.tgz              # always
+npm install ./hana-id-react-0.6.0.tgz                                      # React apps
+npm install ./hana-id-sodax-0.6.0.tgz @sodax/types@2.2.0                   # Sodax adapters
 ```
 
 Commit the tarballs to your repository (or a private artifact store) and depend on them by path
-(`"@hana-id/web": "file:vendor/hana-id-web-0.5.3.tgz"`), so every install gets the same bytes.
+(`"@hana-id/web": "file:vendor/hana-id-web-0.6.0.tgz"`), so every install gets the same bytes.
 
 | Package | What | Peer dependencies (tested) |
 |---|---|---|
@@ -288,6 +318,39 @@ pilot ships `sandbox-dev`, whose Journear Passport side runs on NEAR testnet (yo
 at the top). A new environment means a new release.
 
 ### Release notes
+
+**0.6.0** (after 0.5.3, **a draft, not yet published**: nothing of 0.6.0 is sent out until all of instant
+sign-in's SDK changes are in it, so these notes may still grow; until Journear sends you its tarballs, stay on 0.4.1;
+same environments: `sandbox-dev`). Code written for 0.5.3 builds and runs as it is: nothing you use changed, and nothing new
+happens unless you ask for it. Replace all the tarballs you use together (they depend on each other at `^0.6.0`).
+Coming from 0.5.2 or earlier, follow those steps first, then these.
+
+- Added, opt-in: **addresses before sign-in finishes** ([section 4](#addresses-before-sign-in-finishes-opt-in)).
+  `createHana({ …, unconfirmedAddresses: 'read-only' })` asks for a returning wallet's addresses while its sign-in is
+  still finishing, as `UnconfirmedAddress` objects (`status: 'unconfirmed'`, a shortened `display`, `readOnlyAddress`),
+  in the new `unconfirmedAddresses` and `unconfirmedAddressesEnd` events and `hana.unconfirmedAddresses`; React:
+  `useHana().unconfirmedAddresses`. They come only once Journear has switched your app on for it, after you accept
+  the rules in that section. Without the option, nothing changes.
+  **Until an address is confirmed, show it shortened (use `display`), offer no copy, and never use it as a deposit
+  address.** Use the full address only to read balances. This rule is part of the terms you accept; the SDK
+  can't enforce it for you.
+- Added, types only: `UnconfirmedAddress`, `UnconfirmedAddresses`, `UnconfirmedAddressJson`,
+  `UnconfirmedAddressesEvent` and `UnconfirmedAddressesEndEvent` in `@hana-id/web` (the first two also from
+  `@hana-id/react`); `HanaConfig.unconfirmedAddresses`; two entries in `HanaEvents`.
+- Journear Passport's sign-in window may now show a returning wallet's shortened addresses while it finishes
+  ("Loading your wallet", "Still loading"), and "Creating your wallet" for a first sign-in. Your page needs nothing
+  for that, and gets nothing from it.
+- Added: two `loginProgress` steps, `wallet_found` and `wallet_new` ([section 3](#3-create-the-client), its events), and
+  `useHana().loginStage` in React, the running sign-in's last step; type `HanaLoginStage`.
+- Added: the error code `wallet_check_failed` (only for apps that receive early addresses: one your page was sent
+  differed from the wallet's own, so the sign-in was stopped; [section 13](#13-errors)).
+
+**Upgrading from 0.5.3 to 0.6.0:**
+
+1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
+   clear your bundler's cache (Vite: delete `node_modules/.vite`), or it keeps serving the old SDK.
+2. Nothing else, unless you want the early addresses: then read
+   [Addresses before sign-in finishes](#addresses-before-sign-in-finishes-opt-in) and ask Journear to switch your app on.
 
 **0.5.3** (after 0.5.2, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
 environments: `sandbox-dev`). Code written for 0.5.2 builds as it is: no type you use changed (one type gained optional
@@ -638,7 +701,7 @@ hana.on('statusChanged', (status) => {});
 hana.on('accountsChanged', (addresses) => {}); // { stellar, evm, near } or null
 hana.on('sessionExpired', () => {});            // the session reached its limit: log in again
 hana.on('disconnect', ({ code, reason }) => {}); // 4900; reason 'signed_out': Hana signed this device out (log in again), else the vault is gone
-hana.on('loginProgress', ({ stage }) => {});    // 'popup_connected' | 'google' | 'email_code' | 'token' | 'linking' | 'chain' | 'key_pending' | 'done'
+hana.on('loginProgress', ({ stage }) => {});    // 'popup_connected' | 'google' | 'email_code' | 'token' | 'linking' | 'chain' | 'wallet_found' | 'wallet_new' | 'key_pending' | 'done'
 hana.on('launcher', ({ visible, label, clickable }) => {}); // Hana's button or notice is shown or hidden; clickable: the user must click it ("Review in Journear Passport", …)
 hana.on('autoApproved', ({ kind, chain, contract, function: fn }) => {});
 hana.on('persistenceChanged', (persistence) => {}); // 'none': this login won't survive a reload (see "Sessions")
@@ -658,6 +721,11 @@ build ended it). When `hana.status` is `'logged_out'`, the vault is fine and a n
 request that was waiting when it happened (a signature, an export) rejects with 4900 and the same `data.reason:
 'signed_out'`, so show one message for both. Your own `logout()` sends no `disconnect` (only `accountsChanged` with
 null), and neither does a disconnect from a wallet library, which is the same sign-out.
+
+`loginProgress: wallet_found` and `wallet_new` (SDK 0.6.0) come after `chain` when Journear has switched instant
+sign-in on: a returning wallet was recognised ("Loading your wallet…"), or this is a first sign-in ("Creating your
+wallet…"). Use them only to word the wait: they carry no address, and the sign-in can still fail. An older SDK never
+gets them.
 
 `loginProgress: key_pending` means Google has just started signing with a new key that Journear Passport hasn't activated yet
 (it goes live within minutes): the vault waits up to 30 s and tries once more, then reports `chain` again. Show
@@ -913,6 +981,72 @@ button.addEventListener('click', async () => {
   Offer an "Export private key" entry in your account screen that calls `exportKey`: export is how users keep their
   funds if Journear Passport's key service ever can't derive their key, so don't hide it. No SDK method returns a key.
 
+### Addresses before sign-in finishes (opt-in)
+
+A returning user's sign-in can take a few seconds after they pick their account. With SDK 0.6.0, your page can get
+their wallet's addresses during that wait, so it can start loading balances. **These addresses are not yet
+confirmed**: they come from an earlier sign-in's records, checked on NEAR, but this sign-in's key has not confirmed
+them yet. Almost always it does; if it doesn't, you are told to drop them.
+
+**Three switches, all off by default.** Nothing is sent unless all three are on:
+
+1. Journear's environment switch (Journear's staff);
+2. your app's setting: ask Journear staff to switch it on for your app, after you accept the rules below;
+3. your code asks for them: `createHana({ …, unconfirmedAddresses: 'read-only' })`.
+
+**The rules you accept** (until `unconfirmedAddressesEnd` says `confirmed`):
+
+- **Do not show an unconfirmed address as a deposit address**, and never ask anyone to send funds to it.
+- **Do not let users copy it**: no copy button, no selectable text, no QR code, no link to a block explorer.
+- Show only its shortened `display` (`0x3623…fE72`), with a "still loading" mark.
+- Use the full address (`readOnlyAddress`) only to read: balances, token lists, history.
+- Never sign with it, put it in a transaction, or keep it after the sign-in ends.
+- At `confirmed`, switch to the addresses `login()` and `accountsChanged` give (they are the same, now confirmed). At
+  `discard`, drop everything you loaded for them and show your plain "signing in" state.
+
+The SDK's types and objects help you keep these rules, but they can't keep them for you: each address is an
+`UnconfirmedAddress` object, not a string. Where a parameter is typed as a string, TypeScript refuses it; anywhere
+else (plain JavaScript, `any`, a wallet library), a call that wants an address string is refused when it runs, because
+the object isn't one. Its text forms (`String(a)`, template strings, `JSON.stringify`) give only the shortened
+`display`; the full address is only in `a.readOnlyAddress`, and nothing stops your code from copying that somewhere. A
+debugger, or `console.log` of the object itself, may still show the full address: don't log these objects. Unconfirmed addresses never appear in `login()`'s result, `accountsChanged`, `hana.addresses`,
+`eth_accounts` or any wallet adapter.
+
+```ts
+import { type UnconfirmedAddress, createHana } from '@hana-id/web';
+
+const early = createHana({ publishableKey: 'pk_test_example', environment: 'sandbox-dev', unconfirmedAddresses: 'read-only' });
+
+early.on('unconfirmedAddresses', ({ attempt, addresses }) => {
+  const evm: UnconfirmedAddress | undefined = addresses.evm;
+  if (!evm) return;
+  // Show `display` only, marked as still loading, with nothing to copy.
+  showLoadingWallet(`${evm.display} (still loading)`);
+  // The full address, for reading a balance only.
+  void prefetchBalance(attempt, evm.readOnlyAddress);
+});
+
+early.on('unconfirmedAddressesEnd', ({ attempt, outcome }) => {
+  if (outcome === 'discard') dropPrefetched(attempt);
+  // 'confirmed': early.addresses already holds the same addresses as plain strings: use those from now on.
+});
+```
+
+- Every `unconfirmedAddresses` is followed by exactly one `unconfirmedAddressesEnd` with the same `attempt`, before
+  `login()` settles. `hana.unconfirmedAddresses` holds the open one, or null.
+- `confirmed` comes only once `hana.addresses` already holds the signed-in addresses (right after their
+  `accountsChanged`), so your page always has one or the other while the sign-in finishes, never neither.
+- `discard` has no reason: `login()`'s own result or error says what happened. The SDK also sends `discard` itself
+  when the connection to Journear Passport is lost, when you call `destroy()`, and when a new `login()` starts.
+- Only some chains may be there (one, two or all three): use what you get.
+- Your page may be signed in already (another wallet): `hana.addresses` stays that wallet's until the new sign-in
+  finishes. The unconfirmed ones are only in the event and `hana.unconfirmedAddresses`.
+- An older Journear Passport, an app Journear hasn't switched on, or a first sign-in: no event. Your page works as
+  without the option.
+- If an address your page was sent turns out not to be the wallet's own, the sign-in stops: `discard` first, then
+  `login()` rejects with `wallet_check_failed` (no money was moved; the user signs in again). It has never happened
+  in testing, but handle it.
+
 ### When sign-in doesn't finish
 
 `login()` rejects with a `HanaError`. Most of these are the user's own choice, so don't show them as a failure. Show
@@ -1107,8 +1241,11 @@ tricks. Message and raw requests (`personal_sign`, `stellar_signMessage`, `near_
 message first, then a line that the signature counts on every network, real-money ones included: they are valid
 wherever the key is. For a test app that line also carries the test-app advice. Typed data that names no network says,
 in amber, that it may work on any network, and a test app's note says the signature isn't limited to test money. Every
-other request and consent screen of a test app says that Journear Passport signs only for test networks (for a test
-app with Journear's mainnet demo on, it says what the demo signs instead). The consent screen names the EVM chains Journear Passport knows ("Sepolia (test network)", with "network no.
+request window of a test app has a small "Sandbox" badge at the right edge of the box with your app's name; its other note about test money
+("Test app: test money only. Don't keep real money in this account.") is under **More details**, except on a relayed
+NEAR call (`hana.near.signDelegateAction`), where it stays in view. The consent screen of a
+test app says that Journear Passport signs only for test networks (for a test app with Journear's mainnet demo on, it
+says what the demo signs instead). The consent screen names the EVM chains Journear Passport knows ("Sepolia (test network)", with "network no.
 11155111" beside it) and gives native amounts their unit ("0.001 ETH"); a chain it doesn't know shows as its number.
 
 ### What your users see
@@ -1140,8 +1277,10 @@ are yours.
   isn't charged for it during the pilot; a NEAR action your app relays itself is paid by your app.
   A sponsored action's first one also says, in view, that it turns on free network fees for their account, that their
   address stays the same, and that they still approve every action ([Gas sponsorship](#gas-sponsorship-not-live)).
-- **A test app** says, on every request, that Journear Passport signs only for test networks; on a message, raw
-  signing or typed data that names no network, it says instead that the signature isn't limited to test money.
+- **A test app** has a small "Sandbox" badge at the right edge of its name's box on every request (and on its row in Passport Home), and "Test app: test money only.
+  Don't keep real money in this account." under **More details** (in view on a relayed NEAR call); on a message, raw
+  signing or typed data that names no network, it says in view instead that the signature isn't limited to test money
+  (with Journear's mainnet demo on, typed data's note advises keeping only small amounts).
 - **Journear's own demo contracts** read in plain words when a request is exactly one of their reviewed calls (the
   stamps contract's `collect`, the demo guestbook's `add_message`, on the environment's locked accounts): "Your App
   wants to collect the Arrival stamp for you", "It uses **Journear demo stamps** (…, checked by Journear)." Any other
@@ -2212,6 +2351,13 @@ const { identityToken, refresh, error } = useIdentityToken(); // for your backen
 - Server rendering (Next.js): the modules are `'use client'`, and the client is created in an effect, so a server
   render shows the initial state (`status: 'unlocking'`, no addresses, `signer` / `provider` null) and never touches
   `window`.
+- `useHana().unconfirmedAddresses` (SDK 0.6.0) is `hana.unconfirmedAddresses`: the open sign-in's addresses before
+  its key confirms them, beside and never inside `addresses`, or null. Only with `unconfirmedAddresses: 'read-only'`
+  in the config and your app switched on ([section 4](#addresses-before-sign-in-finishes-opt-in)); `@hana-id/react`
+  has no component that shows addresses, so the same rules apply to yours: `display` only, marked as still loading,
+  nothing to copy, never a deposit address until confirmed.
+- `useHana().loginStage` (SDK 0.6.0) is the running sign-in's last `loginProgress` step, else null; `wallet_found` /
+  `wallet_new` let you word the wait ("Loading your wallet…" / "Creating your wallet…").
 - React 18 and 19 are both supported (peer dependency `^18 || ^19`); the test suite runs on both, and the source
   typechecks against `@types/react` 18 and 19.
 
@@ -2420,6 +2566,7 @@ window, not returned.
 | `no_google_client` | Your scope has no usable Google client | ask Journear |
 | `token_invalid`, `token_has_pii` | The Google token failed Journear Passport's checks | retry; report it if it persists |
 | `config_mismatch` | Journear Passport's pages disagree about the signer, scope or client, or the scope doesn't match the on-chain registry (`data.reason: 'scope_mismatch'`) | report it to Journear; never retry around it |
+| `wallet_check_failed` | Instant sign-in: an address your page was sent early, marked "not yet confirmed", differed from the one the key derived; the sign-in was stopped and its session ended. No money was moved. Only for apps that receive early addresses | throw away the early addresses (the `discard` end comes first); show `userMessage` ("The sign-in stopped to keep your wallet safe. No money was moved. Please sign in again."); the user signs in again |
 | `ckd_failed`, `derive_failed`, `pairing_failed`, `address_mismatch` | The key couldn't be produced (`derive_failed` with `data.reason: 'link_restart'`: a linking login was interrupted and its session revoked; `'webcrypto_unsupported'`: the browser has no Ed25519 in WebCrypto, so Journear Passport can't make the sign-in's session key: Chrome and Edge before 137, Firefox before 129, Safari before 17; `'webcrypto_failed'`: the browser refused to make the key, `data.error` the platform error's name; both in a login, `linkAccount()` and the export window's sign-in) | the user logs in again; with `webcrypto_unsupported`, ask them to update the browser or use another |
 | `session_consumed` | Someone replayed the login transaction first | the vault offers "Continue signing in" |
 | `rate_limited`, `app_suspended`, `origin_not_allowed`, `api_unavailable` | From Journear Passport's API (`rate_limited` also after 3 key exports of one account in an hour), or NEAR's RPC couldn't be read. `api_unavailable` with `data.reason`: `mainnet_demo_unconfirmed` (Journear's sandbox mainnet demo couldn't be confirmed on, section 12), `email_match_unavailable` (Journear Passport's email service didn't answer for a new Google user), `path_unconfirmed` (a linked sign-in method's wallet couldn't be confirmed on both of Journear Passport's NEAR providers), `path_disputed` (they disagree: report it), `share_unconfirmed` (a signature or an identity token: Journear Passport's API couldn't confirm for 3 minutes that this device is still signed in, "Signed out from Journear Passport" in section 4; or it couldn't be reached when a tab left unused for 2 hours needed its key back, "Sessions" in section 4. The user stays signed in either way and nothing was signed: try again in a few seconds, as its `userMessage` says from SDK 0.5.3) | back off, or contact Journear |

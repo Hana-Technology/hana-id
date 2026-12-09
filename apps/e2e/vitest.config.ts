@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { verifyRetry } from '../../scripts/vitest-retry.mjs';
 
 // Unit tests of the e2e stack itself (test/): the mocks must behave as the real services do for the suite to mean
 // anything. The Playwright specs are in tests/ and run with `pnpm e2e`.
@@ -8,6 +9,8 @@ export default defineConfig({
     alias: { 'cloudflare:workers': new URL('./src/server/cloudflare-workers.ts', import.meta.url).pathname },
   },
   test: {
+    // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
+    ...verifyRetry(),
     include: ['test/**/*.test.ts'],
     environment: 'node',
     // The stack's tests load apps/api's and the issuer's Workers in-process and make RSA keys: real work that outran

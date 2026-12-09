@@ -1,6 +1,6 @@
 {
   "name": "@hana-id/core",
-  "version": "0.5.3",
+  "version": "0.6.0",
   "description": "Pure TypeScript core of Journear Passport (formerly Hana ID; no DOM): byte layouts, CKD, derivation v1, signers, decoders, token checks and protocol message schemas.",
   "private": true,
   "license": "BUSL-1.1",
@@ -33,7 +33,8 @@
     "./partner-labels": "./src/partner-labels/index.ts",
     "./display-safe": "./src/display-safe.ts",
     "./passkey": "./src/passkey/index.ts",
-    "./evm-preview": "./src/evm-preview/index.ts"
+    "./evm-preview": "./src/evm-preview/index.ts",
+    "./wallet-fingerprint": "./src/wallet-fingerprint/index.ts"
   },
   "files": [
     "dist",
@@ -119,7 +120,7 @@
     "prepack": "pnpm run build:lib",
     "test": "vitest run",
     "test:anvil": "vitest run -c vitest.anvil.config.ts",
-    "gen-vectors": "node scripts/gen-layout-vectors.mjs && node scripts/gen-derivation-vectors.mjs && node scripts/gen-derivation-near-vectors.mjs && node scripts/gen-identity-vectors.mjs && node scripts/gen-home-vectors.mjs && node scripts/gen-evm-sponsor-vectors.mjs && node scripts/gen-passkey-vectors.mjs",
+    "gen-vectors": "node scripts/gen-layout-vectors.mjs && node scripts/gen-derivation-vectors.mjs && node scripts/gen-derivation-near-vectors.mjs && node scripts/gen-identity-vectors.mjs && node scripts/gen-home-vectors.mjs && node scripts/gen-evm-sponsor-vectors.mjs && node scripts/gen-passkey-vectors.mjs && node scripts/gen-wallet-fingerprint-vectors.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json"
   },
   "dependencies": {

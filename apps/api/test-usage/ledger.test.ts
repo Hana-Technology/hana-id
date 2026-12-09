@@ -146,6 +146,24 @@ describe('the writer role', () => {
     expect((await failure(record(strip(event({ endpoint: 'home_link_cancel', app_id: null })))))?.code).toBe('22023');
   });
 
+  it('records instant sign-in’s fingerprint write (migrations-usage 0012, D982): wallet_fingerprints, with its app, without a uid', async () => {
+    const e = event({ endpoint: 'wallet_fingerprints', uid: undefined, request_id: 'wallet-fingerprints-0001' });
+    expect(usageEventV1.safeParse(strip(e)).success).toBe(true);
+    expect(await asWriter(() => record(e))).toBe(true);
+    const [row] = await db.query<{ endpoint: string; app_id: string | null; uid: unknown; relayed: boolean }>("SELECT endpoint, app_id, uid, relayed FROM usage.events WHERE request_id = 'wallet-fingerprints-0001'");
+    expect(row).toEqual({ endpoint: 'wallet_fingerprints', app_id: e.app_id, uid: null, relayed: true });
+    // Without an app it is refused, by the function and by the table's own rule (it is no Home or owner event).
+    const appless = strip(event({ endpoint: 'wallet_fingerprints', app_id: null, uid: undefined }));
+    expect(usageEventV1.safeParse(appless).success).toBe(false);
+    expect((await failure(record(appless)))?.code).toBe('22023');
+    const direct = (app: string | null) =>
+      failure(db.query("INSERT INTO usage.events (request_id, at, org_id, app_id, scope_id, endpoint, outcome, status, latency_ms, relayed) VALUES ($1, now(), 'o', $2, 's', 'wallet_fingerprints', 'ok', 200, 1, false)", [`direct-wfp-${app}`, app]));
+    expect((await direct(null))?.code).toBe('23514');
+    expect(await direct('app_a')).toBeNull();
+    // A uid is never carried by it.
+    expect((await failure(record(strip(event({ endpoint: 'wallet_fingerprints' })))))?.code).toBe('22023');
+  });
+
   it('records events through record_event', async () => {
     expect(await asWriter(() => record(event()))).toBe(true);
   });
@@ -326,6 +344,8 @@ describe('record_event', () => {
       event({ endpoint: 'home_login', app_id: null, uid: undefined, outcome: 'error', code: 'ckd_failed', status: 502 }),
       event({ endpoint: 'home_link_cancel', app_id: null, uid: undefined }),
       event({ endpoint: 'home_link_cancel', app_id: null, uid: undefined, outcome: 'rejected', code: 'contract_rejected', status: 422 }),
+      event({ endpoint: 'wallet_fingerprints', uid: undefined }),
+      event({ endpoint: 'wallet_fingerprints', uid: undefined, outcome: 'rejected', code: 'contract_rejected', status: 422 }),
       event({ outcome: 'rejected', code: 'contract_rejected', status: 400, uid: undefined }),
       event({ outcome: 'error', code: 'timeout', status: 504, uid: undefined }),
       event({ latency_ms: 0, status: 599, at_ms: NOW }),

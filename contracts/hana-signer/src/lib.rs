@@ -24,11 +24,15 @@
 //! - Governance (`governance.rs`, `issuers.rs`, `docs/governance-spec.md`): an issuer key enters the active set only
 //!   after `issuer_key_delay_ms` or a watchdog's confirmation; upgrades, owner transfers and surplus withdrawals wait
 //!   `governance_delay_ms`; the owner or a watchdog can pause every token path, and only the owner unpauses.
+//! - Wallet fingerprints (`fingerprints.rs`, `docs/instant-signin-spec.md`, D982): a session on a wallet's path records
+//!   one salted hash per chain of the wallet's addresses, written once and never changed, for instant sign-in's early
+//!   check. Not an address input: nothing here changes a path, a key or an address.
 //!
 //! The exact JSON interface and byte layouts are in `docs/contract-interface.md`.
 
 mod events;
 mod exit;
+mod fingerprints;
 mod governance;
 mod init;
 mod issuers;
@@ -48,6 +52,7 @@ pub use governance::{
     GovernanceView, PendingOwner, PendingUpgrade, PendingUpgradeView, PendingWithdrawal, Watchdog, MAX_GOVERNANCE_DELAY_MS, MAX_ISSUER_KEY_DELAY_MS,
     MAX_UPDATER_ALLOWANCE, MAX_UPDATER_KEYS, MAX_WATCHDOGS, MIGRATE_GAS, SIGNER_RESERVE, STATE_VERSION, UPDATER_METHODS,
 };
+pub use fingerprints::{WalletFingerprint, WalletFingerprintsView, FINGERPRINT_CHAINS, FINGERPRINT_DERIVATION_VERSIONS, FINGERPRINT_GENERATION};
 pub use exit::{ExitWindow, MAX_EXIT_CLIENTS, MAX_EXIT_SESSION_MS, MAX_EXIT_USES};
 pub use issuers::{Issuer, IssuerKeyView, IssuerView, KeyChangeView, KeyOp, PendingKeyChange, RsaKey, MAX_PENDING_KEY_CHANGES};
 pub use links::{Account, AccountView, IdentityRef, IdentityView, Member, MemberRecord, MemberView, MAX_MEMBERS, MAX_UNLINKED};
@@ -81,6 +86,9 @@ pub(crate) enum StorageKey {
     // Link volume (D200).
     LinkScopeCounts,
     LinkGcQueue,
+    // v5 (wallet fingerprints, D982). Appended, and its position (borsh tag 13) is fixed for good: later layouts
+    // append after it.
+    WalletFingerprints,
 }
 
 /// A scheduled decrease of a delay (increases apply at once): of `change_delay_ms`, `issuer_key_delay_ms` or
@@ -152,10 +160,10 @@ pub struct ConfigView {
     pub exit_window: ExitWindow,
 }
 
-/// Contract state, layout version 4 (`state_version`). The fields before `state_version` are the v1 layout, then the
-/// v2 fields (governance), then the v3 fields (email login), then the v4 fields (the exit client), each unchanged by
-/// the next (`migrate.rs` keeps a copy of v3 for the migration). The next layout change ships a `migrate` that reads a
-/// copy of this exact struct.
+/// Contract state, layout version 5 (`state_version`). The fields before `state_version` are the v1 layout, then the
+/// v2 fields (governance), then the v3 fields (email login), then the v4 fields (the exit client), then the v5 field
+/// (wallet fingerprints), each unchanged by the next (`migrate.rs` keeps copies of v3 and v4 for the migration). The
+/// next layout change ships a `migrate` that reads a copy of this exact struct.
 #[near(contract_state)]
 #[derive(PanicOnDefault)]
 pub struct HanaSigner {
@@ -264,6 +272,11 @@ pub struct HanaSigner {
     pub(crate) pending_exit_clients: Vec<PendingSharedClient>,
     /// Exit sessions opened per UTC hour: an alert-only counter (D487), never refuses.
     pub(crate) exit_window: ExitWindow,
+
+    // ---- v5 (wallet fingerprints, docs/instant-signin-spec.md, D982) ----
+    /// (the path's identity key, key_index, generation, derivation_version) → at most one (chain, entry) per accepted
+    /// chain, in the fixed chain order. Each entry is written once and never changed or deleted (`fingerprints.rs`).
+    pub(crate) wallet_fingerprints: LookupMap<fingerprints::FingerprintKey, Vec<(String, [u8; 32])>>,
 }
 
 #[near]

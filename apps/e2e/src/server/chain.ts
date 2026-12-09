@@ -72,6 +72,9 @@ interface Account {
 /** A pending link's wait in the stack (sandbox-dev's `change_delay_ms` is 24 h too). */
 export const CHANGE_DELAY_MS = 24 * 3_600_000;
 
+/** The block every contract view answers from (the signer's views), known to `block` by hash. */
+const VIEW_BLOCK_HASH = '11111111111111111111111111111111';
+
 export class Chain {
   /** The email issuer's active key (`get_issuer_keys("email")`), or none: no email issuer on chain. */
   emailKey: { kid: string; n: string; e: string } | null = null;
@@ -240,6 +243,46 @@ export class Chain {
     return s && s.expires_at_ms > Date.now() ? s : null;
   }
 
+  /**
+   * D982: contract v5's wallet fingerprints, by path (the view `get_wallet_fingerprints(path, derivation_version)`, both
+   * providers alike). Written by `record_wallet_fingerprints` through the relay stand-in (api.ts); a path with none answers no entries, as the contract does.
+   */
+  readonly fingerprints = new Map<string, { generation: number; entries: { chain: string; entry: number[] }[] }>();
+
+  /**
+   * D982 piece 4c: when each session was opened (ms), by session key hex, as contract v5 stores it for
+   * `get_session_opened` (the confirm's rule 3). Kept beside `sessions`, whose objects are the view's exact shape.
+   */
+  readonly sessionOpened = new Map<string, number>();
+
+  /**
+   * D982 piece 4c: the session pool's public keys (`ed25519:…`), each a function-call key on the relayer account for the
+   * signer with `record_wallet_fingerprints` in its list, as `deploy-contract` leaves them (the API's pre-flight reads
+   * `view_access_key_list`). Each of the stack's APIs (api.ts) adds its own.
+   */
+  readonly sessionPoolKeys: string[] = [];
+
+  /**
+   * D982 piece 4c: `record_wallet_fingerprints` as contract v5 applies it, the caller's signature already checked by the
+   * relay stand-in: each entry written if the chain has none at that path, `same` for the same bytes, `different` (and
+   * nothing changed) for others.
+   */
+  recordFingerprints(path: string, entries: { chain: string; entry: number[] }[]): ('recorded' | 'same' | 'different')[] {
+    const held = this.fingerprints.get(path) ?? { generation: 1, entries: [] };
+    const out = entries.map((e) => {
+      const there = held.entries.find((x) => x.chain === e.chain);
+      if (!there) {
+        held.entries.push({ chain: e.chain, entry: [...e.entry] });
+        return 'recorded' as const;
+      }
+      return there.entry.every((b, i) => b === e.entry[i]) ? ('same' as const) : ('different' as const);
+    });
+    const order = ['stellar', 'evm', 'near'];
+    held.entries.sort((a, b) => order.indexOf(a.chain) - order.indexOf(b.chain));
+    this.fingerprints.set(path, held);
+    return out;
+  }
+
   /** The contract's view methods the stack's callers use, or undefined for any other. */
   private view(method: unknown, args: Record<string, unknown>): { value: unknown } | undefined {
     switch (method) {
@@ -276,10 +319,20 @@ export class Chain {
               ['email', 'hana-home'],
             ],
             pending_exit_clients: [],
+            // Contract v5's storage sponsors: the stack's relayer, so the API's write pre-flight relays (D982 piece 4c).
+            sponsors: [E2E_ENV.relayer],
           },
         };
       case 'get_identity':
         return typeof args.scope_id === 'string' && typeof args.provider === 'string' && typeof args.sub === 'string' ? { value: this.identityView(args.scope_id, args.provider, args.sub) } : undefined;
+      case 'get_wallet_fingerprints':
+        return typeof args.path === 'string' && args.derivation_version === 1 ? { value: this.fingerprints.get(args.path) ?? { generation: 1, entries: [] } } : undefined;
+      case 'get_session_opened': {
+        // Contract v5: a live session's opening time, else null.
+        if (!Array.isArray(args.session_public_key)) return undefined;
+        const key = Uint8Array.from(args.session_public_key as number[]);
+        return { value: this.session(key) ? (this.sessionOpened.get(toHex(key)) ?? null) : null };
+      }
       case 'get_account':
         return typeof args.scope_id === 'string' && typeof args.provider === 'string' && typeof args.sub === 'string' ? { value: this.accountView(args.scope_id, args.provider, args.sub) } : undefined;
       default:
@@ -363,13 +416,22 @@ export class Chain {
     const err = (name: string) => json(200, { jsonrpc: '2.0', id, error: { name, cause: { name }, code: -32000, message: name } });
     if (req?.method === 'e2e_near_activate' || req?.method === 'e2e_guestbook_add' || req?.method === 'e2e_stamps_collect') return ok(this.e2e(req.method, req.params ?? {}));
     if (req?.method === 'block') {
-      // The latest final block, or one by hash (the vault checks a testnet transaction's block hash is known).
-      if (req.params?.finality === 'final' || req.params?.block_id === NEAR_BLOCK_HASH) return ok({ header: { height: Number(NEAR_HEIGHT), hash: NEAR_BLOCK_HASH } });
+      // The latest final block, or one by hash (the vault checks a testnet transaction's block hash is known), with the
+      // time it is read as its time. The contract views' block (VIEW_BLOCK_HASH) answers too: the API's fingerprint write
+      // takes a record's on-chain time from the block its final view was read in (PR 258, item 2).
+      const time = { timestamp_nanosec: String(BigInt(Date.now()) * 1_000_000n) };
+      if (req.params?.finality === 'final' || req.params?.block_id === NEAR_BLOCK_HASH) return ok({ header: { height: Number(NEAR_HEIGHT), hash: NEAR_BLOCK_HASH, ...time } });
+      if (req.params?.block_id === VIEW_BLOCK_HASH) return ok({ header: { height: 1, hash: VIEW_BLOCK_HASH, ...time } });
       return err('UNKNOWN_BLOCK');
     }
     if (req?.method === 'query' && req.params?.request_type === 'view_account' && this.contractCode.has(String(req.params.account_id))) {
       const code = this.contractCode.get(String(req.params.account_id))!;
       return ok({ amount: '0', locked: '0', code_hash: code[endpoint], storage_usage: 500, storage_paid_at: 0, global_contract_hash: null, global_contract_account_id: null, block_height: Number(NEAR_HEIGHT), block_hash: NEAR_BLOCK_HASH });
+    }
+    if (req?.method === 'query' && req.params?.request_type === 'view_access_key_list' && req.params.account_id === E2E_ENV.relayer) {
+      // D982 piece 4c: the session pool's keys, able to call the write (the API's pre-flight, fingerprints/pool.ts).
+      const keys = this.sessionPoolKeys.map((public_key) => ({ public_key, access_key: { nonce: 1, permission: { FunctionCall: { allowance: null, receiver_id: E2E_ENV.signer, method_names: ['record_wallet_fingerprints'] } } } }));
+      return ok({ keys, block_height: Number(NEAR_HEIGHT), block_hash: NEAR_BLOCK_HASH });
     }
     if (req?.method === 'query' && (req.params?.request_type === 'view_access_key' || req.params?.request_type === 'view_account')) {
       const nonce = this.nearAccounts.get(String(req.params.account_id));
@@ -403,7 +465,7 @@ export class Chain {
       }
       const v = this.view(req.params.method_name, args ?? {});
       if (!v) return err('MethodResolveError');
-      return ok({ result: Array.from(utf8(JSON.stringify(v.value))), logs: [], block_height: 1, block_hash: '11111111111111111111111111111111' });
+      return ok({ result: Array.from(utf8(JSON.stringify(v.value))), logs: [], block_height: 1, block_hash: VIEW_BLOCK_HASH });
     }
     if (req?.method === 'EXPERIMENTAL_tx_status') {
       if (req.params?.sender_account_id !== E2E_ENV.relayer) return err('UNKNOWN_TRANSACTION');

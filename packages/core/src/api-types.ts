@@ -31,6 +31,13 @@ export interface AppConfig {
    */
   mainnetDemo?: boolean;
   /**
+   * Whether this app's pages may receive a wallet's addresses before its key confirms them (`unconfirmedAddresses`,
+   * read-only): true only when Journear's staff switched the app on and the environment's switch is on. Typed unknown
+   * on purpose: the vault takes only `true`, re-reads it before each send (within 10 s, as `rawSign`), and treats
+   * anything else, a missing value or a failed read as off.
+   */
+  earlyAddresses?: unknown;
+  /**
    * The mainnet demo's prices in force (only with `mainnetDemo: true`). Typed unknown on purpose: the vault runs
    * parseMainnetDemoPrices on it and uses the fixed table for anything it refuses, or for a missing value (an older API).
    */
@@ -211,7 +218,7 @@ export interface LoginResponse {
   supportId?: unknown;
 }
 
-/** `POST /v1/login-relay/:relayId` body, and `GET` 200 (plus serverTimeMs). base64url. */
+/** `POST /v1/login-relay` body (the slot named in `x-hana-relay-id`), and `GET` 200 (plus serverTimeMs). base64url. */
 export interface RelayWriteBody {
   iv: string;
   ct: string;

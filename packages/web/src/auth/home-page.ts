@@ -381,6 +381,12 @@ export { type HomeProblem, homeProblem } from './home-problems.ts';
 /** Each tone's badge in the design system (the words say it too: never colour alone). */
 const BADGE_CLASS: Readonly<Record<CoverageTone | 'plain', string>> = Object.freeze({ ok: 'jp-badge jp-badge-success', warn: 'jp-badge jp-badge-warning', off: 'jp-badge jp-badge-danger', muted: 'jp-badge', plain: 'jp-badge' });
 
+/**
+ * A test app's badge on its row (2026-12-08: "Sandbox", the approval window's word since the Tech Lead chose it that day;
+ * it was "Test app"), and its words in the row's name for screen readers, starting with the word shown.
+ */
+export const TEST_APP_WORD = Object.freeze({ badge: 'Sandbox', spoken: 'Sandbox: test app' });
+
 const STATUS_TEXT: Readonly<Record<HomeApp['status'], string | null>> = Object.freeze({ active: null, suspended: 'Paused', deleted: 'Closed' });
 
 /** Where a Stellar account can be looked up, by the env's network. An EVM address is the same on every EVM chain, so it gets no single link. */
@@ -2167,10 +2173,10 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     );
   }
 
-  /** An app's state badges ("Paused", "Closed", "Test app"), if any. */
+  /** An app's state badges ("Paused", "Closed", "Sandbox"), if any. */
   const appBadges = (app: HomeApp): Child[] => {
     const status = STATUS_TEXT[app.status];
-    return [status ? badge(status, 'plain') : null, app.environment === 'test' ? badge('Test app', 'plain') : null];
+    return [status ? badge(status, 'plain') : null, app.environment === 'test' ? badge(TEST_APP_WORD.badge, 'plain') : null];
   };
 
   /** Where an app runs: its origins, as text (never links), or null when it has none. */
@@ -2210,7 +2216,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     // What a screen reader names the row (PR 116's review): the apps, each with its state, then the badge, in words with
     // pauses ("Sodax, Sodax Earn (Paused), Safe if the app closes"); where the first app runs is the row's description,
     // not its name. Journear's own words around the partner's names, set as an attribute value, never markup.
-    const stateWords = (a: HomeApp): string[] => [STATUS_TEXT[a.status], a.environment === 'test' ? 'Test app' : null].filter((w): w is string => w !== null);
+    const stateWords = (a: HomeApp): string[] => [STATUS_TEXT[a.status], a.environment === 'test' ? TEST_APP_WORD.spoken : null].filter((w): w is string => w !== null);
     // D922: a row names at most HOME_MAX_APPS apps (after "Show all apps" too), then counts the rest, never dropping one
     // without a word.
     const rowApps = scope.apps.slice(0, HOME_MAX_APPS);

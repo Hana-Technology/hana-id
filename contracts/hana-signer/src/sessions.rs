@@ -342,6 +342,15 @@ impl HanaSigner {
         self.sessions.get(&session_public_key).filter(|s| self.in_force(s)).map(StoredSession::view)
     }
 
+    /// When the session was opened (`created_at_ms`), for a live session: `null` if there is none for this key, it was
+    /// revoked, opened before `sessions_valid_from_ms`, or has expired, and for a session opened by v1 code, which
+    /// stored no time. Instant sign-in's confirm route reads it (`docs/instant-signin-spec.md`, D982). A view of its own
+    /// so `get_session`'s answer doesn't change.
+    pub fn get_session_opened(&self, session_public_key: Vec<u8>) -> Option<u64> {
+        let now = env::block_timestamp_ms();
+        self.sessions.get(&session_public_key).filter(|s| self.in_force(s) && now < s.expires_at_ms).and_then(|s| s.created_at_ms)
+    }
+
     /// True if create_session would refuse this key with "Session key already in use": a session for it, revoked or
     /// not, has not expired yet. Lets a relayer reject a replayed create_session without paying for it.
     pub fn session_key_in_use(&self, session_public_key: Vec<u8>) -> bool {
@@ -354,8 +363,73 @@ impl HanaSigner {
     }
 }
 
-fn verify_session_signature(session_public_key: &[u8], signature: Vec<u8>, message: &[u8]) {
+/// The eight small-order points of edwards25519 (the torsion subgroup: orders 1, 2, 4 and 8) in their canonical
+/// encodings, then the two other encodings with y below p: the points whose x is 0 (the identity and the order-2
+/// point) with the sign bit set (D987). NEAR's `env::ed25519_verify` checks cofactorless without refusing these
+/// (sandbox nearcore 2.13.4): with the identity as the key, R = identity and S = 0 verify for any message, so a session
+/// or access key that is one of them can be used by anyone. Encodings with y ≥ p are refused by `ed25519_key_is_weak`
+/// separately.
+pub const SMALL_ORDER_ED25519_KEYS: [[u8; 32]; 10] = [
+    // order 1 (the identity, y = 1)
+    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    // order 2 (y = p − 1)
+    [0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f],
+    // order 4 (y = 0, both signs of x)
+    [0; 32],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80],
+    // order 8
+    [
+        0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98, 0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53,
+        0xfc, 0x05,
+    ],
+    [
+        0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98, 0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53,
+        0xfc, 0x85,
+    ],
+    [
+        0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67, 0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac,
+        0x03, 0x7a,
+    ],
+    [
+        0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67, 0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac,
+        0x03, 0xfa,
+    ],
+    // x = 0 with the sign bit set: the identity and the order-2 point again, not canonical
+    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80],
+    [0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+];
+
+/// p = 2^255 − 19, little-endian.
+const ED25519_P: [u8; 32] = [
+    0xed, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,
+];
+
+/// True for an Ed25519 public key the contract never accepts (D987): one of `SMALL_ORDER_ED25519_KEYS`, or an
+/// encoding whose y (the low 255 bits) is not below p. Any other 32 bytes pass here (a key that isn't a curve point
+/// fails `env::ed25519_verify` anyway). Changes no path, key or address: paths never contain a session key.
+pub fn ed25519_key_is_weak(key: &[u8; 32]) -> bool {
+    if SMALL_ORDER_ED25519_KEYS.contains(key) {
+        return true;
+    }
+    let mut y = *key;
+    y[31] &= 0x7f;
+    // y ≥ p, compared from the most significant byte.
+    for i in (0..32).rev() {
+        if y[i] != ED25519_P[i] {
+            return y[i] > ED25519_P[i];
+        }
+    }
+    true
+}
+
+/// Refuses a weak session key (`ed25519_key_is_weak`) where a session is opened and wherever its signature is checked.
+pub(crate) fn assert_session_key_strong(key: &[u8; 32]) {
+    assert!(!ed25519_key_is_weak(key), "Session key is small-order or not canonical");
+}
+
+pub(crate) fn verify_session_signature(session_public_key: &[u8], signature: Vec<u8>, message: &[u8]) {
     let pk: [u8; 32] = session_public_key.try_into().unwrap_or_else(|_| env::panic_str("Bad session key"));
+    assert_session_key_strong(&pk);
     let sig: [u8; 64] = signature.try_into().unwrap_or_else(|_| env::panic_str("Signature must be 64 bytes"));
     assert!(env::ed25519_verify(&sig, message, &pk), "Invalid session signature");
 }
@@ -401,6 +475,7 @@ impl HanaSigner {
     ) -> Session {
         self.assert_not_paused();
         assert!(session_public_key.len() == 32, "Session key must be a 32-byte Ed25519 public key");
+        assert_session_key_strong(&session_public_key.as_slice().try_into().unwrap());
         assert!((16..=64).contains(&salt.len()), "Salt must be 16-64 bytes");
         let now = env::block_timestamp_ms();
         assert!(expires_at_ms > now && expires_at_ms <= now.saturating_add(MAX_SESSION_MS), "Session expiry must be within 24 hours");
@@ -480,7 +555,7 @@ impl HanaSigner {
         !s.revoked && s.opened_no_earlier_than() >= self.sessions_valid_from_ms
     }
 
-    fn live_session(&self, session_public_key: &Vec<u8>) -> StoredSession {
+    pub(crate) fn live_session(&self, session_public_key: &Vec<u8>) -> StoredSession {
         self.sessions.get(session_public_key).filter(|s| self.in_force(s)).cloned().unwrap_or_else(|| env::panic_str("No such session"))
     }
 

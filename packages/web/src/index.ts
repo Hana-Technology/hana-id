@@ -17,11 +17,15 @@ export {
   type HanaConfig,
   type HanaDisconnect,
   type HanaEvents,
+  type HanaLoginStage,
   type HanaOrigins,
   type HanaStatus,
   type IdentityTokenOptions,
   type SignRawParams,
 } from './client/client.ts';
+// `unconfirmedAddresses: 'read-only'`: a returning wallet's addresses before its key confirms them, as objects that
+// are not strings (read-only use only; never a deposit address, never copyable, until `confirmed`).
+export type { UnconfirmedAddress, UnconfirmedAddressJson, UnconfirmedAddresses, UnconfirmedAddressesEndEvent, UnconfirmedAddressesEvent } from './client/unconfirmed.ts';
 // `hana.getProfile()`, `hana.profile` and `profileChanged`: the name the user shared, read from the identity token.
 export type { HanaProfile } from './client/profile.ts';
 export { type ApprovalTicket } from './client/approval-window.ts';

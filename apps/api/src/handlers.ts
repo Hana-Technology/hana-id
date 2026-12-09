@@ -1,7 +1,8 @@
 // Request handlers: app endpoints (publishable key + origin), owner actions (OIDC proof in args), health.
+import { earlyAddressesOn, instantSigninOn } from './fingerprints/settings.ts';
 import { type DeliveredLabel, deliveredLabels } from './labels/deliver.ts';
 import { type OtherApps, readOtherApps } from './other-apps.ts';
-import { type Settled, settle } from './settle.ts';
+import { type Settled, earlyRead, settle, useEarly } from './settle.ts';
 import { identityRoot } from '@hana-id/core/identity';
 import { appIdentityEmail } from './identity/email.ts';
 import { JwksUnavailableError } from '@hana-id/oidc';
@@ -362,9 +363,22 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
       if (ctx.phases) ctx.phases[phase] = Math.max(ctx.phases[phase] ?? 0, Date.now() - from);
       return r;
     });
+  const vaultRead = !!env.VAULT_ORIGIN && request.headers.get('origin') === env.VAULT_ORIGIN;
+  // D982: on the vault's read the settings statement also reads instant sign-in's two switches (no statement more).
+  let earlyAddresses: true | undefined;
+  let instantSignin: true | undefined;
   const settingsRead = timed(
     'settings',
-    Promise.all([getSettingsRow(env.DB, app.id).then((row) => (row ? effectiveSettings(row, app.id, Date.now()) : null)), appLoginMethods(env.DB, app.id), appIdentityEmail(env.DB, app.id), mainnetDemoOn(env, app)]),
+    Promise.all([
+      getSettingsRow(env.DB, app.id, { earlyAddresses: vaultRead }).then((row) => {
+        earlyAddresses = earlyAddressesOn(row);
+        instantSignin = instantSigninOn(row);
+        return row ? effectiveSettings(row, app.id, Date.now()) : null;
+      }),
+      appLoginMethods(env.DB, app.id),
+      appIdentityEmail(env.DB, app.id),
+      mainnetDemoOn(env, app),
+    ]),
   );
   const web = app.google_web_client_id;
   const scopeRead = settle(getScope(env, app.scope_id));
@@ -420,7 +434,6 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
         });
   // D894: partner labels in force for this app, only on the vault's own read and only with the manifest switch on; read
   // from D1 on every request (a staff switch or block is in the next read). A failed read leaves the field out.
-  const vaultRead = !!env.VAULT_ORIGIN && request.headers.get('origin') === env.VAULT_ORIGIN;
   const labelsRead: Promise<DeliveredLabel[] | undefined> = vaultRead ? timed('labels', deliveredLabels(env, app.id, Date.now())).then((r) => (r.ok ? r.value : undefined)) : Promise.resolve(undefined);
   // D912: the other apps that use this app's wallet, only on the vault's own read (never a partner page's, which must not
   // learn them), from D1 on every request. A failed read leaves the field out, which the vault takes as no answer (it
@@ -488,6 +501,12 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
       ...(partnerLabels ? { partnerLabels } : {}),
       // D912: only on the vault's read; `count` 0 when the app is alone on its scope.
       ...(otherApps ? { otherApps } : {}),
+      // D982: instant sign-in's early addresses, only on the vault's read with the app's and the env's switches on
+      // (fingerprints/settings.ts); otherwise left out, which the vault takes as off.
+      ...(earlyAddresses ? { earlyAddresses } : {}),
+      // D988 point 1: the env's switch alone, so the sign-in window checks and shows early addresses for every app;
+      // `earlyAddresses` above says whether the partner's page gets them too.
+      ...(instantSignin ? { instantSignin } : {}),
     });
   } catch {
     return reject(ctx, 502, 'near_unavailable', 'Could not read the app registry');
@@ -571,7 +590,7 @@ async function appEndpoint(request: Request, env: Env, endpoint: AppEndpoint, ct
     // 9. The contract isn't paused and the token's kid is active on chain (not still in its issuer-key delay).
     // 9b. The session's identity isn't a pending member (session-standing.ts; read only once links can exist).
     const [scope, inUse, gov, standing] = await Promise.all([
-      settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now)),
+      settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec)),
       settle(sessionKeyInUse(env, req.sessionPublicKey, now)),
       chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, requestId),
       sessionStanding(env, app.scope_id, token.provider, token.sub, req.keyIndex),
@@ -766,12 +785,43 @@ export function loginTokenRefusal(ctx: Ctx, r: Extract<LoginTokenResult, { ok: f
 /**
  * Check 7: the client (provider, aud) may log in to `appScope`, or why not. A registered client must be the app's own;
  * otherwise it must be a shared client in force (config, cached 60 s) and the app's scope must allow shared login.
+ *
+ * D983: the three reads no longer wait on each other. `scope_for_client` and `get_config` start together, and
+ * `get_scope(appScope)` starts as soon as `get_config` names (provider, aud) a shared client in force, without waiting
+ * for `scope_for_client`. `appScope` is never the token's: the app's D1 `scope_id` (`/v1/sessions`, `/v1/login`, the
+ * link routes), `/v1/home/login`'s `scopeId`, which the verified token's nonce commits to, or Home's link cancel's
+ * body `scopeId`, only shape-checked; that route reaches this check only for a shared client in force, for which the
+ * sequential code read `get_scope(scopeId)` too, so the early read is the same read, sooner.
+ *
+ * The answers are judged exactly as before, in the same order: `scope_for_client` first (its failure, or a scope it
+ * names, is the answer), then `get_config`, then `get_scope`. An early read that had already failed by the moment the
+ * sequential code would have started it (`get_config`: when `scope_for_client` answered; `get_scope`: when both had)
+ * is made again then; one that fails later is the answer, as it comes no later than the sequential read's would have.
+ * So the slowest failure is never slower than before. `get_scope` starts early only for a shared client, which the
+ * contract never also registers to a scope: it is dropped only when `scope_for_client` fails or (across this
+ * isolate's caches) names a scope. Every early read is settled, and handed to `exec.waitUntil` (when there is one):
+ * `get_config`'s is the isolate's shared in-flight read (views.ts), which must settle even when this request ends on
+ * `scope_for_client`'s answer without awaiting it.
  */
-export async function checkClientScope(env: Env, provider: string, aud: string, appScope: string, now: number): Promise<ScopeRejection | null> {
-  const scope = await scopeForClient(env, provider, aud);
+export async function checkClientScope(env: Env, provider: string, aud: string, appScope: string, now: number, exec: ExecutionContext | undefined): Promise<ScopeRejection | null> {
+  const ownRead = settle(scopeForClient(env, provider, aud));
+  const configRead = earlyRead(getConfig(env));
+  const scopeRead = configRead.done.then((c) => (c.ok && isSharedClient(c.value, provider, aud, now) ? earlyRead(getScope(env, appScope)) : null));
+  const settled = scopeRead.then((r) => r?.done).then(
+    () => undefined,
+    () => undefined,
+  );
+  exec?.waitUntil(settled);
+  const own = await ownRead;
+  const configFailedBefore = configRead.failedYet();
+  if (!own.ok) throw own.error;
+  const scope = own.value;
   if (scope !== null) return scope === appScope ? null : { status: 403, code: 'scope_mismatch', error: 'Token is for a different app' };
-  if (!isSharedClient(await getConfig(env), provider, aud, now)) return { status: 403, code: 'unregistered_client', error: 'Token is for an unregistered app' };
-  const scopeView = await getScope(env, appScope);
+  const config = await useEarly(configRead, configFailedBefore, () => getConfig(env));
+  if (!isSharedClient(config, provider, aud, now)) return { status: 403, code: 'unregistered_client', error: 'Token is for an unregistered app' };
+  // Non-null only when the early get_config named the client shared (else get_scope wasn't started: read it now).
+  const scopeEarly = await scopeRead;
+  const scopeView = scopeEarly ? await useEarly(scopeEarly, scopeEarly.failedYet(), () => getScope(env, appScope)) : await getScope(env, appScope);
   if (!scopeView) return { status: 403, code: 'unknown_scope', error: 'The app’s scope is not registered' };
   if (!scopeView.allow_shared) return { status: 403, code: 'shared_login_disabled', error: 'This app does not allow shared login' };
   return null;

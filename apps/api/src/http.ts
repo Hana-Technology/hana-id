@@ -9,6 +9,13 @@ export function json(status: number, body: unknown, headers: Headers_ = {}): Res
   });
 }
 
+/**
+ * How long a browser may keep a preflight's answer (D984; 600 before it): Chromium's cap, 2 h (Firefox caps at 24 h,
+ * Safari at 600 s). A cached preflight only spares the OPTIONS round trip: every real request is still judged on its
+ * own (its Origin, app, key, suspension and endpoint), and a refused one carries no allow-origin for its caller.
+ */
+export const CORS_MAX_AGE_S = 7200;
+
 /** CORS for an origin that has been checked against an app (or `*` for the open endpoints). */
 export function corsHeaders(origin: string | '*', allowHeaders: string, methods = 'POST, OPTIONS'): Headers_ {
   return {
@@ -16,7 +23,7 @@ export function corsHeaders(origin: string | '*', allowHeaders: string, methods 
     'access-control-allow-methods': methods,
     'access-control-allow-headers': allowHeaders,
     'access-control-expose-headers': 'x-request-id, retry-after',
-    'access-control-max-age': '600',
+    'access-control-max-age': String(CORS_MAX_AGE_S),
     ...(origin === '*' ? {} : { vary: 'Origin' }),
   };
 }

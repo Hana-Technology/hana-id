@@ -7,7 +7,10 @@ review of the first piece built (PR 202). Two pieces are built: piece 4, the Typ
 with its limits and alarm, a stop that for now only a person can set, and the first signature check made at Worker
 startup (`apps/api/src/passkey/`, D972, with the Tech Lead's decisions of 2026-12-07), behind a switch that is off in every env. No sign-in
 flow uses either yet: the contract pieces (2 and 3) and the pages (6) are not built.** Last verified against code:
-2026-12-07 (branch `fix/session-expiry-margins`, merged with `next` @ `08b211ac`, not merged, not deployed: "Before the switch goes on", the relay deadline against a proof's time, and line 7, late relay outcomes recorded before mainnet (D972 T8); piece 5's first part is merged, PR 213). The corrections from that
+2026-12-08 (branch `docs/instant-signin-b-design`, from `next` @ `bd5c7796`, docs only, not merged: a dated note under
+"One thing may join state v5": instant sign-in's direction B is chosen (D982), and whether the fingerprint joins this
+change's v5 or goes in an upgrade of its own first is that spec's decision 10; checked that no passkey contract code
+exists yet); 2026-12-07 (branch `fix/session-expiry-margins`, merged with `next` @ `08b211ac`, not merged, not deployed: "Before the switch goes on", the relay deadline against a proof's time, and line 7, late relay outcomes recorded before mainnet (D972 T8); piece 5's first part is merged, PR 213). The corrections from that
 review are marked "(review of piece 4)" where they stand: the proof's byte form, the grammar of the browser's
 statement, the RSA rules, and what is still to be defined before piece 3. Designs `docs/decisions.md` D964 (passkey
 sign-in, shown to users as part of "Journear Passport"). The code was read on `origin/next` @ `437a6ecf`; the branch
@@ -20,6 +23,10 @@ all", D966). The spec as a whole is still a draft: it is not approved, and its "
 **One thing may join state v5 that is not designed here** (added 2026-12-04, D967): the wallet-fingerprint map of
 `instant-signin-spec.md`. That design is parked, and whether it is built is decided before this spec's build reaches
 piece 3. The places it would touch are marked below.
+*(2026-12-08: the Tech Lead chose direction B for instant sign-in (D982); its design awaits their approval. Where this
+file says the fingerprint is "parked, decided before piece 3", read: the fingerprint will be built if the design is
+approved, and whether it joins this change's v5 (route i) or goes first in a governed upgrade of its own (route ii,
+recommended there), which would make this change's layout v6, is `instant-signin-spec.md` decision 10.)*
 
 This file becomes the source of truth for the build once approved. If code and this spec disagree, fix the code or
 raise the problem. Reference docs (`architecture.md`, `security.md`, `contract-interface.md`, `api.md`,

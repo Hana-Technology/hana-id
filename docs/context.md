@@ -3,7 +3,7 @@
 Carried over from the design conversation in wend-widget-demo (Oct 2026). Plan doc, login journey
 diagrams and SDK security page: internal documents (not in this repository).
 
-Last verified: 2026-12-08 for the section "Fresh sign-ins on the deployed demo, and the NEAR providers", its D979 and D980 notes (branch `perf/signin-speed-safe`, from `next` @ `934eb5a4`, not merged, not deployed); 2026-12-08 for that section (branch `fix/sandbox-dev-drpc-fallback`, from `next` @ `56e9aed2`, not merged: today's sign-in stages beside October's, D977); 2026-11-13 for the billing line and the internal documents' links, reworded before the repository went public (branch `chore/pre-public-wording`, not merged, not deployed: no behaviour change); 2026-11-12 for the product's name and the launcher's label (branch `feat/journear-design`, not merged, not deployed, D765); 2026-11-05 for "Next steps" 7 and "Before mainnet" (branch `feat/sandbox-dev-dashboard-blocks`: the admin Worker and the watchdog email through SendGrid too, D401); 2026-11-04 for "Google email scope spike" (branch `feat/token-first-on`: the user's spike results, the D270 gate met); 2026-11-04 for the claim allow-list notes (branch `fix/sessions-allow-list`: always on, `REJECT_PII_ON_SESSIONS` retired, D271); 2026-11-02 against `develop` @ 1c6a124 and `docs/operations.md` (branch `docs/consistency-pass`: "Next
+Last verified: 2026-12-08 for the relayer cold-start note and the relay-preflight suspect (D984; branch `perf/signin-small-savings`, from `next` @ `41f3749a`, not merged, not deployed); 2026-12-08 for the section "Fresh sign-ins on the deployed demo, and the NEAR providers", its D983 note (branch `perf/signin-scope-overlap`, from `next` @ `41f3749a`, not merged, not deployed; after the security review of PR 241: a failing early read is read again only if it had failed before the old code would have started it, so never slower to fail than before; the API's early reads under `waitUntil`; D983 states its amendment of D979's rule); 2026-12-08 for the section "Fresh sign-ins on the deployed demo, and the NEAR providers", its later measurement after D979, D980 and dRPC went live (branch `docs/instant-signin-b-design`, from `next` @ `bd5c7796`, docs only, not merged); 2026-12-08 for the section "Fresh sign-ins on the deployed demo, and the NEAR providers", its D979 and D980 notes (branch `perf/signin-speed-safe`, from `next` @ `934eb5a4`, not merged, not deployed); 2026-12-08 for that section (branch `fix/sandbox-dev-drpc-fallback`, from `next` @ `56e9aed2`, not merged: today's sign-in stages beside October's, D977); 2026-11-13 for the billing line and the internal documents' links, reworded before the repository went public (branch `chore/pre-public-wording`, not merged, not deployed: no behaviour change); 2026-11-12 for the product's name and the launcher's label (branch `feat/journear-design`, not merged, not deployed, D765); 2026-11-05 for "Next steps" 7 and "Before mainnet" (branch `feat/sandbox-dev-dashboard-blocks`: the admin Worker and the watchdog email through SendGrid too, D401); 2026-11-04 for "Google email scope spike" (branch `feat/token-first-on`: the user's spike results, the D270 gate met); 2026-11-04 for the claim allow-list notes (branch `fix/sessions-allow-list`: always on, `REJECT_PII_ON_SESSIONS` retired, D271); 2026-11-02 against `develop` @ 1c6a124 and `docs/operations.md` (branch `docs/consistency-pass`: "Next
 steps" and "Before mainnet", the user-mail provider, the batch B status note). The dated sections below are records
 of their day; "Next steps" is the current list.
 
@@ -283,7 +283,7 @@ Every run, one-transaction and two-transaction, gave the same Stellar and EVM ad
   `POST /v1/vault/shares` after the chain (vault gate: 2 D1 queries + 2 limiter objects; settings; a fresh
   `get_session` read that retries every 300 ms while the RPC lags `/v1/login`'s optimistic answer; the D1 insert);
   the callback's relay POST goes to a new URL every login, so its CORS preflight is never cached (one more round trip
-  inside `google`); a reload is the vault page (`no-store`, 3 serial D1 reads behind the page Worker), `/vault.js`
+  inside `google`; D984 moved the pages to one fixed relay URL, the id in a header, and preflights are kept 2 h); a reload is the vault page (`no-store`, 3 serial D1 reads behind the page Worker), `/vault.js`
   revalidated each load (Workers assets default `max-age=0`, not content-hashed), then `POST /v1/vault/unlock` with
   ~5 serial D1 queries and 3 limiter objects (2 placed in `apac`), each round trip longer when `workers.dev` routes
   Malaysia to a US/EU colo.
@@ -365,6 +365,18 @@ Per sign-in (ms): verify 2751 3007 1878 1630 2232; scopeCheck 449 484 477 515 47
   round (`get_identity`; for a member this device opened before, both providers' confirmation and `get_account` too),
   used only when google-match keeps the identity, adds no link and shows no screen, within 5 s. Estimated: about
   0.15 to 0.3 s off each such Google sign-in, 0.5 to 0.9 s for a returning member. Not measured.
+- **Measured again later on 2026-12-08**, after D979, D980 and dRPC went live (`develop` @ `9820ea49`; five fresh
+  Google sign-ins by the Tech Lead, Chrome): median **9.88 s** from the token to the addresses (range 8.20 to 10.94 s;
+  11.72 s after the dRPC swap alone, 14.3 s before it). The token to the end of `verify` (our checks done): median
+  2.40 s (2.84, 2.69, 2.40, 1.06, 1.99). Our checks before the transaction is sent, in all: about 3.5 s. NEAR and the
+  MPC (sent to outcome): about 5.6 s (5.55, 5.59, 6.42, 6.05, 5.59). After the outcome: about 0.5 s. Providers:
+  FastNEAR about 227 ms a read, dRPC about 251 ms. Used for instant sign-in option B (`instant-signin-spec.md`, D982).
+  Safari not measured.
+- D983 (branch `perf/signin-scope-overlap`, not deployed, not measured): two more side-by-side reads, checks and
+  error codes unchanged. The API's client-scope check for an app on the shared Google client reads `get_scope` beside
+  `scope_for_client` (in `loginServerChecks`; about one RPC round trip, ~0.2 s, when the 10 s caches are cold).
+  google-match's gate reads the app's scope beside the app lookup when this isolate saw the key before and its 60 s
+  scope cache has expired (in `verify`; about one lookup's time; nothing on a cold isolate).
 
 ## Testnet measurements (sandbox-dev, 2026-10-27, real MPC)
 
@@ -395,7 +407,8 @@ Per sign-in (ms): verify 2751 3007 1878 1630 2232; scopeCheck 449 484 477 515 47
   ~10 s; 3 keys round-robin), and the cold start read the nonce and block from chain (`relayChainRead` 0.22–0.58 s).
   Now a cold start trusts the stored nonce reservation (only that object sends with its key; a key used elsewhere is
   caught by InvalidNonce and one re-read) and the stored block hash while under 5 min old: no chain read. Each cold
-  start still skips up to 99 nonces and writes one reservation (~3–30 ms).
+  start still skips up to 99 nonces and writes one reservation (~3–30 ms). D984 (2026-12-08) keeps the hash 60 min:
+  on a quiet env the 5 min had a fresh sign-in re-read it almost every time (~0.25 s).
 - Function-call key allowances drop by gas **burnt**, not attached (refunds restore them): 3 × 2 NEAR covers ~1,500
   logins. Mainnet needs allowance monitoring (built: the watchdog's `relayer_funds` check, D150) and key rotation.
 - Google `sub` is the same across the partner and shared clients (same Google Cloud project; across two projects too,

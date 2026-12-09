@@ -121,7 +121,7 @@ describe.skipIf(SKIPPED !== null)('the relayer’s halts on real chain evidence 
     expect((await auditRows(w.user.address))[0]).toMatchObject({ status: 'executed', tx_hash: batch.transactionHash });
   });
 
-  it('9c. the relayer drained between the handler’s balance read and the broadcast: the node refuses (insufficient funds), halted relayer_cannot_send, the user told paused and not charged; refilled, its cancel lands, staffResume, it sends again', async () => {
+  it('9c. the relayer drained between the handler’s balance read and the broadcast: the node refuses (insufficient funds), halted relayer_cannot_send, the user told paused and not charged; refilled, its cancel lands, staffResume, it sends again', { retry: 0 }, async () => {
     const w = await world();
     // prepare reads (and caches for 3 s) the relayer's balance: 1 test ETH, plenty.
     const p = await prepare(w, [checkInCall]);

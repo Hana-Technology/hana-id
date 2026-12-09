@@ -17,5 +17,6 @@
   // passkey spec's build plan). The piece that gives it an entry removes this line; until then importing it from the
   // rest of src/ fails this build, on purpose.
   // src/evm-preview likewise (D976 phase 1: the EVM transaction preview's engine, which nothing calls yet).
-  "exclude": ["src/passkey", "src/evm-preview"]
+  // src/wallet-fingerprint likewise (D982 piece 1: instant sign-in's fingerprint builders, which nothing uses yet).
+  "exclude": ["src/passkey", "src/evm-preview", "src/wallet-fingerprint"]
 }

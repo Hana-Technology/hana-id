@@ -460,6 +460,13 @@ strong.danger {
   color: var(--jp-danger);
 }
 
+/* A bullet with its own rows (render-approval.ts riskBox): its sentence a block, the rows' rule as far below it as
+   the lead's rows are below the lead (the box's gap). */
+.risk-box ul.risk-more span.risk-text {
+  display: block;
+  margin-bottom: var(--jp-space-2);
+}
+
 .danger-box p.risk-lead {
   font-weight: var(--jp-weight-semibold);
 }
@@ -934,13 +941,21 @@ p.summary-line.folded {
    waiting. The tile's size, shape and place are fixed here, whatever the logo is: a partner's image is always a 32 px
    square inside a 40 px neutral tile at the box's start, inside the box, never beside Journear's own marks or boxes. */
 header.app.app-head {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--jp-space-3);
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto;
+  align-items: start;
+  column-gap: var(--jp-space-3);
+}
+
+/* Nothing in the right-hand column (a live app's lone request): no column, so the lines have the whole width. */
+header.app.app-head:not(.with-badge):not(.queued) {
+  grid-template-columns: 40px minmax(0, 1fr);
 }
 
 header.app.app-head > .app-tile {
-  flex: none;
+  grid-column: 1;
+  grid-row: 1 / span 3;
   position: relative;
   display: inline-grid;
   place-items: center;
@@ -972,27 +987,76 @@ header.app.app-head > .app-tile > img.app-logo {
   background: var(--jp-surface);
 }
 
-header.app.app-head > .who {
-  flex: 1;
-  min-width: 0;
+/* The lines beside the tile, each in the header's grid (the wrappers only group them for screen readers and tests):
+   the name on the first row, the website under it, a framed page's note under that; the right-hand column is
+   Journear's own space, apart from the partner's name: the test-app badge on the first row, "2 of 3" under it (on
+   the first row when there is no badge). Each row is as tall as its tallest item, set when the window first shows,
+   so nothing under the header moves. */
+header.app.app-head > .who,
+header.app.app-head > .who > .app-line {
+  display: contents;
 }
 
-header.app.app-head > .who > p {
+header.app.app-head > .who > p,
+header.app.app-head > .who > .app-line > p {
+  grid-column: 2;
+  min-width: 0;
   margin: 0;
 }
 
-header.app.app-head > .who > p + p {
+/* The website and a framed page's note run under the right-hand column too, unless "2 of 3" sits there (under the
+   badge), so a short website isn't broken for nothing. */
+header.app.app-head p.origin {
+  grid-row: 2;
+  grid-column: 2 / -1;
+  margin-top: var(--jp-space-1);
+}
+
+header.app.app-head.with-badge.queued p.origin {
+  grid-column: 2;
+}
+
+header.app.app-head p.frame-note {
+  grid-row: 3;
+  grid-column: 2 / -1;
   margin-top: var(--jp-space-1);
 }
 
 header.app.app-head p.app-name {
+  grid-row: 1;
   font-size: var(--jp-text-md);
   line-height: var(--jp-leading-snug);
   unicode-bidi: isolate;
 }
 
+/* The test-app badge (2026-12-08; its place the Tech Lead's answer of that day: the header's right edge): the
+   system's neutral badge (as Passport Home's), at the end of the name's first line, in Journear's column, never
+   wrapping; its own size, so the header's height is set when the window first shows and nothing under it moves. No
+   colour of its own: its words say it. No motion. */
+header.app.app-head .app-line > .test-app-badge {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  /* Centred on the name's first line (its line is a little taller than the badge). */
+  margin-top: calc((var(--jp-text-md) * var(--jp-leading-snug) - 20px) / 2);
+  height: 20px;
+  padding: 0 7px;
+  background: var(--jp-surface);
+  color: var(--jp-fg-muted);
+  border-color: var(--jp-border-strong);
+  white-space: nowrap;
+}
+
+/* In the fold, after the user's account: the test-app line, as ordinary text. */
+p.test-app-details {
+  font-size: var(--jp-text-sm);
+  margin: var(--jp-space-2) 0 0;
+}
+
 header.app.app-head > p.queue-pill {
-  flex: none;
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
   margin: 0;
   padding: 2px var(--jp-space-2);
   border: 1px solid var(--jp-border);
@@ -1002,6 +1066,12 @@ header.app.app-head > p.queue-pill {
   font-size: var(--jp-text-xs);
   font-weight: var(--jp-weight-semibold);
   white-space: nowrap;
+}
+
+/* With the badge: "2 of 3" under it, on the website's row. */
+header.app.app-head.with-badge > p.queue-pill {
+  grid-row: 2;
+  margin-top: var(--jp-space-1);
 }
 
 /* What reaches someone else (a path payment's "They get"): not the user's, so neither red nor green. */

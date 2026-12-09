@@ -133,7 +133,7 @@ async function homeLinkCancel(request: Request, env: Env, ctx: Ctx, exec: Execut
   if (!shared) return reject(ctx, 403, 'not_shared_client', 'Passport Home cancels a link only with the shared Google sign-in');
   let scope: Awaited<ReturnType<typeof checkClientScope>>;
   try {
-    scope = await checkClientScope(env, token.provider, token.aud, body.scopeId, now);
+    scope = await checkClientScope(env, token.provider, token.aud, body.scopeId, now, exec);
   } catch {
     return reject(ctx, 502, 'near_unavailable', 'Could not read the scope');
   }

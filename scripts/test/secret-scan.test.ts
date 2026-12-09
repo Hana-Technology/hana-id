@@ -13,7 +13,9 @@ const SELFTEST = join(repoRoot, 'scripts', 'secret-scan-selftest.mjs');
 const hasGitleaks = spawnSync('gitleaks', ['version'], { encoding: 'utf8' }).status === 0;
 const run = (env: Record<string, string> = {}) => spawnSync(process.execPath, [SELFTEST], { encoding: 'utf8', env: { ...process.env, ...env }, timeout: 60_000 });
 
-describe.skipIf(!hasGitleaks)('secret scan self-test', () => {
+// Never retried (D985): a security check must not pass on a second try. It scans as the pre-commit hook does (staged, in
+// a throwaway git repository); a directory scan skipped key files whose random base64 began like a binary (D982 piece 8).
+describe.skipIf(!hasGitleaks)('secret scan self-test', { retry: 0 }, () => {
   it('catches every Hana secret shape and passes the public look-alikes', () => {
     const res = run();
     expect(res.stdout).not.toMatch(/^FAIL/mu);

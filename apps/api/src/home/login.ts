@@ -139,11 +139,11 @@ export async function countHomeDerive(env: Pick<Env, 'DB'>, day: string, max: nu
  * scope (D468), and otherwise the scope's own client or a shared client, exactly as a partner login. Only here: a partner
  * login's `checkClientScope` stays closed to exit clients.
  */
-export async function checkHomeClientScope(env: Env, provider: string, aud: string, scopeId: string, now: number): Promise<{ status: number; code: string; error: string } | null> {
+export async function checkHomeClientScope(env: Env, provider: string, aud: string, scopeId: string, now: number, exec: ExecutionContext | undefined): Promise<{ status: number; code: string; error: string } | null> {
   if (isExitClient(await getConfig(env), provider, aud, now)) {
     return (await getScope(env, scopeId)) ? null : { status: 403, code: 'unknown_scope', error: 'The scope is not registered' };
   }
-  return checkClientScope(env, provider, aud, scopeId, now);
+  return checkClientScope(env, provider, aud, scopeId, now, exec);
 }
 
 export async function handleHomeLogin(request: Request, env: Env, requestId: string, exec?: ExecutionContext, now: number = Date.now()): Promise<Response> {
@@ -186,7 +186,7 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
     // not paused and the token's kid active on chain, and where the identity stands. A standing the chain didn't confirm
     // fails closed here (unlike a partner login): the per-wallet limit needs the real path.
     const [scope, inUse, gov, standing] = await Promise.all([
-      settle(checkHomeClientScope(env, token.provider, token.aud, scopeId, now)),
+      settle(checkHomeClientScope(env, token.provider, token.aud, scopeId, now, exec)),
       settle(sessionKeyInUse(env, req.sessionPublicKey, now)),
       chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, requestId),
       sessionStanding(env, scopeId, token.provider, token.sub, req.keyIndex),

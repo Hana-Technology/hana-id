@@ -29,6 +29,10 @@ import {
   test,
 } from './fixtures.ts';
 
+// Never retried (D985): timing-dependent security checks (the Approve guard, the double-click, the reused popup), where
+// a pass on a second try is a regression, not flakiness. `pnpm verify` gives every other spec one retry.
+test.describe.configure({ retries: 0 });
+
 async function loggedIn(page: Page, app?: App): Promise<{ stellar: string; evm: string }> {
   await openPartner(page, app ?? (await newApp()));
   return login(page);
@@ -75,7 +79,9 @@ test('a Stellar payment is shown decoded and signed after a guarded Approve', as
   const { stellar } = await loggedIn(page);
   await runAction(page, 'sig', 'stellarSignTx');
   const popup = await clickLauncher(page, 'Review in Journear Passport');
-  await expect(popup.locator('header.app p').first()).toHaveText('From E2E Partner');
+  await expect(popup.locator('header.app p strong').first()).toHaveText('E2E Partner');
+  // A test app: the test-app badge after its name (2026-12-08; tests/test-app-badge.spec.ts).
+  await expect(popup.locator('header.app .app-line > .test-app-badge')).toBeVisible();
   await expect(popup.getByText(stellar).first()).toBeVisible();
   await expect(popup.getByText('E2E Partner').first()).toBeVisible();
   await approve(popup);
@@ -141,7 +147,9 @@ test('after an answer the popup says what happened, counts down, and Close now e
   await clickClosing(popup, '#approve-close');
   await runAction(page, 'third', 'personalSign', 'three');
   const next = await clickLauncher(page, 'Review in Journear Passport');
-  await expect(next.locator('header.app p').first()).toHaveText('From E2E Partner');
+  await expect(next.locator('header.app p strong').first()).toHaveText('E2E Partner');
+  // A test app: the test-app badge after its name (2026-12-08; tests/test-app-badge.spec.ts).
+  await expect(next.locator('header.app .app-line > .test-app-badge')).toBeVisible();
   await reject(next);
   expect(await errorCode(page, 'third')).toBe(4001);
 });

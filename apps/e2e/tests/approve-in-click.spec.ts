@@ -7,6 +7,10 @@ import { type BrowserContext, type Page } from '@playwright/test';
 import { AUTH_ORIGIN, EVM_CHAIN_ID } from '../src/stack.ts';
 import { approve, clickAction, clickLauncher, closeOf, errorCode, expect, login, newApp, okValue, openPartner, test } from './fixtures.ts';
 
+// Never retried (D985): timing-dependent security checks (the Approve guard, the double-click, the reused popup), where
+// a pass on a second try is a regression, not flakiness. `pnpm verify` gives every other spec one retry.
+test.describe.configure({ retries: 0 });
+
 /** Partner-page events of `name` recorded since `since` (the e2e app's event log). */
 async function eventsSince(page: Page, name: string, since: number): Promise<unknown[]> {
   return page.evaluate(([n, s]) => ((window as any).e2e.events as { name: string; data: unknown }[]).slice(s as number).filter((e) => e.name === n).map((e) => e.data), [name, since] as const);
@@ -47,7 +51,7 @@ test('one click on the partner’s Sign opens the approval popup with the reques
   expect(url.pathname).toBe('/approve');
   expect(url.searchParams.get('from')).toBe('partner');
   expect(url.searchParams.get('v')).toBe(await page.evaluate(() => (window as any).e2e.vaultFrameName()));
-  await expect(popup.locator('header.app p').first()).toHaveText('From E2E Partner');
+  await expect(popup.locator('header.app p strong').first()).toHaveText('E2E Partner');
   await expect(popup.getByText('E2E Partner').first()).toBeVisible();
   await approve(popup);
   expect(await okValue(page, 'sig')).toMatchObject({ valid: true });
@@ -104,7 +108,7 @@ test('two sequential requests from two clicks reuse the one approval window', as
   const nextP = page.waitForEvent('popup');
   await clickAction(page, 'third', 'personalSign', 'third');
   const next = await nextP;
-  await expect(next.locator('header.app p').first()).toHaveText('From E2E Partner');
+  await expect(next.locator('header.app p strong').first()).toHaveText('E2E Partner');
   await next.getByRole('button', { name: 'Reject', exact: true }).click();
   expect(await errorCode(page, 'third')).toBe(4001);
 });

@@ -14,6 +14,7 @@ import { APPROVAL_KINDS, type ApprovalContext, type ApprovalKind, type NearNetwo
 import { base64Decode, from0xHex, toHex, utf8, utf8Length } from './bytes.ts';
 import { NEP413_MAX_FIELD_BYTES, encodeNep413Message } from './near/codec.ts';
 import { isDisplaySafeLine } from './display-safe.ts';
+import { type UnconfirmedPortAddresses, isEarlyAttempt, isUnconfirmedPortAddresses } from './early-addresses.ts';
 import { IDENTITY_MAX_MAX_AGE_MS, IDENTITY_MIN_MAX_AGE_MS } from './identity.ts';
 import { isLogoUrl } from './logo.ts';
 import { isSupportId } from './support-id.ts';
@@ -146,6 +147,11 @@ export const STRING_ERROR_CODES = [
    * the API or its keys).
    */
   'email_sharing_unavailable',
+  /**
+   * hana_login (instant sign-in, D982 decision 15): an address sent to the partner's page early differed from the one
+   * the key derived; the sign-in was stopped and its session revoked. No money was moved; the user signs in again.
+   */
+  'wallet_check_failed',
 ] as const;
 
 export type StringErrorCode = (typeof STRING_ERROR_CODES)[number];
@@ -301,6 +307,12 @@ export const PORT_METHODS = [
    * answer and its own build manifest, never from the page.
    */
   'evm_sendSponsored',
+  /**
+   * The page asks for addresses before the wallet's key has confirmed them (`{mode: 'read-only'}`), for reading only.
+   * Sent only by an SDK of 0.6.0 or later whose page set `unconfirmedAddresses: 'read-only'`, once the
+   * vault is ready. The answer says whether this app may receive them at all; a vault that predates it answers 4200.
+   */
+  'hana_unconfirmedAddresses',
 ] as const;
 
 export type PortMethod = (typeof PORT_METHODS)[number];
@@ -369,6 +381,7 @@ export interface PortParamsMap {
   near_signDelegateAction: { network: NearNetwork; delegateAction: string };
   /** 1 to EVM_SPONSOR_MAX_CALLS calls on `chainId`, each value `0x0` (sponsored calls carry no value) with a function. */
   evm_sendSponsored: { chainId: number; calls: SponsoredCallRequest[] };
+  hana_unconfirmedAddresses: { mode: 'read-only' };
 }
 
 /** One call of evm_sendSponsored: the target, `0x0` (always), and its calldata (a 4-byte selector and its arguments). */
@@ -513,6 +526,7 @@ const PARAMS: { [M in PortMethod]: (p: unknown) => PortParamsMap[M] | null } = {
     p.calls.every(isSponsoredCall)
       ? { chainId: p.chainId, calls: (p.calls as SponsoredCallRequest[]).map((c) => ({ to: c.to, value: c.value, data: c.data })) }
       : null,
+  hana_unconfirmedAddresses: (p) => (isPlainObject(p) && exactKeys(p, ['mode']) && p.mode === 'read-only' ? { mode: 'read-only' } : null),
 };
 
 /** A NEP-413 recipient or callback URL: one line of 1 to NEP413_MAX_FIELD_BYTES bytes of visible text. */
@@ -696,6 +710,11 @@ export interface PortResultMap {
   near_signDelegateAction: { signature: string; signedDelegateAction: string };
   /** The relayer's transaction hash, once the receipt shows the batch executed (the delegate's `Executed` event). */
   evm_sendSponsored: { transactionHash: `0x${string}`; status: 'executed' };
+  /**
+   * `enabled`: whether this app may receive unconfirmed addresses (Journear's staff switched it on, and the SDK is new
+   * enough). False changes nothing else: sign-in works as without the request.
+   */
+  hana_unconfirmedAddresses: { enabled: boolean };
 }
 
 /**
@@ -797,6 +816,7 @@ const RESULTS: { [M in PortMethod]: (r: unknown) => boolean } = {
     isSig64Base64(r.signature),
   near_signDelegateAction: (r) => isPlainObject(r) && exactKeys(r, ['signature', 'signedDelegateAction']) && isSig64Base64(r.signature) && isBase64(r.signedDelegateAction, APPROVAL_MESSAGE_MAX_BYTES),
   evm_sendSponsored: (r) => isPlainObject(r) && exactKeys(r, ['transactionHash', 'status']) && typeof r.transactionHash === 'string' && /^0x[0-9a-fA-F]{64}$/u.test(r.transactionHash) && r.status === 'executed',
+  hana_unconfirmedAddresses: (r) => isPlainObject(r) && exactKeys(r, ['enabled']) && typeof r.enabled === 'boolean',
 };
 
 export type PortReply<M extends PortMethod = PortMethod> = { v: 1; id: string; result: PortResultMap[M] } | { v: 1; id: string; error: ProtocolError };
@@ -849,8 +869,12 @@ export function parsePortReply<M extends PortMethod>(data: unknown, method: M): 
  * `key_pending`: the token is signed with a Google key that isn't active on chain yet (the API's `503
  * issuer_key_pending`): the vault waits the API's `retryAfterS` (at most 30 s) and tries once more, then reports
  * `chain` again. An SDK that predates it drops the event (the stage list is validated).
+ *
+ * `wallet_found` / `wallet_new` (instant sign-in; SDK 0.6.0 and later): after `chain`, a returning
+ * wallet was recognised, or this is a first sign-in. They carry nothing else (no address), and are not "signed in": the
+ * sign-in can still fail. The vault sends them only to an SDK of 0.6.0 or later.
  */
-export const LOGIN_STAGES = ['popup_connected', 'google', 'email_code', 'token', 'linking', 'chain', 'key_pending', 'done'] as const;
+export const LOGIN_STAGES = ['popup_connected', 'google', 'email_code', 'token', 'linking', 'chain', 'wallet_found', 'wallet_new', 'key_pending', 'done'] as const;
 
 export interface PortEventMap {
   /**
@@ -927,6 +951,20 @@ export interface PortEventMap {
    * not. Sent only to an SDK of EMAIL_SHARING_SDK_MIN or later.
    */
   emailSharingChanged: { state: 'granted' | 'declined' };
+  /**
+   * NOT YET CONFIRMED: the addresses of the wallet this sign-in is opening, before its key has confirmed them, for
+   * reading only (balances, a greeting). Sent only to a port that asked with `hana_unconfirmedAddresses` (an SDK of
+   * 0.6.0 or later), only for an app Journear's staff switched on, after `loginProgress: chain`; never
+   * through any other event or answer. `attempt` is new for each sign-in. Exactly one `unconfirmedAddressesEnd` with
+   * the same `attempt` follows before the sign-in's answer.
+   */
+  unconfirmedAddresses: { attempt: string; addresses: UnconfirmedPortAddresses };
+  /**
+   * What became of the `unconfirmedAddresses` of `attempt`: `confirmed` (the key derived the same addresses; sent just
+   * before `loginProgress: done`, after which the ordinary addresses arrive as always) or `discard` (anything else:
+   * throw them away and remove anything shown from them).
+   */
+  unconfirmedAddressesEnd: { attempt: string; outcome: 'confirmed' | 'discard' };
 }
 
 /** Why a session ended, where the vault knows it for certain (the `disconnectReason` event). */
@@ -957,6 +995,8 @@ const EVENTS: { [E in PortEventName]: (d: unknown) => boolean } = {
   identityTokenChanged: isIdentityTokenState,
   linkChanged: isLinkChange,
   emailSharingChanged: (d) => isPlainObject(d) && exactKeys(d, ['state']) && (d.state === 'granted' || d.state === 'declined'),
+  unconfirmedAddresses: (d) => isPlainObject(d) && exactKeys(d, ['attempt', 'addresses']) && isEarlyAttempt(d.attempt) && isUnconfirmedPortAddresses(d.addresses),
+  unconfirmedAddressesEnd: (d) => isPlainObject(d) && exactKeys(d, ['attempt', 'outcome']) && isEarlyAttempt(d.attempt) && (d.outcome === 'confirmed' || d.outcome === 'discard'),
 };
 
 /** Validates a vault → SDK event, or null. */

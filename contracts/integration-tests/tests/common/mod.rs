@@ -51,7 +51,14 @@ pub const V3_COMMIT: &str = "81ebfa06bdacf20b33a34485045f15b2d008edae";
 /// Cargo.lock and rust-toolchain.toml). Built as deploy-contract builds, on the dev Mac it gives sandbox-dev's code hash
 /// `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`. The toolchain-step tests build its wasm (`v4_pre_toolchain_wasm`).
 pub const V4_PRE_TOOLCHAIN_COMMIT: &str = "06ad22b049364861394d93f382cbada4fb1027db";
-/// The code hash sandbox-dev's signer runs (v4, since 2026-11-09). The toolchain-step test logs whether the pre-step
+/// The `develop` commit sandbox-dev runs since 2026-12-08 (`docs/operations.md` "What sandbox-dev runs"): v4 after the
+/// toolchain step and D969, code hash `2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3` as the Tech Lead built it. Its
+/// `contracts/hana-signer` is the code the wallet-fingerprint upgrade (state v5, D982) replaces: the v4 → v5 upgrade
+/// tests and the toolchain-step tests build its wasm (`v4_wasm`).
+pub const V4_COMMIT: &str = "11f0c820847371203c9a2f79e5bd9c5d61026160";
+/// The code hash sandbox-dev's signer runs since 2026-12-08 (v4 after the toolchain step). Logged, never asserted.
+pub const SANDBOX_DEV_V4_LIVE_CODE_HASH: &str = "2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3";
+/// The code hash sandbox-dev's signer ran from 2026-11-09 to 2026-12-08 (v4, before the toolchain step). The toolchain-step test logs whether the pre-step
 /// build reproduces it here; it never asserts it, since another machine may build other bytes.
 pub const SANDBOX_DEV_V4_CODE_HASH: &str = "3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh";
 /// The identity point (the point at infinity) as an app key: `bls12381g1:` / `bls12381g2:` ‖ base58 of 0xc0 then zeros
@@ -85,14 +92,17 @@ pub const SHARED_2: &str = "hana-shared-2.apps.googleusercontent.com";
 /// each a delete-and-re-add of every session-pool key: 1. at the batch B contract upgrade; 2. the ship gate passes
 /// (create_session leaves the relayer); 3. the ship gate fails (create_session_and_derive leaves, and later the
 /// contract). Email login batch 6 adds the three link methods to every state (`LINK_RELAYER_METHODS`, another
-/// delete-and-re-add).
+/// delete-and-re-add); instant sign-in (D982, contract v5) adds `record_wallet_fingerprints` the same way
+/// (`FINGERPRINT_RELAYER_METHODS`).
 pub const SESSION_ALLOWLIST_STATES: [&[&str]; 3] = [
-    &["create_session", "create_session_and_derive", "derive_key", "revoke_session", "link_identity", "cancel_link", "unlink_identity"],
-    &["create_session_and_derive", "derive_key", "revoke_session", "link_identity", "cancel_link", "unlink_identity"],
-    &["create_session", "derive_key", "revoke_session", "link_identity", "cancel_link", "unlink_identity"],
+    &["create_session", "create_session_and_derive", "derive_key", "revoke_session", "link_identity", "cancel_link", "unlink_identity", "record_wallet_fingerprints"],
+    &["create_session_and_derive", "derive_key", "revoke_session", "link_identity", "cancel_link", "unlink_identity", "record_wallet_fingerprints"],
+    &["create_session", "derive_key", "revoke_session", "link_identity", "cancel_link", "unlink_identity", "record_wallet_fingerprints"],
 ];
 /// The email-login link methods the session pool relays (/v1/link, /v1/link/cancel, /v1/link/unlink), in every state.
 pub const LINK_RELAYER_METHODS: &[&str] = &["link_identity", "cancel_link", "unlink_identity"];
+/// Instant sign-in's fingerprint write the session pool relays (POST /v1/wallets/fingerprints, D982), in every state.
+pub const FINGERPRINT_RELAYER_METHODS: &[&str] = &["record_wallet_fingerprints"];
 /// The state in force (index into SESSION_ALLOWLIST_STATES: state 1).
 pub const SESSION_ALLOWLIST_STATE: usize = 0;
 /// Session pool (`RELAYER_KEYS`): the methods its function-call keys may call now.
@@ -167,6 +177,7 @@ pub const ALL_CHANGE_METHODS: &[&str] = &[
     "unlink_identity",
     "set_link_thresholds",
     "set_exit_clients",
+    "record_wallet_fingerprints",
 ];
 
 /// Gas for calls a user or the admin signs with their own wallet (not relayed by the API), which choose their own
@@ -424,6 +435,22 @@ pub fn v4_pre_toolchain_wasm() -> Result<Vec<u8>> {
                 return std::fs::read(&path).map_err(|e| format!("reading HANA_SIGNER_V4_PRE_TOOLCHAIN_WASM={path}: {e}"));
             }
             build_signer_at(V4_PRE_TOOLCHAIN_COMMIT, "v4-pre-toolchain").map_err(|e| format!("{e:#}"))
+        })
+        .clone()
+        .map_err(|e| anyhow!(e))
+}
+
+static V4_WASM: OnceLock<std::result::Result<Vec<u8>, String>> = OnceLock::new();
+
+/// The v4 hana-signer wasm sandbox-dev runs: `contracts/hana-signer` at `V4_COMMIT`, built as `v3_wasm` is (its own
+/// Cargo.lock and toolchain, `--no-abi`). `HANA_SIGNER_V4_WASM=<path>` overrides the build.
+pub fn v4_wasm() -> Result<Vec<u8>> {
+    V4_WASM
+        .get_or_init(|| {
+            if let Ok(path) = std::env::var("HANA_SIGNER_V4_WASM") {
+                return std::fs::read(&path).map_err(|e| format!("reading HANA_SIGNER_V4_WASM={path}: {e}"));
+            }
+            build_signer_at(V4_COMMIT, "v4").map_err(|e| format!("{e:#}"))
         })
         .clone()
         .map_err(|e| anyhow!(e))

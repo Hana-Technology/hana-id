@@ -46,6 +46,7 @@ let root: string;
 let out: string[];
 let spawned: { argv: string[]; cwd: string; input: string }[];
 let failName: string | null;
+let apiNames: string[] | Error = [];
 const values: string[] = [];
 
 const deps = (env: Record<string, string | undefined> = {}): EnvSecretsDeps => ({
@@ -54,6 +55,10 @@ const deps = (env: Record<string, string | undefined> = {}): EnvSecretsDeps => (
     return { status: argv[4] === failName ? 1 : 0 };
   },
   log: (l) => out.push(l),
+  secretNames: () => {
+    if (apiNames instanceof Error) throw apiNames;
+    return apiNames;
+  },
   root,
   loadManifest: (name) => {
     expect(name).toBe(m.name);
@@ -268,6 +273,52 @@ describe('env-secrets --yes', () => {
     expect(() => run(['--worker', 'pages'])).toThrow(/--worker must be one of/u);
     expect(() => run(['extra'])).toThrow(/Unexpected argument/u);
     expect(() => run(['--worker', 'console'])).toThrow(/has no console Worker/u);
+  });
+});
+
+describe('env-secrets: instant sign-in’s salt key (D982)', () => {
+  it('optional: listed as not set without its file and not uploaded; with it, uploaded to the API on stdin only', () => {
+    seedAll();
+    run([]);
+    expect(out.join('\n')).toContain(`FINGERPRINT_SALT_KEY <- .secrets/${m.name}/fingerprint-salt-key: not set (optional)`);
+    run(['--worker', 'api', '--yes'], { CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
+    expect(spawned.map((s) => s.argv[4])).not.toContain('FINGERPRINT_SALT_KEY');
+    spawned = [];
+    const key = b64();
+    secret('fingerprint-salt-key', `${key}\n`);
+    run(['--worker', 'api', '--secret', 'FINGERPRINT_SALT_KEY', '--yes'], { CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
+    expect(spawned.map((s) => [s.argv[4], s.argv[6], s.input])).toEqual([['FINGERPRINT_SALT_KEY', m.cloudflare.workerName, key]]);
+    expectNoValuePrinted();
+  });
+
+  it('L5: never replaces a key the API has without --replace-salt-key; refused when it can’t tell; uploaded with the flag', () => {
+    seedAll();
+    const key = b64();
+    secret('fingerprint-salt-key', `${key}\n`);
+    apiNames = ['USER_ID_KEY', 'FINGERPRINT_SALT_KEY'];
+    spawned = [];
+    expect(() => run(['--worker', 'api', '--secret', 'FINGERPRINT_SALT_KEY', '--yes'], { CLOUDFLARE_ACCOUNT_ID: ACCOUNT })).toThrow(/Refusing to replace FINGERPRINT_SALT_KEY.*--replace-salt-key/u);
+    expect(spawned).toEqual([]);
+    // A run of every secret leaves it as it is and uploads the others.
+    run(['--worker', 'api', '--yes'], { CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
+    expect(spawned.length).toBeGreaterThan(0);
+    expect(spawned.map((x) => x.argv[4])).not.toContain('FINGERPRINT_SALT_KEY');
+    expect(out.join('\n')).toContain('FINGERPRINT_SALT_KEY is set on');
+    spawned = [];
+    apiNames = new Error('no login');
+    expect(() => run(['--worker', 'api', '--secret', 'FINGERPRINT_SALT_KEY', '--yes'], { CLOUDFLARE_ACCOUNT_ID: ACCOUNT })).toThrow(/could not tell/u);
+    expect(spawned).toEqual([]);
+    apiNames = ['FINGERPRINT_SALT_KEY'];
+    run(['--worker', 'api', '--secret', 'FINGERPRINT_SALT_KEY', '--yes', '--replace-salt-key'], { CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
+    expect(spawned.map((x) => x.argv[4])).toEqual(['FINGERPRINT_SALT_KEY']);
+    expectNoValuePrinted();
+    apiNames = [];
+  });
+
+  it('a file that is not base64 of 32 bytes is listed as invalid', () => {
+    seedAll();
+    secret('fingerprint-salt-key', 'short\n');
+    expect(secretInventory(m, root, 'api').find((i) => i.name === 'FINGERPRINT_SALT_KEY')).toMatchObject({ required: false, status: 'invalid' });
   });
 });
 

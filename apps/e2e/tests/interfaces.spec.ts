@@ -110,52 +110,60 @@ test.describe('EVM', () => {
     expect(await status(page)).toBe('logged_in');
   });
 
-  test("wagmi's Disconnect in one tab signs the site's other tabs out too, and the stored session goes (D949)", async ({ context }) => {
-    const app = await newApp();
-    const a = await context.newPage();
-    await openPartner(a, app);
-    const { evm } = await login(a); // waits until the session is stored, so the second tab unlocks
-    // wagmi connects by itself on the sign-in (its EIP-6963 connector hears accountsChanged).
-    await expect
-      .poll(async () => {
-        await runAction(a, 'shown', 'wagmiAccount');
-        return okValue(a, 'shown');
-      })
-      .toEqual({ status: 'connected', address: evm });
-    const b = await context.newPage();
-    await openPartner(b, app);
-    expect(await status(b)).toBe('logged_in');
+  test.describe('never retried (D985)', () => {
+    // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+    test.describe.configure({ retries: 0 });
+    test("wagmi's Disconnect in one tab signs the site's other tabs out too, and the stored session goes (D949)", async ({ context }) => {
+      const app = await newApp();
+      const a = await context.newPage();
+      await openPartner(a, app);
+      const { evm } = await login(a); // waits until the session is stored, so the second tab unlocks
+      // wagmi connects by itself on the sign-in (its EIP-6963 connector hears accountsChanged).
+      await expect
+        .poll(async () => {
+          await runAction(a, 'shown', 'wagmiAccount');
+          return okValue(a, 'shown');
+        })
+        .toEqual({ status: 'connected', address: evm });
+      const b = await context.newPage();
+      await openPartner(b, app);
+      expect(await status(b)).toBe('logged_in');
 
-    await runAction(a, 'off', 'wagmiDisconnect');
-    await okValue(a, 'off');
-    await expect.poll(() => status(a)).toBe('logged_out');
-    await expect.poll(() => status(b)).toBe('logged_out');
-    // In the other tab it is another tab's logout: a disconnect with no reason, as for hana.logout().
-    expect(await b.evaluate(() => (window as any).e2e.events.filter((e: { name: string }) => e.name === 'disconnect').map((e: { data: unknown }) => e.data))).toEqual([{ code: 4900 }]);
-    expect(await sdkDisconnects(a)).toEqual([]);
-    expect(await vaultRecordKeys(a)).toEqual([]);
-    // The API is told after the device is signed out (D949).
-    await expect.poll(async () => (await shares(app)).every((x) => x.revoked)).toBe(true);
-    await b.reload();
-    await waitReady(b);
-    expect(await status(b)).toBe('logged_out');
+      await runAction(a, 'off', 'wagmiDisconnect');
+      await okValue(a, 'off');
+      await expect.poll(() => status(a)).toBe('logged_out');
+      await expect.poll(() => status(b)).toBe('logged_out');
+      // In the other tab it is another tab's logout: a disconnect with no reason, as for hana.logout().
+      expect(await b.evaluate(() => (window as any).e2e.events.filter((e: { name: string }) => e.name === 'disconnect').map((e: { data: unknown }) => e.data))).toEqual([{ code: 4900 }]);
+      expect(await sdkDisconnects(a)).toEqual([]);
+      expect(await vaultRecordKeys(a)).toEqual([]);
+      // The API is told after the device is signed out (D949).
+      await expect.poll(async () => (await shares(app)).every((x) => x.revoked)).toBe(true);
+      await b.reload();
+      await waitReady(b);
+      expect(await status(b)).toBe('logged_out');
+    });
   });
 
-  test("wagmi's Disconnect while an approval window is open: the window closes and the request ends, as on a sign-out in another tab (D949)", async ({ page }) => {
-    const app = await newApp();
-    await openPartner(page, app);
-    await connectFromClick(page, 'connect', 'wagmiConnect', false);
-    await okValue(page, 'connect');
+  test.describe('never retried (D985)', () => {
+    // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+    test.describe.configure({ retries: 0 });
+    test("wagmi's Disconnect while an approval window is open: the window closes and the request ends, as on a sign-out in another tab (D949)", async ({ page }) => {
+      const app = await newApp();
+      await openPartner(page, app);
+      await connectFromClick(page, 'connect', 'wagmiConnect', false);
+      await okValue(page, 'connect');
 
-    await runAction(page, 'msg', 'wagmiSignMessage', 'never signed');
-    const popup = await clickLauncher(page, 'Review in Journear Passport');
-    await expect(popup.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
-    const closed = closeOf(popup);
-    await runAction(page, 'off', 'wagmiDisconnect');
-    await okValue(page, 'off');
-    await closed;
-    expect(await errorCode(page, 'msg')).toBe(4900);
-    await expect.poll(() => status(page)).toBe('logged_out');
+      await runAction(page, 'msg', 'wagmiSignMessage', 'never signed');
+      const popup = await clickLauncher(page, 'Review in Journear Passport');
+      await expect(popup.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+      const closed = closeOf(popup);
+      await runAction(page, 'off', 'wagmiDisconnect');
+      await okValue(page, 'off');
+      await closed;
+      expect(await errorCode(page, 'msg')).toBe(4900);
+      await expect.poll(() => status(page)).toBe('logged_out');
+    });
   });
 });
 

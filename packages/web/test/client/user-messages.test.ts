@@ -10,6 +10,7 @@ import { DEFAULT_USER_MESSAGE, NEAR_RELAY_REASON_NAMES, NEAR_RELAY_REASONS, SPON
 import { HanaSponsorError } from '../../src/client/evm-sponsor.ts';
 import { SPONSOR_TEXT } from '../../src/vault/evm-sponsor.ts';
 import * as sdk from '../../src/index.ts';
+import { WALLET_CHECK_FAILED_TEXT, errorMessage } from '../../src/auth/errors.ts';
 import { userMessageFor as exported } from '../../src/index.ts';
 
 /**
@@ -45,6 +46,13 @@ const D871_REASONS = ['near_key_unknown', 'near_delegate_nonce_used', 'near_dele
 const REASONS = [...SPONSOR_REASON_LIST, ...Object.keys(NEAR_RELAY_REASONS), ...D871_REASONS, 'mainnet_not_allowed', 'raw_not_allowed_for_test_apps', 'too_many_pending', 'invalid_request', 'raw_sign_off', 'raw_reserved_domain', 'near_network_mismatch', 'near_block_unknown', 'near_relayed_delegate', 'signed_out', 'pending', 'webcrypto_unsupported', 'webcrypto_failed', 'access_denied'];
 
 describe('userMessage (D861)', () => {
+  it('wallet_check_failed (instant sign-in’s refusal, D982): one wording, the window’s (approved 2026-12-09) without " from the app"', () => {
+    expect(WALLET_CHECK_FAILED_TEXT).toBe('The sign-in stopped to keep your wallet safe. No money was moved. Please sign in again from the app.');
+    expect(errorMessage('wallet_check_failed')).toBe(WALLET_CHECK_FAILED_TEXT);
+    expect(userMessageFor('wallet_check_failed', undefined)).toBe(WALLET_CHECK_FAILED_TEXT.replace(' from the app.', '.'));
+    expect(STRING_ERROR_CODES.filter((c) => c === 'wallet_check_failed')).toHaveLength(1);
+  });
+
   it('every code the SDK can reject with has its own sentence', () => {
     for (const code of ALL_CODES) expect(userMessageFor(code, undefined), String(code)).not.toBe(DEFAULT_USER_MESSAGE);
     expect(userMessageFor('not_a_code', undefined)).toBe(DEFAULT_USER_MESSAGE);

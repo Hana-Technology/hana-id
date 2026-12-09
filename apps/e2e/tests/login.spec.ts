@@ -4,6 +4,7 @@ import { GOOGLE_AUTH_URL, GoogleStub, stackGoogleKey } from '../src/google-stub.
 import { API_URL, AUTH_ORIGIN, NEAR_RPC, VAULT_ORIGIN } from '../src/stack.ts';
 import {
   LOGIN_ENDPOINT,
+  RELAY_FIXED_ROUTE,
   VAULT_FRAME,
   chainView,
   chooseAccount,
@@ -46,7 +47,9 @@ test('one click on the partner button plus the chooser logs in', async ({ page, 
   expect(google.kinds).toEqual(['token_first', 'id']);
   expect(google.requests.map((r) => r.ok && r.request.scope)).toEqual(['openid email', 'openid']);
   expect(google.tokeninfoCalls).toEqual([{ sub: google.accounts[0]!.sub, origin: AUTH_ORIGIN }]);
-  expect(requests.count(`${API_URL}/v1/login-relay/`)).toBeGreaterThanOrEqual(2);
+  expect(requests.count(RELAY_FIXED_ROUTE)).toBeGreaterThanOrEqual(2);
+  // D984: no relay id in any URL (the path route is only for pages built before it).
+  expect(requests.count(`${API_URL}/v1/login-relay/`)).toBe(0);
   expect(requests.count(LOGIN_ENDPOINT)).toBe(1);
   expect(requests.count(`${API_URL}/v1/derive`)).toBe(0);
   // A clean shared-mode login reads NEAR five times: the vault's registry check of its scope (Q7: get_scope) and of the
@@ -261,7 +264,7 @@ test('the callback closes itself right after its relay POST, and the token still
   const popup = await popupP;
   const order: string[] = [];
   popup.on('response', (r) => {
-    if (r.url().includes('/v1/login-relay/') && r.request().method() === 'POST') order.push(`relay ${r.status()}`);
+    if (RELAY_FIXED_ROUTE.test(r.url()) && r.request().method() === 'POST') order.push(`relay ${r.status()}`);
   });
   popup.on('close', () => order.push('closed'));
   await chooseAccount(popup);
@@ -296,7 +299,7 @@ test('a Google ID token that carries the email is refused (token_has_pii): no /v
   // The premise: the token Google sent really carried the address.
   expect(google.issued.filter((t) => t.sub === sub).map((t) => t.claims)).toEqual([expect.arrayContaining(['email', 'email_verified'])]);
   // Only the popup's refusal crossed the end-to-end encrypted relay; the vault never asked the API to relay anything on chain.
-  expect(requests.count(`${API_URL}/v1/login-relay/`)).toBeGreaterThanOrEqual(2);
+  expect(requests.count(RELAY_FIXED_ROUTE)).toBeGreaterThanOrEqual(2);
   expect(requests.count(LOGIN_ENDPOINT)).toBe(0);
   expect(requests.count(`${API_URL}/v1/derive`)).toBe(0);
   // Nothing reached the chain: no relayed transaction with this account's token, no session on its path, no record.

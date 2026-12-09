@@ -4,6 +4,7 @@ import { KeyPair } from '@near-js/crypto';
 import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 import { testWranglerConfig } from './scripts/gen-wrangler.ts';
+import { verifyRetry } from '../../scripts/vitest-retry.mjs';
 
 // Fresh throwaway keys per run: tests never touch a real account (all RPC is mocked).
 const relayerKeys = [KeyPair.fromRandom('ed25519').toString(), KeyPair.fromRandom('ed25519').toString()];
@@ -79,6 +80,8 @@ export default defineConfig(async () => {
             // tests replace the writer's transport with an in-memory ledger, test/usage-ledger.ts), and a uid key.
             USAGE_DB: { connectionString: 'postgresql://usage_writer:unused@usage-db.test.invalid:5432/usage' },
             USER_ID_KEY: userIdKey,
+            // Instant sign-in's salt key (D982): set, so the tests turn the feature on with the env's switch alone.
+            FINGERPRINT_SALT_KEY: randomBytes(32).toString('base64'),
             TEST_MIGRATIONS: migrations,
           },
           // Empty databases for the migration tests: 0003's (apply 0001–0002, seed rows, then 0003), and 0006's (a fresh
@@ -92,6 +95,8 @@ export default defineConfig(async () => {
       alias: { secp256k1: new URL('./src/shims/secp256k1.ts', import.meta.url).pathname },
     },
     test: {
+      // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
+      ...verifyRetry(),
       include: ['test/**/*.test.ts'],
       setupFiles: ['./test/apply-migrations.ts'],
       // `pnpm -r test` runs this suite beside every other package's: under that CPU load the heavier tests (RSA and BLS

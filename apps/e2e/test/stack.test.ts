@@ -214,9 +214,15 @@ describe('the mocked NEAR testnet for the demo’s NEAR card', () => {
     const key = (await call(chain, 'query', { request_type: 'view_access_key', finality: 'final', account_id: USER, public_key: 'ed25519:x' })).result!;
     expect(BigInt(key.nonce as number)).toBe((NEAR_HEIGHT - 1n) * 1_000_000n);
     expect((await call(chain, 'query', { request_type: 'view_account', finality: 'final', account_id: USER })).result).toMatchObject({ amount: '0' });
-    expect((await call(chain, 'block', { finality: 'final' })).result).toEqual({ header: { height: Number(NEAR_HEIGHT), hash: NEAR_BLOCK_HASH } });
+    const before = BigInt(Date.now()) * 1_000_000n;
+    const final = (await call(chain, 'block', { finality: 'final' })).result as { header: { height: number; hash: string; timestamp_nanosec: string } };
+    expect(final.header).toMatchObject({ height: Number(NEAR_HEIGHT), hash: NEAR_BLOCK_HASH });
+    // Its time is the time it is read (the API's fingerprint write takes a record's on-chain time from a block).
+    expect(BigInt(final.header.timestamp_nanosec) >= before).toBe(true);
     expect((await call(chain, 'block', { block_id: NEAR_BLOCK_HASH })).result).toBeDefined();
-    expect((await call(chain, 'block', { block_id: '11111111111111111111111111111111' })).error?.cause.name).toBe('UNKNOWN_BLOCK');
+    // The block the contract views answer from is known by hash, with a time; any other hash is unknown.
+    expect((await call(chain, 'block', { block_id: '11111111111111111111111111111111' })).result).toMatchObject({ header: { hash: '11111111111111111111111111111111' } });
+    expect((await call(chain, 'block', { block_id: '22222222222222222222222222222222' })).error?.cause.name).toBe('UNKNOWN_BLOCK');
   });
 
   it('the guestbook lists what the relayer stored, newest first', async () => {
@@ -474,6 +480,26 @@ describe('the Hana API: apps/api’s Worker, /v1/login and /v1/derive mocked', (
     expect((await call(api, '/v1/login-relay/short', { origin: VAULT_ORIGIN })).status).toBe(400);
     expect((await call(api, `/v1/login-relay/${relayId}`, { method: 'OPTIONS', origin: AUTH_ORIGIN })).status).toBe(204);
     expect((await call(api, `/v1/login-relay/${relayId}`, { method: 'OPTIONS', origin: PARTNER_ORIGIN })).status).toBe(403);
+  });
+
+  it('the fixed relay route (D984): the slot named in x-hana-relay-id, the same slot as the path route’s', async () => {
+    const { api } = setup();
+    const readKey = randomBytes(32);
+    const relayKey = randomBytes(32);
+    const relayId = relayIdFor(readKey);
+    const value = await encryptRelayPayload(relayKey, relayId, { idToken: 'a.b.c' });
+    const idHeader = { 'x-hana-relay-id': relayId };
+    // An old callback page writes on the path route; a new vault reads on the fixed one.
+    expect((await call(api, `/v1/login-relay/${relayId}`, { method: 'POST', origin: AUTH_ORIGIN, body: value })).status).toBe(204);
+    expect((await call(api, '/v1/login-relay', { method: 'POST', origin: AUTH_ORIGIN, headers: idHeader, body: value })).status).toBe(409);
+    const got = await call(api, '/v1/login-relay?wait=1', { origin: VAULT_ORIGIN, headers: { ...idHeader, 'x-hana-relay-key': base64UrlEncode(readKey) } });
+    expect(got.status).toBe(200);
+    expect(await decryptRelayPayload(relayKey, relayId, (await got.json()) as never)).toEqual({ idToken: 'a.b.c' });
+    expect((await call(api, '/v1/login-relay', { origin: VAULT_ORIGIN, headers: { 'x-hana-relay-key': base64UrlEncode(readKey) } })).status).toBe(400);
+    const pre = await call(api, '/v1/login-relay', { method: 'OPTIONS', origin: VAULT_ORIGIN });
+    expect(pre.status).toBe(204);
+    expect(pre.headers.get('access-control-allow-headers')).toContain('x-hana-relay-id');
+    expect((await call(api, '/v1/login-relay', { method: 'OPTIONS', origin: PARTNER_ORIGIN })).status).toBe(403);
   });
 
   it('refuses a malformed or out-of-range relay `wait` with 400, as the Worker does', async () => {

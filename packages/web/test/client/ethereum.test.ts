@@ -722,7 +722,7 @@ describe('wallet_revokePermissions: a disconnect signs this app out (D949)', () 
     expect(s.open).not.toHaveBeenCalled();
   });
 
-  it('two at once: one sign-out, both get its outcome; a later one signs out again', async () => {
+  it('two at once: one sign-out, both get its outcome; a later one signs out again', { retry: 0 }, async () => {
     await loggedIn();
     vaultLogsOut(true);
     const a = s.client.ethereum.request(REVOKE);

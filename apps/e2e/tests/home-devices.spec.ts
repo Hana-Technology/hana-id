@@ -122,261 +122,273 @@ async function deposit(page: Page, name: string, nonce: number): Promise<Page> {
   return popupP;
 }
 
-test('stopping auto-approve in Hana Home stops auto-signing in the open partner tab within about 10 s; signing the device out ends it', async ({ page, context, browserName, google }) => {
-  test.setTimeout(240_000);
-  ownAccount(google, 'dev');
-  const scopeId = `homedev${browserName}`;
-  const app = await newApp({ name: 'Devices E2E', scopeId, settings: { autoApprovePolicy: AUTO_POLICY } });
-  await openPartner(page, app);
-  const addresses = await login(page);
-  await waitPersisted(page, addresses.evm);
-  await expect.poll(async () => (await walletDirectory(addresses.stellar)).length, { timeout: 15_000 }).toBe(1);
+test.describe('never retried (D985)', () => {
+  // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+  test.describe.configure({ retries: 0 });
+  test('stopping auto-approve in Hana Home stops auto-signing in the open partner tab within about 10 s; signing the device out ends it', async ({ page, context, browserName, google }) => {
+    test.setTimeout(240_000);
+    ownAccount(google, 'dev');
+    const scopeId = `homedev${browserName}`;
+    const app = await newApp({ name: 'Devices E2E', scopeId, settings: { autoApprovePolicy: AUTO_POLICY } });
+    await openPartner(page, app);
+    const addresses = await login(page);
+    await waitPersisted(page, addresses.evm);
+    await expect.poll(async () => (await walletDirectory(addresses.stellar)).length, { timeout: 15_000 }).toBe(1);
 
-  // The partner tab: Allow, then a covered request signs by itself.
-  const consentP = page.waitForEvent('popup');
-  await clickAction(page, 'consent', 'requestAutoApprove');
-  const consent = await consentP;
-  await narrow(consent, 'h9-16-consent-origin', browserName);
-  await approve(consent, 'Allow');
-  expect(await okValue(page, 'consent')).toMatchObject({ granted: true });
-  await consent.close();
-  await page.waitForTimeout(800); // the vault polls its window every 0.5 s
-  await closeOf(await deposit(page, 'auto1', 0), 10_000);
-  expect(await okValue(page, 'auto1')).toMatchObject({ valid: true });
+    // The partner tab: Allow, then a covered request signs by itself.
+    const consentP = page.waitForEvent('popup');
+    await clickAction(page, 'consent', 'requestAutoApprove');
+    const consent = await consentP;
+    await narrow(consent, 'h9-16-consent-origin', browserName);
+    await approve(consent, 'Allow');
+    expect(await okValue(page, 'consent')).toMatchObject({ granted: true });
+    await consent.close();
+    await page.waitForTimeout(800); // the vault polls its window every 0.5 s
+    await closeOf(await deposit(page, 'auto1', 0), 10_000);
+    expect(await okValue(page, 'auto1')).toMatchObject({ valid: true });
 
-  // Hana Home, in another tab of the same browser: the device, its label and its consent.
-  const home = await context.newPage();
-  await home.goto(`${AUTH_ORIGIN}/home`);
-  await signIn(home);
-  // D893: "Devices and auto-approve" is a row under "Your account"; opening its view reads the devices once.
-  const devicesRead = home.waitForResponse((r) => r.url() === `${API_URL}/v1/home/devices` && r.request().method() === 'GET');
-  await home.locator('#home-open-devices').click();
-  await expect(home.getByRole('heading', { level: 1, name: 'Devices and auto-approve' })).toBeVisible();
-  expect((await devicesRead).status()).toBe(200);
-  const group = home.locator(`#home-devices .home-devices-group[data-scope="${scopeId}"]`);
-  const item = group.locator('.home-device');
-  await expect(item).toHaveCount(1);
-  await expect(group.locator('.home-devices-apps')).toContainText('Devices E2E');
-  // The vault's own word for the browser: a family and a system, nothing finer.
-  await expect(item.locator('.home-device-name strong')).toHaveText(/^(Chrome|Safari|Firefox|Edge) on (Windows|macOS|Linux)$/u);
-  await expect(item.locator('.home-device-name .origin')).toHaveText(new URL(page.url()).origin);
-  await expect(item.locator('.home-policy-label')).toHaveText('Deposits to Example vault');
-  // D971: on the default limits (the idle limit as long as the session) the device still says when it was last
-  // opened or approved, from the time the API stores with the share (here the Allow, a moment ago).
-  await expect(item.locator('.home-device-facts > p')).toHaveCount(3);
-  // Whatever the day reads as (a run across local midnight says "yesterday"): the line is there, with a time.
-  await expect(item.locator('.home-device-facts > p').nth(0)).toHaveText(/^Signed in .+\.$/u);
-  await expect(item.locator('.home-device-facts > p').nth(1)).toHaveText(/^Last opened or approved here .+\.$/u);
-  await expect(item.locator('.home-device-facts > p').nth(1).locator('time')).toHaveCount(1);
-  await expect(home.locator('#home-devices .home-last-used-note').first()).toHaveText('“Last opened or approved here” doesn’t count requests the app signed by itself.');
+    // Hana Home, in another tab of the same browser: the device, its label and its consent.
+    const home = await context.newPage();
+    await home.goto(`${AUTH_ORIGIN}/home`);
+    await signIn(home);
+    // D893: "Devices and auto-approve" is a row under "Your account"; opening its view reads the devices once.
+    const devicesRead = home.waitForResponse((r) => r.url() === `${API_URL}/v1/home/devices` && r.request().method() === 'GET');
+    await home.locator('#home-open-devices').click();
+    await expect(home.getByRole('heading', { level: 1, name: 'Devices and auto-approve' })).toBeVisible();
+    expect((await devicesRead).status()).toBe(200);
+    const group = home.locator(`#home-devices .home-devices-group[data-scope="${scopeId}"]`);
+    const item = group.locator('.home-device');
+    await expect(item).toHaveCount(1);
+    await expect(group.locator('.home-devices-apps')).toContainText('Devices E2E');
+    // The vault's own word for the browser: a family and a system, nothing finer.
+    await expect(item.locator('.home-device-name strong')).toHaveText(/^(Chrome|Safari|Firefox|Edge) on (Windows|macOS|Linux)$/u);
+    await expect(item.locator('.home-device-name .origin')).toHaveText(new URL(page.url()).origin);
+    await expect(item.locator('.home-policy-label')).toHaveText('Deposits to Example vault');
+    // D971: on the default limits (the idle limit as long as the session) the device still says when it was last
+    // opened or approved, from the time the API stores with the share (here the Allow, a moment ago).
+    await expect(item.locator('.home-device-facts > p')).toHaveCount(3);
+    // Whatever the day reads as (a run across local midnight says "yesterday"): the line is there, with a time.
+    await expect(item.locator('.home-device-facts > p').nth(0)).toHaveText(/^Signed in .+\.$/u);
+    await expect(item.locator('.home-device-facts > p').nth(1)).toHaveText(/^Last opened or approved here .+\.$/u);
+    await expect(item.locator('.home-device-facts > p').nth(1).locator('time')).toHaveCount(1);
+    await expect(home.locator('#home-devices .home-last-used-note').first()).toHaveText('“Last opened or approved here” doesn’t count requests the app signed by itself.');
 
-  // Stop auto-approving: asked first, then one request.
-  await item.getByRole('button', { name: 'Stop auto-approving' }).click();
-  await expect(home.locator('.home-confirm')).toContainText('Automatic signing stops within about 10 seconds.');
-  const stopped = home.waitForResponse((r) => r.url() === `${API_URL}/v1/home/consents/revoke` && r.request().method() === 'POST');
-  await home.locator('.home-confirm').getByRole('button', { name: 'Stop auto-approving' }).click();
-  expect((await stopped).status()).toBe(200);
-  const stoppedAt = Date.now();
-  await expect(group.locator('.home-devices-note')).toContainText('Auto-approve stopped.');
-  await expect(item).toContainText('Auto-approve is off');
+    // Stop auto-approving: asked first, then one request.
+    await item.getByRole('button', { name: 'Stop auto-approving' }).click();
+    await expect(home.locator('.home-confirm')).toContainText('Automatic signing stops within about 10 seconds.');
+    const stopped = home.waitForResponse((r) => r.url() === `${API_URL}/v1/home/consents/revoke` && r.request().method() === 'POST');
+    await home.locator('.home-confirm').getByRole('button', { name: 'Stop auto-approving' }).click();
+    expect((await stopped).status()).toBe(200);
+    const stoppedAt = Date.now();
+    await expect(group.locator('.home-devices-note')).toContainText('Auto-approve stopped.');
+    await expect(item).toContainText('Auto-approve is off');
 
-  // The partner tab's next covered request, once its last status read is 10 s old: the approval screen, not a signature.
-  await page.bringToFront();
-  await page.waitForTimeout(Math.max(0, stoppedAt + 10_500 - Date.now()));
-  const shown = await deposit(page, 'after', 1);
-  await expect(shown.getByRole('button', { name: 'Approve', exact: true })).toBeVisible({ timeout: 10_000 });
-  expect(Date.now() - stoppedAt).toBeLessThan(25_000);
-  // Stopped is not paused: the window doesn't say that an Approve would turn auto-approve back on.
-  await expect(shown.locator(PAUSED_LINE)).toHaveCount(0);
-  await shown.getByRole('button', { name: 'Reject', exact: true }).click();
-  expect(await errorCode(page, 'after')).toBe(4001);
+    // The partner tab's next covered request, once its last status read is 10 s old: the approval screen, not a signature.
+    await page.bringToFront();
+    await page.waitForTimeout(Math.max(0, stoppedAt + 10_500 - Date.now()));
+    const shown = await deposit(page, 'after', 1);
+    await expect(shown.getByRole('button', { name: 'Approve', exact: true })).toBeVisible({ timeout: 10_000 });
+    expect(Date.now() - stoppedAt).toBeLessThan(25_000);
+    // Stopped is not paused: the window doesn't say that an Approve would turn auto-approve back on.
+    await expect(shown.locator(PAUSED_LINE)).toHaveCount(0);
+    await shown.getByRole('button', { name: 'Reject', exact: true }).click();
+    expect(await errorCode(page, 'after')).toBe(4001);
 
-  // Sign out this device: gone from Home, and the partner's next load asks to sign in again.
-  await home.bringToFront();
-  await item.getByRole('button', { name: 'Sign out this device' }).click();
-  await expect(home.locator('.home-confirm')).toContainText('A tab already open there can keep signing for up to about a minute.');
-  // The detail is behind "More", which opens from the keyboard.
-  await home.locator('.home-confirm summary').focus();
-  await home.keyboard.press('Enter');
-  await expect(home.locator('.home-confirm details')).toHaveAttribute('open', '');
-  await expect(home.locator('.home-confirm details')).toContainText('for up to about a minute, or for up to about 3 minutes while that device can’t reach Journear');
-  const signedOut = home.waitForResponse((r) => r.url() === `${API_URL}/v1/home/shares/revoke` && r.request().method() === 'POST');
-  await home.locator('.home-confirm').getByRole('button', { name: 'Sign out', exact: true }).click();
-  expect((await signedOut).status()).toBe(200);
-  await expect(group.locator('.home-devices-note')).toContainText('Signed out.');
-  await expect(item).toHaveCount(0);
-  const outAt = Date.now();
-  // The open partner tab ends by itself at its next periodic read (an app with a policy reads every minute), no reload,
-  // no request.
-  await page.bringToFront();
-  await expect.poll(() => status(page), { timeout: 75_000, intervals: [1000] }).toBe('logged_out');
-  expect(Date.now() - outAt).toBeLessThan(75_000);
-  // The page is told it was signed out, not that the vault was lost.
-  expect(await disconnects(page)).toEqual([{ code: 4900, reason: 'signed_out' }]);
-  // And a reload stays signed out.
-  await page.reload();
-  await waitReady(page);
-  expect(await status(page)).toBe('logged_out');
-});
-
-test('auto-approve needs a person (D971): with the API’s time of the last press 2 h 1 min old, the next covered request is asked in the approval window; Approve brings auto-approve back with no sign-out and no new Allow, and the same after a reload', async ({ page, browserName, google }) => {
-  test.setTimeout(180_000);
-  ownAccount(google, 'idle');
-  const app = await newApp({ name: 'Person check E2E', scopeId: `homeidle${browserName}`, settings: { autoApprovePolicy: AUTO_POLICY } });
-  await openPartner(page, app);
-  const addresses = await login(page);
-  await waitPersisted(page, addresses.evm);
-  const consentP = page.waitForEvent('popup');
-  await clickAction(page, 'consent', 'requestAutoApprove');
-  const consent = await consentP;
-  await approve(consent, 'Allow');
-  expect(await okValue(page, 'consent')).toMatchObject({ granted: true });
-  await consent.close();
-  await page.waitForTimeout(800); // the vault polls its window every 0.5 s
-  await closeOf(await deposit(page, 'auto1', 0), 10_000);
-  expect(await okValue(page, 'auto1')).toMatchObject({ valid: true });
-  // The API stored the sign-in and the Allow (its own clock), and the auto-signature moved neither.
-  const [row] = await shares(app);
-  expect(row!.lastOpenedAtMs).not.toBeNull();
-  expect(row!.lastApprovedAtMs).toBeGreaterThanOrEqual(row!.lastOpenedAtMs!);
-  expect(Date.now() - row!.lastApprovedAtMs!).toBeLessThan(120_000);
-  const autoApprove = () => page.evaluate(() => (window as unknown as { e2e: { hana: { autoApproveStatus(): Promise<unknown> } } }).e2e.hana.autoApproveStatus());
-  const lastApprovedAgeMs = async () => Date.now() - ((await shares(app))[0]!.lastApprovedAtMs ?? 0);
-
-  /**
-   * The paused window at the popup's size and a phone's, light theme: the line is in view with no sideways scroll, and
-   * with HANA_SHOTS_DIR (Chromium, the first paused request) saved as `paused-line-{window,phone}-light.png`.
-   */
-  const pausedShots = async (asked: Page, name: string) => {
-    await asked.emulateMedia({ colorScheme: 'light' });
-    for (const [size, viewport] of Object.entries({ window: { width: 420, height: 680 }, phone: { width: 390, height: 844 } })) {
-      await asked.setViewportSize(viewport);
-      await fontsLoaded(asked);
-      expect(await asked.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${size}: no sideways scroll`).toBe(true);
-      await expect(asked.locator(PAUSED_LINE)).toBeVisible();
-      if (SHOTS && browserName === 'chromium' && name === 'asked1') await asked.screenshot({ path: `${SHOTS}/paused-line-${size}-light.png`, fullPage: true, animations: 'disabled' });
-    }
-  };
-
-  /** A covered request that is asked: the normal approval window (no consent screen), approved by the person. */
-  const askedAndApproved = async (name: string, nonce: number) => {
-    const asked = await deposit(page, name, nonce);
-    await expect(asked.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0);
-    // The window says why it asks, in one line, and nothing else of auto-approve (no out-of-policy note).
-    await expect(asked.locator(PAUSED_LINE)).toHaveText(PAUSED_TEXT);
-    await expect(asked.locator(PAUSED_LINE)).toHaveCount(1);
-    await expect(asked.locator(PAUSED_LINE)).toBeVisible();
-    await expect(asked.locator('.note.out-of-policy')).toHaveCount(0);
-    await pausedShots(asked, name);
-    await approve(asked);
-    expect(await okValue(page, name)).toMatchObject({ valid: true });
-    // The press is told to the API at once, whatever the tab's 10-minute window.
-    await expect.poll(lastApprovedAgeMs, { timeout: 10_000 }).toBeLessThan(60_000);
-    await asked.close().catch(() => undefined);
-    await page.waitForTimeout(800);
-  };
-
-  // 2 h 1 min with nobody pressing anything (the stored time is moved back: a test can't wait). The vault's last
-  // `active` answer is good for 10 s, so the next request is sent after that.
-  expect(await ageLastApproved(app, 2 * 3_600_000 + 60_000)).toBe(1);
-  await page.waitForTimeout(10_500);
-  // Still shown as granted: it now means "will ask once".
-  expect(await autoApprove()).not.toBeNull();
-  await askedAndApproved('asked1', 1);
-  // Auto-approve works again under the same consent: signed with nobody asked.
-  await closeOf(await deposit(page, 'auto2', 2), 10_000);
-  expect(await okValue(page, 'auto2')).toMatchObject({ valid: true });
-  // An ordinary approval (a deposit that sends more than the policy allows, so it is asked with auto-approve on):
-  // the out-of-policy note, and no word of a pause.
-  const ordinaryP = page.waitForEvent('popup');
-  await clickAction(page, 'ordinary', 'ethSignTx', { ...depositTx(9), value: '0x30d40' });
-  const ordinary = await ordinaryP;
-  await expect(ordinary.getByRole('button', { name: 'Approve', exact: true })).toBeVisible({ timeout: 10_000 });
-  await expect(ordinary.locator('.note.out-of-policy')).toHaveCount(1);
-  await expect(ordinary.locator(PAUSED_LINE)).toHaveCount(0);
-  await expect(ordinary.getByText('Auto-approve is paused')).toHaveCount(0);
-  await ordinary.getByRole('button', { name: 'Reject', exact: true }).click();
-  expect(await errorCode(page, 'ordinary')).toBe(4001);
-  await ordinary.close().catch(() => undefined);
-  await page.waitForTimeout(800);
-
-  // Again 2 h 1 min with nobody, and the user comes back to the page (a reload: opening the app is no press). Still
-  // signed in, auto-approve still shown as granted; the next covered request is asked, once.
-  expect(await ageLastApproved(app, 2 * 3_600_000 + 60_000)).toBe(1);
-  await page.reload();
-  await waitReady(page);
-  expect(await status(page)).toBe('logged_in');
-  expect(await lastApprovedAgeMs()).toBeGreaterThan(2 * 3_600_000);
-  expect(await autoApprove()).not.toBeNull();
-  await askedAndApproved('asked2', 3);
-  await closeOf(await deposit(page, 'auto3', 4), 10_000);
-  expect(await okValue(page, 'auto3')).toMatchObject({ valid: true });
-
-  // Nobody was signed out at any point: the same sign-in (one share, not revoked), no disconnect told to the page,
-  // and one more reload is still signed in with auto-approve working.
-  expect(await status(page)).toBe('logged_in');
-  expect(await disconnects(page)).toEqual([]);
-  const after = await shares(app);
-  expect(after).toHaveLength(1);
-  expect(after[0]!.revoked).toBe(false);
-  await page.reload();
-  await waitReady(page);
-  expect(await status(page)).toBe('logged_in');
-  await closeOf(await deposit(page, 'auto4', 5), 10_000);
-  expect(await okValue(page, 'auto4')).toMatchObject({ valid: true });
-});
-
-test('signing a device out in Hana Home ends an open tab of an app with no policy within about a minute, by itself', async ({ page, context, browserName, google }) => {
-  test.setTimeout(180_000);
-  ownAccount(google, 'out');
-  const scopeId = `homeout${browserName}`;
-  const app = await newApp({ name: 'Sign-out E2E', scopeId });
-  // The vault's light share read (POST /v1/vault/share-status) against the real API: every answer it gets.
-  const statusAnswers: number[] = [];
-  context.on('response', (r) => {
-    if (r.url() === `${API_URL}/v1/vault/share-status` && r.request().method() === 'POST') statusAnswers.push(r.status());
+    // Sign out this device: gone from Home, and the partner's next load asks to sign in again.
+    await home.bringToFront();
+    await item.getByRole('button', { name: 'Sign out this device' }).click();
+    await expect(home.locator('.home-confirm')).toContainText('A tab already open there can keep signing for up to about a minute.');
+    // The detail is behind "More", which opens from the keyboard.
+    await home.locator('.home-confirm summary').focus();
+    await home.keyboard.press('Enter');
+    await expect(home.locator('.home-confirm details')).toHaveAttribute('open', '');
+    await expect(home.locator('.home-confirm details')).toContainText('for up to about a minute, or for up to about 3 minutes while that device can’t reach Journear');
+    const signedOut = home.waitForResponse((r) => r.url() === `${API_URL}/v1/home/shares/revoke` && r.request().method() === 'POST');
+    await home.locator('.home-confirm').getByRole('button', { name: 'Sign out', exact: true }).click();
+    expect((await signedOut).status()).toBe(200);
+    await expect(group.locator('.home-devices-note')).toContainText('Signed out.');
+    await expect(item).toHaveCount(0);
+    const outAt = Date.now();
+    // The open partner tab ends by itself at its next periodic read (an app with a policy reads every minute), no reload,
+    // no request.
+    await page.bringToFront();
+    await expect.poll(() => status(page), { timeout: 75_000, intervals: [1000] }).toBe('logged_out');
+    expect(Date.now() - outAt).toBeLessThan(75_000);
+    // The page is told it was signed out, not that the vault was lost.
+    expect(await disconnects(page)).toEqual([{ code: 4900, reason: 'signed_out' }]);
+    // And a reload stays signed out.
+    await page.reload();
+    await waitReady(page);
+    expect(await status(page)).toBe('logged_out');
   });
-  await openPartner(page, app);
-  const addresses = await login(page);
-  await waitPersisted(page, addresses.evm);
-  await expect.poll(async () => (await walletDirectory(addresses.stellar)).length, { timeout: 15_000 }).toBe(1);
-  // The open tab signs a message (the approval popup), as the tab of someone holding the device would.
-  const popupP = page.waitForEvent('popup');
-  await clickAction(page, 'before', 'personalSign', 'before the sign-out');
-  await approve(await popupP);
-  expect(await okValue(page, 'before')).toMatchObject({ valid: true });
+});
 
-  const home = await context.newPage();
-  await home.goto(`${AUTH_ORIGIN}/home`);
-  await signIn(home);
-  const devicesRead = home.waitForResponse((r) => r.url() === `${API_URL}/v1/home/devices` && r.request().method() === 'GET');
-  await home.locator('#home-open-devices').click();
-  expect((await devicesRead).status()).toBe(200);
-  const group = home.locator(`#home-devices .home-devices-group[data-scope="${scopeId}"]`);
-  const item = group.locator('.home-device');
-  await expect(item).toHaveCount(1);
-  await item.getByRole('button', { name: 'Sign out this device' }).click();
-  await expect(home.locator('.home-confirm')).toContainText('A tab already open there can keep signing for up to about a minute.');
-  const signedOut = home.waitForResponse((r) => r.url() === `${API_URL}/v1/home/shares/revoke` && r.request().method() === 'POST');
-  await home.locator('.home-confirm').getByRole('button', { name: 'Sign out', exact: true }).click();
-  expect((await signedOut).status()).toBe(200);
-  const outAt = Date.now();
-  await expect(group.locator('.home-devices-note')).toContainText('a tab already open there can’t sign after about a minute');
+test.describe('never retried (D985)', () => {
+  // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+  test.describe.configure({ retries: 0 });
+  test('auto-approve needs a person (D971): with the API’s time of the last press 2 h 1 min old, the next covered request is asked in the approval window; Approve brings auto-approve back with no sign-out and no new Allow, and the same after a reload', async ({ page, browserName, google }) => {
+    test.setTimeout(180_000);
+    ownAccount(google, 'idle');
+    const app = await newApp({ name: 'Person check E2E', scopeId: `homeidle${browserName}`, settings: { autoApprovePolicy: AUTO_POLICY } });
+    await openPartner(page, app);
+    const addresses = await login(page);
+    await waitPersisted(page, addresses.evm);
+    const consentP = page.waitForEvent('popup');
+    await clickAction(page, 'consent', 'requestAutoApprove');
+    const consent = await consentP;
+    await approve(consent, 'Allow');
+    expect(await okValue(page, 'consent')).toMatchObject({ granted: true });
+    await consent.close();
+    await page.waitForTimeout(800); // the vault polls its window every 0.5 s
+    await closeOf(await deposit(page, 'auto1', 0), 10_000);
+    expect(await okValue(page, 'auto1')).toMatchObject({ valid: true });
+    // The API stored the sign-in and the Allow (its own clock), and the auto-signature moved neither.
+    const [row] = await shares(app);
+    expect(row!.lastOpenedAtMs).not.toBeNull();
+    expect(row!.lastApprovedAtMs).toBeGreaterThanOrEqual(row!.lastOpenedAtMs!);
+    expect(Date.now() - row!.lastApprovedAtMs!).toBeLessThan(120_000);
+    const autoApprove = () => page.evaluate(() => (window as unknown as { e2e: { hana: { autoApproveStatus(): Promise<unknown> } } }).e2e.hana.autoApproveStatus());
+    const lastApprovedAgeMs = async () => Date.now() - ((await shares(app))[0]!.lastApprovedAtMs ?? 0);
 
-  // The partner tab, shown, ends by itself at its next minute's read: no request, no reload.
-  await page.bringToFront();
-  await expect.poll(() => status(page), { timeout: 75_000, intervals: [1000] }).toBe('logged_out');
-  expect(Date.now() - outAt).toBeLessThan(75_000);
-  expect(await disconnects(page)).toEqual([{ code: 4900, reason: 'signed_out' }]);
-  // Nothing more can be signed there, and a reload stays signed out.
-  await runAction(page, 'after', 'personalSign', 'after the sign-out');
-  await errorOf(page, 'after');
-  await page.reload();
-  await waitReady(page);
-  expect(await status(page)).toBe('logged_out');
-  // The tab learned it from the light read, which only ever answered 200.
-  expect(statusAnswers.length).toBeGreaterThan(0);
-  expect(new Set(statusAnswers)).toEqual(new Set([200]));
+    /**
+     * The paused window at the popup's size and a phone's, light theme: the line is in view with no sideways scroll, and
+     * with HANA_SHOTS_DIR (Chromium, the first paused request) saved as `paused-line-{window,phone}-light.png`.
+     */
+    const pausedShots = async (asked: Page, name: string) => {
+      await asked.emulateMedia({ colorScheme: 'light' });
+      for (const [size, viewport] of Object.entries({ window: { width: 420, height: 680 }, phone: { width: 390, height: 844 } })) {
+        await asked.setViewportSize(viewport);
+        await fontsLoaded(asked);
+        expect(await asked.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${size}: no sideways scroll`).toBe(true);
+        await expect(asked.locator(PAUSED_LINE)).toBeVisible();
+        if (SHOTS && browserName === 'chromium' && name === 'asked1') await asked.screenshot({ path: `${SHOTS}/paused-line-${size}-light.png`, fullPage: true, animations: 'disabled' });
+      }
+    };
+
+    /** A covered request that is asked: the normal approval window (no consent screen), approved by the person. */
+    const askedAndApproved = async (name: string, nonce: number) => {
+      const asked = await deposit(page, name, nonce);
+      await expect(asked.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0);
+      // The window says why it asks, in one line, and nothing else of auto-approve (no out-of-policy note).
+      await expect(asked.locator(PAUSED_LINE)).toHaveText(PAUSED_TEXT);
+      await expect(asked.locator(PAUSED_LINE)).toHaveCount(1);
+      await expect(asked.locator(PAUSED_LINE)).toBeVisible();
+      await expect(asked.locator('.note.out-of-policy')).toHaveCount(0);
+      await pausedShots(asked, name);
+      await approve(asked);
+      expect(await okValue(page, name)).toMatchObject({ valid: true });
+      // The press is told to the API at once, whatever the tab's 10-minute window.
+      await expect.poll(lastApprovedAgeMs, { timeout: 10_000 }).toBeLessThan(60_000);
+      await asked.close().catch(() => undefined);
+      await page.waitForTimeout(800);
+    };
+
+    // 2 h 1 min with nobody pressing anything (the stored time is moved back: a test can't wait). The vault's last
+    // `active` answer is good for 10 s, so the next request is sent after that.
+    expect(await ageLastApproved(app, 2 * 3_600_000 + 60_000)).toBe(1);
+    await page.waitForTimeout(10_500);
+    // Still shown as granted: it now means "will ask once".
+    expect(await autoApprove()).not.toBeNull();
+    await askedAndApproved('asked1', 1);
+    // Auto-approve works again under the same consent: signed with nobody asked.
+    await closeOf(await deposit(page, 'auto2', 2), 10_000);
+    expect(await okValue(page, 'auto2')).toMatchObject({ valid: true });
+    // An ordinary approval (a deposit that sends more than the policy allows, so it is asked with auto-approve on):
+    // the out-of-policy note, and no word of a pause.
+    const ordinaryP = page.waitForEvent('popup');
+    await clickAction(page, 'ordinary', 'ethSignTx', { ...depositTx(9), value: '0x30d40' });
+    const ordinary = await ordinaryP;
+    await expect(ordinary.getByRole('button', { name: 'Approve', exact: true })).toBeVisible({ timeout: 10_000 });
+    await expect(ordinary.locator('.note.out-of-policy')).toHaveCount(1);
+    await expect(ordinary.locator(PAUSED_LINE)).toHaveCount(0);
+    await expect(ordinary.getByText('Auto-approve is paused')).toHaveCount(0);
+    await ordinary.getByRole('button', { name: 'Reject', exact: true }).click();
+    expect(await errorCode(page, 'ordinary')).toBe(4001);
+    await ordinary.close().catch(() => undefined);
+    await page.waitForTimeout(800);
+
+    // Again 2 h 1 min with nobody, and the user comes back to the page (a reload: opening the app is no press). Still
+    // signed in, auto-approve still shown as granted; the next covered request is asked, once.
+    expect(await ageLastApproved(app, 2 * 3_600_000 + 60_000)).toBe(1);
+    await page.reload();
+    await waitReady(page);
+    expect(await status(page)).toBe('logged_in');
+    expect(await lastApprovedAgeMs()).toBeGreaterThan(2 * 3_600_000);
+    expect(await autoApprove()).not.toBeNull();
+    await askedAndApproved('asked2', 3);
+    await closeOf(await deposit(page, 'auto3', 4), 10_000);
+    expect(await okValue(page, 'auto3')).toMatchObject({ valid: true });
+
+    // Nobody was signed out at any point: the same sign-in (one share, not revoked), no disconnect told to the page,
+    // and one more reload is still signed in with auto-approve working.
+    expect(await status(page)).toBe('logged_in');
+    expect(await disconnects(page)).toEqual([]);
+    const after = await shares(app);
+    expect(after).toHaveLength(1);
+    expect(after[0]!.revoked).toBe(false);
+    await page.reload();
+    await waitReady(page);
+    expect(await status(page)).toBe('logged_in');
+    await closeOf(await deposit(page, 'auto4', 5), 10_000);
+    expect(await okValue(page, 'auto4')).toMatchObject({ valid: true });
+  });
+});
+
+test.describe('never retried (D985)', () => {
+  // A timing-dependent security check: a pass on a second try is a regression, not flakiness.
+  test.describe.configure({ retries: 0 });
+  test('signing a device out in Hana Home ends an open tab of an app with no policy within about a minute, by itself', async ({ page, context, browserName, google }) => {
+    test.setTimeout(180_000);
+    ownAccount(google, 'out');
+    const scopeId = `homeout${browserName}`;
+    const app = await newApp({ name: 'Sign-out E2E', scopeId });
+    // The vault's light share read (POST /v1/vault/share-status) against the real API: every answer it gets.
+    const statusAnswers: number[] = [];
+    context.on('response', (r) => {
+      if (r.url() === `${API_URL}/v1/vault/share-status` && r.request().method() === 'POST') statusAnswers.push(r.status());
+    });
+    await openPartner(page, app);
+    const addresses = await login(page);
+    await waitPersisted(page, addresses.evm);
+    await expect.poll(async () => (await walletDirectory(addresses.stellar)).length, { timeout: 15_000 }).toBe(1);
+    // The open tab signs a message (the approval popup), as the tab of someone holding the device would.
+    const popupP = page.waitForEvent('popup');
+    await clickAction(page, 'before', 'personalSign', 'before the sign-out');
+    await approve(await popupP);
+    expect(await okValue(page, 'before')).toMatchObject({ valid: true });
+
+    const home = await context.newPage();
+    await home.goto(`${AUTH_ORIGIN}/home`);
+    await signIn(home);
+    const devicesRead = home.waitForResponse((r) => r.url() === `${API_URL}/v1/home/devices` && r.request().method() === 'GET');
+    await home.locator('#home-open-devices').click();
+    expect((await devicesRead).status()).toBe(200);
+    const group = home.locator(`#home-devices .home-devices-group[data-scope="${scopeId}"]`);
+    const item = group.locator('.home-device');
+    await expect(item).toHaveCount(1);
+    await item.getByRole('button', { name: 'Sign out this device' }).click();
+    await expect(home.locator('.home-confirm')).toContainText('A tab already open there can keep signing for up to about a minute.');
+    const signedOut = home.waitForResponse((r) => r.url() === `${API_URL}/v1/home/shares/revoke` && r.request().method() === 'POST');
+    await home.locator('.home-confirm').getByRole('button', { name: 'Sign out', exact: true }).click();
+    expect((await signedOut).status()).toBe(200);
+    const outAt = Date.now();
+    await expect(group.locator('.home-devices-note')).toContainText('a tab already open there can’t sign after about a minute');
+
+    // The partner tab, shown, ends by itself at its next minute's read: no request, no reload.
+    await page.bringToFront();
+    await expect.poll(() => status(page), { timeout: 75_000, intervals: [1000] }).toBe('logged_out');
+    expect(Date.now() - outAt).toBeLessThan(75_000);
+    expect(await disconnects(page)).toEqual([{ code: 4900, reason: 'signed_out' }]);
+    // Nothing more can be signed there, and a reload stays signed out.
+    await runAction(page, 'after', 'personalSign', 'after the sign-out');
+    await errorOf(page, 'after');
+    await page.reload();
+    await waitReady(page);
+    expect(await status(page)).toBe('logged_out');
+    // The tab learned it from the light read, which only ever answered 200.
+    expect(statusAnswers.length).toBeGreaterThan(0);
+    expect(new Set(statusAnswers)).toEqual(new Set([200]));
+  });
 });
 
 // ---- every screen, over routed answers ----

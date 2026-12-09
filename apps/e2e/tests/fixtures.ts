@@ -40,6 +40,11 @@ export type Result = { state: 'pending' } | { state: 'ok'; value: unknown } | { 
 
 /** POST /v1/login exactly (not /v1/login-relay/…). */
 export const LOGIN_ENDPOINT = new RegExp(`^${API_URL.replace(/[.]/gu, '\\.')}/v1/login$`, 'u');
+/**
+ * The login relay's fixed route (D984), `?wait=…` or not: the pages never put a relay id in the URL, so a request to
+ * the path route (`/v1/login-relay/<id>`) never matches.
+ */
+export const RELAY_FIXED_ROUTE = new RegExp(`^${API_URL.replace(/[.]/gu, '\\.')}/v1/login-relay(\\?wait=\\d+)?$`, 'u');
 
 /** Every request the context's pages make (frames and popups included), in order. */
 export class RequestLog {
@@ -222,12 +227,15 @@ export interface PartnerOptions {
    */
   blockPopups?: boolean | 'approve';
   coop?: string;
+  /** D982: the page asks for unconfirmed addresses (`createHana({unconfirmedAddresses: 'read-only'})`). */
+  unconfirmed?: boolean;
 }
 
 export function partnerUrl(app: App, o: PartnerOptions = {}): string {
   const q = new URLSearchParams({ pk: app.pk });
   if (o.blockPopups) q.set('blockPopups', o.blockPopups === 'approve' ? 'approve' : '1');
   if (o.coop) q.set('coop', o.coop);
+  if (o.unconfirmed) q.set('unconfirmed', '1');
   if (o.live) q.set('env', LIVE_ENV_NAME);
   return `${o.origin ?? (o.live ? LIVE_PARTNER_ORIGIN : PARTNER_ORIGIN)}/?${q.toString()}`;
 }

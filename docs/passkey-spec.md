@@ -6,7 +6,15 @@ review of the first piece built (PR 202). Two pieces are built: piece 4, the Typ
 (`packages/core/src/passkey/`), and the first part of piece 5, the API's check of a passkey proof at `POST /v1/login`
 with its limits and alarm, a stop that for now only a person can set, and the first signature check made at Worker
 startup (`apps/api/src/passkey/`, D972, with the Tech Lead's decisions of 2026-12-07), behind a switch that is off in every env. No sign-in
-flow uses either yet: the contract pieces (2 and 3) and the pages (6) are not built.** Last verified against code:
+flow uses either yet: the contract pieces (2 and 3) and the pages (6) are not built.**
+*(2026-12-09: **piece 2 is built**, the contract's verifier `contracts/hana-signer/src/webauthn.rs`, on branch
+`feat/passkey-contract-p2`, not merged, not deployed. It is a pure module that no method of the contract calls, so
+the deployed contract does the same with or without it; piece 3 wires it in. What was found while building is under
+[Notes from the build of piece 2](#notes-from-the-build-of-piece-2). The same day the Tech Lead decided two things
+recorded below: the passkey change's layout is **v6** (D998) and the contract's longest session becomes **7 days**
+in the same upgrade (D999).)* Last verified against code:
+2026-12-09 (branch `feat/passkey-contract-p2`, from `next` @ `e8e075f7`, not merged, not deployed: piece 2; "To
+confirm" 1 and 2 answered from the sandbox, 3 and 26 in part, 27 to 30 opened; the measured gas of a verification);
 2026-12-08 (branch `docs/instant-signin-b-design`, from `next` @ `bd5c7796`, docs only, not merged: a dated note under
 "One thing may join state v5": instant sign-in's direction B is chosen (D982), and whether the fingerprint joins this
 change's v5 or goes in an upgrade of its own first is that spec's decision 10; checked that no passkey contract code
@@ -27,6 +35,14 @@ piece 3. The places it would touch are marked below.
 file says the fingerprint is "parked, decided before piece 3", read: the fingerprint will be built if the design is
 approved, and whether it joins this change's v5 (route i) or goes first in a governed upgrade of its own (route ii,
 recommended there), which would make this change's layout v6, is `instant-signin-spec.md` decision 10.)*
+*(2026-12-09, D998: route ii happened. The fingerprint is layout v5 and runs on sandbox-dev; **this change is layout
+v6**, by the Tech Lead's word the same day ("also ok on ver 6 going to passkeys."). Wherever this file says "state
+v5", "New state (v5)", "`migrate` v5" or "v4 → v5", read **v6**: a `migrate` from v5 that keeps the whole v5 state,
+the fingerprint map included, and appends the passkey fields. The parked second-signer change takes v7. The decided
+sections below are left as they were written.)*
+*(2026-12-09, D999: **the contract's longest session becomes 7 days** (24 hours today), in this same contract
+upgrade ("yes to 7 days, going into  same contract upgrade as passkeys."). It is not designed in this file; it is
+on piece 3's list in the [build plan](#build-plan-and-timeline), and D999 lists what must follow it in the API.)*
 
 This file becomes the source of truth for the build once approved. If code and this spec disagree, fix the code or
 raise the problem. Reference docs (`architecture.md`, `security.md`, `contract-interface.md`, `api.md`,
@@ -907,6 +923,66 @@ Short notes on what the first built piece showed that this spec had left unsaid 
   [Removing a lost or copied passkey](#removing-a-lost-or-copied-passkey-from-its-wallet)), with the way that nonce
   names a passkey as a party. Each needs its exact bytes and a vector ([To confirm](#to-confirm) 22).
 
+### Notes from the build of piece 2
+
+What building the contract's verifier showed (2026-12-09, branch `feat/passkey-contract-p2`). The module is
+`contracts/hana-signer/src/webauthn.rs`; `architecture.md` "Passkey proofs: the contract's verifier" describes it
+and `security.md` "Passkey proofs in the contract" says what it checks and what it leaves to piece 3.
+
+- **It matched the shared vectors unchanged.** Every accepted proof of `passkey-proof-v1.json` is accepted with the
+  same fields and every refused one is refused with the same code; the identity rule and both challenge forms give
+  the bytes of `passkey-v1.json`. No vector was edited.
+- **`record_mismatch` and `text_prefix` exist in the contract's module after all**, as refusals its own callers can
+  never reach. The module is pure: it is handed the record by a reader, exactly as the TypeScript verifier is. It
+  refuses a record that does not hash to the `key_id` the proof named, and one that is not a key of the identity
+  rule's byte form (every rule but "on the curve", which a record's signature check covers: the host function
+  answers `false` for an X with no point). Piece 3's reader is the contract's own storage, which can give neither.
+  The notes above ("`record_mismatch` is TypeScript-only", "`text_prefix` is TypeScript-only") stay true of what a
+  caller of the contract can ever see.
+- **One refusal text changed on both sides:** `aud_invalid` reads "The passkey proof has an invalid aud" (it was
+  "Invalid aud in the passkey proof"). The old text contained `Invalid aud`, a refusal the contract already has
+  (`assert_aud`), and the API tells refusals apart by looking for one text inside another
+  ([Before the switch goes on](#before-the-switch-goes-on): the contract "must not reuse a refusal text it already
+  has"). A contract test now fails if any passkey refusal text is, contains or is contained in any other text in
+  the contract's source.
+- **The contract's passkey refusal texts are the TypeScript messages, word for word** (`Refusal::message` in
+  `webauthn.rs`, `MESSAGES` in `packages/core/src/passkey/errors.ts`; a contract test reads the TypeScript file and
+  compares). They are the list [To confirm](#to-confirm) 26 asks for. Nothing panics with them yet: the module
+  answers a result, and piece 3's funnel panics with the text.
+- **Where the two verifiers name a different fault** (both refuse; only inputs with more than one fault):
+  1. the contract reads an ordinary proof's record at check 2, the TypeScript verifier after checks 3 to 6 (as the
+     section above says);
+  2. the TypeScript verifier refuses an `expires_at_ms` above 2^53 − 1 while it reads the proof (JavaScript numbers),
+     the contract at check 3, so a second fault read later in the proof is named by the contract and not by
+     TypeScript;
+  3. the text limit: the contract counts 4,096 **bytes**, as this spec says; the TypeScript verifier counts 4,096
+     UTF-16 units. They differ only for a text that is not ASCII, which both refuse: the contract as too long or as
+     not base64url, TypeScript as not base64url. [To confirm](#to-confirm) 27.
+  The differential test lists exactly these three and fails on any other difference.
+- **An ordinary proof's signature does not cover `cred`.** `cred` only names the record's place. The module verifies
+  under the key the reader returns and reports that key's own `sub`; it cannot tell under which `cred` the key was
+  recorded. That a record under `(cred, key_id)` was written by a registering proof that signed that `cred` is
+  piece 3's rule (check 9), and the module's tests state it as the caller's duty.
+- **The host function, as measured** ([To confirm](#to-confirm) 1): it accepts both twins of a signature (so the
+  lower-half rule must be, and is, the contract's own); answers `false` for a wrong digest, `r` or `s` of 0 or the
+  order, a key with no point, **and for an X at or above the field prime** (it does not reduce it); and stops the
+  call for a signature that is not 64 bytes or a key that is not 33. **A digest of another length does not stop the
+  call:** a shorter one answers `false`, and of a longer one only the first 32 bytes are read. The SDK's wrapper
+  takes fixed-size arrays, so the contract can pass none of these.
+- **How it is tested and measured before piece 3 wires it:** hana-signer has no method that reaches the module, so
+  the sandbox tests reach it through a test-only crate, `contracts/webauthn-probe`, which compiles the same source
+  file (`#[path]`, not a copy) with hana-signer's toolchain, SDK and release profile. It is never deployed outside
+  a sandbox. Piece 3 can delete it once the funnel's own sandbox tests cover the same ground, or keep it for the
+  host-function test.
+- **The fuzzing harness is the differential form the [Tests](#tests) section names**, not cargo-fuzz (which would
+  add a toolchain and dependencies to an audited crate for the same inputs): a seeded generator in
+  `packages/core/test/passkey-diff.ts` writes inputs with the TypeScript verifier's verdict, a fixed corpus of 1,200
+  is committed (`vectors/passkey-diff-v1.json`, held current by a test) and the contract's tests give each input to
+  `webauthn.rs` built natively and compare; a sandbox test gives the same corpus to the wasm. Seeded properties in
+  the crate cover every prefix, extension and single-bit change of a proof, and the JSON scanner against a
+  generator that knows each document's verdict and against `serde_json`. A longer run is two commands
+  (`architecture.md`); it is not yet a step of `pnpm verify --full`, as the TypeScript fuzz is not either.
+
 ### Allowed passkey domains and web addresses
 
 New owner-set configuration: a short list of pairs `(rp_id, origin)`, at most 4.
@@ -971,6 +1047,11 @@ the shape email already uses (`email:<scope_id>`). The contract forces that shap
 No new crate is needed in the wasm: borsh, JSON and base64 are already linked, and neither signature check adds code
 beyond a host call and the existing RSA function.
 
+*(2026-12-09: the first row is built, piece 2. It added no crate: the proof is read by hand (no borsh derive), the
+browser's statement by its own scanner (no JSON library), base64 and the big-number arithmetic of the "on the curve"
+check are the crates already linked. The other rows are piece 3; "New state (v5)" and "v4 → v5" there mean v6 and
+v5 → v6 (D998), and `sessions.rs` also takes the 7-day cap (D999).)*
+
 ## Gas, storage and size
 
 | Item | Figure | Status |
@@ -988,6 +1069,18 @@ beyond a host call and the existing RSA function.
 | The passkey record | ES256 ≈ 150 bytes ≈ 0.0015 NEAR; RS256 ≈ 450 bytes ≈ 0.0045 NEAR with its list entry; once per passkey, never deleted | estimate, at the measured 10^19 yocto per byte |
 | Contract size | 624 KB at v4 (`contract-interface.md`); +15–35 KB for the changes | the first measured, the second an estimate |
 | Contract size limit | 4 MiB (`max_contract_size`), both networks | measured |
+
+**Measured 2026-12-09 (piece 2, sandbox, near-sandbox 2.13.4, the verifier alone: a call that verifies less the same
+call doing nothing with the same arguments).** An ES256 ordinary proof (a later sign-in): **1.62 TGas** (1.71 with
+512 bytes of authenticator data), of which the host's `p256_verify` with its hash is 1.36. An ES256 registering
+proof (a sign-up): **4.77 TGas**, of which 3.20 is the check that the key is on the curve (big-number arithmetic in
+wasm; [To confirm](#to-confirm) 28). RS256, either form: **17.1 TGas** (the RSA check is 16.8). The most a caller
+can make one verification cost: **17.5 TGas**, the largest proof there is (RS256 registering, every field at its
+limit), accepted or refused at its last check; refused early (expired) it costs 0.40. Each has a budget about a
+quarter above it that a sandbox test holds (`contracts/integration-tests/tests/webauthn.rs`). So the table's "≈ 5–9
+TGas" for an ES256 login's receipt and "about a Google login" for RS256 look right; the whole call's figures, with
+the record's read or write and the sign-up backup, are piece 3's to measure. The wasm is unchanged in size by piece
+2 (nothing reaches the module, so the build leaves it out); what it adds once wired is piece 3's to measure.
 
 **Who pays.** Gas: the relayer, as for every sign-in today. Someone calling the contract directly pays their own.
 Storage of the passkey record and of `opened`: the contract for a sponsored caller (the relayer); a direct caller
@@ -1494,6 +1587,16 @@ not address inputs: they can change by upgrade without moving an address.
   check the addresses never changed. Then the same without a backup, to see the dead end and its wording. Written
   up as a playbook.
 
+*(2026-12-09, piece 2 built these of the list above: the shared vectors read by the contract's tests unchanged; the
+key-swap and id-swap cases that need no state (the signature's other key, a changed `cred` or `key_id`, an ordinary
+proof with no record, another key recorded under the same place); Wycheproof in the contract's unit tests and in
+the sandbox on the real host function; the differential test with its fixed corpus; the contract unit tests of
+every check with a failing case; the sandbox's host call and the gas of a verification with budgets. Each rule of
+the module was also taken out by hand, one at a time, to see a test fail: 123 changes, 112 fail a test, the other 11
+are rules held twice whose double removal fails (D1000 lists them). Left for piece
+3, because they need state or the funnel: a token claiming provider `passkey`, `set_issuer("passkey")`, the record's
+rules, replay of a whole call, the links, the gas of each call, storage, a full login, the upgrade rehearsal.)*
+
 ## Audit scope
 
 Passkeys are not in the first audit: they get a follow-up review of the change after it, before the address freeze
@@ -1522,14 +1625,24 @@ Each is a reviewable PR (or a few), in dependency order. Days are working days o
 |---|---|---|---|
 | 0 | This spec approved; DNS hand-over started (the decisions were answered on 2026-12-04, D966) | nothing | calendar, the Tech Lead |
 | 1 | **Toolchain:** near-sdk at least 5.29.1 and Rust with it; every contract test and gas figure re-run; a sandbox test that calls `p256_verify` with Wycheproof vectors; deployed to sandbox-dev by the governed upgrade and the end-to-end suite re-run. **Does not wait for piece 0 and comes before any audit freeze** | nothing | 3–4 |
-| 2 | Contract: `webauthn.rs`, the identity rule, the two challenge forms, the proof's byte form, vectors, the fuzzing harness | 1 | 6–8 |
-| 3 | Contract: the funnel, the session payloads, the record, registry, the exit rule, the RSA list, links, the sign-up backup, removing a passkey with its own wait, the address list and its governance, `migrate` v5, events, gas tests | 2 | 10–13 |
+| 2 | Contract: `webauthn.rs`, the identity rule, the two challenge forms, the proof's byte form, vectors, the fuzzing harness. **Built 2026-12-09** (branch `feat/passkey-contract-p2`; with the sandbox test of `p256_verify` that piece 1 left) | 1 | 6–8 |
+| 3 | Contract: the funnel, the session payloads, the record, registry, the exit rule, the RSA list, links, the sign-up backup, removing a passkey with its own wait, the address list and its governance, `migrate` v5 (**v6** since 2026-12-09, D998), events, gas tests. **Added 2026-12-09 (D999): the longest session becomes 7 days** (`MAX_SESSION_MS` and its refusal text in `sessions.rs`), with what D999 lists as following it | 2 | 10–13 |
 | 4 | `packages/core`: builders, verifier, shared vectors, the TypeScript side of the fuzzing | 0 (beside 2 and 3) | 4–5 |
 | 5 | API: verification, routes, the migration, limits, the alarm, the ledger mark | 3, 4 | 5–7 |
 | 6 | Web: sign-in window, vault, SDK, Home, notices | 4 (beside 5) | 10–13 |
 | 7 | Console, admin, watchdog, manifest, scripts, the email issuer's new purpose | 3 (beside 5 and 6) | 4–5 |
 | 8 | End-to-end tests, the device round, in-app browsers and the recovery drill by hand, two internal security reviews with fixes, reference docs | 5, 6, 7 | 12–15 |
 | 9 | Testnet: the governed upgrade, the staging domain live, partners trying it, fixes | 8, DNS, testnet on company accounts (D404; decision 10) | 10–15 elapsed |
+
+**What piece 3 takes over from piece 2** (2026-12-09). The verifier is `webauthn::verify(text, now_ms, origins,
+record)`: piece 3 calls it from the funnel with the block time, the pairs in force and a reader of the `passkeys`
+map, panics with `Refusal::message` on a refusal, and uses the result's `aud`, `sub` and `nonce_text()` as a
+verified token's fields with the provider `passkey`. Piece 3 owns: "not paused"; that a text starting `passkey:` is
+never read as a token and a token never as a proof; the record's write, **only from a result whose `registering` is
+true**, under `(cred, key_id)` with the result's key; the storage reader; what `get_passkey` and
+`get_passkey_config` answer ([To confirm](#to-confirm) 26); removing the unit test that holds the module unreachable
+(`nothing_in_the_contract_reaches_the_module_yet`) and the `#[allow(dead_code)]` on the module; measuring the wasm's
+size and each call's gas; and the 7-day session cap (D999) under layout v6 (D998).
 
 **Piece 5 is built in parts** (D972, 2026-12-07). The first part came before pieces 2 and 3, so it reads the
 contract's two passkey views in shapes the build assumed ([To confirm](#to-confirm) 26) and stays behind a switch
@@ -1717,9 +1830,9 @@ Each is checked before or during the piece named; none changes the design's shap
 
 | # | What | When |
 |---|---|---|
-| 1 | `p256_verify` behaves in a sandbox as documented: 64-byte `r‖s`, a 32-byte prehash it doesn't hash, a 33-byte compressed key, false for a bad point, an abort on a wrong length; what it does with an X at or above the field prime (the contract refuses it first either way) | Piece 1 |
-| 2 | Whether the unit-test VM of the chosen near-sdk implements `p256_verify`, and what the SDK and Rust upgrade changes in the wasm's size and every measured gas figure | Piece 1 |
-| 3 | Gas of each passkey call, the worst case included; storage per record; wasm size | Piece 3, sandbox |
+| 1 | `p256_verify` behaves in a sandbox as documented: 64-byte `r‖s`, a 32-byte prehash it doesn't hash, a 33-byte compressed key, false for a bad point, an abort on a wrong length; what it does with an X at or above the field prime (the contract refuses it first either way). **Answered 2026-12-09 (piece 2; near-sandbox 2.13.4; `contracts/integration-tests/tests/webauthn.rs`, which prints each case):** as documented for the signature, the key and the prehash; `false` for a key with no point and **`false` for an X equal to or above the field prime** (not reduced, no abort); both twins of a signature accepted; an abort ("invalid signature length", "invalid public key length") for a signature that is not 64 bytes or a key that is not 33, an uncompressed 65-byte key included. **One thing is not as written: a digest of another length is no abort.** A shorter one, the empty one included, answers `false`; of a longer one the host reads the first 32 bytes (a valid digest followed by one more byte verified). The contract always passes exactly 32 bytes through the SDK's fixed-size argument, so nothing depends on it; it is recorded because the documentation says otherwise. Piece 1 had not built this test | Piece 1; done in piece 2 |
+| 2 | Whether the unit-test VM of the chosen near-sdk implements `p256_verify`, and what the SDK and Rust upgrade changes in the wasm's size and every measured gas figure. **Answered:** the second half by the toolchain step (`contract-interface.md` "Gas and size after the toolchain step"); the first on 2026-12-09: near-sdk 5.30.2's unit-test VM implements `p256_verify` and charges its gas (about 1.4 TGas a check, the same as the sandbox), so the contract's unit tests verify real signatures, Wycheproof included. A unit test that verifies thousands of proofs has to start a new mocked chain now and then, because the mock stops at 300 TGas | Piece 1; done |
+| 3 | Gas of each passkey call, the worst case included; storage per record; wasm size. *(2026-12-09: the verification alone is measured, with budgets held by a sandbox test: [Gas, storage and size](#gas-storage-and-size). The calls, the storage and the size are still piece 3's.)* | Piece 3, sandbox |
 | 4 | The browser's statement as real browsers and password-manager extensions write it (field order, `crossOrigin` present), and whether all of them use the standard's one fixed form | Pieces 2 and 8, real devices |
 | 5 | Whether Safari allows a second passkey prompt without a new click (only to know whether **Continue** could ever be dropped; the design doesn't depend on it) | Piece 8 |
 | 6 | Cross-origin frame support per browser (it only matters as a thing to keep switched off) | Piece 6 |
@@ -1742,7 +1855,11 @@ Each is checked before or during the piece named; none changes the design's shap
 | 23 | Whether every browser answers `getPublicKey()` with SPKI for the keys it makes (Firefox; Windows Hello's RSA keys). The core module has no COSE path; if one is needed it is added then, with vectors | Piece 8, the device round |
 | 24 | Whether any real authenticator returns an ES256 signature the page's strict DER conversion refuses. Each refusal is recorded; the rule is widened only for a form seen on a device | Piece 8, the device round |
 | 25 | **Whether an ES256 check fits the Workers free plan's 10 ms of CPU a request.** Measured 2026-12-07 inside workerd (the API's own test runtime, on a laptop; its clock has 1 ms steps; fresh isolates): the **first** ES256 check an isolate makes took 10 to 25 ms (noble builds its tables then), the second 0 to 6 ms, and after that about 0.5 to 1 ms a check and about 0.7 to 1.4 ms for a whole proof. RS256: at most 1 ms first, about 0.1 ms after. Warm, both fit with a wide margin; the first ES256 check does not fit 10 ms on its own. **Decided by the Tech Lead, 2026-12-07, and built: one known-answer check at Worker startup** (`apps/api/src/passkey/warm.ts`), which has its own 1 second budget and is no request's. It runs only where `PASSKEYS` is on (read from the runtime's module-level `env`), so an env with the switch off pays nothing; a failure never stops the Worker (logged once, the first real check then builds the tables). **Re-measured the same day with the real startup check** (4 fresh isolates, the machine under heavy load): the startup check 14 to 28 ms (it makes two checks: the right answer and a wrong one), then a request's first ES256 check 0 to 2 ms in three runs and 15 ms in one (the times are wall clock on a loaded laptop, an upper bound on CPU); without it the first check took 11 and 21 ms. **Still to confirm: a run on a deployed free-plan Worker** (Cloudflare's machines differ from the laptop, and local workerd enforces no limit): the startup inside its budget, and the first request inside 10 ms. A paid plan is not needed either way; it would be the Tech Lead's decision if it ever were. The measurement is `apps/api/test/passkey-cpu.test.ts` (run on request only; `VITE_PASSKEY_CPU=startup` runs the Worker's own startup check first) | Before the `PASSKEYS` switch goes on in sandbox-dev (piece 9 at the latest) |
-| 26 | **The contract's side of what the API's first part assumed** (D972): the JSON of `get_passkey_config` (`{origins: [[rp_id, origin]], pending_origins: [{rp_id, origin, effective_at_ms}]}`) and of `get_passkey({cred, key_id})` (hex in; `{alg, key}` with the key in hex, or `null`), and the panic texts of the proof checks, which become `PASSKEY_VERIFIER_PANICS`: the positive list that alone can stop an app automatically (the Tech Lead, 2026-12-07; empty until then, so the brake only alerts). Piece 3 fixes them; `apps/api/src/passkey/chain.ts` and `isPasskeyVerifierMismatch` follow (the generated list of today's refusals, `signer-panics.ts`, must not simply take the new passkey refusals in: they are what is to be counted). **Open point:** the API reads `pending_origins` as additions to the list in force. If piece 3 makes a waiting change a **replacement** list instead, the API's reading is wrong in the unsafe direction (it would keep accepting an address the contract has dropped, each such proof a paid refusal); piece 3 states which, and `passkeyOrigins` follows | Piece 3 |
+| 26 | **The contract's side of what the API's first part assumed** (D972): the JSON of `get_passkey_config` (`{origins: [[rp_id, origin]], pending_origins: [{rp_id, origin, effective_at_ms}]}`) and of `get_passkey({cred, key_id})` (hex in; `{alg, key}` with the key in hex, or `null`), and the panic texts of the proof checks, which become `PASSKEY_VERIFIER_PANICS`: the positive list that alone can stop an app automatically (the Tech Lead, 2026-12-07; empty until then, so the brake only alerts). Piece 3 fixes them; `apps/api/src/passkey/chain.ts` and `isPasskeyVerifierMismatch` follow (the generated list of today's refusals, `signer-panics.ts`, must not simply take the new passkey refusals in: they are what is to be counted). **Open point:** the API reads `pending_origins` as additions to the list in force. If piece 3 makes a waiting change a **replacement** list instead, the API's reading is wrong in the unsafe direction (it would keep accepting an address the contract has dropped, each such proof a paid refusal); piece 3 states which, and `passkeyOrigins` follows. *(2026-12-09: the refusal texts of the proof checks now exist, `Refusal::message` in `webauthn.rs`, equal to the TypeScript messages; they become panic texts, and `PASSKEY_VERIFIER_PANICS`, when piece 3 wires the module. The views are still piece 3's.)* | Piece 3 |
+| 27 | **The text limit is counted differently on the two sides** (found in piece 2): the contract counts 4,096 bytes, as this spec says; `packages/core/src/passkey/proof.ts` counts 4,096 UTF-16 units. Every proof text that can be accepted is ASCII, where the two are the same, and a text that is not ASCII is refused by both, so no accepted proof differs; only the refusal's name can. Recommended: make the TypeScript side count bytes, in the next change to that module, so the differential test needs one exception fewer | With piece 5's next part |
+| 28 | **Keep the contract's "on the curve" check of a registering ES256 key, at 3.2 TGas a sign-up?** (measured in piece 2: big-number arithmetic in wasm, about twice the rest of an ES256 verification). It is required by the identity rule and the shared vectors as they stand (`key_not_on_curve`), and it is what makes the refusal exact. Without it nothing unsafe is accepted: the host function answers `false` for an X with no point, so such a proof is refused as an invalid signature and no record is written. Recommended: keep it (a sign-up happens once per passkey per device, and the exact rule is what the vectors and the audit read); revisit only if sign-up gas matters | Before piece 3 freezes the gas table |
+| 29 | **The API's generated list of the contract's refusals misses some** (found in piece 2; not changed there): `apps/api/scripts/signer-panics.ts` stops reading each source file at its first `#[cfg(test)]`, which in `lib.rs` is the line that declares the test module near the top, so the refusals written in `lib.rs` after it (`Invalid aud`, `Only the owner can do this`, `Too many sponsors` and the rest) are not in `SIGNER_PANICS_BEFORE_PASSKEYS`. The effect today is on the alarm only: such a refusal of a passkey login would be counted as a verifier mismatch. Recommended: cut only at a `#[cfg(test)]` that opens an inline `mod … {`, regenerate the list, and add a test that a text from `lib.rs`'s body is in it | Piece 5's next part, before the switch goes on |
+| 30 | **`cargo-fuzz` or not** (piece 2 chose not): the fuzzing built is the differential corpus and seeded properties, which run in the ordinary test suites. A coverage-guided fuzzer would find deeper inputs than a seeded generator; it needs a nightly toolchain and its own crate. Recommended: add it as a separate, non-shipping crate (like `webauthn-probe`) before the audit freeze if time allows, and wire the longer differential run into `pnpm verify --full` either way | Before the audit freeze |
 
 ## Docs to update when built
 

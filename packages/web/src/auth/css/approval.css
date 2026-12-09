@@ -932,7 +932,10 @@ section.moves h3.group-title {
 /* ---- D976 phase 2: the test run's slot (an estimate, never mixed into the exact card) ----
    One box after the exact card. It keeps the loading line's height from the first frame, so the card's arrival only
    grows the slot: nothing above it moves. The card looks like the exact one but dashed and on the subtle background,
-   with its "Estimate" tag, so it can't be taken for it. Its warnings are the system's alerts, inside it, at its top. */
+   with its "Estimate" tag, so it can't be taken for it. Its warnings are the system's alerts, inside it, at its top.
+   It is set a little tighter than the exact card (rows 4px apart, 8px above and below), so that with the most
+   arriving rows it shows (2 and the "more arriving" line) the window's facts below it stay on the popup's first
+   screen (PR 265's re-check; the e2e spec measures it at 420×680). */
 div.preview-slot {
   min-width: 0;
   min-height: calc(var(--jp-text-sm) * 1.5);
@@ -950,8 +953,8 @@ div.preview-slot p.preview-status {
 section.preview-card {
   display: flex;
   flex-direction: column;
-  gap: var(--jp-space-2);
-  padding: var(--jp-space-3);
+  gap: 6px;
+  padding: var(--jp-space-2) var(--jp-space-3);
   border: 1px dashed var(--jp-border-strong);
   border-radius: var(--jp-radius-md);
   background: var(--jp-bg-subtle);
@@ -980,8 +983,8 @@ section.preview-card p.preview-more-line {
 section.preview-card > .group {
   display: flex;
   flex-direction: column;
-  gap: var(--jp-space-2);
-  padding-top: var(--jp-space-2);
+  gap: var(--jp-space-1);
+  padding-top: var(--jp-space-1);
   border-top: 1px solid var(--jp-border);
   min-width: 0;
 }
@@ -995,7 +998,8 @@ section.preview-card h4.group-title {
   color: var(--jp-fg-muted);
 }
 
-/* An unlisted token's contract, under its row: no rules of its own (the card's edge and its groups' lines divide). */
+/* An unlisted token's contract, under its row (outflows in view; every inflow in the fold): no rules of its own (the
+   card's edge and its groups' lines divide). */
 .request section.preview-card dl.jp-kv.preview-token {
   border-top: 0;
   border-bottom: 0;
@@ -1016,7 +1020,8 @@ div.preview-fold p.preview-reason {
   overflow-wrap: anywhere;
 }
 
-/* The inflows not in view (review L2 of PR 265): their own estimate card, apart from what comes before it. */
+/* Every inflow again, each unlisted one with its contract (review L2 of PR 265 and its re-check): their own estimate
+   card, apart from what comes before it. */
 div.preview-fold section.preview-card.preview-more {
   margin-top: var(--jp-space-3);
 }

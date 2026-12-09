@@ -139,8 +139,9 @@ async function shot(popup: Page, name: string): Promise<void> {
   if (!SHOTS) return;
   await popup.setViewportSize(POPUP);
   await fontsLoaded(popup);
-  // `-v2`: after the review of PR 265 (its wording and layout changes), beside the first set.
-  await popup.screenshot({ path: `${SHOTS}/${name}-v2.png`, fullPage: true, animations: 'disabled' });
+  // `-v3`: after PR 265's re-check (2 inflows in view, arriving tokens' addresses in the folded details), beside the
+  // earlier sets.
+  await popup.screenshot({ path: `${SHOTS}/${name}-v3.png`, fullPage: true, animations: 'disabled' });
 }
 
 const slot = (popup: Page) => popup.locator('.preview-slot');
@@ -238,7 +239,10 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     await expect(card(popup)).toContainText('Journear tried this just now without sending it. The real result can differ.');
     await expect(popup.getByRole('group', { name: 'Estimate: You send 25 USDC' })).toBeVisible();
     await expect(popup.getByRole('group', { name: 'Estimate: You get 1,234,500,000 units of an unlisted token' })).toBeVisible();
-    await expect(card(popup).locator('dl.preview-token dd')).toHaveText(/^0x7A3B/iu);
+    // The arriving unlisted token's address: not in view (a pointer for screen readers), whole in the folded details.
+    await expect(card(popup).locator('dl.preview-token')).toHaveCount(0);
+    await expect(card(popup).locator('.preview-pointer')).toHaveText(' Its address is under “More details”.');
+    await expect(popup.locator('.preview-fold .preview-more dl.preview-token dd')).toHaveText(/^0x7A3B/iu);
     // The red line of a call Journear can't read stays first, above the card.
     await expect(popup.locator('.request > .danger-box')).toBeVisible();
     await shot(popup, 'p2-2-window-a-card');
@@ -327,7 +331,8 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
       await expect(popup.getByRole('group', { name: 'Estimate: You send 25 USDC' })).toBeVisible();
     });
 
-    // Many tokens arriving (review L2 of PR 265): every outflow and 3 inflows in view, the rest in the folded details.
+    // Many tokens arriving (review L2 of PR 265, and its re-check): every outflow and 2 inflows in view, with no address
+    // rows; every inflow in the folded details.
     const airdrop = Array.from({ length: 15 }, (_, i) => `0x7a3d${(i + 1).toString(16).padStart(36, '0')}`);
     const manyIn = baseWorld(BASE_SEPOLIA, {
       change: { [USDC_BASE_SEPOLIA]: -25_000_000n, ...Object.fromEntries(airdrop.map((t, i) => [t, BigInt(1_000 * (i + 1))])) },
@@ -335,14 +340,16 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     });
     await scene('p2-13-many-arriving', same(manyIn), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
       await expect(popup.getByRole('group', { name: 'Estimate: You send 25 USDC' })).toBeVisible();
-      await expect(slot(popup).locator('.preview-row.in')).toHaveCount(3);
-      await expect(slot(popup).locator('.preview-more-line')).toHaveText('And 12 more arriving, listed under “More details”.');
-      // However many arrive, the card holds what 3 would: the window's own facts below it move no further down.
-      const box = await card(popup).boundingBox();
-      expect(box?.height ?? 0).toBeLessThan(900);
+      await expect(slot(popup).locator('.preview-row.in')).toHaveCount(2);
+      await expect(slot(popup).locator('dl.preview-token')).toHaveCount(0);
+      await expect(slot(popup).locator('.preview-more-line')).toHaveText('And 13 more arriving, listed under “More details”.');
+      // With the cap reached, the window's facts are on the first screen of the 420×680 popup, scrolled to the top.
+      await popup.evaluate(() => window.scrollTo(0, 0));
+      for (const label of ['Your account', 'Network', 'Network fee']) await expect(popup.locator('.request dt:not(details *)', { hasText: new RegExp(`^${label}$`, 'u') }).locator('xpath=following-sibling::dd[1]'), label).toBeInViewport({ ratio: 1 });
     });
     await popup.locator('summary.details-toggle').click();
-    await expect(popup.locator('.preview-fold .preview-more .preview-row.in')).toHaveCount(12);
+    await expect(popup.locator('.preview-fold .preview-more .preview-row.in')).toHaveCount(15);
+    await expect(popup.locator('.preview-fold .preview-more dl.preview-token')).toHaveCount(15);
     await shot(popup, 'p2-13b-many-arriving-fold-open');
     await popup.locator('summary.details-toggle').click();
 

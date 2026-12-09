@@ -14,9 +14,11 @@
 //     with the exact card's check mark or "checked by" (the amount is an estimate: two bad providers or a contract that
 //     behaves differently under test could show a fake one); any other token is "Unlisted token" in units, its
 //     contract written out whole once on the window (D859);
-//   - every outflow in view; at most IN_VIEW_INFLOWS inflows in view, then "And N more arriving" with the rest in the
-//     folded details (in a card of their own, also marked "Estimate"), so a run with many tokens arriving can't push
-//     the window's own notes and facts below it out of view;
+//   - every outflow in view, each unlisted one with its contract; at most IN_VIEW_INFLOWS inflows in view, with no
+//     contract rows (a screen-reader pointer instead), then "And N more arriving"; every inflow is listed again in the
+//     folded details, in a card of its own (also marked "Estimate"), each unlisted one with its contract there. So a
+//     run with many tokens arriving keeps the window's facts ("Your account", "Network", the fee) on its first screen
+//     (review of PR 265; which token leaves is what matters, so outflows keep their contracts in view);
 //   - "You send" and "You get" rows name no recipient: a balance difference says what left or arrived, not where to.
 // Every string reaches the page as text (dom.ts), the failing contract's own words included (the fold only).
 import { checksumAddress, displayUnits, groupDigits, parseHex0x, shortId } from '@hana-id/core/decode';
@@ -52,8 +54,10 @@ export const PREVIEW_TEXT = Object.freeze({
   listed: (symbol: string) => `Real ${symbol} (on ${BRAND.company}’s list)`,
   /** After the inflows in view, when there are more: the rest are in the folded details. */
   moreArriving: (n: number) => `And ${n} more arriving, listed under “${DETAILS_LABELS.show}”.`,
-  /** The heading of the folded details' card of the remaining inflows. */
-  moreTitle: 'Test run: more arriving',
+  /** The heading of the folded details' card: every inflow again, each unlisted one with its contract. */
+  moreTitle: 'Test run: everything arriving',
+  /** For screen readers, on an arriving unlisted token's row in view: where its address (contract) is written out. */
+  addressIn: (where: 'fold' | 'below' | 'above') => (where === 'fold' ? `Its address is under “${DETAILS_LABELS.show}”.` : `Its address is written out ${where}.`),
   /** Before every row's name for screen readers. */
   rowPrefix: 'Estimate: ',
   /** The row under an unlisted token's rows: its contract, written out whole. */
@@ -92,8 +96,8 @@ export interface PreviewSlot {
   show(view: PreviewView, changed?: boolean): void;
 }
 
-/** Inflows shown in the card itself; the rest go to the folded details (every outflow is always in view). */
-export const IN_VIEW_INFLOWS = 3;
+/** Inflows shown in the card itself (every inflow is also in the folded details' card; every outflow is always in view). */
+export const IN_VIEW_INFLOWS = 2;
 
 /** One status line in the slot (role=status, quiet). */
 const statusLine = (d: Dom, cls: string, text: string): HTMLElement => d.h('p', { class: `preview-status muted ${cls}`, attrs: { role: 'status' } }, text);
@@ -115,8 +119,11 @@ export function estimateName(m: EstimatedMovement): string {
   return `${PREVIEW_TEXT.rowPrefix}${verb} ${displayUnits(m.units, m.token.decimals, m.direction)} ${m.token.symbol}`;
 }
 
-/** One estimated row, in the exact card's look (approval.css `.move`), marked as an estimate. */
-function estimateRow(d: Dom, m: EstimatedMovement): HTMLElement {
+/**
+ * One estimated row, in the exact card's look (approval.css `.move`), marked as an estimate. `pointer`: for screen
+ * readers, where the token's contract is written out (an arriving unlisted token in view: its contract isn't next to it).
+ */
+function estimateRow(d: Dom, m: EstimatedMovement, pointer: string | null = null): HTMLElement {
   const t = m.token;
   const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.symbol;
   const letter = t.kind === 'unlisted' ? '?' : t.symbol.charAt(0).toUpperCase();
@@ -126,7 +133,7 @@ function estimateRow(d: Dom, m: EstimatedMovement): HTMLElement {
     'div',
     { class: `move preview-row ${m.direction}${a.main.length > 16 ? ' stack' : ''}`, attrs: { role: 'group', 'aria-label': estimateName(m) } },
     d.h('span', { class: `tok ${t.kind === 'unlisted' ? 'unlisted' : t.kind}`, attrs: { 'aria-hidden': 'true' } }, letter),
-    d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), sub.length > 0 ? d.h('span', { class: 'move-sub' }, ...sub) : null),
+    d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), sub.length > 0 ? d.h('span', { class: 'move-sub' }, ...sub) : null, pointer ? d.h('span', { class: 'sr-only preview-pointer' }, ` ${pointer}`) : null),
     d.h('span', { class: `amt ${m.direction}` }, a.words ? d.h('small', {}, a.words) : null, d.h('span', { class: 'amt-main' }, a.main)),
   );
 }
@@ -139,11 +146,17 @@ function estimateRow(d: Dom, m: EstimatedMovement): HTMLElement {
 function tokenRow(d: Dom, id: string, slot: HTMLElement): HTMLElement {
   // As the rest of the window writes an address: its EIP-55 form (the engine's ids are lowercase).
   const shown = checksumAddress(parseHex0x(id, 20));
-  const root = slot.closest('.request') ?? slot.ownerDocument;
-  const whole = [...root.querySelectorAll('dl.id-rows dd code.id-full')].find((c) => !slot.contains(c) && (c.textContent ?? '').toLowerCase() === id.toLowerCase());
+  const whole = wholeElsewhere(id, slot);
   if (!whole) return rows(d, [row(d, PREVIEW_TEXT.token, fullId(d, shown))], 'jp-kv id-rows preview-token');
-  const below = (slot.compareDocumentPosition(whole) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-  return rows(d, [row(d, PREVIEW_TEXT.token, d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(whole.textContent ?? shown)), d.h('span', { class: 'sr-only' }, below ? ' (written out below)' : ' (written out above)'))], 'jp-kv preview-token');
+  return rows(d, [row(d, PREVIEW_TEXT.token, d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(whole.el.textContent ?? shown)), d.h('span', { class: 'sr-only' }, ` (written out ${whole.where})`))], 'jp-kv preview-token');
+}
+
+/** Where the window already writes `id` out whole, outside `slot` (and `also`, when given): the element and its side. */
+function wholeElsewhere(id: string, slot: HTMLElement, also?: HTMLElement): { el: Element; where: 'below' | 'above' } | null {
+  const root = slot.closest('.request') ?? slot.ownerDocument;
+  const el = [...root.querySelectorAll('dl.id-rows dd code.id-full')].find((c) => !slot.contains(c) && !also?.contains(c) && (c.textContent ?? '').toLowerCase() === id.toLowerCase());
+  if (!el) return null;
+  return { el, where: (slot.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 ? 'below' : 'above' };
 }
 
 /** A warning line of the slot: the system's alert in its colour, its first sentence in bold. */
@@ -172,7 +185,7 @@ function lineEl(d: Dom, code: Exclude<PreviewLineCode, 'loading' | 'unavailable'
 }
 
 /** The card for a view with rows or lines (anything but loading and unavailable). */
-function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotContext, slot: HTMLElement): HTMLElement {
+function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotContext, slot: HTMLElement, fold: HTMLElement): HTMLElement {
   const lines = view.lines as readonly PreviewLine[];
   const alerts = [
     ...(changed ? [lineEl(d, 'changed', 'warning', ctx)] : []),
@@ -184,7 +197,9 @@ function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotConte
     const ms = inView.filter((m) => m.direction === dir);
     if (ms.length === 0) return [];
     const more = dir === 'in' && rest.length > 0 ? d.h('p', { class: 'preview-more-line muted' }, PREVIEW_TEXT.moreArriving(rest.length)) : null;
-    return [d.h('div', { class: `group ${dir}` }, d.h('h4', { class: 'group-title' }, MOVE_TEXT[dir]), ...rowsWithTokens(d, ms, slot), more)];
+    // Outflows: each unlisted one with its contract. Inflows: no contract rows here, only a pointer to where it is.
+    const shown = dir === 'out' ? rowsWithTokens(d, ms, slot) : ms.map((m) => estimateRow(d, m, m.token.kind === 'unlisted' ? PREVIEW_TEXT.addressIn(wholeElsewhere(m.token.id, slot, fold)?.where ?? 'fold') : null));
+    return [d.h('div', { class: `group ${dir}` }, d.h('h4', { class: 'group-title' }, MOVE_TEXT[dir]), ...shown, more)];
   });
   return d.h(
     'section',
@@ -204,8 +219,8 @@ const rowsWithTokens = (d: Dom, ms: readonly EstimatedMovement[], at: HTMLElemen
 
 /**
  * The rows in view (every outflow, then at most IN_VIEW_INFLOWS inflows: the coin and Journear's listed tokens first,
- * in the view's order otherwise) and the inflows left for the folded details. Only inflows are ever moved: anything
- * leaving the account is always in view.
+ * in the view's order otherwise) and the inflows not in view. Only inflows are ever left out: anything leaving the
+ * account is always in view.
  */
 export function splitInflows(rows: readonly EstimatedMovement[]): { inView: EstimatedMovement[]; rest: EstimatedMovement[] } {
   const outs = rows.filter((m) => m.direction === 'out');
@@ -216,14 +231,17 @@ export function splitInflows(rows: readonly EstimatedMovement[]): { inView: Esti
   return { inView: [...outs, ...ordered.slice(0, IN_VIEW_INFLOWS)], rest: ordered.slice(IN_VIEW_INFLOWS) };
 }
 
-/** The folded details' card of the inflows not in view: an estimate too, with its tag and first line. */
-function moreCard(d: Dom, rest: readonly EstimatedMovement[], fold: HTMLElement): HTMLElement {
+/**
+ * The folded details' card: every inflow (the coin and listed tokens first, as in view), each unlisted one with its
+ * contract. An estimate too, with its tag and first line.
+ */
+function moreCard(d: Dom, ins: readonly EstimatedMovement[], fold: HTMLElement): HTMLElement {
   return d.h(
     'section',
     { class: 'preview-card preview-more', attrs: { 'data-basis': 'estimate', 'aria-label': `${PREVIEW_TEXT.moreTitle} (${PREVIEW_TEXT.tag.toLowerCase()})` } },
     cardHead(d, PREVIEW_TEXT.moreTitle),
     d.h('p', { class: 'preview-intro muted' }, PREVIEW_TEXT.intro),
-    d.h('div', { class: 'group in' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.in), ...rowsWithTokens(d, rest, fold)),
+    d.h('div', { class: 'group in' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.in), ...rowsWithTokens(d, ins, fold)),
   );
 }
 
@@ -245,15 +263,19 @@ export function previewSlot(d: Dom, ctx: PreviewSlotContext): PreviewSlot {
     rechecking: () => set('rechecking', statusLine(d, 'preview-rechecking', PREVIEW_TEXT.rechecking)),
     show(view, changed = false) {
       fold.replaceChildren(...(view.reason ? [d.h('p', { class: 'preview-reason' }, d.h('strong', {}, PREVIEW_TEXT.reason), ' ', d.h('span', { class: 'preview-reason-text', attrs: { dir: 'auto' } }, view.reason))] : []));
-      const { rest } = splitInflows(view.rows);
-      if (rest.length > 0) fold.append(moreCard(d, rest, fold));
       if (view.lines.length === 0 && view.rows.length === 0) return set('none');
       if (view.lines.length === 1 && view.lines[0]?.code === 'loading') return set('loading', statusLine(d, 'preview-loading', PREVIEW_TEXT.loading));
       if (isUnavailableView(view) && !changed) return set('unavailable', statusLine(d, 'preview-unavailable', PREVIEW_TEXT.unavailable));
-      // The card is built inside the slot's place, so a token's contract can be matched against the rows around it.
+      // The card is built inside the slot's place (the last view's card and fold cleared first), so a token's contract
+      // can be matched against the rows around it.
       el.dataset.state = changed ? 'changed' : 'result';
       el.replaceChildren();
-      el.append(card(d, view, changed, ctx, el));
+      el.append(card(d, view, changed, ctx, el, fold));
+      // Every inflow again in the folded details, when some aren't in view or an unlisted one's contract is written
+      // out nowhere else on the window.
+      const { inView, rest } = splitInflows(view.rows);
+      const ins = [...inView.filter((m) => m.direction === 'in'), ...rest];
+      if (rest.length > 0 || ins.some((m) => m.token.kind === 'unlisted' && !wholeElsewhere(m.token.id, el, fold))) fold.append(moreCard(d, ins, fold));
     },
   };
 }

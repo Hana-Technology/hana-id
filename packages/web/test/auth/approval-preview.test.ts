@@ -282,7 +282,7 @@ describe('switched on: where the slot appears', () => {
 });
 
 describe('switched on: the slot’s states', () => {
-  it('window A: the card, its tag and first line, the rows as estimates, the unlisted token’s contract whole', async () => {
+  it('window A: the card, its tag and first line, the rows as estimates, the arriving unlisted token’s contract whole in the folded details', async () => {
     start(PREVIEW_ENV, scripted(SWAP));
     send(evmRequest());
     await flush();
@@ -291,7 +291,7 @@ describe('switched on: the slot’s states', () => {
     expect(card?.querySelector('.preview-title')?.textContent).toBe('Test run');
     expect(card?.querySelector('.preview-tag')?.textContent).toBe('Estimate');
     expect(card?.querySelector('.preview-intro')?.textContent).toBe(PREVIEW_TEXT.intro);
-    const rows = [...document.querySelectorAll('.preview-row')];
+    const rows = [...document.querySelectorAll('.preview-slot .preview-row')];
     expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual(['Estimate: You send 25 USDC', 'Estimate: You get 1,234,500,000 units of an unlisted token']);
     expect(rows.map((r) => r.querySelector('.amt-main')?.textContent)).toEqual(['−25', '+1,234,500,000 units']);
     expect(rows[0]?.textContent).toContain('Real USDC (on Journear’s list)');
@@ -302,7 +302,15 @@ describe('switched on: the slot’s states', () => {
     expect(rows[1]?.textContent).toContain('Not on Journear’s list');
     // No "To" row: a balance difference says what left, not where it went.
     expect(card?.textContent).not.toMatch(/\bTo\b/u);
-    expect(card?.querySelector('dl.preview-token dd')?.textContent?.toLowerCase()).toBe(UNLISTED_TOKEN);
+    // An arriving unlisted token: no contract row in view, a pointer for screen readers; its contract whole, once, in
+    // the folded details' card (D859), after its row again.
+    expect(card?.querySelector('dl.preview-token')).toBeNull();
+    expect(rows[1]?.querySelector('.sr-only.preview-pointer')?.textContent).toBe(' Its address is under “More details”.');
+    const more = document.querySelector('details .preview-fold section.preview-card.preview-more');
+    expect(more?.querySelector('.preview-title')?.textContent).toBe('Test run: everything arriving');
+    expect([...(more?.querySelectorAll('.preview-row') ?? [])].map((r) => r.getAttribute('aria-label'))).toEqual(['Estimate: You get 1,234,500,000 units of an unlisted token']);
+    expect(more?.querySelector('dl.preview-token dd')?.textContent?.toLowerCase()).toBe(UNLISTED_TOKEN);
+    expect([...document.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === UNLISTED_TOKEN)).toHaveLength(1);
     // The red line of a call Journear can't read stays, first.
     const red = document.querySelector('.risk-box.danger-box');
     expect(red).not.toBeNull();
@@ -755,7 +763,7 @@ describe('the safety rules over every fixture × every outcome', () => {
     expect(slots).toBeGreaterThanOrEqual(6 * OUTCOMES.length);
   });
 
-  it('review L2 of PR 265: with Journear’s own notes, the most rows a run can give keeps every outflow and at most 3 inflows in view, the rest in the folded details', () => {
+  it('review L2 of PR 265: with Journear’s own notes, the most rows a run can give keeps every outflow (with its contract) and at most 2 inflows (with none) in view; every inflow in the folded details', () => {
     for (const [name, make] of FIXTURES)
       for (const [o, run] of OUTCOMES) {
         const { plain, withPreview, summary } = both(make(), run, true);
@@ -769,21 +777,36 @@ describe('the safety rules over every fixture × every outcome', () => {
         const outs = view.rows.filter((m) => m.direction === 'out').length;
         const ins = view.rows.filter((m) => m.direction === 'in').length;
         expect(s.querySelectorAll('.preview-row.out').length, `${name} × ${o}`).toBe(outs);
-        expect(s.querySelectorAll('.preview-row.in').length, `${name} × ${o}`).toBe(Math.min(ins, 3));
+        expect(s.querySelectorAll('.preview-row.in').length, `${name} × ${o}`).toBe(Math.min(ins, 2));
+        // Contract rows in view: the unlisted outflows' only.
+        const unlistedOut = view.rows.filter((m) => m.direction === 'out' && m.token.kind === 'unlisted').length;
+        expect(s.querySelectorAll('dl.preview-token').length, `${name} × ${o}`).toBe(unlistedOut);
+        for (const r of s.querySelectorAll('.preview-row.in')) expect(r.querySelector('.preview-pointer') !== null, `${name} × ${o}`).toBe(r.getAttribute('aria-label')?.includes('unlisted') === true);
+        // The folded details: every inflow, when any is left out of view or an unlisted one's contract is nowhere else.
         const fold = withPreview.querySelector('details .preview-fold')!;
-        expect(fold.querySelectorAll('.preview-row.in').length).toBe(Math.max(0, ins - 3));
+        const foldIns = fold.querySelectorAll('.preview-row.in').length;
+        expect([0, ins], `${name} × ${o}`).toContain(foldIns);
+        if (ins > 2) expect(foldIns).toBe(ins);
         expect(fold.querySelectorAll('.preview-row.out').length).toBe(0);
-        if (ins > 3) expect(s.querySelector('.preview-more-line')?.textContent).toBe(`And ${ins - 3} more arriving, listed under “More details”.`);
+        // Each unlisted token's contract is written out whole on the window (D859): in view, in the fold or elsewhere.
+        for (const m of view.rows.filter((r) => r.token.kind === 'unlisted')) {
+          const id = (m.token as { id: string }).id;
+          const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id);
+          expect(wholes.length, `${name} × ${o}: ${id}`).toBe(1);
+        }
+        if (ins > 2) expect(s.querySelector('.preview-more-line')?.textContent).toBe(`And ${ins - 2} more arriving, listed under “More details”.`);
         else expect(s.querySelector('.preview-more-line')).toBeNull();
       }
     // The case the review named: 18 unlisted tokens arriving.
     const { withPreview } = both(decode(), MAX_ROWS, true);
-    expect(withPreview.querySelector('.preview-slot .preview-more-line')?.textContent).toBe('And 15 more arriving, listed under “More details”.');
+    expect(withPreview.querySelector('.preview-slot .preview-more-line')?.textContent).toBe('And 16 more arriving, listed under “More details”.');
     // The listed and coin rows first; the unlisted after.
-    expect([...withPreview.querySelectorAll('.preview-slot .preview-row.in')].map((r) => r.getAttribute('aria-label'))).toEqual(['Estimate: You get 3 units of an unlisted token', 'Estimate: You get 4 units of an unlisted token', 'Estimate: You get 5 units of an unlisted token']);
+    expect([...withPreview.querySelectorAll('.preview-slot .preview-row.in')].map((r) => r.getAttribute('aria-label'))).toEqual(['Estimate: You get 3 units of an unlisted token', 'Estimate: You get 4 units of an unlisted token']);
     const more = withPreview.querySelector('details .preview-fold section.preview-card.preview-more');
     expect(more?.getAttribute('data-basis')).toBe('estimate');
     expect(more?.querySelector('.preview-tag')?.textContent).toBe('Estimate');
+    expect(more?.querySelectorAll('.preview-row.in')).toHaveLength(18);
+    expect(more?.querySelectorAll('dl.preview-token')).toHaveLength(18);
   });
 
   it('R2 never softer: the summary is only read (frozen), and no preview word says safe', () => {
@@ -824,18 +847,30 @@ describe('the safety rules over every fixture × every outcome', () => {
         if (!withPreview.querySelector('.preview-slot')) continue;
         const view = previewView(summary as ApprovalSummary, make(), run);
         expect(withPreview.querySelectorAll('.preview-row.out').length, `${name} × ${o}`).toBe(view.rows.filter((m) => m.direction === 'out').length);
-        expect(withPreview.querySelectorAll('.preview-row.in').length).toBe(view.rows.filter((m) => m.direction === 'in').length);
+        // Every inflow: in view, or (all of them again) in the folded details.
+        const ins = view.rows.filter((m) => m.direction === 'in').length;
+        expect(withPreview.querySelectorAll('.preview-slot .preview-row.in').length + withPreview.querySelectorAll('.preview-fold .preview-row.in').length, `${name} × ${o}`).toBeGreaterThanOrEqual(ins);
+        if (ins > 2) expect(withPreview.querySelectorAll('.preview-fold .preview-row.in').length).toBe(ins);
       }
   });
 
-  it('D859: an unlisted token that is also the program is written out whole once, its row pointing at it', () => {
+  it('D859: an arriving unlisted token that is also the program is written out whole once, in the program’s row; its row points there', () => {
     const { withPreview } = both(decode({ to: UNLISTED_TOKEN }), ok([[UNLISTED_TOKEN, 7n]]));
     const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === UNLISTED_TOKEN);
-    // The program's row has it (below the slot); the preview's token row its short form, pointing down.
-    const tokenRow = withPreview.querySelector('dl.preview-token');
-    expect(tokenRow?.querySelector('code.short-id')?.getAttribute('aria-hidden')).toBe('true');
-    expect(tokenRow?.querySelector('.sr-only')?.textContent).toBe(' (written out below)');
-    expect(wholes.length).toBeLessThanOrEqual(1);
+    expect(wholes).toHaveLength(1);
+    expect(withPreview.querySelector('.preview-slot')?.contains(wholes[0]!)).toBe(false);
+    // The program's row has it (below the slot): the row in view points down, and the fold needs no card for it.
+    expect(withPreview.querySelector('.preview-slot .preview-row.in .preview-pointer')?.textContent).toBe(' Its address is written out below.');
+    expect(withPreview.querySelector('.preview-fold .preview-more')).toBeNull();
+    expect(withPreview.querySelector('dl.preview-token')).toBeNull();
+  });
+
+  it('D859: an unlisted token that leaves keeps its contract row in view (which token leaves is what matters)', () => {
+    const { withPreview } = both(decode(), ok([[UNLISTED_TOKEN, -7n]]));
+    const s = withPreview.querySelector('.preview-slot')!;
+    expect(s.querySelector('.preview-row.out .preview-pointer')).toBeNull();
+    expect(s.querySelector('dl.preview-token dd')?.textContent?.toLowerCase()).toBe(UNLISTED_TOKEN);
+    expect(withPreview.querySelector('.preview-fold .preview-more')).toBeNull();
   });
 });
 

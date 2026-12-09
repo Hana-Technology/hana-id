@@ -55,7 +55,9 @@ export const LOGIN_TIMING_STAGES = [
   'relayHeld',
   // Vault: `verify` the token check (with Google's JWKS fetch when it isn't cached: since D979 that fetch starts while
   // the user is at Google, so only what is left of it when the token arrives falls here) and, for a Google sign-in in
-  // an app with email login, google-match at the email issuer and any screen it leads to (slot 1's read of the access
+  // an app with email login, google-match at the email issuer and any screen it leads to (not for a sign-in that goes
+  // ahead without waiting for it, D995: a returning Google user whose own opened wallet both NEAR providers confirm:
+  // then only the wait for the two providers' answer falls here, `standing`) (slot 1's read of the access
   // token runs beside the token check, inside this stage, D979; and the path reads below start beside google-match,
   // D980: the part of them done by then is hidden in this stage, only what is left falls in `chain`; laps between
   // marks, so nothing is counted twice or negative);
@@ -91,6 +93,15 @@ export const LOGIN_TIMING_DETAILS = [
   'appServerChain',
   /** The registry view of the app's scope (overlapped: started at `app`, waited for at `scopeWait`). */
   'scopeCheck',
+  /**
+   * D995 (sign-in step 4), a Google sign-in of an app with email login only. `standing`: inside `verify`, from asking
+   * both NEAR providers where the identity stands to the decision (go ahead without waiting for google-match, or wait
+   * for it as before). `matchLate`: the background google-match of a sign-in that went ahead, from its start to its
+   * answer (overlapped with the stages after `verify`; absent when it hadn't answered when the sign-in was reported,
+   * or failed).
+   */
+  'standing',
+  'matchLate',
   /** Inside `chain`: the BLS app key and the counter-1 signature. */
   'chainPrep',
   /** Inside `chain`: POST /v1/login on the vault's clock (the successful attempt), and the API's own total and phases. */

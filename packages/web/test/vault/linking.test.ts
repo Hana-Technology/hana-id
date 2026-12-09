@@ -409,6 +409,10 @@ describe('google-match and the four cases (batch 8b)', () => {
     for (const caseB of [undefined, { linkTicket: 'T'.repeat(43), emailSub: `e1.${'Z'.repeat(43)}` }]) {
       const b = emailBrowser();
       b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
+      // Without a `caseB` proof this is a plain sign-in of a wallet holder: since D995 it goes ahead without waiting
+      // for google-match and never reads such a token at all (match-not-awaited.test.ts "a token in the late answer
+      // is never used"). With sign-in step 4 off it waits for the match, and the token is refused as before.
+      if (!caseB) b.backend.app.lateMatch = false;
       const t = await tab(b);
       const pending = t.request('hana_login');
       const run = await popupHello(t);
@@ -417,6 +421,8 @@ describe('google-match and the four cases (batch 8b)', () => {
       await googleAnswer(t, run, caseB ? { caseB } : {});
       expect((await pending).error).toMatchObject({ code: 'token_invalid', data: { reason: 'link_mismatch' } });
       expect(b.backend.count('/v1/login')).toBe(0);
+      // Awaited both times: the match was asked with `link: true`.
+      expect(b.backend.matchCalls.map((c) => c.link)).toEqual([true]);
     }
   });
 

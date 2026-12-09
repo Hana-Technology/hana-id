@@ -299,8 +299,11 @@ export class FakeBackend {
   jwksHold: Promise<void> | null = null;
   readonly jwksFetches: number[] = [];
   readonly rpcCalls: { method: string; params: Record<string, unknown>; endpoint: string }[] = [];
-  /** Called for every RPC call before it is answered: a promise returned holds the answer (a rejection fails it). */
-  rpcGate: ((body: { method: string; params: Record<string, unknown> }) => Promise<unknown> | undefined) | null = null;
+  /**
+   * Called for every RPC call before it is answered: a promise returned holds the answer (a rejection fails it).
+   * `endpoint`: the origin asked (ENV.rpc or RPC_FALLBACK), for a test that holds one provider's read.
+   */
+  rpcGate: ((body: { method: string; params: Record<string, unknown> }, endpoint: string) => Promise<unknown> | undefined) | null = null;
   readonly overrides = new Map<string, Handler>();
   /**
    * The fake relay's long-poll: a GET on an empty slot waits up to two rounds of this many ms (real time) before its 204,
@@ -565,7 +568,7 @@ export class FakeBackend {
     if (url.origin === ENV.rpc || url.origin === RPC_FALLBACK) {
       if (this.rpcDown.has(url.origin)) throw new TypeError('Failed to fetch');
       // A test's hold or failure of one view call (the answer waits for the returned promise; a rejection is a network failure).
-      const gate = this.rpcGate?.(body as { method: string; params: Record<string, unknown> });
+      const gate = this.rpcGate?.(body as { method: string; params: Record<string, unknown> }, url.origin);
       if (gate) await gate;
       if (this.rpcHang.has(url.origin)) {
         const signal = init?.signal;
@@ -1189,6 +1192,11 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
     jwks: async (kid) => (o.googleJwk && o.googleJwk.kid === kid ? o.googleJwk : null),
     ...(o.loginFlow ? { loginFlow: o.loginFlow } : {}),
     ...o.options,
+    // D995: the grace a Google sign-in gives the two providers' standing answer stays on the test's clock (TestTimers
+    // runs a 300 ms timer on the next real tick, which would race the fake chain's answers and make "went ahead" or
+    // "waited" depend on the machine). A sign-in here decides on the providers' answers alone; a test of the grace
+    // itself advances the clock by this much (or sets its own `standingGraceMs`).
+    popupWatch: { standingGraceMs: TEST_STANDING_GRACE_MS, ...o.options?.popupWatch },
   });
   const { port1, port2 } = new MessageChannel();
   const events: { event: string; data: unknown }[] = [];
@@ -1274,6 +1282,9 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
 }
 
 // ---- the login popup and callback, as the auth pages would run them ----
+
+/** D995: the standing grace every test tab runs with (`openTab`), on the test's clock: over TestTimers' 5 s warp. */
+export const TEST_STANDING_GRACE_MS = 60_000;
 
 export interface LoginRun {
   popup: FakeWindow;

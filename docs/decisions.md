@@ -33141,6 +33141,9 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
   9. **Events `1.5.0`**, additive: `passkey_origins_set`, `passkey_recorded {cred, alg}` (never the `sub`).
   10. **`p256` as a dev-dependency** of the contract crate and of the sandbox tests (`=0.13.2`, no default
       features): the tests make real ES256 passkeys. It is not linked into the wasm.
+  11. **The staff command `instant-signin:check` accepts `state_version` 5 or later** (it required exactly 5, and
+      would have failed on every env after this upgrade): `scripts/lib/instant-signin-check.ts`, with a test. The
+      upgrade tool reads the version from `governance.rs` and needed no change.
 - **ADDRESS IMPACT: NONE for any existing wallet.** The path of a token identity is built by the same line from
   the same four values (`{scope_id}#{provider}#{sub}#{key_index}`); the test
   `existing_token_logins_ask_the_mpc_for_exactly_the_paths_they_always_did` was written and committed before any

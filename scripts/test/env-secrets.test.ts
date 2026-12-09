@@ -344,7 +344,7 @@ describe("env-secrets: each Worker must be on its named account before anything 
     } catch (e) {
       msg = (e as Error).message;
     }
-    expect(msg).toContain(`couldn't check that Worker ${issuer} is on account ${ACCOUNT} (login or network?)`);
+    expect(msg).toContain(`couldn't check that Worker ${issuer} is on account ${ACCOUNT} (login or network, or an account id this login can't open: check it with \`wrangler whoami\`)`);
     expect(msg).toContain('fetch failed');
     expect(msg).not.toContain('new-worker');
     expect(spawned).toEqual([]);

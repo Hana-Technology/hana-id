@@ -641,7 +641,7 @@ describe("usage-setup user-id-key: the manifest's Cloudflare account (2026-12-09
     calls.length = 0;
     wranglerReply = (args) => ({ status: args[1] === 'list' ? 1 : 0, stdout: '', stderr: args[1] === 'list' ? '✘ [ERROR] Not logged in.\n' : '' });
     const other = run(['user-id-key', '--yes'], over(named, {}));
-    await expect(other).rejects.toThrow(`couldn't check that Worker ${m.cloudflare.workerName} is on account ${ACCOUNT} (login or network?)`);
+    await expect(other).rejects.toThrow(`couldn't check that Worker ${m.cloudflare.workerName} is on account ${ACCOUNT} (login or network, or an account id this login can't open: check it with \`wrangler whoami\`)`);
     await expect(other).rejects.not.toThrow(/new-worker/u);
     expect(existsSync(join(dir, USER_ID_KEY_FILE))).toBe(false);
     calls.length = 0;

@@ -148,11 +148,19 @@ describe("the Worker-on-its-account check's reasons", () => {
 
   it('any other failure: "couldn\'t check (login or network?)", wrangler\'s last lines, no --new-worker', () => {
     const msg = messageOf(check('\u001b[31m✘ [ERROR]\u001b[0m A request to the Cloudflare API (/accounts/x/workers/scripts/y/secrets) failed.\n  fetch failed\n'));
-    expect(msg).toContain(`couldn't check that Worker ${W} is on account ${ACCOUNT} (login or network?)`);
+    expect(msg).toContain(`couldn't check that Worker ${W} is on account ${ACCOUNT} (login or network, or an account id this login can't open: check it with \`wrangler whoami\`)`);
     expect(msg).toContain('fetch failed');
     expect(msg).toContain('Nothing was written or uploaded.');
     expect(msg).not.toContain('new-worker');
     expect(messageOf(check(''))).toMatch(/couldn't check .*\(exit 1\)\. Nothing was written or uploaded\.$/u);
+  });
+
+  it("an account id this login can't open (a mistyped id, or an account it isn't a member of): \"couldn't check\", pointing at wrangler whoami, no --new-worker", () => {
+    // wrangler's answer then is Cloudflare's authentication error, not "not found".
+    const msg = messageOf(check('✘ [ERROR] A request to the Cloudflare API (/accounts/x/workers/scripts/y/secrets) failed.\n  Authentication error [code: 10000]\n'));
+    expect(msg).toContain("an account id this login can't open: check it with `wrangler whoami`");
+    expect(msg).toContain('Authentication error [code: 10000]');
+    expect(msg).not.toContain('new-worker');
   });
 
   it('shows nothing that could be a credential: header, bearer or token lines are left out, long opaque runs cut', () => {

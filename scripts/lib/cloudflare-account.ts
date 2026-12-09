@@ -157,6 +157,6 @@ export function requireWorkerOnAccount(o: {
     );
   }
   throw new Error(
-    `couldn't check that Worker ${o.worker} is on account ${id} (login or network?): \`wrangler secret list --name ${o.worker}\` failed (exit ${r.status ?? 'none'}). Nothing was written or uploaded.${said}`,
+    `couldn't check that Worker ${o.worker} is on account ${id} (login or network, or an account id this login can't open: check it with \`wrangler whoami\`): \`wrangler secret list --name ${o.worker}\` failed (exit ${r.status ?? 'none'}). Nothing was written or uploaded.${said}`,
   );
 }

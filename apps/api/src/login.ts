@@ -6,10 +6,9 @@ import { appKeyPairs, appKeyProblem } from './bls.ts';
 import { isJsonForm } from './email-token.ts';
 import { countEmailUsage } from './email-usage.ts';
 import { countLinkUsage } from './link-usage.ts';
-import { providerForIssuer } from '@hana-id/oidc';
 import { isPasskeyProofText, passkeyCkdPayload, type VerifiedPasskeyProof } from '@hana-id/core/passkey';
 import type { Env } from './env.ts';
-import { base64UrlDecode, hex, sha256 } from './bytes.ts';
+import { hex, sha256 } from './bytes.ts';
 import { type Ctx, appGate, appQuota, chainGate, chainGateResponse, checkClientScope, done, firstLogin, firstSession, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, settle } from './handlers.ts';
 import { readJson } from './http.ts';
 import { type LinkRefusal, autoLinkRoot, checkKey, precheckAutoLink } from './link-precheck.ts';
@@ -34,6 +33,7 @@ import { ckdPayload, linkedCkdPayload, sessionNonce, sessionNoncePreimage, verif
 import { claimCounter } from './session-use.ts';
 import { beginUsage, finishUsageOnThrow, notePath } from './usage/event.ts';
 import { type Checked, type CreateSessionRequest, MAX_BODY, isError, isToken, toCreateSession, toDeriveKey } from './validate.ts';
+import { jwtShape } from './jwt-shape.ts';
 import { forgetSession, getConfig, sessionKeyInUse, warmLoginViews } from './views.ts';
 
 export const LOGIN_ENDPOINT = '/v1/login';
@@ -458,25 +458,3 @@ async function precheckLoginLink(
   }
 }
 
-/**
- * D979: whether `jwt` looks like a JWT whose header names a key (`kid`), and whether its unverified `iss` is Google's.
- * Nothing here is trusted: it only decides whether login() warms the request-independent views early. Null for
- * anything else (no request reads anything early).
- */
-function jwtShape(jwt: string): { google: boolean } | null {
-  const parts = jwt.split('.');
-  if (parts.length !== 3) return null;
-  try {
-    const header = JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[0]!))) as unknown;
-    if (!header || typeof header !== 'object' || typeof (header as { kid?: unknown }).kid !== 'string' || (header as { kid: string }).kid === '') return null;
-    let iss: unknown = null;
-    try {
-      iss = (JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[1]!))) as { iss?: unknown } | null)?.iss;
-    } catch {
-      iss = null;
-    }
-    return { google: typeof iss === 'string' && providerForIssuer(iss) === GOOGLE_PROVIDER };
-  } catch {
-    return null;
-  }
-}

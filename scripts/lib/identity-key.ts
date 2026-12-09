@@ -43,6 +43,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { IDENTITY_SECRET_FILES, type Manifest, identityIssuerFor, identitySealKeyId, loadEnv, manifestPath, manifestSchema, p256Thumbprint, repoRoot } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
+import { type ListSecrets, NEW_WORKER_FLAG, NEW_WORKER_HELP, mainAccountEnv, requireWorkerOnAccount } from './cloudflare-account.ts';
 import { type AwsSecret, KMS_COMMANDS, KMS_STRING_FLAGS, type KmsCommand, identityKms } from './identity-kms.ts';
 import { assertPrivate, parseSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
 import { DRY_RUN_LINE, writeNewSecretFile } from './vault-kek.ts';
@@ -63,6 +64,7 @@ export const IDENTITY_KEY_USAGE = `Usage: identity-key.ts <env> <command> [--yes
                                  --local: no upload
   email-keys put                 set those secrets again from the files
   --yes                          do it (without it, only print the plan)
+${NEW_WORKER_HELP}
 
 After init, next, switch and retire: commit envs/<env>.json, run gen and deploy the API. With a watchdog block, init
 and next (and kms-init, kms-add) also pin the new keys in watchdog.pinnedIdentityKeys (deploy the watchdog first), and
@@ -97,13 +99,22 @@ export interface P256PrivateJwk {
   d: string;
 }
 
+/** CLOUDFLARE_ACCOUNT_ID for wrangler (the manifest's `cloudflare.accountId`, worked out before any write), or `{}`. */
+export type AccountEnv = Readonly<Record<string, string>>;
+
 export interface IdentityKeyDeps {
-  putSecret: (m: Manifest, name: IdentitySecret, value: string) => void;
+  putSecret: (m: Manifest, name: IdentitySecret, value: string, account: AccountEnv) => void;
   /** Sets a secret on the email issuer Worker (`emailIssuer.cloudflare.workerName`), the value on wrangler's stdin. */
-  putIssuerSecret?: (m: Manifest, name: 'IDENTITY_SEAL_KEY', value: string) => void;
+  putIssuerSecret?: (m: Manifest, name: 'IDENTITY_SEAL_KEY', value: string, account: AccountEnv) => void;
   /** Sets several secrets in one request (`wrangler secret bulk`, stdin): the AWS key pair changes atomically. */
-  putSecretsBulk?: (m: Manifest, values: Record<AwsSecret, string>) => void;
-  deleteSecret: (m: Manifest, name: SigningSlot) => void;
+  putSecretsBulk?: (m: Manifest, values: Record<AwsSecret, string>, account: AccountEnv) => void;
+  deleteSecret: (m: Manifest, name: SigningSlot, account: AccountEnv) => void;
+  /** Where CLOUDFLARE_ACCOUNT_ID is read (default process.env). */
+  env?: Readonly<Record<string, string | undefined>>;
+  /** The Worker-on-its-account check's `wrangler secret list` (default: wrangler). */
+  listSecrets?: ListSecrets;
+  /** Where apps/<app>/wrangler.jsonc are read for the config-pins-the-account check (default: the repo root). */
+  configRoot?: string;
   /** A fresh P-256 private JWK (default node:crypto). */
   newP256: () => P256PrivateJwk;
   randomBytes: (n: number) => Uint8Array;
@@ -143,16 +154,17 @@ export function newP256(): P256PrivateJwk {
 }
 
 export function defaultIdentityKeyDeps(): IdentityKeyDeps {
-  const wrangler = (argv: string[], input?: string, cwd: string = apiDir) => {
-    const res = spawnSync('pnpm', argv, { cwd, input: input ?? 'y\n', stdio: ['pipe', 'inherit', 'inherit'] });
+  // Every call is on the API's account (the API and the email issuer Workers): the manifest's when it names one.
+  const wrangler = (account: AccountEnv, argv: string[], input?: string, cwd: string = apiDir) => {
+    const res = spawnSync('pnpm', argv, { cwd, input: input ?? 'y\n', stdio: ['pipe', 'inherit', 'inherit'], env: { ...process.env, ...account } });
     if (res.error) throw res.error;
     if (res.status !== 0) throw new Error(`wrangler ${argv.slice(2, 4).join(' ')} ${argv[4] ?? ''} failed (exit ${res.status})`);
   };
   return {
-    putSecret: (m, name, value) => wrangler(wranglerSecretArgv(m, name), value),
-    putIssuerSecret: (m, name, value) => wrangler(wranglerIssuerSecretArgv(m, name), value, issuerDir),
-    putSecretsBulk: (m, values) => wrangler(wranglerSecretBulkArgv(m), JSON.stringify(values)),
-    deleteSecret: (m, name) => wrangler(wranglerSecretDeleteArgv(m, name)),
+    putSecret: (m, name, value, account) => wrangler(account, wranglerSecretArgv(m, name), value),
+    putIssuerSecret: (m, name, value, account) => wrangler(account, wranglerIssuerSecretArgv(m, name), value, issuerDir),
+    putSecretsBulk: (m, values, account) => wrangler(account, wranglerSecretBulkArgv(m), JSON.stringify(values)),
+    deleteSecret: (m, name, account) => wrangler(account, wranglerSecretDeleteArgv(m, name)),
     newP256,
     randomBytes: (n) => new Uint8Array(nodeRandomBytes(n)),
     log: (line) => console.log(line),
@@ -325,8 +337,26 @@ export function withIdentityPins(text: string, add: readonly string[], remove: r
 type Slots = Record<SigningSlot, string | null>;
 
 /** Runs `identity-key <argv>`. */
+/**
+ * The account a command's uploads go to, worked out before it writes anything (PR 273's review): the manifest's
+ * `cloudflare.accountId` (a shell naming another is refused), and, when the command changes Workers, each of them
+ * checked to be on that account (`--new-worker` skips it: a Worker not deployed there yet). `{}` when nothing is changed
+ * on a Worker or the manifest names no account.
+ */
+function workersReady(m: Manifest, changesWorkers: boolean, issuerToo: boolean, args: { flag: (n: string) => boolean }, deps: IdentityKeyDeps): AccountEnv {
+  if (!changesWorkers) return {};
+  const account = mainAccountEnv(m, deps.env ?? process.env);
+  const field = `envs/${m.name}.json cloudflare.accountId`;
+  // Each Worker's generated config must pin that account first (wrangler prefers it to CLOUDFLARE_ACCOUNT_ID).
+  const check = (worker: string, cwd: string, dir: string) =>
+    requireWorkerOnAccount({ worker, cwd, account, field, newWorker: args.flag(NEW_WORKER_FLAG), ...(deps.listSecrets ? { list: deps.listSecrets } : {}), config: { root: deps.configRoot ?? repoRoot, dir, accountField: 'cloudflare.accountId' } });
+  check(m.cloudflare.workerName, apiDir, 'apps/api');
+  if (issuerToo && m.emailIssuer) check(m.emailIssuer.cloudflare.workerName, issuerDir, 'apps/email-issuer');
+  return account;
+}
+
 export function identityKey(argv: readonly string[], deps: IdentityKeyDeps): void {
-  const args = parseCli(argv, { booleans: ['yes', 'help', 'local'], strings: [...KMS_STRING_FLAGS] });
+  const args = parseCli(argv, { booleans: ['yes', 'help', 'local', NEW_WORKER_FLAG], strings: [...KMS_STRING_FLAGS] });
   if (args.flag('help')) return void deps.log(IDENTITY_KEY_USAGE);
   const [envName, command, ...rest] = args.positionals;
   if (!envName || !command) throw new CliError('Expected <env> <init | put | next | switch | retire | show | email-keys | kms-…>');
@@ -334,7 +364,12 @@ export function identityKey(argv: readonly string[], deps: IdentityKeyDeps): voi
   const emailKeysPut = command === 'email-keys' && rest.length === 1 && rest[0] === 'put';
   if (rest.length && !emailKeysPut) throw new CliError(`Unexpected argument ${rest.join(' ')}`);
   // The AWS KMS signer's commands (identity-kms.ts): any network, no private key files.
-  if ((KMS_COMMANDS as readonly string[]).includes(command)) return identityKms((deps.loadManifest ?? loadEnv)(envName), command as KmsCommand, args, deps);
+  if ((KMS_COMMANDS as readonly string[]).includes(command)) {
+    const km = (deps.loadManifest ?? loadEnv)(envName);
+    // Only kms-init (without --local) and kms-put-aws-key change the Worker.
+    const uploads = args.flag('yes') && (command === 'kms-put-aws-key' || (command === 'kms-init' && !args.flag('local')));
+    return identityKms(km, command as KmsCommand, args, deps, workersReady(km, uploads, false, args, deps));
+  }
   if (!['init', 'put', 'next', 'switch', 'retire', 'show', 'email-keys'].includes(command)) throw new CliError(`Unknown command ${command}`);
   for (const flag of ['active', 'standby', 'iam-user', 'role'] as const) {
     if (args.str(flag) !== undefined) throw new CliError(`--${flag} goes with the kms-* commands only`);
@@ -362,10 +397,14 @@ export function identityKey(argv: readonly string[], deps: IdentityKeyDeps): voi
   const shown = (k: Role | 'subKey' | 'slots') => `.secrets/${m.name}/${IDENTITY_SECRET_FILES[k]}`;
   const worker = m.cloudflare.workerName;
   const apply = args.flag('yes');
+  // Before any key file or manifest edit (PR 273's review): the account, and each Worker the command changes on it.
+  const local = args.flag('local') && (command === 'init' || (command === 'email-keys' && !emailKeysPut));
+  const changesWorkers = apply && !local && command !== 'show' && command !== 'next';
+  const account = workersReady(m, changesWorkers, command === 'email-keys', args, deps);
   const readText = deps.readManifestText ?? ((name: string) => readFileSync(manifestPath(name), 'utf8'));
   const writeText = deps.writeManifestText ?? ((name: string, text: string) => writeFileSync(manifestPath(name), text));
   const put = (name: IdentitySecret, value: string, what: string) => {
-    deps.putSecret(m, name, value);
+    deps.putSecret(m, name, value, account);
     deps.log(`Set ${name} (${what}) on Worker ${worker}.`);
   };
   const readSlots = (): Slots => {
@@ -384,7 +423,7 @@ export function identityKey(argv: readonly string[], deps: IdentityKeyDeps): voi
     ? `Commit envs/${m.name}.json, then gen and deploy the API FIRST, then gen and deploy the watchdog (docs/operations.md "Identity token keys"): the other order pages identity_key_unpinned until the API deploy.`
     : redeploy;
 
-  if (command === 'email-keys') return emailKeys(m, dir, emailKeysPut, args.flag('local'), apply, deps);
+  if (command === 'email-keys') return emailKeys(m, dir, emailKeysPut, args.flag('local'), apply, deps, account);
 
   if (command === 'show') {
     const t = m.identityToken;
@@ -529,7 +568,7 @@ export function identityKey(argv: readonly string[], deps: IdentityKeyDeps): voi
   // key that leaked can't be republished without a critical alert.
   writeText(m.name, withIdentityPins(replaceManifestBlock(readText(m.name), 'identityToken', { ...t, publicKeys: t.publicKeys.filter((k) => k.kid !== kid) }), [], [kid]));
   if (slot) {
-    deps.deleteSecret(m, slot);
+    deps.deleteSecret(m, slot, account);
     deps.log(`Deleted ${slot} on Worker ${worker}.`);
     writeSlots({ ...slots, [slot]: null });
   }
@@ -544,7 +583,7 @@ export function identityKey(argv: readonly string[], deps: IdentityKeyDeps): voi
  * rotation, and a new consent key forgets every consent); `put` only uploads them. The API is set first, so a blob the
  * issuer seals with the new key always finds it there. No value is printed.
  */
-function emailKeys(m: Manifest, dir: string, putOnly: boolean, local: boolean, apply: boolean, deps: IdentityKeyDeps): void {
+function emailKeys(m: Manifest, dir: string, putOnly: boolean, local: boolean, apply: boolean, deps: IdentityKeyDeps, account: AccountEnv): void {
   const sealFile = join(dir, IDENTITY_SECRET_FILES.sealKey);
   const consentFile = join(dir, IDENTITY_SECRET_FILES.emailConsentKey);
   const shownSeal = `.secrets/${m.name}/${IDENTITY_SECRET_FILES.sealKey}`;
@@ -578,12 +617,12 @@ function emailKeys(m: Manifest, dir: string, putOnly: boolean, local: boolean, a
   if (written.length) deps.log(`Wrote ${written.join(' and ')} (0600, values not shown). Keep them: a seal key rotation needs the current value, and a new consent key forgets every consent.`);
   if (local) return void deps.log(`Not set on any Worker (--local). \`identity-key ${m.name} email-keys put --yes\` sets them; \`gen ${m.name} --dev-vars\` (the API's and the issuer's) writes them for wrangler dev.`);
   const keyId = identitySealKeyId(seal);
-  deps.putSecret(m, 'IDENTITY_SEAL_KEY', seal);
+  deps.putSecret(m, 'IDENTITY_SEAL_KEY', seal, account);
   deps.log(`Set IDENTITY_SEAL_KEY (key id ${keyId}) on Worker ${worker}.`);
-  deps.putSecret(m, 'EMAIL_CONSENT_KEY', consent);
+  deps.putSecret(m, 'EMAIL_CONSENT_KEY', consent, account);
   deps.log(`Set EMAIL_CONSENT_KEY (32 bytes) on Worker ${worker}.`);
   if (!issuer) return void deps.log(`envs/${m.name}.json has no emailIssuer: no issuer Worker to set. Once it exists, run \`identity-key ${m.name} email-keys put --yes\`.`);
   if (!deps.putIssuerSecret) throw new Error('No way to set a secret on the email issuer Worker (putIssuerSecret)');
-  deps.putIssuerSecret(m, 'IDENTITY_SEAL_KEY', seal);
+  deps.putIssuerSecret(m, 'IDENTITY_SEAL_KEY', seal, account);
   deps.log(`Set IDENTITY_SEAL_KEY (key id ${keyId}) on the email issuer Worker ${issuer}.`);
 }

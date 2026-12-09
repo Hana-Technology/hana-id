@@ -323,6 +323,9 @@ export function forgetScope(scopeId: string): void {
   scopeCache.deleteWhere((s) => s === null || s === scopeId);
 }
 
+/** This isolate's unexpired `scope_for_client` answer for (provider, aud), or undefined when none. Costs no read. */
+export const cachedScopeForClient = (provider: string, aud: string): string | null | undefined => scopeCache.get(JSON.stringify([provider, aud]));
+
 export async function scopeForClient(env: Env, provider: string, aud: string): Promise<string | null> {
   const key = JSON.stringify([provider, aud]);
   const cached = scopeCache.get(key);

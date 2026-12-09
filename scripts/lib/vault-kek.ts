@@ -15,14 +15,16 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from '
 import { join, relative, resolve, sep } from 'node:path';
 import { type Manifest, loadEnv, repoRoot } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
+import { type ListSecrets, NEW_WORKER_FLAG, NEW_WORKER_HELP, mainAccountEnv, requireWorkerOnAccount } from './cloudflare-account.ts';
 import { FILE_MODE, assertPrivate, ensureSecretDir, secretsDir } from './secrets.ts';
 
-export const VAULT_KEK_USAGE = `Usage: vault-kek.ts <env> <init | put | rotate> [--yes]
+export const VAULT_KEK_USAGE = `Usage: vault-kek.ts <env> <init | put | rotate> [--yes] [--new-worker]
   init     generate VAULT_KEK (key id 1), write .secrets/<env>/vault-kek (0600) and set the Worker secret
   put      set VAULT_KEK from .secrets/<env>/vault-kek again (and VAULT_KEK_PREVIOUS from vault-kek.previous, if any)
   rotate   move the current key to VAULT_KEK_PREVIOUS (and vault-kek.previous), then a new key with the next id to
            VAULT_KEK (and vault-kek); re-run it to resume one that stopped part way
   --yes    do it (without it, only print the plan)
+${NEW_WORKER_HELP}
 
 No key is ever printed. Testnet envs only. Set the secrets on a deployed Worker (cloudflare.workerName).`;
 
@@ -38,8 +40,17 @@ const KEK_RE = /^([1-9]\d{0,8}):([A-Za-z0-9+/]{43}=)$/u;
 export const KEK_BYTES = 32;
 
 export interface VaultKekDeps {
-  /** Sets a Worker secret, the value on wrangler's stdin (never in argv, never printed). */
-  putSecret: (m: Manifest, name: KekSecret, value: string) => void;
+  /**
+   * Sets a Worker secret, the value on wrangler's stdin (never in argv, never printed), on `account` (the manifest's
+   * CLOUDFLARE_ACCOUNT_ID, worked out once before anything is written; `{}` when it names none).
+   */
+  putSecret: (m: Manifest, name: KekSecret, value: string, account: Readonly<Record<string, string>>) => void;
+  /** Where CLOUDFLARE_ACCOUNT_ID is read (default process.env). */
+  env?: Readonly<Record<string, string | undefined>>;
+  /** The Worker-on-its-account check's `wrangler secret list` (default: wrangler). */
+  listSecrets?: ListSecrets;
+  /** Where apps/<app>/wrangler.jsonc are read for the config-pins-the-account check (default: the repo root). */
+  configRoot?: string;
   randomBytes: (n: number) => Uint8Array;
   log: (line: string) => void;
   /** Directory holding .secrets/ (default: the repo root). */
@@ -57,9 +68,9 @@ export function wranglerSecretArgv(m: Manifest, name: KekSecret): string[] {
 
 export function defaultVaultKekDeps(): VaultKekDeps {
   return {
-    putSecret: (m, name, value) => {
-      // stdin carries the value; wrangler's own output never contains it.
-      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: apiDir, input: value, stdio: ['pipe', 'inherit', 'inherit'] });
+    putSecret: (m, name, value, account) => {
+      // stdin carries the value; wrangler's own output never contains it. On the manifest's account when it names one.
+      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: apiDir, input: value, stdio: ['pipe', 'inherit', 'inherit'], env: { ...process.env, ...account } });
       if (res.error) throw res.error;
       if (res.status !== 0) throw new Error(`wrangler secret put ${name} failed (exit ${res.status})`);
     },
@@ -109,7 +120,7 @@ export function readKekFile(file: string): { value: string; id: number } {
 
 /** Runs `vault-kek <argv>`. */
 export function vaultKek(argv: readonly string[], deps: VaultKekDeps): void {
-  const args = parseCli(argv, { booleans: ['yes', 'help'] });
+  const args = parseCli(argv, { booleans: ['yes', 'help', NEW_WORKER_FLAG] });
   if (args.flag('help')) return void deps.log(VAULT_KEK_USAGE);
   const [envName, command, ...rest] = args.positionals;
   if (!envName || !command) throw new CliError('Expected <env> <init | put | rotate>');
@@ -122,8 +133,12 @@ export function vaultKek(argv: readonly string[], deps: VaultKekDeps): void {
   const shown = (k: keyof typeof KEK_FILES) => `.secrets/${m.name}/${KEK_FILES[k]}`;
   const worker = m.cloudflare.workerName;
   const apply = args.flag('yes');
+  // The account, and the Worker on it, before anything is written (PR 273's review): a shell naming another account,
+  // or a Worker the named account doesn't have (a wrong cloudflare.accountId), stops here, with no key file made.
+  const account = apply ? mainAccountEnv(m, deps.env ?? process.env) : {};
+  if (apply) requireWorkerOnAccount({ worker, cwd: apiDir, account, field: `envs/${m.name}.json cloudflare.accountId`, newWorker: args.flag(NEW_WORKER_FLAG), ...(deps.listSecrets ? { list: deps.listSecrets } : {}), config: { root: deps.configRoot ?? repoRoot, dir: 'apps/api', accountField: 'cloudflare.accountId' } });
   const put = (name: KekSecret, value: string, id: number) => {
-    deps.putSecret(m, name, value);
+    deps.putSecret(m, name, value, account);
     deps.log(`Set ${name} (key id ${id}) on Worker ${worker}.`);
   };
 

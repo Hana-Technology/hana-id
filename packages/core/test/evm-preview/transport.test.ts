@@ -89,7 +89,9 @@ describe('the module in the package', () => {
     for (const no of ["'packages/core/src/evm-preview/',", '// see @hana-id/core/evm-preview', "import { x } from '@hana-id/core/decode';", "import { evmPreviewProbe } from './lib/evm-preview-probe.ts';"]) expect(PREVIEW_IMPORT.test(no), no).toBe(false);
   });
 
-  it('nothing else in the repository imports it but its tests and the probe script', () => {
+  // D976 phase 2: the approval window (packages/web src/auth/preview/, and the page build's env check in
+  // scripts/gen-envs.ts) is its one caller, with that package's tests and the e2e suite's preview spec.
+  it('nothing else in the repository imports it but its tests, the probe script and the approval window', () => {
     const repo = join(root, '..', '..');
     const users: string[] = [];
     for (const dir of ['apps', 'packages', 'scripts']) {
@@ -103,7 +105,18 @@ describe('the module in the package', () => {
       };
       walk(join(repo, dir));
     }
-    const allowed = (p: string) => p.startsWith('packages/core/src/evm-preview/') || p.startsWith('packages/core/test/') || p.startsWith('packages/core/test-anvil/') || p === 'scripts/lib/evm-preview-probe.ts';
+    const allowed = (p: string) =>
+      p.startsWith('packages/core/src/evm-preview/') ||
+      p.startsWith('packages/core/test/') ||
+      p.startsWith('packages/core/test-anvil/') ||
+      p === 'scripts/lib/evm-preview-probe.ts' ||
+      p.startsWith('packages/web/src/auth/preview/') ||
+      p === 'packages/web/src/auth/approve-page.ts' ||
+      p === 'packages/web/scripts/gen-envs.ts' ||
+      p.startsWith('packages/web/test/auth/') ||
+      p === 'packages/web/test/gen-envs.test.ts' ||
+      p === 'apps/e2e/test/stack.test.ts' ||
+      p === 'apps/e2e/tests/approval-preview.spec.ts';
     expect(users.filter((p) => !allowed(p))).toEqual([]);
   });
 });

@@ -58,6 +58,13 @@ export interface AuthHostEnv {
    * build's meta policy says. Unset: `/approve` fetches nothing.
    */
   MAINNET_DEMO_BALANCE?: string;
+  /**
+   * The EVM transaction preview (D976 phase 2, manifest `evm.preview`): its providers' origins, sorted, separated by one
+   * space (scripts/pages-wrangler.ts, packages/env `evmPreviewOrigins`), which `/approve` may ask, as the build's meta
+   * policy says. Unset: the switch is off and `/approve` gets no such origin. A value that isn't such a list is left out
+   * whole (logged): the page then has the stricter policy and its preview can't reach a provider (the quiet line).
+   */
+  EVM_PREVIEW_ORIGINS?: string;
   /** Static assets: packages/web/dist/pages/<env>/auth. */
   ASSETS: Fetcher;
   /** The build id, set only by the `deploy:pages` script (../build.ts); served at BUILD_PATH. */
@@ -69,7 +76,7 @@ export const GOOGLE_TOKENINFO_ORIGIN = 'https://oauth2.googleapis.com';
 
 /** Each auth page's directives on top of the base policy (docs/batch-b-spec.md "Origins and pages"). */
 /** `origins.rpc` is the NEAR RPC origin, or the primary and fallback origins separated by a space. */
-export function authPageDirectives(pathname: string, origins: { api: string; rpc: string; emailIssuer?: string | null; demoBalance?: boolean }): string[] | null {
+export function authPageDirectives(pathname: string, origins: { api: string; rpc: string; emailIssuer?: string | null; demoBalance?: boolean; preview?: readonly string[] }): string[] | null {
   switch (pathname) {
     case '/login/callback':
       // token_first (D270): the callback asks Google's tokeninfo for the access token's `sub`, in an env with an email
@@ -82,9 +89,12 @@ export function authPageDirectives(pathname: string, origins: { api: string; rpc
     case '/login':
       return ["frame-ancestors 'none'"];
     // The approval popup decodes and renders what the vault sent; in a dev testnet env it may also read a mainnet demo
-    // wallet's balance from Hana's two pinned endpoints (packages/web src/auth/pages.ts lists the same).
-    case '/approve':
-      return origins.demoBalance ? ["frame-ancestors 'none'", `connect-src ${MAINNET_DEMO_BALANCE_ORIGINS.join(' ')}`] : ["frame-ancestors 'none'"];
+    // wallet's balance from Hana's two pinned endpoints, and with the EVM transaction preview on (D976 phase 2) ask its
+    // providers (packages/web src/auth/pages.ts lists the same, in the same order).
+    case '/approve': {
+      const connect = [...new Set([...(origins.demoBalance ? MAINNET_DEMO_BALANCE_ORIGINS : []), ...(origins.preview ?? [])])];
+      return connect.length > 0 ? ["frame-ancestors 'none'", `connect-src ${connect.join(' ')}`] : ["frame-ancestors 'none'"];
+    }
     case '/export':
       return ["frame-ancestors 'none'", `connect-src ${origins.api} ${origins.rpc} ${GOOGLE_CERTS_ORIGIN}`];
     case '/share-email':
@@ -244,7 +254,8 @@ export async function handleAuthHost(request: Request, env: AuthHostEnv): Promis
   // without the issuer's origin (its email sign-in then can't reach the issuer and says so; Google sign-in works); the
   // other pages don't use it.
   const issuerBroken = url.pathname === '/login/email' && !!env.EMAIL_ISSUER_URL && !emailIssuer;
-  const directives = api && rpc && !issuerBroken ? authPageDirectives(url.pathname, { api, rpc, emailIssuer, demoBalance: env.MAINNET_DEMO_BALANCE === '1' }) : null;
+  const preview = url.pathname === '/approve' ? previewOrigins(env.EVM_PREVIEW_ORIGINS) : [];
+  const directives = api && rpc && !issuerBroken ? authPageDirectives(url.pathname, { api, rpc, emailIssuer, demoBalance: env.MAINNET_DEMO_BALANCE === '1', preview }) : null;
   if (!directives) {
     log({ event: 'auth_page', endpoint: url.pathname, outcome: 'error', status: 503, code: 'misconfigured' }, 'error');
     return unavailable(head);
@@ -258,6 +269,28 @@ export async function handleAuthHost(request: Request, env: AuthHostEnv): Promis
   }
   if (head) await asset.body?.cancel();
   return new Response(head ? null : asset.body, { status: 200, headers: pageHeaders(directives, AUTH_PAGE_HEADERS[url.pathname] ?? {}, logoImgOrigins(url.pathname, env.FILES_ORIGIN)) });
+}
+
+/**
+ * EVM_PREVIEW_ORIGINS as a list (D976 phase 2): https origins (http only on a loopback host, for the local e2e stack),
+ * each written exactly as its origin, sorted, each once. Unset or empty: none (the switch is off). Anything else is left
+ * out whole and logged: the page gets the stricter policy (never a looser one), and its preview can't reach a provider.
+ */
+export function previewOrigins(value: string | undefined): string[] {
+  if (value === undefined || value === '') return [];
+  const list = value.split(' ');
+  const ok = list.every((o) => {
+    try {
+      const u = new URL(o);
+      return u.origin === o && (u.protocol === 'https:' || (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')));
+    } catch {
+      return false;
+    }
+  });
+  const sorted = [...new Set(list)].sort();
+  if (ok && sorted.length === list.length && sorted.every((o, i) => o === list[i])) return list;
+  log({ event: 'auth_page', endpoint: '/approve', outcome: 'error', status: 200, code: 'preview_origins_misconfigured' }, 'error');
+  return [];
 }
 
 /**

@@ -3,7 +3,8 @@ import { urlString, z } from './zod.ts';
 import { adminSchema, consoleSchema, dashboardRules, delayMs, emailSchema, filesSchema, usageSchema } from './dashboard.ts';
 import { CLOUDFLARE_ACCOUNT_ID_RE } from './cloudflare.ts';
 import { emailIssuerRules, emailIssuerSchema } from './email-issuer.ts';
-import { evmSchema, evmSponsorRules } from './evm-sponsor.ts';
+import { evmSponsorRules } from './evm-sponsor.ts';
+import { evmPreviewRules, evmSchema } from './evm-preview.ts';
 import { identityTokenRules, identityTokenSchema } from './identity.ts';
 import { hanaOriginProblem, isDevEnv, isLocalEnv, isLoopbackHost, siteOf } from './origins.ts';
 
@@ -692,7 +693,9 @@ export const manifestSchema = z
     /**
      * EVM wallet settings (D834–D836). Optional, additive. `sponsor`: gas sponsorship through Journear's own relayer
      * and the pinned EIP-7702 delegate (`evm-sponsor.ts`: `evmSponsorSchema`, `evmSponsorProblems`); absent, the
-     * feature is off everywhere. Testnet only.
+     * feature is off everywhere. Testnet only. `preview`: the approval window's EVM transaction preview (D976 phase 2,
+     * `evm-preview.ts`: `evmPreviewSchema`, `evmPreviewProblems`), two public providers per chain; absent, the window
+     * has no preview and its CSP no provider. Testnet only.
      */
     evm: evmSchema.optional(),
   })
@@ -700,6 +703,7 @@ export const manifestSchema = z
     localEnvRules(m, ctx);
     nearRelayRules(m, ctx);
     evmSponsorRules(m, ctx);
+    evmPreviewRules(m, ctx);
     for (const field of ['rpc', 'rpcFallback', 'apiUrl'] as const) {
       const value = m[field];
       const problem = value === undefined ? null : endpointUrlProblem(value, m.name);

@@ -1,6 +1,6 @@
 // The strict readers of provider answers: envelopes, values, headers, simulations; and the recorded answer shapes
 // (recordings.json: synthetic, shaped per the execution-apis spec and anvil 1.5.1's observed answers).
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { MAX_ANSWER_BYTES } from '../../src/evm-preview/limits.ts';
 import { Malformed, address, data, hash32, parseEnvelope, parseHeader, parseSimulation, quantity, utf8Bytes } from '../../src/evm-preview/parse.ts';
@@ -124,5 +124,34 @@ describe('parseSimulation', () => {
       ['block number missing', [{ ...block, number: undefined }]],
     ];
     for (const [what, v] of bad) expect(() => parseSimulation(JSON.parse(JSON.stringify(v)), limits), what).toThrow(Malformed);
+  });
+});
+
+// Real answers (review L4 of PR 265): recordings.json is synthetic, and says so; real ones come only from a person
+// running `scripts/evm-preview-probe.ts --record` against public endpoints, whose bundle is copied here as
+// recordings-real.json (operations.md). This repository holds none yet: the test below runs once it exists.
+const REAL = new URL('./recordings-real.json', import.meta.url);
+
+describe('recorded answers', () => {
+  it('recordings.json says it is synthetic (it is: no answer in it was recorded from a provider)', () => {
+    expect((RECORDINGS._about as unknown as string).startsWith('SYNTHETIC')).toBe(true);
+    expect(RECORDINGS).not.toHaveProperty('real');
+  });
+
+  it.skipIf(!existsSync(REAL))('every real recorded answer reads as the engine reads it', () => {
+    const bundle = JSON.parse(readFileSync(REAL, 'utf8')) as { real: unknown; _about: string; records: { request: { id: number; method: string; params: unknown[] }; answer: string }[] };
+    // Only a bundle the probe wrote counts as real.
+    expect(bundle.real).toBe(true);
+    expect(bundle._about).toMatch(/^REAL answers recorded by scripts\/evm-preview-probe\.ts --record on \d{4}-\d{2}-\d{2}/u);
+    expect(bundle.records.length).toBeGreaterThan(0);
+    for (const r of bundle.records) {
+      const env = parseEnvelope(r.answer, r.request.id);
+      if (!('result' in env)) continue; // a provider's error is an answer too (the probe reported it)
+      if (r.request.method === 'eth_getBlockByNumber') parseHeader(env.result);
+      else if (r.request.method === 'eth_simulateV1') {
+        const calls = (r.request.params[0] as { blockStateCalls: { calls: { gas: string }[] }[] }).blockStateCalls[0]?.calls ?? [];
+        parseSimulation(env.result, calls.map((c) => BigInt(c.gas)));
+      }
+    }
   });
 });

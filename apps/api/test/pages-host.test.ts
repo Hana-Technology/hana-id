@@ -149,6 +149,28 @@ describe('auth origin Worker', () => {
     for (const path of ['/login', '/login/callback', '/export']) expect(csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}${path}`)), path).not.toContain('mainnet.base.org');
   });
 
+  it('D976 phase 2: /approve reaches the EVM preview’s providers only with EVM_PREVIEW_ORIGINS set, after the demo’s origins', async () => {
+    const preview = 'https://a.preview.test https://b.preview-two.test';
+    expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: preview }), `${AUTH}/approve`))).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://a.preview.test https://b.preview-two.test`);
+    expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: preview, MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`))).toBe(
+      `${BASE}; frame-ancestors 'none'; connect-src https://mainnet.base.org https://horizon.stellar.org https://a.preview.test https://b.preview-two.test`,
+    );
+    // Off (unset or empty): /approve as before.
+    for (const off of [undefined, '']) expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: off }), `${AUTH}/approve`))).toBe(`${BASE}; frame-ancestors 'none'`);
+    // No other page gets them.
+    for (const path of AUTH_PAGE_PATHS.filter((p) => p !== '/approve')) expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: preview }), `${AUTH}${path}`)), path).not.toContain('preview.test');
+  });
+
+  it('D976 phase 2: an EVM_PREVIEW_ORIGINS that isn’t a sorted list of origins is left out whole (logged): the stricter policy, never a looser one', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const bad of ['https://b.test https://a.test', 'https://a.test/path', 'http://a.test', 'https://a.test  https://b.test', '*', "https://a.test 'unsafe-inline'", 'https://a.test https://a.test', 'https://a.test;script-src *']) {
+      const res = await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: bad }), `${AUTH}/approve`);
+      expect(res.status, bad).toBe(200);
+      expect(csp(res), bad).toBe(`${BASE}; frame-ancestors 'none'`);
+    }
+    expect(errors).toHaveBeenCalledTimes(8);
+  });
+
   it('the email step reaches the issuer’s origin and the API, nothing else (batch 8a)', async () => {
     const res = await call(authWorker, authEnv({ EMAIL_ISSUER_URL: 'https://issuer.test/' }), `${AUTH}/login/email`);
     expect(res.status).toBe(200);
@@ -236,6 +258,15 @@ describe('auth origin Worker', () => {
         const header = csp(await call(authWorker, authEnv({ ...vars, ...(e.filesOrigin ? {} : { FILES_ORIGIN: undefined }) }), `${AUTH}${page.path}`));
         expect(directives(header), `${page.path} ${JSON.stringify(variant)}`).toEqual(directives(authPageMetaCsp(e, page.name)));
         expect(header).toContain("frame-ancestors 'none'");
+      }
+    }
+    // D976 phase 2: with the EVM preview switched on, the two policies still agree, on every page, demo or not.
+    const preview = { '84532': { rpc: 'https://b.preview-two.test', rpcFallback: 'https://a.preview.test/v1' }, '11155111': { rpc: 'https://a.preview.test', rpcFallback: 'https://c.preview-three.test' } };
+    for (const demo of [false, true]) {
+      const e = { ...hanaEnv, evmPreview: preview, devEnv: demo, network: 'testnet' as const };
+      for (const page of AUTH_PAGES) {
+        const header = csp(await call(authWorker, authEnv({ ...vars, EVM_PREVIEW_ORIGINS: 'https://a.preview.test https://b.preview-two.test https://c.preview-three.test', ...(demo ? { MAINNET_DEMO_BALANCE: '1' } : {}) }), `${AUTH}${page.path}`));
+        expect(directives(header), `${page.path} preview demo=${demo}`).toEqual(directives(authPageMetaCsp(e, page.name)));
       }
     }
     expect(AUTH_PAGES.map((p) => p.path)).toEqual([...AUTH_PAGE_PATHS]);

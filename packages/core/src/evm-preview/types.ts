@@ -3,8 +3,8 @@
 // coin and token balances would change. Its answer is an ESTIMATE: it never enters the exact "What changes" rows
 // (`SummaryMovement`, read from the signed bytes), and the window's own warnings never depend on it.
 //
-// Workspace only (decision D976, phase 1): nothing calls this module yet, it is not in the root entry and not in the
-// published build (`tsconfig.build.json` excludes it).
+// Workspace only (decision D976): it is not in the root entry and not in the published build (`tsconfig.build.json`
+// excludes it). Its one caller is the approval window (phase 2, packages/web src/auth/preview/), switched off by default.
 import type { DecodedEvmTx } from '../decode/evm.ts';
 
 /** What a source is asked to try out. */

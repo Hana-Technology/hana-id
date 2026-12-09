@@ -161,6 +161,32 @@ export const E2E_ENV: HanaEnv = Object.freeze({
   nearReviewed: Object.freeze({ stamps: E2E_STAMPS, guestbook: E2E_GUESTBOOK }),
 });
 
+// ---- the EVM transaction preview, switched on (D976 phase 2) ----
+//
+// The preview is off in every env (no manifest has `evm.preview`), and E2E_ENV keeps it off, so every other spec sees
+// today's approval window. PREVIEW_ENV is E2E_ENV with the switch on, its auth pages built and served on an origin of
+// their own (PORTS.previewAuth); the vault, API and chain are E2E_ENV's. Its two providers per chain are https names
+// under the reserved `.test` domain (two registrable domains, as the manifest's rule asks): nothing resolves them,
+// tests/approval-preview.spec.ts answers them in its browser context's routes with recorded answers (core's scripted
+// node), so no request leaves the machine.
+
+export const PREVIEW_ENV_NAME = 'local-e2e-preview';
+export const PREVIEW_AUTH_ORIGIN = `http://127.0.0.1:${PORTS.previewAuth}`;
+/** The preview's providers: Base Sepolia's and Sepolia's, each a first and a fallback on another registrable domain. */
+export const PREVIEW_RPCS = Object.freeze({
+  84532: Object.freeze({ rpc: 'https://base.e2e-preview.test', rpcFallback: 'https://base.e2e-preview-two.test' }),
+  11155111: Object.freeze({ rpc: 'https://sepolia.e2e-preview.test', rpcFallback: 'https://sepolia.e2e-preview-two.test' }),
+});
+/** The auth Worker's EVM_PREVIEW_ORIGINS for PREVIEW_ENV, as scripts/pages-wrangler.ts writes it: sorted, each once. */
+export const PREVIEW_ORIGINS: readonly string[] = Object.freeze([...new Set<string>(Object.values(PREVIEW_RPCS).flatMap((c) => [c.rpc, c.rpcFallback]))].sort());
+
+export const PREVIEW_ENV: HanaEnv = Object.freeze({
+  ...E2E_ENV,
+  name: PREVIEW_ENV_NAME,
+  authOrigin: PREVIEW_AUTH_ORIGIN,
+  evmPreview: Object.freeze({ '84532': PREVIEW_RPCS[84532], '11155111': PREVIEW_RPCS[11155111] }),
+});
+
 // ---- live mode: a pk_live_ app end to end ----
 //
 // Every env allows loopback partner origins only for pk_test_ keys (apps/api origins.ts, the vault's parentAllowed),

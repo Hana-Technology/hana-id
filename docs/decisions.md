@@ -29757,7 +29757,9 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   shown in full (p3-7), (3) does it now read as "many"; answered, verbatim: "for the three questions: ok for all".
   So: V1 stays the shipped variant; the first-screen rule for "Network fee" holds for the folded cases the spec
   measures and yields when rows that must stay in view (a listed token's, a Permit2, a collection's or a held
-  token's permission, with their addresses) take the room; "Your account" and "Network" are unchanged. Not asked
+  token's permission, with their addresses) take the room. (Corrected later the same day: this line first said
+  "'Your account' and 'Network' are unchanged"; in fact they sat in the facts with the fee and were below the first
+  screen with it in p3-7, at 803–850 px of 680; fixed by the Tech Lead's decision below, option 2.) Not asked
   separately and left as built: "You get" shows its count pill only when arrivals fold. Address impact: none.
 - 2026-12-09, **PR 270's review of the summary row** (at `9cad24bf`): pressing "See all" moved the page without
   restarting the Approve guard (L1): it now restarts it (`PreviewSlotContext.onJump`), with a unit test and an e2e.
@@ -29765,6 +29767,23 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   the Tech Lead: in p3-7 (no limit on USDC, one Permit2 permission, 6 folded) not only the fee but all three facts
   are below the first screen of 680 px: "Your account" at 803–822 px, "Network" 830–850, "Network fee" 858–877 at
   420 px wide (821–895 at 403 px). Address impact: none.
+- 2026-12-09, **the Tech Lead chose option 2 for the account and the network** ("go with option 2"), asked to
+  choose between (1) accepting "Your account" and "Network" below the first screen in mixed scenes and (2) moving
+  them above the preview so they are always on the first screen and only the fee can fall below. Built on
+  `feat/evm-preview-p3`: one compact block (`dl.jp-kv.facts.account-facts`) first in every approval window's
+  `.request`, right under the app's header and before the title, every box, the card and the test run; the same words,
+  values and row names; rows 2 px apart, no rule above it (the header's box is its edge), its rule below with 8 px on
+  each side (an operation's rule spacing, not the window's 12). The fee stays in the facts after the request's lines; the full account stays in the details' "Your account" row with Copy (D859, D876).
+  One block for every kind (`renderApproval`: EVM transactions, messages, typed data, NEAR, Stellar); a request naming
+  no network shows the account alone. Measured (e2e, 420 × 680 and 403 px): the account at 101–121 px and the network
+  at 123–142 px in every preview scene, 140–201 px in the worst padded case (a long app name and origin, the red box,
+  19 permissions: the engine's cap is 20 tokens with the coin), and asserted fully in view in every window the
+  approval-glance, approval-summary, approval-window-ui and approval-plain-shots specs open; the fee's room in the
+  folded scenes 64 px (arrivals) and 46 px (18 allowances), 1 px more than before (63 and 45), and 45 and 27 px at
+  403 px with the fallback font (the brand's font files blocked: `font-display: optional` skips them when they are
+  late, as on a busy machine, and the red box then wraps one more line; with the first spacing, 12 px each side of
+  the rule, that case fell to 18.9 px in a busy e2e run); in p3-7 the fee at 857–876 px, accepted. Screen-reader
+  order follows: the account and network are read before the title. Pending the Tech Lead's look at the before/after screens before merge. Address impact: none.
 
 ### D977. sandbox-dev's `rpcFallback` is dRPC (`near-testnet.drpc.org`), and the API's fallbacks are dRPC then `rpc.testnet.near.org`: every two-provider read waited 3.2 to 3.7 s on the old one; a member's sign-in paid it every time
 - Date 2026-12-08 · Status: **the Tech Lead chose this, 2026-12-08** ("yes if you recommend this", to "Swap

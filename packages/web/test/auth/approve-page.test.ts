@@ -425,9 +425,10 @@ describe('/approve', () => {
     expect(account?.querySelector('dd > code.id-full')?.textContent).toBe(EVM);
     expect(account?.querySelector('dd button.copy-account')?.textContent).toBe('Copy');
     expect(account?.nextElementSibling).toBe(line);
-    // D974: the account is a row among the facts (network, fee), its short form and its chain.
+    // D974: the account is a row among the facts, its short form and its chain; since the Tech Lead's decision of
+    // 2026-12-09 (D976) with the network in their own block first, under the app's header.
     expect(document.querySelector('p.account')).toBeNull();
-    const facts = document.querySelector('dl.summary-facts');
+    const facts = document.querySelector('.request > dl.account-facts:first-child');
     expect(facts?.querySelector('dt')?.textContent).toBe('Your account');
     expect(facts?.querySelector('dd')?.textContent).toBe(`${shortId(EVM)} ${EVM} (Ethereum-style)`);
     expect(facts?.querySelector('dd code.short-id')?.getAttribute('aria-hidden')).toBe('true');

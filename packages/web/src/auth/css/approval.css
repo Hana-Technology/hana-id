@@ -57,6 +57,25 @@ p.support-id code {
   font-size: var(--jp-text-sm);
 }
 
+/* ---- D976, the Tech Lead's decision of 2026-12-09: the account it signs with and the network, first ----
+   One compact block right under the app's header, before the heading and every warning, so no amount of content below
+   (warnings, the card, the test run) can push them off the first screen. Its rows a little closer than other facts;
+   no rule above it (the header's box is its edge; the dividers' first-list exception doesn't reach a direct child of
+   .request), its rule below it with the smaller space of an operation's rules (--jp-space-2) on both sides: the
+   folded preview scenes keep their fee on the first screen with room for a wrapped line even when the brand's font
+   misses its moment (`font-display: optional`, fonts.css) and the fallback font wraps one more line. */
+.request > dl.jp-kv.account-facts {
+  row-gap: 2px;
+  border-top: 0;
+  padding-top: 0;
+  padding-bottom: var(--jp-space-2);
+}
+
+/* The heading under it: the same space under the rule as above it (the group's gap less the difference). */
+.request > dl.jp-kv.account-facts + h2 {
+  margin-top: calc(var(--jp-space-2) - var(--jp-space-3));
+}
+
 /* ---- the plain summary first (D808): "{App} wants to …", its lines, the network and the fee ---- */
 .request > h2.summary-headline {
   font-size: var(--jp-text-lg);

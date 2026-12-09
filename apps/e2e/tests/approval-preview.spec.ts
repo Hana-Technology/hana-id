@@ -20,7 +20,7 @@ import { approvalContent } from '@hana-id/core';
 import { parseFunctionSignature } from '@hana-id/core/decode';
 import { type World, answer, approvalLog, operatorLog, permit2Log, permKey, transferLog, world } from '../../../packages/core/test/evm-preview/fake-node.ts';
 import { AUTH_ORIGIN, PARTNER_ORIGIN, PREVIEW_AUTH_ORIGIN, PREVIEW_ORIGINS, PREVIEW_RPCS, VAULT_ORIGIN } from '../src/stack.ts';
-import { expect, fontsLoaded, test } from './fixtures.ts';
+import { expect, fontsLoaded, test, whoWhereOnFirstScreen } from './fixtures.ts';
 
 test.describe.configure({ retries: 0 });
 
@@ -131,7 +131,7 @@ async function openWindow(page: Page, auth: string): Promise<Page> {
 }
 
 /** Posts an evm_tx request to the window as its vault would. */
-async function show(popup: Page, chainId: number, tx: ReturnType<typeof evmTx>, appName = 'SwapDemo'): Promise<string> {
+async function show(popup: Page, chainId: number, tx: ReturnType<typeof evmTx>, appName = 'SwapDemo', parentOrigin = PARTNER_ORIGIN): Promise<string> {
   const { bytes } = approvalContent({ v: 1, id: 'e2e', method: 'eth_signTransaction', params: { tx: tx as never } });
   return popup.evaluate(
     ({ bytes, chainId, address, vaultOrigin, parentOrigin, appName }) => {
@@ -142,7 +142,7 @@ async function show(popup: Page, chainId: number, tx: ReturnType<typeof evmTx>, 
       window.dispatchEvent(event);
       return id;
     },
-    { bytes: Array.from(bytes), chainId, address: ME, vaultOrigin: VAULT_ORIGIN, parentOrigin: PARTNER_ORIGIN, appName },
+    { bytes: Array.from(bytes), chainId, address: ME, vaultOrigin: VAULT_ORIGIN, parentOrigin, appName },
   );
 }
 
@@ -307,6 +307,7 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     await expect(popup.locator('.preview-fold .preview-more dl.preview-token dd')).toHaveText(/^0x7A3B/iu);
     // The red line of a call Journear can't read stays first, above the card.
     await expect(popup.locator('.request > .danger-box')).toBeVisible();
+    await whoWhereOnFirstScreen(popup);
     await shot(popup, 'p2-2-window-a-card');
     // The providers: only the two, with no cookies or referrer, and nothing of the app's in what they're sent.
     expect(providers.calls.length).toBeGreaterThan(0);
@@ -326,10 +327,13 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
   test('the other states, each in the real window (saved for the Tech Lead with HANA_SHOTS_DIR)', async ({ page, context }) => {
     const providers = await provide(context);
     const popup = await openWindow(page, PREVIEW_AUTH_ORIGIN);
-    const scene = async (name: string, script: Script, chainId: number, tx: ReturnType<typeof evmTx>, check: () => Promise<void>) => {
+    const scene = async (name: string, script: Script, chainId: number, tx: ReturnType<typeof evmTx>, check: () => Promise<void>, appName?: string, parentOrigin?: string) => {
       providers.script = script;
-      await show(popup, chainId, tx);
+      await show(popup, chainId, tx, appName, parentOrigin);
       await check();
+      // The account and the network on the first screen, in every scene (D976, 2026-12-09).
+      const at = await whoWhereOnFirstScreen(popup);
+      if (SHOTS) console.log(`who-where ${name}: ${JSON.stringify(at)}`);
       await shot(popup, name);
     };
     const unknownCall = (chainId: number, usdc: string) => evmTx(chainId, { data: call('swap(address,uint256)', usdc, 25_000_000n) });
@@ -534,6 +538,39 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     await seeAll(popup, popup.locator('.preview-slot button.preview-summary.allow'), 'section.preview-more-allowed', 'click');
     await expect(popup.locator('.preview-fold .preview-more-allowed .preview-row.allow')).toHaveCount(6);
     await popup.locator('summary.details-toggle').click();
+
+    // The worst padded case for the account and the network (D976, 2026-12-09): a long app name and origin in the
+    // header, coin sent with a call Journear can't read (the red box and "and maybe more"), and 19 permissions, the most
+    // under the engine's cap of 20 tokens with the coin (no limit on USDC, one through Permit2, a collection, 16 sprayed),
+    // so the test run's red "also lets someone take" line too.
+    // They sit right under the header, so nothing below can move them: the scene checks it (scene()).
+    const worst = baseWorld(BASE_SEPOLIA, {
+      change: { native: -(10n ** 17n) },
+      user: {
+        kind: 'ok',
+        gasUsed: 200_000n,
+        logs: [approvalLog(USDC_BASE_SEPOLIA, ME, SPENDER, MAX), permit2Log(ME, permitted, UNKNOWN, (1n << 160n) - 1n, 1_900_000_000n, 'permit'), operatorLog(COLLECTION, ME, SPENDER), ...junk.slice(0, 16).map((t) => approvalLog(t, ME, SPENDER, MAX))],
+      },
+      perms: new Map([
+        [permKey('allowance', USDC_BASE_SEPOLIA, SPENDER), { before: [0n], after: [MAX] }],
+        [permKey('permit2', permitted, UNKNOWN), { before: [0n, 0n, 0n], after: [(1n << 160n) - 1n, 1_900_000_000n, 1n] }],
+        [permKey('operator', COLLECTION, SPENDER), { before: [0n], after: [1n] }],
+        ...junk.slice(0, 16).map((t): [string, { before: bigint[]; after: bigint[] }] => [permKey('allowance', t, SPENDER), { before: [0n], after: [MAX] }]),
+      ]),
+    });
+    await scene(
+      'p3-8-worst-case-header-and-permissions',
+      same(worst),
+      BASE_SEPOLIA,
+      evmTx(BASE_SEPOLIA, { value: 10n ** 17n, data: call('deposit()') }),
+      async () => {
+        await expect(card(popup).locator('.group.allow h4')).toHaveText('You allow 19 permissions');
+        await expect(card(popup).locator('.preview-line.more-allowed')).toBeVisible();
+        await expect(popup.locator('.request > .danger-box')).toBeVisible();
+      },
+      'Northern Lights Decentralised Exchange Pro',
+      'https://app.northern-lights-decentralised-exchange-staging.example.co.uk',
+    );
 
     // Window E: the providers can't run it: one quiet line, no card.
     const refuses = baseWorld(BASE_SEPOLIA, { user: { kind: 'error', code: -32601, message: 'the method eth_simulateV1 does not exist/is not available' } });

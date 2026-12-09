@@ -168,9 +168,11 @@ describe('warnings are never folded', () => {
     ];
     const bytes = encodeNearTransaction({ signerId: me, publicKey: { type: 'ed25519', bytes: pub }, nonce: 1n, receiverId: me, blockHash: sha256(utf8('b')), actions });
     const el = render(decodeApprovalRequest({ kind: 'near_tx', chain: 'near', address: me, context: { nearNetwork: 'testnet' }, bytes }), 'Partner App', me);
-    expect(el.children[0]?.matches('h2.summary-headline')).toBe(true);
+    // The network first, in its own block (D976, 2026-12-09), then the headline.
+    expect(el.children[0]?.matches('dl.account-facts')).toBe(true);
+    expect(el.children[1]?.matches('h2.summary-headline')).toBe(true);
     // D814: one red box right under the headline, the banner in full, the key as one bullet; two grouped lines.
-    const box = el.children[1] as HTMLElement;
+    const box = el.children[2] as HTMLElement;
     expect(box.matches('div.danger-box.jp-alert-danger')).toBe(true);
     expect(box.querySelector('.risk-lead')?.textContent).toBe(NEAR_ACCOUNT_CONTROL_BANNER);
     // The key's own line names it whole, so no bullet repeats it: the key appears exactly once above the fold.
@@ -207,7 +209,7 @@ describe('warnings are never folded', () => {
     expect([...el.querySelectorAll('p.danger.takeover')].every((p) => !folded(p))).toBe(true);
     const leaving = [...el.querySelectorAll('dt')].find((x) => x.textContent === 'NEAR leaving your account');
     expect(folded(leaving ?? null)).toBe(false);
-    const network = [...el.querySelectorAll('dl.summary-facts dt')].find((x) => x.textContent === 'Network');
+    const network = [...el.querySelectorAll('dl.account-facts dt')].find((x) => x.textContent === 'Network');
     expect(network?.nextElementSibling?.textContent).toBe('NEAR test network (checked by Journear)');
     expect(el.querySelector('h2.summary-headline')?.textContent).toBe('Use your account (m)');
   });
@@ -502,11 +504,11 @@ describe('D859: addresses and keys in sentences: short there, whole once in thei
     const el = render(evm({ to: KNOWN_EVM, value: '0x0', data: data('transfer(address,uint256)', SPENDER, 5n) }));
     expect(shownText(el.querySelector('h2.summary-headline'))).toBe(`Send 5 units of an unlisted token to ${shortId(SPENDER)}`);
     // D974: the "What changes" card right under the title holds it, in its "To" row.
-    expect(el.children[1]?.matches('section.moves')).toBe(true);
-    expect(idRows(el.children[1]!)).toEqual([['To', SPENDER]]);
+    expect(el.querySelector(':scope > h2.summary-headline')?.nextElementSibling?.matches('section.moves')).toBe(true);
+    expect(idRows(el.children[2]!)).toEqual([['To', SPENDER]]);
     // D876 (it replaced D859's groups of four): the exact text, four-character spans with a line-break opportunity
     // between them and nothing else, unspaced (the counterparty groups are off), so a copy of it is the value exactly.
-    const whole = el.children[1]!.querySelector('dd > code.mono.id-full')!;
+    const whole = el.children[2]!.querySelector('dd > code.mono.id-full')!;
     expect(whole.textContent).toBe(SPENDER);
     expect([...whole.querySelectorAll('.grp')].map((g) => g.textContent)).toEqual(['0x', ...SPENDER.slice(2).match(/.{4}/gu)!]);
     expect(whole.querySelectorAll('wbr')).toHaveLength(10);
@@ -535,7 +537,7 @@ describe('D859: addresses and keys in sentences: short there, whole once in thei
     const head = shownText(el.querySelector('h2.summary-headline'))!;
     expect(head).toBe('Move 5 units of an unlisted token from account 1 to account 2');
     expect(head).not.toContain(shortId(a));
-    expect(idRows(el.children[1]!).map(([l, v]) => [l, v?.toLowerCase()])).toEqual([['From (account 1)', a], ['To (account 2)', b]]);
+    expect(idRows(el.children[2]!).map(([l, v]) => [l, v?.toLowerCase()])).toEqual([['From (account 1)', a], ['To (account 2)', b]]);
     expect(idProblems(el)).toEqual([]);
   });
 

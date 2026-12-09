@@ -6,7 +6,7 @@ import { type Page } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
 import { parseFunctionSignature, shortId } from '@hana-id/core/decode';
 import { EVM_CHAIN_ID, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
-import { clickLauncher, expect, login, newApp, newLiveApp, openPartner, runAction, test } from './fixtures.ts';
+import { clickLauncher, expect, login, newApp, newLiveApp, openPartner, runAction, test, whoWhereOnFirstScreen } from './fixtures.ts';
 
 const RECIPIENT = '0x000000000000000000000000000000000000dEaD';
 const TOKEN = '0x1111111111111111111111111111111111111111';
@@ -28,6 +28,7 @@ async function popupFor(page: Page, name: string, action: string, ...args: unkno
   await runAction(page, name, action, ...args);
   const popup = await clickLauncher(page, 'Review in Journear Passport');
   await expect(popup.locator('h2.summary-headline')).toBeVisible();
+  await whoWhereOnFirstScreen(popup);
   return popup;
 }
 
@@ -48,11 +49,14 @@ test('a coin send: the card, the recipient whole, the account, network and fee r
   await expect(popup.locator('section.moves h3')).toHaveText('You send');
   await expect(popup.locator('section.moves dl.id-rows dd')).toHaveText(RECIPIENT);
   await expect(popup.locator('section.moves dl.id-rows dd')).toBeVisible();
+  // The account and the network first, under the app's header (the Tech Lead's decision of 2026-12-09, D976); the fee
+  // among the facts after the card.
+  await expect(popup.locator('div.request > dl.account-facts dt')).toHaveText(['Your account', 'Network']);
   const facts = popup.locator('div.request > dl.summary-facts');
-  await expect(facts.locator('dt')).toHaveText(['Your account', 'Network', 'Network fee']);
+  await expect(facts.locator('dt')).toHaveText(['Network fee']);
   await expect(facts).toBeVisible();
   // The card comes right under the title (no red or amber line on a plain send).
-  expect(await popup.evaluate(() => [...document.querySelector('div.request')!.children].slice(0, 2).map((c) => c.classList[0] ?? c.tagName.toLowerCase()))).toEqual(['summary-headline', 'moves']);
+  expect(await popup.evaluate(() => [...document.querySelector('div.request')!.children].slice(0, 3).map((c) => (c.matches('dl') ? c.classList[2] : c.classList[0]) ?? c.tagName.toLowerCase()))).toEqual(['account-facts', 'summary-headline', 'moves']);
   // The test-app badge (2026-12-08) in view; the test app's note in the closed fold (tests/test-app-badge.spec.ts).
   await expect(popup.locator('header .test-app-badge')).toBeVisible();
   await expect(popup.getByText('Test app: test money only. Don’t keep real money in this account.', { exact: true })).toBeHidden();

@@ -4,10 +4,10 @@
 //   sign-in: the read begun when the token arrived is used after an awaited google-match too, and a sign-in without one
 //   begins its own beside the path read. Used only under D995's conditions, exactly: the device's pin names no other
 //   root, the same path, the same identity, no link, and at most EARLY_PATH_MAX_AGE_MS old.
-// Cut B (D994): the app key and the counter-1 derive signature are made at the key step (while the user is at Google),
-//   and the left-hand side of the key's pairing check is computed during the NEAR wait. Nothing prepared is used by
-//   another sign-in, the app key is dropped on every end, a linked sign-in still signs its own message, and a path
-//   that moved gets its own left-hand side (packages/core/test/ckd.test.ts has decryptCkd's own rules).
+//   A failed read is made once more, for every sign-in (D995 item 17).
+// Cut B (D994 item 11): the left-hand side of the key's pairing check is computed during the NEAR wait; a path that
+//   moved gets its own (packages/core/test/ckd.test.ts has decryptCkd's own rules). The app key and the derive
+//   signature stay at the chain step (making them earlier was built, reviewed and removed).
 // Every order below is pinned by a gate the test opens (a held read, a held request) or by the test's clock
 // (`fakePerf`, `timers.advance`), never by the machine's speed; none of these tests is retried.
 import { bls12_381 as bls } from '@noble/curves/bls12-381';
@@ -35,7 +35,7 @@ import { deriveWalletAddresses, extractPrk } from '@hana-id/core/derivation';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { VaultError } from '../../src/vault/errors.ts';
-import { CHECK_AHEAD_AFTER_MS, EARLY_PATH_MAX_AGE_MS, LATE_MATCH_MARKS, LOGIN_PENDING_MS, type PopupWatch } from '../../src/vault/login.ts';
+import { CHECK_AHEAD_AFTER_MS, EARLY_PATH_MAX_AGE_MS, LATE_MATCH_MARKS, LEAVE_BANNERS_WAIT_MS, LOGIN_PENDING_MS, type PopupWatch } from '../../src/vault/login.ts';
 import { openRecordStore } from '../../src/vault/record.ts';
 import {
   Browser,
@@ -410,6 +410,31 @@ describe('cut A: the banners read for `leave` begins before the path read answer
       expect((await notice(t, run, 2)).t).toBe('done');
     });
 
+    it('the user switches to an email that is an active member of the Google identity’s wallet: the same path, another identity; the Google identity’s read (its view of the members) is not used', async () => {
+      // G's wallet, not yet recorded as opened (so the Google sign-in waits for the match); E is its member since a moment ago.
+      const b = browser({ email: true });
+      b.backend.link(G, E, { active: true, auto: false });
+      b.backend.googleMatch = () => ({ decision: 'case_a', googleHosted: false, linkable: true, challenge: { challengeId: 'C'.repeat(43), expiresAtMs: 1, to: 'a…@example.com' } });
+      const hold = holdLogin(b);
+      const t = await tab(b, { env: ENV2 });
+      const { run, pending } = await startGoogle(t, 'google');
+      expect((await notice(t, run, 2)).t).toBe('link_code');
+      await until(() => accountReads(b, G) >= 1, 'the Google identity’s read');
+      const { id } = followSlot(run.params.followKey as Uint8Array, 3);
+      b.backend.writeRelayValue(id, await encryptRelayPayload(run.params.relayKey as Uint8Array, id, { idToken: await issuer.token(emailClaims(run.params, {}, b.timers.now)), as: 'session' } as RelayPayload));
+      // D865: the member's own notice first; it keeps the link.
+      expect((await notice(t, run, 4)).t).toBe('member_link');
+      const slot5 = followSlot(run.params.followKey as Uint8Array, 5);
+      b.backend.writeRelayValue(slot5.id, await encryptRelayPayload(run.params.relayKey as Uint8Array, slot5.id, { choice: 'keep' } as unknown as RelayPayload));
+      await hold.seen;
+      // As the member sees the wallet: its own link is no banner. (As the root, G, sees it: one, with Remove.)
+      expect(await notice(t, run, 6)).toEqual({ t: 'leave', banners: [] });
+      hold.release();
+      const reply = await pending;
+      expect(reply.error).toBeUndefined();
+      expect(result(reply).addresses).toEqual(addressesOf(pathOf(G)));
+    });
+
     it('another identity (the user signs in with email instead): the Google identity’s read is not used; the email wallet’s banners are read beside its own path read', async () => {
       const b = browser({ email: true, opened: [E] });
       // G's own account has a banner; E's wallet has none. `leave` must speak of E's wallet.
@@ -517,38 +542,102 @@ describe('cut A: the banners read for `leave` begins before the path read answer
       expect((await pending).error).toBeUndefined();
     });
 
-    it('a failed read is not made again for a sign-in that waited or asked nothing (only a sign-in that went ahead reads once more, D995): the window stays', async () => {
-      const b = browser({ opened: [G] });
-      b.backend.link(G, P, { active: false, effectiveAtMs: START_MS + 24 * 3_600_000 });
+  });
+
+  describe('D995 item 17: a failed banners read is made once more, for every sign-in', () => {
+    /** Fails the first `n` `get_account` reads on the primary provider; counts every one asked of it. */
+    function failing(b: Browser, n: number): () => number {
       let reads = 0;
       b.backend.rpcGate = (body, endpoint) => {
         if (!isRead(body, 'get_account')) return undefined;
         if (endpoint === ENV.rpc) reads += 1;
-        return reads <= 1 ? Promise.reject(new TypeError('Failed to fetch')) : undefined;
+        return reads <= n ? Promise.reject(new TypeError('Failed to fetch')) : undefined;
       };
+      return () => reads;
+    }
+    /** A Google sign-in of an app without email login, held at POST /v1/login; the banners wait is on the test's clock. */
+    async function atLogin(b: Browser) {
+      const hold = holdLogin(b);
       const t = await tab(b, { watch: { leaveBannersWaitMs: 60_000 } });
       const { run, pending } = await hello(t);
-      // The API answers once slot 2 is settled: the read's failure, not the key, settled it.
-      b.backend.overrides.set('/v1/login', async () => {
-        await until(() => written(t, run, 2), 'slot 2');
-        return undefined;
-      });
       await googleAnswer(t, run);
+      await hold.seen;
+      return { t, run, pending, hold };
+    }
+    const withBanner = () => {
+      const b = browser({ opened: [G] });
+      b.backend.link(G, P, { active: false, effectiveAtMs: START_MS + 24 * 3_600_000 });
+      return b;
+    };
+
+    it('the read begun beside the path read fails once (a sign-in that asked nothing of the providers): read once more, and `leave` carries the answer', async () => {
+      const b = withBanner();
+      const reads = failing(b, 1);
+      const { t, run, pending, hold } = await atLogin(b);
+      expect(await notice(t, run, 2)).toEqual({ t: 'leave', banners: [PENDING_BANNER] });
+      expect(reads()).toBe(2);
+      hold.release();
       expect((await pending).error).toBeUndefined();
+    });
+
+    it('it fails twice: no third read; early_discard, the window stays and its banners come with the last word', async () => {
+      const b = withBanner();
+      const reads = failing(b, 2);
+      const { t, run, pending, hold } = await atLogin(b);
+      // The banners wait is 60 s on the test's clock and never advanced: the two failures settled slot 2, not the bound.
       expect(await notice(t, run, 2)).toEqual({ t: 'early_discard' });
-      // The window stayed: its banners come with the last word (the afterword's own read).
+      expect(reads()).toBe(2);
+      hold.release();
+      expect((await pending).error).toBeUndefined();
       const done = (await notice(t, run, 4)) as Extract<FollowNotice, { t: 'done' }>;
       expect(done.banners.map((x) => [x.provider, x.status])).toEqual([['email', 'pending']]);
+    });
+
+    it('a read first made at the chain step (the pin could not be read, so none was begun) fails once: read once more there too', async () => {
+      const b = withBanner();
+      failingPins(b);
+      const reads = failing(b, 1);
+      const { t, run, pending, hold } = await atLogin(b);
+      expect(await notice(t, run, 2)).toEqual({ t: 'leave', banners: [PENDING_BANNER] });
+      expect(reads()).toBe(2);
+      hold.release();
+      expect((await pending).error).toBeUndefined();
+    });
+
+    it('that read fails twice: no third read; early_discard', async () => {
+      const b = withBanner();
+      failingPins(b);
+      const reads = failing(b, 2);
+      const { t, run, pending, hold } = await atLogin(b);
+      expect(await notice(t, run, 2)).toEqual({ t: 'early_discard' });
+      expect(reads()).toBe(2);
+      hold.release();
+      expect((await pending).error).toBeUndefined();
+    });
+
+    it('the retry is inside the existing wait: a second read still unanswered when the wait ends leaves the window where it is', async () => {
+      const b = withBanner();
+      let reads = 0;
+      const second = gateOf();
+      b.backend.rpcGate = (body, endpoint) => {
+        if (!isRead(body, 'get_account') || endpoint !== ENV.rpc) return undefined;
+        reads += 1;
+        if (reads === 1) return Promise.reject(new TypeError('Failed to fetch'));
+        return reads === 2 ? second.gate : undefined;
+      };
+      const { t, run, pending, hold } = await atLogin(b);
+      await until(() => reads === 2, 'the second read');
+      expect(written(t, run, 2)).toBe(false);
+      b.timers.advance(60_000);
+      expect(await notice(t, run, 2)).toEqual({ t: 'early_discard' });
+      second.open();
+      hold.release();
+      expect((await pending).error).toBeUndefined();
     });
   });
 });
 
 // ---- cut B ----
-
-type Prepared = { appKey: { a: bigint; publicKey: { AppPublicKeyPV: { pk1: string; pk2: string } } }; signature: Promise<Uint8Array | null> };
-type Pending = { prepared: Prepared | null; abort(e: VaultError): void };
-/** The vault's pending sign-in (kept here: the vault drops its own reference once the sign-in ends). */
-const pendingLogin = (t: Tab) => (t.vault as unknown as { pending: Pending | null }).pending;
 
 // The real functions, taken once: a counter never wraps another counter (two in one test would call each other).
 const REAL = { draw: bls.utils.randomPrivateKey, pairing: bls.pairing, sign: crypto.subtle.sign.bind(crypto.subtle) };
@@ -573,219 +662,20 @@ function countPairings(): () => number {
   return () => n;
 }
 
-/** Counts the Ed25519 signatures asked for (`crypto.subtle.sign`) from now on; while `failing`, each one is refused. */
-function countSignatures(): { made(): number; failing: boolean } {
-  const state = { n: 0, failing: false };
-  vi.spyOn(crypto.subtle, 'sign').mockImplementation((algorithm, key, data) => {
-    const name = typeof algorithm === 'string' ? algorithm : algorithm.name;
-    if (name !== 'Ed25519') return REAL.sign(algorithm, key, data);
-    state.n += 1;
-    return state.failing ? Promise.reject(new Error('refused')) : REAL.sign(algorithm, key, data);
-  });
-  return {
-    made: () => state.n,
-    get failing() {
-      return state.failing;
-    },
-    set failing(v: boolean) {
-      state.failing = v;
-    },
-  };
-}
-
-const plainSigned = (body: Record<string, unknown>) =>
-  verifyEd25519(Uint8Array.from(body.sessionPublicKey as number[]), Uint8Array.from(body.signature as number[]), sessionMessage(1, ckdPayload(body.pk1 as string, body.pk2 as string)));
-const linkedSigned = (body: Record<string, unknown>) =>
-  verifyEd25519(
-    Uint8Array.from(body.sessionPublicKey as number[]),
-    Uint8Array.from(body.signature as number[]),
-    sessionMessage(1, linkedCkdPayload(body.pk1 as string, body.pk2 as string, body.linkJwt as string, body.linkImmediate === true)),
-  );
-
-describe('cut B: the app key and the derive signature are made at the key step', { retry: 0 }, () => {
-  it('both exist before the token arrives (the user is still at Google); the chain step sends exactly that key and that signature, and makes neither again', async () => {
+describe('the app key and the derive signature stay at the chain step (the early key of D994 item 11 was built, reviewed and removed)', { retry: 0 }, () => {
+  it('no app key is drawn before the token arrives: the ephemeral secret exists only from the chain step on', async () => {
     const b = browser({ opened: [G] });
-    const t = await tab(b, { env: ENV });
-    // Counted from the request on (the tab's own start is not the sign-in's).
-    const keys = countAppKeys();
-    const signs = countSignatures();
-    const { run, pending } = await hello(t);
-    // The window has only said hello: no token yet.
-    const prepared = pendingLogin(t)!.prepared!;
-    expect(prepared).not.toBeNull();
-    expect(keys()).toBe(1);
-    const early = await prepared.signature;
-    expect(early).toBeInstanceOf(Uint8Array);
-    expect(signs.made()).toBe(1);
-    expect(b.backend.count('/v1/login')).toBe(0);
     const hold = holdLogin(b);
+    const t = await tab(b, { env: ENV });
+    const keys = countAppKeys();
+    const { run, pending } = await hello(t);
+    await sleepReal(20);
+    expect(keys()).toBe(0);
     await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await g.token(tokenClaims(run.params, {}, b.timers.now)) });
     await hold.seen;
-    const body = loginBody(t)!;
-    expect({ pk1: body.pk1, pk2: body.pk2 }).toEqual(prepared.appKey.publicKey.AppPublicKeyPV);
-    expect(body.signature).toEqual(Array.from(early!));
-    expect(await plainSigned(body)).toBe(true);
-    // Nothing was made again at the chain step: one app key, one signature, from the hello to the request.
     expect(keys()).toBe(1);
-    expect(signs.made()).toBe(1);
-    // Taken: the sign-in holds it in its own scope only from here on.
-    expect(pendingLogin(t)!.prepared).toBeNull();
     hold.release();
-    const reply = await pending;
-    expect(reply.error).toBeUndefined();
-    expect(result(reply).addresses).toEqual(addressesOf(pathOf(G)));
-    expect(result(reply).timings.chainPrep).toBeGreaterThanOrEqual(0);
-  });
-
-  it('a linked sign-in signs its own message at the chain step (it binds the link token, known only after google-match): the early signature is never sent', async () => {
-    const b = browser({ email: true, opened: [E] });
-    const t = await tab(b, { env: ENV2 });
-    const { run, pending } = await hello(t, 'google');
-    const early = await pendingLogin(t)!.prepared!.signature;
-    const session = { signer: ENV.signer, scopeId: SCOPE, sessionPublicKey: run.params.sessionPublicKey as Uint8Array, expiresAtMs: run.params.expiresAtMs as number, keyIndex: run.params.keyIndex as number, maxUses: run.params.maxUses as number, salt: run.params.salt as Uint8Array };
-    const nonce = autoLinkNonce({ signer: ENV.signer, scopeId: SCOPE, sessionHash: sessionHashOf(session), sessionIk: ik(G), join: 1, joinerIk: ik(G), targetRootIk: ik(E), targetEpoch: 0, immediate: true });
-    const emailToken = await issuer.token(emailClaims(run.params, { nonce }, b.timers.now));
-    b.backend.googleMatch = () => ({ decision: 'case_a', googleHosted: true, linkable: true, emailToken, linkImmediate: true });
-    await googleAnswer(t, run);
-    const reply = await pending;
-    expect(reply.error).toBeUndefined();
-    expect(result(reply).addresses).toEqual(addressesOf(pathOf(E)));
-    const body = loginBody(t)!;
-    expect(body.linkJwt).toBe(emailToken);
-    expect(await linkedSigned(body)).toBe(true);
-    expect(await plainSigned(body)).toBe(false);
-    expect(body.signature).not.toEqual(Array.from(early!));
-    // The app key is still the prepared one: only the signature differs.
-    expect(JSON.stringify(b.backend.calls.map((c) => c.body ?? null))).not.toContain(JSON.stringify(Array.from(early!)));
-  });
-
-  it('nothing prepared is used by another sign-in: a newer sign-in makes its own key, and the replaced one’s is dropped', async () => {
-    const b = browser({ opened: [G] });
-    const t = await tab(b, { env: ENV });
-    const first = await hello(t);
-    const old = pendingLogin(t)!;
-    const oldKey = old.prepared!.appKey.publicKey.AppPublicKeyPV;
-    const second = await hello(t);
-    expect((await first.pending).error?.code).toBeDefined();
-    expect(old.prepared).toBeNull();
-    const fresh = pendingLogin(t)!;
-    expect(fresh).not.toBe(old);
-    expect(fresh.prepared!.appKey.publicKey.AppPublicKeyPV.pk1).not.toBe(oldKey.pk1);
-    await b.backend.writeRelay(second.run.params.relayId as string, second.run.params.relayKey as Uint8Array, { idToken: await g.token(tokenClaims(second.run.params, {}, b.timers.now)) });
-    expect((await second.pending).error).toBeUndefined();
-    const body = loginBody(t)!;
-    expect(body.pk1).not.toBe(oldKey.pk1);
-    expect(await plainSigned(body)).toBe(true);
-  });
-
-  describe('the app key is dropped on every end', () => {
-    it('an abort (a cancel, a newer sign-in, the time limit all end a sign-in through it) drops it at once, before the sign-in’s own code runs again', async () => {
-      const t = await tab(browser(), { env: ENV });
-      await hello(t);
-      const login = pendingLogin(t)!;
-      expect(login.prepared).not.toBeNull();
-      login.abort(new VaultError('login_cancelled', 'test'));
-      expect(login.prepared).toBeNull();
-    });
-
-    it('`hana_cancelLogin`', async () => {
-      const t = await tab(browser(), { env: ENV });
-      const { pending } = await hello(t);
-      const login = pendingLogin(t)!;
-      expect(login.prepared).not.toBeNull();
-      expect((await t.request('hana_cancelLogin')).error).toBeUndefined();
-      expect((await pending).error?.code).toBe('login_cancelled');
-      expect(login.prepared).toBeNull();
-    });
-
-    it('the time limit', async () => {
-      const b = browser();
-      const t = await tab(b, { env: ENV });
-      const { pending } = await hello(t);
-      const login = pendingLogin(t)!;
-      expect(login.prepared).not.toBeNull();
-      b.timers.advance(LOGIN_PENDING_MS);
-      expect((await pending).error?.code).toBe('login_timeout');
-      expect(login.prepared).toBeNull();
-    });
-
-    it('a failure that is no abort (a token that fails its check)', async () => {
-      const b = browser();
-      const t = await tab(b, { env: ENV });
-      const { run, pending } = await hello(t);
-      const login = pendingLogin(t)!;
-      expect(login.prepared).not.toBeNull();
-      await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await g.token(tokenClaims(run.params, { nonce: 'another' }, b.timers.now)) });
-      expect((await pending).error?.code).toBe('token_invalid');
-      expect(login.prepared).toBeNull();
-    });
-
-    it('a failure after the chain step took it (the API refuses): nothing is left on the sign-in', async () => {
-      const b = browser({ opened: [G] });
-      b.backend.overrides.set('/v1/login', () => apiError(429, 'rate_limited'));
-      const t = await tab(b, { env: ENV });
-      const { run, pending } = await hello(t);
-      const login = pendingLogin(t)!;
-      await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await g.token(tokenClaims(run.params, {}, b.timers.now)) });
-      expect((await pending).error).toBeDefined();
-      expect(login.prepared).toBeNull();
-    });
-  });
-
-  describe('when it can’t be prepared, the chain step makes it, as before', () => {
-    it('the app key can’t be made at the key step: one is made at the chain step, and signed there', async () => {
-      const real = bls.utils.randomPrivateKey;
-      let draws = 0;
-      vi.spyOn(bls.utils, 'randomPrivateKey').mockImplementation(() => {
-        draws += 1;
-        if (draws === 1) throw new Error('no entropy');
-        return real();
-      });
-      const b = browser({ opened: [G] });
-      const t = await tab(b, { env: ENV });
-      const { run, pending } = await hello(t);
-      expect(draws).toBe(1);
-      expect(pendingLogin(t)!.prepared).toBeNull();
-      await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await g.token(tokenClaims(run.params, {}, b.timers.now)) });
-      const reply = await pending;
-      expect(reply.error).toBeUndefined();
-      expect(result(reply).addresses).toEqual(addressesOf(pathOf(G)));
-      expect(await plainSigned(loginBody(t)!)).toBe(true);
-    });
-
-    it('the signature can’t be made at the key step: the prepared key is kept and signed at the chain step', async () => {
-      const b = browser({ opened: [G] });
-      const t = await tab(b, { env: ENV });
-      const signs = countSignatures();
-      signs.failing = true;
-      const { run, pending } = await hello(t);
-      const prepared = pendingLogin(t)!.prepared!;
-      expect(await prepared.signature).toBeNull();
-      expect(signs.made()).toBe(1);
-      signs.failing = false;
-      const hold = holdLogin(b);
-      await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await g.token(tokenClaims(run.params, {}, b.timers.now)) });
-      await hold.seen;
-      const body = loginBody(t)!;
-      expect(body.pk1).toBe(prepared.appKey.publicKey.AppPublicKeyPV.pk1);
-      expect(await plainSigned(body)).toBe(true);
-      expect(signs.made()).toBe(2);
-      hold.release();
-      expect((await pending).error).toBeUndefined();
-    });
-  });
-
-  it('the split flow (/v1/sessions, then /v1/derive): the prepared key is the one derived with', async () => {
-    const b = browser({ opened: [G] });
-    const t = await tab(b, { env: ENV, loginFlow: 'split' });
-    const { run, pending } = await hello(t);
-    const prepared = pendingLogin(t)!.prepared!;
-    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await g.token(tokenClaims(run.params, {}, b.timers.now)) });
-    const reply = await pending;
-    expect(reply.error).toBeUndefined();
-    const derive = b.backend.calls.find((c) => c.path === '/v1/derive')!.body as Record<string, unknown>;
-    expect({ pk1: derive.pk1, pk2: derive.pk2 }).toEqual(prepared.appKey.publicKey.AppPublicKeyPV);
-    expect(result(reply).addresses).toEqual(addressesOf(pathOf(G)));
+    expect((await pending).error).toBeUndefined();
   });
 });
 
@@ -802,8 +692,9 @@ describe('cut B: the pairing check’s left-hand side is computed during the NEA
     return { b, t, hold, pending, pairings };
   }
 
-  it('production computes it 1 s into the chain step; the test tabs keep it on the test’s clock', () => {
-    expect(CHECK_AHEAD_AFTER_MS).toBe(1_000);
+  it('production computes it 2 s into the chain step, past the longest wait for the banners (1.5 s), so its block can’t land inside that wait; the test tabs keep it on the test’s clock', () => {
+    expect(CHECK_AHEAD_AFTER_MS).toBe(2_000);
+    expect(CHECK_AHEAD_AFTER_MS).toBeGreaterThan(LEAVE_BANNERS_WAIT_MS);
     expect(TEST_CHECK_AHEAD_AFTER_MS).toBeGreaterThan(5_000);
   });
 

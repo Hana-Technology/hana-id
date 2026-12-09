@@ -1319,7 +1319,7 @@ export const TEST_ADDRESS_HOLD_MS = 12_000;
 /**
  * D994 cut B: when a test tab computes the pairing check's left-hand side during the chain step (`openTab`), on the
  * test's clock: over TestTimers' 5 s warp, so it happens only when a test moves the clock there (production's value is
- * CHECK_AHEAD_AFTER_MS, 1 s; on the next real tick it would block the thread some 10 ms just as the fake key arrives).
+ * CHECK_AHEAD_AFTER_MS, 2 s; on the next real tick it would block the thread some 10 ms just as the fake key arrives).
  */
 export const TEST_CHECK_AHEAD_AFTER_MS = 60_000;
 

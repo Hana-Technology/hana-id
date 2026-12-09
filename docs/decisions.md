@@ -29707,6 +29707,11 @@ From `next` @ `9abc0486`; not merged, not deployed.
      use for token permissions)"; "Through a shared approval service". The exact card still says "through Permit2"
      in its warning (`packages/core/src/decode/summary.ts`): worth changing with this one if the Tech Lead picks a
      plainer line. Address impact: none.
+- 2026-12-09, **the exact card's Permit2 words, to match** (a separate commit on `feat/evm-preview-p3`, pending the
+  Tech Lead's ok; dropped if they say no): `packages/core/src/decode/summary.ts` now says "…spend your tokens through
+  a shared permission service (Permit2)" in its headlines and "…through a shared permission service (Permit2)" /
+  "…, once" in its warnings, where it said "through Permit2". Words only: the checks, codes and levels are unchanged.
+  Address impact: none.
 ## sandbox-dev's second NEAR provider: dRPC instead of NEAR's public endpoint (branch `fix/sandbox-dev-drpc-fallback`), 2026-12-08
 
 From `next` @ `56e9aed2`; not merged, not deployed.

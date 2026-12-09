@@ -6,7 +6,7 @@
 // returns to. No new authority: every write is ConsoleRpc's own, unchanged.
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { actionOf, breathe, createAction, getAs, member, postAs, stepUp } from './c10.ts';
+import { actionOf, breathe, createAction, getAs, member, postAs, stepUp, withoutBudgetRefusals } from './c10.ts';
 import { clearNearDown, installChain, oidc, setAccountView, setChain, setNearDown, setScope, uninstallChain } from './chain.ts';
 import { MockGoogle } from './google.ts';
 import { auditRows, db, hana, linkPair, seedHotApp, system } from './helpers.ts';
@@ -51,13 +51,23 @@ interface ListBody {
 }
 const list = (m: Parameters<typeof getAs>[0], org: string, scope: string) => getAs<ListBody>(m, `/api/orgs/${org}/scopes/${scope}/labels`);
 
-/** Proposes `doc` through the console's own action and the fresh sign-in; answers the change and the entry. */
+/**
+ * Proposes `doc` through the console's own action and the fresh sign-in; answers the change and the entry. An action
+ * the API's shared budget refused when it ran (`rate_limited`: 30 statements a second across orgs, spent by whatever
+ * runs at that moment; seen 2026-12-09 at a load average of 48) is proposed again after a pause, as postAs does a call.
+ */
 async function propose(m: Awaited<ReturnType<typeof member>>, app: { id: string; scope: string }, doc = paymentDoc(), labelId?: string) {
-  const a = await createAction(m, 'labels.set', { scopeId: app.scope, ...(labelId ? { labelId } : {}), document: doc, appIds: [app.id] });
-  await stepUp(google, m, a.id);
-  const out = (await actionOf(m, a.id)).body as unknown as { status: string; outcome: { changeId: string; labelId: string } };
-  expect(out.status).toBe('ok');
-  return { action: a, changeId: out.outcome.changeId, labelId: out.outcome.labelId };
+  for (let i = 0; ; i++) {
+    const a = await createAction(m, 'labels.set', { scopeId: app.scope, ...(labelId ? { labelId } : {}), document: doc, appIds: [app.id] });
+    await stepUp(google, m, a.id);
+    const out = (await actionOf(m, a.id)).body as unknown as { status: string; outcome: { changeId: string; labelId: string; code?: string } };
+    if (out.status === 'failed' && out.outcome.code === 'rate_limited' && i < 8) {
+      await breathe();
+      continue;
+    }
+    expect(out.status).toBe('ok');
+    return { action: a, changeId: out.outcome.changeId, labelId: out.outcome.labelId };
+  }
 }
 
 describe('GET /api/orgs/:org/scopes/:scope/labels', () => {
@@ -122,7 +132,9 @@ describe('cancel a waiting label change: POST /api/orgs/:org/changes/lc_…/canc
     expect((await postAs(viewer, `/api/orgs/${m.org}/changes/${p.changeId}/cancel`, {})).status).toBe(403);
     const r = await postAs<{ id: string; state: string }>(m, `/api/orgs/${m.org}/changes/${p.changeId}/cancel`, {});
     expect(r).toMatchObject({ status: 200, body: { id: p.changeId, state: 'cancelled' } });
-    const rows = await auditRows("action = 'change.cancelled' AND org_id = ?", m.org);
+    // Exactly one row of the owner's cancel, once a refusal by the shared budget (which postAs tries again) is set aside:
+    // seen 2026-12-09 at a load average of 48, the second row `failed {"code":"rate_limited"}`.
+    const rows = withoutBudgetRefusals(await auditRows("action = 'change.cancelled' AND org_id = ?", m.org));
     expect(rows).toEqual([expect.objectContaining({ outcome: 'ok', target: m.org, details_json: JSON.stringify({ changeId: p.changeId }) })]);
     expect(await db.prepare("SELECT app_id FROM audit_log WHERE action = 'change.cancelled' AND org_id = ?").bind(m.org).first('app_id')).toBeNull();
     // Twice: not pending any more.

@@ -1024,9 +1024,10 @@ const readText = (path) => {
  * `neverRetried` (a race test or a timing-dependent security check that failed: --resume refuses to go on from that),
  * and `unread` when a Playwright run's results could not be read at all (stopped before it wrote any). evidence: the
  * folder beside the log the failed Playwright attempts' traces were copied to, or null. `stop()` asks the command to end
- * (SIGINT: Playwright then writes its report) and ends it after `grace` ms (SIGTERM).
+ * (SIGINT: Playwright then writes its report) and ends it after `grace` ms (SIGTERM); `after` is stopTree's, for the
+ * tests.
  */
-export function runStep(s, logPath, { grace = STOP_GRACE_MS } = {}) {
+export function runStep(s, logPath, { grace = STOP_GRACE_MS, after } = {}) {
   const fd = openSync(logPath, 'a');
   let child = null;
   let stopped = false;
@@ -1130,7 +1131,7 @@ export function runStep(s, logPath, { grace = STOP_GRACE_MS } = {}) {
   })();
   const stop = ({ now = false } = {}) => {
     stopped = true;
-    if (child?.pid) stopping = stopTree(child.pid, { grace: now ? 0 : grace });
+    if (child?.pid) stopping = stopTree(child.pid, { grace: now ? 0 : grace, ...(after ? { after } : {}) });
   };
   return { done, stop };
 }
@@ -1159,9 +1160,10 @@ export const STOP_GRACE_MS = 15_000;
  * gone), failing the next run's tests (D942). SIGINT first: Playwright handles only SIGINT, and on it ends its run
  * and writes its report (on SIGTERM it dies without); then, after `grace` ms, SIGTERM to the group and every descendant
  * seen then or before, or as soon as the command itself has ended (`finish()`, so nothing it started outlives verify).
- * `kill` and `list` are stand-ins for the tests.
+ * `kill`, `list` and `after` (runs a function after `ms`, answering how to cancel it: by default an unref'd timer) are
+ * stand-ins for the tests.
  */
-export function stopTree(pid, { grace = STOP_GRACE_MS, kill = process.kill.bind(process), list = descendants } = {}) {
+export function stopTree(pid, { grace = STOP_GRACE_MS, kill = process.kill.bind(process), list = descendants, after = graceTimer } = {}) {
   const seen = new Set(list(pid));
   const send = (signal) => {
     for (const target of [-pid, ...seen]) {
@@ -1172,10 +1174,10 @@ export function stopTree(pid, { grace = STOP_GRACE_MS, kill = process.kill.bind(
       }
     }
   };
-  let timer = null;
+  let cancel = null;
   const finish = () => {
-    if (timer) clearTimeout(timer);
-    timer = null;
+    cancel?.();
+    cancel = null;
     for (const d of list(pid)) seen.add(d);
     send('SIGTERM');
   };
@@ -1184,9 +1186,15 @@ export function stopTree(pid, { grace = STOP_GRACE_MS, kill = process.kill.bind(
     return { finish: () => {} };
   }
   send('SIGINT');
-  timer = setTimeout(finish, grace);
-  timer.unref();
+  cancel = after(finish, grace);
   return { finish };
+}
+
+/** stopTree's grace by default: a timer that doesn't keep verify alive by itself. */
+function graceTimer(fn, ms) {
+  const timer = setTimeout(fn, ms);
+  timer.unref();
+  return () => clearTimeout(timer);
 }
 
 /** A phase's lanes, of its steps that run (not skipped), in plan order: [lane, steps][]. */

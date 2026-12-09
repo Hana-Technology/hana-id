@@ -14,6 +14,9 @@
 // - `member_pin_rule` (decision 16): off unless its row says 1; served in the lookup's answer as `memberPinRule`.
 // - `early_close` (D990, migration 0043): the sign-in window's early close, ON unless its row says 0 (staff's
 //   `admin <env> early-close:off`); served by GET /v1/app on the vault's read as `earlyClose: false` only when off.
+// - `late_match` (D995, migration 0044): sign-in step 4 (a returning Google user's sign-in goes ahead without waiting
+//   for the email match), ON unless its row says 0 (staff's `admin <env> late-match:off`); served by GET /v1/app on the
+//   vault's read as `lateMatch: false` only when off.
 // - `apps.early_addresses` (decision 12's first layer, per app): served by GET /v1/app as `earlyAddresses: true` only
 //   when it is 1 and the env's switch is on; otherwise the field is left out, so the answer is exactly as before.
 //
@@ -125,6 +128,16 @@ export function instantSigninOn(row: { instant_signin?: number | null } | null):
  */
 export function earlyCloseOff(row: { early_close?: number | null } | null): false | undefined {
   return row?.early_close === 0 ? false : undefined;
+}
+
+/**
+ * GET /v1/app's `lateMatch` for the vault's read (D995, the Tech Lead's "Staff switch for 3"): `false` only when the
+ * env's `late_match` row says 0 (staff's `admin <env> late-match:off`); undefined (left out: on) otherwise, a missing
+ * row and a read before migration 0044 included (the row can't exist then; the SELECT itself needs no migration). ON
+ * by default: the vault takes a missing field, from this API or an older one, as on.
+ */
+export function lateMatchOff(row: { late_match?: number | null } | null): false | undefined {
+  return row?.late_match === 0 ? false : undefined;
 }
 
 /**

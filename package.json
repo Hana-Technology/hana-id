@@ -12,6 +12,8 @@
     "typecheck": "pnpm -r typecheck",
     "pack:check": "pnpm --filter @hana-id/scripts run pack:check",
     "deploy:env": "pnpm --filter @hana-id/scripts run deploy-env",
+    "deploy:prepare": "pnpm --filter @hana-id/scripts run deploy-prepare",
+    "deploy:migrate": "pnpm --filter @hana-id/scripts run deploy-migrate",
     "prepare": "git config core.hooksPath .githooks",
     "secrets:scan": "gitleaks git --no-banner --redact --config .gitleaks.toml",
     "deps:audit": "node scripts/dep-audit.mjs",

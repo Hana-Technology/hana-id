@@ -9,7 +9,7 @@ import { KeyPair } from '@near-js/crypto';
 import { type Manifest, loadEnv, p256Thumbprint, rsaJwkThumbprint } from '@hana-id/env';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CliError } from '../lib/cli.ts';
-import { DRY_RUN_LINE, type EnvSecretsDeps, configProblem, envSecrets, secretInventory, workerTargets } from '../lib/env-secrets.ts';
+import { DRY_RUN_LINE, type EnvSecretsDeps, configProblem, envSecrets, secretInventory, workerSecretNames, workerTargets } from '../lib/env-secrets.ts';
 import { evmKeyAddress } from '../lib/evm-relay-keys.ts';
 import { sponsorFixture } from '../../packages/env/src/evm-sponsor.fixture.ts';
 
@@ -422,3 +422,36 @@ describe('env-secrets: the EVM sponsorship relayer key (D834, D849)', () => {
     expectNoValuePrinted();
   });
 });
+
+describe('env-secrets: the names-only table (D989)', () => {
+  /** The inventory of an empty .secrets folder (nothing read), as worker:name:required. */
+  const inventoryNames = (mm: Manifest) => {
+    const empty = mkdtempSync(join(tmpdir(), 'hana-secret-names-'));
+    try {
+      return secretInventory(mm, empty).map((i) => `${i.worker}:${i.name}:${i.required}`);
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
+  };
+  const tableNames = (mm: Manifest) => workerSecretNames(mm).map((i) => `${i.worker}:${i.name}:${i.required}`);
+  const sandbox = loadEnv('sandbox-dev');
+  const variants: [string, Manifest][] = [
+    ['sandbox-dev', sandbox],
+    ['without its dashboard, ledger and email', base],
+    ['the test env (watchdog on its own account)', m],
+    ['a KMS identity signer and a KMS issuer', { ...m, identityToken: { ...m.identityToken!, signer: { kind: 'aws-kms', activeKid: 'k' } }, emailIssuer: { ...m.emailIssuer!, signer: { kind: 'aws-kms' }, sender: 'log' } } as unknown as Manifest],
+    ['a pushover watchdog, no identity tokens', { ...m, identityToken: undefined, watchdog: { ...m.watchdog!, pager: 'pushover', url: 'https://w.example' } } as unknown as Manifest],
+  ];
+
+  it.each(variants)('lists exactly what the inventory lists for an empty .secrets folder: %s', (_name, mm) => {
+    expect(tableNames(mm)).toEqual(inventoryNames(mm));
+  });
+
+  it('gives each optional secret what it is needed for, and the identity key its standby slot', () => {
+    const t = workerSecretNames(sandbox);
+    expect(t.filter((i) => !i.required && !i.neverOnWorker).every((i) => typeof i.neededFor === 'string' && i.neededFor.length > 0)).toBe(true);
+    expect(t.find((i) => i.name === 'FINGERPRINT_SALT_KEY')).toEqual({ worker: 'api', name: 'FINGERPRINT_SALT_KEY', required: false, neededFor: 'instant sign-in' });
+    expect(t.find((i) => i.name === 'IDENTITY_SIGNING_KEY')?.alsoAs).toBe('IDENTITY_SIGNING_KEY_STANDBY');
+  });
+});
+

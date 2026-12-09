@@ -1952,6 +1952,530 @@
         }
       ],
       "runtime": "0x608060405260043610610033575f3560e01c80632e1a7d4d1461003757806370a0823114610058578063d0e30db014610095575b5f5ffd5b348015610042575f5ffd5b506100566100513660046101da565b61009d565b005b348015610063575f5ffd5b506100836100723660046101f1565b5f6020819052908152604090205481565b60405190815260200160405180910390f35b610056610180565b335f90815260208190526040812080548392906100bb908490610232565b90915550506040515f90339083908381818185875af1925050503d805f81146100ff576040519150601f19603f3d011682016040523d82523d5f602084013e610104565b606091505b50509050806101475760405162461bcd60e51b815260040161013e906020808252600490820152631cd95b9960e21b604082015260600190565b60405180910390fd5b60405182815233907f7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b659060200160405180910390a25050565b335f908152602081905260408120805434929061019e90849061024b565b909155505060405134815233907fe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c9060200160405180910390a2565b5f602082840312156101ea575f5ffd5b5035919050565b5f60208284031215610201575f5ffd5b81356001600160a01b0381168114610217575f5ffd5b9392505050565b634e487b7160e01b5f52601160045260245ffd5b818103818111156102455761024561021e565b92915050565b808201808211156102455761024561021e56"
+    },
+    "OzV4Token": {
+      "abi": [
+        {
+          "type": "function",
+          "name": "allowance",
+          "inputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "approve",
+          "inputs": [
+            {
+              "name": "spender",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "value",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "bool",
+              "internalType": "bool"
+            }
+          ],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "balanceOf",
+          "inputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "enroll",
+          "inputs": [
+            {
+              "name": "spender",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "payable"
+        },
+        {
+          "type": "function",
+          "name": "mint",
+          "inputs": [
+            {
+              "name": "to",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "value",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "transfer",
+          "inputs": [
+            {
+              "name": "to",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "value",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "bool",
+              "internalType": "bool"
+            }
+          ],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "transferFrom",
+          "inputs": [
+            {
+              "name": "from",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "to",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "value",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "bool",
+              "internalType": "bool"
+            }
+          ],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "event",
+          "name": "Approval",
+          "inputs": [
+            {
+              "name": "owner",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "spender",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "value",
+              "type": "uint256",
+              "indexed": false,
+              "internalType": "uint256"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "Transfer",
+          "inputs": [
+            {
+              "name": "from",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "to",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "value",
+              "type": "uint256",
+              "indexed": false,
+              "internalType": "uint256"
+            }
+          ],
+          "anonymous": false
+        }
+      ],
+      "runtime": "0x60806040526004361061006e575f3560e01c806370a082311161004c57806370a08231146100e6578063a9059cbb1461011f578063ba83d1a01461013e578063dd62ed3e14610151575f5ffd5b8063095ea7b31461007257806323b872dd146100a657806340c10f19146100c5575b5f5ffd5b34801561007d575f5ffd5b5061009161008c366004610442565b610187565b60405190151581526020015b60405180910390f35b3480156100b1575f5ffd5b506100916100c036600461046a565b6101f3565b3480156100d0575f5ffd5b506100e46100df366004610442565b610295565b005b3480156100f1575f5ffd5b506101116101003660046104a4565b5f6020819052908152604090205481565b60405190815260200161009d565b34801561012a575f5ffd5b50610091610139366004610442565b610305565b6100e461014c3660046104a4565b61031a565b34801561015c575f5ffd5b5061011161016b3660046104c4565b600160209081525f928352604080842090915290825290205481565b335f8181526001602090815260408083206001600160a01b038716808552925280832085905551919290917f8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925906101e19086815260200190565b60405180910390a35060015b92915050565b6001600160a01b0383165f9081526001602090815260408083203384529091528120548190610223908490610509565b6001600160a01b0386165f81815260016020908152604080832033808552908352928190208590555184815293945090927f8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925910160405180910390a361028a85858561037b565b506001949350505050565b6001600160a01b0382165f90815260208190526040812080548392906102bc90849061051c565b90915550506040518181526001600160a01b038316905f907fddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef9060200160405180910390a35050565b5f61031133848461037b565b50600192915050565b335f8181526001602090815260408083206001600160a01b038616808552908352928190205f199081905590519081529192917f8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925910160405180910390a350565b6001600160a01b0383165f90815260208190526040812080548392906103a2908490610509565b90915550506001600160a01b0382165f90815260208190526040812080548392906103ce90849061051c565b92505081905550816001600160a01b0316836001600160a01b03167fddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef8360405161041a91815260200190565b60405180910390a3505050565b80356001600160a01b038116811461043d575f5ffd5b919050565b5f5f60408385031215610453575f5ffd5b61045c83610427565b946020939093013593505050565b5f5f5f6060848603121561047c575f5ffd5b61048584610427565b925061049360208501610427565b929592945050506040919091013590565b5f602082840312156104b4575f5ffd5b6104bd82610427565b9392505050565b5f5f604083850312156104d5575f5ffd5b6104de83610427565b91506104ec60208401610427565b90509250929050565b634e487b7160e01b5f52601160045260245ffd5b818103818111156101ed576101ed6104f5565b808201808211156101ed576101ed6104f556"
+    },
+    "HidingApprover": {
+      "abi": [
+        {
+          "type": "function",
+          "name": "allowQuietly",
+          "inputs": [
+            {
+              "name": "spender",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "allowance",
+          "inputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "pure"
+        },
+        {
+          "type": "event",
+          "name": "Approval",
+          "inputs": [
+            {
+              "name": "owner",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "spender",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "value",
+              "type": "uint256",
+              "indexed": false,
+              "internalType": "uint256"
+            }
+          ],
+          "anonymous": false
+        }
+      ],
+      "runtime": "0x608060405234801561000f575f5ffd5b5060043610610034575f3560e01c8063775c686814610038578063dd62ed3e1461004d575b5f5ffd5b61004b6100463660046100ee565b610074565b005b61006261005b36600461010e565b5f92915050565b60405190815260200160405180910390f35b335f818152602081815260408083206001600160a01b038616808552908352928190205f199081905590519081529192917f8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925910160405180910390a350565b80356001600160a01b03811681146100e9575f5ffd5b919050565b5f602082840312156100fe575f5ffd5b610107826100d3565b9392505050565b5f5f6040838503121561011f575f5ffd5b610128836100d3565b9150610136602084016100d3565b9050925092905056"
+    },
+    "MiniPermit2": {
+      "abi": [
+        {
+          "type": "function",
+          "name": "allowance",
+          "inputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "amount",
+              "type": "uint160",
+              "internalType": "uint160"
+            },
+            {
+              "name": "expiration",
+              "type": "uint48",
+              "internalType": "uint48"
+            },
+            {
+              "name": "nonce",
+              "type": "uint48",
+              "internalType": "uint48"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "approve",
+          "inputs": [
+            {
+              "name": "token",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "spender",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "amount",
+              "type": "uint160",
+              "internalType": "uint160"
+            },
+            {
+              "name": "expiration",
+              "type": "uint48",
+              "internalType": "uint48"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "permitUnsigned",
+          "inputs": [
+            {
+              "name": "owner",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "token",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "spender",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "amount",
+              "type": "uint160",
+              "internalType": "uint160"
+            },
+            {
+              "name": "expiration",
+              "type": "uint48",
+              "internalType": "uint48"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "transferFrom",
+          "inputs": [
+            {
+              "name": "from",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "to",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "amount",
+              "type": "uint160",
+              "internalType": "uint160"
+            },
+            {
+              "name": "token",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "event",
+          "name": "Approval",
+          "inputs": [
+            {
+              "name": "owner",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "token",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "spender",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "amount",
+              "type": "uint160",
+              "indexed": false,
+              "internalType": "uint160"
+            },
+            {
+              "name": "expiration",
+              "type": "uint48",
+              "indexed": false,
+              "internalType": "uint48"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "Permit",
+          "inputs": [
+            {
+              "name": "owner",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "token",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "spender",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "amount",
+              "type": "uint160",
+              "indexed": false,
+              "internalType": "uint160"
+            },
+            {
+              "name": "expiration",
+              "type": "uint48",
+              "indexed": false,
+              "internalType": "uint48"
+            },
+            {
+              "name": "nonce",
+              "type": "uint48",
+              "indexed": false,
+              "internalType": "uint48"
+            }
+          ],
+          "anonymous": false
+        }
+      ],
+      "runtime": "0x608060405234801561000f575f5ffd5b506004361061004a575f3560e01c806336c785161461004e57806387517c4514610063578063927da10514610076578063fb1683e1146100fb575b5f5ffd5b61006161005c36600461040b565b61010e565b005b61006161007136600461047e565b61025a565b6100c96100843660046104d5565b5f60208181529381526040808220855292815282812090935282529020546001600160a01b0381169065ffffffffffff600160a01b8204811691600160d01b90041683565b604080516001600160a01b03909416845265ffffffffffff928316602085015291169082015260600160405180910390f35b61006161010936600461051d565b6102f8565b6001600160a01b038481165f9081526020818152604080832093851683529281528282203383529052208054600160a01b900465ffffffffffff164211156101865760405162461bcd60e51b8152602060048201526007602482015266195e1c1a5c995960ca1b604482015260640160405180910390fd5b80546001600160a01b03908116146101d9578054839082905f906101b49084906001600160a01b031661059a565b92506101000a8154816001600160a01b0302191690836001600160a01b031602179055505b6040516323b872dd60e01b81526001600160a01b038681166004830152858116602483015284811660448301528316906323b872dd906064016020604051808303815f875af115801561022e573d5f5f3e3d5ffd5b505050506040513d601f19601f8201168201806040525081019061025291906105bf565b505050505050565b335f818152602081815260408083206001600160a01b038981168086529184528285208982168087529085529483902080549189166001600160d01b03199092168217600160a01b65ffffffffffff8a169081029190911782558451928352948201949094529294909290917fda9fa7c1b00402c17d0161b249b1ab8bbec047c5a52207b9c112deffd817036b910160405180910390a45050505050565b6001600160a01b038086165f8181526020818152604080832089861680855290835281842089871680865293529220805465ffffffffffff808816600160a01b026001600160d01b0319909216968916969096171780825590949193917fc6a377bfc4eb120024a8ac08eef205be16b817020812c73223e81d1bdb9708ec9188918891600160d01b90041687601a61038f836105e5565b91906101000a81548165ffffffffffff021916908365ffffffffffff1602179055506040516103e4939291906001600160a01b0393909316835265ffffffffffff918216602084015216604082015260600190565b60405180910390a4505050505050565b6001600160a01b0381168114610408575f5ffd5b50565b5f5f5f5f6080858703121561041e575f5ffd5b8435610429816103f4565b93506020850135610439816103f4565b92506040850135610449816103f4565b91506060850135610459816103f4565b939692955090935050565b803565ffffffffffff81168114610479575f5ffd5b919050565b5f5f5f5f60808587031215610491575f5ffd5b843561049c816103f4565b935060208501356104ac816103f4565b925060408501356104bc816103f4565b91506104ca60608601610464565b905092959194509250565b5f5f5f606084860312156104e7575f5ffd5b83356104f2816103f4565b92506020840135610502816103f4565b91506040840135610512816103f4565b809150509250925092565b5f5f5f5f5f60a08688031215610531575f5ffd5b853561053c816103f4565b9450602086013561054c816103f4565b9350604086013561055c816103f4565b9250606086013561056c816103f4565b915061057a60808701610464565b90509295509295909350565b634e487b7160e01b5f52601160045260245ffd5b6001600160a01b0382811682821603908111156105b9576105b9610586565b92915050565b5f602082840312156105cf575f5ffd5b815180151581146105de575f5ffd5b9392505050565b5f65ffffffffffff821665ffffffffffff810361060457610604610586565b6001019291505056"
+    },
+    "PermitRouter": {
+      "abi": [
+        {
+          "type": "function",
+          "name": "swapWithPermit",
+          "inputs": [
+            {
+              "name": "permit2",
+              "type": "address",
+              "internalType": "contract MiniPermit2"
+            },
+            {
+              "name": "tokenIn",
+              "type": "address",
+              "internalType": "contract PlainToken"
+            },
+            {
+              "name": "amountIn",
+              "type": "uint160",
+              "internalType": "uint160"
+            },
+            {
+              "name": "tokenOut",
+              "type": "address",
+              "internalType": "contract PlainToken"
+            },
+            {
+              "name": "amountOut",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        }
+      ],
+      "runtime": "0x608060405234801561000f575f5ffd5b5060043610610029575f3560e01c80635bb019f91461002d575b5f5ffd5b61004061003b3660046101dd565b610042565b005b846001600160a01b031663fb1683e13386306001600160a01b034262278d0061006b919061023d565b60405160e087901b6001600160e01b03191681526001600160a01b03958616600482015293851660248501529184166044840152909216606482015265ffffffffffff909116608482015260a4015f604051808303815f87803b1580156100d0575f5ffd5b505af11580156100e2573d5f5f3e3d5ffd5b5050604051631b63c28b60e11b81523360048201523060248201526001600160a01b0386811660448301528781166064830152881692506336c7851691506084015f604051808303815f87803b15801561013a575f5ffd5b505af115801561014c573d5f5f3e3d5ffd5b505060405163a9059cbb60e01b8152336004820152602481018490526001600160a01b038516925063a9059cbb91506044016020604051808303815f875af115801561019a573d5f5f3e3d5ffd5b505050506040513d601f19601f820116820180604052508101906101be9190610262565b505050505050565b6001600160a01b03811681146101da575f5ffd5b50565b5f5f5f5f5f60a086880312156101f1575f5ffd5b85356101fc816101c6565b9450602086013561020c816101c6565b9350604086013561021c816101c6565b9250606086013561022c816101c6565b949793965091946080013592915050565b8082018082111561025c57634e487b7160e01b5f52601160045260245ffd5b92915050565b5f60208284031215610272575f5ffd5b81518015158114610281575f5ffd5b939250505056"
     }
   },
   "compiler": "0.8.28+commit.7893614a"

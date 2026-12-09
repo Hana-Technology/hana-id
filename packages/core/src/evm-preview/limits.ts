@@ -17,14 +17,25 @@ export const isPreviewChain = (chainId: number): boolean => Object.hasOwn(PREVIE
 export const MAX_CALLS_PER_ENDPOINT = 4;
 /** ERC-20 tokens read in one run: Journear's listed tokens for the chain plus those the run's logs nominate. */
 export const MAX_TOKENS = 20;
+/**
+ * Permissions read in one run (D976 phase 3): ERC-20 allowances, Permit2 allowances and collection operators the run's
+ * logs nominate. More than this: "too many", as for tokens.
+ */
+export const MAX_PERMISSIONS = 20;
+/**
+ * Uniswap's Permit2, at the same address on every chain it is on (deployed with a fixed-address deployer). Only its
+ * own `Approval` and `Permit` logs nominate a Permit2 allowance to read; a log of the same shape from any other contract
+ * can't be attributed (the run stays partial). Lowercase.
+ */
+export const PERMIT2_ADDRESS = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 /** The largest answer read from a provider, in bytes. */
 export const MAX_ANSWER_BYTES = 512 * 1024;
 /** The furthest apart the two providers' latest blocks may be (the lower one is used). */
 export const MAX_BLOCK_GAP = 8n;
-/** Gas one balance read may use (a token's `balanceOf`). */
+/** Gas one read may use (a token's `balanceOf`, an `allowance`, `isApprovedForAll`, Permit2's `allowance`). */
 export const READ_GAS = 100_000;
-/** The reader call's gas: its own work plus one read per token. */
-export const readerGas = (tokens: number): bigint => BigInt(100_000 + tokens * (READ_GAS + 10_000));
+/** The reader call's gas: its own work plus one read per query (a balance or a permission). */
+export const readerGas = (queries: number): bigint => BigInt(100_000 + queries * (READ_GAS + 10_000));
 /**
  * Each reader call's sender is funded (a state override) with its own call's gas at the base fee plus this much, in
  * wei: room for a charge the engine doesn't model (an OP Stack chain's L1 data fee, if a provider charges it in a

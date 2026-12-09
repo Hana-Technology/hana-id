@@ -233,7 +233,7 @@ describe('renderApproval: NEAR delegate actions and messages', () => {
     plain(el);
     return el;
   };
-  const factRows = (el: Element) => [...el.querySelectorAll('dl.summary-facts dt')].map((dt) => `${dt.textContent}: ${dt.nextElementSibling?.textContent}`);
+  const factRows = (el: Element) => [...el.querySelectorAll('dl.account-facts dt, dl.summary-facts dt')].map((dt) => `${dt.textContent}: ${dt.nextElementSibling?.textContent}`);
   const aboveFold = (el: Element) => [...el.children].filter((c) => !c.matches('details')).map((c) => c.textContent).join('\n');
   /** D884: the free fee's row, first in the details. */
   const detailsFee = (el: Element) => {
@@ -250,7 +250,7 @@ describe('renderApproval: NEAR delegate actions and messages', () => {
     // D884 review: with the fee row gone, the cost row says only "None of your NEAR." (no tokens move that Journear
     // sees; the amber line says the call can use what the user keeps there). No blue note, nothing about who pays.
     const shown = aboveFold(el);
-    expect([...el.querySelectorAll('.request > dl.facts:not(.summary-facts) dt')].map((dt) => `${dt.textContent}: ${dt.nextElementSibling?.textContent}`)).toEqual(['NEAR leaving your account: None of your NEAR.']);
+    expect([...el.querySelectorAll('.request > dl.facts:not(.summary-facts):not(.account-facts) dt')].map((dt) => `${dt.textContent}: ${dt.nextElementSibling?.textContent}`)).toEqual(['NEAR leaving your account: None of your NEAR.']);
     expect(shown).not.toMatch(/tokens/iu);
     expect(shown).not.toMatch(/fee|sponsor|pays/iu);
     // Never a claim that it costs nothing (as corrected 2026-11-18): a call can use what the user keeps there.

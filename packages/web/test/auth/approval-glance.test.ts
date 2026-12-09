@@ -162,12 +162,19 @@ describe('every fixture (D974): what must stay in view stays there', () => {
       const summary = summarizeApproval(decoded, { address, nowMs: NOW_MS });
       const el = render(decoded, address);
       const kids = [...el.children];
-      expect(kids[0]?.matches('h2.summary-headline')).toBe(true);
+      // The account and the network first, in their own block (the Tech Lead's decision of 2026-12-09, D976), when
+      // there is one to show; then the title.
+      const top = el.querySelector(':scope > dl.account-facts');
+      // (the network from the summary, or NEAR's from the request: a NEAR window always names its network).
+      if (summary.network || decoded.kind === 'near_tx' || decoded.kind === 'near_delegate') expect(top?.querySelector('dt')?.textContent).toBe('Network');
+      if (top) expect(kids[0]).toBe(top);
+      const t = top ? 1 : 0;
+      expect(kids[t]?.matches('h2.summary-headline')).toBe(true);
       // The red box right after the title; the amber one right after the red one (or the title).
       const red = el.querySelector(':scope > .danger-box');
       const amber = el.querySelector(':scope > .warning-box');
-      if (red) expect(kids.indexOf(red)).toBe(1);
-      if (amber) expect(kids.indexOf(amber)).toBe(red ? 2 : 1);
+      if (red) expect(kids.indexOf(red)).toBe(t + 1);
+      if (amber) expect(kids.indexOf(amber)).toBe(t + (red ? 2 : 1));
       // Every warning of the summary is an item of a box, outside the fold.
       for (const w of summary.warnings) {
         const item = el.querySelector(`.${w.level === 'danger' ? 'danger-box' : 'warning-box'} .summary-warning.${w.code.replace(/_/gu, '-')}`);
@@ -207,7 +214,7 @@ describe('every fixture (D974): what must stay in view stays there', () => {
         else expect([m.counterparty.toLowerCase(), shortId(m.counterparty).toLowerCase()], `${movementName(m)} is shown with ${shownWho}`).toContain(shownWho.toLowerCase());
       }
       // The network and a fee the user pays are rows in view; the fold is closed, under its new label.
-      if (summary.network) expect(el.querySelector(':scope > dl.summary-facts')?.textContent).toContain('Network');
+      if (summary.network) expect(el.querySelector(':scope > dl.account-facts')?.textContent).toContain('Network');
       if (summary.fee && !summary.freeFee) expect(el.querySelector(':scope > dl.summary-facts')?.textContent).toContain('Network fee');
       expect(fold(el).open).toBe(false);
       expect(fold(el).querySelector('summary')?.textContent).toBe(DETAILS_LABELS.show);
@@ -295,7 +302,7 @@ describe('the "What changes" card and the fold, by kind (D974)', () => {
 
   it('an unlimited allowance: the red box leads; "You allow", "No limit", the spender whole in the card', () => {
     const el = render(evm({ to: USDC, data: call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n) }), ME);
-    expect(el.children[1]?.matches('.danger-box')).toBe(true);
+    expect(el.children[2]?.matches('.danger-box')).toBe(true);
     expect(el.querySelector('.danger-box .risk-lead')?.textContent).toContain('take all your USDC');
     const move = el.querySelector('section.moves .move')!;
     expect(move.getAttribute('aria-label')).toBe(`You allow no limit on USDC, who can spend it ${shortId(SPENDER)}`);
@@ -339,7 +346,7 @@ describe('the "What changes" card and the fold, by kind (D974)', () => {
 
   it('a NEAR call Journear can’t read, with NEAR attached: "and maybe more" under the red line, to the contract by name', () => {
     const el = render(near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount: '5', extra: 1 }, 30_000_000_000_000n, 10n ** 24n)], 'usdc.testnet'), NEAR_USER);
-    expect(el.children[1]?.matches('.danger-box')).toBe(true);
+    expect(el.children[2]?.matches('.danger-box')).toBe(true);
     expect(el.querySelector('section.moves .move')?.getAttribute('aria-label')).toBe('You send 1 NEAR and maybe more, program usdc.testnet');
     expect(el.querySelector('section.moves dl.move-who dt')?.textContent).toBe('Program');
     expect(el.querySelector('section.moves dl.move-who dd')?.textContent).toBe('usdc.testnet');
@@ -359,8 +366,8 @@ describe('the "What changes" card and the fold, by kind (D974)', () => {
 
   it('a red and an amber box: red right under the title, amber right under it (never above)', () => {
     const el = render(stellar([addSignerOp(), Operation.payment({ destination: OTHER, asset: LOOKALIKE_USDC, amount: '5' })]), USER);
-    expect(el.children[1]?.matches('.danger-box')).toBe(true);
-    expect(el.children[2]?.matches('.warning-box')).toBe(true);
+    expect(el.children[2]?.matches('.danger-box')).toBe(true);
+    expect(el.children[3]?.matches('.warning-box')).toBe(true);
   });
 
   it('a path payment to someone else (the second pass): "You send at most", then "They get", the recipient whole once', () => {
@@ -380,7 +387,7 @@ describe('the "What changes" card and the fold, by kind (D974)', () => {
     expect(row.querySelector('.move-sub')?.textContent).toBe('Item 7');
     expect(row.querySelector('.amt-main')?.textContent).toBe('−1');
     const all = render(evm({ to: KNOWN_EVM, data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), ME);
-    expect(all.children[1]?.matches('.danger-box')).toBe(true);
+    expect(all.children[2]?.matches('.danger-box')).toBe(true);
     expect(all.querySelector('section.moves .move')?.getAttribute('aria-label')).toBe(`You allow all your collectibles, who can take them ${shortId(SPENDER)}`);
     expect(all.querySelector('section.moves .amt-main')?.textContent).toBe(MOVE_TEXT.noLimit);
     expect(all.querySelector('section.moves .amt small')?.textContent).toBe(MOVE_TEXT.noLimitItemsSub);
@@ -458,10 +465,14 @@ describe('the "What changes" card and the fold, by kind (D974)', () => {
     expect(one.querySelector('section.moves .move')?.getAttribute('aria-label')).toMatch(/^You send 1 unit of an unlisted token, to /u);
   });
 
-  it('the account row among the facts, when the page gives it', () => {
+  it('the account row and the network first, in their own block before the title (the Tech Lead’s decision of 2026-12-09, D976); the fee among the facts after the lines', () => {
     const d = dom(document);
     const el = renderApproval(d, evm({ value: '0x1' }), 'Partner App', { envNetwork: 'testnet', testApp: false, address: ME, accountFact: [d.h('span', {}, 'mine')] });
+    const top = el.firstElementChild!;
+    expect(top.matches('dl.jp-kv.facts.account-facts')).toBe(true);
+    expect([...top.querySelectorAll('dt')].map((x) => `${x.textContent}: ${x.nextElementSibling?.textContent}`)).toEqual(['Your account: mine', 'Network: Base Sepolia (test network)']);
+    expect(top.nextElementSibling?.matches('h2.summary-headline')).toBe(true);
     const facts = el.querySelector(':scope > dl.summary-facts')!;
-    expect([...facts.querySelectorAll('dt')].map((x) => x.textContent)).toEqual(['Your account', 'Network', 'Network fee']);
+    expect([...facts.querySelectorAll('dt')].map((x) => x.textContent)).toEqual(['Network fee']);
   });
 });

@@ -388,10 +388,10 @@ describe('EIP-712 typed data', () => {
 
   it('Permit2 PermitSingle: a pinned token’s amount, or no limit at uint160’s max', () => {
     const s = typed(permitSingle('2500000'));
-    expect(headline(s)).toBe(`${APP} wants you to let someone else spend your tokens through Permit2`);
-    expect(text(s.warnings[0]!.text)).toBe(`${SPENDER} (not checked by Journear) can take up to 2.5 USDC from your account through Permit2, until they’ve used it all or you cancel it elsewhere.`);
+    expect(headline(s)).toBe(`${APP} wants you to let someone else spend your tokens through a shared permission service (Permit2)`);
+    expect(text(s.warnings[0]!.text)).toBe(`${SPENDER} (not checked by Journear) can take up to 2.5 USDC from your account through a shared permission service (Permit2), until they’ve used it all or you cancel it elsewhere.`);
     const max = typed(permitSingle((2n ** 160n - 1n).toString()));
-    expect(text(max.warnings[0]!.text)).toContain(`No limit. ${SPENDER} (not checked by Journear) could take all your USDC through Permit2, now or later.`);
+    expect(text(max.warnings[0]!.text)).toContain(`No limit. ${SPENDER} (not checked by Journear) could take all your USDC through a shared permission service (Permit2), now or later.`);
   });
 
   it('Permit2 PermitTransferFrom: a one-time transfer permission', () => {
@@ -414,7 +414,7 @@ describe('EIP-712 typed data', () => {
       message: { permitted: { token: TOKEN_EVM, amount: '9' }, spender: SPENDER, nonce: '1', deadline: '1' },
     });
     expect(codes(s)).toEqual(['spend_permission']);
-    expect(text(s.warnings[0]!.text)).toContain('through Permit2, once');
+    expect(text(s.warnings[0]!.text)).toContain('through a shared permission service (Permit2), once');
   });
 
   it('typed data that calls itself Permit2 for another contract: red, and not explained', () => {
@@ -968,7 +968,7 @@ describe('review: EVM and typed data (M1, L2, I1)', () => {
     });
     expect(s.explainable).toBe(false);
     expect(codes(s)).toEqual(['cannot_explain', 'spend_permission']);
-    expect(text(s.warnings[1]!.text)).toContain(`9,000 units of your tokens from ${TOKEN_EVM} (an unlisted token) through Permit2, once`);
+    expect(text(s.warnings[1]!.text)).toContain(`9,000 units of your tokens from ${TOKEN_EVM} (an unlisted token) through a shared permission service (Permit2), once`);
   });
 });
 

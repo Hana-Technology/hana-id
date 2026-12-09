@@ -80,17 +80,20 @@ describe('the amount first (amountHeadline)', () => {
   it('D974: where the request moves something exactly, the “What changes” card is right under the title instead, and the rows still show the same value', () => {
     const el = renderApproval(dom(document), evm(), 'Partner App');
     expect(el.classList.contains('jp-confirm')).toBe(true);
-    expect(el.children[0]?.tagName).toBe('H2');
-    expect(el.children[0]?.className).toBe('summary-headline');
+    // The network first, in its own block (the Tech Lead's decision of 2026-12-09, D976), then the title.
+    expect(el.children[0]?.matches('dl.jp-kv.account-facts')).toBe(true);
+    expect(el.children[1]?.tagName).toBe('H2');
+    expect(el.children[1]?.className).toBe('summary-headline');
     // D974: the "What changes" card right under it, with the amount and the recipient whole (its one row, D859).
-    expect(el.children[1]?.className).toBe('moves');
+    expect(el.children[2]?.className).toBe('moves');
     expect(el.querySelector('section.moves .move [class~="amt-main"]')?.textContent).toBe('−1');
     expect(el.querySelector('section.moves .move .name')?.textContent).toBe('ETH');
     expect(el.querySelector('section.moves .move')?.getAttribute('aria-label')).toMatch(/^You send 1 ETH, to 0x/u);
     expect(el.querySelectorAll('dl.id-rows').length).toBe(1);
     expect(el.querySelector('section.moves dl.id-rows dt')?.textContent).toBe('To');
     expect(el.querySelector('.headline')).toBeNull();
-    expect(el.querySelector('dl.jp-kv.summary-facts')?.textContent).toBe('NetworkSepolia (test network)Network feeLess than 0.000001 ETH');
+    expect(el.querySelector('dl.jp-kv.account-facts')?.textContent).toBe('NetworkSepolia (test network)');
+    expect(el.querySelector('dl.jp-kv.summary-facts')?.textContent).toBe('Network feeLess than 0.000001 ETH');
     expect(el.querySelector('details.request-details dl.jp-kv')?.textContent).toContain('1 (1000000000000000000 wei)');
     expect(renderApproval(dom(document), evm({ data: '0xa9059cbb' + '00'.repeat(64) }), 'Partner App').querySelector('.headline')).toBeNull();
   });

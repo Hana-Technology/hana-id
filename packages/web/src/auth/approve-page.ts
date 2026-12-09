@@ -798,7 +798,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
             source: sourceFor,
             now,
             onAdded: () => {
-              // The slot gained something to read: a click carried across the change never approves.
+              // The slot gained something to read, or its "See all" moved the page: a click carried across the change never
+              // approves.
               if (stopped || current?.msg.id !== msg.id || preview !== forThis) return;
               guard.rendered();
               quietly(() => hint.rendered(primary !== null));

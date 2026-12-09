@@ -1,0 +1,32 @@
+[package]
+name = "webauthn-probe"
+description = "Test-only: hana-signer's passkey verifier (webauthn.rs, the same source file) behind plain methods, so the sandbox tests can run it on the real host functions and measure its gas. Never deploy outside a sandbox."
+version = "0.1.0"
+edition = "2021"
+license = "BUSL-1.1"
+rust-version = "1.95"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# The versions hana-signer builds with: the measurements are of the same code under the same compiler and SDK.
+[dependencies]
+near-sdk = "=5.30.2"
+serde = { version = "1", features = ["derive"] }
+borsh = { version = "1.3.1", features = ["unstable__schema"] }
+schemars = "0.8.16"
+base64 = "0.22"
+num-bigint = { version = "0.4", default-features = false, features = ["std"] }
+
+# hana-signer's release profile, so the gas measured is the gas of the code as hana-signer compiles it.
+[profile.release]
+codegen-units = 1
+opt-level = "z"
+lto = true
+debug = false
+panic = "abort"
+overflow-checks = true
+
+# Standalone crate (not part of any parent workspace).
+[workspace]

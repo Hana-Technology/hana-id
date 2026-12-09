@@ -29,6 +29,7 @@ type State = { head: string; tree: string; clean: boolean; dir: string };
 type Mode = 'quick' | 'default' | 'full';
 interface VerifyModule {
   VERIFY_FILES: string[];
+  PASSKEY_DIFF: { cases: number; seed: number; file: string; crate: string; rustTest: string };
   DOCS_PACKAGES: string[];
   workspaceGlobs(yaml: string): string[];
   workspacePackages(root?: string): Pkg[];
@@ -428,11 +429,29 @@ describe('the plan', () => {
 
   it('--full: every package and job whatever changed, Playwright on all three browsers', () => {
     const p = plan('full', ['docs/operations.md']);
-    expect(ran(p)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'reviewed-near', 'sandbox-build', 'evm', 'audit', 'unit-api', 'unit', 'docs', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest', 'anvil', 'anvil-preview', 'pack', 'e2e', 'e2e-firefox', 'e2e-webkit']);
+    expect(ran(p)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'reviewed-near', 'passkey-diff', 'sandbox-build', 'evm', 'audit', 'unit-api', 'unit', 'docs', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest', 'anvil', 'anvil-preview', 'pack', 'e2e', 'e2e-firefox', 'e2e-webkit']);
     expect(p.selection.all).toBe(true);
     // D885: the reviewed NEAR rebuild, in the contract lane after its builds, only in --full.
     expect(step(p, 'reviewed-near').run.map(line)).toEqual(['pnpm --filter @hana-id/scripts run reviewed-near-rebuild']);
     expect(step(plan('default', ['contracts/hana-stamps/src/lib.rs']), 'reviewed-near').skip).toBe('only in --full');
+    // D1000: the passkey verifier's longer differential run, in the contract lane after its builds, only in --full.
+    // The generator writes the file the Rust test reads; the Rust test is named in full and still exists (a renamed
+    // test would make `cargo test <name> -- --exact` pass having run nothing).
+    const diff = step(p, 'passkey-diff');
+    expect(diff.run.map(line)).toEqual([
+      'pnpm --filter @hana-id/core exec vitest run test/passkey-diff.test.ts',
+      `cargo test --locked ${V.PASSKEY_DIFF.rustTest} -- --exact`,
+    ]);
+    expect(diff.run.map((c) => c.cwd)).toEqual(['.', 'contracts/hana-signer']);
+    expect(diff.run[0]!.env).toEqual({ PASSKEY_DIFF_OUT: V.PASSKEY_DIFF.file, PASSKEY_DIFF_CASES: '40000', PASSKEY_DIFF_SEED: '1' });
+    expect(diff.run[1]!.env).toEqual({ PASSKEY_DIFF_CORPUS: V.PASSKEY_DIFF.file });
+    expect(V.PASSKEY_DIFF.file).toBe(join(repoRoot, 'contracts', 'hana-signer', 'target', 'passkey-diff-long.json'));
+    const rust = readFileSync(join(repoRoot, 'contracts', 'hana-signer', 'src', 'tests', 'webauthn', 'differential.rs'), 'utf8');
+    expect(V.PASSKEY_DIFF.rustTest).toBe(`tests::webauthn::differential::${/\nfn (the_contract_and_the_typescript_verifier_agree\w+)\(\)/u.exec(rust)![1]}`);
+    expect(rust).toContain('std::env::var("PASSKEY_DIFF_CORPUS")');
+    const generator = readFileSync(join(repoRoot, 'packages', 'core', 'test', 'passkey-diff.test.ts'), 'utf8');
+    for (const name of ['PASSKEY_DIFF_OUT', 'PASSKEY_DIFF_CASES', 'PASSKEY_DIFF_SEED']) expect(generator, name).toContain(`process.env.${name}`);
+    expect(step(plan('default', ['contracts/hana-signer/src/webauthn.rs']), 'passkey-diff').skip).toBe('only in --full');
     expect(step(p, 'typecheck').run.map(line)).toEqual(['pnpm -r --workspace-concurrency=4 --reporter=append-only typecheck']);
     // A stack per browser (D942): every browser still runs, each on its own ports, LANE_STRIDE apart.
     expect(['e2e', 'e2e-firefox', 'e2e-webkit'].map((id) => [step(p, id).title, ...step(p, id).run.map((c) => `${c.env.HANA_E2E_PORT_BASE} ${line(c)}`)])).toEqual([
@@ -450,11 +469,11 @@ describe('the plan', () => {
   it('cheapest first: lockfile; gitleaks + typecheck + the builds; unit + docs; sandbox lanes beside pack; then a stack per browser (D423, D942)', () => {
     const p = plan('full', null);
     expect(Object.fromEntries(p.steps.map((s) => [s.id, s.phase]))).toEqual({
-      install: 0, secrets: 1, typecheck: 1, contract: 1, 'reviewed-near': 1, 'sandbox-build': 1, evm: 1, audit: 1, 'unit-api': 2, unit: 2, docs: 2,
+      install: 0, secrets: 1, typecheck: 1, contract: 1, 'reviewed-near': 1, 'passkey-diff': 1, 'sandbox-build': 1, evm: 1, audit: 1, 'unit-api': 2, unit: 2, docs: 2,
       'sandbox-e2e': 3, 'sandbox-governance': 3, sandbox: 3, 'sandbox-rest': 3, anvil: 3, 'anvil-preview': 3, pack: 3, e2e: 3, 'e2e-firefox': 3, 'e2e-webkit': 3,
     });
     const laneIds = (ph: number) => V.lanes(p.steps, ph).map(([lane, steps]) => [lane, steps.map((s) => s.id)]);
-    expect(laneIds(1)).toEqual([['secrets', ['secrets']], ['typecheck', ['typecheck']], ['contract', ['contract', 'reviewed-near']], ['sandbox-build', ['sandbox-build']], ['evm', ['evm']], ['audit', ['audit']]]);
+    expect(laneIds(1)).toEqual([['secrets', ['secrets']], ['typecheck', ['typecheck']], ['contract', ['contract', 'reviewed-near', 'passkey-diff']], ['sandbox-build', ['sandbox-build']], ['evm', ['evm']], ['audit', ['audit']]]);
     // The sandbox suite's lanes, the anvil lane, the pack check and a stack per browser, side by side; each browser
     // after the pack check (it rewrites @hana-id/web's generated envs and dist/ while a stack's build bundles them).
     expect(laneIds(3)).toEqual([
@@ -489,7 +508,7 @@ describe('the plan', () => {
     // The API's tests read the stamps wasm the stamps tests build: one after the other in a lane.
     expect(step(p, 'sandbox').run.map(line)).toEqual([`cargo test --locked --no-fail-fast --test stamps ${T}`, 'pnpm --filter @hana-id/api run test:sandbox']);
     expect(step(p, 'sandbox').run[1]!.env).toEqual({ HANA_SANDBOX_REQUIRED: '1', HANA_TEST_RETRY: '1' });
-    expect(step(p, 'sandbox-rest').run.map(line)).toEqual([`cargo test --locked --no-fail-fast --lib --bins --test email --test fingerprints --test guestbook --test layouts ${T}`, 'cargo test --locked --doc']);
+    expect(step(p, 'sandbox-rest').run.map(line)).toEqual([`cargo test --locked --no-fail-fast --lib --bins --test email --test fingerprints --test guestbook --test layouts --test webauthn ${T}`, 'cargo test --locked --doc']);
     for (const id of ['sandbox-build', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest']) expect(step(p, id).run[0]!.cwd).toBe('contracts/integration-tests');
   });
 
@@ -1231,6 +1250,7 @@ describe('one retry for a failing test (D985)', () => {
       typecheck: [null],
       contract: [null, null, null, null, null, null],
       'reviewed-near': [null],
+      'passkey-diff': [null, null],
       'sandbox-build': [null],
       evm: [null, null, null],
       audit: [null],

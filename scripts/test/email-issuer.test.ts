@@ -27,12 +27,17 @@ let text: string;
 let name: string;
 
 const manifest = (): Manifest => manifestSchema.parse(JSON.parse(text));
+// Real keys from newRsa, made once for the file and handed out in turn (an init takes two, and never gets the same key
+// twice). A 2048-bit RSA key takes 10 to 280 ms on an idle machine (its search for primes varies), and two in every
+// test put "show prints public values only" past vitest's 5 s at load averages of 30 to 180 (2026-12-09).
+const RSA_KEYS = Array.from({ length: 4 }, () => newRsa());
+let rsaTurn = 0;
 const deps = (): EmailIssuerDeps => ({
   putSecret: (m, n, value) => {
     expect(m.name).toBe(name);
     puts.push({ name: n, value });
   },
-  newRsa,
+  newRsa: () => RSA_KEYS[rsaTurn++ % RSA_KEYS.length]!,
   randomBytes: (n) => new Uint8Array(Buffer.from(Array.from({ length: n }, () => Math.floor(Math.random() * 256)))),
   log: (line) => out.push(line),
   secretsRoot: root,

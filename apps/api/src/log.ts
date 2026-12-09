@@ -39,6 +39,8 @@ export interface LogFields {
   records?: number;
   /** Consents deleted by the same run (vault/consent-store.ts `pruneConsents`). */
   prunedConsents?: number;
+  /** vault_maintenance: records of explicit revokes deleted (D996). */
+  prunedRevoked?: number;
   rewrapped?: number;
   unreadable?: number;
   unknownKek?: number;

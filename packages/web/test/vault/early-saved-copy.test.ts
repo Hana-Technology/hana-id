@@ -16,10 +16,24 @@ import type { RelayPayload } from '@hana-id/core';
 import { FINGERPRINT_CHAINS, type FingerprintChain, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { EARLY_MARKS } from '../../src/vault/early-signin.ts';
-import { DERIVATION_VERSION, type RecordV1, type SavedLinesRecord, openRecordStore, recordKey, rootPinKey, savedLinesKey, savedLinesPrefix } from '../../src/vault/record.ts';
+import {
+  ASK_AGAIN_MAX_AGE_MS,
+  type AskAgainRecord,
+  DERIVATION_VERSION,
+  type RecordStore,
+  type RecordV1,
+  type SavedLinesRecord,
+  askAgainKey,
+  openRecordStore,
+  parseAskAgain,
+  recordKey,
+  rootPinKey,
+  savedLinesKey,
+  savedLinesPrefix,
+} from '../../src/vault/record.ts';
 import { SAVED_COPY_MAX_AGE_MS, SAVED_COPY_MAX_IDENTITIES, type SavedCopyBinding, openSavedCopy, parseSavedLines, sealSavedCopy } from '../../src/vault/saved-lines.ts';
 import { CARD_TEXT } from '../../src/vault/signin-card.ts';
-import { RECORD_GONE_EXPIRY_MARGIN_MS, SIGNED_OUT_ASK_COUNTER } from '../../src/vault/vault.ts';
+import { ASK_AGAIN_CLOCK_LEEWAY_MS, RECORD_GONE_EXPIRY_MARGIN_MS, SIGNED_OUT_ASK_COUNTER, type VaultOptions } from '../../src/vault/vault.ts';
 import { APP_ID, Browser, EMAIL_ENV, type EmailIssuer, type Google, HOUR, type LoginRun, PARTNER, RPC_FALLBACK, SCOPE, SUB, type Tab, type TabOptions, apiError, emailIssuer, enableEmail, google, makeConfig, mpcAnswer, persisted, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
 
 let g: Google;
@@ -105,16 +119,18 @@ interface Run {
   works: Promise<unknown>[];
 }
 
-async function tab(b: Browser, o: Pick<TabOptions, 'config' | 'sdk'> = {}): Promise<Run> {
+async function tab(b: Browser, o: Pick<TabOptions, 'config' | 'sdk'> & { more?: Partial<VaultOptions> } = {}): Promise<Run> {
   const saved: string[] = [];
   const marks: string[] = [];
   const works: Promise<unknown>[] = [];
+  const { more, ...rest } = o;
   const t = await readyTab(b, {
     googleJwk: g.jwk,
     env: ENV2,
     sdk: SDK,
-    ...o,
+    ...rest,
     options: {
+      ...more,
       popupWatch: { pollMs: 5, graceMs: 20 },
       earlyObserver: {
         onSavedLines: (l) => void saved.push(`lines:${l.map((x) => x.chain).join(',')}`),
@@ -209,6 +225,7 @@ const bindingOf = (r: { provider: string; sub: string }, over: Partial<SavedCopy
 const keyOf = (r: { provider: string; sub: string }, app = APP_ID) => savedLinesKey(ENV2.signer, app, SCOPE, identityKeyHex(SCOPE, r.provider, r.sub));
 const MINE = savedLinesPrefix(ENV2.signer, APP_ID, SCOPE);
 const store = (b: Browser) => openRecordStore(b.idb);
+const toHexOf = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
 const savedKeys = async (b: Browser, prefix = 'own|') => (await (await store(b)).list(prefix)).map((e) => e.key).sort();
 /** The stored copy of `r`, opened as the vault would open it for that identity (null: none, or it doesn't open). */
 const copyOf = async (b: Browser, r = G) => openSavedCopy(r.sub, bindingOf(r), await (await store(b)).get(keyOf(r)), b.timers.now);
@@ -835,42 +852,48 @@ describe('never retried (D992): what forgets the copies, and what keeps them', {
 // out this device" from Passport Home. Before its record is discarded the API is asked once (a signed revoke with a
 // counter no share can be at: it changes nothing and the refusal names the share's state), and the copies go only on
 // the exact answer `410 share_revoked`.
+const RECORD_ID = recordKey(ENV2.signer, APP_ID, SCOPE, 0);
+const ASK_KEY = askAgainKey(RECORD_ID);
+const asks = (b: Browser) => b.backend.calls.filter((c) => c.path === '/v1/vault/revoke');
+const askCounters = (b: Browser) => asks(b).map((c) => (c.body as { counter: number }).counter);
+/** The "ask again" entry in this browser's store (D996), parsed; null when there is none. */
+const askEntry = async (b: Browser): Promise<AskAgainRecord | null> => parseAskAgain(await (await store(b)).get(ASK_KEY));
+/**
+ * Two identities signed in; the session's end passes (for the API too). The stay-signed-in record is then put back
+ * as it was: what a browser that was shut before the end leaves behind for its next start. `asked: false`: and the
+ * tab that was open asked nothing (no "ask again" entry is left by it), as a browser that was shut would not have.
+ */
+async function ranOutUnseen(o: { empty?: true; asked?: false } = {}) {
+  const { b } = world();
+  const r = await tab(b);
+  await signIn(r, SUB2);
+  await signIn(r);
+  await r.t.waitUntil(() => [...b.backend.shares.values()].some((x) => !x.revoked), 'the share made');
+  await idle(r);
+  const s = await store(b);
+  const other = savedLinesKey(ENV2.signer, 'app_other', SCOPE, identityKeyHex(SCOPE, 'google', SUB));
+  await s.put(other, (await sealSavedCopy(SUB, bindingOf(G, { appId: 'app_other' }), { path: PATH, addresses: OWN }, b.timers.now)) as SavedLinesRecord);
+  const record = (await s.get(RECORD_ID)) as RecordV1;
+  expect(record.expiresAtMs).toBeGreaterThan(b.timers.now);
+  b.timers.advance(13 * HOUR);
+  await r.t.waitEvent('sessionExpired');
+  await idle(r);
+  expect(await s.get(RECORD_ID)).toBeUndefined();
+  await s.put(RECORD_ID, record);
+  if (o.asked === false) await s.delete(ASK_KEY);
+  if (o.empty) await s.deleteAll(MINE);
+  return { b, other, record, before: asks(b).length, live: [...b.backend.shares.values()].find((x) => !x.revoked)! };
+}
+/** The next page load (its config's server time is the API's now): logged out, and every piece of its background work done. */
+const laterTab = (b: Browser, more?: Partial<VaultOptions>) => tab(b, { config: makeConfig({ serverTimeMs: b.timers.now }), ...(more ? { more } : {}) });
+async function nextLoad(b: Browser, more?: Partial<VaultOptions>): Promise<Run> {
+  const next = await laterTab(b, more);
+  expect(((await next.t.ready()) as { status: string }).status).toBe('logged_out');
+  await idle(next);
+  return next;
+}
+
 describe('never retried (D992): a session that ran out asks once whether its device was signed out', { retry: 0 }, () => {
-  const asks = (b: Browser) => b.backend.calls.filter((c) => c.path === '/v1/vault/revoke');
-  const askCounters = (b: Browser) => asks(b).map((c) => (c.body as { counter: number }).counter);
-  /**
-   * Two identities signed in; the session's end passes (for the API too). The stay-signed-in record is then put back
-   * as it was: what a browser that was shut before the end leaves behind for its next start.
-   */
-  async function ranOutUnseen(o: { empty?: true } = {}) {
-    const { b } = world();
-    const r = await tab(b);
-    await signIn(r, SUB2);
-    await signIn(r);
-    await r.t.waitUntil(() => [...b.backend.shares.values()].some((x) => !x.revoked), 'the share made');
-    await idle(r);
-    const s = await store(b);
-    const other = savedLinesKey(ENV2.signer, 'app_other', SCOPE, identityKeyHex(SCOPE, 'google', SUB));
-    await s.put(other, (await sealSavedCopy(SUB, bindingOf(G, { appId: 'app_other' }), { path: PATH, addresses: OWN }, b.timers.now)) as SavedLinesRecord);
-    const id = recordKey(ENV2.signer, APP_ID, SCOPE, 0);
-    const record = (await s.get(id)) as RecordV1;
-    expect(record.expiresAtMs).toBeGreaterThan(b.timers.now);
-    b.timers.advance(13 * HOUR);
-    await r.t.waitEvent('sessionExpired');
-    await idle(r);
-    expect(await s.get(id)).toBeUndefined();
-    await s.put(id, record);
-    if (o.empty) await s.deleteAll(MINE);
-    return { b, other, before: asks(b).length, live: [...b.backend.shares.values()].find((x) => !x.revoked)! };
-  }
-  /** The next page load (its config's server time is the API's now): logged out, and every piece of its background work done. */
-  const laterTab = (b: Browser) => tab(b, { config: makeConfig({ serverTimeMs: b.timers.now }) });
-  async function nextLoad(b: Browser): Promise<Run> {
-    const next = await laterTab(b);
-    expect(((await next.t.ready()) as { status: string }).status).toBe('logged_out');
-    await idle(next);
-    return next;
-  }
 
   it('signed out from Passport Home, then the session ran out unseen: the next load forgets this app’s copies (and only this app’s); nothing was unlocked', async () => {
     expect(SIGNED_OUT_ASK_COUNTER).toBe(Number.MAX_SAFE_INTEGER);
@@ -918,7 +941,7 @@ describe('never retried (D992): a session that ran out asks once whether its dev
     expect(await savedKeys(b, MINE)).toEqual([keyOf(G), keyOf(G2)].sort());
   });
 
-  it('no answer keeps them: the API is down, the network fails, an answer that is not the exact one; asked once, never again', async () => {
+  it('no answer keeps them: the API is down, the network fails, an answer that is not the exact one; asked once in that page load', async () => {
     for (const answer of [
       () => Promise.resolve(apiError(503, 'config_unavailable')),
       () => Promise.reject(new TypeError('network')),
@@ -933,10 +956,11 @@ describe('never retried (D992): a session that ran out asks once whether its dev
       const next = await nextLoad(b);
       expect(asks(b).length).toBe(before + 1);
       expect(await savedKeys(b, MINE)).toEqual([keyOf(G), keyOf(G2)].sort());
-      // The record is gone either way, and nothing asks again later.
+      // The record is gone either way, and nothing asks again in this page (a later page load does: D996, below).
       b.timers.advance(HOUR);
       await idle(next);
       expect(asks(b).length).toBe(before + 1);
+      expect(await (await store(b)).get(RECORD_ID)).toBeUndefined();
     }
   });
 
@@ -946,13 +970,15 @@ describe('never retried (D992): a session that ran out asks once whether its dev
     await nextLoad(none.b);
     expect(asks(none.b).length).toBe(none.before);
     expect(await savedKeys(none.b)).toEqual([none.other]);
-    // A record that is not this app's own (another derivation): discarded as before, no question.
-    const odd = await ranOutUnseen();
+    // A record that is not this app's own (another derivation): discarded as before, no question, and nothing kept
+    // to ask with later.
+    const odd = await ranOutUnseen({ asked: false });
     const s = await store(odd.b);
     const id = recordKey(ENV2.signer, APP_ID, SCOPE, 0);
     await s.put(id, { ...((await s.get(id)) as RecordV1), derivationVersion: 99 });
     await nextLoad(odd.b);
     expect(asks(odd.b).length).toBe(odd.before);
+    expect(await s.get(ASK_KEY)).toBeUndefined();
     expect(await savedKeys(odd.b, MINE)).toEqual([keyOf(G), keyOf(G2)].sort());
   });
 
@@ -999,6 +1025,400 @@ describe('never retried (D992): a session that ran out asks once whether its dev
     await idle(next);
     expect(asks(b).length).toBe(before + 1);
     expect(await savedKeys(b, MINE)).toContain(keyOf(G));
+    // The answer was final all the same: nothing is left to ask with (D996).
+    expect(await (await store(b)).get(ASK_KEY)).toBeUndefined();
+  });
+});
+
+// D996: the record that is discarded when a session ran out alone held the key that signs the question, so a question
+// without a final answer could never be put again. What the question needs is kept in an "ask again" entry, written
+// before the record goes, and the question is put again at each later page load until the answer is final (revoked,
+// or unknown), this browser holds no copy of the app, or the entry is 90 days old.
+describe('never retried (D996): the question is asked again until its answer is final', { retry: 0 }, () => {
+  const down = () => Promise.resolve(apiError(503, 'config_unavailable'));
+  const both = [keyOf(G), keyOf(G2)].sort();
+  /** A store that notes each write and delete of the record and the entry, in the order they were done (each when it completed). */
+  function watched(b: Browser, log: string[], o: { failEntry?: true } = {}): Partial<VaultOptions> {
+    const name = (key: string) => (key === RECORD_ID ? 'record' : key === ASK_KEY ? 'entry' : null);
+    return {
+      openStore: async (): Promise<RecordStore> => {
+        const real = await openRecordStore(b.idb);
+        return {
+          ...real,
+          put: async (key, value) => {
+            if (o.failEntry && key === ASK_KEY) {
+              log.push('put entry');
+              throw new Error('quota');
+            }
+            await real.put(key, value);
+            if (name(key)) log.push(`put ${name(key)}`);
+          },
+          delete: async (key) => {
+            await real.delete(key);
+            if (name(key)) log.push(`delete ${name(key)}`);
+          },
+          deleteIf: async (key, match) => {
+            const done = await real.deleteIf(key, match);
+            if (done && name(key)) log.push(`delete ${name(key)}`);
+            return done;
+          },
+        };
+      },
+    };
+  }
+
+  it('the entry is written before the record goes, and holds only what the question needs: the non-extractable key pair, the share id, the page, the time', async () => {
+    expect(ASK_AGAIN_MAX_AGE_MS).toBe(SAVED_COPY_MAX_AGE_MS);
+    const { b, record, before } = await ranOutUnseen({ asked: false });
+    // The question is never answered.
+    b.backend.overrides.set('/v1/vault/revoke', () => new Promise<Response>(() => undefined));
+    const log: string[] = [];
+    const next = await laterTab(b, watched(b, log));
+    expect(((await next.t.ready()) as { status: string }).status).toBe('logged_out');
+    await next.t.waitUntil(() => asks(b).length === before + 1, 'the question sent');
+    expect(log).toEqual(['put entry', 'delete record']);
+    const s = await store(b);
+    expect(await s.get(RECORD_ID)).toBeUndefined();
+    const raw = (await s.get(ASK_KEY)) as Record<string, unknown>;
+    expect(Object.keys(raw).sort()).toEqual(['parentOrigin', 'sessionKeyPair', 'shareId', 'sinceMs', 't', 'v']);
+    const entry = (await askEntry(b))!;
+    expect(entry).toMatchObject({ v: 1, t: 'ask-again', parentOrigin: PARTNER, sinceMs: Math.floor(b.timers.now) });
+    expect([...entry.shareId]).toEqual([...record.shareId]);
+    expect(entry.sessionKeyPair.privateKey.extractable).toBe(false);
+    expect(entry.sessionKeyPair.privateKey.usages).toEqual(['sign']);
+    await expect(crypto.subtle.exportKey('pkcs8', entry.sessionKeyPair.privateKey)).rejects.toThrow();
+    // The key pair is the session's own (its public half is the record's session key); nothing else of the record.
+    expect([...new Uint8Array(await crypto.subtle.exportKey('raw', entry.sessionKeyPair.publicKey))]).toEqual([...record.sessionPk]);
+    for (const part of [PATH, SUB, OWN.evm, OWN.stellar, OWN.near, ...shorts(OWN)]) expect(JSON.stringify({ ...raw, shareId: [...entry.shareId] })).not.toContain(part);
+  });
+
+  for (const [what, answer] of [
+    ['the API down', down],
+    ['the network failing', () => Promise.reject(new TypeError('network'))],
+    ['limited', () => Promise.resolve(apiError(429, 'rate_limited'))],
+    ['an answer that names no state', () => Promise.resolve(apiError(401, 'invalid_signature'))],
+  ] as const) {
+    it(`no answer at first (${what}): the entry stays, the next load asks again, and "revoked" then forgets this app’s copies and the entry`, async () => {
+      const { b, other, before, live } = await ranOutUnseen({ asked: false });
+      live.revoked = true;
+      b.backend.overrides.set('/v1/vault/revoke', answer);
+      await nextLoad(b);
+      expect(askCounters(b).slice(before)).toEqual([SIGNED_OUT_ASK_COUNTER]);
+      expect(await savedKeys(b, MINE)).toEqual(both);
+      expect(await askEntry(b)).not.toBeNull();
+      expect(await (await store(b)).get(RECORD_ID)).toBeUndefined();
+      // Still no answer at the next load: asked again, once, and kept.
+      await nextLoad(b);
+      expect(askCounters(b).slice(before)).toEqual([SIGNED_OUT_ASK_COUNTER, SIGNED_OUT_ASK_COUNTER]);
+      expect(await askEntry(b)).not.toBeNull();
+      // The API answers, a day later, after its cron has pruned the share's row: revoked, from its record (D996).
+      b.backend.overrides.delete('/v1/vault/revoke');
+      b.timers.advance(24 * HOUR);
+      b.backend.pruneShare(live);
+      await nextLoad(b);
+      expect(asks(b).length).toBe(before + 3);
+      expect(await savedKeys(b)).toEqual([other]);
+      expect(await (await store(b)).get(ASK_KEY)).toBeUndefined();
+      // Nothing is left to ask with: the load after that asks nothing.
+      await nextLoad(b);
+      expect(asks(b).length).toBe(before + 3);
+      expect(b.backend.calls.filter((c) => c.path === '/v1/vault/unlock').length).toBe(0);
+    });
+  }
+
+  it('"unknown" is final (the row pruned, never revoked): the copies stay, the entry goes, nothing asks again', async () => {
+    const { b, before, live } = await ranOutUnseen({ asked: false });
+    b.backend.overrides.set('/v1/vault/revoke', down);
+    await nextLoad(b);
+    expect(await askEntry(b)).not.toBeNull();
+    b.backend.overrides.delete('/v1/vault/revoke');
+    b.backend.pruneShare(live);
+    await nextLoad(b);
+    expect(asks(b).length).toBe(before + 2);
+    expect(await savedKeys(b, MINE)).toEqual(both);
+    expect(await (await store(b)).get(ASK_KEY)).toBeUndefined();
+    await nextLoad(b);
+    expect(asks(b).length).toBe(before + 2);
+  });
+
+  it('"expired" and "still live" are not final (the row is there and can still be revoked): asked again at the next load; revoked then forgets', async () => {
+    for (const answer of [() => Promise.resolve(apiError(410, 'share_expired')), () => Promise.resolve(apiError(409, 'bad_counter', { expected: 2 })), () => Promise.resolve(apiError(410, 'session_ended', { reason: 'share_expired' }))]) {
+      const { b, before, live } = await ranOutUnseen({ asked: false });
+      b.backend.overrides.set('/v1/vault/revoke', answer);
+      await nextLoad(b);
+      await nextLoad(b);
+      expect(asks(b).length).toBe(before + 2);
+      expect(await askEntry(b)).not.toBeNull();
+      expect(await savedKeys(b, MINE)).toEqual(both);
+      // Every device of the account is signed out (a change of its sign-in methods) before the row is pruned.
+      b.backend.overrides.delete('/v1/vault/revoke');
+      live.revoked = true;
+      await nextLoad(b);
+      expect(asks(b).length).toBe(before + 3);
+      expect(await savedKeys(b, MINE)).toEqual([]);
+      expect(await (await store(b)).get(ASK_KEY)).toBeUndefined();
+    }
+  });
+
+  // The page was open when the session ran out. `asleep`: the key had left memory at the idle limit, so the session
+  // ended as a dormant one (its own route); otherwise the app's idle limit is as long as its session, and the key
+  // was in memory to the end.
+  for (const asleep of [true, false]) {
+    it(`the page was open when the session ran out (${asleep ? 'its key out of memory' : 'its key in memory'}) and got no answer: the entry is written there, before the record goes, and a later load asks`, async () => {
+      const { b } = world();
+      const log: string[] = [];
+      const r = await tab(b, { more: watched(b, log), ...(asleep ? {} : { config: makeConfig({ settings: { sessionTtlMs: HOUR, idleTtlMs: HOUR } }) }) });
+      await signIn(r, SUB2);
+      await signIn(r);
+      await r.t.waitUntil(() => [...b.backend.shares.values()].some((x) => !x.revoked), 'the share made');
+      await idle(r);
+      const live = [...b.backend.shares.values()].find((x) => !x.revoked)!;
+      b.backend.overrides.set('/v1/vault/share-status', () => Promise.resolve(apiError(503, 'share_status_unavailable')));
+      b.backend.overrides.set('/v1/app', () => Promise.resolve(apiError(503, 'config_unavailable')));
+      b.backend.overrides.set('/v1/vault/revoke', down);
+      live.revoked = true;
+      const before = asks(b).length;
+      log.length = 0;
+      if (asleep) {
+        // The idle limit first (the key leaves memory, the session stays), then the session's end.
+        b.timers.advance(2 * HOUR);
+        expect(((await r.t.request('hana_status')).result as { status: string }).status).toBe('logged_in');
+        b.timers.advance(11 * HOUR);
+      } else {
+        b.timers.advance(HOUR);
+      }
+      await r.t.waitEvent('sessionExpired');
+      await idle(r);
+      await r.t.waitUntil(() => log.includes('delete record'), 'the record deleted');
+      expect(asks(b).length).toBe(before + 1);
+      expect(log.filter((l) => l === 'put entry' || l === 'delete record')).toEqual(['put entry', 'delete record']);
+      expect(await (await store(b)).get(RECORD_ID)).toBeUndefined();
+      expect([...(await askEntry(b))!.shareId]).toEqual([...live.shareId]);
+      expect(await savedKeys(b, MINE)).toEqual(both);
+      for (const route of ['/v1/vault/share-status', '/v1/app', '/v1/vault/revoke']) b.backend.overrides.delete(route);
+      await nextLoad(b);
+      expect(asks(b).length).toBe(before + 2);
+      expect(await savedKeys(b, MINE)).toEqual([]);
+      expect(await (await store(b)).get(ASK_KEY)).toBeUndefined();
+    });
+  }
+
+  it('90 days is a deletion limit: an entry that old, or dated ahead of the clock, is deleted unasked, whichever app’s; one a moment younger is asked', async () => {
+    const { b, before, live } = await ranOutUnseen({ asked: false });
+    live.revoked = true;
+    b.backend.overrides.set('/v1/vault/revoke', down);
+    await nextLoad(b);
+    const s = await store(b);
+    const entry = (await askEntry(b))!;
+    const elsewhere = askAgainKey(recordKey(ENV2.signer, 'app_other', SCOPE, 0));
+    const fresh = askAgainKey(recordKey(ENV2.signer, 'app_third', SCOPE, 0));
+    b.backend.overrides.delete('/v1/vault/revoke');
+    const now = b.timers.now;
+    for (const [sinceMs, kept] of [
+      [now - ASK_AGAIN_MAX_AGE_MS, false],
+      [now + ASK_AGAIN_CLOCK_LEEWAY_MS + 1_000, false],
+    ] as const) {
+      await s.put(ASK_KEY, { ...entry, sinceMs });
+      await s.put(elsewhere, { ...entry, sinceMs });
+      await s.put(fresh, { ...entry, sinceMs: now - HOUR });
+      const asked = asks(b).length;
+      await nextLoad(b);
+      expect(asks(b).length).toBe(asked);
+      expect((await s.get(ASK_KEY)) !== undefined).toBe(kept);
+      expect(await s.get(elsewhere)).toBeUndefined();
+      // Another app's entry that is still in time is neither deleted nor asked from here.
+      expect(await s.get(fresh)).toBeDefined();
+      expect(await savedKeys(b, MINE)).toEqual(both);
+    }
+    // A moment inside the limit: asked, and the answer acted on (the copies are that session's: saved before it ran out).
+    for (const who of [G, G2]) await plant(b, OWN, { who, at: now - ASK_AGAIN_MAX_AGE_MS + 30_000 });
+    await s.put(ASK_KEY, { ...entry, sinceMs: now - ASK_AGAIN_MAX_AGE_MS + 60_000 });
+    await nextLoad(b);
+    expect(asks(b).length).toBe(before + 2);
+    expect(await savedKeys(b, MINE)).toEqual([]);
+  });
+
+  it('an entry that is not one is deleted unasked: an extra field, an extractable key, a wrong share id, another type', async () => {
+    const { b, live } = await ranOutUnseen({ asked: false });
+    live.revoked = true;
+    b.backend.overrides.set('/v1/vault/revoke', down);
+    await nextLoad(b);
+    const s = await store(b);
+    const entry = (await askEntry(b))!;
+    b.backend.overrides.delete('/v1/vault/revoke');
+    const extractable = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+    for (const bad of [
+      { ...entry, addresses: OWN },
+      { ...entry, sessionKeyPair: extractable },
+      { ...entry, shareId: new Uint8Array(15) },
+      { ...entry, t: 'saved-lines' },
+      { ...entry, v: 2 },
+      { ...entry, parentOrigin: '' },
+      { ...entry, sinceMs: -1 },
+      'ask',
+    ]) {
+      expect(parseAskAgain(bad)).toBeNull();
+      await s.put(ASK_KEY, bad as unknown as AskAgainRecord);
+      const asked = asks(b).length;
+      await nextLoad(b);
+      expect(asks(b).length).toBe(asked);
+      expect(await s.get(ASK_KEY)).toBeUndefined();
+      expect(await savedKeys(b, MINE)).toEqual(both);
+    }
+    expect(parseAskAgain(entry)).toEqual(entry);
+  });
+
+  it('dropped with the saved copies: no copy of this app left means nothing to ask; a sign-out here forgets the entry too', async () => {
+    const one = await ranOutUnseen({ asked: false });
+    one.live.revoked = true;
+    one.b.backend.overrides.set('/v1/vault/revoke', down);
+    await nextLoad(one.b);
+    expect(await askEntry(one.b)).not.toBeNull();
+    one.b.backend.overrides.delete('/v1/vault/revoke');
+    await (await store(one.b)).deleteAll(MINE);
+    const asked = asks(one.b).length;
+    await nextLoad(one.b);
+    expect(asks(one.b).length).toBe(asked);
+    expect(await (await store(one.b)).get(ASK_KEY)).toBeUndefined();
+    expect(await savedKeys(one.b)).toEqual([one.other]);
+    // A sign-in, then a sign-out, in a later page: the copies and the entry go together.
+    const two = await ranOutUnseen({ asked: false });
+    two.b.backend.overrides.set('/v1/vault/revoke', down);
+    const next = await nextLoad(two.b);
+    expect(await askEntry(two.b)).not.toBeNull();
+    two.b.backend.overrides.delete('/v1/vault/revoke');
+    await signIn(next);
+    expect(await askEntry(two.b)).not.toBeNull();
+    expect((await next.t.request('hana_logout')).error).toBeUndefined();
+    await idle(next);
+    expect(await savedKeys(two.b, MINE)).toEqual([]);
+    expect(await (await store(two.b)).get(ASK_KEY)).toBeUndefined();
+  });
+
+  it('an entry written on another partner page is left alone: not asked from here, not deleted', async () => {
+    const { b, live } = await ranOutUnseen({ asked: false });
+    live.revoked = true;
+    b.backend.overrides.set('/v1/vault/revoke', down);
+    await nextLoad(b);
+    const s = await store(b);
+    const entry = (await askEntry(b))!;
+    b.backend.overrides.delete('/v1/vault/revoke');
+    await s.put(ASK_KEY, { ...entry, parentOrigin: 'https://elsewhere.example' });
+    const asked = asks(b).length;
+    await nextLoad(b);
+    expect(asks(b).length).toBe(asked);
+    expect((await askEntry(b))!.parentOrigin).toBe('https://elsewhere.example');
+    expect(await savedKeys(b, MINE)).toEqual(both);
+  });
+
+  it('the entry could not be written (storage refused it): the question is still asked now, and its answer acted on', async () => {
+    const { b, before, live } = await ranOutUnseen({ asked: false });
+    live.revoked = true;
+    const log: string[] = [];
+    await nextLoad(b, watched(b, log, { failEntry: true }));
+    expect(log.slice(0, 2)).toEqual(['put entry', 'delete record']);
+    expect(asks(b).length).toBe(before + 1);
+    expect(await savedKeys(b, MINE)).toEqual([]);
+    expect(await (await store(b)).get(ASK_KEY)).toBeUndefined();
+  });
+
+  it('a late "revoked" forgets only the copies saved before the session ran out: a later sign-in’s copy stays, in whichever tab and load it was saved', async () => {
+    const { b, before, live } = await ranOutUnseen({ asked: false });
+    b.backend.overrides.set('/v1/vault/revoke', down);
+    const next = await nextLoad(b);
+    const entry = (await askEntry(b))!;
+    expect(await savedKeys(b, MINE)).toEqual(both);
+    // The person signs in again here (a new session, a new copy of their own), and the older device is signed out.
+    b.timers.advance(1000);
+    await signIn(next);
+    await idle(next);
+    const mine = (await (await store(b)).get(keyOf(G))) as SavedLinesRecord;
+    expect(mine.savedAtMs).toBeGreaterThan(entry.sinceMs);
+    expect(((await (await store(b)).get(keyOf(G2))) as SavedLinesRecord).savedAtMs).toBeLessThan(entry.sinceMs);
+    live.revoked = true;
+    b.backend.overrides.delete('/v1/vault/revoke');
+    // A later page load (signed in, by the newer session) puts the old question again and is told "revoked".
+    const later = await laterTab(b);
+    expect(((await later.t.ready()) as { status: string }).status).toBe('logged_in');
+    await idle(later);
+    expect(asks(b).length).toBe(before + 2);
+    expect(toHexOf((asks(b).at(-1)!.body as { shareId: number[] }).shareId)).toBe(toHexOf(entry.shareId));
+    // The other identity's copy, saved before the session ran out, is forgotten; the newer sign-in's is the very one it wrote.
+    expect(await savedKeys(b, MINE)).toEqual([keyOf(G)]);
+    expect(await (await store(b)).get(keyOf(G))).toEqual(mine);
+    expect(await copyOf(b)).not.toBeNull();
+    expect(await (await store(b)).get(ASK_KEY)).toBeUndefined();
+  });
+
+  for (const [name, refusal] of [
+    ['"expired"', () => Promise.resolve(apiError(410, 'share_expired'))],
+    ['a counter that stays wrong', () => Promise.resolve(apiError(409, 'bad_counter', { expected: 5 }))],
+  ] as const) {
+    it(`a page load’s unlock refused with ${name}: the entry is written before the record and its key go, and the question is put until it is final`, async () => {
+      const { b } = world();
+      const r = await tab(b);
+      await signIn(r, SUB2);
+      await signIn(r);
+      await r.t.waitUntil(() => [...b.backend.shares.values()].some((x) => !x.revoked), 'the share made');
+      await idle(r);
+      const live = [...b.backend.shares.values()].find((x) => !x.revoked)!;
+      const before = asks(b).length;
+      b.backend.overrides.set('/v1/vault/unlock', refusal);
+      b.backend.overrides.set('/v1/vault/revoke', down);
+      const log: string[] = [];
+      const next = await laterTab(b, watched(b, log));
+      expect(((await next.t.ready()) as { status: string }).status).toBe('logged_out');
+      await idle(next);
+      expect(log.filter((l) => l === 'put entry' || l === 'delete record')).toEqual(['put entry', 'delete record']);
+      expect(await (await store(b)).get(RECORD_ID)).toBeUndefined();
+      expect([...(await askEntry(b))!.shareId]).toEqual([...live.shareId]);
+      // Asked once at that load (no answer), and the copies stay.
+      expect(asks(b).length).toBe(before + 1);
+      expect(await savedKeys(b, MINE)).toEqual(both);
+      // The account's devices are signed out before the row is pruned: the next load is told, and forgets.
+      b.backend.overrides.delete('/v1/vault/unlock');
+      b.backend.overrides.delete('/v1/vault/revoke');
+      live.revoked = true;
+      await nextLoad(b);
+      expect(asks(b).length).toBe(before + 2);
+      expect(await savedKeys(b, MINE)).toEqual([]);
+      expect(await (await store(b)).get(ASK_KEY)).toBeUndefined();
+    });
+  }
+
+  it('a page load’s unlock refused with a bad signature, or for a share the API does not know: the record goes, and no entry is written', async () => {
+    for (const refusal of [() => Promise.resolve(apiError(401, 'invalid_signature')), () => Promise.resolve(apiError(404, 'unknown_share'))]) {
+      const { b } = world();
+      const r = await tab(b);
+      await signIn(r);
+      await r.t.waitUntil(() => [...b.backend.shares.values()].some((x) => !x.revoked), 'the share made');
+      await idle(r);
+      const before = asks(b).length;
+      b.backend.overrides.set('/v1/vault/unlock', refusal);
+      await nextLoad(b);
+      expect(await (await store(b)).get(RECORD_ID)).toBeUndefined();
+      expect(await (await store(b)).get(ASK_KEY)).toBeUndefined();
+      expect(asks(b).length).toBe(before);
+      expect(await savedKeys(b, MINE)).toEqual([keyOf(G)]);
+    }
+  });
+
+  it('a newer session that runs out takes the entry’s place: one entry per browser and app, the newest', async () => {
+    const { b } = await ranOutUnseen({ asked: false });
+    b.backend.overrides.set('/v1/vault/revoke', down);
+    const next = await nextLoad(b);
+    const first = (await askEntry(b))!;
+    await signIn(next);
+    const second = [...b.backend.shares.values()].find((x) => !x.revoked && toHexOf(x.shareId) !== toHexOf(first.shareId))!;
+    b.backend.overrides.set('/v1/vault/share-status', () => Promise.resolve(apiError(503, 'share_status_unavailable')));
+    b.backend.overrides.set('/v1/app', () => Promise.resolve(apiError(503, 'config_unavailable')));
+    b.timers.advance(13 * HOUR);
+    await next.t.waitEvent('sessionExpired');
+    await idle(next);
+    const entry = (await askEntry(b))!;
+    expect(toHexOf(entry.shareId)).toBe(toHexOf(second.shareId));
+    expect(entry.sinceMs).toBeGreaterThan(first.sinceMs);
+    expect((await (await store(b)).list('ask|')).map((e) => e.key)).toEqual([ASK_KEY]);
   });
 });
 

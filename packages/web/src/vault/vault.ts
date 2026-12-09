@@ -150,7 +150,12 @@ import {
   type RecordStore,
   earlyMismatchKey,
   isEarlyMismatchMark,
+  type AskAgainRecord,
+  ASK_AGAIN_KEY_PREFIX,
+  ASK_AGAIN_MAX_AGE_MS,
   type RecordV1,
+  askAgainKey,
+  parseAskAgain,
   openConsent,
   NEAR_RECORD_CONFLICT_DEFER_MS,
   NEAR_RECORD_DEFER_MS,
@@ -532,6 +537,20 @@ function shareRevokedRefusal(e: unknown): boolean {
   return e instanceof ApiError && e.status === 410 && (e.code === 'share_revoked' || (e.code === 'session_ended' && e.details.reason === 'share_revoked'));
 }
 
+/**
+ * Whether an API refusal says it knows nothing of the share (D996): `404 unknown_share`. Its row is gone and there is
+ * no record of a revoke, and a share without a row can never be revoked later: the answer is final.
+ */
+function unknownShareRefusal(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 404 && e.code === 'unknown_share';
+}
+
+/** What the "was this device signed out?" question is signed with (D992): a session's own key pair and its share id. */
+interface Asker {
+  keyPair: CryptoKeyPair;
+  shareId: Uint8Array;
+}
+
 /** What an unlock for a wake reports back: whether the API gave no answer (so the dormant session must stay). */
 interface UnlockAttempt {
   unanswered: boolean;
@@ -653,11 +672,13 @@ export const STATUS_READ_TIMEOUT_MS = 15_000;
  */
 export const RECORD_GONE_EXPIRY_MARGIN_MS = 60_000;
 /**
- * D992: the counter of the vault's "was this device signed out?" question (`forgetIfSignedOut`). A share's counter
+ * D992: the counter of the vault's "was this device signed out?" question (`signedOutAsk`). A share's counter
  * starts at 0 and moves by one per use, and a request takes effect only with the counter one above the share's, so a
  * request with this one never does: the API only names the share's state in its refusal.
  */
 export const SIGNED_OUT_ASK_COUNTER = Number.MAX_SAFE_INTEGER;
+/** D996: an "ask again" entry dated further ahead of the vault's clock than this was not written by this vault: deleted. */
+export const ASK_AGAIN_CLOCK_LEEWAY_MS = 10 * 60_000;
 /**
  * POST /v1/vault/unlock is given up (aborted) after this long, on a page load and on a wake alike (D967): it runs under
  * the per-app lock, so a connection that stalls must not hold that lock, and a wake with it, for good. A call given
@@ -798,6 +819,8 @@ export class Vault {
   private api: VaultApi | null = null;
   /** D992: how many copies this tab has started saving (a late "was it signed out?" answer never forgets a newer one). */
   private copySaves = 0;
+  /** D996: the shares (hex ids) this page load has already put the "was this device signed out?" question about. */
+  private readonly asked = new Set<string>();
   private near: NearView | null = null;
   private approvals: Approvals | null = null;
   private channel: Channel | null = null;
@@ -1119,6 +1142,9 @@ export class Vault {
     } catch {
       // An unlock that fails for any unexpected reason leaves the vault logged out.
     }
+    // D996: an earlier session's "was this device signed out?" question that got no final answer, put again (in the
+    // background; after the unlock, so a record that ran out just now has asked already and is not asked twice).
+    this.askStored();
     if (this.storageBroken) warning = 'storage_unavailable';
     const status = this.statusResult();
     // An unlock that got as far as PRK ends with the addresses; any other path ends where the record was read.
@@ -1513,35 +1539,129 @@ export class Vault {
   }
 
   /**
-   * D992 (decision 4; PR 277's review, 2026-12-09): a session that ran out on this device before the vault next spoke
-   * to the API never heard a "Sign out this device" from Passport Home, so its saved copies would stay. Before such a
-   * session's record is discarded, the API is asked once, in the background (never awaited, nothing the user waits on
-   * depends on it), whether the share was revoked, and the copies are forgotten only on that exact answer.
+   * D992 (decision 4; PR 277's review, 2026-12-09) with D996: a session that ran out on this device before the vault
+   * next spoke to the API never heard a "Sign out this device" from Passport Home, so its saved copies would stay.
+   * Before such a session's record is discarded, the API is asked, in the background (nothing the user waits on
+   * depends on the answer), whether the share was revoked, and the copies are forgotten only on that exact answer.
    *
-   * The question is a signed read with no API change: POST /v1/vault/revoke, signed by the session key, with a counter
-   * the share can never be at (`SIGNED_OUT_ASK_COUNTER`), so it changes nothing whatever the share's state, and the
-   * API's refusal names that state. `410 share_revoked` (the row has a revoke time): forget. `410 share_expired` (ran
-   * out, never revoked), `409 bad_counter` (still live for the API), `404 unknown_share` (the API no longer has the
-   * row: it prunes a share 24 hours after it was made, revoked or not, so this is the usual answer for a browser that
-   * returns later, and it says nothing about a sign-out), any other answer, a timeout or none: keep. The unsigned
-   * status read cannot be used: it answers `revoked` for an unknown share too, which would turn every plain expiry
-   * into a forget. Never repeated. Not sent when this browser holds no copy of this app.
+   * The question is a signed read with no endpoint of its own: POST /v1/vault/revoke, signed by the session key, with
+   * a counter the share can never be at (`SIGNED_OUT_ASK_COUNTER`), so it changes nothing whatever the share's state,
+   * and the API's refusal names that state:
+   *   - `410 share_revoked`: forget. The API says so while the share's row has a revoke time, and after the row is
+   *     pruned too, from its record of explicit revokes (D996, kept 91 days). Final.
+   *   - `404 unknown_share`: keep. No row and no record of a revoke; a share without a row can never be revoked
+   *     later. Final.
+   *   - `410 share_expired` (ran out, never revoked) and `409 bad_counter` (still live for the API): keep. Not final:
+   *     the row is still there and can still be revoked (a change of the account's sign-in methods ends every share
+   *     of the account; Passport Home can sign a listed device out).
+   *   - any other answer, a timeout, or none: keep. Not final.
+   * The unsigned status read cannot be used: it answers `revoked` for an unknown share too, which would turn every
+   * plain expiry into a forget.
+   *
+   * D996, asking again: the record that is about to be discarded alone held the session key that signs the question,
+   * so a question without a final answer could never be put again. Before the record goes, exactly what the question
+   * needs is written to the "ask again" entry (record.ts `AskAgainRecord`: the non-extractable key pair, the share
+   * id, this page, the time; nothing of the wallet). `askStored` puts the question again at each later page load
+   * until the answer is final, this browser holds no copy of this app any more, or the entry is 90 days old.
+   *
+   * Resolves once the entry is written (or there is nothing to ask); the question itself is never awaited. Never
+   * rejects. Not sent, and nothing kept, when this browser holds no copy of this app.
    */
-  private forgetIfSignedOut(t: { keyPair: CryptoKeyPair; shareId: Uint8Array }): void {
-    if (!SAVED_COPY_FORGET_ON_SIGN_OUT) return;
+  private signedOutAsk(t: Asker): Promise<void> {
+    if (!SAVED_COPY_FORGET_ON_SIGN_OUT || !this.api) return Promise.resolve();
+    const saves = this.copySaves;
+    // The moment the session is given up: the answer "revoked" forgets only copies saved up to it.
+    const sinceMs = Math.floor(this.clock.now());
+    const kept = (async () => {
+      if (!(await this.savedCopies.any())) return false;
+      await this.keepAsk(t, sinceMs).catch(() => undefined);
+      return true;
+    })().catch(() => false);
+    this.trackEarly(kept.then((go) => (go ? this.ask(t, saves, sinceMs) : undefined)).catch(() => undefined));
+    return kept.then(() => undefined);
+  }
+
+  /** D996: writes the "ask again" entry of a session that ran out (over an older session's, if one is still there). */
+  private async keepAsk(t: Asker, sinceMs: number): Promise<void> {
+    const store = this.store;
+    const parentOrigin = this.parentOrigin;
+    if (!store || !parentOrigin) return;
+    const entry: AskAgainRecord = { v: 1, t: 'ask-again', sinceMs, shareId: Uint8Array.from(t.shareId), sessionKeyPair: t.keyPair, parentOrigin };
+    await store.put(askAgainKey(this.recordId), entry);
+  }
+
+  /** D996: deletes the "ask again" entry if it is still the one about `shareId` (a newer session's stays). */
+  private async dropAsk(shareId: Uint8Array): Promise<void> {
+    const store = this.store;
+    if (!store) return;
+    await store.deleteIf(askAgainKey(this.recordId), (v) => bytesEqual(parseAskAgain(v)?.shareId ?? new Uint8Array(), shareId)).catch(() => undefined);
+  }
+
+  /**
+   * D992/D996: the question, once per share in one page load. The answer "revoked" is about the session that ran out
+   * at `sinceMs` (the entry's time): it forgets the copies saved up to then, never one a later sign-in saved (in
+   * any tab, at any later page load: that sign-in is not the device that was signed out, and it may itself be what
+   * revoked the older share). `saves`: how many copies this tab had saved when the question was decided on (the same
+   * rule for this tab, whatever the device's clock did meanwhile).
+   */
+  private async ask(t: Asker, saves: number, sinceMs: number): Promise<void> {
     const api = this.api;
     if (!api) return;
+    const id = toHex(t.shareId);
+    if (this.asked.has(id)) return;
+    this.asked.add(id);
+    try {
+      const body = await this.shareBody(t.keyPair, t.shareId, SIGNED_OUT_ASK_COUNTER, 'revoke');
+      await this.withTimeout(STATUS_READ_TIMEOUT_MS, (signal) => api.revoke(body, { signal }));
+    } catch (e) {
+      if (shareRevokedRefusal(e)) {
+        // Only the exact answer; and never a copy saved since the session ran out (here or in any tab).
+        if (this.copySaves === saves) await this.savedCopies.forgetUpTo(sinceMs).catch(() => this.savedCopies.forgetUpTo(sinceMs).catch(() => undefined));
+        await this.dropAsk(t.shareId);
+      } else if (unknownShareRefusal(e)) {
+        await this.dropAsk(t.shareId);
+      }
+      // Anything else is not final: the entry stays, and a later page load asks again.
+    }
+  }
+
+  /**
+   * D996: at a page load, in the background: the question of a session that ran out here earlier and got no final
+   * answer is put again (`signedOutAsk`). First the housekeeping: an entry that is not one, or is 90 days old or
+   * dated ahead of the clock, is deleted, whichever app's it is (the limit is a deletion limit, as the saved
+   * copies'). Then this app's entry: dropped when this browser holds no copy of the app any more (there is nothing
+   * left to forget); left alone when it was written on another partner page; otherwise asked, once.
+   */
+  private askStored(): void {
+    const store = this.store;
+    if (!SAVED_COPY_FORGET_ON_SIGN_OUT || !store || !this.api) return;
     const saves = this.copySaves;
     const work = (async () => {
-      if (!(await this.savedCopies.any())) return;
-      const body = await this.shareBody(t.keyPair, t.shareId, SIGNED_OUT_ASK_COUNTER, 'revoke');
-      try {
-        await this.withTimeout(STATUS_READ_TIMEOUT_MS, (signal) => api.revoke(body, { signal }));
-      } catch (e) {
-        // Only the exact answer; and not over a copy a sign-in in this tab has saved since the question was asked.
-        if (shareRevokedRefusal(e) && this.copySaves === saves) await this.forgetSavedCopies();
+      const now = this.clock.now();
+      const stale = (v: unknown): boolean => {
+        const e = parseAskAgain(v);
+        return !e || now - e.sinceMs >= ASK_AGAIN_MAX_AGE_MS || e.sinceMs - now > ASK_AGAIN_CLOCK_LEEWAY_MS;
+      };
+      const mine = askAgainKey(this.recordId);
+      let entry: AskAgainRecord | null = null;
+      for (const { key, value } of await store.list(ASK_AGAIN_KEY_PREFIX)) {
+        // Only that very value goes (one another tab wrote meanwhile stays).
+        if (stale(value)) await store.deleteIf(key, stale).catch(() => undefined);
+        else if (key === mine) entry = parseAskAgain(value);
       }
+      if (!entry) return;
+      if (entry.parentOrigin !== this.parentOrigin || !parentAllowed(this.config, entry.parentOrigin, this.env.devEnv)) return;
+      if (!(await this.savedCopies.any())) {
+        await this.dropAsk(entry.shareId);
+        return;
+      }
+      await this.ask({ keyPair: entry.sessionKeyPair, shareId: entry.shareId }, saves, entry.sinceMs);
     })().catch(() => undefined);
+    this.trackEarly(work);
+  }
+
+  /** Background work of instant sign-in's that tests wait for (`earlyTrack`); nothing in the vault awaits it. */
+  private trackEarly(work: Promise<unknown>): void {
     try {
       this.o.earlyTrack?.(work);
     } catch {
@@ -1552,10 +1672,12 @@ export class Vault {
   /**
    * D992: forgets every saved copy of this app in this browser on this site. One more try on a storage failure; then
    * it is left (an entry that stays is sealed, shows nothing before its identity signs in again, and ends at its age
-   * limit or at the next sign-out). Never rejects.
+   * limit or at the next sign-out). With them goes the "ask again" entry (D996): there is nothing left for its
+   * answer to forget. Never rejects.
    */
   private async forgetSavedCopies(): Promise<void> {
     await this.savedCopies.forgetAll().catch(() => this.savedCopies.forgetAll().catch(() => undefined));
+    await this.store?.delete(askAgainKey(this.recordId)).catch(() => undefined);
   }
 
   /**
@@ -2899,10 +3021,11 @@ export class Vault {
   /** A dormant session reached its absolute end: as expire() (record deleted if still its own, sessionExpired). */
   private expireDormant(d: Dormant): void {
     if (this.dormant !== d) return;
-    this.forgetIfSignedOut({ keyPair: d.keyPair, shareId: Uint8Array.from(d.shareId) });
+    // D996: the "ask again" entry is written before the record (which alone holds the question's key) is deleted.
+    const kept = this.signedOutAsk({ keyPair: d.keyPair, shareId: Uint8Array.from(d.shareId) });
     this.clearDormant();
     this.dropIdentity();
-    void this.deleteRecordIf({ sessionPk: d.sessionPk, share: { shareId: d.shareId, counter: 0, createdAt: null } }).catch(() => undefined);
+    void kept.then(() => this.deleteRecordIf({ sessionPk: d.sessionPk, share: { shareId: d.shareId, counter: 0, createdAt: null } })).catch(() => undefined);
     this.emit('sessionExpired', null);
     this.emit('accountsChanged', { addresses: null });
   }
@@ -3129,7 +3252,8 @@ export class Vault {
     if (this.session !== s) return;
     const ranOut = s.persistence === 'session' && s.share && !s.persist ? { keyPair: s.keyPair, shareId: Uint8Array.from(s.share.shareId) } : null;
     this.endSession(false);
-    if (ranOut) this.forgetIfSignedOut(ranOut);
+    // D996: the "ask again" entry is written before the record (which alone holds the question's key) is deleted.
+    if (ranOut) await this.signedOutAsk(ranOut);
     await this.deleteRecordIf(s).catch(() => undefined);
     this.emit('sessionExpired', null);
     this.emit('accountsChanged', { addresses: null });
@@ -3214,9 +3338,10 @@ export class Vault {
       // Still this record (a new sign-in's is left): an unreadable one while it stays unreadable, else the same session.
       const bad = read;
       // D992: a record of this app and this page that only ran out: was its device signed out meanwhile (asked in the
-      // background, never awaited)? The record goes either way.
+      // background, never awaited)? The record goes either way; what the question needs is kept first (D996: the
+      // "ask again" entry, two small store operations, only on this path), so no answer now is not no answer ever.
       if (bad !== 'invalid' && this.recordOurs(bad) && bad.parentOrigin === this.parentOrigin && parentAllowed(this.config, bad.parentOrigin, this.env.devEnv)) {
-        this.forgetIfSignedOut({ keyPair: bad.sessionKeyPair, shareId: Uint8Array.from(bad.shareId) });
+        await this.signedOutAsk({ keyPair: bad.sessionKeyPair, shareId: Uint8Array.from(bad.shareId) });
       }
       await this.deleteRecordWhile((v) => (bad === 'invalid' ? parseRecord(v) === null : sameStoredSession(v, bad))).catch(() => undefined);
       return;
@@ -3255,6 +3380,10 @@ export class Vault {
             continue;
           }
           if (e.status === 404 || e.status === 410 || e.status === 401 || e.code === 'bad_counter') {
+            // D996: "expired" and a counter that stays wrong are not the last word on the share (its row is still
+            // there, and a change of the wallet's sign-in methods can still revoke it): before the record and its
+            // key go, what the signed-out question needs is kept, as when a session runs out unseen.
+            if (e.code === 'share_expired' || e.code === 'bad_counter') await this.signedOutAsk({ keyPair: r.sessionKeyPair, shareId: Uint8Array.from(r.shareId) });
             await this.dropRecordAt(store);
             if (e.status === 410) this.broadcastRevoked(r.shareId, this.shareRevoked(e));
           }

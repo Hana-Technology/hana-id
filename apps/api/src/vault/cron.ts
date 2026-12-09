@@ -4,6 +4,7 @@ import type { Env } from '../env.ts';
 import { log } from '../log.ts';
 import { type Keks, loadKeks, unwrapShareKey, wrapShareKey } from './kek.ts';
 import { pruneConsents } from './consent-store.ts';
+import { pruneRevokedShares } from './revoked-shares.ts';
 import { blob } from './shares.ts';
 
 /** Rows re-wrapped per run, in pages of REWRAP_PAGE (bounds one run's CPU and D1 time). */
@@ -14,12 +15,19 @@ export interface VaultMaintenance {
   pruned: number;
   /** Consents past their expiry, or revoked over an hour ago (consent-store.ts `pruneConsents`). */
   prunedConsents: number;
+  /** Records of explicit revokes older than REVOKED_SHARE_KEEP_MS (revoked-shares.ts, D996). */
+  prunedRevoked: number;
   rewrapped: number;
   /** Rows under a KEK id neither configured key has (they can't be unlocked until that key is configured again). */
   unknownKek: number;
 }
 
-/** The contract's longest session (`MAX_SESSION_MS`, sessions.rs): no session outlives its share row by more. */
+/**
+ * The contract's longest session (`MAX_SESSION_MS`, sessions.rs): no session outlives its share row by more. It must
+ * never be shorter than the API's `MAX_SESSION_MS` (validate.ts; test/session-expiry-margins.test.ts holds that): a
+ * row pruned while its session can still be live would let the identity token's mint take a signed-out device's key.
+ * With 7-day sessions (decided 2026-12-09) it follows the cap.
+ */
 export const SHARE_TOMBSTONE_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -77,6 +85,13 @@ export async function rewrapShares(db: D1Database, keks: Keks, limit = REWRAP_PE
 export async function vaultMaintenance(env: Env, now: number = Date.now()): Promise<VaultMaintenance> {
   const pruned = await pruneShares(env.DB, now);
   const prunedConsents = await pruneConsents(env.DB, now);
+  // D996: records of explicit revokes, REVOKED_SHARE_KEEP_MS after the revoke. A failure is logged and never stops the rest.
+  let prunedRevoked = 0;
+  try {
+    prunedRevoked = await pruneRevokedShares(env.DB, now);
+  } catch {
+    log({ event: 'revoked_shares_prune_failed', code: 'internal' }, 'error');
+  }
   const keks = await loadKeks(env);
   let rewrapped = 0;
   let unknownKek = 0;
@@ -90,6 +105,6 @@ export async function vaultMaintenance(env: Env, now: number = Date.now()): Prom
   }
   // No VAULT_KEK yet (an env that doesn't serve the vault) is a warning; shares nobody can unlock are an error.
   const level = unknownKek > 0 ? 'error' : keks ? 'info' : 'warn';
-  log({ event: 'vault_maintenance', outcome: keks ? 'ok' : 'error', code: keks ? undefined : 'vault_key_unavailable', pruned, prunedConsents, rewrapped, unknownKek }, level);
-  return { pruned, prunedConsents, rewrapped, unknownKek };
+  log({ event: 'vault_maintenance', outcome: keks ? 'ok' : 'error', code: keks ? undefined : 'vault_key_unavailable', pruned, prunedConsents, prunedRevoked, rewrapped, unknownKek }, level);
+  return { pruned, prunedConsents, prunedRevoked, rewrapped, unknownKek };
 }

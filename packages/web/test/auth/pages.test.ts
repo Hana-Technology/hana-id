@@ -10,10 +10,26 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { BRAND, FONT_FILES, LOCKUP, MARK_BRACKET, MARK_CARD, MARK_VIEWBOX } from '@hana-id/brand';
-import { ASSET_DIR, type BuiltEnv, FILES_DIR, HOME_HEADER, ORIGIN_DIR, PASSPORT_BADGE, buildAuthPages, pageHtml, selectEnvs } from '../../scripts/build-auth-pages.ts';
+import {
+  ASSET_DIR,
+  type BuiltEnv,
+  FILES_DIR,
+  HASHED_FILE,
+  HEADERS_FILE,
+  HOME_HEADER,
+  IMMUTABLE_CACHE,
+  IMMUTABLE_PATHS,
+  ORIGIN_DIR,
+  PASSPORT_BADGE,
+  assetHeaders,
+  buildAuthPages,
+  immutableProblem,
+  pageHtml,
+  selectEnvs,
+} from '../../scripts/build-auth-pages.ts';
 import { hanaEnv } from '../../scripts/gen-envs.ts';
 import { GOOGLE_TOKENINFO_ORIGIN, GOOGLE_TOKENINFO_URL } from '../../src/auth/google.ts';
-import { AUTH_PAGES, LOGO_PAGES, authPageCsp, authPageMetaCsp, connectSources, imgSources } from '../../src/auth/pages.ts';
+import { AUTH_PAGES, LOGO_PAGES, authPageCsp, authPageMetaCsp, authPagePreconnect, connectSources, imgSources } from '../../src/auth/pages.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 
 const sandboxEnv = hanaEnv(loadEnv('sandbox-dev')) as HanaEnv;
@@ -215,11 +231,15 @@ describe('per-env build', () => {
       expect(scripts[0]?.[1]).toMatch(/^ type="module" src="\/assets\/[a-z]+(?:-[a-z]+)?-[A-Z0-9]+\.js"$/u);
       expect(scripts[0]?.[2]).toBe('');
       expect(html).not.toMatch(/<style|\sstyle=|\son[a-z]+=/u);
-      // No URL to another origin, except inside the CSP itself.
-      expect(html.replace(/content="[^"]*"/gu, '')).not.toMatch(/https?:\/\//u);
+      // No URL to another origin, except inside the CSP itself and the callback's preconnect hints (D994), which name
+      // only origins of that page's own connect-src and load nothing.
+      const hints = [...html.matchAll(/<link rel="preconnect" href="([^"]+)" crossorigin>\n/gu)];
+      expect(hints.map((m) => m[1])).toEqual(authPagePreconnect(sandboxEnv, page.name));
+      expect(hints.length > 0).toBe(page.name === 'callback');
+      expect(html.replace(/content="[^"]*"/gu, '').replace(/<link rel="preconnect" [^>]*>/gu, '')).not.toMatch(/https?:\/\//u);
       const links = [...html.matchAll(/<link\b[^>]*href="([^"]+)"/gu)].map((m) => m[1]);
       // D979: the stylesheet, then the module's own chunks as modulepreload hints (same origin, under script-src 'self').
-      expect(links).toEqual([built.pages[page.name].stylesheet, ...built.pages[page.name].preload]);
+      expect(links).toEqual([...hints.map((m) => m[1]), built.pages[page.name].stylesheet, ...built.pages[page.name].preload]);
       for (const chunk of built.pages[page.name].preload) {
         expect(chunk).toMatch(/^\/assets\/chunks\/chunk-[A-Z0-9]+\.js$/u);
         expect(html).toContain(`<link rel="modulepreload" href="${chunk}">`);
@@ -385,10 +405,86 @@ describe('per-env build', () => {
     for (const page of AUTH_PAGES) expect(existsSync(join(built.dir, `${page.path.slice(1)}.html`))).toBe(true);
     // Nothing is written next to the origin roots, so the vault root (<env>/vault) holds only the vault's files.
     expect(readdirSync(join(out, 'sandbox-dev'))).toEqual(['auth']);
-    expect(readdirSync(built.dir).sort()).toEqual([ASSET_DIR, 'approve.html', 'email', 'export.html', 'home', 'home.html', 'login', 'login.html', 'share-email.html'].sort());
+    expect(readdirSync(built.dir).sort()).toEqual([HEADERS_FILE, ASSET_DIR, 'approve.html', 'email', 'export.html', 'home', 'home.html', 'login', 'login.html', 'share-email.html'].sort());
     expect(readdirSync(join(built.dir, 'email')).sort()).toEqual(['confirm.html', 'unlock.html']);
     expect(readdirSync(join(built.dir, 'login')).sort()).toEqual(['callback.html', 'email.html']);
     expect(readdirSync(join(built.dir, 'home'))).toEqual(['callback.html']);
+  });
+
+  describe('D994 (cut 8): browsers may keep the content-hashed files', () => {
+    /** Cloudflare's `_headers` rule match for the one form the build writes: a path with one `*` that takes anything. */
+    const ruleFor = (path: string): string | undefined =>
+      IMMUTABLE_PATHS.find((rule) => {
+        const [head, tail] = rule.split('*') as [string, string];
+        return path.startsWith(head) && path.endsWith(tail) && path.length >= head.length + tail.length;
+      });
+
+    it('writes `_headers` at the auth root: three rules, one header each, nothing else', () => {
+      expect(HEADERS_FILE).toBe('_headers');
+      expect(IMMUTABLE_CACHE).toBe('public, max-age=31536000, immutable');
+      expect(IMMUTABLE_PATHS).toEqual(['/assets/*.js', '/assets/*.css', '/assets/files/*.woff2']);
+      const text = readFileSync(join(built.dir, HEADERS_FILE), 'utf8');
+      expect(text).toBe(assetHeaders());
+      expect(text).toBe(
+        ['/assets/*.js', '  Cache-Control: public, max-age=31536000, immutable', '/assets/*.css', '  Cache-Control: public, max-age=31536000, immutable', '/assets/files/*.woff2', '  Cache-Control: public, max-age=31536000, immutable', ''].join(
+          '\n',
+        ),
+      );
+      // The same for every env: nothing of an env is in it.
+      expect(readFileSync(join(builtProd.dir, HEADERS_FILE), 'utf8')).toBe(text);
+    });
+
+    it('every file a rule reaches is named by its content’s hash; the pages and the licences are reached by none', () => {
+      const all = files(built.dir).map((f) => `/${f.slice(built.dir.length + 1).split('\\').join('/')}`);
+      const kept = all.filter((path) => ruleFor(path));
+      expect(kept.length).toBeGreaterThan(10);
+      for (const path of kept) expect(path, path).toMatch(HASHED_FILE);
+      const asked = all.filter((path) => !ruleFor(path)).sort();
+      // Asked for again on every load: the ten pages (the Worker sends them `no-store` itself), the rules' own file
+      // (never served) and the fonts' licence texts.
+      const licences = asked.filter((path) => path.startsWith(`/${ASSET_DIR}/`));
+      expect(licences.length).toBeGreaterThan(0);
+      for (const path of licences) expect(path).toMatch(/^\/assets\/files\/OFL-[A-Za-z]+\.txt$/u);
+      expect(asked.filter((path) => !licences.includes(path))).toEqual([`/${HEADERS_FILE}`, ...AUTH_PAGES.map((p) => `/${p.file}`)].sort());
+      // Every script, stylesheet and font the pages name is among the kept ones.
+      for (const page of AUTH_PAGES) for (const url of [built.pages[page.name].script, built.pages[page.name].stylesheet, ...built.pages[page.name].preload]) expect(kept, url).toContain(url);
+    });
+
+    it('a hashed file’s name follows its content: another build id changes no name, another env’s constants change them', () => {
+      const names = (b: BuiltEnv) => files(join(b.dir, ASSET_DIR)).map((f) => f.slice(b.dir.length)).filter((f) => f.endsWith('.js')).sort();
+      // prod-test inlines other constants: its bundles are other files under other names (never the same name).
+      const shared = names(built).filter((n) => names(builtProd).includes(n));
+      for (const n of shared) expect(readFileSync(join(built.dir, n), 'utf8'), n).toBe(readFileSync(join(builtProd.dir, n), 'utf8'));
+      expect(built.pages.login.script).not.toBe(builtProd.pages.login.script);
+    });
+
+    it('the build refuses to write the rules over a script, stylesheet or font that has no hash in its name, or that it did not write', () => {
+      const ok = ['login-ABCDEFGH.js', 'chunks/chunk-A2B3C4D5.js', 'auth-ZZZZZZZZ.css', 'files/inter-QRSTUVWX.woff2', 'files/OFL-Inter.txt'];
+      expect(immutableProblem(ok, new Set(ok))).toBeNull();
+      expect(immutableProblem([...ok, 'vault.js'], new Set([...ok, 'vault.js']))).toBe('vault.js has no content hash in its name');
+      expect(immutableProblem([...ok, 'files/font.woff2'], new Set(ok))).toBe('files/font.woff2 has no content hash in its name');
+      expect(immutableProblem([...ok, 'auth-abcdefgh.css'], new Set(ok))).toBe('auth-abcdefgh.css has no content hash in its name');
+      expect(immutableProblem([...ok, 'left-ABCDEFGH.js'], new Set(ok))).toBe('left-ABCDEFGH.js was not written by this build');
+      // Anything a rule can't reach is not its business.
+      expect(immutableProblem([...ok, 'files/notes.txt', 'x.map'], new Set(ok))).toBeNull();
+    });
+
+    it('the callback page’s preconnect hints are its own connect-src, in order; no other page has any', () => {
+      expect(authPagePreconnect(sandbox, 'callback')).toEqual(connectSources(sandbox, 'callback'));
+      expect(authPagePreconnect(sandbox, 'callback')).toEqual([new URL(sandbox.apiUrl).origin, GOOGLE_TOKENINFO_ORIGIN]);
+      const { emailIssuerUrl: _u, emailIss: _i, ...noIssuer } = sandbox;
+      expect(authPagePreconnect(noIssuer as typeof sandbox, 'callback')).toEqual([new URL(sandbox.apiUrl).origin]);
+      for (const page of AUTH_PAGES) if (page.name !== 'callback') expect(authPagePreconnect(sandbox, page.name)).toEqual([]);
+      const html = readFileSync(join(built.dir, 'login/callback.html'), 'utf8');
+      const csp = authPageMetaCsp(sandboxEnv, 'callback');
+      for (const origin of authPagePreconnect(sandboxEnv, 'callback')) {
+        expect(csp.split('; ').find((d) => d.startsWith('connect-src '))?.split(' ')).toContain(origin);
+        expect(html).toContain(`<link rel="preconnect" href="${origin}" crossorigin>`);
+      }
+      // Before the stylesheet and the script: the connections start while those load.
+      expect(html.indexOf('rel="preconnect"')).toBeLessThan(html.indexOf('rel="stylesheet"'));
+      expect(html.indexOf('rel="preconnect"')).toBeGreaterThan(html.indexOf('http-equiv="Content-Security-Policy"'));
+    });
   });
 
   it('replaces only its own root on a rebuild: stale auth files go, the vault’s root stays', async () => {

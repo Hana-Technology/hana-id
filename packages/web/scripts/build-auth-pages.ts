@@ -15,9 +15,12 @@
 //                                                               served at /assets/…
 //   assets/files/*.woff2, assets/files/OFL-*.txt                the brand's fonts the stylesheet names (D426, D765),
 //                                                               content-hashed, and their licences beside them
+//   _headers                                                    D994 (cut 8): Cloudflare's static assets read it (it
+//                                                               is never served): the content-hashed files above may
+//                                                               be kept by a browser for a year without asking again
 // The Worker (apps/api src/pages/host.ts) serves each page from `<path>.html` with that page's headers, which it builds
 // itself. A rebuild replaces the whole `<env>/auth` root and nothing outside it.
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BRAND, FONT_FILES, LOCKUP, MARK_BRACKET, MARK_CARD, MARK_VIEWBOX } from '@hana-id/brand';
@@ -25,7 +28,7 @@ import { buildMeta } from '@hana-id/env/build-id';
 import { localBuild } from '@hana-id/env/local-build';
 import { build } from 'esbuild';
 import type { HanaEnv } from '../src/hana-env.ts';
-import { AUTH_PAGES, type AuthPage, authPageMetaCsp } from '../src/auth/pages.ts';
+import { AUTH_PAGES, type AuthPage, authPageMetaCsp, authPagePreconnect } from '../src/auth/pages.ts';
 import { ckdKeyProblem } from './ckd-key.ts';
 import { hanaEnv, loadManifests } from './gen-envs.ts';
 
@@ -37,6 +40,43 @@ export const ORIGIN_DIR = 'auth';
 export const ASSET_DIR = 'assets';
 /** Where esbuild writes the files the stylesheet names (the brand's fonts), inside ASSET_DIR, with their licence. */
 export const FILES_DIR = 'files';
+
+/**
+ * D994 (cut 8): the file Cloudflare's static assets take response headers from, at the assets root. It is read at
+ * deploy and never served (a request for it is a 404), and its rules reach the files the Worker passes on from the
+ * assets binding (apps/api src/pages/host.ts `staticAsset` keeps the binding's headers and adds its own).
+ */
+export const HEADERS_FILE = '_headers';
+/** Kept for a year without asking again: only ever for a file whose name changes when its content does. */
+export const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';
+/** The paths that get IMMUTABLE_CACHE: the bundles, the stylesheet and the fonts. Not the pages, not the licences. */
+export const IMMUTABLE_PATHS: readonly string[] = Object.freeze([`/${ASSET_DIR}/*.js`, `/${ASSET_DIR}/*.css`, `/${ASSET_DIR}/${FILES_DIR}/*.woff2`]);
+/** A file name esbuild ended with its content's hash (`[name]-[hash]`: eight characters of upper-case base32). */
+export const HASHED_FILE = /-[A-Z2-7]{8}\.(?:js|css|woff2)$/u;
+
+/** `_headers`' text: one rule per IMMUTABLE_PATHS entry, nothing else. */
+export function assetHeaders(): string {
+  return `${IMMUTABLE_PATHS.map((path) => `${path}\n  Cache-Control: ${IMMUTABLE_CACHE}`).join('\n')}\n`;
+}
+
+/** Every file under `dir`, as a path relative to it with `/` separators. */
+function filesUnder(dir: string, prefix = ''): string[] {
+  return readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? filesUnder(join(dir, f), `${prefix}${f}/`) : [`${prefix}${f}`]));
+}
+
+/**
+ * Refuses to write the rules over anything they must not reach: every script, stylesheet and font under the assets
+ * directory has to be a file this build's esbuild run wrote, named with its content's hash. A file that could change
+ * under the same name would otherwise be kept by browsers for a year.
+ */
+export function immutableProblem(assetFiles: readonly string[], emitted: ReadonlySet<string>): string | null {
+  for (const file of assetFiles) {
+    if (!/\.(?:js|css|woff2)$/u.test(file)) continue;
+    if (!HASHED_FILE.test(file)) return `${file} has no content hash in its name`;
+    if (!emitted.has(file)) return `${file} was not written by this build`;
+  }
+  return null;
+}
 
 const ENTRIES: Record<AuthPage['name'], string> = {
   login: 'src/auth/entries/login.ts',
@@ -107,6 +147,7 @@ const NOSCRIPT = `${BRAND.product} needs JavaScript to continue.`;
  * `deploy-check` reads from `{authOrigin}/login`; the bundles stay content-hashed by their code alone.
  */
 export function pageHtml(env: HanaEnv, page: AuthPage, script: string, stylesheet: string, buildId: string, preload: readonly string[] = []): string {
+  const preconnect = authPagePreconnect(env, page.name);
   return [
     '<!doctype html>',
     // No auto-translation (AUTH-4): a translator could reword a signing request, and would send an exported key to
@@ -120,6 +161,9 @@ export function pageHtml(env: HanaEnv, page: AuthPage, script: string, styleshee
     '<meta name="referrer" content="no-referrer">',
     buildMeta(buildId),
     `<title>${escapeAttr(page.title)}</title>`,
+    // D994 (cut 8): the connections this page's script uses at once, opened while the script loads. Origins from the
+    // page's own connect-src only (pages.ts authPagePreconnect); `crossorigin`: its requests carry no credentials.
+    ...preconnect.map((origin) => `<link rel="preconnect" href="${escapeAttr(origin)}" crossorigin>`),
     `<link rel="stylesheet" href="${escapeAttr(stylesheet)}">`,
     `<script type="module" src="${escapeAttr(script)}"></script>`,
     // D979: the module's own chunks, asked for at once instead of after the module is read (same origin, script-src
@@ -221,6 +265,12 @@ export async function buildAuthPages(env: HanaEnv, outRoot: string = PAGES_DIST,
   // The fonts' licences (SIL OFL 1.1) beside them, as the licence asks of a copy: one per family shipped.
   mkdirSync(join(dir, ASSET_DIR, FILES_DIR), { recursive: true });
   for (const licence of fontLicences(result.metafile.outputs)) copyFileSync(brandFile(`fonts/${licence}`), join(dir, ASSET_DIR, FILES_DIR, licence));
+
+  // D994 (cut 8): the content-hashed files may be kept by browsers; checked before the rules are written.
+  const emitted = new Set(Object.keys(result.metafile.outputs).map((out) => relative(join(dir, ASSET_DIR), join(webRoot, out)).split('\\').join('/')));
+  const unsafe = immutableProblem(filesUnder(join(dir, ASSET_DIR)), emitted);
+  if (unsafe) throw new Error(`Can't write ${HEADERS_FILE}: ${unsafe}`);
+  writeFileSync(join(dir, HEADERS_FILE), assetHeaders());
 
   const pages = {} as BuiltEnv['pages'];
   for (const page of AUTH_PAGES) {

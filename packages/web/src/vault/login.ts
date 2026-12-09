@@ -1005,6 +1005,11 @@ abstract class PopupTask<T> {
     if (this.popupGone) this.markGone();
   }
 
+  /** D990: whether the watch has taken the window as closed (a close it saw, or a COOP deadline that passed). */
+  protected get windowSeenClosed(): boolean {
+    return this.popupGone;
+  }
+
   /** D990: the window has left (after `released`): once. */
   private markGone(): void {
     if (this.gone || !this.released) return;
@@ -1249,17 +1254,25 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     try {
       if (banners === null || this.aborted || this.leaveClosed) {
         slot.send({ t: 'early_discard' });
+        // A window already seen closed shows no banners anyway: while the sign-in goes on it has left, and the card
+        // carries the sign-in (no `leave` is written: the read failed or was too slow).
+        if (banners === null && !this.aborted && !this.leaveClosed && this.windowSeenClosed) this.letWindowGo();
         return;
       }
       slot.send({ t: 'leave', banners });
-      this.releasePopup();
-      try {
-        this.ctx.windowReleased?.();
-      } catch {
-        // Never touches the sign-in.
-      }
+      this.letWindowGo();
     } catch {
       // The slot is refilled with `early_discard` when the channel closes (fillWriteHoles).
+    }
+  }
+
+  /** D990: from now on a closed window has left (the card shows it); the vault tells the card. Never throws. */
+  private letWindowGo(): void {
+    this.releasePopup();
+    try {
+      this.ctx.windowReleased?.();
+    } catch {
+      // Never touches the sign-in.
     }
   }
 

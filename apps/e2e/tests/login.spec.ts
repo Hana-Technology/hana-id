@@ -38,25 +38,30 @@ test('one click on the partner button plus the chooser logs in', async ({ page, 
   });
   const names = () => reads.map((r) => r.m);
   // Instant sign-in's switch is the stack's, for every app: a spec running beside this one may have it on (the
-  // `instant-signin-*` specs turn it on and off). The vault's GET /v1/app says which this sign-in ran with.
-  let instant: boolean | null = null;
+  // `instant-signin-*` specs turn it on and off). The sign-in's own GET /v1/app (the first after the click) says which
+  // this sign-in ran with; a later read (a spec flipping the switch meanwhile) doesn't change it.
+  const apps: { at: number; instant: boolean }[] = [];
   page.on('response', (r) => {
     if (r.request().method() !== 'GET' || !r.url().startsWith(`${API_URL}/v1/app`)) return;
+    const at = Date.now();
     void r.json().then(
-      (b: { instantSignin?: unknown }) => void (instant = b.instantSignin === true),
+      (b: { instantSignin?: unknown }) => void apps.push({ at, instant: b.instantSignin === true }),
       () => undefined,
     );
   });
-  const log = () => JSON.stringify({ instant, reads });
+  let held = 'not yet';
+  const log = () => JSON.stringify({ apps, held, reads });
   expect(await openPartner(page, app)).toBe('ok');
   expect(await status(page)).toBe('logged_out');
 
-  // D990: the window leaves at the chain step. POST /v1/login answers only once it has closed, as a real sign-in's
-  // seconds of key derivation would: one path, so the reads are exact.
+  // D990: the window leaves at the chain step. POST /v1/login answers once it has closed, as a real sign-in's seconds
+  // of key derivation would: one path, so the reads are exact. A window that stayed (its banners read failed or took
+  // more than 1.5 s on a loaded machine) closes only after `done`, which needs the answer: then the answer goes after
+  // 5 s, and the last word's own read is expected too.
   let windowClosed!: () => void;
   const closed = new Promise<void>((r) => (windowClosed = r));
   await page.route(LOGIN_ENDPOINT, async (route) => {
-    await closed;
+    held = await Promise.race([closed.then(() => 'until the window closed'), new Promise<string>((r) => setTimeout(() => r('5 s cap: the window stayed'), 5_000))]);
     await route.continue();
   });
   const popupP = page.waitForEvent('popup');
@@ -87,12 +92,17 @@ test('one click on the partner button plus the chooser logs in', async ({ page, 
   // for `linkChanged`. The window had left, so no last word reads them again (D865). Re-syncs are only for failures.
   // With the switch on, the early check adds its own two reads: the identity on the second provider and the wallet's
   // fingerprint records (D980, D982); nothing else changes.
-  await expect.poll(() => names().filter((m) => m === 'get_account').length, { message: log() }).toBe(2);
+  const accounts = held.startsWith('until') ? 2 : 3;
+  console.log(`login.spec: /v1/login held ${held}; expecting ${accounts} get_account reads`);
+  await expect.poll(() => names().filter((m) => m === 'get_account').length, { message: log() }).toBe(accounts);
   await page.waitForTimeout(500);
-  expect(instant, log()).not.toBeNull();
-  const early = instant ? ['get_identity', 'get_wallet_fingerprints'] : [];
+  // The first answer after the click; a sign-in that used the page's cached answer: the last one before it.
+  const clickAt = t0;
+  const mine = apps.find((a) => a.at >= clickAt) ?? apps.filter((a) => a.at < clickAt).at(-1);
+  expect(mine, log()).toBeDefined();
+  const early = mine!.instant ? ['get_identity', 'get_wallet_fingerprints'] : [];
   expect(names().filter((m) => m !== 'get_account').sort(), log()).toEqual(['get_config', 'get_identity', 'get_scope', ...early].sort());
-  expect(names().filter((m) => m === 'get_account').length, log()).toBe(2);
+  expect(names().filter((m) => m === 'get_account').length, log()).toBe(accounts);
   expect(requests.count(NEAR_RPC), log()).toBe(reads.length);
 });
 

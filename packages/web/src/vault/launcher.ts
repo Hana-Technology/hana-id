@@ -172,7 +172,13 @@ const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
  * card can be selected, copied, dragged or given a context menu; each line's visible parts are hidden from screen
  * readers, which hear its spoken form (the two ends only).
  */
-export function domLauncherView(doc: Document): LauncherView {
+/**
+ * D990: how long after the frame shows from hidden the live status gets its first words: the SDK shows the iframe on the
+ * same `ui` event, and many screen readers skip a live region filled while its frame was still hidden.
+ */
+export const LIVE_FIRST_DELAY_MS = 200;
+
+export function domLauncherView(doc: Document, timers: Pick<Timers, 'setTimeout' | 'clearTimeout'> = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) }): LauncherView {
   const button = doc.createElement('button');
   button.type = 'button';
   const s = button.style;
@@ -204,6 +210,7 @@ export function domLauncherView(doc: Document): LauncherView {
   live.setAttribute('aria-live', 'polite');
   live.className = 'jp-card-live';
   let spoken = '';
+  let liveTimer: unknown = null;
   let onClick: (() => void) | null = null;
   button.addEventListener('click', (e) => {
     if (!e.isTrusted || !onClick) return;
@@ -215,9 +222,20 @@ export function domLauncherView(doc: Document): LauncherView {
     if (!button.isConnected) doc.body?.append(button);
     if (!live.isConnected) doc.body?.append(live);
   };
-  const say = (text: string): void => {
+  /** `fromHidden`: the frame was hidden before this show (its first words wait LIVE_FIRST_DELAY_MS). */
+  const say = (text: string, fromHidden = false): void => {
     if (text === spoken) return;
     spoken = text;
+    if (liveTimer !== null) timers.clearTimeout(liveTimer);
+    liveTimer = null;
+    if (text !== '' && fromHidden) {
+      live.textContent = '';
+      liveTimer = timers.setTimeout(() => {
+        liveTimer = null;
+        live.textContent = text;
+      }, LIVE_FIRST_DELAY_MS);
+      return;
+    }
     live.textContent = text;
   };
   const el = (tag: string, text: string | null, style: Partial<Record<'font' | 'color' | 'lineHeight' | 'whiteSpace' | 'overflow' | 'textOverflow', string>>): HTMLElement => {
@@ -237,7 +255,7 @@ export function domLauncherView(doc: Document): LauncherView {
     return e;
   };
   srOnly(live);
-  const drawCard = (card: LauncherCard): void => {
+  const drawCard = (card: LauncherCard, fromHidden: boolean): void => {
     const lines = card.lines ?? [];
     s.textAlign = lines.length > 0 ? 'left' : 'center';
     const small = lines.length >= 3;
@@ -283,12 +301,13 @@ export function domLauncherView(doc: Document): LauncherView {
     }
     button.dataset.card = card.state;
     button.replaceChildren(box);
-    say(card.heading);
+    say(card.heading, fromHidden);
   };
   return {
     show(label, click, card) {
+      const fromHidden = s.display === 'none';
       attach();
-      if (card) drawCard(card);
+      if (card) drawCard(card, fromHidden);
       else {
         s.textAlign = 'center';
         s.padding = '';

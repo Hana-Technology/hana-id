@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bootVault } from '../../src/vault/boot.ts';
 import { readInlinedConfig } from '../../src/vault/config.ts';
-import { domLauncherView } from '../../src/vault/launcher.ts';
+import { LIVE_FIRST_DELAY_MS, domLauncherView } from '../../src/vault/launcher.ts';
 import { dom } from '../../src/auth/dom.ts';
 import { renderConsent } from '../../src/auth/render-consent.ts';
 import { ENV, makeConfig } from './harness.ts';
@@ -151,7 +151,8 @@ describe('the launcher button', () => {
   });
 
   it('D990: a screen reader hears the card’s heading once per change, from a polite status outside the button; never a line', () => {
-    const view = domLauncherView(document);
+    const due: { fn: () => void; ms: number }[] = [];
+    const view = domLauncherView(document, { setTimeout: (fn, ms) => due.push({ fn, ms }), clearTimeout: () => undefined });
     const line = { chain: 'evm', name: 'Ethereum-style', short: '0x3623…fE72', mark: 'Still loading', spoken: 'Ethereum-style address starting 0x3623, ending fE72, still loading' };
     view.show('Loading your wallet…', null, { state: 'loading', heading: 'Loading your wallet…' });
     const live = document.querySelector<HTMLElement>('.jp-card-live')!;
@@ -161,6 +162,10 @@ describe('the launcher button', () => {
     // Visually hidden.
     expect(live.style.position).toBe('absolute');
     expect(live.style.width).toBe('1px');
+    // Shown from hidden: the first words wait LIVE_FIRST_DELAY_MS (the SDK shows the iframe on the same event).
+    expect(live.textContent).toBe('');
+    expect(due.map((d) => d.ms)).toEqual([LIVE_FIRST_DELAY_MS]);
+    due.shift()!.fn();
     expect(live.textContent).toBe('Loading your wallet…');
     const node = live.firstChild;
     // Lines arriving under the same heading change nothing it says (the same text node: nothing re-announced).
@@ -168,8 +173,10 @@ describe('the launcher button', () => {
     expect(live.textContent).toBe('Loading your wallet…');
     expect(live.firstChild).toBe(node);
     expect(live.textContent).not.toContain('0x3623');
+    // Already showing: a change is said at once.
     view.show('Your wallet is ready', null, { state: 'ready', heading: 'Your wallet is ready', lines: [{ ...line, mark: null }] });
     expect(live.textContent).toBe('Your wallet is ready');
+    expect(due).toEqual([]);
     // A plain label (an approval's) is not the card's to announce; hidden says nothing.
     view.show('Review in Journear Passport', () => {});
     expect(live.textContent).toBe('');
@@ -177,6 +184,12 @@ describe('the launcher button', () => {
     expect(live.textContent).toBe('Sign-in didn’t finish. Tap to try again.');
     view.hide();
     expect(live.textContent).toBe('');
+    // A failure drawn from hidden (before the window said it left) waits too; a hide before then says nothing.
+    view.show('Try signing in again', () => {}, { state: 'failed', heading: 'Sign-in didn’t finish. Tap to try again.' });
+    expect(live.textContent).toBe('');
+    expect(due).toHaveLength(1);
+    due.shift()!.fn();
+    expect(live.textContent).toBe('Sign-in didn’t finish. Tap to try again.');
   });
 
   it('D990: three lines fit the 72 px frame: 4 px padding, 16 px heading, three 15 px rows, no gap', () => {

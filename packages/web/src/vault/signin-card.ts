@@ -28,7 +28,7 @@ import type { EarlyCardPort } from './early-addresses.ts';
 import type { Launcher, LauncherCard, LauncherCardLine, LauncherHandle } from './launcher.ts';
 import type { Timers } from './runtime.ts';
 
-/** The card's words (pending the Tech Lead's ok, D990). */
+/** The card's words (approved by the Tech Lead on 2026-12-09, D990). */
 export const CARD_TEXT = Object.freeze({
   loading: 'Loading your wallet…',
   creating: 'Creating your wallet…',

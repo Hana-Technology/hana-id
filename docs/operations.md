@@ -2877,7 +2877,7 @@ corepack pnpm deploy:env <env>
 the sign-in pages back below this build while the vault stays makes every sign-in with a follow-up channel fail to
 read `leave`: roll the vault back first, or both together.
 
-**What users see** (each phrase pending the Tech Lead's ok): the window says "Almost done" / "You can close this
+**What users see** (the words the Tech Lead approved on 2026-12-09): the window says "Almost done" / "You can close this
 window. Your wallet is loading in the app." for a moment and closes; the card says "Loading your wallet…" ("Creating
 your wallet…" on a first sign-in), "Still loading your wallet. This is taking longer than usual." after 20 seconds
 ("This is taking longer than usual." over the address lines when it shows them), "Your wallet is ready" for 3

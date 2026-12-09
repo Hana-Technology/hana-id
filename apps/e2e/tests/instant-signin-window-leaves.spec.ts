@@ -28,7 +28,15 @@ test.describe('never retried (D985)', () => {
   test('the window closes before login() resolves; the card says “Creating your wallet…”, then “Your wallet is ready”, then hides', async ({ page }) => {
     const undelay = await delay(page, LOGIN_ENDPOINT, DERIVE_MS);
     const popup = await googleStart(page, 'first');
+    // The window must close before login() resolves (a banners read slower than 1.5 s would keep it to the last word:
+    // say so, rather than a misleading state mismatch below).
+    let resolvedFirst = false;
+    void okValue(page, 'first', 30_000).then(
+      () => void (resolvedFirst = true),
+      () => undefined,
+    );
     await closeOf(popup);
+    expect(resolvedFirst, 'the window closed only after login() resolved: it stayed for the last word (a slow or failed banners read?)').toBe(false);
     // The window is gone and the sign-in is still going.
     expect((await peek(page, 'first'))?.state).toBe('pending');
     const stages = await page.evaluate(() => (window as any).e2e.events.filter((e: { name: string }) => e.name === 'loginProgress').map((e: { data: { stage: string } }) => e.data.stage) as string[]);

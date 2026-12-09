@@ -495,6 +495,40 @@ describe('the order forced without holding /v1/login', () => {
     expect(written(t, run, 4)).toBe(false);
   });
 
+  for (const how of ['fails', 'is slower than the limit'] as const) {
+    it(`the window closed before the chain step and the banners read ${how}: early_discard, yet the card shows (the window has left)`, async () => {
+      const b = browser();
+      const t = await tab(b, EMAIL_ENV, { leaveBannersWaitMs: 60_000 });
+      let run!: LoginRun;
+      let closed = false;
+      b.backend.rpcGate = (body) => {
+        if (body.method !== 'query' || body.params.method_name !== 'get_account' || closed) return undefined;
+        closed = true;
+        run.popup.closed = true;
+        return (async () => {
+          await sleepReal(40);
+          if (how === 'fails') throw new TypeError('Failed to fetch');
+          // Held past the limit, which the test ends by advancing the clock.
+          t.browser.timers.advance(60_000);
+          await sleepReal(40);
+        })();
+      };
+      const started = await startWith(t, (r) => {
+        run = r;
+        t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage: 'back' }, origin: ENV.authOrigin, source: r.popup });
+        b.backend.overrides.set('/v1/login', async () => {
+          await t.waitUntil(() => t.launcher.label === CARD_TEXT.loading, 'card loading');
+          return undefined;
+        });
+      });
+      expect((await started.pending).error).toBeUndefined();
+      expect(closed).toBe(true);
+      expect(t.launcher.history).toEqual(expect.arrayContaining([CARD_TEXT.loading, CARD_TEXT.ready]));
+      // No leave: the slot got early_discard (or the channel closed with the window gone before it landed).
+      if (written(t, run, 2)) expect(await notice(t, run, 2)).toEqual({ t: 'early_discard' });
+    });
+  }
+
   it('a COOP-severed handle reading closed after the token: the card shows when its deadline passes after the release', async () => {
     const b = browser();
     const t = await tab(b, EMAIL_ENV, { earlyCloseDeadlineMs: 60_000, leaveBannersWaitMs: 120_000 });

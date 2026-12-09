@@ -2848,7 +2848,10 @@ message; the SDK's frame can't grow), anything else "Sign-in didn’t finish. Ta
 "Try signing in again", `CARD_TEXT.failedLabel`); a cancel and a used-up session show nothing. A failure card goes
 after 30 s (`CARD_FAILED_MS`), at a sign-out (`logout` disposes the card) and when a session starts (`adopt`); a
 `left` after the sign-in ended draws nothing. A visually hidden `role="status"` `aria-live="polite"` node in the vault
-document (`jp-card-live`) says the card's heading once per change, never a line. The tap is the frame's own trusted click (`isTrusted`): it removes the card and opens a
+document (`jp-card-live`) says the card's heading once per change, never a line; when the frame shows from hidden it
+waits 200 ms (`LIVE_FIRST_DELAY_MS`: the SDK shows the iframe on the same event, and a region filled while hidden is
+often skipped). A window the watch already saw closed has left when the banners read fails or is too slow: the slot
+gets `early_discard` and the card shows. The tap is the frame's own trusted click (`isTrusted`): it removes the card and opens a
 fresh sign-in window (`retrySignIn`: `newPending('vault')`, `openLoginPopup`; blocked, it falls back to
 `offerContinue`). Nothing opens a window without that click. The page's `ui` event and `launcherKind` carry only the
 fixed words (`CARD_TEXT`: never "Creating", never an address); a sign-in whose window never left draws nothing.

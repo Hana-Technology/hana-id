@@ -4117,7 +4117,8 @@ they are enforced:
   watch behaves as it always did: a close cancels only while the sign-in waits for the window's answer (the first
   slot, a screen's answer: `armClose` needs `popupWaits > 0`). A close after the token outside such a wait already
   didn't cancel before D990; it is remembered, and if the vault then lets the window go, the window has left at that
-  moment (the card shows). A handle that read closed just after the trip to Google (a possible COOP switch, D398) is
+  moment (the card shows); so it has if the banners read then fails or is too slow (no `leave` is written, the window
+  is already gone). A handle that read closed just after the trip to Google (a possible COOP switch, D398) is
   taken as gone when its deadline passes, if the window was let go by then. Tests: `window-leaves.test.ts` "closing the
   window", "the order forced without holding /v1/login" (the window closed between the token and the chain step, the
   COOP deadline after the release).

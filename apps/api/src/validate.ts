@@ -4,6 +4,14 @@ import type { ContractCall } from './near/tx.ts';
 
 export const MAX_JWT = 7168;
 export const MAX_BODY = 16 * 1024;
+/**
+ * The contract's longest session, as this API knows it (sessions.rs `MAX_SESSION_MS`). When the contract's cap goes
+ * to 7 days (decided by the Tech Lead on 2026-12-09, in the same contract upgrade as passkeys), this goes with it,
+ * and so must everything that assumes a session ends within a day: `SHARE_TOMBSTONE_MS` (vault/cron.ts: a share's
+ * row must outlive its session; test/session-expiry-margins.test.ts fails otherwise), the email issuer's copy
+ * (apps/email-issuer/src/commitment.ts) and the "24 hours" wording docs/roadmap.md lists. The API first, then the
+ * contract.
+ */
 export const MAX_SESSION_MS = 24 * 60 * 60 * 1000;
 /**
  * How far a new session's end is kept from each of the contract's two edges (the Tech Lead, 2026-12-07, D973). The

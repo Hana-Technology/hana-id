@@ -390,7 +390,7 @@ const vaultKekLeaked: Playbook = {
     {
       title: 'Revoke every share (skip for a routine rotation)',
       who: 'the Tech Lead',
-      detail: 'Every live share is revoked at once.',
+      detail: 'Every live share is revoked at once. Each share revoked this way leaves its record of the sign-out (`revoked_shares`, D996), as any explicit revoke does: a browser that comes back after its row is pruned is still told it was signed out, and forgets its saved copy.',
       commands: [c.revokeAllShares],
     },
     {
@@ -540,7 +540,7 @@ const originCompromised: Playbook = {
     {
       title: 'Stop key extraction',
       who: 'council (2 of 3)',
-      detail: 'Pause (stops new logins and derivation), and the Tech Lead revokes every vault share so persisted logins can\'t be unlocked by the hijacked page (users log in again).',
+      detail: 'Pause (stops new logins and derivation), and the Tech Lead revokes every vault share so persisted logins can\'t be unlocked by the hijacked page (users log in again). Each share revoked this way leaves its record of the sign-out (`revoked_shares`, D996), as any explicit revoke does: a browser that comes back after its row is pruned is still told it was signed out, and forgets its saved copy.',
       commands: [c.ownerCall('pause'), c.revokeAllShares],
     },
     { title: 'Redeploy the page Workers', who: 'the Tech Lead', detail: 'Once the origins are back.', commands: [c.webBuild, c.pagesDeploy] },
@@ -1762,12 +1762,14 @@ const fingerprintSaltKeyLeaked: Playbook = {
     'Privacy: whoever has it can tie addresses they already know or guess to Journear wallets, and prove it. No key, no funds and no signing are at risk.',
     'What is on chain stays: every entry written with the leaked key can be tested with it for good, whatever is done now. Replacing the key at once protects every record made afterwards. Each record keeps its own salt in D1, so the records already made keep working unchanged.',
     'A record rebuilt later (after a loss of the API’s D1) gets a salt from the new key, no longer matches its entry on chain and ends `refused`: that wallet loses its early display until a new generation.',
+    'The same key also keys the record of signed-out devices (`revoked_shares`, D996). Replacing it has two effects there. Every record written under the old key can no longer be found. And every sign-in that was live at the replacement still carries the old key’s values, so signing it out afterwards leaves a record nobody can find either. No sign-out fails and no one is signed in who should not be; the cost is that such a device, if it comes back after its sign-in’s row is gone (a day), is told "unknown", stops asking, and keeps this browser’s saved copy of its short addresses until that copy’s own 90 days. Sign-ins made after the replacement are recorded under the new key.',
+    'With the leaked key and a copy of the database, the masked session keys in `revoked_shares` still cannot be read without each device’s share id, which is in no table once its row is pruned.',
     'How urgent: now.',
   ],
   steps: [
     { title: 'Stop new records', who: 'the Tech Lead', detail: 'Turn the env’s switch off: no new record or salt is written or served.', commands: ["corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason \"<why>\" --remote", "corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason \"<why>\" --remote --yes"] },
     { title: 'Find out how it leaked', who: 'the Tech Lead', detail: 'If the API or the Cloudflare account was compromised, follow the playbook `api-or-cloudflare-compromised`: the salt key is one of many secrets then.' },
-    { title: 'Replace the key now', who: 'the Tech Lead', detail: 'Keep the old file aside (0600, offline backup as before), make a new key and upload it. `env-secrets` refuses to replace a key the API already has unless `--replace-salt-key` is given; a dry run first. The new key is used only for records made afterwards.', commands: [
+    { title: 'Replace the key now', who: 'the Tech Lead', detail: 'Keep the old file aside (0600, offline backup as before), make a new key and upload it. `env-secrets` refuses to replace a key the API already has unless `--replace-salt-key` is given; a dry run first. The new key is used only for records made afterwards. It also orphans the records of signed-out devices made so far and those of every sign-in live now (the impact above): accepted, there is nothing to run for it.', commands: [
       'mv .secrets/<env>/fingerprint-salt-key .secrets/<env>/fingerprint-salt-key.leaked-<yyyymmdd>',
       'umask 077 && openssl rand -base64 32 > .secrets/<env>/fingerprint-salt-key',
       'corepack pnpm --filter @hana-id/scripts run env-secrets <env> --worker api --secret FINGERPRINT_SALT_KEY',

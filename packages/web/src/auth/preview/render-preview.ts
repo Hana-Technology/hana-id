@@ -19,10 +19,14 @@
 //     folded details, in a card of its own (also marked "Estimate"), each unlisted one with its contract there. So a
 //     run with many tokens arriving keeps the window's facts ("Your account", "Network", the fee) on its first screen
 //     (review of PR 265; which token leaves is what matters, so outflows keep their contracts in view);
-//   - "You send" and "You get" rows name no recipient: a balance difference says what left or arrived, not where to.
+//   - "You send" and "You get" rows name no recipient: a balance difference says what left or arrived, not where to;
+//   - "You allow" rows (D976 phase 3: a permission the test run gives or enlarges, read from the contract's state) are
+//     always in view, like outflows, each followed by its token's or collection's contract when it isn't a listed token
+//     and by who may take it ("Who can spend it", "Who can take them"), whole once on the window (D859);
+//   - a permission beside a "maybe more" card, which names none, is the red "more_allowed" line, first.
 // Every string reaches the page as text (dom.ts), the failing contract's own words included (the fold only).
 import { checksumAddress, displayUnits, groupDigits, parseHex0x, shortId } from '@hana-id/core/decode';
-import type { EstimatedMovement, PreviewLine, PreviewLineCode, PreviewView } from '@hana-id/core/evm-preview';
+import type { EstimatedMovement, EstimatedPermission, PreviewLine, PreviewLineCode, PreviewView } from '@hana-id/core/evm-preview';
 import { BRAND } from '@hana-id/brand';
 import { APP_IN_LINE } from '../app-name.ts';
 import { type Child, type Dom, appWords, row, rows } from '../dom.ts';
@@ -62,11 +66,17 @@ export const PREVIEW_TEXT = Object.freeze({
   rowPrefix: 'Estimate: ',
   /** The row under an unlisted token's rows: its contract, written out whole. */
   token: 'Token',
+  /** D976 phase 3: the row under a collection permission: the collection's contract. */
+  collection: 'Collection',
+  /** D976 phase 3: under a permission given through Permit2 (the exact card's "through Permit2"). */
+  viaPermit2: 'Through Permit2',
   /** The folded details: the failing contract's own words. */
   reason: 'Why it would fail, in the program’s own words:',
   /** The warning lines, by code. */
   lines: Object.freeze({
     more_leaving: { lead: 'The test run shows more leaving your account than this request says.', rest: 'If you’re not sure, reject it.' },
+    /** D976 phase 3: a permission the test run gives, beside a "maybe more" card (which names none). */
+    more_allowed: { lead: 'The test run shows this also lets someone take your tokens or collectibles, which this request doesn’t say.', rest: 'If you’re not sure, reject it.' },
     would_fail: { lead: 'This would fail if sent now.', rest: (app: Child) => ['You may still pay the network fee. Approve only if you expected this from ', app, '.'] },
     would_fail_funds: { lead: 'This would fail if sent now.', rest: (symbol: string) => [`Your account doesn’t have enough ${symbol} for it and its fee.`] },
     disagree: { lead: `${BRAND.company}’s two test runs didn’t agree.`, rest: (app: Child) => ['No estimate is shown. Approve only if you expected this from ', app, '.'] },
@@ -112,6 +122,73 @@ function amountText(m: EstimatedMovement): { main: string; words: string | null 
   return words ? { main: `${sign}${shown.slice((words[1] as string).length)}`, words: (words[1] as string).trim() } : { main: `${sign}${shown}`, words: null };
 }
 
+/**
+ * A limited permission's amount, read as the exact card reads a bound (core `upTo`): "up to 25" (USDC), "up to 5,000
+ * units"; one rounded up ("about 0.1000001") is "up to" the rounded-up figure (still an upper bound); one below the shown
+ * precision is "less than 0.000001", never "up to less than".
+ */
+function allowAmount(p: EstimatedPermission & { units: bigint }): { small: string; main: string } {
+  if (p.token.kind !== 'listed') return { small: 'up to', main: `${groupDigits(p.units.toString())} ${p.units === 1n ? 'unit' : 'units'}` };
+  const shown = displayUnits(p.units, p.token.decimals, 'out');
+  if (shown.startsWith('less than ')) return { small: 'less than', main: shown.slice('less than '.length) };
+  return { small: 'up to', main: shown.startsWith('about ') ? shown.slice('about '.length) : shown };
+}
+
+/**
+ * A permission's words for screen readers: "Estimate: You allow up to 25 USDC", "Estimate: You allow no limit on an
+ * unlisted token through Permit2", "Estimate: You allow all your collectibles". Who may take it is the row after it.
+ */
+export function estimateAllowName(p: EstimatedPermission): string {
+  // "through Permit2": Permit2 is a name, so only the first letter goes small.
+  const via = p.via === 'permit2' ? ` ${PREVIEW_TEXT.viaPermit2.charAt(0).toLowerCase()}${PREVIEW_TEXT.viaPermit2.slice(1)}` : '';
+  const t = p.token;
+  const unit = t.kind === 'listed' ? ` ${t.symbol}` : ' of an unlisted token';
+  const what =
+    t.kind === 'collection'
+      ? MOVE_TEXT.allCollectibles.toLowerCase()
+      : p.units === null
+        ? `no limit on ${t.kind === 'unlisted' ? 'an unlisted token' : t.symbol}`
+        : (({ small, main }) => `${small} ${main}${unit}`)(allowAmount({ ...p, units: p.units }));
+  return `${PREVIEW_TEXT.rowPrefix}${MOVE_TEXT.allow} ${what}${via}`;
+}
+
+/** The label of the row naming who may take it. */
+const allowWho = (p: EstimatedPermission): string => (p.token.kind === 'collection' ? MOVE_TEXT.takesThem : MOVE_TEXT.spender);
+
+/**
+ * One permission's row, in the exact card's look for "You allow": the disc, the token (or "All your collectibles"), and
+ * "up to" an amount or "No limit" with "all of it, now or later" ("all of them" for a collection's items).
+ */
+function allowRow(d: Dom, p: EstimatedPermission): HTMLElement {
+  const t = p.token;
+  const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collection' ? MOVE_TEXT.allCollectibles : t.symbol;
+  const letter = t.kind === 'unlisted' ? '?' : t.kind === 'collection' ? '#' : t.symbol.charAt(0).toUpperCase();
+  const subs: Child[] = [
+    t.kind === 'listed' ? d.h('span', { class: 'move-sub' }, PREVIEW_TEXT.listed(t.symbol)) : t.kind === 'unlisted' ? d.h('span', { class: 'move-sub' }, MOVE_TEXT.unlistedSub) : null,
+    p.via === 'permit2' ? d.h('span', { class: 'move-sub preview-via' }, PREVIEW_TEXT.viaPermit2) : null,
+  ];
+  const limited = p.units === null ? null : allowAmount({ ...p, units: p.units });
+  const amount =
+    limited === null
+      ? d.h('span', { class: 'amt allow no-limit' }, d.h('span', { class: 'amt-main' }, MOVE_TEXT.noLimit), d.h('small', {}, t.kind === 'collection' ? MOVE_TEXT.noLimitItemsSub : MOVE_TEXT.noLimitSub))
+      : d.h('span', { class: 'amt allow' }, d.h('small', {}, limited.small), d.h('span', { class: 'amt-main' }, limited.main));
+  return d.h(
+    'div',
+    { class: `move preview-row allow${limited !== null && limited.main.length > 16 ? ' stack' : ''}`, attrs: { role: 'group', 'aria-label': estimateAllowName(p) } },
+    d.h('span', { class: `tok ${t.kind === 'collection' ? 'collectible' : t.kind}`, attrs: { 'aria-hidden': 'true' } }, letter),
+    d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), ...subs),
+    amount,
+  );
+}
+
+/** A permission's rows: the row, its token's or collection's contract (not for a listed token), and who may take it. */
+const allowRows = (d: Dom, ps: readonly EstimatedPermission[], at: HTMLElement, written: Set<string>): (HTMLElement | null)[] =>
+  ps.flatMap((p) => [
+    allowRow(d, p),
+    p.token.kind === 'listed' ? null : idRow(d, p.token.kind === 'collection' ? PREVIEW_TEXT.collection : PREVIEW_TEXT.token, p.token.id, at, written, 'preview-allow-id'),
+    idRow(d, allowWho(p), p.spender, at, written, 'preview-allow-id'),
+  ]);
+
 /** The row's words for screen readers, after "Estimate: ": "You send 25 USDC", "You get 5 units of an unlisted token". */
 export function estimateName(m: EstimatedMovement): string {
   const verb = MOVE_TEXT[m.direction];
@@ -143,12 +220,16 @@ function estimateRow(d: Dom, m: EstimatedMovement, pointer: string | null = null
  * row already has it whole (the program the request calls, say), this one shows its short form, hidden from screen
  * readers, which are told where the whole one is; otherwise this row has it whole.
  */
-function tokenRow(d: Dom, id: string, slot: HTMLElement): HTMLElement {
+function idRow(d: Dom, label: string, id: string, slot: HTMLElement, written: Set<string>, cls = 'preview-token'): HTMLElement {
   // As the rest of the window writes an address: its EIP-55 form (the engine's ids are lowercase).
   const shown = checksumAddress(parseHex0x(id, 20));
+  const short = (where: string, text: string) => rows(d, [row(d, label, d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(text)), d.h('span', { class: 'sr-only' }, ` (written out ${where})`))], `jp-kv ${cls}`);
+  // Already whole earlier in this card (one spender of two permissions, a token both leaving and allowed): once only.
+  if (written.has(id.toLowerCase())) return short('above', shown);
   const whole = wholeElsewhere(id, slot);
-  if (!whole) return rows(d, [row(d, PREVIEW_TEXT.token, fullId(d, shown))], 'jp-kv id-rows preview-token');
-  return rows(d, [row(d, PREVIEW_TEXT.token, d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(whole.el.textContent ?? shown)), d.h('span', { class: 'sr-only' }, ` (written out ${whole.where})`))], 'jp-kv preview-token');
+  if (whole) return short(whole.where, whole.el.textContent ?? shown);
+  written.add(id.toLowerCase());
+  return rows(d, [row(d, label, fullId(d, shown))], `jp-kv id-rows ${cls}`);
 }
 
 /** Where the window already writes `id` out whole, outside `slot` (and `also`, when given): the element and its side. */
@@ -167,6 +248,8 @@ function lineEl(d: Dom, code: Exclude<PreviewLineCode, 'loading' | 'unavailable'
     switch (code) {
       case 'more_leaving':
         return { lead: T.more_leaving.lead, rest: [T.more_leaving.rest] };
+      case 'more_allowed':
+        return { lead: T.more_allowed.lead, rest: [T.more_allowed.rest] };
       case 'would_fail':
         return { lead: T.would_fail.lead, rest: T.would_fail.rest(app) };
       case 'would_fail_funds':
@@ -191,16 +274,20 @@ function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotConte
     ...(changed ? [lineEl(d, 'changed', 'warning', ctx)] : []),
     ...lines.filter((l) => l.level !== 'muted').map((l) => lineEl(d, l.code as Parameters<typeof lineEl>[1], l.level as 'danger' | 'warning', ctx)),
   ];
-  const quiet = lines.some((l) => l.code === 'nothing_found') && view.complete && view.rows.length === 0 ? d.h('p', { class: 'preview-nothing muted' }, PREVIEW_TEXT.nothingFound) : null;
+  const quiet = lines.some((l) => l.code === 'nothing_found') && view.complete && view.rows.length === 0 && view.permissions.length === 0 ? d.h('p', { class: 'preview-nothing muted' }, PREVIEW_TEXT.nothingFound) : null;
   const { inView, rest } = splitInflows(view.rows);
+  // Addresses this card has written out whole so far (D859: once on the window).
+  const written = new Set<string>();
   const groups = (['out', 'in'] as const).flatMap((dir) => {
     const ms = inView.filter((m) => m.direction === dir);
     if (ms.length === 0) return [];
     const more = dir === 'in' && rest.length > 0 ? d.h('p', { class: 'preview-more-line muted' }, PREVIEW_TEXT.moreArriving(rest.length)) : null;
     // Outflows: each unlisted one with its contract. Inflows: no contract rows here, only a pointer to where it is.
-    const shown = dir === 'out' ? rowsWithTokens(d, ms, slot) : ms.map((m) => estimateRow(d, m, m.token.kind === 'unlisted' ? PREVIEW_TEXT.addressIn(wholeElsewhere(m.token.id, slot, fold)?.where ?? 'fold') : null));
+    const shown = dir === 'out' ? rowsWithTokens(d, ms, slot, written) : ms.map((m) => estimateRow(d, m, m.token.kind === 'unlisted' ? PREVIEW_TEXT.addressIn(wholeElsewhere(m.token.id, slot, fold)?.where ?? 'fold') : null));
     return [d.h('div', { class: `group ${dir}` }, d.h('h4', { class: 'group-title' }, MOVE_TEXT[dir]), ...shown, more)];
   });
+  // "You allow" (phase 3): every permission in view, each with its contract and who may take it.
+  if (view.permissions.length > 0) groups.push(d.h('div', { class: 'group allow' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.allow), ...allowRows(d, view.permissions, slot, written)));
   return d.h(
     'section',
     { class: 'preview-card', attrs: { 'data-basis': 'estimate', 'data-complete': String(view.complete), 'aria-label': `${PREVIEW_TEXT.title} (${PREVIEW_TEXT.tag.toLowerCase()})` } },
@@ -215,7 +302,8 @@ function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotConte
 const cardHead = (d: Dom, title: string): HTMLElement => d.h('div', { class: 'preview-head' }, d.h('h3', { class: 'preview-title' }, title), ' ', d.h('span', { class: 'jp-badge preview-tag' }, PREVIEW_TEXT.tag));
 
 /** Rows, each unlisted token's followed by its contract. */
-const rowsWithTokens = (d: Dom, ms: readonly EstimatedMovement[], at: HTMLElement): (HTMLElement | null)[] => ms.flatMap((m) => [estimateRow(d, m), m.token.kind === 'unlisted' ? tokenRow(d, m.token.id, at) : null]);
+const rowsWithTokens = (d: Dom, ms: readonly EstimatedMovement[], at: HTMLElement, written: Set<string>): (HTMLElement | null)[] =>
+  ms.flatMap((m) => [estimateRow(d, m), m.token.kind === 'unlisted' ? idRow(d, PREVIEW_TEXT.token, m.token.id, at, written) : null]);
 
 /**
  * The rows in view (every outflow, then at most IN_VIEW_INFLOWS inflows: the coin and Journear's listed tokens first,
@@ -241,7 +329,7 @@ function moreCard(d: Dom, ins: readonly EstimatedMovement[], fold: HTMLElement):
     { class: 'preview-card preview-more', attrs: { 'data-basis': 'estimate', 'aria-label': `${PREVIEW_TEXT.moreTitle} (${PREVIEW_TEXT.tag.toLowerCase()})` } },
     cardHead(d, PREVIEW_TEXT.moreTitle),
     d.h('p', { class: 'preview-intro muted' }, PREVIEW_TEXT.intro),
-    d.h('div', { class: 'group in' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.in), ...rowsWithTokens(d, ins, fold)),
+    d.h('div', { class: 'group in' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.in), ...rowsWithTokens(d, ins, fold, new Set())),
   );
 }
 
@@ -263,7 +351,7 @@ export function previewSlot(d: Dom, ctx: PreviewSlotContext): PreviewSlot {
     rechecking: () => set('rechecking', statusLine(d, 'preview-rechecking', PREVIEW_TEXT.rechecking)),
     show(view, changed = false) {
       fold.replaceChildren(...(view.reason ? [d.h('p', { class: 'preview-reason' }, d.h('strong', {}, PREVIEW_TEXT.reason), ' ', d.h('span', { class: 'preview-reason-text', attrs: { dir: 'auto' } }, view.reason))] : []));
-      if (view.lines.length === 0 && view.rows.length === 0) return set('none');
+      if (view.lines.length === 0 && view.rows.length === 0 && view.permissions.length === 0) return set('none');
       if (view.lines.length === 1 && view.lines[0]?.code === 'loading') return set('loading', statusLine(d, 'preview-loading', PREVIEW_TEXT.loading));
       if (isUnavailableView(view) && !changed) return set('unavailable', statusLine(d, 'preview-unavailable', PREVIEW_TEXT.unavailable));
       // The card is built inside the slot's place (the last view's card and fold cleared first), so a token's contract

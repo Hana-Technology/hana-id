@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { summarizeApproval } from '../../src/decode/summary.ts';
 import type { DecodedEvmTx } from '../../src/decode/evm.ts';
 import { KNOWN_TOKENS, type KnownTokenList } from '../../src/known-tokens.ts';
+import { PERMIT2_ADDRESS } from '../../src/evm-preview/limits.ts';
 import { READER_HEADER_WORDS } from '../../src/evm-preview/reader.ts';
 import { previewSource } from '../../src/evm-preview/source.ts';
 import type { PreviewRun, PreviewTransport } from '../../src/evm-preview/types.ts';
@@ -28,6 +29,10 @@ const ORIGIN_TOKEN = at('origin-token');
 const DRAINER = at('named-drainer');
 const REGISTRY = at('registry');
 const WRAPPED = at('wrapped-coin');
+const OZ4 = at('oz-v4-token');
+const HIDING = at('hiding-approver');
+const PERMIT_ROUTER = at('permit-router');
+const PERMIT2 = PERMIT2_ADDRESS;
 const MAX = (1n << 256n) - 1n;
 const ETH = 10n ** 18n;
 
@@ -79,6 +84,15 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
     await chain.place('NamedDrainer', DRAINER);
     await chain.place('Registry', REGISTRY);
     await chain.place('WrappedCoin', WRAPPED);
+    await chain.place('OzV4Token', OZ4);
+    await chain.place('HidingApprover', HIDING);
+    await chain.place('MiniPermit2', PERMIT2);
+    await chain.place('PermitRouter', PERMIT_ROUTER);
+    await chain.call('OzV4Token', OZ4, 'mint', [USER, 1_000_000n]);
+    await chain.call('OzV4Token', OZ4, 'approve', [ROUTER, 100_000n]);
+    // Permit2 holds the user's unlimited USDC allowance, as it does for anyone who has used it.
+    await chain.call('PlainToken', LISTED_USDC, 'approve', [PERMIT2, MAX]);
+    await chain.call('PlainToken', TOKEN_B, 'mint', [PERMIT_ROUTER, 10n ** 24n]);
     await chain.call('NamedDrainer', DRAINER, 'aim', [LISTED_USDC]);
     await chain.call('Collectible', COLLECTIBLE, 'mint', [USER, 1n]);
     await chain.call('MultiToken', MULTI, 'mint', [USER, 7n, 3n]);
@@ -194,12 +208,15 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
     expect(run).not.toHaveProperty('reason');
   });
 
-  it('not enough coin for the value and the fee: anvil\'s error doesn\'t name the account, so nothing is said (unavailable)', async () => {
+  it('not enough coin for the value and the fee: anvil\'s error doesn\'t name the account, so the user\'s coin is read: would fail, short of funds (D976 phase 3)', async () => {
     // anvil 1.5.1: -32003 "Insufficient funds for gas * price + value", no address: which call failed is unknown
-    // (security review of PR 230). geth names the sender: "would fail, short of funds" there (unit tests).
+    // (security review of PR 230). Since phase 3 the engine reads the user's coin at the base block: short of the
+    // value plus the gas limit at the fee cap, it is the user's transaction. geth names the sender (unit tests).
     const poor = at('poor-user');
-    const run = await preview(await chain.tx(OTHER, '0x', ETH, { gas: 21_000n, from: poor }), poor);
-    expect(run).toEqual({ kind: 'unavailable', why: 'refused' });
+    const ts = counted(chain.transports());
+    const run = await preview(await chain.tx(OTHER, '0x', ETH, { gas: 21_000n, from: poor }), poor, ts.ts);
+    expect(run).toMatchObject({ kind: 'reverted', why: 'insufficient_funds' });
+    expect(ts.calls).toEqual([3, 3]); // latest block, round 1, the user's coin
   });
 
   it('an unknown call with coin that refunds part: the net coin out, no "more leaving"', async () => {
@@ -306,13 +323,15 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
       return { wanted: previewWanted(summarizeApproval(d, { address: USER }), d, [SEPOLIA]), view: previewView(summarizeApproval(d, { address: USER }), d, run) };
     };
 
-    it('an unlimited approve of an unlisted token: the preview runs, partial, never "nothing found" (re-review: no skipping by selector)', async () => {
+    it('an unlimited approve of an unlisted token: the preview runs, partial by its selector, never "nothing found"; since phase 3 the permission is a row', async () => {
       const tx = await chain.tx(TOKEN_B, data('PlainToken', 'approve', [OTHER, MAX]));
       const run = await preview(tx);
-      expect(run.kind).toBe('partial');
+      // The Approval was read (phase 3): the run itself is complete; the view stays partial for the approve selector.
+      expect(run.kind).toBe('ok');
       const v = view(tx, run);
       expect(v.wanted).toBe(true);
       expect(v.view).toMatchObject({ complete: false, rows: [], lines: [{ level: 'warning', code: 'not_measured' }] });
+      expect(v.view.permissions.map((p) => [p.via, p.token.kind, lc(p.spender), p.units])).toEqual([['token', 'unlisted', lc(OTHER), null]]);
     });
 
     it('a collectible leaving with transferFrom: the preview runs, partial, never "nothing found"', async () => {
@@ -330,13 +349,14 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
       expect(view(tx, await preview(tx))).toEqual({ wanted: false, view: NO_PREVIEW });
     });
 
-    it('an operator granted under an unknown name: the preview runs, and says not every change was measured', async () => {
+    it('an operator granted under an unknown name: the preview runs; since phase 3 the operator is read from the collection and shown, the run complete', async () => {
       const tx = await chain.tx(COLLECTIBLE, data('Collectible', 'grant', [OTHER]));
       const run = await preview(tx);
-      expect(run.kind).toBe('partial');
+      expect(run.kind).toBe('ok');
       const v = view(tx, run);
       expect(v.wanted).toBe(true);
-      expect(v.view.lines).toEqual([{ level: 'warning', code: 'not_measured' }]);
+      expect(v.view.lines).toEqual([]);
+      expect(v.view.permissions.map((p) => [p.via, lc(p.token.id), lc(p.spender), p.units])).toEqual([['collection', lc(COLLECTIBLE), lc(OTHER), null]]);
     });
 
     it('a multi-token moving under an unknown name: partial', async () => {
@@ -420,6 +440,69 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
         await chain.anvil.rpc('anvil_setCoinbase', [COINBASE]);
         await chain.anvil.rpc('evm_mine', []);
       }
+    });
+  });
+
+  describe('D976 phase 3: permissions', () => {
+    const view = (tx: Awaited<ReturnType<Chain['tx']>>, run: PreviewRun) => {
+      const d = decodedByTheDecoder(tx);
+      return previewView(summarizeApproval(d, { address: USER }), d, run);
+    };
+
+    it('follow-up (a): a swap through a token that logs its allowance going down (OpenZeppelin v4): complete, no "You allow", no amber line', async () => {
+      const tx = await chain.tx(ROUTER, data('Router', 'swap', [OZ4, 30_000n, TOKEN_B, 7n]));
+      const run = await preview(tx);
+      expect(changes(run)).toEqual({ [lc(OZ4)]: -30_000n, [lc(TOKEN_B)]: 7n });
+      if (run.kind === 'ok') expect(run.permissions.map((p) => p.kind === 'erc20_allowance' && [lc(p.token), lc(p.spender), p.before, p.after])).toEqual([[lc(OZ4), lc(ROUTER), 100_000n, 70_000n]]);
+      const v = view(tx, run);
+      expect(v.complete).toBe(true);
+      expect(v.permissions).toEqual([]);
+      expect(v.lines).toEqual([]);
+    });
+
+    it('a Permit2 permit inside a swap: the allowance through Permit2 is a "You allow" row, and the real transaction then sets exactly it', async () => {
+      const tx = await chain.tx(PERMIT_ROUTER, data('PermitRouter', 'swapWithPermit', [PERMIT2, LISTED_USDC, 1_000n, TOKEN_B, 9n]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('ok');
+      if (run.kind !== 'ok') return;
+      const p = run.permissions.find((x) => x.kind === 'permit2_allowance');
+      expect(p && p.kind === 'permit2_allowance' && [lc(p.token), lc(p.spender), p.before.amount, p.after.amount]).toEqual([lc(LISTED_USDC), lc(PERMIT_ROUTER), 0n, (1n << 160n) - 1n]);
+      const v = view(tx, run);
+      expect(v.permissions.map((x) => [x.via, x.token.kind, lc(x.spender), x.units])).toEqual([['permit2', 'listed', lc(PERMIT_ROUTER), null]]);
+      expect(v.rows.map((r) => [r.direction, r.units])).toEqual([['out', 1_000n], ['in', 9n]]);
+      expect(v.lines).toEqual([]);
+      // The real transaction: Permit2's allowance afterwards is what the run read after the call.
+      await chain.send(USER, PERMIT_ROUTER, tx.data);
+      const words = await chain.anvil.rpc<string>('eth_call', [{ to: PERMIT2, data: data('MiniPermit2', 'allowance', [USER, LISTED_USDC, PERMIT_ROUTER]) }, 'latest']);
+      expect(BigInt(words.slice(0, 66))).toBe((1n << 160n) - 1n);
+      if (p?.kind === 'permit2_allowance') expect(BigInt(`0x${words.slice(66, 130)}`)).toBeGreaterThanOrEqual(p.after.expiration - 60n);
+    });
+
+    it('Permit2\'s own approve, called directly: a "You allow" row through Permit2 (partial by its selector)', async () => {
+      const tx = await chain.tx(PERMIT2, data('MiniPermit2', 'approve', [TOKEN_B, OTHER, 5_000n, 4_000_000_000n]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('ok');
+      const v = view(tx, run);
+      expect(v.complete).toBe(false);
+      expect(v.permissions.map((x) => [x.via, lc(x.token.id), lc(x.spender), x.units])).toEqual([['permit2', lc(TOKEN_B), lc(OTHER), 5_000n]]);
+    });
+
+    it('window B with a permission: coin sent with an unknown call that also gives an unlimited allowance: the red line, first', async () => {
+      const tx = await chain.tx(OZ4, data('OzV4Token', 'enroll', [OTHER]), ETH / 100n);
+      const run = await preview(tx);
+      const d = decodedByTheDecoder(tx);
+      expect(summarizeApproval(d, { address: USER }).movements?.[0]?.maybeMore).toBe(true);
+      const v = view(tx, run);
+      expect(v.lines[0]).toEqual({ level: 'danger', code: 'more_allowed' });
+      expect(v.permissions.map((x) => [x.via, lc(x.spender), x.units])).toEqual([['token', lc(OTHER), null]]);
+    });
+
+    it('the documented gap: a contract whose own allowance view hides the grant shows no row (complete, nothing found); the window\'s red line stays', async () => {
+      const tx = await chain.tx(HIDING, data('HidingApprover', 'allowQuietly', [OTHER]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('ok');
+      expect(view(tx, run).lines).toEqual([{ level: 'muted', code: 'nothing_found' }]);
+      expect(summarizeApproval(decodedByTheDecoder(tx), { address: USER }).warnings.some((w) => w.level === 'danger')).toBe(true);
     });
   });
 });

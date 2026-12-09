@@ -998,9 +998,9 @@ section.preview-card h4.group-title {
   color: var(--jp-fg-muted);
 }
 
-/* An unlisted token's contract, under its row (outflows in view; every inflow in the fold): no rules of its own (the
-   card's edge and its groups' lines divide). */
-.request section.preview-card dl.jp-kv.preview-token {
+/* An unlisted token's contract, under its row (outflows in view; every inflow in the fold), and under a "You allow" row
+   its contract and who may take it (D976 phase 3): no rules of their own (the card's edge and its groups' lines divide). */
+.request section.preview-card :is(dl.jp-kv.preview-token, dl.jp-kv.preview-allow-id) {
   border-top: 0;
   border-bottom: 0;
   padding: 0;

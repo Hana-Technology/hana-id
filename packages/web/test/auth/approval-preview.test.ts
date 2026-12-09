@@ -4,11 +4,12 @@
 // slot's states (loading, the card, the quiet line), the 8 s limit, the Approve guard restarted when the slot gains
 // something to read, Approve's re-check (decision 5), and the safety rules of the design (R1 additive only, R2 never
 // softer, R3 estimate and exact never mixed, R8 the digest untouched, R12 bounded and private), each over a scripted
-// source or a recording fetch. Nothing here touches a network.
-import { type ApprovalDigestInput, approvalDigest, evmTxSigningPayload, newRequestId, parseEvmTxRequest, utf8 } from '@hana-id/core';
+// source or a recording fetch. Nothing here touches a network. D976 phase 3: "You allow" rows (permissions the run gives),
+// the red "more_allowed" line, and the re-check's rule for them.
+import { type ApprovalDigestInput, approvalDigest, evmTxSigningPayload, KNOWN_TOKENS, type KnownTokenList, newRequestId, parseEvmTxRequest, utf8 } from '@hana-id/core';
 import { type ApprovalSummary, type DecodedApproval, decodeApprovalRequest, parseFunctionSignature, summarizeApproval } from '@hana-id/core/decode';
 import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
-import { type PreviewRun, type PreviewSource, previewView } from '@hana-id/core/evm-preview';
+import { type PermissionChange, type PreviewRun, type PreviewSource, previewView } from '@hana-id/core/evm-preview';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
 import { startApprovePage } from '../../src/auth/approve-page.ts';
@@ -58,8 +59,9 @@ const evmRequest = (over: Record<string, string> = {}, chainId = 84532, extra: R
 
 // ---- scripted runs ----
 const FEE = 42_000_000_000_000n;
-const ok = (deltas: [string, bigint][], kind: 'ok' | 'partial' = 'ok'): PreviewRun => ({
+const ok = (deltas: [string, bigint][], kind: 'ok' | 'partial' = 'ok', permissions: PermissionChange[] = []): PreviewRun => ({
   kind,
+  permissions,
   baseBlock: 1000n,
   gasUsed: 42_000n,
   feePaidWei: FEE,
@@ -82,6 +84,15 @@ const SWAP = ok([
   [UNLISTED_TOKEN, 1_234_500_000n],
 ]);
 const NOTHING = ok([]);
+// ---- D976 phase 3: permissions the run reads (the engine's ids are lowercase) ----
+const MAX = 2n ** 256n - 1n;
+const COLLECTION = '0x5555555555555555555555555555555555555555';
+const SPENDER_LC = SPENDER.toLowerCase();
+const allowUsdc = (after: bigint, before = 0n): PermissionChange => ({ kind: 'erc20_allowance', token: USDC, spender: SPENDER_LC, before, after });
+const PERMIT2_UNLISTED: PermissionChange = { kind: 'permit2_allowance', token: UNLISTED_TOKEN, spender: SPENDER_LC, before: { amount: 0n, expiration: 0n }, after: { amount: 5_000n, expiration: 1_900_000_000n } };
+const OPERATOR: PermissionChange = { kind: 'operator', collection: COLLECTION, operator: SPENDER_LC, before: false, after: true };
+/** A swap that also gives three permissions to one spender: no limit on USDC, 5,000 units of an unlisted token through Permit2, a collection. */
+const ALLOW = ok([[USDC, -25_000_000n]], 'ok', [allowUsdc(MAX), PERMIT2_UNLISTED, OPERATOR]);
 const RUNS: Readonly<Record<string, PreviewRun>> = {
   swap: SWAP,
   nothing: NOTHING,
@@ -93,6 +104,8 @@ const RUNS: Readonly<Record<string, PreviewRun>> = {
   tooMany: { kind: 'too_many', baseBlock: 1000n },
   timeout: { kind: 'unavailable', why: 'timeout' },
   refused: { kind: 'unavailable', why: 'refused' },
+  allow: ALLOW,
+  allowOnly: ok([], 'ok', [allowUsdc(100_000_000n)]),
 };
 
 /** A source answering `runs` in turn (the last one again after that), counting its calls and seeing their signals. */
@@ -355,6 +368,84 @@ describe('switched on: the slot’s states', () => {
     expect([...card.querySelectorAll('.preview-row')].map((r) => r.getAttribute('aria-label'))).toEqual(['Estimate: You send 0.1 ETH', 'Estimate: You send 500 USDC']);
   });
 
+  it('phase 3: “You allow”: each permission a row with its token’s contract and who may take it, the spender written out whole once', async () => {
+    start(PREVIEW_ENV, scripted(ALLOW));
+    send(evmRequest());
+    await flush();
+    const card = document.querySelector<HTMLElement>('.preview-card')!;
+    const allow = card.querySelector('.group.allow')!;
+    expect(allow.querySelector('h4.group-title')?.textContent).toBe('You allow');
+    // After what leaves and arrives.
+    expect(card.querySelector('.group.out')!.compareDocumentPosition(allow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const rows = [...allow.querySelectorAll('.preview-row.allow')];
+    expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual([
+      'Estimate: You allow no limit on USDC',
+      'Estimate: You allow up to 5,000 units of an unlisted token through Permit2',
+      'Estimate: You allow all your collectibles',
+    ]);
+    expect(rows.map((r) => r.querySelector('.amt')?.textContent)).toEqual(['No limitall of it, now or later', 'up to5,000 units', 'No limitall of them, now or later']);
+    expect(rows[0]?.textContent).toContain('Real USDC (on Journear’s list)');
+    expect(rows[1]?.querySelector('.preview-via')?.textContent).toBe('Through Permit2');
+    expect(rows[1]?.textContent).toContain('Not on Journear’s list');
+    // The rows under them: who may spend (or take) it, the unlisted token's and the collection's contracts.
+    const kv = [...allow.querySelectorAll('dl.preview-allow-id')].map((dl) => dl.querySelector('dt')?.textContent);
+    expect(kv).toEqual(['Who can spend it', 'Token', 'Who can spend it', 'Collection', 'Who can take them']);
+    // D859: the spender is written out whole once; the others are its short form, pointing up.
+    const wholes = (id: string) => [...document.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id.toLowerCase());
+    expect(wholes(SPENDER)).toHaveLength(1);
+    expect(wholes(COLLECTION)).toHaveLength(1);
+    expect(wholes(UNLISTED_TOKEN)).toHaveLength(1);
+    expect([...allow.querySelectorAll('dl.preview-allow-id .sr-only')].map((x) => x.textContent)).toEqual([' (written out above)', ' (written out above)']);
+    // Never "nothing found" beside a permission; the window's red line stays first.
+    expect(document.querySelector('.preview-nothing')).toBeNull();
+    expect(document.querySelector('.risk-box.danger-box')!.compareDocumentPosition(slot()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    watch(document.querySelector('.request')!);
+  });
+
+  it('phase 3: a run that only gives a permission shows its row (no “nothing found”)', async () => {
+    start(PREVIEW_ENV, scripted(ok([], 'ok', [allowUsdc(1n)])));
+    send(evmRequest());
+    await flush();
+    expect(document.querySelectorAll('.preview-row')).toHaveLength(1);
+    expect(document.querySelector('.preview-row')?.getAttribute('aria-label')).toBe('Estimate: You allow up to 0.000001 USDC');
+    expect(document.querySelector('.preview-nothing')).toBeNull();
+    expect(document.querySelector('.preview-card .jp-alert')).toBeNull();
+  });
+
+  it('phase 3: a limited amount reads as the exact card reads a bound: rounded up is “up to” that, below what is shown is “less than”, never “up to less than”', () => {
+    // A listed 18-decimal token (none is on a test network's list today): a list of the test's own.
+    const list: KnownTokenList = { ...KNOWN_TOKENS, evm: { ...KNOWN_TOKENS.evm, 84532: { [UNLISTED_TOKEN]: { symbol: 'WETH', name: 'Wrapped Ether', decimals: 18, kind: 'token', sources: ['test'], read: '2026-12-09' } } } };
+    const names = ([1n, 10n ** 17n + 1n, 10n ** 18n] as const).map((after) => {
+      resetDom();
+      const d = dom(document);
+      const shown = previewSlot(d, { appName: 'SwapDemo', nativeSymbol: 'ETH' });
+      document.body.append(shown.el);
+      const run = ok([], 'ok', [{ kind: 'erc20_allowance', token: UNLISTED_TOKEN, spender: SPENDER_LC, before: 0n, after }]);
+      shown.show(previewView(summaryOf(decode()), decode(), run, list));
+      const row = document.querySelector('.preview-row.allow');
+      return [row?.getAttribute('aria-label'), row?.querySelector('.amt')?.textContent];
+    });
+    expect(names).toEqual([
+      ['Estimate: You allow less than 0.000001 WETH', 'less than0.000001'],
+      ['Estimate: You allow up to 0.100001 WETH', 'up to0.100001'],
+      ['Estimate: You allow up to 1 WETH', 'up to1'],
+    ]);
+  });
+
+  it('phase 3, window B: an “and maybe more” card beside a permission the run gives: the red “more allowed” line, first', async () => {
+    start(PREVIEW_ENV, scripted(ok([['native', -(10n ** 17n)]], 'ok', [allowUsdc(MAX)])));
+    send(evmRequest({ value: '0x16345785d8a0000' }));
+    const exact = document.querySelector('section.moves')!.outerHTML;
+    await flush();
+    expect(document.querySelector('section.moves')!.outerHTML).toBe(exact);
+    const first = document.querySelector('.preview-card .jp-alert');
+    expect(first?.classList.contains('jp-alert-danger')).toBe(true);
+    expect(first?.getAttribute('role')).toBe('alert');
+    expect(first?.textContent).toBe('The test run shows this also lets someone take your tokens or collectibles, which this request doesn’t say. If you’re not sure, reject it.');
+    expect(document.querySelector('.preview-row.allow')?.getAttribute('aria-label')).toBe('Estimate: You allow no limit on USDC');
+    watch(document.querySelector('.request')!);
+  });
+
   it('window D: would fail: the amber line, no rows, and the contract’s own words only in the fold', async () => {
     start(PREVIEW_ENV, scripted(RUNS.reverted as PreviewRun));
     send(evmRequest());
@@ -469,6 +560,15 @@ describe('switched on: the Approve guard (R8)', () => {
     arm();
     click(primary());
     expect(results()).toEqual([{ v: 1, t: 'hana:approve-result', id: r.id, approved: true, digest: approvalDigest(digestInput(r)) }]);
+  });
+
+  it('phase 3: a permission alone landing restarts it too', async () => {
+    start(PREVIEW_ENV, scripted(RUNS.allowOnly as PreviewRun));
+    send(evmRequest());
+    arm();
+    await flush();
+    expect(document.querySelector('.preview-row.allow')).not.toBeNull();
+    expect(primary()?.disabled).toBe(true);
   });
 
   it('the quiet line doesn’t restart it: an armed Approve stays armed', async () => {
@@ -695,6 +795,31 @@ describe('switched on: Approve’s re-check (decision 5 of D976, R9)', () => {
     expect(recheckVerdict(v(RUNS.disagree as PreviewRun), v(SWAP))).toBe('worse');
     // A new warning (a partial run now) is worse.
     expect(recheckVerdict(v(SWAP), v(ok([[USDC, -25_000_000n], [UNLISTED_TOKEN, 1_234_500_000n]], 'partial')))).toBe('worse');
+    // Phase 3: a permission given that wasn't, or a larger one (no limit the largest), is worse; the same, smaller or
+    // gone is not.
+    const allowing = (...p: PermissionChange[]) => ok([[USDC, -25_000_000n]], 'ok', p);
+    expect(recheckVerdict(v(allowing()), v(allowing(allowUsdc(1n))))).toBe('worse');
+    expect(recheckVerdict(v(allowing(allowUsdc(100n))), v(allowing(allowUsdc(101n))))).toBe('worse');
+    expect(recheckVerdict(v(allowing(allowUsdc(100n))), v(allowing(allowUsdc(MAX))))).toBe('worse');
+    expect(recheckVerdict(v(allowing(allowUsdc(100n))), v(allowing(allowUsdc(100n), OPERATOR)))).toBe('worse');
+    expect(recheckVerdict(v(allowing(allowUsdc(100n))), v(allowing({ kind: 'erc20_allowance', token: USDC, spender: OTHER.toLowerCase(), before: 0n, after: 100n })))).toBe('worse');
+    expect(recheckVerdict(v(allowing(allowUsdc(100n))), v(allowing(PERMIT2_UNLISTED, allowUsdc(100n))))).toBe('worse');
+    expect(recheckVerdict(v(ALLOW), v(ALLOW))).toBe('same');
+    expect(recheckVerdict(v(allowing(allowUsdc(MAX))), v(allowing(allowUsdc(MAX))))).toBe('same');
+    expect(recheckVerdict(v(allowing(allowUsdc(100n))), v(allowing(allowUsdc(99n))))).toBe('same');
+    expect(recheckVerdict(v(allowing(allowUsdc(MAX))), v(allowing(allowUsdc(100n))))).toBe('same');
+    expect(recheckVerdict(v(ALLOW), v(allowing()))).toBe('same');
+  });
+
+  it('phase 3: later, a larger permission: no answer, the new result with the “changed” line first', async () => {
+    const { r } = await pressLate(ok([[USDC, -25_000_000n]], 'ok', [allowUsdc(25_000_000n)]), ok([[USDC, -25_000_000n]], 'ok', [allowUsdc(MAX)]));
+    await flush();
+    expect(results()).toEqual([]);
+    expect(document.querySelector('.preview-card .jp-alert')?.classList.contains('changed')).toBe(true);
+    expect(document.querySelector('.preview-row.allow')?.getAttribute('aria-label')).toBe('Estimate: You allow no limit on USDC');
+    arm();
+    click(primary());
+    expect(results()[0]).toMatchObject({ id: r.id, approved: true });
   });
 });
 
@@ -794,6 +919,15 @@ describe('the safety rules over every fixture × every outcome', () => {
           const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id);
           expect(wholes.length, `${name} × ${o}: ${id}`).toBe(1);
         }
+        // Phase 3: every permission is a row in view, and each spender, unlisted token and collection it names is written
+        // out whole once on the window.
+        expect(s.querySelectorAll('.preview-row.allow').length, `${name} × ${o}`).toBe(view.permissions.length);
+        expect(fold.querySelectorAll('.preview-row.allow').length).toBe(0);
+        for (const p of view.permissions)
+          for (const id of [p.spender, ...(p.token.kind === 'listed' ? [] : [p.token.id])]) {
+            const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id.toLowerCase());
+            expect(wholes.length, `${name} × ${o}: ${id}`).toBe(1);
+          }
         if (ins > 2) expect(s.querySelector('.preview-more-line')?.textContent).toBe(`And ${ins - 2} more arriving, listed under “More details”.`);
         else expect(s.querySelector('.preview-more-line')).toBeNull();
       }

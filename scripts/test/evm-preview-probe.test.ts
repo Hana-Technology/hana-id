@@ -68,11 +68,11 @@ describe('evm-preview-probe: arguments', () => {
   });
 
   it('describes a changed balance or a charge as a gap', () => {
-    expect(describeRun({ kind: 'ok', baseBlock: 1n, gasUsed: 21000n, feePaidWei: 0n, deltas: [{ asset: { kind: 'native' }, before: 5n, after: 4n }] }).ok).toBe(false);
+    expect(describeRun({ kind: 'ok', permissions: [], baseBlock: 1n, gasUsed: 21000n, feePaidWei: 0n, deltas: [{ asset: { kind: 'native' }, before: 5n, after: 4n }] }).ok).toBe(false);
     expect(describeRun({ kind: 'reverted', baseBlock: 1n, why: 'insufficient_funds' }).ok).toBe(false);
     expect(describeRun({ kind: 'unavailable', why: 'unsupported' })).toEqual({ ok: false, line: 'unavailable (unsupported)' });
     // The fee run: the coin must fall by exactly the fee counted, and a fee must be counted.
-    const coin = (before: bigint, after: bigint, fee: bigint) => ({ kind: 'ok' as const, baseBlock: 1n, gasUsed: 21000n, feePaidWei: fee, deltas: [{ asset: { kind: 'native' as const }, before, after }] });
+    const coin = (before: bigint, after: bigint, fee: bigint) => ({ kind: 'ok' as const, permissions: [], baseBlock: 1n, gasUsed: 21000n, feePaidWei: fee, deltas: [{ asset: { kind: 'native' as const }, before, after }] });
     expect(describeFeeRun(coin(100n, 90n, 10n)).ok).toBe(true);
     expect(describeFeeRun(coin(100n, 89n, 10n)).ok).toBe(false); // an L1 fee the engine doesn't count
     expect(describeFeeRun(coin(100n, 100n, 0n)).ok).toBe(false); // the base fee override not applied

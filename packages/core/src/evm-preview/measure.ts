@@ -2,11 +2,11 @@
 // checked twice: in the block the provider returns, and from inside the EVM by the reader (before and after the
 // user's call). A provider that didn't apply an override, simulated another chain or another base block is refused.
 import { checksumAddress, parseHex0x } from '../decode/hex.ts';
-import { nominateEmitters, nominateTokens, revertReason, unmeasuredChange } from './discover.ts';
+import { type PermissionQuery, nominateEmitters, nominatePermissions, nominateTokens, permissionKey, revertReason, unmeasuredChange } from './discover.ts';
 import { Malformed, type RpcError, type SimBlock } from './parse.ts';
-import { type Reading, parseReading } from './reader.ts';
+import { type ReadQuery, type Reading, parseReading } from './reader.ts';
 import { effectiveGasPrice, type RoundPlan, simulatedBlock } from './request.ts';
-import type { AssetDelta, PreviewFailWhy, PreviewUnavailableWhy } from './types.ts';
+import type { AssetDelta, PermissionChange, Permit2Allowance, PreviewFailWhy, PreviewUnavailableWhy } from './types.ts';
 
 /** One provider's reading of one round. */
 export type RoundOutcome =
@@ -21,12 +21,29 @@ export type RoundOutcome =
        * their balance can't be read.
        */
       readonly emitters: readonly string[];
-      /** The logs show a change the engine doesn't measure (discover.ts `unmeasuredChange`): the run is partial. */
+      /** The permissions the user's call's logs name (discover.ts `nominatePermissions`; phase 3): read in round 2. */
+      readonly named: readonly PermissionQuery[];
+      /**
+       * Whether any log names the user other than an ERC-20 Transfer (or can't be attributed), whatever was read: the
+       * same call on the same state must give the same in both rounds.
+       */
+      readonly logsOther: boolean;
+      /**
+       * The logs show a change the engine didn't measure (discover.ts `unmeasuredChange`, given the permissions this
+       * round read): the run is partial.
+       */
       readonly unmeasured: boolean;
       /** The coin, then each token asked, in the order asked. */
       readonly deltas: readonly AssetDelta[];
+      /** Each permission asked that could be read before and after, in the order asked. */
+      readonly permissions: readonly PermissionChange[];
     }
   | { readonly kind: 'failed'; readonly why: PreviewFailWhy; readonly reason?: string }
+  /**
+   * The provider said "insufficient funds" without naming whose (the spec's and anvil's texts): the user's own coin is
+   * then read at the base block (source.ts) to tell whether it is the user's transaction that is short.
+   */
+  | { readonly kind: 'maybe_short' }
   | { readonly kind: 'unavailable'; readonly why: PreviewUnavailableWhy };
 
 const malformed = (what: string): never => {
@@ -48,12 +65,39 @@ function checkReading(r: Reading, plan: RoundPlan): 'chain' | null {
   return null;
 }
 
+const UINT160 = 1n << 160n;
+const UINT48 = 1n << 48n;
+
+/** A permission's value from a read's answer words, or null when it isn't one (a bool that isn't 0 or 1, a value too wide). */
+function permissionValue(q: PermissionQuery, words: readonly bigint[] | null): bigint | boolean | Permit2Allowance | null {
+  if (words === null) return null;
+  const [a = 0n, b = 0n, c = 0n] = words;
+  if (q.kind === 'allowance') return a;
+  if (q.kind === 'operator') return a === 0n ? false : a === 1n ? true : null;
+  // Permit2's (uint160 amount, uint48 expiration, uint48 nonce): the nonce is checked for shape and not kept.
+  return a < UINT160 && b < UINT48 && c < UINT48 ? { amount: a, expiration: b } : null;
+}
+
+const checksum = (a: string): string => checksumAddress(parseHex0x(a, 20));
+
+/** The permission as the run reports it, from its two readings. */
+function permissionChange(q: PermissionQuery, before: bigint | boolean | Permit2Allowance, after: bigint | boolean | Permit2Allowance): PermissionChange {
+  if (q.kind === 'allowance') return { kind: 'erc20_allowance', token: checksum(q.token), spender: checksum(q.spender), before: before as bigint, after: after as bigint };
+  if (q.kind === 'operator') return { kind: 'operator', collection: checksum(q.collection), operator: checksum(q.operator), before: before as boolean, after: after as boolean };
+  return { kind: 'permit2_allowance', token: checksum(q.token), spender: checksum(q.spender), before: before as Permit2Allowance, after: after as Permit2Allowance };
+}
+
+/** The reader's queries for a round: each token's balance, then each permission. */
+export const roundQueries = (tokens: readonly string[], permissions: readonly PermissionQuery[] = []): ReadQuery[] => [...tokens.map((token): ReadQuery => ({ kind: 'balance', token })), ...permissions];
+
 /**
- * Checks a provider's simulated block for a round that read `tokens` and reads it. Throws Malformed when the answer
- * breaks a rule. `soft`: tokens only an emitter's log nominated (not listed, no Transfer log): one whose balance can't be
- * read is left out (it may not be a token at all) instead of making the run unavailable.
+ * Checks a provider's simulated block for a round that read `tokens` and `permissions` and reads it. Throws Malformed
+ * when the answer breaks a rule. `soft`: tokens only an emitter's log nominated (not listed, no Transfer log): one whose
+ * balance can't be read is left out (it may not be a token at all) instead of making the run unavailable. A permission
+ * that can't be read, before or after, is left out the same way: the log that named it then still makes the run
+ * partial.
  */
-export function readRound(sim: SimBlock, plan: RoundPlan, tokens: readonly string[], soft: ReadonlySet<string> = new Set()): RoundOutcome {
+export function readRound(sim: SimBlock, plan: RoundPlan, tokens: readonly string[], soft: ReadonlySet<string> = new Set(), permissions: readonly PermissionQuery[] = []): RoundOutcome {
   const b = simulatedBlock(plan);
   if (sim.number !== b.number || sim.timestamp !== b.timestamp || sim.gasLimit !== b.gasLimit || sim.baseFee !== b.baseFee || sim.miner !== b.feeRecipient) {
     malformed('simulated block');
@@ -62,8 +106,9 @@ export function readRound(sim: SimBlock, plan: RoundPlan, tokens: readonly strin
   if (!first || !user || !last) return malformed('calls');
   // The reads can't fail, log or be refused: they are ours.
   if (!first.ok || !last.ok || first.logs.length > 0 || last.logs.length > 0) malformed('reader call');
-  const before = parseReading(first.returnData, tokens.length);
-  const after = parseReading(last.returnData, tokens.length);
+  const queries = roundQueries(tokens, permissions);
+  const before = parseReading(first.returnData, queries);
+  const after = parseReading(last.returnData, queries);
   if (!before || !after) return malformed('reader output');
   if (checkReading(before, plan) === 'chain' || checkReading(after, plan) === 'chain') return { kind: 'unavailable', why: 'chain' };
   if (before.blobBaseFee !== after.blobBaseFee) malformed('reader: blob base fee changed');
@@ -75,12 +120,23 @@ export function readRound(sim: SimBlock, plan: RoundPlan, tokens: readonly strin
   }
   // A listed or Transfer-nominated token we can't read is a movement we can't measure: nothing is shown rather than a
   // partial list. An emitter we can't read is left out: the log that nominated it already makes the run partial.
-  const unread = (i: number) => before.tokens[i] === null || after.tokens[i] === null;
+  const balance = (r: Reading, i: number) => r.answers[i]?.[0] ?? null;
+  const unread = (i: number) => balance(before, i) === null || balance(after, i) === null;
   if (tokens.some((t, i) => unread(i) && !soft.has(t))) return { kind: 'unavailable', why: 'unsupported' };
   const deltas: AssetDelta[] = [{ asset: { kind: 'native' }, before: before.native, after: after.native }];
   tokens.forEach((t, i) => {
     if (unread(i)) return;
-    deltas.push({ asset: { kind: 'erc20', token: checksumAddress(parseHex0x(t, 20)) }, before: before.tokens[i] as bigint, after: after.tokens[i] as bigint });
+    deltas.push({ asset: { kind: 'erc20', token: checksum(t) }, before: balance(before, i) as bigint, after: balance(after, i) as bigint });
+  });
+  const changes: PermissionChange[] = [];
+  const read = new Set<string>();
+  permissions.forEach((q, j) => {
+    const i = tokens.length + j;
+    const was = permissionValue(q, before.answers[i] ?? null);
+    const now = permissionValue(q, after.answers[i] ?? null);
+    if (was === null || now === null) return;
+    read.add(permissionKey(q));
+    changes.push(permissionChange(q, was, now));
   });
   return {
     kind: 'ok',
@@ -88,21 +144,25 @@ export function readRound(sim: SimBlock, plan: RoundPlan, tokens: readonly strin
     feePaidWei: user.gasUsed * effectiveGasPrice(plan.tx, b.baseFee),
     nominated: nominateTokens(user.logs, plan.user),
     emitters: nominateEmitters(user.logs, plan.user),
-    unmeasured: unmeasuredChange(user.logs, plan.user),
+    named: nominatePermissions(user.logs, plan.user),
+    logsOther: unmeasuredChange(user.logs, plan.user),
+    unmeasured: unmeasuredChange(user.logs, plan.user, read),
     deltas,
+    permissions: changes,
   };
 }
 
 /**
- * A JSON-RPC error to a round, for `user` (lowercase). "Short of funds" only when the provider's message names the
- * user's address (geth does: "... address 0x… have … want …"): the error doesn't say which call failed, and a read
- * could be short too if a provider charged something the engine doesn't model (an L1 data fee). Intrinsic gas can only
- * be the user's call (the reads' gas is ample). Everything else means nothing can be said.
+ * A JSON-RPC error to a round, for `user` (lowercase). "Short of funds" when the provider's message names the user's
+ * address (geth does: "... address 0x… have … want …"); without it (the spec's and anvil's texts) the error doesn't say
+ * which call failed (a read could be short too if a provider charged something the engine doesn't model, an L1 data
+ * fee), so it is only `maybe_short`: source.ts then reads the user's coin to decide (D976 phase 3). Intrinsic gas can
+ * only be the user's call (the reads' gas is ample). Everything else means nothing can be said.
  */
 export function classifyError(e: RpcError, user: string): RoundOutcome {
   const m = e.message;
   const isFunds = e.code === -38014 || ((e.code === -32000 || e.code === -32003) && /insufficient funds/iu.test(m));
-  if (isFunds) return namesAddress(m, user) ? { kind: 'failed', why: 'insufficient_funds' } : { kind: 'unavailable', why: 'refused' };
+  if (isFunds) return namesAddress(m, user) ? { kind: 'failed', why: 'insufficient_funds' } : { kind: 'maybe_short' };
   if (e.code === -38013 || ((e.code === -32000 || e.code === -32003) && /intrinsic gas/iu.test(m))) return { kind: 'failed', why: 'out_of_gas' };
   if (e.code === -32601 || e.code === -32602) return { kind: 'unavailable', why: 'unsupported' };
   return { kind: 'unavailable', why: 'refused' };

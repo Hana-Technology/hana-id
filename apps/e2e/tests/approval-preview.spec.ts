@@ -4,7 +4,8 @@
 // opener), so the screen is the real one. The two providers per chain are answered in this browser context's routes
 // with recorded answers: core's scripted node (packages/core/test/evm-preview/fake-node.ts), which answers each request
 // from its own values, as a provider does (a fixed file can't: every run asks with fresh random values). No request
-// leaves the machine.
+// leaves the machine. D976 phase 3: the "You allow" rows (a permission the run reads from the contract), the red "more
+// allowed" line, a larger permission at Approve, and "short of funds" when the provider's error doesn't name the account.
 //
 // With HANA_SHOTS_DIR set, the states are also saved as PNGs at the real popup's size, for the Tech Lead (Chromium):
 //
@@ -14,7 +15,7 @@
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
 import { parseFunctionSignature } from '@hana-id/core/decode';
-import { type World, answer, transferLog, world } from '../../../packages/core/test/evm-preview/fake-node.ts';
+import { type World, answer, approvalLog, operatorLog, permit2Log, permKey, transferLog, world } from '../../../packages/core/test/evm-preview/fake-node.ts';
 import { AUTH_ORIGIN, PARTNER_ORIGIN, PREVIEW_AUTH_ORIGIN, PREVIEW_ORIGINS, PREVIEW_RPCS, VAULT_ORIGIN } from '../src/stack.ts';
 import { expect, fontsLoaded, test } from './fixtures.ts';
 
@@ -35,6 +36,11 @@ const USDC_SEPOLIA = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
 const BASE_SEPOLIA = 84532;
 const SEPOLIA = 11155111;
 const APPROVAL_TOPIC = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
+/** Someone the request doesn't name, given a permission (phase 3). */
+const SPENDER = '0x9b5e6c5a1cbd0c5b1e3bd4d61e4c1b4f8b3a2c10';
+/** A collection not on Journear's list. */
+const COLLECTION = '0x5555555555555555555555555555555555555555';
+const MAX = 2n ** 256n - 1n;
 
 const word = (v: bigint | string) => (typeof v === 'string' ? v.slice(2).toLowerCase().padStart(64, '0') : v.toString(16).padStart(64, '0'));
 const call = (sig: string, ...args: (bigint | string)[]) => `${parseFunctionSignature(sig).selector}${args.map(word).join('')}`;
@@ -139,9 +145,9 @@ async function shot(popup: Page, name: string): Promise<void> {
   if (!SHOTS) return;
   await popup.setViewportSize(POPUP);
   await fontsLoaded(popup);
-  // `-v3`: after PR 265's re-check (2 inflows in view, arriving tokens' addresses in the folded details), beside the
-  // earlier sets.
-  await popup.screenshot({ path: `${SHOTS}/${name}-v3.png`, fullPage: true, animations: 'disabled' });
+  // `-v3`: phase 2's screens after PR 265's re-check (2 inflows in view, arriving tokens' addresses in the folded
+  // details), beside the earlier sets. Phase 3's are new (`p3-*`): no suffix.
+  await popup.screenshot({ path: `${SHOTS}/${name}${name.startsWith('p2-') ? '-v3' : ''}.png`, fullPage: true, animations: 'disabled' });
 }
 
 const slot = (popup: Page) => popup.locator('.preview-slot');
@@ -321,7 +327,8 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
       await expect(card(popup).locator('.preview-line.too-many')).toHaveText('The test run involved more tokens than Journear can list. No estimate is shown.');
     });
 
-    // Something it can't measure (a permission granted): its rows, and the amber line.
+    // Something it can't measure (a permission whose contract can't be read: its `allowance` read fails): its rows, and
+    // the amber line.
     const partial = baseWorld(BASE_SEPOLIA, {
       change: { [USDC_BASE_SEPOLIA]: -25_000_000n },
       user: { kind: 'ok', gasUsed: 90_000n, logs: [transferLog(USDC_BASE_SEPOLIA, ME, UNKNOWN, 25_000_000n), { address: UNKNOWN, topics: [APPROVAL_TOPIC, `0x${word(ME)}`, `0x${word(UNKNOWN)}`], data: `0x${word(2n ** 256n - 1n)}` }] },
@@ -352,6 +359,59 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     await expect(popup.locator('.preview-fold .preview-more dl.preview-token')).toHaveCount(15);
     await shot(popup, 'p2-13b-many-arriving-fold-open');
     await popup.locator('summary.details-toggle').click();
+
+    // Phase 3: "You allow": 25 USDC leaves, and the run gives someone no limit on USDC and all the user's collectibles
+    // in a collection. Each is read from the contract before and after the call.
+    const allowing = baseWorld(BASE_SEPOLIA, {
+      change: { [USDC_BASE_SEPOLIA]: -25_000_000n },
+      user: { kind: 'ok', gasUsed: 120_000n, logs: [transferLog(USDC_BASE_SEPOLIA, ME, UNKNOWN, 25_000_000n), approvalLog(USDC_BASE_SEPOLIA, ME, SPENDER, MAX), operatorLog(COLLECTION, ME, SPENDER)] },
+      perms: new Map([
+        [permKey('allowance', USDC_BASE_SEPOLIA, SPENDER), { before: [0n], after: [MAX] }],
+        [permKey('operator', COLLECTION, SPENDER), { before: [0n], after: [1n] }],
+      ]),
+    });
+    await scene('p3-1-you-allow', same(allowing), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
+      await expect(popup.getByRole('group', { name: 'Estimate: You send 25 USDC' })).toBeVisible();
+      await expect(card(popup).locator('.group.allow h4')).toHaveText('You allow');
+      await expect(popup.getByRole('group', { name: 'Estimate: You allow no limit on USDC' })).toBeVisible();
+      await expect(popup.getByRole('group', { name: 'Estimate: You allow all your collectibles' })).toBeVisible();
+      await expect(card(popup).locator('dl.preview-allow-id dt')).toHaveText(['Who can spend it', 'Collection', 'Who can take them']);
+      // The spender whole once (D859), its second mention short.
+      await expect(popup.locator('code.id-full', { hasText: /^0x9b5e6c5a1cbd0c5b1e3bd4d61e4c1b4f8b3a2c10$/iu })).toHaveCount(1);
+      await expect(card(popup).locator('.preview-line')).toHaveCount(0);
+    });
+
+    // Phase 3: a Permit2 permit inside a swap (Uniswap's way): the permission through Permit2, to the program itself.
+    const permitting = baseWorld(BASE_SEPOLIA, {
+      change: { [USDC_BASE_SEPOLIA]: -25_000_000n },
+      user: { kind: 'ok', gasUsed: 140_000n, logs: [permit2Log(ME, USDC_BASE_SEPOLIA, UNKNOWN, (1n << 160n) - 1n, 1_900_000_000n, 'permit'), transferLog(USDC_BASE_SEPOLIA, ME, UNKNOWN, 25_000_000n)] },
+      perms: new Map([[permKey('permit2', USDC_BASE_SEPOLIA, UNKNOWN), { before: [0n, 0n, 0n], after: [(1n << 160n) - 1n, 1_900_000_000n, 1n] }]]),
+    });
+    await scene('p3-2-you-allow-permit2', same(permitting), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
+      await expect(popup.getByRole('group', { name: 'Estimate: You allow no limit on USDC through Permit2' })).toBeVisible();
+      await expect(card(popup).locator('.preview-via')).toHaveText('Through Permit2');
+      // The program is written out whole in its own row: here, its short form.
+      await expect(card(popup).locator('dl.preview-allow-id code.short-id')).toHaveCount(1);
+    });
+
+    // Phase 3, window B: coin sent with a call Journear can't read ("and maybe more"), and the run gives a permission.
+    const moreAllowed = baseWorld(BASE_SEPOLIA, {
+      change: { native: -(10n ** 17n) },
+      user: { kind: 'ok', gasUsed: 90_000n, logs: [approvalLog(USDC_BASE_SEPOLIA, ME, SPENDER, MAX)] },
+      perms: new Map([[permKey('allowance', USDC_BASE_SEPOLIA, SPENDER), { before: [0n], after: [MAX] }]]),
+    });
+    await scene('p3-3-window-b-more-allowed', same(moreAllowed), BASE_SEPOLIA, evmTx(BASE_SEPOLIA, { value: 10n ** 17n, data: call('deposit()') }), async () => {
+      await expect(popup.locator('section.moves')).toBeVisible();
+      await expect(card(popup).locator('.jp-alert').first()).toHaveText('The test run shows this also lets someone take your tokens or collectibles, which this request doesn’t say. If you’re not sure, reject it.');
+      await expect(popup.getByRole('group', { name: 'Estimate: You allow no limit on USDC' })).toBeVisible();
+    });
+
+    // Phase 3, follow-up (b): a provider whose "not enough funds" error doesn't name the account (as anvil's): the
+    // account's coin is read; short of the value and the most fee, it says so.
+    const poorUnnamed = baseWorld(BASE_SEPOLIA, { before: { native: 1_000n }, user: { kind: 'error', code: -32003, message: 'Insufficient funds for gas * price + value' } });
+    await scene('p3-4-would-fail-funds-unnamed', same(poorUnnamed), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
+      await expect(card(popup).locator('.preview-line.would-fail-funds')).toHaveText('This would fail if sent now. Your account doesn’t have enough ETH for it and its fee.');
+    });
 
     // Window E: the providers can't run it: one quiet line, no card.
     const refuses = baseWorld(BASE_SEPOLIA, { user: { kind: 'error', code: -32601, message: 'the method eth_simulateV1 does not exist/is not available' } });
@@ -452,6 +512,32 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     await expect(card(popup).locator('.preview-row')).toHaveCount(0);
     expect(await results(page)).toEqual([]);
     await shot(popup, 'p2-15-disagree-at-approve');
+    await arm(popup);
+    await approveButton(popup).click();
+    await expect.poll(async () => (await results(page)).map((r) => [r.id, r.approved])).toEqual([[id, true]]);
+  });
+
+  test('phase 3: a larger permission at Approve: it holds the answer and shows the fresh result', async ({ page, context }) => {
+    const providers = await provide(context);
+    const giving = (after: bigint) =>
+      baseWorld(BASE_SEPOLIA, {
+        change: { [USDC_BASE_SEPOLIA]: -25_000_000n },
+        user: { kind: 'ok', gasUsed: 120_000n, logs: [transferLog(USDC_BASE_SEPOLIA, ME, UNKNOWN, 25_000_000n), approvalLog(USDC_BASE_SEPOLIA, ME, SPENDER, after)] },
+        perms: new Map([[permKey('allowance', USDC_BASE_SEPOLIA, SPENDER), { before: [0n], after: [after] }]]),
+      });
+    providers.script = same(giving(25_000_000n));
+    const popup = await openWindow(page, PREVIEW_AUTH_ORIGIN);
+    const id = await show(popup, BASE_SEPOLIA, evmTx(BASE_SEPOLIA, { data: call('swap(address,uint256)', USDC_BASE_SEPOLIA, 25_000_000n) }));
+    await expect(popup.getByRole('group', { name: 'Estimate: You allow up to 25 USDC' })).toBeVisible();
+    await popup.waitForTimeout(10_500);
+    providers.script = same(giving(MAX));
+    await arm(popup);
+    await approveButton(popup).click();
+    await expect(card(popup).locator('.jp-alert').first()).toHaveText('This changed since you opened it. Check the test run again before you approve.');
+    await expect(popup.getByRole('group', { name: 'Estimate: You allow no limit on USDC' })).toBeVisible();
+    await expect(approveButton(popup)).toBeDisabled();
+    expect(await results(page)).toEqual([]);
+    await shot(popup, 'p3-5-larger-permission-at-approve');
     await arm(popup);
     await approveButton(popup).click();
     await expect.poll(async () => (await results(page)).map((r) => [r.id, r.approved])).toEqual([[id, true]]);

@@ -3,8 +3,9 @@
 // it takes, a hostile one logs transfers that never happened). The amounts come from reading balances before and after
 // the call (reader.ts).
 import { isDisplaySafeLine } from '../display-safe.ts';
-import { MAX_REASON_CHARS } from './limits.ts';
+import { MAX_REASON_CHARS, PERMIT2_ADDRESS } from './limits.ts';
 import type { SimLog } from './parse.ts';
+import type { ReadQuery } from './reader.ts';
 
 /** keccak256("Transfer(address,address,uint256)"): ERC-20's (3 topics) and ERC-721's (4 topics) Transfer event. */
 export const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
@@ -38,11 +39,19 @@ export function nominateTokens(logs: readonly SimLog[], user: string): string[] 
  * attributed (it may be the user's), so it makes the run partial whoever it names. The topics are keccak256 of the
  * signatures (test/evm-preview/review-230.test.ts checks them).
  */
+/** keccak256("Approval(address,address,uint256)"): ERC-20's (3 topics) and ERC-721's (4 topics) Approval event. */
+export const APPROVAL_TOPIC = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
+/** keccak256("ApprovalForAll(address,address,bool)") (ERC-721, ERC-1155). */
+export const APPROVAL_FOR_ALL_TOPIC = '0x17307eab39ab6107e8899845ad3d59bd9653f200f220920489ca2b5937696c31';
+/** Permit2's Approval(owner, token, spender, amount, expiration) and Permit(owner, token, spender, amount, expiration, nonce). */
+export const PERMIT2_APPROVAL_TOPIC = '0xda9fa7c1b00402c17d0161b249b1ab8bbec047c5a52207b9c112deffd817036b';
+export const PERMIT2_PERMIT_TOPIC = '0xc6a377bfc4eb120024a8ac08eef205be16b817020812c73223e81d1bdb9708ec';
+
 const STANDARD_SHAPES: readonly { readonly topic: string; readonly topics: readonly number[] }[] = [
   // ERC-20 Approval(owner, spender, value) has 3 topics, ERC-721 Approval(owner, approved, tokenId) 4.
-  { topic: '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925', topics: [3, 4] },
+  { topic: APPROVAL_TOPIC, topics: [3, 4] },
   // ApprovalForAll(owner, operator, approved) (ERC-721, ERC-1155).
-  { topic: '0x17307eab39ab6107e8899845ad3d59bd9653f200f220920489ca2b5937696c31', topics: [3] },
+  { topic: APPROVAL_FOR_ALL_TOPIC, topics: [3] },
   // Transfer(from, to, …): ERC-20's (3 topics, measured) and ERC-721's (4).
   { topic: TRANSFER_TOPIC, topics: [3, 4] },
   // ERC-1155 TransferSingle(operator, from, to, id, value) and TransferBatch(operator, from, to, ids, values).
@@ -50,8 +59,8 @@ const STANDARD_SHAPES: readonly { readonly topic: string; readonly topics: reado
   { topic: '0x4a39dc06d4c0dbc64b70af90fd698a233a518aa5d07e595d983b8c0526c8f7fb', topics: [4] },
   // Permit2's Approval(owner, token, spender, amount, expiration) and Permit(owner, token, spender, amount,
   // expiration, nonce).
-  { topic: '0xda9fa7c1b00402c17d0161b249b1ab8bbec047c5a52207b9c112deffd817036b', topics: [4] },
-  { topic: '0xc6a377bfc4eb120024a8ac08eef205be16b817020812c73223e81d1bdb9708ec', topics: [4] },
+  { topic: PERMIT2_APPROVAL_TOPIC, topics: [4] },
+  { topic: PERMIT2_PERMIT_TOPIC, topics: [4] },
 ];
 
 /** A log the measured balances fully account for: an ERC-20 Transfer (3 topics; nominateTokens reads its token). */
@@ -60,21 +69,74 @@ const isErc20Transfer = (log: SimLog): boolean => log.topics.length === 3 && log
 /** Whether the log names the user's address in any topic (the event's own topic 0 included: anonymous events). */
 const namesUser = (log: SimLog, me: string): boolean => log.topics.some((t) => t === me);
 
+/** A permission query (reader.ts): the ones a log can name. */
+export type PermissionQuery = Exclude<ReadQuery, { readonly kind: 'balance' }>;
+
+/** A topic word that holds an address (its first 12 bytes zero): the address, lowercase; else null. */
+const topicAddress = (t: string | undefined): string | null => (t !== undefined && /^0x0{24}[0-9a-f]{40}$/u.test(t) ? `0x${t.slice(26)}` : null);
+
+/** A stable key for a permission query (lowercase addresses). */
+export const permissionKey = (q: PermissionQuery): string =>
+  q.kind === 'operator' ? `operator:${q.collection}:${q.operator}` : `${q.kind}:${q.token}:${q.spender}`;
+
+/**
+ * The permission a log says the user gave or changed, to be read from state (D976 phase 3), or null:
+ *   - an ERC-20 `Approval(user, spender, …)` (3 topics): the emitter's `allowance(user, spender)`;
+ *   - `ApprovalForAll(user, operator, …)` (3 topics): the emitter's `isApprovedForAll(user, operator)`;
+ *   - Permit2's own `Approval(user, token, spender, …)` or `Permit(user, token, spender, …)` (4 topics, emitted by
+ *     PERMIT2_ADDRESS only): Permit2's `allowance(user, token, spender)`.
+ * Only where the user is the owner (topic 1) and every named address is a clean address word. The log says WHICH
+ * permission to read, never how much: the amount comes from the contract's own state, before and after.
+ */
+export function permissionOf(log: SimLog, user: string): PermissionQuery | null {
+  if (log.topics[1] !== word(user)) return null;
+  const t0 = log.topics[0];
+  if (log.topics.length === 3 && (t0 === APPROVAL_TOPIC || t0 === APPROVAL_FOR_ALL_TOPIC)) {
+    const who = topicAddress(log.topics[2]);
+    if (who === null) return null;
+    return t0 === APPROVAL_TOPIC ? { kind: 'allowance', token: log.address, spender: who } : { kind: 'operator', collection: log.address, operator: who };
+  }
+  if (log.topics.length === 4 && (t0 === PERMIT2_APPROVAL_TOPIC || t0 === PERMIT2_PERMIT_TOPIC) && log.address === PERMIT2_ADDRESS) {
+    const token = topicAddress(log.topics[2]);
+    const spender = topicAddress(log.topics[3]);
+    return token === null || spender === null ? null : { kind: 'permit2', token, spender };
+  }
+  return null;
+}
+
+/** The permissions the user's call's logs name (permissionOf), first-seen order, no repeats. */
+export function nominatePermissions(logs: readonly SimLog[], user: string): PermissionQuery[] {
+  const out: PermissionQuery[] = [];
+  const seen = new Set<string>();
+  for (const log of logs) {
+    if (log.address === NATIVE_LOG_ADDRESS) continue;
+    const q = permissionOf(log, user);
+    if (q === null || seen.has(permissionKey(q))) continue;
+    seen.add(permissionKey(q));
+    out.push(q);
+  }
+  return out;
+}
+
 /**
  * Whether the user's call logged a change the engine may not have measured: any log that names the user's address in
- * any topic, other than an ERC-20 Transfer (its token is read) and the coin's synthetic logs (the coin is always read).
- * That covers allowances, operators (ERC-721, ERC-1155, ERC-777, ERC-6909), Permit2, collectibles, ERC-6909 transfers,
- * ownership and roles, and a wrapped coin's Deposit and Withdrawal, without a list of events to keep current. Also a
- * log of a standard event (STANDARD_SHAPES) with another number of topics, whoever it names: it can't be attributed.
- * A change made with no log at all can't be seen here (D976: the known gaps).
+ * any topic, other than an ERC-20 Transfer (its token is read), the coin's synthetic logs (the coin is always read) and
+ * a permission log (permissionOf) whose permission was read (`read`: its key is in it; phase 3). That covers
+ * permissions it couldn't read, operators of ERC-777 and ERC-6909, collectibles, ERC-6909 transfers, ownership and
+ * roles, and a wrapped coin's Deposit and Withdrawal, without a list of events to keep current. Also a log of a
+ * standard event (STANDARD_SHAPES) with another number of topics, whoever it names: it can't be attributed. A change
+ * made with no log at all can't be seen here (D976: the known gaps).
  */
-export function unmeasuredChange(logs: readonly SimLog[], user: string): boolean {
+export function unmeasuredChange(logs: readonly SimLog[], user: string, read: ReadonlySet<string> = new Set()): boolean {
   const me = word(user);
   for (const log of logs) {
     if (log.address === NATIVE_LOG_ADDRESS) continue;
     const shape = STANDARD_SHAPES.find((e) => e.topic === log.topics[0]);
     if (shape && !shape.topics.includes(log.topics.length)) return true;
-    if (!isErc20Transfer(log) && namesUser(log, me)) return true;
+    if (isErc20Transfer(log) || !namesUser(log, me)) continue;
+    const q = permissionOf(log, user);
+    if (q !== null && read.has(permissionKey(q))) continue;
+    return true;
   }
   return false;
 }

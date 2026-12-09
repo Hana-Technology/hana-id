@@ -70,6 +70,8 @@ const comparable = (run: PreviewRun): boolean => run.kind === 'ok' || run.kind =
 
 /** What a row is about: the coin, or a token by its contract. */
 const assetKey = (m: PreviewView['rows'][number]): string => (m.token.kind === 'native' ? 'native' : m.token.id.toLowerCase());
+/** What a permission is about: how, on what, for whom. */
+const permissionKey = (p: PreviewView['permissions'][number]): string => `${p.via}:${p.token.id.toLowerCase()}:${p.spender.toLowerCase()}`;
 
 /**
  * Approve's re-check verdict (decision 5 of D976), comparing the fresh run with the result on show:
@@ -79,7 +81,8 @@ const assetKey = (m: PreviewView['rows'][number]): string => (m.token.kind === '
  *     more tokens than can be listed, or the two providers now disagree (unless the result on show already said so:
  *     one bad provider can then cost an extra press, never an unsafe answer); a red or amber line it didn't have; a
  *     token leaving that wasn't, or more of one; a token arriving that no longer does, or less of one (review M1 of PR
- *     265: a "You get" card must not be approved after what it promised went away);
+ *     265: a "You get" card must not be approved after what it promised went away); a permission given that wasn't, or
+ *     a larger one (D976 phase 3; no limit is the largest);
  *   - 'same': not worse (the same, fewer or smaller outflows, more or larger inflows): the press goes through, with the
  *     fresh result on show.
  */
@@ -99,6 +102,14 @@ export function recheckVerdict(shown: { run: PreviewRun; view: PreviewView }, ne
   for (const [k, was] of amounts(shown.view, 'in')) {
     const now = inNow.get(k);
     if (now === undefined || now < was) return 'worse';
+  }
+  const allowedBefore = new Map(shown.view.permissions.map((p) => [permissionKey(p), p.units]));
+  for (const p of next.view.permissions) {
+    const k = permissionKey(p);
+    if (!allowedBefore.has(k)) return 'worse';
+    const was = allowedBefore.get(k);
+    // null: no limit, the most there is.
+    if (was !== null && (p.units === null || p.units > (was as bigint))) return 'worse';
   }
   return 'same';
 }
@@ -181,7 +192,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         if (stopped) return;
         s.show(view);
         if (comparable(run)) shown = { run, view, at: deps.now() };
-        if (!isUnavailableView(view) && view.lines.length + view.rows.length > 0) deps.onAdded();
+        if (!isUnavailableView(view) && view.lines.length + view.rows.length + view.permissions.length > 0) deps.onAdded();
       });
     },
     beforeApprove() {

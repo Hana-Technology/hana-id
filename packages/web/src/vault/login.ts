@@ -72,9 +72,11 @@ import {
   ApiError,
   apiRequestIdOf,
   type AppConfig,
+  type AppKey,
   type Bytes,
   logoUrlOn,
   type OtherApps,
+  type CkdCheckAhead,
   type CkdResult,
   type EmailChainKey,
   type EmailSignerPolicy,
@@ -98,6 +100,7 @@ import {
   PATH_PROVIDERS,
   ViewShapeError,
   ckdAppId,
+  ckdCheckAhead,
   decryptCkd,
   decryptRelayPayload,
   encryptRelayValue,
@@ -206,6 +209,15 @@ export function yieldTask(fn: () => void, timers: Pick<Timers, 'setTimeout'>): v
 }
 
 /**
+ * D994 cut B: how long after the chain step's requests began the vault computes the left-hand side of the key's
+ * pairing check (`PendingLogin.checkAhead`). Not at once: the computation blocks this frame's thread (about 10 ms on a
+ * laptop, several times that on a slow phone), and the first second of the NEAR wait is when the `leave` notice and
+ * the card's early lines are written. NEAR and the MPC take seconds more; a key that arrives sooner finds nothing
+ * prepared and decryptCkd computes it, as before.
+ */
+export const CHECK_AHEAD_AFTER_MS = 1_000;
+
+/**
  * D995 (sign-in step 4): how long past the read of slot 1 (the access token) a Google sign-in of an app with email
  * login still waits for both NEAR providers' answer about the identity (`standing.ts`). Past it, google-match is
  * awaited exactly as before D995, so a slow provider costs a first-time user at most this, once. Never extended.
@@ -269,8 +281,10 @@ export interface PopupWatch {
   standingGraceMs: number;
   /** D995: how long a finished sign-in holds its result for a background match still unanswered (ADDRESS_HOLD_MS). */
   addressHoldMs: number;
+  /** D994 cut B: how long into the chain step the pairing check's left-hand side is computed (CHECK_AHEAD_AFTER_MS). */
+  checkAheadAfterMs: number;
 }
-export const POPUP_WATCH: Readonly<PopupWatch> = Object.freeze({ pollMs: 250, severWindowMs: 8_000, earlyCloseDeadlineMs: 90_000, graceMs: 1_000, leaveBannersWaitMs: LEAVE_BANNERS_WAIT_MS, standingGraceMs: STANDING_GRACE_MS, addressHoldMs: ADDRESS_HOLD_MS });
+export const POPUP_WATCH: Readonly<PopupWatch> = Object.freeze({ pollMs: 250, severWindowMs: 8_000, earlyCloseDeadlineMs: 90_000, graceMs: 1_000, leaveBannersWaitMs: LEAVE_BANNERS_WAIT_MS, standingGraceMs: STANDING_GRACE_MS, addressHoldMs: ADDRESS_HOLD_MS, checkAheadAfterMs: CHECK_AHEAD_AFTER_MS });
 export const KEY_INDEX = 0;
 /** The relay long-poll's wait, in seconds (the API's maximum). */
 export const RELAY_WAIT_S = 25;
@@ -349,8 +363,8 @@ interface Ahead {
   standing: Promise<boolean>;
   /** The identity's own path, which `banners` was read for. */
   path: string;
-  /** The wallet's banners on `path`, or null (not begun, the pin named another root, or the read failed). */
-  banners: Promise<LinkBanner[] | null> | null;
+  /** The wallet's banners on `path`; null inside when the pin named another root (no read made), `'failed'` when the read failed; null when not begun. */
+  banners: Promise<LinkBanner[] | null | 'failed'> | null;
 }
 
 /** D995: the background google-match of a sign-in that went ahead (`matchLater`). */
@@ -359,6 +373,18 @@ interface LateMatch {
   later: Promise<string | null>;
   /** The match's answer once it has one (its sealed address, or null for none); null before that or when it failed. */
   answer: { sealedEmail: string | null } | null;
+}
+
+/**
+ * D994 (cut B, 2026-12-09): the fixed crypto of the chain step, made at the key step instead (while the user is at
+ * Google): this sign-in's app key, and the counter-1 derive signature over exactly that key's `pk1` and `pk2`. Both
+ * are this sign-in's alone and are taken once (`takePrepared`); `appKey.a` is the ephemeral secret that decrypts the
+ * key's answer: memory only, never logged, dropped on every end (`dropPrepared`).
+ */
+interface PreparedDerive {
+  appKey: AppKey;
+  /** `signDerive(sessionKey, 1, pk1, pk2)` for `appKey`; null when it could not be signed here (then it is signed at the chain step, as before). Never rejects. */
+  signature: Promise<Bytes | null>;
 }
 
 /**
@@ -1472,6 +1498,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       // read of slot 1 nothing waits for any more.
       this.lateStop?.();
       this.slot1Stop?.();
+      this.dropPrepared();
       throw e;
     });
   }
@@ -1483,6 +1510,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   override abort(err: VaultError): void {
     super.abort(err);
     this.earlyFailed(err);
+    this.dropPrepared();
   }
 
   /** D982 piece 4a: the vault's page is really going away (`pagehide`, not persisted): the early part reports at once. */
@@ -1563,6 +1591,71 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   private slot1Stop: (() => void) | null = null;
   /** D982 piece 4a: instant sign-in's early check and what follows it, or null (off, or this page stopped). */
   private instant: EarlySignin | null = null;
+  /** D994 cut B: this sign-in's app key and derive signature from the key step until the chain step takes them; null before, after, and once the sign-in ended. */
+  private prepared: PreparedDerive | null = null;
+
+  /**
+   * D994 cut B: makes the app key and signs the counter-1 derive message over it. Every input is fixed here: the
+   * session key, the counter (1) and the app key's own two public halves. (A linked sign-in's signature also covers
+   * its link token, known only after google-match: it is signed at the chain step as before and this one is dropped
+   * unused, `LoginChain.body`.) Null on any failure: the chain step then makes both, as before.
+   */
+  private prepareDerive(sessionKey: SessionKey): PreparedDerive | null {
+    try {
+      const appKey = newAppKey();
+      const { pk1, pk2 } = appKey.publicKey.AppPublicKeyPV;
+      const signature = signDerive(sessionKey.keyPair.privateKey, 1, pk1, pk2).then(
+        (made) => made,
+        () => null,
+      );
+      return { appKey, signature };
+    } catch {
+      return null;
+    }
+  }
+
+  /** D994 cut B: the prepared key and signature, once: nothing prepared is ever used twice or by another sign-in. */
+  private takePrepared(): PreparedDerive | null {
+    const prepared = this.prepared;
+    this.prepared = null;
+    return prepared;
+  }
+
+  /** D994 cut B: an ended sign-in keeps no reference to its app key (a cancel, a newer sign-in, the time limit, a failure). */
+  private dropPrepared(): void {
+    this.prepared = null;
+  }
+
+  /**
+   * D994 cut B: the left-hand side of the key's pairing check (core `ckdCheckAhead`: the path's app id and the pinned
+   * network key only, nothing secret), computed while NEAR works. `start` is called as the chain step's requests
+   * begin and arms one timer (`checkAheadAfterMs`); `stop` (the chain step ended, either way) ends it;
+   * `take` gives what there is. Not there in time, or failed: null, and decryptCkd computes it as before. decryptCkd
+   * uses it only for exactly this app id and key: a path that moved gets its own, computed then.
+   */
+  private checkAhead(path: string): { start(): void; stop(): void; take(): CkdCheckAhead | null } {
+    const { env, timers } = this.ctx;
+    let made: CkdCheckAhead | null = null;
+    let timer: unknown = null;
+    return {
+      start: () => {
+        timer = timers.setTimeout(() => {
+          timer = null;
+          if (this.aborted) return;
+          try {
+            made = ckdCheckAhead(ckdAppId(env.signer, path), env.ckdNetworkKey);
+          } catch {
+            made = null;
+          }
+        }, this.watch.checkAheadAfterMs);
+      },
+      stop: () => {
+        if (timer !== null) timers.clearTimeout(timer);
+        timer = null;
+      },
+      take: () => made,
+    };
+  }
 
   private async runLogin(): Promise<LoginSuccess> {
     const { ctx } = this;
@@ -1668,6 +1761,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       // Every login with the follow-up key has the channel (D865): an app without email login (record) too, since a
       // member of an account another app of the scope linked must be asked before its wallet opens.
       if (followKey) this.follow = new FollowChannel(ctx.api, ctx.timers, Uint8Array.from(relayKey), Uint8Array.from(followKey));
+      // D994 cut B: the chain step's fixed crypto now, while the window loads and the user is at Google (in `keygen`).
+      if (!this.aborted) this.prepared = this.prepareDerive(sessionKey);
       mark('keygen');
 
       // Step 3: wait for the popup.
@@ -1754,9 +1849,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           early = started;
         } else {
           // Not qualified, or no answer in time: google-match is waited for, exactly as before D995. Never switched
-          // later (a provider's answer after this point changes nothing for this sign-in).
+          // later (a provider's answer after this point changes nothing for this sign-in). `ahead` stays only for the
+          // banners read it began (cut A, below); nothing else of it is read again.
           if (ahead) this.markLate(LATE_MATCH_MARKS.waited);
-          ahead = null;
           const decided = await this.matchGoogle(who, relayed.payload, commitment, verify, nonce, accessRead?.read ?? null);
           who = decided.who;
           link = decided.link;
@@ -1791,16 +1886,23 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       } else {
         // D980: the early reads only while fresh enough (EARLY_PATH_MAX_AGE_MS from their start).
         const fresh = early && ctx.perfNow() - early.at <= EARLY_PATH_MAX_AGE_MS ? early : null;
+        // Cut A (D995, 2026-12-09): the banners read for `leave` is begun before the path read answers, for every
+        // sign-in: the one the token's arrival began (`startAhead`; kept after an awaited match too) while it is this
+        // identity's and fresh, else one begun now, beside the path read, under the same conditions (`bannersBeside`).
+        const beside = ahead && ahead.banners && sameRef(ahead.who.ref, who.ref) && ctx.perfNow() - ahead.at <= EARLY_PATH_MAX_AGE_MS ? ahead : this.bannersBeside(app, who);
         const own = await this.ownPath(who.ref, fresh).catch((e: unknown) => {
           throw this.linkWaiting(e, who);
         });
         path = own.path;
         // D990: the wallet's banners for the `leave` notice, read beside the rest (settled: never an unhandled rejection).
         // A failed read is null: the window then stays (its link banners, a security notice, come with the last word).
-        // D995: a sign-in that went ahead uses the read it began when the token arrived, only when that read was made
-        // (the pin named no other root), is for this very path and identity, and is fresh; else it is read now, as before.
-        const begun = ahead && late && ahead.banners && ahead.path === path && sameRef(ahead.who.ref, who.ref) && ctx.perfNow() - ahead.at <= EARLY_PATH_MAX_AGE_MS ? ahead.banners : null;
-        leaveBanners = this.follow && !this.emailShareOffered && this.earlyCloseAt(app) ? (begun ? begun.then((b) => b ?? accountBanners(ctx, who, path, null, null).catch(() => null)) : accountBanners(ctx, who, path, null, null).catch(() => null)) : null;
+        // D995: a read begun earlier is used only when it was made (the pin named no other root), is for this very path
+        // and identity, and is fresh (EARLY_PATH_MAX_AGE_MS from its start); else it is read now, as before.
+        const begun = beside && beside.banners && beside.path === path && sameRef(beside.who.ref, who.ref) && ctx.perfNow() - beside.at <= EARLY_PATH_MAX_AGE_MS ? beside.banners : null;
+        // A read not made (the pin named another root) is made now. A failed one is read once more only by a sign-in
+        // that went ahead (D995's rule, unchanged); for every other sign-in one failed read keeps the window, as before.
+        const readNow = (): Promise<LinkBanner[] | null> => accountBanners(ctx, who, path, null, null).catch(() => null);
+        leaveBanners = this.follow && !this.emailShareOffered && this.earlyCloseAt(app) ? (begun ? begun.then((b) => (b === 'failed' ? (late ? readNow() : null) : (b ?? readNow()))) : readNow()) : null;
         ownView = own.view;
         // D865: an active member's own notice, before anything opens the shared wallet, from the view that path came
         // from (D962: no second read that could fail and skip it).
@@ -1826,9 +1928,12 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // Nothing is let through.
       }
       const prepStarted = ctx.perfNow();
-      const appKey = newAppKey();
+      // D994 cut B: the key step's app key and its signature, taken once; without them both are made here, as before.
+      const prepared = this.takePrepared();
+      const appKey = prepared?.appKey ?? newAppKey();
       const { pk1, pk2 } = appKey.publicKey.AppPublicKeyPV;
       timings.chainPrep = ctx.perfNow() - prepStarted;
+      const pairing = this.checkAhead(path);
       const chain = new LoginChain(ctx, () => this.check(), this.abortCtl.signal, timings, {
         sessionKey,
         path,
@@ -1837,6 +1942,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         tokenExpMs: who.expMs,
         pk1,
         pk2,
+        signed1: prepared?.signature ?? null,
         link: link ? { jwt: link.token, immediate: link.immediate } : null,
         body: {
           jwt: who.token,
@@ -1851,7 +1957,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           ...(link ? { linkJwt: link.token, linkImmediate: link.immediate } : {}),
         },
       });
-      const result = ctx.flow === 'split' && !link ? await chain.split() : await chain.combined();
+      // D994 cut B: the pairing check's left-hand side is computed during this wait (`pairing.stop`: a chain step that
+      // ended computes nothing afterwards).
+      pairing.start();
+      const result = await (ctx.flow === 'split' && !link ? chain.split() : chain.combined()).finally(pairing.stop);
       this.check();
       mark('chain');
 
@@ -1860,8 +1969,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       // own path is taken, D962).
       let s: Bytes;
       let pathMoved = false;
+      // D994 cut B: the check's left-hand side for `path`, if it was ready; for a moved path decryptCkd ignores it.
+      const side = pairing.take();
       try {
-        s = decryptCkd(result, appKey.a, ckdAppId(env.signer, path), env.ckdNetworkKey);
+        s = decryptCkd(result, appKey.a, ckdAppId(env.signer, path), env.ckdNetworkKey, side);
       } catch {
         const moved = link ? null : await this.movedPath(sessionKey, who.ref, path);
         if (!moved) throw fail('pairing_failed', 'The key failed its check against the pinned network key');
@@ -1872,7 +1983,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           throw fail('api_unavailable', 'The wallet this sign-in opens changed during the sign-in; try again', { reason: 'identity_unchecked' });
         }
         try {
-          s = decryptCkd(result, appKey.a, ckdAppId(env.signer, moved), env.ckdNetworkKey);
+          s = decryptCkd(result, appKey.a, ckdAppId(env.signer, moved), env.ckdNetworkKey, side);
           path = moved;
           pathMoved = true;
         } catch {
@@ -2161,7 +2272,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * request per provider), and D980's early path reads share them; with instant sign-in off they are two view calls
    * more. `banners`: the wallet's banners for the `leave` notice, begun now on the identity's own path, only when the
    * pin names no other root, the window may leave at all and the early close is on (D990's own read, only earlier;
-   * used only by a sign-in that goes ahead on that very path, `runLogin`); null when not begun or the read failed.
+   * used only on that very path and identity and under EARLY_PATH_MAX_AGE_MS old, by a sign-in that went ahead or,
+   * since cut A, one that waited for the match, `runLogin`); null when not begun.
    */
   private startAhead(app: AppConfig, google: Who, payload: RelayTokenPayload): Ahead | null {
     const { ctx } = this;
@@ -2209,9 +2321,31 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const path = loginPath(scopeId, 'google', self.sub, KEY_INDEX);
     const banners =
       this.follow && !this.emailShareOffered && this.earlyCloseAt(app)
-        ? pin.then((p) => (p === null || p === selfKey ? accountBanners(ctx, google, path, null, null) : null)).catch(() => null)
+        ? pin.then((p) => (p === null || p === selfKey ? accountBanners(ctx, google, path, null, null) : null)).catch(() => 'failed' as const)
         : null;
     return { who: google, at, standing, path, banners };
+  }
+
+  /**
+   * Cut A (D995, 2026-12-09): the wallet's banners for the `leave` notice, begun beside the sign-in's path read on
+   * `who`'s own path, for a sign-in that has no such read from the token's arrival (an app without email login, an
+   * email sign-in, a sign-in `startAhead` asked nothing for, or one whose earlier read is another identity's or too
+   * old). The same conditions as `startAhead`'s read, exactly: the window may leave at all, the early close is on, and
+   * the device's pin, read here, names no other root (none, or the identity itself; unreadable is not "none"). Null
+   * when not begun; inside `banners`, null when the pin named another root and `'failed'` when the read failed. Used by `runLogin`
+   * only for that very path and identity and only under EARLY_PATH_MAX_AGE_MS old. Decides nothing.
+   */
+  private bannersBeside(app: AppConfig, who: Who): Pick<Ahead, 'who' | 'at' | 'path' | 'banners'> | null {
+    const { ctx } = this;
+    const self = who.ref;
+    if (!this.follow || this.emailShareOffered || !this.earlyCloseAt(app)) return null;
+    const scopeId = ctx.config.scopeId;
+    const selfKey = identityKeyHex(scopeId, self.provider, self.sub);
+    const at = ctx.perfNow();
+    const pin: Promise<string | null | 'unknown'> = ctx.pins ? readPin(ctx.pins, selfKey) : Promise.resolve(null);
+    const path = loginPath(scopeId, self.provider, self.sub, KEY_INDEX);
+    const banners = pin.then((p) => (p === null || p === selfKey ? accountBanners(ctx, who, path, null, null) : null)).catch(() => 'failed' as const);
+    return { who, at, path, banners };
   }
 
   /**
@@ -3644,6 +3778,11 @@ interface ChainInput {
   tokenExpMs: number;
   pk1: string;
   pk2: string;
+  /**
+   * D994 cut B: `signDerive(sessionKey, 1, pk1, pk2)` made ahead for exactly this `pk1` and `pk2` (null inside when it
+   * could not be made), or null/absent: then it is signed in `body`, as before. Never used for a linked sign-in.
+   */
+  signed1?: Promise<Bytes | null> | null;
   /** An automatic link (D133): the counter-1 signature is over the linked CKD payload, and the recovery is D137's. */
   link: { jwt: string; immediate: boolean } | null;
   body: LoginBody;
@@ -3729,7 +3868,10 @@ export class LoginChain {
   private async body(): Promise<LoginBody> {
     const started = this.ctx.perfNow();
     const key = this.i.sessionKey.keyPair.privateKey;
-    const signature = this.i.link ? await signDeriveLinked(key, this.i.pk1, this.i.pk2, this.i.link.jwt, this.i.link.immediate) : await signDerive(key, 1, this.i.pk1, this.i.pk2);
+    // D994 cut B: the plain signature made at the key step, for a sign-in without a link only: a linked one's message
+    // binds its link token (D137), so it is signed now and the plain one is never sent.
+    const ahead = this.i.link || !this.i.signed1 ? null : await this.i.signed1;
+    const signature = ahead ?? (this.i.link ? await signDeriveLinked(key, this.i.pk1, this.i.pk2, this.i.link.jwt, this.i.link.immediate) : await signDerive(key, 1, this.i.pk1, this.i.pk2));
     this.timings.chainPrep = (this.timings.chainPrep ?? 0) + (this.ctx.perfNow() - started);
     return { ...this.i.body, signature: Array.from(signature) };
   }

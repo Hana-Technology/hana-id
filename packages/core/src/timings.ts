@@ -72,7 +72,8 @@ export const LOGIN_TIMING_STAGES = [
   // `scopeWait` the wait for the registry scope check; `chain` everything from there to the CKD answer: the reads that
   // choose the path (`get_identity`, and for a member, a changed pin or a link made now, the same path confirmed on
   // both NEAR providers side by side, D263, so the slower provider sets the pace), a member's notice and its answer,
-  // the pin read, the app key and signature (`chainPrep`), then POST /v1/login with any recovery (`loginRtt` is that
+  // the pin read, the app key and signature (`chainPrep`: what is left of them, since the vault makes both at the key
+  // step, inside `keygen`, D994 item 11), then POST /v1/login with any recovery (`loginRtt` is that
   // call alone, so `chain − loginRtt` is the part before it); `decrypt` CKD decryption and derivation; `finish`
   // switching to the new session. The share and record (POST /v1/vault/shares, IndexedDB) are made after the reply
   // (D79), so no stage covers them: their server time is in the API's request log.

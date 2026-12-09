@@ -32,8 +32,8 @@ const signal = (t: Tab, run: LoginRun, stage: 'google' | 'back' | 'relayed') => 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('the default watch', () => {
-  it('polls every 250 ms, takes a close within 8 s of leaving for Google as a COOP switch, waits 90 s for an answer after one, allows 1 s of grace, waits 1.5 s for the leave notice’s banners, 300 ms past slot 1 for the two providers’ standing answer, and holds a finished sign-in 2.5 s for a late address (D995)', () => {
-    expect(POPUP_WATCH).toEqual({ pollMs: 250, severWindowMs: 8_000, earlyCloseDeadlineMs: 90_000, graceMs: 1_000, leaveBannersWaitMs: 1_500, standingGraceMs: 300, addressHoldMs: 2_500 });
+  it('polls every 250 ms, takes a close within 8 s of leaving for Google as a COOP switch, waits 90 s for an answer after one, allows 1 s of grace, waits 1.5 s for the leave notice’s banners, 300 ms past slot 1 for the two providers’ standing answer, holds a finished sign-in 2.5 s for a late address (D995), and computes the pairing check’s left-hand side 1 s into the chain step (D994 cut B)', () => {
+    expect(POPUP_WATCH).toEqual({ pollMs: 250, severWindowMs: 8_000, earlyCloseDeadlineMs: 90_000, graceMs: 1_000, leaveBannersWaitMs: 1_500, standingGraceMs: 300, addressHoldMs: 2_500, checkAheadAfterMs: 1_000 });
     expect(Object.isFrozen(POPUP_WATCH)).toBe(true);
     // The deadline ends a login well before its own limit.
     expect(POPUP_WATCH.earlyCloseDeadlineMs + POPUP_WATCH.graceMs).toBeLessThan(LOGIN_PENDING_MS);

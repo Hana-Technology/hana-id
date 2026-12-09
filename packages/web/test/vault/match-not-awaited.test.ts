@@ -568,7 +568,7 @@ describe('everyone else waits for google-match exactly as before', () => {
     expect(await reads({})).toBe(await reads({ lateMatch: false }));
   });
 
-  it('every read counted, with instant sign-in off: a sign-in that went ahead makes the two `get_identity` more and nothing else; one that asked and then waited makes one `get_account` more as well (the banners read begun at the token is not used after a wait)', { retry: 0 }, async () => {
+  it('every read counted, with instant sign-in off: a sign-in that went ahead makes the two `get_identity` more and nothing else; so does one that asked and then waited (cut A: the banners read begun at the token is the one it uses after the wait, not one more)', { retry: 0 }, async () => {
     const count = async (fresh: boolean, app: Record<string, unknown>) => {
       // `fresh`: a first-time Google user: both providers say no wallet, so the sign-in waits for the match as before.
       const b = browser({ fresh, app });
@@ -586,7 +586,7 @@ describe('everyone else waits for google-match exactly as before', () => {
     for (const fresh of [false, true]) {
       const off = await count(fresh, { lateMatch: false });
       const on = await count(fresh, {});
-      expect({ account: on.account - off.account, identity: on.identity - off.identity, total: on.total - off.total }, fresh ? 'waited' : 'ahead').toEqual({ account: fresh ? 1 : 0, identity: 2, total: fresh ? 3 : 2 });
+      expect({ account: on.account - off.account, identity: on.identity - off.identity, total: on.total - off.total }, fresh ? 'waited' : 'ahead').toEqual({ account: 0, identity: 2, total: 2 });
     }
   });
 
@@ -1716,7 +1716,7 @@ describe('with instant sign-in on (N4): the reads are shared, never the judgemen
     expect(on).toEqual(off);
   });
 
-  it('every read counted: a sign-in that went ahead makes none more; one that asked and then waited makes one `get_account` more (the banners read begun at the token is not used after a wait)', { retry: 0 }, async () => {
+  it('every read counted: a sign-in that went ahead makes none more; nor does one that asked and then waited (cut A: the banners read begun at the token is the one it uses after the wait)', { retry: 0 }, async () => {
     const count = async (fresh: boolean, app: Record<string, unknown>) => {
       const b = browser({ fresh, app: { ...BOTH, ...app } });
       const t = await tab(b);
@@ -1731,7 +1731,7 @@ describe('with instant sign-in on (N4): the reads are shared, never the judgemen
     for (const fresh of [false, true]) {
       const off = await count(fresh, { lateMatch: false });
       const on = await count(fresh, {});
-      expect({ account: on.account - off.account, identity: on.identity - off.identity, total: on.total - off.total }, fresh ? 'waited' : 'ahead').toEqual({ account: fresh ? 1 : 0, identity: 0, total: fresh ? 1 : 0 });
+      expect({ account: on.account - off.account, identity: on.identity - off.identity, total: on.total - off.total }, fresh ? 'waited' : 'ahead').toEqual({ account: 0, identity: 0, total: 0 });
     }
   });
 

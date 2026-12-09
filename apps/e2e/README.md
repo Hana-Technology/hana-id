@@ -567,7 +567,7 @@ retry, tokeninfo unreadable (an app with email login ends `tokeninfo_unavailable
 chooser and records nothing), the address in the issuer's directory (google-record for a Google-only app, google-match
 for one with email login, read through `GET {ISSUER}/__e2e/directory?sub=`: no CORS, refused with an `Origin`) and
 that every token on the mocked chain is openid only. D994's sign-in speed cuts: `tests/signin-marks.spec.ts` (the
-`hana-signin:*` marks in the window and the vault frame, fixed names only, and the pk_test_ timings),
+`hana-signin:*` marks in the window and the vault frame, fixed names only, the follow page's own mark once per sign-in, and the pk_test_ timings),
 `tests/callback-side-by-side.spec.ts` (slot 1's value for a token tokeninfo couldn't check is never asked for; never
 retried), `tests/signin-warm.spec.ts` (the vault frame's two warm-up requests leave while the Google page is open,
 under the vault page's real policy) and `tests/static-cache.spec.ts` (the content-hashed files are kept by a browser

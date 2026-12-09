@@ -139,6 +139,29 @@ export interface EmailPageDeps {
   clearTimeout?: (t: unknown) => void;
   /** How a Google request asks for the email scope (auth/google.ts GOOGLE_EMAIL_FLOW; tests set the other mode). */
   googleEmailFlow?: GoogleEmailFlow;
+  /** D994: sets a User Timing mark (default `performance.mark`); only ever given one of EMAIL_PAGE_MARKS. Tests record them. */
+  mark?: (name: EmailPageMark) => void;
+}
+
+/**
+ * D994 (2026-12-09): this page's User Timing mark, beside the callback page's and the vault's (`hana-signin:*`,
+ * auth/callback-page.ts CALLBACK_MARKS, vault/login.ts SIGNIN_MARKS): `follow`, set once when a load of this page
+ * after a Google leg starts its follow-up mode, just before its first read of the vault's notices. Its time on this
+ * page's own clock is how long the page took to load and start (the window can't read `leave`, and so can't close,
+ * before it). Not set by a load that shows the address screen, nor when an email sign-in goes on to the follow-up mode
+ * in the same page (no load). A fixed name only: never a token, a key, a slot's id or an address.
+ */
+export const EMAIL_PAGE_MARKS = Object.freeze({ follow: 'hana-signin:follow-page' });
+export type EmailPageMark = (typeof EMAIL_PAGE_MARKS)[keyof typeof EMAIL_PAGE_MARKS];
+
+/** Sets `name`; a browser without User Timing, or a mark that throws, changes nothing about the sign-in. */
+function setMark(deps: Pick<EmailPageDeps, 'mark'>, name: EmailPageMark): void {
+  try {
+    if (deps.mark) deps.mark(name);
+    else globalThis.performance?.mark?.(name);
+  } catch {
+    // A mark never touches the sign-in.
+  }
 }
 
 export type EmailStage =
@@ -2363,6 +2386,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       return page;
     }
     follow = { relayKey: taken.relayKey, followKey: taken.followKey };
+    setMark(deps, EMAIL_PAGE_MARKS.follow);
     void readNotice(taken.next ?? 2);
     return page;
   }

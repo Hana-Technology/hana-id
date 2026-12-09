@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs';
 import { bls12_381 as bls } from '@noble/curves/bls12-381';
 import { base58 } from '@scure/base';
 import { describe, expect, it } from 'vitest';
-import { sha256, toHex } from '../src/bytes.ts';
-import { ckdAppId, ckdKeyHash, ckdKeyProblem, decryptCkd, isValidNetworkKey, newAppKey, parseNetworkKey } from '../src/ckd.ts';
+import { concatBytes, sha256, toHex, utf8 } from '../src/bytes.ts';
+import { CKD_DST, type CkdCheckAhead, ckdAppId, ckdCheckAhead, ckdKeyHash, ckdKeyProblem, decryptCkd, isValidNetworkKey, newAppKey, parseNetworkKey } from '../src/ckd.ts';
 import { g1, mpcNetwork, readJson, simulateMpc } from './helpers.ts';
 
 const G1 = bls.G1.ProjectivePoint;
@@ -127,6 +127,150 @@ describe('CKD client', () => {
       expect(publicKey.AppPublicKeyPV.pk1).not.toBe(g1Identity);
       expect(publicKey.AppPublicKeyPV.pk2).not.toBe(g2Identity);
     }
+  });
+});
+
+// The check's left-hand side made ahead (ckdCheckAhead): the vault computes it while NEAR works. It may only ever save
+// work: the same bytes out, the same refusals, and a handle for anything but exactly this app id and key is ignored.
+describe('decryptCkd with the check’s left-hand side made ahead (ckdCheckAhead)', () => {
+  const V = readJson<{ mpc: { signer: string; mskPreimage: string; networkKey: string }; vectors: { label: string; path?: string; appIdHex?: string; sHex?: string }[] }>('vectors/derivation-v1.json');
+  const net = mpcNetwork(BigInt(`0x${toHex(sha256(utf8(V.mpc.mskPreimage)))}`) % bls.fields.Fr.ORDER);
+  const appId = ckdAppId(SIGNER, PATH);
+  /** Runs `fn` counting the pairings it computes. */
+  const pairings = <T>(fn: () => T): { out: T; count: number } => {
+    const real = bls.pairing;
+    let count = 0;
+    bls.pairing = ((...args: Parameters<typeof real>) => {
+      count += 1;
+      return real(...args);
+    }) as typeof real;
+    try {
+      return { out: fn(), count };
+    } finally {
+      bls.pairing = real;
+    }
+  };
+
+  it.each(V.vectors.filter((v) => v.path))('$label: byte-identical with and without it, and both are the vector’s S', (v) => {
+    expect(net.networkKey).toBe(V.mpc.networkKey);
+    const key = newAppKey();
+    const id = ckdAppId(V.mpc.signer, v.path!);
+    const { response } = simulateMpc(key.publicKey.AppPublicKeyPV.pk1, id, net);
+    const ahead = ckdCheckAhead(id, net.networkKey);
+    const plain = decryptCkd(response, key.a, id, net.networkKey);
+    const withAhead = pairings(() => decryptCkd(response, key.a, id, net.networkKey, ahead));
+    expect(toHex(plain)).toBe(v.sHex);
+    expect(toHex(withAhead.out)).toBe(v.sHex);
+    expect(Array.from(withAhead.out)).toEqual(Array.from(plain));
+    // It was really used: one pairing left to do (the response's side), not two.
+    expect(withAhead.count).toBe(1);
+    // A handle serves any number of checks of its pair and keeps nothing of a response.
+    expect(toHex(decryptCkd(response, key.a, id, net.networkKey, ahead))).toBe(v.sHex);
+  });
+
+  it('without it (absent, undefined or null) both pairings are computed here, as before', () => {
+    const key = newAppKey();
+    const { response, expected } = simulateMpc(key.publicKey.AppPublicKeyPV.pk1, appId, net);
+    for (const none of [[], [undefined], [null]] as const) {
+      const r = pairings(() => decryptCkd(response, key.a, appId, net.networkKey, ...none));
+      expect(r.out).toEqual(expected);
+      expect(r.count).toBe(2);
+    }
+  });
+
+  it('a handle made for another app id (a path that moved) is ignored: the side is computed again, and the right response still decrypts', () => {
+    const key = newAppKey();
+    const moved = ckdAppId(SIGNER, 'global#google#moved');
+    const { response, expected } = simulateMpc(key.publicKey.AppPublicKeyPV.pk1, moved, net);
+    const r = pairings(() => decryptCkd(response, key.a, moved, net.networkKey, ckdCheckAhead(appId, net.networkKey)));
+    expect(r.out).toEqual(expected);
+  });
+
+  it('a handle made for another app id is never used for this one: a response for the handle’s path is refused under the path asked for', () => {
+    // If the handle's app id were not compared, its left-hand side (the attacker path's) would equal this response's
+    // right-hand side and the victim's check would pass.
+    const key = newAppKey();
+    const attacker = ckdAppId(SIGNER, 's1#google#attacker#0');
+    const victim = ckdAppId(SIGNER, 's1#google#victim#0');
+    const { response } = simulateMpc(key.publicKey.AppPublicKeyPV.pk1, attacker, net);
+    const ahead = ckdCheckAhead(attacker, net.networkKey);
+    expect(() => decryptCkd(response, key.a, victim, net.networkKey, ahead)).toThrow(/pairing/);
+    expect(() => decryptCkd(response, key.a, victim, net.networkKey)).toThrow(/pairing/);
+    // An app id differing in its last byte only, and in its first byte only.
+    for (const i of [0, 31]) {
+      const near = Uint8Array.from(attacker);
+      near[i] = near[i]! ^ 1;
+      expect(() => decryptCkd(response, key.a, near, net.networkKey, ahead)).toThrow(/pairing/);
+    }
+  });
+
+  it('a handle made for another network key (a changed pinned key) is never used: computed again for the key asked for', () => {
+    const key = newAppKey();
+    const other = mpcNetwork();
+    // A response of the other network, and a handle made for it: refused under the pinned key.
+    const forged = simulateMpc(key.publicKey.AppPublicKeyPV.pk1, appId, other);
+    const otherAhead = ckdCheckAhead(appId, other.networkKey);
+    expect(() => decryptCkd(forged.response, key.a, appId, net.networkKey, otherAhead)).toThrow(/pairing/);
+    // The pinned network's response with the other key's handle: computed again, and it decrypts.
+    const real = simulateMpc(key.publicKey.AppPublicKeyPV.pk1, appId, net);
+    const r = pairings(() => decryptCkd(real.response, key.a, appId, net.networkKey, otherAhead));
+    expect(r.out).toEqual(real.expected);
+    expect(r.count).toBe(2);
+  });
+
+  it('with the right handle every refusal is the same: another app key, a forged response, the identity point, malformed input', () => {
+    const key = newAppKey();
+    const { response } = simulateMpc(key.publicKey.AppPublicKeyPV.pk1, appId, net);
+    const ahead = ckdCheckAhead(appId, net.networkKey);
+    expect(() => decryptCkd(response, newAppKey().a, appId, net.networkKey, ahead)).toThrow(/pairing/);
+    expect(() => decryptCkd({ big_y: g1(G1.BASE.multiply(5n)), big_c: g1(G1.BASE.multiply(7n)) }, key.a, appId, net.networkKey, ahead)).toThrow(/pairing/);
+    const y = G1.BASE.multiply(11n);
+    expect(() => decryptCkd({ big_y: g1(y), big_c: g1(y.multiply(3n)) }, 3n, appId, net.networkKey, ahead)).toThrow(/identity/);
+    expect(() => decryptCkd({ ...response, big_y: response.big_y.replace('bls12381g1:', 'bls12381g2:') }, key.a, appId, net.networkKey, ahead)).toThrow(/bls12381g1/);
+    expect(() => decryptCkd(response, key.a, appId.slice(1), net.networkKey, ahead)).toThrow(/32 bytes/);
+    expect(() => decryptCkd(response, key.a, appId, 'bls12381g2:abc', ahead)).toThrow();
+  });
+
+  it('only a handle this module made counts: a look-alike object, or a copy of a real handle, is ignored', () => {
+    const key = newAppKey();
+    const attacker = ckdAppId(SIGNER, 's1#google#attacker#0');
+    const { response } = simulateMpc(key.publicKey.AppPublicKeyPV.pk1, attacker, net);
+    const real = ckdCheckAhead(attacker, net.networkKey);
+    const copy = { ...real } as CkdCheckAhead;
+    const forged = { ckdCheckAhead: true, appId, networkPublicKey: net.networkKey, lhs: bls.pairing(G1.BASE, G2.BASE) } as unknown as CkdCheckAhead;
+    for (const fake of [copy, forged]) {
+      expect(() => decryptCkd(response, key.a, appId, net.networkKey, fake)).toThrow(/pairing/);
+      const r = pairings(() => decryptCkd(response, key.a, attacker, net.networkKey, fake));
+      expect(r.count).toBe(2);
+    }
+    // The strongest look-alike: the attacker path's true left-hand side, labelled as the victim's app id. Were its
+    // fields read, the attacker's response would pass the victim's check.
+    const { point, bytes } = parseNetworkKey(net.networkKey);
+    const attackerSide = bls.pairing(G1.fromAffine(bls.G1.hashToCurve(concatBytes(bytes, attacker), { DST: CKD_DST }).toAffine()), point);
+    const labelled = { ckdCheckAhead: true, appId: Uint8Array.from(appId), networkPublicKey: net.networkKey, lhs: attackerSide } as unknown as CkdCheckAhead;
+    expect(() => decryptCkd(response, key.a, appId, net.networkKey, labelled)).toThrow(/pairing/);
+    expect(Object.isFrozen(real)).toBe(true);
+    expect(Object.keys(real)).toEqual(['ckdCheckAhead']);
+  });
+
+  it('holds its own copy of the app id: changing the caller’s bytes afterwards changes nothing', () => {
+    const key = newAppKey();
+    const id = Uint8Array.from(appId);
+    const ahead = ckdCheckAhead(id, net.networkKey);
+    id.fill(0);
+    const { response, expected } = simulateMpc(key.publicKey.AppPublicKeyPV.pk1, appId, net);
+    const r = pairings(() => decryptCkd(response, key.a, appId, net.networkKey, ahead));
+    expect(r.out).toEqual(expected);
+    expect(r.count).toBe(1);
+    // And for the zeroed bytes it is not this handle's pair: computed again, refused.
+    expect(() => decryptCkd(response, key.a, id, net.networkKey, ahead)).toThrow(/pairing/);
+  });
+
+  it('refuses what decryptCkd refuses: an app id that isn’t 32 bytes, an invalid or identity network key', () => {
+    expect(() => ckdCheckAhead(appId.slice(1), net.networkKey)).toThrow(/32 bytes/);
+    expect(() => ckdCheckAhead(appId, 'bls12381g2:abc')).toThrow();
+    expect(() => ckdCheckAhead(appId, `bls12381g2:${base58.encode(G2.ZERO.toRawBytes(true))}`)).toThrow();
+    expect(() => ckdCheckAhead(appId, net.networkKey.replace('bls12381g2:', 'bls12381g1:'))).toThrow(/bls12381g2/);
   });
 });
 

@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthApi } from '../../src/auth/api.ts';
 import type { EmailApi } from '../../src/auth/email-api.ts';
-import { BANNER_ACTION_TEXT, CHANGE_TEXT, EARLY_TEXT, type EmailPage, FOLLOW_LIMIT_MS, FRESH_TEXT, HOME_SIGN_INS_SECTION, KEEP_WRITE_MS, LEAVE_TEXT, OLDER_LINK_NOTE, changeFailure, kindName, earlyLineSpoken, olderLinkText, startEmailPage } from '../../src/auth/email-page.ts';
+import { BANNER_ACTION_TEXT, CHANGE_TEXT, EARLY_TEXT, EMAIL_PAGE_MARKS, type EmailPage, type EmailPageMark, FOLLOW_LIMIT_MS, FRESH_TEXT, HOME_SIGN_INS_SECTION, KEEP_WRITE_MS, LEAVE_TEXT, OLDER_LINK_NOTE, changeFailure, kindName, earlyLineSpoken, olderLinkText, startEmailPage } from '../../src/auth/email-page.ts';
 import { HOME_SIGN_INS_TITLE, SIGN_IN_TEXT } from '../../src/auth/home-sign-ins.ts';
 import { EMAIL_ENTRY_PREFIX, readEmailContext } from '../../src/auth/email-storage.ts';
 import type { GoogleEmailFlow } from '../../src/auth/google.ts';
@@ -67,7 +67,7 @@ interface Setup {
 }
 
 /** The page with a login of an app with email: the context, and the login entry (`next` set: follow-up mode). */
-function setup(o: { next?: number; flow?: GoogleEmailFlow; serverNow?: number; tickets?: Storage | null; realTimers?: boolean } = {}): Setup {
+function setup(o: { next?: number; flow?: GoogleEmailFlow; serverNow?: number; tickets?: Storage | null; realTimers?: boolean; mark?: (name: EmailPageMark) => void } = {}): Setup {
   const sessionPublicKey = crypto.getRandomValues(new Uint8Array(32));
   const salt = crypto.getRandomValues(new Uint8Array(32));
   const expiresAtMs = 1_900_000_000_000;
@@ -129,7 +129,7 @@ function setup(o: { next?: number; flow?: GoogleEmailFlow; serverNow?: number; t
       return { ...v, serverTimeMs: o.serverNow ?? NOW };
     }),
   };
-  const page = startEmailPage({ win, env: EMAIL_ENV, issuer: issuer as unknown as EmailApi, api: api as never, tickets: o.tickets === undefined ? window.localStorage : o.tickets, now: () => NOW, setTimeout: (fn, ms) => setTimeout(fn, o.realTimers ? ms : Math.min(ms, 5)), clearTimeout: () => {}, ...(o.flow ? { googleEmailFlow: o.flow } : {}) });
+  const page = startEmailPage({ win, env: EMAIL_ENV, issuer: issuer as unknown as EmailApi, api: api as never, tickets: o.tickets === undefined ? window.localStorage : o.tickets, now: () => NOW, setTimeout: (fn, ms) => setTimeout(fn, o.realTimers ? ms : Math.min(ms, 5)), clearTimeout: () => {}, ...(o.flow ? { googleEmailFlow: o.flow } : {}), ...(o.mark ? { mark: o.mark } : {}) });
   return {
     win,
     page,
@@ -1925,5 +1925,65 @@ describe('D990: the window leaves at the sign-in’s chain step (the `leave` not
     await s.vaultSays(2, { t: 'leave', banners: [{ ...recent, action: { kind: 'unlink', prove: { method: 'google', nonce: 'N'.repeat(43), loginHint: SUBJECT } } }] } as FollowNotice);
     await vi.waitFor(() => expect(s.page.stage).toBe('error'));
     expect(stagesOf(s)).toEqual([]);
+  });
+});
+
+describe('D994: the follow page’s own mark (hana-signin:follow-page)', () => {
+  it('is one fixed name in the style of the other hana-signin:* marks', () => {
+    expect(EMAIL_PAGE_MARKS).toEqual({ follow: 'hana-signin:follow-page' });
+    expect(Object.isFrozen(EMAIL_PAGE_MARKS)).toBe(true);
+    for (const name of Object.values(EMAIL_PAGE_MARKS)) expect(name).toMatch(/^hana-signin:[a-z0-9]+(-[a-z0-9]+)*$/u);
+  });
+
+  it('a load after a Google leg (the follow-up mode from the start): set once, with the name only, before the first read of the vault’s notices', async () => {
+    const order: string[] = [];
+    const mark = vi.fn((name: EmailPageMark) => void order.push(name));
+    const s = setup({ next: 2, mark });
+    // Set while the page starts, and before its first read is asked for.
+    expect(mark.mock.calls).toEqual([['hana-signin:follow-page']]);
+    await vi.waitFor(() => expect(s.api.readRelay).toHaveBeenCalled());
+    expect(mark.mock.invocationCallOrder[0]!).toBeLessThan(s.api.readRelay.mock.invocationCallOrder[0]!);
+    // Not set again by later reads, notices or the close.
+    await s.vaultSays(2, { t: 'early_new' });
+    await s.vaultSays(4, { t: 'leave', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(order).toEqual(['hana-signin:follow-page']);
+  });
+
+  it('a load that shows the address screen sets none, and neither does an email sign-in going on to the follow-up mode in the same page (no load)', async () => {
+    const mark = vi.fn();
+    const s = setup({ mark });
+    expect(s.page.stage).toBe('address');
+    await toCode();
+    typeInto('email-code', '123456');
+    submit('email-verify');
+    await vi.waitFor(() => expect(s.page.stage).toBe('following'));
+    await s.vaultSays(2, { t: 'done', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(mark).not.toHaveBeenCalled();
+  });
+
+  it('by default it goes to the page’s own User Timing, with nothing but the name', async () => {
+    const spy = vi.spyOn(globalThis.performance, 'mark');
+    try {
+      const s = setup({ next: 2 });
+      await s.vaultSays(2, { t: 'leave', banners: [] });
+      await vi.waitFor(() => expect(s.win.closed).toBe(true));
+      expect(spy.mock.calls.filter((c) => String(c[0]).startsWith('hana-signin:'))).toEqual([['hana-signin:follow-page']]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a mark that throws changes nothing: the page reads its notice and leaves as without it', async () => {
+    const s = setup({
+      next: 2,
+      mark: () => {
+        throw new Error('no User Timing');
+      },
+    });
+    await s.vaultSays(2, { t: 'leave', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(s.page.stage).toBe('done');
   });
 });

@@ -141,7 +141,7 @@ Login stages, in order:
 | `open` | partner page | `window.open` of the login popup in the click |
 | `wait` | partner page | until the vault's handshake was done and `hana_login` sent (0 once the page is ready) |
 | `app` | vault | `GET /v1/app` (normally answered already: the vault asks right after `ready`; a 5xx or network failure is asked once more) |
-| `keygen` | vault | the session key, salt, nonce and relay keys |
+| `keygen` | vault | the session key, salt, nonce and relay keys; since 2026-12-09 also the sign-in's app key and its derive signature's start |
 | `popup` | vault | until the login popup's hello (popup window, `/login` load) |
 | `authCheck` | `/login` | its checks of the vault's message (pinned signer, nonce) and storing the relay key, until it shows the chooser or navigates on; no API call since D77 |
 | `choose` | `/login` | only when the popup shows the method chooser (an app with email): chooser shown → click (D260) |
@@ -175,7 +175,7 @@ was checked / the email issuer's google-match as the browser saw it, every attem
 sign-in of an app with email login: `standing`, inside `verify`, from asking both NEAR providers where the identity
 stands to the decision to go ahead or wait for google-match; `matchLate`, the background google-match of a sign-in that
 went ahead, start to answer, absent when it hadn't answered when the sign-in was reported), `chainPrep` (BLS key + signature, inside
-`chain`), `loginRtt` / `loginServer` (`POST /v1/login` on the vault's clock / the API's own total, so `loginRtt −
+`chain`; about 0 since 2026-12-09 for a sign-in without a link, whose key and signature are made at the key step and counted in `keygen`), `loginRtt` / `loginServer` (`POST /v1/login` on the vault's clock / the API's own total, so `loginRtt −
 loginServer` is network, CORS preflight and Worker routing) with `loginServerGate` (D1 app + limiter objects),
 `loginServerChecks` (token, chain reads, signature), `loginServerRelay` (relayer key object round trip),
 `loginServerBroadcast` (until broadcast), `loginServerWait` (broadcast → outcome: the chain and the MPC); `vault`

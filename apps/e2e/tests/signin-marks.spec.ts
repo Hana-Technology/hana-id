@@ -1,7 +1,7 @@
 // D994, measuring a sign-in in real browsers (docs/operations.md "Sign-in marks"): a pk_test_ app's timings carry the
 // first Google leg (`firstLoad`, `firstPrep`) and the issuer as the browser saw it (`accessRead`, `matchRtt`); the
-// callback page and the vault frame set their `hana-signin:*` marks; and no mark or timing holds anything but a fixed
-// name and a number.
+// callback page and the vault frame set their `hana-signin:*` marks, and the follow page (`/login/email` after the Google
+// leg) sets its own once (2026-12-09); and no mark or timing holds anything but a fixed name and a number.
 import type { Page } from '@playwright/test';
 import { LOGIN_TIMING_DETAILS, LOGIN_TIMING_STAGES } from '@hana-id/core';
 import { GOOGLE_AUTH_URL } from '../src/google-stub.ts';
@@ -50,6 +50,11 @@ async function googleLogin(page: Page, name: string, emailApp: boolean): Promise
   return popup;
 }
 
+/** The follow page's own mark: once per sign-in, when `/login/email` starts reading the vault's notices; a name and nothing else. */
+function expectFollowMark(windowMarks: [string, string, number][]): void {
+  expect(windowMarks.filter(([path, name]) => path === '/login/email' && name.startsWith('hana-signin:'))).toEqual([['/login/email', 'hana-signin:follow-page', 1]]);
+}
+
 const timingsOf = (page: Page): Promise<Record<string, number>> => page.evaluate(() => (window as any).e2e.hana.lastLogin?.timings as Record<string, number>);
 /** The vault frame's own `hana-signin:*` marks, in order, with whether any carries a detail. */
 const vaultMarks = (page: Page): Promise<{ names: string[]; details: number }> =>
@@ -86,6 +91,7 @@ test('an app with email login, Google: the first leg and the issuer are in the t
   const callback = windowMarks.filter(([path, name]) => path === '/login/callback' && name.startsWith('hana-signin:'));
   expectCallbackMarks(callback.map(([, name]) => name));
   for (const [, , args] of callback) expect(args).toBe(1);
+  expectFollowMark(windowMarks);
 
   // The vault frame: the token, slot 1's answer, google-match sent and answered.
   const vault = await vaultMarks(page);
@@ -107,5 +113,6 @@ test('a Google-only app: the first leg is still measured (its address goes to th
   for (const k of ['accessRead', 'matchRtt']) expect(timings, k).not.toHaveProperty(k);
   const callback = windowMarks.filter(([path, name]) => path === '/login/callback' && name.startsWith('hana-signin:'));
   expectCallbackMarks(callback.map(([, name]) => name));
+  expectFollowMark(windowMarks);
   expect((await vaultMarks(page)).names).toEqual(['hana-signin:token']);
 });

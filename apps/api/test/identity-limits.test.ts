@@ -96,6 +96,9 @@ describe('M1: no tenant can use up what others share', () => {
   }, 30_000);
 
   it('past the global alert line: a critical log, and the mint still succeeds', async () => {
+    // The hour's sliding bucket set to the line, then hit: start a second into a minute (helpers.ts startOfMinuteClock),
+    // or an hour boundary between the two leaves it the previous bucket, weighted below the line, and no alert.
+    await startOfMinuteClock();
     const errors: string[] = [];
     vi.spyOn(console, 'error').mockImplementation((l: unknown) => void errors.push(String(l)));
     const { app, near } = await vaultSetup();

@@ -19,7 +19,7 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { toHex } from '../src/bytes.ts';
-import { DIFF_CASES, DIFF_OFF_CURVE_RECORD, DIFF_SEED, type DiffCorpus, OFF_CURVE_RECORD_FAULT, diffCorpusText, generateDiffCorpus } from './passkey-diff.ts';
+import { DIFF_CASES, DIFF_OFF_CURVE_RECORD, DIFF_SEED, type DiffCorpus, OFF_CURVE_RECORD_FAULT, OVER_IN_BYTES_FAULT, diffCorpusText, generateDiffCorpus } from './passkey-diff.ts';
 
 const FILE = fileURLToPath(new URL('vectors/passkey-diff-v1.json', import.meta.url));
 vi.setConfig({ testTimeout: 600_000 });
@@ -73,6 +73,17 @@ describe('the passkey differential corpus', () => {
     // it as a record that is not a key; the contract names the signature (differential.rs, the fourth difference).
     expect(corpus.records.filter((r) => r.public_key === toHex(DIFF_OFF_CURVE_RECORD.key))).toHaveLength(DIFF_OFF_CURVE_RECORD.creds.length);
     expect(count((c) => c.what === OFF_CURVE_RECORD_FAULT && c.verdict === 'record_mismatch')).toBeGreaterThan(0);
+    // The text limit is counted in bytes, as the contract counts it: a text over 4,096 bytes and under 4,096 UTF-16
+    // units is in the corpus, and is too long here whatever else is wrong with it (it was "not base64url" while this
+    // side counted units, which differential.rs then had to let pass).
+    const overInBytes = corpus.cases.filter((c) => c.what === OVER_IN_BYTES_FAULT);
+    expect(overInBytes.length).toBeGreaterThan(0);
+    for (const c of overInBytes) {
+      expect([c.proof.length <= 4096, new TextEncoder().encode(c.proof).length > 4096], c.what).toEqual([true, true]);
+      expect(c.verdict, c.what).toBe('text_too_long');
+    }
+    // And no input at all is over the limit in bytes with another verdict, or within it and called too long.
+    for (const c of corpus.cases) expect(c.verdict === 'text_too_long', c.what).toBe(new TextEncoder().encode(c.proof).length > 4096);
     const reached = new Set(corpus.cases.map((c) => c.verdict));
     expect(ALL_CODES.filter((code) => !reached.has(code) && !UNREACHABLE.includes(code))).toEqual([]);
     expect(ALL_CODES).toHaveLength(42);

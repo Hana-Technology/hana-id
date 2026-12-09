@@ -21,7 +21,7 @@
 //   sig            u32le(len) ‖ bytes: ES256 64 (r ‖ s, low-S), RS256 256
 //
 // The largest proof is an RS256 registering one with every field at its limit: 2,310 bytes, 3,088 characters.
-import { type Bytes, base64UrlDecode, base64UrlEncode, bytesEqual, concatBytes, toBytes, u32le, u64le, utf8 } from '../bytes.ts';
+import { type Bytes, base64UrlDecode, base64UrlEncode, bytesEqual, concatBytes, toBytes, u32le, u64le, utf8, utf8Length } from '../bytes.ts';
 import { AUTH_DATA_MAX_BYTES, AUTH_DATA_MIN_BYTES } from './auth-data.ts';
 import { PASSKEY_AUD_MAX_BYTES, PASSKEY_CRED_BYTES, PASSKEY_NONCE_BYTES, PASSKEY_PROOF_PREFIX, PASSKEY_RESERVED_BYTES, isPasskeyAud } from './challenge.ts';
 import { CLIENT_DATA_MAX_BYTES } from './client-data.ts';
@@ -42,8 +42,9 @@ import { ES256_SIG_BYTES, RS256_SIG_BYTES, es256SigProblem } from './signature.t
 export const PASSKEY_PROOF_VERSION = 1;
 export const PASSKEY_FORM_REGISTERING = 0;
 export const PASSKEY_FORM_ORDINARY = 1;
-/** The whole text, its `passkey:` prefix included. */
-export const PASSKEY_PROOF_MAX_CHARS = 4096;
+/** The most bytes of the whole text as UTF-8, its `passkey:` prefix included: what the contract counts
+ *  (`MAX_PROOF_BYTES` in webauthn.rs). A text that can be accepted is all ASCII, one byte a character. */
+export const PASSKEY_PROOF_MAX_BYTES = 4096;
 
 interface ProofFields {
   /** 32 bytes: SHA-256 of the credential id. */
@@ -251,12 +252,20 @@ export function decodePasskeyProofBytes(bytes: Uint8Array): PasskeyProofDecode {
   }
 }
 
-/** The borsh bytes of a proof's text, read strictly: the prefix, the length limit, canonical base64url. Never throws. */
+/**
+ * Whether a text is over the limit, counted as the contract counts it: in the bytes of its UTF-8 form (a Rust `&str`'s
+ * length), not in UTF-16 units. `é` is one unit and two bytes, so 2,049 of them are over the limit though they are
+ * under it in units. UTF-8 never has fewer bytes than UTF-16 has units, so a text over the limit in units is over it
+ * in bytes, and is settled without being encoded: at most 4,096 units are ever encoded here, however long the text.
+ * (A lone surrogate, which no UTF-8 text holds, counts as the 3 bytes it would be sent as, U+FFFD.)
+ */
+const textTooLong = (text: string): boolean => text.length > PASSKEY_PROOF_MAX_BYTES || utf8Length(text) > PASSKEY_PROOF_MAX_BYTES;
+
+/** The borsh bytes of a proof's text, read strictly: the length limit (in bytes), the prefix, canonical base64url. Never throws. */
 export function passkeyProofBytes(text: string): { ok: true; bytes: Bytes } | { ok: false; code: PasskeyRefusal } {
-  // The spec's limit is 4,096 bytes. This counts UTF-16 units, which is the same number for every text that can be
-  // accepted (all ASCII). A text that is not ASCII is refused below whatever its length, so the two counts can only
-  // name different faults of a text that has two.
-  if (typeof text !== 'string' || text.length > PASSKEY_PROOF_MAX_CHARS) return { ok: false, code: 'text_too_long' };
+  // The limit comes before everything else, as in the contract (`proof_bytes` in webauthn.rs): a text that is too long
+  // is refused as too long, whatever else is wrong with it.
+  if (typeof text !== 'string' || textTooLong(text)) return { ok: false, code: 'text_too_long' };
   if (!text.startsWith(PASSKEY_PROOF_PREFIX)) return { ok: false, code: 'text_prefix' };
   const body = text.slice(PASSKEY_PROOF_PREFIX.length);
   // The alphabet only (so no padding), a possible length, and the one spelling of its bytes (unused bits zero).

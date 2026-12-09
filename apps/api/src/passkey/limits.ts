@@ -104,8 +104,10 @@ const IP_MISMATCH: Limit[] = [{ name: 'passkey-mismatch:hour', windowMs: HOUR, m
 const APP_MISMATCH: Limit[] = [{ name: 'hour', windowMs: HOUR, max: PASSKEY_MISMATCH.perAppHour - 1 }];
 // The listed refusals alone (the ones that may stop an app), counted apart from the hour's every mismatch.
 const APP_LISTED: Limit[] = [{ name: 'listed:hour', windowMs: HOUR, max: PASSKEY_MISMATCH.perAppHour - 1 }];
-// Uncounted address refusals whose event is left for the admin feed to email: one per app per clock hour.
-const APP_UNCOUNTED_ALERT: Limit[] = [{ name: 'uncounted-alert:hour', windowMs: HOUR, max: 1 }];
+// Uncounted address refusals whose event is left for the admin feed to email: one per app, per reason, per clock
+// hour. Per reason, so that a harmless first row (`address_not_in_force` after an owner removal) does not silence a
+// more telling one (`address_list_disagrees`, `address_read_before_refusal`) for the rest of the hour.
+const uncountedAlertLimit = (reason: AddressRefusalReason): Limit[] => [{ name: `uncounted-alert:${reason}:hour`, windowMs: HOUR, max: 1 }];
 const IP_BLOCK_MARK = 'passkey-mismatch-block';
 /**
  * Passkey relays that are open (sent, not yet answered), per IP address and per app; an address's slot is also kept
@@ -420,8 +422,9 @@ export type AddressRefusalReason = Exclude<AddressVerdict, 'in_force'>;
  *
  * WHO IS TOLD. Every row is in the list of security events. The admin feed emails rows whose `notified_at` is
  * empty, and for a minute after the owner removes an address every sign-in from it makes one of these, so: the
- * FIRST uncounted row of an app in a clock hour is left for the feed (one alert per app per hour), and the rest of
- * that hour are written already marked notified (listed, never emailed). The feed sends an uncounted row to the
+ * FIRST uncounted row of an app WITH A GIVEN REASON in a clock hour is left for the feed (one alert per app per
+ * reason per hour, so one reason never hides another), and the rest of that hour with that reason are written
+ * already marked notified (listed, never emailed). The feed sends an uncounted row to the
  * security alias only, not to the partner's contacts (apps/admin/src/feed.ts): it is about the contract owner's
  * list, not the partner's app. If the hour's count can't be read the row is left for the feed (seen, not silenced).
  */
@@ -429,7 +432,7 @@ export async function recordPasskeyAddressRefusal(env: Env, app: { id: string; o
   log({ event: 'passkey_address_refusal', requestId, appId: app.id, endpoint: '/v1/login', nearTx, code: reason }, 'error');
   let alert = true;
   try {
-    alert = (await limiter(env, passkeyMismatchLimiterKey(app.id)).hit(APP_UNCOUNTED_ALERT, now)).ok;
+    alert = (await limiter(env, passkeyMismatchLimiterKey(app.id)).hit(uncountedAlertLimit(reason), now)).ok;
   } catch {
     log({ event: 'passkey_alarm_failed', requestId, appId: app.id, endpoint: '/v1/login', what: 'address_refusal_alert_count' }, 'error');
   }

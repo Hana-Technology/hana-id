@@ -688,20 +688,38 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     expect(found.map((e) => e.detail)).toEqual(Array.from({ length: n }, () => ({ nearTx: expect.any(String), counted: false, reason: 'address_not_in_force', overThreshold: false, threshold: PASSKEY_MISMATCH.perAppHour, stopped: false })));
     await noStop(app.id);
     // All seven are in the list; only the hour's first is left for the admin feed to email (one alert per app per
-    // hour), the rest are written already marked notified. A counted mismatch is always left for the feed.
+    // reason per hour), the rest are written already marked notified. A counted mismatch is always left for the feed.
     const notified = async (appId: string): Promise<boolean[]> =>
       (await env.DB.prepare("SELECT notified_at FROM security_events WHERE app_id = ?1 AND kind = 'passkey_verifier_mismatch' ORDER BY detected_at, id").bind(appId).all<{ notified_at: number | null }>()).results.map((r) => r.notified_at !== null);
+    // (Here all seven have one reason.)
     expect((await notified(app.id)).filter((x) => !x)).toHaveLength(1);
     expect((await notified(app.id)).filter((x) => x)).toHaveLength(n - 1);
-    // Another app's first is its own alert; the next clock hour's first is one again.
+    // Another app's first is its own alert. Each reason has its own: a harmless first row does not silence a more
+    // telling one in the same hour. The next clock hour's first of a reason is one again. (All on the test's
+    // clock, which starts at the top of a minute well inside its hour and is moved on by exactly an hour.)
     const other = await setup([known]);
-    await recordPasskeyAddressRefusal(env, { id: other.app.id, org_id: null, scope_id: other.app.scope }, 'tx_other_1', 'address_not_in_force', Date.now(), 'req_o1');
-    await recordPasskeyAddressRefusal(env, { id: other.app.id, org_id: null, scope_id: other.app.scope }, 'tx_other_2', 'address_list_disagrees', Date.now(), 'req_o2');
+    const target = { id: other.app.id, org_id: null, scope_id: other.app.scope };
+    const hourOf = (t: number): number => Math.floor(t / 3_600_000);
+    const startedIn = hourOf(Date.now());
+    const rows: [string, Parameters<typeof recordPasskeyAddressRefusal>[3]][] = [
+      ['a', 'address_not_in_force'],
+      ['b', 'address_not_in_force'],
+      ['c', 'address_list_disagrees'],
+      ['d', 'address_read_before_refusal'],
+      ['e', 'address_list_disagrees'],
+      ['f', 'address_not_in_force'],
+    ];
+    for (const [tx, reason] of rows) await recordPasskeyAddressRefusal(env, target, `tx_other_${tx}`, reason, Date.now(), `req_${tx}`);
+    expect(hourOf(Date.now())).toBe(startedIn);
+    expect(await notified(other.app.id)).toEqual([false, true, false, false, true, true]);
     const clock = (Date.now as unknown as { getMockImplementation(): () => number }).getMockImplementation();
     vi.spyOn(Date, 'now').mockImplementation(() => clock() + 3_600_000);
-    await recordPasskeyAddressRefusal(env, { id: other.app.id, org_id: null, scope_id: other.app.scope }, 'tx_other_3', 'address_not_in_force', Date.now(), 'req_o3');
+    expect(hourOf(Date.now())).toBe(startedIn + 1);
+    await recordPasskeyAddressRefusal(env, target, 'tx_other_g', 'address_not_in_force', Date.now(), 'req_g');
+    await recordPasskeyAddressRefusal(env, target, 'tx_other_h', 'address_not_in_force', Date.now(), 'req_h');
+    await recordPasskeyAddressRefusal(env, target, 'tx_other_i', 'address_list_disagrees', Date.now(), 'req_i');
     vi.spyOn(Date, 'now').mockImplementation(clock);
-    expect(await notified(other.app.id)).toEqual([false, true, false]);
+    expect(await notified(other.app.id)).toEqual([false, true, false, false, true, true, false, true, false]);
     // The same address, more than three times over: not blocked.
     near.passkeyOrigins = inForce;
     near.refuseWith = null;

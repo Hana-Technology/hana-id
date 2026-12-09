@@ -541,6 +541,32 @@ describe('everyone else waits for google-match exactly as before', () => {
     expect(b.backend.matchCalls.at(-1)!.link).toBe(true);
   });
 
+  it('a device pin that names another root: no banners read is begun for the own path (not one `get_account` more than with the switch off)', { retry: 0 }, async () => {
+    const reads = async (app: Record<string, unknown>) => {
+      const b = browser({ app });
+      b.backend.opened.delete(hex(G));
+      b.backend.opened.add(hex(E));
+      b.backend.link(E, G, { auto: true });
+      b.backend.googleMatch = () => ({ decision: 'linked', googleHosted: true, linkable: false, sealedEmail: SEALED });
+      const t = await tab(b);
+      const first = await start(t);
+      expect(result(await first.pending).addresses).toEqual(addressesOf(pathOf(E)));
+      await persisted(t);
+      b.backend.accounts.clear();
+      b.backend.opened.add(hex(G));
+      const match = holdMatch(b);
+      const before = accountReads(b);
+      const second = await start(t);
+      await match.seen;
+      await sleepReal(30);
+      const begun = accountReads(b) - before;
+      match.release();
+      expect((await second.pending).error).toBeUndefined();
+      return begun;
+    };
+    expect(await reads({})).toBe(await reads({ lateMatch: false }));
+  });
+
   it('N3: a provider that answers after the wait ended changes nothing for that sign-in (never switched mid-flight)', { retry: 0 }, async () => {
     const b = browser();
     // The second provider's read of the identity is held; the grace (kept on the test's clock) then runs out.
@@ -1073,10 +1099,14 @@ describe('the fallback flow (`second_request`): slot 1 is written after the ID t
     const b = browser();
     const t = await tab(b, { options: { googleEmailFlow: 'second_request' } });
     const { pending, slot1 } = await startFollow(t, { first: null });
+    const signin = (t.vault as unknown as { pending: { aborted: boolean } | null }).pending;
+    expect(signin).not.toBeNull();
     expect((await pending).error).toBeUndefined();
     await slot1({ error: 'storage_unavailable' } as RelayPayload);
     await until(() => !session(t)?.emailArriving, 'the late match to end');
     expect(session(t)?.path).toBe(pathOf(G));
+    // The finished sign-in was never marked ended: its own signal (the record write's, the early check's) is untouched.
+    expect(signin!.aborted).toBe(false);
     expect(b.backend.matchCalls).toEqual([]);
     expect((await t.request('hana_status')).error).toBeUndefined();
   });

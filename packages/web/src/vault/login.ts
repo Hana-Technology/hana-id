@@ -1448,6 +1448,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const slot = this.leaveSlot;
     if (!slot) return;
     this.leaveSlot = null;
+    this.leaveSettled = true;
     if (this.leaveTimer !== null) this.ctx.timers.clearTimeout(this.leaveTimer);
     this.leaveTimer = null;
     try {
@@ -1477,6 +1478,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
 
   /** D990: the sign-in has its key (or ended): a `leave` not yet written never will be. */
   private leaveClosed = false;
+  /** The reserved `leave` slot was settled (`settleLeave`): a banners read can change nothing for it any more. */
+  private leaveSettled = false;
 
   protected run(): Promise<LoginSuccess> {
     return this.withStop(() => this.runLogin()).catch((e: unknown) => {
@@ -1851,7 +1854,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // A failed read is made once more, for every sign-in (D995 item 17, 2026-12-09; before, only for one that went
         // ahead): one view call more, under the same conditions, inside `leaveAtChain`'s wait (leaveBannersWaitMs).
         // Two failures keep the window, as one did. A read not made (the pin named another root) is made now.
-        const readOnce = (): Promise<LinkBanner[] | null> => accountBanners(ctx, who, path, null, null).catch(() => null);
+        // No second read once its answer could not be used: the sign-in ended (a cancel, a failure), the key arrived,
+        // or the `leave` slot is settled (the wait ran out).
+        const readOnce = (): Promise<LinkBanner[] | null> => (this.aborted || this.leaveClosed || this.leaveSettled ? Promise.resolve(null) : accountBanners(ctx, who, path, null, null).catch(() => null));
         const readNow = (): Promise<LinkBanner[] | null> => accountBanners(ctx, who, path, null, null).catch(readOnce);
         leaveBanners = this.follow && !this.emailShareOffered && this.earlyCloseAt(app) ? (begun ? begun.then((b) => (b === 'failed' ? readOnce() : (b ?? readNow()))) : readNow()) : null;
         ownView = own.view;

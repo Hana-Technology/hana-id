@@ -634,6 +634,90 @@ describe('cut A: the banners read for `leave` begins before the path read answer
       hold.release();
       expect((await pending).error).toBeUndefined();
     });
+
+    describe('no second read once its answer could not be used: the first read fails late', () => {
+      /** The first `get_account` on the primary provider is held until `fail()`; every one asked of it is counted. */
+      function heldFirst(b: Browser) {
+        let reads = 0;
+        let fail!: () => void;
+        const first = new Promise<void>((_, reject) => (fail = () => reject(new TypeError('Failed to fetch'))));
+        first.catch(() => undefined);
+        b.backend.rpcGate = (body, endpoint) => {
+          if (!isRead(body, 'get_account') || endpoint !== ENV.rpc) return undefined;
+          reads += 1;
+          return reads === 1 ? first : undefined;
+        };
+        return { fail, reads: () => reads };
+      }
+
+      it('held, then failed while the sign-in is still waiting: the second read is made (the hold itself changes nothing)', async () => {
+        const b = withBanner();
+        const first = heldFirst(b);
+        const { t, run, pending, hold } = await atLogin(b);
+        expect(first.reads()).toBe(1);
+        first.fail();
+        expect(await notice(t, run, 2)).toEqual({ t: 'leave', banners: [PENDING_BANNER] });
+        expect(first.reads()).toBe(2);
+        hold.release();
+        expect((await pending).error).toBeUndefined();
+      });
+
+      it('after a cancel', async () => {
+        const b = withBanner();
+        const first = heldFirst(b);
+        const { t, pending, hold } = await atLogin(b);
+        expect((await t.request('hana_cancelLogin')).error).toBeUndefined();
+        hold.release();
+        expect((await pending).error?.code).toBe('login_cancelled');
+        first.fail();
+        await sleepReal(30);
+        expect(first.reads()).toBe(1);
+      });
+
+      it('after a cancel that came before the chain step (no `leave` slot was ever reserved)', async () => {
+        const b = withBanner();
+        const first = heldFirst(b);
+        const path = holdPathRead(b, G);
+        const t = await tab(b, { watch: { leaveBannersWaitMs: 60_000 } });
+        const { run, pending } = await hello(t);
+        await googleAnswer(t, run);
+        await path.held;
+        await until(() => first.reads() === 1, 'the banners read beside the path read');
+        expect((await t.request('hana_cancelLogin')).error).toBeUndefined();
+        path.open();
+        expect((await pending).error?.code).toBe('login_cancelled');
+        first.fail();
+        await sleepReal(30);
+        expect(first.reads()).toBe(1);
+      });
+
+      it('after the wait for `leave` ended (the slot is settled: early_discard)', async () => {
+        const b = withBanner();
+        const first = heldFirst(b);
+        const { t, run, pending, hold } = await atLogin(b);
+        b.timers.advance(60_000);
+        expect(await notice(t, run, 2)).toEqual({ t: 'early_discard' });
+        first.fail();
+        await sleepReal(30);
+        expect(first.reads()).toBe(1);
+        hold.release();
+        expect((await pending).error).toBeUndefined();
+      });
+
+      it('after the key arrived (the wallet is ready; the window stays for the last word)', async () => {
+        const b = withBanner();
+        const first = heldFirst(b);
+        const { t, run, pending, hold } = await atLogin(b);
+        hold.release();
+        expect((await pending).error).toBeUndefined();
+        // The last word's own read of the account (the afterword's, as before) is done before the first read fails.
+        expect((await notice(t, run, 4)).t).toBe('done');
+        const before = first.reads();
+        first.fail();
+        await sleepReal(30);
+        expect(first.reads()).toBe(before);
+      });
+    });
   });
 });
 

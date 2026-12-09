@@ -436,6 +436,7 @@ const pageFilesNotBounded = {
     'Three things neither the clean deploy nor the rename reaches, because the browser does not ask our origin for a fresh page: (1) a page they served with a long lifetime (ours are never kept; theirs may be): the browser shows their page again without asking; ' +
     '(2) `vault.js`: one name, no checksum, so their copy runs for as long as their header said; (3) a service worker they left on either origin: it answers for that origin until the browser replaces or drops it. ' +
     'So the hour is a minimum here, never an end: do not give partners an end time for the window. Say when the origin was taken back and when the clean pages went up, and that a browser which opened a Journear page in the window may run their code until its site data for both origins is cleared (a person can clear it in the browser’s settings). ' +
+    'What unpausing risks: after the unpause, anyone who signs in on a browser still running their page, their `vault.js` or their service worker hands them the new key. What the council weighs before it: how long the window was (how many browsers loaded a page in it), that the vault shares are revoked, and that partners have been told to have their users clear site data. ' +
     'Decide the unpause knowing this (contract-paused). Bounding it is an open issue: docs/security.md "Known open issues", the page-serving trust root.',
 };
 
@@ -485,7 +486,7 @@ const apiCompromised: Playbook = {
     {
       title: 'Pause if keys may be stolen right now',
       who: 'council (2 of 3)',
-      detail: 'A malicious vault or auth bundle is live: pausing stops new logins and derivation everywhere (a DoS, but it ends new key extraction through logins). Unpause after the clean redeploy and the rename that follows it, knowing what may still run in browsers (the two steps after the redeploy; contract-paused).',
+      detail: 'A malicious vault or auth bundle is live: pausing stops new logins and derivation everywhere (a DoS, but it ends new key extraction through logins). Unpause after the clean redeploy and the rename that follows it, and after partners are told. What unpausing risks: anyone who then signs in on a browser still running the other party’s page, `vault.js` or service worker hands them the new key. The council weighs how long the window was (how many browsers loaded a page in it), that the shares are revoked, and that partners have been told to have their users clear site data (the two steps after the redeploy; contract-paused).',
       commands: [c.ownerCall('pause')],
     },
     {
@@ -513,7 +514,7 @@ const apiCompromised: Playbook = {
     {
       title: 'Tell partners',
       who: 'the Tech Lead',
-      detail: "Their security contacts: when the window began and when the clean pages went up, with no end time (the step on what may still run in browsers says why), and that users who opened their app in it should move funds to a new key. Not built yet: batch C's partner notice email (D86's notice channel).",
+      detail: "Before the unpause. Their security contacts: when the window began and when the clean pages went up, with no end time (the step on what may still run in browsers says why), that users who opened their app in it should move funds to a new key, and that every user should clear the site data of the two Journear origins in their browser before signing in again. Not built yet: batch C's partner notice email (D86's notice channel).",
     },
   ],
   verify: ['Deployed versions match the reviewed commit; `GET /v1/health` answers for the env.', '`admin <env> governance:status`: no findings; the watchdog quiet.', 'Every app\'s origins and settings checked.'],
@@ -548,8 +549,14 @@ const originCompromised: Playbook = {
     instantSigninAfterCompromise(
       'A hijacked vault page holds each signed-in person’s session key: it could withdraw their records, write wrong entries on chain for wallets that had none yet, and show anything early.',
     ),
-    { title: 'Unpause', who: 'council (2 of 3)', detail: 'After the pages are verified and renamed, knowing what may still run in browsers (the two steps above; contract-paused).', commands: [c.ownerCall('unpause')] },
-    { title: 'Tell partners', who: 'the Tech Lead', detail: 'When the window began and when the clean pages went up, with no end time (the step above says why); affected users move funds (user-key-leaked).' },
+    { title: 'Tell partners', who: 'the Tech Lead', detail: 'Before the unpause. When the window began and when the clean pages went up, with no end time (the step on what may still run in browsers says why); affected users move funds (user-key-leaked); and every user should clear the site data of the two Journear origins in their browser before signing in again.' },
+    {
+      title: 'Unpause',
+      who: 'council (2 of 3)',
+      detail:
+        'After the pages are verified and renamed and partners are told. What unpausing risks: anyone who then signs in on a browser still running the other party’s page, `vault.js` or service worker hands them the new key. The council weighs how long the window was (how many browsers loaded a page in it), that the shares are revoked (the step above), and that partners have been told to have their users clear site data (contract-paused).',
+      commands: [c.ownerCall('unpause')],
+    },
   ],
   verify: ['Both origins serve the current build with their CSP; a smoke login works.'],
   followUps: ['Changing an origin breaks every own-client partner\'s Google redirect registration (not addresses).'],

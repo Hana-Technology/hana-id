@@ -28,6 +28,7 @@ import {
   assetHeaders,
   buildAuthPages,
   integrityOf,
+  LATE_IMPORT_INPUTS,
   keptProblem,
   lateImportProblem,
   pageHtml,
@@ -537,15 +538,26 @@ describe('per-env build', () => {
       it('a file imported by name: esbuild lists it as a dynamic import', async () => {
         const { r, problem } = await bundle("export const late = () => import('./lazy.ts');\n");
         expect(Object.values(r.metafile.outputs).flatMap((o) => o.imports.map((i) => i.kind))).toContain('dynamic-import');
-        expect(problem).toMatch(/^out\/entry\.js imports out\/lazy-[A-Z0-9]+\.js with import\(\), which no integrity value would cover$/u);
+        expect(problem).toMatch(/^out\/entry\.js \(built from entry\.ts\) imports out\/lazy-[A-Z0-9]+\.js with import\(\), which no integrity value would cover$/u);
       }, 30_000);
 
       it('a file imported through a variable: esbuild lists nothing and warns of nothing; the output’s text gives it away', async () => {
         const { r, problem } = await bundle('const which = (globalThis as { x?: string }).x ?? "";\nexport const late = () => import(which);\n');
         expect(Object.values(r.metafile.outputs).flatMap((o) => o.imports)).toEqual([]);
         expect(r.warnings).toEqual([]);
-        expect(problem).toBe('out/entry.js has an import() esbuild did not bundle, which no integrity value would cover');
+        expect(problem).toBe('out/entry.js (built from entry.ts) has an import() esbuild did not bundle, which no integrity value would cover');
       }, 30_000);
+
+      it('the message names the output’s source files from the metafile: all of a few, the first twelve of many, none when there are none', () => {
+        const text = () => 'x=()=>import(y)';
+        const many = Object.fromEntries(Array.from({ length: LATE_IMPORT_INPUTS + 3 }, (_, i) => [`src/f${i}.ts`, {}]));
+        expect(lateImportProblem({ 'out/a.js': { imports: [], inputs: { 'src/a.ts': {}, 'src/b.ts': {} } } }, text)).toBe('out/a.js (built from src/a.ts, src/b.ts) has an import() esbuild did not bundle, which no integrity value would cover');
+        expect(lateImportProblem({ 'out/a.js': { imports: [], inputs: many } }, text)).toBe(
+          `out/a.js (built from ${Array.from({ length: LATE_IMPORT_INPUTS }, (_, i) => `src/f${i}.ts`).join(', ')} and 3 more) has an import() esbuild did not bundle, which no integrity value would cover`,
+        );
+        expect(lateImportProblem({ 'out/a.js': { imports: [{ path: 'out/l.js', kind: 'dynamic-import' }] } }, () => '')).toBe('out/a.js imports out/l.js with import(), which no integrity value would cover');
+        expect(LATE_IMPORT_INPUTS).toBe(12);
+      });
 
       it('the search is blunt: the same characters in a string refuse the build too; a bundle without them passes', async () => {
         expect((await bundle('console.log("see import(x)");\n')).problem).toMatch(/has an import\(\) esbuild did not bundle/u);

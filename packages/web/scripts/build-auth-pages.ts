@@ -278,16 +278,24 @@ function fontLicences(outputs: Record<string, { inputs: Record<string, unknown> 
  * `dynamic-import`; an `import(someVariable)` is in no list and raises no warning (checked against esbuild 0.28.2), it
  * is simply left in the output, so every emitted script's text is searched for `import(` as well. That search is
  * blunt on purpose: the same characters inside a string refuse the build too, which is seen at once and fixed by
- * rewording. Returns what to say, or null.
+ * rewording. Returns what to say, or null. The message names the source files the output was built from (the
+ * metafile's `inputs`; the first LATE_IMPORT_INPUTS of them), which is where to look.
  */
-export function lateImportProblem(outputs: Record<string, { imports: readonly { path: string; kind: string }[] }>, textOf: (output: string) => string): string | null {
+export function lateImportProblem(
+  outputs: Record<string, { imports: readonly { path: string; kind: string }[]; inputs?: Record<string, unknown> }>,
+  textOf: (output: string) => string,
+): string | null {
   for (const [out, meta] of Object.entries(outputs)) {
+    const inputs = Object.keys(meta.inputs ?? {});
+    const from = inputs.length === 0 ? '' : ` (built from ${inputs.slice(0, LATE_IMPORT_INPUTS).join(', ')}${inputs.length > LATE_IMPORT_INPUTS ? ` and ${inputs.length - LATE_IMPORT_INPUTS} more` : ''})`;
     const late = meta.imports.find((i) => i.kind === 'dynamic-import');
-    if (late) return `${out} imports ${late.path} with import(), which no integrity value would cover`;
-    if (out.endsWith('.js') && /\bimport\s*\(/u.test(textOf(out))) return `${out} has an import() esbuild did not bundle, which no integrity value would cover`;
+    if (late) return `${out}${from} imports ${late.path} with import(), which no integrity value would cover`;
+    if (out.endsWith('.js') && /\bimport\s*\(/u.test(textOf(out))) return `${out}${from} has an import() esbuild did not bundle, which no integrity value would cover`;
   }
   return null;
 }
+/** How many of an output's source files `lateImportProblem` names. */
+export const LATE_IMPORT_INPUTS = 12;
 
 /** esbuild's warnings as one refusal: the build does not go on past something esbuild flagged. Null when there are none. */
 export function warningProblem(warnings: readonly { text: string; location?: { file: string; line: number } | null }[]): string | null {

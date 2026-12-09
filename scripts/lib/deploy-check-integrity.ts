@@ -35,6 +35,8 @@ export const PAGE_LIMIT = 65_536;
 export const FILE_LIMIT = 8 * 1024 * 1024;
 /** How many files are fetched at once. */
 export const FILE_CONCURRENCY = 8;
+/** The most files the pages may name between them (the build names about 30): past it nothing is fetched. */
+export const MAX_NAMED_FILES = 100;
 
 /** A path the pages' build gives a script or stylesheet: under /assets, the build's characters, no `..`. */
 const ASSET_PATH = /^\/assets\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:js|css)$/u;
@@ -167,6 +169,12 @@ export async function checkPageIntegrity(authOrigin: string, fetchFn: typeof fet
     else result.failures.push(`auth integrity: ${what}: built before D994, or not by the web build`);
   }
 
+  // A served page decides how many files it names: past the cap the run fails and fetches none of them.
+  if (wanted.size > MAX_NAMED_FILES) {
+    result.failures.push(`auth integrity: too many files named (${wanted.size}; at most ${MAX_NAMED_FILES}): the pages are not the web build's, none was fetched`);
+    result.failures.sort();
+    return result;
+  }
   // Each named file once, a few at a time.
   const queue = [...wanted.entries()];
   let matched = 0;

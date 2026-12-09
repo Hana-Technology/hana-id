@@ -7,7 +7,7 @@ import { type Manifest, loadEnv, repoRoot } from '@hana-id/env';
 import { buildMeta, vaultBanner } from '@hana-id/env/build-id';
 import { describe, expect, it } from 'vitest';
 import { deployCheck } from '../lib/deploy-check.ts';
-import { AUTH_PAGE_PATHS, FILE_LIMIT, MISMATCH_CAUSE, PAGE_LIMIT, checkPageIntegrity, namedFiles, sha384Of } from '../lib/deploy-check-integrity.ts';
+import { AUTH_PAGE_PATHS, FILE_LIMIT, MAX_NAMED_FILES, MISMATCH_CAUSE, PAGE_LIMIT, checkPageIntegrity, namedFiles, sha384Of } from '../lib/deploy-check-integrity.ts';
 
 const AUTH = 'https://auth.example.test';
 const ID = '0485faa1c2d3';
@@ -190,6 +190,28 @@ describe('checkPageIntegrity', () => {
       expect(seen.every((x) => x.url.startsWith(`${AUTH}/`) && !x.url.includes('..'))).toBe(true);
       expect(JSON.stringify(r)).not.toContain('evil.example');
     }
+  });
+
+  it(`at most ${MAX_NAMED_FILES} named files: one more fails the run with "too many files named", and none is fetched`, async () => {
+    expect(MAX_NAMED_FILES).toBe(100);
+    const value = sha384Of(bytes('x'));
+    const links = (n: number) => Array.from({ length: n }, (_, i) => `<link rel="modulepreload" href="/assets/chunks/chunk-${String(i).padStart(4, '0')}.js" integrity="${value}">`).join('');
+    // The site's own files are 12 (a stylesheet, a chunk, ten modules): 88 more is the cap, 89 more is over it.
+    const s = site();
+    expect(s.files.size).toBe(12);
+    s.pages.set('/login', s.pages.get('/login')!.replace('</head>', `${links(MAX_NAMED_FILES - 12 + 1)}</head>`));
+    const over = serve(s);
+    const r = await checkPageIntegrity(AUTH, over.fetchFn);
+    expect(r.failures).toEqual([`auth integrity: too many files named (101; at most 100): the pages are not the web build's, none was fetched`]);
+    expect(r.lines).toEqual([]);
+    expect(over.paths().sort()).toEqual([...AUTH_PAGE_PATHS].sort());
+    // Exactly the cap is read (each of the 88 is a 404 here, which is its own failure, not this one).
+    s.pages.set('/login', site().pages.get('/login')!.replace('</head>', `${links(MAX_NAMED_FILES - 12)}</head>`));
+    const at = serve(s);
+    const atCap = await checkPageIntegrity(AUTH, at.fetchFn);
+    expect(atCap.failures.some((f) => f.includes('too many files named'))).toBe(false);
+    expect(atCap.failures).toHaveLength(MAX_NAMED_FILES - 12);
+    expect(at.paths()).toHaveLength(AUTH_PAGE_PATHS.length + MAX_NAMED_FILES);
   });
 
   it('two pages naming one file with different values fail the run', async () => {

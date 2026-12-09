@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { stellarAddress } from '../src/addresses.ts';
 import { SESSION_MESSAGE_DOMAIN } from '../src/layouts.ts';
 import { EARLY_DISCARD_REASONS,
+  earlyDiscardReasonParts,
   EARLY_ADDRESSES_DISCARDED_DOMAIN,
   type FingerprintMessageContext,
   WALLET_FINGERPRINT_CONFIRM_DOMAIN,
@@ -225,7 +226,23 @@ describe('refusals', () => {
     // A closed list (review of PR 246, item 6): a code of the right shape that isn't named is refused; `other` is taken.
     expect(() => earlyAddressesDiscardedMessage(C, { chains: ['evm'], reason: 'please_call_me' })).toThrow(/one of mismatch, path_moved/u);
     expect(() => earlyAddressesDiscardedMessage(C, { chains: ['evm'], reason: 'other' })).not.toThrow();
-    expect(EARLY_DISCARD_REASONS).toEqual(['mismatch', 'path_moved', 'pairing_failed', 'identity_unchecked', 'timeout', 'page_closed', 'other']);
+    // D997: the same seven again for an address the card had offered for copying, and nothing else.
+    expect(EARLY_DISCARD_REASONS).toEqual([
+      'mismatch', 'path_moved', 'pairing_failed', 'identity_unchecked', 'timeout', 'page_closed', 'other',
+      'copy_mismatch', 'copy_path_moved', 'copy_pairing_failed', 'copy_identity_unchecked', 'copy_timeout', 'copy_page_closed', 'copy_other',
+    ]);
+  });
+
+  it('D997: a reason’s two parts; only a named copy reason is one', () => {
+    expect(earlyDiscardReasonParts('path_moved')).toEqual({ copy: false, reason: 'path_moved' });
+    expect(earlyDiscardReasonParts('copy_path_moved')).toEqual({ copy: true, reason: 'path_moved' });
+    expect(earlyDiscardReasonParts('copy_page_closed')).toEqual({ copy: true, reason: 'page_closed' });
+    expect(earlyDiscardReasonParts('copy_anything')).toEqual({ copy: false, reason: 'copy_anything' });
+    expect(earlyDiscardReasonParts('copy_copy_other')).toEqual({ copy: false, reason: 'copy_copy_other' });
+    expect(() => earlyAddressesDiscardedMessage(C, { chains: ['evm'], reason: 'copy_mismatch' })).not.toThrow();
+    expect(() => earlyAddressesDiscardedMessage(C, { chains: ['evm'], reason: 'copy_copy_other' })).toThrow();
+    // The message of a copy reason differs from the plain one's (a signature for one is never one for the other).
+    expect(Buffer.from(earlyAddressesDiscardedMessage(C, { chains: ['evm'], reason: 'copy_other' })).equals(Buffer.from(earlyAddressesDiscardedMessage(C, { chains: ['evm'], reason: 'other' })))).toBe(false);
   });
 });
 

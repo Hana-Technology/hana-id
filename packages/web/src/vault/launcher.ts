@@ -11,7 +11,7 @@
 // the label alone. The label is what the page is told (`ui`): always fixed words; the card's lines are drawn in the
 // frame only and never put in the label.
 //
-// D993: a card's line may carry a copy control (`LauncherCardLine.copy`): a second, real button laid over that line,
+// D997: a card's line may carry a copy control (`LauncherCardLine.copy`): a second, real button laid over that line,
 // whose trusted click puts the line's WHOLE address on the clipboard. The address is never drawn (the line keeps its
 // shortened form), never put in the label or an attribute, and exists in the document only for the moment of the copy.
 // The frame has no `allow` attribute in any released SDK, so Chromium refuses `navigator.clipboard` in it (checked
@@ -28,7 +28,7 @@ export interface LauncherCardLine {
   mark: string | null;
   spoken: string;
   /**
-   * D993: the line's copy control. `text` is the whole address a trusted click on the line copies; `label` what a
+   * D997: the line's copy control. `text` is the whole address a trusted click on the line copies; `label` what a
    * screen reader hears for the control; `copiedSpoken` what it hears after a copy; `onCopied` runs once it is on the
    * clipboard.
    */
@@ -173,7 +173,7 @@ export class Launcher {
 }
 
 /**
- * D993: puts `text` on the clipboard from inside a trusted click; `done(true)` once it is there. `execCommand('copy')`
+ * D997: puts `text` on the clipboard from inside a trusted click; `done(true)` once it is there. `execCommand('copy')`
  * on a selected off-screen field first (it needs no permissions policy, so it works in the vault's cross-site frame
  * with every released SDK); the async clipboard API only when that fails. The field is removed at once.
  */
@@ -229,7 +229,7 @@ const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
  * card can be selected, copied, dragged or given a context menu; each line's visible parts are hidden from screen
  * readers, which hear its spoken form (the two ends only).
  *
- * D993: a line with a copy control gets a second button (`.jp-card-copy`, outside the first, laid exactly over the
+ * D997: a line with a copy control gets a second button (`.jp-card-copy`, outside the first, laid exactly over the
  * line): the one way anything of a card reaches the clipboard, and only in a trusted click.
  */
 /**
@@ -275,7 +275,7 @@ export function domLauncherView(doc: Document, timers: Pick<Timers, 'setTimeout'
   let liveTimer: unknown = null;
   let onClick: (() => void) | null = null;
   button.className = 'jp-launcher';
-  /** D993: the copy controls on show, each with the line it lies over; and the chain to focus again after a redraw. */
+  /** D997: the copy controls on show, each with the line it lies over; and the chain to focus again after a redraw. */
   let copies: { hit: HTMLButtonElement; row: HTMLElement }[] = [];
   let refocus: string | null = null;
   const clearCopies = (): void => {
@@ -372,7 +372,7 @@ export function domLauncherView(doc: Document, timers: Pick<Timers, 'setTimeout'
       seen.append(name, el('span', l.short, { font: `500 ${size}px/${lh}px ${MONO}` }));
       const copy = l.copy;
       if (l.mark && copy) {
-        // D993: the control's word, in the card's own ink (not muted) and underlined, as a thing to tap.
+        // D997: the control's word, in the card's own ink (not muted) and underlined, as a thing to tap.
         const word = el('span', l.mark, { font: `600 ${size - 1}px/${lh}px system-ui, -apple-system, "Segoe UI", sans-serif` });
         word.style.textDecoration = 'underline';
         word.className = 'jp-card-copy-word';
@@ -420,7 +420,7 @@ export function domLauncherView(doc: Document, timers: Pick<Timers, 'setTimeout'
     }
     button.dataset.card = card.state;
     button.replaceChildren(box);
-    // Once per heading: a redraw under the same heading (a line's "Copied", D993) doesn't speak over what was just said.
+    // Once per heading: a redraw under the same heading (a line's "Copied", D997) doesn't speak over what was just said.
     if (card.heading !== heading) {
       heading = card.heading;
       say(card.heading, fromHidden);

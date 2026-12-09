@@ -46,15 +46,29 @@ export const EARLY_ADDRESSES_DISCARDED_DOMAIN = 'hana-id/early-addresses-discard
 export const WALLET_FINGERPRINT_MESSAGE_WINDOW_MS = 5 * 60_000;
 /** A request body's cap at the API (a lookup carries a token of up to ~2 KB). */
 export const WALLET_FINGERPRINT_MAX_BODY = 8192;
-/** A discard reason: a short code (`mismatch`, `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout`, `page_closed`: the vault's page really went away, `other`). */
+/** A discard reason: a short code (`mismatch`, `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout`, `page_closed`: the vault's page really went away, `other`; D997: each also with `copy_` before it). */
 export const EARLY_DISCARD_REASON_RE = /^[a-z][a-z0-9_]{0,63}$/u;
 /**
  * The only reasons taken (the spec's, and `other` for any other error): a closed list, so a report can't put free text
  * in a staff alert (review of PR 246, item 6). The vault sends `other` for anything else. `page_closed` (the vault
  * review): the tab closed mid sign-in; the API counts it but never alerts staff for one alone.
  */
-export const EARLY_DISCARD_REASONS: readonly string[] = Object.freeze(['mismatch', 'path_moved', 'pairing_failed', 'identity_unchecked', 'timeout', 'page_closed', 'other']);
+const PAGE_DISCARD_REASONS = ['mismatch', 'path_moved', 'pairing_failed', 'identity_unchecked', 'timeout', 'page_closed', 'other'] as const;
+/**
+ * D997: the same reasons for a sign-in whose page was sent nothing, but whose card (Journear's own, in the vault's
+ * frame) had offered a whole address for copying before the key: `copy_mismatch`, `copy_path_moved`, … The chains of
+ * such a report are the ones offered for copying. In the reason, not a new field: the message's shape is unchanged, so
+ * an API and a vault of different builds never disagree about a signature (an API that doesn't know the reason
+ * answers 400, which the vault drops).
+ */
+export const EARLY_COPY_DISCARD_PREFIX = 'copy_';
+export const EARLY_DISCARD_REASONS: readonly string[] = Object.freeze([...PAGE_DISCARD_REASONS, ...PAGE_DISCARD_REASONS.map((r) => `${EARLY_COPY_DISCARD_PREFIX}${r}`)]);
 export const isEarlyDiscardReason = (v: unknown): v is string => typeof v === 'string' && EARLY_DISCARD_REASONS.includes(v);
+/** A discard reason's two parts: whether it is of an address offered for copying (D997), and the plain reason. */
+export function earlyDiscardReasonParts(reason: string): { copy: boolean; reason: string } {
+  const copy = reason.startsWith(EARLY_COPY_DISCARD_PREFIX) && isEarlyDiscardReason(reason);
+  return { copy, reason: copy ? reason.slice(EARLY_COPY_DISCARD_PREFIX.length) : reason };
+}
 
 const MAX_FIELD_BYTES = 1024;
 /** A token's cap here (an ID token is well under it). */

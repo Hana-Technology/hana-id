@@ -2172,7 +2172,7 @@ export class Vault {
     const card = new SigninCard(this.launcher, this.timers, {
       retry: () => this.retrySignIn(),
       drawn: () => pending.display?.cardDrawn(),
-      // D993: the card drew a line's copy control: the early part counts that address as offered.
+      // D997: the card drew a line's copy control: the early part counts that address as offered.
       copyDrawn: (chains) => pending.display?.cardCopyDrawn(chains),
       mark: this.o.earlyMark ?? defaultEarlyMark,
     });

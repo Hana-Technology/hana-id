@@ -12,6 +12,13 @@
 // never use up the budget that real failures (`other` and the rest) alert from.
 // A moved path is not silent once a page had addresses: it is what two lying providers would cause.
 //
+// D997: the same report for a sign-in whose page was sent nothing, but whose card (Journear's own, in the vault's
+// frame) had offered a whole address for copying before the key, where this browser's saved copy and the on-chain
+// check agreed. Its reason is one of the same with `copy_` before it (core `EARLY_COPY_DISCARD_PREFIX`), its chains are
+// the ones offered. It needs no opt-in of the app (the card is Journear's, shown for every app whose early check is
+// on); every other check is the same, and so is the rating (`copy_page_closed` is counted with `page_closed`). The
+// alert then says `sentToPage: false, offeredForCopy: true` and the plain reason.
+//
 // Who may report: the vault that made the lookup of this sign-in. The session may never have reached the chain (the
 // sign-in failed before it opened), so the proof is the session key's signature over core
 // `earlyAddressesDiscardedMessage` and the API's own record that this session key made a lookup for this app in the
@@ -28,6 +35,7 @@ import {
   type FingerprintChain,
   WALLET_FINGERPRINT_MAX_BODY,
   WALLET_FINGERPRINT_MESSAGE_WINDOW_MS,
+  earlyDiscardReasonParts,
   isEarlyDiscardReason,
   isFingerprintChain,
   verifyEarlyAddressesDiscarded,
@@ -92,9 +100,12 @@ export async function handleEarlyDiscarded(request: Request, env: Env, requestId
   if (keyLimited) return keyLimited;
   lap(ctx, 'checks');
 
+  // D997: a report of an address offered for copying (nothing was sent to the page), and its plain reason.
+  const { copy, reason } = earlyDiscardReasonParts(req.reason);
   // D988: only an app that opted in ever sends addresses to its page; from any other app the report is impossible.
+  // D997: the card's copy needs no opt-in: its report is taken from any app.
   try {
-    if (!(await appSendsToPage(env, app.id))) {
+    if (!copy && !(await appSendsToPage(env, app.id))) {
       log({ event: 'early_addresses_discarded', requestId, endpoint: ctx.endpoint, appId: app.id, outcome: 'rejected', code: 'discard_not_opted_in' });
       return done(ctx, 200, { reported: true });
     }
@@ -126,7 +137,7 @@ export async function handleEarlyDiscarded(request: Request, env: Env, requestId
 
   const day = new Date(now).toISOString().slice(0, 10);
   const hour = hourOf(now);
-  const closed = req.reason === PAGE_CLOSED;
+  const closed = reason === PAGE_CLOSED;
   let individual = true;
   try {
     const hit = await limiter(env, `instant-signin:alerts:${app.id}`).hit([{ name: closed ? 'discarded_page_closed:hour' : 'discarded:hour', windowMs: HOUR, max: DISCARD_ALERTS_PER_HOUR }]);
@@ -143,7 +154,7 @@ export async function handleEarlyDiscarded(request: Request, env: Env, requestId
   // The wallet's Support ID (null without a directory row), so staff can replay a withdrawal whose own report was lost
   // (playbook `early-addresses-discarded`, PR 258's review item 3); as the mismatch alert carries it.
   const ok = individual
-    ? await securityEvent(env, { kind: 'early_addresses_discarded', idParts: [lookup.user_id, req.reason, day], now, ...where, detail: { chains: req.chains, sentToPage: true, reason: req.reason, supportId: await supportIdOf(env, lookup.user_id), requestId } })
+    ? await securityEvent(env, { kind: 'early_addresses_discarded', idParts: [lookup.user_id, req.reason, day], now, ...where, detail: { chains: req.chains, sentToPage: !copy, ...(copy ? { offeredForCopy: true } : {}), reason, supportId: await supportIdOf(env, lookup.user_id), requestId } })
     : await securityEvent(env, { kind: 'early_addresses_discarded', idParts: closed ? ['burst', PAGE_CLOSED, app.id, String(hour)] : ['burst', app.id, String(hour)], now, ...where, detail: { burst: true, windowStart: hour, max: DISCARD_ALERTS_PER_HOUR, reason: req.reason, requestId } });
   if (!ok) log({ event: 'fingerprint_alert_failed', requestId, appId: app.id, code: 'early_addresses_discarded' }, 'error');
   log({ event: 'early_addresses_discarded', requestId, endpoint: ctx.endpoint, appId: app.id, outcome: 'ok', code: individual ? req.reason : 'burst' }, 'warn');

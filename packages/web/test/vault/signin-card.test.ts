@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { EarlyLine } from '@hana-id/core';
 import { Launcher, type LauncherCard, type LauncherView } from '../../src/vault/launcher.ts';
 import type { Timers } from '../../src/vault/runtime.ts';
-import { CARD_FAILED_MS, CARD_LINES_MARK, CARD_READY_MS, CARD_SLOW_MS, CARD_TEXT, SigninCard } from '../../src/vault/signin-card.ts';
+import { CARD_COPIED_MS, CARD_COPY_MARK, CARD_FAILED_MS, CARD_LINES_MARK, CARD_READY_MS, CARD_SLOW_MS, CARD_TEXT, SigninCard, cardCopiedSpoken, cardCopyLabel } from '../../src/vault/signin-card.ts';
 
 class ManualTimers implements Timers {
   now = 0;
@@ -40,8 +40,14 @@ function make() {
   };
   const ui: { launcher: string; label: string; clickable: boolean }[] = [];
   const launcher = new Launcher(view, (u) => ui.push(u), timers);
-  const calls = { retry: 0, drawn: 0, marks: [] as string[] };
-  const newCard = () => new SigninCard(launcher, timers, { retry: () => void (calls.retry += 1), drawn: () => void (calls.drawn += 1), mark: (n) => void calls.marks.push(n) });
+  const calls = { retry: 0, drawn: 0, marks: [] as string[], copyDrawn: [] as string[] };
+  const newCard = () =>
+    new SigninCard(launcher, timers, {
+      retry: () => void (calls.retry += 1),
+      drawn: () => void (calls.drawn += 1),
+      copyDrawn: (chains) => void calls.copyDrawn.push(chains.join(',')),
+      mark: (n) => void calls.marks.push(n),
+    });
   return { timers, launcher, ui, calls, newCard, shown: () => shown };
 }
 
@@ -284,3 +290,269 @@ describe('SigninCard', () => {
     expect(m.shown()!.label).toBe('Signed by Journear under Swaps');
   });
 });
+
+// D997: the copy control of a line whose address two sources agree on, and the rule "offered and not confirmed".
+const WHOLE = { stellar: `G${'A'.repeat(55)}`, evm: `0x${'ab'.repeat(20)}`, near: 'c'.repeat(64) };
+
+describe('SigninCard, D997: the copy control', () => {
+  /** A loading card whose lines offer the copy for `chains`. */
+  const offering = (chains: (keyof typeof WHOLE)[] = ['stellar', 'evm', 'near']) => {
+    const m = make();
+    const c = m.newCard();
+    c.left('found');
+    c.port().lines({ lines: LINES, ready: false, copy: Object.fromEntries(chains.map((k) => [k, WHOLE[k]])) });
+    return { m, c };
+  };
+  const line = (m: ReturnType<typeof make>, chain: string) => m.shown()!.card!.lines!.find((l) => l.chain === chain)!;
+
+  it('a line with a copy says “Copy” in place of “Still loading” and still shows the shortened form; the others stay as they were', () => {
+    const { m } = offering(['evm']);
+    expect(m.shown()!.card!.lines!.map((l) => [l.chain, l.short, l.mark, l.copy?.text])).toEqual([
+      ['stellar', 'GDQP2…7XKA', CARD_TEXT.stillLoading, undefined],
+      ['evm', '0x3623…fE72', CARD_TEXT.copy, WHOLE.evm],
+      ['near', '3f2a…9c01', CARD_TEXT.stillLoading, undefined],
+    ]);
+    expect(line(m, 'evm').copy).toMatchObject({ label: cardCopyLabel('evm'), copiedSpoken: cardCopiedSpoken('evm') });
+    expect(cardCopyLabel('evm')).toBe('Copy your Ethereum-style address');
+    expect(cardCopiedSpoken('near')).toBe('NEAR address copied');
+    expect(line(m, 'evm').spoken).toBe('Ethereum-style address starting 0x3623, ending fE72');
+  });
+
+  it('the page is told the same fixed words as without a copy, and never an address; the drawn controls are reported, with one mark', () => {
+    const { m, c } = offering();
+    expect(m.ui).toEqual([{ launcher: 'show', label: CARD_TEXT.loading, clickable: false }]);
+    expect(JSON.stringify(m.ui)).not.toContain('0x');
+    expect(m.calls.copyDrawn).toEqual(['stellar,evm,near']);
+    expect(m.calls.marks).toEqual([CARD_LINES_MARK, CARD_COPY_MARK]);
+    // A redraw reports again (the early part counts a chain once) and marks nothing new.
+    m.timers.advance(CARD_SLOW_MS);
+    expect(m.shown()!.card!.state).toBe('slow');
+    expect(m.calls.copyDrawn).toEqual(['stellar,evm,near', 'stellar,evm,near']);
+    expect(m.calls.marks).toEqual([CARD_LINES_MARK, CARD_COPY_MARK]);
+    c.dispose();
+  });
+
+  it('nothing is offered, reported or held before the window has left', () => {
+    const m = make();
+    const c = m.newCard();
+    c.port().lines({ lines: LINES, ready: false, copy: WHOLE });
+    expect(m.shown()).toBeNull();
+    expect(m.calls.copyDrawn).toEqual([]);
+    // Ended before it ever drew: no warning.
+    c.failed('internal');
+    c.dispose();
+    expect(m.shown()).toBeNull();
+  });
+
+  it(`a copy made: the line says “Copied” for ${CARD_COPIED_MS / 1000} s, one line at a time`, () => {
+    const { m } = offering();
+    line(m, 'evm').copy!.onCopied();
+    expect(m.shown()!.card!.lines!.map((l) => l.mark)).toEqual([CARD_TEXT.copy, CARD_TEXT.copied, CARD_TEXT.copy]);
+    m.timers.advance(CARD_COPIED_MS - 1);
+    line(m, 'near').copy!.onCopied();
+    expect(m.shown()!.card!.lines!.map((l) => l.mark)).toEqual([CARD_TEXT.copy, CARD_TEXT.copy, CARD_TEXT.copied]);
+    // The first line's time does not end the second's.
+    m.timers.advance(1);
+    expect(line(m, 'near').mark).toBe(CARD_TEXT.copied);
+    m.timers.advance(CARD_COPIED_MS - 1);
+    expect(m.shown()!.card!.lines!.map((l) => l.mark)).toEqual([CARD_TEXT.copy, CARD_TEXT.copy, CARD_TEXT.copy]);
+  });
+
+  it('the copy withdrawn while the lines stay: “Still loading” again, no whole address held, and a tap already on its way changes nothing', () => {
+    const { m, c } = offering();
+    const stale = line(m, 'evm').copy!;
+    stale.onCopied();
+    expect(line(m, 'evm').mark).toBe(CARD_TEXT.copied);
+    // The display offers the same lines without the copy.
+    c.port().lines({ lines: LINES, ready: false });
+    const plain = [
+      [CARD_TEXT.stillLoading, undefined],
+      [CARD_TEXT.stillLoading, undefined],
+      [CARD_TEXT.stillLoading, undefined],
+    ];
+    expect(m.shown()!.card!.lines!.map((l) => [l.mark, l.copy])).toEqual(plain);
+    stale.onCopied();
+    m.timers.advance(CARD_COPIED_MS);
+    expect(m.shown()!.card!.lines!.map((l) => [l.mark, l.copy])).toEqual(plain);
+  });
+
+  it('the key’s own lines never carry a copy, even if one is passed with them', () => {
+    const { m, c } = offering();
+    c.port().lines({ lines: LINES, ready: true, copy: WHOLE });
+    expect(m.shown()!.card!.lines!.map((l) => [l.mark, l.copy])).toEqual([
+      [null, undefined],
+      [null, undefined],
+      [null, undefined],
+    ]);
+  });
+});
+
+describe('SigninCard, D997: offered and not confirmed', () => {
+  const offering = (chains: (keyof typeof WHOLE)[] = ['stellar', 'evm', 'near']) => {
+    const m = make();
+    const c = m.newCard();
+    c.left('found');
+    c.port().lines({ lines: LINES, ready: false, copy: Object.fromEntries(chains.map((k) => [k, WHOLE[k]])) });
+    return { m, c };
+  };
+  const NOTICE = { state: 'copy-warning', heading: CARD_TEXT.stoppedCopyLine };
+
+  it('the words', () => {
+    expect(CARD_TEXT.failedAfterCopy).toBe('Sign-in didn’t finish. Don’t use an address you copied just now.');
+    expect(CARD_TEXT.stoppedAfterCopy).toBe('Sign-in stopped. Don’t use an address you copied just now.');
+    expect(CARD_TEXT.stoppedCopyLine).toBe('If you copied an address just now, don’t use it.');
+  });
+
+  it('the key’s own lines equal the lines drawn: confirmed. The ready words as today; a failure after that is a plain failure', () => {
+    const { m, c } = offering();
+    c.port().lines({ lines: LINES, ready: true });
+    c.succeeded();
+    expect(m.shown()!.card).toMatchObject({ state: 'ready', heading: CARD_TEXT.ready });
+    m.timers.advance(CARD_READY_MS);
+    expect(m.shown()).toBeNull();
+    m.timers.advance(CARD_FAILED_MS);
+    expect(m.ui.map((u) => u.label)).toEqual([CARD_TEXT.loading, CARD_TEXT.ready, '']);
+
+    const b = offering();
+    b.c.port().lines({ lines: LINES, ready: true });
+    b.c.failed('internal');
+    expect(b.m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
+    b.c.dispose();
+    expect(b.m.shown()).toBeNull();
+  });
+
+  it.each(['internal', 'login_timeout', 'api_unavailable', 'pairing_failed'])('a failure (%s): “Sign-in didn’t finish. Don’t use an address you copied just now.” with “Sign in again”; the page is told the usual words', (code) => {
+    const { m, c } = offering(['evm']);
+    c.failed(code);
+    expect(m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failedAfterCopy, button: CARD_TEXT.stoppedButton });
+    expect(m.ui.at(-1)).toEqual({ launcher: 'show', label: CARD_TEXT.failedLabel, clickable: true });
+    // No whole address is left anywhere in what is drawn.
+    expect(JSON.stringify(m.shown()!.card)).not.toContain(WHOLE.evm);
+    // The tap asks for a fresh sign-in and takes the card away; no notice follows (the user saw the warning).
+    m.shown()!.click!();
+    expect(m.calls.retry).toBe(1);
+    expect(m.shown()).toBeNull();
+    c.dispose();
+    m.timers.advance(CARD_FAILED_MS);
+    expect(m.shown()).toBeNull();
+  });
+
+  it('the safety stop: “Sign-in stopped. Don’t use an address you copied just now.”; the page is told “Sign-in stopped”', () => {
+    const { m, c } = offering(['near']);
+    // The display takes every line away first, as it does at a refusal.
+    c.port().lines(null);
+    c.failed('wallet_check_failed');
+    expect(m.shown()!.card).toEqual({ state: 'stopped', heading: CARD_TEXT.stoppedAfterCopy, button: CARD_TEXT.stoppedButton });
+    expect(m.ui.at(-1)).toEqual({ launcher: 'show', label: CARD_TEXT.stopped, clickable: true });
+    m.shown()!.click!();
+    expect(m.calls.retry).toBe(1);
+  });
+
+  it.each(['login_cancelled', 'session_consumed'])('a cancel (%s): no failure card, but the notice, which a tap only dismisses', (code) => {
+    const { m, c } = offering();
+    c.failed(code);
+    expect(m.shown()!.card).toEqual(NOTICE);
+    expect(m.ui.at(-1)).toEqual({ launcher: 'show', label: CARD_TEXT.stoppedCopyLine, clickable: true });
+    m.shown()!.click!();
+    expect(m.shown()).toBeNull();
+    expect(m.calls.retry).toBe(0);
+    // Dismissed: its timer is gone, and nothing brings it back.
+    c.dispose();
+    m.launcher.push('Review in Journear Passport', () => undefined);
+    m.timers.advance(CARD_FAILED_MS);
+    expect(m.shown()!.label).toBe('Review in Journear Passport');
+  });
+
+  it(`a newer sign-in or a sign-out (dispose) while the copy is on offer: the notice, for ${CARD_FAILED_MS / 1000} s, whatever the page does next`, () => {
+    const { m, c } = offering();
+    c.dispose();
+    expect(m.shown()!.card).toEqual(NOTICE);
+    // The cancel that follows, a session starting, another dispose: none takes it away or shows it twice.
+    c.failed('login_cancelled');
+    c.clearFailure();
+    c.dispose();
+    expect(m.shown()!.card).toEqual(NOTICE);
+    expect(m.ui.filter((u) => u.label === CARD_TEXT.stoppedCopyLine)).toHaveLength(1);
+    // A newer sign-in's own card waits under it.
+    const next = m.newCard();
+    next.left('found');
+    expect(m.shown()!.card).toEqual(NOTICE);
+    m.timers.advance(CARD_FAILED_MS - 1);
+    expect(m.shown()!.card).toEqual(NOTICE);
+    m.timers.advance(1);
+    expect(m.shown()!.card).toMatchObject({ state: 'slow' });
+  });
+
+  it('a failure card with the warning, taken away by a newer sign-in, a sign-out or a new session: the notice stays in its place', () => {
+    for (const end of ['clearFailure', 'dispose'] as const) {
+      for (const code of ['internal', 'wallet_check_failed']) {
+        const { m, c } = offering();
+        c.failed(code);
+        expect(m.shown()!.card!.state).toBe(code === 'internal' ? 'failed' : 'stopped');
+        c[end]();
+        expect(m.shown()!.card).toEqual(NOTICE);
+        // The notice's tap never asks for a sign-in.
+        m.shown()!.click!();
+        expect(m.calls.retry).toBe(0);
+        expect(m.shown()).toBeNull();
+      }
+    }
+  });
+
+  it(`a failure card with the warning goes by itself after ${CARD_FAILED_MS / 1000} s, and no notice follows`, () => {
+    const { m, c } = offering();
+    c.failed('internal');
+    m.timers.advance(CARD_FAILED_MS);
+    expect(m.shown()).toBeNull();
+    c.clearFailure();
+    c.dispose();
+    expect(m.shown()).toBeNull();
+  });
+
+  it('a failure card without the warning leaves no notice (as before D997)', () => {
+    const m = make();
+    const c = m.newCard();
+    c.left('found');
+    c.port().lines({ lines: LINES, ready: false });
+    c.failed('internal');
+    expect(m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
+    c.dispose();
+    expect(m.shown()).toBeNull();
+  });
+
+  it('per chain: the key’s line must be exactly the line that was drawn; one that differs, or is missing, is not a confirmation', () => {
+    // Two chains offered; the key's own lines name both, but the EVM one differs from what was drawn.
+    const a = offering(['stellar', 'evm']);
+    a.c.port().lines({ lines: [LINES[0]!, { chain: 'evm', short: '0x9999…0000' }, LINES[2]!], ready: true });
+    a.c.succeeded();
+    expect(a.m.shown()!.card).toEqual(NOTICE);
+    // The key's own lines leave the offered chain out.
+    const b = offering(['near']);
+    b.c.port().lines({ lines: [LINES[0]!, LINES[1]!], ready: true });
+    b.c.failed('internal');
+    expect(b.m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failedAfterCopy, button: CARD_TEXT.stoppedButton });
+    // Lines that are not the key's own confirm nothing.
+    const d = offering(['near']);
+    d.c.port().lines({ lines: LINES, ready: false });
+    d.c.failed('internal');
+    expect(d.m.shown()!.card!.heading).toBe(CARD_TEXT.failedAfterCopy);
+  });
+
+  it('a sign-in that finished with no key line for an offered address still warns (fail closed)', () => {
+    const { m, c } = offering();
+    c.port().lines(null);
+    c.succeeded();
+    // The notice is an intent: it shows over the ready words, which end under it.
+    expect(m.shown()!.card).toEqual(NOTICE);
+    m.timers.advance(CARD_FAILED_MS);
+    expect(m.shown()).toBeNull();
+  });
+
+  it('the key’s own lines after the card ended confirm nothing more and draw nothing', () => {
+    const { m, c } = offering();
+    c.failed('internal');
+    c.port().lines({ lines: LINES, ready: true });
+    expect(m.shown()!.card!.heading).toBe(CARD_TEXT.failedAfterCopy);
+  });
+});
+

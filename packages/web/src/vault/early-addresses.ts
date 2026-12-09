@@ -71,7 +71,7 @@ export interface EarlyWrite {
  */
 export interface EarlyCardPort {
   /**
-   * D993 `copy`: for these chains the card may also offer the WHOLE address for copying (this browser's saved copy and
+   * D997 `copy`: for these chains the card may also offer the WHOLE address for copying (this browser's saved copy and
    * the on-chain check agree on it exactly). Never with `ready`; held by the card only while it draws that line.
    */
   lines(u: { readonly lines: readonly EarlyLine[]; readonly ready: boolean; readonly copy?: Readonly<Partial<Record<EarlyChain, string>>> } | null): void;
@@ -220,7 +220,7 @@ export class EarlyDisplay {
   private savedSeen = false;
   /** Step 2 (D992): the saved lines ended with the key on the same path: the key's own replace them (`settled`). */
   private savedAtKey = false;
-  /** D993: the chains whose whole address the card may offer for copying (both sources agree), and how it is reported. */
+  /** D997: the chains whose whole address the card may offer for copying (both sources agree), and how it is reported. */
   private agreed: ReadonlyMap<EarlyChain, string> | null = null;
   private agreedSeen = false;
   private copyControl: EarlyCopyControl | null = null;
@@ -263,7 +263,7 @@ export class EarlyDisplay {
   }
 
   /**
-   * D993: the card drew these chains' copy control (the window had left). Told to the early part (`offeredForCopy`)
+   * D997: the card drew these chains' copy control (the window had left). Told to the early part (`offeredForCopy`)
    * while anything may still show: only chains the display itself offered count.
    */
   cardCopyDrawn(chains: readonly EarlyChain[]): void {
@@ -297,7 +297,7 @@ export class EarlyDisplay {
   }
 
   /**
-   * D993: the early part says the saved copy and the on-chain check agree on these chains. Checked again here, fail
+   * D997: the early part says the saved copy and the on-chain check agree on these chains. Checked again here, fail
    * closed: the saved lines are up, the check's result is the one being shown, and each address is canonical, is
    * exactly the result's window address for its chain, and shortens to exactly the saved line. Anything else offers
    * no copy at all. For the card only: never the window's notice, never the page.
@@ -340,7 +340,7 @@ export class EarlyDisplay {
   /** Step 2 (D992): the saved lines end: with the key (`settled` replaces them with the key's own), or now. */
   private onSavedEnd(how: 'key' | 'gone'): void {
     if (!this.saved) return;
-    // D993: no copy is offered once the saved lines end, however they end.
+    // D997: no copy is offered once the saved lines end, however they end.
     this.agreed = null;
     if (how === 'key' && this.keySeen && this.key) {
       this.savedAtKey = true;
@@ -382,7 +382,7 @@ export class EarlyDisplay {
     if (this.card) {
       if (lines.length > 0) {
         this.cardOffered = true;
-        // D993: the whole address for copying, only for a chain both sources give and agree on, while both show.
+        // D997: the whole address for copying, only for a chain both sources give and agree on, while both show.
         const copy: Partial<Record<EarlyChain, string>> = {};
         if (this.agreed && this.saved && this.showing) for (const l of lines) if (this.agreed.has(l.chain)) copy[l.chain] = this.agreed.get(l.chain) as string;
         this.toCard(Object.keys(copy).length > 0 ? { lines, ready: false, copy } : { lines, ready: false });

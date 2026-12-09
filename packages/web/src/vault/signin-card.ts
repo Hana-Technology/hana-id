@@ -5,7 +5,7 @@
 //   window left    → "Loading your wallet…" ("Creating your wallet…" for a first sign-in), no click action; with the
 //                     early check's shortened lines (early-addresses.ts `EarlyCardPort`) drawn under it, each marked
 //                     "Still loading", in compact rows, from the moment the one rule lets them through until the key
-//   (D993)         → a line whose address this browser's saved copy and the on-chain check agree on exactly says
+//   (D997)         → a line whose address this browser's saved copy and the on-chain check agree on exactly says
 //                     "Copy" in place of "Still loading": a tap on that line (a trusted click in the frame) copies
 //                     the WHOLE address, and the line says "Copied" for a moment. The line still shows the shortened
 //                     form: three whole addresses don't fit the 320×72 px frame released SDKs show
@@ -20,16 +20,30 @@
 //                     says it left
 //   safety stop    → `wallet_check_failed`: heading "Sign-in stopped", button "Sign in again" (the frame can't grow with
 //                     released SDKs: the line "We stopped it to keep your wallet safe. No money was moved." is in
-//                     `login()`'s error); a tap as above. D993: when this card had offered an address for copying,
-//                     the heading is "Sign-in stopped. Don’t use an address you copied just now." instead
+//                     `login()`'s error); a tap as above
 //   cancelled      → nothing (the user's or the app's own act: a cancel, a newer sign-in, a sign-out); `session_consumed`
 //                     keeps its own "Continue signing in"
 //
+// D997, "offered and not confirmed": from the moment this card draws a line's copy control, the user may have that
+// whole address on the clipboard. The key confirms it when the key's own line for that chain arrives (`ready`) and is
+// exactly the line that was drawn. EVERY other end says, at once and in plain words, not to use a copied address:
+//   failure        → "Sign-in didn’t finish. Don’t use an address you copied just now." with the button "Sign in
+//                     again" (any error, its time limit); a tap as above
+//   safety stop    → "Sign-in stopped. Don’t use an address you copied just now." (the key contradicted the address,
+//                     or came for another wallet)
+//   cancelled, a newer sign-in, a sign-out, or anything else that takes this card away
+//                  → the notice "If you copied an address just now, don’t use it." for CARD_FAILED_MS; a tap only
+//                     dismisses it. A failure card that carried the warning becomes this notice when a newer sign-in,
+//                     a sign-out or a new session takes it away: the warning is never cut short by the page's own act
+// The card decides this from what it drew itself (fail closed: it needs nobody's word that a copy was offered).
+//
 // SECURITY: the label the page is told (`ui`, `launcher`) is always one of the fixed words below, the same for a first
 // and a returning wallet ("Loading your wallet…"); an address or a shortened one is drawn only in the frame, never in a
-// label. Nothing here opens a window except in the frame's own trusted click (launcher.ts). D993: a whole address is
+// label. Nothing here opens a window except in the frame's own trusted click (launcher.ts). D997: a whole address is
 // held only while its line offers the copy, goes only to the clipboard, only in a trusted click on that line, and is
-// never drawn, never put in a label and never told to the page (not even that a copy was offered or made).
+// never drawn, never put in a label and never told to the page. While the sign-in goes on, and when the key confirms
+// the address, the page is not told that a copy was offered or made either. Only an end that leaves a copy unconfirmed
+// can show it: the notice's fixed words are its label, and a safety stop's error carries the same fixed sentence.
 import { EARLY_CHAINS, type EarlyChain, type EarlyLine, shortAddressEnds } from '@hana-id/core';
 import type { EarlyCardPort } from './early-addresses.ts';
 import type { Launcher, LauncherCard, LauncherCardLine, LauncherHandle } from './launcher.ts';
@@ -50,19 +64,21 @@ export const CARD_TEXT = Object.freeze({
   stopped: 'Sign-in stopped',
   stoppedLine: 'We stopped it to keep your wallet safe. No money was moved.',
   stoppedButton: 'Sign in again',
-  /** D993 (proposed 2026-12-09, to be approved by the Tech Lead before merge): a line's copy control and its states. */
+  /** D997 (proposed 2026-12-09, to be approved by the Tech Lead before merge): a line's copy control and its states. */
   copy: 'Copy',
   copied: 'Copied',
-  /** D993 (proposed): the safety stop's heading when this card had offered an address for copying. */
+  /** D997 (proposed): the safety stop's heading when this card had offered an address for copying. */
   stoppedAfterCopy: 'Sign-in stopped. Don’t use an address you copied just now.',
-  /** D993 (proposed): added to `login()`'s error for that stop. */
+  /** D997 (proposed): the failure card's heading when this card had offered an address for copying (with `stoppedButton`). */
+  failedAfterCopy: 'Sign-in didn’t finish. Don’t use an address you copied just now.',
+  /** D997 (proposed): the notice when nothing else says it (a cancel, a newer sign-in, a sign-out); also added to `login()`'s error for the stop. */
   stoppedCopyLine: 'If you copied an address just now, don’t use it.',
 });
 
 /** The chains' plain names, as the sign-in window shows them (auth/email-page.ts). */
 export const CARD_CHAIN_NAMES: Readonly<Record<EarlyChain, string>> = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR' });
 
-/** D993 (proposed): what a screen reader hears for a line's copy control, and after a copy. */
+/** D997 (proposed): what a screen reader hears for a line's copy control, and after a copy. */
 export const cardCopyLabel = (chain: EarlyChain): string => `Copy your ${CARD_CHAIN_NAMES[chain]} address`;
 export const cardCopiedSpoken = (chain: EarlyChain): string => `${CARD_CHAIN_NAMES[chain]} address copied`;
 
@@ -74,9 +90,9 @@ export const CARD_READY_MS = 3_000;
 export const CARD_FAILED_MS = 30_000;
 /** The mark set when the card first draws shortened lines (piece 8's marks: `hana-early:looked-up` → this). */
 export const CARD_LINES_MARK = 'hana-early:card-lines';
-/** D993: how long a line says "Copied" after its tap. */
+/** D997: how long a line says "Copied" after its tap. */
 export const CARD_COPIED_MS = 2_000;
-/** D993: the mark set when the card first draws a line's copy control (`hana-early:agreed` → this). */
+/** D997: the mark set when the card first draws a line's copy control (`hana-early:agreed` → this). */
 export const CARD_COPY_MARK = 'hana-early:card-copy';
 
 /** What a screen reader hears for one line: "Ethereum-style address starting 0x3623, ending fE72, still loading". */
@@ -87,7 +103,7 @@ export function cardLineSpoken(line: EarlyLine, ready: boolean): string {
 
 type CardCopy = Readonly<Partial<Record<EarlyChain, string>>>;
 
-/** `copy`: the whole address a line offers for copying (D993); `copied`: the chain whose line says "Copied" now. */
+/** `copy`: the whole address a line offers for copying (D997); `copied`: the chain whose line says "Copied" now. */
 function cardLines(lines: readonly EarlyLine[], ready: boolean, copy: CardCopy = {}, copied: EarlyChain | null = null, onCopied: (chain: EarlyChain) => void = () => undefined): LauncherCardLine[] {
   return [...lines]
     .sort((a, b) => EARLY_CHAINS.indexOf(a.chain) - EARLY_CHAINS.indexOf(b.chain))
@@ -111,7 +127,7 @@ export interface SigninCardDeps {
   retry(): void;
   /** The card drew the early lines it was offered (the early part hears it as `shownInWindow`). */
   drawn(): void;
-  /** D993: the card drew these chains' copy control (the early part hears it as `offeredForCopy`). */
+  /** D997: the card drew these chains' copy control (the early part hears it as `offeredForCopy`). */
   copyDrawn?(chains: readonly EarlyChain[]): void;
   mark?(name: string): void;
 }
@@ -123,11 +139,20 @@ export class SigninCard {
   /** The vault wrote `leave`: the window may be closing; a failure from here is the card's to show. */
   private windowReleased = false;
   private offered: { lines: readonly EarlyLine[]; ready: boolean; copy: CardCopy } | null = null;
-  /** D993: the chain whose line says "Copied" now, and whether this card ever drew a copy control. */
+  /** D997: the chain whose line says "Copied" now. */
   private copied: EarlyChain | null = null;
   private copiedTimer: unknown = null;
-  private copyWasOffered = false;
+  /**
+   * D997: the chains whose copy control this card drew and whose address the key has not confirmed yet, each with the
+   * shortened line that was drawn. Not empty when the card ends: the user is told not to use a copied address.
+   */
+  private readonly copyOpen = new Map<EarlyChain, string>();
   private copyMarked = false;
+  /** D997: the failure card on show carries the copy warning; the notice (shown at most once), and a card taken away. */
+  private failureWarns = false;
+  private notice: LauncherHandle | null = null;
+  private noticeTimer: unknown = null;
+  private noticed = false;
   private slow = false;
   private slowTimer: unknown = null;
   private statusSet = false;
@@ -146,8 +171,10 @@ export class SigninCard {
   port(): EarlyCardPort {
     return {
       lines: (u) => {
-        // D993: the whole addresses are kept only while their lines are offered (never with the key's own lines).
+        // D997: the whole addresses are kept only while their lines are offered (never with the key's own lines).
         this.offered = u && u.lines.length > 0 ? { lines: [...u.lines], ready: u.ready, copy: u.ready || !u.copy ? {} : { ...u.copy } } : null;
+        // D997: the key's own line confirms an address offered for copying only if it is exactly the line drawn then.
+        if (u?.ready && this.phase === 'loading') for (const l of u.lines) if (this.copyOpen.get(l.chain) === l.short) this.copyOpen.delete(l.chain);
         if (!this.offered || this.copied === null || this.offered.copy[this.copied] === undefined) this.endCopied();
         this.render();
       },
@@ -180,6 +207,9 @@ export class SigninCard {
 
   /** The sign-in succeeded (just after `loginProgress: done`). */
   succeeded(): void {
+    // D997: a sign-in that finished without the key's own line for an offered address (it cannot: such a key stops the
+    // sign-in) still says not to use a copied one.
+    this.warnCopy();
     if (this.phase === 'loading') {
       // The ready words replace the loading words in the same place (below any intent), for CARD_READY_MS.
       const lines = this.offered?.ready ? cardLines(this.offered.lines, true) : [];
@@ -197,33 +227,54 @@ export class SigninCard {
   /** The sign-in failed with `code` (its error has been answered or is being answered). */
   failed(code: string): void {
     const shown = this.phase === 'loading' || (this.phase === 'waiting' && this.windowReleased);
-    if (!shown || code === 'login_cancelled' || code === 'session_consumed') return void this.end(true);
+    // D997: a copy was offered and the key never confirmed it (only a loading card draws the control).
+    const warn = this.copyOpen.size > 0;
+    if (!shown || code === 'login_cancelled' || code === 'session_consumed') {
+      // D997: no failure card for these: the notice says it.
+      this.warnCopy();
+      return void this.end(true);
+    }
+    this.copyOpen.clear();
     const tap = () => {
-      this.clearFailure();
+      this.removeFailure();
       this.deps.retry();
     };
+    // D997: the page is told the same fixed words either way (the label never says that a copy was offered).
     this.failure =
       code === 'wallet_check_failed'
-        ? // D993: the page is told the same fixed words either way (never that a copy was offered).
-          this.launcher.push(CARD_TEXT.stopped, tap, { state: 'stopped', heading: this.copyWasOffered ? CARD_TEXT.stoppedAfterCopy : CARD_TEXT.stopped, button: CARD_TEXT.stoppedButton })
-        : this.launcher.push(CARD_TEXT.failedLabel, tap, { state: 'failed', heading: CARD_TEXT.failed });
+        ? this.launcher.push(CARD_TEXT.stopped, tap, { state: 'stopped', heading: warn ? CARD_TEXT.stoppedAfterCopy : CARD_TEXT.stopped, button: CARD_TEXT.stoppedButton })
+        : warn
+          ? this.launcher.push(CARD_TEXT.failedLabel, tap, { state: 'failed', heading: CARD_TEXT.failedAfterCopy, button: CARD_TEXT.stoppedButton })
+          : this.launcher.push(CARD_TEXT.failedLabel, tap, { state: 'failed', heading: CARD_TEXT.failed });
+    this.failureWarns = warn;
     this.failureTimer = this.timers.setTimeout(() => {
       this.failureTimer = null;
-      this.clearFailure();
+      this.removeFailure();
     }, CARD_FAILED_MS);
     this.end(true);
   }
 
-  /** A sign-out, or a session started (another tab, a retry): the failure card has nothing left to say. */
+  /**
+   * A sign-out, or a session started (another tab, a retry): the failure card has nothing left to say. D997: one that
+   * carried the copy warning leaves the notice behind (the page's own act never cuts the warning short).
+   */
   clearFailure(): void {
+    const warned = this.failureWarns;
+    this.removeFailure();
+    if (warned) this.showNotice();
+  }
+
+  private removeFailure(): void {
     if (this.failureTimer !== null) this.timers.clearTimeout(this.failureTimer);
     this.failureTimer = null;
+    this.failureWarns = false;
     this.failure?.remove();
     this.failure = null;
   }
 
-  /** A newer sign-in started, or a sign-out: everything this card shows goes. Idempotent. */
+  /** A newer sign-in started, or a sign-out: everything this card shows goes (D997: but the copy warning). Idempotent. */
   dispose(): void {
+    this.warnCopy();
     this.end(true);
     this.clearFailure();
     if (this.readyTimer !== null) {
@@ -233,20 +284,44 @@ export class SigninCard {
     }
   }
 
+  /** D997: a copy this card offered ends without the key confirming it, and no failure card says so: the notice. */
+  private warnCopy(): void {
+    if (this.copyOpen.size === 0) return;
+    this.copyOpen.clear();
+    this.showNotice();
+  }
+
+  /**
+   * D997: "If you copied an address just now, don’t use it.", once per card, for CARD_FAILED_MS; a tap only dismisses
+   * it. Nothing else takes it away: not a newer sign-in, a sign-out or a new session.
+   */
+  private showNotice(): void {
+    if (this.noticed) return;
+    this.noticed = true;
+    const remove = () => {
+      if (this.noticeTimer !== null) this.timers.clearTimeout(this.noticeTimer);
+      this.noticeTimer = null;
+      this.notice?.remove();
+      this.notice = null;
+    };
+    this.notice = this.launcher.push(CARD_TEXT.stoppedCopyLine, remove, { state: 'copy-warning', heading: CARD_TEXT.stoppedCopyLine });
+    this.noticeTimer = this.timers.setTimeout(remove, CARD_FAILED_MS);
+  }
+
   private clearStatus(): void {
     if (!this.statusSet) return;
     this.statusSet = false;
     this.launcher.status(null);
   }
 
-  /** D993: the "Copied" word goes back to "Copy" (its time is up, or its line is no longer offered). */
+  /** D997: the "Copied" word goes back to "Copy" (its time is up, or its line is no longer offered). */
   private endCopied(): void {
     if (this.copiedTimer !== null) this.timers.clearTimeout(this.copiedTimer);
     this.copiedTimer = null;
     this.copied = null;
   }
 
-  /** D993: a line's whole address went to the clipboard (a trusted click on it, in the frame). */
+  /** D997: a line's whole address went to the clipboard (a trusted click on it, in the frame). */
   private onCopied(chain: EarlyChain): void {
     if (this.phase !== 'loading' || this.offered?.copy[chain] === undefined) return;
     this.endCopied();
@@ -262,7 +337,7 @@ export class SigninCard {
   /** `clear`: take the loading words down (not when the ready words have just replaced them). */
   private end(clear: boolean): void {
     this.phase = 'ended';
-    // D993: no whole address outlives the loading card.
+    // D997: no whole address outlives the loading card.
     this.endCopied();
     if (this.offered) this.offered = { ...this.offered, copy: {} };
     if (this.slowTimer !== null) this.timers.clearTimeout(this.slowTimer);
@@ -298,10 +373,10 @@ export class SigninCard {
         }
       }
     }
-    // D993: the copy controls on show are reported (an address offered so stops the sign-in if the key contradicts it).
+    // D997: the copy controls on show are reported (an address offered so stops the sign-in if the key contradicts it).
     const offeredForCopy = lines.filter((l) => l.copy).map((l) => l.chain as EarlyChain);
     if (offeredForCopy.length > 0) {
-      this.copyWasOffered = true;
+      for (const l of lines) if (l.copy) this.copyOpen.set(l.chain as EarlyChain, l.short);
       try {
         this.deps.copyDrawn?.(offeredForCopy);
       } catch {

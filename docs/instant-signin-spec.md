@@ -1,6 +1,6 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-09 (branch `feat/revoked-share-record`, not merged, not deployed: D996, the saved copy's sign-out line: the API's record and the vault's "ask again" entry); 2026-12-09 (branch `feat/instant-signin-saved-copy`, after PR 277's security review, not merged, not deployed: 90 days as a deletion limit, what a sign-out from Passport Home reaches); 2026-12-09 (branch `feat/instant-signin-saved-copy`, not merged, not deployed: the D992 section, this browser's saved copy, and the non-goal it replaces); 2026-12-09 (branch `perf/signin-api-cuts`, not merged, not deployed: "The read", a dated note after step 8 on how the lookup's steps overlap in the code); 2026-12-09 (branch `feat/instant-signin-leave-switch`, after PR 275's review: the switch reaches a page already open, a sign-in's background re-read of GET /v1/app, the chain step's newest answer); 2026-12-09 (branch `feat/instant-signin-leave-switch`, not merged, not deployed: the early close's own off switch, on by default, migration 0043); 2026-12-09 (branch `feat/instant-signin-window-leaves`, after PR 271's review: the D990 section's `leave` settling and the off-switch options); 2026-12-09 (branch `feat/instant-signin-window-leaves`, not merged, not deployed: the D990 section, the window leaving at the chain step and the card's lines; dated notes in "What the sign-in window shows meanwhile" and "Off switches"); 2026-12-09 (branch `fix/instant-signin-confirm-real-network`, not merged, not deployed: step 0: the early check's limits, the confirm's trigger and what it means, a late check compared); 2026-12-09 (branch `fix/instant-signin-review-api`: the status line only, pointing to the current-state docs and the generation raise's runbook); 2026-12-09 (branch `test/instant-signin-e2e-gaps`: the status line, piece 7's tests); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: the status line's alert wording); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: the status line, piece 6 built on the API side, the contract counter left for later); 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
+Last verified: 2026-12-09 (branch `feat/instant-signin-full-when-agree`, not merged, not deployed: D997, step 3, the card's copy where both sources agree); 2026-12-09 (branch `feat/revoked-share-record`, not merged, not deployed: D996, the saved copy's sign-out line: the API's record and the vault's "ask again" entry); 2026-12-09 (branch `feat/instant-signin-saved-copy`, after PR 277's security review, not merged, not deployed: 90 days as a deletion limit, what a sign-out from Passport Home reaches); 2026-12-09 (branch `feat/instant-signin-saved-copy`, not merged, not deployed: the D992 section, this browser's saved copy, and the non-goal it replaces); 2026-12-09 (branch `perf/signin-api-cuts`, not merged, not deployed: "The read", a dated note after step 8 on how the lookup's steps overlap in the code); 2026-12-09 (branch `feat/instant-signin-leave-switch`, after PR 275's review: the switch reaches a page already open, a sign-in's background re-read of GET /v1/app, the chain step's newest answer); 2026-12-09 (branch `feat/instant-signin-leave-switch`, not merged, not deployed: the early close's own off switch, on by default, migration 0043); 2026-12-09 (branch `feat/instant-signin-window-leaves`, after PR 271's review: the D990 section's `leave` settling and the off-switch options); 2026-12-09 (branch `feat/instant-signin-window-leaves`, not merged, not deployed: the D990 section, the window leaving at the chain step and the card's lines; dated notes in "What the sign-in window shows meanwhile" and "Off switches"); 2026-12-09 (branch `fix/instant-signin-confirm-real-network`, not merged, not deployed: step 0: the early check's limits, the confirm's trigger and what it means, a late check compared); 2026-12-09 (branch `fix/instant-signin-review-api`: the status line only, pointing to the current-state docs and the generation raise's runbook); 2026-12-09 (branch `test/instant-signin-e2e-gaps`: the status line, piece 7's tests); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: the status line's alert wording); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: the status line, piece 6 built on the API side, the contract counter left for later); 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
 4 row: piece 4a, the vault's early check with no display, built); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
@@ -474,7 +474,8 @@ spec, and what it doesn't:
 - **The one rule is unchanged, and the copy gets less than the on-chain source.** No link attached, the token's own
   identity, the path the entry was written for. The copy is shown in Journear's own drawing only (the card, and the
   window while it stays): it never reaches the partner's page, never feeds `unconfirmedAddresses`, sends no
-  `loginProgress` stage and is never copyable. Decisions 11 and 12 (what an opted-in page may get) are untouched: the
+  `loginProgress` stage and is never copyable on its own (D997, below: only where the on-chain check also names
+  exactly the same address). Decisions 11 and 12 (what an opted-in page may get) are untouched: the
   page still gets only what two providers and Journear's record agree on, after a key has confirmed it.
 - **The two sources must agree.** When the on-chain check answers before the key, a chain where it and the copy
   differ is withheld from both, the copy's lines come down and the entry is deleted. The key then decides, and a
@@ -498,6 +499,34 @@ spec, and what it doesn't:
 
 Security and privacy: `security.md` "This browser's saved copy". How it is built: `architecture.md` "Instant sign-in
 step 2". Measuring it: `operations.md` "Instant sign-in step 2".
+
+## 2026-12-09: the card's copy, where both sources agree (D997, step 3)
+
+Built on branch `feat/instant-signin-full-when-agree` (stacked on steps 1 and 2; not merged, not deployed). Asked
+for by the coordinator with the Tech Lead's confirmation of step 2; **its words and its control wait for the Tech
+Lead's approval before merge** (D997 has the wording table's states). What it changes in this spec, and what it
+doesn't:
+
+- **Two sources, exactly equal, per chain.** A line of Journear's card offers the wallet's whole address for copying
+  before the key only where this browser's saved copy (step 2) and the on-chain check (decision 11: both providers,
+  a record a key has confirmed) name exactly the same address. Any other state of either source is the behaviour of
+  steps 1 and 2: shortened, "Still loading", not copyable.
+- **Decision 2 stands as amended, not reversed.** The line still shows the shortened address; "Copy" replaces "Still
+  loading" on it. The whole address is never drawn (the frame is 320 × 72 px in every released SDK) and reaches only
+  the clipboard, on the user's own tap.
+- **Decision 12 is untouched.** Nothing of this reaches the partner's page: no event, no stage, no changed word. It
+  needs no opt-in, because the page gets nothing.
+- **Decision 15 gains a case: "offered for copying" counts as "sent".** A key that contradicts an address the card
+  offered for copying refuses the sign-in, withdraws the record and alerts staff, as for an address a page was
+  sent. A key on another path than the one shown also refuses it (before, a moved path only hid the lines). Every
+  other end that leaves an offered address unconfirmed warns the user in the card; D997's table has each.
+- **The staff alert** is the existing `early_addresses_discarded`, with `offeredForCopy: true` and `sentToPage:
+  false` ([The event](#the-event) is otherwise unchanged).
+- **The off switch** is the environment's existing one. No switch of its own.
+- **Address impact: none.** Nothing derives a key or a path. No contract, SDK or database change.
+
+Security: `security.md` "The card's copy". How it is built: `architecture.md` "Instant sign-in step 3". Running it:
+`operations.md` "Instant sign-in step 3".
 
 ## How to read the claims
 

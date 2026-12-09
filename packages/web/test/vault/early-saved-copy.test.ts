@@ -32,7 +32,7 @@ import {
   savedLinesPrefix,
 } from '../../src/vault/record.ts';
 import { SAVED_COPY_MAX_AGE_MS, SAVED_COPY_MAX_IDENTITIES, type SavedCopyBinding, openSavedCopy, parseSavedLines, sealSavedCopy } from '../../src/vault/saved-lines.ts';
-import { CARD_TEXT } from '../../src/vault/signin-card.ts';
+import { CARD_COPY_MARK, CARD_FAILED_MS, CARD_TEXT } from '../../src/vault/signin-card.ts';
 import { ASK_AGAIN_CLOCK_LEEWAY_MS, RECORD_GONE_EXPIRY_MARGIN_MS, SIGNED_OUT_ASK_COUNTER, type VaultOptions } from '../../src/vault/vault.ts';
 import { APP_ID, Browser, EMAIL_ENV, type EmailIssuer, type Google, HOUR, type LoginRun, PARTNER, RPC_FALLBACK, SCOPE, SUB, type Tab, type TabOptions, apiError, emailIssuer, enableEmail, google, makeConfig, mpcAnswer, persisted, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
 
@@ -203,6 +203,9 @@ async function notices(t: Tab, run: LoginRun): Promise<FollowNotice[]> {
 
 const cardLines = (t: Tab) => (t.launcher.card?.lines ?? []).map((l) => `${l.chain} ${l.short} ${l.mark ?? ''}`.trim());
 const loadingLines = (a: Record<FingerprintChain, string>) => FINGERPRINT_CHAINS.map((c) => `${c} ${shortWalletAddress(c, a[c])} ${CARD_TEXT.stillLoading}`);
+/** D997: the lines as they are when each offers the copy; and the whole addresses the card on show holds for copying. */
+const copyLines = (a: Record<FingerprintChain, string>) => FINGERPRINT_CHAINS.map((c) => `${c} ${shortWalletAddress(c, a[c])} ${CARD_TEXT.copy}`);
+const offeredCopy = (t: Tab): Record<string, string> => Object.fromEntries((t.launcher.card?.lines ?? []).flatMap((l) => (l.copy ? [[l.chain, l.copy.text]] : [])));
 const readyLines = (t: Tab, from = 0) =>
   t.launcher.cards
     .slice(from)
@@ -560,7 +563,9 @@ describe('never retried (D992): the next full sign-in shows the copy with the ca
     const { run, pending } = await startLogin(r.t);
     await leaves(r.t, run);
     await r.t.waitUntil(() => r.t.events.slice(eventsBefore).some((e) => e.event === 'unconfirmedAddresses'), 'the page’s early addresses');
-    expect(cardLines(r.t)).toEqual(loadingLines(OWN));
+    // D997: the copy and the check agree on every chain, so each line offers the copy in place of "Still loading".
+    await r.t.waitUntil(() => Object.keys(offeredCopy(r.t)).length === 3, 'the copy controls');
+    expect(cardLines(r.t)).toEqual(copyLines(OWN));
     release();
     expect((await pending).error).toBeUndefined();
     await idle(r);
@@ -568,6 +573,204 @@ describe('never retried (D992): the next full sign-in shows the copy with the ca
     expect(readyLines(r.t, cardsBefore)).toEqual(FINGERPRINT_CHAINS.map((c) => `${c} ${shortWalletAddress(c, OWN[c])}`));
     expect(sent.filter((s) => EARLY_REPORTS.includes(s.path))).toEqual([]);
     expect(await savedKeys(b)).toEqual([keyOf(G)]);
+  });
+});
+
+// ---- D997: full and copyable only where both sources agree, through the whole vault ----
+//
+// The early part's rule and every end of it are held hook by hook in early-saved.test.ts, the card's in
+// signin-card.test.ts. Here the pieces together: the real vault, its launcher, the login and the reports. Not here:
+// the key arriving on another path (the sign-in's own chain read would have to change between its two steps; held in
+// early-saved.test.ts, and `login()` stops on it through the same `earlyStop` branch as the mismatch below).
+describe('never retried (D997): the card offers a whole address for copying only where the saved copy and the on-chain check agree', { retry: 0 }, () => {
+  const discards = (sent: { path: string; body: Record<string, unknown> }[]) => sent.filter((x) => x.path === '/v1/wallets/early-addresses/discarded').map((x) => [x.body.chains, x.body.reason]);
+  const withdrawals = (sent: { path: string; body: Record<string, unknown> }[]) => sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').map((x) => x.body.chain);
+  /** The copy warnings drawn (the fake view records every redraw: one notice may be drawn more than once). */
+  const warned = (t: Tab, from: number) => t.launcher.cards.slice(from).filter((c) => c.state === 'copy-warning');
+  /** /v1/login held until `release(answer?)`: no answer lets the real one through. */
+  const held = (b: Browser): ((answer?: Response) => void) => {
+    let open!: (r?: Response) => void;
+    const gate = new Promise<Response | undefined>((res) => (open = res));
+    b.backend.overrides.set('/v1/login', () => gate);
+    return open;
+  };
+  /**
+   * A returning wallet whose saved copy and confirmed on-chain records both say `addresses`, at the moment the card
+   * (the window has left, the key is held back) offers the copy on every line. The app sends its page nothing.
+   */
+  async function offering(addresses: Record<FingerprintChain, string> = OWN) {
+    const { b, sent } = world({ recorded: addresses });
+    await store(b);
+    const r = await tab(b);
+    await plant(b, addresses);
+    const from = r.t.portMessages.length;
+    const posted = r.t.parent.posted.length;
+    const cards = r.t.launcher.cards.length;
+    const release = held(b);
+    const { run, pending } = await startLogin(r.t);
+    await leaves(r.t, run);
+    await r.t.waitUntil(() => Object.keys(offeredCopy(r.t)).length === 3, 'the copy controls');
+    return { b, sent, r, from, posted, cards, release, run, pending };
+  }
+
+  it('both agree: each line says “Copy” and holds the whole address for a tap; the page is told nothing of it; the key equal: its own lines, ready, and nothing reported', async () => {
+    const o = await offering();
+    const { r } = o;
+    expect(cardLines(r.t)).toEqual(copyLines(OWN));
+    expect(offeredCopy(r.t)).toEqual(OWN);
+    expect(r.t.launcher.label).toBe(CARD_TEXT.loading);
+    expect(r.marks).toContain(EARLY_MARKS.agreed);
+    expect(r.marks).toContain(CARD_COPY_MARK);
+    // A tap on the Ethereum-style line (the launcher's trusted click, dom.test.ts): that line says "Copied".
+    r.t.launcher.card!.lines!.find((l) => l.chain === 'evm')!.copy!.onCopied();
+    expect(cardLines(r.t)).toEqual(copyLines(OWN).map((l) => (l.startsWith('evm ') ? l.replace(CARD_TEXT.copy, CARD_TEXT.copied) : l)));
+    // Nothing of it reaches the partner's page: no address, short or whole, and not the words of the control.
+    for (const a of [...traces(OWN), CARD_TEXT.copy, CARD_TEXT.copied]) {
+      expect(pageSaw(r.t, o.from)).not.toContain(a);
+      expect(JSON.stringify(r.t.parent.posted.slice(o.posted))).not.toContain(a);
+      expect(launcherEvents(r.t)).not.toContain(a);
+    }
+    o.release();
+    const reply = await o.pending;
+    expect(reply.error).toBeUndefined();
+    expect((reply.result as { addresses: unknown }).addresses).toMatchObject(OWN);
+    await persisted(r.t);
+    await idle(r);
+    expect(readyLines(r.t, o.cards)).toEqual(FINGERPRINT_CHAINS.map((c) => `${c} ${shortWalletAddress(c, OWN[c])}`));
+    // The key's own lines carry no copy, and no warning was ever shown: the key confirmed what was offered.
+    expect(r.t.launcher.cards.slice(o.cards).filter((c) => c.state === 'ready').flatMap((c) => c.lines ?? []).some((l) => l.copy)).toBe(false);
+    expect(warned(r.t, o.cards)).toEqual([]);
+    expect(o.sent.filter((x) => EARLY_REPORTS.includes(x.path))).toEqual([]);
+  });
+
+  it('the copy alone (no on-chain record), or a record only `on_chain`: short lines and “Still loading”, no copy', async () => {
+    for (const w of [world(), world({ recorded: OWN, state: 'on_chain' })]) {
+      const { b } = w;
+      await store(b);
+      const r = await tab(b);
+      await plant(b, OWN);
+      const release = held(b);
+      const { run, pending } = await startLogin(r.t);
+      await leaves(r.t, run);
+      await r.t.waitUntil(() => (r.t.launcher.card?.lines?.length ?? 0) === 3, 'the card’s lines');
+      await r.t.waitUntil(() => r.marks.includes(EARLY_MARKS.lookedUp), 'the lookup');
+      await sleepReal(30);
+      expect(cardLines(r.t)).toEqual(loadingLines(OWN));
+      expect(offeredCopy(r.t)).toEqual({});
+      expect(JSON.stringify(r.t.launcher.cards)).not.toContain(OWN.evm);
+      expect(r.marks).not.toContain(EARLY_MARKS.agreed);
+      release();
+      expect((await pending).error).toBeUndefined();
+      await idle(r);
+    }
+  });
+
+  it('the key contradicts an address that was offered (the copy and the record were both another wallet’s): the sign-in is stopped, the card and `login()`’s error say not to use a copied address, the record is withdrawn and staff are told', async () => {
+    const o = await offering(WRONG);
+    const { r } = o;
+    expect(offeredCopy(r.t)).toEqual(WRONG);
+    o.release();
+    const reply = await o.pending;
+    expect(reply.error).toMatchObject({ code: 'wallet_check_failed' });
+    expect((reply.error as { message: string }).message).toBe(`${CARD_TEXT.stopped}. ${CARD_TEXT.stoppedLine} ${CARD_TEXT.stoppedCopyLine}`);
+    await waitLauncher(r.t, CARD_TEXT.stopped);
+    // The frame's card says it; the label the page is told is the same fixed words as for any safety stop.
+    expect(r.t.launcher.card).toEqual({ state: 'stopped', heading: CARD_TEXT.stoppedAfterCopy, button: CARD_TEXT.stoppedButton });
+    await idle(r);
+    expect(withdrawals(o.sent).sort()).toEqual([...FINGERPRINT_CHAINS].sort());
+    expect(discards(o.sent)).toEqual([[['stellar', 'evm', 'near'], 'copy_mismatch']]);
+    // No whole address is held any more, the wrong entry is gone, and nothing was written in its place.
+    expect(JSON.stringify(r.t.launcher.card)).not.toContain(WRONG.evm);
+    expect(await savedKeys(o.b)).toEqual([]);
+    expect(((await r.t.request('hana_status')).result as { status: string }).status).toBe('logged_out');
+  });
+
+  it('the sign-in fails before its key: “Sign-in didn’t finish. Don’t use an address you copied just now.” with the button; the page is told the usual words; staff are told (`copy_other`)', async () => {
+    const o = await offering();
+    const { r } = o;
+    o.release(apiError(500, 'internal'));
+    expect((await o.pending).error).toBeDefined();
+    await waitLauncher(r.t, CARD_TEXT.failedLabel);
+    expect(r.t.launcher.card).toEqual({ state: 'failed', heading: CARD_TEXT.failedAfterCopy, button: CARD_TEXT.stoppedButton });
+    await idle(r);
+    expect(discards(o.sent)).toEqual([[['stellar', 'evm', 'near'], 'copy_other']]);
+    expect(withdrawals(o.sent)).toEqual([]);
+    // The right copy stays (the key never contradicted it).
+    expect(await savedKeys(o.b)).toEqual([keyOf(G)]);
+  });
+
+  it('the app cancels while the copy is on offer: no failure card; the notice “If you copied an address just now, don’t use it.” for its time; nothing reported (the user’s own act)', async () => {
+    const o = await offering();
+    const { r } = o;
+    await r.t.request('hana_cancelLogin');
+    o.release();
+    expect((await o.pending).error).toMatchObject({ code: 'login_cancelled' });
+    await waitLauncher(r.t, CARD_TEXT.stoppedCopyLine);
+    expect(r.t.launcher.card).toEqual({ state: 'copy-warning', heading: CARD_TEXT.stoppedCopyLine });
+    expect(r.t.launcher.history).not.toContain(CARD_TEXT.failedLabel);
+    await idle(r);
+    expect(discards(o.sent)).toEqual([]);
+    o.b.timers.advance(CARD_FAILED_MS);
+    await waitLauncher(r.t, null);
+  });
+
+  it('a sign-out while the copy is on offer: the same notice, once; nothing reported', async () => {
+    const o = await offering();
+    const { r } = o;
+    expect((await r.t.request('hana_logout')).result).toBeNull();
+    o.release();
+    expect((await o.pending).error).toMatchObject({ code: 'login_cancelled' });
+    await waitLauncher(r.t, CARD_TEXT.stoppedCopyLine);
+    expect(r.t.launcher.card).toEqual({ state: 'copy-warning', heading: CARD_TEXT.stoppedCopyLine });
+    expect(new Set(warned(r.t, o.cards).map((c) => c.heading))).toEqual(new Set([CARD_TEXT.stoppedCopyLine]));
+    await idle(r);
+    expect(discards(o.sent)).toEqual([]);
+    // It stays for its time whatever the page does next, then goes.
+    o.b.timers.advance(CARD_FAILED_MS - 1);
+    await sleepReal(20);
+    expect(r.t.launcher.label).toBe(CARD_TEXT.stoppedCopyLine);
+    o.b.timers.advance(1);
+    await waitLauncher(r.t, null);
+  });
+
+  it.each(['0.0.0', '0.3.1', '0.5.3', '0.6.0'])('a page on SDK %s: a sign-in whose card offered the copy sends the page exactly the messages of one that offered none (names and order), and resolves the same', async (sdk) => {
+    const { b } = world({ recorded: OWN });
+    const r = await tab(b, { sdk });
+    const told = async (): Promise<{ names: string[]; addresses: unknown; offered: boolean }> => {
+      const from = r.t.portMessages.length;
+      const cards = r.t.launcher.cards.length;
+      const release = hold(b);
+      const { run, pending } = await startLogin(r.t);
+      await leaves(r.t, run);
+      await r.t.waitUntil(() => (r.t.launcher.card?.lines?.length ?? 0) === 3, 'the card’s lines');
+      await sleepReal(40);
+      release();
+      const reply = await pending;
+      expect(reply.error).toBeUndefined();
+      await persisted(r.t);
+      await idle(r);
+      const names = r.t.portMessages.slice(from).map((m) => {
+        const x = m as { event?: string; data?: { stage?: string; label?: unknown }; id?: string };
+        if (x.event === 'loginProgress') return `progress:${x.data?.stage}`;
+        if (x.event === 'ui') return `ui:${String(x.data?.label)}`;
+        return x.event ?? 'reply';
+      });
+      return { names, addresses: (reply.result as { addresses: unknown }).addresses, offered: r.t.launcher.cards.slice(cards).some((c) => (c.lines ?? []).some((l) => l.copy)) };
+    };
+    // The first sign-in has no saved copy yet (the check's lines alone: no copy); it writes one; the second offers it.
+    const without = await told();
+    expect(without.offered).toBe(false);
+    const withCopy = await told();
+    expect(withCopy.offered).toBe(true);
+    expect(withCopy.addresses).toEqual(without.addresses);
+    // The card's words and the sign-in's stages each in their own order (when the card first shows against the stages
+    // is the window's own timing, the same with and without a copy).
+    const stages = (names: string[]) => names.filter((n) => n.startsWith('progress:') || n === 'reply' || n.startsWith('unconfirmed'));
+    const words = (names: string[]) => names.filter((n) => n.startsWith('ui:') && n !== 'ui:');
+    expect(stages(withCopy.names)).toEqual(stages(without.names));
+    expect(words(withCopy.names)).toEqual(words(without.names));
+    expect(words(withCopy.names)).toEqual([`ui:${CARD_TEXT.loading}`, `ui:${CARD_TEXT.ready}`]);
+    for (const w of [CARD_TEXT.copy, CARD_TEXT.copied, CARD_TEXT.stoppedCopyLine, OWN.evm]) expect(JSON.stringify(r.t.portMessages.filter((m) => (m as { event?: string }).event === 'ui'))).not.toContain(w);
   });
 });
 

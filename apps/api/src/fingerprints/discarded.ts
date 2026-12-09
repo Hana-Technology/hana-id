@@ -16,8 +16,9 @@
 // frame) had offered a whole address for copying before the key, where this browser's saved copy and the on-chain
 // check agreed. Its reason is one of the same with `copy_` before it (core `EARLY_COPY_DISCARD_PREFIX`), its chains are
 // the ones offered. It needs no opt-in of the app (the card is Journear's, shown for every app whose early check is
-// on); every other check is the same, and so is the rating (`copy_page_closed` is counted with `page_closed`). The
-// alert then says `sentToPage: false, offeredForCopy: true` and the plain reason.
+// on); every other check is the same, and so is the rating (`copy_page_closed` is counted with `page_closed`, and a
+// copy report uses the same hourly budget as a page's). The alert then says `sentToPage: false, offeredForCopy: true`
+// and the plain reason; its own row per wallet, reason and day (a page's report of the same day has another).
 //
 // Who may report: the vault that made the lookup of this sign-in. The session may never have reached the chain (the
 // sign-in failed before it opened), so the proof is the session key's signature over core
@@ -155,7 +156,7 @@ export async function handleEarlyDiscarded(request: Request, env: Env, requestId
   // (playbook `early-addresses-discarded`, PR 258's review item 3); as the mismatch alert carries it.
   const ok = individual
     ? await securityEvent(env, { kind: 'early_addresses_discarded', idParts: [lookup.user_id, req.reason, day], now, ...where, detail: { chains: req.chains, sentToPage: !copy, ...(copy ? { offeredForCopy: true } : {}), reason, supportId: await supportIdOf(env, lookup.user_id), requestId } })
-    : await securityEvent(env, { kind: 'early_addresses_discarded', idParts: closed ? ['burst', PAGE_CLOSED, app.id, String(hour)] : ['burst', app.id, String(hour)], now, ...where, detail: { burst: true, windowStart: hour, max: DISCARD_ALERTS_PER_HOUR, reason: req.reason, requestId } });
+    : await securityEvent(env, { kind: 'early_addresses_discarded', idParts: closed ? ['burst', PAGE_CLOSED, app.id, String(hour)] : ['burst', app.id, String(hour)], now, ...where, detail: { burst: true, windowStart: hour, max: DISCARD_ALERTS_PER_HOUR, reason, ...(copy ? { offeredForCopy: true } : {}), requestId } });
   if (!ok) log({ event: 'fingerprint_alert_failed', requestId, appId: app.id, code: 'early_addresses_discarded' }, 'error');
   log({ event: 'early_addresses_discarded', requestId, endpoint: ctx.endpoint, appId: app.id, outcome: 'ok', code: individual ? req.reason : 'burst' }, 'warn');
   return done(ctx, 200, { reported: true });

@@ -2329,6 +2329,62 @@ describe('POST /v1/wallets/early-addresses/discarded', () => {
     expect(await events('early_addresses_discarded', s.scope)).toEqual([]);
   });
 
+  it('D997, an address the card offered for copying (`copy_` + reason): taken from an app that has not opted in too; the alert says `sentToPage: false, offeredForCopy: true` and the plain reason; no address, no sub', async () => {
+    for (const optedIn of [false, true]) {
+      const s = await setup();
+      const spk = await looked(s, 'stellar,evm', 'stellar,evm', optedIn);
+      const res = await discard(s, discardBody(s, spk, ['stellar', 'evm'], 'copy_path_moved'));
+      expect(res.status).toBe(200);
+      expect(await json(res)).toEqual({ reported: true });
+      const alerts = await events('early_addresses_discarded', s.scope);
+      expect(alerts.map((e) => JSON.parse(e.detail_json as string))).toEqual([{ chains: ['stellar', 'evm'], sentToPage: false, offeredForCopy: true, reason: 'path_moved', supportId: null, requestId: expect.any(String) }]);
+      expect(alerts.map((e) => e.detail_json).join()).not.toContain(G_SUB);
+      // One row per wallet, reason and day: the same report again adds none; another reason adds one.
+      await discard(s, discardBody(s, spk, ['evm'], 'copy_path_moved'));
+      await discard(s, discardBody(s, spk, ['evm'], 'copy_mismatch'));
+      expect((await events('early_addresses_discarded', s.scope)).map((e) => JSON.parse(e.detail_json as string).reason).sort()).toEqual(['mismatch', 'path_moved']);
+    }
+  });
+
+  it('D997: a copy report and a page’s report of the same wallet, reason and day are two rows; each says which it is', async () => {
+    const s = await setup();
+    const spk = await looked(s);
+    await discard(s, discardBody(s, spk, ['evm'], 'timeout'));
+    await discard(s, discardBody(s, spk, ['evm'], 'copy_timeout'));
+    const details = (await events('early_addresses_discarded', s.scope)).map((e) => JSON.parse(e.detail_json as string));
+    expect(details.map((d) => [d.reason, d.sentToPage, d.offeredForCopy ?? false]).sort()).toEqual([
+      ['timeout', false, true],
+      ['timeout', true, false],
+    ]);
+  });
+
+  it('D997: the same checks as a page’s report: the session key of a lookup of this app, only chains that lookup answered `confirmed`, the same hourly budget; `copy_page_closed` is only counted', async () => {
+    const s = await setup();
+    // No lookup by this key; another app's lookup.
+    const stranger = (await import('./helpers.ts')).newSessionKey();
+    expect(await json(await discard(s, discardBody(s, stranger, ['evm'], 'copy_timeout')))).toEqual({ reported: true });
+    const t = await setup();
+    expect(await json(await discard(s, discardBody(s, await looked(t), ['evm'], 'copy_timeout')))).toEqual({ reported: true });
+    // A chain the lookup had only `on_chain` (the card never offers it); a lookup that found nothing.
+    expect(await json(await discard(s, discardBody(s, await looked(s, 'stellar,evm', 'stellar', false), ['stellar', 'evm'], 'copy_timeout')))).toEqual({ reported: true });
+    expect(await json(await discard(s, discardBody(s, await looked(s, '', '', false), ['evm'], 'copy_timeout')))).toEqual({ reported: true });
+    // A closed tab alone never alerts.
+    expect(await json(await discard(s, discardBody(s, await looked(s, 'stellar,evm', 'stellar,evm', false), ['evm'], 'copy_page_closed')))).toEqual({ reported: true });
+    expect(await events('early_addresses_discarded', s.scope)).toEqual([]);
+    expect(await events('early_addresses_discarded', t.scope)).toEqual([]);
+    // Past the hour's budget (shared with the page's reports): one burst row, which says it was a copy.
+    for (let i = 0; i < DISCARD_ALERTS_PER_HOUR; i++) await limiter(env, `instant-signin:alerts:${s.app.id}`).hit([{ name: 'discarded:hour', windowMs: HOUR, max: DISCARD_ALERTS_PER_HOUR }]);
+    await discard(s, discardBody(s, await looked(s, 'stellar,evm', 'stellar,evm', false), ['evm'], 'copy_timeout'));
+    await discard(s, discardBody(s, await looked(s, 'stellar,evm', 'stellar,evm', false), ['evm'], 'copy_other'));
+    const alerts = (await events('early_addresses_discarded', s.scope)).map((e) => JSON.parse(e.detail_json as string));
+    expect(alerts).toEqual([{ burst: true, windowStart: expect.any(Number), max: DISCARD_ALERTS_PER_HOUR, reason: 'timeout', offeredForCopy: true, requestId: expect.any(String) }]);
+    // The closed-tab budget is the page's too: past it, one burst row with that reason.
+    for (let i = 1; i < DISCARD_ALERTS_PER_HOUR; i++) await limiter(env, `instant-signin:alerts:${s.app.id}`).hit([{ name: 'discarded_page_closed:hour', windowMs: HOUR, max: DISCARD_ALERTS_PER_HOUR }]);
+    await discard(s, discardBody(s, await looked(s, 'stellar,evm', 'stellar,evm', false), ['evm'], 'copy_page_closed'));
+    const closed = (await events('early_addresses_discarded', s.scope)).map((e) => JSON.parse(e.detail_json as string)).filter((d) => d.reason === 'page_closed');
+    expect(closed).toEqual([expect.objectContaining({ burst: true, reason: 'page_closed', offeredForCopy: true })]);
+  });
+
   it('only chains the lookup answered `confirmed` can be reported (the only ones a page was sent); a lookup that found nothing backs no report', async () => {
     const s = await setup();
     // The lookup had evm only `on_chain`: never sent to a page, so a report of it is dropped quietly.
@@ -2350,6 +2406,10 @@ describe('POST /v1/wallets/early-addresses/discarded', () => {
       ['no chains', discardBody(s, spk, [], 'timeout'), 400, 'bad_request'],
       ['an upper-case reason', discardBody(s, spk, ['evm'], 'Timeout'), 400, 'bad_request'],
       ['a reason outside the list', discardBody(s, spk, ['evm'], 'please_call_me'), 400, 'bad_request'],
+      ['D997: a copy reason outside the list', discardBody(s, spk, ['evm'], 'copy_please_call_me'), 400, 'bad_request'],
+      ['D997: the prefix twice', discardBody(s, spk, ['evm'], 'copy_copy_timeout'), 400, 'bad_request'],
+      ['D997: the prefix alone', discardBody(s, spk, ['evm'], 'copy_'), 400, 'bad_request'],
+      ['D997: a copy reason changed to the page’s after signing', discardBody(s, spk, ['evm'], 'copy_timeout', { mutate: (b) => (b.reason = 'timeout') }), 401, 'invalid_signature'],
       ['stale', discardBody(s, spk, ['evm'], 'timeout', { issuedAtMs: Date.now() - 6 * 60_000 }), 400, 'stale_report'],
       ['the reason changed after signing', discardBody(s, spk, ['evm'], 'timeout', { mutate: (b) => (b.reason = 'mismatch') }), 401, 'invalid_signature'],
     ];

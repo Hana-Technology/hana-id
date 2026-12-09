@@ -11,9 +11,11 @@
 // the label alone. The label is what the page is told (`ui`): always fixed words; the card's lines are drawn in the
 // frame only and never put in the label.
 //
-// D997: a card's line may carry a copy control (`LauncherCardLine.copy`): a second, real button laid over that line,
-// whose trusted click puts the line's WHOLE address on the clipboard. The address is never drawn (the line keeps its
-// shortened form), never put in the label or an attribute, and exists in the document only for the moment of the copy.
+// D997: a card's line may carry a copy control (`LauncherCardLine.copy`): a trusted tap on that line, or a trusted
+// press of its own named button (for a keyboard and a screen reader), puts the line's WHOLE address on the clipboard.
+// The address is never drawn (the line keeps its shortened form), never put in the label or an attribute, and exists
+// in the document only for the moment of the copy. Which line a tap is on is read from where the lines ARE at that
+// moment (never from a position worked out earlier): a tap can never copy another line's address.
 // The frame has no `allow` attribute in any released SDK, so Chromium refuses `navigator.clipboard` in it (checked
 // 2026-12-09): the copy is `document.execCommand('copy')` on a selected off-screen field, which Chromium, Firefox and
 // WebKit all allow in a cross-site frame within a trusted click; the async clipboard is only the fallback.
@@ -229,8 +231,9 @@ const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
  * card can be selected, copied, dragged or given a context menu; each line's visible parts are hidden from screen
  * readers, which hear its spoken form (the two ends only).
  *
- * D997: a line with a copy control gets a second button (`.jp-card-copy`, outside the first, laid exactly over the
- * line): the one way anything of a card reaches the clipboard, and only in a trusted click.
+ * D997: while a card has a line with a copy control, a transparent zone (`.jp-card-copy-zone`) lies over the frame and
+ * each such line has a second, real button (`.jp-card-copy`, outside the first, visually hidden, named for a screen
+ * reader): the only ways anything of a card reaches the clipboard, and only in a trusted click.
  */
 /**
  * D990: how long after the frame shows from hidden the live status gets its first words: the SDK shows the iframe on the
@@ -275,25 +278,52 @@ export function domLauncherView(doc: Document, timers: Pick<Timers, 'setTimeout'
   let liveTimer: unknown = null;
   let onClick: (() => void) | null = null;
   button.className = 'jp-launcher';
-  /** D997: the copy controls on show, each with the line it lies over; and the chain to focus again after a redraw. */
-  let copies: { hit: HTMLButtonElement; row: HTMLElement }[] = [];
+  /**
+   * D997: the copy controls on show, each with its line and what copies it; and the chain to focus again after a
+   * redraw (only when its own button was pressed: a tap moves no focus).
+   */
+  let copies: { hit: HTMLButtonElement; row: HTMLElement; run(fromHit: boolean): void }[] = [];
   let refocus: string | null = null;
+  /**
+   * The zone over the frame while a line offers the copy: a trusted tap is given to the line under it, found from
+   * where the lines are at that moment. Nothing is positioned ahead of time, so a frame that was hidden, resized or
+   * redrawn since can never make a tap copy another line's address.
+   */
+  const zone = doc.createElement('div');
+  zone.className = 'jp-card-copy-zone';
+  zone.setAttribute('aria-hidden', 'true');
+  const z = zone.style;
+  z.position = 'fixed';
+  z.inset = '0';
+  z.background = 'transparent';
+  const under = (x: number, y: number) =>
+    copies.find(({ row }) => {
+      // A line with no box (nothing laid out: the frame hidden) holds no point.
+      const r = row.getBoundingClientRect();
+      return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+    });
+  zone.addEventListener('click', (e) => {
+    if (!e.isTrusted) return;
+    const line = under(e.clientX, e.clientY);
+    // Anywhere else the tap is the launcher's own, as if the zone were not there.
+    if (line) line.run(false);
+    else onClick?.();
+  });
+  zone.addEventListener('mousemove', (e) => {
+    z.cursor = under(e.clientX, e.clientY) || onClick ? 'pointer' : 'default';
+  });
   const clearCopies = (): void => {
     for (const c of copies) c.hit.remove();
     copies = [];
+    zone.remove();
   };
-  /** Lays each control over its line (the frame is laid out by now) and attaches it. */
-  const placeCopies = (): void => {
-    for (const { hit, row } of copies) {
-      const r = row.getBoundingClientRect();
-      const h = hit.style;
-      h.left = `${r.left}px`;
-      h.top = `${r.top}px`;
-      h.width = `${r.width}px`;
-      h.height = `${r.height}px`;
+  /** Attaches the controls of the card just drawn: each line's own button, then the zone over the frame. */
+  const attachCopies = (): void => {
+    for (const { hit } of copies) {
       if (!hit.isConnected) doc.body?.append(hit);
       if (refocus !== null && hit.dataset.chain === refocus) hit.focus();
     }
+    if (copies.length > 0 && !zone.isConnected) doc.body?.append(zone);
     refocus = null;
   };
   button.addEventListener('click', (e) => {
@@ -383,31 +413,41 @@ export function domLauncherView(doc: Document, timers: Pick<Timers, 'setTimeout'
       row.className = 'jp-card-line';
       box.append(row);
       if (copy) {
+        // The line's own button: for a keyboard and a screen reader. Visually hidden (the line is what the eye sees
+        // and a finger taps); the line is outlined while it has the focus.
         const hit = doc.createElement('button');
         hit.type = 'button';
         hit.className = 'jp-card-copy';
         hit.dataset.chain = l.chain;
         hit.setAttribute('aria-label', copy.label);
+        srOnly(hit);
         const h = hit.style;
-        h.position = 'fixed';
         h.margin = '0';
         h.padding = '0';
         h.border = '0';
-        h.borderRadius = '4px';
-        h.background = 'transparent';
-        h.cursor = 'pointer';
-        hit.addEventListener('click', (e) => {
-          if (!e.isTrusted) return;
+        hit.addEventListener('focus', () => {
+          r.outline = '1px solid #fcfdfd';
+          r.outlineOffset = '-1px';
+          r.borderRadius = '3px';
+        });
+        hit.addEventListener('blur', () => {
+          r.outline = '';
+        });
+        const run = (fromHit: boolean): void =>
           copyText(doc, copy.text, (ok) => {
             if (!ok) return;
-            // The redraw `onCopied` causes replaces this control: the new one for the chain takes the focus.
-            refocus = l.chain;
+            // The redraw `onCopied` causes replaces this control: the new one for the chain takes the focus back.
+            refocus = fromHit ? l.chain : null;
+            // Said each time, a second copy of the same line too (the status is emptied first, so its text changes).
+            say('');
             say(copy.copiedSpoken);
             copy.onCopied();
             refocus = null;
           });
+        hit.addEventListener('click', (e) => {
+          if (e.isTrusted) run(true);
         });
-        copies.push({ hit, row });
+        copies.push({ hit, row, run });
       }
     }
     if (card.button) {
@@ -444,7 +484,7 @@ export function domLauncherView(doc: Document, timers: Pick<Timers, 'setTimeout'
       button.disabled = click === null;
       s.cursor = click === null ? 'default' : 'pointer';
       s.display = 'block';
-      placeCopies();
+      attachCopies();
     },
     hide() {
       clearCopies();

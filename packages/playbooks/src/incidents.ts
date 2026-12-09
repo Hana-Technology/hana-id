@@ -1605,34 +1605,37 @@ const lookupBudgetExhausted: Playbook = {
 
 const earlyAddressesDiscarded: Playbook = {
   id: 'early-addresses-discarded',
-  title: 'Instant sign-in: a partner page was told to discard early addresses',
+  title: 'Instant sign-in: early addresses were shown or offered and then not confirmed',
   kind: 'incident',
   severity: 'warning',
   status: 'live',
   summary:
-    "An `early_addresses_discarded` security event: a partner page was sent a wallet's early addresses, and the sign-in then ended some other way than with the key confirming them (a mismatch, a moved path, a failed key check, a timeout or another error). The page was told to discard them.",
+    "An `early_addresses_discarded` security event: a partner page was sent a wallet's early addresses, and the sign-in then ended some other way than with the key confirming them (a mismatch, a moved path, a failed key check, a timeout or another error). The page was told to discard them. Since D997 also, with `offeredForCopy: true`: Journear's own sign-in card had offered a wallet's whole address for copying before the key (this browser's saved copy and the on-chain check agreed on it), and the sign-in then ended without the key confirming it. Nothing was sent to the partner page in that case; the card told the person not to use a copied address.",
   signals: [
     "An `early_addresses_discarded` row in the admin's security events: the app, the scope, the chains, `sentToPage: true` and `reason` (`mismatch`, `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout` or `other`), and the wallet's Support ID. At most one per wallet, reason and day; past 20 an hour for one app, one `burst` row for that app and hour instead. A closed tab (`page_closed`) never makes a row alone: only past 20 in an hour for one app, one `burst` row with that reason (many people leaving mid sign-in, worth a look at the app). Only chains the vault's lookup had answered `confirmed` (the only ones ever sent to a page) are taken.",
+    "D997, a row with `sentToPage: false` and `offeredForCopy: true`: the same reasons and limits, from any app (the card is Journear's own, so the app's early-addresses setting does not matter). `chains` are the ones whose copy control the card drew. It says a copy was OFFERED, never that one was made: the vault does not report taps. A wallet and day can have both kinds of row.",
   ],
   impact: [
     '`mismatch` or `path_moved`: the addresses the page had may have been wrong. A partner that follows the rules only showed them as not yet confirmed and has dropped them; a partner that acted on them early may have used a wrong address.',
     'Timeouts and errors: usually a slow network; the addresses were most likely right, but were never confirmed.',
     'A `burst` row: many at once, most likely a faulty release or an outage.',
+    'With `offeredForCopy`: the person may have a whole address on their clipboard that the key never confirmed. For `mismatch` it was a wrong address (the key disagreed, the sign-in was stopped); for `path_moved` it was the address of another wallet of the same person (their sign-in methods changed during the sign-in; stopped too); for the rest it was most likely right but never confirmed. In every case the card said, in plain words, not to use an address copied just now. Money is at risk only if they paste it somewhere as a deposit address anyway.',
     'How urgent: now for `mismatch` and `path_moved`; today otherwise.',
   ],
   steps: [
+    { title: 'A row with `offeredForCopy`', who: 'the Tech Lead', detail: 'For `mismatch` and `path_moved` follow the next two steps as for a page’s row (the record was wrong, or the wallet changed). There is no partner to tell: the page was sent nothing. If the wallet’s owner writes in (the row has the Support ID), tell them not to use any address copied during that sign-in and to copy it again from the app after signing in. The card’s copy has no switch of its own: the env’s instant sign-in switch stops it with everything else shown early (playbook `instant-signin-stop-sending`); otherwise it is a release (`EARLY_COPY_WHEN_AGREE` in the vault).' },
     { title: 'Mismatch or moved path', who: 'the Tech Lead', detail: 'Follow the playbook `fingerprint-mismatch` for the same wallet (a `fingerprint_mismatch` row usually comes with it). A moved path with no mismatch means the identity’s links changed during the sign-in, or two providers disagreed: check the identity on chain.' },
     { title: 'A mismatch with no `fingerprint_mismatch` row', who: 'the Tech Lead', detail: 'The vault’s own withdrawal report was lost (a closed tab, a network failure), so the record the person’s key disagreed with may still be in service. Use `instant-signin:check-record` with the row’s Support ID and the chain only to read the record’s state and that both providers agree. It will most likely print `matches`: that is expected here and is NOT a reason to stop. The record was written the same way in Journear’s database and on NEAR; what disagreed is the person’s key, which the check can’t see. Do not use the `fingerprint-record-unverified` reading of the outcomes for this. If the chain named in the `mismatch` discard is still `on_chain` or `confirmed`, replay the withdrawal as the lost report would have done: a dry run first, then with `--yes` (one audit line). It costs only that wallet its early display for that chain. Already `withdrawn` (or gone): nothing to do.', commands: [
       "corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:check-record <HANA-XXXX-XXXX> --chain <chain> --remote",
       "corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:replay <scope id> --support-id <HANA-XXXX-XXXX> --chain <chain> --reason \"<why>\" --remote",
       "corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:replay <scope id> --support-id <HANA-XXXX-XXXX> --chain <chain> --reason \"<why>\" --remote --yes",
     ] },
-    { title: 'Tell the partner', who: 'the Tech Lead', detail: 'Send the app’s contact the time, the chains and the reason, and ask them to confirm their page dropped the addresses.' },
+    { title: 'Tell the partner', who: 'the Tech Lead', detail: 'For a row with `sentToPage: true` only. Send the app’s contact the time, the chains and the reason, and ask them to confirm their page dropped the addresses.' },
     { title: 'A burst', who: 'the Tech Lead', detail: 'Turn the app’s early addresses off (or the env’s switch), find the release or outage, then turn them on again.', commands: ["corepack pnpm --filter @hana-id/scripts run admin <env> app:settings <app id> --early-addresses off --reason \"<why>\" --remote", "corepack pnpm --filter @hana-id/scripts run admin <env> app:settings <app id> --early-addresses off --reason \"<why>\" --remote --yes"] },
   ],
   verify: ['No further rows from the app after the cause is fixed.'],
   followUps: ['Note repeated causes in the decision log.'],
-  refs: ['docs/operations.md#instant-sign-in-hot-db-migration-0040-d982', 'docs/instant-signin-spec.md', 'D982'],
+  refs: ['docs/operations.md#instant-sign-in-hot-db-migration-0040-d982', 'docs/instant-signin-spec.md', 'D982', 'D997'],
   related: ['fingerprint-mismatch', 'instant-signin-stop-sending'],
 };
 

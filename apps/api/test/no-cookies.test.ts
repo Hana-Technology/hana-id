@@ -94,7 +94,9 @@ describe('no Set-Cookie', () => {
       '/login/callback.html': '<!doctype html>',
       '/approve.html': '<!doctype html>',
       '/export.html': '<!doctype html>',
-      '/vault.js': 'export {}',
+      // The build's pointer to the vault's module (D994's vault change): the vault Worker reads it for the page's tag.
+      '/vault.js': `/* hana-build 0485faa1c2d3 */\n/* hana-vault-script /assets/vault-ABCD2345.js sha384-${'A'.repeat(64)} */\n`,
+      '/assets/vault-ABCD2345.js': 'export {}',
     };
     // Bindings that would set a cookie if a Worker passed their headers through: none may reach the browser.
     const cookieHeaders = { 'set-cookie': 'sid=1; Path=/' };
@@ -108,12 +110,12 @@ describe('no Set-Cookie', () => {
         throw new Error('not used');
       },
     } as unknown as Fetcher;
-    const api = { fetch: async () => new Response('<!doctype html>', { headers: { 'content-type': 'text/html; charset=utf-8', ...cookieHeaders } }), connect: assets.connect } as unknown as Fetcher;
+    const api = { fetch: async () => new Response('<!doctype html><script type="module" src="/vault.js"></script>', { headers: { 'content-type': 'text/html; charset=utf-8', ...cookieHeaders } }), connect: assets.connect } as unknown as Fetcher;
     const authEnv: AuthHostEnv = { AUTH_ORIGIN: AUTH, API_URL: 'https://api.test', NEAR_RPC: 'https://rpc.test', ASSETS: assets };
     const vaultEnv: VaultHostEnv = { VAULT_ORIGIN: VAULT, ASSETS: assets, API: api };
     type W<E> = { fetch: (r: Request, e: E) => Response | Promise<Response> };
     for (const path of [...AUTH_PAGE_PATHS, '/vault.js', '/missing', BUILD_PATH]) noCookie(await (authWorker as unknown as W<AuthHostEnv>).fetch(new Request(`${AUTH}${path}`), authEnv), `auth ${path}`);
     noCookie(await (authWorker as unknown as W<AuthHostEnv>).fetch(new Request(`${AUTH}/login`, { method: 'POST' }), authEnv), 'auth POST');
-    for (const path of ['/vault?pk=pk_test_1111111111111111111111', '/vault.js', '/missing', BUILD_PATH]) noCookie(await (vaultWorker as unknown as W<VaultHostEnv>).fetch(new Request(`${VAULT}${path}`), vaultEnv), `vault ${path}`);
+    for (const path of ['/vault?pk=pk_test_1111111111111111111111', '/vault.js', '/assets/vault-ABCD2345.js', '/missing', BUILD_PATH]) noCookie(await (vaultWorker as unknown as W<VaultHostEnv>).fetch(new Request(`${VAULT}${path}`), vaultEnv), `vault ${path}`);
   });
 });

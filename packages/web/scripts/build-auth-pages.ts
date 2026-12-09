@@ -68,8 +68,9 @@ export const KEPT_SECONDS = 3_600;
  * browser may hold their copy of a file under the name this source builds to, for as long as their header said. The
  * clean pages' integrity values make a browser refuse such a copy (an empty or unstyled page, for that long; and in
  * Firefox and WebKit a chunk is not refused at all); new names make the clean pages ask for files no browser holds.
- * It does not reach what never asks the origin for a page: a kept HTML page, a service worker left on the origin, and
- * `vault.js` (one name, the vault origin). The fonts keep their names (data, not script). Never lower it.
+ * It does not reach what never asks the origin for a page: a kept HTML page and a service worker left on the origin.
+ * The vault's one module (build-vault.ts) carries the same epoch and is renamed with the rest (2026-12-09). The fonts
+ * keep their names (data, not script). Never lower it.
  */
 export const ASSET_EPOCH = 1;
 /** The line the build puts first in every script and stylesheet. */

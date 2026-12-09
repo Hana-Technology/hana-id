@@ -428,7 +428,7 @@ describe('the status read on GET /v1/app', () => {
     const { consentId } = await register(app, device);
     expect((await appStatus(app, near, null)).consent).toBeUndefined();
     expect((await appStatus(app, near, consentId, ORIGIN)).consent).toBeUndefined();
-    const failing = { ...env.DB, prepare: (sql: string) => {
+    const failing = { ...env.DB, batch: (stmts: D1PreparedStatement[]) => env.DB.batch(stmts), prepare: (sql: string) => {
       if (sql.includes('vault_consents')) throw new Error('D1 down');
       return env.DB.prepare(sql);
     } };

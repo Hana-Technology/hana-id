@@ -997,6 +997,10 @@ describe('what counts as a verifier mismatch: only a refusal of the contract’s
     for (const mine of [...PASSKEY_VERIFIER_PANICS, ...PASSKEY_TIME_REFUSALS]) for (const other of others) expect(mine.includes(other) || other.includes(mine), `${mine} / ${other}`).toBe(false);
     // No listed text sits inside another listed text of the other kind (a time refusal is never read as a verdict).
     for (const time of PASSKEY_TIME_REFUSALS) for (const listed of PASSKEY_VERIFIER_PANICS) expect(time.includes(listed), `${time} / ${listed}`).toBe(false);
+    // The list's texts are matched as substrings and case-sensitively: `Invalid aud` (lib.rs's assert_aud) does not
+    // swallow the passkey check's own aud refusal.
+    expect(SIGNER_PANICS_BEFORE_PASSKEYS).toContain('Invalid aud');
+    expect(isPasskeyVerifierMismatch(env, failure('The passkey proof has an invalid aud'))).toBe(true);
   });
 });
 

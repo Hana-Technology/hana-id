@@ -12,7 +12,8 @@
 //   runs the one shared wrapper ./stamped-deploy.ts (`wrangler deploy --var HANA_BUILD:<id>`, ./local-build.ts), never
 //   by `gen`, so a raw `wrangler deploy` leaves it unset and the check reports that Worker as unstamped instead of
 //   trusting a stale value;
-// - the page bundles, at build time: the vault's `/vault.js` starts with VAULT_BANNER, each auth page's HTML and the
+// - the page bundles, at build time: the vault's module and the pointer to it at `/vault.js` (`vaultPointer`, below)
+//   both start with VAULT_BANNER, each auth page's HTML and the
 //   console SPA's `index.html` carry `<meta name="hana-build">` (packages/web scripts, apps/console/scripts/
 //   build-stamp.ts), so the check confirms the assets themselves, not only the Worker script that serves them (the
 //   stale part on 2026-11-05).
@@ -74,15 +75,62 @@ export function assertBuildId(id: string): string {
   return id;
 }
 
-/** The first line of `/vault.js` (esbuild `banner`): kept by minification, read by `parseVaultBanner`. */
+/**
+ * The first line of the vault's module and of the pointer at `/vault.js` (below): kept by minification, read by
+ * `parseVaultBanner`.
+ */
 export function vaultBanner(id: string): string {
   return `/* hana-build ${assertBuildId(id)} */`;
 }
 
-/** The build id from the start of a vault bundle, or null when it has no well-formed banner. */
+/** The build id from the start of a vault bundle or of the pointer at `/vault.js`, or null when it has no well-formed banner. */
 export function parseVaultBanner(js: string): BuildId | null {
   const m = /^\/\* hana-build ([^\s*]{1,64}) \*\//u.exec(js);
   return m ? parseBuildId(m[1]) : null;
+}
+
+/**
+ * D994 (2026-12-09, the vault's kept script): the path the vault build gives its one module, named by its content's
+ * hash (esbuild `[name]-[hash]`: eight characters of upper-case base32), under the vault origin's `/assets/`.
+ */
+export const VAULT_SCRIPT_RE = /^\/assets\/vault-[A-Z2-7]{8}\.js$/u;
+/** A Subresource Integrity value as the builds write it: `sha384-` and 64 base64 characters. */
+export const SHA384_INTEGRITY_RE = /^sha384-[A-Za-z0-9+/]{64}$/u;
+
+/** Where the vault's module is and what its bytes hash to: what the vault page's tag says. */
+export interface VaultScriptRef {
+  /** The module's URL path on vaultOrigin (VAULT_SCRIPT_RE). */
+  path: string;
+  /** `sha384-…` of the module's bytes (SHA384_INTEGRITY_RE). */
+  integrity: string;
+}
+
+/**
+ * `{vaultOrigin}/vault.js` since D994's vault change: no longer the bundle, a pointer to it. Two comment lines and
+ * nothing that runs: the build id (VAULT_BANNER, so `parseVaultBanner` and every reader of the build id at this
+ * address read what they always read), then the hashed module's path and integrity value. Never kept by a browser
+ * (no rule names it), so it always says what this deploy serves. Read by the vault origin's Worker (it writes the
+ * page's `<script>` tag from it) and by `deploy-check`. Both values are checked: only a path and a value of the
+ * builds' own shapes reach a comment or, later, an HTML attribute.
+ */
+export function vaultPointer(id: string, ref: VaultScriptRef): string {
+  if (!VAULT_SCRIPT_RE.test(ref.path)) throw new Error('Not a vault script path (/assets/vault-<hash>.js)');
+  if (!SHA384_INTEGRITY_RE.test(ref.integrity)) throw new Error('Not a sha384 integrity value');
+  return `${vaultBanner(id)}\n/* hana-vault-script ${ref.path} ${ref.integrity} */\n`;
+}
+
+/** The most of `/vault.js` a reader needs: a pointer is about 170 bytes. */
+export const VAULT_POINTER_LIMIT = 512;
+
+/**
+ * The module a pointer names, or null for anything that is not exactly a pointer: a build-id line, then the one
+ * `hana-vault-script` line, then nothing (a bundle from before the change, or any other file, is null).
+ */
+export function parseVaultPointer(text: string): VaultScriptRef | null {
+  const m = /^\/\* hana-build ([^\s*]{1,64}) \*\/\n\/\* hana-vault-script (\S{1,64}) (\S{1,80}) \*\/\n?$/u.exec(text);
+  if (!m) return null;
+  const [, id, path, integrity] = m as unknown as [string, string, string, string];
+  return BUILD_ID_RE.test(id) && VAULT_SCRIPT_RE.test(path) && SHA384_INTEGRITY_RE.test(integrity) ? { path, integrity } : null;
 }
 
 /** The `<meta>` element of the auth pages and the console SPA. */

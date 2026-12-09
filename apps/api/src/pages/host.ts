@@ -5,22 +5,25 @@
 //
 // - vaultOrigin: `GET /vault` goes to the API Worker through the `API` service binding with the request unchanged (its
 //   URL keeps the vault origin, which vault/page.ts checks), so the page is rendered there per request with the app's
-//   D1 config inlined and its `frame-ancestors`. Every other path is a static asset (the vault bundle).
+//   D1 config inlined and its `frame-ancestors`. The API names the vault's script by its fixed address (`/vault.js`);
+//   this Worker, which alone holds the build's files, writes the tag of the build's own module in its place: its
+//   content-hashed name and its integrity value, read from the pointer the build left at `/vault.js` (D994's vault
+//   change, 2026-12-09; `vaultPage` below). Every other path is a static asset (the module, the pointer).
 // - authOrigin: `/login`, `/login/email`, `/login/callback`, `/approve`, `/export`, `/share-email`, `/home`, `/home/callback`,
 //   `/email/unlock` and `/email/confirm` (D866) are the built HTML files (`<path>.html`), served
 //   with each page's CSP and headers. Every other path is a static asset.
 //
 // - both: `GET /.well-known/hana-build` is `{"build": <id> | null}`, the build id the Worker was deployed with
-//   (HANA_BUILD, ../build.ts, D384), for `deploy-check`; the bundles carry their own (the vault's `/vault.js` banner,
-//   the auth pages' `<meta name="hana-build">`).
+//   (HANA_BUILD, ../build.ts, D384), for `deploy-check`; the bundles carry their own (the first line of the vault's
+//   module and of the pointer at `/vault.js`, the auth pages' `<meta name="hana-build">`).
 //
 // Nothing else is served: no other path reaches the API (so `{vaultOrigin}/v1/*` is not the API), HTML files are never
 // served under their own names (only on their page route, with its headers), a request on any other host (a preview
 // URL) gets 404, and only GET and HEAD are allowed.
 import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
-import { BUILD_PATH, deployedBuild } from '../build.ts';
+import { BUILD_PATH, VAULT_POINTER_LIMIT, type VaultScriptRef, deployedBuild, parseVaultPointer } from '../build.ts';
 import { log } from '../log.ts';
-import { BASE_CSP, GOOGLE_CERTS_ORIGIN, VAULT_PAGE_PATH, originOf, pageHeaders } from '../vault/page.ts';
+import { BASE_CSP, GOOGLE_CERTS_ORIGIN, VAULT_PAGE_PATH, VAULT_SCRIPT_PATH, VAULT_SCRIPT_TAG, originOf, pageHeaders } from '../vault/page.ts';
 
 /** The vault origin's Worker (wrangler.vault.jsonc). */
 export interface VaultHostEnv {
@@ -220,6 +223,60 @@ function gate(request: Request, origin: string): Response | null {
   return null;
 }
 
+/**
+ * What the build's pointer at `/vault.js` names (D994's vault change): the vault's one module, by its content-hashed
+ * path and its integrity value, both of the builds' own shapes or nothing (`parseVaultPointer`). Read from this
+ * Worker's own assets, which are deployed with it as one version, so the page names a file of this version's build.
+ * The browser's request for that file is a second request: while a deploy of this Worker spreads across Cloudflare
+ * it can land on the other version, which has no file of that name (a 404, never kept: the vault does not start for
+ * that one load, a reload fixes it; docs/security.md "The vault's script"). Never throws: null when there is no pointer (nothing built, or a build from before the change).
+ */
+export async function vaultScriptRef(assets: Fetcher, origin: string): Promise<VaultScriptRef | null> {
+  try {
+    const res = await assets.fetch(new Request(new URL(VAULT_SCRIPT_PATH, origin), { method: 'GET' }));
+    if (res.status !== 200) {
+      await res.body?.cancel();
+      return null;
+    }
+    const text = await res.text();
+    return text.length > VAULT_POINTER_LIMIT ? null : parseVaultPointer(text);
+  } catch {
+    return null;
+  }
+}
+
+/** The vault page's script tag for the build's module. Both values were checked by `parseVaultPointer`. */
+export const vaultScriptTag = (ref: VaultScriptRef): string => `<script type="module" src="${ref.path}" integrity="${ref.integrity}"></script>`;
+
+/**
+ * The API's vault page with its script tag written for this build's module. Only a 200 page is touched; any other
+ * answer (403 unknown app, 503) is passed on as it is: it has no script. The API's tag (VAULT_SCRIPT_TAG) must be
+ * there exactly once: the inlined config can't contain it (`jsonForHtml` escapes `<` and `>`), so anything else is
+ * not the page this Worker knows, and is refused (503, no config, as when the API can't be reached) rather than
+ * served with a script tag nobody checked. Without a pointer the page is refused the same way: `/vault.js` runs
+ * nothing, so the page could do nothing anyway. Every header of the API's answer is kept (its CSP unchanged: the
+ * module is same-origin, `script-src 'self'`); only the body's length changes.
+ */
+async function vaultPage(res: Response, ref: VaultScriptRef | null, head: boolean): Promise<Response> {
+  if (res.status !== 200) return withoutCookies(res);
+  const refuse = (code: string): Response => {
+    log({ event: 'vault_host', endpoint: VAULT_PAGE_PATH, outcome: 'error', status: 503, code }, 'error');
+    return unavailable(head);
+  };
+  if (!ref) {
+    await res.body?.cancel();
+    return refuse('script_missing');
+  }
+  if (head) return withoutCookies(res);
+  const html = await res.text();
+  const parts = html.split(VAULT_SCRIPT_TAG);
+  if (parts.length !== 2) return refuse('page_unexpected');
+  const headers = new Headers(res.headers);
+  headers.delete('set-cookie');
+  headers.delete('content-length');
+  return new Response(`${parts[0]}${vaultScriptTag(ref)}${parts[1]}`, { status: 200, headers });
+}
+
 export async function handleVaultHost(request: Request, env: VaultHostEnv): Promise<Response> {
   const refused = gate(request, env.VAULT_ORIGIN);
   if (refused) return refused;
@@ -227,12 +284,17 @@ export async function handleVaultHost(request: Request, env: VaultHostEnv): Prom
   const { pathname } = new URL(request.url);
   if (pathname === BUILD_PATH) return buildResponse(env.HANA_BUILD, head);
   if (pathname === VAULT_PAGE_PATH) {
+    // Side by side: the pointer is this Worker's own file and never throws, so the page waits for the API alone.
+    const pointer = vaultScriptRef(env.ASSETS, env.VAULT_ORIGIN);
+    let res: Response;
     try {
-      return withoutCookies(await env.API.fetch(request));
+      res = await env.API.fetch(request);
     } catch {
+      await pointer;
       log({ event: 'vault_host', endpoint: VAULT_PAGE_PATH, outcome: 'error', status: 503, code: 'api_unavailable' }, 'error');
       return unavailable(head);
     }
+    return vaultPage(res, await pointer, head);
   }
   return staticAsset(request, env.ASSETS, head);
 }

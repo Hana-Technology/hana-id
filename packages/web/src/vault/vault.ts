@@ -136,7 +136,7 @@ import { EarlyPage, type EarlyObserver } from './early-signin.ts';
 import { SAVED_COPY_FORGET_ON_SIGN_OUT, SavedCopies } from './saved-lines.ts';
 import { type EarlyWriteDeps, EarlyWriter } from './early-write.ts';
 import type { EarlyPagePort } from './early-addresses.ts';
-import { earlyCloseOn, earlySwitches } from './early-wire.ts';
+import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { EARLY_LOGIN_STAGES, type LoginContext, type LoginMode, type LoginRequest, type LoginStage, type LoginSuccess, PendingLink, PendingLogin, type PopupWatch, type RootPins, isOwnLoginPath, pathOwner, serverDetail } from './login.ts';
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
@@ -440,6 +440,13 @@ interface Session {
   signedOut?: true;
   /** D982 piece 4c: the full sign-in's record write (early-write.ts); never on a session an unlock opened. */
   earlyWriter?: EarlyWriter | null;
+  /**
+   * D995 (sign-in step 4): this session's sign-in went ahead without waiting for google-match and the match hadn't
+   * answered when the key arrived: settles (never rejects) once its sealed address is attached or it gave up (within
+   * login.ts RECORD_TIMEOUT_MS of the sign-in), then null. The readers of the session's address wait for it (the
+   * identity token mint, the email-sharing sheet), as they would have had it at once after an awaited match.
+   */
+  emailArriving?: Promise<void> | null;
 }
 
 /** The background persist of one login (D79). */
@@ -873,6 +880,8 @@ export class Vault {
   private appSettled: { p: Promise<AppConfig>; at: number; sent: number } | null = null;
   /** D990: the early close as the newest-sent GET /v1/app answer says it (`earlyCloseOn`); null before any answer. */
   private earlyCloseRead: { on: boolean; sent: number } | null = null;
+  /** D995: sign-in step 4's switch as the newest-sent GET /v1/app answer says it (`lateMatchOn`); null before any answer. */
+  private lateMatchRead: { on: boolean; sent: number } | null = null;
   /** D990: the one re-read a sign-in's start may run (`reReadForSignin`), while it runs; never the saved answer. */
   private signinReRead: Promise<AppConfig> | null = null;
   /**
@@ -1280,6 +1289,8 @@ export class Vault {
       if (this.earlyRead === null || sent >= this.earlyRead.sent) this.earlyRead = { on: earlySwitches(app).page, at, sent };
       // D990: the early close, from the newest answer (a sign-in reads it at its chain step, `earlyCloseNow`).
       if (this.earlyCloseRead === null || sent >= this.earlyCloseRead.sent) this.earlyCloseRead = { on: earlyCloseOn(app), sent };
+      // D995: sign-in step 4's switch, likewise (a sign-in reads it when Google's token arrives, `lateMatchNow`).
+      if (this.lateMatchRead === null || sent >= this.lateMatchRead.sent) this.lateMatchRead = { on: lateMatchOn(app), sent };
       if (this.appSettled === null || sent >= this.appSettled.sent) this.appSettled = { p, at, sent };
       // The vault's own check, whatever the API sent: anything it refuses (or a missing value) means the fixed table.
       this.mainnetDemoPrices = parseMainnetDemoPrices(app.mainnetDemoPrices, this.clock.now()) ?? fixedMainnetDemoPrices();
@@ -2329,7 +2340,8 @@ export class Vault {
    * answer POLICY_FRESH_MS old or more (on the larger of two clocks) re-reads it now, in the background: one request,
    * never awaited, a failure ignored (the saved answer stays, and is what any sign-in meanwhile runs on). The sign-in keeps its step-2 answer for everything; only `leaveAtChain` (and its
    * banners read) takes the newest answer at the chain step (`earlyCloseNow`), the earlier one if this read failed or
-   * hasn't answered. The answer updates the vault's own state as the background read does. No re-read while a read is
+   * hasn't answered; and D995's sign-in step 4 takes it the same way when Google's token arrives and again when it
+   * decides (`lateMatchNow`), so staff's `late-match:off` reaches an open page too. The answer updates the vault's own state as the background read does. No re-read while a read is
    * in flight, or when none settled (the sign-in's own read is then the fresh one).
    */
   private reReadForSignin(): void {
@@ -2374,6 +2386,7 @@ export class Vault {
       appConfig: () => this.appConfig(),
       appRtt: (app) => this.appRtts.get(app),
       earlyCloseNow: () => this.earlyCloseRead?.on ?? null,
+      lateMatchNow: () => this.lateMatchRead?.on ?? null,
       otherApps: () => this.otherAppsForWindow(),
       parentWindow: this.host.parent,
       progress,
@@ -2726,7 +2739,20 @@ export class Vault {
     this.recordWallets(s);
     // D438: token_first's google-record answers the sealed address after the login: the session (and its record) get
     // it when it comes. An `at_login` app waits for it below, before the sheet.
-    if (!s.sealedEmail && success.sealedEmailLater) void success.sealedEmailLater.then((blob) => this.attachSealedEmail(s, blob));
+    // D995: likewise the background google-match of a sign-in that went ahead without waiting for it (`lateMatch`);
+    // the readers of the session's address wait for that one (`emailArriving`).
+    if (!s.sealedEmail && success.sealedEmailLater) {
+      const arriving = success.sealedEmailLater.then(
+        (blob) => this.attachSealedEmail(s, blob),
+        () => undefined,
+      );
+      if (success.lateMatch) {
+        s.emailArriving = arriving;
+        void arriving.then(() => {
+          if (s.emailArriving === arriving) s.emailArriving = null;
+        });
+      }
+    }
     // D411: an `at_login` app asks once per user and app, before the wallet opens. Never fails the login.
     if (success.emailShare) await this.loginEmailShare(s, success);
     if (this.session !== s) throw new VaultError('login_cancelled', 'The sign-in ended');
@@ -4156,6 +4182,21 @@ export class Vault {
       .catch(() => undefined);
   }
 
+  /**
+   * D995: an address saved in the session's own record after this tab took the session up. A second tab that unlocks
+   * while the tab that signed in still waits for its email match gets a record with no address; the address is written
+   * into the record moments later (attachSealedEmail), and this tab takes it from there before it next needs one (an
+   * identity token's mint, the sharing sheet). Only this very session's record (`sessionPk`), only when the session has
+   * none; a read that fails changes nothing.
+   */
+  private async takeRecordedEmail(held: { sealedEmail: string | null }, sessionPk: Uint8Array): Promise<void> {
+    if (held.sealedEmail || !this.store) return;
+    const r = await this.readRecord().catch(() => null);
+    if (r === null || r === 'invalid' || !r.sealedEmail || !bytesEqual(r.sessionPk, sessionPk)) return;
+    if (held.sealedEmail || (this.session ?? this.dormant) !== held) return;
+    held.sealedEmail = r.sealedEmail;
+  }
+
   private shareRequest(blob: string, state: 'not_asked' | 'declined' | 'granted', signer: ConsentSigner, ownGoogleClient: boolean) {
     return {
       pk: this.config.publishableKey,
@@ -4219,6 +4260,9 @@ export class Vault {
     let intent: LauncherHandle | null = null;
     try {
       if (t.held === this.session) await this.persisted(this.session);
+      // D995: a sign-in that went ahead of its email match: the address is on its way (bounded; never rejects).
+      if (t.held === this.session) await this.session.emailArriving;
+      await this.takeRecordedEmail(t.held, t.sessionPk);
       const blob = t.held.sealedEmail;
       let st;
       try {
@@ -4295,6 +4339,9 @@ export class Vault {
   private adoptBroadcastIdentity(m: Extract<VaultBroadcast, { t: 'identity' }>): void {
     const s = this.session ?? this.dormant;
     if (!s || !bytesEqual(s.sessionPk, m.sessionPk)) return;
+    // D995: this tab's address is still on its way, so a token another tab minted meanwhile (it unlocked from the
+    // record, which has no address yet) cannot carry it: not cached here, so this tab's own first token waits and does.
+    if (this.session?.emailArriving) return;
     const c = this.identity;
     if (c && bytesEqual(c.sessionPk, m.sessionPk) && c.iatMs >= m.iatMs) return;
     this.identity = { sessionPk: Uint8Array.from(m.sessionPk), token: m.identityToken, iatMs: m.iatMs, expiresAtMs: m.expiresAtMs };
@@ -4314,12 +4361,17 @@ export class Vault {
     if (hit) return hit;
     // Right after a login the share may still be in the making (D79): the API needs it in 'session' mode.
     if (first.live) await this.persisted(first.live);
+    // D995: a sign-in that went ahead of its email match: the token waits for the address on its way (bounded; never
+    // rejects), so the first token after a sign-in carries the shared email exactly as it did after an awaited match.
+    if (first.live) await first.live.emailArriving;
     return this.o.locks.request(this.identityLockName, async () => {
       const t = this.identityTarget();
       if (!t) return none;
       const cached = await this.checkedCachedIdentity(t, maxAgeMs);
       if (cached === 'ended') return none;
       if (cached) return cached;
+      const held = t.live ?? t.dormant;
+      if (held) await this.takeRecordedEmail(held, t.sessionPk);
       return this.mintIdentity(t);
     });
   }

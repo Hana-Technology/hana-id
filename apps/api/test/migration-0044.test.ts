@@ -56,8 +56,8 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // The last migration: the API's deploy requires this file's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 1);
+  // 0045 (D995, sign-in step 4's switch) follows it; the API's deploy requires the last one's name (package.json `deploy`).
+  expect(at).toBe(migrations.length - 2);
   await applyD1Migrations(db, migrations.slice(0, at));
   await run("INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at, app_user_ids) VALUES ('st', 'org_a', 'test', 1, 1, 1, 0)");
   await run(
@@ -194,7 +194,8 @@ describe('migration 0044_revoked_shares', () => {
   it('the migrations applied again change nothing; its first statement a second time is refused', async () => {
     const [shares, recs] = [await rowsOf('vault_shares'), await records()];
     const names = (await db.prepare('SELECT name FROM d1_migrations ORDER BY id').all<{ name: string }>()).results.map((r) => r.name);
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    // Up to this file again: a later migration (0045, sign-in step 4's switch) is not this test's subject.
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect((await db.prepare('SELECT name FROM d1_migrations ORDER BY id').all<{ name: string }>()).results.map((r) => r.name)).toEqual(names);
     expect(await rowsOf('vault_shares')).toEqual(shares);
     expect(await records()).toEqual(recs);

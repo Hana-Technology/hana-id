@@ -25,7 +25,7 @@ const TYPES: Record<string, string> = {
 
 /** What Cloudflare's assets send for a file no rule names: asked for again on every load. */
 export const ASSET_CACHE_DEFAULT = 'public, max-age=0, must-revalidate';
-/** The assets root's rules file (D994, cut 8; packages/web scripts/build-auth-pages.ts writes the auth root's). */
+/** The assets root's rules file (D994, cut 8; packages/web scripts/build-auth-pages.ts writes the auth root's, build-vault.ts the vault root's). */
 const HEADERS_FILE = '_headers';
 
 /**

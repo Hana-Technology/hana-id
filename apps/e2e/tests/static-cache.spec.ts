@@ -1,11 +1,15 @@
 // D994 (cut 8), on the stack's auth and vault origins, served by apps/api's own page hosts over this checkout's build:
 // the content-hashed scripts, stylesheet and fonts of the sign-in pages may be kept by a browser for one hour (the
-// Tech Lead's choice, 2026-12-09; so the next page of a sign-in asks for none of them again), while every page, the
-// rules file and `vault.js` are still asked for on every load, so a deploy still reaches every browser at its next
-// page load. Each page names its stylesheet, module and chunks with an integrity value, and a browser refuses a copy
-// that isn't the build's. The callback page's preconnect hints raise no policy violation.
+// Tech Lead's choice, 2026-12-09; so the next page of a sign-in asks for none of them again), while every page and
+// the rules file are still asked for on every load, so a deploy still reaches every browser at its next page load.
+// Each page names its stylesheet, module and chunks with an integrity value, and a browser refuses a copy that isn't
+// the build's. The callback page's preconnect hints raise no policy violation.
+// The vault (D994's vault change, 2026-12-09): its one script is a content-hashed module too, kept for the same hour
+// and named by the vault page with an integrity value; the page and the pointer at `/vault.js` are never kept; a
+// changed copy of the module is refused in the three browsers and the vault does not start.
 import { type Page, test as base, expect } from '@playwright/test';
 import { AUTH_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
+import { newApp, openPartner } from './fixtures.ts';
 
 /** One hour, and nothing used past it without asking again (packages/web build-auth-pages.ts KEPT_CACHE). */
 const KEPT = 'public, max-age=3600, must-revalidate';
@@ -44,14 +48,92 @@ base('the sign-in pages are never kept; the hashed files they name are, with the
   for (const font of fonts) expect((await head(font)).headers.get('cache-control'), font).toBe(KEPT);
 });
 
-base('the rules file is never served, and `vault.js` (one name for every build) is asked for again on every load', async () => {
+base('the rules files are never served; the pointer at `/vault.js` is asked for again on every load and runs nothing', async () => {
   expect((await head(`${AUTH_ORIGIN}/_headers`)).status).toBe(404);
   expect((await head(`${VAULT_ORIGIN}/_headers`)).status).toBe(404);
-  const vault = await head(`${VAULT_ORIGIN}/vault.js`);
-  expect(vault.status).toBe(200);
-  expect(vault.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate');
-  // Its first line is still the build id the deploy check reads.
-  expect(vault.text.split('\n')[0]).toMatch(/^\/\* hana-build [0-9a-f]{12}(?:-dirty)? \*\/$/u);
+  const pointer = await head(`${VAULT_ORIGIN}/vault.js`);
+  expect(pointer.status).toBe(200);
+  expect(pointer.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate');
+  // Its first line is still the build id the deploy check reads; its second names the module. Two comments, no code.
+  const lines = pointer.text.split('\n');
+  expect(lines[0]).toMatch(/^\/\* hana-build [0-9a-f]{12}(?:-dirty)? \*\/$/u);
+  expect(lines[1]).toMatch(/^\/\* hana-vault-script \/assets\/vault-[A-Z2-7]{8}\.js sha384-[A-Za-z0-9+/]{64} \*\/$/u);
+  expect(lines.slice(2)).toEqual(['']);
+});
+
+/** The vault page's one script tag, as served for `pk`. */
+const vaultTag = async (pk: string): Promise<{ status: number; headers: Headers; html: string; src: string; integrity: string }> => {
+  const page = await head(`${VAULT_ORIGIN}/vault?pk=${pk}`);
+  const tags = [...page.text.matchAll(/<script type="module" src="([^"]+)"(?: integrity="([^"]+)")?><\/script>/gu)];
+  expect(tags).toHaveLength(1);
+  return { status: page.status, headers: page.headers, html: page.text, src: tags[0]![1]!, integrity: tags[0]![2] ?? '' };
+};
+
+base('the vault page is never kept and names one script: the build’s hashed module, by the pointer’s path and integrity value; the module is kept for the hour with the Worker’s headers', async () => {
+  const app = await newApp();
+  const page = await vaultTag(app.pk);
+  expect(page.status).toBe(200);
+  expect(page.headers.get('cache-control')).toBe('no-store');
+  // The page's policy is what it was: the module is same-origin, under `script-src 'self'`.
+  expect(page.headers.get('content-security-policy')).toContain("default-src 'none'; script-src 'self'; style-src 'self'");
+  expect(page.html.match(/<script /gu)).toHaveLength(2);
+  expect(page.html).not.toContain('src="/vault.js"');
+  expect(page.src).toMatch(/^\/assets\/vault-[A-Z2-7]{8}\.js$/u);
+  const pointer = (await head(`${VAULT_ORIGIN}/vault.js`)).text;
+  expect(pointer.split('\n')[1]).toBe(`/* hana-vault-script ${page.src} ${page.integrity} */`);
+  const res = await fetch(`${VAULT_ORIGIN}${page.src}`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  expect(res.status).toBe(200);
+  expect(res.headers.get('cache-control')).toBe(KEPT);
+  expect(res.headers.get('content-security-policy')).toContain("default-src 'none'");
+  expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(res.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+  expect(res.headers.get('set-cookie')).toBeNull();
+  // The value on the tag is the sha384 of exactly the bytes served.
+  expect(`sha384-${Buffer.from(await crypto.subtle.digest('SHA-384', bytes)).toString('base64')}`).toBe(page.integrity);
+  // The module starts with the build id, then the asset epoch.
+  expect(new TextDecoder().decode(bytes.subarray(0, 80)).split('\n').slice(0, 2)).toEqual([expect.stringMatching(/^\/\* hana-build [0-9a-f]{12}(?:-dirty)? \*\/$/u), expect.stringMatching(/^\/\* hana-assets \d+ \*\/$/u)]);
+  // An app the origin serves no page to gets no script tag at all, as before.
+  expect((await head(`${VAULT_ORIGIN}/vault?pk=pk_test_${'1'.repeat(24)}`)).text).not.toContain('<script');
+});
+
+base('the vault as built starts under its integrity value, and a second load of the vault takes the module from the browser’s own copy', async ({ context }) => {
+  // No request is intercepted in this context (interception switches a browser's cache off).
+  const app = await newApp();
+  const page = await context.newPage();
+  const vaultScript = async (): Promise<{ transferSize: number; duration: number }[]> => {
+    const frame = page.frames().find((f) => f.url().startsWith(`${VAULT_ORIGIN}/vault?`));
+    expect(frame, 'the vault frame').toBeTruthy();
+    return frame!.evaluate(() =>
+      (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+        .filter((e) => /^\/assets\/vault-[A-Z2-7]{8}\.js$/u.test(new URL(e.name).pathname))
+        .map((e) => ({ transferSize: e.transferSize, duration: e.duration })),
+    );
+  };
+  // `ok`: the vault ran and answered the SDK, so the module passed its integrity value.
+  expect(await openPartner(page, app)).toBe('ok');
+  const first = await vaultScript();
+  expect(first).toHaveLength(1);
+  expect(first[0]!.transferSize, 'the module came over the network the first time').toBeGreaterThan(0);
+  expect(await openPartner(page, app)).toBe('ok');
+  const second = await vaultScript();
+  expect(second).toHaveLength(1);
+  expect(second[0]!.transferSize, 'the module was not asked for again').toBe(0);
+});
+
+base('a changed vault module is refused: the vault does not start and the partner page gets vault_unavailable', async ({ page }) => {
+  const app = await newApp();
+  const { src } = await vaultTag(app.pk);
+  let served = 0;
+  await page.route(`${VAULT_ORIGIN}${src}`, async (route) => {
+    served += 1;
+    const res = await route.fetch();
+    await route.fulfill({ response: res, body: `${await res.text()}\n/* not the build's */\n` });
+  });
+  expect(await openPartner(page, app)).toBe('error');
+  expect(await page.evaluate(() => (window as unknown as { e2e: { readyError: string } }).e2e.readyError)).toBe('vault_unavailable');
+  // The changed file did reach the browser (each of the SDK's two frames asked for it): it was refused, not missing.
+  expect(served).toBeGreaterThan(0);
 });
 
 base('a window that has loaded a sign-in page takes the files it shares with the next page from the browser’s own copy', async ({ context }) => {

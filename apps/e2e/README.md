@@ -498,6 +498,18 @@ doesn't ask; after a user's cancel (`discard`) the sweep runs again with no allo
 A canary on each recorded channel proves the recorder (`test/surfaces.test.ts` unit-tests the scan).
 `HANA_SWEEP_DEBUG=1` prints every hit before the rule. The wrong-record spec scans the same way. These Node-stack
 routes are the test stack's own; the Worker has none of them.
+
+`tests/signin-no-email-wait.spec.ts` (D995, sign-in step 4; all three browsers, never retried): google-match is
+delayed by a fixed time (3 s, or 10 s where the test says something happened before it answered), never held. (1) A
+returning Google user (the wallet opened in a Google-only app of the scope, so no hint exists yet) signs in to an app
+with email login: the window closes and `login()` resolves with google-match unanswered, the request carried `link:
+false`, the timings have `standing`; then the issuer's directory has that app's row and an email sign-in of the same
+address is offered the Google wallet (the hint was written). (2) A first-ever user waits for the match (`link: true`,
+POST /v1/login only after its answer); their next sign-in does not; with `lateMatch: false` in the vault's GET
+/v1/app (patched in the page's route, as staff's switch sends it) it waits again. (3) Case A: a first-time Google
+user whose Gmail address has an email wallet is still joined to it. Which of google-match and POST /v1/login leaves
+first is not fixed for a sign-in that goes ahead (the match waits for the access token's slot), so the tests read
+"POST /v1/login before the match's answer", not an order of the two requests.
 `tests/instant-signin-timing.spec.ts` (the spec's "each run records the time from the token to the display",
 Chromium) makes a wallet's records the product's way (`writeAndConfirm`), then times three sign-ins: the partner
 page's `loginProgress` `token` to its `unconfirmedAddresses` event, on the page's own clock (`window.e2e.timeline`:
@@ -559,7 +571,8 @@ that every token on the mocked chain is openid only. D994's sign-in speed cuts: 
 `tests/callback-side-by-side.spec.ts` (slot 1's value for a token tokeninfo couldn't check is never asked for; never
 retried), `tests/signin-warm.spec.ts` (the vault frame's two warm-up requests leave while the Google page is open,
 under the vault page's real policy) and `tests/static-cache.spec.ts` (the content-hashed files are kept by a browser
-for one hour, the pages and `vault.js` are not; the stack's stand-in for the assets binding honours the build's
+for one hour, the vault's one module too, named by the vault page with an integrity value; the pages and the pointer
+at `/vault.js` are not; a changed vault module is refused in the three browsers; the stack's stand-in for the assets binding honours the build's
 `_headers` as Cloudflare does, `test/assets-headers.test.ts`; and the pages' integrity values: a module, a stylesheet
 or a chunk whose bytes the test changes for its own page is refused, the chunk in Chromium only, which the test
 records for Firefox and WebKit). The Google stub can cancel D273's interactive retry (an account's `retryCancelled`):

@@ -557,7 +557,7 @@ const watchdogDown: Playbook = {
     {
       title: 'Redeploy',
       who: 'the Tech Lead',
-      detail: "From `apps/watchdog`, logged in to the watchdog's account (never from CI); secrets again from the file if they were lost.",
+      detail: "From `apps/watchdog`, logged in to the watchdog's account (never from CI); secrets again from the file if they were lost. Secrets before the deploy: a run without them has no alert channels and no key, and a first run (a new D1) would record its state with its alerts lost. If the Worker itself is gone, the checked upload stops at `Worker … not found`: leave out its `secret list … &&` part (the upload then creates the Worker), then deploy.",
       commands: [c.watchdogGen, c.watchdogSecretBulk, c.watchdogDeploy],
     },
     {

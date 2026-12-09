@@ -28,7 +28,7 @@
 //
 // With `--d1` (the operator's wrangler login, logged in to the env's Cloudflare account; read-only):
 //   7. The env's switch as `instant-signin:status` reads it (`env_settings`) agrees with GET /v1/app.
-//   8. `wrangler d1 migrations list` for the API's D1: 0040 and 0041 are applied.
+//   8. `wrangler d1 migrations list` for the API's D1: 0040, 0041 and 0042 are applied.
 // Without `--d1` those two are not read (this check has no D1 access of its own), and it says so.
 //
 // It prints only public values: URLs, account ids, statuses, error codes and counts. Never the key list's keys, a
@@ -51,7 +51,7 @@ export const V5_STATE_VERSION = 5;
 /** A path no wallet can have: the contract's path form, a scope id the registry never issues (`#` and `-` included). */
 export const CANARY_PATH = 'journear-check-canary#google#instant-signin-check#0';
 /** The migrations that must be applied (apps/api/migrations). */
-export const REQUIRED_MIGRATIONS = ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql'] as const;
+export const REQUIRED_MIGRATIONS = ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql'] as const;
 /** What the smoke pages register their test apps with (apps/smoke/README.md): the default parent origin. */
 export const SMOKE_ORIGIN = 'http://localhost:5173';
 
@@ -347,14 +347,15 @@ export async function checkInstantSignin(
     if (pending === null) fail('d1: wrangler d1 migrations list printed something unexpected (is apps/api/wrangler.jsonc generated for this env, and wrangler logged in?)');
     else {
       const missing = REQUIRED_MIGRATIONS.filter((x) => pending.includes(x));
-      out.lines.push(`  d1   migrations ${REQUIRED_MIGRATIONS.map((x) => x.slice(0, 4)).join(' and ')}: ${missing.length === 0 ? 'applied' : `${missing.join(', ')} not applied`}`);
+      const nums = REQUIRED_MIGRATIONS.map((x) => x.slice(0, 4));
+      out.lines.push(`  d1   migrations ${nums.slice(0, -1).join(', ')} and ${nums.at(-1)}: ${missing.length === 0 ? 'applied' : `${missing.join(', ')} not applied`}`);
       for (const x of missing) fail(`d1: ${x} is not applied`);
       const others = pending.filter((x) => !(REQUIRED_MIGRATIONS as readonly string[]).includes(x));
       if (others.length) out.notes.push(`other migrations of this checkout not applied: ${others.join(', ')} (deploy-check ${m.name} --d1 lists them all)`);
     }
   }
   if (!deps.statusRows && !deps.pendingMigrations) {
-    out.notes.push(`not read without --d1: the switch's own row (instant-signin:status) and migrations 0040 and 0041 (this check has no D1 access of its own; --d1 uses your wrangler login, read only)`);
+    out.notes.push(`not read without --d1: the switch's own row (instant-signin:status) and migrations 0040, 0041 and 0042 (this check has no D1 access of its own; --d1 uses your wrangler login, read only)`);
   }
   return out;
 }
@@ -367,7 +368,7 @@ export const CHECK_INSTANT_SIGNIN_USAGE = `Usage: check-instant-signin.ts <env> 
   --key     an app's publishable key (public; a smoke app's pk_test_… key does: apps/smoke/README.md)
   --origin  one of that app's origins in force (default ${SMOKE_ORIGIN}, the smoke pages' own)
   --expect  what \`admin <env> instant-signin:status --remote\` says the env's switch is (default off)
-  --d1      also read the switch's row and the API D1's migrations 0040 and 0041 with wrangler (your login; read
+  --d1      also read the switch's row and the API D1's migrations 0040, 0041 and 0042 with wrangler (your login; read
             only). Needs apps/api/wrangler.jsonc generated for <env>.`;
 
 /** `--expect`'s value. */

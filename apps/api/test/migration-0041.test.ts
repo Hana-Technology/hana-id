@@ -37,8 +37,6 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // The last migration: the API's deploy requires this file's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 1);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();
   await db.batch(
@@ -130,7 +128,8 @@ describe('migration 0041_instant_signin_alerts', () => {
     await db.prepare("DELETE FROM wallet_fingerprints WHERE user_id LIKE 'hu_l1%' AND state IN ('pending')").run();
     const now = await schema();
     const kept = await rows();
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    // Up to this file again: a later migration (0042 adds a column to fingerprint_withdrawals) is not this test's subject.
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(now);
     expect(await rows()).toEqual(kept);
   });

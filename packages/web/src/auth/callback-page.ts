@@ -43,7 +43,7 @@
 // never logged, stored or shown, and dropped once encrypted (an access token is sent only to Google's tokeninfo, in a
 // POST body); relayKey and followKey are zeroed after use, or stored again (sessionStorage, 10 min) only for the next
 // leg.
-import { ApiError, type FrameSite, RELAY_CLAIM_NAME, RELAY_TIMINGS_MAX_KEYS, type RelayPayload, disallowedClaim, encryptRelayPayload, followSlot } from '@hana-id/core';
+import { ApiError, type FrameSite, RELAY_CLAIM_NAME, type RelayPayload, disallowedClaim, encryptRelayPayload, followSlot } from '@hana-id/core';
 import type { AuthApi } from './api.ts';
 import { BRAND } from '@hana-id/brand';
 import { type Dom, SIGN_IN_WINDOW, appWords, askerBox, dom, errorView, supportCode } from './dom.ts';
@@ -61,7 +61,7 @@ import {
   unverifiedClaims,
   unverifiedSub,
 } from './google.ts';
-import { type TakenLogin, storeLoginEntry, takeLogin, zeroTaken } from './login-storage.ts';
+import { type TakenLogin, fitRelayTimings, storeLoginEntry, takeLogin, withoutFirstLeg, zeroTaken } from './login-storage.ts';
 import { BTN, alert } from './ui.ts';
 import { type PageWindow, isFramed } from './page-window.ts';
 import { closeOrShare } from './share-handoff.ts';
@@ -170,23 +170,12 @@ export function callbackTimings(nav: CallbackNavigation | null, scriptStart: num
  * `firstLoad` from the navigation's start to this page's script (Google's redirect hops, the page's fetch, the script's
  * load; left out when the browser gives no navigation timing) and `firstPrep` from there to `storedAt`, just before the
  * next leg's entry is stored (tokeninfo and the write to slot 1). Two names only: with /login's and the callback's own
- * six they fill the relay's limit (RELAY_TIMINGS_MAX_KEYS), which a vault loaded before this build enforces as it is.
+ * six they fill the relay's limit (RELAY_TIMINGS_MAX_KEYS), which a vault loaded before this build enforces as it is
+ * (login-storage.ts `fitRelayTimings` keeps every relay value inside it).
  */
 export function firstLegTimings(nav: CallbackNavigation | null, scriptStart: number, storedAt: number): Record<string, number> {
   const measured = nav !== null && nav.responseEnd > 0 && nav.responseEnd >= nav.fetchStart;
   return { ...(measured ? { firstLoad: Math.max(0, scriptStart) } : {}), firstPrep: Math.max(0, storedAt - scriptStart) };
-}
-
-/**
- * The timings one relay value may carry: at most RELAY_TIMINGS_MAX_KEYS (a larger record would make the value one the
- * relay format refuses, and the sign-in would end on it). Over the limit, the first leg's two go first, then whatever
- * came last: a measurement is dropped, never the sign-in.
- */
-export function fitRelayTimings(timings: Record<string, number>): Record<string, number> {
-  const keys = Object.keys(timings);
-  if (keys.length <= RELAY_TIMINGS_MAX_KEYS) return timings;
-  const kept = keys.filter((k) => k !== 'firstLoad' && k !== 'firstPrep').slice(0, RELAY_TIMINGS_MAX_KEYS);
-  return Object.fromEntries(kept.map((k) => [k, timings[k] as number]));
 }
 
 export type CallbackOutcome =
@@ -330,7 +319,9 @@ function goBack(deps: CallbackRun, taken: TakenLogin, slot: string, loginHint: s
   if (!followKey || !clientId || !nonce || taken.task) return null;
   if (!readEmailContext(win.sessionStorage, slot, now())) return null;
   try {
-    storeLoginEntry(win.sessionStorage, slot, taken.relayKey, now(), taken.timings ?? undefined, {
+    // D994: the abandoned Google leg's two timings are not parked: the email step (or the next Google attempt, which
+    // measures its own) starts from /login's alone.
+    storeLoginEntry(win.sessionStorage, slot, taken.relayKey, now(), withoutFirstLeg(taken.timings), {
       followKey,
       clientId,
       nonce,

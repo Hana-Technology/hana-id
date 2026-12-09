@@ -7,9 +7,9 @@
 import { type RelayCiphertext, RELAY_TIMINGS_MAX_KEYS, decryptRelayPayload, followSlot, isRelayPayload, relayIdFor, toHex } from '@hana-id/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthApi } from '../../src/auth/api.ts';
-import { CALLBACK_MARKS, type CallbackMark, type CallbackPageDeps, firstLegTimings, fitRelayTimings, runCallbackPage } from '../../src/auth/callback-page.ts';
+import { CALLBACK_MARKS, type CallbackMark, type CallbackPageDeps, firstLegTimings, runCallbackPage } from '../../src/auth/callback-page.ts';
 import type { AccessTokenSub } from '../../src/auth/google.ts';
-import { LOGIN_ENTRY_PREFIX, storeLoginEntry } from '../../src/auth/login-storage.ts';
+import { LOGIN_ENTRY_PREFIX, fitRelayTimings, storeLoginEntry } from '../../src/auth/login-storage.ts';
 import { CLIENT_ID, FakeWindow, resetDom } from './helpers.ts';
 
 const NOW = 1_800_000_000_000;

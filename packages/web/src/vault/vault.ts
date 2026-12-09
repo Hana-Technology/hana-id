@@ -132,7 +132,7 @@ import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, p
 import { VaultError, apiErrorToVault, consentNotRecorded, disconnected, isConsentNotRecorded, notLoggedIn, toProtocolError, userRejected } from './errors.ts';
 import { Launcher, type LauncherHandle, type LauncherView } from './launcher.ts';
 import { EarlyPage, type EarlyObserver } from './early-signin.ts';
-import { EarlyWriter } from './early-write.ts';
+import { type EarlyWriteDeps, EarlyWriter } from './early-write.ts';
 import type { EarlyPagePort } from './early-addresses.ts';
 import { earlySwitches } from './early-wire.ts';
 import { EARLY_LOGIN_STAGES, type LoginContext, type LoginMode, type LoginRequest, type LoginStage, type LoginSuccess, PendingLink, PendingLogin, type PopupWatch, type RootPins, isOwnLoginPath, pathOwner, serverDetail } from './login.ts';
@@ -2360,7 +2360,7 @@ export class Vault {
       expiryTimer: null,
       idleTimer: null,
     };
-    s.earlyWriter = this.earlyWriterFor(s, success);
+    s.earlyWriter = this.earlyWriterFor(s, success, (chains) => pending.earlyWriting(chains));
     this.adopt(s);
     if (persistence === 'session') s.persist = this.startPersist(s, success, revoked);
     // The wallet directory (D310, D317): the active path's addresses, in the background, never awaited.
@@ -3541,7 +3541,7 @@ export class Vault {
    * D982 piece 4c: the record write of a full sign-in whose early part allowed one (early-write.ts), or null. Its sends
    * go only while this session is still the signed-in one.
    */
-  private earlyWriterFor(s: Session, success: LoginSuccess): EarlyWriter | null {
+  private earlyWriterFor(s: Session, success: LoginSuccess, writing: NonNullable<EarlyWriteDeps['writing']>): EarlyWriter | null {
     const plan = success.earlyWrite;
     const api = this.api;
     if (!plan || !api || plan.path !== s.path) return null;
@@ -3559,7 +3559,7 @@ export class Vault {
           sign: async (message) => new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, s.keyPair.privateKey, message)),
           now: () => this.clock.now(),
         },
-        { api, live: () => this.api === api && this.session === s, ...(this.o.earlyTrack ? { track: this.o.earlyTrack } : {}) },
+        { api, live: () => this.api === api && this.session === s, writing, ...(this.o.earlyTrack ? { track: this.o.earlyTrack } : {}) },
       );
     } catch {
       return null;

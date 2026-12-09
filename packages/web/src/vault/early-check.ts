@@ -20,8 +20,12 @@
 // still just counts as not passed. Never when the providers disagree or one has no entry (that is not the API's fault),
 // and never once the check is over (its salts are zeroed then).
 //
-// The time box: the whole check has EARLY_CHECK_TIMEOUT_MS (real time) and the lookup EARLY_LOOKUP_TIMEOUT_MS inside it
-// (the spec's "1 s, to tune", never retried); past either, no result. Reads are never retried here.
+// No display deadline (step 0 of the rethink, 2026-12-09; D982's dated line): the check's result is used whenever it
+// comes before the key (early-signin.ts decides that). The lookup is never cut short here: the caller owns it and ends
+// it only when it answers, the sign-in ends or EARLY_LOOKUP_TIMEOUT_MS passes; the check only waits for it. The whole
+// check has EARLY_CHECK_TIMEOUT_MS (real time) as an outer bound so nothing hangs; it is not a display deadline. A
+// provider read that fails (rejects: a network error, an error answer, the RPC's own time limit) is made once more
+// (`retryOnce`); a malformed answer is not a failed read and is never retried. A disagreement is never retried.
 //
 // SECURITY: nothing here logs anything. Salts are zeroed once hashed. The result's addresses are not verified by the
 // key: early-signin.ts wraps them so nothing in the vault can sign from, deposit to or record them.
@@ -31,10 +35,17 @@ import { type IndependentViews, type ViewRead, confirmPath } from '../path-check
 import { EARLY_DERIVATION_VERSION, type EarlyLookupAnswer, type EarlyRecordState, FINGERPRINTS_VIEW, type FingerprintsViewAnswer, fingerprintsViewArgs, parseFingerprintsView } from './early-wire.ts';
 import { type Timers, realTimers } from './runtime.ts';
 
-/** The whole early check's limit (the spec's "2.5 seconds, to tune after piece 0"); past it, this sign-in shows nothing early. */
-export const EARLY_CHECK_TIMEOUT_MS = 2_500;
-/** The lookup's own limit inside the check (the spec's "1 s, to tune"); never retried. */
-export const EARLY_LOOKUP_TIMEOUT_MS = 1_000;
+/**
+ * The whole early check's outer bound (real time). Not a display deadline (step 0, 2026-12-09: it was 2.5 s, and on
+ * sandbox-dev no early address was ever shown): a result is shown whenever it comes before the key, and the key comes
+ * well inside this. It only ends a check that would otherwise hang.
+ */
+export const EARLY_CHECK_TIMEOUT_MS = 15_000;
+/**
+ * The lookup's own limit, enforced by its owner (early-signin.ts aborts the request then), never by the check (step 0:
+ * it was 1 s, and the lookup on sandbox-dev is likely slower). Never retried.
+ */
+export const EARLY_LOOKUP_TIMEOUT_MS = 15_000;
 
 export interface VerifiedChain {
   chain: FingerprintChain;
@@ -83,8 +94,12 @@ export interface EarlyCheckInput {
   self: IdentityRef;
   /** The env's two providers, each read alone; null when there is no second one (the check then does nothing). */
   views: IndependentViews | null;
-  /** The signed lookup: its answer, null on any failure. Given EARLY_LOOKUP_TIMEOUT_MS's signal. */
-  lookup(signal: AbortSignal): Promise<EarlyLookupAnswer | null>;
+  /**
+   * The signed lookup: its answer, null on any failure. Owned by the caller (started once, bounded by
+   * EARLY_LOOKUP_TIMEOUT_MS there): the check only waits for it and never aborts it, so a check that gives up early
+   * (a provider down, a first-ever sign-in) leaves the lookup to answer for the confirm (early-signin.ts).
+   */
+  lookup(): Promise<EarlyLookupAnswer | null>;
   /** D263's pin for `self`: the root's identity key (hex), null for none, 'unknown' when it can't be read. */
   pinnedRoot(): Promise<string | null | 'unknown'>;
   /** Real-time timers for the time box (tests inject their own). */
@@ -101,7 +116,8 @@ const pathOf = (scopeId: string, who: IdentityRef): string => `${scopeId}#${who.
  * The two providers' reads, shared: one request per provider, method and arguments, whoever asks (the early check and
  * D980's early path reads, spec "The early check reuses reads already in flight"). Sharing a read, never a judgement:
  * each caller judges the answer by its own rules. Every promise is settled (no unhandled rejection when nobody awaits
- * it). Only for one sign-in: never kept across sign-ins.
+ * it). Only for one sign-in: never kept across sign-ins. A read that failed is forgotten once it has settled (askers
+ * already waiting share the failure; a later ask reads again), so a retry (`retryOnce`) is a real second request.
  */
 export function sharedViews(views: IndependentViews): IndependentViews {
   const share = (read: ViewRead): ViewRead => {
@@ -110,14 +126,27 @@ export function sharedViews(views: IndependentViews): IndependentViews {
       const key = `${method}|${JSON.stringify(args)}`;
       let p = memo.get(key);
       if (!p) {
-        p = Promise.resolve().then(() => read(method, args));
-        p.catch(() => undefined);
-        memo.set(key, p);
+        const made = Promise.resolve().then(() => read(method, args));
+        made.catch(() => {
+          if (memo.get(key) === made) memo.delete(key);
+        });
+        memo.set(key, made);
+        p = made;
       }
       return p;
     };
   };
   return { primary: share(views.primary), second: share(views.second) };
+}
+
+/**
+ * Each provider's read made once more if it fails (step 0: one failed read on sandbox-dev's providers cost the sign-in
+ * its early display, and before step 0 its confirm). On top of `sharedViews`, which forgets the failure, so the second
+ * try is a new request to the same provider (never the other one: each provider is still read alone).
+ */
+export function retryOnce(views: IndependentViews): IndependentViews {
+  const again = (read: ViewRead): ViewRead => (method, args) => Promise.resolve().then(() => read(method, args)).catch(() => read(method, args));
+  return { primary: again(views.primary), second: again(views.second) };
 }
 
 async function viewOf(read: ViewRead, path: string): Promise<FingerprintsViewAnswer | null> {
@@ -156,7 +185,8 @@ function within<T>(p: Promise<T>, ms: number, fallback: T, timers: Timers, signa
 }
 
 /**
- * The early check (see the header). Never rejects; resolves within EARLY_CHECK_TIMEOUT_MS. A late answer is dropped.
+ * The early check (see the header). Never rejects; resolves within EARLY_CHECK_TIMEOUT_MS. An answer after it is
+ * dropped (and its salts zeroed). The lookup is the caller's: the check never aborts it.
  */
 export function runEarlyCheck(i: EarlyCheckInput): Promise<EarlyCheckResult> {
   const timers = i.timers ?? realTimers;
@@ -167,20 +197,20 @@ export function runEarlyCheck(i: EarlyCheckInput): Promise<EarlyCheckResult> {
   // Every answer the lookup gives, whenever it comes: its salts are zeroed once the check is over, used or not.
   const answers: EarlyLookupAnswer[] = [];
   let over = false;
-  const lookup = (signal: AbortSignal): Promise<EarlyLookupAnswer | null> =>
+  const lookup = (): Promise<EarlyLookupAnswer | null> =>
     Promise.resolve()
-      .then(() => i.lookup(signal))
+      .then(() => i.lookup())
       .then((a) => {
         if (a) answers.push(a);
         if (over) zeroAll(answers);
         return a;
       });
-  // Shared within the check too, so confirmPath's reads of the identity are the ones the check already made.
-  const run = check({ ...i, lookup }, sharedViews(i.views), ctl.signal, timers);
+  // Shared within the check too, so confirmPath's reads of the identity are the ones the check already made; a failed
+  // read is made once more.
+  const run = check({ ...i, lookup }, retryOnce(sharedViews(i.views)), ctl.signal, timers);
   return within<EarlyCheckResult>(run, EARLY_CHECK_TIMEOUT_MS, { kind: 'none', why: 'timeout' }, timers, i.signal).finally(() => {
     over = true;
     zeroAll(answers);
-    // Whatever is still running for the check alone (the lookup) ends with it.
     ctl.abort();
     i.signal?.removeEventListener('abort', stop);
   });
@@ -193,17 +223,10 @@ function zeroAll(answers: EarlyLookupAnswer[]): void {
 async function check(i: EarlyCheckInput, views: IndependentViews, signal: AbortSignal, timers: Timers): Promise<EarlyCheckResult> {
   const { scopeId, self } = i;
   const ownPath = pathOf(scopeId, self);
-  // All at once: the lookup (its own limit), the identity on each provider, and the own path's entries on each (a
-  // guess right for most users; a member's are read once the path is known).
-  const lookupCtl = new AbortController();
-  signal.addEventListener('abort', () => lookupCtl.abort(), { once: true });
-  const lookup = within<EarlyLookupAnswer | null>(
-    Promise.resolve().then(() => i.lookup(lookupCtl.signal)),
-    EARLY_LOOKUP_TIMEOUT_MS,
-    null,
-    timers,
-    signal,
-  ).finally(() => lookupCtl.abort());
+  // All at once: the lookup (the caller's, with its own limit; waited for here, never aborted), the identity on each
+  // provider, and the own path's entries on each (a guess right for most users; a member's are read once the path is
+  // known).
+  const lookup = within<EarlyLookupAnswer | null>(Promise.resolve().then(() => i.lookup()), EARLY_LOOKUP_TIMEOUT_MS, null, timers, signal);
   const viaP = identityOn(views.primary, scopeId, self);
   const viaS = identityOn(views.second, scopeId, self);
   const ownViews = [viaOwn(views.primary, ownPath), viaOwn(views.second, ownPath)] as const;

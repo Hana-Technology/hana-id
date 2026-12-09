@@ -19,7 +19,8 @@
 // Never delays or fails the sign-in: it starts only once both the record's answer is in and the sign-in is done, runs
 // in the background with a time limit, at most once per sign-in (the API allows three relays per session key and six
 // requests a day), and drops every failure. It never confirms anything: the confirm comes only from a different, later
-// sign-in's early check (the API refuses the writer's own session too, its rule 2). Nothing here logs; salts are zeroed
+// sign-in (the API refuses the writer's own session too, its rule 2), and it tells its own sign-in's early part which
+// chains it writes before sending, so that sign-in never confirms them even if its lookup answers late. Nothing here logs; salts are zeroed
 // once used.
 import { FINGERPRINT_CHAINS, FINGERPRINT_GENERATION, type FingerprintChain, isCanonicalFingerprintAddress, walletFingerprint, walletFingerprintWriteMessage, walletWithdrawMessage } from '@hana-id/core/wallet-fingerprint';
 import type { Bytes } from '@hana-id/core';
@@ -56,6 +57,11 @@ export interface EarlyWriteDeps {
   timers?: Timers;
   /** Handed the background work as it starts (tests wait on it). */
   track?(work: Promise<unknown>): void;
+  /**
+   * Told the chains this write covers, before it is signed and sent (the sign-in's early part, early-signin.ts
+   * `writingChains`): that sign-in never confirms them. A hook that throws is ignored.
+   */
+  writing?(chains: readonly FingerprintChain[]): void;
 }
 
 /** What one write would send: the entries to write and the chains to report. Exported for tests. */
@@ -141,7 +147,14 @@ export class EarlyWriter {
     }
     const work = planEntries(rows, this.plan, this.s);
     const sends: Promise<unknown>[] = [];
-    if (work.entries.length > 0) sends.push(this.write(work.entries));
+    if (work.entries.length > 0) {
+      try {
+        this.deps.writing?.(work.entries.map((e) => e.chain));
+      } catch {
+        // Never touches the write.
+      }
+      sends.push(this.write(work.entries));
+    }
     for (const chain of work.withdraw) sends.push(this.withdraw(chain));
     await Promise.all(sends.map((p) => this.bounded(p)));
   }

@@ -2,17 +2,26 @@
 // showing anything", "When the key arrives", "A mismatch under B", "Only records a key has confirmed"). One instance per
 // full sign-in, driven by PendingLogin (login.ts) at three moments:
 //
-//   start     the ID token passed its local check: the early check (early-check.ts) starts beside the sign-in, with the
-//             signed lookup; nothing waits for it.
+//   start     the ID token passed its local check: the signed lookup is sent and the early check (early-check.ts)
+//             starts beside the sign-in; nothing waits for either. The lookup is this object's, not the check's: it runs
+//             until it answers, the sign-in ends (fails, is cancelled, the page goes) or EARLY_LOOKUP_TIMEOUT_MS passes,
+//             whatever the check does (step 0 of the rethink, 2026-12-09).
 //   atChain   the real sign-in reached its `chain` step: THE ONE RULE. The check's result is let through only if no link
 //             is attached, the identity is still the token's, and the sign-in's path equals the check's; otherwise it is
 //             dropped, silently. A result that arrives later is let through then, until the key arrives.
 //   settle    the key arrived and passed its pairing check: if the final path is the one let through (no move), each
-//             checked chain is compared with the key's own address: all equal → `confirmed`, and a confirm is sent for
-//             the chains whose record was only `on_chain` (a different, later sign-in confirming it: decision 11; never
-//             after an unlock, since only a full sign-in has this object); any different → `mismatch`: the chain's
-//             record is withdrawn, naming the key's address, this page runs no early check again, and this browser
-//             marks the chain.
+//             checked chain is compared with the key's own address: all equal → `confirmed`; any different →
+//             `mismatch`: the chain's record is withdrawn, naming the key's address, this page runs no early check
+//             again, and this browser marks the chain. A check that ends only after the key is compared then, the same
+//             way, as "nothing sent" (nothing of it was shown).
+//   confirm   decoupled from the display (step 0): once the key has arrived AND the lookup has answered, in either
+//             order, a confirm is sent for the lookup's `on_chain` records whose address equals the key's own (a
+//             different, later sign-in confirming them: decision 11; never after an unlock, since only a full sign-in
+//             has this object), provided the one rule held at `chain`, the path did not move, the lookup named that
+//             path, every record it served equals the key's address, this page has not stopped after a mismatch, the
+//             sign-in has not failed, and this sign-in's own record write doesn't cover the chain. Up to
+//             EARLY_CONFIRM_TRIES on a network or server failure; a refusal is final; a missed one is the next full
+//             sign-in's to send.
 //   done      the sign-in really finished (vault.ts, just before `loginProgress: done`): the held outcome is told.
 //   fail      the sign-in ended without being done: before the key, or after it (a failure in the vault's last steps).
 //
@@ -31,7 +40,7 @@
 //
 // SECURITY: no key, salt, token, path or address is logged or put in a mark; requests carry only what the API's routes
 // take (early-wire.ts). Address impact: none (nothing here is a derivation input).
-import { type Bytes, type IdentityRef, randomBytes, sha256, toHex, utf8 } from '@hana-id/core';
+import { ApiError, type Bytes, type IdentityRef, randomBytes, sha256, toHex, utf8 } from '@hana-id/core';
 import {
   EARLY_DISCARD_REASONS,
   FINGERPRINT_CHAINS,
@@ -45,7 +54,7 @@ import {
   walletWithdrawMessage,
 } from '@hana-id/core/wallet-fingerprint';
 import type { IndependentViews } from '../path-check.ts';
-import { type EarlyCheckResult, type VerifiedChain, runEarlyCheck } from './early-check.ts';
+import { EARLY_LOOKUP_TIMEOUT_MS, type EarlyCheckResult, type VerifiedChain, runEarlyCheck } from './early-check.ts';
 import { type EarlyLookupAnswer, type EarlyRecordState, isReportedAnswer, parseConfirmAnswer, parseLookupAnswer } from './early-wire.ts';
 import type { EarlyApi } from './api.ts';
 import { type Timers, realTimers } from './runtime.ts';
@@ -54,6 +63,10 @@ import { type Timers, realTimers } from './runtime.ts';
 export const EARLY_REPORT_WAIT_MS = 3_000;
 /** A background request's limit (a confirm, a withdrawal or a report nobody waits for). */
 export const EARLY_BACKGROUND_TIMEOUT_MS = 15_000;
+/** How many times a confirm is sent, at most, when it meets a network or server failure (the API allows 3 a day per session key). */
+export const EARLY_CONFIRM_TRIES = 3;
+/** The wait between two tries of a confirm (real time). */
+export const EARLY_CONFIRM_RETRY_MS = 2_000;
 /** How long a read of this browser's marks may take before the chain counts as marked (never shown). */
 export const EARLY_MARK_READ_MS = 1_000;
 
@@ -243,8 +256,25 @@ export interface EarlyWritePlan {
   readonly skip: readonly FingerprintChain[];
 }
 
-/** The marks this module sets, in order: for measuring when an early result could show (piece 8). */
-export const EARLY_MARKS = Object.freeze({ start: 'hana-early:start', checked: 'hana-early:checked', released: 'hana-early:released', settled: 'hana-early:settled' });
+/**
+ * The marks this module sets: for measuring when an early result could show (piece 8). `start` (the lookup is signed
+ * and sent, the check starts), `lookedUp` (the lookup's answer, or its failure, arrived: `start` → `lookedUp` is its
+ * round trip; not set when it was aborted), `checked` (the check ended, with or without a result), `released` (the one
+ * rule let a result through: the early display), `settled` (the key arrived). Since step 0 there is no display
+ * deadline, so `lookedUp` and `checked` may come after `settled`.
+ */
+export const EARLY_MARKS = Object.freeze({ start: 'hana-early:start', lookedUp: 'hana-early:looked-up', checked: 'hana-early:checked', released: 'hana-early:released', settled: 'hana-early:settled' });
+
+/** What the confirm needs of the lookup's answer: no salt (the check zeroes those). */
+interface LookedUp {
+  path: string;
+  entries: readonly { chain: FingerprintChain; address: string; state: EarlyRecordState }[];
+}
+
+/** A failure worth another try of the confirm: the network, the time limit, or the server (5xx). A 4xx or a 200 is final. */
+function retryable(e: unknown): boolean {
+  return !(e instanceof ApiError) || e.status >= 500;
+}
 
 const defaultMark = (name: string): void => {
   try {
@@ -307,6 +337,21 @@ export class EarlySignin {
   /** The path the one rule let through at `chain` (piece 4c's write), null when it didn't hold. */
   private writePath: string | null = null;
   private plan: EarlyWritePlan | null = null;
+  /** The lookup's answer for the confirm (no salt): undefined until it answers, null for a failure or "unknown". */
+  private looked: LookedUp | null | undefined = undefined;
+  /** The key's addresses, set at `settle` only when they may still be compared and confirmed (the one rule held, no move, no mismatch). */
+  private keyed: { path: string; addresses: Readonly<Record<FingerprintChain, string>> } | null = null;
+  /** The key arrived before the check ended (or before its result was let through): compare when the check ends. */
+  private compareLater = false;
+  /** The sign-in failed or its page went away before it was done: nothing more is sent but what `end` sends. */
+  private ended = false;
+  /** The sign-in was done (`done`): a later `end` is no failure of it and stops neither the lookup nor the confirm. */
+  private finished = false;
+  private confirmStarted = false;
+  /** Chains this sign-in's own record write covers (early-write.ts tells): never confirmed by it. */
+  private readonly writing = new Set<FingerprintChain>();
+  /** Ends the lookup's request: the sign-in ending, `end`, or EARLY_LOOKUP_TIMEOUT_MS. */
+  private readonly lookupCtl = new AbortController();
   private readonly ctx: Omit<FingerprintMessageContext, 'issuedAtMs'>;
   private readonly timers: Timers;
   /** Settles when the check has (tests). */
@@ -320,12 +365,14 @@ export class EarlySignin {
     this.ctx = { env: i.envName, signer: i.signer, appId: i.appId, scopeId: i.scopeId, sessionPublicKey: Uint8Array.from(i.session.publicKey) };
     this.mark(EARLY_MARKS.start);
     const session = { publicKey: Array.from(i.session.publicKey), expiresAtMs: i.session.expiresAtMs, salt: Array.from(i.session.salt), maxUses: i.session.maxUses };
+    // The lookup, only where the check runs (an env with its second provider: off means not one extra request).
+    const looking = i.views === null ? Promise.resolve(null) : this.startLookup(session);
     this.check = runEarlyCheck({
       scopeId: i.scopeId,
       signer: i.signer,
       self: i.self,
       views: i.views,
-      lookup: (signal) => this.lookup(session, signal),
+      lookup: () => looking,
       pinnedRoot: () => i.pinnedRoot(),
       timers: this.timers,
       signal: i.signal,
@@ -336,6 +383,7 @@ export class EarlySignin {
       .then((r) => {
         this.checked = r;
         this.mark(EARLY_MARKS.checked);
+        if (this.compareLater) this.compareUnshown(r);
         return r;
       });
     this.track(this.check);
@@ -361,10 +409,33 @@ export class EarlySignin {
     }
   }
 
+  /**
+   * The signed lookup, once per sign-in, owned here (not by the check): ended only by the sign-in's end (its signal,
+   * `end`) or EARLY_LOOKUP_TIMEOUT_MS, never for the display's sake. Its answer is kept without salts for the confirm.
+   */
+  private startLookup(session: { publicKey: number[]; expiresAtMs: number; salt: number[]; maxUses: number }): Promise<EarlyLookupAnswer | null> {
+    const signal = this.lookupCtl.signal;
+    const stop = () => this.lookupCtl.abort();
+    if (this.i.signal.aborted) stop();
+    else this.i.signal.addEventListener('abort', stop, { once: true });
+    const timer = this.timers.setTimeout(stop, EARLY_LOOKUP_TIMEOUT_MS);
+    const run = this.lookup(session, signal).then((a) => {
+      this.timers.clearTimeout(timer);
+      this.i.signal.removeEventListener('abort', stop);
+      if (!signal.aborted) this.mark(EARLY_MARKS.lookedUp);
+      this.looked = a && a.known ? { path: a.path, entries: Object.freeze(a.entries.map((e) => Object.freeze({ chain: e.chain, address: e.address, state: e.state }))) } : null;
+      this.maybeConfirm();
+      return a;
+    });
+    this.track(run);
+    return run;
+  }
+
   private async lookup(session: { publicKey: number[]; expiresAtMs: number; salt: number[]; maxUses: number }, signal: AbortSignal): Promise<EarlyLookupAnswer | null> {
     try {
       const issuedAtMs = Math.floor(this.i.now());
       const signature = await this.i.sign(walletLookupMessage({ ...this.ctx, issuedAtMs }, this.i.token));
+      if (signal.aborted) return null;
       const body = { jwt: this.i.token, sessionPublicKey: session.publicKey, expiresAtMs: session.expiresAtMs, salt: session.salt, keyIndex: 0 as const, maxUses: session.maxUses, issuedAtMs, signature: Array.from(signature) };
       return parseLookupAnswer(await this.deps.api.earlyLookup(body, signal));
     } catch {
@@ -434,6 +505,17 @@ export class EarlySignin {
     const released = this.gate.at === 'released';
     const outcome = this.decide(o);
     this.plan = this.planWrite(o, outcome);
+    // Step 0: what may still be compared or confirmed after this, whatever the display did. The one rule held at
+    // `chain` (no link, the token's identity), the key's path is that path (no move), and no mismatch was found now.
+    if (this.writePath !== null && !o.pathMoved && o.path === this.writePath && outcome.kind !== 'mismatch') {
+      this.keyed = { path: o.path, addresses: Object.freeze({ stellar: o.addresses.stellar, evm: o.addresses.evm, near: o.addresses.near }) };
+      // A check not yet over (or over but never let through) is compared with the key: now, or when it ends.
+      if (!released) {
+        if (this.checked === null) this.compareLater = true;
+        else this.compareUnshown(this.checked);
+      }
+    }
+    this.maybeConfirm();
     // Only a confirming outcome (`confirmed`, or a mismatch on chains the page never got: its page end `confirmed` or
     // none) waits for the sign-in to be done: its last steps can still fail, and may wait on the user (the email-sharing
     // step). A `void`, and anything the page must discard, is told now, never minutes late.
@@ -466,6 +548,7 @@ export class EarlySignin {
 
   /** The sign-in is really done (vault.ts, before `loginProgress: done`): the held outcome is told. Once. */
   done(): void {
+    this.finished = true;
     const phase = this.phase;
     if (phase.at === 'open') {
       // Done without a key compared (cannot happen: settle comes first): nothing to tell but the end.
@@ -494,9 +577,7 @@ export class EarlySignin {
     const canonical = (c: VerifiedChain) => isCanonicalFingerprintAddress(c.chain, o.addresses[c.chain]);
     const differs = check.chains.filter((c) => !canonical(c) || o.addresses[c.chain] !== c.address);
     if (differs.length === 0) {
-      // A different, later full sign-in confirms the records it found only `on_chain` (decision 11).
-      const toConfirm = check.chains.filter((c) => c.state === 'on_chain');
-      if (toConfirm.length > 0) this.background(() => this.confirm(toConfirm.map((c) => ({ chain: c.chain, address: o.addresses[c.chain] }))));
+      // The confirm of the records found only `on_chain` (decision 11) is `maybeConfirm`'s, from the lookup's answer.
       return { kind: 'confirmed', attempt: this.attempt, chains: Object.freeze(check.chains.map((c) => c.chain)), pageEnd: sent ? 'confirmed' : null };
     }
     // A mismatch: no early check again on this page, this browser's mark, and the withdrawal naming the key's own
@@ -538,8 +619,14 @@ export class EarlySignin {
   }
 
   private end(reason: string | null, now: boolean): void {
-    // A sign-in that failed (or whose page went away) writes nothing.
+    // A sign-in that failed (or whose page went away) writes nothing, confirms nothing more and compares nothing late.
     this.plan = null;
+    if (!this.finished) {
+      this.ended = true;
+      this.keyed = null;
+      this.compareLater = false;
+      this.lookupCtl.abort();
+    }
     if (this.phase.at === 'over') return;
     const released = this.gate.at === 'released';
     this.phase = { at: 'over' };
@@ -549,6 +636,89 @@ export class EarlySignin {
       else this.background(() => this.discarded(reason));
     }
     if (released) this.tell({ kind: 'void', attempt: this.attempt, pageEnd: sent ? 'discard' : null });
+  }
+
+  /**
+   * Step 0: the key's addresses against a check that ended after the key arrived (or whose result was never let
+   * through): nothing of it was shown, so a difference is a mismatch with "nothing sent" (decision 15): this page runs
+   * no early check again, this browser marks the chain, and the withdrawal names the key's own address, in the
+   * background. The sign-in is not touched (its outcome was told already). Equal: nothing to do here (the confirm is
+   * `maybeConfirm`'s). Never after a failure, a moved path or a link.
+   */
+  private compareUnshown(r: EarlyCheckResult): void {
+    this.compareLater = false;
+    const key = this.keyed;
+    if (this.ended || key === null || r.kind !== 'found' || r.path !== key.path) return;
+    const canonical = (c: VerifiedChain) => isCanonicalFingerprintAddress(c.chain, key.addresses[c.chain]);
+    const differs = r.chains.filter((c) => !canonical(c) || key.addresses[c.chain] !== c.address);
+    if (differs.length === 0) return;
+    this.keyed = null;
+    this.deps.page.stopped = true;
+    for (const c of differs) this.deps.page.mark(key.path, r.generation, c.chain);
+    const withdrawn = differs.filter(canonical);
+    if (withdrawn.length > 0) this.background(() => Promise.all(withdrawn.map((c) => this.withdraw(c.chain, key.addresses[c.chain], false))));
+  }
+
+  /**
+   * The early write (early-write.ts) tells which chains it is about to write, before it sends them: this sign-in never
+   * confirms those (the writer's own records; the API refuses the writer's session too, its rule 2). Never throws.
+   */
+  writingChains(chains: readonly FingerprintChain[]): void {
+    for (const c of chains) this.writing.add(c);
+  }
+
+  /**
+   * Step 0's confirm, decoupled from the display (see the header): sent once the key arrived and the lookup answered,
+   * in either order, at most once per sign-in, in the background with up to EARLY_CONFIRM_TRIES tries.
+   */
+  private maybeConfirm(): void {
+    const key = this.keyed;
+    const looked = this.looked;
+    if (this.confirmStarted || this.ended || key === null || !looked || looked.path !== key.path || this.deps.page.stopped) return;
+    // Every record the lookup served must be the key's own address (in canonical form): any other and nothing is
+    // confirmed by this sign-in (a wrong record is the withdrawal's business, never the confirm's).
+    if (!looked.entries.every((e) => isCanonicalFingerprintAddress(e.chain, key.addresses[e.chain]) && key.addresses[e.chain] === e.address)) return;
+    const targets = looked.entries.filter((e) => e.state === 'on_chain' && !this.writing.has(e.chain)).map((e) => ({ chain: e.chain, address: key.addresses[e.chain] }));
+    if (targets.length === 0) return;
+    this.confirmStarted = true;
+    const work = new Promise<void>((resolve) => {
+      this.deps.defer(() => resolve(this.confirmTries(targets)));
+    });
+    this.track(work);
+  }
+
+  private async confirmTries(addresses: { chain: FingerprintChain; address: string }[]): Promise<void> {
+    for (let n = 1; ; n++) {
+      // A try after a failure of the sign-in or a mismatch on this page is not made.
+      if (n > 1 && (this.ended || this.deps.page.stopped)) return;
+      // The writer may have started meanwhile: its chains are never confirmed by this sign-in.
+      const now = addresses.filter((a) => !this.writing.has(a.chain));
+      if (now.length === 0) return;
+      try {
+        await this.limited(this.confirm(now), EARLY_BACKGROUND_TIMEOUT_MS);
+        return;
+      } catch (e) {
+        if (!retryable(e) || n >= EARLY_CONFIRM_TRIES) return;
+      }
+      await new Promise<void>((resolve) => this.timers.setTimeout(resolve, EARLY_CONFIRM_RETRY_MS));
+    }
+  }
+
+  /** `p`, or a rejection after `ms` (real time). */
+  private limited<T>(p: Promise<T>, ms: number): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = this.timers.setTimeout(() => reject(new Error('timeout')), ms);
+      p.then(
+        (v) => {
+          this.timers.clearTimeout(timer);
+          resolve(v);
+        },
+        (e: unknown) => {
+          this.timers.clearTimeout(timer);
+          reject(e instanceof Error ? e : new Error('failed'));
+        },
+      );
+    });
   }
 
   private tell(outcome: EarlyOutcome): void {

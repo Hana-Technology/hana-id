@@ -1,6 +1,6 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-09 (branch `feat/instant-signin-window-leaves`, not merged, not deployed: the D990 section, the window leaving at the chain step and the card's lines; dated notes in "What the sign-in window shows meanwhile" and "Off switches"); 2026-12-09 (branch `fix/instant-signin-confirm-real-network`, not merged, not deployed: step 0: the early check's limits, the confirm's trigger and what it means, a late check compared); 2026-12-09 (branch `fix/instant-signin-review-api`: the status line only, pointing to the current-state docs and the generation raise's runbook); 2026-12-09 (branch `test/instant-signin-e2e-gaps`: the status line, piece 7's tests); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: the status line's alert wording); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: the status line, piece 6 built on the API side, the contract counter left for later); 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
+Last verified: 2026-12-09 (branch `feat/instant-signin-window-leaves`, after PR 271's review: the D990 section's `leave` settling and the off-switch options); 2026-12-09 (branch `feat/instant-signin-window-leaves`, not merged, not deployed: the D990 section, the window leaving at the chain step and the card's lines; dated notes in "What the sign-in window shows meanwhile" and "Off switches"); 2026-12-09 (branch `fix/instant-signin-confirm-real-network`, not merged, not deployed: step 0: the early check's limits, the confirm's trigger and what it means, a late check compared); 2026-12-09 (branch `fix/instant-signin-review-api`: the status line only, pointing to the current-state docs and the generation raise's runbook); 2026-12-09 (branch `test/instant-signin-e2e-gaps`: the status line, piece 7's tests); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: the status line's alert wording); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: the status line, piece 6 built on the API side, the contract counter left for later); 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
 4 row: piece 4a, the vault's early check with no display, built); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
@@ -432,7 +432,10 @@ every supported chain; shortened and not copyable for now. What it changes in th
 - **The window's lifetime.** At the chain step, with no link attached, no `at_login` email sheet and a follow-up
   channel, the vault sends the window a `leave` notice carrying the wallet's banners (no actions). The window closes
   itself unless a banner is worth showing; then it stays and everything below about the window holds as written.
-  After `leave`, closing the window no longer cancels the sign-in. Before the chain step nothing changes.
+  After `leave`, closing the window no longer cancels the sign-in. Before the chain step nothing changes. (After PR
+  271's review: `leave` is written only when the banners read answered within 1.5 s and the sign-in is still going
+  without its key; otherwise the slot gets `early_discard` and the window stays to the last word or the stop. A
+  failure once `leave` was written shows in the card even before the window says it left.)
 - **Where the shortened lines are drawn.** When the window has left, the lines this spec gives the window
   ([What each surface shows](#what-each-surface-shows-and-when), decision 2) are drawn instead in Journear's card,
   the vault frame's 320×72 button in the partner's page, under the same one rule, from the same result, only between
@@ -448,9 +451,10 @@ every supported chain; shortened and not copyable for now. What it changes in th
 - **Unchanged:** the one rule, the two-provider check, the records (only those a later sign-in confirmed), the
   stages (`wallet_found`, `wallet_new` still come from the early check), the page's three layers, the mismatch
   handling, step 0's confirm. No contract, API or SDK change. Address impact: none.
-- **Not built (needs a migration):** a staff switch per environment for the early close alone. The environment
-  switch of decision 17 still stops the card's lines (the lookup answers `{known: false}`); the window's early close
-  can only be undone by a deploy for now (D990 says what a switch would take).
+- **No off switch in this release:** the environment switch of decision 17 still stops the card's lines (the lookup
+  answers `{known: false}`); the window's early close can only be undone by a deploy for now. The options for one
+  (its own switch with a migration, tying it to decision 17's switch, or a deploy-time setting) are in
+  `operations.md` "The sign-in window closes early".
 
 ## How to read the claims
 

@@ -156,11 +156,12 @@ test('the stop after a wallet check', async ({ page }) => {
   await save(page, '08', 'stop-wallet-check');
 });
 
-test('D990: the window that can’t close itself after the vault let it go: “Signed in”, “You can close this window…”', async ({ page }) => {
+test('D990: the window that can’t close itself after the vault let it go: “Almost done”, “You can close this window…”', async ({ page }) => {
   const l = await openFollowing(page);
   await vaultSays(l, 2, { t: 'leave', banners: [] });
   // A window the page opened itself (page.goto, not window.open) is one a browser won't let close: the words stay.
   await expect(page.locator('#signin-left')).toBeVisible();
+  await expect(page.locator('#signin-left h1')).toHaveText('Almost done');
   await expect(page.locator('#signin-left')).toContainText('You can close this window. Your wallet is loading in the app.');
-  await save(page, '09', 'leave-cant-close');
+  await save(page, '09', 'leave-cant-close-v2');
 });

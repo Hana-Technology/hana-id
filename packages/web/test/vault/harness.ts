@@ -300,7 +300,7 @@ export class FakeBackend {
   readonly jwksFetches: number[] = [];
   readonly rpcCalls: { method: string; params: Record<string, unknown>; endpoint: string }[] = [];
   /** Called for every RPC call before it is answered: a promise returned holds the answer (a rejection fails it). */
-  rpcGate: ((body: { method: string; params: Record<string, unknown> }) => Promise<void> | undefined) | null = null;
+  rpcGate: ((body: { method: string; params: Record<string, unknown> }) => Promise<unknown> | undefined) | null = null;
   readonly overrides = new Map<string, Handler>();
   /** The on-chain registry the RPC answers views from: `get_scope` by id, `scope_for_client` by `<provider>|<aud>`. */
   readonly scopes = new Map<string, { id: string; allow_shared: boolean }>([[SCOPE, { id: SCOPE, allow_shared: true }]]);

@@ -847,14 +847,16 @@ button.addEventListener('click', async () => {
   - **Draw your loading state at `loginProgress: chain`** (and on `wallet_found` or `wallet_new` with SDK 0.6.0,
     when your environment sends them): your signed-in screen with a loading wallet, not the sign-in buttons.
   - **`login()` can still reject after the window is gone** (a network failure, `wallet_check_failed`). The card then
-    says "Sign-in didn’t finish. Tap to try again." (a tap opens a new sign-in window; its result reaches your page as
-    `accountsChanged` and `statusChanged`, not through the `login()` that rejected), or "Sign-in stopped" with a "Sign
-    in again" button. Show your sign-in buttons again.
+    says "Sign-in didn’t finish. Tap to try again." (the `launcher` event's label is "Try signing in again"; a tap
+    opens a new sign-in window; its result reaches your page as `accountsChanged` and `statusChanged`, not through
+    the `login()` that rejected), or "Sign-in stopped" with a "Sign in again" button. The card goes after 30
+    seconds, at a sign-out, or when a sign-in succeeds: `login()`'s rejection is your lasting signal. Show your
+    sign-in buttons again.
   - **Don't load a new page until `login()` resolves.** Leaving the page in those seconds loses the sign-in (no money
     is involved; the user signs in again).
   - **Don't cover the card** ([section 5](#5-your-page-origins-csp-popups)): it is where the user sees the wallet
     loading and, rarely, that the sign-in stopped.
-  - If a browser won't let the window close itself, it says "Signed in. You can close this window. Your wallet is
+  - If a browser won't let the window close itself, it says "Almost done. You can close this window. Your wallet is
     loading in the app."
 - <a id="a-sign-in-outside-a-click"></a>**A sign-in outside a click.** `login()` (and `eth_requestAccounts`, the Stellar
   Wallets Kit module's `getAddress()`, `linkAccount()`) called outside the user's click never opens the window, even
@@ -1123,9 +1125,11 @@ The vault's button (sign-in fallback, "Review in Journear Passport", export) is 
 of the viewport, dark in both colour schemes. Don't cover it: whenever the popup couldn't open in the click (and for every export), users can't
 continue without it. Once deployed, it is also Journear's card while a sign-in finishes after its window
 closed: "Loading your wallet…" (and, in the frame only, the wallet's shortened addresses), "Still loading your wallet.
-This is taking longer than usual." after 20 seconds, "Your wallet is ready" (all `clickable: false`), and, if the
-sign-in fails then, "Sign-in didn’t finish. Tap to try again." or "Sign-in stopped" (`clickable: true`). The `launcher`
-event's `label` carries only those fixed words, never an address. The `launcher` event tells you when it
+This is taking longer than usual." after 20 seconds, "Your wallet is ready" (all `clickable: false`; a button that
+needs a click, such as "Review in Journear Passport" for a signature you ask for right after `login()` resolves, shows
+over them at once), and, if the sign-in fails then, "Try signing in again" (the frame says "Sign-in didn’t finish. Tap
+to try again.") or "Sign-in stopped" (`clickable: true`). The `launcher` event's `label` carries only those fixed
+words, never an address. The `launcher` event tells you when it
 shows, if you want to point at it: prompt the user to click only when `visible && clickable`. The same frame also
 shows short notices that need no click ("Signed by Journear Passport under {label}" for about 3 seconds after each auto-signed
 request, section 9): those arrive with `clickable: false`. `clickable` is in SDK 0.3.1 or later; with 0.3.0 or

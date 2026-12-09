@@ -69,6 +69,10 @@ test.describe('never retried (D985)', () => {
     await undelay();
     await expect(card(page)).toHaveAttribute('data-card', 'failed', { timeout: 15_000 });
     await expect(card(page)).toHaveText('Sign-in didn’t finish. Tap to try again.');
+    // The page is told the shorter fixed words (partner pages mirror the label); the frame keeps the whole sentence.
+    const told = await page.evaluate(() => JSON.stringify((window as any).e2e.events));
+    expect(told).toContain('Try signing in again');
+    expect(told).not.toContain('Tap to try again');
     // No window without a click, however long the card waits.
     await page.waitForTimeout(2_000);
     expect(windows).toBe(1);

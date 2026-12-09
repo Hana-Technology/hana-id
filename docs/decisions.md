@@ -31506,4 +31506,24 @@ From `next` @ `2833caf6`; docs only, not merged.
   label; (4) no environment switch (above).
 - **Residual risks** (`security.md`): a partner's page can cover the card; leaving the page in the loading seconds
   loses the sign-in; closing the window after the notice no longer cancels.
+- 2026-12-09, **after PR 271's review** (no security blocker; ready after changes), **decided while building**, for
+  the Tech Lead's review in the PR:
+  - The `leave` slot is settled once. `leave` is written only when the wallet's banners read answered within 1.5 s
+    and the sign-in is still going without its key. A failed or slower read, a failure, a cancel, a newer sign-in or
+    the key arriving first fills the slot with `early_discard`, and the window stays as before D990 (a failure fills
+    it before the stop, so the window shows the stop at once). The window is let go when `leave` is written, not when
+    the slot is reserved; a close the watch saw before that (after the token) counts as the window having left then.
+  - A failure once `leave` was written shows the failure card even before the window says it left.
+  - "Your wallet is ready" is the card's status with its own 3 s timer (below intents), so an approval's "Review in …"
+    asked right after `login()` resolves shows and takes taps at once.
+  - The failure card goes after 30 s, at a sign-out and when a session starts; the page is told "Try signing in
+    again" (the frame keeps "Sign-in didn’t finish. Tap to try again.").
+  - With address lines, the slow card keeps them under "This is taking longer than usual."; three lines fit 72 px.
+  - A polite live status in the vault document says the card's heading (never a line).
+  - The window that can't close itself says "Almost done" instead of "Signed in" (pending the Tech Lead's ok).
+  - The off switch is not tied to the instant sign-in switch (that would make the early close not the default); the
+    real options are in `operations.md`. "An off switch needs a migration" was true only of a new `env_settings`
+    name. For this release the sign-in pages are deployed before the vault.
+  - Accepted disclosure: the card's first show after `chain` (or its absence) tells the page one bit before
+    completion: whether the window stayed (pending or recent links, an undismissed member in this browser).
 - Address impact: **none.** Nothing here changes a path, a key, the derivation or a contract's code.

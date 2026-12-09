@@ -29,16 +29,41 @@ import {
 
 test('one click on the partner button plus the chooser logs in', async ({ page, google, requests }) => {
   const app = await newApp();
-  const reads: string[] = [];
+  // Every NEAR view read, with its time from the click (printed on a failure: a run with more reads than below can be
+  // read back in order).
+  const reads: { m: string; at: number }[] = [];
+  let t0 = Date.now();
   page.context().on('request', (r) => {
-    if (r.method() === 'POST' && r.url().startsWith(NEAR_RPC)) reads.push(String((r.postDataJSON() as { params?: { method_name?: unknown } } | null)?.params?.method_name));
+    if (r.method() === 'POST' && r.url().startsWith(NEAR_RPC)) reads.push({ m: String((r.postDataJSON() as { params?: { method_name?: unknown } } | null)?.params?.method_name), at: Date.now() - t0 });
   });
+  const names = () => reads.map((r) => r.m);
+  // Instant sign-in's switch is the stack's, for every app: a spec running beside this one may have it on (the
+  // `instant-signin-*` specs turn it on and off). The vault's GET /v1/app says which this sign-in ran with.
+  let instant: boolean | null = null;
+  page.on('response', (r) => {
+    if (r.request().method() !== 'GET' || !r.url().startsWith(`${API_URL}/v1/app`)) return;
+    void r.json().then(
+      (b: { instantSignin?: unknown }) => void (instant = b.instantSignin === true),
+      () => undefined,
+    );
+  });
+  const log = () => JSON.stringify({ instant, reads });
   expect(await openPartner(page, app)).toBe('ok');
   expect(await status(page)).toBe('logged_out');
 
+  // D990: the window leaves at the chain step. POST /v1/login answers only once it has closed, as a real sign-in's
+  // seconds of key derivation would: one path, so the reads are exact.
+  let windowClosed!: () => void;
+  const closed = new Promise<void>((r) => (windowClosed = r));
+  await page.route(LOGIN_ENDPOINT, async (route) => {
+    await closed;
+    await route.continue();
+  });
   const popupP = page.waitForEvent('popup');
+  t0 = Date.now();
   await clickAction(page, 'login', 'login');
   const popup = await popupP;
+  popup.on('close', () => windowClosed());
   await chooseAccount(popup);
   const addresses = await okValue<{ stellar: string; evm: string }>(page, 'login');
 
@@ -58,15 +83,17 @@ test('one click on the partner button plus the chooser logs in', async ({ page, 
   expect(requests.count(`${API_URL}/v1/derive`)).toBe(0);
   // A clean shared-mode login reads NEAR this way: the vault's registry check of its scope (Q7: get_scope) and of the
   // shared client (D117: get_config), in parallel; the path through `get_identity` (batch 7); the wallet's sign-in
-  // methods (`get_account`) for the window's `leave` notice (D990, right after the path), after the login for
-  // `linkChanged`, and (D865) for the popup's last word only when the sign-in ended before the window had left (the
-  // local stack's login is that fast; a real one isn't). Re-syncs are only for failures.
-  await expect.poll(() => reads.filter((m) => m === 'get_account').length).toBeGreaterThanOrEqual(2);
+  // methods (`get_account`) twice: for the window's `leave` notice (D990, right after the path) and after the login
+  // for `linkChanged`. The window had left, so no last word reads them again (D865). Re-syncs are only for failures.
+  // With the switch on, the early check adds its own two reads: the identity on the second provider and the wallet's
+  // fingerprint records (D980, D982); nothing else changes.
+  await expect.poll(() => names().filter((m) => m === 'get_account').length, { message: log() }).toBe(2);
   await page.waitForTimeout(500);
-  expect(reads.filter((m) => m !== 'get_account').sort(), JSON.stringify(reads)).toEqual(['get_config', 'get_identity', 'get_scope']);
-  expect(reads.filter((m) => m === 'get_account').length, JSON.stringify(reads)).toBeGreaterThanOrEqual(2);
-  expect(reads.filter((m) => m === 'get_account').length, JSON.stringify(reads)).toBeLessThanOrEqual(3);
-  expect(requests.count(NEAR_RPC)).toBe(reads.length);
+  expect(instant, log()).not.toBeNull();
+  const early = instant ? ['get_identity', 'get_wallet_fingerprints'] : [];
+  expect(names().filter((m) => m !== 'get_account').sort(), log()).toEqual(['get_config', 'get_identity', 'get_scope', ...early].sort());
+  expect(names().filter((m) => m === 'get_account').length, log()).toBe(2);
+  expect(requests.count(NEAR_RPC), log()).toBe(reads.length);
 });
 
 test('D381: a session key WebCrypto refuses once (WebKit Linux’s Ed25519 OperationError) is asked for again: the popup stays and signs in', async ({ page }) => {

@@ -416,6 +416,22 @@ const vaultKekLeaked: Playbook = {
  * Review item 7: what a compromise means for instant sign-in (D982), the same step in each compromise playbook. `why`
  * says what this compromise could have done to the records.
  */
+/**
+ * D994: a browser may keep the sign-in pages' content-named scripts, stylesheet and fonts for one hour
+ * (`packages/web/scripts/build-auth-pages.ts` KEPT_SECONDS), so a clean redeploy reaches every browser only an hour
+ * later. The same step in each playbook where the pages may have been served by someone else.
+ */
+const waitOutKeptPageFiles = {
+  title: 'Count one hour from the clean redeploy before treating browsers as clean',
+  who: 'the Tech Lead' as const,
+  detail:
+    'After ANY deploy of the sign-in pages you are not sure of (a deploy nobody made, a build from an unreviewed commit, files edited by hand): browsers keep those pages’ scripts, stylesheet and fonts for up to one hour, under names that stay the same when the same source is built again. ' +
+    'So a browser that loaded a wrong file may go on using it for up to one hour after the clean redeploy. Write down the time of the clean redeploy, keep the pause on until one hour after it, and count sign-ins in that hour as inside the window when telling partners. ' +
+    'Nothing to run and no switch shortens it; there is no setting to raise it either (the hour is `KEPT_SECONDS` in `packages/web/scripts/build-auth-pages.ts`, D994). The clean pages name each script and the stylesheet with a checksum, so a browser holding a wrong copy shows an empty sign-in page instead of running it (in Firefox and Safari this does not reach every script: docs/security.md "Sign-in speed in the browser"); that clears by itself within the hour. ' +
+    'The check line prints `public, max-age=3600, must-revalidate`; `vault.js` and the pages themselves are never kept.',
+  commands: ["curl -sI https://<auth origin>/assets/<a script named in /login's HTML> | grep -i cache-control"],
+};
+
 const instantSigninAfterCompromise = (why: string) => ({
   title: 'Instant sign-in: switch it off, wait out the sessions, then clean the records',
   who: 'the Tech Lead' as const,
@@ -458,7 +474,7 @@ const apiCompromised: Playbook = {
     {
       title: 'Pause if keys may be stolen right now',
       who: 'council (2 of 3)',
-      detail: 'A malicious vault or auth bundle is live: pausing stops new logins and derivation everywhere (a DoS, but it ends new key extraction through logins). Unpause after the clean redeploy (contract-paused).',
+      detail: 'A malicious vault or auth bundle is live: pausing stops new logins and derivation everywhere (a DoS, but it ends new key extraction through logins). Unpause after the clean redeploy and the hour that follows it (the step after the redeploy; contract-paused).',
       commands: [c.ownerCall('pause')],
     },
     {
@@ -467,6 +483,7 @@ const apiCompromised: Playbook = {
       detail: 'From a reviewed commit: the API, then a fresh page build and both page Workers.',
       commands: [c.apiGen, c.apiDeploy, c.webBuild, c.pagesDeploy],
     },
+    waitOutKeptPageFiles,
     {
       title: 'Rotate every API secret',
       who: 'the Tech Lead',
@@ -489,7 +506,7 @@ const apiCompromised: Playbook = {
   ],
   verify: ['Deployed versions match the reviewed commit; `GET /v1/health` answers for the env.', '`admin <env> governance:status`: no findings; the watchdog quiet.', 'Every app\'s origins and settings checked.'],
   followUps: ['Post-mortem; any rule change goes in `docs/decisions.md`. Bounding the page-serving trust root is an open issue (`docs/security.md`).'],
-  refs: ['docs/security.md#what-a-compromise-gives', 'docs/governance-spec.md#what-each-party-can-do-after-this-batch', 'D83'],
+  refs: ['docs/security.md#what-a-compromise-gives', 'docs/governance-spec.md#what-each-party-can-do-after-this-batch', 'D83', 'D994'],
   related: ['updater-key-stolen', 'relayer-key-stolen', 'vault-kek-leaked', 'hana-origin-compromised', 'contract-paused', 'user-key-leaked'],
 };
 
@@ -514,15 +531,16 @@ const originCompromised: Playbook = {
       commands: [c.ownerCall('pause'), c.revokeAllShares],
     },
     { title: 'Redeploy the page Workers', who: 'the Tech Lead', detail: 'Once the origins are back.', commands: [c.webBuild, c.pagesDeploy] },
+    waitOutKeptPageFiles,
     instantSigninAfterCompromise(
       'A hijacked vault page holds each signed-in person’s session key: it could withdraw their records, write wrong entries on chain for wallets that had none yet, and show anything early.',
     ),
-    { title: 'Unpause', who: 'council (2 of 3)', detail: 'After the pages are verified (contract-paused).', commands: [c.ownerCall('unpause')] },
-    { title: 'Tell partners', who: 'the Tech Lead', detail: 'The window; affected users move funds (user-key-leaked).' },
+    { title: 'Unpause', who: 'council (2 of 3)', detail: 'After the pages are verified and one hour has passed since the clean redeploy (contract-paused).', commands: [c.ownerCall('unpause')] },
+    { title: 'Tell partners', who: 'the Tech Lead', detail: 'The window, which ends one hour after the clean redeploy; affected users move funds (user-key-leaked).' },
   ],
   verify: ['Both origins serve the current build with their CSP; a smoke login works.'],
   followUps: ['Changing an origin breaks every own-client partner\'s Google redirect registration (not addresses).'],
-  refs: ['docs/security.md#what-a-compromise-gives', 'D38', 'D66'],
+  refs: ['docs/security.md#what-a-compromise-gives', 'D38', 'D66', 'D994'],
   related: ['api-or-cloudflare-compromised', 'user-key-leaked', 'contract-paused'],
 };
 

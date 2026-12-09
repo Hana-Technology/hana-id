@@ -1,12 +1,14 @@
 // D994 (cut 8), on the stack's auth and vault origins, served by apps/api's own page hosts over this checkout's build:
-// the content-hashed scripts, stylesheet and fonts of the sign-in pages may be kept by a browser for a year (so a
-// later window asks for none of them again), while every page, the rules file and `vault.js` are still asked for on
-// every load, so a deploy still reaches every browser at its next page load. The callback page's preconnect hints
-// raise no policy violation.
-import { test as base, expect } from '@playwright/test';
+// the content-hashed scripts, stylesheet and fonts of the sign-in pages may be kept by a browser for one hour (the
+// Tech Lead's choice, 2026-12-09; so the next page of a sign-in asks for none of them again), while every page, the
+// rules file and `vault.js` are still asked for on every load, so a deploy still reaches every browser at its next
+// page load. Each page names its stylesheet, module and chunks with an integrity value, and a browser refuses a copy
+// that isn't the build's. The callback page's preconnect hints raise no policy violation.
+import { type Page, test as base, expect } from '@playwright/test';
 import { AUTH_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 
-const IMMUTABLE = 'public, max-age=31536000, immutable';
+/** One hour, and nothing used past it without asking again (packages/web build-auth-pages.ts KEPT_CACHE). */
+const KEPT = 'public, max-age=3600, must-revalidate';
 const head = async (url: string): Promise<{ status: number; headers: Headers; text: string }> => {
   const res = await fetch(url, { redirect: 'manual' });
   return { status: res.status, headers: res.headers, text: await res.text() };
@@ -28,7 +30,7 @@ base('the sign-in pages are never kept; the hashed files they name are, with the
     expect(file, file).toMatch(/^\/assets\/(?:chunks\/)?[a-z-]+-[A-Z2-7]{8}\.(?:js|css)$/u);
     const res = await head(`${AUTH_ORIGIN}${file}`);
     expect(res.status, file).toBe(200);
-    expect(res.headers.get('cache-control'), file).toBe(IMMUTABLE);
+    expect(res.headers.get('cache-control'), file).toBe(KEPT);
     // What apps/api's host adds to every static file is unchanged.
     expect(res.headers.get('content-security-policy'), file).toContain("default-src 'none'");
     expect(res.headers.get('x-content-type-options'), file).toBe('nosniff');
@@ -39,7 +41,7 @@ base('the sign-in pages are never kept; the hashed files they name are, with the
   const sheet = [...kept].find((f) => f.endsWith('.css'))!;
   const fonts = [...(await head(`${AUTH_ORIGIN}${sheet}`)).text.matchAll(/url\(["']?(\.\/files\/[^"')]+\.woff2)["']?\)/gu)].map((m) => new URL(m[1]!, `${AUTH_ORIGIN}${sheet}`).href);
   expect(fonts.length).toBeGreaterThan(0);
-  for (const font of fonts) expect((await head(font)).headers.get('cache-control'), font).toBe(IMMUTABLE);
+  for (const font of fonts) expect((await head(font)).headers.get('cache-control'), font).toBe(KEPT);
 });
 
 base('the rules file is never served, and `vault.js` (one name for every build) is asked for again on every load', async () => {
@@ -103,4 +105,66 @@ base('the callback page’s preconnect hints raise no policy violation', async (
   }
   expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
   expect(problems).toEqual([]);
+});
+
+// D994: the integrity values. A copy of a file that is not the build's (kept from a bad deploy, or changed on the
+// way) is refused by the browser: the page stays empty rather than running it. Each test changes one answer for its
+// own page only (`page.route`); nothing on the stack is touched.
+/** The style rules in force (a refused stylesheet has none, however a browser lists it). */
+const rules = (page: Page): Promise<number> =>
+  page.evaluate(() =>
+    [...document.styleSheets].reduce((n, sheet) => {
+      try {
+        return n + sheet.cssRules.length;
+      } catch {
+        return n;
+      }
+    }, 0),
+  );
+const rendered = (page: Page): Promise<number> => page.evaluate(() => [...document.querySelectorAll('#app > *')].filter((e) => e.tagName !== 'NOSCRIPT').length);
+
+/** Loads /login with one more line at the end of the file at `target(html)`; the HTML itself is the stack's. */
+async function loginWithChanged(page: Page, target: (html: string) => string): Promise<{ url: string; failed: string[] }> {
+  const html = (await head(`${AUTH_ORIGIN}/login`)).text;
+  const url = target(html);
+  expect(url).toMatch(/^\/assets\//u);
+  const failed: string[] = [];
+  page.on('requestfailed', (r) => failed.push(new URL(r.url()).pathname));
+  await page.route(`${AUTH_ORIGIN}${url}`, async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, body: `${await res.text()}\n/* not the build's */\n` });
+  });
+  await page.goto(`${AUTH_ORIGIN}/login`);
+  await page.waitForLoadState('load');
+  return { url, failed };
+}
+
+base('the page as built runs: its module, chunks and stylesheet pass their integrity values', async ({ page }) => {
+  await page.goto(`${AUTH_ORIGIN}/login`);
+  await expect.poll(() => rendered(page)).toBeGreaterThan(0);
+  expect(await rules(page)).toBeGreaterThan(10);
+  const tags = await page.evaluate(() => [...document.querySelectorAll('link[rel="stylesheet"], link[rel="modulepreload"], script[type="module"]')].map((e) => (e as HTMLLinkElement | HTMLScriptElement).integrity));
+  expect(tags.length).toBeGreaterThan(2);
+  for (const value of tags) expect(value).toMatch(/^sha384-[A-Za-z0-9+/]{64}$/u);
+});
+
+base('a changed module is refused: the page stays empty', async ({ page }) => {
+  await loginWithChanged(page, (html) => /<script type="module" src="([^"]+)"/u.exec(html)![1]!);
+  expect(await rendered(page)).toBe(0);
+});
+
+base('a changed chunk (named by a modulepreload link): refused in Chromium; Firefox and WebKit don’t apply the link’s value to the module’s import', async ({ page, browserName }) => {
+  await loginWithChanged(page, (html) => /<link rel="modulepreload" href="([^"]+)"/u.exec(html)![1]!);
+  if (browserName === 'chromium') {
+    expect(await rendered(page)).toBe(0);
+    return;
+  }
+  // The known gap (docs/security.md "Sign-in speed in the browser", D994): in these two browsers a chunk is covered
+  // by the one-hour lifetime only. If this starts failing, the browser has begun to cover chunks: say so there.
+  await expect.poll(() => rendered(page)).toBeGreaterThan(0);
+});
+
+base('a changed stylesheet is refused: no stylesheet is applied', async ({ page }) => {
+  await loginWithChanged(page, (html) => /<link rel="stylesheet" href="([^"]+)"/u.exec(html)![1]!);
+  expect(await rules(page)).toBe(0);
 });

@@ -17,9 +17,13 @@
 //                                                               content-hashed, and their licences beside them
 //   _headers                                                    D994 (cut 8): Cloudflare's static assets read it (it
 //                                                               is never served): the content-hashed files above may
-//                                                               be kept by a browser for a year without asking again
+//                                                               be kept by a browser for KEPT_SECONDS (one hour)
+//                                                               without asking again
+// Every page names its module, its stylesheet and its module's chunks with an `integrity` value (D994): a browser
+// refuses a copy of one of them that is not this build's.
 // The Worker (apps/api src/pages/host.ts) serves each page from `<path>.html` with that page's headers, which it builds
 // itself. A rebuild replaces the whole `<env>/auth` root and nothing outside it.
+import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,16 +51,33 @@ export const FILES_DIR = 'files';
  * assets binding (apps/api src/pages/host.ts `staticAsset` keeps the binding's headers and adds its own).
  */
 export const HEADERS_FILE = '_headers';
-/** Kept for a year without asking again: only ever for a file whose name changes when its content does. */
-export const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';
-/** The paths that get IMMUTABLE_CACHE: the bundles, the stylesheet and the fonts. Not the pages, not the licences. */
-export const IMMUTABLE_PATHS: readonly string[] = Object.freeze([`/${ASSET_DIR}/*.js`, `/${ASSET_DIR}/*.css`, `/${ASSET_DIR}/${FILES_DIR}/*.woff2`]);
+/**
+ * How long a browser may keep a content-hashed file without asking again: ONE HOUR. The Tech Lead's choice on
+ * 2026-12-09 ("go with B": a short life, not a year), so that a wrong file served once under a hashed name (a stolen
+ * deploy token, a hand-edited dist) is gone from every browser within the hour after a clean redeploy. The one place
+ * the lifetime is set.
+ */
+export const KEPT_SECONDS = 3_600;
+/**
+ * The header for those files. No `immutable` (a browser may ask again sooner, a reload does). `must-revalidate`: past
+ * the hour nothing is used without asking the origin again, not even when the origin can't be reached. No
+ * `stale-while-revalidate` or `stale-if-error`, which would do exactly that. After the hour the browser asks with the
+ * file's ETag and, for an unchanged file, gets a 304 and another hour.
+ */
+export const KEPT_CACHE = `public, max-age=${KEPT_SECONDS}, must-revalidate`;
+/** The paths that get KEPT_CACHE: the bundles, the stylesheet and the fonts. Not the pages, not the licences. */
+export const KEPT_PATHS: readonly string[] = Object.freeze([`/${ASSET_DIR}/*.js`, `/${ASSET_DIR}/*.css`, `/${ASSET_DIR}/${FILES_DIR}/*.woff2`]);
 /** A file name esbuild ended with its content's hash (`[name]-[hash]`: eight characters of upper-case base32). */
 export const HASHED_FILE = /-[A-Z2-7]{8}\.(?:js|css|woff2)$/u;
 
-/** `_headers`' text: one rule per IMMUTABLE_PATHS entry, nothing else. */
+/** `_headers`' text: one rule per KEPT_PATHS entry, nothing else. */
 export function assetHeaders(): string {
-  return `${IMMUTABLE_PATHS.map((path) => `${path}\n  Cache-Control: ${IMMUTABLE_CACHE}`).join('\n')}\n`;
+  return `${KEPT_PATHS.map((path) => `${path}\n  Cache-Control: ${KEPT_CACHE}`).join('\n')}\n`;
+}
+
+/** A file's Subresource Integrity value (`sha384-` and the digest of its bytes, base64). */
+export function integrityOf(bytes: Uint8Array): string {
+  return `sha384-${createHash('sha384').update(bytes).digest('base64')}`;
 }
 
 /** Every file under `dir`, as a path relative to it with `/` separators. */
@@ -67,9 +88,9 @@ function filesUnder(dir: string, prefix = ''): string[] {
 /**
  * Refuses to write the rules over anything they must not reach: every script, stylesheet and font under the assets
  * directory has to be a file this build's esbuild run wrote, named with its content's hash. A file that could change
- * under the same name would otherwise be kept by browsers for a year.
+ * under the same name would otherwise run in browsers for up to KEPT_SECONDS after a deploy replaced it.
  */
-export function immutableProblem(assetFiles: readonly string[], emitted: ReadonlySet<string>): string | null {
+export function keptProblem(assetFiles: readonly string[], emitted: ReadonlySet<string>): string | null {
   for (const file of assetFiles) {
     if (!/\.(?:js|css|woff2)$/u.test(file)) continue;
     if (!HASHED_FILE.test(file)) return `${file} has no content hash in its name`;
@@ -145,9 +166,32 @@ const NOSCRIPT = `${BRAND.product} needs JavaScript to continue.`;
 /**
  * One page's HTML: no inline script or style, nothing from another origin. `buildId` is the build id (D384), which
  * `deploy-check` reads from `{authOrigin}/login`; the bundles stay content-hashed by their code alone.
+ *
+ * `integrity` (D994): URL path → the file's `integrityOf` value, written on the tag that names it. A browser then
+ * refuses a copy of the page's stylesheet, module or one of its module's chunks that isn't this build's (a file kept
+ * from a bad deploy, or changed on the way), and the page stays empty instead of running it. The chunks are covered
+ * through their `modulepreload` links, which therefore come BEFORE the module's tag: a browser that has started a
+ * chunk's load from its link (with the value) uses that same load for the module's import. Not covered: the fonts the
+ * stylesheet names (CSS has no integrity for them), and anything a page would import only later (`import()`: the
+ * build refuses to produce one). The build passes a value for every file it names; a caller that passes none (tests
+ * of the page's shape) gets tags without it.
  */
-export function pageHtml(env: HanaEnv, page: AuthPage, script: string, stylesheet: string, buildId: string, preload: readonly string[] = []): string {
+export function pageHtml(
+  env: HanaEnv,
+  page: AuthPage,
+  script: string,
+  stylesheet: string,
+  buildId: string,
+  preload: readonly string[] = [],
+  integrity: Readonly<Record<string, string>> = {},
+): string {
   const preconnect = authPagePreconnect(env, page.name);
+  const sri = (url: string): string => {
+    const value = integrity[url];
+    if (value === undefined) return '';
+    if (!/^sha384-[A-Za-z0-9+/]{64}$/u.test(value)) throw new Error(`Not an integrity value for ${url}`);
+    return ` integrity="${value}"`;
+  };
   return [
     '<!doctype html>',
     // No auto-translation (AUTH-4): a translator could reword a signing request, and would send an exported key to
@@ -164,11 +208,12 @@ export function pageHtml(env: HanaEnv, page: AuthPage, script: string, styleshee
     // D994 (cut 8): the connections this page's script uses at once, opened while the script loads. Origins from the
     // page's own connect-src only (pages.ts authPagePreconnect); `crossorigin`: its requests carry no credentials.
     ...preconnect.map((origin) => `<link rel="preconnect" href="${escapeAttr(origin)}" crossorigin>`),
-    `<link rel="stylesheet" href="${escapeAttr(stylesheet)}">`,
-    `<script type="module" src="${escapeAttr(script)}"></script>`,
+    `<link rel="stylesheet" href="${escapeAttr(stylesheet)}"${sri(stylesheet)}>`,
     // D979: the module's own chunks, asked for at once instead of after the module is read (same origin, script-src
-    // 'self'; content-hashed names, so a page always names the chunks of its own build).
-    ...preload.map((chunk) => `<link rel="modulepreload" href="${escapeAttr(chunk)}">`),
+    // 'self'; content-hashed names, so a page always names the chunks of its own build). D994: before the module's
+    // tag, each with its integrity value (above).
+    ...preload.map((chunk) => `<link rel="modulepreload" href="${escapeAttr(chunk)}"${sri(chunk)}>`),
+    `<script type="module" src="${escapeAttr(script)}"${sri(script)}></script>`,
     '</head>',
     isPopup(page)
       ? `<body class="popup"><div class="jp-modal popup-modal"><main id="app"><noscript>${NOSCRIPT}</noscript></main>${PASSPORT_BADGE}</div></body>`
@@ -268,9 +313,16 @@ export async function buildAuthPages(env: HanaEnv, outRoot: string = PAGES_DIST,
 
   // D994 (cut 8): the content-hashed files may be kept by browsers; checked before the rules are written.
   const emitted = new Set(Object.keys(result.metafile.outputs).map((out) => relative(join(dir, ASSET_DIR), join(webRoot, out)).split('\\').join('/')));
-  const unsafe = immutableProblem(filesUnder(join(dir, ASSET_DIR)), emitted);
+  const unsafe = keptProblem(filesUnder(join(dir, ASSET_DIR)), emitted);
   if (unsafe) throw new Error(`Can't write ${HEADERS_FILE}: ${unsafe}`);
   writeFileSync(join(dir, HEADERS_FILE), assetHeaders());
+  // D994: nothing is imported later than the page's own load: every chunk a page runs is one its HTML names with an
+  // integrity value. A dynamic import would be a chunk no tag covers.
+  for (const [out, meta] of Object.entries(result.metafile.outputs)) {
+    const late = meta.imports.find((i) => i.kind === 'dynamic-import');
+    if (late) throw new Error(`Can't build the Hana pages: ${out} imports ${late.path} with import(), which no integrity value would cover`);
+  }
+  const integrityFor = (urls: readonly string[]): Record<string, string> => Object.fromEntries(urls.map((u) => [u, integrityOf(readFileSync(join(dir, u.slice(1))))]));
 
   const pages = {} as BuiltEnv['pages'];
   for (const page of AUTH_PAGES) {
@@ -278,7 +330,7 @@ export async function buildAuthPages(env: HanaEnv, outRoot: string = PAGES_DIST,
     if (!script) throw new Error(`esbuild produced no bundle for ${page.name}`);
     const preload = staticChunks(result.metafile.outputs, outputOf.get(ENTRIES[page.name]) as string).map(url);
     mkdirSync(dirname(join(dir, page.file)), { recursive: true });
-    writeFileSync(join(dir, page.file), pageHtml(env, page, script, stylesheet, buildId, preload));
+    writeFileSync(join(dir, page.file), pageHtml(env, page, script, stylesheet, buildId, preload, integrityFor([script, stylesheet, ...preload])));
     pages[page.name] = { file: page.file, script, stylesheet, preload };
   }
   return { env: env.name, dir, pages, buildId };

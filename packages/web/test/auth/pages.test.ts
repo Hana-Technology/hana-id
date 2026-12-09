@@ -17,13 +17,15 @@ import {
   HASHED_FILE,
   HEADERS_FILE,
   HOME_HEADER,
-  IMMUTABLE_CACHE,
-  IMMUTABLE_PATHS,
+  KEPT_CACHE,
+  KEPT_PATHS,
+  KEPT_SECONDS,
   ORIGIN_DIR,
   PASSPORT_BADGE,
   assetHeaders,
   buildAuthPages,
-  immutableProblem,
+  integrityOf,
+  keptProblem,
   pageHtml,
   selectEnvs,
 } from '../../scripts/build-auth-pages.ts';
@@ -228,7 +230,7 @@ describe('per-env build', () => {
       expect(html).toContain(`<meta http-equiv="Content-Security-Policy" content="${authPageMetaCsp(sandboxEnv, page.name)}">`);
       const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gu)];
       expect(scripts).toHaveLength(1);
-      expect(scripts[0]?.[1]).toMatch(/^ type="module" src="\/assets\/[a-z]+(?:-[a-z]+)?-[A-Z0-9]+\.js"$/u);
+      expect(scripts[0]?.[1]).toMatch(/^ type="module" src="\/assets\/[a-z]+(?:-[a-z]+)?-[A-Z0-9]+\.js" integrity="sha384-[A-Za-z0-9+\/]{64}"$/u);
       expect(scripts[0]?.[2]).toBe('');
       expect(html).not.toMatch(/<style|\sstyle=|\son[a-z]+=/u);
       // No URL to another origin, except inside the CSP itself and the callback's preconnect hints (D994), which name
@@ -242,7 +244,7 @@ describe('per-env build', () => {
       expect(links).toEqual([...hints.map((m) => m[1]), built.pages[page.name].stylesheet, ...built.pages[page.name].preload]);
       for (const chunk of built.pages[page.name].preload) {
         expect(chunk).toMatch(/^\/assets\/chunks\/chunk-[A-Z0-9]+\.js$/u);
-        expect(html).toContain(`<link rel="modulepreload" href="${chunk}">`);
+        expect(html).toContain(`<link rel="modulepreload" href="${chunk}" integrity="${integrityOf(readFileSync(join(built.dir, chunk.slice(1))))}">`);
         expect(existsSync(join(built.dir, chunk.slice(1)))).toBe(true);
       }
       expect(built.pages[page.name].stylesheet).toMatch(/^\/assets\/auth-[A-Z0-9]+\.css$/u);
@@ -411,22 +413,28 @@ describe('per-env build', () => {
     expect(readdirSync(join(built.dir, 'home'))).toEqual(['callback.html']);
   });
 
-  describe('D994 (cut 8): browsers may keep the content-hashed files', () => {
+  describe('D994 (cut 8): browsers may keep the content-hashed files for an hour', () => {
     /** Cloudflare's `_headers` rule match for the one form the build writes: a path with one `*` that takes anything. */
     const ruleFor = (path: string): string | undefined =>
-      IMMUTABLE_PATHS.find((rule) => {
+      KEPT_PATHS.find((rule) => {
         const [head, tail] = rule.split('*') as [string, string];
         return path.startsWith(head) && path.endsWith(tail) && path.length >= head.length + tail.length;
       });
 
+    it('the lifetime is one constant, one hour (the Tech Lead’s choice): no `immutable`, nothing used past the hour without asking again', () => {
+      expect(KEPT_SECONDS).toBe(3_600);
+      expect(KEPT_CACHE).toBe('public, max-age=3600, must-revalidate');
+      expect(KEPT_CACHE).toBe(`public, max-age=${KEPT_SECONDS}, must-revalidate`);
+      expect(KEPT_CACHE).not.toMatch(/immutable|stale-while-revalidate|stale-if-error/u);
+    });
+
     it('writes `_headers` at the auth root: three rules, one header each, nothing else', () => {
       expect(HEADERS_FILE).toBe('_headers');
-      expect(IMMUTABLE_CACHE).toBe('public, max-age=31536000, immutable');
-      expect(IMMUTABLE_PATHS).toEqual(['/assets/*.js', '/assets/*.css', '/assets/files/*.woff2']);
+      expect(KEPT_PATHS).toEqual(['/assets/*.js', '/assets/*.css', '/assets/files/*.woff2']);
       const text = readFileSync(join(built.dir, HEADERS_FILE), 'utf8');
       expect(text).toBe(assetHeaders());
       expect(text).toBe(
-        ['/assets/*.js', '  Cache-Control: public, max-age=31536000, immutable', '/assets/*.css', '  Cache-Control: public, max-age=31536000, immutable', '/assets/files/*.woff2', '  Cache-Control: public, max-age=31536000, immutable', ''].join(
+        ['/assets/*.js', '  Cache-Control: public, max-age=3600, must-revalidate', '/assets/*.css', '  Cache-Control: public, max-age=3600, must-revalidate', '/assets/files/*.woff2', '  Cache-Control: public, max-age=3600, must-revalidate', ''].join(
           '\n',
         ),
       );
@@ -460,13 +468,61 @@ describe('per-env build', () => {
 
     it('the build refuses to write the rules over a script, stylesheet or font that has no hash in its name, or that it did not write', () => {
       const ok = ['login-ABCDEFGH.js', 'chunks/chunk-A2B3C4D5.js', 'auth-ZZZZZZZZ.css', 'files/inter-QRSTUVWX.woff2', 'files/OFL-Inter.txt'];
-      expect(immutableProblem(ok, new Set(ok))).toBeNull();
-      expect(immutableProblem([...ok, 'vault.js'], new Set([...ok, 'vault.js']))).toBe('vault.js has no content hash in its name');
-      expect(immutableProblem([...ok, 'files/font.woff2'], new Set(ok))).toBe('files/font.woff2 has no content hash in its name');
-      expect(immutableProblem([...ok, 'auth-abcdefgh.css'], new Set(ok))).toBe('auth-abcdefgh.css has no content hash in its name');
-      expect(immutableProblem([...ok, 'left-ABCDEFGH.js'], new Set(ok))).toBe('left-ABCDEFGH.js was not written by this build');
+      expect(keptProblem(ok, new Set(ok))).toBeNull();
+      expect(keptProblem([...ok, 'vault.js'], new Set([...ok, 'vault.js']))).toBe('vault.js has no content hash in its name');
+      expect(keptProblem([...ok, 'files/font.woff2'], new Set(ok))).toBe('files/font.woff2 has no content hash in its name');
+      expect(keptProblem([...ok, 'auth-abcdefgh.css'], new Set(ok))).toBe('auth-abcdefgh.css has no content hash in its name');
+      expect(keptProblem([...ok, 'left-ABCDEFGH.js'], new Set(ok))).toBe('left-ABCDEFGH.js was not written by this build');
       // Anything a rule can't reach is not its business.
-      expect(immutableProblem([...ok, 'files/notes.txt', 'x.map'], new Set(ok))).toBeNull();
+      expect(keptProblem([...ok, 'files/notes.txt', 'x.map'], new Set(ok))).toBeNull();
+    });
+
+    it('every page names its stylesheet, its module and each of the module’s chunks with that file’s own sha384, the chunks before the module', () => {
+      for (const page of AUTH_PAGES) {
+        const html = readFileSync(join(built.dir, page.file), 'utf8');
+        const { script, stylesheet, preload } = built.pages[page.name];
+        const sri = (url: string) => integrityOf(readFileSync(join(built.dir, url.slice(1))));
+        expect(html).toContain(`<link rel="stylesheet" href="${stylesheet}" integrity="${sri(stylesheet)}">`);
+        expect(html).toContain(`<script type="module" src="${script}" integrity="${sri(script)}"></script>`);
+        // One integrity value per tag that loads a file, and no tag that loads one without it.
+        const loading = [...html.matchAll(/<(?:link rel="(?:stylesheet|modulepreload)"|script type="module")[^>]*>/gu)].map((m) => m[0]);
+        expect(loading).toHaveLength(2 + preload.length);
+        for (const tag of loading) expect(tag, tag).toMatch(/ integrity="sha384-[A-Za-z0-9+\/]{64}">$/u);
+        // A chunk's load starts from its link, with its value, before the module that imports it is asked for.
+        for (const chunk of preload) expect(html.indexOf(`href="${chunk}"`), chunk).toBeLessThan(html.indexOf('<script type="module"'));
+        // Every chunk the module imports statically, at any depth, is one of those links (none is loaded unnamed).
+        const seen = new Set<string>();
+        const queue = [script];
+        while (queue.length > 0) {
+          const from = queue.shift() as string;
+          const text = readFileSync(join(built.dir, from.slice(1)), 'utf8');
+          for (const m of text.matchAll(/(?:from|import)\s*"(\.{1,2}\/[^"]+\.js)"/gu)) {
+            const url = new URL(m[1] as string, `https://x.example${from}`).pathname;
+            expect(existsSync(join(built.dir, url.slice(1))), `${from} imports ${url}`).toBe(true);
+            if (!seen.has(url)) {
+              seen.add(url);
+              queue.push(url);
+            }
+          }
+        }
+        expect([...seen].sort()).toEqual([...preload].sort());
+      }
+    });
+
+    it('no bundle imports anything later than the page’s load (`import()`): there would be no tag to carry its integrity', () => {
+      expect(assetText(built)).not.toMatch(/\bimport\(/u);
+    });
+
+    it('integrityOf is sha384 over the bytes, base64; pageHtml refuses anything else as a value', () => {
+      const bytes = new TextEncoder().encode('console.log(1)\n');
+      expect(integrityOf(bytes)).toBe(`sha384-${createHash('sha384').update(bytes).digest('base64')}`);
+      const page = AUTH_PAGES.find((p) => p.name === 'login')!;
+      const ok = pageHtml(sandboxEnv, page, '/assets/a.js', '/assets/a.css', '0485faa1c2d3', ['/assets/chunks/c.js'], { '/assets/a.js': integrityOf(bytes), '/assets/chunks/c.js': integrityOf(bytes) });
+      expect(ok).toContain(`<script type="module" src="/assets/a.js" integrity="${integrityOf(bytes)}"></script>`);
+      expect(ok).toContain(`<link rel="modulepreload" href="/assets/chunks/c.js" integrity="${integrityOf(bytes)}">`);
+      // No value given for the stylesheet: the tag is written without one (the build always gives one).
+      expect(ok).toContain('<link rel="stylesheet" href="/assets/a.css">');
+      for (const bad of ['sha256-abc', 'sha384-short', `${integrityOf(bytes)}" onload="x`, '']) expect(() => pageHtml(sandboxEnv, page, '/assets/a.js', '/assets/a.css', '0485faa1c2d3', [], { '/assets/a.js': bad }), bad).toThrow(/Not an integrity value/u);
     });
 
     it('the callback page’s preconnect hints are its own connect-src, in order; no other page has any', () => {

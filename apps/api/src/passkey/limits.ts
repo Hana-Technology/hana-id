@@ -66,9 +66,12 @@ export const PASSKEY_TIME_REFUSALS: readonly string[] = ['The passkey proof has 
 /**
  * The passkey check's two refusals that depend on the contract's ADDRESS LIST, which this API reads through a cache
  * of up to PASSKEY_CONFIG_TTL_MS (chain.ts): for that long after the owner drops an address, an isolate can accept a
- * proof for it that the contract refuses. They are never a mismatch either (D1003, after the security review of
- * PR 292): an owner's own removal must not block addresses or stop an app. Such a refusal still drops the cached
- * read (login.ts), so the next proof is judged on the list in force. A test holds both in the generated list.
+ * proof for it that the contract refuses. So the text alone is no verdict (D1003, after the security review of
+ * PR 292): an owner's own removal must not block addresses or stop an app. But a real difference between the two
+ * checks of an address would give exactly these texts, so each one is settled on a FRESH read of the list
+ * (login.ts, chain.ts `passkeyPairInForceFresh`): the proof's pair still in force there is a verifier mismatch,
+ * recorded and counted like any other (PASSKEY_VERIFIER_PANICS_WITH_ADDRESS); the pair gone, or the list
+ * unreadable, is an uncounted record (`recordPasskeyAddressRefusal`). A test holds both in the generated list.
  */
 export const PASSKEY_STATE_REFUSALS: readonly string[] = ['The client data names a web address that is not allowed', 'The authenticator data names another passkey domain'];
 /** The refusals of the contract's passkey check that are no verdict on a proof: the two about time, the two about the address list. */
@@ -82,6 +85,8 @@ export const PASSKEY_UNCOUNTED_REFUSALS: readonly string[] = [...PASSKEY_TIME_RE
  * one app in a clock hour write a stop that lifts after PASSKEY_AUTO_STOP_MS).
  */
 export const PASSKEY_VERIFIER_PANICS: readonly string[] = PASSKEY_REFUSAL_TEXTS.filter((t) => !PASSKEY_UNCOUNTED_REFUSALS.includes(t));
+/** The list a confirmed address refusal is counted with: the positive list and the two address refusals. */
+export const PASSKEY_VERIFIER_PANICS_WITH_ADDRESS: readonly string[] = [...PASSKEY_VERIFIER_PANICS, ...PASSKEY_STATE_REFUSALS];
 /** Whether a refusal is one of the contract's own passkey refusals. */
 export const isListedPasskeyRefusal = (error: string, listed: readonly string[] = PASSKEY_VERIFIER_PANICS): boolean => listed.some((p) => error.includes(p));
 
@@ -392,5 +397,28 @@ export async function recordPasskeyMismatch(env: Env, request: Request, app: { i
       .run();
   } catch {
     log({ event: 'passkey_alarm_failed', requestId, appId: app.id, endpoint: '/v1/login', what: 'verifier_mismatch' }, 'error');
+  }
+}
+
+/** Why an address refusal was not counted: the proof's pair is not in force on a fresh read, or that read failed. */
+export type AddressRefusalReason = 'address_not_in_force' | 'address_list_unreadable';
+
+/**
+ * The record of a relay the contract refused for the proof's web address or passkey domain (PASSKEY_STATE_REFUSALS)
+ * that a fresh read of the contract's list did NOT confirm as a difference between the two checks. Nothing is
+ * counted: no address is blocked and no app is stopped by it. It is written so that it is seen: a
+ * `passkey_verifier_mismatch` security event whose detail says `counted: false` and why (no new event kind: the
+ * table's kinds are fixed by a migration, and this is the same alarm's uncounted form), and an error log line
+ * `passkey_address_refusal`. A burst of them with no owner change behind it is worth a person's look
+ * (docs/playbooks.md `passkey-verifier-mismatch`).
+ */
+export async function recordPasskeyAddressRefusal(env: Env, app: { id: string; org_id: string | null; scope_id: string }, nearTx: string | undefined, reason: AddressRefusalReason, now: number, requestId?: string): Promise<void> {
+  log({ event: 'passkey_address_refusal', requestId, appId: app.id, endpoint: '/v1/login', nearTx, reason }, 'error');
+  try {
+    await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, org_id, app_id, scope_id, detail_json) VALUES (?1, ?2, 'passkey_verifier_mismatch', ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING")
+      .bind(await eventId('passkey_verifier_mismatch', app.id, nearTx ?? `${requestId ?? ''}:${now}`), now, app.org_id, app.id, app.scope_id, JSON.stringify({ nearTx: nearTx ?? null, counted: false, reason, overThreshold: false, threshold: PASSKEY_MISMATCH.perAppHour, stopped: false }))
+      .run();
+  } catch {
+    log({ event: 'passkey_alarm_failed', requestId, appId: app.id, endpoint: '/v1/login', what: 'address_refusal' }, 'error');
   }
 }

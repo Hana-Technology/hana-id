@@ -20,8 +20,8 @@ import { getAccount, getIdentity } from './link-views.ts';
 import { type LoginToken, verifyLoginToken } from './login-token.ts';
 import { log } from './log.ts';
 import { signerPanic } from './panics.ts';
-import { type FirstTimeHit, type RelaySlot, hitPasskeyFirstTime, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
-import { forgetPasskeyConfig } from './passkey/chain.ts';
+import { type AddressRefusalReason, type FirstTimeHit, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS, recordPasskeyAddressRefusal, type RelaySlot, hitPasskeyFirstTime, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
+import { forgetPasskeyConfig, passkeyPairInForceFresh } from './passkey/chain.ts';
 import { passkeyRequestKey, passkeysOn, verifyPasskeyLogin } from './passkey/verify.ts';
 import { recalledPanic, rememberPanic, requestKey } from './panic-cache.ts';
 import { sessionStanding } from './session-standing.ts';
@@ -380,8 +380,22 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
         (r) => !r.ok && isPasskeyVerifierMismatch(env, r),
         async (r, wasMismatch) => {
           if (r.ok) return;
-          // An address the owner dropped inside this isolate's cached read: no mismatch, but read the list again.
-          if (isPasskeyStateRefusal(env, r)) forgetPasskeyConfig();
+          // Refused for the proof's web address or passkey domain. The text alone is no verdict: this isolate's
+          // read of the contract's list may be up to a minute old. Read it fresh: the pair still in force means
+          // the two checks disagree (a mismatch, counted like any other); the pair gone, or the list unreadable,
+          // is recorded and counts against nobody.
+          if (isPasskeyStateRefusal(env, r) && passkey) {
+            const at = Date.now();
+            let reason: AddressRefusalReason | null;
+            try {
+              reason = (await passkeyPairInForceFresh(env, { rpId: passkey.rpId, origin: passkey.origin }, at)) ? null : 'address_not_in_force';
+            } catch {
+              reason = 'address_list_unreadable';
+            }
+            if (reason) await recordPasskeyAddressRefusal(env, app, r.nearTx, reason, at, requestId);
+            else await recordPasskeyMismatch(env, request, app, r.nearTx, r.error, at, requestId, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS);
+            return;
+          }
           if (!wasMismatch) return;
           forgetPasskeyConfig();
           await recordPasskeyMismatch(env, request, app, r.nearTx, r.error, Date.now(), requestId);

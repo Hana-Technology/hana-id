@@ -79,6 +79,18 @@ export async function passkeyOrigins(env: Env, now: number): Promise<PasskeyOrig
 /** Drops the cached list, so the next proof reads it again (after the contract refused one this API accepted). */
 export const forgetPasskeyConfig = (): void => configCache.clear();
 
+/**
+ * Whether `pair` is in force on a FRESH read of the contract's list (the cached read is dropped first), by the same
+ * rule a proof is judged with: in the list, or a waiting addition whose time came at least PASSKEY_ORIGIN_MARGIN_MS
+ * ago. Asked after the contract refused a proof for its web address or passkey domain: "yes" means the two checks
+ * disagree about an address both hold (a verifier mismatch); "no" means this API's read was out of date (the owner
+ * dropped the address inside the cache's minute). Throws when the list can't be read.
+ */
+export async function passkeyPairInForceFresh(env: Env, pair: PasskeyOrigin, now: number): Promise<boolean> {
+  forgetPasskeyConfig();
+  return (await passkeyOrigins(env, now)).some((o) => o.rpId === pair.rpId && o.origin === pair.origin);
+}
+
 export function parsePasskeyRecord(raw: unknown): PasskeyKey | null {
   if (raw === null) return null;
   if (!isObj(raw) || (raw.alg !== PASSKEY_ALG_ES256 && raw.alg !== PASSKEY_ALG_RS256) || typeof raw.key !== 'string' || raw.key.length > 1024 || !/^(?:[0-9a-f]{2})+$/u.test(raw.key)) {

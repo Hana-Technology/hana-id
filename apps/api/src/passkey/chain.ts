@@ -79,16 +79,73 @@ export async function passkeyOrigins(env: Env, now: number): Promise<PasskeyOrig
 /** Drops the cached list, so the next proof reads it again (after the contract refused one this API accepted). */
 export const forgetPasskeyConfig = (): void => configCache.clear();
 
+/** Whether this isolate's cached read (not expired) holds `pair` in the list in force, as opposed to a waiting addition whose time has come. */
+export function passkeyPairCachedInForce(pair: PasskeyOrigin, now: number): boolean {
+  return configCache.get('config', now)?.origins.some((o) => o.rpId === pair.rpId && o.origin === pair.origin) ?? false;
+}
+
 /**
- * Whether `pair` is in force on a FRESH read of the contract's list (the cached read is dropped first), by the same
- * rule a proof is judged with: in the list, or a waiting addition whose time came at least PASSKEY_ORIGIN_MARGIN_MS
- * ago. Asked after the contract refused a proof for its web address or passkey domain: "yes" means the two checks
- * disagree about an address both hold (a verifier mismatch); "no" means this API's read was out of date (the owner
- * dropped the address inside the cache's minute). Throws when the list can't be read.
+ * What a fresh look at the contract's list says about a proof the contract refused for its web address or passkey
+ * domain: `in_force` (the two checks disagree about an address both hold: a verifier mismatch), or why that can't be
+ * said. EVERY doubt is a reason, never `in_force`.
  */
-export async function passkeyPairInForceFresh(env: Env, pair: PasskeyOrigin, now: number): Promise<boolean> {
+export type AddressVerdict =
+  | 'in_force'
+  /** The pair is not in the list in force on a fresh read (dropped, or waiting again): this API's read was out of date. */
+  | 'address_not_in_force'
+  /** The API accepted the pair as an addition whose time had just come: the block's clock may not have been there yet. */
+  | 'address_newly_in_force'
+  /** A read failed, or an answer was not in its shape. */
+  | 'address_list_unreadable'
+  /** Fewer than two RPC providers are configured: one node's word is not taken. */
+  | 'address_list_one_provider'
+  /** The two providers gave different lists. */
+  | 'address_list_disagrees'
+  /** A provider answered from a block older than the one the refusal ran in: it may not show the owner's change yet. */
+  | 'address_read_before_refusal'
+  /** The refusal's block, or a read's, is not known, so "at or after the refusal" can't be shown. */
+  | 'address_refusal_block_unknown';
+
+/**
+ * Settles a refusal about the proof's web address or passkey domain (limits.ts PASSKEY_STATE_REFUSALS). The cached
+ * read is dropped first. It answers `in_force` only when ALL of this holds:
+ *   - the API had accepted the pair from the list in force (`wasInForce`), not as an addition just come due;
+ *   - the first two RPC providers are each asked on their own (no failover inside a read) and give the same list;
+ *   - each answered from a block AT OR AFTER the block the refused receipt ran in (by the blocks' own times: a node
+ *     that is behind, or a read that raced the owner's removal, shows the list as it was BEFORE the refusal, and
+ *     would make an honest removal look like a difference);
+ *   - the pair is in the list in force in both.
+ * Then the contract refused, at that block or before, an address its own list held at that block or after, and the
+ * owner can't have dropped and restored it in between (an addition waits the governance delay; an env whose delay is
+ * zero is a developer's, and there a drop and a restore inside two blocks would be read as a mismatch).
+ * Never throws.
+ */
+export async function passkeyAddressVerdict(env: Env, pair: PasskeyOrigin, refusedBlock: string | null | undefined, wasInForce: boolean): Promise<AddressVerdict> {
   forgetPasskeyConfig();
-  return (await passkeyOrigins(env, now)).some((o) => o.rpId === pair.rpId && o.origin === pair.origin);
+  if (!wasInForce) return 'address_newly_in_force';
+  if (!refusedBlock) return 'address_refusal_block_unknown';
+  const urls = rpcEndpoints(env).slice(0, 2);
+  if (urls.length < 2) return 'address_list_one_provider';
+  let reads: { config: PasskeyConfig; time: number | null }[];
+  let refusedAt: number | null;
+  try {
+    [refusedAt, ...reads] = await Promise.all([
+      nearRpc(env).blockTime(refusedBlock),
+      ...urls.map(async (url) => {
+        const rpc = nearRpcEndpoint(url, { health: new RpcHealth(), viewTimeoutMs: VIEW_TIMEOUT_MS });
+        const read = await rpc.viewInBlock<unknown>(env.SIGNER_ACCOUNT, 'get_passkey_config', {});
+        return { config: parsePasskeyConfig(read.value), time: read.blockHash ? await rpc.blockTime(read.blockHash) : null };
+      }),
+    ]) as [number | null, ...{ config: PasskeyConfig; time: number | null }[]];
+  } catch {
+    return 'address_list_unreadable';
+  }
+  if (refusedAt === null || reads.some((r) => r.time === null)) return 'address_refusal_block_unknown';
+  if (reads.some((r) => r.time! < refusedAt!)) return 'address_read_before_refusal';
+  const [a, b] = reads;
+  if (!a || !b) return 'address_list_one_provider';
+  if (JSON.stringify(a.config) !== JSON.stringify(b.config)) return 'address_list_disagrees';
+  return a.config.origins.some((o) => o.rpId === pair.rpId && o.origin === pair.origin) ? 'in_force' : 'address_not_in_force';
 }
 
 export function parsePasskeyRecord(raw: unknown): PasskeyKey | null {

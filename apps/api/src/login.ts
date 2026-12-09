@@ -20,8 +20,8 @@ import { getAccount, getIdentity } from './link-views.ts';
 import { type LoginToken, verifyLoginToken } from './login-token.ts';
 import { log } from './log.ts';
 import { signerPanic } from './panics.ts';
-import { type AddressRefusalReason, type FirstTimeHit, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS, recordPasskeyAddressRefusal, type RelaySlot, hitPasskeyFirstTime, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
-import { forgetPasskeyConfig, passkeyPairInForceFresh } from './passkey/chain.ts';
+import { type FirstTimeHit, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS, recordPasskeyAddressRefusal, type RelaySlot, hitPasskeyFirstTime, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
+import { type AddressVerdict, forgetPasskeyConfig, passkeyAddressVerdict, passkeyPairCachedInForce } from './passkey/chain.ts';
 import { passkeyRequestKey, passkeysOn, verifyPasskeyLogin } from './passkey/verify.ts';
 import { recalledPanic, rememberPanic, requestKey } from './panic-cache.ts';
 import { sessionStanding } from './session-standing.ts';
@@ -176,6 +176,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   //    this app's passkey audience and this session's nonce; its `sub` is computed from the key it verified under.
   const session = { signer: env.SIGNER_ACCOUNT, scopeId: app.scope_id, ...req };
   let passkey: VerifiedPasskeyProof | null = null;
+  let pairWasInForce = false;
   let token: LoginToken;
   if (isPasskeyProofText(req.jwt)) {
     // The app's stop and this address's block come first, before anything is read from the chain (with the switch
@@ -195,6 +196,9 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     const proved = await timed(ctx, 'tokenCheck', verifyPasskeyLogin(env, req.jwt, now, { scopeId: app.scope_id, nonce: await sha256(sessionNoncePreimage(session)) }));
     if (!proved.ok) return loginTokenRefusal(ctx, proved);
     passkey = proved.proof;
+    // Whether the pair was accepted from the list in force (not as an addition whose time had just come): asked now,
+    // while the read the proof was judged against is still this isolate's (an address refusal is settled on it below).
+    pairWasInForce = passkeyPairCachedInForce({ rpId: passkey.rpId, origin: passkey.origin }, now);
     token = proved.token;
   } else {
     const verified = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { appId: app.id, exec }));
@@ -372,28 +376,31 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // A proof this API verified and the contract refused (passkey/limits.ts): an alarm, a count against this IP
     // address and the app, and a fresh read of the passkey settings for the next proof.
     let result: RelayResult;
+    let addressVerdict: AddressVerdict | null = null;
     if (slot) {
       const settled = await settledPasskeyRelay(
         slot,
         exec,
         relayed,
-        (r) => !r.ok && isPasskeyVerifierMismatch(env, r),
+        async (r) => {
+          if (r.ok) return false;
+          // Refused for the proof's web address or passkey domain. The text alone is no verdict: this isolate's
+          // read of the contract's list may be up to a minute old, and the owner may have just dropped the pair.
+          // chain.ts `passkeyAddressVerdict` looks again (both providers, at or after the refusal's block): only
+          // "still in force, no doubt" is a mismatch. It is decided HERE, before the slot is settled, so a
+          // confirmed address mismatch keeps the address's slot as every other mismatch does (side-by-side
+          // refused proofs from one address can't outrun the 3-an-hour rule through this path).
+          if (isPasskeyStateRefusal(env, r) && passkey) {
+            addressVerdict = await passkeyAddressVerdict(env, { rpId: passkey.rpId, origin: passkey.origin }, r.failedBlock, pairWasInForce).catch((): AddressVerdict => 'address_list_unreadable');
+            return addressVerdict === 'in_force';
+          }
+          return isPasskeyVerifierMismatch(env, r);
+        },
         async (r, wasMismatch) => {
           if (r.ok) return;
-          // Refused for the proof's web address or passkey domain. The text alone is no verdict: this isolate's
-          // read of the contract's list may be up to a minute old. Read it fresh: the pair still in force means
-          // the two checks disagree (a mismatch, counted like any other); the pair gone, or the list unreadable,
-          // is recorded and counts against nobody.
-          if (isPasskeyStateRefusal(env, r) && passkey) {
-            const at = Date.now();
-            let reason: AddressRefusalReason | null;
-            try {
-              reason = (await passkeyPairInForceFresh(env, { rpId: passkey.rpId, origin: passkey.origin }, at)) ? null : 'address_not_in_force';
-            } catch {
-              reason = 'address_list_unreadable';
-            }
-            if (reason) await recordPasskeyAddressRefusal(env, app, r.nearTx, reason, at, requestId);
-            else await recordPasskeyMismatch(env, request, app, r.nearTx, r.error, at, requestId, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS);
+          if (addressVerdict) {
+            if (addressVerdict === 'in_force') await recordPasskeyMismatch(env, request, app, r.nearTx, r.error, Date.now(), requestId, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS);
+            else await recordPasskeyAddressRefusal(env, app, r.nearTx, addressVerdict, Date.now(), requestId);
             return;
           }
           if (!wasMismatch) return;

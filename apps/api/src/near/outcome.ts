@@ -27,6 +27,12 @@ export function failedExecutor(outcome: FinalOutcome): string | null {
   return typeof executor === 'string' && executor ? executor : null;
 }
 
+/** The hash of the block the first failed receipt ran in, or null when no receipt failed or the RPC did not say. */
+export function failedBlockHash(outcome: FinalOutcome): string | null {
+  const hash = failedReceipt(outcome)?.block_hash;
+  return typeof hash === 'string' && hash ? hash : null;
+}
+
 /** The first failure anywhere in the receipt tree, as readable text. */
 export function failureText(outcome: FinalOutcome): string | null {
   const failed = failedReceipt(outcome);

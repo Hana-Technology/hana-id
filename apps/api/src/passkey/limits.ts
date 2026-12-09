@@ -35,6 +35,7 @@ import { log } from '../log.ts';
 import type { Limit } from '../rate-limiter.ts';
 import type { RelayResult } from '../relayer-key.ts';
 import { signerPanic } from '../panics.ts';
+import type { AddressVerdict } from './chain.ts';
 import { PASSKEY_REFUSAL_TEXTS } from './verifier-panics.ts';
 import { usageDay } from '../apps.ts';
 
@@ -69,9 +70,10 @@ export const PASSKEY_TIME_REFUSALS: readonly string[] = ['The passkey proof has 
  * proof for it that the contract refuses. So the text alone is no verdict (D1003, after the security review of
  * PR 292): an owner's own removal must not block addresses or stop an app. But a real difference between the two
  * checks of an address would give exactly these texts, so each one is settled on a FRESH read of the list
- * (login.ts, chain.ts `passkeyPairInForceFresh`): the proof's pair still in force there is a verifier mismatch,
- * recorded and counted like any other (PASSKEY_VERIFIER_PANICS_WITH_ADDRESS); the pair gone, or the list
- * unreadable, is an uncounted record (`recordPasskeyAddressRefusal`). A test holds both in the generated list.
+ * (login.ts, chain.ts `passkeyAddressVerdict`): the proof's pair still in force on both providers, read at or after
+ * the refusal's block, is a verifier mismatch, recorded and counted like any other
+ * (PASSKEY_VERIFIER_PANICS_WITH_ADDRESS); anything else, every doubt included, is an uncounted record
+ * (`recordPasskeyAddressRefusal`). A test holds both in the generated list.
  */
 export const PASSKEY_STATE_REFUSALS: readonly string[] = ['The client data names a web address that is not allowed', 'The authenticator data names another passkey domain'];
 /** The refusals of the contract's passkey check that are no verdict on a proof: the two about time, the two about the address list. */
@@ -216,12 +218,14 @@ export async function reservePasskeyRelay(env: Env, request: Request, app: { id:
  * slot as "no verdict" and throws on. What neither reaches (the Worker gone before the relay answered, or longer
  * after the hang-up than waitUntil allows) ends with the slot's lease.
  */
-export function settledPasskeyRelay<T>(slot: Extract<RelaySlot, { ok: true }>, exec: Pick<ExecutionContext, 'waitUntil'> | undefined, relayed: Promise<T>, isMismatch: (result: T) => boolean, after?: (result: T, mismatch: boolean) => Promise<void>): Promise<{ result: T; mismatch: boolean }> {
+export function settledPasskeyRelay<T>(slot: Extract<RelaySlot, { ok: true }>, exec: Pick<ExecutionContext, 'waitUntil'> | undefined, relayed: Promise<T>, isMismatch: (result: T) => boolean | Promise<boolean>, after?: (result: T, mismatch: boolean) => Promise<void>): Promise<{ result: T; mismatch: boolean }> {
   const chain = relayed.then(
     async (result) => {
       let mismatch = false;
       try {
-        mismatch = isMismatch(result);
+        // Awaited BEFORE the slot is settled: a verdict that needs a read (an address refusal, login.ts) holds the
+        // address's slot exactly as any other mismatch does, so side-by-side requests can't outrun the count.
+        mismatch = await isMismatch(result);
       } finally {
         await slot.settle(mismatch);
       }
@@ -400,8 +404,8 @@ export async function recordPasskeyMismatch(env: Env, request: Request, app: { i
   }
 }
 
-/** Why an address refusal was not counted: the proof's pair is not in force on a fresh read, or that read failed. */
-export type AddressRefusalReason = 'address_not_in_force' | 'address_list_unreadable';
+/** Why an address refusal was not counted: every answer of chain.ts `passkeyAddressVerdict` but `in_force`. */
+export type AddressRefusalReason = Exclude<AddressVerdict, 'in_force'>;
 
 /**
  * The record of a relay the contract refused for the proof's web address or passkey domain (PASSKEY_STATE_REFUSALS)
@@ -413,7 +417,7 @@ export type AddressRefusalReason = 'address_not_in_force' | 'address_list_unread
  * (docs/playbooks.md `passkey-verifier-mismatch`).
  */
 export async function recordPasskeyAddressRefusal(env: Env, app: { id: string; org_id: string | null; scope_id: string }, nearTx: string | undefined, reason: AddressRefusalReason, now: number, requestId?: string): Promise<void> {
-  log({ event: 'passkey_address_refusal', requestId, appId: app.id, endpoint: '/v1/login', nearTx, reason }, 'error');
+  log({ event: 'passkey_address_refusal', requestId, appId: app.id, endpoint: '/v1/login', nearTx, code: reason }, 'error');
   try {
     await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, org_id, app_id, scope_id, detail_json) VALUES (?1, ?2, 'passkey_verifier_mismatch', ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING")
       .bind(await eventId('passkey_verifier_mismatch', app.id, nearTx ?? `${requestId ?? ''}:${now}`), now, app.org_id, app.id, app.scope_id, JSON.stringify({ nearTx: nearTx ?? null, counted: false, reason, overThreshold: false, threshold: PASSKEY_MISMATCH.perAppHour, stopped: false }))

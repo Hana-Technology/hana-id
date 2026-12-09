@@ -3,7 +3,7 @@ import { KeyPair, type KeyPairString } from '@near-js/crypto';
 import { actionCreators, createTransaction, encodeTransaction, Signature, SignedTransaction } from '@near-js/transactions';
 import { baseDecode, baseEncode } from '@near-js/utils';
 import { type LinkTally, linkTallyOf } from '../link-usage.ts';
-import { failedExecutor, failureText, isSettled, statusObject } from './outcome.ts';
+import { failedBlockHash, failedExecutor, failureText, isSettled, statusObject } from './outcome.ts';
 import { type FinalOutcome, type Rpc, decodeSuccessValue, isTransient, isUnknownTx } from './rpc.ts';
 
 export { failedExecutor, failureText, isSettled };
@@ -100,7 +100,7 @@ export function burntGas(outcome: Partial<FinalOutcome>): GasSum | null {
  */
 export type Outcome =
   | { ok: true; value: unknown; gas?: GasSum | null; linkTally?: LinkTally | null }
-  | { ok: false; kind: 'failure'; error: string; executor: string | null; gas?: GasSum | null }
+  | { ok: false; kind: 'failure'; error: string; executor: string | null; block: string | null; gas?: GasSum | null }
   | { ok: false; kind: 'rpc' | 'timeout' | 'dropped'; error: string; gas?: GasSum | null };
 
 /** How often (at most) to ask `superseded` while the tx is unknown, and how many answers in a row count. */
@@ -180,7 +180,7 @@ export async function waitForOutcome(rpc: Rpc, txHash: string, senderId: string,
   }
   const gas = burntGas(outcome);
   const failure = failureText(outcome);
-  if (failure) return { ok: false, kind: 'failure', error: failure, executor: failedExecutor(outcome), gas };
+  if (failure) return { ok: false, kind: 'failure', error: failure, executor: failedExecutor(outcome), block: failedBlockHash(outcome), gas };
   try {
     return { ok: true, value: decodeSuccessValue(statusObject(outcome.status)?.SuccessValue), gas, ...(linkEventsFrom ? { linkTally: linkTallyOf(outcome.receipts_outcome ?? [], linkEventsFrom) } : {}) };
   } catch {

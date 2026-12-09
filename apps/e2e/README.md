@@ -481,6 +481,13 @@ wallet:
 - the next sign-in shows no line for that chain and signs in normally;
 - Passport Home's withdrawal, with the listing routed to name the planted address.
 
+`tests/instant-signin-real-network.spec.ts` (step 0, D982's line of 2026-12-09; Chromium, never retried) never holds
+POST /v1/login until the early check has ended, as `holdLogin` does in the specs above (that forced the one order in
+which the vault before step 0 confirmed records, and hid the defect seen on sandbox-dev): (1) the lookup reaches the
+API only after the sign-in answered: the records still reach `confirmed`; (2) the second provider's first fingerprint
+read fails (503): it is made again (at least two reads), then `confirmed` (no timing asserted); (3) the lookup answers after 3 s, past the old
+2.5 s limit, with a fixed 9 s derivation: the window's lines and the page's addresses still come, then `confirmed`.
+Where the key must come later, /v1/login gets a fixed delay, never a hold on the check.
 `tests/instant-signin-sweep.spec.ts` (the spec's "Tests for B") records every channel of every frame
 (`tests/surfaces.ts`: messages, the DOM, title and window name, storage, IndexedDB, cookies, URLs, request bodies
 and headers, console, the page's reads) during a sign-in held before the key, and looks for each address in every form
@@ -494,8 +501,8 @@ routes are the test stack's own; the Worker has none of them.
 `tests/instant-signin-timing.spec.ts` (the spec's "each run records the time from the token to the display",
 Chromium) makes a wallet's records the product's way (`writeAndConfirm`), then times three sign-ins: the partner
 page's `loginProgress` `token` to its `unconfirmedAddresses` event, on the page's own clock (`window.e2e.timeline`:
-names and `performance.now()` only), and the vault's `hana-early:start` to `:checked` and `:released` marks, on the
-vault's. **Report only**: it prints the numbers, attaches `instant-signin-timing.json` and adds a `timing`
+names and `performance.now()` only), and the vault's `hana-early:start` to `:looked-up` (the lookup's round trip),
+`:checked` and `:released` marks, on the vault's. **Report only**: it prints the numbers, attaches `instant-signin-timing.json` and adds a `timing`
 annotation, and never compares them with a limit (the local chain answers at once, so they are the vault's own cost;
 sandbox-dev's are taken by hand, `docs/operations.md` "Instant sign-in: timing the early display"). It fails only if
 the early display never comes.
@@ -788,6 +795,29 @@ production applies. Mainnet chains are still not browser-tested.
 One thing routing changes: Playwright answers the CORS preflight of a routed request itself (allowing it), so in live
 mode the API's preflight answer isn't what the browser checks; the actual response's CORS headers, which are the
 API's, still are. The test-app pages reach the API unrouted, so the preflight rule stays browser-tested there.
+
+## The EVM transaction preview switched on: `local-e2e-preview` (D976 phase 2)
+
+The preview is off in every env, and the e2e env keeps it off, so every other spec sees today's approval window. A
+third env, `local-e2e-preview` (`PREVIEW_ENV` in `src/stack.ts`), is the e2e env with `evmPreview` set: only its auth
+pages are built (`pages/local-e2e-preview/auth`) and served on a port of their own (`PORTS.previewAuth`, base + 22),
+with `EVM_PREVIEW_ORIGINS` for `/approve`'s CSP; its vault, API and chain are the e2e env's. Its two providers per
+chain (Base Sepolia and Sepolia) are https names under the reserved `.test` domain, two registrable domains:
+
+| Origin | Answered by |
+|---|---|
+| `https://base.e2e-preview.test`, `https://base.e2e-preview-two.test` | the spec's browser-context route, Base Sepolia |
+| `https://sepolia.e2e-preview.test`, `https://sepolia.e2e-preview-two.test` | the same, Sepolia |
+
+`tests/approval-preview.spec.ts` opens `/approve` from a page on the vault's origin (its 404 page), posts each request
+as the vault would, and answers the providers with recorded answers: core's scripted node
+(`packages/core/test/evm-preview/fake-node.ts`), which answers each request from the request's own values, as a
+provider does (a fixed file can't: each run asks with fresh random values). No request leaves the machine. It checks
+the switch off (the e2e env: no slot, no provider call, the CSP as before), the CSP with it on, each state of the slot,
+the Approve guard restarting when the card lands, the 8 s limit and Approve's re-check after 10 s (real waits: about
+40 s in all, Chromium only for the switched-on part). With `HANA_SHOTS_DIR=<dir>` it saves every state at the
+popup's size: `HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium
+tests/approval-preview.spec.ts`.
 
 ## Browser differences the suite accounts for
 

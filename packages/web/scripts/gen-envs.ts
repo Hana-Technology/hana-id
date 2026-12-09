@@ -16,7 +16,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type Manifest, type PinnedSponsorDelegates, emailIssuerUrl, evmSponsorDelegateProblems, evmSponsorPageChains, isDevEnv, isLocalEnv, loadEnv, repoRoot } from '@hana-id/env';
+import { type Manifest, type PinnedSponsorDelegates, emailIssuerUrl, evmPreviewPageChains, evmSponsorDelegateProblems, evmSponsorPageChains, isDevEnv, isLocalEnv, loadEnv, repoRoot } from '@hana-id/env';
+import { isEndpointUrl, isPreviewChain } from '@hana-id/core/evm-preview';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import type { HanaEnv } from '../src/hana-env.ts';
@@ -45,6 +46,8 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...(m.files ? { filesOrigin: m.files.origin } : {}),
     // EVM gas sponsorship (D834): per chain, the delegate the vault may authorize and the relayer batches name.
     ...(m.evm?.sponsor ? { evmSponsor: evmSponsorPageChains(m.evm.sponsor) } : {}),
+    // The EVM transaction preview (D976 phase 2): per chain, the two providers the approval window asks. Absent: off.
+    ...(m.evm?.preview ? { evmPreview: evmPreviewPageChains(m.evm.preview) } : {}),
     // Journear's reviewed NEAR contracts (D885): only those core records as deployed and locked on this env.
     ...nearReviewedOf(m),
   };
@@ -85,6 +88,19 @@ export function sponsorProblems(m: Manifest, pinned: PinnedSponsorDelegates | un
 }
 
 /**
+ * Why an env's `evm.preview` can't go into the pages, one message each (empty = fine, or no block): the manifest's own
+ * rules (packages/env) are checked again against the engine's (@hana-id/core/evm-preview): every chain one it runs on
+ * and every endpoint a URL its transport accepts, so a block the window couldn't use never builds.
+ */
+export function previewProblems(m: Manifest): string[] {
+  if (!m.evm?.preview || hanaEnv(m) === null) return [];
+  return Object.entries(m.evm.preview.chains).flatMap(([id, c]) => [
+    ...(isPreviewChain(Number(id)) ? [] : [`envs/${m.name}.json evm.preview.chains.${id}: the preview's engine doesn't run on chain ${id}.`]),
+    ...(['rpc', 'rpcFallback'] as const).flatMap((f) => (isEndpointUrl(c[f]) ? [] : [`envs/${m.name}.json evm.preview.chains.${id}.${f} is not an endpoint the preview's engine accepts.`])),
+  ]);
+}
+
+/**
  * The env's values that are still placeholders (containing `UNSET`, envs/README.md), one message each. ckdNetworkKey is
  * left to ckdKeyProblem, which also checks that the key decodes.
  */
@@ -117,7 +133,7 @@ function includedEnvs(manifests: readonly Manifest[]): HanaEnv[] {
  */
 export function envsModule(manifests: readonly Manifest[], opts: { forPackage?: boolean; sponsorDelegates?: PinnedSponsorDelegates } = {}): string {
   const envs = includedEnvs(manifests);
-  const problems = [...envs.flatMap((e) => [ckdKeyProblem(e), ...placeholderProblems(e)]), ...manifests.flatMap((m) => sponsorProblems(m, opts.sponsorDelegates))].filter((p): p is string => p !== null);
+  const problems = [...envs.flatMap((e) => [ckdKeyProblem(e), ...placeholderProblems(e)]), ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m)])].filter((p): p is string => p !== null);
   if (problems.length > 0) throw new Error(`Can't build the Hana pages:\n${problems.join('\n')}`);
   const packageProblem = opts.forPackage ? packageEnvsProblem(envs) : null;
   if (packageProblem) throw new Error(`Can't build the @hana-id/web package: ${packageProblem}`);

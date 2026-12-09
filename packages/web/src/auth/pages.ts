@@ -51,7 +51,17 @@ export const BASE_CSP: readonly string[] = Object.freeze([
 
 const originOf = (url: string): string => new URL(url).origin;
 
-type CspEnv = Pick<HanaEnv, 'apiUrl' | 'rpc' | 'rpcFallback' | 'emailIssuerUrl' | 'filesOrigin'> & Partial<Pick<HanaEnv, 'devEnv' | 'network'>>;
+type CspEnv = Pick<HanaEnv, 'apiUrl' | 'rpc' | 'rpcFallback' | 'emailIssuerUrl' | 'filesOrigin'> & Partial<Pick<HanaEnv, 'devEnv' | 'network' | 'evmPreview'>>;
+
+/**
+ * The EVM transaction preview's providers (D976 phase 2): every origin of `env.evmPreview`, sorted, each once (the
+ * same list as packages/env `evmPreviewOrigins`, which apps/api's EVM_PREVIEW_ORIGINS carries). Empty with the switch
+ * off.
+ */
+export function previewOrigins(env: Pick<HanaEnv, 'evmPreview'>): string[] {
+  const all = Object.values(env.evmPreview ?? {}).flatMap((c) => [originOf(c.rpc), originOf(c.rpcFallback)]);
+  return [...new Set(all)].sort();
+}
 
 /** Whether this build may show the mainnet demo's balance line (D428): a dev env on testnet only. */
 export const demoBalanceBuild = (env: CspEnv): boolean => env.devEnv === true && env.network === 'testnet';
@@ -111,8 +121,11 @@ export function connectSources(env: CspEnv, page: AuthPageName): string[] {
       return [originOf(env.apiUrl)];
     case 'approve':
       // The popup decodes and renders what the vault sent. In a dev testnet build it also reads a mainnet demo wallet's
-      // balance from Hana's two pinned public endpoints (D429); a production build fetches nothing.
-      return demoBalanceBuild(env) ? [...MAINNET_DEMO_BALANCE_ORIGINS] : [];
+      // balance from Hana's two pinned public endpoints (D429). With the EVM transaction preview switched on (D976
+      // phase 2, manifest `evm.preview`) it also asks the preview's providers, and only those; switched off, nothing
+      // more. A production build without the preview fetches nothing.
+      // The header policy (apps/api host.ts) lists the same, in the same order.
+      return [...new Set([...(demoBalanceBuild(env) ? MAINNET_DEMO_BALANCE_ORIGINS : []), ...previewOrigins(env)])];
     case 'share':
       // D411: the sheet reads the sealed address from the API (`/v1/identity/email-consent/preview`); nothing else.
       return [originOf(env.apiUrl)];

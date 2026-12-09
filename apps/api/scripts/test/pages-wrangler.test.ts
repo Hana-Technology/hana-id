@@ -91,6 +91,27 @@ describe('page Worker configs', () => {
     expect(pagesWranglerConfig(real, 'vault', COMPATIBILITY_DATE).vars).not.toHaveProperty('FILES_ORIGIN');
   });
 
+  it('auth: EVM_PREVIEW_ORIGINS, /approve’s connect-src for the preview’s providers, only with an `evm.preview` block (D976 phase 2)', () => {
+    // Off (sandbox-dev today, and every manifest without the block): no such var, so /approve's policy is as before.
+    expect(pagesWranglerConfig(manifest, 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+    expect(pagesWranglerConfig(loadEnv('sandbox-dev'), 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+    const on = variant({
+      evm: {
+        preview: {
+          chains: {
+            '84532': { rpc: 'https://sepolia.base.org', rpcFallback: 'https://base-sepolia-rpc.publicnode.com' },
+            '11155111': { rpc: 'https://ethereum-sepolia-rpc.publicnode.com', rpcFallback: 'https://sepolia.drpc.org' },
+          },
+        },
+      },
+    });
+    expect((pagesWranglerConfig(on, 'auth', COMPATIBILITY_DATE).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe(
+      'https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org https://sepolia.drpc.org',
+    );
+    // The vault's page never gets it.
+    expect(pagesWranglerConfig(on, 'vault', COMPATIBILITY_DATE).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+  });
+
   it('auth: EMAIL_ISSUER_URL, /login/email’s connect-src, with an emailIssuer block (batch 8a)', () => {
     const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048, publicExponent: 65537 });
     const jwk = publicKey.export({ format: 'jwk' }) as { n: string; e: string };

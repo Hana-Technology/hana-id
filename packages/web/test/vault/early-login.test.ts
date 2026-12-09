@@ -5,7 +5,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { base64Decode, ckdAppId, decryptCkd, deriveWalletAddresses, encryptRelayPayload, extractPrk, followSlot, fromUtf8, identityKey, newAppKey } from '@hana-id/core';
 import type { RelayPayload } from '@hana-id/core';
-import { FINGERPRINT_CHAINS, type FingerprintChain, verifyWalletFingerprintWrite, verifyWalletLookup, verifyWalletWithdraw, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
+import { FINGERPRINT_CHAINS, type FingerprintChain, verifyWalletConfirm, verifyWalletFingerprintWrite, verifyWalletLookup, verifyWalletWithdraw, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { EARLY_MARKS, EARLY_REPORT_WAIT_MS, type EarlyOutcome, type EarlyResult, sendableAddresses, windowAddresses } from '../../src/vault/early-signin.ts';
 import { VaultError } from '../../src/vault/errors.ts';
@@ -244,7 +244,7 @@ describe('instant sign-in on', { retry: 0 }, () => {
     expect(r.kind === 'found' && r.addresses.map((a) => [a.chain, a.unverifiedAddress, a.recordState, a.displayable])).toEqual(FINGERPRINT_CHAINS.map((c) => [c, KEY[c], 'confirmed', true]));
     expect(outcomes[0]).toMatchObject({ kind: 'confirmed', chains: [...FINGERPRINT_CHAINS] });
     expect(fingerprintReads(b).map((c) => c.endpoint).sort()).toEqual([ENV.rpc, RPC_FALLBACK].sort());
-    expect(marks).toEqual([EARLY_MARKS.start, EARLY_MARKS.checked, EARLY_MARKS.released, EARLY_MARKS.settled]);
+    expect(marks).toEqual([EARLY_MARKS.start, EARLY_MARKS.lookedUp, EARLY_MARKS.checked, EARLY_MARKS.released, EARLY_MARKS.settled]);
     // Records already confirmed: no confirm.
     expect(sent.map((s) => s.path)).toEqual(['/v1/wallets/lookup']);
   });
@@ -340,6 +340,9 @@ describe('instant sign-in on', { retry: 0 }, () => {
     const { b } = returning({ early: true });
     b.backend.overrides.set('/v1/wallets/lookup', (call) => new Promise<Response>((_, reject) => call.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))));
     const t = await tab(b, { results });
+    // Step 0: the check now waits for the lookup up to its 15 s, so `tab`'s hold of /v1/login (until the check ends)
+    // is lifted here: the sign-in itself must not wait.
+    b.backend.overrides.set('/v1/login', async () => undefined);
     const { reply } = await login(t, g);
     expect(reply.error).toBeUndefined();
     expect(results).toEqual([]);
@@ -691,6 +694,27 @@ describe('the record write after a first sign-in (D982 piece 4c)', { retry: 0 },
     // Nothing logged with an address or a salt: the vault logs nothing here (the console is quiet).
   });
 
+  it('step 0: a lookup that answers only after this sign-in wrote, naming its own records `on_chain`: never confirmed by the writer', async () => {
+    const works: Promise<unknown>[] = [];
+    const u = unrecorded();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    u.b.backend.overrides.set('/v1/wallets/lookup', async (call) => {
+      u.sent.push({ path: call.path, body: call.body as Record<string, unknown> });
+      await gate;
+      return json(200, { known: true, path: PATH, generation: 1, memberPinRule: false, entries: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: KEY[chain], salt: saltHex(chain), state: 'on_chain' })), requestId: 'rq' });
+    });
+    const t = await tab(u.b, { works });
+    u.b.backend.overrides.set('/v1/login', async () => undefined);
+    u.watch(t);
+    const { reply } = await login(t, g);
+    expect(reply.error).toBeUndefined();
+    await until(t, () => u.writes.length === 1, 'the write');
+    release();
+    await idle(works);
+    expect(u.sent.some((x) => x.path === '/v1/wallets/fingerprints/confirm')).toBe(false);
+  });
+
   it('only rows whose address is the key’s own; a row with another address recorded before is reported, never written', async () => {
     const works: Promise<unknown>[] = [];
     const u = unrecorded({
@@ -901,5 +925,99 @@ describe('every exit after addresses reached the page ends the early part once',
     await s.settleDown();
     expect(s.outcomes.map((o) => o.kind)).toEqual(['void']);
     expect(s.sent.map((x) => x.path)).toEqual(['/v1/wallets/lookup']);
+  });
+});
+
+describe('step 0: the confirm on a real network’s order (2026-12-09; /v1/login never held)', { retry: 0 }, () => {
+  /** `tab`, with /v1/login answered at once: nothing waits for the early check, as on a real network. */
+  async function unheld(b: Browser, o: Parameters<typeof tab>[1] = {}): Promise<Tab> {
+    const t = await tab(b, o);
+    b.backend.overrides.set('/v1/login', async () => undefined);
+    return t;
+  }
+
+  it('the lookup answers only after the sign-in is done: nothing shown, and the confirm still follows, from this session', async () => {
+    const results: EarlyResult[] = [];
+    const outcomes: EarlyOutcome[] = [];
+    const { b, sent } = returning({ early: true, state: 'on_chain' });
+    const answered = b.backend.overrides.get('/v1/wallets/lookup')!;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    b.backend.overrides.set('/v1/wallets/lookup', async (call) => {
+      await gate;
+      return answered(call);
+    });
+    const t = await unheld(b, { results, outcomes });
+    const { reply } = await login(t, g);
+    expect(reply.error).toBeUndefined();
+    expect(sent.some((s) => s.path === '/v1/wallets/fingerprints/confirm')).toBe(false);
+    release();
+    await until(t, () => sent.some((s) => s.path === '/v1/wallets/fingerprints/confirm'), 'the confirm');
+    const c = sent.find((s) => s.path === '/v1/wallets/fingerprints/confirm')!.body;
+    expect(c.addresses).toEqual({ stellar: KEY.stellar, evm: KEY.evm, near: KEY.near });
+    const loginBody = b.backend.calls.find((x) => x.path === '/v1/login')!.body as Record<string, unknown>;
+    expect(c.sessionPublicKey).toEqual(loginBody.sessionPublicKey);
+    const ctx = { env: ENV.name, signer: ENV.signer, appId: APP_ID, scopeId: SCOPE, sessionPublicKey: Uint8Array.from(c.sessionPublicKey as number[]), issuedAtMs: c.issuedAtMs as number };
+    expect(verifyWalletConfirm(ctx, FINGERPRINT_CHAINS.map((chain) => ({ chain, address: KEY[chain] })), Uint8Array.from(c.signature as number[]))).toBe(true);
+    expect([results, outcomes]).toEqual([[], []]);
+  });
+
+  it('a provider read that fails once: made once more on that provider, the check passes, the confirm follows', async () => {
+    const results: EarlyResult[] = [];
+    const { b, sent } = returning({ early: true, state: 'on_chain' });
+    const honest = b.backend.viewLies.get(RPC_FALLBACK)!;
+    let failed = 0;
+    b.backend.viewLies.set(RPC_FALLBACK, (method, args) => {
+      if (method === 'get_wallet_fingerprints' && failed === 0) {
+        failed += 1;
+        throw new Error('a 503 from the provider');
+      }
+      return honest(method, args);
+    });
+    // Held as `tab` holds it (until the check ends): this test is about the retry, not the order.
+    const t = await tab(b, { results });
+    const { reply } = await login(t, g);
+    expect(reply.error).toBeUndefined();
+    expect(fingerprintReads(b).filter((c) => c.endpoint === RPC_FALLBACK)).toHaveLength(2);
+    expect(results.map((r) => r.kind)).toEqual(['found']);
+    await until(t, () => sent.some((s) => s.path === '/v1/wallets/fingerprints/confirm'), 'the confirm');
+  });
+
+  it('a provider down for the whole sign-in: nothing shown, the confirm still follows (from the lookup)', async () => {
+    const results: EarlyResult[] = [];
+    const { b, sent } = returning({ early: true, state: 'on_chain' });
+    b.backend.viewLies.set(RPC_FALLBACK, (method) => {
+      if (method === 'get_wallet_fingerprints') throw new Error('down');
+      return undefined;
+    });
+    const t = await unheld(b, { results });
+    const { reply } = await login(t, g);
+    expect(reply.error).toBeUndefined();
+    await until(t, () => sent.some((s) => s.path === '/v1/wallets/fingerprints/confirm'), 'the confirm');
+    expect(results).toEqual([]);
+  });
+
+  it('a record that differs from the key, found only after the sign-in is done: withdrawn (the key’s address), nothing confirmed, the next sign-in on this page makes no lookup', async () => {
+    const outcomes: EarlyOutcome[] = [];
+    const { b, sent } = returning({ early: true, state: 'on_chain', recorded: { ...KEY, evm: WRONG.evm } });
+    const answered = b.backend.overrides.get('/v1/wallets/lookup')!;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    b.backend.overrides.set('/v1/wallets/lookup', async (call) => {
+      await gate;
+      return answered(call);
+    });
+    const t = await unheld(b, { outcomes });
+    const { reply } = await login(t, g);
+    expect(addressesOf(reply)).toMatchObject({ stellar: KEY.stellar, evm: KEY.evm });
+    release();
+    await until(t, () => sent.some((s) => s.path === '/v1/wallets/fingerprints/withdraw'), 'the withdrawal');
+    expect(sent.filter((s) => s.path === '/v1/wallets/fingerprints/withdraw').map((s) => s.body)).toMatchObject([{ chain: 'evm', address: KEY.evm, sentToPage: false, shownInWindow: false }]);
+    expect(sent.some((s) => s.path === '/v1/wallets/fingerprints/confirm')).toBe(false);
+    expect(outcomes).toEqual([]);
+    const before = earlyCalls(b).length;
+    await t.request('hana_logout');
+    await login(t, g);
+    expect(earlyCalls(b).length).toBe(before);
   });
 });

@@ -6,7 +6,8 @@
 //
 // Per run, each duration on one clock, never a time compared across pages:
 //   - tokenToDisplayMs: the partner page's `loginProgress` `token` → its `unconfirmedAddresses` event (the page's clock);
-//   - checkMs, releasedMs: the vault's marks `hana-early:start` → `:checked` and → `:released` (the vault's clock).
+//   - lookupMs, checkMs, releasedMs: the vault's marks `hana-early:start` → `:looked-up` (the lookup's round trip, step 0),
+//     → `:checked` and → `:released` (the vault's clock).
 // POST /v1/login is held until the display came, as a real derivation's seconds would let it come first; nothing
 // before the display waits on the hold.
 import { type App, closeOf, expect, newApp, okValue, openPartner, runAction, test, vaultFrame, waitPersisted } from './fixtures.ts';
@@ -14,9 +15,9 @@ import { control, earlyEvents, googleStart, holdLogin, newSub, writeAndConfirm }
 
 /** How many timed sign-ins after the records are made and confirmed. */
 const RUNS = 3;
-const MARKS = ['hana-early:start', 'hana-early:checked', 'hana-early:released', 'hana-early:settled'] as const;
+const MARKS = ['hana-early:start', 'hana-early:looked-up', 'hana-early:checked', 'hana-early:released', 'hana-early:settled'] as const;
 
-type Timing = { run: number; tokenToDisplayMs: number; checkMs: number | null; releasedMs: number | null };
+type Timing = { run: number; tokenToDisplayMs: number; lookupMs: number | null; checkMs: number | null; releasedMs: number | null };
 
 const median = (xs: number[]): number => {
   const s = [...xs].sort((a, b) => a - b);
@@ -59,7 +60,7 @@ test('instant sign-in timing, report only: from the token to the early display, 
         const end = marks[to] ?? null;
         return start !== null && end !== null && end >= start ? Math.round(end - start) : null;
       };
-      timings.push({ run, tokenToDisplayMs: Math.round(shown!.at - token!.at), checkMs: span('hana-early:checked'), releasedMs: span('hana-early:released') });
+      timings.push({ run, tokenToDisplayMs: Math.round(shown!.at - token!.at), lookupMs: span('hana-early:looked-up'), checkMs: span('hana-early:checked'), releasedMs: span('hana-early:released') });
 
       await hold.release();
       await closeOf(popup);
@@ -75,7 +76,7 @@ test('instant sign-in timing, report only: from the token to the early display, 
       note: 'local stack (mocked chain): the vault’s own cost, not a deployed environment’s',
     };
     // Report only: printed, attached and annotated, never compared with a limit.
-    console.log(`instant sign-in timing (local stack, ${RUNS} runs): token → early display ${timings.map((t) => `${t.tokenToDisplayMs} ms`).join(', ')}; median ${summary.medianTokenToDisplayMs} ms; vault early check ${timings.map((t) => (t.checkMs === null ? '?' : `${t.checkMs} ms`)).join(', ')}`);
+    console.log(`instant sign-in timing (local stack, ${RUNS} runs): token → early display ${timings.map((t) => `${t.tokenToDisplayMs} ms`).join(', ')}; median ${summary.medianTokenToDisplayMs} ms; lookup round trip ${timings.map((t) => (t.lookupMs === null ? '?' : `${t.lookupMs} ms`)).join(', ')}; vault early check ${timings.map((t) => (t.checkMs === null ? '?' : `${t.checkMs} ms`)).join(', ')}`);
     info.annotations.push({ type: 'timing', description: `token → early display, median ${summary.medianTokenToDisplayMs} ms over ${RUNS} runs (report only)` });
     await info.attach('instant-signin-timing.json', { body: JSON.stringify(summary, null, 2), contentType: 'application/json' });
     expect(timings).toHaveLength(RUNS);

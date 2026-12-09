@@ -15,6 +15,7 @@ const NO_RETRY = 'test.describe.configure({ retries: 0 });';
 const NO_RETRY_SPECS: Record<string, string> = {
   'approval.spec.ts': 'the Approve guard, the scripted double-click, the opacity-0 launcher and overlay, the follow-up in the same popup',
   'approval-summary.spec.ts': 'the guard still holding after the details open',
+  'approval-preview.spec.ts': 'the Approve guard restarted when the preview lands, the re-check at Approve after 10 s, the 8 s limit',
   'approval-window-ui.spec.ts': 'the Approve guard and its line',
   'approve-in-click.spec.ts': 'the reused approval window, fake requests posted to it',
   'export.spec.ts': 'the guarded key reveal (Show key off until the tick)',

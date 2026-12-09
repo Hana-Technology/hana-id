@@ -32,7 +32,7 @@
 import '../port-env.ts'; // first: this checkout's port base, before stack.ts reads it
 import { buildAll } from '../build.ts';
 import { stackFingerprint } from '../fingerprint.ts';
-import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PORTS } from '../stack.ts';
+import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS } from '../stack.ts';
 import { MockApi } from './api.ts';
 import { GoogleBackend } from './google-backend.ts';
 import { newAccessKeys } from './access.ts';
@@ -43,7 +43,7 @@ import { Chain } from './chain.ts';
 import { D1Shim } from './d1.ts';
 import { demoHost } from './demo.ts';
 import { stampsHost } from './stamps.ts';
-import { authHost, type PagesEnv, vaultHost } from './hosts.ts';
+import { E2E_PAGES, authHost, type PagesEnv, vaultHost } from './hosts.ts';
 import { serve, servedAt } from './http.ts';
 import { MockEvm, partnerHost } from './partner.ts';
 import { e2eRelayer } from '../relayer-key.ts';
@@ -74,6 +74,8 @@ export async function startStack(fingerprint: string): Promise<void> {
   await serve(PORTS.stamps, partnerHosts, stampsHost());
   await serve(PORTS.vault, loopback, vaultHost(modules, d1));
   await serve(PORTS.auth, loopback, authHost(modules));
+  // The preview env's auth pages (D976 phase 2): E2E_ENV's API and vault, the EVM preview switched on.
+  await serve(PORTS.previewAuth, loopback, authHost(modules, { ...E2E_PAGES, envName: PREVIEW_ENV_NAME, authOrigin: PREVIEW_AUTH_ORIGIN, evmPreviewOrigins: PREVIEW_ORIGINS.join(' ') }));
   await serve(PORTS.api, loopback, (req) => api.handle(req));
   await serve(PORTS.issuer, loopback, issuer.handler());
   // The staff admin portal's lanes: each starts on its first request (admin-lane.ts).

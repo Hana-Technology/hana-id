@@ -325,6 +325,28 @@ with the same bounds (`apps/api/src/evm/sponsor-config.ts`) and treats anything 
   pages. A `__proto__`, `constructor` or `prototype` key anywhere in the block
   is refused.
 
+`evm.preview` (optional, D976 phase 2; **off**: no env sets it). The approval window's EVM transaction preview: for an
+EVM transaction it can't read exactly, the window tries it out first on two public providers and shows what that run
+moved, as an estimate (`docs/architecture.md` "EVM transaction preview: the approval window"; switching it on:
+`docs/operations.md` "EVM transaction preview"). `packages/env/src/evm-preview.ts` holds the schema and its rules.
+
+```json
+"evm": { "preview": { "chains": {
+  "84532": { "rpc": "https://sepolia.base.org", "rpcFallback": "https://base-sepolia-rpc.publicnode.com" },
+  "11155111": { "rpc": "https://ethereum-sepolia-rpc.publicnode.com", "rpcFallback": "https://sepolia.drpc.org" }
+} } }
+```
+
+- Testnet only. One or two chains, each Sepolia (11155111) or Base Sepolia (84532), the engine's own list.
+- `rpc` and `rpcFallback`: public, key-free endpoints of two different providers: https (plain http to loopback
+  only in `local*` envs), no path, query, fragment, credentials or IP address; different origins, and outside
+  `local*` envs different registrable domains (two companies: the window shows an estimate only when both agree).
+- `gen` and the page build put `{ chainId: { rpc, rpcFallback } }` into the auth pages' envs (`HanaEnv.evmPreview`,
+  checked again against the engine), and `pages-wrangler.ts` gives the auth Worker `EVM_PREVIEW_ORIGINS` (every
+  origin, sorted, space-separated) for `/approve`'s CSP. A change needs `gen`, a page build and a redeploy of the page
+  Workers. Without the block: no preview, no var, the CSP as before. A `__proto__`, `constructor` or `prototype` key
+  anywhere in the block is refused.
+
 `vaultOrigin` and `authOrigin` (optional in the schema until every deployed env has them; `gen` refuses an env
 without them and the page build skips it): the origins of Hana's key vault page and of its login, approval and export pages. Set both or neither. Each is a bare origin
 (`https://host[:port]`, no path or trailing slash); `https` is required, and loopback (`localhost`, `*.localhost`,

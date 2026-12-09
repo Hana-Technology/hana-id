@@ -715,10 +715,20 @@ export async function instantSigninCheckRecord(
 }
 
 /**
+ * What `early-close:on|off` reaches, as the vault does it (vault.ts `newPending`, login.ts `leaveAtChain`): exactly
+ * true, so staff know which sign-ins follow the change.
+ */
+export const EARLY_CLOSE_REACH =
+  'From now on: a page opened after this, and a sign-in started 10 s or more after the page last read its settings (each sign-in re-reads them at its start). A sign-in whose re-read fails or hasn’t answered by its chain step keeps the earlier setting; one already past its chain step is unaffected.';
+
+/**
  * D990 (the Tech Lead's option A): `early-close:on|off --reason "<why>" [--yes]`, the env's switch for the sign-in
  * window's early close. ON by default (no row); staff turn it off, and on again, with an audit line each, without a
  * deploy. Needs migration 0043 (before it `env_settings` refuses the name). A dry run without --yes. Returns whether
- * it wrote. In force at each vault's next GET /v1/app read (a page loaded or a sign-in started after the change).
+ * it wrote. A sign-in reads it at its chain step from the vault's newest GET /v1/app answer: a page loaded after the
+ * change has it; an open page re-reads at the start of each sign-in when its answer is 10 s old or more
+ * (POLICY_FRESH_MS), and uses that answer if it has come by the chain step, its earlier one otherwise (a failed or slow
+ * read). A sign-in already past its chain step is unaffected.
  */
 export async function earlyCloseSet(m: Pick<Manifest, 'name'>, on: boolean, opts: { reason: string; yes: boolean; where: string }, deps: Pick<InstantSigninDeps, 'd1' | 'now' | 'log' | 'actor' | 'newRequestId'>): Promise<boolean> {
   const switches = readSwitches(deps);
@@ -741,8 +751,8 @@ export async function earlyCloseSet(m: Pick<Manifest, 'name'>, on: boolean, opts
   deps.log(`${at(now)} ${line}`);
   deps.log(
     on
-      ? 'In force for sign-ins whose vault reads GET /v1/app from now on: the window closes at the chain step again.'
-      : 'In force for sign-ins whose vault reads GET /v1/app from now on: the window stays to the last word, as before D990. Instant sign-in’s own switch is unchanged.',
+      ? `${EARLY_CLOSE_REACH} The window closes at the chain step again.`
+      : `${EARLY_CLOSE_REACH} The window stays to the last word, as before D990. Instant sign-in’s own switch is unchanged.`,
   );
   return true;
 }

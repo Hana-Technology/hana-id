@@ -31542,6 +31542,17 @@ From `next` @ `2833caf6`; docs only, not merged.
   missing field (an older API) is on; `admin <env> early-close:on|off --reason "<why>" [--yes]` with one audit line
   each; `instant-signin:status` and `check-instant-signin` show it. Not tied to the instant sign-in switch. Deploy
   order: migration 0043 first (the API's deploy requires it; `deploy:prepare` lists it).
+- 2026-12-09, PR 275's security review (one Low): the switch didn't reach a partner tab already open (the vault keeps
+  its page-load GET /v1/app answer, and a signed-out tab never re-reads it), while the admin output said it did. Fixed
+  in code: a sign-in whose vault's newest answer is 10 s old or more (POLICY_FRESH_MS) re-reads GET /v1/app in the
+  background as it starts (one request, never awaited, a failure ignored: at most 6 a minute per page against the
+  per-IP limit for Journear's own reads), and the chain step takes the newest answer the vault has (the earlier one
+  if the re-read failed or is late). Chosen: everything else the sign-in reads (its configuration, policy, origins,
+  Google client) stays on its step-2 answer; only the early close takes the newest: it is read at the chain step, and
+  switching the vault's configuration mid-sign-in would need its own review. The re-read updates the vault's own state as its background
+  read already does while signed in. The admin output and operations.md now say exactly which sign-ins follow a
+  change (a sign-in already past its chain step is unaffected). Also on the branch: two flaky "not one extra request"
+  tests pinned (an empty relay read under load; the leave slot settling as `early_discard`).
 - Address impact: **none.** Nothing here changes a path, a key, the derivation or a contract's code.
 
 ### D991. `pnpm contract:prepare <env>` and four guided steps (`contract:propose`, `contract:approve`, `contract:execute`, `contract:verify`): a council upgrade of `hana-signer` on a sandbox env as commands people run; each step that signs sends one transaction after the env name is typed, and one run casts at most one approval

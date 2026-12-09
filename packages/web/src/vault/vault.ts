@@ -135,7 +135,7 @@ import { SigninCard } from './signin-card.ts';
 import { EarlyPage, type EarlyObserver } from './early-signin.ts';
 import { type EarlyWriteDeps, EarlyWriter } from './early-write.ts';
 import type { EarlyPagePort } from './early-addresses.ts';
-import { earlySwitches } from './early-wire.ts';
+import { earlyCloseOn, earlySwitches } from './early-wire.ts';
 import { EARLY_LOGIN_STAGES, type LoginContext, type LoginMode, type LoginRequest, type LoginStage, type LoginSuccess, PendingLink, PendingLogin, type PopupWatch, type RootPins, isOwnLoginPath, pathOwner, serverDetail } from './login.ts';
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
@@ -826,6 +826,10 @@ export class Vault {
   private signinCard: SigninCard | null = null;
   private exportJob: ExportJob | null = null;
   private appConfigPromise: Promise<AppConfig> | null = null;
+  /** The newest-sent GET /v1/app answer that settled: its promise, and when it was sent (D990's re-read, `newPending`). */
+  private appSettled: { p: Promise<AppConfig>; at: number; sent: number } | null = null;
+  /** D990: the early close as the newest-sent GET /v1/app answer says it (`earlyCloseOn`); null before any answer. */
+  private earlyCloseRead: { on: boolean; sent: number } | null = null;
   /**
    * Batch C11: the app's logo from the latest GET /v1/app, when it is this app's on the build's files origin (core
    * logoUrlOn), for the approval and export windows; null until an answer, or without a logo.
@@ -1190,6 +1194,9 @@ export class Vault {
         // Instant sign-in: only `true` counts; a newer answer that says anything else switches it off at once.
         // The page's switch is the env's and the app's together (earlySwitches: `instantSignin: true` and `earlyAddresses: true`).
         if (this.earlyRead === null || sent >= this.earlyRead.sent) this.earlyRead = { on: earlySwitches(app).page, at, sent };
+        // D990: the early close, from the newest answer (a sign-in reads it at its chain step, `earlyCloseNow`).
+        if (this.earlyCloseRead === null || sent >= this.earlyCloseRead.sent) this.earlyCloseRead = { on: earlyCloseOn(app), sent };
+        if (this.appSettled === null || sent >= this.appSettled.sent) this.appSettled = { p, at, sent };
         // The vault's own check, whatever the API sent: anything it refuses (or a missing value) means the fixed table.
         this.mainnetDemoPrices = parseMainnetDemoPrices(app.mainnetDemoPrices, this.clock.now()) ?? fixedMainnetDemoPrices();
         this.announceMainnetDemo();
@@ -2057,7 +2064,25 @@ export class Vault {
     );
     this.signinCards.set(pending, card);
     this.pending = pending;
+    // After the PendingLogin: it has already taken the answer it runs on (its step 2 reads `appConfig()` before its
+    // first await), so the re-read below is never what it waits for.
+    this.reReadForSignin();
     return pending;
+  }
+
+  /**
+   * D990: staff's early-close switch reaches a page already open. A sign-in that starts from a settled GET /v1/app
+   * answer POLICY_FRESH_MS old or more (on the larger of two clocks) re-reads it now, in the background: one request,
+   * never awaited, a failure ignored. The sign-in keeps its step-2 answer for everything; only `leaveAtChain` (and its
+   * banners read) takes the newest answer at the chain step (`earlyCloseNow`), the earlier one if this read failed or
+   * hasn't answered. The answer updates the vault's own state as the background read does. No re-read while a read is
+   * in flight, or when none settled (the sign-in's own read is then the fresh one).
+   */
+  private reReadForSignin(): void {
+    const s = this.appSettled;
+    if (!s || this.appConfigPromise !== s.p || this.policyCheck) return;
+    if (Math.max(this.clock.now() - s.at, this.perfNow() - s.sent) < POLICY_FRESH_MS) return;
+    void this.refreshPolicy().catch(() => undefined);
   }
 
   private loginContext(progress: (stage: LoginStage) => void, card: Pick<LoginContext, 'windowLeft' | 'windowReleased' | 'earlyCard'> = {}): LoginContext {
@@ -2077,6 +2102,7 @@ export class Vault {
       prefetchJwks: () => this.prefetchJwks(),
       appConfig: () => this.appConfig(),
       appRtt: (app) => this.appRtts.get(app),
+      earlyCloseNow: () => this.earlyCloseRead?.on ?? null,
       otherApps: () => this.otherAppsForWindow(),
       parentWindow: this.host.parent,
       progress,

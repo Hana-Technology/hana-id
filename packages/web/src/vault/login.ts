@@ -349,6 +349,11 @@ export interface LoginContext {
   appConfig(): Promise<AppConfig>;
   /** pk_test_ timings: the round trip of the GET /v1/app request that answered `app`, on the vault's clock. */
   appRtt?(app: AppConfig): number | undefined;
+  /**
+   * D990: the early close as the vault's newest GET /v1/app answer says it (a re-read at the sign-in's start may be
+   * newer than the answer the sign-in runs on); null or absent: that answer decides.
+   */
+  earlyCloseNow?(): boolean | null;
   /** D912: what the vault knows of the other apps that use the wallet (its latest read, or its kept answer), or 'unknown'. */
   otherApps?(): OtherApps | 'unknown';
   /** P11 (D934): where the page asking sits, as the vault checked it at the hello (frame.ts); absent: top-level. */
@@ -1218,11 +1223,20 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * notice's slot is taken now, in order, before any early notice; it is written once the banners read beside the
    * sign-in answered (`settleLeave`). Never throws.
    */
+  /**
+   * D990: whether the early close is on now: the vault's newest GET /v1/app answer (staff's switch reaches a page
+   * already open through the re-read at the sign-in's start), else this sign-in's own answer. Only an exact `false` is
+   * off (`earlyCloseOn`).
+   */
+  private earlyCloseAt(app: AppConfig): boolean {
+    return this.ctx.earlyCloseNow?.() ?? earlyCloseOn(app);
+  }
+
   private leaveAtChain(linked: boolean, banners: Promise<LinkBanner[] | null> | null, app: AppConfig): void {
     try {
       const follow = this.follow;
       // The env's switch (`earlyClose: false` from staff's `early-close:off`): off, the window stays as before D990.
-      if (linked || !follow || !banners || this.emailShareOffered || this.aborted || !earlyCloseOn(app)) return;
+      if (linked || !follow || !banners || this.emailShareOffered || this.aborted || !this.earlyCloseAt(app)) return;
       const slot = follow.reserveIfRoom(LEAVE_RESERVE);
       if (!slot) return;
       this.leaveSlot = slot;
@@ -1546,7 +1560,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         path = own.path;
         // D990: the wallet's banners for the `leave` notice, read beside the rest (settled: never an unhandled rejection).
         // A failed read is null: the window then stays (its link banners, a security notice, come with the last word).
-        leaveBanners = this.follow && !this.emailShareOffered && earlyCloseOn(app) ? accountBanners(ctx, who, path, null, null).catch(() => null) : null;
+        leaveBanners = this.follow && !this.emailShareOffered && this.earlyCloseAt(app) ? accountBanners(ctx, who, path, null, null).catch(() => null) : null;
         ownView = own.view;
         // D865: an active member's own notice, before anything opens the shared wallet, from the view that path came
         // from (D962: no second read that could fail and skip it).

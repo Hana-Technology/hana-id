@@ -12,6 +12,7 @@ import {
   type InstantSigninDeps,
   type RelayerKeyEntry,
   contractHasFingerprintViews,
+  EARLY_CLOSE_REACH,
   earlyCloseSet,
   instantSigninRelease,
   instantSigninReplay,
@@ -778,6 +779,9 @@ describe('early-close:on|off', () => {
     expect(value('early_close')).toBe(0);
     expect(audit()).toEqual([{ name: 'early_close', value: 0, actor: 'cli:tester', reason: 'window problem on a phone' }]);
     expect(out[0]).toBe(`${new Date(NOW).toISOString()} early close in sandbox-test (local D1): on → off, reason: window problem on a phone`);
+    // What it reaches, exactly (the vault's re-read at a sign-in's start, the chain step's newest answer).
+    expect(out[1]).toBe(`${EARLY_CLOSE_REACH} The window stays to the last word, as before D990. Instant sign-in’s own switch is unchanged.`);
+    expect(EARLY_CLOSE_REACH).toContain('already past its chain step is unaffected');
     out = [];
     expect(await earlyCloseSet(M, false, { ...O, reason: 'again', yes: true }, deps())).toBe(false);
     expect(out).toEqual(['early close in sandbox-test: already off, nothing written']);

@@ -202,6 +202,8 @@ describe('instant sign-in off (no `instantSignin: true`)', { retry: 0 }, () => {
 
   it('on, the switch adds only the early requests', async () => {
     const settled = async (b: Browser) => {
+      // Pinned: one relay read per sign-in, whatever the machine's speed (see the test above).
+      b.backend.relayPollMs = 5_000;
       const works: Promise<unknown>[] = [];
       const t = await tab(b, { works });
       await login(t, g);

@@ -11,6 +11,7 @@ import { type FollowNotice, decryptRelayValue, encryptRelayPayload, followSlot, 
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { LEAVE_BANNERS_WAIT_MS, type PopupWatch } from '../../src/vault/login.ts';
+import { POLICY_FRESH_MS } from '../../src/vault/vault.ts';
 import { CARD_READY_MS, CARD_FAILED_MS, CARD_SLOW_MS, CARD_TEXT } from '../../src/vault/signin-card.ts';
 import { Browser, EMAIL_ENV, ENV, type EmailIssuer, isRelayCall, type Google, type LoginRun, SCOPE, START_MS, SUB, type Tab, apiError, emailIssuer, enableEmail, google, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
 
@@ -718,6 +719,121 @@ describe('the early-close switch', () => {
     run.popup.closed = true;
     expect((await pending).error).toBeUndefined();
     expect(t.launcher.cards).toEqual([]);
+  });
+
+  // The review of PR 275: the switch reaches a page already open. A sign-in that starts from an answer 10 s old or
+  // more re-reads GET /v1/app in the background; the chain step takes the newest answer the vault has.
+  const appReads = (b: Browser) => b.backend.calls.filter((c) => c.method === 'GET' && c.path === '/v1/app').length;
+  /** The vault's newest early-close answer (what the chain step reads), seen from outside. */
+  const newestOn = (t: Tab) => (t.vault as unknown as { earlyCloseRead: { on: boolean } | null }).earlyCloseRead?.on;
+  /** Waits (real time, bounded) until `ok`; the order a test pins, never a guess at the machine's speed. */
+  const until = async (ok: () => boolean, what: string) => {
+    const end = Date.now() + 4_000;
+    while (!ok()) {
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+      await sleepReal(2);
+    }
+  };
+  /** A sign-in whose token is written only once `ready()`: the chain step comes after the token. */
+  const startAfter = async (t: Tab, ready: () => Promise<void>) => {
+    const pending = t.request('hana_login', { method: 'google' });
+    pending.catch(() => undefined);
+    const run = await popupHello(t);
+    await ready();
+    const token = await g.token(tokenClaims(run.params, {}, t.browser.timers.now));
+    await t.browser.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, accessToken: 'ya29.test' } as never);
+    return { run, pending };
+  };
+
+  it('on → off between page load and sign-in (an answer 10 s old): one re-read, and the window stays', async () => {
+    const b = browser();
+    const t = await tab(b);
+    expect(appReads(b)).toBe(1);
+    b.backend.app = { ...b.backend.app, earlyClose: false };
+    b.timers.now += POLICY_FRESH_MS;
+    const { run, pending } = await startAfter(t, () => until(() => newestOn(t) === false, 'the re-read'));
+    expect((await pending).error).toBeUndefined();
+    expect((await notice(t, run, 2)).t).toBe('done');
+    expect(appReads(b)).toBe(2);
+    expect(t.launcher.cards).toEqual([]);
+  });
+
+  it('off → on between page load and sign-in: the window leaves', async () => {
+    const b = browser({ app: { earlyClose: false } });
+    const t = await tab(b);
+    const { earlyClose: _off, ...on } = b.backend.app;
+    b.backend.app = on;
+    b.timers.now += POLICY_FRESH_MS;
+    const hold = holdLogin(b);
+    const { run, pending } = await startAfter(t, () => until(() => newestOn(t) === true, 'the re-read'));
+    await hold.seen;
+    expect(await notice(t, run, 2)).toEqual({ t: 'leave', banners: [] });
+    hold.release();
+    expect((await pending).error).toBeUndefined();
+    expect(appReads(b)).toBe(2);
+  });
+
+  it('an answer under 10 s old: no re-read (the page-load answer decides)', async () => {
+    const b = browser();
+    const t = await tab(b);
+    b.backend.app = { ...b.backend.app, earlyClose: false };
+    b.timers.now += POLICY_FRESH_MS - 1_000;
+    const hold = holdLogin(b);
+    const { run, pending } = await start(t);
+    await hold.seen;
+    expect(await notice(t, run, 2)).toEqual({ t: 'leave', banners: [] });
+    hold.release();
+    expect((await pending).error).toBeUndefined();
+    expect(appReads(b)).toBe(1);
+  });
+
+  it('the re-read slow (never answering during the sign-in): the cached answer decides, and the sign-in never waits for it', async () => {
+    const b = browser({ app: { earlyClose: false } });
+    const t = await tab(b);
+    let release!: () => void;
+    const held = new Promise<undefined>((r) => (release = () => r(undefined)));
+    b.backend.overrides.set('/v1/app', () => held);
+    b.backend.app = { ...b.backend.app, earlyClose: true };
+    b.timers.now += POLICY_FRESH_MS;
+    const { run, pending } = await startAfter(t, () => until(() => appReads(b) === 2, 'the re-read sent'));
+    // The sign-in ends while its re-read is still held: it ran on the page-load answer (off: the window stays).
+    expect((await pending).error).toBeUndefined();
+    expect((await notice(t, run, 2)).t).toBe('done');
+    expect(newestOn(t)).toBe(false);
+    release();
+    await until(() => newestOn(t) === true, 'the late answer');
+  });
+
+  for (const [name, answer] of [
+    ['503', () => apiError(503, 'config_unavailable')],
+    ['429', () => apiError(429, 'rate_limited')],
+  ] as const) {
+    it(`the re-read failing (${name}): the cached answer decides (on: the window leaves), the sign-in as before`, async () => {
+      const b = browser();
+      const t = await tab(b);
+      let failed = false;
+      b.backend.overrides.set('/v1/app', () => ((failed = true), answer()));
+      b.backend.app = { ...b.backend.app, earlyClose: false };
+      b.timers.now += POLICY_FRESH_MS;
+      const hold = holdLogin(b);
+      const { run, pending } = await startAfter(t, () => until(() => failed, 'the failed re-read'));
+      await hold.seen;
+      expect(await notice(t, run, 2)).toEqual({ t: 'leave', banners: [] });
+      hold.release();
+      expect((await pending).error).toBeUndefined();
+      expect(appReads(b)).toBe(2);
+    });
+  }
+
+  it('the sign-in keeps its step-2 answer for everything else: a re-read naming another signer changes only the early close', async () => {
+    const b = browser();
+    const t = await tab(b);
+    // Read for the configuration, this answer would end the sign-in with config_mismatch.
+    b.backend.app = { ...b.backend.app, earlyClose: false, signer: 'other-signer.testnet' };
+    b.timers.now += POLICY_FRESH_MS;
+    const { run, pending } = await startAfter(t, () => until(() => newestOn(t) === false, 'the re-read'));
+    expect((await pending).error).toBeUndefined();
+    expect((await notice(t, run, 2)).t).toBe('done');
   });
 
   for (const app of [{}, { earlyClose: true }, { earlyClose: 'false' }, { earlyClose: 0 }, { earlyClose: null }]) {

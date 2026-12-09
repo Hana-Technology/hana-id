@@ -21,6 +21,7 @@ import {
   NEAR,
   noteContractWasm,
   relayTx,
+  settled,
   type Sandbox,
   sandboxBinary,
   send,
@@ -36,7 +37,11 @@ import {
 const bin = sandboxBinary();
 if (!bin && process.env.HANA_SANDBOX_REQUIRED === '1') throw new Error('near-sandbox binary not found (build contracts/integration-tests first, or set NEAR_SANDBOX_BIN_PATH)');
 
-/** Polls the balance until it stops moving (refund receipts land a few blocks after EXECUTED). */
+/**
+ * Polls the balance until it stops moving (refund receipts land a few blocks after EXECUTED). Only for a comparison a
+ * late refund can't change (a cost of more than 1 NEAR against refunds of about 0.0002 NEAR): an exact figure waits for
+ * its transaction at FINAL (`settled`) instead.
+ */
 async function settledBalance(sb: Sandbox, accountId: string): Promise<bigint> {
   let last = await balanceOf(sb.rpc, accountId);
   for (let i = 0, same = 0; i < 30 && same < 3; i++) {
@@ -73,13 +78,17 @@ describe.skipIf(!bin)('NEAR meta transactions on near-sandbox (D731)', () => {
     let b = await finalBlock(sb.rpc);
     const early = await relayTx(sb, relayer, user.accountId, { kind: 'delegate', signedDelegate: signDelegate(user, contract.accountId, [fc('note', 30n)], BigInt(b.height) * 1_000_000n, BigInt(b.height + 100)) });
     expect(JSON.stringify(failures(early))).toContain('AccountDoesNotExist');
+    // Each cost below is the relayer's balance between two transactions that have fully settled (FINAL: every refund
+    // in), never a guess at when the refunds have stopped landing.
+    await settled(sb, relayer, early);
 
     // Activation: a Transfer of 0 yocto creates the implicit account, balance 0 (zero-balance account, NEP-448: 182
     // bytes of storage, under the 770-byte allowance), its key's nonce = the creation block's height × 10^6.
-    const before = await settledBalance(sb, relayer.accountId);
+    const before = await balanceOf(sb.rpc, relayer.accountId);
     const act = await relayTx(sb, relayer, user.accountId, { kind: 'activate', amount: 0n });
     expect(failures(act)).toEqual([]);
-    const activationCost = before - (await settledBalance(sb, relayer.accountId));
+    await settled(sb, relayer, act);
+    const activationCost = before! - (await balanceOf(sb.rpc, relayer.accountId))!;
     const account = await viewAccount(sb.rpc, user.accountId);
     expect([account.amount, account.storage_usage]).toEqual(['0', 182]);
     const ak = await accessKeyNonce(sb.rpc, user.accountId, nearPublicKeyString(user.publicKey.data));
@@ -95,15 +104,19 @@ describe.skipIf(!bin)('NEAR meta transactions on near-sandbox (D731)', () => {
     expect([d.senderId, d.receiverId, d.nonce, d.actions.length, d.actions[0]?.methodName]).toEqual([user.accountId, contract.accountId, ak + 1n, 1, 'note']);
     expect(policyRefusal(d, { receivers: [contract.accountId], maxGas: 100n * TGAS })).toBeNull();
     expect(await verifyDelegateSignature(d)).toBe(true);
-    const beforeRelay = await settledBalance(sb, relayer.accountId);
+    const beforeRelay = await balanceOf(sb.rpc, relayer.accountId);
     const out = await relayTx(sb, relayer, user.accountId, { kind: 'delegate', signedDelegate: signed });
     expect(failures(out)).toEqual([]);
+    const final = await settled(sb, relayer, out);
     // State changed by the user's account (the contract stores its caller), the user still holds nothing.
     expect(await viewState(sb.rpc, contract.accountId)).toEqual({ p: user.accountId });
     expect(await balanceOf(sb.rpc, user.accountId)).toBe(0n);
-    // Who ran what: the user's account (the Delegate action), the contract, and the gas refund to the relayer.
-    expect(out.receipts_outcome?.map((r) => r.outcome.executor_id)).toEqual([user.accountId, contract.accountId, relayer.accountId]);
-    const relayCost = beforeRelay - (await settledBalance(sb, relayer.accountId));
+    // Who ran what, once settled: the user's account (the Delegate action), the contract, and the two gas refunds (the
+    // Delegate receipt's and the call's), both to the relayer, never to the user. At EXECUTED the refunds are there or
+    // not by timing: read there, a busy machine's answer had both and an idle one's only the first.
+    expect(final.receipts_outcome?.map((r) => r.outcome.executor_id)).toEqual([user.accountId, contract.accountId, relayer.accountId, relayer.accountId]);
+    expect(failures(final)).toEqual([]);
+    const relayCost = beforeRelay! - (await balanceOf(sb.rpc, relayer.accountId))!;
     // The relay's budget reserves (inner gas + overhead) × gas price, and ACTIVATE_GAS × gas price for an activation:
     // always above what they cost. An activation costs far more than a relay (the implicit account's creation fee).
     const block = await finalBlock(sb.rpc);
@@ -111,7 +124,7 @@ describe.skipIf(!bin)('NEAR meta transactions on near-sandbox (D731)', () => {
     expect(activationCost).toBeLessThan(ACTIVATE_GAS * block.gasPrice);
     expect(activationCost).toBeGreaterThan(relayCost);
     // The relayer's balance moved by gas only: exactly what the transaction and its receipts burnt, no deposit.
-    expect(relayCost).toBe(burntGas(out)!.tokensBurnt);
+    expect(relayCost).toBe(burntGas(final)!.tokensBurnt);
     // Recorded for the docs (operations.md "NEAR relay"): what an activation and a relay cost on this node.
     console.info(JSON.stringify({ activationCostYocto: activationCost.toString(), relayCostYocto: relayCost.toString(), gasPrice: block.gasPrice.toString() }));
   }, 120_000);

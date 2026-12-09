@@ -29960,6 +29960,39 @@ From `next` @ `56e9aed2`; not merged, not deployed.
 - Timing stages keep their meaning (`timings.ts`): the vault's `verify` is still the token check and google-match (the
   part of the early JWKS fetch not done by then falls in it); the API's phases are unchanged.
 - Address impact: **none.** No path, key, derivation input or contract changes.
+- **2026-12-09: the API side of the "tighten every second" design's cuts that need no decision** (the Tech Lead that
+  day: "my goal is to make the sign in as fast as possible regardless on new/existing devices/browsers, and if it's
+  possible to make it faster even just on either one of these, make it happen as well, tighten everything"; branch
+  `perf/signin-api-cuts`, from `next` @ `654edb1e`, not merged, not deployed; the design is a working document, not
+  in the repository, written against `401944c3`, so each cut was checked against the code as it is now). Same rule as
+  D979: independent work side by side or earlier; every check, limit, order of judgement and code unchanged; calls
+  the old code skipped are said. Four cuts, one commit each, and one not built:
+  - **Cut 16, the API half: the request log says which wait was slow.** `handlers.ts` `timed` records one wait's own
+    time as a part of a lap, without moving the laps (so `checks`, `relay`, `limits`, `share`, `path` and `rows` keep
+    their spans and the vault's `loginServer*` and `unlockServer*` groups add up as before). `/v1/login`:
+    `tokenCheck`, `standing`, `counter`, `scope`, `sessionKey`, `chainGate`, `link` inside `checks`; `quota` inside
+    `relay`; a new last lap `tail`, from the relay's answer to the response. Vault endpoints: `ipLimit`, `appLimit`,
+    `shareLimit` inside `limits`; `shareRow`, `settingsRow` inside `share`. The lookup: `switch`, `tokenCheck`,
+    `standing`, `pathBudget`, `rowsRead`, `record`. Durations under names only. The token check's part is
+    `tokenCheck`, not `token`: `log()` drops any field of that name (D473), found by the test. A `pk_test_` app's
+    `timings.phases` carries the same names (the same map of name to ms; the vault and the smoke page read the names
+    they know and at most 48 entries, checked by `test/timings.test.ts`).
+  - **Cut 13, the login's bookkeeping "while NEAR works": there was almost nothing to move.** Read from the code: with
+    an execution context (every deployed request has one) nothing after the relay's answer waits on I/O. The
+    first-login mark is a write, not a read, made only after a success and after the response (`waitUntil`, D462);
+    the email and link counts likewise (D233, D445: "counted after the response"); the directory sync and the passkey
+    mark too. The design's "keep the counts awaited before the response" describes code that does not exist: they
+    have run under `waitUntil` since they were built, which keeps the Worker alive until the write lands and logs a
+    failure. That is left as it is (awaiting them would slow every sign-in by a D1 round trip; whether a lost count
+    matters more than that is the Tech Lead's call, not made here). **Built:** the Support ID (HMACs in memory, no
+    read, no write) is started beside the relay, after the quota, and used only after a successful relay, where it
+    was computed before; without an execution context (tests) the three count writes are awaited side by side.
+    **Expected saving: under 1 ms** (CPU moved into the wait), certain. The new `tail` lap is the proof either way:
+    it should read 0 on the Workers clock. A call the old code skipped: the Support ID's HMACs for a relay that then
+    fails (no upstream call).
+  - **Cut 5** (the lookup): D982's dated line of this day. **Cut 12** (the unlock): D78's. **Cut 14** (the API's RPC
+    order): not built, below.
+  Address impact: **none.**
 
 ### D980. The vault's path reads start beside google-match (timing only; D263's and D962's checks unchanged)
 - Date 2026-12-08 · Status: **approved by the Tech Lead, 2026-12-08** (through the main session, with seven

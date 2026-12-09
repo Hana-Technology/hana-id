@@ -356,6 +356,16 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // A passkey relay carries its slot's deadline (the slot's lease outlasts it); every other login's relay is as before.
     const relayed = relay(env, 'session', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 }, slot ? { notAfterMs: slot.notAfterMs } : {});
     const noted = firstSession(env, app, ctx, relayed, exec);
+    // The user's Support ID (C15, D276 as amended by D346), from the account root whose path the session opens: the
+    // link's judged root, else the standing's (a member's root, or the identity itself). Left out when the standing is
+    // only the fail-open guess (a member's root unknown) or the env can't write the directory.
+    // Worked out while NEAR works (D979, 2026-12-09): it takes only what the checks above already settled (the root)
+    // and the env's keys, reads nothing and writes nothing (HMACs in memory), so it is started beside the relay and
+    // used only after a successful one, exactly where it was computed before. Started only here, after the quota: a
+    // request refused before the relay computes nothing. Settled, so a relay that fails leaves no unhandled rejection;
+    // if it threw, it throws where it did before (after the relay's success).
+    const root = linkedRoot ?? (standing.confirmed ? (standing.member?.root ?? { provider: token.provider, sub: token.sub }) : null);
+    const supportIdRead = root && !passkey ? settle(sessionSupportId(env, app, root)) : null;
     // A passkey relay's slot is settled on every path, and whether or not the caller is still there: the chain
     // "relay, settle, record a mismatch" is handed to waitUntil before it is awaited (settledPasskeyRelay), a relay
     // that throws settles as no verdict, and a slot nothing settles ends with its lease (PASSKEY_OPEN_LEASE_MS).
@@ -397,21 +407,25 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
       await inBackground(exec, () => recordPasskeySuccess(env, app.id, key, Date.now(), requestId));
     }
     // Email logins and new links per app and day (D1 `email_usage`, copied hourly to the ledger, D233).
-    if (token.email) await countEmailUsage(env, app.id, 'email_sessions', ctx, exec);
-    if (link) await countEmailUsage(env, app.id, 'links', ctx, exec);
     // What the transaction did to links (the links view, D445): from the contract's own events, counts only.
-    await countLinkUsage(env, app.id, result.linkTally, ctx, exec);
+    // Written only now, after a successful relay. With an execution context each write runs after the response
+    // (`waitUntil`, which keeps the Worker alive until it lands; email-usage.ts, link-usage.ts), as before; without
+    // one they are awaited here, side by side (2026-12-09) rather than one after another: they are independent upserts.
+    await Promise.all([
+      token.email ? countEmailUsage(env, app.id, 'email_sessions', ctx, exec) : null,
+      link ? countEmailUsage(env, app.id, 'links', ctx, exec) : null,
+      countLinkUsage(env, app.id, result.linkTally, ctx, exec),
+    ]);
     // The wallet directory (D314): the user seen now, and a member's or a new link's identity rows.
     const linkRef = link ? { provider: link.provider, sub: link.sub } : null;
     // Not for a passkey (D972): the directory keeps an identity's `sub` in clear, and a passkey's `sub` is the hash
     // of its public key. The directory's passkey part is a later piece of the spec; until then a passkey sign-in
     // writes no directory row, and so has no Support ID (below).
     if (!passkey) await inBackground(exec, () => syncAfterLogin(env, app.scope_id, { provider: token.provider, sub: token.sub }, linkRef, standing, { requestId, endpoint: ctx.endpoint, appId: app.id }));
-    // The user's Support ID (C15, D276 as amended by D346), from the account root whose path the session opens: the
-    // link's judged root, else the standing's (a member's root, or the identity itself). Left out when the standing is
-    // only the fail-open guess (a member's root unknown) or the env can't write the directory.
-    const root = linkedRoot ?? (standing.confirmed ? (standing.member?.root ?? { provider: token.provider, sub: token.sub }) : null);
-    const supportId = root && !passkey ? await sessionSupportId(env, app, root) : undefined;
+    // The Support ID, worked out beside the relay (above).
+    const supportIdDone = supportIdRead ? await supportIdRead : null;
+    if (supportIdDone && !supportIdDone.ok) throw supportIdDone.error;
+    const supportId = supportIdDone?.value;
     // An export (D430): the key can now reach the export window, so staff see a key_exported event for the account's
     // user (the root whose path the session opened; a member's root when it isn't confirmed yet). No key, token or path.
     if (gate.caller.page === 'auth') {

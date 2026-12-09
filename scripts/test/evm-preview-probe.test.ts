@@ -5,27 +5,66 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { BURN_ADDRESS, describeFeeRun, describeRun, evmPreviewProbe, evmPreviewProbeCli, probeTx } from '../lib/evm-preview-probe.ts';
+import { BURN_ADDRESS, corsCheck, describeFeeRun, describeRun, evmPreviewProbe, evmPreviewProbeCli, probeTx } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
 
 const BASE_SEPOLIA = 84532;
+/** The auth pages' origin the window calls from (any bare origin: anvil allows every origin). */
+const ORIGIN = 'https://auth.example';
 const LISTED = ['0x036CbD53842c5426634e7929541eC2318f3dCF7e', '0x808456652fdb597867f38412077A9182bf77359F'];
 const TOKEN_CODE = (JSON.parse(readFileSync(new URL('../../packages/core/test-anvil/evm-preview/fixtures/artifacts.json', import.meta.url), 'utf8')) as { contracts: { PlainToken: { runtime: string } } }).contracts.PlainToken.runtime;
 
 describe('evm-preview-probe: arguments', () => {
   it('refuses a chain the preview doesn\'t cover, one endpoint, the same origin twice, plain http off the loopback', async () => {
     const log = () => undefined;
-    await expect(evmPreviewProbeCli(['--chain', '8453', '--rpc', 'https://a.example', '--rpc', 'https://b.example'], log)).rejects.toThrow(CliError);
+    await expect(evmPreviewProbeCli(['--chain', '8453', '--rpc', 'https://a.example', '--rpc', 'https://b.example', '--origin', ORIGIN], log)).rejects.toThrow(CliError);
     await expect(evmPreviewProbeCli(['--chain', '84532', '--rpc', 'https://a.example'], log)).rejects.toThrow(/exactly two/u);
-    await expect(evmPreviewProbeCli(['--chain', '84532', '--rpc', 'https://a.example/x', '--rpc', 'https://a.example/y'], log)).rejects.toThrow(/different origins/u);
-    await expect(evmPreviewProbeCli(['--chain', '84532', '--rpc', 'http://a.example', '--rpc', 'https://b.example'], log)).rejects.toThrow(/https/u);
-    await expect(evmPreviewProbeCli(['--chain', 'x', '--rpc', 'https://a.example', '--rpc', 'https://b.example'], log)).rejects.toThrow(CliError);
+    await expect(evmPreviewProbeCli(['--chain', '84532', '--rpc', 'https://a.example/x', '--rpc', 'https://a.example/y', '--origin', ORIGIN], log)).rejects.toThrow(/different origins/u);
+    await expect(evmPreviewProbeCli(['--chain', '84532', '--rpc', 'http://a.example', '--rpc', 'https://b.example', '--origin', ORIGIN], log)).rejects.toThrow(/https/u);
+    await expect(evmPreviewProbeCli(['--chain', 'x', '--rpc', 'https://a.example', '--rpc', 'https://b.example', '--origin', ORIGIN], log)).rejects.toThrow(CliError);
+    // The window's origin is required, and must be a bare origin.
+    await expect(evmPreviewProbeCli(['--chain', '84532', '--rpc', 'https://a.example', '--rpc', 'https://b.example'], log)).rejects.toThrow(/origin/u);
+    for (const bad of ['https://auth.example/', 'https://auth.example/x', 'http://auth.example', 'auth.example']) await expect(evmPreviewProbeCli(['--chain', '84532', '--rpc', 'https://a.example', '--rpc', 'https://b.example', '--origin', bad], log)).rejects.toThrow(/--origin/u);
   });
 
   it('its transactions: zero value, no data, the burn address to itself; no fee, or the base fee and no tip', () => {
     expect(probeTx(BASE_SEPOLIA)).toMatchObject({ to: BURN_ADDRESS, value: 0n, data: '0x', maxFeePerGas: 0n, maxPriorityFeePerGas: 0n, chainId: 84532n });
     expect(probeTx(BASE_SEPOLIA, 7n)).toMatchObject({ to: BURN_ADDRESS, value: 0n, data: '0x', maxFeePerGas: 7n, maxPriorityFeePerGas: 0n, maxFeeWei: 7n * 30_000n });
+  });
+
+  it('CORS (review L4 of PR 265): the preflight and the POST must both allow the window’s origin', async () => {
+    const answer = (pre: Record<string, string>, post: Record<string, string>, status = 200) => {
+      const sent: { method: string; headers: Record<string, string> }[] = [];
+      const f = (async (_url: string, init: RequestInit) => {
+        sent.push({ method: String(init.method), headers: init.headers as Record<string, string> });
+        return new Response(init.method === 'OPTIONS' ? null : '{"jsonrpc":"2.0","id":1,"result":"0x14a34"}', { status: init.method === 'OPTIONS' ? status : 200, headers: init.method === 'OPTIONS' ? pre : post });
+      }) as unknown as typeof fetch;
+      return { f, sent };
+    };
+    const good = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'GET,POST' };
+    const { f, sent } = answer(good, { 'access-control-allow-origin': '*' });
+    const ok = await corsCheck('https://a.example', ORIGIN, f, AbortSignal.timeout(5000));
+    expect(ok.ok).toBe(true);
+    expect(sent).toEqual([
+      { method: 'OPTIONS', headers: { origin: ORIGIN, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' } },
+      { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' } },
+    ]);
+    // Exactly the origin, and no methods header (POST is a simple method), also pass.
+    expect((await corsCheck('https://a.example', ORIGIN, answer({ 'access-control-allow-origin': ORIGIN, 'access-control-allow-headers': 'Content-Type' }, { 'access-control-allow-origin': ORIGIN }).f, AbortSignal.timeout(5000))).ok).toBe(true);
+    const fails: [Record<string, string>, Record<string, string>, number, RegExp][] = [
+      [{}, { 'access-control-allow-origin': '*' }, 200, /preflight doesn't allow https:\/\/auth\.example/u],
+      [{ ...good, 'access-control-allow-origin': 'https://other.example' }, { 'access-control-allow-origin': '*' }, 200, /preflight doesn't allow/u],
+      [{ ...good, 'access-control-allow-headers': 'x-api-key' }, { 'access-control-allow-origin': '*' }, 200, /content-type header/u],
+      [{ ...good, 'access-control-allow-methods': 'GET' }, { 'access-control-allow-origin': '*' }, 200, /doesn't allow POST/u],
+      [good, {}, 200, /POST's answer doesn't allow/u],
+      [good, { 'access-control-allow-origin': '*' }, 405, /preflight answered 405/u],
+    ];
+    for (const [pre, post, status, why] of fails) {
+      const r = await corsCheck('https://a.example', ORIGIN, answer(pre, post, status).f, AbortSignal.timeout(5000));
+      expect(r.ok, String(why)).toBe(false);
+      expect(r.line).toMatch(why);
+    }
   });
 
   it('describes a changed balance or a charge as a gap', () => {
@@ -60,17 +99,19 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     const lines: string[] = [];
     const sent: string[] = [];
     const fetchImpl: typeof fetch = async (url, init) => {
-      sent.push(String(init?.body));
+      // The CORS check's preflight has no body.
+      if (init?.body !== undefined) sent.push(String(init.body));
       return fetch(url, init);
     };
     // Both on the loopback: different ports are different origins.
     // Unfunded, the burn address can't pay the base fee: that check is said not to be tried.
     const unfunded: string[] = [];
-    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], log: (l) => unfunded.push(l) })).toBe(0);
+    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => unfunded.push(l) })).toBe(0);
     expect(unfunded.join('\n')).toContain('base fee: not tried (the burn address holds too little coin on this chain to pay it)');
     // Funded (on these local nodes only), both checks run.
     for (const node of [a, b]) await node.rpc('anvil_setBalance', [BURN_ADDRESS, `0x${(10n ** 18n).toString(16)}`]);
-    const code = await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], record: dir, log: (l) => lines.push(l), fetchImpl });
+    const code = await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, record: dir, log: (l) => lines.push(l), fetchImpl });
+    expect(lines.join('\n')).toContain(`${new URL(a.url).origin}: CORS ok for ${ORIGIN}`);
     expect(lines.join('\n')).toContain('no fee, both together: ok');
     expect(lines.join('\n')).toMatch(/base fee [1-9][0-9]* wei, both together: ok: block [0-9]+, gas 21000, fee [1-9][0-9]* wei, exactly what left the account/u);
     expect(lines.at(-1)).toBe('result: both endpoints support the preview on this chain');
@@ -90,8 +131,14 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     // or N's own base fee below it).
     expect([...fees].some((f) => f === '0x0 0x0')).toBe(true);
     expect([...fees].some((f) => !f.startsWith('0x0 ') && !f.endsWith(' 0x0'))).toBe(true);
-    const files = readdirSync(dir);
+    const files = readdirSync(dir).filter((f) => f !== 'recordings.json');
     expect(files.length).toBeGreaterThanOrEqual(12);
+    // The bundle a person copies to the parser's recorded fixtures: marked as recorded by the probe, every record in it.
+    const bundle = JSON.parse(readFileSync(join(dir, 'recordings.json'), 'utf8')) as { real: boolean; _about: string; chainId: number; origin: string; records: unknown[]; cors: Record<string, unknown> };
+    expect(bundle).toMatchObject({ real: true, chainId: BASE_SEPOLIA, origin: ORIGIN });
+    expect(bundle._about).toMatch(/^REAL answers recorded by scripts\/evm-preview-probe\.ts --record on \d{4}-\d{2}-\d{2}/u);
+    expect(bundle.records).toHaveLength(files.length);
+    expect(Object.keys(bundle.cors).sort()).toEqual([new URL(a.url).origin, new URL(b.url).origin].sort());
     for (const f of files) {
       const rec = JSON.parse(readFileSync(join(dir, f), 'utf8')) as { request: { method: string }; answer: string };
       expect(['eth_getBlockByNumber', 'eth_simulateV1']).toContain(rec.request.method);
@@ -102,7 +149,7 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     const other = await startAnvil({ chainId: 11155111 });
     try {
       const lines: string[] = [];
-      expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, other.url], log: (l) => lines.push(l) })).toBe(1);
+      expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, other.url], origin: ORIGIN, log: (l) => lines.push(l) })).toBe(1);
       expect(lines.join('\n')).toMatch(/chain id "0xaa36a7", expected 84532/u);
     } finally {
       await other.stop();

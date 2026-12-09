@@ -1643,6 +1643,23 @@ export interface ApprovalRenderContext extends NearRenderContext {
   readonly partnerLabels?: readonly LabelDocument[];
   /** D900: what only the chain can tell a label match: a NEAR account's code hash, as the vault read it. */
   readonly labelFacts?: WindowLabelFacts;
+  /**
+   * D976 phase 2: the EVM transaction preview's slot for this request, given its summary (read only), or null where
+   * it doesn't apply. Only the approval page passes it, and only with the build's switch on (`env.evmPreview`).
+   * `slot` goes right after the exact "What changes" card (or where the card would be), `fold` into the details.
+   * Absent, or anything that throws: the window exactly as without it.
+   */
+  readonly preview?: (summary: ApprovalSummary) => { readonly slot: HTMLElement; readonly fold: HTMLElement } | null;
+}
+
+/** The preview's slot (D976 phase 2), placed inside its own guard: whatever goes wrong there, the plain window. */
+function previewPlace(ctx: ApprovalRenderContext, summary: ApprovalSummary): { readonly slot: HTMLElement; readonly fold: HTMLElement } | null {
+  if (!ctx.preview) return null;
+  try {
+    return ctx.preview(summary);
+  } catch {
+    return null;
+  }
 }
 
 function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: ApprovalRenderContext, summary: ApprovalSummary, nowMs?: number): Parts {
@@ -1807,6 +1824,8 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   // D974: the amber box right under the red one (both under the title, before anything a partner sizes).
   const amberBox = riskBox(d, 'warning', amber, appName, book);
   const card = moves.length > 0 ? movementsCard(d, moves, book, ctx.address ?? '') : null;
+  // D976 phase 2: the test run's slot, after the exact card (never mixed into it), before everything else.
+  const preview = previewPlace(ctx, summary);
   // The headline's rows are placed now, after the boxes and the card: only later sentences see them above.
   book.place(headRefs);
   const network = summary.network ? summaryNodes(d, summary.network, appName) : k.network ? [k.network] : null;
@@ -1846,6 +1865,8 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
     amberBox,
     // D974: what changes, exactly; else the amount (the confirm and sign pattern), where there is one to show.
     card ?? (headline ? amountView(d, headline) : null),
+    // D976 phase 2: the test run (an estimate, in its own box): only additions, under every warning and the exact card.
+    preview?.slot ?? null,
     headRows,
     ...lines,
     keyFacts.some(Boolean) ? rows(d, keyFacts, 'jp-kv facts summary-facts') : null,
@@ -1856,7 +1877,7 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
     // warning of any source included, and only the folded details below it. Its one place, for every request.
     label.kind === 'match' ? guardedLabelBox(() => labelBox(d, label.match, appName)) : null,
     // D974: after a free fee (first, D884), why Journear can't check it and a listed token's contract.
-    detailsSection(d, [free ? rows(d, [free], 'jp-kv facts fee-facts') : null, ...reasons, ...foldLines, ...(ctx.detailsExtra ?? []), ...k.details]),
+    detailsSection(d, [free ? rows(d, [free], 'jp-kv facts fee-facts') : null, ...reasons, ...foldLines, preview?.fold ?? null, ...(ctx.detailsExtra ?? []), ...k.details]),
   );
   // No list without rows: its rules would be drawn around nothing (approval.css "the dividers").
   return withoutEmptyLists(view);

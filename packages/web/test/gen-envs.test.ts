@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_EVM_CHAINS } from '@hana-id/core';
-import { type Manifest, LOCAL_EVM_CHAIN_IDS, loadEnv, manifestSchema, OP_STACK_TEST_CHAIN_IDS, SPONSOR_TEST_EVM_CHAIN_IDS } from '@hana-id/env';
+import { type Manifest, LOCAL_EVM_CHAIN_IDS, loadEnv, manifestSchema, OP_STACK_TEST_CHAIN_IDS, PREVIEW_TEST_EVM_CHAIN_IDS, SPONSOR_TEST_EVM_CHAIN_IDS } from '@hana-id/env';
+import { PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ckdKeyProblem } from '../scripts/ckd-key.ts';
-import { GENERATED_PATH, envsModule, hanaEnv, loadManifests, main, nearReviewedOf, packageEnvsProblem, placeholderProblems, sponsorProblems, writeAtomically } from '../scripts/gen-envs.ts';
+import { GENERATED_PATH, envsModule, hanaEnv, loadManifests, main, nearReviewedOf, packageEnvsProblem, placeholderProblems, previewProblems, sponsorProblems, writeAtomically } from '../scripts/gen-envs.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_RELAYER, fixtureAddress, sponsorFixture } from '../../env/src/evm-sponsor.fixture.ts';
 import type { HanaEnv } from '../src/hana-env.ts';
@@ -223,6 +224,40 @@ describe('EVM gas sponsorship in the vault build (D834)', () => {
     expect(sponsorProblems(noPages, undefined)).toEqual([]);
     expect(sponsorProblems(manifest({ name: 'sandbox-ph', evm: { sponsor: sponsorFixture() } }), { 84532: { address: FIXTURE_DELEGATE, placeholder: true } })).toEqual([`envs/sandbox-ph.json evm.sponsor.chains.84532.delegate ${FIXTURE_DELEGATE} is a placeholder entry of the pinned table, only for local* envs.`]);
     expect(sponsorProblems(sponsored, FIXTURE_PINNED_DELEGATES)).toEqual([]);
+  });
+});
+
+describe('the EVM transaction preview’s switch in the build (D976 phase 2)', () => {
+  const block = { chains: { '84532': { rpc: 'https://sepolia.base.org', rpcFallback: 'https://base-sepolia-rpc.publicnode.com' } } };
+  const on = manifest({ name: 'sandbox-preview', evm: { preview: block } });
+
+  it('the schema’s preview chains are exactly the engine’s (core PREVIEW_CHAINS)', () => {
+    expect([...PREVIEW_TEST_EVM_CHAIN_IDS].sort()).toEqual(Object.keys(PREVIEW_CHAINS).map(Number).sort());
+  });
+
+  it('off: no `evmPreview` in any env’s page constants (sandbox-dev and every manifest in envs/)', async () => {
+    expect(hanaEnv(sandbox)).not.toHaveProperty('evmPreview');
+    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('evmPreview');
+    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('evmPreview');
+  });
+
+  it('on: the two providers per chain, as written', async () => {
+    expect(hanaEnv(on)?.evmPreview).toEqual({ '84532': block.chains['84532'] });
+    expect((await generated([on]))['sandbox-preview']?.evmPreview).toEqual({ '84532': block.chains['84532'] });
+    expect(previewProblems(on)).toEqual([]);
+  });
+
+  it('a block the engine couldn’t use never builds (checked against core, not only the manifest’s rules)', () => {
+    // The manifest's rules already refuse these; the build checks again with the engine's own (a parsed manifest is
+    // the input, so a hand-made one stands in for a schema that would drift).
+    const bad = { ...on, evm: { preview: { chains: { '8453': { rpc: 'https://a.example', rpcFallback: 'http://b.example.net' } } } } } as unknown as Manifest;
+    expect(previewProblems(bad)).toEqual([
+      "envs/sandbox-preview.json evm.preview.chains.8453: the preview's engine doesn't run on chain 8453.",
+      "envs/sandbox-preview.json evm.preview.chains.8453.rpcFallback is not an endpoint the preview's engine accepts.",
+    ]);
+    expect(() => envsModule([bad])).toThrow(/the preview's engine doesn't run on chain 8453/u);
+    // No pages, nothing to check.
+    expect(previewProblems({ ...bad, vaultOrigin: undefined, authOrigin: undefined } as unknown as Manifest)).toEqual([]);
   });
 });
 

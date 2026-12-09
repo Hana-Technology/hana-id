@@ -12,7 +12,7 @@
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type Manifest, accountIdFields, emailIssuerUrl, isDevEnv, isLoopbackHost } from '@hana-id/env';
+import { type Manifest, accountIdFields, emailIssuerUrl, evmPreviewOrigins, isDevEnv, isLoopbackHost } from '@hana-id/env';
 
 const apiDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -95,6 +95,9 @@ export function pagesWranglerConfig(m: Manifest, origin: PageOrigin, compatibili
             ...(m.files ? { FILES_ORIGIN: m.files.origin } : {}),
             // The mainnet demo (D428): /approve reads a demo wallet's balance, in a dev env on testnet only.
             ...(isDevEnv(m.name) && m.network === 'testnet' ? { MAINNET_DEMO_BALANCE: '1' } : {}),
+            // The EVM transaction preview (D976 phase 2): /approve's connect-src names its providers, only when the
+            // manifest's `evm.preview` switches it on (the build's meta policy does too).
+            ...(m.evm?.preview ? { EVM_PREVIEW_ORIGINS: evmPreviewOrigins(m.evm.preview).join(' ') } : {}),
           },
     // The Worker runs first on every request: it alone decides which paths exist and sets the pages' headers.
     assets: { directory: pagesAssetsDir(m.name, origin), binding: 'ASSETS', run_worker_first: true, html_handling: 'none', not_found_handling: 'none' },

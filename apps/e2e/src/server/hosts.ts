@@ -55,9 +55,11 @@ export interface PagesEnv {
   emailIssuerUrl?: string;
   /** EVM_SPONSOR (the vault page's connect-src names the sponsored chains' RPC, D855), when the env has it. */
   evmSponsor?: string;
+  /** EVM_PREVIEW_ORIGINS (/approve's connect-src names the preview's providers, D976), when the env switches it on. */
+  evmPreviewOrigins?: string;
 }
 
-const E2E_PAGES: PagesEnv = { envName: ENV_NAME, vaultOrigin: VAULT_ORIGIN, authOrigin: AUTH_ORIGIN, apiUrl: API_URL, nearRpc: NEAR_RPC, nearRpcFallback: NEAR_RPC_FALLBACK, emailIssuerUrl: ISSUER_URL, evmSponsor: e2eEvmSponsorVar(e2eRelayer().address) };
+export const E2E_PAGES: PagesEnv = { envName: ENV_NAME, vaultOrigin: VAULT_ORIGIN, authOrigin: AUTH_ORIGIN, apiUrl: API_URL, nearRpc: NEAR_RPC, nearRpcFallback: NEAR_RPC_FALLBACK, emailIssuerUrl: ISSUER_URL, evmSponsor: e2eEvmSponsorVar(e2eRelayer().address) };
 
 export function vaultHost(api: ApiModules, d1: D1Shim, pages: PagesEnv = E2E_PAGES): Handler {
   // EMAIL_ISSUER_URL: the vault page's connect-src names the issuer (the vault calls google-match, batch 8b).
@@ -89,6 +91,7 @@ export function authHost(api: ApiModules, pages: PagesEnv = E2E_PAGES): Handler 
     NEAR_RPC: pages.nearRpc,
     ...(pages.nearRpcFallback ? { NEAR_RPC_FALLBACK: pages.nearRpcFallback } : {}),
     ...(pages.emailIssuerUrl ? { EMAIL_ISSUER_URL: pages.emailIssuerUrl } : {}),
+    ...(pages.evmPreviewOrigins ? { EVM_PREVIEW_ORIGINS: pages.evmPreviewOrigins } : {}),
     // As scripts/pages-wrangler.ts sets it: the e2e env is a dev env on testnet.
     MAINNET_DEMO_BALANCE: '1',
     ASSETS: assetsFetcher(join(PAGES_DIR, pages.envName, 'auth')),

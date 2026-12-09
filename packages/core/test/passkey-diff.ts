@@ -31,7 +31,9 @@ export const DIFF_ORIGINS = [
 ] as const;
 /** The fixed corpus (test/vectors/passkey-diff-v1.json). The seed means nothing: when the generator changes, the
  *  corpus changes with it, and the seed moves to the next one whose corpus passes passkey-diff.test.ts "is worth
- *  comparing" (0x0d1ff until the off-curve record and two surrogate cases were added, 2026-12-09). */
+ *  comparing" (0x0d1ff until the off-curve record and two surrogate cases were added, 2026-12-09). When only the
+ *  verifier changes, the inputs stay as they are and the seed with them: the file is written again and only the
+ *  verdicts that changed differ (2026-12-09: the text limit counted in bytes, 4 verdicts, the seed kept). */
 export const DIFF_SEED = 0x0d200;
 export const DIFF_CASES = 1200;
 
@@ -465,6 +467,8 @@ const judgedAt = (d: Draft, offset: number): void => {
   if (d.expires <= BigInt(Number.MAX_SAFE_INTEGER) && Number(d.expires) + offset >= 0) d.nowMs = Number(d.expires) + offset;
 };
 
+/** A text over the limit in UTF-8 bytes and under it in UTF-16 units: too long on both sides, which count bytes. */
+export const OVER_IN_BYTES_FAULT = 'text: over 4,096 bytes but not characters';
 export const OFF_CURVE_RECORD_FAULT = 'a record whose key is on no point of the curve';
 /**
  * A record nobody can sign for: an ES256 key in the identity rule's byte form (33 bytes, 0x02, X below p) whose X is
@@ -699,7 +703,7 @@ const FAULTS: Fault[] = [
   ['text: the prefix twice', (d) => void (d.text = (t) => `passkey:${t}`)],
   ['text: longer than 4,096 characters', (d, rng) => void (d.text = (t) => t + 'A'.repeat(4097 - t.length + rng.pick([0, 1, 3, 4, 400])))],
   ['text: exactly 4,096 characters (read, and wrong for what it holds)', (d) => void (d.text = (t) => t + 'A'.repeat(4096 - t.length))],
-  ['text: over 4,096 bytes but not characters', (d) => void (d.text = (t) => t + 'é'.repeat(Math.ceil((4097 - t.length) / 2)))],
+  [OVER_IN_BYTES_FAULT, (d) => void (d.text = (t) => t + 'é'.repeat(Math.ceil((4097 - t.length) / 2)))],
 ];
 // `clientLength` above is relative; `finish` needs the real number.
 const CLIENT_LENGTH_FAULT = 'client data length off by one';

@@ -1,4 +1,5 @@
 import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS } from '@hana-id/console-core';
+import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { forgetCachedApps } from '../src/app-cache.ts';
@@ -26,8 +27,10 @@ import {
   signVault,
   spentSession,
   storedShare,
+  until,
   vaultHeaders,
   vaultSetup,
+  watchedD1,
 } from './vault-helpers.ts';
 
 afterEach(() => {
@@ -1091,3 +1094,133 @@ describe('vault message signatures', () => {
     expect(res.status).toBe(401);
   });
 });
+
+// ---- the unlock's reads (2026-12-09, D78's dated line: cut 12 of the sign-in speed work) ----
+
+// Never retried: each test is a rule about what a refused request may reach, or an order of judgement.
+describe('share actions: the share row and the settings row are read side by side, after every limit, and judged in the old order', { retry: 0 }, () => {
+  const SHARE = 'FROM vault_shares WHERE share_id';
+  const SETTINGS = 'SELECT a.persistence';
+  const count = (sql: readonly string[], part: string) => sql.filter((q) => q.includes(part)).length;
+  const d1Down = () => {
+    throw new Error('D1_ERROR: Network connection lost.');
+  };
+  const code = async (res: Response) => [res.status, ((await res.json()) as { code?: string }).code];
+
+  it('unlock, a wake and touch ask for the settings row while the share row is still out; the answers are as before', async () => {
+    const { app, near } = await vaultSetup();
+    const share = await createShare(app, near);
+    let counter = 0;
+    for (const action of ['unlock', 'wake', 'touch'] as const) {
+      let settingsFirst = false;
+      // The share statement is held until the settings statement has been sent (or 3 s): one after the other, it never would be.
+      const { db, sql } = watchedD1(async (q, sent) => {
+        if (q.includes(SHARE)) settingsFirst = await until(() => count(sent, SETTINGS) > 0);
+      });
+      const res = await act(app, share, action, ++counter, { env: { DB: db } });
+      expect([action, res.status, settingsFirst]).toEqual([action, 200, true]);
+      expect([count(sql, SHARE), count(sql, SETTINGS)]).toEqual([1, 1]);
+      const json = (await res.json()) as Record<string, unknown>;
+      if (action === 'touch') expect(json).toMatchObject({ counter, idleUntilMs: expect.any(Number) });
+      else expect(json).toMatchObject({ ks: share.ks, counter });
+    }
+    expect((await storedShare(share.shareId))!.counter).toBe(3);
+  });
+
+  it('revoke and revoke-all read no settings row, as before', async () => {
+    const { app, near } = await vaultSetup();
+    const share = await createShare(app, near);
+    const all = watchedD1();
+    expect((await act(app, share, 'revoke-all', 1, { env: { DB: all.db } })).status).toBe(200);
+    const one = watchedD1();
+    expect((await act(app, share, 'revoke', 2, { env: { DB: one.db } })).status).toBe(200);
+    expect([count(all.sql, SETTINGS), count(one.sql, SETTINGS)]).toEqual([0, 0]);
+  });
+
+  it('a request a limit refuses reads neither row: the IP limit, the app’s quota, the share’s limit, each 429 as before', async () => {
+    await minuteHeadroom();
+    const plan = `p${uid()}`;
+    await seedPlan(plan, 1, 1000, 1000);
+    const { app, near } = await vaultSetup({ plan });
+    const share = await createShare(app, near);
+    const no: RateLimit = { limit: async () => ({ success: false }) };
+    const refused = async (bindings: Partial<typeof env>, error: string) => {
+      const { db, sql } = watchedD1();
+      const res = await act(app, share, 'unlock', 1, { env: { ...bindings, DB: db } });
+      expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([429, error]);
+      expect([count(sql, SHARE), count(sql, SETTINGS)]).toEqual([0, 0]);
+    };
+    await refused({ VAULT_IP_LIMIT: no }, 'Rate limit exceeded (per IP per minute)');
+    await refused({ VAULT_SHARE_LIMIT: no }, 'Rate limit exceeded (share per minute)');
+    // The app's vault quota (10 × the plan's 1 a minute): the share's creation used one and the request the share's
+    // limit refused another (that limit is asked after the app's), so 8 are left.
+    for (let i = 0; i < VAULT_APP_MINUTE_FACTOR - 2; i++) expect((await call('/v1/vault/touch', { headers: vaultHeaders(app), body: {} })).status).toBe(400);
+    await refused({}, 'Rate limit exceeded (app per minute)');
+    expect((await storedShare(share.shareId))!).toMatchObject({ counter: 0, revoked_at: null });
+  });
+
+  it('an unknown share is 404 unknown_share whatever the settings read does (it was never read for one before); another app’s share the same', async () => {
+    const { app, near } = await vaultSetup();
+    const other = await seedApp({ scope: app.scope });
+    const share = await createShare(other, near);
+    // The settings statement fails: the share's "no" still comes first, and nothing is left unhandled.
+    const { db, sql } = watchedD1((q) => {
+      if (q.includes(SETTINGS)) d1Down();
+    });
+    expect(await code(await act(app, share, 'unlock', 1, { env: { DB: db } }))).toEqual([404, 'unknown_share']);
+    expect(count(sql, SHARE)).toBe(1);
+    // The settings statement slow: the 404 doesn't wait for it.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    const slow = watchedD1(async (q) => {
+      if (q.includes(SETTINGS)) await gate;
+    });
+    const exec = createExecutionContext();
+    const res = await Promise.race([
+      call('/v1/vault/unlock', { headers: vaultHeaders(app), body: await actionBody(share, app.id, 'unlock', 1), env: { DB: slow.db }, exec }),
+      new Promise<null>((r) => setTimeout(() => r(null), 3000)),
+    ]);
+    expect(res && (await code(res))).toEqual([404, 'unknown_share']);
+    release();
+    await waitOnExecutionContext(exec);
+    expect((await storedShare(share.shareId))!).toMatchObject({ counter: 0, revoked_at: null });
+  });
+
+  it('a share made for an origin since removed is revoked and answered 410 before the settings count, even when their read fails', async () => {
+    const extra = `https://${uid()}.example.com`;
+    const { app, near } = await vaultSetup({ origins: [ORIGIN, extra] });
+    const share = await createShare(app, near, { parent: extra });
+    await env.DB.prepare('DELETE FROM app_origins WHERE app_id = ?1 AND origin = ?2').bind(app.id, extra).run();
+    forgetCachedApps();
+    const { db } = watchedD1((q) => {
+      if (q.includes(SETTINGS)) d1Down();
+    });
+    expect(await code(await act(app, share, 'unlock', 1, { env: { DB: db } }))).toEqual([410, 'share_revoked']);
+    expect((await storedShare(share.shareId))!.revoked_at).not.toBeNull();
+  });
+
+  it('a share that exists: a settings read that fails is 503 config_unavailable and moves nothing; so is a share read that fails; persistence "none" still revokes', async () => {
+    const { app, near } = await vaultSetup();
+    const share = await createShare(app, near);
+    for (const part of [SETTINGS, SHARE]) {
+      const { db } = watchedD1((q) => {
+        if (q.includes(part)) d1Down();
+      });
+      expect(await code(await act(app, share, 'unlock', 1, { env: { DB: db } }))).toEqual([503, 'config_unavailable']);
+    }
+    expect((await storedShare(share.shareId))!).toMatchObject({ counter: 0, revoked_at: null });
+    await setSettings(app.id, { persistence: 'none' });
+    expect(await code(await act(app, share, 'unlock', 1))).toEqual([410, 'share_revoked']);
+    expect((await storedShare(share.shareId))!.revoked_at).not.toBeNull();
+  });
+
+  it('the request log times each limit and each row; the laps `app`, `limits`, `share`, `advance` are still there', async () => {
+    const { app, near } = await vaultSetup();
+    const share = await createShare(app, near);
+    const out = vi.spyOn(console, 'log');
+    expect((await act(app, share, 'unlock', 1)).status).toBe(200);
+    const line = out.mock.calls.map((c) => JSON.parse(String(c[0])) as Record<string, unknown>).find((l) => l.event === 'request' && l.endpoint === '/v1/vault/unlock');
+    expect(Object.keys(line!.phases as object)).toEqual(expect.arrayContaining(['app', 'limits', 'ipLimit', 'appLimit', 'shareLimit', 'share', 'shareRow', 'settingsRow', 'advance']));
+  });
+});
+

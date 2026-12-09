@@ -7,7 +7,7 @@ import { getAppByKeyCached } from '../app-cache.ts';
 import { type App, PUBLISHABLE_KEY_RE, appSuspended } from '../apps.ts';
 import { hex, sha256 } from '../bytes.ts';
 import type { Env } from '../env.ts';
-import { type Ctx, done, lap, limiter, newCtx, reject, timed } from '../handlers.ts';
+import { type Ctx, done, lap, limiter, newCtx, reject, settle, timed } from '../handlers.ts';
 import { type Headers_, corsHeaders, readJson } from '../http.ts';
 import { log } from '../log.ts';
 import { ipSubject } from '../ip.ts';
@@ -20,7 +20,7 @@ import { NO_SHARE_ID, SHARE_ID_BYTES, type ShareAction, actionPayload, createSha
 import { isTestApp } from '../origins.ts';
 import { beginUsage, finishUsageOnThrow } from '../usage/event.ts';
 import { parentOriginAllowed } from './origins.ts';
-import { effectiveSettings, getSettingsRow } from './settings.ts';
+import { type SettingsRow, effectiveSettings, getSettingsRow } from './settings.ts';
 import { type ShareRow, type ShareUpdate, advanceShare, capExpiry, getShare, insertShare, markRevoked, revokeAllFrom } from './shares.ts';
 
 export const VAULT_ENDPOINTS = ['/v1/vault/shares', '/v1/vault/unlock', '/v1/vault/touch', '/v1/vault/revoke', '/v1/vault/revoke-all'] as const;
@@ -134,7 +134,11 @@ export async function vaultIpLimit(request: Request, env: Env, ctx: Ctx, app: Ap
  * otherwise lock out every user). Null when both accept. A limiter that fails refuses (503), never lets through.
  *
  * Each limit's own time is a phase of the request log (`ipLimit`, `appLimit`; the share's is `shareLimit`), inside
- * `limits` (parts of it, not added up).
+ * `limits` (parts of it, not added up). They stay one after the other (2026-12-09, D78's dated line): the two
+ * bindings answer from a local count with no network hop (D95), so there is no wait to overlap, and asking the app's
+ * object beside the IP limit would let a client the IP limit refuses hold the app's shared quota while its requests
+ * are in flight (D78 rejected it for that). The share's rows are not read beside the app's quota either: a request
+ * the quota refuses would then reach D1.
  */
 export async function vaultLimits(request: Request, env: Env, ctx: Ctx, app: App): Promise<Response | null> {
   try {
@@ -224,14 +228,14 @@ export async function handleVaultEndpoint(request: Request, env: Env, endpoint: 
   // An unlock past the vault gate (app, origins, limits) is one usage event, whatever its outcome (usage/event.ts).
   if (endpoint === '/v1/vault/unlock') beginUsage(ctx, { orgId: gate.app.org_id, appId: gate.app.id, scopeId: gate.app.scope_id, exec });
   try {
-    return await vaultRequest(request, env, endpoint, ctx, gate);
+    return await vaultRequest(request, env, endpoint, ctx, gate, exec);
   } catch (err) {
     finishUsageOnThrow(ctx);
     throw err;
   }
 }
 
-async function vaultRequest(request: Request, env: Env, endpoint: VaultEndpoint, ctx: Ctx, gate: Extract<VaultGate, { ok: true }>): Promise<Response> {
+async function vaultRequest(request: Request, env: Env, endpoint: VaultEndpoint, ctx: Ctx, gate: Extract<VaultGate, { ok: true }>, exec?: ExecutionContext): Promise<Response> {
   // pk_test_ apps: share creation and unlock answer with the request's own timings (apps/smoke's breakdowns).
   ctx.exposeTimings = (endpoint === '/v1/vault/shares' || endpoint === '/v1/vault/unlock') && isTestApp(gate.app);
   const parsed = await readJson(request, MAX_VAULT_BODY);
@@ -248,7 +252,7 @@ async function vaultRequest(request: Request, env: Env, endpoint: VaultEndpoint,
   const shareLimited = await shareLimit(env, ctx, gate.app, shareReq.shareId);
   if (shareLimited) return shareLimited;
   lap(ctx, 'limits');
-  return shareAction(env, ctx, gate.app, shareReq.wake ? 'wake' : ACTIONS[endpoint], shareReq);
+  return shareAction(env, ctx, gate.app, shareReq.wake ? 'wake' : ACTIONS[endpoint], shareReq, exec);
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -363,9 +367,9 @@ function vaultKeyUnavailable(ctx: Ctx): Response {
  * share was made: an app that no longer keeps logins (`persistence = 'none'`) gets its share revoked, and the share
  * never outlives created_at + the current session TTL (a lowered TTL shortens it; the stored limit is lowered too).
  * Null when the share may go on. advanceShare applies the same rules in its statement, against a change made since.
+ * `settings` is the app's settings row as just read (`getSettingsRow`; null when the app has none).
  */
-async function settingsRefusal(env: Env, ctx: Ctx, app: App, row: ShareRow, now: number): Promise<Response | null> {
-  const settings = await timed(ctx, 'settingsRow', getSettingsRow(env.DB, app.id));
+async function settingsRefusal(env: Env, ctx: Ctx, app: App, row: ShareRow, now: number, settings: SettingsRow | null): Promise<Response | null> {
   if (!settings) return reject(ctx, 401, 'unknown_app', 'Unknown publishable key');
   if (settings.persistence !== 'session') {
     await markRevoked(env.DB, app.id, row.share_id, now);
@@ -383,7 +387,7 @@ export async function refusal(env: Env, ctx: Ctx, app: App, shareId: Uint8Array,
   if (!row) return reject(ctx, 404, 'unknown_share', 'Unknown share');
   if (row.revoked_at !== null) return reject(ctx, 410, 'share_revoked', 'This share was revoked');
   if (now >= row.abs_expires_at || now >= row.idle_until) return reject(ctx, 410, 'share_expired', 'This share has expired');
-  const refused = checkSettings ? await settingsRefusal(env, ctx, app, row, now) : null;
+  const refused = checkSettings ? await settingsRefusal(env, ctx, app, row, now, await timed(ctx, 'settingsRow', getSettingsRow(env.DB, app.id))) : null;
   if (refused) return refused;
   return done(ctx, 409, { error: 'Wrong counter (replayed or out of order)', code: 'bad_counter', expected: row.counter + 1 });
 }
@@ -392,12 +396,22 @@ export async function refusal(env: Env, ctx: Ctx, app: App, shareId: Uint8Array,
  * POST /v1/vault/unlock (a page load's, or a `wake`), /touch, /revoke, /revoke-all: one signed, in-order use of a
  * share (its body and the share's rate limit already checked, in handleVaultEndpoint).
  */
-async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, req: ShareRequest): Promise<Response> {
+async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, req: ShareRequest, exec?: ExecutionContext): Promise<Response> {
   // A wake is an unlock in everything but what it leaves behind (D971): the same checks, the same answer.
   const unlocks = action === 'unlock' || action === 'wake';
   const keks = unlocks ? await loadKeks(env) : null;
   if (unlocks && !keks) return vaultKeyUnavailable(ctx);
+  const keepsAlive = unlocks || action === 'touch';
 
+  // The share row and, for unlock and touch, the app's settings row are read side by side (2026-12-09, D78's dated
+  // line): the settings statement takes only the app's id, which the gate already has, so it doesn't wait for the
+  // share. Both start here, after every limit (IP, app quota, share) accepted the request. They are judged in the
+  // order they were read in before: the share first (unknown, or made for an origin since removed), then the
+  // settings; a settings read that fails counts only where it was read before (a share that exists, for an allowed
+  // origin). Settled, and handed to `waitUntil`, so an answer that doesn't need it leaves no unhandled rejection and
+  // no read cut off.
+  const settingsRead = keepsAlive ? settle(timed(ctx, 'settingsRow', getSettingsRow(env.DB, app.id))) : null;
+  if (settingsRead) exec?.waitUntil(settingsRead);
   try {
     // Another app's share (same scope or not) is unknown here.
     const row = await timed(ctx, 'shareRow', getShare(env.DB, app.id, req.shareId));
@@ -408,9 +422,11 @@ async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, re
       await markRevoked(env.DB, app.id, req.shareId, now);
       return reject(ctx, 410, 'share_revoked', 'This share was revoked');
     }
-    const keepsAlive = unlocks || action === 'touch';
-    if (keepsAlive) {
-      const refused = await settingsRefusal(env, ctx, app, row, now);
+    if (settingsRead) {
+      const settings = await settingsRead;
+      // As when it was read here: a failed read is the catch's 503.
+      if (!settings.ok) throw settings.error;
+      const refused = await settingsRefusal(env, ctx, app, row, now, settings.value);
       if (refused) return refused;
     }
     lap(ctx, 'share');

@@ -163,3 +163,46 @@ export function newKek(id: number): string {
   const raw = crypto.getRandomValues(new Uint8Array(32));
   return `${id}:${btoa(String.fromCharCode(...raw))}`;
 }
+
+/**
+ * The real D1 with every statement noted when it is sent (`sql`, in order). `before(q)` runs first: it may wait (to
+ * hold a statement until something else has happened) or throw (the statement then fails as D1 would). Batches pass
+ * through untouched.
+ */
+export function watchedD1(before: (sql: string, sent: readonly string[]) => Promise<void> | void = () => undefined): { db: D1Database; sql: string[] } {
+  const sql: string[] = [];
+  const realOf = new WeakMap<object, D1PreparedStatement>();
+  const wrap = (stmt: D1PreparedStatement, q: string): D1PreparedStatement => {
+    const proxy = new Proxy(stmt, {
+      get(t, k) {
+        if (k === 'bind') return (...a: unknown[]) => wrap(t.bind(...a), q);
+        if (k === 'run' || k === 'first' || k === 'all' || k === 'raw')
+          return async (...a: unknown[]) => {
+            sql.push(q);
+            await before(q, sql);
+            return (t[k] as (...x: unknown[]) => unknown)(...a);
+          };
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? (v as (...x: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    realOf.set(proxy, stmt);
+    return proxy;
+  };
+  const db = new Proxy(env.DB, {
+    get(t, k) {
+      if (k === 'prepare') return (q: string) => wrap(t.prepare(q), q);
+      if (k === 'batch') return (stmts: D1PreparedStatement[]) => t.batch(stmts.map((x) => realOf.get(x) ?? x));
+      const v = Reflect.get(t, k) as unknown;
+      return typeof v === 'function' ? (v as (...x: unknown[]) => unknown).bind(t) : v;
+    },
+  });
+  return { db: db as D1Database, sql };
+}
+
+/** Waits until `ok()` (polling), at most `ms`; whether it became true. */
+export async function until(ok: () => boolean, ms = 3000): Promise<boolean> {
+  for (const end = Date.now() + ms; !ok() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 5));
+  return ok();
+}
+

@@ -1149,19 +1149,20 @@ export interface WindowMessageMap {
   /**
    * Login popup → vault: the popup is about to navigate to Google (`google`, from any Hana page, every time), it is
    * back from Google on Hana's callback with its opener (`back`), the code was sent (`email_code`, from
-   * `/login/email`), or the popup relayed its answer and is closing itself (`relayed`). A signal only: it carries nothing, and the vault takes it only from the window its pending login answered.
+   * `/login/email`), the popup relayed its answer and is closing itself (`relayed`), or the vault's `leave` notice let
+   * it go and it is closing itself while the wallet loads in the app (`left`). A signal only: it carries nothing, and the vault takes it only from the window its pending login answered.
    * In a login that offered email `google` and `email_code` are also the partner's `loginProgress`; `google` and
    * `back` and `relayed` tell the vault's watch on the popup's window a navigation or a self-close from a
    * user's close.
    */
-  'hana:auth-progress': { stage: 'google' | 'email_code' | 'relayed' | 'back' };
+  'hana:auth-progress': { stage: 'google' | 'email_code' | 'relayed' | 'back' | 'left' };
   /**
    * Vault → login popup: the vault took the popup's `hana:auth-progress` of that stage (from the popup it
    * answered). A page that signals and then navigates or closes waits for it, up to the web package's
    * SIGNAL_ACK_WAIT_MS, so Chromium's null `event.source` on a message posted just before a navigation can't drop the
    * signal. Carries nothing but the stage; the popup takes it only from vaultOrigin and a window it signalled.
    */
-  'hana:auth-progress-ack': { stage: 'google' | 'email_code' | 'relayed' | 'back' };
+  'hana:auth-progress-ack': { stage: 'google' | 'email_code' | 'relayed' | 'back' | 'left' };
   'hana:approve-hello': Record<string, never>;
   'hana:approve-request': {
     id: string;
@@ -1471,8 +1472,8 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     isNonce(m.nonce) &&
     isRelayId(m.relayId) &&
     isBytes(m.relayKey, 32, 32),
-  'hana:auth-progress': (m) => exactKeys(m, ['v', 't', 'stage']) && (m.stage === 'email_code' || m.stage === 'google' || m.stage === 'relayed' || m.stage === 'back'),
-  'hana:auth-progress-ack': (m) => exactKeys(m, ['v', 't', 'stage']) && (m.stage === 'email_code' || m.stage === 'google' || m.stage === 'relayed' || m.stage === 'back'),
+  'hana:auth-progress': (m) => exactKeys(m, ['v', 't', 'stage']) && (m.stage === 'email_code' || m.stage === 'google' || m.stage === 'relayed' || m.stage === 'back' || m.stage === 'left'),
+  'hana:auth-progress-ack': (m) => exactKeys(m, ['v', 't', 'stage']) && (m.stage === 'email_code' || m.stage === 'google' || m.stage === 'relayed' || m.stage === 'back' || m.stage === 'left'),
   'hana:approve-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:approve-request': (m) => {
     if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame', 'autoApprovePaused'])) return false;

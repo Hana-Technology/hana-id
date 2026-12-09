@@ -112,6 +112,8 @@ describe('the window’s lines and notices', () => {
     expect(isFollowNotice({ t: 'early_discard' })).toBe(true);
     for (const t of ['early_found', 'early_new', 'early_confirmed', 'early_discard'] as const) expect(isUnansweredNotice({ t, lines } as never)).toBe(true);
     expect(isUnansweredNotice({ t: 'done', banners: [] })).toBe(false);
+    // D990: the window answers a leave with no slot write, but it is no early notice: it ends the window's early wait.
+    expect(isUnansweredNotice({ t: 'leave', banners: [] })).toBe(false);
   });
 
   it('never carry a whole address, an empty confirm or another key', () => {

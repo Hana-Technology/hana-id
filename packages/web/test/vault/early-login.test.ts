@@ -481,10 +481,20 @@ describe('instant sign-in on, a member (D980’s reads shared)', { retry: 0 }, (
     );
     const results: EarlyResult[] = [];
     const outcomes: EarlyOutcome[] = [];
+    /** Called at the early check's result (the second sign-in waits for it, without a deadline loop). */
+    let resulted: (() => void) | null = null;
     const t = await readyTab(b, {
       googleJwk: g.jwk,
       env: Object.freeze({ ...EMAIL_ENV, rpcFallback: RPC_FALLBACK }),
-      options: { earlyObserver: { onResult: (r) => results.push(r), onOutcome: (x) => outcomes.push(x) } },
+      options: {
+        earlyObserver: {
+          onResult: (r) => {
+            results.push(r);
+            resulted?.();
+          },
+          onOutcome: (x) => outcomes.push(x),
+        },
+      },
     });
     tabs.push(t);
     // The first sign-in pins the root on this device; the second is the one with the pin.
@@ -493,19 +503,14 @@ describe('instant sign-in on, a member (D980’s reads shared)', { retry: 0 }, (
     const before = { g: reads(b, 'get_identity', G), e: reads(b, 'get_identity', E) };
     results.length = 0;
     outcomes.length = 0;
-    // Held as in the other tests, so the check ends before the key arrives.
-    let checked = false;
+    // Held as in the other tests, so the check ends before the key arrives: until the check's result, however long a
+    // loaded machine takes (no deadline that would let the key in first; the test's own timeout bounds it).
+    const checked = new Promise<void>((r) => (resulted = r));
     b.backend.overrides.set('/v1/login', async () => {
-      const deadline = Date.now() + 3000;
-      while (!checked && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+      await checked;
       return undefined;
     });
-    const watch = setInterval(() => (checked = results.length > 0), 2);
-    try {
-      expect(await memberSignIn(t)).toMatchObject({ evm: ROOT_KEY.evm });
-    } finally {
-      clearInterval(watch);
-    }
+    expect(await memberSignIn(t)).toMatchObject({ evm: ROOT_KEY.evm });
     // D980's reads with a pin: G on the vault's RPC and on each provider alone; E on each provider. The early check
     // reads the same, shared: not one more.
     expect(reads(b, 'get_identity', G) - before.g).toBe(3);

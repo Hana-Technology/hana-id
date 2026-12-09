@@ -14,7 +14,7 @@
 //      counts one request on the per-IP limiter (a counter that empties within the minute), then refuses the body's
 //      shape (or the missing header) before the clock window, the signature, the switch, any table, alert or relay.
 //   3. With the switch off only (`--expect off` and GET /v1/app just said off): a well-formed lookup that is not signed
-//      (a placeholder token, an all-zero session key and signature) answers 200 `{known: false}`: off means off. The
+//      (a placeholder token, an all-zero session key and signature) answers 200 `{known: false}` (the API adds its `requestId`, as on every answer): off means off. The
 //      route answers it right after the clock window, before the token, the signature, the budgets (and their alert)
 //      and the `wallet_lookups` row. Never sent with the switch on: there it would reach the token check.
 //
@@ -284,7 +284,7 @@ export async function checkInstantSignin(
       try {
         const r = await call(deps.fetch, at(m.apiUrl, VAULT_ROUTES[0]), { method: 'POST', headers: { ...vault, origin: m.vaultOrigin }, body: JSON.stringify(unsignedLookup(Math.floor(now()))) });
         const body = r.body;
-        if (r.status === 200 && isObj(body) && Object.keys(body).length === 1 && body.known === false) out.lines.push(`  api  POST ${VAULT_ROUTES[0]}, well formed and not signed: 200 {known: false} (off means off)`);
+        if (r.status === 200 && isObj(body) && body.known === false && Object.keys(body).every((k) => k === 'known' || (k === 'requestId' && typeof body.requestId === 'string'))) out.lines.push(`  api  POST ${VAULT_ROUTES[0]}, well formed and not signed: 200 {known: false} (off means off)`);
         else if (r.status === 400 && codeOf(body) === 'stale_lookup') fail(`POST ${VAULT_ROUTES[0]}: stale_lookup: this machine's clock is more than 5 minutes from the API's`);
         else if (await switchNowOn()) fail('the switch turned on during the check (GET /v1/app now carries instantSignin); run again with --expect on');
         else fail(`POST ${VAULT_ROUTES[0]}, well formed and not signed, the switch off: HTTP ${r.status} ${codeOf(body) ?? ''}`.trim() + ', not 200 {known: false}');
@@ -334,12 +334,11 @@ export async function checkInstantSignin(
       const row = rows.find((r) => r.name === 'instant_signin');
       const value = row === undefined ? null : row.value;
       const on = value === 1 || value === '1';
-      out.lines.push(`  d1   env_settings instant_signin: ${row === undefined ? 'no row (migration 0040 not applied?)' : on ? 'on' : 'off'} (as instant-signin:status reads it)`);
-      if (row === undefined) fail('d1: env_settings has no instant_signin row');
-      else {
-        if (seenOn !== null && on !== seenOn) fail(`d1: the env's switch is ${on ? 'on' : 'off'} but GET /v1/app says ${seenOn ? 'on' : 'off'} (the API reads it on every vault read: a stale deploy or another database?)`);
-        if ((o.expect === 'on') !== on) fail(`d1: the env's switch is ${on ? 'on' : 'off'}, not ${o.expect} as --expect says`);
-      }
+      // No row is the switch never set, which is off (`instant-signin:status` prints "off (never set)"): migration 0040
+      // makes the table empty, and the first `instant-signin:on` writes the row. A missing table fails the read above.
+      out.lines.push(`  d1   env_settings instant_signin: ${row === undefined ? 'off (never set: no row)' : on ? 'on' : 'off'} (as instant-signin:status reads it)`);
+      if (seenOn !== null && on !== seenOn) fail(`d1: the env's switch is ${on ? 'on' : 'off'} but GET /v1/app says ${seenOn ? 'on' : 'off'} (the API reads it on every vault read: a stale deploy or another database?)`);
+      if ((o.expect === 'on') !== on) fail(`d1: the env's switch is ${on ? 'on' : 'off'}, not ${o.expect} as --expect says`);
     }
   }
   if (deps.pendingMigrations) {

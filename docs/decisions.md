@@ -29784,6 +29784,11 @@ From `next` @ `56e9aed2`; not merged, not deployed.
   late, as on a busy machine, and the red box then wraps one more line; with the first spacing, 12 px each side of
   the rule, that case fell to 18.9 px in a busy e2e run); in p3-7 the fee at 857–876 px, accepted. Screen-reader
   order follows: the account and network are read before the title. Pending the Tech Lead's look at the before/after screens before merge. Address impact: none.
+- 2026-12-09, **the Tech Lead approved the new layout** (the account and network block under the app's header), shown
+  the before/after screens of `9394fc29` (plain send, swap with preview, p3-6, p3-7, a message, a NEAR approval, the
+  worst padded case) and told that screen readers now read the account and network before the title; answered,
+  verbatim: "if the new layout you're referring is from the screenshots then yes ok to merge." No new words.
+  Address impact: none.
 
 ### D977. sandbox-dev's `rpcFallback` is dRPC (`near-testnet.drpc.org`), and the API's fallbacks are dRPC then `rpc.testnet.near.org`: every two-provider read waited 3.2 to 3.7 s on the old one; a member's sign-in paid it every time
 - Date 2026-12-08 · Status: **the Tech Lead chose this, 2026-12-08** ("yes if you recommend this", to "Swap

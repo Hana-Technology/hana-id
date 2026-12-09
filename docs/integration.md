@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-09 (instant sign-in, the window closing early and the card's saved addresses: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
+Last verified against code: 2026-12-09 (instant sign-in, the early close, saved addresses and no wait for the email check: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -2528,8 +2528,14 @@ Google twice: the window's page that took Google's first answer, its load and it
 code request), `emailCode` (waiting for the mail and typing the code), `emailVerify` (checking the code) and
 `emailRelay` (the relay's network legs), and no `google`. Breakdown values that aren't added: `appRtt`, `appServer`,
 `appServerGate`, `appServerSettings`, `appServerChain` (inside `app`), `scopeCheck`, `accessRead`, `matchRtt` (inside
-`verify`, a Google sign-in in an app with email login), `chainPrep`, `loginRtt`,
-`loginServer*`, `vault`.
+`verify`, a Google sign-in in an app with email login that waited for the email check), `standing`, `matchLate`,
+`chainPrep`, `loginRtt`, `loginServer*`, `vault`.
+
+For a Google sign-in of an app with email sign-in, `verify` also holds a check with Journear's email service (about
+2 seconds), unless the user is a returning one whose wallet two NEAR providers confirm: that sign-in does not wait for
+the check, which then runs in the background. `standing` (inside `verify`) is how long the two providers took to
+answer, and `matchLate` is how long the background check took, when it had answered by the time the wallet was ready.
+Nothing changes for your code: the same events, the same result, sooner.
 
 ## 13. Errors
 
@@ -2739,6 +2745,15 @@ const token = await hana.getIdentityToken(); // with `email` when granted
 - Once shared, every new identity token carries `email` and `email_verified: true`; `emailStatus` on Journear Passport's side says
   why a token has none. The **Users** screen of the partner portal shows the address (an Email column, "Not shared"
   otherwise) and finds a user by the full address, only among addresses shared with your org's apps.
+- **Rarely, a session has no address** and `requestEmailSharing()` answers `no_address`. Journear Passport checks
+  the user's address in the background while the wallet loads, and that check has normally finished seconds before
+  `login()` resolves. When it is unusually slow, `login()` waits up to 2.5 seconds more for it (apps set to ask on
+  request), then resolves; the address is added when it arrives, as long as your page is still open. If the page
+  reloads or leaves first, that session has no address until the user's next sign-in: handle `no_address` as above
+  (ask the user to sign in again). A user who already shares their email still gets `email` in tokens. In an app
+  without email sign-in the check starts when the sign-in finishes, so `requestEmailSharing()` in the first couple
+  of seconds after `login()` can answer `no_address`: try again a moment later, and avoid reloading the page in
+  that time if you plan to ask.
 - The consent is per app and per account (a linked account has one), for one address: a user who later signs in with
   another address (a linked email) is asked again for that one.
 - **Stopping.** The user can stop sharing on the sheet (`requestEmailSharing()` when it is already shared shows "Stop

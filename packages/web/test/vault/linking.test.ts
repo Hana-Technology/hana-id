@@ -409,6 +409,10 @@ describe('google-match and the four cases (batch 8b)', () => {
     for (const caseB of [undefined, { linkTicket: 'T'.repeat(43), emailSub: `e1.${'Z'.repeat(43)}` }]) {
       const b = emailBrowser();
       b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
+      // Without a `caseB` proof this is a plain sign-in of a wallet holder: since D995 it goes ahead without waiting
+      // for google-match and never reads such a token at all (match-not-awaited.test.ts "a token in the late answer
+      // is never used"). With sign-in step 4 off it waits for the match, and the token is refused as before.
+      if (!caseB) b.backend.app.lateMatch = false;
       const t = await tab(b);
       const pending = t.request('hana_login');
       const run = await popupHello(t);
@@ -417,21 +421,32 @@ describe('google-match and the four cases (batch 8b)', () => {
       await googleAnswer(t, run, caseB ? { caseB } : {});
       expect((await pending).error).toMatchObject({ code: 'token_invalid', data: { reason: 'link_mismatch' } });
       expect(b.backend.count('/v1/login')).toBe(0);
+      // Awaited both times: the match was asked with `link: true`.
+      expect(b.backend.matchCalls.map((c) => c.link)).toEqual([true]);
     }
   });
 
   it('case B without a token (a plain Google login): the Google wallet, no link', async () => {
     const b = emailBrowser();
     b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
+    // On the awaited path (sign-in step 4 off): since D995 a plain sign-in of a wallet holder that both providers
+    // confirm goes ahead without waiting for google-match, which is tested in match-not-awaited.test.ts; this test
+    // keeps the awaited match's own branch covered.
+    b.backend.app.lateMatch = false;
     b.backend.googleMatch = () => ({ decision: 'case_b', googleHosted: true, linkable: true });
     const t = await tab(b);
     const { reply } = await login(t, g);
     expect(reply.error).toBeUndefined();
     expect(loginBody(t)).not.toHaveProperty('linkJwt');
+    expect(b.backend.matchCalls.map((c) => c.link)).toEqual([true]);
   });
 
   it('google-match unreachable: a Google identity without a wallet is refused (it might be case A); one with a wallet logs in', async () => {
     const b = emailBrowser();
+    // On the awaited path (sign-in step 4 off): since D995 a plain sign-in of a wallet holder that both providers
+    // confirm goes ahead without waiting for google-match, which is tested in match-not-awaited.test.ts; this test
+    // keeps D255's branch of the awaited match covered (a known identity signs in when the issuer can't answer).
+    b.backend.app.lateMatch = false;
     b.backend.googleMatch = () => {
       throw new TypeError('Failed to fetch');
     };
@@ -441,6 +456,9 @@ describe('google-match and the four cases (batch 8b)', () => {
     b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
     const u = await tab(b);
     expect((await login(u, g)).reply.error).toBeUndefined();
+    // Awaited both times: asked with `link: true`, never in the background.
+    expect(b.backend.matchCalls.length).toBeGreaterThanOrEqual(2);
+    expect(b.backend.matchCalls.every((c) => c.link === true)).toBe(true);
   });
 
   it('D137: a linked login answered “session key in use” revokes the session and never derives plainly', async () => {
@@ -1656,11 +1674,16 @@ describe('Google’s email permission and google-match’s availability (D264, G
   it('declined by an identity that already has a wallet: a plain login, no screen', async () => {
     const b = emailBrowser();
     b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
+    // On the awaited path (sign-in step 4 off): since D995 a plain sign-in of a wallet holder that both providers
+    // confirm goes ahead without waiting for google-match, which is tested in match-not-awaited.test.ts; this test
+    // keeps D255's branch of the awaited match covered (twin: "the email permission declined at Google" there).
+    b.backend.app.lateMatch = false;
     const { t, run, pending } = await followLogin(b);
     await answer(t, run, 0, { error: 'access_denied' });
     expect((await pending).error).toBeUndefined();
     expect((await notice(t, run, 2)).t).toBe('leave');
     expect((await notice(t, run, 4)).t).toBe('done');
+    expect(b.backend.matchCalls).toEqual([]);
   });
 
   it('another Google account on Google’s screen (google_account_mismatch): the screen says so', async () => {
@@ -1676,6 +1699,10 @@ describe('Google’s email permission and google-match’s availability (D264, G
   it('G-L2: the popup couldn’t store its next leg (storage_unavailable in slot 1): the login ends with storage_unavailable', async () => {
     const b = emailBrowser();
     b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
+    // On the awaited path (sign-in step 4 off): since D995 a plain sign-in of a wallet holder that both providers
+    // confirm goes ahead without waiting for google-match, which is tested in match-not-awaited.test.ts; this test
+    // keeps the awaited match's own throw covered (twin: "`storage_unavailable` in slot 1 before the key" there).
+    b.backend.app.lateMatch = false;
     const { t, run, pending } = await followLogin(b);
     await answer(t, run, 0, { error: 'storage_unavailable' });
     expect((await pending).error?.code).toBe('storage_unavailable');

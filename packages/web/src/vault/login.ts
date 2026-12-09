@@ -147,7 +147,8 @@ import { readServedOtherApps, windowOtherApps } from './other-apps.ts';
 import { type IndependentViews, PathCheckError, type ViewRead, confirmPath } from '../path-check.ts';
 import { sharedViews } from './early-check.ts';
 import { type EarlyObserver, type EarlyOutcome, type EarlySavedCopy, type EarlyWritePlan, type EarlyPage, type EarlySignin, startEarlySignin } from './early-signin.ts';
-import { earlyCloseOn, earlySwitches } from './early-wire.ts';
+import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
+import { type StandingRead, isPlainGoogleAnswer, judgeStanding } from './standing.ts';
 import { CARD_TEXT } from './signin-card.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
 
@@ -204,6 +205,47 @@ export function yieldTask(fn: () => void, timers: Pick<Timers, 'setTimeout'>): v
   channel.port2.postMessage(null);
 }
 
+/**
+ * D995 (sign-in step 4): how long past the read of slot 1 (the access token) a Google sign-in of an app with email
+ * login still waits for both NEAR providers' answer about the identity (`standing.ts`). Past it, google-match is
+ * awaited exactly as before D995, so a slow provider costs a first-time user at most this, once. Never extended.
+ */
+export const STANDING_GRACE_MS = 300;
+
+/**
+ * D995 (the bounded hold, built after PR 279's re-check): how long a sign-in that went ahead of its email match holds
+ * its finished result for a match that has still not answered when the wallet is ready, in an app that asks for the
+ * address on request (`identityEmail: 'on_request'`). Normally the match answered seconds before the key and nothing
+ * is held. A match still running then has outlasted the whole chain step (a 429 or 503 being retried, a slow answer
+ * from Google, slot 1 late in the fallback flow), and without the hold a page that reloads or leaves the moment
+ * `login()` resolves would end it: the session would have no sealed address until the next sign-in. 2.5 s is one more
+ * match round trip (2.4 s median on sandbox-dev, 2026-12-08): enough for the first retry after a busy answer
+ * (`MATCH_RETRY_FIRST_MS` plus a fast answer) or a match that started late to finish, and still less than the wait
+ * before D995, which was the whole match before the chain step began. Past it the sign-in resolves and the address is
+ * attached if it comes (`lateMatch`). Never extended; ends at once with the sign-in (a cancel, a sign-out, a newer
+ * sign-in, the sign-in's own deadline).
+ */
+export const ADDRESS_HOLD_MS = 2_500;
+
+/**
+ * D995: the vault frame's performance marks for sign-in step 4 (names only, never an identity or an address):
+ * `asked` when the two providers are asked, `ahead` when the sign-in goes on without waiting for the match, `waited`
+ * when it waits as before, `late` when the background match answered, `disagreed` when that answer said to join an
+ * email wallet (the issuer logs `late_match_disagrees` then), `held` when a finished sign-in begins to hold its result
+ * for a match still unanswered (ADDRESS_HOLD_MS) and `released` when that hold ends: the time between the two is how
+ * long it held. (No timing detail for it: the port's timings record has no room for another name, TIMINGS_MAX_KEYS,
+ * which released SDKs enforce.)
+ */
+export const LATE_MATCH_MARKS = Object.freeze({
+  asked: 'hana-match:asked',
+  ahead: 'hana-match:ahead',
+  waited: 'hana-match:waited',
+  late: 'hana-match:late',
+  disagreed: 'hana-match:disagreed',
+  held: 'hana-match:held',
+  released: 'hana-match:released',
+});
+
 /** D347: how the vault watches the login popup's window for a close. */
 export interface PopupWatch {
   /** How often `closed` is read. */
@@ -223,8 +265,12 @@ export interface PopupWatch {
   graceMs: number;
   /** D990: how long the `leave` notice waits for the wallet's banners (LEAVE_BANNERS_WAIT_MS). */
   leaveBannersWaitMs: number;
+  /** D995: how long past slot 1's read a sign-in waits for the two providers' standing answer (STANDING_GRACE_MS). */
+  standingGraceMs: number;
+  /** D995: how long a finished sign-in holds its result for a background match still unanswered (ADDRESS_HOLD_MS). */
+  addressHoldMs: number;
 }
-export const POPUP_WATCH: Readonly<PopupWatch> = Object.freeze({ pollMs: 250, severWindowMs: 8_000, earlyCloseDeadlineMs: 90_000, graceMs: 1_000, leaveBannersWaitMs: LEAVE_BANNERS_WAIT_MS });
+export const POPUP_WATCH: Readonly<PopupWatch> = Object.freeze({ pollMs: 250, severWindowMs: 8_000, earlyCloseDeadlineMs: 90_000, graceMs: 1_000, leaveBannersWaitMs: LEAVE_BANNERS_WAIT_MS, standingGraceMs: STANDING_GRACE_MS, addressHoldMs: ADDRESS_HOLD_MS });
 export const KEY_INDEX = 0;
 /** The relay long-poll's wait, in seconds (the API's maximum). */
 export const RELAY_WAIT_S = 25;
@@ -290,6 +336,31 @@ interface EarlyPath {
   /** Only when the pin names a root other than `self`: `get_account` of `self` (memberLinkHow's read); else null. */
   account: Promise<Settled<AccountView | null> | null>;
 }
+/**
+ * D995 (sign-in step 4): what a Google sign-in of an app with email login begins when its token arrives
+ * (`startAhead`): the two providers' standing answer, and the banners read for the `leave` notice on the identity's
+ * own path. Every promise is settled (never an unhandled rejection).
+ */
+interface Ahead {
+  who: Who;
+  /** perfNow when it began. */
+  at: number;
+  /** True only when the sign-in may go ahead without waiting for google-match (standing.ts `judgeStanding`). */
+  standing: Promise<boolean>;
+  /** The identity's own path, which `banners` was read for. */
+  path: string;
+  /** The wallet's banners on `path`, or null (not begun, the pin named another root, or the read failed). */
+  banners: Promise<LinkBanner[] | null> | null;
+}
+
+/** D995: the background google-match of a sign-in that went ahead (`matchLater`). */
+interface LateMatch {
+  /** The sealed address when the match answers, null on any failure or stop. Never rejects. */
+  later: Promise<string | null>;
+  /** The match's answer once it has one (its sealed address, or null for none); null before that or when it failed. */
+  answer: { sealedEmail: string | null } | null;
+}
+
 /**
  * The most email-consent screens (declined, another account) one login shows (D264: at most 3); a refusal after the
  * last one ends the login with `login_cancelled`.
@@ -379,6 +450,11 @@ export interface LoginContext {
    * newer than the answer the sign-in runs on); null or absent: that answer decides.
    */
   earlyCloseNow?(): boolean | null;
+  /**
+   * D995: sign-in step 4's switch as the vault's newest GET /v1/app answer says it (as `earlyCloseNow`); null or
+   * absent: the sign-in's own answer decides.
+   */
+  lateMatchNow?(): boolean | null;
   /** D912: what the vault knows of the other apps that use the wallet (its latest read, or its kept answer), or 'unknown'. */
   otherApps?(): OtherApps | 'unknown';
   /** P11 (D934): where the page asking sits, as the vault checked it at the hello (frame.ts); absent: top-level. */
@@ -419,7 +495,10 @@ export interface LoginContext {
    * runs and no request is made.
    */
   early?: { page: EarlyPage; observer?: EarlyObserver; mark?: (name: string) => void; track?: (work: Promise<unknown>) => void };
-  /** A performance mark of the sign-in itself (D990's `hana-early:leave-timed-out`). None: no mark. */
+  /**
+   * A performance mark of the sign-in itself, in the vault frame (D990's `hana-early:leave-timed-out`; D995's
+   * LATE_MATCH_MARKS; names only). None: no mark. Never throws into the sign-in.
+   */
   mark?(name: string): void;
   /**
    * Instant sign-in, the partner page's side of the display (early-addresses.ts `EarlyPagePort`): every page layer is
@@ -473,6 +552,12 @@ export interface LoginSuccess {
    */
   sealedEmail: string | null;
   sealedEmailLater: Promise<string | null> | null;
+  /**
+   * D995: `sealedEmailLater` is the background google-match of a sign-in that went ahead without waiting for it
+   * (`matchLater`), still unanswered when the key arrived. The vault's readers of the session's address wait for it
+   * (an awaited match would have brought the address before the session existed); false for google-record's.
+   */
+  lateMatch: boolean;
   /**
    * D411: the app's `identity_email` is `at_login` and the popup was told to end on `/share-email` (`emailShare` in
    * auth-params): the vault may show the sheet there before it answers the login. `popup` is the login popup's window
@@ -879,6 +964,8 @@ abstract class PopupTask<T> {
   protected emailShareOffered = false;
   /** token_first's background google-record, once started (tests wait for it); it never rejects. */
   recorded: Promise<void> | null = null;
+  /** D995: the background google-match of a sign-in that went ahead without it, once started (tests wait for it); it never rejects. */
+  lateMatched: Promise<void> | null = null;
   /** The popup's progress stages already reported (each once). */
   protected readonly progressed = new Set<string>();
   /** The follow-up channel (a login that offers email). Survives the login for its banners (`afterword`). */
@@ -1381,6 +1468,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     return this.withStop(() => this.runLogin()).catch((e: unknown) => {
       // D982 piece 4a: every failed exit ends the early part (once).
       this.earlyFailed(e);
+      // D995: a failed sign-in's background match ends with it (its answer, if it comes, is dropped), and so does a
+      // read of slot 1 nothing waits for any more.
+      this.lateStop?.();
+      this.slot1Stop?.();
       throw e;
     });
   }
@@ -1458,8 +1549,18 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     }
   }
 
-  /** D982 piece 4a: the two providers' reads, shared by the early check and D980's early path; null when it is off. */
+  /**
+   * D982 piece 4a: the two providers' reads, shared by the early check, D980's early path and D995's standing read
+   * (one request per provider and question, whoever asks; each asker judges by its own rules); null when neither the
+   * early check nor the standing read runs.
+   */
   private sharedViews: IndependentViews | null = null;
+  /** D995: ends this sign-in's background match (`matchLater`), if one runs. */
+  private lateStop: (() => void) | null = null;
+  /** D995: the key has arrived and passed its check: the background match can no longer end the sign-in. */
+  private keyIn = false;
+  /** D979, D995: ends slot 1's read (`earlyAccessRead`) while it runs. */
+  private slot1Stop: (() => void) | null = null;
   /** D982 piece 4a: instant sign-in's early check and what follows it, or null (off, or this page stopped). */
   private instant: EarlySignin | null = null;
 
@@ -1609,7 +1710,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       // D979: slot 1's access token (google-match's input, when the popup sent it there) is read beside the ID token's
       // check, only where matchGoogle would read it; its value is used there, after the check passed. A failed check
       // stops the read (its own controller) and drops whatever it read.
-      const accessRead = this.earlyAccessRead(emailOn, relayed.payload);
+      const accessRead = this.earlyAccessRead(emailOn, relayed.payload, relayKey, followKey);
       // Step 7: who signed in (never the API's word), then (email on, a Google token) google-match and its case.
       let who: Who;
       try {
@@ -1629,17 +1730,41 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       let sealedEmail: string | null = who.ref.provider === EMAIL_PROVIDER ? (relayed.payload.sealedEmail ?? null) : null;
       /** D980: the path reads started beside google-match, kept only if its answer leaves them valid (below). */
       let early: EarlyPath | null = null;
+      /** D995: this sign-in went ahead without waiting for google-match: its background match, and the banners read begun with it. */
+      let late: LateMatch | null = null;
+      let ahead: Ahead | null = null;
       if (who.ref.provider === 'google' && emailOn && this.follow) {
         const google = who;
+        // D995 (sign-in step 4): both providers are asked about this identity now (the early check's own two reads
+        // when it runs: no request more); null when this sign-in can't go ahead whatever they say (the staff switch
+        // off, a `caseB` proof, an env with one provider): then nothing is asked and everything is as before D995.
+        ahead = this.startAhead(app, google, relayed.payload);
         const started = this.startEarlyPath(google.ref);
         const noticesBefore = this.follow.noticesSent;
-        const decided = await this.matchGoogle(who, relayed.payload, commitment, verify, nonce, accessRead?.read ?? null);
-        who = decided.who;
-        link = decided.link;
-        sealedEmail = decided.sealedEmail;
-        // Kept only when google-match answered (`matched`), the identity is the same, no link is attached and no
-        // screen was shown: anything else (a switch to email, a link, a failure, the user's answer) reads again after.
-        if (this.matched !== null && decided.who === google && decided.link === null && this.follow?.noticesSent === noticesBefore) early = started;
+        const goAhead = ahead !== null && (await this.standingInTime(ahead.standing, accessRead?.read ?? null));
+        if (ahead) timings.standing = Math.max(0, ctx.perfNow() - ahead.at);
+        // The switch once more, at the decision: staff's off that landed while the providers answered counts.
+        if (ahead && goAhead && !this.aborted && this.lateMatchAt(app)) {
+          // Both providers say this Google identity has its own opened wallet and the device's pin names no other
+          // root: google-match can change nothing for it (it attaches a link only for an identity without a wallet),
+          // so the sign-in goes on now and the match runs beside it, with `link: false` (no link token, no mail, no
+          // screen). The same identity, no link, no notice: the early path reads stay valid by construction.
+          this.markLate(LATE_MATCH_MARKS.ahead);
+          late = this.matchLater(google, relayed.payload, commitment, accessRead, timings);
+          early = started;
+        } else {
+          // Not qualified, or no answer in time: google-match is waited for, exactly as before D995. Never switched
+          // later (a provider's answer after this point changes nothing for this sign-in).
+          if (ahead) this.markLate(LATE_MATCH_MARKS.waited);
+          ahead = null;
+          const decided = await this.matchGoogle(who, relayed.payload, commitment, verify, nonce, accessRead?.read ?? null);
+          who = decided.who;
+          link = decided.link;
+          sealedEmail = decided.sealedEmail;
+          // Kept only when google-match answered (`matched`), the identity is the same, no link is attached and no
+          // screen was shown: anything else (a switch to email, a link, a failure, the user's answer) reads again after.
+          if (this.matched !== null && decided.who === google && decided.link === null && this.follow?.noticesSent === noticesBefore) early = started;
+        }
       }
       mark('verify');
       // D994: google-match as the browser saw it (details inside `verify`; none when it didn't run).
@@ -1672,7 +1797,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         path = own.path;
         // D990: the wallet's banners for the `leave` notice, read beside the rest (settled: never an unhandled rejection).
         // A failed read is null: the window then stays (its link banners, a security notice, come with the last word).
-        leaveBanners = this.follow && !this.emailShareOffered && this.earlyCloseAt(app) ? accountBanners(ctx, who, path, null, null).catch(() => null) : null;
+        // D995: a sign-in that went ahead uses the read it began when the token arrived, only when that read was made
+        // (the pin named no other root), is for this very path and identity, and is fresh; else it is read now, as before.
+        const begun = ahead && late && ahead.banners && ahead.path === path && sameRef(ahead.who.ref, who.ref) && ctx.perfNow() - ahead.at <= EARLY_PATH_MAX_AGE_MS ? ahead.banners : null;
+        leaveBanners = this.follow && !this.emailShareOffered && this.earlyCloseAt(app) ? (begun ? begun.then((b) => b ?? accountBanners(ctx, who, path, null, null).catch(() => null)) : accountBanners(ctx, who, path, null, null).catch(() => null)) : null;
         ownView = own.view;
         // D865: an active member's own notice, before anything opens the shared wallet, from the view that path came
         // from (D962: no second read that could fail and skip it).
@@ -1755,6 +1883,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       try {
         const addresses = deriveWalletAddresses(prk);
         mark('decrypt');
+        // D995: from here the background match can no longer end this sign-in (`matchLater`, a storage failure in slot 1).
+        this.keyIn = true;
         // D982 piece 4a: the key's addresses against the early check's, on the same path only; its requests run in the
         // background. Only a mismatch on a chain the partner's page was sent stops the sign-in (decision 15): the
         // reports first (bounded), then the session revoked, then `wallet_check_failed`.
@@ -1806,6 +1936,17 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         } catch {
           earlyWrite = null;
         }
+        // D995, the bounded hold: the wallet is ready and the window has had its last word, but this sign-in's
+        // background match has not answered, in an app that asks for the address on request: the result is held for
+        // it, ADDRESS_HOLD_MS at most, so that a page that reloads or leaves the moment `login()` resolves does not
+        // leave the session without its sealed address. Nothing is held in the usual sign-in (the match answered long
+        // before the key), in an app whose setting is off, or in an `at_login` app (the vault waits for the address
+        // itself before its sheet, `loginEmailShare`). An abort ends the hold at once and the sign-in as any abort
+        // after the key does.
+        if (late && !late.answer && app.identityEmail === 'on_request') {
+          await this.holdForAddress(late);
+          this.check();
+        }
         return {
           earlyWrite,
           saveCopy: !!ctx.early && earlySwitches(app).check,
@@ -1820,8 +1961,12 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           identity: { provider: who.ref.provider, sub: who.ref.sub },
           linked,
           supportId,
-          sealedEmail,
-          sealedEmailLater,
+          // D995: the background match's sealed address, when it has answered by now (it nearly always has: the
+          // match takes about 2 s, the key about 7; else the hold above waited for it); else the vault attaches it
+          // when it comes (`lateMatch`).
+          sealedEmail: sealedEmail ?? late?.answer?.sealedEmail ?? null,
+          sealedEmailLater: sealedEmailLater ?? (late && !late.answer ? late.later : null),
+          lateMatch: sealedEmailLater === null && late !== null && !late.answer,
           emailShare: this.emailShareOffered,
           popup: (this.helloSource as WindowRef | null) ?? null,
         };
@@ -1951,28 +2096,274 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   }
 
   /**
-   * D979: slot 1's read (matchGoogle's first `follow.answer(0)`), started when the relayed answer arrives so it runs
-   * beside the ID token's check. Only when matchGoogle would make it: email offered, the follow-up channel open, a
-   * Google token (not an email token, no `as`) without an access token beside it and with `access: 'follow'`. The read
-   * never rejects (an error is returned, and thrown where matchGoogle would have met it); its own controller ends it
-   * when the login ends or the check fails (`stop`). Nothing reads its value before the check passed.
+   * D979: slot 1's read (matchGoogle's first read), started when the relayed answer arrives so it runs beside the ID
+   * token's check. Only when matchGoogle would make it: email offered, the follow-up channel open, a Google token (not
+   * an email token, no `as`) without an access token beside it and with `access: 'follow'`. The read never rejects (an
+   * error is returned, and thrown where matchGoogle would have met it); its own controller ends it when the login ends
+   * or the check fails (`stop`). Nothing reads its value before the check passed. D995: it reads with its own copies of
+   * the relay keys (zeroed when it settles), as google-record's read does, so a sign-in that went ahead can leave it
+   * to its background match (`matchLater`) while the follow-up channel closes; one reader only (a slot is read once).
    */
-  private earlyAccessRead(emailOn: boolean, payload: RelayTokenPayload): { read: Promise<{ ok: true; value: RelayPayload } | { ok: false; error: unknown }>; stop: () => void } | null {
-    const follow = this.follow;
-    if (!emailOn || !follow || payload.as !== undefined || isJsonFormToken(payload.idToken) || payload.accessToken || payload.access !== 'follow') return null;
+  private earlyAccessRead(
+    emailOn: boolean,
+    payload: RelayTokenPayload,
+    relayKey: Uint8Array,
+    followKey: Uint8Array | null,
+  ): { read: Promise<{ ok: true; value: RelayPayload } | { ok: false; error: unknown }>; stop: () => void } | null {
+    if (!emailOn || !this.follow || !followKey || payload.as !== undefined || isJsonFormToken(payload.idToken) || payload.accessToken || payload.access !== 'follow') return null;
+    const { ctx } = this;
     const ctl = new AbortController();
     const stop = () => ctl.abort();
     this.abortCtl.signal.addEventListener('abort', stop, { once: true });
-    const read = follow.answer(0, ctl.signal, () => this.abortError).then(
-      (value) => ({ ok: true as const, value }),
+    const keys = { relayKey: Uint8Array.from(relayKey), followKey: Uint8Array.from(followKey) };
+    const { id, readKey } = followSlot(keys.followKey, 1);
+    const read = readSlot(ctx.api, ctx.timers, keys.relayKey, id, readKey, ctl.signal, () => this.abortError).then(
+      (value) => ({ ok: true as const, value: value as RelayPayload }),
       (error: unknown) => ({ ok: false as const, error }),
     );
-    void read.finally(() => this.abortCtl.signal.removeEventListener('abort', stop));
+    this.slot1Stop = stop;
+    void read.finally(() => {
+      this.abortCtl.signal.removeEventListener('abort', stop);
+      zero(keys.relayKey, keys.followKey);
+      if (this.slot1Stop === stop) this.slot1Stop = null;
+    });
     return { read, stop };
   }
 
   /** D994: `accessRead` and `matchRtt` (timings.ts LOGIN_TIMING_DETAILS), filled by matchGoogle and googleMatch. */
   private readonly matchDetail: Record<string, number> = {};
+
+  /**
+   * D995: sign-in step 4's switch now: the vault's newest GET /v1/app answer (staff's `late-match:off` reaches a page
+   * already open through the re-read at the sign-in's start), else this sign-in's own answer. Only an exact `false` is
+   * off (`lateMatchOn`).
+   */
+  private lateMatchAt(app: AppConfig): boolean {
+    return this.ctx.lateMatchNow?.() ?? lateMatchOn(app);
+  }
+
+  /** D995: a performance mark (names only); a mark that throws is ignored. */
+  private markLate(name: string): void {
+    try {
+      this.ctx.mark?.(name);
+    } catch {
+      // Never touches the sign-in.
+    }
+  }
+
+  /**
+   * D995 (sign-in step 4): asks both of the env's NEAR providers, each alone, where `google` (the checked ID token's
+   * identity) stands, and reads the device's pin; `standing` resolves true only when `judgeStanding` says the sign-in
+   * may go ahead without waiting for google-match (standing.ts has the rule), false on anything else, as soon as one
+   * answer rules it out. Never rejects. Null, with nothing asked, when the sign-in can't go ahead whatever they say:
+   * the staff switch is off, the relayed answer isn't a plain Google sign-in's (a `caseB` proof, an `as`), or the env
+   * has no second provider. The two reads are the early check's own when instant sign-in is on (`sharedViews`: one
+   * request per provider), and D980's early path reads share them; with instant sign-in off they are two view calls
+   * more. `banners`: the wallet's banners for the `leave` notice, begun now on the identity's own path, only when the
+   * pin names no other root, the window may leave at all and the early close is on (D990's own read, only earlier;
+   * used only by a sign-in that goes ahead on that very path, `runLogin`); null when not begun or the read failed.
+   */
+  private startAhead(app: AppConfig, google: Who, payload: RelayTokenPayload): Ahead | null {
+    const { ctx } = this;
+    if (!this.lateMatchAt(app) || !isPlainGoogleAnswer(payload) || google.ref.provider !== 'google') return null;
+    let views: IndependentViews | null;
+    try {
+      const base = this.sharedViews ? null : ctx.near.independent(this.abortCtl.signal);
+      views = this.sharedViews ?? (base ? sharedViews(base) : null);
+    } catch {
+      views = null;
+    }
+    if (!views) return null;
+    this.sharedViews = views;
+    const scopeId = ctx.config.scopeId;
+    const self = google.ref;
+    const selfKey = identityKeyHex(scopeId, self.provider, self.sub);
+    const at = ctx.perfNow();
+    this.markLate(LATE_MATCH_MARKS.asked);
+    const read = (r: ViewRead): Promise<StandingRead> =>
+      Promise.resolve()
+        .then(() => r('get_identity', { scope_id: scopeId, provider: self.provider, sub: self.sub }))
+        .then(
+          (value) => ({ ok: true as const, value }),
+          () => ({ ok: false as const }),
+        );
+    const pin: Promise<string | null | 'unknown'> = ctx.pins ? readPin(ctx.pins, selfKey) : Promise.resolve(null);
+    // Each answer alone must already allow it (judged as if the other agreed), so the first answer that rules it out
+    // ends the wait at once; then all three together, by the one rule.
+    const NO = new Error('wait');
+    const alone = (x: StandingRead): StandingRead => {
+      if (!judgeStanding({ scopeId, self, primary: x, second: x, pin: null }).ahead) throw NO;
+      return x;
+    };
+    const standing = Promise.all([
+      read(views.primary).then(alone),
+      read(views.second).then(alone),
+      pin.then((p) => {
+        if (p === 'unknown' || (p !== null && p !== selfKey)) throw NO;
+        return p;
+      }),
+    ]).then(
+      ([primary, second, p]) => judgeStanding({ scopeId, self, primary, second, pin: p }).ahead,
+      () => false,
+    );
+    const path = loginPath(scopeId, 'google', self.sub, KEY_INDEX);
+    const banners =
+      this.follow && !this.emailShareOffered && this.earlyCloseAt(app)
+        ? pin.then((p) => (p === null || p === selfKey ? accountBanners(ctx, google, path, null, null) : null)).catch(() => null)
+        : null;
+    return { who: google, at, standing, path, banners };
+  }
+
+  /**
+   * D995: `standing`'s answer if it comes in time, else false: in time is before slot 1 (the access token) was read
+   * plus `standingGraceMs` (at once plus the grace when the token came beside the ID token), so a slow provider costs
+   * a sign-in that must wait for google-match at most the grace. False at once when the sign-in is aborted. Never
+   * rejects.
+   */
+  private standingInTime(standing: Promise<boolean>, slot1: Promise<unknown> | null): Promise<boolean> {
+    const { timers } = this.ctx;
+    const signal = this.abortCtl.signal;
+    return new Promise<boolean>((resolve) => {
+      let done = false;
+      let timer: unknown = null;
+      const onAbort = () => finish(false);
+      const finish = (v: boolean) => {
+        if (done) return;
+        done = true;
+        if (timer !== null) timers.clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+        resolve(v);
+      };
+      if (signal.aborted) return finish(false);
+      signal.addEventListener('abort', onAbort, { once: true });
+      standing.then(finish, () => finish(false));
+      const arm = () => {
+        if (!done) timer = timers.setTimeout(() => finish(false), this.watch.standingGraceMs);
+      };
+      if (slot1) slot1.then(arm, arm);
+      else arm();
+    });
+  }
+
+  /**
+   * D995, the bounded hold: waits for the background match (`late.later`, which never rejects), `addressHoldMs` at
+   * most, and ends at once when the sign-in is aborted (the caller's `check()` then throws, as after any wait). It
+   * stops nothing itself: a match still running at the bound goes on in the background as before. The marks
+   * `hana-match:held` and `hana-match:released` say when it began and ended. Never rejects. (An abort also stops the
+   * match, whose end would end the hold a moment later; the hold's own listener is the direct path.)
+   */
+  private holdForAddress(late: LateMatch): Promise<void> {
+    const { ctx } = this;
+    const signal = this.abortCtl.signal;
+    this.markLate(LATE_MATCH_MARKS.held);
+    return new Promise<void>((resolve) => {
+      let done = false;
+      let timer: unknown = null;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (timer !== null) ctx.timers.clearTimeout(timer);
+        signal.removeEventListener('abort', finish);
+        this.markLate(LATE_MATCH_MARKS.released);
+        resolve();
+      };
+      if (signal.aborted) return finish();
+      signal.addEventListener('abort', finish, { once: true });
+      timer = ctx.timers.setTimeout(finish, this.watch.addressHoldMs);
+      void late.later.then(finish, finish);
+    });
+  }
+
+  /**
+   * D995: the google-match of a sign-in that went ahead without waiting for it, in the background (modelled on
+   * `recordGoogle`). The same request as the awaited one but with `link: false`: the issuer still writes the user
+   * directory row and the `email_hints` row and still seals the address, and can mint no link token, send no mail and
+   * prepare no code challenge for it. What it holds is its own: its abort controller, the access token (the relayed
+   * one, or slot 1's from `earlyAccessRead`, whose read has its own key copies), never the follow-up channel: it can
+   * write no notice, wait on no window and show no screen. It ends when the sign-in fails, is cancelled or is replaced
+   * (its answer is then dropped), and RECORD_TIMEOUT_MS after it began; a 429 or 503 is retried inside that bound, by
+   * google-match's own rule. After a successful sign-in it runs on to that bound.
+   *
+   * What its answer can do: bring the sealed address (`answer`, or `later` for the vault's late attach), and nothing
+   * else. An answer that says "join this account to an email wallet" (`case_a`), or carries a token or a challenge,
+   * contradicts what both providers just said: it is dropped unused, nothing is shown, the sign-in carries on to the
+   * identity's own wallet (the issuer logs `late_match_disagrees` for staff). `account_mismatch`, a busy or unreachable
+   * issuer, a missing or unreadable slot 1: nothing (the directory row and the hint are written at the next sign-in).
+   * One thing can still end the sign-in, as it did when the match was awaited: slot 1 saying the window couldn't keep
+   * the sign-in's keys (`storage_unavailable`; only the fallback flow can relay the ID token first), and only until the
+   * key has arrived. Never rejects.
+   */
+  private matchLater(
+    google: Who,
+    first: RelayTokenPayload,
+    commitment: MatchRequest['commitment'],
+    accessRead: { read: Promise<{ ok: true; value: RelayPayload } | { ok: false; error: unknown }>; stop: () => void } | null,
+    timings: Record<string, number>,
+  ): LateMatch {
+    const { ctx } = this;
+    const issuer = ctx.issuer as IssuerApi;
+    const ctl = new AbortController();
+    const began = ctx.perfNow();
+    const stop = () => {
+      ctl.abort();
+      accessRead?.stop();
+    };
+    this.abortCtl.signal.addEventListener('abort', stop, { once: true });
+    const timer = ctx.timers.setTimeout(stop, RECORD_TIMEOUT_MS);
+    this.lateStop = stop;
+    const late: LateMatch = { later: Promise.resolve(null), answer: null };
+    let accessToken: string | null = first.accessToken ?? null;
+    const run = async (): Promise<string | null> => {
+      if (!accessToken && accessRead) {
+        const a = await accessRead.read;
+        if (ctl.signal.aborted || !a.ok) return null;
+        if ('accessToken' in a.value && !('idToken' in a.value)) accessToken = a.value.accessToken;
+        else if ('error' in a.value && a.value.error === 'storage_unavailable') {
+          // The window couldn't keep the sign-in's keys for its next page (G-L2) and shows that error: the sign-in
+          // ends as it did when the match was awaited, unless its key has already arrived.
+          if (!this.keyIn && !this.aborted) this.abort(fail('storage_unavailable', 'This browser blocked the storage the sign-in needs'));
+          return null;
+        }
+      }
+      if (!accessToken) return null;
+      let backoff = MATCH_RETRY_FIRST_MS;
+      for (;;) {
+        if (ctl.signal.aborted) return null;
+        try {
+          const m = await issuer.googleMatch({ pk: ctx.config.publishableKey, accessToken, googleIdToken: google.token, commitment, link: false }, ctl.signal);
+          // Stopped meanwhile (a failure, a cancel, a newer sign-in): the answer is dropped.
+          if (ctl.signal.aborted) return null;
+          timings.matchLate = Math.max(0, ctx.perfNow() - began);
+          this.markLate(LATE_MATCH_MARKS.late);
+          // A link token or a code challenge is never used here (and `link: false` asks for none): only the sealed
+          // address is read. `case_a` contradicts both providers: nothing changes for the sign-in.
+          if (m.decision === 'case_a' || m.emailToken !== null || m.challenge !== null) this.markLate(LATE_MATCH_MARKS.disagreed);
+          late.answer = { sealedEmail: m.sealedEmail };
+          return m.sealedEmail;
+        } catch (e) {
+          if (ctl.signal.aborted || !(e instanceof MatchBusy)) return null;
+          if (e.retryAfterMs !== null && e.retryAfterMs > MATCH_RETRY_MAX_WAIT_MS) return null;
+          const wait = Math.min(e.retryAfterMs ?? backoff, MATCH_RETRY_MAX_WAIT_MS);
+          backoff = Math.min(backoff * 2, MATCH_RETRY_MAX_WAIT_MS);
+          if (ctx.perfNow() + wait > began + RECORD_TIMEOUT_MS) return null;
+          await sleep(ctx.timers, wait, ctl.signal);
+        }
+      }
+    };
+    // Settled the moment it is stopped, whatever its request does with the abort (a reader of the session's address
+    // never waits past the bound on a request that ignores its signal).
+    const stopped = new Promise<null>((resolve) => ctl.signal.addEventListener('abort', () => resolve(null), { once: true }));
+    late.later = Promise.race([run().catch(() => null), stopped]).finally(() => {
+      accessToken = null;
+      ctx.timers.clearTimeout(timer);
+      this.abortCtl.signal.removeEventListener('abort', stop);
+      // Ends slot 1's read if it still runs (never written, or the match was stopped first).
+      stop();
+      if (this.lateStop === stop) this.lateStop = null;
+    });
+    this.lateMatched = late.later.then(() => undefined);
+    return late;
+  }
 
   /**
    * A Google login of an app with email (step 7, batch 8b): google-match before any chain call, then the case's

@@ -57,6 +57,7 @@ import {
   parseOnOff,
   parseReason,
   instantSigninCheckRecord,
+  earlyCloseSet,
 } from './lib/admin-instant-signin.ts';
 import { CliError, parseCli, run } from './lib/cli.ts';
 import { scopeRegister } from './lib/admin-scope.ts';
@@ -119,6 +120,9 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
   instant-signin:on --reason "<why>" [--yes]   turns the env's switch on (refused with disputed records or a contract
                before v5); instant-signin:off --reason "<why>" [--yes] turns it off (always allowed). Dry run without --yes
   instant-signin:member-pin --set on|off --reason "<why>" [--yes]   decision 16's member pin rule. Dry run without --yes
+  early-close:off --reason "<why>" [--yes]   the sign-in window stays to the last word again (D990: it closes at the
+               chain step by default); early-close:on --reason "<why>" [--yes] back to the default. One audit line each;
+               needs migration 0043; shown by instant-signin:status. Dry run without --yes
   instant-signin:release <scope id | *> --reason "<why>" [--yes]   ends a scope's held reports (D986: its later reports are
                taken as final again; refused while it has disputed records; '*' or instant-signin:on: every hold)
   instant-signin:resolve-disputed <scope id | *> --as withdrawn|restored [--support-id <HANA-XXXX-XXXX> | --release] --reason "<why>" [--yes]   the scope's disputed
@@ -243,6 +247,8 @@ const COMMANDS = [
   'instant-signin:stop-sending',
   'instant-signin:replay',
   'instant-signin:check-record',
+  'early-close:on',
+  'early-close:off',
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -464,6 +470,19 @@ async function main(): Promise<void> {
           second: (method, a) => new NearRpc(m.rpcFallback ?? m.rpc).view(m.signer, method, a),
         },
         log: (line) => console.log(line),
+      });
+      return;
+    }
+    case 'early-close:on':
+    case 'early-close:off': {
+      const ids = appDeps(m, remote);
+      const reason = parseReason(args.str('reason'));
+      await earlyCloseSet(m, command === 'early-close:on', { reason, yes: args.flag('yes'), where }, {
+        d1: (statement) => d1Execute(m, statement, { remote }),
+        now: () => Date.now(),
+        log: (line) => console.log(line),
+        actor: ids.actor,
+        newRequestId: ids.ids.request,
       });
       return;
     }

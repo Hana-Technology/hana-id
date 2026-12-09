@@ -1,5 +1,5 @@
 // Request handlers: app endpoints (publishable key + origin), owner actions (OIDC proof in args), health.
-import { earlyAddressesOn, instantSigninOn } from './fingerprints/settings.ts';
+import { earlyAddressesOn, earlyCloseOff, instantSigninOn } from './fingerprints/settings.ts';
 import { type DeliveredLabel, deliveredLabels } from './labels/deliver.ts';
 import { type OtherApps, readOtherApps } from './other-apps.ts';
 import { type Settled, earlyRead, settle, useEarly } from './settle.ts';
@@ -382,12 +382,14 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
   // D982: on the vault's read the settings statement also reads instant sign-in's two switches (no statement more).
   let earlyAddresses: true | undefined;
   let instantSignin: true | undefined;
+  let earlyClose: false | undefined;
   const settingsRead = timed(
     'settings',
     Promise.all([
       getSettingsRow(env.DB, app.id, { earlyAddresses: vaultRead }).then((row) => {
         earlyAddresses = earlyAddressesOn(row);
         instantSignin = instantSigninOn(row);
+        earlyClose = earlyCloseOff(row);
         return row ? effectiveSettings(row, app.id, Date.now()) : null;
       }),
       appLoginMethods(env.DB, app.id),
@@ -522,6 +524,8 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
       // D988 point 1: the env's switch alone, so the sign-in window checks and shows early addresses for every app;
       // `earlyAddresses` above says whether the partner's page gets them too.
       ...(instantSignin ? { instantSignin } : {}),
+      // D990: the env's early-close switch, only on the vault's read and only when staff turned it off (absent: on).
+      ...(earlyClose === false ? { earlyClose } : {}),
     });
   } catch {
     return reject(ctx, 502, 'near_unavailable', 'Could not read the app registry');

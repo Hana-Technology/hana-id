@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearFingerprintChainCache } from '../src/fingerprints/chain.ts';
 import { EARLY_ROWS_MAX_AGE_MS, LOOKUP_APP_FACTOR, LOOKUP_IDENTITY_PER_HOUR, LOOKUP_PER_SESSION_KEY, clearLookupAlerts } from '../src/fingerprints/lookup.ts';
 import { fingerprintSalt, fingerprintSaltInput, fingerprintSaltKey } from '../src/fingerprints/salt.ts';
-import { ENV_HOLD, clearInstantSigninCache, holdInstantSignin, readInstantSignin, setHold } from '../src/fingerprints/settings.ts';
+import { ENV_HOLD, clearInstantSigninCache, earlyCloseOff, holdInstantSignin, readInstantSignin, setHold } from '../src/fingerprints/settings.ts';
 import { FINGERPRINT_LOG_RETENTION_MS, PRUNE_BATCH, PRUNE_MAX_ROUNDS, PRUNE_TIME_BUDGET_MS, hexOf, pathWallet, pruneFingerprintLogs, pruneLogLine } from '../src/fingerprints/store.ts';
 import { CONFIRM_PER_KEY, LOOKUP_FRESH_MS, OPENED_MARGIN_MS } from '../src/fingerprints/confirm.ts';
 import { DISCARD_ALERTS_PER_HOUR } from '../src/fingerprints/discarded.ts';
@@ -66,7 +66,7 @@ const json = async (res: Response): Promise<Record<string, unknown>> => {
   return b;
 };
 
-async function setSwitch(name: 'instant_signin' | 'member_pin_rule', on: boolean): Promise<void> {
+async function setSwitch(name: 'instant_signin' | 'member_pin_rule' | 'early_close', on: boolean): Promise<void> {
   clearInstantSigninCache();
   await env.DB.prepare("INSERT INTO env_settings (name, value, changed_at, changed_by) VALUES (?1, ?2, ?3, 'test') ON CONFLICT (name) DO UPDATE SET value = excluded.value").bind(name, on ? 1 : 0, Date.now()).run();
 }
@@ -315,6 +315,46 @@ describe('the switch is off by default: nothing changes', () => {
     // Without migration 0040: both left out, the app still loads.
     const missing = countingDb({ match: 'early_addresses', error: 'D1_ERROR: no such column: a.early_addresses: SQLITE_ERROR' });
     expect(await read(VAULT, missing.db)).toEqual({ instantSignin: undefined, earlyAddresses: undefined });
+  });
+
+  it('GET /v1/app has `earlyClose: false` on the vault’s read only when staff turned the early close off (D990); absent is on; never for a partner page; the same statement', async () => {
+    const s = await setup({ off: true });
+    const read = async (origin: string, db?: D1Database) => {
+      const res = await call('/v1/app', { method: 'GET', headers: origin === VAULT ? hanaHeaders(s.app, VAULT) : appHeaders(s.app), env: db ? { DB: db } : undefined });
+      expect(res.status).toBe(200);
+      const b = await json(res);
+      return 'earlyClose' in b ? b.earlyClose : 'absent';
+    };
+    try {
+      // No row: on, the field left out (an older API never sends it either).
+      expect(await read(VAULT)).toBe('absent');
+      await setSwitch('early_close', false);
+      expect(await read(VAULT)).toBe(false);
+      expect(await read('https://wallet.example.com')).toBe('absent');
+      // Whatever instant sign-in's own switch says.
+      await setSwitch('instant_signin', true);
+      expect(await read(VAULT)).toBe(false);
+      await setSwitch('early_close', true);
+      expect(await read(VAULT)).toBe('absent');
+      await setSwitch('early_close', false);
+      const { db, sql } = countingDb();
+      expect(await read(VAULT, db)).toBe(false);
+      expect(sql.filter((q) => q.includes('env_settings'))).toHaveLength(1);
+      expect(sql.filter((q) => q.includes('env_settings'))[0]).toContain("'early_close'");
+      // A read that fails on the 0040 columns: the read before 0040, the field left out (on).
+      const missing = countingDb({ match: 'early_addresses', error: 'D1_ERROR: no such column: a.early_addresses: SQLITE_ERROR' });
+      expect(await read(VAULT, missing.db)).toBe('absent');
+    } finally {
+      await env.DB.prepare("DELETE FROM env_settings WHERE name = 'early_close'").run();
+    }
+  });
+
+  it('earlyCloseOff: false only for a row of 0', () => {
+    expect(earlyCloseOff(null)).toBeUndefined();
+    expect(earlyCloseOff({})).toBeUndefined();
+    expect(earlyCloseOff({ early_close: null })).toBeUndefined();
+    expect(earlyCloseOff({ early_close: 1 })).toBeUndefined();
+    expect(earlyCloseOff({ early_close: 0 })).toBe(false);
   });
 
   it('the switches read off when their rows are absent, and on only at 1', async () => {

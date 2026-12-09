@@ -31758,6 +31758,38 @@ From `next` @ `2833caf6`; docs only, not merged.
   already seen closed has left even when the banners read failed or was too slow (the slot still gets `early_discard`;
   the card shows); the live status says a card's first heading 200 ms after the frame shows from hidden (the SDK shows
   the iframe on the same event, and screen readers skip a region filled while hidden).
+- 2026-12-09, **the Tech Lead chose the off switch** ("off-switch: option A"): the early close gets its own switch
+  per environment, ON by default in every env, that staff turn off without a deploy. Built on
+  `feat/instant-signin-leave-switch` (after PR 271): migration 0043 rebuilds `env_settings` and `env_setting_changes`
+  to allow `early_close` (no row is on; only 0 is off); GET /v1/app sends `earlyClose: false` on the vault's read only
+  when it is off; the vault reads it before it reserves the `leave` slot (and then makes no banners read for it), and a
+  missing field (an older API) is on; `admin <env> early-close:on|off --reason "<why>" [--yes]` with one audit line
+  each; `instant-signin:status` and `check-instant-signin` show it. Not tied to the instant sign-in switch. Deploy
+  order: migration 0043 first (the API's deploy requires it; `deploy:prepare` lists it).
+- 2026-12-09, PR 275's security review (one Low): the switch didn't reach a partner tab already open (the vault keeps
+  its page-load GET /v1/app answer, and a signed-out tab never re-reads it), while the admin output said it did. Fixed
+  in code: a sign-in whose vault's newest answer is 10 s old or more (POLICY_FRESH_MS) re-reads GET /v1/app in the
+  background as it starts (one request, never awaited, a failure ignored: at most 6 a minute per page against the
+  per-IP limit for Journear's own reads), and the chain step takes the newest answer the vault has (the earlier one
+  if the re-read failed or is late). Chosen: everything else the sign-in reads (its configuration, policy, origins,
+  Google client) stays on its step-2 answer; only the early close takes the newest: it is read at the chain step, and
+  switching the vault's configuration mid-sign-in would need its own review. The re-read updates the vault's own state as its background
+  read already does while signed in. The admin output and operations.md now say exactly which sign-ins follow a
+  change (a sign-in already past its chain step is unaffected). Also on the branch: two flaky "not one extra request"
+  tests pinned (an empty relay read under load; the leave slot settling as `early_discard`).
+- 2026-12-09, PR 275's re-check (one Low): the re-read went through `refreshPolicy()`, which drops the saved answer
+  before reading, so a failed re-read (a 429 on a shared IP, the 15 s timeout, a dropped connection) left a signed-out
+  page with none: its next sign-in read GET /v1/app at step 2, where a second 429 is final. Fixed: a failed or
+  timed-out re-read puts the saved answer back if nothing newer replaced it; only a re-read that succeeds replaces it.
+  Every other `refreshPolicy()` caller behaves as before. Also pinned: two early-login tests whose `/v1/login` hold
+  let the key through after `checked` but before `released` (the release still reads the page's marks), when only a
+  released result's outcome is told; they now wait for `released`.
+- 2026-12-09, PR 275's second re-check (one Low): through `refreshPolicy()`, the re-read was the saved answer while it
+  ran, so a sign-in started meanwhile (a cancel and a click again) joined it at step 2: up to 15 s on a hang, or a
+  failure on a 429. Fixed: the re-read is a read of its own (`readApp`, the same apply path as `appConfig`); the saved
+  answer stays in place while it runs and is replaced only by a re-read that succeeded with nothing newer begun or
+  settled, so nothing needs putting back (the restore is gone). At most one re-read runs; the 10 s rule, the chain
+  step's newest answer and every other `refreshPolicy()` caller are unchanged.
 - Address impact: **none.** Nothing here changes a path, a key, the derivation or a contract's code.
 
 ### D991. `pnpm contract:prepare <env>` and four guided steps (`contract:propose`, `contract:approve`, `contract:execute`, `contract:verify`): a council upgrade of `hana-signer` on a sandbox env as commands people run; each step that signs sends one transaction after the env name is typed, and one run casts at most one approval

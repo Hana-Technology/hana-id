@@ -176,11 +176,40 @@ export const earlyMismatchKey = (signer: string, appId: string, markKey: string)
 /** Whether `v` is a stored mark (anything else: no mark). */
 export const isEarlyMismatchMark = (v: unknown): boolean => typeof v === 'object' && v !== null && (v as { v?: unknown }).v === 1 && (v as { t?: unknown }).t === 'early-mismatch';
 
+// ---- instant sign-in's saved copy (D992; saved-lines.ts has the format, the seal and every rule) ----
+//
+// Beside the pins, one entry per identity that finished a full sign-in to this app in this browser on this partner
+// site: the SHORT forms of the wallet's addresses and a salted hash of each full one, sealed. Never a full address, a
+// path, a `sub` or a key. Unlike the pins it is forgotten at a sign-out. The key lists only the identity key (a
+// scope-bound hash, as the pins').
+
+/** A saved copy as stored: everything about the wallet is inside `ct`. */
+export interface SavedLinesRecord {
+  v: 1;
+  t: 'saved-lines';
+  /** When it was written (the vault's server-corrected clock, ms): its age limit and the oldest-goes rule. */
+  savedAtMs: number;
+  /** The sealing key's HKDF salt (16 random bytes) and the seal's nonce (12 random bytes). */
+  salt: Uint8Array;
+  iv: Uint8Array;
+  ct: Uint8Array;
+}
+
+/** Every app's saved copies start with this (housekeeping sweeps expired ones of any app). */
+export const SAVED_LINES_KEY_PREFIX = 'own|';
+/** One app's saved copies, in one scope under one signer: what a sign-out forgets. */
+export const savedLinesPrefix = (signer: string, appId: string, scopeId: string): string => `${SAVED_LINES_KEY_PREFIX}${signer}|${appId}|${scopeId}|`;
+export const savedLinesKey = (signer: string, appId: string, scopeId: string, identityKeyHex: string): string => `${savedLinesPrefix(signer, appId, scopeId)}${identityKeyHex}`;
+
 /** The object store, as the vault uses it. Every method may throw (storage blocked, quota, private mode). */
 export interface RecordStore {
   get(key: string): Promise<unknown>;
-  put(key: string, record: RecordV1 | RootPinRecord | NearRecordedMark | EarlyMismatchMark): Promise<void>;
+  put(key: string, record: RecordV1 | RootPinRecord | NearRecordedMark | EarlyMismatchMark | SavedLinesRecord): Promise<void>;
   delete(key: string): Promise<void>;
+  /** Every stored key that starts with `prefix`, with its value, read in one transaction (D992's housekeeping). */
+  list(prefix: string): Promise<{ key: string; value: unknown }[]>;
+  /** Deletes every key that starts with `prefix`, in one transaction (D992: a sign-out forgets the saved copies). */
+  deleteAll(prefix: string): Promise<void>;
   /**
    * Writes `record` over a stored record of the same session (`sessionPk` and `shareId`) in one transaction, and
    * nothing when the key is empty or holds another session's: an update can never bring back a record a logout deleted
@@ -236,6 +265,38 @@ export async function openRecordStore(factory: IDBFactory | undefined): Promise<
     delete: async (key) => {
       await run('readwrite', (s) => s.delete(key));
     },
+    // No key range: the store is small (a record, a few pins and marks), and its keys are read in one request.
+    list: (prefix) =>
+      new Promise<{ key: string; value: unknown }[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const store = tx.objectStore(STORE_NAME);
+        const out: { key: string; value: unknown }[] = [];
+        tx.oncomplete = () => resolve(out);
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+        const keys = store.getAllKeys();
+        keys.onsuccess = () => {
+          for (const key of keys.result) {
+            if (typeof key !== 'string' || !key.startsWith(prefix)) continue;
+            const get = store.get(key);
+            get.onsuccess = () => {
+              if (get.result !== undefined) out.push({ key, value: get.result });
+            };
+          }
+        };
+      }),
+    deleteAll: (prefix) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+        const keys = store.getAllKeys();
+        keys.onsuccess = () => {
+          for (const key of keys.result) if (typeof key === 'string' && key.startsWith(prefix)) store.delete(key);
+        };
+      }),
     update: (key, record) =>
       new Promise<boolean>((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readwrite');

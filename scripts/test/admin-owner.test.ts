@@ -157,7 +157,7 @@ describe('admin passkey:origins (the contract’s passkey addresses, changed wit
     ] as const) {
       await expect(passkeyOriginsCmd(daoOwned, pkArgv([...flags, '--yes']), deps()), flags.join(' ')).rejects.toThrow(message);
     }
-    expect(chain.passkeyConfig.origins).toEqual([AUTH]);
+    expect(chain.passkeyConfig?.origins).toEqual([AUTH]);
   });
 
   it('refuses a mistyped pair, and a localhost pair on any network but testnet', async () => {

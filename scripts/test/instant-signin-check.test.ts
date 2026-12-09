@@ -75,7 +75,7 @@ function stub(api: Api = {}, per: Record<string, Provider> = {}): { fetch: typeo
         const parsed = JSON.parse(body ?? 'null') as Record<string, unknown>;
         if (path === VAULT_ROUTES[0] && Object.keys(parsed).length > 0) {
           if (api.lookupAnswer) return Response.json(api.lookupAnswer.body, { status: api.lookupAnswer.status });
-          return api.on ? Response.json({ error: 'Invalid token', code: 'invalid_token' }, { status: 401 }) : Response.json({ known: false });
+          return api.on ? Response.json({ error: 'Invalid token', code: 'invalid_token' }, { status: 401 }) : Response.json({ known: false, requestId: 'a670d980cc7150fc' });
         }
         return Response.json({ error: 'Body must be …', code: 'bad_request' }, { status: 400 });
       }
@@ -191,6 +191,12 @@ describe('check-instant-signin: off means off', () => {
 
   it('a lookup that answers anything but {known: false} with the switch off fails; a stale clock is named', async () => {
     expect((await run({ lookupAnswer: { status: 200, body: { known: true, chains: [] } } })).failures).toEqual(['POST /v1/wallets/lookup, well formed and not signed, the switch off: HTTP 200, not 200 {known: false}']);
+    // The deployed API adds `requestId` to every answer (found on sandbox-dev, 2026-12-09): accepted, with or without
+    // it; any other field beside `known: false` is not "nothing known".
+    expect((await run({ lookupAnswer: { status: 200, body: { known: false } } })).failures).toEqual([]);
+    expect((await run({ lookupAnswer: { status: 200, body: { known: false, requestId: 'a670d980cc7150fc' } } })).failures).toEqual([]);
+    expect((await run({ lookupAnswer: { status: 200, body: { known: false, path: 'global#google#0#0' } } })).failures).toEqual(['POST /v1/wallets/lookup, well formed and not signed, the switch off: HTTP 200, not 200 {known: false}']);
+    expect((await run({ lookupAnswer: { status: 200, body: { known: false, requestId: 7 } } })).failures).toEqual(['POST /v1/wallets/lookup, well formed and not signed, the switch off: HTTP 200, not 200 {known: false}']);
     expect((await run({ lookupAnswer: { status: 400, body: { code: 'stale_lookup' } } })).failures).toEqual(["POST /v1/wallets/lookup: stale_lookup: this machine's clock is more than 5 minutes from the API's"]);
   });
 });
@@ -305,7 +311,14 @@ describe('check-instant-signin: --d1 (the switch’s row and the migrations, rea
       'd1: 0041_instant_signin_alerts.sql is not applied',
       'd1: 0042_instant_signin_spike_age.sql is not applied',
     ]);
-    expect((await d1({}, [], [])).failures).toEqual(['d1: env_settings has no instant_signin row']);
+    // No row: the switch was never set, which is off (sandbox-dev after its first deploy, 2026-12-09).
+    const never = await d1({}, [], []);
+    expect(never.failures).toEqual([]);
+    expect(never.lines.join('\n')).toContain('d1   env_settings instant_signin: off (never set: no row) (as instant-signin:status reads it)');
+    expect((await d1({ on: true }, [], [], 'on')).failures).toEqual([
+      "d1: the env's switch is off but GET /v1/app says on (the API reads it on every vault read: a stale deploy or another database?)",
+      "d1: the env's switch is off, not on as --expect says",
+    ]);
     expect((await d1({}, () => { throw new Error('wrangler d1 execute failed (exit 1):\nnot logged in'); }, null)).failures).toEqual([
       'd1: could not read env_settings (wrangler d1 execute failed (exit 1):)',
       'd1: wrangler d1 migrations list printed something unexpected (is apps/api/wrangler.jsonc generated for this env, and wrangler logged in?)',

@@ -147,7 +147,7 @@ import { readServedOtherApps, windowOtherApps } from './other-apps.ts';
 import { type IndependentViews, PathCheckError, type ViewRead, confirmPath } from '../path-check.ts';
 import { sharedViews } from './early-check.ts';
 import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, startEarlySignin } from './early-signin.ts';
-import { earlySwitches } from './early-wire.ts';
+import { earlyCloseOn, earlySwitches } from './early-wire.ts';
 import { CARD_TEXT } from './signin-card.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
 
@@ -1218,10 +1218,11 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * notice's slot is taken now, in order, before any early notice; it is written once the banners read beside the
    * sign-in answered (`settleLeave`). Never throws.
    */
-  private leaveAtChain(linked: boolean, banners: Promise<LinkBanner[] | null> | null): void {
+  private leaveAtChain(linked: boolean, banners: Promise<LinkBanner[] | null> | null, app: AppConfig): void {
     try {
       const follow = this.follow;
-      if (linked || !follow || !banners || this.emailShareOffered || this.aborted) return;
+      // The env's switch (`earlyClose: false` from staff's `early-close:off`): off, the window stays as before D990.
+      if (linked || !follow || !banners || this.emailShareOffered || this.aborted || !earlyCloseOn(app)) return;
       const slot = follow.reserveIfRoom(LEAVE_RESERVE);
       if (!slot) return;
       this.leaveSlot = slot;
@@ -1545,7 +1546,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         path = own.path;
         // D990: the wallet's banners for the `leave` notice, read beside the rest (settled: never an unhandled rejection).
         // A failed read is null: the window then stays (its link banners, a security notice, come with the last word).
-        leaveBanners = this.follow && !this.emailShareOffered ? accountBanners(ctx, who, path, null, null).catch(() => null) : null;
+        leaveBanners = this.follow && !this.emailShareOffered && earlyCloseOn(app) ? accountBanners(ctx, who, path, null, null).catch(() => null) : null;
         ownView = own.view;
         // D865: an active member's own notice, before anything opens the shared wallet, from the view that path came
         // from (D962: no second read that could fail and skip it).
@@ -1559,7 +1560,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       ctx.progress('chain');
       // D990: what the sign-in itself read (the card's words only), then the window may leave.
       if (!link && ownView) this.walletKind = ownView.status === 'own' && !ownView.opened && sameRef(pathOwner(path) as IdentityRef, who.ref) ? 'new' : 'found';
-      this.leaveAtChain(link !== null, leaveBanners);
+      this.leaveAtChain(link !== null, leaveBanners, app);
       // Instant sign-in: the window this sign-in may show early lines in (the display; a link closes it).
       this.display?.atChain(this.follow, { linked: link !== null });
       // D982's one rule: the early result is let through only for this path, with no link and the token's own identity.

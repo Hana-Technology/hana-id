@@ -288,17 +288,36 @@ describe('check-instant-signin: NEAR on both providers', () => {
 });
 
 describe('check-instant-signin: --d1 (the switch’s row and the migrations, read with wrangler)', () => {
+  it('D990: the early close: left out is on, false is off, anything else fails; the row must agree with GET /v1/app', async () => {
+    const lines = async (api: Api, rows: Record<string, unknown>[]) => {
+      const st = stub(api);
+      return checkInstantSignin(env, { ...OPTS, expect: 'off' }, { fetch: st.fetch, now: () => NOW, statusRows: () => rows, pendingMigrations: () => [] });
+    };
+    const on = await lines({}, []);
+    expect(on.failures).toEqual([]);
+    expect(on.lines.join('\n')).toContain("api  GET /v1/app (the vault's read): earlyClose left out (on: the window closes at the chain step)");
+    expect(on.lines.join('\n')).toContain('d1   env_settings early_close: on (never set: no row)');
+    const off = await lines({ appFields: { earlyClose: false } }, [{ name: 'early_close', value: 0 }]);
+    expect(off.failures).toEqual([]);
+    expect(off.lines.join('\n')).toContain('earlyClose false (staff turned the early close off: the window stays to the last word)');
+    expect(off.lines.join('\n')).toContain('d1   env_settings early_close: off');
+    const disagree = await lines({}, [{ name: 'early_close', value: 0 }]);
+    expect(disagree.failures).toEqual(['d1: the early close is off but GET /v1/app says on (a stale deploy or another database?)']);
+    const odd = await lines({ appFields: { earlyClose: true } }, []);
+    expect(odd.failures).toEqual(['GET /v1/app: earlyClose is true, not false or left out']);
+  });
+
   const d1 = (api: Api, rows: Record<string, unknown>[] | (() => never), pending: string[] | null, expect: 'off' | 'on' = 'off') => {
     const s = stub(api);
     return checkInstantSignin(env, { ...OPTS, expect }, { fetch: s.fetch, now: () => NOW, statusRows: typeof rows === 'function' ? rows : () => rows, pendingMigrations: () => pending });
   };
 
-  it('the row agrees with GET /v1/app and --expect, 0040, 0041 and 0042 applied: passes; another pending migration is a note', async () => {
-    const r = await d1({}, [{ name: 'instant_signin', value: 0 }, { name: 'member_pin_rule', value: 1 }], ['0043_next.sql']);
+  it('the row agrees with GET /v1/app and --expect, 0040 to 0043 applied: passes; another pending migration is a note', async () => {
+    const r = await d1({}, [{ name: 'instant_signin', value: 0 }, { name: 'member_pin_rule', value: 1 }], ['0044_next.sql']);
     expect(r.failures).toEqual([]);
     expect(r.lines.join('\n')).toContain('d1   env_settings instant_signin: off (as instant-signin:status reads it)');
-    expect(r.lines.join('\n')).toContain('d1   migrations 0040, 0041 and 0042: applied');
-    expect(r.notes).toEqual(['other migrations of this checkout not applied: 0043_next.sql (deploy-check sandbox-dev --d1 lists them all)']);
+    expect(r.lines.join('\n')).toContain('d1   migrations 0040, 0041, 0042 and 0043: applied');
+    expect(r.notes).toEqual(['other migrations of this checkout not applied: 0044_next.sql (deploy-check sandbox-dev --d1 lists them all)']);
     const on = await d1({ on: true }, [{ name: 'instant_signin', value: 1 }], [], 'on');
     expect(on.failures).toEqual([]);
   });
@@ -344,7 +363,7 @@ describe('check-instant-signin: the command', () => {
     expect(bad.lines.at(-1)).toBe('1 failure(s); nothing was changed');
     // --d1 runs the two reads.
     const withD1 = await main(['sandbox-dev', '--key', KEY, '--d1']);
-    expect(withD1.lines.join('\n')).toContain('d1   migrations 0040, 0041 and 0042: applied');
+    expect(withD1.lines.join('\n')).toContain('d1   migrations 0040, 0041, 0042 and 0043: applied');
   });
 
   it('refuses a missing or malformed key, a bad origin or --expect, a local env, two envs', async () => {

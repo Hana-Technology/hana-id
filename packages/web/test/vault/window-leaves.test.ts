@@ -690,3 +690,46 @@ describe('the order forced without holding /v1/login', () => {
     expect(t.launcher.label).not.toBe(CARD_TEXT.failedLabel);
   });
 });
+
+// D990, the Tech Lead's option A: the env's early-close switch. GET /v1/app's `earlyClose: false` (staff's
+// `early-close:off`) keeps the window as before D990; a missing field (an older API, never set) is on.
+describe('the early-close switch', () => {
+  it('earlyClose: false: no leave, no banners read for it, the window gets the last word', async () => {
+    const b = browser({ app: { earlyClose: false } });
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    expect((await pending).error).toBeUndefined();
+    // The first notice is the last word, as before D990.
+    expect((await notice(t, run, 2)).t).toBe('done');
+    // No read for a `leave`: the last word's and the vault's own after the sign-in, as before D990.
+    await sleepReal(30);
+    expect(b.backend.rpcCalls.filter((c) => c.method === 'query' && c.params.method_name === 'get_account')).toHaveLength(2);
+    expect(t.launcher.cards).toEqual([]);
+  });
+
+  it('earlyClose: false with a close after the token: no card (the window was never let go), the sign-in finishes as before', async () => {
+    const b = browser({ app: { earlyClose: false } });
+    const t = await tab(b);
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage: 'back' }, origin: ENV.authOrigin, source: run.popup });
+    const token = await g.token(tokenClaims(run.params, {}, t.browser.timers.now));
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, accessToken: 'ya29.test' } as never);
+    run.popup.closed = true;
+    expect((await pending).error).toBeUndefined();
+    expect(t.launcher.cards).toEqual([]);
+  });
+
+  for (const app of [{}, { earlyClose: true }, { earlyClose: 'false' }, { earlyClose: 0 }, { earlyClose: null }]) {
+    it(`${JSON.stringify(app)}: on (only an exact false turns it off)`, async () => {
+      const b = browser({ app });
+      const hold = holdLogin(b);
+      const t = await tab(b);
+      const { run, pending } = await start(t);
+      await hold.seen;
+      expect(await notice(t, run, 2)).toEqual({ t: 'leave', banners: [] });
+      hold.release();
+      expect((await pending).error).toBeUndefined();
+    });
+  }
+});

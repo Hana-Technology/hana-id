@@ -31534,6 +31534,14 @@ From `next` @ `2833caf6`; docs only, not merged.
   already seen closed has left even when the banners read failed or was too slow (the slot still gets `early_discard`;
   the card shows); the live status says a card's first heading 200 ms after the frame shows from hidden (the SDK shows
   the iframe on the same event, and screen readers skip a region filled while hidden).
+- 2026-12-09, **the Tech Lead chose the off switch** ("off-switch: option A"): the early close gets its own switch
+  per environment, ON by default in every env, that staff turn off without a deploy. Built on
+  `feat/instant-signin-leave-switch` (after PR 271): migration 0043 rebuilds `env_settings` and `env_setting_changes`
+  to allow `early_close` (no row is on; only 0 is off); GET /v1/app sends `earlyClose: false` on the vault's read only
+  when it is off; the vault reads it before it reserves the `leave` slot (and then makes no banners read for it), and a
+  missing field (an older API) is on; `admin <env> early-close:on|off --reason "<why>" [--yes]` with one audit line
+  each; `instant-signin:status` and `check-instant-signin` show it. Not tied to the instant sign-in switch. Deploy
+  order: migration 0043 first (the API's deploy requires it; `deploy:prepare` lists it).
 - Address impact: **none.** Nothing here changes a path, a key, the derivation or a contract's code.
 
 ### D991. `pnpm contract:prepare <env>` and four guided steps (`contract:propose`, `contract:approve`, `contract:execute`, `contract:verify`): a council upgrade of `hana-signer` on a sandbox env as commands people run; each step that signs sends one transaction after the env name is typed, and one run casts at most one approval

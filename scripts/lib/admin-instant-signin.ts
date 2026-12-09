@@ -42,7 +42,7 @@ import { CliError } from './cli.ts';
 import type { CliActor } from './admin-sql.ts';
 import { sql } from './sql.ts';
 
-export type EnvSwitch = 'instant_signin' | 'member_pin_rule';
+export type EnvSwitch = 'instant_signin' | 'member_pin_rule' | 'early_close';
 
 export interface InstantSigninDeps {
   d1: (statement: string) => Record<string, unknown>[];
@@ -114,7 +114,9 @@ export function parseOnOff(v: string | undefined, flag: string): boolean {
   return v === 'on';
 }
 
-export const STATUS_SQL = "SELECT name, value, changed_at, changed_by FROM env_settings WHERE name IN ('instant_signin', 'member_pin_rule')";
+export const STATUS_SQL = "SELECT name, value, changed_at, changed_by FROM env_settings WHERE name IN ('instant_signin', 'member_pin_rule', 'early_close')";
+/** Whether migration 0043 is applied: `env_settings` allows `early_close` (D990). */
+export const EARLY_CLOSE_SCHEMA_SQL = "SELECT COUNT(*) AS n FROM sqlite_schema WHERE type = 'table' AND name = 'env_settings' AND sql LIKE '%early_close%'";
 export const AUDIT_SQL = 'SELECT at, name, value, actor, reason FROM env_setting_changes ORDER BY seq DESC LIMIT 5';
 export const DISPUTED_SQL = "SELECT COUNT(*) AS n FROM wallet_fingerprints WHERE state = 'disputed'";
 export const STATES_SQL = 'SELECT state, COUNT(*) AS n FROM wallet_fingerprints GROUP BY state ORDER BY state';
@@ -214,6 +216,9 @@ export async function instantSigninStatus(m: Pick<Manifest, 'name' | 'signer' | 
     const s = switches.get(name);
     deps.log(`  ${label}: ${s?.value === 1 ? 'on' : 'off'}${s ? ` (since ${at(Number(s.changed_at))}, by ${s.changed_by})` : ' (never set)'}`);
   }
+  // D990: on unless its row says 0.
+  const ec = switches.get('early_close');
+  deps.log(`  early close of the sign-in window (D990): ${ec?.value === 0 ? 'off' : 'on'}${ec ? ` (since ${at(Number(ec.changed_at))}, by ${ec.changed_by})` : ' (never set: on by default)'}`);
   const states = deps.d1(STATES_SQL) as unknown as { state: string; n: number }[];
   deps.log(`  records: ${states.length ? states.map((s) => `${s.state} ${s.n}`).join(', ') : 'none'}`);
   const disputed = Number(states.find((s) => s.state === 'disputed')?.n ?? 0);
@@ -707,4 +712,37 @@ export async function instantSigninCheckRecord(
   deps.log(real.length ? `A real difference (a served record): ${real.join(', ')}. Follow the playbook fingerprint-record-unverified.` : 'No real difference (none on a served record).');
   deps.log('Read only: nothing was changed.');
   return result;
+}
+
+/**
+ * D990 (the Tech Lead's option A): `early-close:on|off --reason "<why>" [--yes]`, the env's switch for the sign-in
+ * window's early close. ON by default (no row); staff turn it off, and on again, with an audit line each, without a
+ * deploy. Needs migration 0043 (before it `env_settings` refuses the name). A dry run without --yes. Returns whether
+ * it wrote. In force at each vault's next GET /v1/app read (a page loaded or a sign-in started after the change).
+ */
+export async function earlyCloseSet(m: Pick<Manifest, 'name'>, on: boolean, opts: { reason: string; yes: boolean; where: string }, deps: Pick<InstantSigninDeps, 'd1' | 'now' | 'log' | 'actor' | 'newRequestId'>): Promise<boolean> {
+  const switches = readSwitches(deps);
+  if (!switches) throw new Error(NO_MIGRATION);
+  if (Number(deps.d1(EARLY_CLOSE_SCHEMA_SQL)[0]?.n ?? 0) === 0) throw new CliError("This env's D1 doesn't allow the early-close switch yet: apply migration 0043 first (pnpm deploy:migrate, docs/operations.md \"The sign-in window closes early\")");
+  const current = switches.get('early_close')?.value !== 0;
+  if (current === on) {
+    deps.log(`early close in ${m.name}: already ${on ? 'on' : 'off'}, nothing written`);
+    return false;
+  }
+  const line = `early close in ${m.name} (${opts.where}): ${current ? 'on' : 'off'} → ${on ? 'on' : 'off'}, reason: ${opts.reason}`;
+  if (!opts.yes) {
+    deps.log(`Dry run: ${line}`);
+    deps.log('Run again with --yes to write it.');
+    return false;
+  }
+  const now = deps.now();
+  const rows = deps.d1(setSwitchSql('early_close', on, { now, actor: deps.actor.id, reason: opts.reason, requestId: deps.newRequestId() }));
+  if (Number(rows[rows.length - 1]?.value ?? -1) !== (on ? 1 : 0)) throw new Error(`The switch did not read back as ${on ? 'on' : 'off'}: check with instant-signin:status`);
+  deps.log(`${at(now)} ${line}`);
+  deps.log(
+    on
+      ? 'In force for sign-ins whose vault reads GET /v1/app from now on: the window closes at the chain step again.'
+      : 'In force for sign-ins whose vault reads GET /v1/app from now on: the window stays to the last word, as before D990. Instant sign-in’s own switch is unchanged.',
+  );
+  return true;
 }

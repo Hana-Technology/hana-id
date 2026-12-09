@@ -157,6 +157,21 @@ export function lap(ctx: Ctx, name: string): void {
 }
 
 /**
+ * Records `p`'s own round trip as phase `name`, from this call to its settling (either way), without moving the laps:
+ * a part of a lap, or a read that runs beside others. Such phases are not added up with the laps: they say which part
+ * of a lap was slow. A name timed twice in one request is summed. Durations only, as every phase. Returns `p` itself;
+ * the timing never rejects and never holds the request.
+ */
+export function timed<T>(ctx: Ctx, name: string, p: Promise<T>): Promise<T> {
+  const from = Date.now();
+  const stop = (): void => {
+    if (ctx.phases) ctx.phases[name] = (ctx.phases[name] ?? 0) + (Date.now() - from);
+  };
+  p.then(stop, stop);
+  return p;
+}
+
+/**
  * Records a relay's stages: the round trip to the relayer key object and, inside it, nonce + broadcast vs outcome,
  * with the broadcast split into queue / chain reads / signing / nonce reservation (see RelayTiming). Also notes what
  * the relay sent for the request's usage event (the transaction, its key and nonce, its provisional gas).

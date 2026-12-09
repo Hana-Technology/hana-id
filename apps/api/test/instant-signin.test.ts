@@ -787,8 +787,31 @@ describe('POST /v1/wallets/lookup: 5b and the budgets, partly side by side, each
       expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
       const { phases } = logged(out);
       expect(Object.keys(phases ?? {})).toEqual(expect.arrayContaining(['checks', 'audience', 'identityBudget', 'appBudget', 'sessionCount', 'budgets', 'path', 'rows']));
-      for (const v of Object.values(phases!)) expect(Number.isInteger(v) && v >= 0).toBe(true);
+      // 2026-12-09 (the sign-in speed work's cut 16): the parts of `checks`, `path` and `rows` too.
+      expect(Object.keys(phases ?? {})).toEqual(expect.arrayContaining(['ipLimit', 'switch', 'tokenCheck', 'standing', 'rowsRead', 'record']));
+      // Not a member: no second identity budget, so no `pathBudget`.
+      expect(phases).not.toHaveProperty('pathBudget');
+      for (const [k, v] of Object.entries(phases!)) expect(/^[a-zA-Z]{1,32}$/u.test(k) && Number.isInteger(v) && v >= 0).toBe(true);
     }
+  });
+
+  it('a member’s lookup also times its account root’s budget (`pathBudget`); the log line carries durations under names and nothing else', async () => {
+    const s = await setup();
+    const rootUser = await walletOf(s.scope, '42');
+    await putRow(rootUser, 'stellar', addressesOf().stellar, 'confirmed');
+    const config = s.near.views.get_config!;
+    s.near.views.get_config = (x) => ({ ...(config(x) as object), unrecorded_wallets: false });
+    s.near.views.get_identity = () => ({ key: 'ab'.repeat(32), status: 'member', opened: true, root: { provider: 'google', sub: '42' }, account_epoch: 0, effective_at_ms: 1 });
+    const out = vi.spyOn(console, 'log');
+    const body = await lookupBody(s, { sub: 'member-1' });
+    const answer = await json(await lookup(s, body));
+    expect(answer.known).toBe(true);
+    const { phases } = logged(out);
+    expect(Object.keys(phases ?? {})).toEqual(expect.arrayContaining(['standing', 'pathBudget', 'rowsRead', 'record']));
+    // Never a token, a `sub`, a path, an address or a salt in any line of the lookup.
+    const text = out.mock.calls.map((c) => String(c[0])).join('\n');
+    const entries = answer.entries as { address: string; salt: string }[];
+    for (const secret of [body.jwt as string, 'member-1', answer.path as string, entries[0]!.address, entries[0]!.salt]) expect(text).not.toContain(secret);
   });
 
   it('5b refuses a known-good audience (a Google key not on chain yet, a paused chain): answered without waiting on the hit, which is given back after it lands (registered before the first wait); counts 0', async () => {

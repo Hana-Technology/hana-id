@@ -55,7 +55,7 @@ import {
 } from '@hana-id/core/wallet-fingerprint';
 import type { App } from '../apps.ts';
 import type { Env } from '../env.ts';
-import { type ChainGateRejection, type Ctx, type ScopeRejection, chainGate, checkClientScope, done, lap, limiter, loginTokenRefusal, newCtx, reject } from '../handlers.ts';
+import { type ChainGateRejection, type Ctx, type ScopeRejection, chainGate, checkClientScope, done, lap, limiter, loginTokenRefusal, newCtx, reject, timed as timedPhase } from '../handlers.ts';
 import { GOOGLE_PROVIDER } from '../issuer-keys.ts';
 import { readJson } from '../http.ts';
 import { type LoginToken, verifyLoginToken } from '../login-token.ts';
@@ -196,14 +196,7 @@ async function runBudgets(
   now: number,
   exec: ExecutionContext | undefined,
 ): Promise<{ ok: true; tokenIk: string } | { ok: false; response: Response }> {
-  const timed = <T>(phase: string, p: Promise<T>): Promise<T> => {
-    const from = Date.now();
-    const stop = () => {
-      if (ctx.phases) ctx.phases[phase] = Date.now() - from;
-    };
-    p.then(stop, stop);
-    return p;
-  };
+  const timed = <T>(phase: string, p: Promise<T>): Promise<T> => timedPhase(ctx, phase, p);
   const hitIdentity = () =>
     settle(
       timed(
@@ -276,6 +269,7 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   const gate = await vaultApp(request, env, ctx);
   if (!gate.ok) return gate.response;
   const { app } = gate;
+  // The per-IP limit times itself (`ipLimit`, inside `checks`: a local binding, so about 0).
   const ipLimited = await vaultIpLimit(request, env, ctx, app, 'fingerprints');
   if (ipLimited) return ipLimited;
   // 2.
@@ -285,7 +279,8 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   if (!req) return reject(ctx, 400, 'bad_request', 'Body must be {jwt, sessionPublicKey: 32 bytes, expiresAtMs, salt: 16 to 64 bytes, keyIndex: 0, maxUses, issuedAtMs, signature: 64 bytes}');
   const now = Date.now();
   if (Math.abs(now - req.issuedAtMs) > WALLET_FINGERPRINT_MESSAGE_WINDOW_MS) return done(ctx, 400, { error: 'The lookup is too old or too new', code: 'stale_lookup', serverTimeMs: now });
-  const settings = await readInstantSignin(env);
+  // `switch`: the env's switch, one D1 statement, read at every lookup (inside `checks`).
+  const settings = await timedPhase(ctx, 'switch', readInstantSignin(env));
   if (!settings.on) return no(ctx, 'lookup_off');
   // D979's warm reads, as /v1/login (D982, 2026-12-09): the two views 5b reads that take nothing from the request
   // (`get_config`; Google's keys active on chain, `get_issuer("google")` only for a token whose unverified `iss` is
@@ -299,7 +294,9 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   const shape = jwtShape(req.jwt);
   if (shape) warmLoginViews(env, exec, shape.google ? GOOGLE_PROVIDER : null);
   // 3.
-  const verified = await verifyLoginToken(env, req.jwt, now, { appId: app.id, exec });
+  // `tokenCheck` (never `token`: the log drops a field of that name, D473): a JWKS fetch when Google's keys aren't
+  // cached, else CPU only (0 on the Workers clock).
+  const verified = await timedPhase(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { appId: app.id, exec }));
   if (!verified.ok) return loginTokenRefusal(ctx, verified);
   const token = verified.token;
   // 4.
@@ -317,7 +314,7 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   lap(ctx, 'budgets');
 
   // 7. The path, from the chain.
-  const standing = await sessionStanding(env, app.scope_id, token.provider, token.sub, 0);
+  const standing = await timedPhase(ctx, 'standing', sessionStanding(env, app.scope_id, token.provider, token.sub, 0));
   if (!standing.confirmed) return no(ctx, 'lookup_path_unread');
   if (standing.pending) return no(ctx, 'lookup_pending_member');
   // The path's identity's budget too, when it isn't the token's (a member's lookups count against its root: item 5).
@@ -325,7 +322,7 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
     const [, provider, sub] = standing.path.split('#');
     const pathIk = provider && sub ? hexOf(await identityKey(app.scope_id, provider, sub)) : null;
     if (pathIk !== null && pathIk !== tokenIk) {
-      const perPath = await limiter(env, `lookup-id:${pathIk}`).hit([IDENTITY_WINDOW]);
+      const perPath = await timedPhase(ctx, 'pathBudget', (async () => await limiter(env, `lookup-id:${pathIk}`).hit([IDENTITY_WINDOW]))());
       if (!perPath.ok) return await budgetExhausted(env, ctx, app, 'identity', now);
     }
   } catch {
@@ -339,15 +336,19 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   // lookups: a held report makes only its own record `disputed`, which no lookup answers.
   let entries: { chain: string; address: string; salt: string; state: 'on_chain' | 'confirmed' }[];
   try {
-    const rows = (await walletRows(env.DB, wallet.userId)).filter((r) => r.state === 'on_chain' || r.state === 'confirmed');
+    const rows = (await timedPhase(ctx, 'rowsRead', walletRows(env.DB, wallet.userId))).filter((r) => r.state === 'on_chain' || r.state === 'confirmed');
     entries = rows.map((r) => ({ chain: r.chain, address: r.address, salt: hexOf(r.salt), state: r.state as 'on_chain' | 'confirmed' }));
     const chains = entries.map((e) => e.chain).join(',');
     const confirmed = entries.filter((e) => e.state === 'confirmed').map((e) => e.chain).join(',');
-    const recorded = await env.DB.prepare(
-      'INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains, confirmed) SELECT ?1, ?2, ?7, ?3, ?4, ?5, ?8 WHERE (SELECT COUNT(*) FROM wallet_lookups WHERE session_pk = ?3) < ?6',
-    )
-      .bind(now, app.id, req.sessionPk, wallet.userId, chains, LOOKUP_PER_SESSION_KEY, app.scope_id, confirmed)
-      .run();
+    const recorded = await timedPhase(
+      ctx,
+      'record',
+      env.DB.prepare(
+        'INSERT INTO wallet_lookups (at, app_id, scope_id, session_pk, user_id, chains, confirmed) SELECT ?1, ?2, ?7, ?3, ?4, ?5, ?8 WHERE (SELECT COUNT(*) FROM wallet_lookups WHERE session_pk = ?3) < ?6',
+      )
+        .bind(now, app.id, req.sessionPk, wallet.userId, chains, LOOKUP_PER_SESSION_KEY, app.scope_id, confirmed)
+        .run(),
+    );
     if ((recorded.meta.changes ?? 0) !== 1) return await budgetExhausted(env, ctx, app, 'session_key', now);
   } catch {
     return no(ctx, 'lookup_store_unavailable');

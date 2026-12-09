@@ -7,7 +7,7 @@ import { getAppByKeyCached } from '../app-cache.ts';
 import { type App, PUBLISHABLE_KEY_RE, appSuspended } from '../apps.ts';
 import { hex, sha256 } from '../bytes.ts';
 import type { Env } from '../env.ts';
-import { type Ctx, done, lap, limiter, newCtx, reject } from '../handlers.ts';
+import { type Ctx, done, lap, limiter, newCtx, reject, timed } from '../handlers.ts';
 import { type Headers_, corsHeaders, readJson } from '../http.ts';
 import { log } from '../log.ts';
 import { ipSubject } from '../ip.ts';
@@ -120,7 +120,7 @@ export async function vaultIpLimit(request: Request, env: Env, ctx: Ctx, app: Ap
   try {
     const subject = ipSubject(request.headers.get('cf-connecting-ip'));
     const key = bucket === 'vault' ? vaultIpKey(env.ENV_NAME, app.id, subject) : fingerprintIpKey(env.ENV_NAME, app.id, subject);
-    const ip = await env.VAULT_IP_LIMIT.limit({ key });
+    const ip = await timed(ctx, 'ipLimit', (async () => await env.VAULT_IP_LIMIT.limit({ key }))());
     return ip.success ? null : bindingRefusal(ctx, 'per IP');
   } catch {
     return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
@@ -132,13 +132,16 @@ export async function vaultIpLimit(request: Request, env: Env, ctx: Ctx, app: Ap
  * location with no network hop, D95), then the app's vault quota (RateLimiter object `app:<id>`, exact and global)
  * only once the IP accepted, so a request the IP limit refuses never uses up the app's shared quota (one client could
  * otherwise lock out every user). Null when both accept. A limiter that fails refuses (503), never lets through.
+ *
+ * Each limit's own time is a phase of the request log (`ipLimit`, `appLimit`; the share's is `shareLimit`), inside
+ * `limits` (parts of it, not added up).
  */
 export async function vaultLimits(request: Request, env: Env, ctx: Ctx, app: App): Promise<Response | null> {
   try {
-    const ip = await env.VAULT_IP_LIMIT.limit({ key: vaultIpKey(env.ENV_NAME, app.id, ipSubject(request.headers.get('cf-connecting-ip'))) });
+    const ip = await timed(ctx, 'ipLimit', (async () => await env.VAULT_IP_LIMIT.limit({ key: vaultIpKey(env.ENV_NAME, app.id, ipSubject(request.headers.get('cf-connecting-ip'))) }))());
     if (!ip.success) return bindingRefusal(ctx, 'per IP');
     const appLimits: Limit[] = [{ name: 'vault:minute', windowMs: MINUTE, max: VAULT_APP_MINUTE_FACTOR * app.per_minute }];
-    const appHit = await limiter(env, `app:${app.id}`).hit(appLimits);
+    const appHit = await timed(ctx, 'appLimit', (async () => await limiter(env, `app:${app.id}`).hit(appLimits))());
     if (!appHit.ok) return reject(ctx, 429, 'rate_limited', 'Rate limit exceeded (app per minute)', { 'retry-after': String(appHit.retryAfterS) });
   } catch {
     return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
@@ -152,7 +155,7 @@ export async function vaultLimits(request: Request, env: Env, ctx: Ctx, app: App
  */
 export async function shareLimit(env: Env, ctx: Ctx, app: App, shareId: Uint8Array): Promise<Response | null> {
   try {
-    const hit = await env.VAULT_SHARE_LIMIT.limit({ key: vaultShareKey(env.ENV_NAME, app.id, hex(shareId)) });
+    const hit = await timed(ctx, 'shareLimit', (async () => await env.VAULT_SHARE_LIMIT.limit({ key: vaultShareKey(env.ENV_NAME, app.id, hex(shareId)) }))());
     return hit.success ? null : bindingRefusal(ctx, 'share');
   } catch {
     return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
@@ -362,7 +365,7 @@ function vaultKeyUnavailable(ctx: Ctx): Response {
  * Null when the share may go on. advanceShare applies the same rules in its statement, against a change made since.
  */
 async function settingsRefusal(env: Env, ctx: Ctx, app: App, row: ShareRow, now: number): Promise<Response | null> {
-  const settings = await getSettingsRow(env.DB, app.id);
+  const settings = await timed(ctx, 'settingsRow', getSettingsRow(env.DB, app.id));
   if (!settings) return reject(ctx, 401, 'unknown_app', 'Unknown publishable key');
   if (settings.persistence !== 'session') {
     await markRevoked(env.DB, app.id, row.share_id, now);
@@ -397,7 +400,7 @@ async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, re
 
   try {
     // Another app's share (same scope or not) is unknown here.
-    const row = await getShare(env.DB, app.id, req.shareId);
+    const row = await timed(ctx, 'shareRow', getShare(env.DB, app.id, req.shareId));
     if (!row) return reject(ctx, 404, 'unknown_share', 'Unknown share');
     const now = Date.now();
     // Removing an origin from the app kills the shares made for it, for good.

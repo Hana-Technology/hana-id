@@ -214,7 +214,9 @@ export const VAULT_MISMATCH_CAUSE =
  * The vault origin's module against the integrity value its page names it with (see the header).
  *
  * `skipHead`: a deployment from before the change serves the whole bundle at `/vault.js` (a build id, no pointer):
- * a note then, a failure otherwise. `pagePk`: a public test app's key; with one, that app's vault page is read too.
+ * a note then, a failure otherwise. `pagePk`: a public test app's key; with one, that app's vault page is read too,
+ * also over such older files, where a `503` page is a failure (a vault Worker of this build over files without a
+ * pointer refuses every page).
  */
 export async function checkVaultIntegrity(vaultOrigin: string, fetchFn: typeof fetch = fetch, opts: { skipHead?: boolean; pagePk?: string } = {}): Promise<IntegrityResult> {
   const base = vaultOrigin.replace(/\/+$/u, '');
@@ -229,8 +231,16 @@ export async function checkVaultIntegrity(vaultOrigin: string, fetchFn: typeof f
   const ref = text === null ? null : parseVaultPointer(text);
   if (!ref) {
     const what = '/vault.js is not a pointer to a content-hashed module';
-    if (opts.skipHead && parseVaultBanner(Buffer.from(got.bytes.subarray(0, 256)).toString('utf8'))) result.notes.push(`${what}: deployed from a build before the vault's script was hash-named (D994); nothing compared`);
-    else result.failures.push(`vault integrity: ${what}: built before the vault's script was hash-named (D994), or not by the web build`);
+    if (opts.skipHead && parseVaultBanner(Buffer.from(got.bytes.subarray(0, 256)).toString('utf8'))) {
+      result.notes.push(`${what}: deployed from a build before the vault's script was hash-named (D994); nothing compared`);
+      // Old files under a new vault Worker: that Worker finds no pointer and answers every vault page 503. The files
+      // alone look like an older deployment, so the page is asked for too (when there is a key to ask with).
+      if (opts.pagePk !== undefined) {
+        const html = await get(`${base}/vault?pk=${encodeURIComponent(opts.pagePk)}`, PAGE_LIMIT, fetchFn);
+        if ('problem' in html && html.problem === 'HTTP 503') result.failures.push(`vault integrity: the vault page answers HTTP 503 over files from before the vault's script was hash-named (D994): the vault Worker is newer than its files, or the API cannot be reached; no vault starts (deploy the pages again by their script)`);
+        else if ('problem' in html) result.notes.push(`the vault page was not read (${html.problem})`);
+      }
+    } else result.failures.push(`vault integrity: ${what}: built before the vault's script was hash-named (D994), or not by the web build`);
     return result;
   }
   const id = parseVaultBanner(text as string)?.id;

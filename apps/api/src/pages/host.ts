@@ -226,8 +226,10 @@ function gate(request: Request, origin: string): Response | null {
 /**
  * What the build's pointer at `/vault.js` names (D994's vault change): the vault's one module, by its content-hashed
  * path and its integrity value, both of the builds' own shapes or nothing (`parseVaultPointer`). Read from this
- * Worker's own assets, which are deployed with it as one version, so the page and the file it names are always of one
- * build. Never throws: null when there is no pointer (nothing built, or a build from before the change).
+ * Worker's own assets, which are deployed with it as one version, so the page names a file of this version's build.
+ * The browser's request for that file is a second request: while a deploy of this Worker spreads across Cloudflare
+ * it can land on the other version, which has no file of that name (a 404, never kept: the vault does not start for
+ * that one load, a reload fixes it; docs/security.md "The vault's script"). Never throws: null when there is no pointer (nothing built, or a build from before the change).
  */
 export async function vaultScriptRef(assets: Fetcher, origin: string): Promise<VaultScriptRef | null> {
   try {

@@ -861,7 +861,8 @@ button.addEventListener('click', async () => {
     addresses in its own storage in that browser after a sign-in, and shows them in the card, marked "Still
     loading", at the same person's next sign-in there. Your page is told nothing new: no event, no address, the same
     `launcher` words. `login()` and `accountsChanged` remain the only source of addresses for your code. The copy is
-    forgotten when the user signs out (`logout()`), is kept for 90 days otherwise, and is never made for an app
+    forgotten when the user signs out (`logout()`), is otherwise deleted the next time the frame runs on your site
+    after 90 days, and is never made for an app
     with `'none'` persistence or in a browser that blocks the frame's storage.
   - If a browser won't let the window close itself, it says "Almost done. You can close this window. Your wallet is
     loading in the app."

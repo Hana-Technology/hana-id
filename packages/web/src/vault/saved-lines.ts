@@ -94,9 +94,14 @@ export interface SavedCopy {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** The stored value's clear part, or null when its shape is wrong. */
+/** The clear part's keys: exactly these, so nothing else can ride along in an entry. */
+const CLEAR_KEYS: readonly string[] = ['v', 't', 'savedAtMs', 'salt', 'iv', 'ct'];
+
+/** The stored value's clear part, or null when its shape is wrong (a missing, extra or oversized field included). */
 export function parseSavedLines(v: unknown): SavedLinesRecord | null {
   if (!isObj(v) || v.v !== SAVED_COPY_VERSION || v.t !== 'saved-lines') return null;
+  const keys = Object.keys(v);
+  if (keys.length !== CLEAR_KEYS.length || !keys.every((k) => CLEAR_KEYS.includes(k))) return null;
   if (!Number.isSafeInteger(v.savedAtMs) || (v.savedAtMs as number) < 0) return null;
   const { salt, iv, ct } = v;
   if (!(salt instanceof Uint8Array) || salt.length !== SALT_BYTES || !(iv instanceof Uint8Array) || iv.length !== IV_BYTES) return null;
@@ -276,6 +281,13 @@ export class SavedCopies {
     await store.delete(this.keyOf(binding));
   }
 
+  /** Whether this browser holds any entry of this app on this site (nothing is opened). False without a store. */
+  async any(): Promise<boolean> {
+    const store = this.host.store();
+    if (!store) return false;
+    return (await store.list(savedLinesPrefix(this.host.signer, this.host.appId, this.host.scopeId))).length > 0;
+  }
+
   /** Forgets every saved copy of this app in this browser on this site (a sign-out; decision 4). */
   async forgetAll(): Promise<void> {
     const store = this.host.store();
@@ -283,7 +295,20 @@ export class SavedCopies {
     await store.deleteAll(savedLinesPrefix(this.host.signer, this.host.appId, this.host.scopeId));
   }
 
-  private async tidy(store: RecordStore, keep: string): Promise<void> {
+  /**
+   * Deletes the entries nothing may read any more: those older than SAVED_COPY_MAX_AGE_MS (or dated ahead), of any app
+   * on this site, and malformed ones under this app's keys. Run when the vault opens its store, whether or not instant
+   * sign-in is on, so "90 days" is when an entry is deleted (the next time the vault runs here after it), not only
+   * when it stops being shown. Never caps the count (a write does). Never rejects for one entry's failure.
+   */
+  async sweep(): Promise<void> {
+    const store = this.host.store();
+    if (!store) return;
+    await this.tidy(store, null, false);
+  }
+
+  /** `keep`: the entry just written (never deleted here; null: none). `cap`: also keep at most SAVED_COPY_MAX_IDENTITIES of this app. */
+  private async tidy(store: RecordStore, keep: string | null, cap = true): Promise<void> {
     const now = this.host.now();
     const mine = savedLinesPrefix(this.host.signer, this.host.appId, this.host.scopeId);
     const kept: { key: string; savedAtMs: number }[] = [];
@@ -301,6 +326,7 @@ export class SavedCopies {
       }
       if (key.startsWith(mine) && key !== keep) kept.push({ key, savedAtMs: r.savedAtMs });
     }
+    if (!cap) return;
     // The one just written always stays; of the others, the newest SAVED_COPY_MAX_IDENTITIES - 1.
     kept.sort((a, b) => b.savedAtMs - a.savedAtMs);
     for (const old of kept.slice(Math.max(0, SAVED_COPY_MAX_IDENTITIES - 1))) await store.delete(old.key).catch(() => undefined);

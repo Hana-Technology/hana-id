@@ -648,6 +648,12 @@ export const STATUS_IDLE_READ_MS = 5 * 60_000;
  */
 export const STATUS_READ_TIMEOUT_MS = 15_000;
 /**
+ * D992: the counter of the vault's "was this device signed out?" question (`forgetIfSignedOut`). A share's counter
+ * starts at 0 and moves by one per use, and a request takes effect only with the counter one above the share's, so a
+ * request with this one never does: the API only names the share's state in its refusal.
+ */
+export const SIGNED_OUT_ASK_COUNTER = Number.MAX_SAFE_INTEGER;
+/**
  * POST /v1/vault/unlock is given up (aborted) after this long, on a page load and on a wake alike (D967): it runs under
  * the per-app lock, so a connection that stalls must not hold that lock, and a wake with it, for good. A call given
  * up counts as no answer: a wake keeps its dormant session, a page load starts logged out with its record kept. If the
@@ -785,6 +791,8 @@ export class Vault {
   private shareSheet: ShareSheet | null = null;
   private port: MessagePort | null = null;
   private api: VaultApi | null = null;
+  /** D992: how many copies this tab has started saving (a late "was it signed out?" answer never forgets a newer one). */
+  private copySaves = 0;
   private near: NearView | null = null;
   private approvals: Approvals | null = null;
   private channel: Channel | null = null;
@@ -1088,6 +1096,16 @@ export class Vault {
       } catch {
         this.storageBroken = true;
         warning = 'storage_unavailable';
+      }
+    }
+    // D992: saved copies past their 90 days are deleted now, in the background (never awaited, whatever the instant
+    // sign-in switch says): the limit is a deletion limit, not only when an entry stops being shown.
+    if (this.store) {
+      const swept = this.savedCopies.sweep().catch(() => undefined);
+      try {
+        this.o.earlyTrack?.(swept);
+      } catch {
+        // Tests only.
       }
     }
     t.mark('store');
@@ -1490,6 +1508,43 @@ export class Vault {
   }
 
   /**
+   * D992 (decision 4; PR 277's review, 2026-12-09): a session that ran out on this device before the vault next spoke
+   * to the API never heard a "Sign out this device" from Passport Home, so its saved copies would stay. Before such a
+   * session's record is discarded, the API is asked once, in the background (never awaited, nothing the user waits on
+   * depends on it), whether the share was revoked, and the copies are forgotten only on that exact answer.
+   *
+   * The question is a signed read with no API change: POST /v1/vault/revoke, signed by the session key, with a counter
+   * the share can never be at (`SIGNED_OUT_ASK_COUNTER`), so it changes nothing whatever the share's state, and the
+   * API's refusal names that state. `410 share_revoked` (the row has a revoke time): forget. `410 share_expired` (ran
+   * out, never revoked), `409 bad_counter` (still live for the API), `404 unknown_share` (the API no longer has the
+   * row: it prunes a share 24 hours after it was made, revoked or not, so this is the usual answer for a browser that
+   * returns later, and it says nothing about a sign-out), any other answer, a timeout or none: keep. The unsigned
+   * status read cannot be used: it answers `revoked` for an unknown share too, which would turn every plain expiry
+   * into a forget. Never repeated. Not sent when this browser holds no copy of this app.
+   */
+  private forgetIfSignedOut(t: { keyPair: CryptoKeyPair; shareId: Uint8Array }): void {
+    if (!SAVED_COPY_FORGET_ON_SIGN_OUT) return;
+    const api = this.api;
+    if (!api) return;
+    const saves = this.copySaves;
+    const work = (async () => {
+      if (!(await this.savedCopies.any())) return;
+      const body = await this.shareBody(t.keyPair, t.shareId, SIGNED_OUT_ASK_COUNTER, 'revoke');
+      try {
+        await this.withTimeout(STATUS_READ_TIMEOUT_MS, (signal) => api.revoke(body, { signal }));
+      } catch (e) {
+        // Only the exact answer; and not over a copy a sign-in in this tab has saved since the question was asked.
+        if (shareRevokedRefusal(e) && this.copySaves === saves) await this.forgetSavedCopies();
+      }
+    })().catch(() => undefined);
+    try {
+      this.o.earlyTrack?.(work);
+    } catch {
+      // Tests only.
+    }
+  }
+
+  /**
    * D992: forgets every saved copy of this app in this browser on this site. One more try on a storage failure; then
    * it is left (an entry that stays is sealed, shows nothing before its identity signs in again, and ends at its age
    * limit or at the next sign-out). Never rejects.
@@ -1505,6 +1560,7 @@ export class Vault {
    */
   private saveCopy(s: Session, who: { provider: string; sub: string }): void {
     const epoch = this.logoutEpoch;
+    this.copySaves += 1;
     const work = this.savedCopies.write({ provider: who.provider, sub: who.sub }, s.path, s.addresses, () => this.session === s && this.logoutEpoch === epoch).catch(() => false);
     try {
       this.o.earlyTrack?.(work);
@@ -2207,6 +2263,8 @@ export class Vault {
       },
       flow: this.o.loginFlow ?? 'combined',
       perfNow: this.perfNow,
+      // D990: the sign-in's own marks (`hana-early:leave-timed-out`).
+      mark: this.o.earlyMark ?? defaultEarlyMark,
       pins: this.rootPins(),
       ...(this.o.googleEmailFlow ? { googleEmailFlow: this.o.googleEmailFlow } : {}),
       ...(this.o.popupWatch ? { popupWatch: this.o.popupWatch } : {}),
@@ -2834,6 +2892,7 @@ export class Vault {
   /** A dormant session reached its absolute end: as expire() (record deleted if still its own, sessionExpired). */
   private expireDormant(d: Dormant): void {
     if (this.dormant !== d) return;
+    this.forgetIfSignedOut({ keyPair: d.keyPair, shareId: Uint8Array.from(d.shareId) });
     this.clearDormant();
     this.dropIdentity();
     void this.deleteRecordIf({ sessionPk: d.sessionPk, share: { shareId: d.shareId, counter: 0, createdAt: null } }).catch(() => undefined);
@@ -3061,7 +3120,9 @@ export class Vault {
 
   private async expire(s: Session): Promise<void> {
     if (this.session !== s) return;
+    const ranOut = s.persistence === 'session' && s.share && !s.persist ? { keyPair: s.keyPair, shareId: Uint8Array.from(s.share.shareId) } : null;
     this.endSession(false);
+    if (ranOut) this.forgetIfSignedOut(ranOut);
     await this.deleteRecordIf(s).catch(() => undefined);
     this.emit('sessionExpired', null);
     this.emit('accountsChanged', { addresses: null });
@@ -3105,6 +3166,11 @@ export class Vault {
 
   /** Checks that don't need the API (docs/batch-b-spec.md "Record", "Unlock" step 1). False means delete it. */
   private recordUsable(r: RecordV1): boolean {
+    return this.recordOurs(r) && this.clock.now() < r.expiresAtMs;
+  }
+
+  /** Everything `recordUsable` asks but the time: a record of this app, scope, signer and derivation. */
+  private recordOurs(r: RecordV1): boolean {
     return (
       r.signer === this.env.signer &&
       r.appId === this.config.appId &&
@@ -3112,8 +3178,7 @@ export class Vault {
       r.keyIndex === 0 &&
       r.derivationVersion === DERIVATION_VERSION &&
       bytesEqual(r.ckdKeyHash, this.bundleCkdKeyHash) &&
-      isOwnLoginPath(r.path, this.config.scopeId) &&
-      this.clock.now() < r.expiresAtMs
+      isOwnLoginPath(r.path, this.config.scopeId)
     );
   }
 
@@ -3141,6 +3206,11 @@ export class Vault {
     if (read === 'invalid' || !this.recordUsable(read)) {
       // Still this record (a new sign-in's is left): an unreadable one while it stays unreadable, else the same session.
       const bad = read;
+      // D992: a record of this app and this page that only ran out: was its device signed out meanwhile (asked in the
+      // background, never awaited)? The record goes either way.
+      if (bad !== 'invalid' && this.recordOurs(bad) && bad.parentOrigin === this.parentOrigin && parentAllowed(this.config, bad.parentOrigin, this.env.devEnv)) {
+        this.forgetIfSignedOut({ keyPair: bad.sessionKeyPair, shareId: Uint8Array.from(bad.shareId) });
+      }
       await this.deleteRecordWhile((v) => (bad === 'invalid' ? parseRecord(v) === null : sameStoredSession(v, bad))).catch(() => undefined);
       return;
     }
@@ -3461,6 +3531,12 @@ export class Vault {
     // Only if this tab is still on that session (no sign-in of its own finished while the record was read).
     if (s ? this.session !== s : this.dormant !== d) return;
     const reason: DisconnectReason | undefined = gone ? undefined : 'signed_out';
+    // D992 (decision 4): a record that is gone before its time is a sign-out in another tab whose broadcast this tab
+    // missed: the saved copies are forgotten here too, in case that tab's own forgetting failed. Not when another
+    // session's record replaced it (that sign-out forgot them already, and the copy there now is the newer sign-in's),
+    // and not once this session's own time is up (another tab's timer deleted the record: an expiry keeps them).
+    const expiresAtMs = s ? s.expiresAtMs : d!.expiresAtMs;
+    if (gone && this.clock.now() < expiresAtMs && SAVED_COPY_FORGET_ON_SIGN_OUT) void this.forgetSavedCopies();
     void this.startLogoutRevoke({ keyPair: mine.keyPair, share: { shareId: mine.shareId, counter: mine.counter } }).catch(() => undefined);
     if (s) this.endSession(true, reason ? { reason } : {});
     else this.dropDormant(true, reason);

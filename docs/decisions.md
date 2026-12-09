@@ -31805,8 +31805,8 @@ From `next` @ `2833caf6`; docs only, not merged.
   | 1 | What is kept | The short forms plus a salted hash of each full address; never a full address | `sealSavedCopy` (the format; `SAVED_COPY_VERSION` drops older entries when it changes) |
   | 2 | Where, and for whom | The vault's own store, per partner site (the browser's partition) and per app, only for apps that keep the wallet on the device (`persistence: 'session'`) | `vault.ts` `savedCopies` (`enabled`) |
   | 3 | What opens it | Found by the signing identity's key; sealed under a key made from the verified Google or email `sub`; read only after the vault's own token check (`login.ts` `startEarly`, after `verify.first`) | `saved-lines.ts` `sealKey`, `login.ts` |
-  | 4 | When it is forgotten | At a sign-out (here, in another tab of the app, or when the API says the share was revoked: Passport Home's "Sign out this device"); **kept** when the session merely ran out | `SAVED_COPY_FORGET_ON_SIGN_OUT` |
-  | 5 | How long, how many | 90 days since the last full sign-in that wrote it; at most 5 identities per app per browser per site (the oldest goes) | `SAVED_COPY_MAX_AGE_MS`, `SAVED_COPY_MAX_IDENTITIES` |
+  | 4 | When it is forgotten | At a sign-out: here; in another tab of the app (also when this tab missed the broadcast and finds its record gone, `checkRecordKept`); when a signed request is refused `share_revoked`, or a running session's status read says `revoked` (Passport Home's "Sign out this device"); and, for a session that had already **run out** in this browser, when the vault's one background question before it discards the record is answered `share_revoked` (`forgetIfSignedOut`), which the API can do only while it still has the share's row: 24 hours from the sign-in. **Kept** when the session merely ran out, and when the API no longer knows the share (see "Review, 2026-12-09" below) | `SAVED_COPY_FORGET_ON_SIGN_OUT`, `vault.ts` `forgetIfSignedOut`, `SIGNED_OUT_ASK_COUNTER` |
+  | 5 | How long, how many | 90 days since the last full sign-in that wrote it: not shown after that, and deleted the next time the vault runs on that site in that browser (a sweep at every page load, switch on or off, as well as at each write); at most 5 identities per app per browser per site (the oldest goes) | `SAVED_COPY_MAX_AGE_MS`, `SAVED_COPY_MAX_IDENTITIES`, `SavedCopies.sweep` |
   | 6 | Copy and the page | Shown shortened, "Still loading", not selectable or copyable; never sent to the partner's page, never fed to `unconfirmedAddresses`, no `loginProgress` stage of its own | structural (`EarlySignin`: the copy has no address to give; `EarlyDisplay`: no page send from it) |
   | 7 | The key disagrees with the copy | The entry is deleted and rewritten from the key; the sign-in carries on; no staff alert, no withdrawal, no mismatch mark, this page's early checks go on | `early-signin.ts` `settleSaved` |
   | — | Switch | The existing env switch for instant sign-in (GET /v1/app `instantSignin`): off, nothing is read or written. No new switch | `login.ts` `saveCopy`, `startEarly` |
@@ -31839,10 +31839,46 @@ From `next` @ `2833caf6`; docs only, not merged.
   next sign-out; it is tried twice, and it shows nothing unless the same identity signs in again here. (2) The seal's
   key is not a secret (a Google `sub` is not): it keeps the entry out of plain sight and makes "only after that
   identity's token was checked" structural; it is not protection against someone who knows the `sub` and reads the
-  profile, who learns the short forms and salted hashes (and so can test a guessed address). (3) The stay-unlocked
+  profile. That person learns the short forms and salted hashes, and **for a wallet that has appeared on a chain
+  recovers its full address with certainty**: the short forms carry 32 bits (EVM, NEAR) or about 40 (Stellar), and
+  the salted hash confirms a candidate, so scanning the chain's public addresses finds it. The link from the Google
+  or email account to the wallet is therefore recoverable from that browser for up to 90 days after the last
+  sign-in. This is the accepted privacy cost of the saved copy (`security.md` "Privacy"); a wallet never seen on a
+  chain cannot be found this way. They can also seal an entry with any date (the date binding only stops someone
+  without the `sub`). (3) The stay-unlocked
   record beside it already holds the full addresses in the clear while the user is signed in; this entry outlives the
   session and so holds less. (4) A stale tab told `share_revoked` after a newer sign-in in another tab also forgets:
   the cost is one sign-in without saved lines.
+- **Review, 2026-12-09 (PR 277's security review; changes made on the same branch).**
+  (a) *A sign-out from Passport Home that a browser never heard.* A session that ran out before the browser next
+  talked to the API was discarded locally with no API call, so the revoke was never heard and the copy stayed. Now
+  the vault asks once before discarding such a record, in the background: a signed POST /v1/vault/revoke with a
+  counter no share can be at (`SIGNED_OUT_ASK_COUNTER`, the largest safe integer), which changes nothing in any
+  state and whose refusal names the share's state; no API change (an API test pins the answers:
+  `apps/api/test/vault.test.ts`). It forgets only on `410 share_revoked`, which the API gives only for a row with a
+  revoke time; `share_expired`, `bad_counter`, `unknown_share`, anything else or no answer keep. The unsigned status
+  read was not usable: it says `revoked` for an unknown share too, which would turn nearly every plain expiry into a
+  forget. **Limit, stated plainly:** the API deletes a share's row 24 hours after the share was made and a session
+  lasts at most 23 h 50 min, so this closes the case only for a browser that comes back within about a day of the
+  sign-in; later, the answer is `unknown_share` and the copy stays until its 90 days. **Asked (the Tech Lead,
+  2026-12-09):** A, accept that; B, keep a small record of explicitly revoked share ids for 90 days so the signed
+  question still answers `share_revoked` after the row is pruned (one migration, nothing new about the person),
+  built as its own small change right after this one (recommended); C, forget on unknown too (rejected: it forgets
+  on nearly every plain expiry). **Answered, verbatim: "B".** It is not in this change; its own decision records it
+  when built. The running-session status read (`endHolder`) keeps forgetting on any `revoked`, unknown included: it
+  ends that session as signed out anyway, and a running session's row has not been pruned.
+  (b) *90 days is now a deletion limit:* a background sweep whenever the vault opens its store, switch on or off.
+  (c) The clear part of an entry must have exactly its six fields. (d) A tab that finds its record gone before the
+  session's end (a missed sign-out) forgets too. (e) Docs corrected: the date binding only stops someone without
+  the `sub`; the privacy cost above; what "revoked" means on each path; Safari and other browsers' storage survival
+  is not measured (worst case: no copy); the measuring recipe keeps `early|` marks. (f) The reviewer's advice, kept:
+  forget at a sign-out stays for now; after the deploy, count how many full sign-ins follow a sign-out
+  (`operations.md` "Measuring the gain") and revisit choice 4 if that is most of them.
+  (g) *D990, the banners wait on a busy page* (the reviewer's answer to the Firefox-under-load finding in (7)
+  below): when the 1.5 s timer fires more than 100 ms late (`LEAVE_TIMER_LATE_MS`) the sign-in yields one more task
+  before settling, so an answer already queued wins; a wait that really ran out sets the mark
+  `hana-early:leave-timed-out`, to count on sandbox-dev how often the window stays. The window still never leaves
+  without the banners' answer; the saved copy is never evidence for leaving.
 - **Where the build differs from the design, and why:** (1) the path is kept as a salted hash, not sealed text: the
   vault only ever asks "is it the same path", and a path names a `sub`; (2) no separate index entry: the store's own
   key listing under the app's prefix is the index (`RecordStore.list`); (3) one added rule, "a wallet read as never

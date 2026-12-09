@@ -1090,6 +1090,15 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     }
   }
 
+  /** Step 0 (D982): the record write is about to write these chains: this sign-in's early part never confirms them. */
+  earlyWriting(chains: Parameters<EarlySignin['writingChains']>[0]): void {
+    try {
+      this.instant?.writingChains(chains);
+    } catch {
+      // Never touches the sign-in.
+    }
+  }
+
   /** D982 piece 4a: the vault's last steps failed after the key arrived: the early part ends as a failure. */
   earlyFailed(e: unknown): void {
     try {

@@ -1,11 +1,12 @@
 // D982 piece 4a: instant sign-in's early check (vault/early-check.ts) and its wire shapes (vault/early-wire.ts), on
 // their own: two fake providers and a fake lookup. Every refusal ends in "no result"; only both providers agreeing
-// with the recomputed entry lets an address through. Fail-closed checks: never retried.
+// with the recomputed entry lets an address through. Fail-closed checks: never retried. Step 0 (2026-12-09): no display
+// deadline, a lookup the check never aborts, and one more try of a provider read that failed.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { FINGERPRINT_CHAINS } from '@hana-id/core/wallet-fingerprint';
 import type { ViewRead } from '../../src/path-check.ts';
-import { EARLY_CHECK_TIMEOUT_MS, EARLY_LOOKUP_TIMEOUT_MS, type EarlyCheckInput, runEarlyCheck, sharedViews } from '../../src/vault/early-check.ts';
+import { EARLY_CHECK_TIMEOUT_MS, EARLY_LOOKUP_TIMEOUT_MS, type EarlyCheckInput, retryOnce, runEarlyCheck, sharedViews } from '../../src/vault/early-check.ts';
 import { EARLY_CHECK_FIELD, type EarlyLookupAnswer, earlySwitches, fingerprintsViewArgs, parseConfirmAnswer, parseFingerprintsView, parseLookupAnswer } from '../../src/vault/early-wire.ts';
 import { loginPath } from '../../src/vault/login.ts';
 import type { Timers } from '../../src/vault/runtime.ts';
@@ -147,7 +148,7 @@ describe('the early check', { retry: 0 }, () => {
     }
   });
 
-  it('a fingerprint read that fails on one provider: no result', async () => {
+  it('a fingerprint read that fails on one provider, every time: no result (one more try, then none)', async () => {
     const t = setup();
     t.world.record(pathOf(ME));
     t.s.lie = (m) => {
@@ -155,6 +156,37 @@ describe('the early check', { retry: 0 }, () => {
       return undefined;
     };
     expect(await runEarlyCheck(t.input)).toEqual({ kind: 'none', why: 'view_unread' });
+    // Tried twice on that provider, never on the other in its place.
+    expect(t.s.calls.filter((c) => c.startsWith('get_wallet_fingerprints')).length).toBe(2);
+    expect(t.p.calls.filter((c) => c.startsWith('get_wallet_fingerprints')).length).toBe(1);
+  });
+
+  it('step 0: a provider read that fails once (the identity or the entries, either provider) is made once more, and the check passes', async () => {
+    for (const method of ['get_identity', 'get_wallet_fingerprints']) {
+      for (const which of ['p', 's'] as const) {
+        const t = setup({ answer: lookupAnswer(pathOf(ME), { state: 'on_chain' }) });
+        t.world.record(pathOf(ME));
+        let failed = 0;
+        t[which].lie = (m) => {
+          if (m === method && failed === 0) {
+            failed += 1;
+            throw new Error('a 503 from the provider');
+          }
+          return undefined;
+        };
+        const r = await runEarlyCheck(t.input);
+        expect(r.kind === 'found' && r.chains.map((c) => c.chain)).toEqual([...FINGERPRINT_CHAINS]);
+        expect(t[which].calls.filter((c) => c.startsWith(method)).length).toBe(2);
+      }
+    }
+  });
+
+  it('step 0: a malformed answer is not a failed read: not retried, no result', async () => {
+    const t = setup();
+    t.world.record(pathOf(ME));
+    t.s.lie = (m) => (m === 'get_identity' ? { nonsense: 1 } : undefined);
+    expect((await runEarlyCheck(t.input)).kind).toBe('none');
+    expect(t.s.calls.filter((c) => c.startsWith('get_identity')).length).toBe(1);
   });
 
   it('a member: the root path, confirmed on both providers; the pin decides `pinNamesRoot`', async () => {
@@ -227,25 +259,38 @@ function handTimers() {
 }
 
 describe('the early check’s time limits', { retry: 0 }, () => {
-  it('a lookup past EARLY_LOOKUP_TIMEOUT_MS: no result; its signal aborts; its late answer is dropped and zeroed', async () => {
+  it('step 0: the limits are no display deadline: 15 s each (they were 1 s and 2.5 s)', () => {
+    expect(EARLY_LOOKUP_TIMEOUT_MS).toBe(15_000);
+    expect(EARLY_CHECK_TIMEOUT_MS).toBe(15_000);
+  });
+
+  it('step 0: a lookup slower than the old 1 s limit is waited for and used (no timer fired)', async () => {
     const h = handTimers();
-    let signal: AbortSignal | null = null;
+    let answer!: (a: EarlyLookupAnswer) => void;
+    const t = setup();
+    t.world.record(pathOf(ME));
+    let done = false;
+    const run = runEarlyCheck({ ...t.input, timers: h.timers, lookup: () => new Promise((r) => (answer = r)) });
+    void run.then(() => (done = true));
+    // Long past any old limit in real time; only the 15 s timers are pending, and none fires.
+    await new Promise((r) => setTimeout(r, 1_200));
+    expect(done).toBe(false);
+    expect([...h.pending.values()].every((p) => p.ms === EARLY_CHECK_TIMEOUT_MS || p.ms === EARLY_LOOKUP_TIMEOUT_MS)).toBe(true);
+    answer(lookupAnswer(pathOf(ME)));
+    expect((await run).kind).toBe('found');
+  });
+
+  it('a lookup that never answers: no result at EARLY_LOOKUP_TIMEOUT_MS; a late answer is dropped and zeroed', async () => {
+    const h = handTimers();
     let answer!: (a: EarlyLookupAnswer) => void;
     const late = lookupAnswer(pathOf(ME));
     const t = setup();
     t.world.record(pathOf(ME));
-    const run = runEarlyCheck({
-      ...t.input,
-      timers: h.timers,
-      lookup: (s) => {
-        signal = s;
-        return new Promise((r) => (answer = r));
-      },
-    });
+    const run = runEarlyCheck({ ...t.input, timers: h.timers, lookup: () => new Promise((r) => (answer = r)) });
     await new Promise((r) => setTimeout(r, 5));
     h.fire(EARLY_LOOKUP_TIMEOUT_MS);
-    expect(await run).toEqual({ kind: 'none', why: 'lookup_failed' });
-    expect(signal!.aborted).toBe(true);
+    // The check's outer bound is the same 15 s: either ends it, with no result.
+    expect((await run).kind).toBe('none');
     answer(late);
     await new Promise((r) => setTimeout(r, 5));
     for (const e of late.known ? late.entries : []) expect(e.salt.every((b) => b === 0)).toBe(true);
@@ -365,6 +410,28 @@ describe('the "unverified record" report (the alerts piece)', { retry: 0 }, () =
 });
 
 describe('sharedViews', { retry: 0 }, () => {
+  it('step 0: a failure is forgotten once settled (a later ask reads again); `retryOnce` makes one more request, no more', async () => {
+    let n = 0;
+    let fail = 1;
+    const read: ViewRead = async () => {
+      n += 1;
+      if (fail-- > 0) throw new Error('x');
+      return n;
+    };
+    const v = sharedViews({ primary: read, second: read });
+    await expect(v.primary('get_identity', { a: 1 })).rejects.toThrow('x');
+    expect(await v.primary('get_identity', { a: 1 })).toBe(2);
+    expect(await v.primary('get_identity', { a: 1 })).toBe(2);
+    let m = 0;
+    const flaky: ViewRead = async () => {
+      m += 1;
+      throw new Error('down');
+    };
+    const r = retryOnce(sharedViews({ primary: flaky, second: flaky }));
+    await expect(r.primary('get_identity', {})).rejects.toThrow('down');
+    expect(m).toBe(2);
+  });
+
   it('one request per provider, method and arguments; a failure is shared, never unhandled', async () => {
     let n = 0;
     const read: ViewRead = async (m) => {

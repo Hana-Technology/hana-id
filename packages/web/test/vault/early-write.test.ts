@@ -30,7 +30,7 @@ function session(o: Partial<EarlyWriteSession> = {}): EarlyWriteSession {
   };
 }
 
-function writer(o: { plan?: { path: string; skip: readonly FingerprintChain[] }; s?: Partial<EarlyWriteSession>; live?: () => boolean; write?: (b: Record<string, unknown>) => Promise<Record<string, unknown>>; withdraw?: (b: Record<string, unknown>) => Promise<Record<string, unknown>> } = {}) {
+function writer(o: { plan?: { path: string; skip: readonly FingerprintChain[] }; s?: Partial<EarlyWriteSession>; live?: () => boolean; write?: (b: Record<string, unknown>) => Promise<Record<string, unknown>>; withdraw?: (b: Record<string, unknown>) => Promise<Record<string, unknown>>; writing?: (chains: readonly FingerprintChain[]) => void } = {}) {
   const calls: { route: string; body: Record<string, unknown> }[] = [];
   const works: Promise<unknown>[] = [];
   const w = new EarlyWriter(o.plan ?? { path: PATH, skip: [] }, session(o.s), {
@@ -46,6 +46,7 @@ function writer(o: { plan?: { path: string; skip: readonly FingerprintChain[] };
     },
     live: o.live ?? (() => true),
     track: (p) => void works.push(p),
+    ...(o.writing ? { writing: o.writing } : {}),
   });
   const idle = async () => {
     for (;;) {
@@ -265,6 +266,32 @@ describe('one sign-in’s write (EarlyWriter)', { retry: 0 }, () => {
     rejecting.w.signedIn();
     await rejecting.idle();
     expect(rejecting.calls).toHaveLength(1);
+  });
+
+  it('step 0: tells its sign-in which chains it writes before sending (so that sign-in never confirms them); a hook that throws changes nothing', async () => {
+    const told: { chains: FingerprintChain[]; sentBefore: number }[] = [];
+    const t = writer({ plan: { path: PATH, skip: ['stellar'] }, writing: (chains) => void told.push({ chains: [...chains], sentBefore: t.calls.length }) });
+    t.w.recordAnswered(allPending());
+    t.w.signedIn();
+    await t.idle();
+    expect(told).toEqual([{ chains: ['evm', 'near'], sentBefore: 0 }]);
+    expect(t.calls.map((c) => c.route)).toEqual(['write']);
+    // Nothing to write (only a withdrawal): nothing told.
+    const quiet: FingerprintChain[][] = [];
+    const q = writer({ writing: (c) => void quiet.push([...c]) });
+    q.w.recordAnswered(answerOf([{ chain: 'evm', address: OTHER.evm, state: 'on_chain' }]));
+    q.w.signedIn();
+    await q.idle();
+    expect(quiet).toEqual([]);
+    const throwing = writer({
+      writing: () => {
+        throw new Error('hook');
+      },
+    });
+    throwing.w.recordAnswered(allPending());
+    throwing.w.signedIn();
+    await throwing.idle();
+    expect(throwing.calls.map((c) => c.route)).toEqual(['write']);
   });
 
   it('never a confirm: the writer has no such call', () => {

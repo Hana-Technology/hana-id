@@ -28909,7 +28909,10 @@ From `next` @ `9abc0486`; not merged, not deployed.
   for a stop are built**, the scope's "a staff command that clears a stop": `passkey:stop:list`, `passkey:stop:set
   --app <app> [--yes]` and `passkey:stop:clear --app <app> [--yes]` in the admin CLI (`scripts/lib/admin-passkey.ts`,
   `scripts/test/admin-passkey.test.ts`; `operations.md` "Passkey brakes"; the playbook `passkey-verifier-mismatch`
-  steps 3 and 4 name them). They run the three statements `operations.md` gave, and no other write. The build's
+  steps 3 and 4 name them). They do what the three statements `operations.md` gave did, and no other write; the
+  hand statements are the unguarded equivalents, not the same text (the commands' clear is a guarded `DELETE`, both
+  writes end in `RETURNING`, and `stopped_at` is the operator's clock where the hand statement used the
+  database's). The build's
   choices, each the conservative one: the app is looked up first and a deleted app refused; a write is a dry run
   until `--yes`; a person's stop already in force is not written again (its first time stays); `set` puts a
   person's stop in place of an automatic one, live or ended (the reverse of the API's rule, which never lets an
@@ -28920,6 +28923,14 @@ From `next` @ `9abc0486`; not merged, not deployed.
   shows, in words that would be new) with a `--reason`. They write none today, as the hand-typed statement wrote
   none; recommended: yes, before the switch goes on in an env partners use (`passkey-spec.md` "Before the switch
   goes on" line 4). What is still left of piece 5, and what each item waits for, is in the spec's build plan.
+  *After the review of PR 291 (2026-12-09, at `6fd047dd`: ready to merge, three lows, all taken):* `clear` accepts
+  an app deleted since its stop was written (deletion is soft, the row stays; `set` still refuses, `list` marks the
+  row "(deleted app)" and does not count it in force); against the local database each command says the deployed
+  API is not affected and to run again with `--remote`, in place of "from the next request"; the wording above
+  about the three statements. Checked the same day through the real CLI on a local D1 (never `--remote`): wrangler
+  returns the `RETURNING` rows of the insert and of the delete, so set, list and clear work as the tests say. The
+  `app_changes` row with a required `--reason` stays **open**: builder, reviewer and coordinator recommend it; it
+  waits for the Tech Lead's word on what the partner reads, and is not built.
 - Address impact: **none.** The identity rule, the challenge forms and the proof's bytes are the core module's,
   unchanged (the vectors file's hash is as it was); nothing here derives a path or a key.
 

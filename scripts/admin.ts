@@ -499,7 +499,7 @@ async function main(): Promise<void> {
     case 'passkey:stop:list':
     case 'passkey:stop:set':
     case 'passkey:stop:clear': {
-      const deps: PasskeyStopDeps = { d1: (statement) => d1Execute(m, statement, { remote }), now: () => Date.now(), log: (line) => console.log(line) };
+      const deps: PasskeyStopDeps = { d1: (statement) => d1Execute(m, statement, { remote }), now: () => Date.now(), log: (line) => console.log(line), remote };
       if (command === 'passkey:stop:list') passkeyStopList(where, deps);
       else if (command === 'passkey:stop:set') passkeyStopSet(args, where, deps);
       else passkeyStopClear(args, where, deps);

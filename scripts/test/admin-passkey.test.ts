@@ -9,6 +9,7 @@ import { repoRoot } from '@hana-id/env';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   CLEAR_REACH,
+  LOCAL_ONLY,
   NO_STOPS_TABLE,
   type PasskeyStopDeps,
   STOP_CHANGED,
@@ -62,6 +63,8 @@ function harness(db: DatabaseSync): H {
     },
     now: () => state.now,
     log: (line) => state.out.push(line),
+    // The deployed database, unless a test says local.
+    remote: true,
   };
   return state;
 }
@@ -248,12 +251,23 @@ describe('passkey:stop:clear', () => {
     expect(clearStopSql({ app_id: 'a', stopped_at: 5, mismatches: 5, expires_at: 9 })).toBe("DELETE FROM passkey_relay_stops WHERE app_id = 'a' AND stopped_at = 5 AND expires_at = 9 RETURNING app_id");
   });
 
-  it('refuses an app that does not exist or is deleted', () => {
+  it('refuses an app that does not exist', () => {
     passkeyStopSet(args(['--app', 'app_a', '--yes']), WHERE, h.deps);
     expect(() => passkeyStopClear(args(['--app', 'app_zzz', '--yes']), WHERE, h.deps)).toThrow('No app app_zzz');
-    h.db.exec("UPDATE apps SET deleted_at = 1 WHERE id = 'app_a'");
-    expect(() => passkeyStopClear(args(['--app', 'app_a', '--yes']), WHERE, h.deps)).toThrow('App app_a is deleted');
     expect(rows()).toHaveLength(1);
+  });
+
+  // An app is deleted softly (its row stays, and with it its stop): a stop written before the deletion must still be
+  // clearable, or it would sit in the list for good.
+  it('clears the stop of an app deleted since, which set still refuses', () => {
+    passkeyStopSet(args(['--app', 'app_a', '--yes']), WHERE, h.deps);
+    h.db.exec("UPDATE apps SET deleted_at = 1 WHERE id = 'app_a'");
+    h.out.length = 0;
+    expect(() => passkeyStopSet(args(['--app', 'app_a', '--yes']), WHERE, h.deps)).toThrow('App app_a is deleted');
+    expect(passkeyStopClear(args(['--app', 'app_a']), WHERE, h.deps)).toBe(false);
+    expect(h.out[0]).toBe('Dry run: app_a "Alpha" (deleted app) (local D1 test): passkey sign-in stopped by a person since 2026-12-09T12:00:00.000Z, until it is cleared → not stopped');
+    expect(passkeyStopClear(args(['--app', 'app_a', '--yes']), WHERE, h.deps)).toBe(true);
+    expect(rows()).toEqual([]);
   });
 });
 
@@ -285,6 +299,19 @@ describe('passkey:stop:list', () => {
     expect(h.out[0]).toBe('app_b "Beta": stopped automatically since 2026-12-09T11:59:00.000Z (5 refused proofs), lifts by itself at 2026-12-09T12:59:00.000Z');
   });
 
+  it('marks the stop of a deleted app, does not count it as in force, and says how to clear it', () => {
+    passkeyStopSet(args(['--app', 'app_a', '--yes']), WHERE, h.deps);
+    passkeyStopSet(args(['--app', 'app_b', '--yes']), WHERE, h.deps);
+    h.db.exec("UPDATE apps SET deleted_at = 1 WHERE id = 'app_a'");
+    h.out.length = 0;
+    expect(passkeyStopList(WHERE, h.deps).map((r) => r.app_id)).toEqual(['app_b']);
+    expect(h.out).toEqual([
+      'app_a "Alpha" (deleted app): stopped by a person since 2026-12-09T12:00:00.000Z, until it is cleared',
+      'app_b "Beta": stopped by a person since 2026-12-09T12:00:00.000Z, until it is cleared',
+      '1 in force of 2, 1 of a deleted app (left over: clear with passkey:stop:clear) (local D1 test). Read only: nothing was changed.',
+    ]);
+  });
+
   it('prints an app’s name safely', () => {
     h.db.prepare('UPDATE apps SET name = ? WHERE id = ?').run('Al\u202Epha', 'app_a');
     passkeyStopSet(args(['--app', 'app_a', '--yes']), WHERE, h.deps);
@@ -305,6 +332,54 @@ describe('passkey:stop:list', () => {
 
   it('describes one refused proof in the singular', () => {
     expect(describeStop({ app_id: 'a', stopped_at: NOW, mismatches: 1, expires_at: NOW + HOUR }, NOW)).toContain('(1 refused proof)');
+  });
+});
+
+describe('against the local database (no --remote)', () => {
+  // The deployed API never reads a developer's local D1: a stop written there stops nothing, and the output must not
+  // say "from the next request every passkey sign-in answers 503".
+  beforeEach(() => {
+    h.deps.remote = false;
+  });
+
+  it('set says that nothing deployed is affected, in the dry run and after the write, and never the 503 sentence', () => {
+    passkeyStopSet(args(['--app', 'app_a']), WHERE, h.deps);
+    expect(h.out[2]).toBe(LOCAL_ONLY);
+    h.out.length = 0;
+    expect(passkeyStopSet(args(['--app', 'app_a', '--yes']), WHERE, h.deps)).toBe(true);
+    expect(h.out).toEqual(['2026-12-09T12:00:00.000Z app_a "Alpha" (local D1 test): passkey sign-in not stopped → stopped by a person, until it is cleared', LOCAL_ONLY]);
+    expect(out()).not.toContain('From the next request');
+    expect(LOCAL_ONLY).toContain('the deployed API is not affected');
+    expect(LOCAL_ONLY).toContain('--remote');
+  });
+
+  it('clear says the same', () => {
+    passkeyStopSet(args(['--app', 'app_a', '--yes']), WHERE, h.deps);
+    h.out.length = 0;
+    passkeyStopClear(args(['--app', 'app_a']), WHERE, h.deps);
+    expect(h.out[2]).toBe(LOCAL_ONLY);
+    h.out.length = 0;
+    expect(passkeyStopClear(args(['--app', 'app_a', '--yes']), WHERE, h.deps)).toBe(true);
+    expect(h.out[1]).toBe(LOCAL_ONLY);
+    expect(out()).not.toContain('From the next request');
+  });
+
+  it('list says which database it read', () => {
+    passkeyStopList(WHERE, h.deps);
+    passkeyStopSet(args(['--app', 'app_a', '--yes']), WHERE, h.deps);
+    h.out.length = 0;
+    passkeyStopList(WHERE, h.deps);
+    expect(h.out[h.out.length - 1]).toBe('This is the LOCAL database: the deployed one is read with --remote.');
+  });
+
+  it('against the deployed database none of the local sentences is printed', () => {
+    h.deps.remote = true;
+    passkeyStopSet(args(['--app', 'app_a']), WHERE, h.deps);
+    passkeyStopSet(args(['--app', 'app_a', '--yes']), WHERE, h.deps);
+    passkeyStopList(WHERE, h.deps);
+    passkeyStopClear(args(['--app', 'app_a']), WHERE, h.deps);
+    passkeyStopClear(args(['--app', 'app_a', '--yes']), WHERE, h.deps);
+    expect(out()).not.toContain('LOCAL');
   });
 });
 

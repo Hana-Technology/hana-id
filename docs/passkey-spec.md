@@ -1494,7 +1494,8 @@ brakes".)*
    **Built 2026-12-09** (piece 5's second part): `passkey:stop:list`, `passkey:stop:set --app <app> [--yes]` and
    `passkey:stop:clear --app <app> [--yes]` in the admin CLI (`operations.md` "Passkey brakes"). They do what the
    three statements did, with the app looked up first, a dry run until `--yes`, and a clear that deletes only the
-   row it showed. **Open, for the Tech Lead:** the commands write no row in `app_changes`, the ledger the partner's
+   row it showed (also the stop of an app deleted since; against the local database they say nothing deployed is
+   affected). **Open, for the Tech Lead:** the commands write no row in `app_changes`, the ledger the partner's
    console shows as the app's history, and so ask for no reason. The other staff writes to an app leave one
    (`app:suspend`, the settings). A row there is something the partner reads, in words that would be new, and this
    spec does not say whether a partner should see a staff stop in its history or only be told by hand (the

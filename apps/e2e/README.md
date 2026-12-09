@@ -516,7 +516,10 @@ It checks: a first sign-in shows words only and stores one `own|…` entry with 
 in it; the second shows the three shortened lines with "Still loading" while `login()` is still pending, then the
 key's own, with nothing of it in any event the page got and the marks `hana-early:saved-read`, `:saved-lines` and
 `:card-lines` in order; another browser profile and another Google account see nothing of it; a sign-out and the
-API's "revoked" (`/__e2e/apps/<pk>/revoke`, then a reload) forget it; an entry made older than 90 days or garbled
+API's "revoked" (`/__e2e/apps/<pk>/revoke`, then a reload) forget it; a session that ran out unseen (its record's
+`expiresAtMs` set into the past in the frame, the record left in place, then a reload) asks the real API once with
+the vault's signed question: revoked meanwhile forgets the copy (`410 share_revoked`), not revoked keeps it (`409
+bad_counter`), nothing is unlocked and no share's counter moves; an entry made older than 90 days or garbled
 shows nothing and is replaced; a sixth account pushes out the first; an entry planted from inside the frame (sealed
 in the test with the vault's own `sealSavedCopy`) is shown shortened and not selectable until the key replaces it
 (Journear's lookup made unreachable for that page with a route, set before the sign-in), or comes down as soon as

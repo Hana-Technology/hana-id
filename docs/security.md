@@ -4317,7 +4317,8 @@ and the sign-in is exactly today's. A sign-out never fails because the delete di
 the housekeeping), `early-saved.test.ts` (the early part and the display, hook by hook), `early-saved-copy.test.ts` (the
 whole vault: written only after `done`, shown only to the same identity, never to the page, what forgets and what
 keeps (a session that ran out asking once whether its device was signed out: revoked forgets; expired, unknown, live
-and no answer keep; a missed sign-out in another tab), the sweep at a page load, wrong and planted entries, storage
+and no answer keep; a missed sign-out in another tab, with the margin before the session's own end), the sweep at a
+page load, wrong and planted entries, storage
 failing, released SDKs), `apps/api/test/vault.test.ts` (the answers that question relies on, and that it changes
 nothing) and `apps/e2e/tests/instant-signin-saved-copy.spec.ts`
 (the real vault and Worker, in Chromium). All never retried.

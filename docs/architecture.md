@@ -2879,7 +2879,11 @@ notice (D961) are asked in the window as before.
 **The wait's timer on a busy page (D990, 2026-12-09).** A timer can fire late when the page is busy, with the
 banners' answer already waiting behind it in the same queue. When the 1.5 s timer fires more than 100 ms late
 (`LEAVE_TIMER_LATE_MS`, measured on the vault's monotonic clock) the sign-in yields one more task before settling
-the slot, so an answer already there wins and the window leaves. If none is there the slot is settled with
+the slot, so an answer already there wins and the window leaves. The extra task is a `MessageChannel` message, not a
+timer (`yieldTask`): a page in the background holds even a 0 ms timer for a second or more, a message is not held. So
+the added delay is one task (well under a millisecond on an idle page, as long as the page's queued work otherwise);
+the 1.5 s timer itself is still a timer, and on a background page the browser may fire it up to a second late, which
+is exactly the case this handles. If none is there the slot is settled with
 `early_discard` as before, and the mark `hana-early:leave-timed-out` (`LEAVE_TIMED_OUT_MARK`) is set, so how often
 the window stays for this reason can be counted (`operations.md` "Measuring the gain"). The window still never
 leaves without the banners' answer, and the saved copy is never evidence for leaving.
@@ -2980,9 +2984,13 @@ The copy never becomes an `EarlyResult`: `windowAddresses`, `sendableAddresses`,
 (`SAVED_COPY_FORGET_ON_SIGN_OUT`) by:
 
 - `Vault.logout()`, before it answers, and another tab's `logout` broadcast;
-- a tab that finds its stay-signed-in record gone before the session's own end (`checkRecordKept`: a sign-out in
-  another tab whose broadcast it missed), in case that tab's own forgetting failed. Not when a newer sign-in's
-  record took its place;
+- a tab that finds its stay-signed-in record gone more than a minute before the session's own end
+  (`checkRecordKept`, `RECORD_GONE_EXPIRY_MARGIN_MS`), having missed the broadcast that said why. This is broader
+  than a sign-out: the record also goes when another tab's unlock was refused by the API for an idle expiry, an
+  unknown share or a wrong counter (`unlock`), and this tab cannot tell which it was. It forgets in every one of
+  them; the cost where it was not a sign-out is one sign-in without saved lines. Not when a newer sign-in's record
+  took its place, and not within a minute of the session's own end or after it (another tab's expiry timer deleted
+  the record: tabs' clocks and timers differ a little, and a plain expiry keeps the copies);
 - an API refusal of a signed request that says `share_revoked` (`shareRevoked`: an unlock, a touch, an identity
   token). This is exact: the API answers it only when the share's row has a revoke time (this device's or Passport
   Home's sign-out, "sign out everywhere", the app no longer keeping logins, its site removed). `share_expired` and

@@ -19,7 +19,7 @@ import { EARLY_MARKS } from '../../src/vault/early-signin.ts';
 import { DERIVATION_VERSION, type RecordV1, type SavedLinesRecord, openRecordStore, recordKey, rootPinKey, savedLinesKey, savedLinesPrefix } from '../../src/vault/record.ts';
 import { SAVED_COPY_MAX_AGE_MS, SAVED_COPY_MAX_IDENTITIES, type SavedCopyBinding, openSavedCopy, parseSavedLines, sealSavedCopy } from '../../src/vault/saved-lines.ts';
 import { CARD_TEXT } from '../../src/vault/signin-card.ts';
-import { SIGNED_OUT_ASK_COUNTER } from '../../src/vault/vault.ts';
+import { RECORD_GONE_EXPIRY_MARGIN_MS, SIGNED_OUT_ASK_COUNTER } from '../../src/vault/vault.ts';
 import { APP_ID, Browser, EMAIL_ENV, type EmailIssuer, type Google, HOUR, type LoginRun, PARTNER, RPC_FALLBACK, SCOPE, SUB, type Tab, type TabOptions, apiError, emailIssuer, enableEmail, google, makeConfig, mpcAnswer, persisted, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
 
 let g: Google;
@@ -1060,20 +1060,34 @@ describe('never retried (D992): a sign-out in another tab that this tab never he
     expect(await savedKeys(b, MINE)).toEqual([keyOf(G), keyOf(G2)].sort());
   });
 
-  it('the record went because the session’s own time was up (another tab’s timer): an expiry keeps the copies', async () => {
-    const { b } = world();
-    const a = await deafTab(b);
-    await signIn(a);
-    // This tab was frozen: its clock is past the end but none of its timers has run; another tab deleted the record.
-    b.timers.now += 13 * HOUR;
-    await (await store(b)).delete(recordKey(ENV2.signer, APP_ID, SCOPE, 0));
-    a.t.setVisibility('hidden');
-    a.t.setVisibility('visible');
-    await a.t.waitUntil(() => a.t.events.some((e) => e.event === 'sessionExpired' || e.event === 'disconnect'), 'the session ended');
-    await idle(a);
-    await sleepReal(30);
-    expect(await savedKeys(b, MINE)).toEqual([keyOf(G)]);
-  });
+  // The record is gone at (or just before) this session's own end: another tab's expiry timer deleted it. A plain
+  // expiry keeps the copies. The check is reached by a request that runs it before anything looks at the session's
+  // time (`hana_identityToken`), with this tab's own timers not yet run (the device clock is set, not advanced): the
+  // tab ends by this check (`disconnect`), never by its own expiry (`sessionExpired`).
+  for (const [what, offsetMs, forgets] of [
+    ['just past the end', 1, false],
+    ['at the end', 0, false],
+    ['half a minute before the end (a tab slightly behind the one that expired)', -30_000, false],
+    [`${RECORD_GONE_EXPIRY_MARGIN_MS / 1000 - 1} s before the end`, -(RECORD_GONE_EXPIRY_MARGIN_MS - 1_000), false],
+    [`${RECORD_GONE_EXPIRY_MARGIN_MS / 1000 + 1} s before the end: taken for a missed sign-out`, -(RECORD_GONE_EXPIRY_MARGIN_MS + 1_000), true],
+  ] as const) {
+    it(`the record gone ${what}: the tab ends by this check and the copies are ${forgets ? 'forgotten' : 'kept'}`, async () => {
+      expect(RECORD_GONE_EXPIRY_MARGIN_MS).toBe(60_000);
+      const { b } = world();
+      const a = await deafTab(b);
+      await signIn(a);
+      const { expiresAtMs } = (await a.t.request('hana_status')).result as { expiresAtMs: number };
+      // The device clock only: none of this tab's timers runs (it was frozen), so its own expiry has not happened.
+      b.timers.now += expiresAtMs + offsetMs - b.timers.now;
+      await (await store(b)).delete(recordKey(ENV2.signer, APP_ID, SCOPE, 0));
+      await a.t.request('hana_identityToken', {});
+      await a.t.waitUntil(() => a.t.events.some((e) => e.event === 'disconnect'), 'the session ended by the check');
+      expect(a.t.events.some((e) => e.event === 'sessionExpired')).toBe(false);
+      await idle(a);
+      await sleepReal(30);
+      expect(await savedKeys(b, MINE)).toEqual(forgets ? [] : [keyOf(G)]);
+    });
+  }
 });
 
 describe('never retried (D992): the 90 days are a deletion limit, kept whenever the vault runs on the site', { retry: 0 }, () => {

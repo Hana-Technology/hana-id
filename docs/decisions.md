@@ -32033,7 +32033,10 @@ From `next` @ `2833caf6`; docs only, not merged.
   ends that session as signed out anyway, and a running session's row has not been pruned.
   (b) *90 days is now a deletion limit:* a background sweep whenever the vault opens its store, switch on or off.
   (c) The clear part of an entry must have exactly its six fields. (d) A tab that finds its record gone before the
-  session's end (a missed sign-out) forgets too. (e) Docs corrected: the date binding only stops someone without
+  session's end (a missed sign-out) forgets too. After the re-check: "before" means more than a minute before
+  (`RECORD_GONE_EXPIRY_MARGIN_MS`: a tab slightly behind the one whose expiry timer deleted the record must not
+  forget on a plain expiry), and the rule is known to be broader than a sign-out (another tab's refused unlock also
+  drops the record: idle expiry, unknown share, wrong counter); the cost there is one sign-in without saved lines. (e) Docs corrected: the date binding only stops someone without
   the `sub`; the privacy cost above; what "revoked" means on each path; Safari and other browsers' storage survival
   is not measured (worst case: no copy); the measuring recipe keeps `early|` marks. (f) The reviewer's advice, kept:
   forget at a sign-out stays for now; after the deploy, count how many full sign-ins follow a sign-out
@@ -32042,7 +32045,14 @@ From `next` @ `2833caf6`; docs only, not merged.
   below): when the 1.5 s timer fires more than 100 ms late (`LEAVE_TIMER_LATE_MS`) the sign-in yields one more task
   before settling, so an answer already queued wins; a wait that really ran out sets the mark
   `hana-early:leave-timed-out`, to count on sandbox-dev how often the window stays. The window still never leaves
-  without the banners' answer; the saved copy is never evidence for leaving.
+  without the banners' answer; the saved copy is never evidence for leaving. After the re-check the extra task is
+  a `MessageChannel` message, not a 0 ms timer (a background page holds a timer for a second or more).
+  (h) *Re-check, same day (five lows):* an end-to-end case joins the real vault's signed question to the real API
+  handler (revoked forgets, not revoked keeps, no counter moves); the expiry margin in (d); `docs/api.md` says where
+  "changes nothing" and "signed" hold only with a condition (a share whose site was removed from the app is marked
+  revoked by any share action before the signature check; the vault's own question cannot reach that, the gate
+  refuses the site first); an entry's byte fields must each be their whole buffer; the message instead of the
+  timer in (g).
 - **Where the build differs from the design, and why:** (1) the path is kept as a salted hash, not sealed text: the
   vault only ever asks "is it the same path", and a path names a `sub`; (2) no separate index entry: the store's own
   key listing under the app's prefix is the index (`RecordStore.list`); (3) one added rule, "a wallet read as never

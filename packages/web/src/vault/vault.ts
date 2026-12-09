@@ -648,6 +648,11 @@ export const STATUS_IDLE_READ_MS = 5 * 60_000;
  */
 export const STATUS_READ_TIMEOUT_MS = 15_000;
 /**
+ * D992: a tab that finds its stay-signed-in record gone this close to the session's own end takes it for another
+ * tab's expiry (which keeps the saved copies), not a missed sign-out (which forgets them): `checkRecordKept`.
+ */
+export const RECORD_GONE_EXPIRY_MARGIN_MS = 60_000;
+/**
  * D992: the counter of the vault's "was this device signed out?" question (`forgetIfSignedOut`). A share's counter
  * starts at 0 and moves by one per use, and a request takes effect only with the counter one above the share's, so a
  * request with this one never does: the API only names the share's state in its refusal.
@@ -3531,12 +3536,16 @@ export class Vault {
     // Only if this tab is still on that session (no sign-in of its own finished while the record was read).
     if (s ? this.session !== s : this.dormant !== d) return;
     const reason: DisconnectReason | undefined = gone ? undefined : 'signed_out';
-    // D992 (decision 4): a record that is gone before its time is a sign-out in another tab whose broadcast this tab
-    // missed: the saved copies are forgotten here too, in case that tab's own forgetting failed. Not when another
-    // session's record replaced it (that sign-out forgot them already, and the copy there now is the newer sign-in's),
-    // and not once this session's own time is up (another tab's timer deleted the record: an expiry keeps them).
+    // D992 (decision 4): a record that is gone before its time is taken as a sign-out in another tab whose broadcast
+    // this tab missed, and the saved copies are forgotten here too, in case that tab's own forgetting failed. This is
+    // broader than a sign-out: another tab's unlock also drops the record when the API refuses it for an idle expiry,
+    // an unknown share or a wrong counter (`unlock`), and this tab cannot tell which it was. The cost of forgetting
+    // then is one sign-in without saved lines. Not when another session's record replaced it (that sign-out forgot
+    // them already, and the copy there now is the newer sign-in's), and not at the session's own end: within
+    // RECORD_GONE_EXPIRY_MARGIN_MS of it another tab's expiry timer has deleted the record (tabs' clocks and timers
+    // differ a little), and a plain expiry keeps the copies.
     const expiresAtMs = s ? s.expiresAtMs : d!.expiresAtMs;
-    if (gone && this.clock.now() < expiresAtMs && SAVED_COPY_FORGET_ON_SIGN_OUT) void this.forgetSavedCopies();
+    if (gone && this.clock.now() < expiresAtMs - RECORD_GONE_EXPIRY_MARGIN_MS && SAVED_COPY_FORGET_ON_SIGN_OUT) void this.forgetSavedCopies();
     void this.startLogoutRevoke({ keyPair: mine.keyPair, share: { shareId: mine.shareId, counter: mine.counter } }).catch(() => undefined);
     if (s) this.endSession(true, reason ? { reason } : {});
     else this.dropDormant(true, reason);

@@ -945,10 +945,21 @@ share_revoked` (the row has a revoke time), `410 share_expired` (past its idle o
 with `expected`. The vault relies on this for one question (D992, `packages/web/src/vault/vault.ts` `forgetIfSignedOut`):
 before it discards the record of a session that ran out, it sends `/v1/vault/revoke` signed by the session key with
 `counter` = 9007199254740991 (the largest safe integer; a share's counter starts at 0 and moves by one, and an action
-takes effect only at the share's counter + 1, so this one never does). The request changes nothing in any state, and the
-vault forgets this browser's saved copies only on `410 share_revoked`. Pinned by a test (`test/vault.test.ts`, "a signed
-revoke with a counter the share can never be at"). The signature is checked before any state but "no row" is named: a
-request not signed by the share's own session key gets `401 invalid_signature` for a share that exists. After the row is
+takes effect only at the share's counter + 1, so this one never does). The vault forgets this browser's saved copies
+only on `410 share_revoked`. Pinned by a test (`test/vault.test.ts`, "a signed revoke with a counter the share can
+never be at") and, with the real vault signing it, by `apps/e2e/tests/instant-signin-saved-copy.spec.ts` ("a session
+that ran out unseen").
+
+Two things are exact only with a condition. **"It changes nothing"** holds for the counter and for every share whose
+recorded site (`partner_origin`) is still allowed for the app. For a share whose site has since been removed from the
+app, **any** share action (this one included) marks the share revoked and answers `410 share_revoked` (`shareAction`,
+the "removing an origin kills its shares" rule), and it does so **before** the signature is checked, so that answer
+needs no session key. The vault's own question cannot reach that case: it is sent with the record's own site as
+`x-hana-parent-origin`, and the vault gate refuses a site the app no longer allows (`403 origin_not_allowed`, no
+answer to the vault, the copies stay). **"Signed"**: otherwise the order is "no row" (`404 unknown_share`), then that
+site rule, then the signature (`401 invalid_signature` for a share that exists and a key that is not its own), and
+only then the share's state. So without the share's session key a caller learns at most that a share id exists in
+this app, or that its site was removed; never whether it was signed out. After the row is
 pruned the answer is `unknown_share` whatever happened to the share (a record of revoked shares kept for 90 days is
 decided and comes as its own change, D992).
 

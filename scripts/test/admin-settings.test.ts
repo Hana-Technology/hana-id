@@ -3,14 +3,13 @@
 // migrations' CHECKs and triggers. Raw signing and new policies are staff proposals, announced here with
 // app:changes:announce (on sandbox-dev without its dashboard blocks: an env with no admin Worker). `--identity-email`
 // (D411) against migration 0014's column, and against a database still at 0013 (no column: shown so, a write refused).
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { policyId } from '@hana-id/core/policy';
 import { SHARED_WALLET_NO_AUTO_APPROVE } from '@hana-id/console-core';
 import { loadEnv } from '@hana-id/env';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { type AppCmdDeps, appChangesAnnounce } from '../lib/admin-apps.ts';
 import { openChangesSql, type ChangeRow, writeCommand } from '../lib/admin-sql.ts';
 import {
@@ -50,6 +49,7 @@ import {
 } from '../lib/admin-settings.ts';
 import { parseCli } from '../lib/cli.ts';
 import { d1Of, newHotDb, seedHotApp, testIds } from './hot-db.ts';
+import { testTempDir } from './temp.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -865,7 +865,7 @@ describe('app:settings writes only over the row it read', () => {
 
 describe('app:settings --auto-approve path', () => {
   it('a relative path is resolved against the directory the command was run from (INIT_CWD), and logged', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'hana-settings-cwd-'));
+    const dir = testTempDir('hana-settings-cwd-');
     try {
       writeFileSync(join(dir, 'policy.json'), JSON.stringify(policy()));
       expect(invocationDir({ INIT_CWD: dir }, '/elsewhere')).toBe(dir);
@@ -968,10 +968,10 @@ describe('app:settings output and arguments', () => {
 });
 
 describe('readPolicyFile', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'hana-settings-'));
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
   it('reads a policy file, and refuses a missing file, a directory and an oversized file', async () => {
+    // In the file's own temp directory (temp.ts), made by the test: one made while the file is collected was left
+    // behind when this test was filtered out.
+    const dir = testTempDir('hana-settings-');
     const p = join(dir, 'p.json');
     writeFileSync(p, '{"v":1}');
     expect(readPolicyFile(p)).toBe('{"v":1}');

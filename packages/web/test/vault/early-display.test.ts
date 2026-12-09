@@ -8,7 +8,7 @@ import type { RelayPayload } from '@hana-id/core';
 import { FINGERPRINT_CHAINS, type FingerprintChain, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { EARLY_MARKS, type EarlyOutcome, type EarlyResult } from '../../src/vault/early-signin.ts';
-import { EARLY_REVOKE_RETRY_MS, EARLY_REVOKE_WAIT_MS, LOGIN_PENDING_MS } from '../../src/vault/login.ts';
+import { EARLY_REVOKE_RETRY_MS, EARLY_REVOKE_WAIT_MS, LOGIN_PENDING_MS, type PopupWatch } from '../../src/vault/login.ts';
 import { EARLY_HOLE_WAIT_MS } from '../../src/vault/early-addresses.ts';
 import { CARD_TEXT } from '../../src/vault/signin-card.ts';
 import { Browser, EMAIL_ENV, type ApiCall, apiError, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, SUB, type Tab, emailIssuer, enableEmail, google, isRelayCall, mpcAnswer, persisted, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
@@ -100,7 +100,7 @@ interface Run {
  * one: /v1/login is held until the early check has ended (its `checked` mark) and a moment more, as a real derivation's
  * seconds would; with the check off nothing is held.
  */
-async function tab(b: Browser, o: { sdk?: string; ask?: boolean } = {}): Promise<Run> {
+async function tab(b: Browser, o: { sdk?: string; ask?: boolean; popupWatch?: Partial<PopupWatch> } = {}): Promise<Run> {
   const results: EarlyResult[] = [];
   const outcomes: EarlyOutcome[] = [];
   let checked!: () => void;
@@ -118,6 +118,7 @@ async function tab(b: Browser, o: { sdk?: string; ask?: boolean } = {}): Promise
     env: ENV2,
     sdk: o.sdk ?? SDK,
     options: {
+      ...(o.popupWatch ? { popupWatch: o.popupWatch } : {}),
       earlyObserver: { onResult: (r) => void results.push(r), onOutcome: (x) => void outcomes.push(x) },
       earlyMark: (n) => {
         if (n === EARLY_MARKS.start) started = true;
@@ -245,8 +246,23 @@ describe('never retried (D985): any page layer off, the page gets nothing; the w
   it('the API silent about instant sign-in (no `instantSignin: true`): not one extra request, port message or window notice', async () => {
     const plain = async (app: Record<string, unknown>) => {
       const { b, sent } = world({ app });
-      const { t, results } = await tab(b, { ask: true });
+      // Pinned, not left to the machine's speed: the path meant here is "the window leaves" (`leave`, then `done`).
+      // Two races decide it otherwise, both seen under load: the banners wait (1.5 s, warped to 1 ms by the test
+      // timers) ending before the banners read answers, or the key arriving first (`leaveClosed`); either gives the
+      // slot `early_discard`. So the banners wait is a manual one (60 s), and POST /v1/login is answered only once the
+      // vault has written slot 2. And the relay's long-poll outlasts the window's answer, so every form makes the same
+      // number of relay reads (the fake's 30 ms could end first and add an empty GET).
+      b.backend.relayPollMs = 5_000;
+      const { t, results } = await tab(b, { ask: true, popupWatch: { leaveBannersWaitMs: 60_000 } });
+      const tabLogin = b.backend.overrides.get('/v1/login')!;
+      let leaveSlot: string | null = null;
+      b.backend.overrides.set('/v1/login', async (call) => {
+        const until = Date.now() + 4_000;
+        while (!(leaveSlot !== null && b.backend.relayWrites.includes(leaveSlot)) && Date.now() < until) await sleepReal(2);
+        return tabLogin(call);
+      });
       const { run, pending } = await startLogin(t);
+      leaveSlot = followSlot(run.params.followKey as Uint8Array, 2).id;
       const reply = await pending;
       await persisted(t);
       await t.waitUntil(() => b.backend.count('/v1/wallets/record') === 1 && b.backend.count('/v1/vault/shares') === 1, 'the record and the share');

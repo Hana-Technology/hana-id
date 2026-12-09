@@ -52,7 +52,7 @@ export const V5_STATE_VERSION = 5;
 /** A path no wallet can have: the contract's path form, a scope id the registry never issues (`#` and `-` included). */
 export const CANARY_PATH = 'journear-check-canary#google#instant-signin-check#0';
 /** The migrations that must be applied (apps/api/migrations). */
-export const REQUIRED_MIGRATIONS = ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql'] as const;
+export const REQUIRED_MIGRATIONS = ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql', '0043_early_close_switch.sql'] as const;
 /** What the smoke pages register their test apps with (apps/smoke/README.md): the default parent origin. */
 export const SMOKE_ORIGIN = 'http://localhost:5173';
 
@@ -225,6 +225,8 @@ export async function checkInstantSignin(
 
   // 1. GET /v1/app, the vault's read.
   let seenOn: boolean | null = null;
+  /** D990: what GET /v1/app said of the early close (null: not read). */
+  let seenEarlyClose: boolean | null = null;
   if (!m.vaultOrigin || !m.authOrigin) {
     fail(`envs/${m.name}.json has no vaultOrigin or authOrigin: no vault to check instant sign-in for`);
   } else {
@@ -243,6 +245,13 @@ export async function checkInstantSignin(
         out.lines.push(`  api  GET /v1/app (the vault's read): instantSignin ${seenOn ? 'true' : 'left out (off)'}, earlyAddresses ${early === true ? 'true (this app opted in)' : 'left out'}`);
         if (o.expect === 'off' && (instant !== undefined || early !== undefined)) fail('GET /v1/app: the env’s switch is expected off (--expect off), but the vault’s read carries early fields');
         if (o.expect === 'on' && instant !== true) fail('GET /v1/app: the env’s switch is expected on (--expect on), but the vault’s read has no instantSignin');
+        // D990: the early close, its own switch (on unless staff turned it off); only `false` or left out is well formed.
+        const close = (r.body as Record<string, unknown>).earlyClose;
+        if (has('earlyClose') && close !== false) fail(`GET /v1/app: earlyClose is ${JSON.stringify(close)}, not false or left out`);
+        else {
+          seenEarlyClose = close !== false;
+          out.lines.push(`  api  GET /v1/app (the vault's read): earlyClose ${close === false ? 'false (staff turned the early close off: the window stays to the last word)' : 'left out (on: the window closes at the chain step)'}`);
+        }
       }
     } catch (e) {
       fail(`GET /v1/app: ${(e as Error).name === 'TimeoutError' ? 'timed out' : 'unreachable'}`);
@@ -340,6 +349,11 @@ export async function checkInstantSignin(
       out.lines.push(`  d1   env_settings instant_signin: ${row === undefined ? 'off (never set: no row)' : on ? 'on' : 'off'} (as instant-signin:status reads it)`);
       if (seenOn !== null && on !== seenOn) fail(`d1: the env's switch is ${on ? 'on' : 'off'} but GET /v1/app says ${seenOn ? 'on' : 'off'} (the API reads it on every vault read: a stale deploy or another database?)`);
       if ((o.expect === 'on') !== on) fail(`d1: the env's switch is ${on ? 'on' : 'off'}, not ${o.expect} as --expect says`);
+      // D990: the early close: on unless its row says 0 (`early-close:off`).
+      const ec = rows.find((r) => r.name === 'early_close');
+      const ecOn = !(ec !== undefined && (ec.value === 0 || ec.value === '0'));
+      out.lines.push(`  d1   env_settings early_close: ${ec === undefined ? 'on (never set: no row)' : ecOn ? 'on' : 'off'} (as instant-signin:status reads it)`);
+      if (seenEarlyClose !== null && ecOn !== seenEarlyClose) fail(`d1: the early close is ${ecOn ? 'on' : 'off'} but GET /v1/app says ${seenEarlyClose ? 'on' : 'off'} (a stale deploy or another database?)`);
     }
   }
   if (deps.pendingMigrations) {

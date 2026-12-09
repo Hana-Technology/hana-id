@@ -1350,41 +1350,13 @@ describe('never retried (D996): the question is asked again until its answer is 
     expect(await (await store(b)).get(ASK_KEY)).toBeUndefined();
   });
 
-  it('a page load’s unlock refused with "expired" (the share is dead): the entry is written before the record and its key go, and the question is put until it is final', async () => {
-    const { b } = world();
-    const r = await tab(b);
-    await signIn(r, SUB2);
-    await signIn(r);
-    await r.t.waitUntil(() => [...b.backend.shares.values()].some((x) => !x.revoked), 'the share made');
-    await idle(r);
-    const live = [...b.backend.shares.values()].find((x) => !x.revoked)!;
-    const before = asks(b).length;
-    b.backend.overrides.set('/v1/vault/unlock', () => Promise.resolve(apiError(410, 'share_expired')));
-    b.backend.overrides.set('/v1/vault/revoke', down);
-    const log: string[] = [];
-    const next = await laterTab(b, watched(b, log));
-    expect(((await next.t.ready()) as { status: string }).status).toBe('logged_out');
-    await idle(next);
-    expect(log.filter((l) => l === 'put entry' || l === 'delete record')).toEqual(['put entry', 'delete record']);
-    expect(await (await store(b)).get(RECORD_ID)).toBeUndefined();
-    expect([...(await askEntry(b))!.shareId]).toEqual([...live.shareId]);
-    // Asked once at that load (no answer), and the copies stay.
-    expect(asks(b).length).toBe(before + 1);
-    expect(await savedKeys(b, MINE)).toEqual(both);
-    // The account's devices are signed out before the row is pruned: the next load is told, and forgets.
-    b.backend.overrides.delete('/v1/vault/unlock');
-    b.backend.overrides.delete('/v1/vault/revoke');
-    live.revoked = true;
-    await nextLoad(b);
-    expect(asks(b).length).toBe(before + 2);
-    expect(await savedKeys(b, MINE)).toEqual([]);
-    expect(await (await store(b)).get(ASK_KEY)).toBeUndefined();
-  });
-
-  // A counter that stays wrong is a share the API still counts LIVE: its key could still sign a touch, a revoke, an
-  // unlock or an identity token mint, so it is dropped with the record, as before D996 (PR 281's re-check).
-  it('a page load’s unlock refused with a counter that stays wrong (the share is still live), a bad signature, or for a share the API does not know: the record and its key go, and no entry is written', async () => {
+  // On this route the session on chain is still live (a record past its own end takes the "ran out" route instead),
+  // so a kept key would still be good for something: with a counter that stays wrong the share is live too; with
+  // "expired" the key could still end the chain session and withdraw the wallet's early-address record. So the key
+  // is dropped with the record, as before D996, whatever the refusal (PR 281's re-check, the coordinator's choice).
+  it('a page load’s unlock refused ("expired", a counter that stays wrong, a bad signature, a share the API does not know): the record and its key go, no entry is written and nothing is asked', async () => {
     for (const refusal of [
+      () => Promise.resolve(apiError(410, 'share_expired')),
       () => Promise.resolve(apiError(409, 'bad_counter', { expected: 5 })),
       () => Promise.resolve(apiError(401, 'invalid_signature')),
       () => Promise.resolve(apiError(404, 'unknown_share')),
@@ -1394,11 +1366,20 @@ describe('never retried (D996): the question is asked again until its answer is 
       await signIn(r);
       await r.t.waitUntil(() => [...b.backend.shares.values()].some((x) => !x.revoked), 'the share made');
       await idle(r);
+      const live = [...b.backend.shares.values()].find((x) => !x.revoked)!;
       const before = asks(b).length;
       b.backend.overrides.set('/v1/vault/unlock', refusal);
-      await nextLoad(b);
+      const next = await nextLoad(b);
+      expect(((await next.t.ready()) as { status: string }).status).toBe('logged_out');
       expect(await (await store(b)).get(RECORD_ID)).toBeUndefined();
       expect(await (await store(b)).get(ASK_KEY)).toBeUndefined();
+      expect(await savedKeys(b, 'ask|')).toEqual([]);
+      expect(asks(b).length).toBe(before);
+      expect(await savedKeys(b, MINE)).toEqual([keyOf(G)]);
+      // The price: a sign-out of that device afterwards is not heard by this browser (nothing is left to ask with).
+      b.backend.overrides.delete('/v1/vault/unlock');
+      live.revoked = true;
+      await nextLoad(b);
       expect(asks(b).length).toBe(before);
       expect(await savedKeys(b, MINE)).toEqual([keyOf(G)]);
     }

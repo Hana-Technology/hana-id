@@ -746,7 +746,7 @@ export async function firstLogin(env: Env, app: App, ctx: { requestId: string; e
   else await write;
 }
 
-type ScopeRejection = { status: number; code: string; error: string };
+export type ScopeRejection = { status: number; code: string; error: string };
 
 /** A 503 the client may retry after `retryAfterS` (also sent as Retry-After). */
 export type ChainGateRejection = ScopeRejection & { retryAfterS: number };

@@ -3380,13 +3380,14 @@ export class Vault {
             continue;
           }
           if (e.status === 404 || e.status === 410 || e.status === 401 || e.code === 'bad_counter') {
-            // D996: "expired" is not the last word on the share (its row is still there, and a change of the
-            // wallet's sign-in methods can still revoke it): before the record and its key go, what the signed-out
-            // question needs is kept, as when a session runs out unseen. Only for "expired": that share is dead, so
-            // nothing its key signs is accepted any more. A counter that stays wrong is a share the API still counts
-            // LIVE (its key could sign a touch, a revoke, an unlock or an identity token mint until the share ends):
-            // that key is dropped with the record, as before D996, and nothing is asked.
-            if (e.code === 'share_expired') await this.signedOutAsk({ keyPair: r.sessionKeyPair, shareId: Uint8Array.from(r.shareId) });
+            // D996: NO "ask again" entry on this route, whatever the refusal: the record and its key go, as before
+            // D996. Here the session on chain is still live (had the record's own end passed, `stored` would have
+            // taken the "ran out" route), so a kept key would still be good for something: with `bad_counter` the
+            // share is live too (a touch, a revoke, an unlock, an identity token's mint); with `share_expired` the
+            // share is dead, but the key could still end the chain session, withdraw the wallet's early-address
+            // record and file reports until that session's own end. The price: a revoke that comes between such an
+            // expiry and the row's pruning is not heard by this browser (its saved copy stays until its 90 days or
+            // the next sign-out). The coordinator's choice, 2026-12-09 (PR 281's re-check).
             await this.dropRecordAt(store);
             if (e.status === 410) this.broadcastRevoked(r.shareId, this.shareRevoked(e));
           }

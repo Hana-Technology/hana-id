@@ -26,11 +26,14 @@
 //      at once, never 429. Alerts (`lookup_budget_exhausted`): the app's budget once per app and clock hour; the
 //      identity budgets once per env and clock hour with no app or organisation on it (one account can't mail every
 //      partner hourly through the admin feed: review M3); the session-key cap is logged only (one person's retries);
-//   5b and 6 run partly side by side (D982, 2026-12-09, `runBudgets` below): the per-identity budget beside 5b's chain
-//      reads, then the app's budget beside the session-key count. The answers are judged in the order above and the
-//      budgets end up charged exactly as in that order: an identity budget counted for a request 5b then refuses is
-//      given back (`unhit`, only when it counted, only in its own window); the app's budget is still asked only after
-//      both 5b and the identity budget passed;
+//   5b and 6 run partly side by side (D982, 2026-12-09, `runBudgets` below): the app's budget beside the session-key
+//      count; the per-identity budget beside 5b's chain reads only when the audience is already known good without a
+//      chain read (`audienceKnownGood`: the app's own web client, or this isolate's cached `scope_for_client` naming
+//      the app's scope), else after them as before, so a token for another client never touches the identity's
+//      limiter object. Judged in the order above and charged exactly as in that order: an identity count taken beside
+//      5b for a request 5b then refuses is given back in the background (`waitUntil`, registered before the first
+//      wait; only when it counted, only in its own window); the app's budget is asked only after both 5b and the
+//      identity budget passed;
 //   7. the path from the chain (`get_identity`: the identity's own, or its account root's for an active member; a
 //      pending member, an unread view or links not open on a v2 contract: as session-standing.ts), never from the
 //      directory's identity rows; then the per-identity budget once more for the PATH's identity when it isn't the
@@ -51,15 +54,17 @@ import {
 } from '@hana-id/core/wallet-fingerprint';
 import type { App } from '../apps.ts';
 import type { Env } from '../env.ts';
-import { type Ctx, chainGate, checkClientScope, done, lap, limiter, loginTokenRefusal, newCtx, reject } from '../handlers.ts';
+import { type ChainGateRejection, type Ctx, type ScopeRejection, chainGate, checkClientScope, done, lap, limiter, loginTokenRefusal, newCtx, reject } from '../handlers.ts';
+import { GOOGLE_PROVIDER } from '../issuer-keys.ts';
 import { readJson } from '../http.ts';
 import { type LoginToken, verifyLoginToken } from '../login-token.ts';
 import { log } from '../log.ts';
 import { identityKey, sessionNonce } from '../session-crypto.ts';
 import { sessionStanding } from '../session-standing.ts';
-import { settle } from '../settle.ts';
+import { type Settled, settle } from '../settle.ts';
 import { MAX_USES, isToken } from '../validate.ts';
 import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
+import { cachedScopeForClient } from '../views.ts';
 import { readInstantSignin } from './settings.ts';
 import { bytesOf, exactly, hexOf, hourOf, isObj, isTime, pathWallet, securityEvent, walletRows } from './store.ts';
 
@@ -143,25 +148,42 @@ export function clearLookupAlerts(): void {
 const IDENTITY_WINDOW = { name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR };
 
 /**
+ * Whether step 5b can't refuse this token for its audience, known without a chain read (D982, after PR 272's security
+ * review): the token is a Google token for the app's own web client (`google_web_client_id`, one of its scope's
+ * clients), or this isolate holds an unexpired `scope_for_client` answer naming the app's scope for it. Only then may
+ * the identity budget be asked beside 5b's reads. A token for any other client (anyone running a Google sign-in site
+ * holds validly signed tokens of its own users, with its own `aud` and any nonce, and Google's `sub` is the same
+ * across clients) is never one of these, so its request never touches the identity's limiter object.
+ */
+export function audienceKnownGood(app: Pick<App, 'scope_id' | 'google_web_client_id'>, token: Pick<LoginToken, 'provider' | 'aud'>): boolean {
+  if (token.provider === GOOGLE_PROVIDER && app.google_web_client_id !== null && token.aud === app.google_web_client_id) return true;
+  return cachedScopeForClient(token.provider, token.aud) === app.scope_id;
+}
+
+/**
  * Steps 5b and 6 (D982; measured 2026-12-09 on sandbox-dev: `budgets` 1244 ms of a 1867 ms lookup, when each read and
- * each budget waited for the one before it). Two rounds instead of five waits:
+ * each budget waited for the one before it).
  *
- *   1. 5b's chain reads (`checkClientScope`, `chainGate`) beside the per-identity budget's hit;
+ *   1. 5b's chain reads (`checkClientScope`, `chainGate`), then the per-identity budget's hit, exactly as before; only
+ *      for a token whose audience is known good (`audienceKnownGood`) the hit is sent beside the reads;
  *   2. only when both passed: the app's budget beside the session-key count (a D1 read, which counts nothing).
  *
  * Judged in the documented order (5b, identity, app, session key), with the same "no" for each as before. Charged as
  * before, whatever refuses:
- * - 5b refuses: the identity budget's hit, if it counted, is given back (`unhit` with the time taken before the hit and
- *   handed to it, so only the window it counted in; never when it refused or failed, since then it took nothing or we
- *   can't know). The app's budget is never asked. A give-back that fails leaves the count (logged): stricter, never
- *   looser;
+ * - 5b refuses: in the sequential case the identity's object is never touched (as before). In the overlapped case
+ *   (known-good audience: the token is for this app's own client, so the identity is the signer-in's own, never
+ *   someone else's) 5b can still refuse for a reason nobody else can cause (a paused chain, a Google key not yet on
+ *   chain, a read that failed, an app row whose client the chain no longer lists); the refusal is answered at once,
+ *   without waiting on the hit, and the hit's give-back (`unhit`, only when it counted, only in its own window: the
+ *   time taken before the hit is handed to both) is registered with `waitUntil` before the first wait, so neither the
+ *   answer's timing nor a dropped connection depends on it. A give-back that fails leaves the count (logged): stricter;
  * - the identity budget refuses (or can't answer): the app's budget is never asked, as before;
  * - the app's budget refuses: the identity budget stays counted, as before;
  * - the session-key cap refuses: both stay counted, as before.
- * Between the hit and its give-back the identity's count is one higher for a moment, so a concurrent lookup of the
- * same identity can only be refused sooner, never let through. The app's budget, shared by everyone on the app, is
- * never counted for a request 5b or the identity budget refuses, not even for a moment. Each read's own round trip is
- * a phase of the request log (`audience`, `identityBudget`, `appBudget`, `sessionCount`; they overlap).
+ * In the overlapped case the identity's own count is one higher until a give-back lands, which can only refuse that
+ * same identity's lookups sooner. The app's budget, shared by everyone on the app, is never counted for a request 5b
+ * or the identity budget refuses. Each read's own round trip is a phase of the request log (`audience`,
+ * `identityBudget`, `appBudget`, `sessionCount`).
  */
 async function runBudgets(
   env: Env,
@@ -180,22 +202,47 @@ async function runBudgets(
     p.then(stop, stop);
     return p;
   };
+  const hitIdentity = () =>
+    settle(
+      timed(
+        'identityBudget',
+        (async () => {
+          const ik = hexOf(await identityKey(app.scope_id, token.provider, token.sub));
+          const at = Date.now();
+          return { ik, at, hit: await limiter(env, `lookup-id:${ik}`).hit([IDENTITY_WINDOW], at) };
+        })(),
+      ),
+    );
+  /** 5b's "no", or null when the audience and the chain gate passed. */
+  const refusal = ([scope, gov]: [Settled<ScopeRejection | null>, ChainGateRejection | null]): string | null =>
+    !scope.ok || scope.value ? 'lookup_audience' : gov ? 'lookup_chain_gate' : null;
   // Round 1.
+  const overlap = exec !== undefined && audienceKnownGood(app, token);
   const reads = timed('audience', Promise.all([settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec)), chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, ctx.requestId)]));
-  const identity = settle(
-    timed(
-      'identityBudget',
-      (async () => {
-        const ik = hexOf(await identityKey(app.scope_id, token.provider, token.sub));
-        const at = Date.now();
-        return { ik, at, hit: await limiter(env, `lookup-id:${ik}`).hit([IDENTITY_WINDOW], at) };
-      })(),
-    ),
-  );
-  const [[scope, gov], id] = await Promise.all([reads, identity]);
-  if (!scope.ok || scope.value || gov) {
-    if (id.ok && id.value.hit.ok) await giveBackIdentity(env, ctx, id.value.ik, id.value.at);
-    return { ok: false, response: no(ctx, !scope.ok || scope.value ? 'lookup_audience' : 'lookup_chain_gate') };
+  let id: Awaited<ReturnType<typeof hitIdentity>>;
+  if (overlap) {
+    const identity = hitIdentity();
+    let decide: (giveBack: boolean) => void = () => undefined;
+    const decided = new Promise<boolean>((resolve) => (decide = resolve));
+    exec.waitUntil(
+      Promise.all([identity, decided]).then(async ([r, giveBack]) => {
+        if (giveBack && r.ok && r.value.hit.ok) await giveBackIdentity(env, ctx, r.value.ik, r.value.at);
+      }),
+    );
+    let no5b: string | null;
+    try {
+      no5b = refusal(await reads);
+    } catch (e) {
+      decide(true);
+      throw e;
+    }
+    decide(no5b !== null);
+    if (no5b) return { ok: false, response: no(ctx, no5b) };
+    id = await identity;
+  } else {
+    const no5b = refusal(await reads);
+    if (no5b) return { ok: false, response: no(ctx, no5b) };
+    id = await hitIdentity();
   }
   // Each refusal (or a limiter that can't answer) is a "no", never a 429 or a 503.
   if (!id.ok) return { ok: false, response: no(ctx, 'lookup_limiter_unavailable') };

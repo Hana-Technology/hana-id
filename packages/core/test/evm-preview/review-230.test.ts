@@ -50,7 +50,7 @@ function decodedOf(data: string, value = 0n, to = UNLISTED): DecodedApproval {
 }
 const enc = (signature: string, args: readonly unknown[]): string => encodeFunctionData({ abi: [parseAbiItem(`function ${signature}`)], args } as unknown as Parameters<typeof encodeFunctionData>[0]);
 const summaryOf = (d: DecodedApproval): ApprovalSummary => summarizeApproval(d, { address: USER });
-const NOTHING: PreviewRun = { kind: 'ok', baseBlock: 1n, gasUsed: 30_000n, feePaidWei: 30_000n, deltas: [{ asset: { kind: 'native' }, before: 10n ** 18n, after: 10n ** 18n - 30_000n }] };
+const NOTHING: PreviewRun = { kind: 'ok', permissions: [], baseBlock: 1n, gasUsed: 30_000n, feePaidWei: 30_000n, deltas: [{ asset: { kind: 'native' }, before: 10n ** 18n, after: 10n ** 18n - 30_000n }] };
 
 describe('finding 1a, as amended by the re-review: calls whose effect isn\'t only a balance get the preview, always partial', () => {
   const zeroWords = (n: number) => '00'.repeat(32 * n);
@@ -216,9 +216,9 @@ describe('finding 2: one provider alone can\'t force "too many"', () => {
 });
 
 describe('finding 3: "short of funds" only when the error names the user', () => {
-  it('a message without the address, or naming another: refused; naming the user: would fail', () => {
+  it('a message without the address, or naming another: not "would fail" on its own (phase 3: the user\'s coin decides, source.ts); naming the user: would fail', () => {
     for (const [code, message] of [[-38014, 'Insufficient funds to pay for gas fees and value for a transaction'], [-32003, 'Insufficient funds for gas * price + value'], [-32000, `insufficient funds for gas * price + value: address ${OTHER} have 0 want 1`]] as const) {
-      expect(classifyError({ code, message }, USER), message).toEqual({ kind: 'unavailable', why: 'refused' });
+      expect(classifyError({ code, message }, USER), message).toEqual({ kind: 'maybe_short' });
     }
     // geth names the sender, checksummed; the engine compares without case.
     const geth = `err: insufficient funds for gas * price + value: address ${SPENDER} have 0 want 1 (supplied gas 200000)`;
@@ -226,7 +226,7 @@ describe('finding 3: "short of funds" only when the error names the user', () =>
     expect(classifyError({ code: -32000, message: geth }, SPENDER.toLowerCase())).toEqual({ kind: 'failed', why: 'insufficient_funds' });
     expect(classifyError({ code: -32603, message: geth }, SPENDER.toLowerCase())).toEqual({ kind: 'unavailable', why: 'refused' });
     // The address must stand alone: not inside a longer hex string.
-    expect(classifyError({ code: -38014, message: `insufficient funds: 0x${'1'.repeat(64)}` }, USER)).toEqual({ kind: 'unavailable', why: 'refused' });
+    expect(classifyError({ code: -38014, message: `insufficient funds: 0x${'1'.repeat(64)}` }, USER)).toEqual({ kind: 'maybe_short' });
   });
 });
 

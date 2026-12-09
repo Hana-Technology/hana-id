@@ -5,7 +5,10 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { BURN_ADDRESS, corsCheck, describeFeeRun, describeRun, evmPreviewProbe, evmPreviewProbeCli, probeTx } from '../lib/evm-preview-probe.ts';
+import { keccak_256 } from '@noble/hashes/sha3';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
+import { PERMIT2_ADDRESS } from '@hana-id/core/evm-preview';
+import { BURN_ADDRESS, PERMIT2_CODE_HASHES, corsCheck, describeFeeRun, describePermit2, describeRun, evmPreviewProbe, evmPreviewProbeCli, probeTx } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
 
@@ -68,14 +71,30 @@ describe('evm-preview-probe: arguments', () => {
   });
 
   it('describes a changed balance or a charge as a gap', () => {
-    expect(describeRun({ kind: 'ok', baseBlock: 1n, gasUsed: 21000n, feePaidWei: 0n, deltas: [{ asset: { kind: 'native' }, before: 5n, after: 4n }] }).ok).toBe(false);
+    expect(describeRun({ kind: 'ok', permissions: [], baseBlock: 1n, gasUsed: 21000n, feePaidWei: 0n, deltas: [{ asset: { kind: 'native' }, before: 5n, after: 4n }] }).ok).toBe(false);
     expect(describeRun({ kind: 'reverted', baseBlock: 1n, why: 'insufficient_funds' }).ok).toBe(false);
     expect(describeRun({ kind: 'unavailable', why: 'unsupported' })).toEqual({ ok: false, line: 'unavailable (unsupported)' });
     // The fee run: the coin must fall by exactly the fee counted, and a fee must be counted.
-    const coin = (before: bigint, after: bigint, fee: bigint) => ({ kind: 'ok' as const, baseBlock: 1n, gasUsed: 21000n, feePaidWei: fee, deltas: [{ asset: { kind: 'native' as const }, before, after }] });
+    const coin = (before: bigint, after: bigint, fee: bigint) => ({ kind: 'ok' as const, permissions: [], baseBlock: 1n, gasUsed: 21000n, feePaidWei: fee, deltas: [{ asset: { kind: 'native' as const }, before, after }] });
     expect(describeFeeRun(coin(100n, 90n, 10n)).ok).toBe(true);
     expect(describeFeeRun(coin(100n, 89n, 10n)).ok).toBe(false); // an L1 fee the engine doesn't count
     expect(describeFeeRun(coin(100n, 100n, 0n)).ok).toBe(false); // the base fee override not applied
+  });
+
+  it('Permit2 (review of PR 270): the same code from both endpoints, and the pinned hash for the chain; no code is harmless', () => {
+    const code = '0x6080604052';
+    const hash = `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
+    // None is pinned yet: no one has read it from a real network.
+    expect(PERMIT2_CODE_HASHES).toEqual({});
+    expect(describePermit2(BASE_SEPOLIA, ['0x', '0x'])).toEqual({ ok: true, line: 'Permit2: no code at its address on this chain (no Permit2 row can show: harmless)' });
+    expect(describePermit2(BASE_SEPOLIA, [code, '0x']).ok).toBe(false);
+    expect(describePermit2(BASE_SEPOLIA, [code, '0x6080604053']).ok).toBe(false);
+    const unpinned = describePermit2(BASE_SEPOLIA, [code, code.toUpperCase().replace('0X', '0x')]);
+    expect(unpinned.ok).toBe(false);
+    expect(unpinned.line).toContain(`code hash ${hash} (both endpoints) is not pinned for chain 84532 yet`);
+    expect(describePermit2(BASE_SEPOLIA, [code, code], { [BASE_SEPOLIA]: hash })).toEqual({ ok: true, line: `Permit2: the known code (${hash})` });
+    expect(describePermit2(BASE_SEPOLIA, [code, code], { [BASE_SEPOLIA]: `0x${'0'.repeat(64)}` }).ok).toBe(false);
+    expect(describePermit2(BASE_SEPOLIA, [code, code], { 11155111: hash }).ok).toBe(false);
   });
 });
 
@@ -108,6 +127,8 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     const unfunded: string[] = [];
     expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => unfunded.push(l) })).toBe(0);
     expect(unfunded.join('\n')).toContain('base fee: not tried (the burn address holds too little coin on this chain to pay it)');
+    // A local node has no Permit2: harmless, said.
+    expect(unfunded.join('\n')).toContain('Permit2: no code at its address on this chain');
     // Funded (on these local nodes only), both checks run.
     for (const node of [a, b]) await node.rpc('anvil_setBalance', [BURN_ADDRESS, `0x${(10n ** 18n).toString(16)}`]);
     const code = await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, record: dir, log: (l) => lines.push(l), fetchImpl });
@@ -117,7 +138,9 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     expect(lines.at(-1)).toBe('result: both endpoints support the preview on this chain');
     expect(code).toBe(0);
     // What went out: only these methods, and no address but the burn address, the listed tokens and the engine's own.
-    expect(new Set(sent.map((s) => (JSON.parse(s) as { method: string }).method))).toEqual(new Set(['eth_chainId', 'eth_getBlockByNumber', 'eth_getBalance', 'eth_simulateV1']));
+    expect(new Set(sent.map((s) => (JSON.parse(s) as { method: string }).method))).toEqual(new Set(['eth_chainId', 'eth_getCode', 'eth_getBlockByNumber', 'eth_getBalance', 'eth_simulateV1']));
+    // eth_getCode asks for Permit2's code only.
+    for (const s of sent.map((x) => JSON.parse(x) as { method: string; params: unknown[] }).filter((x) => x.method === 'eth_getCode')) expect(s.params).toEqual([PERMIT2_ADDRESS, 'latest']);
     const fees = new Set<string>();
     for (const s of sent) {
       const sim = JSON.parse(s) as { method: string; params: [{ blockStateCalls: { blockOverrides: { baseFeePerGas: string }; calls: { from: string; to: string; value: string; maxFeePerGas: string }[] }[] }] };
@@ -142,6 +165,25 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     for (const f of files) {
       const rec = JSON.parse(readFileSync(join(dir, f), 'utf8')) as { request: { method: string }; answer: string };
       expect(['eth_getBlockByNumber', 'eth_simulateV1']).toContain(rec.request.method);
+    }
+  });
+
+  it('Permit2\'s code on both nodes: unpinned fails the probe and says its hash; pinned passes; on one node only fails', async () => {
+    const hash = `0x${bytesToHex(keccak_256(hexToBytes(TOKEN_CODE.slice(2))))}`;
+    try {
+      for (const node of [a, b]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, TOKEN_CODE]);
+      const lines: string[] = [];
+      expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => lines.push(l) })).toBe(1);
+      expect(lines.join('\n')).toContain(`Permit2: code hash ${hash} (both endpoints) is not pinned for chain 84532 yet`);
+      const pinned: string[] = [];
+      expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => pinned.push(l), permit2Hashes: { [BASE_SEPOLIA]: hash } })).toBe(0);
+      expect(pinned.join('\n')).toContain(`Permit2: the known code (${hash})`);
+      await b.rpc('anvil_setCode', [PERMIT2_ADDRESS, '0x']);
+      const one: string[] = [];
+      expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => one.push(l), permit2Hashes: { [BASE_SEPOLIA]: hash } })).toBe(1);
+      expect(one.join('\n')).toContain('Permit2: the two endpoints return different code at its address');
+    } finally {
+      for (const node of [a, b]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, '0x']);
     }
   });
 

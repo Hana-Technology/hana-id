@@ -1837,7 +1837,11 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   const paid = summary.fee && !summary.freeFee ? row(d, 'Network fee', ...summaryNodes(d, summary.fee, appName)) : null;
   const free = summary.fee && summary.freeFee ? row(d, 'Network fee', icon(d, 'check', 'fee-free-mark'), ...summaryNodes(d, sponsorText(summary.fee, appName), appName)) : null;
   free?.[1]?.classList.add(...(red.length > 0 ? ['fee-free', 'beside-danger'] : ['fee-free']));
-  const keyFacts = [ctx.accountFact ? row(d, 'Your account', ...ctx.accountFact) : null, network && row(d, 'Network', ...network), paid];
+  // D976, the Tech Lead's decision of 2026-12-09 ("go with option 2"): the account and the network first, in one compact
+  // block right under the app's header, so nothing below (warnings, the cards, the test run) can push them off the
+  // first screen. Only the fee stays in the facts after the request's lines.
+  const whoWhere = [ctx.accountFact ? row(d, 'Your account', ...ctx.accountFact) : null, network && row(d, 'Network', ...network)];
+  const keyFacts = [paid];
   // D974 (amends D859): a listed token's "real token" line goes to the fold when its row in the card says so.
   const listed = moves.flatMap((m) => (m.token.kind === 'listed' ? [m.token.id] : []));
   const folded = (l: SummaryText) => listed.some((id) => isRealTokenLine(l, id));
@@ -1858,6 +1862,8 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   const view = d.h(
     'div',
     { class: 'request jp-confirm', attrs: { 'data-explainable': String(summary.explainable), ...(summary.reviewed ? { 'data-reviewed': 'true' } : {}) } },
+    // The account it signs with and the network, before anything else (the full account is in the details, D859).
+    whoWhere.some(Boolean) ? rows(d, whoWhere, 'jp-kv facts account-facts') : null,
     headlineEl,
     // The red banners and lines right under the headline: nothing a partner sizes (the summary's lines, the number of
     // operations) can push them down (review M2).

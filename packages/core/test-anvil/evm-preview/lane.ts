@@ -47,7 +47,11 @@ export type Fixture =
   | 'OriginToken'
   | 'NamedDrainer'
   | 'Registry'
-  | 'WrappedCoin';
+  | 'WrappedCoin'
+  | 'OzV4Token'
+  | 'HidingApprover'
+  | 'MiniPermit2'
+  | 'PermitRouter';
 
 export const abi = (name: Fixture): Abi => (ARTIFACTS.contracts[name] as { abi: Abi }).abi;
 

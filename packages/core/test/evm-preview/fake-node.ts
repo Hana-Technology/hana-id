@@ -1,5 +1,5 @@
-// A scripted JSON-RPC node for the preview's unit tests: it answers `eth_getBlockByNumber` and `eth_simulateV1` in the
-// shapes the execution-apis spec gives (and the dialects seen: geth's call-level error codes, anvil's -32003 and
+// A scripted JSON-RPC node for the preview's unit tests: it answers `eth_getBlockByNumber`, `eth_getBalance` and
+// `eth_simulateV1` in the shapes the execution-apis spec gives (and the dialects seen: geth's call-level error codes, anvil's -32003 and
 // -3200), computing the reader's words from the request it gets and from a scripted "world". Tests then change one
 // thing at a time (a field, a word, an error) to check each refusal. Nothing here touches a network.
 import type { DecodedEip1559Tx, DecodedLegacyTx } from '../../src/decode/evm.ts';
@@ -51,6 +51,11 @@ export interface World {
   change: Record<string, bigint>;
   /** Tokens whose balanceOf fails. */
   unreadable: Set<string>;
+  /**
+   * Permissions the reader may read (D976 phase 3), by `permKey` (lowercase addresses): their answer words before and
+   * after the user's call (1 word, or Permit2's 3). Any other permission's read fails.
+   */
+  perms: Map<string, { before: bigint[]; after: bigint[] }>;
   user:
     | { kind: 'ok'; gasUsed: bigint; logs: Log[] }
     | { kind: 'revert'; gasUsed: bigint; returnData: string; message: string }
@@ -70,6 +75,7 @@ export function world(over: Partial<World> = {}): World {
     before: { native: 10n ** 18n, [LISTED_USDC]: 50_000_000n },
     change: {},
     unreadable: new Set(),
+    perms: new Map(),
     user: { kind: 'ok', gasUsed: 50_000n, logs: [] },
     dialect: 'geth',
     blobBaseFee: 1n,
@@ -78,6 +84,26 @@ export function world(over: Partial<World> = {}): World {
 }
 
 export const transferLog = (token: string, from: string, to: string, value: bigint): Log => ({ address: token, topics: [TRANSFER, word(from), word(to)], data: `0x${w(value)}` });
+
+export const APPROVAL = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
+export const APPROVAL_FOR_ALL = '0x17307eab39ab6107e8899845ad3d59bd9653f200f220920489ca2b5937696c31';
+export const PERMIT2_APPROVAL = '0xda9fa7c1b00402c17d0161b249b1ab8bbec047c5a52207b9c112deffd817036b';
+export const PERMIT2_PERMIT = '0xc6a377bfc4eb120024a8ac08eef205be16b817020812c73223e81d1bdb9708ec';
+export const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+
+/** An ERC-20 Approval(owner, spender, value) log. */
+export const approvalLog = (token: string, owner: string, spender: string, value: bigint): Log => ({ address: token, topics: [APPROVAL, word(owner), word(spender)], data: `0x${w(value)}` });
+/** ApprovalForAll(owner, operator, approved). */
+export const operatorLog = (collection: string, owner: string, operator: string, approved = true): Log => ({ address: collection, topics: [APPROVAL_FOR_ALL, word(owner), word(operator)], data: `0x${w(approved ? 1n : 0n)}` });
+/** Permit2's Approval(owner, token, spender, amount, expiration) (or `Permit`, with a nonce), from `at` (Permit2 by default). */
+export const permit2Log = (owner: string, token: string, spender: string, amount: bigint, expiration: bigint, kind: 'approval' | 'permit' = 'approval', at = PERMIT2): Log => ({
+  address: at,
+  topics: [kind === 'approval' ? PERMIT2_APPROVAL : PERMIT2_PERMIT, word(owner), word(token), word(spender)],
+  data: `0x${w(amount)}${w(expiration)}${kind === 'permit' ? w(0n) : ''}`,
+});
+
+/** The world's key for a permission (lowercase addresses). */
+export const permKey = (kind: 'allowance' | 'operator' | 'permit2', contract: string, who: string): string => `${kind}:${contract.toLowerCase()}:${who.toLowerCase()}`;
 
 type Json = Record<string, unknown>;
 
@@ -108,6 +134,7 @@ export function answer(world: World, body: string): Json {
     const h = world.headers.get(tag === 'latest' ? world.latest : BigInt(tag));
     return reply(h ? headerJson(h) : null);
   }
+  if (req.method === 'eth_getBalance') return reply(q(world.before.native ?? 0n));
   if (req.method !== 'eth_simulateV1') return error(-32601, 'Method not found');
   if (world.user.kind === 'error') return error(world.user.code, world.user.message);
   const [payload, baseTag] = req.params as [{ blockStateCalls: { blockOverrides: Record<string, string>; calls: Record<string, string>[] }[] }, string];
@@ -117,7 +144,18 @@ export function answer(world: World, body: string): Json {
   const o = block.blockOverrides;
   const baseFee = BigInt(o.baseFeePerGas as string);
   const [r0, user, r2] = block.calls as [Record<string, string>, Record<string, string>, Record<string, string>];
-  const tokens = (r0.input as string).slice(2 + 64).match(/.{64}/gu)?.map((t) => `0x${t.slice(24)}`) ?? [];
+  // The reader's queries: 7 words each after the user's (reader.ts): contract, selector, sizes, 3 argument words.
+  const words = (r0.input as string).slice(2 + 64).match(/.{64}/gu) ?? [];
+  const addr = (x: string | undefined) => `0x${(x ?? '').slice(24)}`;
+  const queries = Array.from({ length: words.length / 7 }, (_, k) => {
+    const [contract, selector, , , , a2, a3] = words.slice(7 * k, 7 * k + 7);
+    const sel = (selector ?? '').slice(0, 8);
+    if (sel === '70a08231') return { kind: 'balance' as const, token: addr(contract) };
+    if (sel === 'dd62ed3e') return { kind: 'perm' as const, key: permKey('allowance', addr(contract), addr(a2)), n: 1 };
+    if (sel === 'e985e9c5') return { kind: 'perm' as const, key: permKey('operator', addr(contract), addr(a2)), n: 1 };
+    if (sel === '927da105') return { kind: 'perm' as const, key: permKey('permit2', addr(a2), addr(a3)), n: 3 };
+    throw new Error(`fake node: unknown read ${sel}`);
+  });
   const price = user.gasPrice !== undefined ? BigInt(user.gasPrice) : (() => {
     const tip = baseFee + BigInt(user.maxPriorityFeePerGas as string);
     const cap = BigInt(user.maxFeePerGas as string);
@@ -139,7 +177,13 @@ export function answer(world: World, body: string): Json {
       w(BigInt(o.gasLimit as string)),
       w(world.blobBaseFee),
       w(bal('native', after)),
-      ...tokens.flatMap((t) => (world.unreadable.has(t) ? [w(0n), w(0n)] : [w(1n), w(bal(t, after))])),
+      ...queries.flatMap((qy) => {
+        if (qy.kind === 'balance') return world.unreadable.has(qy.token) ? [w(0n), w(0n), w(0n), w(0n)] : [w(1n), w(bal(qy.token, after)), w(0n), w(0n)];
+        const p = world.perms.get(qy.key);
+        if (!p) return [w(0n), w(0n), w(0n), w(0n)];
+        const v = after && ok ? p.after : p.before;
+        return [w(1n), ...[0, 1, 2].map((i) => w(i < qy.n ? (v[i] ?? 0n) : 0n))];
+      }),
     ].join('');
   const readCall = (after: boolean) => ({ returnData: reading(after), logs: [], gasUsed: '0x7530', status: '0x1', ...(world.dialect === 'geth' ? { maxUsedGas: '0x7530' } : {}) });
   let userResult: Json;

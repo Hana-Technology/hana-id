@@ -41,7 +41,10 @@
 //      token's (a member's lookups count against its account root's budget too, so an account with N members gets
 //      LOOKUP_IDENTITY_PER_HOUR an hour, not N times it: whole-feature review, item 5);
 //   8. the rows of that path's wallet (key index 0, the current generation, derivation version 1) in `on_chain` or
-//      `confirmed`; none is `{known: false}`. The API records the lookup (`wallet_lookups`: the session key, the
+//      `confirmed`; none is `{known: false}`. Since 2026-12-09 (D982's dated line) the rows of the wallet the token's
+//      own identity roots are read beside 7's `get_identity`, both starting only once 5b and every budget admitted the
+//      request; they are used only when the chain then names that same wallet and the read is no older than
+//      EARLY_ROWS_MAX_AGE_MS, else dropped and the path's wallet's rows read as before (`ownRows` below). The API records the lookup (`wallet_lookups`: the session key, the
 //      wallet, the chains answered and which of them were `confirmed`), which the confirm and discard routes need; a lookup past the per-session-key cap at that
 //      write answers `{known: false}`.
 //
@@ -61,6 +64,7 @@ import { readJson } from '../http.ts';
 import { type LoginToken, verifyLoginToken } from '../login-token.ts';
 import { log } from '../log.ts';
 import { identityKey, sessionNonce } from '../session-crypto.ts';
+import { directoryUser } from '../directory/store.ts';
 import { sessionStanding } from '../session-standing.ts';
 import { type Settled, settle } from '../settle.ts';
 import { MAX_USES, isToken } from '../validate.ts';
@@ -68,7 +72,7 @@ import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
 import { jwtShape } from '../jwt-shape.ts';
 import { cachedScopeForClient, warmLoginViews } from '../views.ts';
 import { readInstantSignin } from './settings.ts';
-import { bytesOf, exactly, hexOf, hourOf, isObj, isTime, pathWallet, securityEvent, walletRows } from './store.ts';
+import { type FingerprintRow, bytesOf, exactly, hexOf, hourOf, isObj, isTime, pathWallet, securityEvent, walletRows } from './store.ts';
 
 export const WALLET_LOOKUP_ENDPOINT = '/v1/wallets/lookup';
 
@@ -78,6 +82,12 @@ export const LOOKUP_IDENTITY_PER_HOUR = 30;
 export const LOOKUP_APP_FACTOR = 2;
 /** Lookups one session key may make (a sign-in makes one; the rest is room for a retry). */
 export const LOOKUP_PER_SESSION_KEY = 3;
+/**
+ * How long before the chain named the path the rows read beside it may have started and still be answered (step 8).
+ * Past it (a slow or failed-over `get_identity`: a view read may take 8 s per endpoint) the rows are read again once
+ * the path is known, as before, so an answer never carries rows older than this plus one D1 round trip.
+ */
+export const EARLY_ROWS_MAX_AGE_MS = 1_000;
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 
@@ -263,6 +273,18 @@ async function giveBackIdentity(env: Env, ctx: Ctx, ik: string, at: number): Pro
   }
 }
 
+/**
+ * The rows of the wallet the token's own identity roots, for step 8 (D982, 2026-12-09): the user id is worked out from
+ * the verified token with the directory's key (as `pathWallet` does from a path), never from a directory row. Null
+ * when the env has no directory keys (nothing is read). Most sign-ins are an identity on its own path, for which these
+ * are the rows step 8 answers; for a member (its path is its account root's) they are not, and are dropped unread.
+ */
+async function ownRows(env: Env, scopeId: string, token: Pick<LoginToken, 'provider' | 'sub'>): Promise<{ userId: string; rows: FingerprintRow[] } | null> {
+  const user = await directoryUser(env, scopeId, { provider: token.provider, sub: token.sub });
+  if (typeof user === 'string') return null;
+  return { userId: user.internalId, rows: await walletRows(env.DB, user.internalId) };
+}
+
 export async function handleWalletLookup(request: Request, env: Env, requestId: string, exec?: ExecutionContext): Promise<Response> {
   const ctx = newCtx(env, requestId, WALLET_LOOKUP_ENDPOINT, request);
   // 1.
@@ -313,8 +335,15 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   const tokenIk = budgets.tokenIk;
   lap(ctx, 'budgets');
 
-  // 7. The path, from the chain.
+  // 7. The path, from the chain. Beside it (D982, 2026-12-09), step 8's rows for the token's own wallet (`ownRows`):
+  // both start here, once 5b and every budget admitted the request, so a request a budget refuses reaches neither the
+  // NEAR RPC nor these rows. Settled (never an unhandled rejection) and handed to `waitUntil`, so a "no" below doesn't
+  // leave the read cut off. What it read is used in step 8 only for the wallet the chain names.
+  const rowsFrom = Date.now();
+  const early = settle(timedPhase(ctx, 'rowsRead', ownRows(env, app.scope_id, token)));
+  exec?.waitUntil(early);
   const standing = await timedPhase(ctx, 'standing', sessionStanding(env, app.scope_id, token.provider, token.sub, 0));
+  const earlyFresh = Date.now() - rowsFrom <= EARLY_ROWS_MAX_AGE_MS;
   if (!standing.confirmed) return no(ctx, 'lookup_path_unread');
   if (standing.pending) return no(ctx, 'lookup_pending_member');
   // The path's identity's budget too, when it isn't the token's (a member's lookups count against its root: item 5).
@@ -334,9 +363,14 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
 
   // 8. The rows, then the record of this lookup (guarded by the per-session-key cap). Held reports (D986) don't stop
   // lookups: a held report makes only its own record `disputed`, which no lookup answers.
+  // The rows read beside `get_identity` stand only if they are this wallet's (the chain's path gives the same user id:
+  // an identity on its own path) and fresh enough; a member's root's rows, a read that failed or one started too long
+  // before the chain answered are read now, as before (so a failed early read gets one more try, never a worse answer).
   let entries: { chain: string; address: string; salt: string; state: 'on_chain' | 'confirmed' }[];
   try {
-    const rows = (await timedPhase(ctx, 'rowsRead', walletRows(env.DB, wallet.userId))).filter((r) => r.state === 'on_chain' || r.state === 'confirmed');
+    const own = earlyFresh ? await early : null;
+    const all = own?.ok && own.value?.userId === wallet.userId ? own.value.rows : await timedPhase(ctx, 'rowsRead', walletRows(env.DB, wallet.userId));
+    const rows = all.filter((r) => r.state === 'on_chain' || r.state === 'confirmed');
     entries = rows.map((r) => ({ chain: r.chain, address: r.address, salt: hexOf(r.salt), state: r.state as 'on_chain' | 'confirmed' }));
     const chains = entries.map((e) => e.chain).join(',');
     const confirmed = entries.filter((e) => e.state === 'confirmed').map((e) => e.chain).join(',');

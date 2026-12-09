@@ -21,7 +21,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EMAIL_ISSUER_SECRET_FILES, IDENTITY_SECRET_FILES, type Manifest, accountIdFields, loadEnv, p256Thumbprint, repoRoot } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
-import { mainAccountEnv } from './cloudflare-account.ts';
+import { NEW_WORKER_FLAG, NEW_WORKER_HELP, mainAccountEnv, requireWorkerOnAccount, watchdogAccountEnv } from './cloudflare-account.ts';
 import { SENDGRID_RE, isRsaPrivateJwk, publicEntry as rsaPublicEntry, readKey32 } from './email-issuer.ts';
 import { readEvmRelayKeys } from './evm-relay-keys.ts';
 import { readKeyFile as readP256KeyFile, readSealKeyFile, readSubKeyFile } from './identity-key.ts';
@@ -29,7 +29,7 @@ import { SECRET_FILES, assertPrivate, parseSecretJson, secretsDir } from './secr
 import { KEK_FILES, readKekFile } from './vault-kek.ts';
 import { USER_ID_KEY_FILE } from './usage-setup.ts';
 
-export const ENV_SECRETS_USAGE = `Usage: env-secrets.ts <env> [--worker api|issuer|watchdog|console|admin|files] [--secret <NAME>] [--yes]
+export const ENV_SECRETS_USAGE = `Usage: env-secrets.ts <env> [--worker api|issuer|watchdog|console|admin|files] [--secret <NAME>] [--yes] [--new-worker]
   Lists every Worker secret the env's Workers need, its source file in .secrets/<env>/, and whether that file is
   present, 0600 and well-formed. A missing file is listed, never invented.
   --worker  only this Worker (default: every Worker the manifest has)
@@ -39,6 +39,7 @@ export const ENV_SECRETS_USAGE = `Usage: env-secrets.ts <env> [--worker api|issu
             names; refused while a required secret of those Workers is missing or malformed
   --replace-salt-key  allow replacing a FINGERPRINT_SALT_KEY the API Worker already has (refused without it: only
             records made afterwards use the new key; docs/operations.md "Instant sign-in")
+${NEW_WORKER_HELP}
 
 Run gen for each Worker first (its wrangler.jsonc carries the account). No value is ever printed. Testnet envs only.`;
 
@@ -445,7 +446,7 @@ function defaultSecretNames(workerName: string, cwd: string, env: Readonly<Recor
 
 /** Runs `env-secrets <argv>`. */
 export function envSecrets(argv: readonly string[], deps: EnvSecretsDeps): void {
-  const args = parseCli(argv, { strings: ['worker', 'secret'], booleans: ['yes', 'help', 'replace-salt-key'] });
+  const args = parseCli(argv, { strings: ['worker', 'secret'], booleans: ['yes', 'help', 'replace-salt-key', NEW_WORKER_FLAG] });
   if (args.flag('help')) return void deps.log(ENV_SECRETS_USAGE);
   const [envName, ...rest] = args.positionals;
   if (!envName) throw new CliError('Expected <env>');
@@ -487,15 +488,35 @@ export function envSecrets(argv: readonly string[], deps: EnvSecretsDeps): void 
   for (const t of targets) accountIdFields(t.accountId, t.accountField, env);
   if (problems.length) throw new Error(problems.join('; '));
   // The API's account named to wrangler when the manifest names it (2026-12-09: a login that sees several accounts);
-  // the watchdog's commands keep its own, which its generated config names (D86). Checked against the shell above.
-  const accountOf = (t: WorkerTarget): Record<string, string> => (t.id === 'watchdog' ? {} : mainAccountEnv(m, env));
+  // the watchdog's commands name its own (D86). Checked against the shell above.
+  const accountOf = (t: WorkerTarget): Record<string, string> => (t.id === 'watchdog' ? watchdogAccountEnv(m, env) : mainAccountEnv(m, env));
+  const secretNames = deps.secretNames ?? defaultSecretNames;
+  // Each Worker is on its named account before anything is uploaded (PR 273's review: `wrangler secret put` would
+  // otherwise make a draft Worker on a wrong account and report success), unless --new-worker.
+  for (const t of targets.filter((x) => items.some((i) => i.worker === x.id && i.status === 'ok'))) {
+    requireWorkerOnAccount({
+      worker: t.workerName,
+      cwd: join(root, t.dir),
+      account: accountOf(t),
+      field: `envs/${m.name}.json ${t.accountField}`,
+      newWorker: args.flag(NEW_WORKER_FLAG),
+      list: (w, cwd, e) => {
+        try {
+          secretNames(w, cwd, e);
+          return 0;
+        } catch {
+          return 1;
+        }
+      },
+    });
+  }
   // Instant sign-in's salt key is never replaced by accident (review L5): only with --replace-salt-key once the API has one.
   let keepSalt = false;
   const api = targets.find((t) => t.id === 'api');
   if (api && items.some((i) => i.worker === 'api' && i.name === 'FINGERPRINT_SALT_KEY' && i.status === 'ok') && !args.flag('replace-salt-key')) {
     let names: string[];
     try {
-      names = (deps.secretNames ?? defaultSecretNames)(api.workerName, join(root, api.dir), accountOf(api));
+      names = secretNames(api.workerName, join(root, api.dir), accountOf(api));
     } catch (e) {
       throw new Error(`Refusing to upload FINGERPRINT_SALT_KEY: could not tell whether ${api.workerName} has one already (${(e as Error).message}); nothing uploaded`);
     }

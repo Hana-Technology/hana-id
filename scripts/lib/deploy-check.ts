@@ -47,7 +47,8 @@
 // org read, the API's secret names, the Hyperdrive read) runs with CLOUDFLARE_ACCOUNT_ID set to the manifest's
 // `cloudflare.accountId` when it names one (lib/cloudflare-account.ts): a login that sees several accounts otherwise
 // answers "Available accounts are…" (2026-12-09). A CLOUDFLARE_ACCOUNT_ID in the shell naming another account is
-// refused before anything is read. The watchdog's reads keep its own account.
+// refused before anything is read. The watchdog's reads (its version, its D1 list) name `watchdog.cloudflare.accountId`
+// the same way, checked against the shell only when the watchdog is read (`--only watchdog`).
 //
 // It holds no secret and prints only public values: URLs and Worker names from the manifest, HTTP statuses, build ids
 // that parse, and the last lines of a failed wrangler run's own error output (nothing else from an answer is printed).
@@ -60,7 +61,7 @@ import { BUILD_PATH, BUILD_VAR, type BuildId, ISSUER_HEALTH_PATH, parseBuildId, 
 import { type LocalBuild, localBuild } from '@hana-id/env/local-build';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { CliError, parseCli } from './cli.ts';
-import { mainAccountEnv } from './cloudflare-account.ts';
+import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { type PinnedDelegatesWithHash, checkEvmSponsor } from './deploy-check-evm.ts';
 import { checkReviewedNear } from './reviewed-near-check.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
@@ -664,6 +665,9 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
   // read whenever a group on that account is: a watchdog-only run (its own account, D86) doesn't need it.
   const onMainAccount = selection.groups.some((g) => g !== 'watchdog' && g !== 'near-reviewed');
   const main: Record<string, string> = onMainAccount ? mainAccountEnv(m, shellEnv) : {};
+  // The watchdog's own account, for its D1 list (PR 273's review: wrangler's `d1 migrations list --remote` asks the
+  // login before it reads the config's account_id), checked against the shell the same way when the watchdog is read.
+  const wd: Record<string, string> = selection.groups.includes('watchdog') ? watchdogAccountEnv(m, shellEnv) : {};
   const head = (deps.localBuild ?? localBuild)();
 
   // Over HTTP at once; then wrangler's, one after another (each a child process).
@@ -750,8 +754,8 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
         failures.push(`${t.name}: no wrangler config in ${t.dir.slice(repoRoot.length + 1)}; generate it for ${m.name} first: ${t.gen}`);
         continue;
       }
-      // The watchdog's D1 is on its own account, which its generated config names (D86); the others on the API's.
-      const res = pnpm(t.dir, migrationsListArgv(t.db), t.group === 'watchdog' ? {} : main);
+      // The watchdog's D1 is on its own account (D86); the others on the API's.
+      const res = pnpm(t.dir, migrationsListArgv(t.db), t.group === 'watchdog' ? wd : main);
       const pending = res.status === 0 ? pendingMigrations(res.output) : null;
       if (res.status !== 0 || pending === null) {
         failures.push(`${t.name}: wrangler d1 migrations list ${t.db} --remote ${res.status !== 0 ? `failed (exit ${res.status})` : 'printed something unexpected'} (is wrangler.jsonc generated for ${m.name}?):\n${tail(res.output)}`);

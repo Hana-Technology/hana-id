@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CUSTOM_DOMAIN, customDomainManifest, customDomainRaw } from './custom-domain.fixture.ts';
 import { accountIdEnv, accountIdFields, customDomainPlacement, loadEnv, manifestPath, manifestSchema, siteOf } from './index.ts';
+import { watchdogAccountProblems } from './schema.ts';
 
 const messages = (m: unknown) => manifestSchema.safeParse(m).error?.issues.map((i) => `${i.path.join('.')}: ${i.message}`) ?? [];
 const ID = '0123456789abcdef0123456789abcdef';
@@ -74,9 +75,15 @@ describe('sandbox-dev names its main Cloudflare account (2026-12-09, D989)', () 
     const { accountId: _a, ...noMain } = raw.cloudflare;
     expect(messages({ ...wd({ sameAccountAsApi: true }), cloudflare: noMain })).toEqual([]);
     expect(messages(wd({ sameAccountAsApi: false })).join()).toContain('sameAccountAsApi');
-    // A mainnet manifest is refused outright today (the network is testnet-only), with or without the flag; the rule
-    // waits behind it. The local*/sandbox* rule is the watchdog gen's (apps/watchdog/scripts/test/gen-wrangler.test.ts).
-    expect(messages({ ...wd({ accountId: CUSTOM_DOMAIN.accountId, sameAccountAsApi: true }), network: 'mainnet' }).length).toBeGreaterThan(0);
+    // A mainnet manifest is refused before the refinements run today (the network is testnet-only): the rule itself,
+    // directly. The local*/sandbox* rule is the watchdog gen's (apps/watchdog/scripts/test/gen-wrangler.test.ts).
+    expect(messages({ ...wd({ accountId: CUSTOM_DOMAIN.accountId, sameAccountAsApi: true }), network: 'mainnet' }).join()).toContain("network: Invalid enum value. Expected 'testnet'");
+    const id = CUSTOM_DOMAIN.accountId;
+    expect(watchdogAccountProblems('mainnet', id, { accountId: id, sameAccountAsApi: true })).toEqual([
+      { field: 'sameAccountAsApi', message: 'watchdog.cloudflare.sameAccountAsApi is refused outside testnet: the watchdog runs on its own Cloudflare account (D86)' },
+    ]);
+    expect(watchdogAccountProblems('mainnet', id, { accountId: id }).map((p) => p.field)).toEqual(['accountId']);
+    expect(watchdogAccountProblems('testnet', id, { accountId: id, sameAccountAsApi: true })).toEqual([]);
   });
 
   it('no committed manifest other than sandbox-dev sets watchdog.cloudflare.sameAccountAsApi', () => {

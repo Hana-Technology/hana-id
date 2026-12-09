@@ -31,6 +31,7 @@ const { defaultEnvSecretsDeps } = await import('../lib/env-secrets.ts');
 const { defaultUsageSetupDeps } = await import('../lib/usage-setup.ts');
 const { apiSecretNames } = await import('../lib/deploy-check.ts');
 const { d1Execute } = await import('../lib/d1.ts');
+const { defaultListSecrets } = await import('../lib/cloudflare-account.ts');
 
 const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';
 const OTHER = 'ffffffffffffffffffffffffffffffff';
@@ -48,14 +49,15 @@ afterEach(() => vi.unstubAllEnvs());
 const accountOf = (s: Spawned) => s.env?.CLOUDFLARE_ACCOUNT_ID;
 
 describe("each wrangler runner names the manifest's account", () => {
-  it('vault-kek, email-issuer and identity-key secret uploads', () => {
-    defaultVaultKekDeps().putSecret(sandbox, 'VAULT_KEK', 'v');
-    defaultEmailIssuerDeps().putSecret(sandbox, 'EMAIL_SUB_KEY', 'v');
+  it('vault-kek, email-issuer and identity-key secret uploads run on the account their command worked out first', () => {
+    const named = { CLOUDFLARE_ACCOUNT_ID: ACCOUNT };
+    defaultVaultKekDeps().putSecret(sandbox, 'VAULT_KEK', 'v', named);
+    defaultEmailIssuerDeps().putSecret(sandbox, 'EMAIL_SUB_KEY', 'v', named);
     const id = defaultIdentityKeyDeps();
-    id.putSecret(sandbox, 'IDENTITY_SUB_KEY', 'v');
-    id.putIssuerSecret!(sandbox, 'IDENTITY_SEAL_KEY', 'v');
-    id.putSecretsBulk!(sandbox, { IDENTITY_AWS_ACCESS_KEY_ID: 'v', IDENTITY_AWS_SECRET_ACCESS_KEY: 'v' });
-    id.deleteSecret!(sandbox, 'IDENTITY_SIGNING_KEY_STANDBY');
+    id.putSecret(sandbox, 'IDENTITY_SUB_KEY', 'v', named);
+    id.putIssuerSecret!(sandbox, 'IDENTITY_SEAL_KEY', 'v', named);
+    id.putSecretsBulk!(sandbox, { IDENTITY_AWS_ACCESS_KEY_ID: 'v', IDENTITY_AWS_SECRET_ACCESS_KEY: 'v' }, named);
+    id.deleteSecret!(sandbox, 'IDENTITY_SIGNING_KEY_STANDBY', named);
     expect(spawned).toHaveLength(6);
     for (const s of spawned) {
       expect(s.argv.slice(0, 3)).toEqual(['exec', 'wrangler', 'secret']);
@@ -86,19 +88,25 @@ describe("each wrangler runner names the manifest's account", () => {
     expect(spawned[0]!.env?.WRANGLER_SEND_METRICS).toBe('false');
   });
 
+  it("the Worker-on-its-account check's default runner: names only, on the account given, its exit status", () => {
+    answer = { status: 0, stdout: '[]', stderr: '' };
+    expect(defaultListSecrets('hana-id-api-sandbox-dev', '/tmp', { CLOUDFLARE_ACCOUNT_ID: ACCOUNT })).toBe(0);
+    answer = { status: 1, stdout: '', stderr: 'This Worker does not exist on your account' };
+    expect(defaultListSecrets('hana-id-api-sandbox-dev', '/tmp', { CLOUDFLARE_ACCOUNT_ID: ACCOUNT })).toBe(1);
+    expect(spawned[0]!.argv).toEqual(['exec', 'wrangler', 'secret', 'list', '--name', 'hana-id-api-sandbox-dev', '--format', 'json']);
+    expect(spawned.map(accountOf)).toEqual([ACCOUNT, ACCOUNT]);
+  });
+
   it('a manifest without cloudflare.accountId: nothing added (the shell or the login decides, as before)', () => {
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', OTHER);
-    defaultVaultKekDeps().putSecret(bare, 'VAULT_KEK', 'v');
-    defaultIdentityKeyDeps().putSecret(bare, 'IDENTITY_SUB_KEY', 'v');
+    defaultVaultKekDeps().putSecret(bare, 'VAULT_KEK', 'v', {});
+    defaultIdentityKeyDeps().putSecret(bare, 'IDENTITY_SUB_KEY', 'v', {});
     defaultPending(bare);
     expect(spawned.map(accountOf)).toEqual([OTHER, OTHER, OTHER]);
   });
 
-  it('a shell CLOUDFLARE_ACCOUNT_ID naming another account: refused, nothing run', () => {
+  it('a shell CLOUDFLARE_ACCOUNT_ID naming another account: refused, nothing run (the upload commands refuse it up front: their own tests)', () => {
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', OTHER);
-    expect(() => defaultVaultKekDeps().putSecret(sandbox, 'VAULT_KEK', 'v')).toThrow(/names another Cloudflare account/u);
-    expect(() => defaultEmailIssuerDeps().putSecret(sandbox, 'EMAIL_SUB_KEY', 'v')).toThrow(/names another Cloudflare account/u);
-    expect(() => defaultIdentityKeyDeps().putSecret(sandbox, 'IDENTITY_SUB_KEY', 'v')).toThrow(/names another Cloudflare account/u);
     expect(() => defaultPending(sandbox)).toThrow(/names another Cloudflare account/u);
     expect(spawned).toEqual([]);
   });

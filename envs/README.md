@@ -86,8 +86,11 @@ from `watchdog.cloudflare.accountId` (D86) unless `watchdog.cloudflare.sameAccou
 Every script that runs wrangler for these Workers (the deploy commands, `deploy-check`, `env-secrets`, the admin CLI's
 `--remote`, the key commands) gives wrangler `CLOUDFLARE_ACCOUNT_ID` from it and stops when the shell's
 `CLOUDFLARE_ACCOUNT_ID` names another account (2026-12-09, D989: a login that sees two accounts made wrangler stop
-and ask). sandbox-dev names its main account since 2026-12-09. Without it wrangler deploys to
-`CLOUDFLARE_ACCOUNT_ID` or the login's account, as before. Origins off `workers.dev` (`apiUrl`, then a bare origin; the Hana origins; `emailIssuer.url`; the dashboard
+and ask); the watchdog's commands get `watchdog.cloudflare.accountId` the same way. The secret commands also check
+each Worker is on the named account before uploading (`--new-worker` for one not deployed there yet;
+`docs/operations.md` "Secrets go only to a Worker that is there"). sandbox-dev names its main account since
+2026-12-09. Without it wrangler deploys to `CLOUDFLARE_ACCOUNT_ID` or the login's account, as before; outside
+`local*`/`sandbox*` envs `watchdog gen` requires it, so D86 can be checked. Origins off `workers.dev` (`apiUrl`, then a bare origin; the Hana origins; `emailIssuer.url`; the dashboard
 origins; `watchdog.url` on the watchdog's account) are Custom Domains on a zone of that account, created by the deploy.
 A dev env may put them all under one registrable domain; production keeps `vaultOrigin` on its own site (below).
 Moving an env: `docs/operations.md` "Moving an env to another Cloudflare account".

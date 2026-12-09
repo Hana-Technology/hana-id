@@ -126,6 +126,7 @@ beforeEach(() => {
   out = [];
   spawned = [];
   namesEnv = [];
+  apiNames = [];
   failName = null;
   values.length = 0;
 });
@@ -280,22 +281,59 @@ describe('env-secrets --yes', () => {
 });
 
 describe("env-secrets: the account each upload names (2026-12-09)", () => {
-  it("every upload to a Worker on the API's account gets CLOUDFLARE_ACCOUNT_ID; the watchdog's none (its config names its own, D86)", () => {
+  it("every upload to a Worker on the API's account gets CLOUDFLARE_ACCOUNT_ID; the watchdog's its own (D86, PR 273's review)", () => {
     seedAll();
     run(['--yes']);
     const byWorker = new Map(spawned.map((x) => [x.argv[6], x.env]));
     expect(byWorker.get(m.cloudflare.workerName)).toEqual({ CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
     expect(byWorker.get(m.emailIssuer!.cloudflare.workerName)).toEqual({ CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
-    expect(byWorker.get(m.watchdog!.cloudflare.workerName)).toEqual({});
+    expect(byWorker.get(m.watchdog!.cloudflare.workerName)).toEqual({ CLOUDFLARE_ACCOUNT_ID: WATCHDOG_ACCOUNT });
     for (const x of spawned.filter((y) => y.argv[6] !== m.watchdog!.cloudflare.workerName)) expect(x.env).toEqual({ CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
   });
 
-  it("the salt key's names-only check runs on the API's account too", () => {
+  it("the Worker-on-its-account check and the salt key's names-only check run on the API's account", () => {
     seedAll();
     secret('fingerprint-salt-key', b64());
-    apiNames = [];
     run(['--worker', 'api', '--yes']);
-    expect(namesEnv).toEqual([{ CLOUDFLARE_ACCOUNT_ID: ACCOUNT }]);
+    expect(namesEnv).toEqual([{ CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, { CLOUDFLARE_ACCOUNT_ID: ACCOUNT }]);
+  });
+});
+
+describe("env-secrets: each Worker must be on its named account before anything is uploaded (PR 273's review)", () => {
+  it("a Worker the named account doesn't have (a wrong accountId): refused before the first upload, to any Worker", () => {
+    seedAll();
+    let listed: string[] = [];
+    const missing = (who: string) => ({
+      ...deps(),
+      secretNames: (w: string, _c: string, e: Readonly<Record<string, string>>) => {
+        listed.push(`${w} ${e.CLOUDFLARE_ACCOUNT_ID}`);
+        if (w === who) throw new Error('wrangler secret list failed (exit 1)');
+        return [];
+      },
+    });
+    const issuer = m.emailIssuer!.cloudflare.workerName;
+    expect(() => envSecrets([m.name, '--yes'], missing(issuer))).toThrow(`no Worker ${issuer} on account ${ACCOUNT}: wrong envs/${m.name}.json cloudflare.accountId?`);
+    expect(spawned).toEqual([]);
+    expect(listed).toEqual([`${m.cloudflare.workerName} ${ACCOUNT}`, `${issuer} ${ACCOUNT}`]);
+    // The watchdog's own account, its own field.
+    const wd = m.watchdog!.cloudflare.workerName;
+    expect(() => envSecrets([m.name, '--worker', 'watchdog', '--yes'], { ...missing(wd), env: { CLOUDFLARE_ACCOUNT_ID: WATCHDOG_ACCOUNT } })).toThrow(`no Worker ${wd} on account ${WATCHDOG_ACCOUNT}: wrong envs/${m.name}.json watchdog.cloudflare.accountId?`);
+    expect(spawned).toEqual([]);
+    // --new-worker: a new env or an account move, before the Workers' first deploy: no check, everything uploaded.
+    listed = [];
+    envSecrets([m.name, '--worker', 'issuer', '--yes', '--new-worker'], missing(issuer));
+    expect(listed).toEqual([]);
+    expect(spawned.length).toBeGreaterThan(0);
+  });
+
+  it('a manifest without cloudflare.accountId: no check on its Workers, as before', () => {
+    seedAll();
+    const { accountId: _a, ...cloudflare } = m.cloudflare;
+    const bare = { ...m, cloudflare } as Manifest;
+    apiNames = new Error('would refuse');
+    envSecrets([m.name, '--worker', 'issuer', '--yes'], { ...deps(), loadManifest: () => bare });
+    expect(namesEnv).toEqual([]);
+    expect(spawned.length).toBeGreaterThan(0);
   });
 
   it('a manifest without cloudflare.accountId: no upload names an account, as before', () => {
@@ -369,7 +407,9 @@ describe('env-secrets: instant sign-in’s salt key (D982)', () => {
     expect(out.join('\n')).toContain('FINGERPRINT_SALT_KEY is set on');
     spawned = [];
     apiNames = new Error('no login');
-    expect(() => run(['--worker', 'api', '--secret', 'FINGERPRINT_SALT_KEY', '--yes'], { CLOUDFLARE_ACCOUNT_ID: ACCOUNT })).toThrow(/could not tell/u);
+    // The Worker check reads the same names first; past it (--new-worker), the salt check still can't tell and refuses.
+    expect(() => run(['--worker', 'api', '--secret', 'FINGERPRINT_SALT_KEY', '--yes'], { CLOUDFLARE_ACCOUNT_ID: ACCOUNT })).toThrow(/no Worker/u);
+    expect(() => run(['--worker', 'api', '--secret', 'FINGERPRINT_SALT_KEY', '--yes', '--new-worker'], { CLOUDFLARE_ACCOUNT_ID: ACCOUNT })).toThrow(/could not tell/u);
     expect(spawned).toEqual([]);
     apiNames = ['FINGERPRINT_SALT_KEY'];
     run(['--worker', 'api', '--secret', 'FINGERPRINT_SALT_KEY', '--yes', '--replace-salt-key'], { CLOUDFLARE_ACCOUNT_ID: ACCOUNT });

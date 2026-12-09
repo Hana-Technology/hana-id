@@ -28,7 +28,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EMAIL_ISSUER_SECRET_FILES, type EmailPublicKey, type Manifest, emailIssuerFor, isLocalEnv, loadEnv, manifestPath, repoRoot, rsaJwkThumbprint, workersDevIssuerUrl } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
-import { mainAccountEnv } from './cloudflare-account.ts';
+import { type ListSecrets, NEW_WORKER_FLAG, NEW_WORKER_HELP, mainAccountEnv, requireWorkerOnAccount } from './cloudflare-account.ts';
 import { insertManifestBlock, replaceManifestBlock } from './identity-key.ts';
 import { assertPrivate, parseSecretJson, secretsDir } from './secrets.ts';
 import { DRY_RUN_LINE, writeNewSecretFile } from './vault-kek.ts';
@@ -44,6 +44,7 @@ export const EMAIL_ISSUER_USAGE = `Usage: email-issuer.ts <env> <command> [--yes
                  .secrets/<env>/email-issuer-sendgrid-key exists) on the issuer Worker from the files
   show           the published kids and roles, the watchdog pin block, the keys to post on chain (public values)
   --yes          do it (without it, only print the plan)
+${NEW_WORKER_HELP}
 
 No secret is ever printed. Testnet envs only. K_sub is never rotated: a new one moves every email user's address.`;
 
@@ -62,7 +63,12 @@ export interface RsaPrivateJwk {
 }
 
 export interface EmailIssuerDeps {
-  putSecret: (m: Manifest, name: IssuerSecret, value: string) => void;
+  /** Sets a secret on the issuer Worker on `account` (the manifest's CLOUDFLARE_ACCOUNT_ID, worked out before any write). */
+  putSecret: (m: Manifest, name: IssuerSecret, value: string, account: Readonly<Record<string, string>>) => void;
+  /** Where CLOUDFLARE_ACCOUNT_ID is read (default process.env). */
+  env?: Readonly<Record<string, string | undefined>>;
+  /** The Worker-on-its-account check's `wrangler secret list` (default: wrangler). */
+  listSecrets?: ListSecrets;
   newRsa: () => RsaPrivateJwk;
   randomBytes: (n: number) => Uint8Array;
   log: (line: string) => void;
@@ -87,9 +93,9 @@ export function newRsa(): RsaPrivateJwk {
 
 export function defaultEmailIssuerDeps(): EmailIssuerDeps {
   return {
-    putSecret: (m, name, value) => {
-      // On the manifest's account when it names one (a shell naming another is refused).
-      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: issuerDir, input: value, stdio: ['pipe', 'inherit', 'inherit'], env: { ...process.env, ...mainAccountEnv(m) } });
+    putSecret: (m, name, value, account) => {
+      // On the manifest's account when it names one.
+      const res = spawnSync('pnpm', wranglerSecretArgv(m, name), { cwd: issuerDir, input: value, stdio: ['pipe', 'inherit', 'inherit'], env: { ...process.env, ...account } });
       if (res.error) throw res.error;
       if (res.status !== 0) throw new Error(`wrangler secret put ${name} failed (exit ${res.status})`);
     },
@@ -140,7 +146,7 @@ export const pinBlock = (kids: string[]): { required: number; signers: { hana: s
 
 /** Runs `email-issuer <argv>`. */
 export function emailIssuer(argv: readonly string[], deps: EmailIssuerDeps): void {
-  const args = parseCli(argv, { booleans: ['yes', 'help', 'outbox', 'standby'], strings: ['from', 'budget'] });
+  const args = parseCli(argv, { booleans: ['yes', 'help', 'outbox', 'standby', NEW_WORKER_FLAG], strings: ['from', 'budget'] });
   if (args.flag('help')) return void deps.log(EMAIL_ISSUER_USAGE);
   const [envName, command, ...rest] = args.positionals;
   if (!envName || !command) throw new CliError('Expected <env> <init | put | show>');
@@ -148,6 +154,7 @@ export function emailIssuer(argv: readonly string[], deps: EmailIssuerDeps): voi
   if (!['init', 'put', 'show'].includes(command)) throw new CliError(`Unknown command ${command}`);
   if ((args.str('from') !== undefined || args.str('budget') !== undefined || args.flag('outbox')) && command !== 'init') throw new CliError('--from, --budget and --outbox go with init only');
   if (args.flag('standby') && command !== 'put') throw new CliError('--standby goes with put only');
+  if (args.flag(NEW_WORKER_FLAG) && command !== 'put') throw new CliError(`--${NEW_WORKER_FLAG} goes with put only`);
   const m = (deps.loadManifest ?? loadEnv)(envName);
   if (m.network !== 'testnet') throw new Error(`envs/${m.name}.json is not a testnet env: mainnet email keys live in AWS KMS (D121)`);
   const dir = secretsDir(m.name, deps.secretsRoot ?? repoRoot);
@@ -256,12 +263,15 @@ export function emailIssuer(argv: readonly string[], deps: EmailIssuerDeps): voi
   deps.log(`Plan (env ${m.name}): set ${values.map(([n]) => n).join(', ')} on Worker ${t.cloudflare.workerName} from the files${active === activeKid ? ' (the standby stays offline)' : ''}.${existsSync(file('sendgridKey')) ? '' : ` No ${shown('sendgridKey')}: SENDGRID_API_KEY is not set.`}`);
   if (active !== activeKid) deps.log(`Plan (env ${m.name}): first set emailIssuer.signer.activeKid to the standby's kid ${active} in envs/${m.name}.json; then gen and deploy the issuer.`);
   if (!apply) return void deps.log(DRY_RUN_LINE);
+  // The account, and the issuer Worker on it, before envs/<env>.json is edited or anything uploaded (PR 273's review).
+  const account = mainAccountEnv(m, deps.env ?? process.env);
+  requireWorkerOnAccount({ worker: t.cloudflare.workerName, cwd: issuerDir, account, field: `envs/${m.name}.json cloudflare.accountId`, newWorker: args.flag(NEW_WORKER_FLAG), ...(deps.listSecrets ? { list: deps.listSecrets } : {}) });
   if (active !== activeKid) {
     writeText(m.name, replaceManifestBlock(readText(m.name), 'emailIssuer', { ...t, signer: { kind: 'worker-secret', activeKid: active } }));
     deps.log(`Set emailIssuer.signer.activeKid to ${active} in envs/${m.name}.json. Commit it, then gen and deploy the issuer (docs/operations.md "Email issuer", a suspected key leak).`);
   }
   for (const [name, value, what] of values) {
-    deps.putSecret(m, name, value);
+    deps.putSecret(m, name, value, account);
     deps.log(`Set ${name} (${what}) on Worker ${t.cloudflare.workerName}.`);
   }
 }

@@ -123,6 +123,66 @@ describe('email-issuer init', () => {
   });
 });
 
+describe("email-issuer put: the manifest's Cloudflare account, checked before anything changes (PR 273's review)", () => {
+  const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';
+  let listed: { worker: string; env: Readonly<Record<string, string>> }[];
+  let accounts: Readonly<Record<string, string>>[];
+  const named = (listStatus: number, env: Record<string, string> = {}): EmailIssuerDeps => ({
+    ...deps(),
+    putSecret: (_m, n, value, account) => {
+      puts.push({ name: n, value });
+      accounts.push(account);
+    },
+    env,
+    listSecrets: (worker, _cwd, e) => {
+      listed.push({ worker, env: e });
+      return listStatus;
+    },
+  });
+  const setUp = () => {
+    run('init', '--from', FROM, '--budget', '1000', '--yes');
+    const raw = JSON.parse(text) as { cloudflare: Record<string, unknown> };
+    raw.cloudflare.accountId = ACCOUNT;
+    text = `${JSON.stringify(raw, null, 2)}\n`;
+    listed = [];
+    accounts = [];
+  };
+  const issuerWorker = () => manifest().emailIssuer!.cloudflare.workerName;
+
+  it('uploads on the named account once the issuer Worker is found there', () => {
+    setUp();
+    emailIssuer([name, 'put', '--yes'], named(0));
+    expect(listed).toEqual([{ worker: issuerWorker(), env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } }]);
+    expect(accounts).toHaveLength(4);
+    for (const a of accounts) expect(a).toEqual({ CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
+  });
+
+  it('no issuer Worker on that account: refused, nothing uploaded and the manifest not edited (--standby)', () => {
+    setUp();
+    const before = text;
+    expect(() => emailIssuer([name, 'put', '--standby', '--yes'], named(1))).toThrow(`no Worker ${issuerWorker()} on account ${ACCOUNT}: wrong envs/${name}.json cloudflare.accountId?`);
+    expect(puts).toEqual([]);
+    expect(text).toBe(before);
+  });
+
+  it('--new-worker uploads without the check (a new env, an account move); it goes with put only', () => {
+    setUp();
+    emailIssuer([name, 'put', '--yes', '--new-worker'], named(1));
+    expect(listed).toEqual([]);
+    expect(accounts).toHaveLength(4);
+    expect(() => emailIssuer([name, 'show', '--new-worker'], named(0))).toThrow(CliError);
+  });
+
+  it('a shell CLOUDFLARE_ACCOUNT_ID naming another account: refused before the check, the edit or any upload', () => {
+    setUp();
+    const before = text;
+    expect(() => emailIssuer([name, 'put', '--standby', '--yes'], named(0, { CLOUDFLARE_ACCOUNT_ID: 'f'.repeat(32) }))).toThrow(/names another Cloudflare account/u);
+    expect(listed).toEqual([]);
+    expect(puts).toEqual([]);
+    expect(text).toBe(before);
+  });
+});
+
 describe('email-issuer put and show', () => {
   it('put uploads the active key and the three HMAC keys (and SendGrid when present), never the standby', () => {
     run('init', '--from', FROM, '--budget', '1000', '--yes');

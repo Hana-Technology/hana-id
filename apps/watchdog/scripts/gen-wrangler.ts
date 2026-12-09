@@ -59,6 +59,10 @@ export function wranglerConfig(m: Manifest, d1Id: string, env: Readonly<Record<s
   if (w.cloudflare.sameAccountAsApi && !isDevEnv(m.name)) {
     throw new Error(`envs/${m.name}.json watchdog.cloudflare.sameAccountAsApi is for local*/sandbox* envs only: ${m.name}'s watchdog runs on its own Cloudflare account (D86)`);
   }
+  // D86 can only be checked when the API's account is named: outside local*/sandbox* envs it must be (PR 273's review).
+  if (m.cloudflare.accountId === undefined && !isDevEnv(m.name)) {
+    throw new Error(`envs/${m.name}.json has no cloudflare.accountId: outside local*/sandbox* envs name the API's Cloudflare account, so the watchdog's own account can be checked to be another one (D86)`);
+  }
   return {
     $schema: 'node_modules/wrangler/config-schema.json',
     name: w.cloudflare.workerName,

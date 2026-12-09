@@ -102,6 +102,87 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+describe("identity-key: the manifest's Cloudflare account, checked before any key file or manifest edit (PR 273's review)", () => {
+  const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';
+  let listed: string[];
+  let accounts: Readonly<Record<string, string>>[];
+  let calls = 0;
+  const withAccount = () => {
+    const raw = JSON.parse(text) as { cloudflare: Record<string, unknown> };
+    raw.cloudflare.accountId = ACCOUNT;
+    text = `${JSON.stringify(raw, null, 2)}\n`;
+  };
+  const go = (argv: string[], listStatus: number, env: Record<string, string> = {}) =>
+    identityKey([base.name, ...argv], {
+      ...deps(),
+      putSecret: (_m, name, value, account) => {
+        puts.push({ name, value });
+        accounts.push(account);
+      },
+      putIssuerSecret: (_m, name, value, account) => {
+        puts.push({ name, value });
+        accounts.push(account);
+      },
+      // A different 32 bytes each call (the seal and consent keys must differ).
+      randomBytes: (n) => Uint8Array.from({ length: n }, (_, i) => (i * 7 + 3 + ++calls) % 256),
+      env,
+      listSecrets: (w, _cwd, e) => {
+        listed.push(`${w} ${e.CLOUDFLARE_ACCOUNT_ID}`);
+        return listStatus;
+      },
+    });
+  beforeEach(() => {
+    listed = [];
+    accounts = [];
+    withAccount();
+  });
+
+  it('init: the API Worker found on the named account first, then the files, the manifest and the uploads on it', () => {
+    go(['init', '--yes'], 0);
+    expect(listed).toEqual([`${base.cloudflare.workerName} ${ACCOUNT}`]);
+    expect(accounts).toEqual([{ CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, { CLOUDFLARE_ACCOUNT_ID: ACCOUNT }]);
+  });
+
+  it('no such Worker there: refused with no key file and no manifest edit; --new-worker skips the check', () => {
+    const before = text;
+    expect(() => go(['init', '--yes'], 1)).toThrow(`no Worker ${base.cloudflare.workerName} on account ${ACCOUNT}: wrong envs/${base.name}.json cloudflare.accountId?`);
+    expect(existsSync(file('signingKey'))).toBe(false);
+    expect(text).toBe(before);
+    go(['init', '--yes', '--new-worker'], 1);
+    expect(listed).toHaveLength(1);
+    expect(accounts).toHaveLength(2);
+  });
+
+  it('commands that change no Worker check nothing (init --local, next, a dry run)', () => {
+    go(['init', '--yes', '--local'], 1);
+    go(['next', '--yes'], 1);
+    go(['put'], 1);
+    expect(listed).toEqual([]);
+  });
+
+  it('email-keys checks the API and the email issuer Workers, both before the key files', () => {
+    expect(() => go(['email-keys', '--yes'], 1)).toThrow(/no Worker/u);
+    expect(existsSync(file('sealKey'))).toBe(false);
+    listed = [];
+    go(['email-keys', '--yes'], 0);
+    expect(listed).toEqual([`${base.cloudflare.workerName} ${ACCOUNT}`, `${manifest().emailIssuer!.cloudflare.workerName} ${ACCOUNT}`]);
+    expect(accounts.every((a) => a.CLOUDFLARE_ACCOUNT_ID === ACCOUNT)).toBe(true);
+  });
+
+  it('kms-put-aws-key is checked before it reads anything; kms-add (no upload) is not', () => {
+    expect(() => go(['kms-put-aws-key', '--yes'], 1)).toThrow(/no Worker/u);
+    listed = [];
+    expect(() => go(['kms-add', '--role', 'next', '--key', join(root, 'none.json'), '--yes'], 1)).toThrow();
+    expect(listed).toEqual([]);
+  });
+
+  it('a shell CLOUDFLARE_ACCOUNT_ID naming another account: refused before the check and any key file', () => {
+    expect(() => go(['init', '--yes'], 0, { CLOUDFLARE_ACCOUNT_ID: 'f'.repeat(32) })).toThrow(/names another Cloudflare account/u);
+    expect(listed).toEqual([]);
+    expect(existsSync(file('signingKey'))).toBe(false);
+  });
+});
+
 describe('identity-key init', () => {
   it('without --yes: a plan, nothing written or set', () => {
     run('init');

@@ -20,8 +20,7 @@
 // migration or a reviewed contract out of place stops the run before the first deploy). Before anything runs it
 // refuses an env that isn't testnet, a dirty tree, a HEAD that is neither origin/develop nor tagged `<env>-YYYY-MM-DD`,
 // CLOUDFLARE_ENV or WRANGLER_CI_OVERRIDE_NAME set, a CLOUDFLARE_ACCOUNT_ID naming another account than the manifest's
-// `cloudflare.accountId` (every command on that account is given it when the manifest names it; the watchdog's keep
-// its own), and a tree without a recorded `pnpm verify --full` pass
+// `cloudflare.accountId` or `watchdog.cloudflare.accountId` (every command on each account is given that account), and a tree without a recorded `pnpm verify --full` pass
 // (../verify-stamp.mjs; `--skip-verify-check "<reason>"` overrides it, loudly). A step's output is streamed and kept
 // in a log folder; a known refusal text fails the step whatever its exit code ("Deploy refused", a gen's
 // "placeholder" or ": off", the admin's gen without "feed and watcher: on").
@@ -35,7 +34,7 @@ import { type Manifest, isDevEnv, parseManifest, repoRoot } from '@hana-id/env';
 import { WRANGLER_ENV_REFUSED } from '@hana-id/env/local-build';
 import { type Stamp, checkoutState, gitIn, readStamp, stampProblem } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
-import { mainAccountEnv } from './cloudflare-account.ts';
+import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { GROUPS, d1Targets, pendingMigrations } from './deploy-check.ts';
 
 export const DEPLOY_ENV_USAGE = `Usage: pnpm deploy:env <env> [--dry-run] [--yes] [--from <step> | --only <step,…>] [--skip-verify-check "<reason>"]
@@ -306,9 +305,11 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: ty
   const env = m.name;
   const steps: Step[] = [];
   // Every command on the API's Cloudflare account names it when the manifest does (CLOUDFLARE_ACCOUNT_ID, 2026-12-09:
-  // a login that sees two accounts can't tell which otherwise). The watchdog's commands keep its own account, which
-  // its generated config names (D86); preflight has refused a shell naming another account.
+  // a login that sees two accounts can't tell which otherwise). The watchdog's commands name its own account
+  // (`watchdog.cloudflare.accountId`, D86: its config's account_id isn't enough for `d1 migrations list --remote`,
+  // PR 273's review); preflight has refused a shell naming another account than either.
   const main = mainAccountEnv(m, {});
+  const wd = watchdogAccountEnv(m, {});
   const ledger = m.usage !== undefined;
   const add = (id: string, title: string, kind: StepKind, c: Cmd | null, skip: string | null, judge: (r: RunResult) => Verdict = kind === 'deploy' ? (r) => judgeDeploy(r, 1) : (r) => judgeCommand(r, kind, { ledger })) =>
     steps.push({ id, title, kind, cmd: c, skip, judge, terminal: kind === 'deploy' });
@@ -326,7 +327,7 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: ty
     admin: m.admin ? null : missing('admin block'),
   };
   for (const app of GEN_APPS) {
-    add(`gen-${app}`, `gen ${app}`, 'gen', cmd(pnpm('--filter', `@hana-id/${app}`, 'gen', env), app === 'watchdog' ? {} : main), genSkip[app], app === 'admin' ? (r) => judgeAdminGen(r, { ledger }) : undefined);
+    add(`gen-${app}`, `gen ${app}`, 'gen', cmd(pnpm('--filter', `@hana-id/${app}`, 'gen', env), app === 'watchdog' ? wd : main), genSkip[app], app === 'admin' ? (r) => judgeAdminGen(r, { ledger }) : undefined);
   }
 
   steps.push({
@@ -342,7 +343,7 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: ty
   add('rollback-point', 'what the env runs now (rollback point)', 'preflight', cmd(pnpm('--filter', '@hana-id/scripts', 'run', 'deploy-check', env, '--skip-head'), main), null, judgeRollbackPoint(env));
   for (const t of d1Targets(m, [...GROUPS])) {
     const dir = t.dir.slice(repoRoot.length + 1);
-    add(`migrations-${t.group}`, `pending migrations: ${t.name}`, 'preflight', cmd(pnpm('--dir', dir, 'exec', 'wrangler', 'd1', 'migrations', 'list', t.db, '--remote'), { WRANGLER_SEND_METRICS: 'false', CI: '1', ...(t.group === 'watchdog' ? {} : main) }), null, judgeD1List(t.db));
+    add(`migrations-${t.group}`, `pending migrations: ${t.name}`, 'preflight', cmd(pnpm('--dir', dir, 'exec', 'wrangler', 'd1', 'migrations', 'list', t.db, '--remote'), { WRANGLER_SEND_METRICS: 'false', CI: '1', ...(t.group === 'watchdog' ? wd : main) }), null, judgeD1List(t.db));
   }
   add('migrations-ledger', 'pending migrations: Neon usage ledger', 'preflight', cmd(pnpm('--filter', '@hana-id/scripts', 'run', 'usage-migrate', env)), m.usage ? null : missing('usage block'), judgeLedgerList(env));
   add('reviewed-near-before', 'reviewed NEAR contracts (before the pages)', 'preflight', cmd(pnpm('--filter', '@hana-id/scripts', 'run', 'deploy-check', env, '--only', 'near-reviewed')), hasReviewedNear(env) ? null : `core records no reviewed NEAR contracts for ${env}`, (r) => judgeCommand(r, 'check'));
@@ -373,11 +374,11 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: ty
   add('demo', 'deploy demo', 'deploy', cmd(deploy('demo'), { HANA_DEMO_ENV: env, ...main }), devOnly);
   const key = m.near?.demoStampsPublishableKey;
   add('stamps', 'deploy stamps', 'deploy', cmd(deploy('stamps'), { HANA_STAMPS_ENV: env, ...(key ? { HANA_STAMPS_PUBLISHABLE_KEY: key } : {}), ...main }), devOnly ?? (m.near?.demoStamps ? null : missing('near.demoStamps')));
-  add('watchdog', 'deploy watchdog', 'deploy', cmd(deploy('watchdog')), genSkip.watchdog);
+  add('watchdog', 'deploy watchdog', 'deploy', cmd(deploy('watchdog'), wd), genSkip.watchdog);
 
   const check = (...args: string[]) => cmd(pnpm('--filter', '@hana-id/scripts', 'run', 'deploy-check', env, ...args));
   add('check', 'check: every piece on this commit, D1 migrations', 'check', { ...check('--d1'), env: main }, null);
-  add('check-watchdog', 'check: watchdog', 'check', check('--only', 'watchdog', '--d1'), genSkip.watchdog);
+  add('check-watchdog', 'check: watchdog', 'check', { ...check('--only', 'watchdog', '--d1'), env: wd }, genSkip.watchdog);
   add('check-near-reviewed', 'check: reviewed NEAR contracts', 'check', check('--only', 'near-reviewed'), hasReviewedNear(env) ? null : `core records no reviewed NEAR contracts for ${env}`);
   return steps;
 }
@@ -487,13 +488,16 @@ export function preflight(o: {
   }
 
   for (const k of WRANGLER_ENV_REFUSED) if (o.processEnv[k] !== undefined) out.refusals.push(`${k} is set: it changes what wrangler deploys from a config; unset it`);
-  // The manifest's Cloudflare account, which every command on it is given (D989 follow-up): a shell naming another one
-  // is refused, never overridden either way.
+  // The manifest's Cloudflare accounts, which every command on them is given (D989 follow-up): a shell naming another
+  // one is refused, never overridden either way. The gens of both always run, so both are checked: with the watchdog
+  // on its own account, the shell's CLOUDFLARE_ACCOUNT_ID must be unset.
   if (out.manifest) {
-    try {
-      mainAccountEnv(out.manifest, o.processEnv);
-    } catch (e) {
-      out.refusals.push((e as Error).message);
+    for (const named of [mainAccountEnv, watchdogAccountEnv]) {
+      try {
+        named(out.manifest, o.processEnv);
+      } catch (e) {
+        out.refusals.push((e as Error).message);
+      }
     }
   }
 

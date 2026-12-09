@@ -81,6 +81,17 @@ describe('wranglerConfig', () => {
     expect(wranglerConfig(loadEnv('sandbox-dev'), D1, {})).toMatchObject({ account_id: 'f0b1e2c42c3e5bd63992958a19d4abca' });
   });
 
+  it("outside local*/sandbox* envs the API's account must be named, so D86 can be checked (PR 273's review)", () => {
+    const named = (name: string, accountId?: string): Manifest => ({ ...TEST_MANIFEST, name, cloudflare: { ...TEST_MANIFEST.cloudflare, ...(accountId ? { accountId } : {}) } });
+    expect(() => wranglerConfig(named('staging'), D1, {})).toThrow(
+      "envs/staging.json has no cloudflare.accountId: outside local*/sandbox* envs name the API's Cloudflare account, so the watchdog's own account can be checked to be another one (D86)",
+    );
+    expect(wranglerConfig(named('staging', 'a'.repeat(32)), D1, {})).toMatchObject({ account_id: '0'.repeat(32) });
+    // A dev env may leave it out, as before.
+    expect(TEST_MANIFEST.cloudflare.accountId).toBeUndefined();
+    expect(wranglerConfig(named('sandbox-test'), D1, {})).toMatchObject({ account_id: '0'.repeat(32) });
+  });
+
   it('a watchdog.url off workers.dev is a Custom Domain on its own account; a shell account id must match (D404)', () => {
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', '');
     const m = customDomainManifest();
@@ -159,7 +170,8 @@ describe('wranglerConfig', () => {
 
   it('writes the alert label from the manifest (D419), and labels as @hana-id/env does', () => {
     expect((wranglerConfig(TEST_MANIFEST, D1).vars as Record<string, string>).ENV_LABEL).toBe('[SANDBOX]');
-    expect((wranglerConfig({ ...TEST_MANIFEST, name: 'staging' }, D1).vars as Record<string, string>).ENV_LABEL).toBe('[STAGING]');
+    const staging = { ...TEST_MANIFEST, name: 'staging', cloudflare: { ...TEST_MANIFEST.cloudflare, accountId: 'a'.repeat(32) } };
+    expect((wranglerConfig(staging, D1).vars as Record<string, string>).ENV_LABEL).toBe('[STAGING]');
     // A production network (the schema refuses it today; the generator still never writes a label for one).
     expect((wranglerConfig({ ...TEST_MANIFEST, network: 'mainnet' } as unknown as Manifest, D1).vars as Record<string, string>).ENV_LABEL).toBeUndefined();
     expect([...ALERT_LABELS]).toEqual([...ENV_ALERT_LABELS]);

@@ -623,7 +623,21 @@ describe("usage-setup user-id-key: the manifest's Cloudflare account (2026-12-09
     envs.length = 0;
     await run(['user-id-key', '--yes'], over(named, {}));
     await run(['user-id-key', '--yes'], over(m, {}));
-    expect(envs).toEqual([{ CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, {}]);
+    // Named: the Worker's secret names listed there first (PR 273's review), then the upload. Not named: the upload only.
+    expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual(['secret list', 'secret put', 'secret put']);
+    expect(calls[0]!.args).toEqual(['secret', 'list', '--name', m.cloudflare.workerName, '--format', 'json']);
+    expect(envs).toEqual([{ CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, { CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, {}]);
+  });
+
+  it('no such Worker on the named account: refused before the key file is made; --new-worker skips the check', async () => {
+    envs.length = 0;
+    wranglerReply = (args) => ({ status: args[1] === 'list' ? 1 : 0, stdout: '', stderr: '' });
+    await expect(run(['user-id-key', '--yes'], over(named, {}))).rejects.toThrow(`no Worker ${m.cloudflare.workerName} on account ${ACCOUNT}: wrong envs/usage-test.json cloudflare.accountId?`);
+    expect(existsSync(join(dir, USER_ID_KEY_FILE))).toBe(false);
+    expect(calls.map((c) => c.args[1])).toEqual(['list']);
+    await run(['user-id-key', '--yes', '--new-worker'], over(named, {}));
+    expect(calls.map((c) => c.args[1])).toEqual(['list', 'put']);
+    await expect(run(['roles', '--new-worker'], over(named, {}))).rejects.toThrow(/--new-worker is for user-id-key only/u);
   });
 
   it('refuses a shell CLOUDFLARE_ACCOUNT_ID naming another account before writing or uploading anything', async () => {

@@ -172,6 +172,20 @@ const watchdogSchema = z.object({
 });
 
 /**
+ * The watchdog's Cloudflare account against the API's (D86, D125), as problems (field under watchdog.cloudflare, message).
+ * Exported for its tests: a mainnet manifest is refused before the refinements run today (the network is testnet-only),
+ * so the "outside testnet" rule is tested here directly (PR 273's review).
+ */
+export function watchdogAccountProblems(network: string, mainAccountId: string | undefined, wc: { accountId: string; sameAccountAsApi?: true | undefined }): { field: 'accountId' | 'sameAccountAsApi'; message: string }[] {
+  const out: { field: 'accountId' | 'sameAccountAsApi'; message: string }[] = [];
+  const shared = wc.sameAccountAsApi === true;
+  if (shared && network !== 'testnet') out.push({ field: 'sameAccountAsApi', message: 'watchdog.cloudflare.sameAccountAsApi is refused outside testnet: the watchdog runs on its own Cloudflare account (D86)' });
+  if (mainAccountId !== undefined && wc.accountId === mainAccountId && !shared) out.push({ field: 'accountId', message: "watchdog.cloudflare.accountId must be the watchdog's own account, not cloudflare.accountId (D86)" });
+  if (shared && mainAccountId !== undefined && wc.accountId !== mainAccountId) out.push({ field: 'sameAccountAsApi', message: "watchdog.cloudflare.sameAccountAsApi says the watchdog shares the API's account, but its accountId is not cloudflare.accountId" });
+  return out;
+}
+
+/**
  * The watchdog is a different party from every account it watches, and a different Worker from the API. Its account
  * is one of the contract's `watchdogs`, so `deploy-contract` adds it on chain (`add_watchdog`); a watchdog service
  * whose account the contract doesn't know can't cancel or pause anything.
@@ -206,15 +220,8 @@ function watchdogRules(
   // may share it only because its manifest says so (D125: the drills; watchdog.cloudflare.sameAccountAsApi). Refused
   // here on any network but testnet; the watchdog's gen also refuses it outside local*/sandbox* envs, and a test keeps
   // every committed manifest but sandbox-dev's from setting it (as allowSignerFullAccessKey).
-  const shared = w.cloudflare.sameAccountAsApi === true;
-  if (shared && m.network !== 'testnet') {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['watchdog', 'cloudflare', 'sameAccountAsApi'], message: 'watchdog.cloudflare.sameAccountAsApi is refused outside testnet: the watchdog runs on its own Cloudflare account (D86)' });
-  }
-  if (m.cloudflare.accountId !== undefined && w.cloudflare.accountId === m.cloudflare.accountId && !shared) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['watchdog', 'cloudflare', 'accountId'], message: "watchdog.cloudflare.accountId must be the watchdog's own account, not cloudflare.accountId (D86)" });
-  }
-  if (shared && m.cloudflare.accountId !== undefined && w.cloudflare.accountId !== m.cloudflare.accountId) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['watchdog', 'cloudflare', 'sameAccountAsApi'], message: "watchdog.cloudflare.sameAccountAsApi says the watchdog shares the API's account, but its accountId is not cloudflare.accountId" });
+  for (const p of watchdogAccountProblems(m.network, m.cloudflare.accountId, w.cloudflare)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['watchdog', 'cloudflare', p.field], message: p.message });
   }
   if (w.cloudflare.workerName === m.cloudflare.workerName) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['watchdog', 'cloudflare', 'workerName'], message: "watchdog.cloudflare.workerName must differ from the API's Worker name" });

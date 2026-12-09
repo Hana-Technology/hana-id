@@ -22,8 +22,8 @@
 // printed), through the same scripts a person would type (usage-migrate, ledger-check, wrangler), which keep their
 // own rules on secrets: nothing here reads a secret file; the only file of .secrets/ read is this script's own record.
 // Every wrangler command on the API's account gets CLOUDFLARE_ACCOUNT_ID from the manifest's cloudflare.accountId when
-// it names one (2026-12-09, D989; the watchdog's keep their own config's account), and a shell CLOUDFLARE_ACCOUNT_ID
-// naming another account stops both commands before any read.
+// it names one (2026-12-09, D989), the watchdog's `watchdog.cloudflare.accountId`; a shell CLOUDFLARE_ACCOUNT_ID
+// naming another account than either stops both commands before any read.
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { hasUnusualSpace, testAppWordIn } from '@hana-id/console-core/test-app-words';
@@ -31,7 +31,7 @@ import { type Manifest, repoRoot } from '@hana-id/env';
 import { WRANGLER_ENV_REFUSED } from '@hana-id/env/local-build';
 import { type Stamp, gitIn } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
-import { mainAccountEnv } from './cloudflare-account.ts';
+import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { parseD1Json } from './d1.ts';
 import { GROUPS, d1Targets, pendingMigrations, secretNamesOf } from './deploy-check.ts';
 import { type Cmd, type GitRun, NOTED_VARIABLES, type RunResult, askOnTerminal, defaultManifestText, defaultReadStamp, judgeD1List, judgeLedgerList, preflight, showCmd, signalStatus, verifyLines } from './deploy-env.ts';
@@ -136,10 +136,11 @@ const wrangler = (dir: string, account: Readonly<Record<string, string>>, ...arg
 /**
  * The account environment of a command on a database or Worker (`key`: a DbEntry's or WorkerTarget's): the manifest's
  * `cloudflare.accountId` for everything on the API's account, so a login that sees several accounts still reaches it
- * (2026-12-09); nothing for the watchdog's, whose generated config names its own account (D86); nothing when the
- * manifest names no account (as before). preflight has already refused a shell naming another account.
+ * (2026-12-09); `watchdog.cloudflare.accountId` for the watchdog's (D86; `d1 migrations list --remote` asks the login
+ * before it reads the config's account_id, PR 273's review); nothing when the manifest names no account (as before).
+ * preflight has already refused a shell naming another account.
  */
-export const accountFor = (m: Pick<Manifest, 'name' | 'cloudflare'>, key: string): Record<string, string> => (key === 'watchdog' ? {} : mainAccountEnv(m, {}));
+export const accountFor = (m: Pick<Manifest, 'name' | 'cloudflare' | 'watchdog'>, key: string): Record<string, string> => (key === 'watchdog' ? watchdogAccountEnv(m, {}) : mainAccountEnv(m, {}));
 const script = (...args: string[]): Cmd => ({ argv: pnpm('--filter', '@hana-id/scripts', 'run', ...args), env: {} });
 
 export const APP_NAMES_SQL = 'SELECT id, name FROM apps';

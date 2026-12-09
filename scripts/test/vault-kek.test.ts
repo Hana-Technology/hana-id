@@ -58,6 +58,61 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+describe("vault-kek: the manifest's Cloudflare account, checked before any key file is made (PR 273's review)", () => {
+  const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';
+  const named = { ...m, cloudflare: { ...m.cloudflare, accountId: ACCOUNT } } as Manifest;
+  let listed: string[];
+  let accounts: Readonly<Record<string, string>>[];
+  const go = (argv: string[], listStatus: number, env: Record<string, string> = {}, manifest: Manifest = named) =>
+    vaultKek([m.name, ...argv], {
+      ...deps(),
+      loadManifest: () => manifest,
+      putSecret: (_m, name, value, account) => {
+        puts.push({ name, value });
+        accounts.push(account);
+      },
+      env,
+      listSecrets: (worker, _cwd, e) => {
+        listed.push(`${worker} ${e.CLOUDFLARE_ACCOUNT_ID}`);
+        return listStatus;
+      },
+    });
+  beforeEach(() => {
+    listed = [];
+    accounts = [];
+  });
+
+  it('init: the API Worker found on the named account, then the file and the upload on it', () => {
+    go(['init', '--yes'], 0);
+    expect(listed).toEqual([`${m.cloudflare.workerName} ${ACCOUNT}`]);
+    expect(existsSync(file('current'))).toBe(true);
+    expect(accounts).toEqual([{ CLOUDFLARE_ACCOUNT_ID: ACCOUNT }]);
+  });
+
+  it('no such Worker on that account (a wrong cloudflare.accountId): refused, no key file, no upload', () => {
+    expect(() => go(['init', '--yes'], 1)).toThrow(`no Worker ${m.cloudflare.workerName} on account ${ACCOUNT}: wrong envs/kek-test.json cloudflare.accountId?`);
+    expect(existsSync(file('current'))).toBe(false);
+    expect(puts).toEqual([]);
+  });
+
+  it('--new-worker skips the check; a dry run checks nothing; no account in the manifest, nothing checked', () => {
+    go(['init'], 1);
+    expect(listed).toEqual([]);
+    go(['init', '--yes', '--new-worker'], 1);
+    expect(listed).toEqual([]);
+    expect(accounts).toEqual([{ CLOUDFLARE_ACCOUNT_ID: ACCOUNT }]);
+    go(['put', '--yes'], 1, {}, m);
+    expect(listed).toEqual([]);
+    expect(accounts.at(-1)).toEqual({});
+  });
+
+  it('a shell CLOUDFLARE_ACCOUNT_ID naming another account: refused before the check and any key file', () => {
+    expect(() => go(['init', '--yes'], 0, { CLOUDFLARE_ACCOUNT_ID: 'f'.repeat(32) })).toThrow(/names another Cloudflare account/u);
+    expect(listed).toEqual([]);
+    expect(existsSync(file('current'))).toBe(false);
+  });
+});
+
 describe('vault-kek init', () => {
   it('without --yes only prints the plan: no file, no secret', () => {
     run('init');

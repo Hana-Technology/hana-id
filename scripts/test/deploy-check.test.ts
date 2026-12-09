@@ -925,7 +925,7 @@ describe("the manifest's Cloudflare account on every wrangler read of the API's 
     expect(checkTargets(fullNoAccount).find((x) => x.group === 'watchdog')!.wrangler!.accountId).toBe(WATCHDOG.accountId);
   });
 
-  it("--d1 lists the API's, the issuer's and the console's D1 on the manifest's account; the watchdog's on its own config's", async () => {
+  it("--d1 lists the API's, the issuer's and the console's D1 on the manifest's account; the watchdog's on its own (PR 273's review)", async () => {
     const main = pnpmCalls();
     expect((await runFull(['sandbox-dev', '--d1'], fullServer(ID).fetchFn, { pnpm: main.pnpm, hasWranglerConfig: () => true })).code).toBe(0);
     const lists = main.calls.filter((c) => c.argv.includes('migrations'));
@@ -933,7 +933,8 @@ describe("the manifest's Cloudflare account on every wrangler read of the API's 
     for (const c of lists) expect(c.env).toEqual({ CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
     const wd = pnpmCalls();
     expect((await runFull(['sandbox-dev', '--only', 'watchdog', '--d1'], fullServer(ID).fetchFn, { pnpm: wd.pnpm, hasWranglerConfig: () => true })).code).toBe(0);
-    expect(wd.calls.map((c) => [c.argv[5], c.env])).toEqual([[WATCHDOG.d1Name, {}]]);
+    // wrangler's `d1 migrations list --remote` asks the login before it reads the config's account_id: named here.
+    expect(wd.calls.map((c) => [c.argv[5], c.env])).toEqual([[WATCHDOG.d1Name, { CLOUDFLARE_ACCOUNT_ID: WATCHDOG.accountId }]]);
     // No account in the manifest: nothing added, as before.
     const before = pnpmCalls();
     expect((await runFull(['sandbox-dev', '--d1'], fullServer(ID).fetchFn, { loadManifest: () => fullNoAccount, pnpm: before.pnpm, hasWranglerConfig: () => true })).code).toBe(0);
@@ -952,10 +953,16 @@ describe("the manifest's Cloudflare account on every wrangler read of the API's 
     // The manifest's own account in the shell is fine; so is any shell value when the manifest names none (as before).
     expect((await runFull(['sandbox-dev'], fullServer(ID).fetchFn, { env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } })).code).toBe(0);
     expect((await runFull(['sandbox-dev'], fullServer(ID).fetchFn, { env: { CLOUDFLARE_ACCOUNT_ID: OTHER }, loadManifest: () => fullNoAccount })).code).toBe(0);
-    // A watchdog-only run reads only the watchdog's own account: the shell is not checked against the API's.
+    // A watchdog-only run is checked against the watchdog's own account only: its account in the shell is fine,
+    // another refused (as the API's are), before anything is read.
     const wd = fakeWrangler(ID);
-    expect((await runFull(['sandbox-dev', '--only', 'watchdog'], fullServer(ID).fetchFn, { env: { CLOUDFLARE_ACCOUNT_ID: OTHER }, wrangler: wd.run })).code).toBe(0);
+    expect((await runFull(['sandbox-dev', '--only', 'watchdog'], fullServer(ID).fetchFn, { env: { CLOUDFLARE_ACCOUNT_ID: WATCHDOG.accountId }, wrangler: wd.run })).code).toBe(0);
     expect(wd.calls.map((c) => c.env)).toEqual([{ CLOUDFLARE_ACCOUNT_ID: WATCHDOG.accountId }, { CLOUDFLARE_ACCOUNT_ID: WATCHDOG.accountId }]);
+    const refused = fakeWrangler(ID);
+    await expect(runFull(['sandbox-dev', '--only', 'watchdog'], fullServer(ID).fetchFn, { env: { CLOUDFLARE_ACCOUNT_ID: OTHER }, wrangler: refused.run })).rejects.toThrow(
+      `CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than envs/sandbox-dev.json watchdog.cloudflare.accountId (${WATCHDOG.accountId})`,
+    );
+    expect(refused.calls).toEqual([]);
   });
 
   it("the API's secret names (the evm check, the admin CLI's instant sign-in status) name the account too", () => {

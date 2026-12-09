@@ -1,12 +1,13 @@
 // The auth pages' CSP and headers (docs/batch-b-spec.md "Origins and pages"), and the per-env build: static HTML with
 // a <meta> CSP and no inline script or style, nothing from another origin, and the env's constants inlined.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadEnv } from '@hana-id/env';
 import { parseBuildMeta } from '@hana-id/env/build-id';
 import { localBuild } from '@hana-id/env/local-build';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { build as esbuild } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { BRAND, FONT_FILES, LOCKUP, MARK_BRACKET, MARK_CARD, MARK_VIEWBOX } from '@hana-id/brand';
@@ -16,17 +17,21 @@ import {
   FILES_DIR,
   HASHED_FILE,
   HEADERS_FILE,
+  ASSET_EPOCH,
   HOME_HEADER,
   KEPT_CACHE,
   KEPT_PATHS,
   KEPT_SECONDS,
   ORIGIN_DIR,
   PASSPORT_BADGE,
+  assetBanner,
   assetHeaders,
   buildAuthPages,
   integrityOf,
   keptProblem,
+  lateImportProblem,
   pageHtml,
+  warningProblem,
   selectEnvs,
 } from '../../scripts/build-auth-pages.ts';
 import { hanaEnv } from '../../scripts/gen-envs.ts';
@@ -510,7 +515,125 @@ describe('per-env build', () => {
     });
 
     it('no bundle imports anything later than the page’s load (`import()`): there would be no tag to carry its integrity', () => {
-      expect(assetText(built)).not.toMatch(/\bimport\(/u);
+      expect(assetText(built)).not.toMatch(/\bimport\s*\(/u);
+    });
+
+    describe('the build refuses a later import, in both forms esbuild leaves one', () => {
+      /** Bundles `source` (with a second file beside it) as the pages' build does, in memory. */
+      const bundle = async (source: string) => {
+        // The real path: esbuild names its outputs relative to it (macOS's temp directory is behind a link).
+        const dir = realpathSync(mkdtempSync(join(tmpdir(), 'hana-late-import-')));
+        try {
+          writeFileSync(join(dir, 'entry.ts'), source);
+          writeFileSync(join(dir, 'lazy.ts'), 'export const lazy = 1;\n');
+          const r = await esbuild({ absWorkingDir: dir, entryPoints: { entry: 'entry.ts' }, bundle: true, splitting: true, format: 'esm', platform: 'browser', minify: true, outdir: join(dir, 'out'), metafile: true, write: false, logLevel: 'silent' });
+          const text = new Map(r.outputFiles.map((f) => [f.path, f.text]));
+          return { r, problem: lateImportProblem(r.metafile.outputs, (out) => text.get(join(dir, out)) ?? '') };
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      };
+
+      it('a file imported by name: esbuild lists it as a dynamic import', async () => {
+        const { r, problem } = await bundle("export const late = () => import('./lazy.ts');\n");
+        expect(Object.values(r.metafile.outputs).flatMap((o) => o.imports.map((i) => i.kind))).toContain('dynamic-import');
+        expect(problem).toMatch(/^out\/entry\.js imports out\/lazy-[A-Z0-9]+\.js with import\(\), which no integrity value would cover$/u);
+      }, 30_000);
+
+      it('a file imported through a variable: esbuild lists nothing and warns of nothing; the output’s text gives it away', async () => {
+        const { r, problem } = await bundle('const which = (globalThis as { x?: string }).x ?? "";\nexport const late = () => import(which);\n');
+        expect(Object.values(r.metafile.outputs).flatMap((o) => o.imports)).toEqual([]);
+        expect(r.warnings).toEqual([]);
+        expect(problem).toBe('out/entry.js has an import() esbuild did not bundle, which no integrity value would cover');
+      }, 30_000);
+
+      it('the search is blunt: the same characters in a string refuse the build too; a bundle without them passes', async () => {
+        expect((await bundle('console.log("see import(x)");\n')).problem).toMatch(/has an import\(\) esbuild did not bundle/u);
+        expect((await bundle("import { lazy } from './lazy.ts';\nconsole.log(lazy, 'important (not a call)');\n")).problem).toBeNull();
+      }, 30_000);
+    });
+
+    describe('the build refuses to go on past an esbuild warning', () => {
+      it('no warning: no problem; a warning: its text and place', () => {
+        expect(warningProblem([])).toBeNull();
+        expect(warningProblem([{ text: 'Duplicate key "a" in object literal', location: { file: 'src/x.ts', line: 3 } }, { text: 'Something else', location: null }])).toBe(
+          'esbuild warned (2): Duplicate key "a" in object literal (src/x.ts:3); Something else',
+        );
+      });
+
+      it('a real one, from esbuild itself (run silenced, as the build runs it): it is returned, not lost', async () => {
+        const r = await esbuild({ stdin: { contents: 'export const never = (x: number) => x === NaN;\n', loader: 'ts', sourcefile: 'nan.ts' }, bundle: true, format: 'esm', write: false, logLevel: 'silent' });
+        expect(r.warnings.length).toBeGreaterThan(0);
+        expect(warningProblem(r.warnings)).toMatch(/^esbuild warned \(1\): .*NaN.* \(nan\.ts:1\)$/u);
+      }, 30_000);
+
+      it('the pages’ own build has none (it would have thrown), and says which epoch it built', () => {
+        expect(built.epoch).toBe(ASSET_EPOCH);
+        expect(builtProd.epoch).toBe(ASSET_EPOCH);
+      });
+    });
+
+    describe('the asset epoch: raising it renames every script and stylesheet', () => {
+      let outNext: string;
+      let outSame: string;
+      let next: BuiltEnv;
+      let same: BuiltEnv;
+      beforeAll(async () => {
+        outNext = mkdtempSync(join(tmpdir(), 'hana-auth-epoch-next-'));
+        outSame = mkdtempSync(join(tmpdir(), 'hana-auth-epoch-same-'));
+        next = await buildAuthPages(sandboxEnv, outNext, '0485faa1c2d3', ASSET_EPOCH + 1);
+        same = await buildAuthPages(sandboxEnv, outSame, '0485faa1c2d3');
+      }, 60_000);
+      afterAll(() => {
+        rmSync(outNext, { recursive: true, force: true });
+        rmSync(outSame, { recursive: true, force: true });
+      });
+      const under = (b: BuiltEnv, ext: RegExp) => files(join(b.dir, ASSET_DIR)).map((f) => f.slice(b.dir.length)).filter((f) => ext.test(f)).sort();
+      const code = /\.(?:js|css)$/u;
+      const integrities = (b: BuiltEnv) => AUTH_PAGES.flatMap((page) => [...readFileSync(join(b.dir, page.file), 'utf8').matchAll(/ integrity="(sha384-[^"]+)"/gu)].map((m) => m[1] as string));
+
+      it('it is a whole number from 1, written first in every script and stylesheet', () => {
+        expect(Number.isSafeInteger(ASSET_EPOCH) && ASSET_EPOCH >= 1).toBe(true);
+        expect(assetBanner(7)).toBe('/* hana-assets 7 */');
+        for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => assetBanner(bad), String(bad)).toThrow(/Invalid asset epoch/u);
+        for (const f of under(built, code)) expect(readFileSync(join(built.dir, f), 'utf8').startsWith(`${assetBanner(ASSET_EPOCH)}\n`), f).toBe(true);
+        for (const f of under(next, code)) expect(readFileSync(join(next.dir, f), 'utf8').startsWith(`${assetBanner(ASSET_EPOCH + 1)}\n`), f).toBe(true);
+      });
+
+      it('the same epoch and source build to the same names and values (a clean redeploy alone renames nothing)', () => {
+        expect(under(same, code)).toEqual(under(built, code));
+        expect(integrities(same)).toEqual(integrities(built));
+      });
+
+      it('one more: no script, chunk or stylesheet keeps its name, and no integrity value stays', () => {
+        const before = under(built, code);
+        const after = under(next, code);
+        expect(after).toHaveLength(before.length);
+        expect(before.length).toBeGreaterThan(AUTH_PAGES.length);
+        expect(after.filter((f) => before.includes(f))).toEqual([]);
+        for (const page of AUTH_PAGES) {
+          const a = built.pages[page.name];
+          const b = next.pages[page.name];
+          expect(b.script, page.name).not.toBe(a.script);
+          expect(b.stylesheet, page.name).not.toBe(a.stylesheet);
+          expect(b.preload).toHaveLength(a.preload.length);
+          expect(b.preload.filter((c) => a.preload.includes(c)), page.name).toEqual([]);
+        }
+        const was = new Set(integrities(built));
+        expect(was.size).toBeGreaterThan(AUTH_PAGES.length);
+        expect(integrities(next).filter((v) => was.has(v))).toEqual([]);
+        // The new pages still name exactly their own build's files, each with its own value.
+        for (const page of AUTH_PAGES) {
+          const html = readFileSync(join(next.dir, page.file), 'utf8');
+          for (const url of [next.pages[page.name].script, next.pages[page.name].stylesheet, ...next.pages[page.name].preload]) expect(html).toContain(`"${url}" integrity="${integrityOf(readFileSync(join(next.dir, url.slice(1))))}"`);
+        }
+      });
+
+      it('what it does not rename: the fonts (data, not script), and nothing but the code changes', () => {
+        expect(under(next, /\.woff2$/u)).toEqual(under(built, /\.woff2$/u));
+        expect(under(next, /\.woff2$/u).length).toBeGreaterThan(0);
+        expect(readFileSync(join(next.dir, HEADERS_FILE), 'utf8')).toBe(readFileSync(join(built.dir, HEADERS_FILE), 'utf8'));
+      });
     });
 
     it('integrityOf is sha384 over the bytes, base64; pageHtml refuses anything else as a value', () => {

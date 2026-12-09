@@ -53,11 +53,30 @@ export const FILES_DIR = 'files';
 export const HEADERS_FILE = '_headers';
 /**
  * How long a browser may keep a content-hashed file without asking again: ONE HOUR. The Tech Lead's choice on
- * 2026-12-09 ("go with B": a short life, not a year), so that a wrong file served once under a hashed name (a stolen
- * deploy token, a hand-edited dist) is gone from every browser within the hour after a clean redeploy. The one place
- * the lifetime is set.
+ * 2026-12-09 ("go with B": a short life, not a year; "keep B" after the correction below). The one place the
+ * lifetime is set. What the hour bounds: a wrong file that went out THROUGH THIS BUILD AND OUR OWN WORKER under a
+ * hashed name (a hand-edited dist, a build fault) is gone from every browser within the hour after a clean redeploy.
+ * What it does not bound: a file served by anyone else on the origin (a taken domain, a stolen deploy token that
+ * also writes `_headers`): that party chose its lifetime, not this constant. ASSET_EPOCH is the lever for that.
  */
 export const KEPT_SECONDS = 3_600;
+/**
+ * D994: the asset epoch, a whole number written at the top of every script and stylesheet esbuild emits (ASSET_BANNER),
+ * so it is part of each one's content and of the hash in its name. RAISE IT BY ONE, rebuild and redeploy the pages to
+ * give every script, chunk and stylesheet a new name and a new integrity value, with no source change: after someone
+ * else served files on the auth origin (the playbooks `hana-origin-compromised`, `api-or-cloudflare-compromised`), a
+ * browser may hold their copy of a file under the name this source builds to, for as long as their header said. The
+ * clean pages' integrity values make a browser refuse such a copy (an empty or unstyled page, for that long; and in
+ * Firefox and WebKit a chunk is not refused at all); new names make the clean pages ask for files no browser holds.
+ * It does not reach what never asks the origin for a page: a kept HTML page, a service worker left on the origin, and
+ * `vault.js` (one name, the vault origin). The fonts keep their names (data, not script). Never lower it.
+ */
+export const ASSET_EPOCH = 1;
+/** The line the build puts first in every script and stylesheet. */
+export const assetBanner = (epoch: number): string => {
+  if (!Number.isSafeInteger(epoch) || epoch < 1) throw new Error(`Invalid asset epoch: ${String(epoch)}`);
+  return `/* hana-assets ${epoch} */`;
+};
 /**
  * The header for those files. No `immutable` (a browser may ask again sooner, a reload does). `must-revalidate`: past
  * the hour nothing is used without asking the origin again, not even when the origin can't be reached. No
@@ -169,12 +188,13 @@ const NOSCRIPT = `${BRAND.product} needs JavaScript to continue.`;
  *
  * `integrity` (D994): URL path → the file's `integrityOf` value, written on the tag that names it. A browser then
  * refuses a copy of the page's stylesheet, module or one of its module's chunks that isn't this build's (a file kept
- * from a bad deploy, or changed on the way), and the page stays empty instead of running it. The chunks are covered
+ * from a bad deploy, or changed on the way): a refused module or chunk leaves the page empty instead of running it; a
+ * refused stylesheet leaves the page unstyled, with its scripts running. The chunks are covered
  * through their `modulepreload` links, which therefore come BEFORE the module's tag: a browser that has started a
  * chunk's load from its link (with the value) uses that same load for the module's import. Not covered: the fonts the
  * stylesheet names (CSS has no integrity for them), and anything a page would import only later (`import()`: the
- * build refuses to produce one). The build passes a value for every file it names; a caller that passes none (tests
- * of the page's shape) gets tags without it.
+ * build refuses to produce one, `lateImportProblem`). The build passes a value for every file it names; a caller that
+ * passes none (tests of the page's shape) gets tags without it.
  */
 export function pageHtml(
   env: HanaEnv,
@@ -252,6 +272,29 @@ function fontLicences(outputs: Record<string, { inputs: Record<string, unknown> 
   return [...licences].sort();
 }
 
+/**
+ * D994: nothing may be imported later than the page's own load, because no tag would carry its integrity value. Two
+ * checks, since esbuild reports only one of the two forms: an `import('./file')` it bundled is in its metafile as a
+ * `dynamic-import`; an `import(someVariable)` is in no list and raises no warning (checked against esbuild 0.28.2), it
+ * is simply left in the output, so every emitted script's text is searched for `import(` as well. That search is
+ * blunt on purpose: the same characters inside a string refuse the build too, which is seen at once and fixed by
+ * rewording. Returns what to say, or null.
+ */
+export function lateImportProblem(outputs: Record<string, { imports: readonly { path: string; kind: string }[] }>, textOf: (output: string) => string): string | null {
+  for (const [out, meta] of Object.entries(outputs)) {
+    const late = meta.imports.find((i) => i.kind === 'dynamic-import');
+    if (late) return `${out} imports ${late.path} with import(), which no integrity value would cover`;
+    if (out.endsWith('.js') && /\bimport\s*\(/u.test(textOf(out))) return `${out} has an import() esbuild did not bundle, which no integrity value would cover`;
+  }
+  return null;
+}
+
+/** esbuild's warnings as one refusal: the build does not go on past something esbuild flagged. Null when there are none. */
+export function warningProblem(warnings: readonly { text: string; location?: { file: string; line: number } | null }[]): string | null {
+  if (warnings.length === 0) return null;
+  return `esbuild warned (${warnings.length}): ${warnings.map((w) => `${w.text}${w.location ? ` (${w.location.file}:${w.location.line})` : ''}`).join('; ')}`;
+}
+
 export interface BuiltEnv {
   env: string;
   /** The auth origin's assets root, `<outRoot>/<env>/auth`. */
@@ -260,12 +303,18 @@ export interface BuiltEnv {
   pages: Record<AuthPage['name'], { file: string; script: string; stylesheet: string; preload: string[] }>;
   /** The build id in every page's `<meta name="hana-build">`. */
   buildId: string;
+  /** The asset epoch the scripts and stylesheet were built with (ASSET_EPOCH). */
+  epoch: number;
 }
 
-/** Builds one env's pages into `<outRoot>/<env.name>/auth`, stamped with `buildId` (default: this checkout's). */
-export async function buildAuthPages(env: HanaEnv, outRoot: string = PAGES_DIST, buildId: string = localBuild().id): Promise<BuiltEnv> {
+/**
+ * Builds one env's pages into `<outRoot>/<env.name>/auth`, stamped with `buildId` (default: this checkout's). `epoch`
+ * is ASSET_EPOCH except in the test that shows what raising it does.
+ */
+export async function buildAuthPages(env: HanaEnv, outRoot: string = PAGES_DIST, buildId: string = localBuild().id, epoch: number = ASSET_EPOCH): Promise<BuiltEnv> {
   // Before anything is deleted: an id that isn't one never reaches the HTML.
   buildMeta(buildId);
+  const banner = assetBanner(epoch);
   const problem = ckdKeyProblem(env);
   if (problem) throw new Error(`Can't build the Hana pages: ${problem}`);
   // The name becomes a path that is deleted recursively: only the manifest names' charset (packages/env manifestPath).
@@ -293,10 +342,15 @@ export async function buildAuthPages(env: HanaEnv, outRoot: string = PAGES_DIST,
     // brand's fonts (src/auth/fonts.css) are files on this origin, loaded under font-src 'self'.
     loader: { '.css': 'css', '.woff2': 'file' },
     define: { __HANA_ENV__: JSON.stringify(env), global: 'globalThis' },
+    // D994: the asset epoch, in every script's and stylesheet's content and so in its name and integrity value.
+    banner: { js: banner, css: banner },
     metafile: true,
     write: true,
+    // Nothing is printed by esbuild itself; its warnings are returned, and refuse the build just below.
     logLevel: 'silent',
   });
+  const warned = warningProblem(result.warnings);
+  if (warned) throw new Error(`Can't build the Hana pages: ${warned}`);
   const url = (out: string) => `/${relative(dir, join(webRoot, out)).split('\\').join('/')}`;
   const byEntry = new Map<string, string>();
   const outputOf = new Map<string, string>();
@@ -317,11 +371,9 @@ export async function buildAuthPages(env: HanaEnv, outRoot: string = PAGES_DIST,
   if (unsafe) throw new Error(`Can't write ${HEADERS_FILE}: ${unsafe}`);
   writeFileSync(join(dir, HEADERS_FILE), assetHeaders());
   // D994: nothing is imported later than the page's own load: every chunk a page runs is one its HTML names with an
-  // integrity value. A dynamic import would be a chunk no tag covers.
-  for (const [out, meta] of Object.entries(result.metafile.outputs)) {
-    const late = meta.imports.find((i) => i.kind === 'dynamic-import');
-    if (late) throw new Error(`Can't build the Hana pages: ${out} imports ${late.path} with import(), which no integrity value would cover`);
-  }
+  // integrity value.
+  const late = lateImportProblem(result.metafile.outputs, (out) => readFileSync(join(webRoot, out), 'utf8'));
+  if (late) throw new Error(`Can't build the Hana pages: ${late}`);
   const integrityFor = (urls: readonly string[]): Record<string, string> => Object.fromEntries(urls.map((u) => [u, integrityOf(readFileSync(join(dir, u.slice(1))))]));
 
   const pages = {} as BuiltEnv['pages'];
@@ -333,7 +385,7 @@ export async function buildAuthPages(env: HanaEnv, outRoot: string = PAGES_DIST,
     writeFileSync(join(dir, page.file), pageHtml(env, page, script, stylesheet, buildId, preload, integrityFor([script, stylesheet, ...preload])));
     pages[page.name] = { file: page.file, script, stylesheet, preload };
   }
-  return { env: env.name, dir, pages, buildId };
+  return { env: env.name, dir, pages, buildId, epoch };
 }
 
 /** Every env with both Hana origins, or the named ones (an unknown name, or one without origins, fails). */

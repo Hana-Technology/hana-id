@@ -66,7 +66,7 @@ import { scopeRegister } from './lib/admin-scope.ts';
 import { scopeAddEmailClient } from './lib/admin-email-client.ts';
 import { homeClientAdd, homeListing } from './lib/admin-home.ts';
 import { consoleRemoveAudienceCmd } from './lib/admin-console-sink.ts';
-import { governanceStatusCmd, issuerIssCmd, ownerCallCmd, ownerProposalsCmd, ownerVoteCmd } from './lib/admin-owner.ts';
+import { governanceStatusCmd, issuerIssCmd, ownerCallCmd, passkeyOriginsCmd, ownerProposalsCmd, ownerVoteCmd } from './lib/admin-owner.ts';
 import { councilReplaceMemberCmd } from './lib/council-members.ts';
 import { tryView } from './lib/contract.ts';
 import { apiPrivateD1Execute, d1Execute, issuerD1Execute } from './lib/d1.ts';
@@ -178,6 +178,7 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                council DAO proposal by --member; --approve-with (dev envs on testnet only) approves it with a
                second member in the same command, so it executes; elsewhere it prints what members must sign
   issuer:iss <provider> --add <iss> | --remove <iss> [--member <m>] [--approve-with <m>] [--yes]
+  passkey:origins [--add "<rp_id> <origin>"]... [--remove "<rp_id> <origin>"]... [--member <m>] [--approve-with <m>] [--yes]
                one set_issuer owner call that adds an iss beside the provider's values on chain, or removes one
                (keys and addresses unchanged: paths name the provider, not the iss); moving an issuer's URL (D404)
   console:remove-audience <aud> [--provider google] [--member <m>] [--approve-with <m>] [--yes]
@@ -237,6 +238,7 @@ const COMMANDS = [
   'issuer-keys:lead-times',
   'owner:call',
   'issuer:iss',
+  'passkey:origins',
   'console:remove-audience',
   'owner:vote',
   'owner:proposals',
@@ -332,8 +334,8 @@ async function scopeExists(m: Manifest, scopeId: string): Promise<boolean> {
 
 async function main(): Promise<void> {
   const args = parseCli(process.argv.slice(2), {
-    strings: ['name', 'scope', 'plan', 'app', 'org', 'environment', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'reason', 'set', 'args', 'gas', 'member', 'approve-with', 'limit', 'remove', 'add', 'd1-name', 'provider', 'search', 'email', 'sub', 'address', 'user', 'days', 'baseline', 'out'],
-    multiple: ['origin', 'client', 'owner-near', 'owner-google', 'request-id'],
+    strings: ['name', 'scope', 'plan', 'app', 'org', 'environment', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'reason', 'set', 'args', 'gas', 'member', 'approve-with', 'limit', 'd1-name', 'provider', 'search', 'email', 'sub', 'address', 'user', 'days', 'baseline', 'out'],
+    multiple: ['origin', 'client', 'owner-near', 'owner-google', 'request-id', 'remove', 'add'],
     booleans: ['remote', 'yes', 'allow-shared', 'shared-wallet', 'json', 'reject', 'help', 'quiet', 'normal', 'save', 'same-build', 'release'],
   });
   if (args.flag('help')) return void console.log(USAGE);
@@ -434,6 +436,9 @@ async function main(): Promise<void> {
       return;
     case 'issuer:iss':
       await issuerIssCmd(m, rest[0]!, args, ownerDeps(m));
+      return;
+    case 'passkey:origins':
+      await passkeyOriginsCmd(m, args, ownerDeps(m));
       return;
     case 'console:remove-audience':
       await consoleRemoveAudienceCmd(m, rest[0]!, args, ownerDeps(m));

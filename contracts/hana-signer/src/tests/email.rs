@@ -270,7 +270,7 @@ fn p_tok(p: &str, sub: &str, nonce: &str) -> String {
 }
 
 fn ev14(event: &str, data: Value) -> Value {
-    json!({"standard":"hana-id","version":"1.4.0","event":event,"data":[data]})
+    json!({"standard":"hana-id","version":"1.5.0","event":event,"data":[data]})
 }
 
 fn events_named(name: &str) -> Vec<Value> {
@@ -1517,21 +1517,24 @@ fn the_v3_layout_copy_round_trips_the_v3_state_fixture() {
     let v3 = crate::migrate::HanaSignerV3::try_from_slice(raw).expect("the v3 layout reads the v3 state");
     assert_eq!(&near_sdk::borsh::to_vec(&v3).unwrap(), raw);
     assert_eq!(v3.state_version, 3);
-    // The v5 layout doesn't read v3 state, and neither the v3 nor the v4 layout (v3 and v4 code's migrate) reads v5
-    // state: an upgrade back to v3 or v4 code panics in its migrate and is reverted.
+    // The v6 layout doesn't read v3 state, and none of the v3, v4 and v5 layouts (those codes' migrate) reads v6
+    // state: an upgrade back to v3, v4 or v5 code panics in its migrate and is reverted.
     assert!(HanaSigner::try_from_slice(raw).is_err());
     assert!(crate::migrate::HanaSignerV4::try_from_slice(raw).is_err());
+    assert!(crate::migrate::HanaSignerV5::try_from_slice(raw).is_err());
     let c = setup();
-    let v5 = near_sdk::borsh::to_vec(&c).unwrap();
-    assert!(crate::migrate::HanaSignerV3::try_from_slice(&v5).is_err());
-    assert!(crate::migrate::HanaSignerV4::try_from_slice(&v5).is_err());
-    // v5 = the v3 bytes, unchanged, followed by the v4 fields (empty: two empty lists and the exit window), then the
-    // v5 map's storage prefix (borsh of a 1-byte prefix: 4 + 1 bytes).
-    let v3_part = crate::migrate::HanaSignerV3::deserialize(&mut v5.as_slice()).unwrap();
+    let v6 = near_sdk::borsh::to_vec(&c).unwrap();
+    assert!(crate::migrate::HanaSignerV3::try_from_slice(&v6).is_err());
+    assert!(crate::migrate::HanaSignerV4::try_from_slice(&v6).is_err());
+    assert!(crate::migrate::HanaSignerV5::try_from_slice(&v6).is_err());
+    // v6 = the v3 bytes, unchanged, followed by the v4 fields (empty: two empty lists and the exit window), then the
+    // v5 map's storage prefix (borsh of a 1-byte prefix: 4 + 1 bytes), then the v6 fields (two empty lists and three
+    // map prefixes).
+    let v3_part = crate::migrate::HanaSignerV3::deserialize(&mut v6.as_slice()).unwrap();
     let prefix = near_sdk::borsh::to_vec(&v3_part).unwrap();
-    assert_eq!(prefix, v5[..prefix.len()].to_vec());
-    assert_eq!(v5.len() - prefix.len(), 4 + 4 + 16 + 5);
-    assert_eq!(v5[v5.len() - 5..], [1, 0, 0, 0, 13]);
+    assert_eq!(prefix, v6[..prefix.len()].to_vec());
+    assert_eq!(v6.len() - prefix.len(), 4 + 4 + 16 + 5 + 4 + 4 + 15);
+    assert_eq!(v6[v6.len() - 28..], [1, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 14, 1, 0, 0, 0, 15, 1, 0, 0, 0, 16]);
 }
 
 /// The views of `get_*` the v3 fixture recorded, for a migrated contract at NOW_MS (a member's `identity_key` and paths
@@ -1573,13 +1576,13 @@ fn strip_identity_keys(v: &mut Value) {
 }
 
 #[test]
-fn migrate_v3_to_v5_keeps_every_field_and_every_path() {
+fn migrate_v3_to_v6_keeps_every_field_and_every_path() {
     let f = v3_fixture();
     let e = f["email_sub"].as_str().unwrap().to_string();
     ctx_with_storage(ME, NOW_MS, v3_storage());
     let mut c = HanaSigner::migrate();
-    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":3,"to_version":5}))]);
-    assert_eq!(c.state_version, 5);
+    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":3,"to_version":6}))]);
+    assert_eq!(c.state_version, 6);
     // get_config: the same fields, plus the empty v4 ones.
     let mut config = serde_json::to_value(c.get_config()).unwrap();
     let new_fields = config.as_object_mut().unwrap();
@@ -1590,7 +1593,7 @@ fn migrate_v3_to_v5_keeps_every_field_and_every_path() {
     // Every other view the fixture recorded, byte for byte (only `state_version` differs). The fixture omits identity
     // keys (see its "about"): they are computed from public inputs, checked here against what the views answer.
     let mut views = views_of(&c, &e);
-    assert_eq!(views["governance"]["state_version"], json!(5));
+    assert_eq!(views["governance"]["state_version"], json!(6));
     views["governance"]["state_version"] = json!(3);
     assert_eq!(views["identity_email"]["key"], json!(h(&eik(&e))));
     assert_eq!(views["identity_g"]["key"], json!(h(&gik(G))));
@@ -1601,10 +1604,10 @@ fn migrate_v3_to_v5_keeps_every_field_and_every_path() {
     for (name, value) in views.as_object().unwrap() {
         assert_eq!(value, &recorded[name], "view {name}");
     }
-    // The state round-trips as v5, with no fingerprint.
+    // The state round-trips as v6, with no fingerprint.
     env::state_write(&c);
     let stored: HanaSigner = env::state_read().unwrap();
-    assert_eq!((stored.state_version, stored.exit_clients.clone(), stored.exit_window.clone()), (5, vec![], ExitWindow::default()));
+    assert_eq!((stored.state_version, stored.exit_clients.clone(), stored.exit_window.clone()), (6, vec![], ExitWindow::default()));
     assert_eq!(stored.get_wallet_fingerprints(format!("s1#email#{e}#0"), 1).entries, vec![]);
     drop(stored);
 
@@ -1672,7 +1675,7 @@ fn migrate_refuses_every_state_it_does_not_migrate_from() {
 }
 
 #[test]
-fn migrate_on_a_v5_state_keeps_accounts_policies_and_the_exit_list() {
+fn migrate_on_a_v6_state_keeps_accounts_policies_and_the_exit_list() {
     let mut c = exit_setup();
     let e = esub("alice@gmail.com");
     email_wallet(&mut c, &e, 7);
@@ -1682,7 +1685,7 @@ fn migrate_on_a_v5_state_keeps_accounts_policies_and_the_exit_list() {
     drop(c);
     ctx(ME, NOW_MS);
     let c = HanaSigner::migrate();
-    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":5,"to_version":5}))]);
+    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":6,"to_version":6}))]);
     assert_eq!((c.get_self_issued(EMAIL.into()), c.get_account("s1".into(), EMAIL.into(), e), c.get_config()), (policy, account, config));
     assert_eq!(c.get_config().pending_exit_clients.len(), 2);
 }

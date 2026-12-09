@@ -20,6 +20,10 @@
 //! - An exit client (`exit.rs`), in force or pending or retired, can't join a scope (checked at registration, propose
 //!   and execute), and a self-issued provider's client must be exactly `{provider}:{scope_id}`, so an issuer audience
 //!   can't be claimed by a scope.
+//! - A passkey client (`docs/passkey-spec.md` "Which apps accept passkeys") must be exactly `passkey:{scope_id}`, so
+//!   it can belong only to its own scope. Its `AddClient` takes no client proof (there is no outside client to prove,
+//!   and a passkey proof is never a client proof), is timelocked like any other, and needs a passkey domain in force.
+//!   It is never a shared client or a console audience.
 //! - `allow_shared` lets Hana's shared clients open sessions in the scope. A scope always has a client or
 //!   `allow_shared`. Enabling it on an existing scope is timelocked (`Change::SetAllowShared`); disabling is immediate.
 //! - Every nonce starts with borsh(current account id), binding it to this deployment.
@@ -28,7 +32,7 @@ use near_sdk::borsh;
 use near_sdk::serde_json::json;
 use near_sdk::{env, near, AccountId};
 
-use crate::{assert_aud, assert_provider, events, oidc, valid_provider, valid_sub, HanaSigner, HanaSignerExt};
+use crate::{assert_aud, assert_provider, events, oidc, valid_provider, valid_sub, webauthn, HanaSigner, HanaSignerExt};
 
 pub const GLOBAL_SCOPE: &str = "global";
 pub const MAX_OWNERS: usize = 5;
@@ -275,11 +279,18 @@ impl HanaSigner {
         let mut reserved_bytes = 0;
         match &change {
             Change::AddClient { provider, aud } => {
-                let jwt = client_proof.as_deref().unwrap_or_else(|| env::panic_str("AddClient needs a client_proof"));
-                let token = self.verify_token(jwt);
-                assert!(token.provider == *provider && token.aud == *aud, "Client proof is for another client");
-                let expected = client_proof_nonce(&this_signer(), &scope_id, scope.action_nonce);
-                assert!(token.nonce.as_deref() == Some(expected.as_str()), "Client proof nonce doesn't match");
+                if provider == webauthn::PROVIDER {
+                    // No outside client exists to prove, and the shape rule below ties the client to this scope.
+                    assert!(client_proof.is_none(), "A passkey client takes no client_proof");
+                    assert_aud(aud);
+                    assert!(self.provider_known(provider), "No passkey domain is in force");
+                } else {
+                    let jwt = client_proof.as_deref().unwrap_or_else(|| env::panic_str("AddClient needs a client_proof"));
+                    let token = self.verify_token(jwt);
+                    assert!(token.provider == *provider && token.aud == *aud, "Client proof is for another client");
+                    let expected = client_proof_nonce(&this_signer(), &scope_id, scope.action_nonce);
+                    assert!(token.nonce.as_deref() == Some(expected.as_str()), "Client proof nonce doesn't match");
+                }
                 let client = (provider.clone(), aud.clone());
                 self.assert_client_shape(&client, &scope_id);
                 self.assert_client_available(&client, Some(&scope_id));
@@ -450,9 +461,15 @@ impl HanaSigner {
     /// for any audience, so an audience of another form (`("email", "hana-home")`, Home's) must never become a scope
     /// client, or that scope would capture it (a client proof checks only provider, audience and nonce). Checks the
     /// name, not `self_issued`: true even before the provider is marked self-issued.
+    ///
+    /// The same shape for `passkey`: a passkey proof's `aud` is chosen by whoever makes the proof, so a passkey client
+    /// of any other form could be claimed by a scope it was not made for.
     fn assert_client_shape(&self, client: &(String, String), scope_id: &str) {
         if crate::self_issued::SELF_ISSUABLE.contains(&client.0.as_str()) {
             assert!(client.1 == format!("{}:{scope_id}", client.0), "A self-issued client must be its provider and scope");
+        }
+        if client.0 == webauthn::PROVIDER {
+            assert!(client.1 == format!("{}:{scope_id}", webauthn::PROVIDER), "A passkey client must be passkey and its scope");
         }
     }
 
@@ -496,7 +513,7 @@ impl HanaSigner {
         for (i, client) in clients.iter().enumerate() {
             assert_provider(&client.0);
             assert_aud(&client.1);
-            assert!(self.has_issuer(&client.0), "Unknown issuer");
+            assert!(self.provider_known(&client.0), "Unknown issuer");
             assert!(!clients[..i].contains(client), "Duplicate client");
             self.assert_client_available(client, None);
         }

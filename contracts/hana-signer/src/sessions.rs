@@ -3,6 +3,11 @@
 //! The path is `{scope_id}#{provider}#{sub}#{key_index}` of the session's **path identity**: the token's own identity,
 //! or, for a member of an account (`links.rs`), the account root's. An identity in no account opens exactly the path
 //! it opened before accounts existed.
+//!
+//! A session's proof is a token or a **passkey proof** (`passkeys.rs`, `webauthn.rs`, `docs/passkey-spec.md`), told
+//! apart by the text `passkey:`. For a passkey session the session key signs the proof's exact text too: the
+//! counter-1 payload of the combined login and the counter-0 payload of a bare `create_session` are the passkey ones
+//! below, which carry SHA-256 of the `jwt` argument as sent. Token sessions keep their two payloads unchanged.
 
 // create_session takes 8 arguments and create_session_and_derive 12 (plus self): the JSON interface is flat on purpose.
 #![allow(clippy::too_many_arguments)]
@@ -13,7 +18,8 @@ use near_sdk::{env, ext_contract, near, Gas, NearToken, Promise, PromiseOrValue}
 use schemars::JsonSchema;
 
 use crate::exit::{MAX_EXIT_SESSION_MS, MAX_EXIT_USES};
-use crate::{events, oidc, HanaSigner, HanaSignerExt};
+use crate::passkeys::OPENED_RECORD_BYTES;
+use crate::{events, oidc, webauthn, HanaSigner, HanaSignerExt};
 
 /// What the NEAR MPC charges per CKD request.
 const MPC_FEE: NearToken = NearToken::from_yoctonear(1);
@@ -40,7 +46,50 @@ pub fn create_proof_bytes(session_preimage_hash: &[u8; 32]) -> Vec<u8> {
     payload
 }
 
-pub const MAX_SESSION_MS: u64 = 24 * 60 * 60 * 1000;
+/// Domain of the CKD payload of a combined login whose proof is a passkey proof.
+pub const CKD_PASSKEY_PREFIX: &[u8] = b"hana-id-ckd-passkey-v1:";
+/// Domain of the proof of possession of a bare `create_session` whose proof is a passkey proof.
+pub const CREATE_PASSKEY_PREFIX: &[u8] = b"hana-id-create-passkey-v1:";
+
+/// What the session key signs, with counter 1, for the CKD request of a `create_session_and_derive` whose proof is a
+/// passkey proof: "hana-id-ckd-passkey-v1:" ‖ sha256(proof) ‖ link u8 ‖ [ sha256(link_jwt) ] ‖ pk1 ‖ ":" ‖ pk2.
+/// `proof_hash` is SHA-256 of the `jwt` argument exactly as sent (the ASCII text, `passkey:` included); `link` is 1
+/// when the login carries a `link_jwt`, whose hash follows, else 0 and nothing follows. A passkey's signature names
+/// neither its key nor its id, so this is what ties the proof's exact bytes to the one session key its vault chose:
+/// nobody can resubmit the login with one byte of the proof changed. Its own domain, with fixed-length fields before
+/// the strings, keeps it from ever reading as a token login's payload.
+pub fn passkey_ckd_request_bytes(proof_hash: &[u8; 32], pk1: &str, pk2: &str, link_jwt: Option<&str>) -> Vec<u8> {
+    let mut payload = CKD_PASSKEY_PREFIX.to_vec();
+    payload.extend_from_slice(proof_hash);
+    match link_jwt {
+        Some(link_jwt) => {
+            payload.push(1);
+            payload.extend_from_slice(&env::sha256(link_jwt.as_bytes()));
+        }
+        None => payload.push(0),
+    }
+    payload.extend_from_slice(pk1.as_bytes());
+    payload.push(b':');
+    payload.extend_from_slice(pk2.as_bytes());
+    payload
+}
+
+/// What the session key signs, with counter 0, to prove possession in a bare `create_session` whose proof is a
+/// passkey proof: "hana-id-create-passkey-v1:" ‖ sha256(session nonce preimage) ‖ sha256(proof). As
+/// `create_proof_bytes`, and it also covers the proof's exact text.
+pub fn passkey_create_proof_bytes(session_preimage_hash: &[u8; 32], proof_hash: &[u8; 32]) -> Vec<u8> {
+    let mut payload = CREATE_PASSKEY_PREFIX.to_vec();
+    payload.extend_from_slice(session_preimage_hash);
+    payload.extend_from_slice(proof_hash);
+    payload
+}
+
+/// The longest a session may last: 7 days (D999; 24 hours before layout v6).
+pub const MAX_SESSION_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// The longest a session could last when sessions stored no open time (v1 code): 24 hours. Kept for those records
+/// only (`StoredSession::opened_no_earlier_than`), so the owner's `sessions_valid_from_ms` floor judges them by the
+/// bound they were opened under and not by today's longer one.
+pub const V1_MAX_SESSION_MS: u64 = 24 * 60 * 60 * 1000;
 pub const MAX_USES: u32 = 500;
 /// `key_index` values from 2^31 up are reserved (for a later rotation scheme): `create_session` refuses them.
 pub const KEY_INDEX_LIMIT: u32 = 0x8000_0000;
@@ -142,9 +191,10 @@ impl StoredSession {
     }
 
     /// The earliest time it can have been opened: `created_at_ms`, or for a v1 session `expires_at_ms -
-    /// MAX_SESSION_MS` (`create_session` refuses an expiry more than `MAX_SESSION_MS` ahead, so it was opened no earlier).
+    /// V1_MAX_SESSION_MS` (v1's `create_session` refused an expiry more than 24 hours ahead, so it was opened no
+    /// earlier). Not `MAX_SESSION_MS`: that is 7 days since layout v6, a bound no v1 session was opened under.
     fn opened_no_earlier_than(&self) -> u64 {
-        self.created_at_ms.unwrap_or(self.expires_at_ms.saturating_sub(MAX_SESSION_MS))
+        self.created_at_ms.unwrap_or(self.expires_at_ms.saturating_sub(V1_MAX_SESSION_MS))
     }
 }
 
@@ -248,6 +298,12 @@ impl HanaSigner {
     /// `create_proof_bytes(sha256(session nonce preimage))`) (D137). Only the key holder can open the session, and only
     /// with the parameters it signed, so a token copied from a published login (for instance a case-A login with a
     /// link) can't be used to occupy its session key with a plain session.
+    ///
+    /// `jwt` may be a passkey proof (a text that starts `passkey:`): then `signature` is over session_message(0,
+    /// `passkey_create_proof_bytes(sha256(session nonce preimage), sha256(jwt))`), a registering proof's key is
+    /// recorded, and the caller is charged the storage that adds (see `open_session`). Payable for that reason only:
+    /// a token session is charged nothing and any deposit comes back.
+    #[payable]
     pub fn create_session(
         &mut self,
         jwt: String,
@@ -259,6 +315,7 @@ impl HanaSigner {
         max_uses: u32,
         signature: Vec<u8>,
     ) -> Session {
+        let proof_hash = webauthn::is_proof(&jwt).then(|| env::sha256_array(jwt.as_bytes()));
         let session = self.open_session(jwt, scope_id, session_public_key.clone(), expires_at_ms, salt.clone(), key_index, max_uses, None);
         let signer = env::current_account_id();
         let preimage = session_nonce_preimage(&SessionCommitment {
@@ -270,7 +327,12 @@ impl HanaSigner {
             max_uses,
             salt: &salt,
         });
-        verify_session_signature(&session_public_key, signature, &session_message_bytes(0, &create_proof_bytes(&env::sha256_array(&preimage))));
+        let preimage_hash = env::sha256_array(&preimage);
+        let payload = match &proof_hash {
+            Some(proof_hash) => passkey_create_proof_bytes(&preimage_hash, proof_hash),
+            None => create_proof_bytes(&preimage_hash),
+        };
+        verify_session_signature(&session_public_key, signature, &session_message_bytes(0, &payload));
         session
     }
 
@@ -298,6 +360,11 @@ impl HanaSigner {
     /// chosen (`links.rs` `auto_link`); a panic there reverts the whole login too. With a link, `signature` is over
     /// session_message(1, `linked_ckd_request_bytes`) instead, so the session key holder alone decides the link (D133).
     /// Callers that pass neither are unaffected.
+    ///
+    /// `jwt` may be a passkey proof: then `signature` is over session_message(1, `passkey_ckd_request_bytes(sha256(jwt),
+    /// pk1, pk2, None)`), and a `link_jwt` is refused (`A passkey login can't carry a link`): a passkey is never linked
+    /// automatically. Payable as `create_session`.
+    #[payable]
     pub fn create_session_and_derive(
         &mut self,
         jwt: String,
@@ -315,9 +382,13 @@ impl HanaSigner {
     ) -> Promise {
         assert!(link_jwt.is_some() || link_immediate.is_none(), "link_immediate needs a link_jwt");
         let link = link_jwt.map(|jwt| (jwt, link_immediate.unwrap_or(false)));
-        let payload = match &link {
-            Some((link_jwt, immediate)) => linked_ckd_request_bytes(&pk1, &pk2, link_jwt, *immediate),
-            None => ckd_request_bytes(&pk1, &pk2),
+        let payload = if webauthn::is_proof(&jwt) {
+            passkey_ckd_request_bytes(&env::sha256_array(jwt.as_bytes()), &pk1, &pk2, link.as_ref().map(|(link_jwt, _)| link_jwt.as_str()))
+        } else {
+            match &link {
+                Some((link_jwt, immediate)) => linked_ckd_request_bytes(&pk1, &pk2, link_jwt, *immediate),
+                None => ckd_request_bytes(&pk1, &pk2),
+            }
         };
         self.open_session(jwt, scope_id, session_public_key.clone(), expires_at_ms, salt, key_index, max_uses, link);
         self.derive_with(session_public_key, 1, signature, pk1, pk2, &payload)
@@ -462,6 +533,20 @@ impl HanaSigner {
     }
 
     /// `create_session`, with an optional automatic link `(link_jwt, link_immediate)` made before the path is chosen.
+    ///
+    /// With a passkey proof (`docs/passkey-spec.md` "What piece 3 must do that the module cannot"):
+    /// - the proof is bound to this deployment, this scope and this session key by the same nonce a token carries
+    ///   (`Token nonce doesn't commit to this session`), and to the app by `aud` through the registry
+    ///   (`session_scope`, or the exit list), whose scope is the one the nonce's preimage names;
+    /// - replay: a proof verifies again for up to an hour, so what stops a second use is what stops a token's, the
+    ///   session key that can't be reused while its session lives and the expiry the nonce fixes; the caller then
+    ///   checks the session key's signature over the proof's exact text;
+    /// - a registering proof's key is recorded here, in the same receipt as its first use (`record_passkey`);
+    /// - through an exit client, only where the passkey already reaches a wallet in the scope (`Nothing to open
+    ///   here`);
+    /// - it can't carry a link;
+    /// - the caller is charged for the record and, where the path's wallet mark (`opened`) isn't there yet, for
+    ///   that mark, which a later `derive_key` writes at no charge. Sponsors pay nothing.
     fn open_session(
         &mut self,
         jwt: String,
@@ -478,14 +563,17 @@ impl HanaSigner {
         assert_session_key_strong(&session_public_key.as_slice().try_into().unwrap());
         assert!((16..=64).contains(&salt.len()), "Salt must be 16-64 bytes");
         let now = env::block_timestamp_ms();
-        assert!(expires_at_ms > now && expires_at_ms <= now.saturating_add(MAX_SESSION_MS), "Session expiry must be within 24 hours");
+        assert!(expires_at_ms > now && expires_at_ms <= now.saturating_add(MAX_SESSION_MS), "Session expiry must be within 7 days");
         assert!(max_uses > 0 && max_uses <= MAX_USES, "max_uses must be 1-500");
         assert!(key_index < KEY_INDEX_LIMIT, "key_index must be below 2^31");
         if let Some(existing) = self.sessions.get(&session_public_key) {
             assert!(existing.expires_at_ms <= now, "Session key already in use");
         }
+        assert!(link.is_none() || !webauthn::is_proof(&jwt), "A passkey login can't carry a link");
 
-        let token = self.verify_token(&jwt);
+        let (token, passkey) = self.verify_session_proof(&jwt);
+        // Storage the caller is charged for: nothing for a token.
+        let mut charged_bytes = passkey.as_ref().map_or(0, |verified| self.record_passkey(verified));
         // An exit client (D468) reaches any existing scope, whatever its clients and allow_shared say. Decided here only:
         // `session_scope`, which every link method and owner action shares, stays closed to exit tokens.
         let exit = self.exit_scope(&token.provider, &token.aud, &scope_id);
@@ -517,6 +605,15 @@ impl HanaSigner {
         }
         let (path_provider, path_sub) = self.path_identity(&root, (&token.provider, &token.sub));
 
+        if passkey.is_some() {
+            // Passkey identities cost nothing to make: exit is for reaching wallets that exist, never for writing a
+            // wallet mark in a scope the passkey was never in.
+            assert!(!is_exit || self.reaches_wallet(&x, now), "Nothing to open here");
+            if !self.opened.contains(&crate::links::ik(&scope_id, &path_provider, &path_sub)) {
+                charged_bytes += OPENED_RECORD_BYTES;
+            }
+        }
+
         if is_exit {
             // One per session (D487). The identity key only, as `links.rs` requires: never a `sub`.
             self.count_exit(now);
@@ -547,6 +644,9 @@ impl HanaSigner {
         self.session_queue.insert(self.queue_tail, QueueEntry { expires_at_ms, key: session_public_key });
         self.queue_tail += 1;
         self.prune(PRUNE_ON_CREATE);
+        // Last, so nothing is refunded by a call that is about to panic above. A token session: 0 bytes, so whatever
+        // was attached comes back.
+        self.charge_bytes(charged_bytes);
         session
     }
 

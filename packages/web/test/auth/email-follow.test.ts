@@ -1853,7 +1853,7 @@ describe('D990: the window leaves at the sign-in’s chain step (the `leave` not
   /** The page's own key for an older line it was told is dismissed (email-page.ts `olderId`: sha256 over the text, hex). */
   const olderKey = (b: LinkBanner) => `hana.ol.${createHash('sha256').update(`hana-id/older-link/v1|${b.provider}|${b.effectiveAtMs}`).digest('hex')}`;
 
-  it('nothing worth showing: says it is signed in, tells the vault `left`, closes itself, and answers nothing', async () => {
+  it('nothing worth showing: says it is almost done, tells the vault `left`, closes itself, and answers nothing', async () => {
     const s = setup({ next: 2 });
     await s.vaultSays(2, { t: 'leave', banners: [] });
     await vi.waitFor(() => expect(s.win.closed).toBe(true));
@@ -1873,7 +1873,9 @@ describe('D990: the window leaves at the sign-in’s chain step (the `leave` not
     await s.vaultSays(2, { t: 'leave', banners: [] });
     await vi.waitFor(() => expect(tried).toBe(1));
     expect(s.win.closed).toBe(false);
-    expect(pageText()).toContain('Signed in');
+    // Not "Signed in": the sign-in hasn't finished (the wallet is still loading in the app).
+    expect(document.querySelector('h1')?.textContent).toBe('Almost done');
+    expect(pageText()).not.toContain('Signed in');
     expect(pageText()).toContain('You can close this window. Your wallet is loading in the app.');
     expect(stagesOf(s)).toEqual(['left']);
   });

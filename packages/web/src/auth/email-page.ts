@@ -247,7 +247,8 @@ export const EARLY_TEXT = Object.freeze({
  * window close itself (pending the Tech Lead's ok).
  */
 export const LEAVE_TEXT = Object.freeze({
-  heading: 'Signed in',
+  // Not "Signed in": the sign-in hasn't finished yet (the wallet is still loading in the app).
+  heading: 'Almost done',
   text: 'You can close this window. Your wallet is loading in the app.',
 });
 

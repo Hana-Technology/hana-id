@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { EarlyLine } from '@hana-id/core';
 import { Launcher, type LauncherCard, type LauncherView } from '../../src/vault/launcher.ts';
 import type { Timers } from '../../src/vault/runtime.ts';
-import { CARD_LINES_MARK, CARD_READY_MS, CARD_SLOW_MS, CARD_TEXT, SigninCard } from '../../src/vault/signin-card.ts';
+import { CARD_FAILED_MS, CARD_LINES_MARK, CARD_READY_MS, CARD_SLOW_MS, CARD_TEXT, SigninCard } from '../../src/vault/signin-card.ts';
 
 class ManualTimers implements Timers {
   now = 0;
@@ -109,7 +109,7 @@ describe('SigninCard', () => {
     expect(m.ui.at(-1)!.label).toBe(CARD_TEXT.loading);
   });
 
-  it(`slow: after ${CARD_SLOW_MS / 1000} s the slow words (no lines); the ready words still come`, () => {
+  it(`slow: after ${CARD_SLOW_MS / 1000} s the slow words over the same lines; the ready words still come`, () => {
     const m = make();
     const c = m.newCard();
     c.left('found');
@@ -117,9 +117,23 @@ describe('SigninCard', () => {
     m.timers.advance(CARD_SLOW_MS - 1);
     expect(m.shown()!.card!.state).toBe('loading');
     m.timers.advance(1);
-    expect(m.shown()).toEqual({ label: CARD_TEXT.slow, card: { state: 'slow', heading: CARD_TEXT.slow }, click: null });
+    const slow = m.shown()!;
+    expect(slow.label).toBe(CARD_TEXT.slow);
+    expect(slow.click).toBeNull();
+    expect(slow.card).toMatchObject({ state: 'slow', heading: CARD_TEXT.slowWithLines });
+    expect(slow.card!.lines!.map((l) => [l.short, l.mark])).toEqual(LINES.map((l) => [l.short, CARD_TEXT.stillLoading]));
+    // The page is told the whole sentence, never a line.
+    expect(m.ui.at(-1)).toEqual({ launcher: 'show', label: CARD_TEXT.slow, clickable: false });
     c.succeeded();
     expect(m.shown()!.label).toBe(CARD_TEXT.ready);
+  });
+
+  it('slow without lines: the whole sentence as the heading', () => {
+    const m = make();
+    const c = m.newCard();
+    c.left('found');
+    m.timers.advance(CARD_SLOW_MS);
+    expect(m.shown()).toEqual({ label: CARD_TEXT.slow, card: { state: 'slow', heading: CARD_TEXT.slow }, click: null });
   });
 
   it('a failure: “Sign-in didn’t finish. Tap to try again.”, clickable; the tap takes it away and asks for a fresh sign-in, once', () => {
@@ -128,9 +142,10 @@ describe('SigninCard', () => {
     c.left('found');
     c.failed('internal');
     expect(m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
-    expect(m.ui.at(-1)).toEqual({ launcher: 'show', label: CARD_TEXT.failed, clickable: true });
-    // Nothing happens by itself, however long it waits.
-    m.timers.advance(10 * CARD_SLOW_MS);
+    // The page is told the shorter fixed words (partner pages mirror the label); the frame draws the whole sentence.
+    expect(m.ui.at(-1)).toEqual({ launcher: 'show', label: CARD_TEXT.failedLabel, clickable: true });
+    // Nothing opens by itself, however long it waits.
+    m.timers.advance(CARD_FAILED_MS - 1);
     expect(m.calls.retry).toBe(0);
     m.shown()!.click!();
     expect(m.calls.retry).toBe(1);
@@ -159,7 +174,36 @@ describe('SigninCard', () => {
     }
   });
 
-  it('a sign-in whose window never left: success and failure draw nothing (the window said it)', () => {
+  it(`the failure card goes by itself after ${CARD_FAILED_MS / 1000} s, untapped (login()'s rejection stays the page's signal)`, () => {
+    const m = make();
+    const c = m.newCard();
+    c.left('found');
+    c.failed('internal');
+    m.timers.advance(CARD_FAILED_MS - 1);
+    expect(m.shown()!.card!.state).toBe('failed');
+    m.timers.advance(1);
+    expect(m.shown()).toBeNull();
+    expect(m.ui.at(-1)).toEqual({ launcher: 'hide', label: '', clickable: false });
+    expect(m.calls.retry).toBe(0);
+  });
+
+  it('the failure card goes at a sign-out or when a session starts (clearFailure, dispose)', () => {
+    for (const end of ['clearFailure', 'dispose'] as const) {
+      const m = make();
+      const c = m.newCard();
+      c.left('found');
+      c.failed('api_unavailable');
+      expect(m.shown()!.card!.state).toBe('failed');
+      c[end]();
+      expect(m.shown()).toBeNull();
+      // Its timer is gone too: nothing else is touched later.
+      m.launcher.push('Review in Journear Passport', () => undefined);
+      m.timers.advance(CARD_FAILED_MS);
+      expect(m.shown()!.label).toBe('Review in Journear Passport');
+    }
+  });
+
+  it('a sign-in whose window was never let go: success and failure draw nothing (the window said it)', () => {
     const m = make();
     const a = m.newCard();
     a.succeeded();
@@ -167,6 +211,35 @@ describe('SigninCard', () => {
     b.failed('internal');
     expect(m.shown()).toBeNull();
     expect(m.ui).toEqual([]);
+  });
+
+  it('the vault wrote `leave` but the window has not said it left: a failure still shows the failure card', () => {
+    const m = make();
+    const c = m.newCard();
+    c.released();
+    // Nothing is drawn for the release itself (the window may still be on screen).
+    expect(m.shown()).toBeNull();
+    c.failed('rate_limited');
+    expect(m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
+    expect(m.ui.at(-1)).toEqual({ launcher: 'show', label: CARD_TEXT.failedLabel, clickable: true });
+    // A `left` after the failure draws nothing over it.
+    c.left('found');
+    expect(m.shown()!.card!.state).toBe('failed');
+    m.shown()!.click!();
+    expect(m.calls.retry).toBe(1);
+  });
+
+  it('released, then a cancel or a success before the window says it left: nothing drawn; a late `left` draws nothing', () => {
+    for (const end of ['cancel', 'success'] as const) {
+      const m = make();
+      const c = m.newCard();
+      c.released();
+      if (end === 'cancel') c.failed('login_cancelled');
+      else c.succeeded();
+      c.left('found');
+      expect(m.shown()).toBeNull();
+      expect(m.ui).toEqual([]);
+    }
   });
 
   it('a newer sign-in: the older card’s ready words and failure card go at once', () => {
@@ -180,9 +253,25 @@ describe('SigninCard', () => {
     b.left('found');
     expect(m.shown()!.label).toBe(CARD_TEXT.loading);
     b.failed('internal');
-    expect(m.shown()!.label).toBe(CARD_TEXT.failed);
+    expect(m.shown()!.label).toBe(CARD_TEXT.failedLabel);
     b.dispose();
     expect(m.shown()).toBeNull();
+  });
+
+  it('the ready words never hide an intent: an approval asked right after login() resolves shows and takes taps', () => {
+    const m = make();
+    const c = m.newCard();
+    c.left('found');
+    c.succeeded();
+    expect(m.shown()!.label).toBe(CARD_TEXT.ready);
+    let taps = 0;
+    m.launcher.push('Review in Journear Passport', () => void (taps += 1));
+    expect(m.shown()!.label).toBe('Review in Journear Passport');
+    m.shown()!.click!();
+    expect(taps).toBe(1);
+    // The ready words' own timer ends them under the intent, which stays.
+    m.timers.advance(CARD_READY_MS);
+    expect(m.shown()!.label).toBe('Review in Journear Passport');
   });
 
   it('another flash (an approval’s) is not ended by an older card’s dispose', () => {

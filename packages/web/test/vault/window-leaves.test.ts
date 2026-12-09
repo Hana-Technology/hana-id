@@ -10,8 +10,9 @@
 import { type FollowNotice, decryptRelayValue, encryptRelayPayload, followSlot, identityKey, isFollowNotice } from '@hana-id/core';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { CARD_READY_MS, CARD_SLOW_MS, CARD_TEXT } from '../../src/vault/signin-card.ts';
-import { Browser, EMAIL_ENV, ENV, type EmailIssuer, type Google, type LoginRun, SCOPE, START_MS, SUB, type Tab, apiError, emailIssuer, enableEmail, google, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
+import { LEAVE_BANNERS_WAIT_MS, type PopupWatch } from '../../src/vault/login.ts';
+import { CARD_READY_MS, CARD_FAILED_MS, CARD_SLOW_MS, CARD_TEXT } from '../../src/vault/signin-card.ts';
+import { Browser, EMAIL_ENV, ENV, type EmailIssuer, isRelayCall, type Google, type LoginRun, SCOPE, START_MS, SUB, type Tab, apiError, emailIssuer, enableEmail, google, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
 
 let g: Google;
 let issuer: EmailIssuer;
@@ -38,8 +39,8 @@ function browser(o: { fresh?: boolean; app?: Record<string, unknown> } = {}): Br
   return b;
 }
 
-async function tab(b: Browser, env: HanaEnv = EMAIL_ENV): Promise<Tab> {
-  const t = await readyTab(b, { googleJwk: g.jwk, env, sdk: '0.6.0', options: { popupWatch: { pollMs: 5, graceMs: 20 } } });
+async function tab(b: Browser, env: HanaEnv = EMAIL_ENV, watch: Partial<PopupWatch> = {}): Promise<Tab> {
+  const t = await readyTab(b, { googleJwk: g.jwk, env, sdk: '0.6.0', options: { popupWatch: { pollMs: 5, graceMs: 20, ...watch } } });
   tabs.push(t);
   return t;
 }
@@ -97,10 +98,14 @@ describe('the leave notice', () => {
     const b = browser();
     const E = { provider: 'email', sub: `e1.${'P'.repeat(43)}` };
     b.backend.link(G, E, { active: false, effectiveAtMs: START_MS + 24 * 3_600_000 });
+    // Held so the banners read answers first (a sign-in that has its key before then sends no leave: below).
+    const hold = holdLogin(b);
     const t = await tab(b);
     const { run, pending } = await start(t);
-    expect((await pending).error).toBeUndefined();
+    await hold.seen;
     const leave = await notice(t, run, 2);
+    hold.release();
+    expect((await pending).error).toBeUndefined();
     expect(leave).toEqual({ t: 'leave', banners: [{ provider: 'email', status: 'pending', effectiveAtMs: expect.any(Number), fresh: false }] });
     const done = (await notice(t, run, 4)) as Extract<FollowNotice, { t: 'done' }>;
     expect(done.banners[0]?.action?.kind).toBe('cancel');
@@ -264,11 +269,11 @@ describe('the card', () => {
     hold.release(apiError(500, 'internal'));
     const reply = await pending;
     expect(reply.error).toBeDefined();
-    await waitLauncher(t, CARD_TEXT.failed);
+    await waitLauncher(t, CARD_TEXT.failedLabel);
     expect(t.launcher.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
     expect(t.launcher.clickable).toBe(true);
-    // Nothing opened by itself, however long it waits.
-    t.browser.timers.advance(CARD_SLOW_MS * 3);
+    // Nothing opened by itself while it shows.
+    t.browser.timers.advance(CARD_FAILED_MS - 1);
     await sleepReal(20);
     expect(t.opened).toHaveLength(0);
     b.backend.overrides.delete('/v1/login');
@@ -306,5 +311,348 @@ describe('the card', () => {
     await pending;
     const allowed = new Set<string>([CARD_TEXT.loading, CARD_TEXT.ready, '']);
     for (const l of uiLabels(t)) expect(allowed.has(l)).toBe(true);
+  });
+});
+
+// The review's orders, each forced without holding POST /v1/login: the order comes from the banners read (the only
+// `get_account` a returning wallet's sign-in makes before its key), the API answering at once (or once a notice is in
+// its slot), and the window's own signals.
+describe('the order forced without holding /v1/login', () => {
+  /** Holds every `get_account` read until `release`; `fail` fails the held ones and any later one. */
+  function holdBanners(b: Browser, o: { failFirst?: boolean } = {}) {
+    let open!: () => void;
+    let shut!: (e: unknown) => void;
+    const gate = new Promise<void>((r, j) => {
+      open = r;
+      shut = j;
+    });
+    gate.catch(() => undefined);
+    let seen!: () => void;
+    const was = new Promise<void>((r) => (seen = r));
+    let n = 0;
+    b.backend.rpcGate = (body) => {
+      if (body.method !== 'query' || body.params.method_name !== 'get_account') return undefined;
+      n += 1;
+      seen();
+      if (o.failFirst) return n === 1 ? Promise.reject(new TypeError('Failed to fetch')) : undefined;
+      return gate;
+    };
+    return { release: () => open(), fail: () => shut(new TypeError('Failed to fetch')), seen: was, count: () => n };
+  }
+
+  /** The notices written so far, slot `from` on, in order (taken). */
+  async function writtenNotices(t: Tab, run: LoginRun, from = 2): Promise<FollowNotice[]> {
+    const out: FollowNotice[] = [];
+    for (let n = from; n <= 12 && written(t, run, n); n += 2) out.push(await notice(t, run, n));
+    return out;
+  }
+
+  /** A Google sign-in whose relay write happens after `setup(run)` (an override that needs `run`). */
+  async function startWith(t: Tab, setup: (run: LoginRun) => void) {
+    const pending = t.request('hana_login', { method: 'google' });
+    pending.catch(() => undefined);
+    const run = await popupHello(t);
+    setup(run);
+    const token = await g.token(tokenClaims(run.params, {}, t.browser.timers.now));
+    await t.browser.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, accessToken: 'ya29.test' } as never);
+    return { run, pending };
+  }
+
+  const noCard = (t: Tab) => expect(t.launcher.cards.filter((c) => ['loading', 'creating', 'failed', 'stopped', 'slow', 'ready'].includes(c.state))).toEqual([]);
+
+  it('/v1/login fails at once (a rate limit) before the banners answer: the slot gets early_discard at once, the window reads on to the stop; no card', async () => {
+    const b = browser();
+    const banners = holdBanners(b);
+    b.backend.overrides.set('/v1/login', () => apiError(400, 'token_expired'));
+    // The banners wait is long (a manual timer): only the failure can settle the slot here.
+    const t = await tab(b, EMAIL_ENV, { leaveBannersWaitMs: 60_000 });
+    const { run, pending } = await start(t);
+    await banners.seen;
+    const reply = await pending;
+    expect(reply.error).toBeDefined();
+    // No 6 s hole wait: no time is advanced.
+    await t.waitUntil(() => written(t, run, 2) && written(t, run, 4), 'slots 2 and 4');
+    const got = await writtenNotices(t, run);
+    expect(got[0]).toEqual({ t: 'early_discard' });
+    expect(got.at(-1)).toMatchObject({ t: 'stop' });
+    expect(got.some((n) => n.t === 'leave')).toBe(false);
+    // The banners answering later write nothing more and draw nothing.
+    banners.release();
+    await sleepReal(30);
+    expect(written(t, run, 2 + 2 * got.length)).toBe(false);
+    noCard(t);
+    expect(uiLabels(t)).toEqual([]);
+  });
+
+  it('the app cancels (hana_cancelLogin) before the banners answer: early_discard, then the stop; no card', async () => {
+    const b = browser();
+    const banners = holdBanners(b);
+    const t = await tab(b, EMAIL_ENV, { leaveBannersWaitMs: 60_000 });
+    // The API answers at once, after the cancel landed (the request is in flight when the app cancels).
+    b.backend.overrides.set('/v1/login', async () => {
+      await t.request('hana_cancelLogin');
+      return undefined;
+    });
+    const { run, pending } = await start(t);
+    expect((await pending).error).toMatchObject({ code: 'login_cancelled' });
+    await t.waitUntil(() => written(t, run, 4), 'slot 4');
+    const got = await writtenNotices(t, run);
+    expect(got[0]).toEqual({ t: 'early_discard' });
+    expect(got.at(-1)).toMatchObject({ t: 'stop', code: 'login_cancelled' });
+    banners.release();
+    await sleepReal(20);
+    noCard(t);
+  });
+
+  it('a newer sign-in before the banners answer: the older one’s slot gets early_discard; no card for it', async () => {
+    const b = browser();
+    const banners = holdBanners(b);
+    const t = await tab(b, EMAIL_ENV, { leaveBannersWaitMs: 60_000 });
+    b.backend.overrides.set('/v1/login', async () => {
+      b.backend.overrides.delete('/v1/login');
+      t.request('hana_login', { popupBlocked: true }).catch(() => undefined);
+      await waitLauncher(t, 'Sign in with Journear Passport');
+      return undefined;
+    });
+    const { run, pending } = await start(t);
+    expect((await pending).error).toMatchObject({ code: 'login_cancelled' });
+    await t.waitUntil(() => written(t, run, 4), 'slot 4');
+    expect((await writtenNotices(t, run))[0]).toEqual({ t: 'early_discard' });
+    banners.release();
+    await sleepReal(20);
+    noCard(t);
+    expect(t.launcher.label).toBe('Sign in with Journear Passport');
+  });
+
+  it('a failure after `leave` was written but before the window said it left: the failure card shows all the same', async () => {
+    const b = browser();
+    const t = await tab(b);
+    const { run, pending } = await startWith(t, (run) => {
+      // The API fails once the leave is in its slot (the window may be closing; its `left` never comes).
+      b.backend.overrides.set('/v1/login', async () => {
+        await t.waitUntil(() => written(t, run, 2), 'leave written');
+        return apiError(500, 'internal');
+      });
+    });
+    expect((await pending).error).toBeDefined();
+    expect(await notice(t, run, 2)).toEqual({ t: 'leave', banners: [] });
+    await waitLauncher(t, CARD_TEXT.failedLabel);
+    expect(t.launcher.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
+    expect(t.launcher.clickable).toBe(true);
+    // A `left` arriving now draws nothing over it.
+    signal(t, run, 'left');
+    await sleepReal(20);
+    expect(t.launcher.label).toBe(CARD_TEXT.failedLabel);
+    expect(t.opened).toHaveLength(0);
+  });
+
+  it('a `left` that arrives after the sign-in finished: no card at all (nothing “loading” after done)', async () => {
+    const b = browser();
+    const t = await tab(b);
+    const { run, pending } = await startWith(t, (run) => {
+      b.backend.overrides.set('/v1/login', async () => {
+        await t.waitUntil(() => written(t, run, 2), 'leave written');
+        return undefined;
+      });
+    });
+    expect((await pending).error).toBeUndefined();
+    expect(await notice(t, run, 2)).toEqual({ t: 'leave', banners: [] });
+    signal(t, run, 'left');
+    run.popup.closed = true;
+    await sleepReal(40);
+    noCard(t);
+    expect(stages(t)).toContain('done');
+  });
+
+  it('the window closed between the token and the chain step (the user, after the token): the card shows once leave is written', async () => {
+    const b = browser();
+    // The banners wait outlasts the held read (a manual timer).
+    const t = await tab(b, EMAIL_ENV, { leaveBannersWaitMs: 60_000 });
+    let run!: LoginRun;
+    let closed = false;
+    b.backend.rpcGate = (body) => {
+      if (body.method !== 'query' || body.params.method_name !== 'get_account' || closed) return undefined;
+      // The user closes the window while the banners are read: the watch sees it before the vault lets it go.
+      closed = true;
+      run.popup.closed = true;
+      return sleepReal(40);
+    };
+    const started = await startWith(t, (r) => {
+      run = r;
+      // Back on the callback with its opener: no browsing context switch (a closed handle is a real close).
+      t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage: 'back' }, origin: ENV.authOrigin, source: r.popup });
+      // The API answers once the card shows (the sign-in is still going when the window is let go).
+      b.backend.overrides.set('/v1/login', async () => {
+        await t.waitUntil(() => t.launcher.label === CARD_TEXT.loading, 'card loading');
+        return undefined;
+      });
+    });
+    // Never a cancel: the sign-in finished, the card showed the loading wallet, then the ready words.
+    expect((await started.pending).error).toBeUndefined();
+    expect(closed).toBe(true);
+    expect(t.launcher.history).toEqual(expect.arrayContaining([CARD_TEXT.loading, CARD_TEXT.ready]));
+    // A window that has left gets no last word.
+    expect(written(t, run, 4)).toBe(false);
+  });
+
+  it('a COOP-severed handle reading closed after the token: the card shows when its deadline passes after the release', async () => {
+    const b = browser();
+    const t = await tab(b, EMAIL_ENV, { earlyCloseDeadlineMs: 60_000, leaveBannersWaitMs: 120_000 });
+    let run!: LoginRun;
+    let closed = false;
+    b.backend.rpcGate = (body) => {
+      if (body.method !== 'query' || body.params.method_name !== 'get_account' || closed) return undefined;
+      // Just after the trip to Google: the handle reads closed (it may be a COOP switch); the deadline starts.
+      closed = true;
+      run.popup.closed = true;
+      return sleepReal(40);
+    };
+    const started = await startWith(t, (r) => {
+      run = r;
+      t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage: 'google' }, origin: ENV.authOrigin, source: r.popup });
+      b.backend.overrides.set('/v1/login', async () => {
+        await t.waitUntil(() => written(t, r, 2), 'leave written');
+        expect(t.launcher.label).toBeNull();
+        // The deadline passes while the key is on its way: the window is taken as gone (never a cancel).
+        t.browser.timers.advance(60_000);
+        await t.waitUntil(() => t.launcher.label === CARD_TEXT.loading, 'card loading');
+        return undefined;
+      });
+    });
+    expect((await started.pending).error).toBeUndefined();
+    expect(t.launcher.history).toContain(CARD_TEXT.ready);
+  });
+
+  it('a failed banners read: early_discard, the window stays; its link banners come with the last word', async () => {
+    const b = browser();
+    const E = { provider: 'email', sub: `e1.${'P'.repeat(43)}` };
+    b.backend.link(G, E, { active: false, effectiveAtMs: START_MS + 24 * 3_600_000 });
+    holdBanners(b, { failFirst: true });
+    const t = await tab(b, EMAIL_ENV, { leaveBannersWaitMs: 60_000 });
+    const { run, pending } = await startWith(t, (run) => {
+      // The API answers once slot 2 is settled: the read's failure, not the key, settled it.
+      b.backend.overrides.set('/v1/login', async () => {
+        await t.waitUntil(() => written(t, run, 2), 'slot 2');
+        return undefined;
+      });
+    });
+    expect((await pending).error).toBeUndefined();
+    expect(await notice(t, run, 2)).toEqual({ t: 'early_discard' });
+    await t.waitUntil(() => written(t, run, 4), 'slot 4');
+    const rest = await writtenNotices(t, run, 4);
+    const done = rest.find((n) => n.t === 'done') as Extract<FollowNotice, { t: 'done' }>;
+    expect(done.banners.map((x) => [x.provider, x.status])).toEqual([['email', 'pending']]);
+    noCard(t);
+  });
+
+  it(`a slow banners read: after ${LEAVE_BANNERS_WAIT_MS} ms early_discard, the window stays and reads on; no card`, async () => {
+    expect(LEAVE_BANNERS_WAIT_MS).toBe(1_500);
+    const b = browser();
+    const banners = holdBanners(b);
+    const t = await tab(b, EMAIL_ENV, { leaveBannersWaitMs: 10_000 });
+    const { run, pending } = await startWith(t, (run) => {
+      b.backend.overrides.set('/v1/login', async () => {
+        // The read is still held when the wait ends.
+        t.browser.timers.advance(10_000);
+        await t.waitUntil(() => written(t, run, 2), 'slot 2');
+        banners.release();
+        return undefined;
+      });
+    });
+    expect((await pending).error).toBeUndefined();
+    expect(await notice(t, run, 2)).toEqual({ t: 'early_discard' });
+    await t.waitUntil(() => written(t, run, 4), 'slot 4');
+    expect((await writtenNotices(t, run, 4)).some((n) => n.t === 'done')).toBe(true);
+    noCard(t);
+  });
+
+  it('the window stays for a banner, then the user closes it: never a cancel; the card shows; no last word is written', async () => {
+    const b = browser();
+    const E = { provider: 'email', sub: `e1.${'P'.repeat(43)}` };
+    b.backend.link(G, E, { active: false, effectiveAtMs: START_MS + 24 * 3_600_000 });
+    const t = await tab(b);
+    const { run, pending } = await startWith(t, (run) => {
+      b.backend.overrides.set('/v1/login', async () => {
+        await t.waitUntil(() => written(t, run, 2), 'leave written');
+        // The window shows the banner (it reads on); the user closes it.
+        run.popup.closed = true;
+        await t.waitUntil(() => t.launcher.label === CARD_TEXT.loading, 'card loading');
+        return undefined;
+      });
+    });
+    expect((await pending).error).toBeUndefined();
+    const leave = await notice(t, run, 2);
+    expect(leave).toMatchObject({ t: 'leave', banners: [{ provider: 'email', status: 'pending' }] });
+    await sleepReal(30);
+    const rest = await writtenNotices(t, run, 4);
+    expect(rest.some((n) => n.t === 'done')).toBe(false);
+  });
+
+  it('a lost leave write is refilled with early_discard before the channel closes (the window never waits on an empty slot)', async () => {
+    const b = browser();
+    const t = await tab(b);
+    let leaveSlot = '';
+    const { run, pending } = await startWith(t, (run) => {
+      leaveSlot = followSlot(run.params.followKey as Uint8Array, 2).id;
+      let refused = false;
+      b.backend.overrides.set('/v1/login-relay', (call) => {
+        // The leave's write is refused (not retried); its refill goes through.
+        if (!refused && isRelayCall(call, leaveSlot, 'POST')) {
+          refused = true;
+          return apiError(400, 'bad_request');
+        }
+        return undefined;
+      });
+    });
+    expect((await pending).error).toBeUndefined();
+    await t.waitUntil(() => written(t, run, 2), 'slot 2 refilled');
+    expect(await notice(t, run, 2)).toEqual({ t: 'early_discard' });
+  });
+
+  it('the card’s tap when the new window is blocked: “Continue signing in” is offered; nothing else opens', async () => {
+    const b = browser();
+    const t = await tab(b);
+    const { run, pending } = await startWith(t, (run) => {
+      b.backend.overrides.set('/v1/login', async () => {
+        await t.waitUntil(() => written(t, run, 2), 'leave written');
+        return apiError(500, 'internal');
+      });
+    });
+    expect((await pending).error).toBeDefined();
+    void run;
+    await waitLauncher(t, CARD_TEXT.failedLabel);
+    t.blockPopups = true;
+    t.launcher.click();
+    await waitLauncher(t, 'Continue signing in');
+    expect(t.opened).toHaveLength(0);
+    expect(t.launcher.clickable).toBe(true);
+  });
+
+  it('a sign-out takes the failure card away; so does a session starting', async () => {
+    const b = browser();
+    const t = await tab(b);
+    const { run } = await startWith(t, (run) => {
+      b.backend.overrides.set('/v1/login', async () => {
+        await t.waitUntil(() => written(t, run, 2), 'leave written');
+        return apiError(500, 'internal');
+      });
+    });
+    void run;
+    await waitLauncher(t, CARD_TEXT.failedLabel);
+    await t.request('hana_logout');
+    await waitLauncher(t, null);
+    // Again, then a sign-in that succeeds (another window) takes it away.
+    const second = await startWith(t, (run) => {
+      b.backend.overrides.set('/v1/login', async () => {
+        await t.waitUntil(() => written(t, run, 2), 'leave written');
+        return apiError(500, 'internal');
+      });
+    });
+    await second.pending;
+    await waitLauncher(t, CARD_TEXT.failedLabel);
+    b.backend.overrides.delete('/v1/login');
+    const third = await start(t);
+    expect((await third.pending).error).toBeUndefined();
+    expect(t.launcher.label).not.toBe(CARD_TEXT.failedLabel);
   });
 });

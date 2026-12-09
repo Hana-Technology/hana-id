@@ -172,6 +172,13 @@ export type PopupSignal = 'google' | 'email_code' | 'relayed' | 'back' | 'left';
  */
 export const LEAVE_RESERVE = 3;
 
+/**
+ * D990: how long the `leave` notice waits for the wallet's banners read beside the sign-in. Past it (or on a failed
+ * read) the slot is filled with `early_discard` and the window stays, as before D990: a slow read never holds the
+ * window's later notices, and a link banner (a security notice) is never dropped for want of an answer.
+ */
+export const LEAVE_BANNERS_WAIT_MS = 1_500;
+
 /** D347: how the vault watches the login popup's window for a close. */
 export interface PopupWatch {
   /** How often `closed` is read. */
@@ -189,8 +196,10 @@ export interface PopupWatch {
   earlyCloseDeadlineMs: number;
   /** After a close, how long a wait on the popup may still get the answer the popup wrote just before it closed. */
   graceMs: number;
+  /** D990: how long the `leave` notice waits for the wallet's banners (LEAVE_BANNERS_WAIT_MS). */
+  leaveBannersWaitMs: number;
 }
-export const POPUP_WATCH: Readonly<PopupWatch> = Object.freeze({ pollMs: 250, severWindowMs: 8_000, earlyCloseDeadlineMs: 90_000, graceMs: 1_000 });
+export const POPUP_WATCH: Readonly<PopupWatch> = Object.freeze({ pollMs: 250, severWindowMs: 8_000, earlyCloseDeadlineMs: 90_000, graceMs: 1_000, leaveBannersWaitMs: LEAVE_BANNERS_WAIT_MS });
 export const KEY_INDEX = 0;
 /** The relay long-poll's wait, in seconds (the API's maximum). */
 export const RELAY_WAIT_S = 25;
@@ -354,6 +363,11 @@ export interface LoginContext {
    * wallet still loads: the vault shows its card in the partner's page. Called at most once per sign-in; never throws.
    */
   windowLeft?(): void;
+  /**
+   * D990: the vault has written the `leave` notice (the window may now close itself at any moment): a failure from here
+   * on is shown in the card even before the window says it left. Called at most once per sign-in; never throws.
+   */
+  windowReleased?(): void;
   /**
    * A link change (a cancel or a removal) was relayed, whatever its answer: the vault drops its cached list of the
    * wallet's sign-in methods and tells the app's other tabs to drop theirs (`links`).
@@ -811,7 +825,7 @@ abstract class PopupTask<T> {
   /** When the vault took the request (perfNow), for the `vault` total. */
   readonly startedAt: number;
   // D347's watch on the popup's window.
-  private readonly watch: PopupWatch;
+  protected readonly watch: PopupWatch;
   private watchTimer: unknown = null;
   private closeTimer: unknown = null;
   /** D398: armed by a `closed` inside the COOP window; an answer from the popup clears it, its end is a close. */
@@ -825,9 +839,9 @@ abstract class PopupTask<T> {
   /** The popup said it relayed its answer and closes itself: its `closed` is no cancel. */
   private selfClosing = false;
   /**
-   * D990: the vault told the window it may leave (its `leave` notice's slot is taken). From then on a closed window is
-   * "left", never a cancel: no wait on the window is armed by a close, and the watch reports the close as the window
-   * having gone (`windowGone`).
+   * D990: the vault told the window it may leave (its `leave` notice was written, `releasePopup`). From then on a closed
+   * window is "left", never a cancel: no wait on the window is armed by a close, and the watch reports the close as the
+   * window having gone (`windowGone`).
    */
   protected released = false;
   /** D990: the window has gone after `released` (its `left` signal, or the watch read it closed). Set once. */
@@ -905,7 +919,8 @@ abstract class PopupTask<T> {
         this.earlyCloseTimer = this.ctx.timers.setTimeout(() => {
           this.earlyCloseTimer = null;
           this.popupGone = true;
-          this.armClose();
+          if (this.released) this.markGone();
+          else this.armClose();
         }, this.watch.earlyCloseDeadlineMs);
         return;
       }
@@ -978,6 +993,16 @@ abstract class PopupTask<T> {
       if (this.closeTimer !== null) this.ctx.timers.clearTimeout(this.closeTimer);
       this.closeTimer = null;
     }
+  }
+
+  /**
+   * D990: the vault has written the `leave` notice: from now on a closed window is "left", never a cancel. A window
+   * already seen closed (the user closed it after the token, or a COOP-severed handle read closed) has left now.
+   */
+  protected releasePopup(): void {
+    if (this.released) return;
+    this.released = true;
+    if (this.popupGone) this.markGone();
   }
 
   /** D990: the window has left (after `released`): once. */
@@ -1095,11 +1120,19 @@ abstract class PopupTask<T> {
     return Promise.resolve();
   }
 
+  /** D990: the flow failed; called before its stop is written. Never throws. */
+  protected beforeStop(): void {
+    // Only a login lets its window go.
+  }
+
   /** Runs `body`; on failure the popup, which waits for the vault's last word, hears why (best effort). */
   protected async withStop<R>(body: () => Promise<R>): Promise<R> {
     try {
       return await body();
     } catch (e) {
+      // D990: a `leave` notice still waiting for its banners never goes out after a failure: its slot gets
+      // `early_discard` now, so the window reads on to the stop below (no 6 s hole wait).
+      this.beforeStop();
       const follow = this.follow;
       if (follow) {
         const err = e instanceof VaultError ? e : null;
@@ -1148,6 +1181,13 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   walletKind: 'found' | 'new' | null = null;
   /** D990: the `leave` notice's write, when one was made (its slot is filled before the channel closes). */
   private readonly leaveWrites: EarlyWrite[] = [];
+  /** D990: the reserved `leave` slot until it is settled (the notice, or `early_discard`), then null. */
+  private leaveSlot: { send(n: FollowNotice): void } | null = null;
+  private leaveTimer: unknown = null;
+
+  protected override beforeStop(): void {
+    this.settleLeave(null);
+  }
 
   protected override windowSlotsFilled(): Promise<void> {
     return Promise.all([this.display?.fillHoles().catch(() => undefined), fillWriteHoles(this.leaveWrites, this.ctx.timers)]).then(() => undefined);
@@ -1171,25 +1211,60 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * banner, "Google added to your wallet", is the window's to show), no `at_login` email sheet (shown in the window
    * after the key), and the follow-up channel open (a sign-in without it already closes after the token). The
    * notice's slot is taken now, in order, before any early notice; it is written once the banners read beside the
-   * sign-in answered (a failed read is no banners, as the last word's own read: the window then closes, as it would
-   * at `done`). From here on a closed window is "left", never a cancel (`released`). Never throws.
+   * sign-in answered (`settleLeave`). Never throws.
    */
-  private leaveAtChain(linked: boolean, banners: Promise<LinkBanner[]> | null): void {
+  private leaveAtChain(linked: boolean, banners: Promise<LinkBanner[] | null> | null): void {
     try {
       const follow = this.follow;
       if (linked || !follow || !banners || this.emailShareOffered || this.aborted) return;
       const slot = follow.reserveIfRoom(LEAVE_RESERVE);
       if (!slot) return;
-      this.released = true;
+      this.leaveSlot = slot;
       this.leaveWrites.push(slot.write);
+      this.leaveTimer = this.ctx.timers.setTimeout(() => {
+        this.leaveTimer = null;
+        this.settleLeave(null);
+      }, this.watch.leaveBannersWaitMs);
       void banners.then(
-        (b) => slot.send({ t: 'leave', banners: b }),
-        () => slot.send({ t: 'leave', banners: [] }),
+        (b) => this.settleLeave(b),
+        () => this.settleLeave(null),
       );
     } catch {
       // The window stays, as before D990.
     }
   }
+
+  /**
+   * D990: settles the reserved `leave` slot once. With the banners read (an answer, possibly none) while the sign-in
+   * is still going, it writes `leave` and lets the window go (`releasePopup`, `windowReleased`). Otherwise (the read
+   * failed or took longer than LEAVE_BANNERS_WAIT_MS, the sign-in failed, was cancelled or has already succeeded) the
+   * slot gets `early_discard` and the window stays, reading on to the vault's next notice as before D990. Never throws.
+   */
+  private settleLeave(banners: LinkBanner[] | null): void {
+    const slot = this.leaveSlot;
+    if (!slot) return;
+    this.leaveSlot = null;
+    if (this.leaveTimer !== null) this.ctx.timers.clearTimeout(this.leaveTimer);
+    this.leaveTimer = null;
+    try {
+      if (banners === null || this.aborted || this.leaveClosed) {
+        slot.send({ t: 'early_discard' });
+        return;
+      }
+      slot.send({ t: 'leave', banners });
+      this.releasePopup();
+      try {
+        this.ctx.windowReleased?.();
+      } catch {
+        // Never touches the sign-in.
+      }
+    } catch {
+      // The slot is refilled with `early_discard` when the channel closes (fillWriteHoles).
+    }
+  }
+
+  /** D990: the sign-in has its key (or ended): a `leave` not yet written never will be. */
+  private leaveClosed = false;
 
   protected run(): Promise<LoginSuccess> {
     return this.withStop(() => this.runLogin()).catch((e: unknown) => {
@@ -1441,7 +1516,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       let path: string;
       let linkedRef: IdentityRef | null = null;
       /** D990: the banners the `leave` notice carries (no link only), and the view the path came from. */
-      let leaveBanners: Promise<LinkBanner[]> | null = null;
+      let leaveBanners: Promise<LinkBanner[] | null> | null = null;
       let ownView: IdentityView | null = null;
       if (link) {
         ctx.progress('linking');
@@ -1456,7 +1531,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         });
         path = own.path;
         // D990: the wallet's banners for the `leave` notice, read beside the rest (settled: never an unhandled rejection).
-        leaveBanners = this.follow && !this.emailShareOffered ? accountBanners(ctx, who, path, null, null).catch(() => [] as LinkBanner[]) : null;
+        // A failed read is null: the window then stays (its link banners, a security notice, come with the last word).
+        leaveBanners = this.follow && !this.emailShareOffered ? accountBanners(ctx, who, path, null, null).catch(() => null) : null;
         ownView = own.view;
         // D865: an active member's own notice, before anything opens the shared wallet, from the view that path came
         // from (D962: no second read that could fail and skip it).
@@ -1572,6 +1648,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // Only once /v1/login has opened the session and the key passed its check, so a refused, failed or cancelled
         // login is never recorded as a login to this app; in the background, never awaited by the login.
         const sealedEmailLater = recordOn && followKey && who.ref.provider === 'google' && relayed.payload.access === 'follow' ? this.recordGoogle(who, commitment, relayKey, followKey) : null;
+        // D990: the wallet is ready: a `leave` still waiting for its banners is not sent now (the window stays for the
+        // last word, as before D990).
+        this.leaveClosed = true;
+        this.settleLeave(null);
         // Instant sign-in: the window's early lines end (confirmed, or back to the plain wait) before the last word. D990:
         // a window that has left waits for nothing.
         if (!this.windowHasLeft) await this.display?.beforeLastWord();

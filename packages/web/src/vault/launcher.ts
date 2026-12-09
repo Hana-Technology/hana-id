@@ -102,16 +102,6 @@ export class Launcher {
     this.render();
   }
 
-  /** Ends the flash on show now if it is `card` (the same object): a newer sign-in's card isn't hidden behind it. */
-  endFlash(card: LauncherCard): void {
-    if (this.flashLabel === null || this.flashCard !== card) return;
-    if (this.flashTimer !== null) this.timers.clearTimeout(this.flashTimer);
-    this.flashLabel = null;
-    this.flashCard = undefined;
-    this.flashTimer = null;
-    this.render();
-  }
-
   /**
    * D990: shows `label` (or `card`) with no click action whenever no flash and no intent shows; null takes it away.
    * The same label again with another card redraws without telling the page again.
@@ -206,6 +196,14 @@ export function domLauncherView(doc: Document): LauncherView {
   s.userSelect = 'none';
   s.setProperty('-webkit-user-select', 'none');
   s.overflow = 'hidden';
+  s.boxSizing = 'border-box';
+  // D990: what a screen reader hears once the sign-in window has gone (focus is back in the partner's page): a card's
+  // heading, once per change, never its lines. Visually hidden; outside the button so a redraw doesn't repeat it.
+  const live = doc.createElement('div');
+  live.setAttribute('role', 'status');
+  live.setAttribute('aria-live', 'polite');
+  live.className = 'jp-card-live';
+  let spoken = '';
   let onClick: (() => void) | null = null;
   button.addEventListener('click', (e) => {
     if (!e.isTrusted || !onClick) return;
@@ -215,6 +213,12 @@ export function domLauncherView(doc: Document): LauncherView {
   for (const type of ['copy', 'cut', 'contextmenu', 'selectstart', 'dragstart']) button.addEventListener(type, (ev) => ev.preventDefault());
   const attach = () => {
     if (!button.isConnected) doc.body?.append(button);
+    if (!live.isConnected) doc.body?.append(live);
+  };
+  const say = (text: string): void => {
+    if (text === spoken) return;
+    spoken = text;
+    live.textContent = text;
   };
   const el = (tag: string, text: string | null, style: Partial<Record<'font' | 'color' | 'lineHeight' | 'whiteSpace' | 'overflow' | 'textOverflow', string>>): HTMLElement => {
     const e = doc.createElement(tag);
@@ -232,10 +236,13 @@ export function domLauncherView(doc: Document): LauncherView {
     t.whiteSpace = 'nowrap';
     return e;
   };
+  srOnly(live);
   const drawCard = (card: LauncherCard): void => {
     const lines = card.lines ?? [];
     s.textAlign = lines.length > 0 ? 'left' : 'center';
-    s.padding = lines.length > 0 ? '5px 14px' : '6px 14px';
+    const small = lines.length >= 3;
+    // Three lines fit the 72 px frame: 4 + 16 + 3 × 15 + 4 = 69 px (no gap between rows).
+    s.padding = small ? '4px 14px' : lines.length > 0 ? '5px 14px' : '6px 14px';
     const box = doc.createElement('span');
     const b = box.style;
     b.display = 'flex';
@@ -243,8 +250,7 @@ export function domLauncherView(doc: Document): LauncherView {
     b.justifyContent = 'center';
     b.alignItems = lines.length > 0 ? 'stretch' : 'center';
     b.height = '100%';
-    b.gap = lines.length > 0 ? '1px' : '6px';
-    const small = lines.length >= 3;
+    b.gap = small ? '0px' : lines.length > 0 ? '1px' : '6px';
     box.append(el('span', card.heading, { font: lines.length > 0 ? `600 ${small ? 13 : 14}px/${small ? 16 : 18}px system-ui, -apple-system, "Segoe UI", sans-serif` : '600 15px/19px system-ui, -apple-system, "Segoe UI", sans-serif' }));
     for (const l of lines) {
       const row = doc.createElement('span');
@@ -277,6 +283,7 @@ export function domLauncherView(doc: Document): LauncherView {
     }
     button.dataset.card = card.state;
     button.replaceChildren(box);
+    say(card.heading);
   };
   return {
     show(label, click, card) {
@@ -287,6 +294,7 @@ export function domLauncherView(doc: Document): LauncherView {
         s.padding = '';
         delete button.dataset.card;
         button.textContent = label;
+        say('');
       }
       onClick = click;
       button.disabled = click === null;
@@ -297,6 +305,7 @@ export function domLauncherView(doc: Document): LauncherView {
       onClick = null;
       s.display = 'none';
       delete button.dataset.card;
+      say('');
     },
   };
 }

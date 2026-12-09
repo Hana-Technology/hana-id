@@ -2043,10 +2043,11 @@ export class Vault {
           if (this.pending === pending && (!EARLY_LOGIN_STAGES.includes(stage) || this.sdkTakesUnconfirmed)) this.emit('loginProgress', { stage });
         },
         {
-          // D990: the window left after the `leave` notice: the card shows the loading wallet.
-          windowLeft: () => {
-            if (this.pending === pending) card.left(pending.walletKind);
-          },
+          // D990: the window left after the `leave` notice: the card shows the loading wallet. The card itself knows
+          // whether the sign-in is still going (an ended or replaced sign-in's card ignores it).
+          windowLeft: () => card.left(pending.walletKind),
+          // D990: the vault wrote `leave`: a failure from now on shows in the card, even before the window says it left.
+          windowReleased: () => card.released(),
           earlyCard: card.port(),
         },
       ),
@@ -2059,7 +2060,7 @@ export class Vault {
     return pending;
   }
 
-  private loginContext(progress: (stage: LoginStage) => void, card: Pick<LoginContext, 'windowLeft' | 'earlyCard'> = {}): LoginContext {
+  private loginContext(progress: (stage: LoginStage) => void, card: Pick<LoginContext, 'windowLeft' | 'windowReleased' | 'earlyCard'> = {}): LoginContext {
     return {
       ...card,
       env: this.env,
@@ -2903,6 +2904,8 @@ export class Vault {
 
   private adopt(s: Session): void {
     this.session = s;
+    // D990: a session started: an earlier sign-in's "Sign-in didn't finish" card has nothing left to say.
+    this.signinCard?.clearFailure();
     this.clearDormant();
     const delay = Math.max(0, s.expiresAtMs - this.clock.now());
     s.expiryTimer = this.timers.setTimeout(() => void this.expire(s), Math.min(delay, 0x7fffffff));
@@ -3368,6 +3371,8 @@ export class Vault {
     if (s?.persist) s.persist.cancelled = true;
     this.pending?.abort(new VaultError('login_cancelled', 'Logged out'));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out'));
+    // D990: a sign-out takes the sign-in card away (its loading words, a failure's "Tap to try again").
+    this.signinCard?.dispose();
     this.shareSheet?.cancel();
     this.methodsSeen = null;
     // This tab's copy is cleared first: in 'none' mode that is the consent itself, which is then stopped on the API. In

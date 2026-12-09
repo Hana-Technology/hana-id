@@ -150,6 +150,51 @@ describe('the launcher button', () => {
     expect(button.disabled).toBe(false);
   });
 
+  it('D990: a screen reader hears the card’s heading once per change, from a polite status outside the button; never a line', () => {
+    const view = domLauncherView(document);
+    const line = { chain: 'evm', name: 'Ethereum-style', short: '0x3623…fE72', mark: 'Still loading', spoken: 'Ethereum-style address starting 0x3623, ending fE72, still loading' };
+    view.show('Loading your wallet…', null, { state: 'loading', heading: 'Loading your wallet…' });
+    const live = document.querySelector<HTMLElement>('.jp-card-live')!;
+    expect(live.getAttribute('role')).toBe('status');
+    expect(live.getAttribute('aria-live')).toBe('polite');
+    expect(live.closest('button')).toBeNull();
+    // Visually hidden.
+    expect(live.style.position).toBe('absolute');
+    expect(live.style.width).toBe('1px');
+    expect(live.textContent).toBe('Loading your wallet…');
+    const node = live.firstChild;
+    // Lines arriving under the same heading change nothing it says (the same text node: nothing re-announced).
+    view.show('Loading your wallet…', null, { state: 'loading', heading: 'Loading your wallet…', lines: [line] });
+    expect(live.textContent).toBe('Loading your wallet…');
+    expect(live.firstChild).toBe(node);
+    expect(live.textContent).not.toContain('0x3623');
+    view.show('Your wallet is ready', null, { state: 'ready', heading: 'Your wallet is ready', lines: [{ ...line, mark: null }] });
+    expect(live.textContent).toBe('Your wallet is ready');
+    // A plain label (an approval's) is not the card's to announce; hidden says nothing.
+    view.show('Review in Journear Passport', () => {});
+    expect(live.textContent).toBe('');
+    view.show('Sign-in didn’t finish. Tap to try again.', () => {}, { state: 'failed', heading: 'Sign-in didn’t finish. Tap to try again.' });
+    expect(live.textContent).toBe('Sign-in didn’t finish. Tap to try again.');
+    view.hide();
+    expect(live.textContent).toBe('');
+  });
+
+  it('D990: three lines fit the 72 px frame: 4 px padding, 16 px heading, three 15 px rows, no gap', () => {
+    const view = domLauncherView(document);
+    const l = (chain: string) => ({ chain, name: chain, short: 'ab…cd', mark: 'Still loading', spoken: chain });
+    view.show('Loading your wallet…', null, { state: 'loading', heading: 'Loading your wallet…', lines: [l('stellar'), l('evm'), l('near')] });
+    const button = document.querySelector('button')!;
+    expect(button.style.boxSizing).toBe('border-box');
+    expect(button.style.padding).toBe('4px 14px');
+    const box = button.firstElementChild as HTMLElement;
+    expect(box.style.gap).toBe('0px');
+    const heading = box.firstElementChild as HTMLElement;
+    expect(heading.style.lineHeight).toBe('16px');
+    const rowHeights = [...box.querySelectorAll<HTMLElement>('.jp-card-line [aria-hidden="true"] > span')].map((e) => e.style.lineHeight);
+    expect(new Set(rowHeights)).toEqual(new Set(['15px']));
+    expect(4 + 16 + 3 * 15 + 4).toBeLessThanOrEqual(72);
+  });
+
   it('a flash (no action) is disabled', () => {
     const view = domLauncherView(document);
     view.show('Signed by Hana under Swaps', null);

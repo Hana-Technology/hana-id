@@ -133,6 +133,7 @@ import { VaultError, apiErrorToVault, consentNotRecorded, disconnected, isConsen
 import { Launcher, type LauncherHandle, type LauncherView } from './launcher.ts';
 import { SigninCard } from './signin-card.ts';
 import { EarlyPage, type EarlyObserver } from './early-signin.ts';
+import { SAVED_COPY_FORGET_ON_SIGN_OUT, SavedCopies } from './saved-lines.ts';
 import { type EarlyWriteDeps, EarlyWriter } from './early-write.ts';
 import type { EarlyPagePort } from './early-addresses.ts';
 import { earlySwitches } from './early-wire.ts';
@@ -820,6 +821,12 @@ export class Vault {
    * browser's mismatch marks, in this app's record store (none: this page's memory only).
    */
   private readonly earlyPage: EarlyPage;
+  /**
+   * Instant sign-in step 2 (D992): this browser's saved copies of this app's wallets' shortened addresses, in the
+   * record store beside the pins (saved-lines.ts). Only for an app that keeps the wallet across reloads, while storage
+   * works; read at a full sign-in's token, written when it is done, forgotten at a sign-out.
+   */
+  private readonly savedCopies: SavedCopies;
   private continueIntent: LauncherHandle | null = null;
   /** D990: each sign-in's card in the partner's page (shown once its window has left); the newest sign-in's only. */
   private readonly signinCards = new WeakMap<PendingLogin, SigninCard>();
@@ -915,6 +922,17 @@ export class Vault {
     this.identityLockName = `hana-identity:${o.config.appId}`;
     this.recordId = recordKey(o.env.signer, o.config.appId, o.config.scopeId, 0);
     this.bundleCkdKeyHash = ckdKeyHash(o.env.ckdNetworkKey);
+    this.savedCopies = new SavedCopies({
+      store: () => this.store,
+      enabled: () => this.persistence === 'session',
+      signer: o.env.signer,
+      appId: o.config.appId,
+      scopeId: o.config.scopeId,
+      parentOrigin: () => this.parentOrigin,
+      derivationVersion: DERIVATION_VERSION,
+      ckdKeyHash: () => this.bundleCkdKeyHash,
+      now: () => this.clock.now(),
+    });
     o.host.onMessage((e) => this.onWindowMessage(e));
     o.host.onVisibilityChange?.(() => this.onVisibilityChange());
     // A back/forward-cache restore: its timers were frozen, so it is checked as a tab shown again (D681).
@@ -1423,6 +1441,7 @@ export class Vault {
    */
   private endHolder(h: ShareHolder): void {
     if (!this.holderCurrent(h)) return;
+    this.signedOutByApi();
     const shareId = Uint8Array.from(this.holderShareId(h));
     if (h.kind === 'live') {
       void this.deleteRecordIf(h.s).catch(() => undefined);
@@ -1433,6 +1452,46 @@ export class Vault {
     void this.deleteRecordIf({ sessionPk: h.d.sessionPk, share: { shareId, counter: 0, createdAt: null } }).catch(() => undefined);
     this.broadcastRevoked(shareId, true);
     this.dropDormant(true, 'signed_out');
+  }
+
+  /**
+   * D695 with D992: whether an API refusal says the share was revoked (`shareRevokedRefusal`). When it does, this
+   * device was signed out (Passport Home's "Sign out this device", a sign-out elsewhere): this browser's saved copies
+   * are forgotten too.
+   */
+  private shareRevoked(e: unknown): boolean {
+    const revoked = shareRevokedRefusal(e);
+    if (revoked) this.signedOutByApi();
+    return revoked;
+  }
+
+  /** D992: the API said this device's share was revoked: as a sign-out here, the saved copies go (decision 4). */
+  private signedOutByApi(): void {
+    if (SAVED_COPY_FORGET_ON_SIGN_OUT) void this.forgetSavedCopies();
+  }
+
+  /**
+   * D992: forgets every saved copy of this app in this browser on this site. One more try on a storage failure; then
+   * it is left (an entry that stays is sealed, shows nothing before its identity signs in again, and ends at its age
+   * limit or at the next sign-out). Never rejects.
+   */
+  private async forgetSavedCopies(): Promise<void> {
+    await this.savedCopies.forgetAll().catch(() => this.savedCopies.forgetAll().catch(() => undefined));
+  }
+
+  /**
+   * D992: saves this browser's copy for the identity that just finished a full sign-in, from the session's own
+   * addresses (the key's, after its pairing check). In the background, never awaited: a failure only means the next
+   * sign-in shows no saved line. Nothing is written once the session has ended or a sign-out began meanwhile.
+   */
+  private saveCopy(s: Session, who: { provider: string; sub: string }): void {
+    const epoch = this.logoutEpoch;
+    const work = this.savedCopies.write({ provider: who.provider, sub: who.sub }, s.path, s.addresses, () => this.session === s && this.logoutEpoch === epoch).catch(() => false);
+    try {
+      this.o.earlyTrack?.(work);
+    } catch {
+      // Tests only.
+    }
   }
 
   /**
@@ -2098,6 +2157,11 @@ export class Vault {
       ...(this.o.popupWatch ? { popupWatch: this.o.popupWatch } : {}),
       early: { page: this.earlyPage, ...(this.o.earlyObserver ? { observer: this.o.earlyObserver } : {}), ...(this.o.earlyMark ? { mark: this.o.earlyMark } : {}), ...(this.o.earlyTrack ? { track: this.o.earlyTrack } : {}) },
       earlyPort: this.earlyPort(),
+      // D992: this browser's saved copy, read only for the identity a sign-in's own token check named.
+      savedCopy: {
+        read: (who) => this.savedCopies.read(who),
+        drop: (who) => void this.savedCopies.drop(who).catch(() => undefined),
+      },
     };
   }
 
@@ -2437,6 +2501,9 @@ export class Vault {
     this.emit('accountsChanged', { addresses: this.portAddresses(s.addresses) });
     // D990: the card, if the window had left: "Your wallet is ready", then it hides.
     this.signinCards.get(pending)?.succeeded();
+    // D992: this browser's saved copy for the next full sign-in, only now that nothing can fail this one any more, and
+    // only when the env's instant sign-in switch was on for it. In the background.
+    if (success.saveCopy) this.saveCopy(s, success.identity);
     // The link this login made (spec "Notices"); the first read of the wallet's methods then reports pending ones.
     if (success.linked) this.emit('linkChanged', { provider: success.linked.provider, status: success.linked.status, effectiveAtMs: success.linked.effectiveAtMs });
     this.methodsSeen = null;
@@ -3057,7 +3124,7 @@ export class Vault {
           }
           if (e.status === 404 || e.status === 410 || e.status === 401 || e.code === 'bad_counter') {
             await this.dropRecordAt(store);
-            if (e.status === 410) this.broadcastRevoked(r.shareId, shareRevokedRefusal(e));
+            if (e.status === 410) this.broadcastRevoked(r.shareId, this.shareRevoked(e));
           }
           return null;
         }
@@ -3301,6 +3368,9 @@ export class Vault {
     // logout: the user logged out of this app on this device. An unlock in flight here is discarded (D949), and a
     // sign-in or link still running in this tab ends, as it would in the tab that logged out.
     this.logoutEpoch++;
+    // D992: a copy this tab wrote just before the other tab's sign-out reached it goes too (the store is shared: the
+    // tab that signed out has already cleared it; a write still in flight here is stopped by the epoch).
+    if (SAVED_COPY_FORGET_ON_SIGN_OUT) void this.forgetSavedCopies();
     this.pending?.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
     if (s) this.endSession(true);
@@ -3429,6 +3499,9 @@ export class Vault {
         );
       }
     }
+    // D992 (decision 4): a sign-out forgets this browser's saved copies of this app, whoever they are of (a session
+    // doesn't record who signed in). Before the reply; a storage failure never fails the sign-out.
+    if (SAVED_COPY_FORGET_ON_SIGN_OUT) await this.forgetSavedCopies();
     this.channel?.postMessage({ v: 1, t: 'logout' });
     if (s || wasDormant) this.emit('accountsChanged', { addresses: null });
 
@@ -3471,7 +3544,7 @@ export class Vault {
       if (e instanceof ApiError && e.code === 'share_not_fresh') throw new VaultError(ErrorCode.unauthorized, 'Only within 5 minutes of a fresh sign-in', { reason: 'share_not_fresh' }).fromRequest(e);
       if (e instanceof ApiError && (e.status === 404 || e.status === 410)) {
         // Signed out only when the API says revoked (D695); an expired or unknown share ends without a reason.
-        const signedOut = shareRevokedRefusal(e);
+        const signedOut = this.shareRevoked(e);
         await this.deleteRecordIf(s).catch(() => undefined);
         this.broadcastRevoked(share.shareId, signedOut);
         if (this.session === s) this.endSession(true, signedOut ? { reason: 'signed_out' } : {});
@@ -3560,7 +3633,7 @@ export class Vault {
       if (this.session !== s) return;
       if (e instanceof ApiError && (e.status === 404 || e.status === 410)) {
         // Signed out only when the API says revoked (D695); an expired or unknown share ends without a reason.
-        const signedOut = shareRevokedRefusal(e);
+        const signedOut = this.shareRevoked(e);
         void this.deleteRecordIf(s).catch(() => undefined);
         this.broadcastRevoked(share.shareId, signedOut);
         this.endSession(true, signedOut ? { reason: 'signed_out' } : {});
@@ -4036,7 +4109,7 @@ export class Vault {
   private identityRefusal(e: ApiError, t: IdentityTarget): VaultError {
     if (e.code === 'session_ended') {
       // The share revoked (D695): `data.reason` says signed out; the event stays `sessionExpired`, as before.
-      const signedOut = shareRevokedRefusal(e);
+      const signedOut = this.shareRevoked(e);
       this.endIdentitySession(t, signedOut);
       return new VaultError('session_ended', 'The Journear Passport session has ended', signedOut ? { reason: 'signed_out' satisfies DisconnectReason } : undefined);
     }
@@ -4727,7 +4800,7 @@ export class Vault {
         // A session with no share is told `unknown_share` when the app keeps logins and it has none (its share was never
         // made, or the app switched to 'session' after this tab loaded). That session is fine in memory: it fails closed.
         // Signed out only when the API says revoked (D695).
-        const signedOut = shareRevokedRefusal(e);
+        const signedOut = this.shareRevoked(e);
         void this.deleteRecordIf(s).catch(() => undefined);
         if (s.share) this.broadcastRevoked(s.share.shareId, signedOut);
         this.endSession(true, signedOut ? { reason: 'signed_out' } : {});

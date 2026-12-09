@@ -507,6 +507,23 @@ annotation, and never compares them with a limit (the local chain answers at onc
 sandbox-dev's are taken by hand, `docs/operations.md` "Instant sign-in: timing the early display"). It fails only if
 the early display never comes.
 
+`tests/instant-signin-saved-copy.spec.ts` (D992, instant sign-in step 2; never retried) runs this browser's saved
+copy end to end. Nothing is held: the order comes from state. At a wallet's second sign-in its on-chain records are
+only `on_chain`, so the on-chain check may show nothing and any line the card draws before the key is the saved
+copy's; POST /v1/login is delayed by a fixed 5 s. A session is ended "as when it ran out" by deleting its
+stay-unlocked record from the vault frame's IndexedDB and loading the page again (a sign-out would forget the copy).
+It checks: a first sign-in shows words only and stores one `own|…` entry with no address, whole or short, readable
+in it; the second shows the three shortened lines with "Still loading" while `login()` is still pending, then the
+key's own, with nothing of it in any event the page got and the marks `hana-early:saved-read`, `:saved-lines` and
+`:card-lines` in order; another browser profile and another Google account see nothing of it; a sign-out and the
+API's "revoked" (`/__e2e/apps/<pk>/revoke`, then a reload) forget it; an entry made older than 90 days or garbled
+shows nothing and is replaced; a sixth account pushes out the first; an entry planted from inside the frame (sealed
+in the test with the vault's own `sealSavedCopy`) is shown shortened and not selectable until the key replaces it
+(Journear's lookup made unreachable for that page with a route, set before the sign-in), or comes down as soon as
+the on-chain check contradicts it, and the stored entry opens to the true wallet afterwards; and with IndexedDB
+refusing to open in the vault frame every sign-in is as before. `vaultSavedCopyKeys` (fixtures) lists the entries;
+`vaultRecordKeys` leaves them out.
+
 Google is never contacted. In the browser, each test's context routes `accounts.google.com/o/oauth2/v2/auth`,
 `www.googleapis.com/oauth2/v3/certs` and `oauth2.googleapis.com/tokeninfo` to an OIDC stub (`src/google-stub.ts`)
 that takes exactly the popup's requests. The bundles are built with the flow in force, `'token_first'` (D270, on since

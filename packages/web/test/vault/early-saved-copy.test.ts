@@ -1,0 +1,832 @@
+// Instant sign-in step 2 (D992) through the whole vault: this browser's saved copy. A full sign-in that finished
+// writes the short forms of the wallet's addresses into the vault's record store; the next full sign-in of the same
+// identity from this browser shows them with the card (and in the window while it stays), marked "Still loading",
+// from the sign-in's `chain` step until the key replaces them. What is held here:
+// - written only after `done`, only with the env's instant sign-in switch on, only by an app that keeps the wallet on
+//   the device, and never a full address, a path or a `sub`;
+// - shown only to the same identity, only shortened, never to the partner's page in any message;
+// - forgotten at a sign-out (here, in another tab, or said by the API); kept when the session merely ran out or a
+//   newer sign-in replaced it;
+// - a wrong, old, garbled or planted entry costs at most a wrong short line until the key, then it is replaced;
+// - storage that fails or is absent changes nothing of the sign-in.
+// Every test here checks an ordering or a guard: never retried.
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { type FollowNotice, ckdAppId, ckdKeyHash, decryptCkd, decryptRelayValue, deriveWalletAddresses, extractPrk, followSlot, identityKey, identityKeyHex, isFollowNotice, newAppKey, shortWalletAddress } from '@hana-id/core';
+import type { RelayPayload } from '@hana-id/core';
+import { FINGERPRINT_CHAINS, type FingerprintChain, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
+import type { HanaEnv } from '../../src/hana-env.ts';
+import { EARLY_MARKS } from '../../src/vault/early-signin.ts';
+import { DERIVATION_VERSION, type SavedLinesRecord, openRecordStore, recordKey, rootPinKey, savedLinesKey, savedLinesPrefix } from '../../src/vault/record.ts';
+import { SAVED_COPY_MAX_AGE_MS, SAVED_COPY_MAX_IDENTITIES, type SavedCopyBinding, openSavedCopy, parseSavedLines, sealSavedCopy } from '../../src/vault/saved-lines.ts';
+import { CARD_TEXT } from '../../src/vault/signin-card.ts';
+import { APP_ID, Browser, EMAIL_ENV, type EmailIssuer, type Google, HOUR, type LoginRun, PARTNER, RPC_FALLBACK, SCOPE, SUB, type Tab, type TabOptions, apiError, emailIssuer, enableEmail, google, makeConfig, mpcAnswer, persisted, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
+
+let g: Google;
+let issuer: EmailIssuer;
+const tabs: Tab[] = [];
+beforeAll(async () => {
+  [g, issuer] = await Promise.all([google(), emailIssuer()]);
+});
+afterEach(() => {
+  for (const t of tabs.splice(0)) {
+    t.close();
+    t.browser.timers.dispose();
+  }
+});
+
+const SDK = '0.6.0';
+const ENV2: HanaEnv = Object.freeze({ ...EMAIL_ENV, rpcFallback: RPC_FALLBACK });
+const G = { provider: 'google', sub: SUB };
+const SUB2 = '220000000000000000002';
+const G2 = { provider: 'google', sub: SUB2 };
+const pathOf = (r: { provider: string; sub: string }) => `${SCOPE}#${r.provider}#${r.sub}#0`;
+const PATH = pathOf(G);
+const hex = (r: { provider: string; sub: string }) => Buffer.from(identityKey(SCOPE, r.provider, r.sub)).toString('hex');
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const salt = (c: FingerprintChain) => new Uint8Array(32).fill(FINGERPRINT_CHAINS.indexOf(c) + 31);
+const EARLY_REPORTS = ['/v1/wallets/fingerprints/confirm', '/v1/wallets/fingerprints/withdraw', '/v1/wallets/early-addresses/discarded', '/v1/wallets/fingerprints/unverified'];
+
+function walletOf(path: string): Record<FingerprintChain, string> {
+  const key = newAppKey();
+  const a = deriveWalletAddresses(extractPrk(decryptCkd(mpcAnswer(key.publicKey.AppPublicKeyPV.pk1, path), key.a, ckdAppId(ENV2.signer, path), ENV2.ckdNetworkKey)));
+  return { stellar: a.stellar, evm: a.evm, near: a.near };
+}
+const OWN = walletOf(PATH);
+const OWN2 = walletOf(pathOf(G2));
+const WRONG = walletOf(`${SCOPE}#google#someone-else#0`);
+const shorts = (a: Record<FingerprintChain, string>) => FINGERPRINT_CHAINS.map((c) => shortWalletAddress(c, a[c]));
+const lines = (a: Record<FingerprintChain, string>) => FINGERPRINT_CHAINS.map((chain) => ({ chain, short: shortWalletAddress(chain, a[chain]) }));
+/** Every whole address and its shortened form: none may reach the partner's page from the saved copy. */
+const traces = (a: Record<FingerprintChain, string>) => [a.stellar, a.evm, a.near, a.evm.toLowerCase(), ...shorts(a)];
+
+/** GET /v1/app with the env's instant sign-in switch on (the app's own early-addresses setting off), and with both. */
+const ENV_ONLY = Object.freeze({ instantSignin: true });
+const BOTH = Object.freeze({ instantSignin: true, earlyAddresses: true });
+
+/**
+ * A browser whose chain knows this user as a returning wallet (`fresh`: never opened). The API's lookup knows no
+ * record unless `recorded` (then both providers and the API hold confirmed records of those addresses): with none, any
+ * line a card shows before the key is the saved copy's. Every early request is recorded in `sent`.
+ */
+function world(o: { app?: Record<string, unknown>; fresh?: true; recorded?: Record<FingerprintChain, string>; state?: 'on_chain' | 'confirmed' } = {}) {
+  const b = new Browser();
+  enableEmail(b.backend, issuer);
+  if (!o.fresh) for (const r of [G, G2]) b.backend.opened.add(hex(r));
+  b.backend.app = { ...b.backend.app, ...(o.app ?? ENV_ONLY) };
+  const sent: { path: string; body: Record<string, unknown> }[] = [];
+  const recorded = o.recorded;
+  if (recorded) {
+    const view = { generation: 1, entries: FINGERPRINT_CHAINS.map((chain) => ({ chain, entry: Array.from(walletFingerprint({ signer: ENV2.signer, path: PATH, generation: 1, derivationVersion: 1, chain, address: recorded[chain], salt: salt(chain) })) })) };
+    for (const endpoint of [ENV2.rpc, RPC_FALLBACK]) b.backend.viewLies.set(endpoint, (method) => (method === 'get_wallet_fingerprints' ? view : undefined));
+  }
+  b.backend.overrides.set('/v1/wallets/lookup', (call) => {
+    sent.push({ path: call.path, body: call.body as Record<string, unknown> });
+    if (!recorded) return Promise.resolve(json(200, { known: false, requestId: 'rq' }));
+    return Promise.resolve(
+      json(200, { known: true, path: PATH, generation: 1, memberPinRule: false, entries: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: recorded[chain], salt: Buffer.from(salt(chain)).toString('hex'), state: o.state ?? 'confirmed' })), requestId: 'rq' }),
+    );
+  });
+  for (const route of EARLY_REPORTS) {
+    b.backend.overrides.set(route, (call) => {
+      sent.push({ path: call.path, body: call.body as Record<string, unknown> });
+      const body = call.body as Record<string, unknown>;
+      return Promise.resolve(json(200, route.endsWith('confirm') ? { confirmed: Object.keys(body.addresses as object) } : { reported: true }));
+    });
+  }
+  return { b, sent };
+}
+
+interface Run {
+  t: Tab;
+  /** What the early part told about the saved copy, in order: `lines:<chains>` and `end:<how>`. */
+  saved: string[];
+  marks: string[];
+  works: Promise<unknown>[];
+}
+
+async function tab(b: Browser, o: Pick<TabOptions, 'config' | 'sdk'> = {}): Promise<Run> {
+  const saved: string[] = [];
+  const marks: string[] = [];
+  const works: Promise<unknown>[] = [];
+  const t = await readyTab(b, {
+    googleJwk: g.jwk,
+    env: ENV2,
+    sdk: SDK,
+    ...o,
+    options: {
+      popupWatch: { pollMs: 5, graceMs: 20 },
+      earlyObserver: {
+        onSavedLines: (l) => void saved.push(`lines:${l.map((x) => x.chain).join(',')}`),
+        onSavedEnd: (how) => void saved.push(`end:${how}`),
+      },
+      earlyMark: (n) => void marks.push(n),
+      earlyTrack: (w) => void works.push(w),
+    },
+  });
+  tabs.push(t);
+  return { t, saved, marks, works };
+}
+
+/** Waits until every piece of background work handed to `works` has settled and no more starts (no fixed wait). */
+async function idle(r: Run): Promise<void> {
+  for (;;) {
+    const n = r.works.length;
+    await Promise.allSettled(r.works);
+    await new Promise((res) => setTimeout(res, 0));
+    if (r.works.length === n) return;
+  }
+}
+
+/** A Google sign-in (the follow-up channel's kind), as `sub`. */
+async function startLogin(t: Tab, sub = SUB): Promise<{ run: LoginRun; pending: ReturnType<Tab['request']> }> {
+  const pending = t.request('hana_login', { method: 'google' });
+  const run = await popupHello(t);
+  const token = await g.token(tokenClaims(run.params, { sub }, t.browser.timers.now));
+  await t.browser.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, accessToken: 'ya29.test' } as RelayPayload);
+  return { run, pending };
+}
+
+/** A whole sign-in, with everything it starts in the background settled (the saved copy's write among it). */
+async function signIn(r: Run, sub = SUB): Promise<Record<string, string>> {
+  const { pending } = await startLogin(r.t, sub);
+  const reply = await pending;
+  expect(reply.error).toBeUndefined();
+  await persisted(r.t);
+  await idle(r);
+  return (reply.result as { addresses: Record<string, string> }).addresses;
+}
+
+/** /v1/login held until `release()`, as a real derivation's seconds would. */
+function hold(b: Browser): () => void {
+  let open!: () => void;
+  const gate = new Promise<undefined>((res) => (open = () => res(undefined)));
+  b.backend.overrides.set('/v1/login', () => gate);
+  return open;
+}
+
+/** The window's `leave` (slot 2, read without taking it), then its `left`: the card shows. */
+async function leaves(t: Tab, run: LoginRun): Promise<void> {
+  const { id } = followSlot(run.params.followKey as Uint8Array, 2);
+  await t.waitUntil(() => t.browser.backend.relay.has(id), 'the leave notice');
+  t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage: 'left' }, origin: ENV2.authOrigin, source: run.popup });
+  await waitLauncher(t, CARD_TEXT.loading);
+}
+
+/** The window's notices, in slot order, up to and including the vault's last word. */
+async function notices(t: Tab, run: LoginRun): Promise<FollowNotice[]> {
+  const out: FollowNotice[] = [];
+  for (let slot = 2; slot <= 12; slot += 2) {
+    const n = followSlot(run.params.followKey as Uint8Array, slot);
+    const notice = await decryptRelayValue(run.params.relayKey as Uint8Array, n.id, await t.browser.backend.takeRelay(n.id), isFollowNotice);
+    out.push(notice);
+    if (notice.t === 'done' || notice.t === 'stop') return out;
+  }
+  return out;
+}
+
+const cardLines = (t: Tab) => (t.launcher.card?.lines ?? []).map((l) => `${l.chain} ${l.short} ${l.mark ?? ''}`.trim());
+const loadingLines = (a: Record<FingerprintChain, string>) => FINGERPRINT_CHAINS.map((c) => `${c} ${shortWalletAddress(c, a[c])} ${CARD_TEXT.stillLoading}`);
+const readyLines = (t: Tab, from = 0) =>
+  t.launcher.cards
+    .slice(from)
+    .find((c) => c.state === 'ready')
+    ?.lines?.map((l) => `${l.chain} ${l.short} ${l.mark ?? ''}`.trim());
+const stagesFrom = (t: Tab, from: number): string[] =>
+  t.portMessages
+    .slice(from)
+    .filter((m) => (m as { event?: string }).event === 'loginProgress')
+    .map((m) => (m as { data: { stage: string } }).data.stage);
+/** The port's messages from `from` up to this sign-in's `done`, with what was posted to the partner's window: as text. */
+function pageSaw(t: Tab, from: number): string {
+  const later = t.portMessages.slice(from);
+  const i = later.findIndex((m) => (m as { event?: string; data?: { stage?: string } }).event === 'loginProgress' && (m as { data: { stage?: string } }).data.stage === 'done');
+  return JSON.stringify(i < 0 ? later : later.slice(0, i));
+}
+const launcherEvents = (t: Tab) => JSON.stringify(t.portMessages.filter((m) => ['ui', 'launcherKind'].includes((m as { event?: string }).event ?? '')));
+
+const bindingOf = (r: { provider: string; sub: string }, over: Partial<SavedCopyBinding> = {}): SavedCopyBinding => ({ signer: ENV2.signer, appId: APP_ID, scopeId: SCOPE, identityKey: identityKeyHex(SCOPE, r.provider, r.sub), parentOrigin: PARTNER, derivationVersion: DERIVATION_VERSION, ckdKeyHash: ckdKeyHash(ENV2.ckdNetworkKey), ...over });
+const keyOf = (r: { provider: string; sub: string }, app = APP_ID) => savedLinesKey(ENV2.signer, app, SCOPE, identityKeyHex(SCOPE, r.provider, r.sub));
+const MINE = savedLinesPrefix(ENV2.signer, APP_ID, SCOPE);
+const store = (b: Browser) => openRecordStore(b.idb);
+const savedKeys = async (b: Browser, prefix = 'own|') => (await (await store(b)).list(prefix)).map((e) => e.key).sort();
+/** The stored copy of `r`, opened as the vault would open it for that identity (null: none, or it doesn't open). */
+const copyOf = async (b: Browser, r = G) => openSavedCopy(r.sub, bindingOf(r), await (await store(b)).get(keyOf(r)), b.timers.now);
+/** Plants an entry for `r` as someone with the browser profile could: correctly sealed, saying `addresses`. */
+async function plant(b: Browser, addresses: Record<FingerprintChain, string>, o: { who?: { provider: string; sub: string }; path?: string; at?: number } = {}): Promise<void> {
+  const who = o.who ?? G;
+  const record = await sealSavedCopy(who.sub, bindingOf(who), { path: o.path ?? pathOf(who), addresses }, o.at ?? b.timers.now);
+  await (await store(b)).put(keyOf(who), record as SavedLinesRecord);
+}
+
+describe('never retried (D992): the copy is written when a full sign-in is done', { retry: 0 }, () => {
+  it('nothing before `done`; then one entry: the short forms, sealed, and no address, path or sub anywhere in the store', async () => {
+    const { b } = world();
+    const r = await tab(b);
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    await leaves(r.t, run);
+    // The key is not here yet: nothing is saved, nothing was there to show.
+    expect(await savedKeys(b)).toEqual([]);
+    expect(r.saved).toEqual([]);
+    expect(r.t.launcher.card).toEqual({ state: 'loading', heading: CARD_TEXT.loading });
+    release();
+    expect((await pending).error).toBeUndefined();
+    await persisted(r.t);
+    await idle(r);
+    expect(await savedKeys(b)).toEqual([keyOf(G)]);
+    const copy = (await copyOf(b))!;
+    expect(copy.lines).toEqual(lines(OWN));
+    expect(copy.forPath(PATH)).toBe(true);
+    for (const c of FINGERPRINT_CHAINS) expect(copy.matches(c, OWN[c])).toBe(true);
+    // Everything under the saved copies' keys, keys included, as text and as hex: no whole address, no path, no sub.
+    const all = await (await store(b)).list('own|');
+    const text = all
+      .map(({ key, value }) => {
+        const v = value as SavedLinesRecord;
+        return [key, String(v.savedAtMs), ...[v.salt, v.iv, v.ct].flatMap((bytes) => [Buffer.from(bytes).toString('latin1'), Buffer.from(bytes).toString('hex')])].join('\n');
+      })
+      .join('\n');
+    for (const secret of [OWN.stellar, OWN.evm, OWN.evm.toLowerCase(), OWN.evm.slice(2).toLowerCase(), OWN.near, PATH, SUB, ...shorts(OWN)]) expect(text).not.toContain(secret);
+    expect(Object.keys(all[0]!.value as object).sort()).toEqual(['ct', 'iv', 'salt', 'savedAtMs', 't', 'v']);
+  });
+
+  it('a first sign-in (the wallet is created) writes one too, for the second', async () => {
+    const { b } = world({ fresh: true });
+    const r = await tab(b);
+    await signIn(r);
+    expect((await copyOf(b))!.lines).toEqual(lines(OWN));
+  });
+
+  it('a sign-in that fails writes nothing, and leaves an earlier entry as it was', async () => {
+    const { b } = world();
+    const r = await tab(b);
+    b.backend.overrides.set('/v1/login', () => Promise.resolve(apiError(500, 'unavailable')));
+    const { pending } = await startLogin(r.t);
+    expect((await pending).error).toBeDefined();
+    await idle(r);
+    expect(await savedKeys(b)).toEqual([]);
+    b.backend.overrides.delete('/v1/login');
+    await signIn(r);
+    const before = await (await store(b)).get(keyOf(G));
+    b.backend.overrides.set('/v1/login', () => Promise.resolve(apiError(500, 'unavailable')));
+    const again = await startLogin(r.t);
+    expect((await again.pending).error).toBeDefined();
+    await idle(r);
+    expect(await (await store(b)).get(keyOf(G))).toEqual(before);
+  });
+
+  it('a sign-in refused for a wallet check that failed (the page was sent another wallet’s addresses) writes nothing', async () => {
+    const { b } = world({ app: BOTH, recorded: WRONG });
+    const r = await tab(b);
+    await r.t.request('hana_unconfirmedAddresses', { mode: 'read-only' });
+    const release = hold(b);
+    const { pending } = await startLogin(r.t);
+    await r.t.waitUntil(() => r.t.events.some((e) => e.event === 'unconfirmedAddresses'), 'the page’s early addresses');
+    release();
+    expect((await pending).error).toMatchObject({ code: 'wallet_check_failed' });
+    await idle(r);
+    expect(await savedKeys(b)).toEqual([]);
+  });
+
+  it('the env’s instant sign-in switch off: nothing is written, and an entry already there is not read', async () => {
+    const { b, sent } = world({ app: {} });
+    const r = await tab(b);
+    await signIn(r);
+    expect(await savedKeys(b)).toEqual([]);
+    // An entry from when the switch was on: with the switch off it shows nothing and is left alone.
+    await plant(b, OWN);
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    await leaves(r.t, run);
+    await sleepReal(30);
+    expect(r.t.launcher.card).toEqual({ state: 'loading', heading: CARD_TEXT.loading });
+    release();
+    expect((await pending).error).toBeUndefined();
+    await idle(r);
+    expect(r.t.launcher.cards.every((c) => !c.lines)).toBe(true);
+    expect([r.saved, r.marks, sent]).toEqual([[], [], []]);
+    expect(await savedKeys(b)).toEqual([keyOf(G)]);
+  });
+
+  it('an app that keeps nothing on the device (`persistence: none`): nothing written, nothing read, the sign-in as today', async () => {
+    const { b } = world();
+    const r = await tab(b, { config: makeConfig({ settings: { persistence: 'none' } }) });
+    expect(await signIn(r)).toMatchObject({ evm: OWN.evm });
+    expect(await signIn(r)).toMatchObject({ evm: OWN.evm });
+    expect(await savedKeys(b, '')).toEqual([]);
+    expect(r.saved).toEqual([]);
+    expect(r.marks).not.toContain(EARLY_MARKS.savedRead);
+  });
+
+  it('storage that cannot be opened (Safari’s blocked third-party storage, private mode): the sign-in as today, twice, with no line and no error', async () => {
+    const { b } = world();
+    b.storeFails = true;
+    const r = await tab(b);
+    expect(await signIn(r)).toMatchObject({ evm: OWN.evm });
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    await leaves(r.t, run);
+    await sleepReal(30);
+    expect(r.t.launcher.card).toEqual({ state: 'loading', heading: CARD_TEXT.loading });
+    release();
+    expect((await pending).error).toBeUndefined();
+    await idle(r);
+    expect(r.saved).toEqual([]);
+    expect(r.t.launcher.cards.every((c) => !c.lines)).toBe(true);
+    // A sign-out with no storage answers as today.
+    expect((await r.t.request('hana_logout')).result).toBeNull();
+  });
+
+  it('storage that fails only for the saved copy (its read, its write, its delete): never the sign-in’s or the sign-out’s problem', async () => {
+    const { b } = world();
+    const real = b.openStore;
+    b.openStore = async () => {
+      const s = await real();
+      const broken = (key: string) => key.startsWith('own|');
+      return {
+        ...s,
+        get: (key) => (broken(key) ? Promise.reject(new Error('blocked')) : s.get(key)),
+        put: (key, v) => (broken(key) ? Promise.reject(new Error('quota')) : s.put(key, v)),
+        list: () => Promise.reject(new Error('blocked')),
+        deleteAll: () => Promise.reject(new Error('blocked')),
+      };
+    };
+    const r = await tab(b);
+    expect(await signIn(r)).toMatchObject({ evm: OWN.evm });
+    expect(await signIn(r)).toMatchObject({ evm: OWN.evm });
+    expect(r.saved).toEqual([]);
+    expect((await r.t.request('hana_logout')).result).toBeNull();
+    expect(((await r.t.request('hana_status')).result as { status: string }).status).toBe('logged_out');
+  });
+});
+
+describe('never retried (D992): the next full sign-in shows the copy with the card', { retry: 0 }, () => {
+  it('the same identity: its shortened lines, “Still loading”, at the chain step with the key still seconds away; then the key’s own, ready; nothing of it reaches the page', async () => {
+    const { b, sent } = world();
+    const r = await tab(b);
+    await signIn(r);
+    const from = r.t.portMessages.length;
+    const cardsBefore = r.t.launcher.cards.length;
+    const posted = r.t.parent.posted.length;
+    r.marks.length = 0;
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    await leaves(r.t, run);
+    await r.t.waitUntil(() => (r.t.launcher.card?.lines?.length ?? 0) === 3, 'the card’s lines');
+    expect(cardLines(r.t)).toEqual(loadingLines(OWN));
+    expect(r.t.launcher.card?.heading).toBe(CARD_TEXT.loading);
+    expect(r.saved).toEqual(['lines:stellar,evm,near']);
+    // The on-chain check had nothing to show (the API knows no record): the lines are the saved copy's alone.
+    expect(sent.map((s) => s.path)).toEqual(['/v1/wallets/lookup', '/v1/wallets/lookup']);
+    expect(r.marks).toEqual(expect.arrayContaining([EARLY_MARKS.start, EARLY_MARKS.savedRead, EARLY_MARKS.savedLines]));
+    expect(r.marks.indexOf(EARLY_MARKS.savedRead)).toBeLessThan(r.marks.indexOf(EARLY_MARKS.savedLines));
+    // The page: the fixed words only; no stage for the copy, no address or part of one in any message before `done`.
+    expect(stagesFrom(r.t, from)).not.toContain('done');
+    expect(stagesFrom(r.t, from).filter((s) => s.startsWith('wallet_'))).toEqual([]);
+    for (const a of traces(OWN)) {
+      expect(pageSaw(r.t, from)).not.toContain(a);
+      expect(JSON.stringify(r.t.parent.posted.slice(posted))).not.toContain(a);
+      expect(launcherEvents(r.t)).not.toContain(a);
+    }
+    expect(r.t.events.some((e) => e.event === 'unconfirmedAddresses' || e.event === 'unconfirmedAddressesEnd')).toBe(false);
+    expect(r.t.launcher.label).toBe(CARD_TEXT.loading);
+    release();
+    const reply = await pending;
+    expect((reply.result as { addresses: unknown }).addresses).toMatchObject(OWN);
+    expect(r.saved).toEqual(['lines:stellar,evm,near', 'end:key']);
+    expect(readyLines(r.t, cardsBefore)).toEqual(FINGERPRINT_CHAINS.map((c) => `${c} ${shortWalletAddress(c, OWN[c])}`));
+    await idle(r);
+    // Nothing was reported to the API about it, and the entry is there for the next time (written again).
+    expect(sent.filter((s) => EARLY_REPORTS.includes(s.path))).toEqual([]);
+    expect((await copyOf(b))!.lines).toEqual(lines(OWN));
+    for (const a of traces(OWN)) expect(launcherEvents(r.t)).not.toContain(a);
+  });
+
+  it('the window while it stays: the copy’s lines in its one early notice, then the key’s own', async () => {
+    const { b } = world();
+    const r = await tab(b);
+    await signIn(r);
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    await r.t.waitUntil(() => r.saved.length === 1, 'the saved lines');
+    await sleepReal(30);
+    release();
+    expect((await pending).error).toBeUndefined();
+    expect(await notices(r.t, run)).toEqual([{ t: 'leave', banners: [] }, { t: 'early_found', lines: lines(OWN) }, { t: 'early_confirmed', lines: lines(OWN) }, expect.objectContaining({ t: 'done' })]);
+    // The window never left: the card drew nothing.
+    expect(r.t.launcher.cards).toEqual([]);
+  });
+
+  it('a session that merely ran out keeps the copy: the sign-in after it shows the lines', async () => {
+    const { b } = world();
+    const r = await tab(b);
+    await signIn(r);
+    b.timers.advance(12 * HOUR);
+    await r.t.waitEvent('sessionExpired');
+    await r.t.waitUntil(() => true, 'the record’s delete');
+    expect(await savedKeys(b)).toEqual([keyOf(G)]);
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    await leaves(r.t, run);
+    await r.t.waitUntil(() => (r.t.launcher.card?.lines?.length ?? 0) === 3, 'the card’s lines');
+    expect(cardLines(r.t)).toEqual(loadingLines(OWN));
+    release();
+    expect((await pending).error).toBeUndefined();
+  });
+
+  it('another tab of the same browser (a reload, a new visit): the copy is the browser’s, not the tab’s', async () => {
+    const { b } = world();
+    const one = await tab(b);
+    await signIn(one);
+    // The session's own record goes (as when it ran out); the page is loaded again.
+    await (await store(b)).delete(recordKey(ENV2.signer, APP_ID, SCOPE, 0));
+    one.t.close();
+    const r = await tab(b);
+    expect(((await r.t.request('hana_status')).result as { status: string }).status).toBe('logged_out');
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    await leaves(r.t, run);
+    await r.t.waitUntil(() => (r.t.launcher.card?.lines?.length ?? 0) === 3, 'the card’s lines');
+    expect(cardLines(r.t)).toEqual(loadingLines(OWN));
+    release();
+    expect((await pending).error).toBeUndefined();
+  });
+
+  it('another identity on the same browser sees nothing of the first; each then has its own entry and its own lines', async () => {
+    const { b } = world();
+    const r = await tab(b);
+    await signIn(r);
+    const cardsBefore = r.t.launcher.cards.length;
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t, SUB2);
+    await leaves(r.t, run);
+    await sleepReal(40);
+    // The second person: words only. Not one of the first person's short forms is drawn.
+    expect(r.t.launcher.card).toEqual({ state: 'loading', heading: CARD_TEXT.loading });
+    expect(r.saved).toEqual([]);
+    release();
+    const reply = await pending;
+    expect((reply.result as { addresses: unknown }).addresses).toMatchObject(OWN2);
+    await persisted(r.t);
+    await idle(r);
+    expect(JSON.stringify(r.t.launcher.cards.slice(cardsBefore))).not.toContain(shortWalletAddress('evm', OWN.evm));
+    expect(r.t.launcher.cards.slice(cardsBefore).every((c) => !c.lines)).toBe(true);
+    expect(await savedKeys(b)).toEqual([keyOf(G), keyOf(G2)].sort());
+    // The first person's entry does not open for the second (even moved under the second's key).
+    const first = await (await store(b)).get(keyOf(G));
+    expect(await openSavedCopy(SUB2, bindingOf(G2), first, b.timers.now)).toBeNull();
+    // Each signs in again: each sees their own.
+    for (const [sub, own] of [
+      [SUB2, OWN2],
+      [SUB, OWN],
+    ] as const) {
+      const open = hold(b);
+      const again = await startLogin(r.t, sub);
+      await leaves(r.t, again.run);
+      await r.t.waitUntil(() => (r.t.launcher.card?.lines?.length ?? 0) === 3, 'the card’s lines');
+      expect(cardLines(r.t)).toEqual(loadingLines(own));
+      open();
+      expect((await again.pending).error).toBeUndefined();
+      await persisted(r.t);
+      await idle(r);
+    }
+  });
+
+  it('the first person’s entry moved under the second person’s key shows nothing and is deleted', async () => {
+    const { b } = world();
+    const r = await tab(b);
+    await signIn(r);
+    const s = await store(b);
+    await s.put(keyOf(G2), (await s.get(keyOf(G))) as SavedLinesRecord);
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t, SUB2);
+    await leaves(r.t, run);
+    await r.t.waitUntil(() => r.marks.filter((m) => m === EARLY_MARKS.start).length === 2, 'the second sign-in’s early part');
+    await sleepReal(40);
+    expect(r.t.launcher.card).toEqual({ state: 'loading', heading: CARD_TEXT.loading });
+    expect(await s.get(keyOf(G2))).toBeUndefined();
+    release();
+    expect((await pending).error).toBeUndefined();
+    expect(r.saved).toEqual([]);
+  });
+
+  it('with the on-chain check’s lines too (records confirmed): one set of lines, the page’s early addresses as today, the confirmation as today', async () => {
+    const { b, sent } = world({ app: BOTH, recorded: OWN });
+    const r = await tab(b);
+    await r.t.request('hana_unconfirmedAddresses', { mode: 'read-only' });
+    await signIn(r);
+    const cardsBefore = r.t.launcher.cards.length;
+    const eventsBefore = r.t.events.length;
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    await leaves(r.t, run);
+    await r.t.waitUntil(() => r.t.events.slice(eventsBefore).some((e) => e.event === 'unconfirmedAddresses'), 'the page’s early addresses');
+    expect(cardLines(r.t)).toEqual(loadingLines(OWN));
+    release();
+    expect((await pending).error).toBeUndefined();
+    await idle(r);
+    expect(r.t.events.slice(eventsBefore).filter((e) => e.event === 'unconfirmedAddressesEnd').map((e) => (e.data as { outcome: string }).outcome)).toEqual(['confirmed']);
+    expect(readyLines(r.t, cardsBefore)).toEqual(FINGERPRINT_CHAINS.map((c) => `${c} ${shortWalletAddress(c, OWN[c])}`));
+    expect(sent.filter((s) => EARLY_REPORTS.includes(s.path))).toEqual([]);
+    expect(await savedKeys(b)).toEqual([keyOf(G)]);
+  });
+});
+
+describe('never retried (D992): released SDKs see nothing new', { retry: 0 }, () => {
+  it.each(['0.0.0', '0.3.1', '0.5.3', '0.6.0'])('a page on SDK %s: a sign-in with a saved copy sends the page exactly the messages of one without (names and order), and resolves the same', async (sdk) => {
+    const { b } = world();
+    const r = await tab(b, { sdk });
+    /** The names of what the port carried for one sign-in: events (a stage by its name) and the reply. */
+    const told = async (): Promise<{ names: string[]; addresses: unknown }> => {
+      const from = r.t.portMessages.length;
+      const release = hold(b);
+      const { run, pending } = await startLogin(r.t);
+      const { id } = followSlot(run.params.followKey as Uint8Array, 2);
+      await r.t.waitUntil(() => b.backend.relay.has(id), 'the leave notice');
+      r.t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage: 'left' }, origin: ENV2.authOrigin, source: run.popup });
+      await sleepReal(40);
+      release();
+      const reply = await pending;
+      expect(reply.error).toBeUndefined();
+      await persisted(r.t);
+      await idle(r);
+      const names = r.t.portMessages.slice(from).map((m) => {
+        const x = m as { event?: string; data?: { stage?: string; label?: unknown }; id?: string };
+        if (x.event === 'loginProgress') return `progress:${x.data?.stage}`;
+        if (x.event === 'ui') return `ui:${String(x.data?.label)}`;
+        return x.event ?? 'reply';
+      });
+      return { names, addresses: (reply.result as { addresses: unknown }).addresses };
+    };
+    // Without a copy (the first sign-in writes one), then with it.
+    const without = await told();
+    expect(r.saved).toEqual([]);
+    const withCopy = await told();
+    expect(r.saved).toEqual(['lines:stellar,evm,near', 'end:key']);
+    expect(withCopy.addresses).toEqual(without.addresses);
+    // The first sign-in ends an empty state and the second replaces a session: only what a newer sign-in always adds
+    // (the old session's end) may differ, never anything about the copy.
+    const core = (names: string[]) => names.filter((n) => n.startsWith('progress:') || n.startsWith('ui:') || n === 'reply' || n.startsWith('unconfirmed'));
+    expect(core(withCopy.names)).toEqual(core(without.names));
+    expect(withCopy.names.filter((n) => n.startsWith('unconfirmed') || n.startsWith('progress:wallet_'))).toEqual([]);
+  });
+});
+
+describe('never retried (D992): a wrong entry costs a wrong short line until the key, and nothing else', { retry: 0 }, () => {
+  it('a planted entry (another wallet’s short forms, correctly sealed): shown shortened and “Still loading”; the key replaces it; the sign-in finishes with the key’s addresses; no report, no mark, the page told nothing', async () => {
+    const { b, sent } = world();
+    await store(b);
+    const r = await tab(b);
+    await plant(b, WRONG);
+    const from = r.t.portMessages.length;
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    await leaves(r.t, run);
+    await r.t.waitUntil(() => (r.t.launcher.card?.lines?.length ?? 0) === 3, 'the card’s lines');
+    expect(cardLines(r.t)).toEqual(loadingLines(WRONG));
+    // Never a whole address in the card, never anything of it to the page.
+    expect(JSON.stringify(r.t.launcher.cards)).not.toContain(WRONG.evm);
+    for (const a of traces(WRONG)) {
+      expect(pageSaw(r.t, from)).not.toContain(a);
+      expect(JSON.stringify(r.t.parent.posted)).not.toContain(a);
+      expect(launcherEvents(r.t)).not.toContain(a);
+    }
+    release();
+    const reply = await pending;
+    expect(reply.error).toBeUndefined();
+    expect((reply.result as { addresses: unknown }).addresses).toMatchObject(OWN);
+    expect(r.saved).toEqual(['lines:stellar,evm,near', 'end:key']);
+    expect(readyLines(r.t)).toEqual(FINGERPRINT_CHAINS.map((c) => `${c} ${shortWalletAddress(c, OWN[c])}`));
+    // Nothing the card ever marked ready was the planted wallet's.
+    for (const c of r.t.launcher.cards.filter((x) => x.state === 'ready')) expect(JSON.stringify(c)).not.toContain(shortWalletAddress('evm', WRONG.evm));
+    await persisted(r.t);
+    await idle(r);
+    // Replaced quietly: the stored entry is now the key's; no staff alert, no withdrawal, no mismatch mark, and the
+    // next sign-in on this page still runs its early check (decision 7).
+    const copy = (await copyOf(b))!;
+    for (const c of FINGERPRINT_CHAINS) expect(copy.matches(c, OWN[c])).toBe(true);
+    expect(sent.filter((s) => EARLY_REPORTS.includes(s.path))).toEqual([]);
+    expect(await savedKeys(b, 'early|')).toEqual([]);
+    const lookups = sent.filter((s) => s.path === '/v1/wallets/lookup').length;
+    const open = hold(b);
+    const again = await startLogin(r.t);
+    await leaves(r.t, again.run);
+    await r.t.waitUntil(() => (r.t.launcher.card?.lines?.length ?? 0) === 3, 'the card’s lines');
+    expect(cardLines(r.t)).toEqual(loadingLines(OWN));
+    open();
+    expect((await again.pending).error).toBeUndefined();
+    expect(sent.filter((s) => s.path === '/v1/wallets/lookup').length).toBe(lookups + 1);
+  });
+
+  it('a planted entry the on-chain check contradicts comes down before the key: the check’s own lines stay', async () => {
+    const { b, sent } = world({ recorded: OWN });
+    const r = await tab(b);
+    await plant(b, { ...OWN, evm: WRONG.evm });
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    await leaves(r.t, run);
+    await r.t.waitUntil(() => r.saved.includes('end:gone'), 'the copy’s lines taken down');
+    // The entry is deleted at once (not at the sign-in's end).
+    expect(await savedKeys(b)).toEqual([]);
+    await r.t.waitUntil(() => (r.t.launcher.card?.lines?.length ?? 0) === 2, 'the check’s lines');
+    // The chain the two disagreed on shows nothing until the key says which was right.
+    expect(cardLines(r.t)).toEqual([`stellar ${shortWalletAddress('stellar', OWN.stellar)} ${CARD_TEXT.stillLoading}`, `near ${shortWalletAddress('near', OWN.near)} ${CARD_TEXT.stillLoading}`]);
+    release();
+    expect((await pending).error).toBeUndefined();
+    await persisted(r.t);
+    await idle(r);
+    expect(r.saved).toEqual(['lines:stellar,evm,near', 'end:gone']);
+    expect(sent.filter((s) => EARLY_REPORTS.includes(s.path))).toEqual([]);
+    expect((await copyOf(b))!.matches('evm', OWN.evm)).toBe(true);
+  });
+
+  it('an entry for a wallet the sign-in reads as never opened: nothing shown (“Creating your wallet…”), the entry deleted', async () => {
+    const { b } = world({ fresh: true });
+    const r = await tab(b);
+    await plant(b, WRONG);
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    // (The label the page is told is the same fixed words for a first sign-in; the card's heading differs.)
+    await leaves(r.t, run);
+    await r.t.waitUntil(() => r.marks.includes(EARLY_MARKS.savedRead), 'the read');
+    await sleepReal(30);
+    expect(r.t.launcher.card).toEqual({ state: 'creating', heading: CARD_TEXT.creating });
+    expect(await savedKeys(b)).toEqual([]);
+    release();
+    expect((await pending).error).toBeUndefined();
+    expect(r.saved).toEqual([]);
+    expect(r.t.launcher.cards.every((c) => !c.lines)).toBe(true);
+  });
+
+  it.each([
+    ['garbled bytes', async (b: Browser) => void (await (await store(b)).put(keyOf(G), { v: 1, t: 'saved-lines', savedAtMs: b.timers.now, salt: new Uint8Array(16), iv: new Uint8Array(12), ct: new Uint8Array(64).fill(7) }))],
+    ['a value of another shape', async (b: Browser) => void (await (await store(b)).put(keyOf(G), { hello: 'world' } as never))],
+    ['an entry older than 90 days', async (b: Browser) => plant(b, OWN, { at: b.timers.now - SAVED_COPY_MAX_AGE_MS - 1 })],
+    ['an entry dated in the future', async (b: Browser) => plant(b, OWN, { at: b.timers.now + HOUR })],
+    ['an entry sealed for another partner site', async (b: Browser) => void (await (await store(b)).put(keyOf(G), (await sealSavedCopy(SUB, bindingOf(G, { parentOrigin: 'https://other.test' }), { path: PATH, addresses: OWN }, b.timers.now)) as SavedLinesRecord))],
+    ['an entry sealed for another app', async (b: Browser) => void (await (await store(b)).put(keyOf(G), (await sealSavedCopy(SUB, bindingOf(G, { appId: 'app_other' }), { path: PATH, addresses: OWN }, b.timers.now)) as SavedLinesRecord))],
+  ])('%s: no line, the entry deleted at its read, the sign-in as today, a good entry written at its end', async (_what, put) => {
+    const { b } = world();
+    const r = await tab(b);
+    await put(b);
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    await leaves(r.t, run);
+    await r.t.waitUntil(() => r.marks.includes(EARLY_MARKS.start), 'the early part');
+    await sleepReal(40);
+    expect(r.t.launcher.card).toEqual({ state: 'loading', heading: CARD_TEXT.loading });
+    expect(await savedKeys(b)).toEqual([]);
+    release();
+    expect((await pending).error).toBeUndefined();
+    await persisted(r.t);
+    await idle(r);
+    expect(r.saved).toEqual([]);
+    expect(r.marks).not.toContain(EARLY_MARKS.savedRead);
+    expect((await copyOf(b))!.lines).toEqual(lines(OWN));
+  });
+
+  it('an entry for another path of the same identity (it has linked or unlinked since): nothing shown; rewritten for today’s path at the end', async () => {
+    const { b } = world();
+    const r = await tab(b);
+    await plant(b, WRONG, { path: `${SCOPE}#email#e-root#0` });
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    await leaves(r.t, run);
+    await r.t.waitUntil(() => r.marks.includes(EARLY_MARKS.savedRead), 'the read');
+    await sleepReal(30);
+    expect(r.t.launcher.card).toEqual({ state: 'loading', heading: CARD_TEXT.loading });
+    release();
+    expect((await pending).error).toBeUndefined();
+    await persisted(r.t);
+    await idle(r);
+    expect(r.saved).toEqual([]);
+    const copy = (await copyOf(b))!;
+    expect(copy.forPath(PATH)).toBe(true);
+    expect(copy.matches('evm', OWN.evm)).toBe(true);
+  });
+
+  it('this page’s early checks stopped (an earlier mismatch): no saved line either; the copy is still written', async () => {
+    const { b } = world({ recorded: { ...OWN, evm: WRONG.evm } });
+    const r = await tab(b);
+    await signIn(r);
+    expect(await savedKeys(b)).toEqual([keyOf(G)]);
+    const cardsBefore = r.t.launcher.cards.length;
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    await leaves(r.t, run);
+    await sleepReal(40);
+    expect(r.t.launcher.card).toEqual({ state: 'loading', heading: CARD_TEXT.loading });
+    release();
+    expect((await pending).error).toBeUndefined();
+    await persisted(r.t);
+    await idle(r);
+    expect(r.t.launcher.cards.slice(cardsBefore).every((c) => !c.lines)).toBe(true);
+    expect((await copyOf(b))!.lines).toEqual(lines(OWN));
+  });
+});
+
+describe('never retried (D992): what forgets the copies, and what keeps them', { retry: 0 }, () => {
+  /** A browser with this app's copies of two identities, another app's entry, and a root pin: only the first go. */
+  async function signedInTwice() {
+    const { b } = world();
+    const r = await tab(b);
+    await signIn(r, SUB2);
+    await signIn(r);
+    const s = await store(b);
+    const other = savedLinesKey(ENV2.signer, 'app_other', SCOPE, identityKeyHex(SCOPE, 'google', SUB));
+    await s.put(other, (await sealSavedCopy(SUB, bindingOf(G, { appId: 'app_other' }), { path: PATH, addresses: OWN }, b.timers.now)) as SavedLinesRecord);
+    const pin = rootPinKey(ENV2.signer, APP_ID, SCOPE, 'a'.repeat(64));
+    await s.put(pin, { v: 1, t: 'root-pin', root: 'b'.repeat(64) });
+    expect(await savedKeys(b, MINE)).toEqual([keyOf(G), keyOf(G2)].sort());
+    return { b, r, other, pin };
+  }
+
+  it('a sign-out forgets every copy of this app in this browser before it answers; another app’s entry and the pins stay; the next sign-in shows words only', async () => {
+    const { b, r, other, pin } = await signedInTwice();
+    expect((await r.t.request('hana_logout')).result).toBeNull();
+    expect(await savedKeys(b, MINE)).toEqual([]);
+    expect(await savedKeys(b)).toEqual([other]);
+    expect(await (await store(b)).get(pin)).toBeDefined();
+    const cardsBefore = r.t.launcher.cards.length;
+    const release = hold(b);
+    const { run, pending } = await startLogin(r.t);
+    await leaves(r.t, run);
+    await sleepReal(40);
+    expect(r.t.launcher.card).toEqual({ state: 'loading', heading: CARD_TEXT.loading });
+    release();
+    expect((await pending).error).toBeUndefined();
+    expect(r.t.launcher.cards.slice(cardsBefore).every((c) => !c.lines)).toBe(true);
+  });
+
+  it('a sign-out while a sign-in’s copy is still being written: nothing is left behind', async () => {
+    const { b } = world();
+    const r = await tab(b);
+    const { pending } = await startLogin(r.t);
+    expect((await pending).error).toBeUndefined();
+    // No wait for the background write: the sign-out comes straight after `done`.
+    expect((await r.t.request('hana_logout')).result).toBeNull();
+    await idle(r);
+    expect(await savedKeys(b)).toEqual([]);
+  });
+
+  it('a sign-out in another tab of this app forgets them here too', async () => {
+    const { b, r, other } = await signedInTwice();
+    const c = b.bus.channel(`hana-vault:${APP_ID}`);
+    c.postMessage({ v: 1, t: 'logout' });
+    c.close();
+    await r.t.waitUntil(() => r.t.events.some((e) => e.event === 'disconnect'), 'this tab’s session ended');
+    for (let i = 0; i < 200 && (await savedKeys(b, MINE)).length > 0; i++) await sleepReal(5);
+    expect(await savedKeys(b)).toEqual([other]);
+  });
+
+  it('the API says this device was signed out (Passport Home’s “Sign out this device”): the page’s next load forgets them', async () => {
+    const { b, r, other } = await signedInTwice();
+    await r.t.waitUntil(() => b.backend.shares.size > 0, 'the share made');
+    for (const share of b.backend.shares.values()) share.revoked = true;
+    const next = await tab(b);
+    expect(((await next.t.ready()) as { status: string }).status).toBe('logged_out');
+    for (let i = 0; i < 200 && (await savedKeys(b, MINE)).length > 0; i++) await sleepReal(5);
+    expect(await savedKeys(b)).toEqual([other]);
+  });
+
+  it('kept: a session that ran out, a share the API calls expired, a newer sign-in replacing the session, a page reload', async () => {
+    // Ran out here.
+    const one = await signedInTwice();
+    one.b.timers.advance(12 * HOUR);
+    await one.r.t.waitEvent('sessionExpired');
+    await sleepReal(30);
+    expect(await savedKeys(one.b, MINE)).toEqual([keyOf(G), keyOf(G2)].sort());
+    // The API refuses the unlock of the next load as expired (not revoked).
+    const two = await signedInTwice();
+    await two.r.t.waitUntil(() => two.b.backend.shares.size > 0, 'the share made');
+    two.b.backend.overrides.set('/v1/vault/unlock', () => Promise.resolve(apiError(410, 'share_expired')));
+    const next = await tab(two.b);
+    expect(((await next.t.ready()) as { status: string }).status).toBe('logged_out');
+    await sleepReal(30);
+    expect(await savedKeys(two.b, MINE)).toEqual([keyOf(G), keyOf(G2)].sort());
+    // A newer sign-in (another identity) replaced the session twice already in `signedInTwice`: both entries are there.
+  });
+});
+
+describe('never retried (D992): the housekeeping through the vault', { retry: 0 }, () => {
+  it(`at most ${SAVED_COPY_MAX_IDENTITIES} identities: the sixth person’s sign-in pushes out the one who signed in longest ago`, async () => {
+    const { b } = world();
+    const r = await tab(b);
+    const subs = Array.from({ length: SAVED_COPY_MAX_IDENTITIES + 1 }, (_, i) => `33000000000000000000${i}`);
+    for (const sub of subs) {
+      b.backend.opened.add(hex({ provider: 'google', sub }));
+      await signIn(r, sub);
+      b.timers.now += 1_000;
+    }
+    expect(await savedKeys(b)).toEqual(subs.slice(1).map((sub) => keyOf({ provider: 'google', sub })).sort());
+    for (const { value } of await (await store(b)).list('own|')) expect(parseSavedLines(value)).not.toBeNull();
+  });
+
+  it('an expired entry of another identity is swept at the next write', async () => {
+    const { b } = world();
+    const r = await tab(b);
+    await plant(b, OWN2, { who: G2, at: b.timers.now - SAVED_COPY_MAX_AGE_MS - 1 });
+    await signIn(r);
+    expect(await savedKeys(b)).toEqual([keyOf(G)]);
+  });
+});

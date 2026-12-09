@@ -146,7 +146,7 @@ import { type NearView, ckdResultOf } from './near.ts';
 import { readServedOtherApps, windowOtherApps } from './other-apps.ts';
 import { type IndependentViews, PathCheckError, type ViewRead, confirmPath } from '../path-check.ts';
 import { sharedViews } from './early-check.ts';
-import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, startEarlySignin } from './early-signin.ts';
+import { type EarlyObserver, type EarlyOutcome, type EarlySavedCopy, type EarlyWritePlan, type EarlyPage, type EarlySignin, startEarlySignin } from './early-signin.ts';
 import { earlySwitches } from './early-wire.ts';
 import { CARD_TEXT } from './signin-card.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
@@ -396,6 +396,12 @@ export interface LoginContext {
   earlyPort?: EarlyPagePort;
   /** D990: Journear's card in the partner's page, offered the early lines (early-addresses.ts `EarlyCardPort`). */
   earlyCard?: EarlyCardPort;
+  /**
+   * Instant sign-in step 2 (D992): this browser's saved copy of an identity's shortened addresses (saved-lines.ts).
+   * `read` is called only with the identity of a token this sign-in has checked itself, and may reject; `drop` deletes
+   * that identity's entry, best effort. None: nothing is read (the vault writes none either).
+   */
+  savedCopy?: { read(who: IdentityRef): Promise<EarlySavedCopy | null>; drop(who: IdentityRef): void };
 }
 
 /** A link this login made: the method that joined, and when it opens the wallet (now, or after the delay). */
@@ -447,6 +453,11 @@ export interface LoginSuccess {
    * no second provider, a link attached or another identity at `chain`, a moved path, a mismatch.
    */
   earlyWrite: EarlyWritePlan | null;
+  /**
+   * Instant sign-in step 2 (D992): the env's instant sign-in switch was on for this sign-in (its own GET /v1/app
+   * answer), so the vault may save this browser's copy once the sign-in is done. Off: nothing is written.
+   */
+  saveCopy: boolean;
 }
 
 /**
@@ -1565,7 +1576,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       // D982's one rule: the early result is let through only for this path, with no link and the token's own identity.
       // A throwing early part never fails the sign-in.
       try {
-        instant?.atChain({ path, linked: link !== null, sameIdentity: sameRef(who.ref, signedIn.ref) });
+        // Step 2 (D992): the saved copy under the same rule, and never for a wallet this sign-in read as never opened.
+        instant?.atChain({ path, linked: link !== null, sameIdentity: sameRef(who.ref, signedIn.ref), fresh: this.walletKind === 'new' });
       } catch {
         // Nothing is let through.
       }
@@ -1680,6 +1692,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         }
         return {
           earlyWrite,
+          saveCopy: !!ctx.early && earlySwitches(app).check,
           prk,
           addresses,
           path,
@@ -1727,6 +1740,14 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         each(() => display?.onOutcome?.(o));
         each(() => extra?.onOutcome?.(o));
       },
+      onSavedLines: (lines) => {
+        each(() => display?.onSavedLines?.(lines));
+        each(() => extra?.onSavedLines?.(lines));
+      },
+      onSavedEnd: (how) => {
+        each(() => display?.onSavedEnd?.(how));
+        each(() => extra?.onSavedEnd?.(how));
+      },
     };
   }
 
@@ -1746,6 +1767,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       this.sharedViews = views;
       const pins = ctx.pins;
       const selfKey = identityKeyHex(ctx.config.scopeId, who.ref.provider, who.ref.sub);
+      // Step 2 (D992): this browser's saved copy, of the identity this token was just checked to be, and of no other.
+      const self: IdentityRef = { provider: who.ref.provider, sub: who.ref.sub };
+      const copies = ctx.savedCopy;
       return startEarlySignin(
         {
           envName: ctx.env.name,
@@ -1761,6 +1785,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           pinnedRoot: () => (pins ? readPin(pins, selfKey) : Promise.resolve(null)),
           signal: this.abortCtl.signal,
           page: switches.page,
+          saved: copies ? { read: () => copies.read(self), drop: () => copies.drop(self) } : null,
         },
         { api: ctx.api, page: host.page, observer: this.earlyObserver(host.observer), ...(host.mark ? { mark: host.mark } : {}), ...(host.track ? { track: host.track } : {}), defer: (fn) => void ctx.timers.setTimeout(fn, 0) },
       );

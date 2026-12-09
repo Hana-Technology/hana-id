@@ -1,6 +1,6 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-09 (branch `fix/instant-signin-review-api`: the status line only, pointing to the current-state docs and the generation raise's runbook); 2026-12-09 (branch `test/instant-signin-e2e-gaps`: the status line, piece 7's tests); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: the status line's alert wording); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: the status line, piece 6 built on the API side, the contract counter left for later); 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
+Last verified: 2026-12-09 (branch `fix/instant-signin-confirm-real-network`, not merged, not deployed: step 0: the early check's limits, the confirm's trigger and what it means, a late check compared); 2026-12-09 (branch `fix/instant-signin-review-api`: the status line only, pointing to the current-state docs and the generation raise's runbook); 2026-12-09 (branch `test/instant-signin-e2e-gaps`: the status line, piece 7's tests); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: the status line's alert wording); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: the status line, piece 6 built on the API side, the contract counter left for later); 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
 4 row: piece 4a, the vault's early check with no display, built); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
@@ -1179,6 +1179,14 @@ Then:
 The check has a time limit (2.5 seconds, to tune after [piece 0](#build-plan)); past it, this sign-in shows nothing
 early. A late answer is dropped.
 
+*(Changed 2026-12-09, step 0 of the rethink, D982's dated line: on sandbox-dev no record ever confirmed and nothing was
+ever shown, because the lookup was cut at 1 s and the check at 2.5 s.)* **No display deadline:** the check's result is
+shown whenever it comes before the key; the only deadline is the key itself. The lookup belongs to the sign-in's
+early part, not the check: it runs until it answers, the sign-in ends, or 15 s, and is never cut short because the
+check gave up. The check keeps a 15 s outer bound so nothing hangs. A provider read that fails is made once more on
+the same provider (never on the other); a malformed answer or a disagreement is not retried. A check that ends after
+the key is still compared with it ([When the key arrives](#when-the-key-arrives)).
+
 The path used here comes only from the chain, read twice. The lookup's path is compared with it, never trusted in
 its place.
 
@@ -1227,6 +1235,19 @@ addresses, as today. Then, if the final path is the one that was shown, for ever
 Then, in the background, [the write path](#the-write-path) runs if any derived chain has no row in `on_chain`,
 `confirmed` or `disputed`, and [the confirm route](#only-records-a-key-has-confirmed-decision-11) runs for chains whose `on_chain`
 record this sign-in looked up and found equal to its derived address.
+
+*(Step 0, 2026-12-09.)* The confirm no longer depends on the display: it is sent once the key has arrived and the
+lookup has answered, in either order, whether or not anything was shown or the chain reads were in time, provided the
+one rule held at `chain`, the path did not move, the lookup named that path, every record it served equals the key's
+address, the page has not stopped after a mismatch, the sign-in has not failed yet, and the chain is not one this
+sign-in's own write covers. Up to three tries, 2 s apart, on a network failure, a time-out or a server error; a
+refusal is final; a missed one is the next full sign-in's to send (nothing is saved). The first try goes as soon as
+the key and the lookup's answer are both in, before the sign-in is done: a sign-in that then fails at a later step
+(the user declines the email-sharing step, say) may already have confirmed; only the later tries are dropped. That is
+still true to the confirm's meaning (this key did derive those addresses, after the one rule held), and the code
+before step 0 had the same timing (its confirm also went at the key, before `done`). A check that ends only after
+the key and disagrees with it is a mismatch with "nothing sent" (decision 15): the record is withdrawn naming the
+key's address, the page stops checking and the browser marks the chain; the sign-in is not touched.
 
 ### A mismatch
 
@@ -1692,6 +1713,16 @@ What it buys and costs:
   first of the day, another site, another device.
 - The confirming sign-in itself shows the words in the window and sends `wallet_found`, as A would, and no addresses.
 
+*(Step 0, 2026-12-09, for the reviewer.)* The vault now sends the confirm from the lookup's answer and the key
+alone ([When the key arrives](#when-the-key-arrives)), so a confirm means "a later, different sign-in's key agreed
+with the row", no longer also "that vault saw both providers agree with the row". That adds no trust in the database:
+the row reached `on_chain` only from the API's own view of the chain at final finality, recomputed from its own row
+(the write path), and the six rules above are unchanged (all from the chain and the API's records; the vault's word
+never decided a state, and the body names only the key's own addresses); and every display, in the window or on a
+page, still recomputes the record against both providers before anything is let through, so a `confirmed` row the
+chain contradicts is never shown (and is reported as unverified). The full argument is in `security.md`, "Instant
+sign-in: the vault's early check".
+
 ### What "not yet confirmed" obliges a partner to do
 
 Written into the partner docs and the terms clause (decision 14). This applies **in the partner's own app**, where its
@@ -1858,6 +1889,12 @@ is the same trust as A, and the same as today once the key arrives.
 ### Tests for B
 
 In addition to [Tests](#tests):
+
+- **A real network's order** *(added 2026-12-09, step 0)*: no test of the display or the confirm holds `/v1/login`
+  until the check has ended, which forces the one order in which a check-bound confirm works. End to end
+  (`apps/e2e/tests/instant-signin-real-network.spec.ts`): the lookup answering only after the sign-in is done, a
+  provider read failing once, and the lookup answering after 2.5 s but before the key; unit tests for each rule of
+  the confirm and every case where it must not be sent (`early-signin.test.ts`, `early-login.test.ts` "step 0").
 
 - **No ordinary surface carries an unconfirmed address** (web unit, over every port message of a sign-in, with fixture
   addresses chosen so nothing matches by chance): before `loginProgress: done`, no message other than

@@ -31763,3 +31763,107 @@ From `next` @ `2833caf6`; docs only, not merged.
   `deploy-contract --upgrade --approve-with` (kept as the fallback; an open question in the PR).
 - Address impact: **none.** Nothing here changes a path, a key, the derivation or the contract's code; it sends the
   same transactions the hand path sends.
+
+### D995. Sign-in step 4: a returning Google user's sign-in no longer waits for the email match when both NEAR providers say the account already has its own opened wallet; the match still runs, in the background; a staff switch turns it off. Also recorded: a 7-day stay-unlocked ceiling with the passkey contract upgrade, and three parked items
+- Date 2026-12-09 · Status: **decided by the Tech Lead, 2026-12-09** (questions 1 to 3 below); built on branch
+  `feat/signin-no-email-wait` (from `next` @ `df70f57b`; not merged, not deployed). The 7-day stay-unlocked ceiling is
+  **decided, not built** (no code on this branch). Three items are **parked or deferred** (below) · Relates to D122
+  (two wallets are never joined), D255 (a known identity signs in when the issuer can't answer), D263 (the two
+  providers, the device's pin), D269 and D438 (the user directory row, the sealed address), D980 (the path reads
+  beside google-match), D982 and D986 (instant sign-in's early check, whose two reads this shares), D990 (the window
+  leaves at the chain step; its staff switch, which this one mirrors), D967 (a share never outlives its session),
+  D964 and D966 (the passkey contract upgrade) · Docs: `architecture.md` "Sign-in step 4", `security.md` "Sign-in
+  step 4: the email match is not waited for", `instant-signin-spec.md` (the D995 section and Appendix B), `api.md`
+  (GET /v1/app `lateMatch`), `operations.md` "Sign-in step 4: the email match in the background",
+  `email-login-spec.md` ("The four cases", the issuer's `link: false`), `integration.md` (timings), `roadmap.md` ·
+  Number note: D991 was the highest on `origin/next` on 2026-12-09; D992 is taken on `feat/instant-signin-saved-copy`
+  (not pushed), D993 is left for `perf/signin-api-cuts` and D994 is taken on `perf/signin-web-cuts`; PR 270
+  (`feat/evm-preview-p3`) adds none.
+- **The Tech Lead's goal, in their words (2026-12-09):** "make the sign in as fast as possible regardless on
+  new/existing devices/browsers … tighten everything."
+- **The three questions put to the Tech Lead, and the answer (2026-12-09), verbatim:**
+  1. "Stop waiting on the email check for returning Google users whose own wallet two NEAR providers confirm? … The
+     check still runs in the background"
+  2. "If the background email check then disagrees, carry on to the user's own wallet and alert staff?"
+  3. "Its off-switch: staff switch, or code constant?"
+  - Answer: "for sign in speed decisions: OK on 1,2. Staff switch for 3."
+- **From the same message, recorded here; no code for any of them on this branch:**
+  - **The Cloudflare routing test is parked** until the move to company Cloudflare accounts (D404, D414, D417: the
+    personal account stays on the free tier).
+  - **"Sign-in first, email permission second"** (on a browser that has signed in here before, ask Google for the
+    sign-in first and the email permission second) **is decided after measurements**: the Google legs are measured
+    first; no decision yet.
+  - **The questions for NEAR's MPC team wait**: no access to the team now. In the Tech Lead's words: "we don't have
+    access to NEAR team at the moment but can try later" and "note this down for now, I will recall these questions
+    when the opportune time comes". The seven speed questions are written down in `instant-signin-spec.md`
+    "Appendix B: seven speed questions for NEAR's MPC team" (beside Appendix A's three). Status: **noted, not sent.**
+- **Stay unlocked for 7 days: decided by the Tech Lead on 2026-12-09, not built.** Asked whether a 7-day
+  stay-unlocked time is acceptable (today about 1 day, 23 h 50 min; a custody trade: a stolen, unlocked browser
+  profile opens the wallet for up to 7 days instead of 1; done by raising the contract's session cap, not by a share
+  outliving its session, which D967 refused; the unlock also checks the owner's "end every session" time; no address
+  change), after being shown that Privy's default session is 30 days per app with an opt-in second factor re-asked on
+  key use. The answer, verbatim: "ok for 4, go with your recommendation and yes to 7 days, going into same contract
+  upgrade as passkeys." The recommendation accepted: 7 days as the contract's ceiling, shipped with the passkey
+  contract upgrade (layout version 6); later, a per-partner setting under that ceiling, and a passkey confirmation for
+  exports and large approvals. Address impact of it: none (a session cap, not a path or a key). `roadmap.md` has its
+  row.
+- **What step 4 does.** On an app with email login, a Google sign-in used to wait for the email issuer's
+  `google-match` before anything else (2.4 s median on sandbox-dev, 2026-12-08). Now the vault, as soon as it has
+  checked the Google token itself, asks each of the env's two NEAR providers alone for `get_identity` of that Google
+  identity (the same two reads instant sign-in's early check makes: shared when it is on, so no request more; made by
+  the sign-in itself when it is off: two view calls more). The sign-in **goes ahead without waiting for the match only
+  when all of these hold**: (1) it is a plain Google sign-in (a Google ID token the vault checked, no `caseB` proof,
+  no `as`, not an email token; a link task or a proof never runs this code); (2) both providers answered, each answer
+  is this identity's (its key recomputed here), and each says `status: "own"` and `opened: true`; (3) both answered in
+  time: before the access token's slot was read plus at most 300 ms (`STANDING_GRACE_MS`); (4) this device's pin was
+  read and names no other root (no pin, or the identity itself; a pin that can't be read does not qualify); (5) the
+  env has two independent providers; (6) the staff switch is on. **Everyone else waits exactly as before**:
+  first-ever users, members, pending members, `caseB` sign-ins, wallets opened before the contract recorded `opened`
+  and not yet accepted (they read `opened: false`), a disagreement, one provider failed or late, an env with one
+  provider. A sign-in never changes its mind: once the awaited match has started it is waited for, whatever the
+  providers say later.
+- **The match is not skipped.** For a sign-in that went ahead, the same `google-match` request runs in the background
+  with `link: false` (so the issuer can mint no link token and send no "linked" mail for it), with its own abort
+  controller and its own copy of the relay keys, bounded at 30 s from its start, retried after a 429 or 503 inside
+  that bound. So the user directory row, the `email_hints` refresh and the sealed address still happen. The sealed
+  address reaches the session by the late-attach path record-only sign-ins already use; `at_login`'s sheet already
+  waited for a late address, and the two readers that did not (the on-request sharing sheet and the identity token's
+  mint) now wait for a match still in flight (only for this late match: a record-only app's `google-record` is
+  unchanged). The background task has no access to the follow-up channel's writer: it can write no notice, open no
+  window and show no screen, and nothing it answers changes the path or fails a sign-in that has its key.
+- **When the background match disagrees** (question 2): the issuer says "join this account to an email wallet"
+  (`case_a`), which two providers have just contradicted. The sign-in carries on to the user's own wallet; a token or
+  a code challenge in the answer, if there were one, is dropped unused; nothing is shown. Staff are alerted by the
+  issuer's own log: a warn-level line `late_match_disagrees` (request id, app, the decision; never the `sub`, the
+  address or a token), which is the alert path the design names (`operations.md` says how to read it). No API change
+  and no migration were needed for the alert.
+- **One small issuer change.** `google-match` with `link: false` now prepares no code challenge for a non-hosted
+  case A (it used to prepare one whatever `link` said): it answers the decision and the sealed address only. Checked
+  first: no caller sends `link: false` except this background match and the issuer's own tests (the vault's awaited
+  match always sends `true`; the sign-in pages, the SDK, the smoke pages and the e2e stack never call google-match).
+- **`at_login` apps** get the wallet-ready speed-up; their window stays for the sharing sheet as before.
+- **The staff switch** (question 3), built as D990's: `env_settings` name `late_match`, ON by default (no row is on;
+  only a row with 0 is off); migration 0044 rebuilds `env_settings` and `env_setting_changes` to allow the name (rows
+  kept, each copy checked before its DROP, the append-only triggers recreated); GET /v1/app sends `lateMatch: false`
+  on the vault's read only when it is off; the vault takes only an exact `false` as off (a missing field, from this
+  API or an older one, is on) and reads it from its newest answer when the Google token arrives (the sign-in's
+  background re-read of GET /v1/app, D990's, never awaited and never joined); `admin <env> late-match:off --reason
+  "<why>" [--yes]` and `late-match:on`, one audit line each; `instant-signin:status` and `check-instant-signin` show
+  it; the API's deploy requires migration 0044. Off: the sign-in is exactly as before this decision (no standing
+  read, the match awaited with `link: true`, the banners read after it).
+- **Also sooner, for a sign-in that went ahead:** the wallet's banners read for the `leave` notice starts when the
+  providers' answer qualifies the sign-in, on the identity's own path (it used to start after the match); it is used
+  only if the path the sign-in then resolves is that same path, and read again otherwise.
+- **Measuring it.** A test app's `login()` timings gain `standing` (how long the two providers' answer took, on a
+  sign-in that asked) and, on a sign-in that went ahead, `matchLate` (how long the background match took) when it
+  has answered by the time the wallet is ready; `verify` no longer contains the match on such a sign-in. The vault
+  frame sets performance marks `hana-match:standing`, `hana-match:ahead` or `hana-match:waited`, and
+  `hana-match:late` (names only).
+- **What the partner's page can newly infer** (accepted with question 1; `security.md` lists it as a residual risk):
+  on an app with email login, how soon Journear's card appears now tells the page, a few seconds before `login()`
+  resolves, that this Google account already had its own opened wallet. The page learns the same from the address
+  once signed in.
+- **Unchanged:** every token, signature and nonce check; the two-provider rule; the linking rules (an identity with a
+  wallet never becomes a joiner; `both_wallets` never links); every limit. No contract change, no SDK change (released
+  SDKs keep working: no new event, field or word), no new words on any screen.
+- Address impact: **none.** Nothing here changes a path, a key, the derivation or a contract's code.

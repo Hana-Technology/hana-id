@@ -14,6 +14,7 @@ import {
   type GoogleAccount,
   type Harness,
   type TestApp,
+  captureLogs,
   decodeToken,
   emailLogin,
   env,
@@ -124,6 +125,129 @@ describe('Google checks', () => {
   });
 });
 
+describe('link: false (D995, sign-in step 4: the vault’s background match)', () => {
+  const userRow = async (gSub: string) => env.DB.prepare("SELECT email, email_verified, hosted FROM user_emails WHERE provider = 'google' AND sub = ?1").bind(gSub).first();
+  const hintRow = async (h: Harness, app: TestApp, acc: GoogleAccount) =>
+    env.DB.prepare('SELECT google_sub, hosted, updated_at_ms FROM email_hints WHERE scope_id = ?1 AND email_sub = ?2').bind(app.scope, await sub(h, acc.email)).first<{ google_sub: string; hosted: number; updated_at_ms: number }>();
+  const issued = async () => (await env.DB.prepare('SELECT COUNT(*) AS n FROM email_issuance').first<number>('n')) ?? 0;
+  const SEALED = expect.stringMatching(/^se1\./u);
+
+  it('a returning user (its own Google wallet): the decision and the sealed address; the directory row and the hint are written; no token, no mail, no warning', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const acc = gAccount(`lf${uid()}@gmail.com`);
+    h.chain.open(app.scope, 'google', acc.sub);
+    const before = await issued();
+    const { result, lines } = await captureLogs(() => match(h, app, acc, { link: false }));
+    expect(result.res.status).toBe(200);
+    // The Google identity has a wallet and its address has none: `case_b` (never minted without a ticket and `link`).
+    expect(result.body).toEqual({ decision: 'case_b', googleHosted: true, linkable: true, sealedEmail: SEALED });
+    expect(await userRow(acc.sub)).toEqual({ email: acc.email, email_verified: 1, hosted: 1 });
+    expect(await hintRow(h, app, acc)).toEqual({ google_sub: acc.sub, hosted: 1, updated_at_ms: h.clock.now });
+    expect(await issued()).toBe(before);
+    expect(h.sender.sent).toEqual([]);
+    expect(lines.some((l) => l.includes('late_match_disagrees'))).toBe(false);
+  });
+
+  it('refreshes an old hint (a skipped match would let a returning user’s hint expire)', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const acc = gAccount(`lr${uid()}@corp.example`);
+    h.chain.open(app.scope, 'google', acc.sub);
+    await env.DB.prepare('INSERT INTO email_hints (scope_id, email_sub, google_sub, hosted, updated_at_ms) VALUES (?1, ?2, ?3, 0, ?4)').bind(app.scope, await sub(h, acc.email), acc.sub, h.clock.now - 170 * 86_400_000).run();
+    await match(h, app, acc, { link: false });
+    expect((await hintRow(h, app, acc))?.updated_at_ms).toBe(h.clock.now);
+  });
+
+  it('hosted case A: no link token, no issuance row, no "linked" mail; one `late_match_disagrees` warning with ids only', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const email = `la${uid()}@gmail.com`;
+    const eSub = await sub(h, email);
+    h.chain.open(app.scope, 'email', eSub);
+    const acc = gAccount(email);
+    const before = await issued();
+    const { result, lines } = await captureLogs(() => match(h, app, acc, { link: false }));
+    expect(result.body).toEqual({ decision: 'case_a', googleHosted: true, linkable: true, sealedEmail: SEALED });
+    expect(await issued()).toBe(before);
+    expect(h.sender.sent).toEqual([]);
+    const warns = lines.filter((l) => l.includes('late_match_disagrees')).map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toEqual({ level: 'warn', ts: expect.any(String), service: 'email-issuer', event: 'late_match_disagrees', requestId: expect.any(String), endpoint: expect.any(String), outcome: 'ok', appId: app.id, decision: 'case_a' });
+    // Nothing that names the person: not the address, its parts, either `sub`, or a token.
+    const text = lines.join('\n');
+    for (const secret of [email, email.split('@')[0]!, acc.sub, eSub, result.accessToken]) expect(text).not.toContain(secret);
+    // The directory row and the hint are still written.
+    expect(await userRow(acc.sub)).toMatchObject({ email });
+    expect((await hintRow(h, app, acc))?.google_sub).toBe(acc.sub);
+  });
+
+  it('non-hosted case A: no code challenge is prepared and no mailbox slot is taken (it was, before D995); the warning is logged', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const email = `ln${uid()}@corp.example`;
+    h.chain.open(app.scope, 'email', await sub(h, email));
+    const acc = gAccount(email);
+    const { result, lines } = await captureLogs(() => match(h, app, acc, { link: false }));
+    expect(result.body).toEqual({ decision: 'case_a', googleHosted: false, linkable: true, sealedEmail: SEALED });
+    expect(result.body.challenge).toBeUndefined();
+    expect(h.sender.sent).toEqual([]);
+    expect(lines.filter((l) => l.includes('late_match_disagrees'))).toHaveLength(1);
+    // The mailbox still has all its live-challenge slots: five `start`s are admitted afterwards (the cap is five).
+    for (let i = 0; i < 5; i++) {
+      const c = sessionCommitment(app.scope, h.clock.now);
+      expect((await h.call('/v1/email/start', { pk: app.pk, email, purpose: 'session', commitment: c.json })).status).toBe(202);
+    }
+    expect(h.sender.to(email)).toHaveLength(5);
+    // With `link: true` the same account gets its challenge as before (the awaited match of a first-time user).
+    const email2 = `lm${uid()}@corp.example`;
+    h.chain.open(app.scope, 'email', await sub(h, email2));
+    const awaited = await captureLogs(() => match(h, app, gAccount(email2), { link: true }));
+    expect(awaited.result.body.challenge).toBeDefined();
+    expect(awaited.lines.some((l) => l.includes('late_match_disagrees'))).toBe(false);
+  });
+
+  it('case B with a valid ticket: nothing is minted or mailed, and no warning (only case A disagrees)', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const email = `lb${uid()}@gmail.com`;
+    const acc = gAccount(email);
+    await match(h, app, acc);
+    h.chain.open(app.scope, 'google', acc.sub);
+    const login = await emailLogin(h, app, email);
+    const sentBefore = h.sender.sent.length;
+    const before = await issued();
+    const { result, lines } = await captureLogs(() => match(h, app, acc, { linkTicket: login.linkTicket!, link: false }));
+    expect(result.body).toEqual({ decision: 'case_b', googleHosted: true, linkable: true, sealedEmail: SEALED });
+    expect(await issued()).toBe(before);
+    expect(h.sender.sent.length).toBe(sentBefore);
+    expect(lines.some((l) => l.includes('late_match_disagrees'))).toBe(false);
+  });
+
+  it('an unverified address: `none`, the directory row written, no hint, no warning', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const acc = gAccount(`lu${uid()}@example.com`, { emailVerified: false });
+    const { result, lines } = await captureLogs(() => match(h, app, acc, { link: false }));
+    expect(result.body).toEqual({ decision: 'none', googleHosted: false, linkable: false });
+    expect(await userRow(acc.sub)).toMatchObject({ email_verified: 0 });
+    expect(lines.some((l) => l.includes('late_match_disagrees'))).toBe(false);
+  });
+
+  it('the checks are the same as with `link: true`: another account’s access token, a wrong nonce and a missing `link` are refused', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const wrongAccount = await match(h, app, gAccount(`lx${uid()}@gmail.com`, { tokenSub: '1999' }), { link: false });
+    expect([wrongAccount.res.status, wrongAccount.body.code]).toEqual([400, 'google_account_mismatch']);
+    const wrongNonce = await match(h, app, gAccount(`ly${uid()}@gmail.com`), { link: false, nonce: 'A'.repeat(43) });
+    expect(wrongNonce.res.status).toBe(400);
+    const c = sessionCommitment(app.scope, h.clock.now);
+    const acc = gAccount(`lz${uid()}@gmail.com`);
+    const noLink = await h.call('/v1/email/google-match', { pk: app.pk, accessToken: h.google.accessToken(acc, GOOGLE_CLIENT), googleIdToken: await h.google.idToken(acc, GOOGLE_CLIENT, nonceFor(c)), commitment: c.json });
+    expect(noLink.status).toBe(400);
+  });
+});
+
 describe('the four cases', () => {
   it('case C (neither has a wallet): none, and the hint is written', async () => {
     const h = await harness();
@@ -189,7 +313,7 @@ describe('the four cases', () => {
     const eSub = await sub(h, email);
     h.chain.open(app.scope, 'email', eSub);
     const acc = gAccount(email);
-    const { body, commitment } = await match(h, app, acc, { link: false });
+    const { body, commitment } = await match(h, app, acc, { link: true });
     expect(body.decision).toBe('case_a');
     expect(body.googleHosted).toBe(false);
     expect(body.emailToken).toBeUndefined();

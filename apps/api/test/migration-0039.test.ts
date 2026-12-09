@@ -42,7 +42,7 @@ beforeAll(async () => {
   expect(at).toBeGreaterThan(0);
   // 0040 (D982), 0041 (its alerts piece) and 0042 (the spike rule's record age) follow it; the API's deploy requires the
   // last one's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 6);
+  expect(at).toBe(migrations.length - 7);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();
   await db.batch(

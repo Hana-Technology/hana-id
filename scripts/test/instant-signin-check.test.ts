@@ -307,16 +307,46 @@ describe('check-instant-signin: --d1 (the switch’s row and the migrations, rea
     expect(odd.failures).toEqual(['GET /v1/app: earlyClose is true, not false or left out']);
   });
 
+  it('D995: the late match: left out is on, false is off, anything else fails; the row must agree with GET /v1/app', async () => {
+    const lines = async (api: Api, rows: Record<string, unknown>[]) => {
+      const st = stub(api);
+      return checkInstantSignin(env, { ...OPTS, expect: 'off' }, { fetch: st.fetch, now: () => NOW, statusRows: () => rows, pendingMigrations: () => [] });
+    };
+    const on = await lines({}, []);
+    expect(on.failures).toEqual([]);
+    expect(on.lines.join('\n')).toContain("api  GET /v1/app (the vault's read): lateMatch left out (on: a returning Google user’s sign-in doesn’t wait for the email match)");
+    expect(on.lines.join('\n')).toContain('d1   env_settings late_match: on (never set: no row)');
+    const off = await lines({ appFields: { lateMatch: false } }, [{ name: 'late_match', value: 0 }]);
+    expect(off.failures).toEqual([]);
+    expect(off.lines.join('\n')).toContain('lateMatch false (staff turned it off: every Google sign-in waits for the email match)');
+    expect(off.lines.join('\n')).toContain('d1   env_settings late_match: off');
+    // A row of 1 (switched back on) is on, and agrees with a field left out.
+    const back = await lines({}, [{ name: 'late_match', value: 1 }]);
+    expect(back.failures).toEqual([]);
+    expect(back.lines.join('\n')).toContain('d1   env_settings late_match: on (as instant-signin:status reads it)');
+    const disagree = await lines({}, [{ name: 'late_match', value: 0 }]);
+    expect(disagree.failures).toEqual(['d1: the late match is off but GET /v1/app says on (a stale deploy or another database?)']);
+    const stale = await lines({ appFields: { lateMatch: false } }, []);
+    expect(stale.failures).toEqual(['d1: the late match is on but GET /v1/app says off (a stale deploy or another database?)']);
+    for (const odd of [true, 0, 'false', null]) {
+      const r = await lines({ appFields: { lateMatch: odd } }, []);
+      expect(r.failures).toEqual([`GET /v1/app: lateMatch is ${JSON.stringify(odd)}, not false or left out`]);
+    }
+    // The early close's own switch is judged apart.
+    const both = await lines({ appFields: { lateMatch: false } }, [{ name: 'late_match', value: 0 }, { name: 'early_close', value: 1 }]);
+    expect(both.failures).toEqual([]);
+  });
+
   const d1 = (api: Api, rows: Record<string, unknown>[] | (() => never), pending: string[] | null, expect: 'off' | 'on' = 'off') => {
     const s = stub(api);
     return checkInstantSignin(env, { ...OPTS, expect }, { fetch: s.fetch, now: () => NOW, statusRows: typeof rows === 'function' ? rows : () => rows, pendingMigrations: () => pending });
   };
 
-  it('the row agrees with GET /v1/app and --expect, 0040 to 0044 applied: passes; another pending migration is a note', async () => {
+  it('the row agrees with GET /v1/app and --expect, 0040 to 0045 applied: passes; another pending migration is a note', async () => {
     const r = await d1({}, [{ name: 'instant_signin', value: 0 }, { name: 'member_pin_rule', value: 1 }], ['0099_next.sql']);
     expect(r.failures).toEqual([]);
     expect(r.lines.join('\n')).toContain('d1   env_settings instant_signin: off (as instant-signin:status reads it)');
-    expect(r.lines.join('\n')).toContain('d1   migrations 0040, 0041, 0042, 0043 and 0044: applied');
+    expect(r.lines.join('\n')).toContain('d1   migrations 0040, 0041, 0042, 0043, 0044 and 0045: applied');
     expect(r.notes).toEqual(['other migrations of this checkout not applied: 0099_next.sql (deploy-check sandbox-dev --d1 lists them all)']);
     const on = await d1({ on: true }, [{ name: 'instant_signin', value: 1 }], [], 'on');
     expect(on.failures).toEqual([]);
@@ -365,7 +395,7 @@ describe('check-instant-signin: the command', () => {
     expect(bad.lines.at(-1)).toBe('1 failure(s); nothing was changed');
     // --d1 runs the two reads.
     const withD1 = await main(['sandbox-dev', '--key', KEY, '--d1']);
-    expect(withD1.lines.join('\n')).toContain('d1   migrations 0040, 0041, 0042, 0043 and 0044: applied');
+    expect(withD1.lines.join('\n')).toContain('d1   migrations 0040, 0041, 0042, 0043, 0044 and 0045: applied');
   });
 
   it('refuses a missing or malformed key, a bad origin or --expect, a local env, two envs', async () => {

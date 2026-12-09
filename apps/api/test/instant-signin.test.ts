@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearFingerprintChainCache } from '../src/fingerprints/chain.ts';
 import { EARLY_ROWS_MAX_AGE_MS, LOOKUP_APP_FACTOR, LOOKUP_IDENTITY_PER_HOUR, LOOKUP_PER_SESSION_KEY, clearLookupAlerts } from '../src/fingerprints/lookup.ts';
 import { fingerprintSalt, fingerprintSaltInput, fingerprintSaltKey } from '../src/fingerprints/salt.ts';
-import { ENV_HOLD, clearInstantSigninCache, earlyCloseOff, holdInstantSignin, readInstantSignin, setHold } from '../src/fingerprints/settings.ts';
+import { ENV_HOLD, clearInstantSigninCache, earlyCloseOff, holdInstantSignin, lateMatchOff, readInstantSignin, setHold } from '../src/fingerprints/settings.ts';
 import { FINGERPRINT_LOG_RETENTION_MS, PRUNE_BATCH, PRUNE_MAX_ROUNDS, PRUNE_TIME_BUDGET_MS, hexOf, pathWallet, pruneFingerprintLogs, pruneLogLine } from '../src/fingerprints/store.ts';
 import { CONFIRM_PER_KEY, LOOKUP_FRESH_MS, OPENED_MARGIN_MS } from '../src/fingerprints/confirm.ts';
 import { DISCARD_ALERTS_PER_HOUR } from '../src/fingerprints/discarded.ts';
@@ -66,7 +66,7 @@ const json = async (res: Response): Promise<Record<string, unknown>> => {
   return b;
 };
 
-async function setSwitch(name: 'instant_signin' | 'member_pin_rule' | 'early_close', on: boolean): Promise<void> {
+async function setSwitch(name: 'instant_signin' | 'member_pin_rule' | 'early_close' | 'late_match', on: boolean): Promise<void> {
   clearInstantSigninCache();
   await env.DB.prepare("INSERT INTO env_settings (name, value, changed_at, changed_by) VALUES (?1, ?2, ?3, 'test') ON CONFLICT (name) DO UPDATE SET value = excluded.value").bind(name, on ? 1 : 0, Date.now()).run();
 }
@@ -355,6 +355,50 @@ describe('the switch is off by default: nothing changes', () => {
     expect(earlyCloseOff({ early_close: null })).toBeUndefined();
     expect(earlyCloseOff({ early_close: 1 })).toBeUndefined();
     expect(earlyCloseOff({ early_close: 0 })).toBe(false);
+  });
+
+  it('GET /v1/app has `lateMatch: false` on the vault’s read only when staff turned sign-in step 4 off (D995); absent is on; never for a partner page; the same statement; apart from the early close', async () => {
+    const s = await setup({ off: true });
+    const read = async (origin: string, db?: D1Database) => {
+      const res = await call('/v1/app', { method: 'GET', headers: origin === VAULT ? hanaHeaders(s.app, VAULT) : appHeaders(s.app), env: db ? { DB: db } : undefined });
+      expect(res.status).toBe(200);
+      const b = await json(res);
+      return { lateMatch: 'lateMatch' in b ? b.lateMatch : 'absent', earlyClose: 'earlyClose' in b ? b.earlyClose : 'absent' };
+    };
+    try {
+      // No row: on, the field left out (an older API never sends it either).
+      expect(await read(VAULT)).toEqual({ lateMatch: 'absent', earlyClose: 'absent' });
+      await setSwitch('late_match', false);
+      expect(await read(VAULT)).toEqual({ lateMatch: false, earlyClose: 'absent' });
+      expect(await read('https://wallet.example.com')).toEqual({ lateMatch: 'absent', earlyClose: 'absent' });
+      // Whatever instant sign-in's own switch and the early close's say.
+      await setSwitch('instant_signin', true);
+      await setSwitch('early_close', false);
+      expect(await read(VAULT)).toEqual({ lateMatch: false, earlyClose: false });
+      await setSwitch('late_match', true);
+      expect(await read(VAULT)).toEqual({ lateMatch: 'absent', earlyClose: false });
+      await setSwitch('late_match', false);
+      await setSwitch('early_close', true);
+      const { db, sql } = countingDb();
+      expect(await read(VAULT, db)).toEqual({ lateMatch: false, earlyClose: 'absent' });
+      expect(sql.filter((q) => q.includes('env_settings'))).toHaveLength(1);
+      expect(sql.filter((q) => q.includes('env_settings'))[0]).toContain("'late_match'");
+      // A read that fails on the 0040 columns: the read before 0040, the field left out (on).
+      const missing = countingDb({ match: 'early_addresses', error: 'D1_ERROR: no such column: a.early_addresses: SQLITE_ERROR' });
+      expect(await read(VAULT, missing.db)).toEqual({ lateMatch: 'absent', earlyClose: 'absent' });
+    } finally {
+      await env.DB.prepare("DELETE FROM env_settings WHERE name IN ('late_match', 'early_close')").run();
+    }
+  });
+
+  it('lateMatchOff: false only for a row of 0', () => {
+    expect(lateMatchOff(null)).toBeUndefined();
+    expect(lateMatchOff({})).toBeUndefined();
+    expect(lateMatchOff({ late_match: null })).toBeUndefined();
+    expect(lateMatchOff({ late_match: 1 })).toBeUndefined();
+    expect(lateMatchOff({ late_match: 0 })).toBe(false);
+    // The early close's row says nothing about it.
+    expect(lateMatchOff({ early_close: 0 } as { late_match?: number | null })).toBeUndefined();
   });
 
   it('the switches read off when their rows are absent, and on only at 1', async () => {

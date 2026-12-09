@@ -588,7 +588,6 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     await startOfMinuteClock();
     const known = es256Passkey();
     const { app, near } = await setup([known]);
-    const other = await setup();
     expect(PASSKEY_VERIFIER_PANICS).toContain('Invalid passkey signature');
     const row = () => env.DB.prepare('SELECT stopped_at, mismatches, expires_at FROM passkey_relay_stops WHERE app_id = ?1').bind(app.id).first<{ stopped_at: number; mismatches: number; expires_at: number | null }>();
     near.refuseWith = 'Invalid passkey signature';
@@ -613,12 +612,18 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     }
     expect(near.sent).toHaveLength(sent);
     // Another app goes on.
+    const other = await setup();
     expect((await login(other.app, await passkeyLoginBody(es256Passkey(), other.app.scope))).status).toBe(200);
     // It lifts by itself at its end, with no one deleting the row.
     passkeyChain(app.scope, [known]);
-    vi.setSystemTime(stop.expires_at! - 1);
+    // (The clock is moved on, still running: ten seconds short of the stop's end, then to its end.)
+    const clock = (Date.now as unknown as { getMockImplementation(): () => number }).getMockImplementation();
+    const short = stop.expires_at! - 10_000 - clock();
+    vi.spyOn(Date, 'now').mockImplementation(() => clock() + short);
+    expect(await passkeyStopped(env.DB, app.id, Date.now())).toBe(true);
     expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status).toBe(503);
-    vi.setSystemTime(stop.expires_at!);
+    vi.spyOn(Date, 'now').mockImplementation(() => clock() + short + 10_000);
+    expect(Date.now()).toBeGreaterThanOrEqual(stop.expires_at!);
     expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status).toBe(200);
     expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope))).status).toBe(200);
     // The mismatches used none of the app's open relays up.
@@ -632,7 +637,9 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     const ip = newIp();
     for (const panic of [...PASSKEY_TIME_REFUSALS, 'The passkey proof is refused']) {
       near.refuseWith = panic;
-      for (let i = 0; i < PASSKEY_MISMATCH.perAppHour + 2; i++) expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip })).status, panic).toBe(422);
+      // More than would block an address (three) from one address, then more than would stop the app from others.
+      for (let i = 0; i < PASSKEY_MISMATCH.perIpHour + 1; i++) expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip })).status, panic).toBe(422);
+      for (let i = 0; i < PASSKEY_MISMATCH.perAppHour; i++) expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status, panic).toBe(422);
     }
     near.refuseWith = null;
     expect(await events(app.id, 'passkey_verifier_mismatch')).toEqual([]);

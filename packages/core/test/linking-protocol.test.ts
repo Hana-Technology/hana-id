@@ -119,6 +119,8 @@ describe('follow-up notices', () => {
       { t: 'prove', why: 'link_new', provider: 'email', prove: { method: 'email', purpose: 'link_new', commitment: { scopeId: 's1' } } },
       { t: 'done', banners: [] },
       { t: 'done', banners: [{ provider: 'email', status: 'pending', effectiveAtMs: 5, fresh: true, action: { kind: 'cancel', prove: { method: 'google', nonce: 'N'.repeat(43), loginHint: null } } }] },
+      { t: 'leave', banners: [] },
+      { t: 'leave', banners: [{ provider: 'email', status: 'pending', effectiveAtMs: 5, fresh: false }] },
       { t: 'stop', code: 'link_pending', effectiveAtMs: 9 },
       { t: 'email_consent', reason: 'declined', loginHint: '110248495921238986420' },
       { t: 'email_consent', reason: 'account_mismatch', loginHint: '1' },
@@ -147,6 +149,10 @@ describe('follow-up notices', () => {
     for (const n of [
       { t: 'done' },
       { t: 'done', banners: [{ provider: 'apple', status: 'pending', effectiveAtMs: 5, fresh: true }] },
+      // D990: the leave notice carries banners without any action (the actions come with the last word).
+      { t: 'leave' },
+      { t: 'leave', banners: [{ provider: 'email', status: 'pending', effectiveAtMs: 5, fresh: true, action: { kind: 'cancel', prove: { method: 'google', nonce: 'N'.repeat(43), loginHint: null } } }] },
+      { t: 'leave', banners: [], extra: 1 },
       { t: 'stop', code: 'Bad Code' },
       { t: 'prove', why: 'other', provider: 'google', prove: { method: 'google', nonce: 'N'.repeat(43), loginHint: null } },
       { t: 'prove', why: 'link_new', provider: 'google', prove: { method: 'email', purpose: 'session', commitment: 'x' } },

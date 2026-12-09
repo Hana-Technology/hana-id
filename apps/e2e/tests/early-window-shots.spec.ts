@@ -1,7 +1,8 @@
 // Instant sign-in's sign-in window (D982 piece 4b), saved for the Tech Lead's review of its words and lines: the plain
 // wait, "Loading your wallet" with shortened addresses marked "Still loading", the same once confirmed, back to the
 // plain wait after a discard, "Creating your wallet", "Loading your wallet" with no line, one chain only, and the stop
-// after a wallet check. The real /login/email page of the local stack in follow-up mode; the vault's notices are
+// after a wallet check, and (D990) the words of a window that can't close itself once the vault let it go. The real
+// /login/email page of the local stack in follow-up mode; the vault's notices are
 // written to the stack's real relay from here (the vault's early check, piece 4a, is not needed to show them). Each
 // screen at a phone's width (390 × 760), at the sign-in window's own size (480 × 640) and on a desktop (1280 × 800),
 // in light and dark. Runs only with HANA_SHOTS_DIR set, in Chromium:
@@ -153,4 +154,14 @@ test('the stop after a wallet check', async ({ page }) => {
   await vaultSays(l, 4, { t: 'stop', code: 'wallet_check_failed' });
   await expect(page.locator('h1')).toHaveText('Sign-in stopped');
   await save(page, '08', 'stop-wallet-check');
+});
+
+test('D990: the window that can’t close itself after the vault let it go: “Almost done”, “You can close this window…”', async ({ page }) => {
+  const l = await openFollowing(page);
+  await vaultSays(l, 2, { t: 'leave', banners: [] });
+  // A window the page opened itself (page.goto, not window.open) is one a browser won't let close: the words stay.
+  await expect(page.locator('#signin-left')).toBeVisible();
+  await expect(page.locator('#signin-left h1')).toHaveText('Almost done');
+  await expect(page.locator('#signin-left')).toContainText('You can close this window. Your wallet is loading in the app.');
+  await save(page, '09', 'leave-cant-close-v2');
 });

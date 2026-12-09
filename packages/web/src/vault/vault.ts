@@ -131,6 +131,7 @@ import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } f
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
 import { VaultError, apiErrorToVault, consentNotRecorded, disconnected, isConsentNotRecorded, notLoggedIn, toProtocolError, userRejected } from './errors.ts';
 import { Launcher, type LauncherHandle, type LauncherView } from './launcher.ts';
+import { SigninCard } from './signin-card.ts';
 import { EarlyPage, type EarlyObserver } from './early-signin.ts';
 import { type EarlyWriteDeps, EarlyWriter } from './early-write.ts';
 import type { EarlyPagePort } from './early-addresses.ts';
@@ -191,6 +192,14 @@ import {
 import { type MainnetDemoPriceBook, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoState, parseMainnetDemoPrices } from '@hana-id/core/mainnet-demo';
 
 /** performance.now where there is one (browsers, workers), else Date.now. */
+/** D990: the card's mark (`hana-early:card-lines`) on the page's own User Timing, as the early part's marks. */
+const defaultEarlyMark = (name: string): void => {
+  try {
+    globalThis.performance?.mark?.(name);
+  } catch {
+    // No User Timing API: no mark.
+  }
+};
 const defaultPerfNow = (): number => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
 
 /**
@@ -812,6 +821,9 @@ export class Vault {
    */
   private readonly earlyPage: EarlyPage;
   private continueIntent: LauncherHandle | null = null;
+  /** D990: each sign-in's card in the partner's page (shown once its window has left); the newest sign-in's only. */
+  private readonly signinCards = new WeakMap<PendingLogin, SigninCard>();
+  private signinCard: SigninCard | null = null;
   private exportJob: ExportJob | null = null;
   private appConfigPromise: Promise<AppConfig> | null = null;
   /**
@@ -2016,21 +2028,41 @@ export class Vault {
     this.continueIntent?.remove();
     this.continueIntent = null;
     this.pendingLink?.abort(new VaultError('login_cancelled', 'A sign-in replaced this one'));
+    // D990: the replaced sign-in's card (its loading state, or a failure's "Tap to try again") goes.
+    this.signinCard?.dispose();
+    const card = new SigninCard(this.launcher, this.timers, {
+      retry: () => this.retrySignIn(),
+      drawn: () => pending.display?.cardDrawn(),
+      mark: this.o.earlyMark ?? defaultEarlyMark,
+    });
+    this.signinCard = card;
     const pending = new PendingLogin(
-      this.loginContext((stage: LoginStage) => {
-        // D982: instant sign-in's two stages only to an SDK that knows them (an older one would drop the message).
-        if (this.pending === pending && (!EARLY_LOGIN_STAGES.includes(stage) || this.sdkTakesUnconfirmed)) this.emit('loginProgress', { stage });
-      }),
+      this.loginContext(
+        (stage: LoginStage) => {
+          // D982: instant sign-in's two stages only to an SDK that knows them (an older one would drop the message).
+          if (this.pending === pending && (!EARLY_LOGIN_STAGES.includes(stage) || this.sdkTakesUnconfirmed)) this.emit('loginProgress', { stage });
+        },
+        {
+          // D990: the window left after the `leave` notice: the card shows the loading wallet. The card itself knows
+          // whether the sign-in is still going (an ended or replaced sign-in's card ignores it).
+          windowLeft: () => card.left(pending.walletKind),
+          // D990: the vault wrote `leave`: a failure from now on shows in the card, even before the window says it left.
+          windowReleased: () => card.released(),
+          earlyCard: card.port(),
+        },
+      ),
       mode,
       popupBlocked,
       request,
     );
+    this.signinCards.set(pending, card);
     this.pending = pending;
     return pending;
   }
 
-  private loginContext(progress: (stage: LoginStage) => void): LoginContext {
+  private loginContext(progress: (stage: LoginStage) => void, card: Pick<LoginContext, 'windowLeft' | 'windowReleased' | 'earlyCard'> = {}): LoginContext {
     return {
+      ...card,
       env: this.env,
       config: this.config,
       parentOrigin: this.parentOrigin!,
@@ -2273,6 +2305,27 @@ export class Vault {
     }
   }
 
+  /**
+   * D990: the card's "Tap to try again" or "Sign in again", in the frame's trusted click: a fresh sign-in in vault mode,
+   * its window opened in that click (as "Continue signing in"). A blocked window offers "Continue signing in".
+   */
+  private retrySignIn(): void {
+    const pending = this.newPending('vault', false);
+    if (!this.openLoginPopup(pending)) {
+      pending.abort(new VaultError('login_cancelled', 'The sign-in window was blocked'));
+      if (this.pending === pending) this.pending = null;
+      this.offerContinue();
+      return;
+    }
+    void this.finishLogin(pending)
+      .catch((e: unknown) => {
+        if (e instanceof VaultError && e.code === 'session_consumed') this.offerContinue();
+      })
+      .finally(() => {
+        if (this.pending === pending) this.pending = null;
+      });
+  }
+
   /** session_consumed: a "Continue signing in" launcher, whose click starts a fresh login in vault mode. */
   private offerContinue(): void {
     this.continueIntent?.remove();
@@ -2308,6 +2361,8 @@ export class Vault {
       pending.earlyFailed(e);
       // Instant sign-in: a page that had unconfirmed addresses hears `discard` before the sign-in's error.
       pending.display?.close('failure');
+      // D990: a window that has left can't say it: the card does ("Sign-in didn't finish", "Sign-in stopped").
+      this.signinCards.get(pending)?.failed(e instanceof VaultError ? String(e.code) : 'api_unavailable');
       throw e;
     }
   }
@@ -2380,6 +2435,8 @@ export class Vault {
     pending.display?.close('success', s.addresses);
     if (this.pending === pending) this.emit('loginProgress', { stage: 'done' });
     this.emit('accountsChanged', { addresses: this.portAddresses(s.addresses) });
+    // D990: the card, if the window had left: "Your wallet is ready", then it hides.
+    this.signinCards.get(pending)?.succeeded();
     // The link this login made (spec "Notices"); the first read of the wallet's methods then reports pending ones.
     if (success.linked) this.emit('linkChanged', { provider: success.linked.provider, status: success.linked.status, effectiveAtMs: success.linked.effectiveAtMs });
     this.methodsSeen = null;
@@ -2847,6 +2904,8 @@ export class Vault {
 
   private adopt(s: Session): void {
     this.session = s;
+    // D990: a session started: an earlier sign-in's "Sign-in didn't finish" card has nothing left to say.
+    this.signinCard?.clearFailure();
     this.clearDormant();
     const delay = Math.max(0, s.expiresAtMs - this.clock.now());
     s.expiryTimer = this.timers.setTimeout(() => void this.expire(s), Math.min(delay, 0x7fffffff));
@@ -3312,6 +3371,8 @@ export class Vault {
     if (s?.persist) s.persist.cancelled = true;
     this.pending?.abort(new VaultError('login_cancelled', 'Logged out'));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out'));
+    // D990: a sign-out takes the sign-in card away (its loading words, a failure's "Tap to try again").
+    this.signinCard?.dispose();
     this.shareSheet?.cancel();
     this.methodsSeen = null;
     // This tab's copy is cleared first: in 'none' mode that is the consent itself, which is then stopped on the API. In

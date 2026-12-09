@@ -37,7 +37,7 @@ import {
 import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import type { VaultConfig } from '../../src/vault/config.ts';
-import type { LauncherView } from '../../src/vault/launcher.ts';
+import type { LauncherCard, LauncherView } from '../../src/vault/launcher.ts';
 import { type RecordStore, openRecordStore } from '../../src/vault/record.ts';
 import { type Channel, type Locks, type Timers, type WindowMessageEvent, type WindowRef, localLocks } from '../../src/vault/runtime.ts';
 import { type NavigationMarks, Vault, type VaultOptions } from '../../src/vault/vault.ts';
@@ -299,6 +299,8 @@ export class FakeBackend {
   jwksHold: Promise<void> | null = null;
   readonly jwksFetches: number[] = [];
   readonly rpcCalls: { method: string; params: Record<string, unknown>; endpoint: string }[] = [];
+  /** Called for every RPC call before it is answered: a promise returned holds the answer (a rejection fails it). */
+  rpcGate: ((body: { method: string; params: Record<string, unknown> }) => Promise<unknown> | undefined) | null = null;
   readonly overrides = new Map<string, Handler>();
   /** The on-chain registry the RPC answers views from: `get_scope` by id, `scope_for_client` by `<provider>|<aud>`. */
   readonly scopes = new Map<string, { id: string; allow_shared: boolean }>([[SCOPE, { id: SCOPE, allow_shared: true }]]);
@@ -555,6 +557,9 @@ export class FakeBackend {
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
     if (url.origin === ENV.rpc || url.origin === RPC_FALLBACK) {
       if (this.rpcDown.has(url.origin)) throw new TypeError('Failed to fetch');
+      // A test's hold or failure of one view call (the answer waits for the returned promise; a rejection is a network failure).
+      const gate = this.rpcGate?.(body as { method: string; params: Record<string, unknown> });
+      if (gate) await gate;
       if (this.rpcHang.has(url.origin)) {
         const signal = init?.signal;
         return new Promise<Response>((_, reject) => signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
@@ -991,17 +996,28 @@ export class FakeWindow implements WindowRef {
 
 export class FakeLauncherView implements LauncherView {
   label: string | null = null;
+  /** D990: the card drawn with the label, if any (the frame's own drawing: never sent to the page). */
+  card: LauncherCard | null = null;
   private onClick: (() => void) | null = null;
   readonly history: string[] = [];
+  readonly cards: LauncherCard[] = [];
 
-  show(label: string, onClick: (() => void) | null): void {
+  show(label: string, onClick: (() => void) | null, card?: LauncherCard): void {
     this.label = label;
     this.onClick = onClick;
+    this.card = card ?? null;
     this.history.push(label);
+    if (card) this.cards.push(card);
+  }
+
+  /** Whether what is shown has a click action. */
+  get clickable(): boolean {
+    return this.onClick !== null;
   }
 
   hide(): void {
     this.label = null;
+    this.card = null;
     this.onClick = null;
   }
 

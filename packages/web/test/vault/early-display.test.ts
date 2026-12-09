@@ -10,7 +10,8 @@ import type { HanaEnv } from '../../src/hana-env.ts';
 import { EARLY_MARKS, type EarlyOutcome, type EarlyResult } from '../../src/vault/early-signin.ts';
 import { EARLY_REVOKE_RETRY_MS, EARLY_REVOKE_WAIT_MS, LOGIN_PENDING_MS } from '../../src/vault/login.ts';
 import { EARLY_HOLE_WAIT_MS } from '../../src/vault/early-addresses.ts';
-import { Browser, EMAIL_ENV, type ApiCall, apiError, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, SUB, type Tab, emailIssuer, enableEmail, google, isRelayCall, mpcAnswer, persisted, popupHello, readyTab, sleepReal, tokenClaims } from './harness.ts';
+import { CARD_TEXT } from '../../src/vault/signin-card.ts';
+import { Browser, EMAIL_ENV, type ApiCall, apiError, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, SUB, type Tab, emailIssuer, enableEmail, google, isRelayCall, mpcAnswer, persisted, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
 
 // Every wallet key the vault takes from its CKD answer (to check it is zeroed before the refusal waits on anything).
 const prks = vi.hoisted(() => [] as Uint8Array[]);
@@ -65,7 +66,7 @@ const ENV_ONLY = Object.freeze({ instantSignin: true });
  * A browser whose chain and API know this user: a returning wallet with records of `recorded` (`state`), or with
  * `fresh`, a first sign-in (never opened). `app` is what GET /v1/app adds. Every early request is recorded in `sent`.
  */
-function world(o: { app?: Record<string, unknown>; recorded?: Record<FingerprintChain, string>; state?: 'on_chain' | 'confirmed'; fresh?: true } = {}) {
+function world(o: { app?: Record<string, unknown>; recorded?: Record<FingerprintChain, string>; state?: 'on_chain' | 'confirmed'; states?: Partial<Record<FingerprintChain, 'on_chain' | 'confirmed'>>; fresh?: true } = {}) {
   const b = new Browser();
   enableEmail(b.backend, issuer);
   if (!o.fresh) b.backend.opened.add(hex(G));
@@ -76,7 +77,7 @@ function world(o: { app?: Record<string, unknown>; recorded?: Record<Fingerprint
   const sent: { path: string; body: Record<string, unknown> }[] = [];
   b.backend.overrides.set('/v1/wallets/lookup', (call) => {
     sent.push({ path: call.path, body: call.body as Record<string, unknown> });
-    return Promise.resolve(json(200, { known: true, path: PATH, generation: 1, memberPinRule: false, entries: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: recorded[chain], salt: saltHex(chain), state: o.state ?? 'confirmed' })), requestId: 'rq' }));
+    return Promise.resolve(json(200, { known: true, path: PATH, generation: 1, memberPinRule: false, entries: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: recorded[chain], salt: saltHex(chain), state: o.states?.[chain] ?? o.state ?? 'confirmed' })), requestId: 'rq' }));
   });
   for (const route of EARLY_ROUTES.slice(1)) {
     b.backend.overrides.set(route, (call) => {
@@ -183,9 +184,9 @@ describe('never retried (D985): every layer on, the window and the page', { retr
     expect(end).toEqual({ attempt: results[0]!.attempt, outcome: 'confirmed' });
     expect(outcomes).toMatchObject([{ kind: 'confirmed', pageEnd: 'confirmed' }]);
     const ns = await notices(t, run);
-    expect(ns.map((x) => x.t)).toEqual(['early_found', 'early_confirmed', 'done']);
-    expect((ns[0] as { lines: unknown }).lines).toEqual(lines(OWN));
+    expect(ns.map((x) => x.t)).toEqual(['leave', 'early_found', 'early_confirmed', 'done']);
     expect((ns[1] as { lines: unknown }).lines).toEqual(lines(OWN));
+    expect((ns[2] as { lines: unknown }).lines).toEqual(lines(OWN));
     // Never a whole address to the window.
     for (const a of Object.values(OWN)) expect(JSON.stringify(ns)).not.toContain(a);
     expect(sent.map((s) => s.path)).toEqual(['/v1/wallets/lookup']);
@@ -201,7 +202,7 @@ describe('never retried (D985): every layer on, the window and the page', { retr
     expect(outcomes.map((o) => o.kind)).toEqual(['void']);
     expect(pageEvents(t)).toEqual([]);
     expect(names(t)).toContain('progress:wallet_new');
-    expect((await notices(t, run)).map((x) => x.t)).toEqual(['early_new', 'done']);
+    expect((await notices(t, run)).map((x) => x.t)).toEqual(['leave', 'early_new', 'done']);
     await persisted(t);
   });
 
@@ -211,7 +212,7 @@ describe('never retried (D985): every layer on, the window and the page', { retr
     const { run, pending } = await startLogin(t);
     await pending;
     expect(pageEvents(t)).toEqual([]);
-    expect(await notices(t, run)).toEqual([{ t: 'early_found', lines: [] }, expect.objectContaining({ t: 'done' })]);
+    expect(await notices(t, run)).toEqual([{ t: 'leave', banners: [] }, { t: 'early_found', lines: [] }, expect.objectContaining({ t: 'done' })]);
     await persisted(t);
   });
 });
@@ -234,7 +235,7 @@ describe('never retried (D985): any page layer off, the page gets nothing; the w
     expect(pageEvents(t)).toEqual([]);
     for (const a of traces(OWN)) expect(beforeDone(t)).not.toContain(a);
     expect(outcomes).toMatchObject([{ kind: 'confirmed', pageEnd: null }]);
-    expect((await notices(t, run)).map((x) => x.t)).toEqual(['early_found', 'early_confirmed', 'done']);
+    expect((await notices(t, run)).map((x) => x.t)).toEqual(['leave', 'early_found', 'early_confirmed', 'done']);
     // An SDK that predates the stages never hears them.
     if ('sdk' in o) expect(names(t).filter((e) => e.startsWith('progress:wallet_'))).toEqual([]);
     else expect(names(t)).toContain('progress:wallet_found');
@@ -263,7 +264,7 @@ describe('never retried (D985): any page layer off, the page gets nothing; the w
     for (const app of [{}, { earlyAddresses: true }, { instantSignin: 'true', earlyAddresses: true }, { instantSignin: false }]) runs.push(await plain(app));
     for (const r of runs) {
       expect(r.enabled).toEqual({ enabled: false });
-      expect(r.notices).toEqual(['done']);
+      expect(r.notices).toEqual(['leave', 'done']);
       expect(r.fingerprintReads).toBe(0);
       expect(r.early).toEqual([0, 0]);
       expect(r.api.filter((p) => EARLY_ROUTES.some((e) => p.endsWith(e)))).toEqual([]);
@@ -414,7 +415,7 @@ describe('never retried (D985): a mismatch, a failure, a newer sign-in', { retry
     expect(endAt).toBeGreaterThanOrEqual(0);
     expect(endAt).toBeLessThan(replyAt);
     const ns = await notices(t, run);
-    expect(ns.map((x) => x.t)).toEqual(['early_found', 'early_discard', 'stop']);
+    expect(ns.map((x) => x.t)).toEqual(['leave', 'early_found', 'early_discard', 'stop']);
     expect(ns.at(-1)).toMatchObject({ t: 'stop', code: 'wallet_check_failed' });
     expect(names(t)).not.toContain('progress:done');
     // The reports went first: the withdrawal (key's own address) and the discard.
@@ -429,9 +430,9 @@ describe('never retried (D985): a mismatch, a failure, a newer sign-in', { retry
     expect((reply.result as { addresses: unknown }).addresses).toMatchObject(OWN);
     expect(pageEvents(t)).toEqual([]);
     const ns = await notices(t, run);
-    expect(ns.map((x) => x.t)).toEqual(['early_found', 'early_confirmed', 'done']);
-    expect((ns[0] as { lines: unknown }).lines).toEqual(lines(OTHER));
-    expect((ns[1] as { lines: unknown }).lines).toEqual(lines(OWN));
+    expect(ns.map((x) => x.t)).toEqual(['leave', 'early_found', 'early_confirmed', 'done']);
+    expect((ns[1] as { lines: unknown }).lines).toEqual(lines(OTHER));
+    expect((ns[2] as { lines: unknown }).lines).toEqual(lines(OWN));
     await persisted(t);
   });
 
@@ -536,8 +537,8 @@ describe('never retried (D985): a mismatch, a failure, a newer sign-in', { retry
       await sleepReal(30);
       expect(ends(s.t)).toEqual(['discard']);
       const ns = await notices(s.t, s.run);
-      expect(ns[0]?.t).toBe('early_found');
-      expect(ns.slice(1, -1).map((x) => x.t)).toEqual(['early_discard']);
+      expect(ns[1]?.t).toBe('early_found');
+      expect(ns.slice(2, -1).map((x) => x.t)).toEqual(['early_discard']);
     });
   }
 });
@@ -586,7 +587,7 @@ describe('never retried (D985): the refusal bounded, the window never left behin
     expect((reply.error as { code: string }).code).toBe('wallet_check_failed');
     expect(revokes[0]!.signal?.aborted).toBe(true);
     const ns = await notices(t, run);
-    expect(ns.map((x) => x.t)).toEqual(['early_found', 'early_discard', 'stop']);
+    expect(ns.map((x) => x.t)).toEqual(['leave', 'early_found', 'early_discard', 'stop']);
     expect(ns.at(-1)).toMatchObject({ t: 'stop', code: 'wallet_check_failed' });
     // The background retry (EARLY_REVOKE_RETRY_MS later; the test clock runs it at once): once, bounded as well.
     expect(EARLY_REVOKE_RETRY_MS).toBeLessThan(EARLY_REVOKE_WAIT_MS);
@@ -615,13 +616,13 @@ describe('never retried (D985): the refusal bounded, the window never left behin
         }
         return undefined;
       });
-      const { run, pending } = await startWith(t, (r) => void (found = followSlot(r.params.followKey as Uint8Array, 2).id));
+      const { run, pending } = await startWith(t, (r) => void (found = followSlot(r.params.followKey as Uint8Array, 4).id));
       const reply = await pending;
       if (last === 'done') expect((reply.result as { addresses: unknown }).addresses).toMatchObject(OWN);
       else expect((reply.error as { code: string }).code).toBe('wallet_check_failed');
       expect(failed).toBe(3);
       const ns = await notices(t, run);
-      expect(ns[0]).toEqual({ t: 'early_discard' });
+      expect(ns[1]).toEqual({ t: 'early_discard' });
       expect(ns.at(-1)?.t).toBe(last);
       if (last === 'stop') {
         expect(ns.at(-1)).toMatchObject({ code: 'wallet_check_failed' });
@@ -642,7 +643,7 @@ describe('never retried (D985): the refusal bounded, the window never left behin
       }
       return undefined;
     });
-    const { pending } = await startWith(t, (r) => void (found = followSlot(r.params.followKey as Uint8Array, 2).id));
+    const { pending } = await startWith(t, (r) => void (found = followSlot(r.params.followKey as Uint8Array, 4).id));
     // The sign-in's answer doesn't wait for the window's slots.
     expect((await pending).result).toBeDefined();
     expect(writes).toBe(1);
@@ -651,5 +652,142 @@ describe('never retried (D985): the refusal bounded, the window never left behin
     b.timers.advance(EARLY_HOLE_WAIT_MS);
     await sleepReal(30);
     expect(writes).toBe(2);
+  });
+});
+
+describe('never retried (D985): D990 step 1b, the card’s shortened lines once the window has left', { retry: 0 }, () => {
+  /** The window's `leave` (slot 2, read without taking it), then its `left`: the card shows the loading wallet. */
+  async function leaves(t: Tab, run: LoginRun): Promise<void> {
+    const { id } = followSlot(run.params.followKey as Uint8Array, 2);
+    await t.waitUntil(() => t.browser.backend.relay.has(id), 'the leave notice');
+    t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage: 'left' }, origin: ENV2.authOrigin, source: run.popup });
+    await waitLauncher(t, CARD_TEXT.loading);
+  }
+  /** /v1/login held until `release()` (replacing tab()'s own hold): the window leaves and the card shows first. */
+  function hold(b: Browser): () => void {
+    let open!: () => void;
+    const gate = new Promise<undefined>((r) => (open = () => r(undefined)));
+    b.backend.overrides.set('/v1/login', () => gate);
+    return open;
+  }
+  const cardLines = (t: Tab) => (t.launcher.card?.lines ?? []).map((l) => `${l.chain} ${l.short} ${l.mark ?? ''}`.trim());
+  /** Every `ui` and `launcherKind` event the page got, as text: fixed words only, never an address or a part of one. */
+  const launcherEvents = (t: Tab) => JSON.stringify(t.portMessages.filter((m) => ['ui', 'launcherKind'].includes((m as { event?: string }).event ?? '')));
+
+  for (const [label, states, chains] of [
+    ['three chains', {}, ['stellar', 'evm', 'near']],
+    ['two chains (the third’s record not confirmed yet)', { near: 'on_chain' }, ['stellar', 'evm']],
+    ['one chain', { stellar: 'on_chain', near: 'on_chain' }, ['evm']],
+  ] as const) {
+    it(`${label}: each checked chain’s shortened address, “Still loading”, in the fixed order; then the key’s own, ready`, async () => {
+      const { b } = world({ app: ENV_ONLY, states });
+      const { t, outcomes } = await tab(b);
+      const release = hold(b);
+      const { run, pending } = await startLogin(t);
+      await leaves(t, run);
+      await t.waitUntil(() => (t.launcher.card?.lines?.length ?? 0) === chains.length, 'the card’s lines');
+      expect(cardLines(t)).toEqual(chains.map((c) => `${c} ${shortWalletAddress(c, OWN[c])} ${CARD_TEXT.stillLoading}`));
+      expect(t.launcher.card?.heading).toBe(CARD_TEXT.loading);
+      // The label the page is told stays the fixed words: no address, no part of one.
+      for (const a of traces(OWN)) expect(launcherEvents(t)).not.toContain(a);
+      // Nor any message to the page (the port, and the partner window itself) before the sign-in's own result.
+      for (const a of traces(OWN)) expect(beforeDone(t) + JSON.stringify(t.parent.posted)).not.toContain(a);
+      expect(t.launcher.label).toBe(CARD_TEXT.loading);
+      release();
+      expect((await pending).error).toBeUndefined();
+      expect(outcomes).toMatchObject([{ kind: 'confirmed' }]);
+      const ready = t.launcher.cards.find((c) => c.state === 'ready');
+      expect(ready?.lines?.map((l) => `${l.chain} ${l.short} ${l.mark ?? ''}`.trim())).toEqual(chains.map((c) => `${c} ${shortWalletAddress(c, OWN[c])}`));
+      for (const a of traces(OWN)) expect(launcherEvents(t)).not.toContain(a);
+    });
+  }
+
+  it('records the key hasn’t confirmed yet (`on_chain`): words only, never an address', async () => {
+    const { b } = world({ app: ENV_ONLY, state: 'on_chain' });
+    const { t, results } = await tab(b);
+    const release = hold(b);
+    const { run, pending } = await startLogin(t);
+    await leaves(t, run);
+    await t.waitUntil(() => results.length === 1, 'the check’s result');
+    await sleepReal(20);
+    expect(t.launcher.card).toEqual({ state: 'loading', heading: CARD_TEXT.loading });
+    release();
+    expect((await pending).error).toBeUndefined();
+    expect(t.launcher.cards.every((c) => !c.lines)).toBe(true);
+  });
+
+  it('the env’s switch off (the API silent): words only, and not one extra request', async () => {
+    const { b, sent } = world({});
+    const { t } = await tab(b);
+    const release = hold(b);
+    const { run, pending } = await startLogin(t);
+    await leaves(t, run);
+    release();
+    expect((await pending).error).toBeUndefined();
+    expect(t.launcher.cards.every((c) => !c.lines)).toBe(true);
+    expect(sent).toEqual([]);
+  });
+
+  it('a first sign-in: “Creating your wallet…”, words only', async () => {
+    const { b } = world({ app: ENV_ONLY, fresh: true });
+    const { t } = await tab(b);
+    const release = hold(b);
+    const { run, pending } = await startLogin(t);
+    await leaves(t, run);
+    expect(t.launcher.card).toEqual({ state: 'creating', heading: CARD_TEXT.creating });
+    release();
+    expect((await pending).error).toBeUndefined();
+    expect(t.launcher.cards.every((c) => !c.lines)).toBe(true);
+  });
+
+  it('a line only the card showed differs from the key (decision 15’s split): replaced by the key’s own; the sign-in finishes; the report says shown, not sent', async () => {
+    const { b, sent } = world({ app: ENV_ONLY, recorded: OTHER });
+    const { t, outcomes } = await tab(b);
+    const release = hold(b);
+    const { run, pending } = await startLogin(t);
+    await leaves(t, run);
+    await t.waitUntil(() => (t.launcher.card?.lines?.length ?? 0) === 3, 'the card’s lines');
+    expect(cardLines(t)[1]).toBe(`evm ${shortWalletAddress('evm', OTHER.evm)} ${CARD_TEXT.stillLoading}`);
+    release();
+    const reply = await pending;
+    expect((reply.result as { addresses: unknown }).addresses).toMatchObject(OWN);
+    expect(outcomes).toMatchObject([{ kind: 'mismatch', refuse: false }]);
+    const ready = t.launcher.cards.find((c) => c.state === 'ready');
+    expect(ready?.lines?.map((l) => l.short)).toEqual([shortWalletAddress('stellar', OWN.stellar), shortWalletAddress('evm', OWN.evm), shortWalletAddress('near', OWN.near)]);
+    await t.waitUntil(() => sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').length === 3, 'the withdrawals');
+    expect(sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').map((x) => [x.body.sentToPage, x.body.shownInWindow])).toEqual([
+      [false, true],
+      [false, true],
+      [false, true],
+    ]);
+    for (const a of [...traces(OWN), ...traces(OTHER)]) expect(launcherEvents(t)).not.toContain(a);
+  });
+
+  it('a line the key took away before the card drew it is never reported as shown', async () => {
+    // The window never leaves: nothing is drawn; the window's own lines are what the report counts.
+    const { b, sent } = world({ app: ENV_ONLY, recorded: OTHER });
+    const { t } = await tab(b);
+    const { pending } = await startLogin(t);
+    expect((await pending).error).toBeUndefined();
+    expect(t.launcher.cards).toEqual([]);
+    await t.waitUntil(() => sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').length === 3, 'the withdrawals');
+  });
+
+  it('the page was sent a differing address (every layer on): the sign-in stops; the card says “Sign-in stopped” with “Sign in again”; login() has the full words', async () => {
+    const { b } = world({ app: BOTH, recorded: OTHER });
+    const { t } = await tab(b, { ask: true });
+    const release = hold(b);
+    const { run, pending } = await startLogin(t);
+    await leaves(t, run);
+    await t.waitUntil(() => pageEvents(t).length === 1, 'the page’s addresses');
+    release();
+    const reply = await pending;
+    expect(reply.error).toMatchObject({ code: 'wallet_check_failed', message: `${CARD_TEXT.stopped}. ${CARD_TEXT.stoppedLine}` });
+    await waitLauncher(t, CARD_TEXT.stopped);
+    expect(t.launcher.card).toEqual({ state: 'stopped', heading: CARD_TEXT.stopped, button: CARD_TEXT.stoppedButton });
+    expect(t.launcher.clickable).toBe(true);
+    expect(t.opened).toHaveLength(0);
+    t.launcher.click();
+    expect(t.opened).toHaveLength(1);
   });
 });

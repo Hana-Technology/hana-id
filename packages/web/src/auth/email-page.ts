@@ -242,6 +242,16 @@ export const EARLY_TEXT = Object.freeze({
   list: 'Your wallet addresses',
 });
 
+/**
+ * D990: what the window says as it leaves at the sign-in's `chain` step. Seen only where the browser won't let the
+ * window close itself (pending the Tech Lead's ok).
+ */
+export const LEAVE_TEXT = Object.freeze({
+  // Not "Signed in": the sign-in hasn't finished yet (the wallet is still loading in the app).
+  heading: 'Almost done',
+  text: 'You can close this window. Your wallet is loading in the app.',
+});
+
 /** Instant sign-in: the long-poll of each read in the early wait, in seconds (the plain wait's is 25). */
 const EARLY_READ_WAIT_S = 5;
 const EARLY_CHAIN_NAMES: Readonly<Record<EarlyChain, string>> = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR' });
@@ -634,7 +644,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * D400: `google` or `relayed`, then the navigation or the close once the vault acked (or after SIGNAL_ACK_WAIT_MS):
    * Chromium drops a signal's source when the page navigates in the same task.
    */
-  const tellVaultThen = (progress: 'google' | 'relayed', go: () => void): void => void signals.postThenLeave(progress, go);
+  const tellVaultThen = (progress: 'google' | 'relayed' | 'left', go: () => void): void => void signals.postThenLeave(progress, go);
 
   // ---- screens ----
 
@@ -1387,6 +1397,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return showEmailConsent(n, slot);
       case 'prove':
         return prove(n.prove, slot, n.why === 'link_account' ? `Sign in with the ${providerName(n.provider)} that opens this wallet` : null);
+      case 'leave':
+        return showLeave(n.banners, slot, serverTimeMs);
       case 'done':
         return showDone(n.banners, slot, serverTimeMs);
       case 'stop':
@@ -1603,6 +1615,25 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     startAs = p.purpose === 'session' ? { kind: 'session' } : { kind: 'link', purpose: p.purpose, commitment: p.commitment };
     sink = { kind: 'answer', slot, as: 'proof' };
     showAddress(title);
+  }
+
+  /**
+   * D990: the vault let the window go at the sign-in's `chain` step (the wallet loads in the app, where Journear's card
+   * shows it). With a banner worth showing in this browser (the same filter as `done`'s: an older link already
+   * dismissed here is not), the window stays and reads on exactly as before: the last word brings the banners and
+   * their actions. Otherwise it says it is leaving (`left`: from here on its close is no cancel) and closes itself;
+   * a browser that won't let it close leaves these words on screen.
+   */
+  function showLeave(banners: LinkBanner[], slot: number, serverTimeMs: number): void {
+    const worth = banners.filter((b) => !olderLink(b, serverTimeMs) || !olderSeenHere(b));
+    if (worth.length > 0) {
+      void readNotice(slot + 2);
+      return;
+    }
+    endFollow();
+    d.show(d.h('section', { class: 'panel', attrs: { id: 'signin-left' } }, d.h('h1', {}, LEAVE_TEXT.heading), d.h('p', { class: 'muted' }, LEAVE_TEXT.text)));
+    settle('done');
+    tellVaultThen('left', () => win.close());
   }
 
   /** The vault's last word: "Signed in", or the link banners first. */

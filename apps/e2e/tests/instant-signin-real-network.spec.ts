@@ -79,7 +79,8 @@ test.describe('step 0: records confirm, and show, on a real network’s order (n
     const at: { sent?: number; forwarded?: number; answered?: number } = {};
     const handler = async (route: Route) => {
       at.sent = Date.now();
-      await Promise.all([done, sleep(1_500)]);
+      // 1.6 s held for a 1.5 s floor: a Node timer may fire a millisecond early by `Date.now()` (seen 2026-12-09: 1499).
+      await Promise.all([done, sleep(1_600)]);
       at.forwarded = Date.now();
       await route.fallback();
     };

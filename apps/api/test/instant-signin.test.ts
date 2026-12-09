@@ -14,7 +14,7 @@ import { env } from 'cloudflare:workers';
 import worker from '../src/index.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearFingerprintChainCache } from '../src/fingerprints/chain.ts';
-import { LOOKUP_APP_FACTOR, LOOKUP_IDENTITY_PER_HOUR, LOOKUP_PER_SESSION_KEY, clearLookupAlerts } from '../src/fingerprints/lookup.ts';
+import { EARLY_ROWS_MAX_AGE_MS, LOOKUP_APP_FACTOR, LOOKUP_IDENTITY_PER_HOUR, LOOKUP_PER_SESSION_KEY, clearLookupAlerts } from '../src/fingerprints/lookup.ts';
 import { fingerprintSalt, fingerprintSaltInput, fingerprintSaltKey } from '../src/fingerprints/salt.ts';
 import { ENV_HOLD, clearInstantSigninCache, earlyCloseOff, holdInstantSignin, lateMatchOff, readInstantSignin, setHold } from '../src/fingerprints/settings.ts';
 import { FINGERPRINT_LOG_RETENTION_MS, PRUNE_BATCH, PRUNE_MAX_ROUNDS, PRUNE_TIME_BUDGET_MS, hexOf, pathWallet, pruneFingerprintLogs, pruneLogLine } from '../src/fingerprints/store.ts';
@@ -45,7 +45,7 @@ import { limiter } from '../src/handlers.ts';
 import { type HitResult, type Limit, RateLimiter } from '../src/rate-limiter.ts';
 import { identityKey } from '../src/session-crypto.ts';
 import { cachedScopeForClient, clearViewCaches, scopeForClient } from '../src/views.ts';
-import { GOOGLE_ISS, type Chain, appHeaders, call, chain, google, minuteHeadroom, seedApp, sessionBody, sessionKeyPair, uid } from './helpers.ts';
+import { GOOGLE_ISS, type Chain, appHeaders, call, chain, google, minuteHeadroom, seedApp, sessionBody, sessionKeyPair, startOfMinuteClock, uid } from './helpers.ts';
 import { hanaHeaders } from './login-helpers.ts';
 import { HOUR, VAULT, pathFor, spentSession, vaultHeaders } from './vault-helpers.ts';
 
@@ -671,6 +671,11 @@ describe('POST /v1/wallets/lookup', () => {
   });
 
   it(`the per-identity budget (${LOOKUP_IDENTITY_PER_HOUR} an hour) and the app’s (${LOOKUP_APP_FACTOR}× its sign-ins a minute): past either \`{known: false}\`, never a 429, and an alert naming the budget`, async () => {
+    // Fixed windows on RateLimiter objects (an hour's, then a minute's filled by 120 hits one after another): the
+    // whole test a second into a minute of this isolate's clock, which the objects share (helpers.ts). The describe's
+    // `minuteHeadroom` (8 s on the real clock) was not enough on a loaded machine: the test took 8.3 s once
+    // (2026-12-09), the app's window turned over before the lookup and it answered `known: true`.
+    await startOfMinuteClock();
     const s = await setup();
     await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
     const ik = hexOf(await identityKey(s.scope, 'google', G_SUB));
@@ -871,8 +876,31 @@ describe('POST /v1/wallets/lookup: 5b and the budgets, partly side by side, each
       expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
       const { phases } = logged(out);
       expect(Object.keys(phases ?? {})).toEqual(expect.arrayContaining(['checks', 'audience', 'identityBudget', 'appBudget', 'sessionCount', 'budgets', 'path', 'rows']));
-      for (const v of Object.values(phases!)) expect(Number.isInteger(v) && v >= 0).toBe(true);
+      // 2026-12-09 (the sign-in speed work's cut 16): the parts of `checks`, `path` and `rows` too.
+      expect(Object.keys(phases ?? {})).toEqual(expect.arrayContaining(['ipLimit', 'switch', 'tokenCheck', 'standing', 'rowsRead', 'record']));
+      // Not a member: no second identity budget, so no `pathBudget`.
+      expect(phases).not.toHaveProperty('pathBudget');
+      for (const [k, v] of Object.entries(phases!)) expect(/^[a-zA-Z]{1,32}$/u.test(k) && Number.isInteger(v) && v >= 0).toBe(true);
     }
+  });
+
+  it('a member’s lookup also times its account root’s budget (`pathBudget`); the log line carries durations under names and nothing else', async () => {
+    const s = await setup();
+    const rootUser = await walletOf(s.scope, '42');
+    await putRow(rootUser, 'stellar', addressesOf().stellar, 'confirmed');
+    const config = s.near.views.get_config!;
+    s.near.views.get_config = (x) => ({ ...(config(x) as object), unrecorded_wallets: false });
+    s.near.views.get_identity = () => ({ key: 'ab'.repeat(32), status: 'member', opened: true, root: { provider: 'google', sub: '42' }, account_epoch: 0, effective_at_ms: 1 });
+    const out = vi.spyOn(console, 'log');
+    const body = await lookupBody(s, { sub: 'member-1' });
+    const answer = await json(await lookup(s, body));
+    expect(answer.known).toBe(true);
+    const { phases } = logged(out);
+    expect(Object.keys(phases ?? {})).toEqual(expect.arrayContaining(['standing', 'pathBudget', 'rowsRead', 'record']));
+    // Never a token, a `sub`, a path, an address or a salt in any line of the lookup.
+    const text = out.mock.calls.map((c) => String(c[0])).join('\n');
+    const entries = answer.entries as { address: string; salt: string }[];
+    for (const secret of [body.jwt as string, 'member-1', answer.path as string, entries[0]!.address, entries[0]!.salt]) expect(text).not.toContain(secret);
   });
 
   it('5b refuses a known-good audience (a Google key not on chain yet, a paused chain): answered without waiting on the hit, which is given back after it lands (registered before the first wait); counts 0', async () => {
@@ -1156,6 +1184,239 @@ describe('POST /v1/wallets/lookup: the two request-independent views are warmed 
       s.near.paused = false;
       clearViewCaches();
     }
+  });
+});
+
+// ---- the lookup's rows beside `get_identity` (D982, 2026-12-09: cut 5's part that keeps `get_identity` after 5b and step 6's three budgets) ----
+
+// Never retried: each test is a rule about what a refused request may reach, or about which wallet's rows are answered.
+describe('POST /v1/wallets/lookup: the rows of the token’s own wallet are read beside `get_identity`, only once 5b and step 6’s three budgets (identity, app, session key) admitted the request', { retry: 0 }, () => {
+  const ROWS = 'FROM wallet_fingerprints';
+  const IDENTITY = { name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR };
+  const ownView = () => ({ key: 'ab'.repeat(32), status: 'own', opened: true, root: null, account_epoch: 0, effective_at_ms: null });
+  const memberOf = (sub: string) => () => ({ key: 'ab'.repeat(32), status: 'member', opened: true, root: { provider: 'google', sub }, account_epoch: 0, effective_at_ms: 1 });
+  /** Links open on chain, so the path waits for `get_identity` (as on sandbox-dev), which answers `view`. */
+  const linksOpen = (s: Setup, view: () => unknown) => {
+    const config = s.near.views.get_config!;
+    s.near.views.get_config = (x) => ({ ...(config(x) as object), unrecorded_wallets: false });
+    s.near.views.get_identity = view;
+    clearViewCaches();
+  };
+  /** The real D1, noting every statement; the first `failFirst` statements containing `match` throw instead. */
+  function watchDb(match = ROWS, failFirst = 0): { db: D1Database; sql: string[] } {
+    const sql: string[] = [];
+    let failed = 0;
+    const db = new Proxy(env.DB, {
+      get(t, k) {
+        if (k === 'prepare')
+          return (q: string) => {
+            sql.push(q);
+            if (q.includes(match) && failed < failFirst) {
+              failed++;
+              const boom = async () => {
+                throw new Error('D1_ERROR: Network connection lost.');
+              };
+              const fake = { first: boom, all: boom, run: boom, raw: boom };
+              return { ...fake, bind: () => fake };
+            }
+            return t.prepare(q);
+          };
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    return { db: db as D1Database, sql };
+  }
+  const rowsReads = (sql: string[]) => sql.filter((q) => q.includes(ROWS)).length;
+  const identityReads = (s: Setup) => s.near.viewCalls.filter((v) => v.method === 'get_identity').length;
+  const until = async (ok: () => boolean, ms = 3000): Promise<boolean> => {
+    for (const end = Date.now() + ms; !ok() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 5));
+    return ok();
+  };
+  const ask = (s: Pick<Setup, 'app'>, body: Record<string, unknown>, db: D1Database) => call('/v1/wallets/lookup', { headers: vaultHeaders(s.app), body, env: { DB: db } });
+  const codeOf = (spy: { mock: { calls: unknown[][] } }) =>
+    spy.mock.calls
+      .flatMap((c) => {
+        try {
+          return [JSON.parse(String(c[0])) as Record<string, unknown>];
+        } catch {
+          return [];
+        }
+      })
+      .find((l) => l.event === 'wallet_lookup' && l.endpoint === '/v1/wallets/lookup')?.code;
+  const real = RateLimiter.prototype.hit;
+
+  beforeEach(async () => {
+    await minuteHeadroom();
+    clearViewCaches();
+  });
+
+  it('an identity on its own path: the rows are asked while `get_identity` is still out, read once, and the answer is as before', async () => {
+    const s = await setup();
+    const a = addressesOf();
+    await putRow(s.userId, 'stellar', a.stellar, 'confirmed');
+    await putRow(s.userId, 'evm', a.evm, 'on_chain');
+    linksOpen(s, ownView);
+    const { db, sql } = watchDb();
+    let rowsBeforeChain = false;
+    // `get_identity` is held until the rows statement has been sent (or 3 s): one after the other, it never would be.
+    s.near.onView = async (method) => {
+      if (method === 'get_identity') rowsBeforeChain = await until(() => rowsReads(sql) > 0);
+    };
+    const body = await lookupBody(s);
+    const answer = await json(await ask(s, body, db));
+    expect(rowsBeforeChain).toBe(true);
+    expect(answer).toMatchObject({ known: true, path: pathFor(s.scope), entries: [{ chain: 'stellar', address: a.stellar, state: 'confirmed' }, { chain: 'evm', address: a.evm, state: 'on_chain' }] });
+    expect(rowsReads(sql)).toBe(1);
+    expect(identityReads(s)).toBe(1);
+    expect(await lookupsOf(body.sessionPublicKey as number[])).toEqual([{ app_id: s.app.id, user_id: s.userId, chains: 'stellar,evm' }]);
+  });
+
+  it('a request 5b or a budget refuses reaches neither `get_identity` nor the rows: another client’s token, the identity budget, the app’s budget, the session-key cap, a limiter that can’t answer', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    linksOpen(s, ownView);
+    const out = vi.spyOn(console, 'log');
+    const refused = async (t: Setup, body: Record<string, unknown>, code: string) => {
+      const { db, sql } = watchDb();
+      const before = identityReads(t);
+      out.mockClear();
+      expect(await json(await ask(t, body, db))).toEqual({ known: false });
+      expect(codeOf(out)).toBe(code);
+      expect([rowsReads(sql), identityReads(t) - before]).toEqual([0, 0]);
+    };
+    // 5b: a validly signed token for a client of another scope.
+    const otherAud = `${uid()}.apps.googleusercontent.com`;
+    s.near.clients[otherAud] = `s${uid()}`;
+    await refused(s, await lookupBody({ ...s, aud: otherAud }), 'lookup_audience');
+    // The session-key cap (the D1 count), after three lookups that passed.
+    const body = await lookupBody(s);
+    for (let i = 0; i < LOOKUP_PER_SESSION_KEY; i++) expect((await json(await lookup(s, body))).known).toBe(true);
+    await refused(s, body, 'lookup_budget_session_key');
+    // The app's budget.
+    const max = LOOKUP_APP_FACTOR * 60;
+    for (let i = 0; i < max; i++) await limiter(env, `app:${s.app.id}`).hit([{ name: 'lookup:minute', windowMs: 60_000, max }]);
+    await refused(s, await lookupBody(s), 'lookup_budget_app');
+    // The identity budget.
+    const t = await setup();
+    linksOpen(t, ownView);
+    const ik = hexOf(await identityKey(t.scope, 'google', G_SUB));
+    for (let i = 0; i < LOOKUP_IDENTITY_PER_HOUR; i++) await limiter(env, `lookup-id:${ik}`).hit([IDENTITY]);
+    await refused(t, await lookupBody(t), 'lookup_budget_identity');
+    // A limiter that can't answer (the app's): refused, never let through.
+    const u = await setup();
+    linksOpen(u, ownView);
+    vi.spyOn(RateLimiter.prototype, 'hit').mockImplementation(function (this: RateLimiter, limits, ...rest) {
+      if (limits[0]!.name === 'lookup:minute') throw new Error('limiter down');
+      return real.call(this, limits, ...rest);
+    });
+    await refused(u, await lookupBody(u), 'lookup_limiter_unavailable');
+  });
+
+  it('a member: the rows answered are its account root’s (the chain’s path); its own wallet’s rows, read beside the chain, are dropped and never answered', async () => {
+    const s = await setup({ sub: 'member-1' });
+    const own = addressesOf();
+    const root = addressesOf();
+    // The member's own wallet has a confirmed record too (it signed in alone before it was linked).
+    await putRow(s.userId, 'evm', own.evm, 'confirmed');
+    const rootUser = await walletOf(s.scope, '42');
+    await putRow(rootUser, 'stellar', root.stellar, 'confirmed');
+    linksOpen(s, memberOf('42'));
+    const { db, sql } = watchDb();
+    const body = await lookupBody(s, { sub: 'member-1' });
+    const res = await ask(s, body, db);
+    const text = await res.clone().text();
+    expect(await json(res)).toMatchObject({ known: true, path: `${s.scope}#google#42#0`, entries: [{ chain: 'stellar', address: root.stellar, state: 'confirmed' }] });
+    expect(text).not.toContain(own.evm);
+    // Two reads: the member's own (dropped) and the root's (answered). The record names the root's wallet.
+    expect(rowsReads(sql)).toBe(2);
+    expect(await lookupsOf(body.sessionPublicKey as number[])).toEqual([{ app_id: s.app.id, user_id: rootUser, chains: 'stellar' }]);
+  });
+
+  it('the "no"s after the budgets are as before, each with at most the one rows read beside the chain (said in D982): a member whose root’s budget is used up, a pending member, an unread path', async () => {
+    const s = await setup({ sub: 'member-1' });
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const rootUser = await walletOf(s.scope, '42');
+    await putRow(rootUser, 'stellar', addressesOf().stellar, 'confirmed');
+    const out = vi.spyOn(console, 'log');
+    const no = async (code: string) => {
+      const { db, sql } = watchDb();
+      out.mockClear();
+      const body = await lookupBody(s, { sub: 'member-1' });
+      expect(await json(await ask(s, body, db))).toEqual({ known: false });
+      expect(codeOf(out)).toBe(code);
+      expect(rowsReads(sql)).toBe(1);
+      expect(await lookupsOf(body.sessionPublicKey as number[])).toEqual([]);
+    };
+    // The root's budget used up: the member is refused with the identity budget's "no", as before.
+    linksOpen(s, memberOf('42'));
+    const rootIk = hexOf(await identityKey(s.scope, 'google', '42'));
+    for (let i = 0; i < LOOKUP_IDENTITY_PER_HOUR; i++) await limiter(env, `lookup-id:${rootIk}`).hit([IDENTITY]);
+    await no('lookup_budget_identity');
+    // A pending member.
+    s.near.views.get_identity = () => ({ key: 'ab'.repeat(32), status: 'pending', opened: false, root: { provider: 'google', sub: '43' }, account_epoch: 0, effective_at_ms: null });
+    await no('lookup_pending_member');
+    // The identity view unreadable.
+    s.near.views.get_identity = () => {
+      throw new Error('node down');
+    };
+    await no('lookup_path_unread');
+    // The rows read failing beside a path that is refused anyway: the same "no", and no rejection left unhandled
+    // (vitest fails the run on one).
+    const down = watchDb(ROWS, 1);
+    out.mockClear();
+    expect(await json(await ask(s, await lookupBody(s, { sub: 'member-1' }), down.db))).toEqual({ known: false });
+    expect(codeOf(out)).toBe('lookup_path_unread');
+    expect(rowsReads(down.sql)).toBe(1);
+  });
+
+  it('a rows read that fails beside the chain is made once more when the path is known (the answer as before); failing again: `lookup_store_unavailable`, nothing recorded', async () => {
+    const s = await setup();
+    const a = addressesOf();
+    await putRow(s.userId, 'evm', a.evm, 'confirmed');
+    linksOpen(s, ownView);
+    const once = watchDb(ROWS, 1);
+    expect(await json(await ask(s, await lookupBody(s), once.db))).toMatchObject({ known: true, entries: [{ chain: 'evm', address: a.evm }] });
+    expect(rowsReads(once.sql)).toBe(2);
+    const twice = watchDb(ROWS, 2);
+    const out = vi.spyOn(console, 'log');
+    const body = await lookupBody(s);
+    expect(await json(await ask(s, body, twice.db))).toEqual({ known: false });
+    expect(codeOf(out)).toBe('lookup_store_unavailable');
+    expect(rowsReads(twice.sql)).toBe(2);
+    expect(await lookupsOf(body.sessionPublicKey as number[])).toEqual([]);
+  });
+
+  it(`rows read more than ${EARLY_ROWS_MAX_AGE_MS} ms before the chain answered are read again: a record withdrawn while a slow get_identity was out is not answered`, async () => {
+    const s = await setup();
+    const a = addressesOf();
+    await putRow(s.userId, 'evm', a.evm, 'confirmed');
+    linksOpen(s, ownView);
+    const { db, sql } = watchDb();
+    // The chain read is slow: the rows are read meanwhile, then the record is taken out of service before the chain answers.
+    s.near.onView = async (method) => {
+      if (method !== 'get_identity') return;
+      await until(() => rowsReads(sql) > 0);
+      await new Promise((r) => setTimeout(r, 50));
+      await env.DB.prepare("UPDATE wallet_fingerprints SET state = 'withdrawn', withdrawn_at = ?2 WHERE user_id = ?1").bind(s.userId, Date.now()).run();
+      await new Promise((r) => setTimeout(r, EARLY_ROWS_MAX_AGE_MS + 100));
+    };
+    const out = vi.spyOn(console, 'log');
+    expect(await json(await ask(s, await lookupBody(s), db))).toEqual({ known: false });
+    expect(codeOf(out)).toBe('lookup_no_record');
+    expect(rowsReads(sql)).toBe(2);
+  });
+
+  it('an env without directory keys reads no rows at all and answers `{known: false}` as before', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    linksOpen(s, ownView);
+    const { db, sql } = watchDb();
+    const out = vi.spyOn(console, 'log');
+    const res = await call('/v1/wallets/lookup', { headers: vaultHeaders(s.app), body: await lookupBody(s), env: { DB: db, USER_ID_KEY: undefined } });
+    expect(await json(res)).toEqual({ known: false });
+    expect(codeOf(out)).toBe('lookup_no_directory');
+    expect(rowsReads(sql)).toBe(0);
   });
 });
 

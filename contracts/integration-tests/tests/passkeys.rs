@@ -381,20 +381,25 @@ async fn a_proof_for_another_address_time_or_place_is_refused_and_leaves_nothing
     let ckd: CkdResponse = w.login(&mut session, &proof).await?.into_result()?.json()?;
     assert_eq!(ckd, env.expected_ckd(&w.path(&passkey), PK1, PK2).await?);
 
-    // ---- a passkey proof where no proof is accepted ----
+    // ---- a passkey proof where no proof is accepted, and a session's proof where an account's own proof is ----
+    // From layout v7 (D1013) the acting sign-in of the three link methods may prove itself with an ordinary passkey
+    // proof. This one was made for a session: its nonce is no link nonce, so it acts on nothing. As the NEW identity
+    // of a link a passkey proof is refused as before.
     let (_, claims) = w.session(&env.scope_a, 3_600_000, 3, false).await?;
     let proof = passkey.proof(&claims);
     let (google, jwt) = env.new_session(APP_A, USER_SUB, &env.scope_a, 0, 3_600_000).await?;
     let salt: Vec<u8> = vec![7; 16];
-    for (account_jwt, new_jwt) in [(&proof, &jwt), (&jwt, &proof)] {
+    for (account_jwt, new_jwt, refusal) in [(&proof, &jwt, "Link nonce doesn't match"), (&jwt, &proof, "A passkey proof is not accepted here")] {
         let args = json!({"scope_id": env.scope_a, "account_jwt": account_jwt, "new_jwt": new_jwt, "epoch": 0, "salt": salt});
-        expect_failure(tx(env.relayer.call(id, "link_identity").args_json(args).gas(GAS).transact().await), "A passkey proof is not accepted here");
+        expect_failure(tx(env.relayer.call(id, "link_identity").args_json(args).gas(GAS).transact().await), refusal);
     }
+    // The passkey is in no account: there is no member for its session's proof to cancel or unlink.
     let member = hex(&identity_key(&env.scope_a, PASSKEY, &passkey.sub()));
     for method in ["cancel_link", "unlink_identity"] {
         let args = json!({"scope_id": env.scope_a, "jwt": proof, "member_key": member, "epoch": 0, "salt": salt});
-        expect_failure(tx(env.relayer.call(id, method).args_json(args).gas(GAS).transact().await), "A passkey proof is not accepted here");
+        expect_failure(tx(env.relayer.call(id, method).args_json(args).gas(GAS).transact().await), "No such member");
     }
+    assert_eq!(env.get_account(&env.scope_a, PASSKEY, &passkey.sub()).await?, Value::Null);
     let mut google = google;
     let mut args = google.linked_login_args(&jwt, PK1, PK2, &proof, Some(true));
     expect_failure(env.login(&env.relayer_fc, &args).await, "A passkey proof is not accepted here");

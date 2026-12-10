@@ -315,6 +315,141 @@ describe('the card', () => {
   });
 });
 
+// Quiet sign-in piece 1 (D1009, docs/quiet-signin-spec.md section 3): the page asked to sign in again while a sign-in
+// runs. The SDK joins the running sign-in and sends `hana_signinNudge`; the vault answers whether its sign-in is past
+// the sign-in window and, where the card shows the loading wallet, the card says "Almost ready…". It never starts,
+// ends or changes a sign-in.
+describe('hana_signinNudge (quiet sign-in piece 1, D1009)', () => {
+  async function held(o: { fresh?: boolean } = {}) {
+    const b = browser(o);
+    const hold = holdLogin(b);
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await hold.seen;
+    expect((await notice(t, run, 2)).t).toBe('leave');
+    return { b, t, run, pending, hold };
+  }
+  const nudge = async (t: Tab) => (await t.request('hana_signinNudge')).result;
+
+  it('no sign-in running: {loading: false}, nothing drawn, nothing opened', async () => {
+    const t = await tab(browser());
+    expect(await nudge(t)).toEqual({ loading: false });
+    expect(t.launcher.label).toBeNull();
+    expect(t.opened).toHaveLength(0);
+    expect(uiLabels(t)).toEqual([]);
+  });
+
+  it('the sign-in window is still in use (before the chain step): {loading: false}, no card; the sign-in is untouched', async () => {
+    const b = browser();
+    const t = await tab(b);
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    expect(await nudge(t)).toEqual({ loading: false });
+    expect(t.launcher.label).toBeNull();
+    // The same sign-in goes on to its end.
+    const token = await g.token(tokenClaims(run.params, {}, t.browser.timers.now));
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, accessToken: 'ya29.test' } as never);
+    expect((await pending).error).toBeUndefined();
+  });
+
+  it('the wallet is loading (the window left): {loading: true}; the card and the page are told “Almost ready…”, no click action; the SAME sign-in finishes', async () => {
+    const { t, run, pending, hold } = await held();
+    signal(t, run, 'left');
+    await waitLauncher(t, CARD_TEXT.loading);
+    expect(await nudge(t)).toEqual({ loading: true });
+    expect(t.launcher.label).toBe(CARD_TEXT.almostReady);
+    expect(t.launcher.card).toEqual({ state: 'almost-ready', heading: CARD_TEXT.almostReady });
+    expect(t.launcher.clickable).toBe(false);
+    expect(uiLabels(t).at(-1)).toBe(CARD_TEXT.almostReady);
+    // Asked again: the same answer, and the page is told nothing twice.
+    const told = uiLabels(t).length;
+    expect(await nudge(t)).toEqual({ loading: true });
+    expect(uiLabels(t)).toHaveLength(told);
+    // Nothing was opened, replaced or cancelled: the first hana_login is answered with the wallet.
+    expect(t.opened).toHaveLength(0);
+    hold.release();
+    const reply = await pending;
+    expect(reply.error).toBeUndefined();
+    expect(stages(t).filter((x) => x === 'done')).toHaveLength(1);
+    expect(t.launcher.history).not.toContain(CARD_TEXT.failed);
+  });
+
+  it('a first sign-in is told the same words', async () => {
+    const { t, run, pending, hold } = await held({ fresh: true });
+    signal(t, run, 'left');
+    await waitLauncher(t, CARD_TEXT.loading);
+    expect(await nudge(t)).toEqual({ loading: true });
+    expect(t.launcher.card).toEqual({ state: 'almost-ready', heading: CARD_TEXT.almostReady });
+    hold.release();
+    expect((await pending).error).toBeUndefined();
+  });
+
+  it('the vault let the window go but the window has not said it left: {loading: true} already (a repeat click must not replace it), no card yet', async () => {
+    const { t, run, pending, hold } = await held();
+    expect(await nudge(t)).toEqual({ loading: true });
+    expect(t.launcher.label).toBeNull();
+    // The window then leaves: the loading card as usual (a nudge before it is not remembered).
+    signal(t, run, 'left');
+    await waitLauncher(t, CARD_TEXT.loading);
+    hold.release();
+    expect((await pending).error).toBeUndefined();
+  });
+
+  it('the slow words are not replaced by a nudge', async () => {
+    const { t, run, pending, hold } = await held();
+    signal(t, run, 'left');
+    await waitLauncher(t, CARD_TEXT.loading);
+    t.browser.timers.advance(CARD_SLOW_MS);
+    await waitLauncher(t, CARD_TEXT.slow);
+    expect(await nudge(t)).toEqual({ loading: true });
+    expect(t.launcher.label).toBe(CARD_TEXT.slow);
+    hold.release();
+    expect((await pending).error).toBeUndefined();
+  });
+
+  it('once the sign-in ended (succeeded, failed or cancelled): {loading: false}, and the card is as that end left it', async () => {
+    const ok = await held();
+    signal(ok.t, ok.run, 'left');
+    await waitLauncher(ok.t, CARD_TEXT.loading);
+    ok.hold.release();
+    expect((await ok.pending).error).toBeUndefined();
+    expect(await nudge(ok.t)).toEqual({ loading: false });
+    expect(ok.t.launcher.history).not.toContain(CARD_TEXT.almostReady);
+
+    const bad = await held();
+    signal(bad.t, bad.run, 'left');
+    await waitLauncher(bad.t, CARD_TEXT.loading);
+    bad.hold.release(apiError(500, 'internal'));
+    expect((await bad.pending).error).toBeDefined();
+    await waitLauncher(bad.t, CARD_TEXT.failedLabel);
+    expect(await nudge(bad.t)).toEqual({ loading: false });
+    expect(bad.t.launcher.label).toBe(CARD_TEXT.failedLabel);
+
+    // Cancelled by the app while /v1/login is still in flight: the sign-in is over for the vault at once.
+    const off = await held();
+    signal(off.t, off.run, 'left');
+    await waitLauncher(off.t, CARD_TEXT.loading);
+    await off.t.request('hana_cancelLogin');
+    expect(await nudge(off.t)).toEqual({ loading: false });
+    off.hold.release();
+    expect((await off.pending).error).toMatchObject({ code: 'login_cancelled' });
+    expect(off.t.launcher.history).not.toContain(CARD_TEXT.almostReady);
+  });
+
+  it('the label the page is told stays fixed words, never an address', async () => {
+    const { t, run, pending, hold } = await held();
+    signal(t, run, 'left');
+    await waitLauncher(t, CARD_TEXT.loading);
+    await nudge(t);
+    hold.release();
+    const reply = await pending;
+    const allowed = new Set<string>([CARD_TEXT.loading, CARD_TEXT.almostReady, CARD_TEXT.ready, '']);
+    for (const l of uiLabels(t)) expect(allowed.has(l)).toBe(true);
+    const a = (reply.result as { addresses: Record<string, string> }).addresses;
+    for (const l of uiLabels(t)) for (const v of Object.values(a)) expect(l).not.toContain(v.slice(0, 6));
+  });
+});
+
 // The review's orders, each forced without holding POST /v1/login: the order comes from the banners read (the only
 // `get_account` a returning wallet's sign-in makes before its key), the API answering at once (or once a notice is in
 // its slot), and the window's own signals.

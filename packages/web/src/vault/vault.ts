@@ -2286,6 +2286,8 @@ export class Vault {
       case 'hana_cancelLogin':
         this.pending?.abort(this.pending.popupBlocked ? new VaultError('popup_blocked', 'The sign-in window was blocked') : new VaultError('login_cancelled', 'The sign-in was cancelled'));
         return null;
+      case 'hana_signinNudge':
+        return this.signinNudge();
       case 'hana_logout':
         await this.logout();
         return null;
@@ -2638,6 +2640,19 @@ export class Vault {
       intent?.remove();
       if (this.pendingLink === task) this.pendingLink = null;
     }
+  }
+
+  /**
+   * Quiet sign-in piece 1 (D1009): the page asked to sign in again while a sign-in may be running (the SDK joins it
+   * instead of replacing it). Answers whether this vault's sign-in is past its window; a card showing the loading wallet
+   * says "Almost ready…". Never starts, ends or changes a sign-in, and says nothing the page isn't told already (the
+   * card's label is fixed words).
+   */
+  private signinNudge(): PortResultMap['hana_signinNudge'] {
+    const card = this.pending ? this.signinCards.get(this.pending) : undefined;
+    if (!card || this.pending?.aborted || !card.pastWindow) return { loading: false };
+    card.nudge();
+    return { loading: true };
   }
 
   /** Opens `/login?from=vault` inside a launcher click and hands the window to the pending login. */

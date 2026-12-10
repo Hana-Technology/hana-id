@@ -1,8 +1,7 @@
 # Quiet sign-in spec (design of 2026-12-10; decided by the Tech Lead the same day, D1009; built piece by piece)
 
-Last verified: 2026-12-10 (branch `feat/quiet-signin-design`, docs only, not merged, not deployed: the design as
-written, against the code of `next` @ `80081048`; the Tech Lead's eight decisions and the wording, section 12; five
-changes after the independent review of PR 308, marked "review"; no product code changed, no window or card run).
+Last verified: 2026-12-10 (branch `feat/quiet-signin-join`, not merged, not deployed: "Piece 1 as built" added;
+the design itself, the Tech Lead's eight decisions and the five review changes are as merged with PR 308).
 
 Status: a spec. Sections 1 and 2 are a snapshot of `next` @ `80081048` (2026-12-10), read from the code. Section 3 on
 is the design: the Tech Lead decided the direction and the build order, and on the same day the wording and all
@@ -496,3 +495,55 @@ All eight questions were decided as the design recommended, with the wording tab
 - Whether any deployed environment already holds D997 warning entries or D992 saved copies (section 7 assumes yes).
 - `linkAccount()`, `requestEmailSharing()` and key export during the load: unchanged, not studied.
 - The sample partner repo's tests were read, not run.
+
+## Piece 1 as built: a repeat sign-in call joins
+
+Branch `feat/quiet-signin-join` (2026-12-10; not merged, not deployed; no SDK version bump). Section 3 is built as
+written, with rule 5's wait for the vault's answer. Where things are:
+
+- **SDK** (`packages/web/src/client/client.ts` `login()` and `#startLogin()`, `client/login.ts` `LoginAttempt`):
+  `asksOther` (rule 1), `waitingOnBlockedWindow` (rule 2), `loading` and `sawChain()` (rule 3), `windowOpen` and
+  `focusWindow()` (rule 4); rule 5 races the nudge's answer against the running sign-in's end. A joined call gets
+  the first call's own promise. `eth_requestAccounts` and Stellar `getAddress()` needed no change: they call
+  `login()`.
+- **Protocol** (`packages/core/src/protocol.ts`): port method `hana_signinNudge`, no params, answered
+  `{ loading: boolean }`.
+- **Vault** (`vault.ts` `signinNudge`, `signin-card.ts` `pastWindow`, `nudge()`, `CARD_TEXT.almostReady`).
+- **Demo** (`apps/demo/src/page.ts`): both sign-in buttons stay enabled during a sign-in; a joined click adds no
+  second row to the timings table.
+
+Decided while building, each inside the spec's wording or noted as differing:
+
+1. **Rule 2 holds only until a window connects.** "Waiting on a blocked window" is: the SDK's window was blocked
+   and no `popup_connected` has come. If the person then opens the window from the card and the sign-in reaches
+   `chain`, a repeat call joins it (rule 3). Before `chain`, with the vault-opened window in use, the SDK has no
+   handle to look at, so rule 5 asks the vault, which says "not past the window", and the call replaces: today's
+   behaviour for that case.
+2. **`chain` counts only after the attempt's own `popup_connected`.** A replaced sign-in's `chain` can reach the page
+   after the new `hana_login` was sent; the new attempt's `popup_connected` always comes later, so the late `chain`
+   is never taken for the new attempt's.
+3. **The nudge is sent on every joining call while loading**, not once per sign-in; the card changes once and the
+   page is told once.
+4. **On today's card** (before piece 3), "Almost ready…" replaces "Loading your wallet…" and "Creating your
+   wallet…", in the frame and in the label, and any address lines stay under it. The slow words still replace it
+   at 20 s. A nudge is not remembered: one that arrives before the window has left draws nothing later.
+5. **The vault says `loading: true` from the moment it lets the window go** (it wrote `leave`), before the window
+   says it left: that is exactly rule 5's case, the window closed itself and `chain` has not reached the page.
+6. **Two repeat calls both told "not past the window" make one replacement**; the second is judged again against
+   the replacement and joins it.
+7. **An opted-in page's `unconfirmedAddresses`** (D982) are kept by a joining call (it is the same sign-in) and
+   ended, as before, by a replacing one.
+8. **Differs from section 9:** `integration.md` describes SDK 0.6.0 as a draft that is not yet published, so the
+   join is listed in that draft's release notes rather than "merged, held for 0.7.0". The packages' version is
+   unchanged (0.6.0). Whether the quiet card's switch stays at 0.7.0 is for the Tech Lead when piece 3 is built.
+
+Tests: `packages/web/test/client/login.test.ts` "a repeat login() joins the running sign-in" (every rule, sticky
+loading with `chain`, `key_pending`, `chain`, the late `chain`, each of rule 5's answers and races, the adapters);
+`test/client/unconfirmed.test.ts`; `test/vault/window-leaves.test.ts` "hana_signinNudge" (the real vault: no
+sign-in, window in use, let go, left, slow, ended, cancelled, the labels); `test/vault/signin-card.test.ts` "the
+page asked again"; `packages/core/test/protocol.test.ts`; `apps/demo/test/page.test.ts`. Two mutation checks were
+run by hand (counting `chain` before `popup_connected`; joining whatever the vault answers in rule 5): each fails
+tests.
+
+Not done in this piece: no end-to-end (browser) test was added or run; whether a browser lets the page focus the
+sign-in window from a later click on iOS Safari and Android Chrome is still untried (section 13).

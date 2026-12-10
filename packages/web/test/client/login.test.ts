@@ -356,13 +356,13 @@ describe('cancel and supersede', () => {
     expect(s.vault.seen('hana_cancelLogin')).toHaveLength(1);
   });
 
-  it('a second login() supersedes the first: the first rejects login_cancelled, the second completes', async () => {
+  it('a login() that replaces the first (another method): the first rejects login_cancelled, the second completes', async () => {
     s = setup();
     await s.vault.connect();
     s.vault.handle('hana_login', () => 'manual');
     const first = s.client.login();
     await flush();
-    const second = s.client.login();
+    const second = s.client.login({ method: 'email' });
     expect((await rejection(first)).code).toBe('login_cancelled');
     expect(s.popups[0]?.close).toHaveBeenCalled();
     expect(s.open).toHaveBeenCalledTimes(2);
@@ -378,11 +378,11 @@ describe('cancel and supersede', () => {
     expect(s.client.status).toBe('logged_in');
   });
 
-  it('a login superseded before the handshake never sends its hana_login', async () => {
+  it('a login replaced before the handshake never sends its hana_login', async () => {
     s = setup();
     s.vault.handle('hana_login', () => 'manual');
     const first = s.client.login();
-    const second = s.client.login();
+    const second = s.client.login({ method: 'google' });
     expect((await rejection(first)).code).toBe('login_cancelled');
     await s.vault.connect();
     expect(s.vault.seen('hana_login')).toHaveLength(1);
@@ -449,5 +449,426 @@ describe('a logout answered late', () => {
     expect(s.client.status).toBe('logged_out');
     expect(s.client.addresses).toBeNull();
     expect(seen).toEqual([null]);
+  });
+});
+
+// Quiet sign-in piece 1 (D1009, docs/quiet-signin-spec.md section 3): a repeat login() while a sign-in runs joins it.
+// The rule, in order: (1) another method or email hint replaces; (2) an attempt still waiting on a blocked window is
+// replaced; (3) loading (`chain` seen at least once) joins and nudges the vault; (4) its window open joins and is
+// brought to the front; (5) its window closed and no `chain`: the vault is asked, and only its "past the window"
+// joins.
+// Never retried (D985): each test is about calls that overlap; one that passes on a second try has lost the race once.
+describe('a repeat login() joins the running sign-in (quiet sign-in piece 1, D1009)', { retry: 0 }, () => {
+  const OTHER = { ...LOGIN_RESULT, addresses: { stellar: STELLAR_2, evm: EVM_2 } };
+
+  /** A sign-in sent to the vault (unanswered), its window connected. */
+  async function running(o: Parameters<typeof setup>[0] = {}, options?: Parameters<Setup['client']['login']>[0]) {
+    s = setup(o);
+    await s.vault.connect();
+    s.vault.handle('hana_login', () => 'manual');
+    s.vault.handle('hana_cancelLogin', () => ({ result: null }));
+    const first = s.client.login(options);
+    first.catch(() => {});
+    await flush();
+    s.vault.emit('loginProgress', { stage: 'popup_connected' });
+    await flush();
+    // In an object: an async function that returned the promise itself would wait for it.
+    return { p: first };
+  }
+  /** The window closed itself and the wallet is loading. */
+  async function loading() {
+    const r = await running();
+    s.vault.emit('loginProgress', { stage: 'chain' });
+    await flush();
+    s.popups[0]!.closed = true;
+    return r;
+  }
+
+  describe('rule 4: the sign-in window is open', () => {
+    it('joins: no second window, no second hana_login, no nudge; the window is brought to the front; both calls get the same addresses', async () => {
+      const first = (await running()).p;
+      const focus = vi.spyOn(s.popups[0]!, 'focus');
+      const statuses: string[] = [];
+      s.client.on('statusChanged', (st) => statuses.push(st));
+      const second = s.client.login();
+      expect(second).toBe(first);
+      expect(focus).toHaveBeenCalledTimes(1);
+      expect(s.open).toHaveBeenCalledTimes(1);
+      await flush();
+      expect(s.vault.seen('hana_login')).toHaveLength(1);
+      expect(s.vault.seen('hana_signinNudge')).toHaveLength(0);
+      expect(s.vault.seen('hana_cancelLogin')).toHaveLength(0);
+      expect(s.popups[0]!.close).not.toHaveBeenCalled();
+      expect(statuses).toEqual([]);
+      s.vault.reply(s.vault.last('hana_login').id, LOGIN_RESULT);
+      await expect(first).resolves.toEqual({ stellar: STELLAR, evm: EVM });
+      await expect(second).resolves.toEqual({ stellar: STELLAR, evm: EVM });
+      expect(s.client.status).toBe('logged_in');
+    });
+
+    it('joins before the handshake and before popup_connected too (the window is opening)', async () => {
+      s = setup();
+      s.vault.handle('hana_login', () => 'manual');
+      const first = s.client.login();
+      const second = s.client.login();
+      expect(second).toBe(first);
+      expect(s.open).toHaveBeenCalledTimes(1);
+      await s.vault.connect();
+      expect(s.vault.seen('hana_login')).toHaveLength(1);
+      const third = s.client.login();
+      expect(third).toBe(first);
+      expect(s.open).toHaveBeenCalledTimes(1);
+      s.vault.reply(s.vault.last('hana_login').id, LOGIN_RESULT);
+      await expect(third).resolves.toEqual({ stellar: STELLAR, evm: EVM });
+    });
+
+    it('a focus() that throws (a severed handle) still joins', async () => {
+      const first = (await running()).p;
+      vi.spyOn(s.popups[0]!, 'focus').mockImplementation(() => {
+        throw new Error('cross-origin');
+      });
+      expect(s.client.login()).toBe(first);
+      expect(s.open).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('rule 3: the wallet is loading (`chain` seen)', () => {
+    it('joins at once and nudges the vault once per call; one window, one hana_login; the same addresses', async () => {
+      const first = (await loading()).p;
+      s.vault.handle('hana_signinNudge', () => ({ result: { loading: true } }));
+      const second = s.client.login();
+      expect(second).toBe(first);
+      expect(s.open).toHaveBeenCalledTimes(1);
+      await flush();
+      expect(s.vault.seen('hana_signinNudge')).toHaveLength(1);
+      expect(s.vault.last('hana_signinNudge').raw).toEqual({ v: 1, id: s.vault.last('hana_signinNudge').id, method: 'hana_signinNudge' });
+      expect(s.vault.seen('hana_login')).toHaveLength(1);
+      expect(s.vault.seen('hana_cancelLogin')).toHaveLength(0);
+      expect(s.client.status).toBe('logging_in');
+      s.vault.reply(s.vault.last('hana_login').id, LOGIN_RESULT);
+      await expect(second).resolves.toEqual({ stellar: STELLAR, evm: EVM });
+      expect(s.vault.invalid).toEqual([]);
+    });
+
+    it('joins whatever the vault answers to the nudge: {loading: false}, an error (an older vault: 4200), or nothing at all', async () => {
+      for (const answer of ['false', 'error', 'silent'] as const) {
+        const first = (await loading()).p;
+        if (answer === 'false') s.vault.handle('hana_signinNudge', () => ({ result: { loading: false } }));
+        if (answer === 'error') s.vault.handle('hana_signinNudge', () => ({ error: { code: 4200, message: 'Unsupported method' } }));
+        if (answer === 'silent') s.vault.handle('hana_signinNudge', () => 'manual');
+        const second = s.client.login();
+        expect(second).toBe(first);
+        await flush();
+        expect(s.open).toHaveBeenCalledTimes(1);
+        expect(s.vault.seen('hana_login')).toHaveLength(1);
+        s.vault.reply(s.vault.last('hana_login').id, LOGIN_RESULT);
+        await expect(second).resolves.toEqual({ stellar: STELLAR, evm: EVM });
+        s.client.destroy();
+        document.body.replaceChildren();
+      }
+    });
+
+    it('loading is sticky: `chain`, `key_pending`, `chain` (and `chain`, `key_pending` alone) still join without asking first', async () => {
+      for (const after of [['key_pending'], ['key_pending', 'chain'], ['wallet_found', 'key_pending']] as const) {
+        const first = (await running()).p;
+        s.vault.emit('loginProgress', { stage: 'chain' });
+        for (const stage of after) s.vault.emit('loginProgress', { stage });
+        await flush();
+        s.popups[0]!.closed = true;
+        // Never answered: a call that waited for the answer (rule 5) could not be the first promise.
+        s.vault.handle('hana_signinNudge', () => 'manual');
+        const second = s.client.login();
+        expect(second).toBe(first);
+        await flush();
+        expect(s.open).toHaveBeenCalledTimes(1);
+        expect(s.vault.seen('hana_login')).toHaveLength(1);
+        s.client.destroy();
+        document.body.replaceChildren();
+      }
+    });
+
+    it('the sign-in fails: every joined call rejects with the first’s error', async () => {
+      const first = (await loading()).p;
+      const second = s.client.login();
+      const third = s.client.login();
+      await flush();
+      s.vault.replyError(s.vault.last('hana_login').id, 'wallet_check_failed', 'Sign-in stopped');
+      const [e1, e2, e3] = await Promise.all([rejection(first), rejection(second), rejection(third)]);
+      expect(e1.code).toBe('wallet_check_failed');
+      expect(e2).toBe(e1);
+      expect(e3).toBe(e1);
+      expect(s.client.status).toBe('logged_out');
+    });
+
+    it('cancelLogin() still cancels: every joined call rejects login_cancelled and the vault is told once', async () => {
+      const first = (await loading()).p;
+      const second = s.client.login();
+      s.client.cancelLogin();
+      expect((await rejection(first)).code).toBe('login_cancelled');
+      expect((await rejection(second)).code).toBe('login_cancelled');
+      await flush();
+      expect(s.vault.seen('hana_cancelLogin')).toHaveLength(1);
+      expect(s.client.status).toBe('logged_out');
+    });
+
+    it('after it ended, the next login() is a new sign-in (its own window, its own hana_login)', async () => {
+      const first = (await loading()).p;
+      s.vault.replyError(s.vault.last('hana_login').id, 'api_unavailable');
+      await rejection(first);
+      const next = s.client.login();
+      next.catch(() => {});
+      expect(next).not.toBe(first);
+      expect(s.open).toHaveBeenCalledTimes(2);
+      await flush();
+      expect(s.vault.seen('hana_login')).toHaveLength(2);
+    });
+
+    it('a replaced sign-in’s late `chain` (before this attempt’s own popup_connected) does not make this attempt loading', async () => {
+      await running();
+      // Replaced by another method; the vault's `chain` for the OLD sign-in arrives after the new hana_login was sent.
+      const second = s.client.login({ method: 'email' });
+      second.catch(() => {});
+      await flush();
+      s.vault.emit('loginProgress', { stage: 'chain' });
+      await flush();
+      s.vault.emit('loginProgress', { stage: 'popup_connected' });
+      await flush();
+      s.popups[1]!.closed = true;
+      s.vault.handle('hana_signinNudge', () => 'manual');
+      const third = s.client.login();
+      third.catch(() => {});
+      // Not joined at once: the vault is asked first (rule 5).
+      expect(third).not.toBe(second);
+      await flush();
+      expect(s.vault.seen('hana_signinNudge')).toHaveLength(1);
+      expect(s.open).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('rule 1: another method or email hint replaces', () => {
+    it.each([
+      ['no method, then email', undefined, { method: 'email' }],
+      ['google, then email', { method: 'google' }, { method: 'email' }],
+      ['email, then google', { method: 'email' }, { method: 'google' }],
+      ['email, then email with a hint', { method: 'email' }, { method: 'email', emailHint: 'ada@example.com' }],
+      ['email with a hint, then another hint', { method: 'email', emailHint: 'ada@example.com' }, { method: 'email', emailHint: 'bob@example.com' }],
+      ['no method, then a hint alone', undefined, { emailHint: 'ada@example.com' }],
+    ] as const)('%s: the first rejects login_cancelled; a new window and a new hana_login, even while loading', async (_name, a, b) => {
+      const first = (await running({}, a)).p;
+      s.vault.emit('loginProgress', { stage: 'chain' });
+      await flush();
+      const second = s.client.login(b);
+      second.catch(() => {});
+      expect((await rejection(first)).message).toBe('A newer sign-in replaced this one');
+      expect(s.open).toHaveBeenCalledTimes(2);
+      await flush();
+      expect(s.vault.seen('hana_login')).toHaveLength(2);
+      expect(s.vault.last('hana_login').params).toEqual(b);
+      expect(s.vault.seen('hana_signinNudge')).toHaveLength(0);
+    });
+
+    it.each([
+      ['the same method', { method: 'google' }, { method: 'google' }],
+      ['the same method and hint', { method: 'email', emailHint: 'ada@example.com' }, { method: 'email', emailHint: 'ada@example.com' }],
+      ['no options after a method', { method: 'email' }, undefined],
+      ['no options after no options', undefined, undefined],
+    ] as const)('%s joins', async (_name, a, b) => {
+      const first = (await running({}, a)).p;
+      expect(s.client.login(b)).toBe(first);
+      expect(s.open).toHaveBeenCalledTimes(1);
+    });
+
+    it('bad options are refused before anything is joined or replaced', async () => {
+      const first = (await running()).p;
+      expect((await rejection(s.client.login({ method: 'apple' } as never))).code).toBe(-32602);
+      expect(s.open).toHaveBeenCalledTimes(1);
+      expect(s.client.login()).toBe(first);
+    });
+  });
+
+  describe('rule 2: the running attempt waits on a blocked window', () => {
+    function activation(isActive: boolean | undefined): void {
+      Object.defineProperty(window.navigator, 'userActivation', { configurable: true, value: isActive === undefined ? undefined : { isActive } });
+    }
+    afterEach(() => activation(undefined));
+
+    it('a repeat login() in a click replaces it and opens the window the first could not', async () => {
+      activation(false);
+      s = setup();
+      await s.vault.connect();
+      s.vault.handle('hana_login', () => 'manual');
+      const first = s.client.login();
+      await flush();
+      expect(s.open).not.toHaveBeenCalled();
+      expect(s.vault.last('hana_login').params).toEqual({ popupBlocked: true });
+      activation(true);
+      const second = s.client.login();
+      second.catch(() => {});
+      expect(second).not.toBe(first);
+      expect(s.open).toHaveBeenCalledTimes(1);
+      expect((await rejection(first)).code).toBe('login_cancelled');
+      await flush();
+      expect(s.vault.seen('hana_login')).toHaveLength(2);
+      expect(s.vault.last('hana_login').params).toBeUndefined();
+      expect(s.vault.seen('hana_signinNudge')).toHaveLength(0);
+    });
+
+    it('once that sign-in is loading (its window was opened from the card), a repeat login() joins it', async () => {
+      activation(false);
+      s = setup();
+      await s.vault.connect();
+      s.vault.handle('hana_login', () => 'manual');
+      const first = s.client.login();
+      first.catch(() => {});
+      await flush();
+      s.vault.emit('loginProgress', { stage: 'popup_connected' });
+      s.vault.emit('loginProgress', { stage: 'chain' });
+      await flush();
+      activation(true);
+      expect(s.client.login()).toBe(first);
+      expect(s.open).not.toHaveBeenCalled();
+      await flush();
+      expect(s.vault.seen('hana_login')).toHaveLength(1);
+      expect(s.vault.seen('hana_signinNudge')).toHaveLength(1);
+    });
+  });
+
+  describe('rule 5: the window is closed and no `chain` was seen: the vault is asked before anything is replaced', () => {
+    async function closedNoChain() {
+      const r = await running();
+      s.popups[0]!.closed = true;
+      return r;
+    }
+
+    it('the vault says it is past the window: joined; no second window, no second hana_login', async () => {
+      const first = (await closedNoChain()).p;
+      s.vault.handle('hana_signinNudge', () => ({ result: { loading: true } }));
+      const second = s.client.login();
+      // Nothing is opened or cancelled while the answer is awaited.
+      expect(s.open).toHaveBeenCalledTimes(1);
+      await flush();
+      expect(s.vault.seen('hana_signinNudge')).toHaveLength(1);
+      expect(s.open).toHaveBeenCalledTimes(1);
+      expect(s.vault.seen('hana_login')).toHaveLength(1);
+      expect(s.vault.seen('hana_cancelLogin')).toHaveLength(0);
+      // The `chain` step then reaches the page; the wallet arrives.
+      s.vault.emit('loginProgress', { stage: 'chain' });
+      s.vault.reply(s.vault.last('hana_login').id, LOGIN_RESULT);
+      await expect(first).resolves.toEqual({ stellar: STELLAR, evm: EVM });
+      await expect(second).resolves.toEqual({ stellar: STELLAR, evm: EVM });
+    });
+
+    it('the vault says it is not (the user closed the window): replaced, as before; the first rejects login_cancelled', async () => {
+      const first = (await closedNoChain()).p;
+      s.vault.handle('hana_signinNudge', () => ({ result: { loading: false } }));
+      const second = s.client.login();
+      await flush();
+      expect((await rejection(first)).message).toBe('A newer sign-in replaced this one');
+      expect(s.open).toHaveBeenCalledTimes(2);
+      await flush();
+      expect(s.vault.seen('hana_login')).toHaveLength(2);
+      s.vault.reply(s.vault.last('hana_login').id, OTHER);
+      await expect(second).resolves.toEqual({ stellar: STELLAR_2, evm: EVM_2 });
+    });
+
+    it('the nudge is refused (an older vault answers 4200): replaced', async () => {
+      const first = (await closedNoChain()).p;
+      s.vault.handle('hana_signinNudge', () => ({ error: { code: 4200, message: 'Unsupported method' } }));
+      const second = s.client.login();
+      second.catch(() => {});
+      await flush();
+      expect((await rejection(first)).code).toBe('login_cancelled');
+      expect(s.open).toHaveBeenCalledTimes(2);
+    });
+
+    it('the running sign-in ends first (the vault’s cancel for the closed window arrives before its answer): a new sign-in starts', async () => {
+      const first = (await closedNoChain()).p;
+      s.vault.handle('hana_signinNudge', () => 'manual');
+      const second = s.client.login();
+      await flush();
+      expect(s.open).toHaveBeenCalledTimes(1);
+      s.vault.replyError(s.vault.last('hana_login').id, 'login_cancelled', 'The sign-in window was closed', { reason: 'popup_closed' });
+      expect((await rejection(first)).data).toEqual({ reason: 'popup_closed' });
+      await flush();
+      expect(s.open).toHaveBeenCalledTimes(2);
+      expect(s.vault.seen('hana_login')).toHaveLength(2);
+      s.vault.reply(s.vault.last('hana_login').id, OTHER);
+      await expect(second).resolves.toEqual({ stellar: STELLAR_2, evm: EVM_2 });
+      // The late answer to the nudge changes nothing.
+      s.vault.reply(s.vault.last('hana_signinNudge').id, { loading: true });
+      await flush();
+      expect(s.open).toHaveBeenCalledTimes(2);
+    });
+
+    it('the running sign-in succeeds first: the repeat call gets its addresses and opens nothing', async () => {
+      const first = (await closedNoChain()).p;
+      s.vault.handle('hana_signinNudge', () => 'manual');
+      const second = s.client.login();
+      await flush();
+      s.vault.reply(s.vault.last('hana_login').id, LOGIN_RESULT);
+      await expect(first).resolves.toEqual({ stellar: STELLAR, evm: EVM });
+      await expect(second).resolves.toEqual({ stellar: STELLAR, evm: EVM });
+      expect(s.open).toHaveBeenCalledTimes(1);
+    });
+
+    it('two repeat calls, both answered "not past the window": ONE replacement; the second joins it', async () => {
+      const first = (await closedNoChain()).p;
+      s.vault.handle('hana_signinNudge', () => ({ result: { loading: false } }));
+      const second = s.client.login();
+      const third = s.client.login();
+      await flush();
+      expect((await rejection(first)).code).toBe('login_cancelled');
+      await flush();
+      expect(s.open).toHaveBeenCalledTimes(2);
+      expect(s.vault.seen('hana_login')).toHaveLength(2);
+      s.vault.reply(s.vault.last('hana_login').id, OTHER);
+      await expect(second).resolves.toEqual({ stellar: STELLAR_2, evm: EVM_2 });
+      await expect(third).resolves.toEqual({ stellar: STELLAR_2, evm: EVM_2 });
+    });
+
+    it('the client is destroyed while the vault is asked: the repeat call rejects 4900 and opens nothing', async () => {
+      await closedNoChain();
+      s.vault.handle('hana_signinNudge', () => 'manual');
+      const second = s.client.login();
+      await flush();
+      s.client.destroy();
+      expect((await rejection(second)).code).toBe(4900);
+      expect(s.open).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('the adapters go through the same login()', () => {
+    const EVM_CONFIG = { config: { evm: { chains: [{ id: 84532, rpcUrl: 'https://rpc.example' }], defaultChainId: 84532 } } };
+
+    it('eth_requestAccounts and hana.stellar.getAddress() during a sign-in join it: one window, one hana_login, each its own shape', async () => {
+      const first = (await running(EVM_CONFIG)).p;
+      const accounts = s.client.ethereum.request({ method: 'eth_requestAccounts' });
+      const address = s.client.stellar.getAddress();
+      const again = s.client.ethereum.request({ method: 'eth_requestAccounts' });
+      await flush();
+      expect(s.open).toHaveBeenCalledTimes(1);
+      expect(s.vault.seen('hana_login')).toHaveLength(1);
+      s.vault.reply(s.vault.last('hana_login').id, LOGIN_RESULT);
+      await expect(first).resolves.toEqual({ stellar: STELLAR, evm: EVM });
+      await expect(accounts).resolves.toEqual([EVM]);
+      await expect(again).resolves.toEqual([EVM]);
+      await expect(address).resolves.toEqual({ address: STELLAR });
+    });
+
+    it('while the wallet loads: they join and nudge; a failure reaches each in its own error shape', async () => {
+      const again = (await running(EVM_CONFIG)).p;
+      s.vault.emit('loginProgress', { stage: 'chain' });
+      await flush();
+      s.popups[0]!.closed = true;
+      const accounts = s.client.ethereum.request({ method: 'eth_requestAccounts' });
+      const address = s.client.stellar.getAddress();
+      await flush();
+      expect(s.open).toHaveBeenCalledTimes(1);
+      expect(s.vault.seen('hana_signinNudge')).toHaveLength(2);
+      s.vault.replyError(s.vault.last('hana_login').id, 'api_unavailable');
+      expect((await rejection(again)).code).toBe('api_unavailable');
+      await expect(accounts).rejects.toMatchObject({ data: { code: 'api_unavailable' } });
+      await expect(address).rejects.toMatchObject({ code: 'api_unavailable' });
+    });
   });
 });

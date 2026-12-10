@@ -823,6 +823,12 @@ describe('the fresh sign-in page', () => {
     expect([odd, long, 7 * 24 * H - 10 * 60_000].map((ms) => sessionSpan(ms, { exact: true }))).toEqual(['23 h 59 min 24 s', '4 d 4 h 19 min 48 s', '6 d 23 h 50 min']);
     // Rounding up to a whole day or hour reads in that unit.
     expect([24 * H - 20_000, 2 * H - 10_000].map((ms) => sessionSpan(ms))).toEqual(['about 1 d', 'about 2 h']);
+    // A value that is whole minutes only to the nearest second (59 min 59.6 s, 1.00001 h, 59.6 s): in minutes too,
+    // never "3600 s" or "60 s"; under a minute to the nearest second stays in seconds.
+    const nearly = [3_599_600, 3_600_036, 59_600, 59_400];
+    expect(nearly.map((ms) => duration(ms))).toEqual(['about 1 h', 'about 1 h', 'about 1 min', '59 s']);
+    expect(nearly.map((ms) => duration(ms, { exact: true }))).toEqual(['1 h', '1 h', '1 min', '59 s']);
+    expect(nearly.map((ms) => sessionSpan(ms, { exact: true }))).toEqual(['1 h', '1 h', '1 min', '59 s']);
     // The review of a change says exactly what will be saved.
     routes['/api/me'] = { body: ME };
     routes['/api/actions/act_666666666666'] = {

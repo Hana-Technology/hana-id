@@ -86,15 +86,19 @@ function wholeDuration(ms: number): string {
 }
 
 /**
- * A length of a minute or more that isn't a whole number of minutes (23.99 h typed in the hours field is 86 364 s),
- * as `whole` shows whole minutes: by default rounded to the nearest minute and marked "about" ("about 24 h"); `exact`,
- * the whole minutes below it and the seconds ("23 h 59 min 24 s", to the nearest second), for the review of a change,
- * which says what will be saved. Display only: the value itself is never rounded. Null for anything else.
+ * A length that isn't a whole number of minutes but is a minute or more to the nearest second (23.99 h typed in the
+ * hours field is 86 364 s; 59.6 s is 1 min), as `whole` shows whole minutes: by default rounded to the nearest minute
+ * and marked "about" ("about 23 h 59 min"); `exact`, to the nearest second, the whole minutes and the seconds left
+ * ("23 h 59 min 24 s"; "1 h" when no second is left, as for 1.00001 h), for the review of a change, which says what
+ * will be saved. Display only: the value itself is never rounded. Null for whole minutes, and under a minute to the
+ * nearest second (`wholeDuration`'s seconds: "45 s").
  */
 function oddMinutes(ms: number, exact: boolean, whole: (ms: number) => string): string | null {
+  if (ms % 60_000 === 0) return null;
   const s = Math.round(ms / 1000);
-  if (ms < 60_000 || s % 60 === 0) return null;
-  return exact ? `${whole((s - (s % 60)) * 1000)} ${s % 60} s` : `about ${whole(Math.round(ms / 60_000) * 60_000)}`;
+  if (s < 60) return null;
+  if (!exact) return `about ${whole(Math.round(ms / 60_000) * 60_000)}`;
+  return s % 60 === 0 ? whole(s * 1000) : `${whole((s - (s % 60)) * 1000)} ${s % 60} s`;
 }
 
 /**

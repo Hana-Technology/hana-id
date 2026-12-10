@@ -11,7 +11,7 @@
 //   changes/step-up.ts, the settings-change layout over the policyId and the stored settings_version).
 import { LOGO_KEY_RE, SHARED_WALLET_NO_AUTO_APPROVE, newId, nonceOf, normalisePartnerAppName, settingsChangeDigest } from '@hana-id/console-core';
 import type { Env } from '../env.ts';
-import { IDLE_TTL_MIN_MS, SESSION_TTL_MAX_MS, SESSION_TTL_MIN_MS } from '../vault/settings.ts';
+import { IDLE_TTL_MIN_MS, SESSION_TTL_MIN_MS, sessionTtlMaxMs } from '../vault/settings.ts';
 import { mainnetDemoEnv } from '../mainnet-demo-setting.ts';
 import { expectVersion, planApp, sharedWallet, storedMainnetDemo } from './apps.ts';
 import { type Writer, actorId, closeChanges, commitOnApp, committed, NOT_YET, refuse, runWrite, expectReplay } from './cas.ts';
@@ -60,7 +60,11 @@ export async function updateSettings(db: HotDb, env: Env, w: Writer, i: Settings
   }
   const sessionTtl = i.sessionTtlMs ?? a.session_ttl_ms;
   const idleTtl = i.idleTtlMs ?? a.idle_ttl_ms;
-  if (sessionTtl < SESSION_TTL_MIN_MS || sessionTtl > SESSION_TTL_MAX_MS) refuse('bad_request', `sessionTtlMs must be between ${SESSION_TTL_MIN_MS} and ${SESSION_TTL_MAX_MS}`);
+  // The env's longest session length (D1008: 23 h 50 min, or 7 days less 10 minutes with longer sessions on). Checked
+  // when the length itself changes: an app holding a longer one from while the switch was on (served as the env's
+  // maximum meanwhile, vault/settings.ts) can still change its other settings, and can only set a length in range.
+  const ttlMax = sessionTtlMaxMs(env);
+  if (sessionTtl !== a.session_ttl_ms && (sessionTtl < SESSION_TTL_MIN_MS || sessionTtl > ttlMax)) refuse('bad_request', `sessionTtlMs must be between ${SESSION_TTL_MIN_MS} and ${ttlMax}`);
   if (idleTtl < IDLE_TTL_MIN_MS || idleTtl > sessionTtl) refuse('bad_request', `idleTtlMs must be between ${IDLE_TTL_MIN_MS} and the session TTL (${sessionTtl})`);
   if (sessionTtl !== a.session_ttl_ms) {
     // Every stored or proposed policy must still fit the lowered TTL (maxConsentMs ≤ session_ttl_ms), or the API

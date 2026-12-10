@@ -13,7 +13,7 @@ import { log } from '../log.ts';
 import { ipSubject } from '../ip.ts';
 import { nearRpc } from '../near/rpc.ts';
 import type { Limit } from '../rate-limiter.ts';
-import { SESSION_TOO_LONG_ERROR, sessionTooLong } from '../validate.ts';
+import { SESSION_TOO_LONG_ERROR, maxSessionMs, sessionTooLong } from '../validate.ts';
 import { type SessionView, isSessionView } from '../views.ts';
 import { type Keks, SHARE_KEY_BYTES, kekFor, loadKeks, unwrapShareKey, wrapShareKey } from './kek.ts';
 import { SHARE_PER_MINUTE, VAULT_LIMIT_PERIOD_S, VAULT_PER_IP_MINUTE, fingerprintIpKey, vaultIpKey, vaultShareKey } from './limits.ts';
@@ -22,7 +22,7 @@ import { isTestApp } from '../origins.ts';
 import { beginUsage, finishUsageOnThrow } from '../usage/event.ts';
 import { parentOriginAllowed } from './origins.ts';
 import { revokedShareSessionPk, revokedShareValues } from './revoked-shares.ts';
-import { type SettingsRow, effectiveSettings, getSettingsRow } from './settings.ts';
+import { type SettingsRow, effectiveSettings, getSettingsRow, sessionTtlMaxMs } from './settings.ts';
 import { type ShareRow, type ShareUpdate, advanceShare, capExpiry, getShare, insertShare, markRevoked, revokeAllFrom } from './shares.ts';
 
 export const VAULT_ENDPOINTS = ['/v1/vault/shares', '/v1/vault/unlock', '/v1/vault/touch', '/v1/vault/revoke', '/v1/vault/revoke-all'] as const;
@@ -286,7 +286,8 @@ async function spentSession(env: Env, sessionPk: Uint8Array, scopeId: string): P
       if (session.expires_at_ms <= Date.now()) return { ok: false, status: 404, code: 'unknown_session', error: 'No live session for this key' };
       // A share's row is kept SHARE_TOMBSTONE_MS from its creation, and "one share per session key" holds only
       // while the row exists: so no share for a session that could outlive it (validate.ts sessionTooLong, D1004).
-      if (sessionTooLong(session.expires_at_ms, Date.now())) return { ok: false, status: 403, code: 'session_too_long', error: SESSION_TOO_LONG_ERROR };
+      // The env's figure is never over the tombstone (24 hours, or 7 days with longer sessions on, D1008).
+      if (sessionTooLong(session.expires_at_ms, Date.now(), maxSessionMs(env))) return { ok: false, status: 403, code: 'session_too_long', error: SESSION_TOO_LONG_ERROR };
       if (session.used === session.max_uses) return { ok: true, session };
     }
     if (Date.now() + SESSION_RETRY_INTERVAL_MS > deadline) break;
@@ -309,7 +310,7 @@ async function createShare(env: Env, ctx: Ctx, app: App, parentOrigin: string, b
   try {
     const row = await getSettingsRow(env.DB, app.id);
     if (!row) return reject(ctx, 401, 'unknown_app', 'Unknown publishable key');
-    settings = await effectiveSettings(row, app.id, Date.now());
+    settings = await effectiveSettings(row, app.id, Date.now(), sessionTtlMaxMs(env));
   } catch {
     return reject(ctx, 503, 'config_unavailable', 'App config is unavailable, try again');
   }
@@ -421,7 +422,7 @@ export function unheldKey(): Promise<Uint8Array> {
 
 /**
  * A share action whose share has no row (D996): never made, another app's, or pruned (cron.ts: revoked or past its
- * end, and a day old). If the share was explicitly revoked before its row went, the record of revoked shares
+ * end, and 7 days old, `SHARE_TOMBSTONE_MS`). If the share was explicitly revoked before its row went, the record of revoked shares
  * (revoked-shares.ts, migration 0044) still has its session public key, masked, under a keyed hash of its id: when
  * the request's signature verifies under THAT key, over the same message a live share's action signs, the answer is
  * the one the row would have given, `410 share_revoked`. With no record, no secret to look one up with, or a

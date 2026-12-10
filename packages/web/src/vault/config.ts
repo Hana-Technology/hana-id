@@ -55,8 +55,14 @@ const LOCALHOST_RE = /^http:\/\/localhost(:\d{1,5})?$/u;
 const LOOPBACK_RE = /^https?:\/\/(([a-z0-9-]+\.)*localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])(:\d{1,5})?$/u;
 /** The API serves at most 20 origins per app. */
 export const MAX_ORIGINS = 20;
-/** The contract's `expires_at_ms ≤ block_now + 24 h`, less a 10 min margin (the setting's own cap). */
-export const SESSION_TTL_CAP_MS = 24 * 3_600_000 - 10 * 60_000;
+/**
+ * The longest session length the vault takes from the API, and asks for: the contract's `expires_at_ms ≤ block_now +
+ * 7 days` (layout v6, D999), less a 10 min margin. The API serves an app's length already held to what the env accepts
+ * (23 h 50 min unless the env turned longer sessions on, D1008: apps/api/src/vault/settings.ts `sessionTtlMaxMs`), so
+ * the vault needs no switch of its own: an env without longer sessions never serves more than 23 h 50 min. An
+ * auto-approve consent is capped apart from this, at 23 h 50 min (core's MAX_CONSENT_MS).
+ */
+export const SESSION_TTL_CAP_MS = 7 * 24 * 3_600_000 - 10 * 60_000;
 const SESSION_TTL_MIN_MS = 3_600_000;
 const IDLE_TTL_MIN_MS = 15 * 60_000;
 const APP_ID_RE = /^[A-Za-z0-9_.-]{1,128}$/u;

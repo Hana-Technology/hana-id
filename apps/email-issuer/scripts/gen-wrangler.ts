@@ -77,6 +77,8 @@ export function wranglerConfig(m: Manifest, d1Id: string): Record<string, unknow
       MAIL_FROM: t.from,
       AUTH_ORIGIN: m.authOrigin,
       VAULT_ORIGIN: m.vaultOrigin,
+      // D1008: sessions of up to 7 days, only when the manifest turns them on (the API's var of the same name).
+      ...(m.longSessions?.enabled === true ? { LONG_SESSIONS: 'on' } : {}),
       ...(t.dailySendBudget ? { DAILY_SEND_BUDGET: String(t.dailySendBudget) } : {}),
       // Testnet only (D793): named apps' shares of the budget, and lower per-IP and per-requester windows.
       ...(t.appShares ? { EMAIL_APP_SHARES: JSON.stringify(t.appShares) } : {}),

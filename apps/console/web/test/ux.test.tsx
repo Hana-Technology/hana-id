@@ -308,6 +308,58 @@ describe('no control that can’t work: one line says why', () => {
     expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', idleTtlMs: 120 * 60_000 }, returnTo: { page: 'sessions', appId: 'app_1' } });
   });
 
+  it('D1008: where the API says the env takes sessions of up to 7 days less 10 minutes, the row names that limit, takes 167.83 hours as exactly it, and flags more', async () => {
+    const WEEK = 7 * 24 * H - 10 * 60_000;
+    signedIn({ settings: { ...APP.settings, sessionTtlMaxMs: WEEK } });
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_ssssssssssss', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    at('/orgs/org_a/apps/app_1/sessions');
+    const length = (await screen.findByLabelText(/^Session length/u)) as HTMLInputElement;
+    expect(screen.getByText('How long a user stays signed in. 1 hour to 167.83 hours (7 days less 10 minutes).')).toBeTruthy();
+    expect(length.max).toBe('167.83');
+    // Over 23 h 50 min is fine here; over the env's limit is flagged with the limit's own number.
+    fireEvent.change(length, { target: { value: '48' } });
+    fireEvent.blur(length);
+    expect(length.getAttribute('aria-invalid')).toBeNull();
+    fireEvent.change(length, { target: { value: '168' } });
+    expect(length.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('Enter 1 to 167.83 hours.')).toBeTruthy();
+    fireEvent.change(length, { target: { value: '167.83' } });
+    expect(length.getAttribute('aria-invalid')).toBeNull();
+    const bar = screen.getByRole('region', { name: 'Unsaved changes' });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Review and confirm with Google' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_ssssssssssss'));
+    // Exactly 7 days less 10 minutes, not 167.83 hours' 604,188,000 ms; the idle timeout (2 h, typed by nobody) stays.
+    expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', sessionTtlMs: WEEK }, returnTo: { page: 'sessions', appId: 'app_1' } });
+  });
+
+  it('D1008: an API that names the default limit, or none, keeps the row as it was; a stored length over the limit (the env’s longer sessions turned off again) does not hold other settings back', async () => {
+    const DAY = 23 * H + 50 * 60_000;
+    const WEEK = 7 * 24 * H - 10 * 60_000;
+    signedIn({ settings: { ...APP.settings, sessionTtlMs: WEEK, idleTtlMs: 2 * H, sessionTtlMaxMs: DAY } });
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_ssssssssssss', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    at('/orgs/org_a/apps/app_1/sessions');
+    const length = (await screen.findByLabelText(/^Session length/u)) as HTMLInputElement;
+    const idle = screen.getByLabelText(/^Idle timeout/u);
+    expect(screen.getByText('How long a user stays signed in. 1 hour to 23 hours 50 minutes.')).toBeTruthy();
+    expect(length.value).toBe('167.83');
+    // The stored length, left as shown, is not flagged; another setting saves alone.
+    fireEvent.blur(length);
+    expect(length.getAttribute('aria-invalid')).toBeNull();
+    fireEvent.change(idle, { target: { value: '60' } });
+    const bar = screen.getByRole('region', { name: 'Unsaved changes' });
+    expect(within(bar).getByText('1 unsaved change')).toBeTruthy();
+    // A new length must be inside the limit in force.
+    fireEvent.change(length, { target: { value: '100' } });
+    fireEvent.blur(length);
+    expect(length.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('Enter 1 to 23.83 hours.')).toBeTruthy();
+    fireEvent.change(length, { target: { value: '167.83' } });
+    expect(length.getAttribute('aria-invalid')).toBeNull();
+    fireEvent.click(within(bar).getByRole('button', { name: 'Review and confirm with Google' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_ssssssssssss'));
+    expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', idleTtlMs: 60 * 60_000 }, returnTo: { page: 'sessions', appId: 'app_1' } });
+  });
+
   it('D967: an app on shorter limits goes back to the defaults by typing 23.83 hours and 1430 minutes: both are accepted and saved as 23 h 50 min exactly', async () => {
     const DAY = 23 * H + 50 * 60_000;
     signedIn();

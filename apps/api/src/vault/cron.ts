@@ -2,6 +2,7 @@
 // VAULT_KEK_PREVIOUS, so a KEK rotation completes even for shares nobody unlocks.
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
+import { LONG_MAX_SESSION_MS } from '../validate.ts';
 import { type Keks, loadKeks, unwrapShareKey, wrapShareKey } from './kek.ts';
 import { pruneConsents } from './consent-store.ts';
 import { pruneRevokedShares } from './revoked-shares.ts';
@@ -23,15 +24,20 @@ export interface VaultMaintenance {
 }
 
 /**
- * How long a dead share's row is kept, counted from the share's creation. It must never be shorter than the longest
- * session this API ACCEPTS (`MAX_SESSION_MS`, validate.ts; test/session-expiry-margins.test.ts holds that): a row
- * pruned while its session can still be live would let the session key create a share again (the row is the only
- * "one share per session key" check) and let the identity token's mint take a signed-out device's key. The contract's
- * own cap is 7 days from layout v6 (sessions.rs, D999); the API refuses a session with more than `MAX_SESSION_MS` to
- * run wherever it takes one (`sessionTooLong`), which is what keeps this figure enough. This and that go up together
- * (D1004).
+ * How long a dead share's row is kept, counted from the share's creation: 7 days in every env, which is the longest
+ * session this API accepts anywhere (`LONG_MAX_SESSION_MS`, validate.ts: the figure of an env with longer sessions on,
+ * and the contract's own cap from layout v6, sessions.rs, D999). It must never be shorter than the longest session the
+ * API ACCEPTS (test/session-expiry-margins.test.ts holds that against both figures): a row pruned while its session
+ * can still be live would let the session key create a share again (the row is the only "one share per session key"
+ * check) and let the identity token's mint take a signed-out device's key. The API refuses a session with more than
+ * the env's figure to run wherever it takes one (`sessionTooLong`), which is what keeps this figure enough.
+ *
+ * It does not follow the env's switch (D1008), on purpose: a row is then long enough before the switch is turned on,
+ * and stays long enough for sessions opened while it was on if it is turned off again. Until D1008 it was 24 hours;
+ * a row pruned under that rule belonged to a session the API accepted with at most 24 hours to run, so it was gone
+ * no earlier than its session.
  */
-export const SHARE_TOMBSTONE_MS = 24 * 60 * 60 * 1000;
+export const SHARE_TOMBSTONE_MS = LONG_MAX_SESSION_MS;
 
 /**
  * Deletes shares that are revoked or past their absolute expiry, once they are older than SHARE_TOMBSTONE_MS (D178).

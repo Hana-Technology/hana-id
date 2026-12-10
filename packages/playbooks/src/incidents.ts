@@ -451,7 +451,7 @@ const instantSigninAfterCompromise = (why: string) => ({
   who: 'the Tech Lead' as const,
   detail:
     `Only if instant sign-in has been on in the env (\`instant-signin:status\`). ${why} First switch the env off: every lookup then answers "not known", so nothing is shown early anywhere and the API writes no record. ` +
-    'Then wait 24 hours (the longest a session lives on chain), or retire every session at once with `set_sessions_valid_from_ms` (council): the contract takes a record from anyone holding a live session on the wallet, whatever the env’s switch says, so a session opened during the window could still write. ' +
+    'Then wait 7 days (the longest a session lives on chain once the contract is layout v6; 24 hours before it), or retire every session at once with `set_sessions_valid_from_ms` (council): the contract takes a record from anyone holding a live session on the wallet, whatever the env’s switch says, so a session opened during the window could still write. ' +
     'Then choose: `instant-signin:stop-sending \'*\'` (no record counts as confirmed any more: a partner page gets a record only after a later full sign-in confirms it again, and a wrong record then fails that check and is withdrawn, though the sign-in window may show it for a few seconds first), or, if records may have been written or changed during the window, raise the generation (docs/operations.md "Instant sign-in: raising the generation": a release of the contract and the API, not a command), which starts every record afresh. Only then `instant-signin:on`.',
   commands: [
     'corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason "<why>" --remote',

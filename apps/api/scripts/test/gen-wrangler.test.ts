@@ -269,6 +269,14 @@ describe('wrangler.jsonc', () => {
     expect((wranglerConfig(loadEnv('sandbox-dev'), LOCAL_D1_ID) as { vars: Record<string, string> }).vars.PARTNER_LABELS).toBeUndefined();
   });
 
+  it('writes LONG_SESSIONS = "on" only when the manifest turns longer sessions on (D1008); sandbox-dev’s config has none', () => {
+    const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
+    expect(vars(manifest).LONG_SESSIONS).toBeUndefined();
+    expect(vars({ ...manifest, longSessions: { enabled: false } }).LONG_SESSIONS).toBeUndefined();
+    expect(vars({ ...manifest, longSessions: { enabled: true } }).LONG_SESSIONS).toBe('on');
+    expect((wranglerConfig(loadEnv('sandbox-dev'), LOCAL_D1_ID) as { vars: Record<string, string> }).vars.LONG_SESSIONS).toBeUndefined();
+  });
+
   it('never writes PASSKEYS (D972): passkey sign-in at /v1/login stays off in every generated config, whatever the manifest says, until the manifest gets its own switch', () => {
     const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
     for (const m of [manifest, { ...manifest, partnerLabels: { enabled: true } }]) expect(vars(m)).not.toHaveProperty('PASSKEYS');

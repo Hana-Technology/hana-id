@@ -55,6 +55,7 @@ import { createKey, revokeKey, rotateKey } from '../changes/keys.ts';
 import { cancelChange, cancelChangeByLink } from '../changes/lifecycle.ts';
 import { changeOrigins, frameOnlyOrigins, removeOrigins } from '../changes/origins.ts';
 import { proposeSettingByMember, setLogo, turnOff, updateSettings } from '../changes/settings.ts';
+import { sessionTtlMaxMs } from '../vault/settings.ts';
 import { setSuspensionBit } from '../changes/suspension.ts';
 import { governanceSnapshot } from '../governance-status.ts';
 import { SAFETY_METHODS, newCtx, runOwnerAction } from '../handlers.ts';
@@ -182,7 +183,7 @@ export class ConsoleRpc extends WorkerEntrypoint<Env> {
 
   getApp(c: unknown) {
     return runRpc(this.env, 'getApp', getAppInput, c, { actors: MEMBER, cost: CONSOLE_COSTS.getApp }, async ({ input, db, w }) => ({
-      app: await getApp(db, input.appId, input.orgId, w.now, this.env.FILES_ORIGIN),
+      app: await getApp(db, input.appId, input.orgId, w.now, this.env.FILES_ORIGIN, { sessionTtlMaxMs: sessionTtlMaxMs(this.env) }),
     }));
   }
 

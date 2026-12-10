@@ -32,10 +32,10 @@ import { recalledPanic, rememberPanic, requestKey } from './panic-cache.ts';
 import { sessionStanding } from './session-standing.ts';
 import { claimCounter, precheckSessionUse } from './session-use.ts';
 import { type UsageDraft, beginUsage, finishUsage, finishUsageOnThrow, notePath, noteRelay } from './usage/event.ts';
-import { MAX_BODY, isError, toCreateSession, toDeriveKey, toOwnerAction, toRevokeSession } from './validate.ts';
+import { MAX_BODY, isError, maxSessionMs, toCreateSession, toDeriveKey, toOwnerAction, toRevokeSession } from './validate.ts';
 import { CONSENT_HEADER, type ConsentStatus, SHARE_HEADER, consentStatus, parseConsentHeader, shareStatus } from './vault/consent-store.ts';
 import { parentOriginAllowed } from './vault/origins.ts';
-import { type AppSettings, effectiveSettings, getSettingsRow } from './vault/settings.ts';
+import { type AppSettings, effectiveSettings, getSettingsRow, sessionTtlMaxMs } from './vault/settings.ts';
 import { type LoginMethod, appLoginMethods } from './login-methods.ts';
 import { mainnetDemoOn } from './mainnet-demo-setting.ts';
 import { mainnetDemoPrices } from './mainnet-demo-prices.ts';
@@ -392,7 +392,7 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
         instantSignin = instantSigninOn(row);
         earlyClose = earlyCloseOff(row);
         lateMatch = lateMatchOff(row);
-        return row ? effectiveSettings(row, app.id, Date.now()) : null;
+        return row ? effectiveSettings(row, app.id, Date.now(), sessionTtlMaxMs(env)) : null;
       }),
       appLoginMethods(env.DB, app.id),
       appIdentityEmail(env.DB, app.id),
@@ -582,7 +582,7 @@ async function appEndpoint(request: Request, env: Env, endpoint: AppEndpoint, ct
 
   if (endpoint === '/v1/sessions') {
     // The scope is always the app's (D1), never the client's. The body carries the session key's proof of possession.
-    const call = toCreateSession(parsed.body, app.scope_id, now, { proof: true });
+    const call = toCreateSession(parsed.body, app.scope_id, now, { proof: true, maxSessionMs: maxSessionMs(env) });
     if (isError(call)) return reject(ctx, 400, 'bad_request', call.error);
     const req = call.request;
 

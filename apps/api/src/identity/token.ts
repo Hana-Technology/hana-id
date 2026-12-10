@@ -49,7 +49,7 @@ import { SESSION_RETRY_FOR_MS, SESSION_RETRY_INTERVAL_MS, vaultApp, vaultIpLimit
 import { parentOriginAllowed } from '../vault/origins.ts';
 import { getSettingsRow } from '../vault/settings.ts';
 import { getShareBySessionPk } from '../vault/shares.ts';
-import { SESSION_TOO_LONG_ERROR, sessionTooLong } from '../validate.ts';
+import { SESSION_TOO_LONG_ERROR, maxSessionMs, sessionTooLong } from '../validate.ts';
 import { type SessionView, getConfig, getSession } from '../views.ts';
 import {
   HOUR_MS,
@@ -166,8 +166,9 @@ export type ChainCheck = { ok: true; session: SessionView } | { ok: false; respo
 /**
  * The on-chain session (step 3): live (get_session answers null for a revoked session and for one before
  * `sessions_valid_from_ms`), in the app's scope, not expired, and not ending further ahead than this API accepts
- * (`sessionTooLong`, validate.ts: 403 `session_too_long`; only a session opened by a direct call to the v6 contract
- * can). A cached answer that would refuse is re-read fresh, and
+ * (`sessionTooLong` against the env's figure `maxSessionMs(env)`, validate.ts: 403 `session_too_long`; only a session
+ * opened by a direct call to the v6 contract can, or one opened while the env's longer sessions were on, after they
+ * were turned off). A cached answer that would refuse is re-read fresh, and
  * a missing one is re-read for a while (SESSION_RETRY_FOR_MS, as share creation does): the node that answers may be a
  * block behind the login that created the session, and a wrong "no session" would end the user's session in the vault.
  *
@@ -177,7 +178,7 @@ export type ChainCheck = { ok: true; session: SessionView } | { ok: false; respo
 export async function checkChainSession(env: Env, ctx: Ctx, app: App, sessionPk: Uint8Array, now: number, opts: { singleRead?: boolean } = {}): Promise<ChainCheck> {
   // 'too_long' after the scope: a session of another scope is told so, whatever its length.
   const judge = (s: SessionView | null): 'ok' | 'missing' | 'expired' | 'scope_mismatch' | 'too_long' =>
-    !s ? 'missing' : s.expires_at_ms <= now ? 'expired' : s.scope_id !== app.scope_id ? 'scope_mismatch' : sessionTooLong(s.expires_at_ms, now) ? 'too_long' : 'ok';
+    !s ? 'missing' : s.expires_at_ms <= now ? 'expired' : s.scope_id !== app.scope_id ? 'scope_mismatch' : sessionTooLong(s.expires_at_ms, now, maxSessionMs(env)) ? 'too_long' : 'ok';
   let read;
   try {
     read = await getSession(env, [...sessionPk]);

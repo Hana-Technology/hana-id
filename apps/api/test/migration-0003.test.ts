@@ -18,7 +18,7 @@ const accepted = async (sql: string, ...binds: unknown[]): Promise<boolean> =>
 beforeAll(async () => {
   // Rows written before 0003 (as a deployed env has them), then 0003 (and later migrations) on top.
   const migrations = env.TEST_MIGRATIONS;
-  expect(migrations.map((m) => m.name)).toEqual(['0001_init.sql', '0002_issuer_key_missing.sql', '0003_vault.sql', '0004_issuer_key_observations.sql', '0005_issuer_key_sync.sql', '0006_dashboard_expand.sql', '0008_identity_token.sql', '0009_session_markers.sql', '0010_login_methods.sql', '0011_wallet_directory.sql', '0012_issuer_key_last_token.sql', '0013_mainnet_demo_events.sql', '0014_email_sharing.sql', '0015_link_usage.sql', '0016_home_apps.sql', '0017_vault_consents.sql', '0018_home_usage.sql', '0019_near_wallets.sql', '0020_near_relay_events.sql', '0021_profile_names.sql', '0022_evm_sponsor.sql', '0023_near_relay_billing.sql', '0024_evm_relay_auto_resumed.sql', '0025_partner_labels.sql', '0026_shared_scope_rules.sql', '0027_platform_actor.sql', '0028_platform_keys.sql', '0030_app_user_ids.sql', '0031_end_user_apps_recent.sql', '0032_platform_calls.sql', '0033_platform_ops.sql', '0034_origin_confirmations.sql', '0035_frame_only_origins.sql', '0036_longer_stay_unlocked.sql', '0037_home_address_mismatch.sql', '0038_share_last_use.sql', '0039_passkey_limits.sql', '0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql', '0043_early_close_switch.sql', '0044_revoked_shares.sql', '0045_late_match_switch.sql']);
+  expect(migrations.map((m) => m.name)).toEqual(['0001_init.sql', '0002_issuer_key_missing.sql', '0003_vault.sql', '0004_issuer_key_observations.sql', '0005_issuer_key_sync.sql', '0006_dashboard_expand.sql', '0008_identity_token.sql', '0009_session_markers.sql', '0010_login_methods.sql', '0011_wallet_directory.sql', '0012_issuer_key_last_token.sql', '0013_mainnet_demo_events.sql', '0014_email_sharing.sql', '0015_link_usage.sql', '0016_home_apps.sql', '0017_vault_consents.sql', '0018_home_usage.sql', '0019_near_wallets.sql', '0020_near_relay_events.sql', '0021_profile_names.sql', '0022_evm_sponsor.sql', '0023_near_relay_billing.sql', '0024_evm_relay_auto_resumed.sql', '0025_partner_labels.sql', '0026_shared_scope_rules.sql', '0027_platform_actor.sql', '0028_platform_keys.sql', '0030_app_user_ids.sql', '0031_end_user_apps_recent.sql', '0032_platform_calls.sql', '0033_platform_ops.sql', '0034_origin_confirmations.sql', '0035_frame_only_origins.sql', '0036_longer_stay_unlocked.sql', '0037_home_address_mismatch.sql', '0038_share_last_use.sql', '0039_passkey_limits.sql', '0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql', '0043_early_close_switch.sql', '0044_revoked_shares.sql', '0045_late_match_switch.sql', '0046_session_ttl_week.sql']);
   await applyD1Migrations(db, migrations.slice(0, 2));
   await db.prepare("INSERT INTO apps (id, name, scope_id, publishable_key) VALUES ('old', 'Old', 's1', 'pk_test_old')").run();
   await db.prepare("INSERT INTO usage (app_id, day, sessions, derives) VALUES ('old', '2026-10-01', 3, 4)").run();
@@ -61,13 +61,16 @@ describe('migration 0003_vault', () => {
     expect(await update('raw_sign_pending = NULL, raw_sign_effective_at = NULL')).toBe(true);
   });
 
-  it('checks the TTL ranges at their bounds', async () => {
+  it('checks the TTL ranges at their bounds (the session length up to 7 days less 10 minutes since migration 0046, D1008)', async () => {
     expect(await update('session_ttl_ms = 3600000, idle_ttl_ms = 900000')).toBe(true);
     expect(await update('session_ttl_ms = 3599999')).toBe(false);
     expect(await update('session_ttl_ms = 85800000')).toBe(true);
-    expect(await update('session_ttl_ms = 85800001')).toBe(false);
+    expect(await update('session_ttl_ms = 85800001')).toBe(true);
+    expect(await update('session_ttl_ms = 604200000')).toBe(true);
+    expect(await update('session_ttl_ms = 604200001')).toBe(false);
     expect(await update('idle_ttl_ms = 899999')).toBe(false);
-    expect(await update('idle_ttl_ms = 85800000')).toBe(true);
+    expect(await update('idle_ttl_ms = 604200000')).toBe(true);
+    expect(await update('idle_ttl_ms = 604200001')).toBe(false);
     // idle ≤ session, whichever changes.
     expect(await update('session_ttl_ms = 3600000')).toBe(false);
     expect(await update('idle_ttl_ms = 3600001, session_ttl_ms = 3600000')).toBe(false);

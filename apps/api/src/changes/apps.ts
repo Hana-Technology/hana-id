@@ -59,7 +59,7 @@ const DETAIL_EXTRA = raw(`a.partner_bit_by AS partner_bit_by,
   CASE WHEN a.created_by_kind = 'platform' THEN (SELECT k.created_by FROM app_keys k WHERE k.app_id = a.id ORDER BY k.created_at, k.id LIMIT 1) END AS first_key_by`);
 
 /** An app's detail: one batch of four indexed reads (the app, its origins, its open changes, its keys). */
-export async function getApp(db: HotDb, appId: string, orgId: string | null, now: number, filesOrigin?: string, opts: { mainnetDemo?: boolean } = {}): Promise<AppDetail> {
+export async function getApp(db: HotDb, appId: string, orgId: string | null, now: number, filesOrigin?: string, opts: { mainnetDemo?: boolean; sessionTtlMaxMs?: number } = {}): Promise<AppDetail> {
   const [app, origins, changes, keys] = await db.batch([
     q`SELECT ${raw(APP_COLUMNS)}, ${COUNTS(now)}, ${DETAIL_EXTRA} FROM apps a JOIN scopes s ON s.scope_id = a.scope_id WHERE a.id = ${appId} AND ${orgFilter(orgId)}`,
     q`SELECT o.origin, o.active_from, o.change_id, o.frame_only FROM app_origins o JOIN apps a ON a.id = o.app_id WHERE o.app_id = ${appId} AND ${orgFilter(orgId)} ORDER BY o.origin`,
@@ -73,7 +73,10 @@ export async function getApp(db: HotDb, appId: string, orgId: string | null, now
   if (!row) return refuse('not_found', 'No such app');
   const detail = await detailView(row, origins!.results as unknown as OriginRow[], changes!.results as unknown as ChangeRow[], keys!.results as unknown as KeyRow[], now, filesOrigin);
   // Staff only (AdminRpc): a partner's view never carries the mainnet demo switch (and keeps its read budget).
-  return opts.mainnetDemo ? { ...detail, settings: { ...detail.settings, mainnetDemo: await storedMainnetDemo(db, appId) } } : detail;
+  // D1008: the longest session length this env takes (vault/settings.ts `sessionTtlMaxMs`), so the console's and the
+  // staff console's forms check and name the limit the API will apply. `sessionTtlMs` is the stored value as it is.
+  const withMax = opts.sessionTtlMaxMs === undefined ? detail : { ...detail, settings: { ...detail.settings, sessionTtlMaxMs: opts.sessionTtlMaxMs } };
+  return opts.mainnetDemo ? { ...withMax, settings: { ...withMax.settings, mainnetDemo: await storedMainnetDemo(db, appId) } } : withMax;
 }
 
 /**

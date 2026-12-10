@@ -10,7 +10,9 @@ export const ENVIRONMENTS = ['test', 'live'] as const;
 /**
  * A new app's limits on how long a wallet stays unlocked in one browser ('session' mode; D967): how long after the
  * sign-in at most (`apps.session_ttl_ms`) and how long without use (`apps.idle_ttl_ms`). Both are the longest an app
- * may choose, 23 h 50 min (10 min under the contract's 24 h session), so a sign-in lasts about a day, used or not.
+ * may choose in an env without longer sessions, 23 h 50 min (10 min under a 24 h session), so a sign-in lasts about a
+ * day, used or not. They are NOT raised where an env turns sessions of up to 7 days on (D1008): there an app's owner
+ * or staff may set up to 7 days less 10 minutes, and whether new or existing apps get it by default is undecided.
  * Every writer that inserts an app names both columns with these: the columns' own DEFAULTs (12 h and 2 h, migration
  * 0003; SQLite can't change a DEFAULT without rebuilding the table) are reached by no writer, which a test holds.
  */
@@ -284,6 +286,11 @@ export const appDetail = appSummary
         identityEmail: z.enum(['off', 'on_request', 'at_login']).optional(),
         /** `apps.login_methods` (an API before batch 9's build omits it): who may sign in. */
         loginMethods: z.enum(['google', 'email', 'google,email']).optional(),
+        /**
+         * D1008: the longest `sessionTtlMs` this env takes (23 h 50 min, or 7 days less 10 minutes where the env's longer
+         * sessions are on). An API before that build omits it: the forms then use 23 h 50 min.
+         */
+        sessionTtlMaxMs: ms.optional(),
         /**
          * Hana's mainnet demo exception (D428): in the staff view (AdminRpc.getApp) only, where staff set it; a partner's
          * view (ConsoleRpc.getApp) leaves it out.

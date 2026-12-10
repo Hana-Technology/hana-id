@@ -36,7 +36,17 @@ import type {
   StellarPolicyFunction,
 } from './types.ts';
 
-/** The app setting's upper bound (23 h 50 min), so a consent never outlives a session. */
+/**
+ * The longest an auto-approve consent may last (23 h 50 min), whatever the app's session length (the Tech Lead,
+ * 2026-12-10, D1008): a session may last up to 7 days where an env turned longer sessions on, and "allow without
+ * asking" is still asked again within a day. `maxConsentMs` is at most min(the app's session length, this).
+ */
+export const MAX_CONSENT_MS = 23 * 3_600_000 + 50 * 60_000;
+/**
+ * An app's longest session length in an env without longer sessions (23 h 50 min), and the length a policy is
+ * validated against when none is given. Equal to MAX_CONSENT_MS today, and no longer the consent's cap: that is
+ * MAX_CONSENT_MS, which does not move when a session's length does.
+ */
 export const MAX_SESSION_TTL_MS = 23 * 3_600_000 + 50 * 60_000;
 export const MIN_CONSENT_MS = 60_000;
 export const MAX_PER_DAY_COUNT = 500;
@@ -47,7 +57,7 @@ const MAX_U32 = 0xffffffffn;
 const MAX_U256 = (1n << 256n) - 1n;
 
 export interface PolicyValidationOptions {
-  /** The app's session_ttl_ms: maxConsentMs may not exceed it. Defaults to MAX_SESSION_TTL_MS. */
+  /** The app's session_ttl_ms: maxConsentMs may not exceed it, nor MAX_CONSENT_MS. Defaults to MAX_SESSION_TTL_MS. */
   readonly sessionTtlMs?: number;
   /** The decoders this bundle ships. Defaults to PROTOCOL_DECODERS (empty for now). */
   readonly decoders?: ProtocolDecoderRegistry;
@@ -500,7 +510,7 @@ export function validateAutoApprovePolicy(
     o.maxConsentMs,
     'policy.maxConsentMs',
     MIN_CONSENT_MS,
-    Math.min(ttl, MAX_SESSION_TTL_MS),
+    Math.min(ttl, MAX_CONSENT_MS),
   );
   const lo = c.object(o.limits, 'policy.limits', ['perDayCount'], []);
   const perDayCount = lo ? c.integer(lo.perDayCount, 'policy.limits.perDayCount', 1, MAX_PER_DAY_COUNT) : undefined;

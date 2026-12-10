@@ -58,10 +58,11 @@ export function windowOtherApps(o: OtherApps | 'unknown' | null | undefined): { 
 // kept count of 1 or more can only over-warn or under-count, never hide the line, and a fresh read replaces it.
 
 /**
- * How long a kept answer is used without a newer read: 24 hours, about the longest a vault session lives (the
- * contract's 24 h less 10 min), so it covers the tabs of one sign-in and the next day's return, and an answer that may be
- * stale (an app added or removed since) is never shown for longer (after PR 141's review; decided while building, to
- * confirm).
+ * How long a kept answer is used without a newer read: 24 hours. It covers the tabs of one sign-in and the next day's
+ * return, and an answer that may be stale (an app added or removed since) is never shown for longer (after PR 141's
+ * review; decided while building, to confirm). It was chosen as about the longest a vault session lived then (the
+ * contract's 24 h less 10 min); it stays 24 hours where a session may last 7 days (D1008), because it bounds how
+ * stale the answer may be, not how long the session is: a session older than a day reads the answer again.
  */
 export const OTHER_APPS_KEPT_MS = 24 * 3_600_000;
 export const OTHER_APPS_KEY_PREFIX = 'hana.other-apps.';

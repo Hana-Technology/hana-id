@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { APPROVAL_MAX_BYTES, type ApprovalSubject, parseWindowMessage, recordAad, utf8 } from '@hana-id/core';
 import { Approvals, LATE_CLOSE_MS, MAX_PENDING_APPROVALS, POPUP_REUSE_MS, POPUP_WAIT_MS } from '../../src/vault/approvals.ts';
-import { parentAllowed, parseVaultConfig, policyInForce } from '../../src/vault/config.ts';
+import { consentEnd } from '../../src/vault/auto-approve.ts';
+import { SESSION_TTL_CAP_MS, parentAllowed, parseVaultConfig, policyInForce } from '../../src/vault/config.ts';
 import { Launcher, type LauncherView } from '../../src/vault/launcher.ts';
 import { type RecordBinding, type RecordV1, openConsent, openPrk, parseRecord, recordKey, sealConsent, sealPrk } from '../../src/vault/record.ts';
 import { Clock, type Timers, localLocks } from '../../src/vault/runtime.ts';
@@ -32,13 +33,23 @@ describe('parseVaultConfig', () => {
     ['persistence', { persistence: 'forever' }],
     ['rawSign', { rawSign: 'silent' }],
     ['a session TTL under 1 h', { sessionTtlMs: HOUR - 1 }],
-    ['a session TTL over 23 h 50 min', { sessionTtlMs: 24 * HOUR }],
+    ['a session TTL over 7 days less 10 min (D1008)', { sessionTtlMs: 7 * 24 * HOUR - 10 * 60_000 + 1 }],
+    ['a session TTL of 7 days', { sessionTtlMs: 7 * 24 * HOUR }],
     ['an idle TTL over the session TTL', { idleTtlMs: 13 * HOUR }],
     ['a policy that is not an object', { autoApprovePolicy: 'x' }],
     ['an extra setting', { appSigned: true }],
   ])('refuses settings with %s', (_, change) => {
     const c = makeConfig();
     expect(parseVaultConfig({ ...c, settings: { ...c.settings, ...change } })).toBeNull();
+  });
+
+  it('D1008: takes a session length of up to 7 days less 10 minutes (what an env with longer sessions on may serve), the idle limit up to it', () => {
+    expect(SESSION_TTL_CAP_MS).toBe(7 * 24 * HOUR - 10 * 60_000);
+    const c = makeConfig();
+    for (const sessionTtlMs of [23 * HOUR + 50 * 60_000, 24 * HOUR, 3 * 24 * HOUR, SESSION_TTL_CAP_MS]) {
+      for (const idleTtlMs of [15 * 60_000, sessionTtlMs]) expect(parseVaultConfig({ ...c, settings: { ...c.settings, sessionTtlMs, idleTtlMs } })?.settings, String(sessionTtlMs)).toMatchObject({ sessionTtlMs, idleTtlMs });
+    }
+    expect(parseVaultConfig({ ...c, settings: { ...c.settings, sessionTtlMs: SESSION_TTL_CAP_MS, idleTtlMs: SESSION_TTL_CAP_MS + 1 } })).toBeNull();
   });
 });
 
@@ -71,6 +82,21 @@ describe('policyInForce', () => {
     // maxConsentMs may not exceed the app's session TTL.
     const long = { ...ok, sessionTtlMs: HOUR, autoApprovePolicy: { ...ok.autoApprovePolicy, maxConsentMs: 2 * HOUR } };
     expect(policyInForce(long)).toBeNull();
+    // D1008: nor 23 h 50 min, on an app whose session lasts 7 days: the session's length never lengthens a consent.
+    const week = { ...ok, sessionTtlMs: SESSION_TTL_CAP_MS, idleTtlMs: SESSION_TTL_CAP_MS };
+    expect(policyInForce({ ...week, autoApprovePolicy: { ...ok.autoApprovePolicy, maxConsentMs: 23 * HOUR + 50 * 60_000 } })?.policyId).toMatch(/^[0-9a-f]{64}$/u);
+    for (const maxConsentMs of [23 * HOUR + 50 * 60_000 + 1, 24 * HOUR, SESSION_TTL_CAP_MS]) expect(policyInForce({ ...week, autoApprovePolicy: { ...ok.autoApprovePolicy, maxConsentMs } }), String(maxConsentMs)).toBeNull();
+  });
+});
+
+describe('consentEnd (D1008): a consent ends with its policy’s own time, not the session’s', () => {
+  it('a 7-day session with the longest policy (23 h 50 min): the consent ends 23 h 50 min from now; near the session’s end, with the session', () => {
+    const now = 1_800_000_000_000;
+    const policy = { policyId: 'p', policy: { maxConsentMs: 23 * HOUR + 50 * 60_000 } } as unknown as Parameters<typeof consentEnd>[0];
+    const sessionEnd = now + SESSION_TTL_CAP_MS;
+    expect(consentEnd(policy, now, sessionEnd)).toBe(now + 23 * HOUR + 50 * 60_000);
+    expect(consentEnd(policy, now + 3 * 24 * HOUR, sessionEnd)).toBe(now + 3 * 24 * HOUR + 23 * HOUR + 50 * 60_000);
+    expect(consentEnd(policy, sessionEnd - HOUR, sessionEnd)).toBe(sessionEnd);
   });
 });
 

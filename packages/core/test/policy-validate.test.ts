@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_CONSENT_MS,
   MAX_SESSION_TTL_MS,
   POLICY_ID_DOMAIN,
   PROTOCOL_DECODERS,
@@ -368,6 +369,20 @@ describe('validateAutoApprovePolicy: refusals', () => {
   it('caps maxConsentMs at the app session TTL', () => {
     expect(problems(policyJson(), { sessionTtlMs: 12 * 3_600_000 })).toEqual([]);
     expect(problems(policyJson(), { sessionTtlMs: 12 * 3_600_000 - 1 })).not.toEqual([]);
+  });
+
+  it('D1008: a consent’s cap is its own (23 h 50 min), whatever the app’s session length: a 7-day session does not lengthen it', () => {
+    expect(MAX_CONSENT_MS).toBe(23 * 3_600_000 + 50 * 60_000);
+    expect(MAX_CONSENT_MS).toBe(MAX_SESSION_TTL_MS);
+    const week = 7 * 24 * 3_600_000 - 10 * 60_000;
+    for (const sessionTtlMs of [MAX_SESSION_TTL_MS, 24 * 3_600_000, week, 30 * 24 * 3_600_000]) {
+      expect(problems(patch((x) => (x.maxConsentMs = MAX_CONSENT_MS)), { sessionTtlMs }), String(sessionTtlMs)).toEqual([]);
+      for (const over of [MAX_CONSENT_MS + 1, 24 * 3_600_000, week]) expect(problems(patch((x) => (x.maxConsentMs = over)), { sessionTtlMs }).join('\n'), `${sessionTtlMs} ${over}`).toContain('policy.maxConsentMs');
+    }
+    // Under a shorter session the session's length is still the cap.
+    expect(problems(patch((x) => (x.maxConsentMs = 2 * 3_600_000 + 1)), { sessionTtlMs: 2 * 3_600_000 })).not.toEqual([]);
+    // The id of a policy does not depend on the app's session length (a longer length keeps every policy's id).
+    expect(policyId(policyJson(), { sessionTtlMs: week })).toBe(policyId(policyJson(), { sessionTtlMs: MAX_SESSION_TTL_MS }));
   });
 
   it.each([

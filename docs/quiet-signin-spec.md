@@ -682,7 +682,8 @@ bump). Section 6 is the design; this is what the code does.
   result or its error; signed out, 4100. It opens nothing and sends the vault nothing.
 - **The status element**: one `div` with `role="status"`, `aria-live="polite"`, `aria-atomic="true"` and
   `data-hana-status`, visually hidden through the CSSOM, in `config.container` or the body. Words only through
-  `textContent`: "Signing in…" and "Signed in." (`ANNOUNCE_TEXT`). `announce: false` adds no element.
+  `textContent`: "Signing in…", "Signed in." and, after the review below, "Sign-in didn’t finish."
+  (`ANNOUNCE_TEXT`). `announce: false` adds no element.
   `destroy()` removes it.
 - **React**: `useHana().walletLoading` and `useHana().walletReady`; the store listens to `walletLoadingChanged`.
 - **Demo** (`apps/demo/src/page.ts`): both sign-in buttons get the brand's button spinner (`.jp-btn .spin`) and `aria-busy` while
@@ -704,7 +705,8 @@ bump). Section 6 is the design; this is what the code does.
    shows, and the card's own frame speaks from there. With piece 3 (no card in a normal sign-in) both are said.
    The end-to-end test allows both orders of events and should be tightened to require both strings once piece 3
    is merged.
-5. **A failed or cancelled sign-in empties the status.** No words for failure: only the two approved strings exist.
+5. **A sign-in the page ends itself empties the status** (`cancelLogin()`, `logout()`, another method,
+   `destroy()`): no words for what the page did.
 6. **No SDK version bump**, and `docs/integration.md` names these under the 0.6.0 draft, as pieces 1 and 2 do
    (section 9 says 0.7.0 in the release commit).
 7. **`ANNOUNCE_TEXT` is exported from the client module only**, not from the package's index: it is not public API.
@@ -712,6 +714,17 @@ bump). Section 6 is the design; this is what the code does.
    query) and records every text it ever holds; it is not a screen-reader run.
 9. **The sample partner repo is untouched** (read only). The demo is the sample for partners.
 10. **Section 10's "Sign a message" button live during the load** is not part of this piece.
+
+Changed after PR 319's review (ready; two low accessibility fixes), 2026-12-10:
+
+1. **"Signed in." is cleared.** It is emptied 5 seconds after it is said (`ANNOUNCE_CLEAR_MS`) and at once when
+   the status leaves `logged_in` (sign-out, session expiry, the vault down). Left in place it would be read again
+   later and be untrue after a sign-out. "Signing in…" stays for as long as it is true.
+2. **A failure is never silent.** When a loading sign-in fails by itself, or the vault goes down mid-load, and
+   Journear's card is not on show, the status says "Sign-in didn’t finish." (the card's own failure heading from
+   the wording table; no new wording), emptied after 5 seconds. Never while the card shows; emptied if the card
+   comes up a moment later. A failure while the person is still in the sign-in window says nothing here: the
+   window says it.
 
 **Tests.** `packages/web/test/client/wallet-loading.test.ts` (the flag's every edge: success, failure, cancel,
 sign-out, replace, a joining call, destroy; `walletReady()` in each state; the element's words, silence over the

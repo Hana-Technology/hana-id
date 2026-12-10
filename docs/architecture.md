@@ -3123,9 +3123,11 @@ disconnected). `hana.walletReady()` resolves with the addresses when signed in, 
 copy while one runs, waits for `ready` while unlocking, and otherwise rejects 4100; it opens nothing and sends the
 vault nothing. The SDK adds one visually hidden `role="status"` element (`data-hana-status`, polite) beside the
 vault frame, in `config.container` or the body, and writes two fixed strings into it with `textContent`
-(`ANNOUNCE_TEXT`): "Signing in…" when the flag turns true and "Signed in." when the sign-in ends with a wallet. It
-is emptied on a failure, and kept empty while the vault's launcher is on show (the `ui` event), whose own frame
-speaks then. `createHana({ announce: false })` adds no element. `destroy()` removes it. React:
+(`ANNOUNCE_TEXT`): "Signing in…" when the flag turns true and "Signed in." when the sign-in ends with a wallet. A
+loading sign-in that fails by itself (not the page's own cancel, sign-out, other method or `destroy()`), or whose
+vault goes down, says the card's own failure heading, "Sign-in didn’t finish.". The two ends are emptied after
+`ANNOUNCE_CLEAR_MS` (5 s), and "Signed in." at once when the status leaves `logged_in`. All of it is kept empty
+while the vault's launcher is on show (the `ui` event), whose own frame speaks then. `createHana({ announce: false })` adds no element. `destroy()` removes it. React:
 `useHana().walletLoading` (one render per change) and `useHana().walletReady`. The demo's two sign-in buttons show
 a loading mark and `aria-busy` from the flag.
 

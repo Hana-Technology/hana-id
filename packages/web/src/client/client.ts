@@ -80,8 +80,13 @@ export interface HanaConfig {
   announce?: boolean;
 }
 
-/** The words the SDK's status element says (approved by the Tech Lead on 2026-12-10, D1009). Fixed; nothing of the user's. */
-export const ANNOUNCE_TEXT = Object.freeze({ signingIn: 'Signing in…', signedIn: 'Signed in.' });
+/**
+ * The words the SDK's status element says (approved by the Tech Lead on 2026-12-10, D1009). Fixed; nothing of the
+ * user's. `failed` is the card's own failure heading, said here only when no card is on show to say it.
+ */
+export const ANNOUNCE_TEXT = Object.freeze({ signingIn: 'Signing in…', signedIn: 'Signed in.', failed: 'Sign-in didn’t finish.' });
+/** How long "Signed in." and "Sign-in didn’t finish." stay in the status element: said once, then emptied. */
+export const ANNOUNCE_CLEAR_MS = 5_000;
 
 /** How long a held `confirmed` waits after `loginProgress: done` for the sign-in's addresses before it ends anyway. */
 export const EARLY_CONFIRM_BACKSTOP_MS = 2_000;
@@ -344,6 +349,7 @@ export class HanaClient extends Emitter<HanaEvents> {
   readonly #announce: boolean;
   readonly #container: HTMLElement | null;
   #announcer: HTMLElement | null = null;
+  #sayTimer: unknown = null;
   /** The vault's `disconnectReason`, for the `disconnect` that comes right after it (and no other event). */
   #disconnectReason: DisconnectReason | null = null;
   /** Whether `ready` resolved: the vault has said whatever it was going to say about the demo. */
@@ -492,13 +498,16 @@ export class HanaClient extends Emitter<HanaEvents> {
     return Promise.reject(hanaError(ErrorCode.unauthorized));
   }
 
-  /** Works `walletLoading` out again after anything that can change it; `signedIn`: the sign-in just ended with a wallet. */
-  #syncLoading(signedIn = false): void {
+  /**
+   * Works `walletLoading` out again after anything that can change it. `ended`: the loading sign-in just ended with a
+   * wallet, or failed by itself (not by the page's own cancel, sign-out, replacement or destroy()).
+   */
+  #syncLoading(ended: 'signed_in' | 'failed' | null = null): void {
     const a = this.#attempt;
     const next = !this.#destroyed && a !== null && !a.settled && a.loading;
     if (next === this.#walletLoading) return;
     this.#walletLoading = next;
-    this.#say(next ? ANNOUNCE_TEXT.signingIn : signedIn ? ANNOUNCE_TEXT.signedIn : '');
+    this.#say(next ? ANNOUNCE_TEXT.signingIn : ended === 'signed_in' ? ANNOUNCE_TEXT.signedIn : ended === 'failed' ? ANNOUNCE_TEXT.failed : '');
     this.emit('walletLoadingChanged', next);
   }
 
@@ -535,7 +544,20 @@ export class HanaClient extends Emitter<HanaEvents> {
   /** Says `text` (or nothing). Silent while Journear's own card is on show: its frame speaks then. */
   #say(text: string): void {
     this.#mountAnnouncer();
-    if (this.#announcer) this.#announcer.textContent = this.#launcherVisible ? '' : text;
+    if (this.#sayTimer !== null) this.#timers.clearTimeout(this.#sayTimer);
+    this.#sayTimer = null;
+    const el = this.#announcer;
+    if (!el) return;
+    const words = this.#launcherVisible ? '' : text;
+    el.textContent = words;
+    // An end is said once: left in place it would be read again by anyone who walks the page later, and would be
+    // untrue after a sign-out. "Signing in…" stays for as long as it is true.
+    if (words === ANNOUNCE_TEXT.signedIn || words === ANNOUNCE_TEXT.failed) {
+      this.#sayTimer = this.#timers.setTimeout(() => {
+        this.#sayTimer = null;
+        if (this.#announcer?.textContent === words) this.#announcer.textContent = '';
+      }, ANNOUNCE_CLEAR_MS);
+    }
   }
 
   get status(): HanaStatus {
@@ -744,7 +766,7 @@ export class HanaClient extends Emitter<HanaEvents> {
         // Still open (a held `confirmed` the addresses didn't release): void.
         if (current) this.#endUnconfirmed('discard');
         // After the addresses and the status: a page that sees `walletLoading` go false finds the wallet there.
-        this.#syncLoading(this.#addresses !== null);
+        this.#syncLoading(this.#addresses !== null ? 'signed_in' : null);
         if (!this.#addresses) throw hanaError(ErrorCode.unauthorized);
         return { ...this.#addresses };
       },
@@ -756,7 +778,8 @@ export class HanaClient extends Emitter<HanaEvents> {
           this.#endUnconfirmed('discard');
           this.#error = h;
           this.#setStatus(this.#vaultDown ? 'error' : this.#addresses ? 'logged_in' : 'logged_out');
-          this.#syncLoading();
+          // The page's own cancel, sign-out or other method (`login_cancelled`) is no news to the person.
+          this.#syncLoading(h.code === 'login_cancelled' ? null : 'failed');
         }
         throw h;
       },
@@ -1074,6 +1097,8 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.#attempt = null;
     this.#attemptPromise = null;
     this.#syncLoading();
+    if (this.#sayTimer !== null) this.#timers.clearTimeout(this.#sayTimer);
+    this.#sayTimer = null;
     this.#announcer?.remove();
     this.#announcer = null;
     this.#endUnconfirmed('discard');
@@ -1357,7 +1382,8 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.#attempt?.abort(hanaError(ErrorCode.disconnected));
     this.#attempt = null;
     this.#attemptPromise = null;
-    this.#syncLoading();
+    // The vault is gone mid-load, and its card with it: the status says so (never after destroy(): the page's own act).
+    this.#syncLoading(this.#destroyed ? null : 'failed');
     this.#endUnconfirmed('discard');
     this.#setIdentity(null);
     this.#setAddresses(null);
@@ -1420,6 +1446,8 @@ export class HanaClient extends Emitter<HanaEvents> {
 
   #setStatus(s: HanaStatus): void {
     if (this.#status === s) return;
+    // "Signed in." is untrue the moment the session goes (sign-out, expiry, the vault down).
+    if (this.#status === 'logged_in' && this.#announcer?.textContent === ANNOUNCE_TEXT.signedIn) this.#say('');
     this.#status = s;
     this.emit('statusChanged', s);
   }

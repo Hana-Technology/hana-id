@@ -883,8 +883,10 @@ button.addEventListener('click', async () => {
     sign-in runs: when it finishes, or it rejects with that sign-in's error. Signed out with no sign-in running: it
     rejects with `4100`. It never opens a window and never starts a sign-in.
   - **Screen readers.** The SDK adds one visually hidden status element to your page, beside its iframe. It says
-    "Signing in…" when the wallet starts loading and "Signed in." when it is ready. It says nothing while
-    Journear's own card is on show (the card speaks for itself), and nothing when a sign-in fails. If your page
+    "Signing in…" when the wallet starts loading and "Signed in." when it is ready. If the loading sign-in fails
+    and Journear's own card is not there to say so, it says "Sign-in didn’t finish.". The last two are emptied
+    after 5 seconds, and "Signed in." at once when the user is signed out. It says nothing while Journear's card
+    is on show (the card speaks for itself), and nothing when your page ends the sign-in itself. If your page
     announces sign-in itself, turn it off: `createHana({ announce: false })`. The element has no styles a
     Content-Security-Policy would block.
 - **A closed popup**. A user who closes the Journear Passport popup while it waits for them (the method chooser, Google's

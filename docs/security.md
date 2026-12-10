@@ -5438,7 +5438,7 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
 - **What the SDK tells the page while the wallet loads (quiet sign-in piece 4, D1009; not merged, not deployed).**
   `walletLoading`, `walletReady()` and the screen-reader status are worked out inside the SDK from what the page
   already gets (its own `login()` and the `chain` step): the vault sends nothing new, and no address or account
-  detail before the sign-in's own result. The status element in the partner's page holds only two fixed strings,
+  detail before the sign-in's own result. The status element in the partner's page holds only three fixed strings,
   set with `textContent` and hidden through the CSSOM (no inline style or markup for a strict CSP to refuse). It is
   in the partner's page, so that page can read or change it, as it can anything it shows itself: nothing is
   trusted from it. `walletReady()` opens no window and starts no sign-in.

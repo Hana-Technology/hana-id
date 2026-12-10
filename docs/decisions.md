@@ -34194,6 +34194,10 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
   show, whatever it shows, and nothing after a failure. Until piece 3 hides the card in a normal sign-in, the
   card comes up just after "Signing in…" and is still up at the end, so "Signed in." is first heard with piece 3.
   `docs/quiet-signin-spec.md` "Piece 4 as built" lists every difference from the design.
+  **After PR 319's review (ready; two low accessibility fixes), 2026-12-10:** "Signed in." is emptied 5 seconds
+  after it is said and at once when the status leaves `logged_in`; a loading sign-in that fails with no card on
+  show says the card's own approved words, "Sign-in didn’t finish.", emptied the same way, never while the card
+  shows and never for the page's own cancel, sign-out or other method.
 - Address impact: **none.** Nothing changes a key, a path, the derivation or a contract's code. No migration.
 
 ### D1010. The first measured sign-ins on sandbox-dev: why a returning user still waited for the email match, a diagnostic mark, and the remaining cuts ranked by what was measured

@@ -3,7 +3,7 @@
 // `hana.walletReady()`, and the visually hidden status element the SDK adds to the partner's page ("Signing in…",
 // then "Signed in."; `announce: false` turns it off).
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ANNOUNCE_TEXT } from '../../src/client/client.ts';
+import { ANNOUNCE_CLEAR_MS, ANNOUNCE_TEXT } from '../../src/client/client.ts';
 import type { HanaError } from '../../src/client/errors.ts';
 import { EVM, EVM_2, LOGGED_IN, STELLAR, STELLAR_2, type Setup, type SetupOptions, flush, setup } from './harness.ts';
 
@@ -11,6 +11,18 @@ const LOGIN_RESULT = { addresses: { stellar: STELLAR, evm: EVM }, expiresAtMs: 1
 
 let s: Setup;
 let changes: boolean[];
+/** The client's timers, run by hand (the status element's clearing). */
+let timers: Map<number, { fn: () => void; ms: number }>;
+let nextTimer = 0;
+/** Runs the pending clear of the status element, as its time passing does; false: none was pending. */
+function clearTimePasses(): boolean {
+  const due = [...timers.entries()].filter(([, t]) => t.ms === ANNOUNCE_CLEAR_MS);
+  for (const [id, t] of due) {
+    timers.delete(id);
+    t.fn();
+  }
+  return due.length > 0;
+}
 afterEach(() => {
   s?.client.destroy();
   vi.unstubAllGlobals();
@@ -30,7 +42,17 @@ async function rejection(p: Promise<unknown>): Promise<HanaError> {
 }
 
 async function make(o: SetupOptions = {}, status: Parameters<Setup['vault']['connect']>[0] = undefined as never): Promise<void> {
-  s = setup(o);
+  timers = new Map();
+  s = setup({
+    timers: {
+      setTimeout: (fn: () => void, ms: number) => {
+        timers.set(++nextTimer, { fn, ms });
+        return nextTimer;
+      },
+      clearTimeout: (h: unknown) => void timers.delete(h as number),
+    },
+    ...o,
+  });
   changes = [];
   s.client.on('walletLoadingChanged', (v) => changes.push(v));
   s.vault.handle('hana_login', () => 'manual');
@@ -273,9 +295,102 @@ describe('the status element in the partner’s page (quiet sign-in piece 4, dec
     expect(statusElements()[0]!.innerHTML).toBe('Signed in.');
   });
 
-  it('a sign-in that fails or is cancelled says nothing more: the words are cleared', async () => {
+  it('"Signed in." is said once: emptied a few seconds later, and nothing is pending after that', async () => {
     const { login } = await inWindow();
     await chain();
+    // "Signing in…" stays for as long as it is true: nothing is set to clear it.
+    expect(clearTimePasses()).toBe(false);
+    expect(said()).toBe('Signing in…');
+    await succeed();
+    await login;
+    expect(said()).toBe('Signed in.');
+    expect(ANNOUNCE_CLEAR_MS).toBe(5_000);
+    expect(clearTimePasses()).toBe(true);
+    expect(said()).toBe('');
+    expect(clearTimePasses()).toBe(false);
+  });
+
+  it.each([
+    ['a sign-out', async () => void (await s.client.logout())],
+    ['the session expiring', async () => void s.vault.emit('sessionExpired', null)],
+    ['the vault going down', async () => void s.vault.load()],
+  ])('"Signed in." is emptied at once when the status leaves logged_in: %s', async (_name, end) => {
+    const { login } = await inWindow();
+    await chain();
+    await succeed();
+    await login;
+    expect(said()).toBe('Signed in.');
+    await end();
+    await flush();
+    expect(s.client.status).not.toBe('logged_in');
+    expect(said()).toBe('');
+    // The clear that was pending is gone with it: it cannot empty something said later.
+    expect(clearTimePasses()).toBe(false);
+  });
+
+  it('a loading sign-in that fails with no card on show says the card’s own words, "Sign-in didn’t finish.", then is emptied like "Signed in."', async () => {
+    const { login } = await inWindow();
+    await chain();
+    s.vault.replyError(s.vault.last('hana_login').id, 'api_unavailable' as never);
+    await rejection(login);
+    expect(said()).toBe('Sign-in didn’t finish.');
+    expect(said()).toBe(ANNOUNCE_TEXT.failed);
+    expect(clearTimePasses()).toBe(true);
+    expect(said()).toBe('');
+  });
+
+  it('a failure while the card is on show says nothing (the card says it); nor does the card coming up just after the failure leave the words there', async () => {
+    const { login } = await inWindow();
+    await chain();
+    s.vault.emit('ui', { launcher: 'show', label: 'Loading your wallet…' });
+    await flush();
+    s.vault.replyError(s.vault.last('hana_login').id, 'api_unavailable' as never);
+    await rejection(login);
+    expect(said()).toBe('');
+    expect(clearTimePasses()).toBe(false);
+    s.client.destroy();
+
+    // The other order: the failure first, the card a moment later.
+    const { login: second } = await inWindow();
+    await chain();
+    s.vault.replyError(s.vault.last('hana_login').id, 'api_unavailable' as never);
+    await rejection(second);
+    expect(said()).toBe('Sign-in didn’t finish.');
+    s.vault.emit('ui', { launcher: 'show', label: 'Try signing in again' });
+    await flush();
+    expect(said()).toBe('');
+  });
+
+  it('the vault going down mid-load says "Sign-in didn’t finish." (its card went with it)', async () => {
+    const { login } = await inWindow();
+    await chain();
+    s.vault.emit('ui', { launcher: 'show', label: 'Loading your wallet…' });
+    await flush();
+    s.vault.load(); // the vault's document was replaced: the connection is gone
+    await rejection(login);
+    await flush();
+    expect(s.client.walletLoading).toBe(false);
+    expect(said()).toBe('Sign-in didn’t finish.');
+  });
+
+  it.each([
+    ['cancelLogin()', () => void s.client.cancelLogin()],
+    ['logout()', () => void s.client.logout().catch(() => {})],
+    ['another method replacing it', () => void s.client.login({ method: 'email' }).catch(() => {})],
+  ])('the page’s own %s during the load says nothing: no failure words for what the page did itself', async (_name, act) => {
+    const { login } = await inWindow();
+    await chain();
+    act();
+    await flush();
+    // The vault's answer to the sign-in the page ended (a cancel has already rejected it in the page: then this is ignored).
+    s.vault.replyError(s.vault.seen('hana_login')[0]!.id, 'login_cancelled' as never);
+    await rejection(login);
+    await flush();
+    expect(said()).toBe('');
+  });
+
+  it('a sign-in that fails while the person is still in its window says nothing: the window says it', async () => {
+    const { login } = await inWindow();
     s.vault.replyError(s.vault.last('hana_login').id, 'api_unavailable' as never);
     await rejection(login);
     expect(said()).toBe('');

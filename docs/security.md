@@ -3983,6 +3983,13 @@ handshake removes the frame and closes its port, as `destroy()` does.
   its share revoked, so a reload never unlocks a session older than the newest login. Logged: a reason code only. A stale tab's 410 ends only that tab.
 - Logout is local first (D949, `logout` in `packages/web/src/vault/vault.ts`): the device is signed out before the
   reply, and the API is told after it, without waiting for its answer. In order:
+  0. A mark is set in the vault origin's localStorage (D1019: `hana.signed-out.<record key>`, value `1`, nothing
+     else), synchronously, in the task the logout arrives in. The delete in step 3 is asynchronous: a page that goes
+     away while it waits on the browser's storage (wagmi's disconnect waits 100 ms, then a page may reload; the
+     browser drops the queued delete with the page) leaves the mark. A vault that starts and finds it runs this
+     logout again before it unlocks anything (record deleted, share revoked, other tabs told), and unlocks nothing
+     while the mark stands. The mark goes when the record is gone (step 3) and when a newer sign-in's record is
+     written. `'session'` mode with a working store only; a browser that refuses localStorage signs out as before.
   1. The logout epoch moves on, a pending sign-in or link in the tab is aborted (`login_cancelled`; its token, if the
      window still sends one, is never read) and a share still being made is cancelled.
   2. The tab's session (or dormant session) ends at once: PRK zeroed, approval windows and an export ended, before
@@ -4035,8 +4042,14 @@ handshake removes the frame and closes its port, as `destroy()` does.
   sign-in; 2 h before) could still use it; (iii) Passport Home lists the session
   as active until the idle limit when the revoke is lost; (iv) the 15 s limit is soft in a hidden tab (timers are
   throttled), and an API slower than 15 s leaves the share live until its idle limit; (v) a logout that hangs makes
-  account requests wait up to 5 s (`SIGN_OUT_WAIT_MS`). Tests: `packages/web/test/vault/persistence.test.ts` ("logout
-  is local first", "logout overtakes unlocks", "the record store", "an unlock's deletes"), `apps/e2e/tests/evm-disconnect-reload.spec.ts`
+  account requests wait up to 5 s (`SIGN_OUT_WAIT_MS`); (vi) D1019's mark covers a sign-out the vault began: a page
+  that reloads before the vault frame ran the logout at all (the frame starved for wagmi's whole 100 ms, the message
+  still on its way) leaves neither a mark nor a delete, and the next load unlocks the session (not seen; closing it
+  needs a mark on the SDK's side, D1019 "Rejected"); until the next load finishes an unfinished sign-out, the app's
+  other open tabs are not told (the broadcast follows the delete) and end as in (i); where the browser does not keep a
+  framed origin's localStorage as long as its IndexedDB, a mark can be lost before the next load. Tests: `packages/web/test/vault/persistence.test.ts` ("logout
+  is local first", "logout overtakes unlocks", "the record store", "an unlock's deletes", "a sign-out the page did not
+  live to finish"), `apps/e2e/tests/evm-disconnect-reload.spec.ts`
   (three browsers).
 - The partner client broadcasts an approved `eth_sendTransaction` on the chain it was filled and signed for, one at
   a time per chain, with a filled nonce never below one past its last broadcast.

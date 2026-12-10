@@ -671,6 +671,13 @@ export const STATUS_READ_TIMEOUT_MS = 15_000;
  * API did take the call, the next unlock's counter is one behind and its one retry with the API's `expected` fixes it.
  */
 export const UNLOCK_TIMEOUT_MS = 15_000;
+/**
+ * D1019: the key (then the record's key) of the sign-out mark in the vault origin's localStorage. Set, in the same task
+ * the logout arrives in, before the stored session's delete is even asked for: a page that goes away while that delete
+ * waits on the browser's storage leaves the mark, and the next vault that starts finishes the sign-out before it
+ * unlocks anything. The value says nothing ("1").
+ */
+export const SIGNED_OUT_KEY_PREFIX = 'hana.signed-out.';
 /** D949: how long a logout's detached server revoke may take (both attempts) before it is given up. */
 export const LOGOUT_REVOKE_TIMEOUT_MS = 15_000;
 /** After the API showed it lacks POST /v1/vault/share-status, the light read is tried again this much later. */
@@ -1126,8 +1133,12 @@ export class Vault {
     // deleted now, in the background (never awaited), whichever app wrote them.
     if (this.store) this.trackEarly(this.dropRemovedEntries(this.store));
     t.mark('store');
+    // D1019: a sign-out this device was asked for but could not finish (the page went away while the stored session's
+    // delete waited on the browser's storage) is finished now, as a logout: the record deleted, its share revoked, the
+    // app's other tabs told. Nothing is unlocked while the mark stands.
+    if (this.store && this.signedOutMarked()) await this.logout().catch(() => undefined);
     try {
-      await this.unlock(undefined, t);
+      if (!this.signedOutMarked()) await this.unlock(undefined, t);
     } catch {
       // An unlock that fails for any unexpected reason leaves the vault logged out.
     }
@@ -2827,6 +2838,8 @@ export class Vault {
             return 'cancelled';
           }
           s.share = made;
+          // D1019: this sign-in is newer than any sign-out still marked; its record is not that sign-out's to delete.
+          this.clearSignedOutMark();
           return 'written';
         });
       } catch {
@@ -3633,6 +3646,9 @@ export class Vault {
    */
   private async logout(): Promise<void> {
     this.logoutEpoch++;
+    // D1019: first, and at once (localStorage is synchronous): the delete below is asynchronous, and a page may go away
+    // before the browser has run it.
+    if (this.store) this.markSignedOut();
     const s = this.live();
     const d = s ? null : this.dormant;
     // A share still being made for this login is revoked by its own job once it exists, and no record is written for
@@ -3681,6 +3697,7 @@ export class Vault {
       try {
         note(await take());
         removed = true;
+        this.clearSignedOutMark();
       } catch {
         // Once more, as a plain read then a plain delete (the one transaction may be what failed): the record read is
         // revoked as above when it is another session's. One written between the two is deleted unread; it is left
@@ -3696,6 +3713,8 @@ export class Vault {
           () => true,
           () => false,
         );
+        // A record the browser would not delete keeps its mark: the next start tries again, and unlocks nothing.
+        if (removed) this.clearSignedOutMark();
       }
     }
     this.channel?.postMessage({ v: 1, t: 'logout' });
@@ -3718,6 +3737,37 @@ export class Vault {
     const ended = started.length > 0 && (await Promise.all(started.map((x) => x.done))).every(Boolean);
     if (!ended) {
       throw new VaultError('storage_unavailable', 'Signed out in this tab, but this browser kept the saved sign-in and Journear Passport could not be reached. Try again.', { reason: 'logout_incomplete' });
+    }
+  }
+
+  /** D1019: the sign-out mark's key, per record (app, scope and signer), as the stored session's. */
+  private get signedOutKey(): string {
+    return SIGNED_OUT_KEY_PREFIX + this.recordId;
+  }
+
+  /** D1019: notes, synchronously, that this app was signed out on this device. Best effort (a browser may refuse localStorage). */
+  private markSignedOut(): void {
+    try {
+      this.o.keptStore?.setItem(this.signedOutKey, '1');
+    } catch {
+      // Refused: the sign-out goes on as before D1019.
+    }
+  }
+
+  /** D1019: whether a sign-out is marked and not finished. An unreadable localStorage reads as "none". */
+  private signedOutMarked(): boolean {
+    try {
+      return (this.o.keptStore?.getItem(this.signedOutKey) ?? null) !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  private clearSignedOutMark(): void {
+    try {
+      this.o.keptStore?.removeItem(this.signedOutKey);
+    } catch {
+      // Left (a browser that took the mark and now refuses its removal): the next start signs out once more.
     }
   }
 

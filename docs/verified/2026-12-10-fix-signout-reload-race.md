@@ -1,0 +1,4 @@
+# Verified on 2026-12-10: `fix/signout-reload-race`
+
+- `docs/architecture.md`: the "Logout (default)" row: the sign-out mark in the vault origin's localStorage (D1019), set first, removed with the record or by a newer sign-in's record, and the start that finishes a marked sign-out before any unlock, checked against `packages/web/src/vault/vault.ts` (`logout`, `start`, `markSignedOut`) and its tests in `packages/web/test/vault/persistence.test.ts`.
+- `docs/security.md`: "Logout is local first": the new step 0 (the mark), residual (vi) (a vault frame that never ran the logout inside wagmi's 100 ms, other tabs told only at the next load, a lost mark) and the tests named, checked against the same code, `packages/web/test/vault/persistence.test.ts` and `apps/e2e/tests/evm-disconnect-reload.spec.ts`.

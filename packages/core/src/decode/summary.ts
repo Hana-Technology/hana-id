@@ -197,6 +197,11 @@ export interface ApprovalSummary {
    * the page leaves out the warnings that reading answers (a signed message's "proves to" lines).
    */
   readonly reviewed?: true;
+  /**
+   * D1011: the program a lone call uses, when the title is "use an unknown program" and so no sentence names it. The
+   * page writes it out whole in a "Program" row under the title's boxes: the user can always see which program it is.
+   */
+  readonly programRow?: string;
   readonly warnings: readonly SummaryWarning[];
   /** False when Journear can't say what the request does: a risk warning says so (the details still start folded). */
   readonly explainable: boolean;
@@ -571,6 +576,11 @@ interface Draft {
   explainable: boolean;
   /** D978: a call Journear reads by its function's name, to a contract whose code it doesn't know (not explainable). */
   unknownCode?: true;
+  /**
+   * D1011: set on a call to a program Journear doesn't know whose line says only "use the program …" (what it sends
+   * with the call, for the title). Alone in a request, its title is "use an unknown program" (aloneCall).
+   */
+  plainUse?: SummaryText;
 }
 
 /** What evmCall reads of a call: an EVM transaction's (DecodedEvmTx) or a sponsored batch's (DecodedEvmCallSite). */
@@ -598,7 +608,22 @@ function evmCall(chainId: number, tx: EvmCallInput, me: string): Draft {
   const d = evmCallReading(chainId, tx, me);
   // A reading that is already not explainable already has its red line (multicall, a long batch).
   if (tx.call === null || tx.to === null || !d.explainable || knownContract({ kind: 'evm', chainId }, tx.to)) return d;
-  return { ...d, warnings: withClaimLine(d.warnings, unknownProgramLine(tx.to)), explainable: false, unknownCode: true };
+  // D1011: a function read only by its name ("use the program …") claims nothing in its title or line, so its red
+  // line is the plain one, as a function Journear doesn't know gets: nothing about the title.
+  return { ...d, warnings: withClaimLine(d.warnings, d.plainUse === undefined ? unknownProgramLine(tx.to) : cannotTell('danger')), explainable: false, unknownCode: true };
+}
+
+/**
+ * D1011: a call that is the whole request. To a program Journear doesn't know, with nothing Journear can say but
+ * "use the program …", the title is "use an unknown program": no address and no function name (a name is whatever
+ * the program's author chose; it is in the details). No sentence names the program then, so the summary carries it
+ * (`programRow`) and the page writes it out whole in its "Program" row, where the title's row was.
+ * In a batch the line keeps the program's short address (two programs must be told apart).
+ */
+function aloneCall(draft: Draft, to: string | null): Draft & { programRow?: string } {
+  const { plainUse, ...d } = draft;
+  if (plainUse === undefined || to === null) return d;
+  return { ...d, headline: [APP, ' wants to use an unknown program', ...plainUse], programRow: to };
 }
 
 /** The red grants that lead a box over a contract Journear doesn't know (review of PR 234). */
@@ -629,7 +654,9 @@ function evmCallReading(chainId: number, tx: EvmCallInput, me: string): Draft {
   const sending: SummaryText = tx.value > 0n ? [', sending it ', strong(evmNative(chainId, tx.value))] : [];
   const valueLine: SummaryText | null = tx.value > 0n ? ['It also sends ', strong(evmNative(chainId, tx.value)), ' to the program.'] : null;
   const withoutValueLine = () => lines.filter((l) => l !== valueLine);
-  const unknown = (reason: string): Draft => ({ headline: [APP, ' wants to use the program ', contract, ...sending], lines: withoutValueLine(), warnings: [cannotTell('danger', reason), ...warnings], explainable: false });
+  // D1011: a program Journear doesn't know. Its function's name (the author's own word) is never in a title or a line.
+  const plainUse = knownContract(chain, to) ? {} : { plainUse: sending };
+  const unknown = (reason: string): Draft => ({ headline: [APP, ' wants to use the program ', contract, ...sending], lines: withoutValueLine(), warnings: [cannotTell('danger', reason), ...warnings], explainable: false, ...plainUse });
   if (valueLine) lines.push(valueLine);
   if (isDemoCheckInCall(chainId, to, tx.data, tx.value)) return demoCheckIn(to);
   const call = tx.call;
@@ -725,7 +752,7 @@ function evmCallReading(chainId: number, tx: EvmCallInput, me: string): Draft {
       return { headline: [APP, ' wants to withdraw ', strong(groupDigits((abiUint(a[0]) as bigint).toString())), ` ${units(abiUint(a[0]) as bigint)} from the program `, contract, ...sending], lines: withoutValueLine(), warnings, explainable: true };
     default:
       // deposit(): named by the standard, but the contract decides what it does; what it sends is in the headline.
-      return { headline: [APP, ' wants to use the program ', contract, ' (', code(call.name), ')', ...sending], lines: withoutValueLine(), warnings, explainable: true };
+      return { headline: [APP, ' wants to use the program ', contract, ...(plainUse.plainUse ? [] : [' (', code(call.name), ')']), ...sending], lines: withoutValueLine(), warnings, explainable: true, ...plainUse };
   }
 }
 
@@ -735,7 +762,7 @@ function evmTx(chainId: number, tx: DecodedEvmTx, me: string): ApprovalSummary {
     return { ...base, headline: [APP, ' wants to create a new program'], lines: tx.value > 0n ? [['It also sends ', strong(evmNative(chainId, tx.value)), ' to the new program.']] : [], warnings: [{ ...cannotTell('warning', 'it creates a new program Journear can’t read'), code: 'contract_creation' }], explainable: false };
   }
   if (tx.data === '0x') return { ...base, headline: [APP, ' wants to send ', strong(evmNative(chainId, tx.value)), ' to ', ...evmWho(tx.to, me)], lines: [], warnings: [], explainable: true };
-  return { ...base, ...evmCall(chainId, tx, me) };
+  return { ...base, ...aloneCall(evmCall(chainId, tx, me), tx.to) };
 }
 
 // ---- sponsored EVM actions (D831, D850) ----
@@ -888,10 +915,12 @@ function sponsoredAction(decoded: Extract<DecodedApproval, { kind: 'evm_sponsore
   let headline: SummaryText;
   const lines: SummaryText[] = [];
   let shownSteps: number[];
+  let programRow: string | undefined;
   if (drafts.length === 1) {
     // One call: exactly its own summary, as an ordinary transaction with that call gets.
-    const d = drafts[0] as Draft;
+    const d = aloneCall(drafts[0] as Draft, (calls[0] as DecodedEvmCallSite).to);
     headline = d.headline;
+    programRow = d.programRow;
     lines.push(...d.lines);
     warnings.push(...d.warnings);
     shownSteps = [0];
@@ -914,7 +943,7 @@ function sponsoredAction(decoded: Extract<DecodedApproval, { kind: 'evm_sponsore
   }
   if (quietSponsored(chainId, calls, drafts, warnings, explainable)) lines.push(noCoinUsed(chainId));
   if (decoded.setup) warnings.push(accountSetupNote(chainId));
-  return { headline, lines, fee: SPONSORED_FEE, freeFee: true, network: evmNetwork(chainId), warnings, explainable, shownSteps };
+  return { headline, lines, fee: SPONSORED_FEE, freeFee: true, network: evmNetwork(chainId), warnings, explainable, shownSteps, ...(programRow === undefined ? {} : { programRow }) };
 }
 
 // ---- EIP-712 typed data ----
@@ -1777,11 +1806,11 @@ const NEAR_READ_METHOD = /^(get|view|is|has)_/iu;
 export const nearMayMoveValue = (method: string): boolean => NEAR_VALUE_METHOD.test(method) && !NEAR_READ_METHOD.test(method);
 
 /** The amber line of a NEAR call whose method may move what the user keeps with the contract (D810). */
-const mayMoveTokens = (receiver: string, method: string): SummaryWarning => ({
+const mayMoveTokens = (receiver: string): SummaryWarning => ({
   level: 'warning',
   code: 'may_move_tokens',
-  text: ['This uses ', code(receiver, 'program'), ' (', code(method), '). It may move tokens or NEAR you keep with ', code(receiver, 'program'), '. ', ...RISK_END.warning],
-  short: ['May move tokens you keep with ', code(receiver, 'program'), ' (', code(method), ')'],
+  text: ['This may move tokens or NEAR you keep with ', code(receiver, 'program'), '. ', ...RISK_END.warning],
+  short: ['May move tokens you keep with ', code(receiver, 'program')],
 });
 
 const pushOnce = (warnings: SummaryWarning[], w: SummaryWarning): void => {
@@ -1806,18 +1835,18 @@ function nearAction(a: NearAction, receiver: string, me: string, warnings: Summa
       if (m.text === null) return same(['use ', ...where, ' in a way Journear can’t show'], 3, false, m.hex);
       const method = m.text;
       const args = a.args.length === 0 ? {} : jsonArgs(a.args);
-      if (args === null) return same(['use ', ...where, ' (', code(method), ') with information Journear can’t read'], 3, false, toHex(a.args));
+      if (args === null) return same(['use ', ...where, ' with information Journear can’t read'], 3, false, `${method}|${toHex(a.args)}`);
       // A standard value-moving method whose arguments aren't exactly the standard's: the contract may read them
       // leniently and move tokens, so it is never a plain "use …" line: red, named, not explained.
       if (NEAR_STANDARD_METHODS.has(method) && !nearStandardShape(method, args as StrictJsonObject)) {
         pushOnce(warnings, cannotCheck('danger', 'cannot_explain', ['it uses ', code(method), ' on ', code(receiver, 'program'), ' in a non-standard way'], 'It could take your money or tokens.', ['Journear can’t check ', code(method), ' on ', code(receiver, 'program')]));
-        return same(['use ', ...where, ' (', code(method), ') in a non-standard way'], 3, false, toHex(a.args));
+        return same(['use ', ...where, ' in a non-standard way'], 3, false, `${method}|${toHex(a.args)}`);
       }
       // NEP-141 fungible tokens and NEP-171/178 NFTs: their methods' meaning is the standard's (the contract can still lie).
       // D978: on a contract whose code Journear doesn't know (not on its reviewed list), the call is read as the
       // standard says, under the amber line a call it doesn't recognise gets for such a name (D810): never quieter.
       const unknownCode = NEAR_STANDARD_METHODS.has(method) && !knownContract({ kind: 'near', network }, receiver);
-      if (unknownCode) pushOnce(warnings, mayMoveTokens(receiver, method));
+      if (unknownCode) pushOnce(warnings, mayMoveTokens(receiver));
       // And (review of PR 234) a send to yourself there takes an unknown call's place (3), not a refund's (5).
       const mineAt = unknownCode ? 3 : 5;
       if ((method === 'ft_transfer' || method === 'ft_transfer_call') && typeof args.receiver_id === 'string' && isNearAccountId(args.receiver_id) && isAmount(args.amount)) {
@@ -1841,14 +1870,16 @@ function nearAction(a: NearAction, receiver: string, me: string, warnings: Summa
         warnings.push({ level: 'warning', code: 'spend_permission', text: [code(args.account_id, 'spender'), ' can take your collectible ', code(args.token_id), ' from ', code(receiver, 'collection'), ', until they’ve used it or you cancel it elsewhere.'], short: ['Lets ', code(args.account_id, 'spender'), ' take your collectible ', code(args.token_id)] });
         return same(['let ', code(args.account_id, 'spender'), ' take your collectible ', code(args.token_id), ' from ', code(receiver, 'collection')], 2, true, args.account_id);
       }
-      const text: SummaryText = ['use ', ...where, ' (', code(method), ')'];
-      // A call Journear doesn't recognise stays explained (D810: it names the contract and the method), but one whose
-      // name says it may move value gets an amber line: the contract may move what the user holds with it.
-      if (nearMayMoveValue(method)) pushOnce(warnings, mayMoveTokens(receiver, method));
+      // D1011: the method's name is the program's own word, so it is in no title or line: the details show it
+      // ("Calls … on …"). Calls to one program read the same, so they are one line with their count.
+      const text: SummaryText = ['use ', ...where];
+      // A call Journear doesn't recognise stays explained (D810: it names the contract; the details name the method),
+      // but one whose name says it may move value gets an amber line: the contract may move what the user holds with it.
+      if (nearMayMoveValue(method)) pushOnce(warnings, mayMoveTokens(receiver));
       return {
         text,
         explainable: true,
-        step: { text, value, key: `call|${receiver}|${method}`, order: 3, sum: a.deposit, many: (n, sum) => ['use ', ...where, ' (', code(method), `), ${n} times`, ...(sum > 0n ? [' (attaching ', strong(nearDisplay(sum)), ' in total)'] : [])] },
+        step: { text, value, key: `call|${receiver}`, order: 3, sum: a.deposit, many: (n, sum) => ['use ', ...where, `, ${n} times`, ...(sum > 0n ? [' (attaching ', strong(nearDisplay(sum)), ' in total)'] : [])] },
       };
     }
     case 'createAccount':
@@ -2010,7 +2041,7 @@ function nearActionsGeneric(actions: readonly NearAction[], receiver: string, me
   if (unreadable && !warnings.some((w) => w.code === 'cannot_explain')) warnings.unshift(cannotTell('danger'));
   if (hidden) warnings.push(stepsNotListed(done.length, hidden.n, hidden.risk));
   // D858: no NEAR of the user's leaves, and no token move Journear can see, when every action is a transfer (the
-  // relayer's NEAR, nearcore) or a plain call Journear reads as "use {contract} ({method})" on another account, every
+  // relayer's NEAR, nearcore) or a plain call Journear reads as "use {contract}" on another account, every
   // step is in a line, and no line warns of anything. Then the page drops only the repeated "None of your NEAR" row;
   // anything else keeps the "NEAR leaving your account" row as decided (D723, D729). Never a claim that it costs
   // nothing: a call can still use what the user keeps with the contract (the amber acts-as-you line).

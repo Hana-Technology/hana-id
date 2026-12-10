@@ -117,7 +117,11 @@ describe('the summary of a check-in', () => {
     ['a look-alike address', LOOK_ALIKE, '0x183ff085'],
   ] as const)('%s: the red "can’t tell" line, no name', (_name, to, data) => {
     for (const s of [plain(to, data), sponsored([sponsoredCall(to as `0x${string}`, data as `0x${string}`)])]) {
-      expect(text(s.headline)).toBe(`${APP} wants to use the program ${to}`);
+      // D1011: on a program Journear doesn't know, the plain title, and the program for its row; on the check-in's
+      // own contract (a call it doesn't read), the program named in the title as before.
+      const known = to === CHECK_IN;
+      expect(text(s.headline)).toBe(known ? `${APP} wants to use the program ${to}` : `${APP} wants to use an unknown program`);
+      expect(s.programRow).toBe(known ? undefined : to);
       expect(s.warnings.map((w) => text(w.text))).toEqual([CANT_TELL]);
       expect(s.explainable).toBe(false);
       expect(JSON.stringify(s)).not.toContain('check-in');

@@ -1,6 +1,8 @@
 # Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece)
 
-Last verified: 2026-12-10 (branch `feat/approvals-wording-pass`, not merged, not deployed: the design as written, the
+Last verified: 2026-12-10 (branch `feat/approvals-titles-stellar`, not merged, not deployed: the Stellar follow-up
+to piece 2, at the end of "Piece 2 as built"); 2026-12-10 (branch `feat/approvals-titles`, not merged, not deployed: piece 2, titles without the
+program's own words, D1011, in "Piece 2 as built", its wording and grouping decided by the Tech Lead the same day); 2026-12-10 (branch `feat/approvals-wording-pass`, not merged, not deployed: the design as written, the
 Tech Lead's eight decisions (D1007), their standing rule that user-facing text is as short as possible, and piece 1,
 the wording pass on request windows, with the wording they decided on PR 300, in "Piece 1 as built").
 
@@ -540,3 +542,56 @@ or of the line after Approve; a message's note says the signature counts beyond 
 above the fold and the fact present in the fold; no "(Ethereum-style)" beside a Network row. Screenshots:
 `HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/approvals-wording-shots.spec.ts`
 in `apps/e2e`.
+
+## Piece 2 as built: titles without the program's own words (wording approved by the Tech Lead, 2026-12-10)
+
+Branch `feat/approvals-titles` (2026-12-10), D1011. No risk level, colour, fold rule or button changed; nothing about
+what is decoded, signed or bound by the approval digest. One behaviour change beyond words: plain calls to one NEAR
+program are one line (row 9), with the effects D1011 lists. For each title the built wording is the shortest; the
+alternative was the next choice. **Decided by the Tech Lead on 2026-12-10: every "After (built)" row is approved and
+no alternative is taken; row 9's grouping is accepted, its three weaker signals known (D1011).**
+
+| # | Where | Before | After (built) | Alternative |
+|---|---|---|---|---|
+| 1 | Title: one call to a program Journear doesn't know, a function it doesn't know | "Use the program 0x12ab…cdef" | "Use an unknown program" | "Use a program Journear doesn't know" |
+| 2 | Title: the same, a function read only by its name | "Use the program 0x12ab…cdef (deposit)" | "Use an unknown program" | as row 1 |
+| 3 | Title: the same, with coin sent | "Use the program 0x12ab…cdef (deposit), sending it 0.01 ETH" | "Use an unknown program, sending it 0.01 ETH" | "Send 0.01 ETH to an unknown program" |
+| 4 | Red box of row 2 | "Journear can't check what this does. The title is only what the program says it does. It could take your money or tokens. If you're not sure, reject it." | "Journear can't check what this does. It could take your money or tokens. If you're not sure, reject it." (row 1's line, unchanged there) | none: it is the existing line |
+| 5 | A line of a sponsored batch: a program Journear doesn't know, a function read by its name | "Use the program 0x12ab…cdef (deposit)" | "Use the program 0x12ab…cdef" | none |
+| 6 | Title: a NEAR call | "Use stamps.testnet (collect)" | "Use stamps.testnet" | "Use the program stamps.testnet" |
+| 7 | Title: a NEAR call with arguments Journear can't read | "Use stamps.testnet (collect) with information Journear can't read" | "Use stamps.testnet with information Journear can't read" | none |
+| 8 | Title: a NEAR standard method with odd arguments | "Use usdc.testnet (ft_transfer) in a non-standard way" | "Use usdc.testnet in a non-standard way" | "Use usdc.testnet in an unusual way" |
+| 9 | Lines: several NEAR calls to one program | "Use c.testnet (a), 2 times (attaching 1 NEAR in total)" and "Use c.testnet (b)" | "Use c.testnet, 3 times (attaching 1 NEAR in total)" | none |
+| 10 | Title: a NEAR call to a program on the user's own account | "Use your account (m)" | "Use your account" | none |
+| 11 | Amber line: a NEAR call that may move value | "This uses tok.testnet (withdraw). It may move tokens or NEAR you keep with tok.testnet. Approve only if you expected this from {App}." | "This may move tokens or NEAR you keep with tok.testnet. Approve only if you expected this from {App}." | "It may move tokens or NEAR you keep with tok.testnet. Approve only if you expected this from {App}." |
+| 12 | The same line as a bullet | "May move tokens you keep with tok.testnet (withdraw)" | "May move tokens you keep with tok.testnet" | none |
+
+Unchanged and still in view or in the details: the "Program" row with the whole address (rows 1 to 3: in the place
+the title's row had); the details' "Function deposit()", "Unknown function 0x…. Its raw data:", "Why Journear can't
+check it: …" and "Calls collect on stamps.testnet"; "Use the program … (deposit)" on a program on Journear's list;
+titles that are the program's claim on a program Journear doesn't know ("Send 5 units of an unlisted token to …"),
+with "The title is only what the program says it does." in their red box.
+
+Decided with it (2026-12-10): section 3.3 (h)'s row "NEAR sent with this" and its line "It can also use tokens you
+keep with stamps.testnet." are dropped (they add a line to every NEAR call); Stellar program calls ("Use the program
+C… (swap)") get the same treatment in a follow-up piece; a program on Journear's list keeps its function's name.
+Left as built, not asked: the red line of row 8 still names the standard's method; EVM says "Use an unknown program"
+while NEAR names the account.
+
+Screenshots: `apps/e2e/tests/approvals-titles-shots.spec.ts` saves the nine windows (`HANA_SHOTS_DIR`).
+
+### The Stellar follow-up (decision 3; branch `feat/approvals-titles-stellar`, 2026-12-10)
+
+The approved pattern applied to Stellar program calls; no new wording decision. No risk level changed, and (unlike
+NEAR's plain calls) no steps are merged: Journear can't read these calls, so each keeps its own line.
+
+| # | Where | Before | After (built) |
+|---|---|---|---|
+| 13 | Title: one Stellar call to a program Journear doesn't know | "Use the program CABQ…GCK3 (swap)" | "Use an unknown program" |
+| 14 | Title: an authorization for such a call | "Approve using the program CABQ…GCK3 (swap)" | "Approve using an unknown program" |
+| 15 | A line among several steps | "Use the program CABQ…GCK3 (swap)" | "Use the program CABQ…GCK3" |
+| 16 | A call approved under another | "It also approves using the program CABQ…GCK3 (swap)." | "It also approves using the program CABQ…GCK3." |
+
+Unchanged: the red line ("Journear can't check what this does. …"); the "Program" row with the whole address (rows
+13 and 14: where the title's row was); the function's name in the details; "(swap)" in all four for a program on
+Journear's list; token calls on a program Journear doesn't know (their reading, and the sentence about the title).

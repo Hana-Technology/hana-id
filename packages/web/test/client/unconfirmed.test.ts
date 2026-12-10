@@ -469,13 +469,18 @@ describe('the SDK’s own discard, exactly once', { retry: 0 }, () => {
     expect(log.filter(([k]) => k === 'end').map(([, e]) => (e as UnconfirmedAddressesEndEvent).outcome)).toEqual(['discard']);
   });
 
-  it('when a new login() starts', async () => {
+  it('when a new login() replaces it (a repeat login() that joins it ends nothing)', async () => {
     s = await optedIn();
     const log = record(s.client);
     await startLogin(s);
     s.vault.emit('unconfirmedAddresses', { attempt: A1, addresses: { evm: EVM } });
     await flush();
+    // D1009: a repeat login() that JOINS the running sign-in ends nothing: the same sign-in's addresses stay.
     void s.client.login().catch(() => undefined);
+    expect(log.map(([k]) => k)).toEqual(['start']);
+    expect(s.client.unconfirmedAddresses).not.toBeNull();
+    // One that REPLACES it (another method) is a new sign-in.
+    void s.client.login({ method: 'email' }).catch(() => undefined);
     expect(log.map(([k]) => k)).toEqual(['start', 'end']);
     expect(s.client.unconfirmedAddresses).toBeNull();
     // The vault's late end for that attempt changes nothing.

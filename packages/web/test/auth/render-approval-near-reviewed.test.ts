@@ -77,7 +77,7 @@ describe('reviewed NEAR calls in the window (D885)', () => {
     const rows = (el: Element) => [...el.querySelectorAll('dl.summary-facts')].map((d) => d.outerHTML);
     expect(rows(now)).toEqual(rows(before));
     expect(details(now).outerHTML).toBe(details(before).outerHTML);
-    expect(headline(before)).toBe(`Use ${STAMPS} (collect)`);
+    expect(headline(before)).toBe(`Use ${STAMPS}`);
     expect(before.querySelector('.warning-box .risk-lead')?.textContent).toBe(`This is done in your name. ${STAMPS} can use anything you keep with it.`);
   });
 

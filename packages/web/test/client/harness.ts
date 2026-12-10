@@ -2,7 +2,7 @@
 // fake login popups, and a MessageChannel that delivers on microtasks (so fake timers and the port interleave
 // deterministically). The fake vault sees exactly what the real one would: the hello and every port request.
 import { type PortMethod, type ProtocolError, type StatusResult, checksumEvmAddress, parsePortRequest, stellarAddress } from '@hana-id/core';
-import { vi } from 'vitest';
+import { beforeEach, vi } from 'vitest';
 import { HanaClient, type HanaConfig } from '../../src/client/client.ts';
 import type { FetchLike } from '../../src/client/rpc.ts';
 
@@ -57,6 +57,16 @@ export class FakePopup {
   });
   focus(): void {}
 }
+
+// A new test is a new browser profile: no sign-out mark (D1020) a test before it left in the page's localStorage (a
+// test that leaves a logout unanswered leaves its mark, as a page that went away does).
+beforeEach(() => {
+  try {
+    globalThis.localStorage?.clear();
+  } catch {
+    // A test that took localStorage away.
+  }
+});
 
 // ---- the vault ----
 

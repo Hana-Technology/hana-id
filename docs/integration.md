@@ -336,6 +336,13 @@ it ([Your own loading state](#your-own-loading-state)).
   stopped." with "Sign in again". **What to show yourself:** at `walletLoading` (or `loginProgress: chain`), your
   signed-in screen, usable; a Connect button that looks connected; your own short failure message if `login()`
   rejects.
+- Changed: **sign-out holds across a reload in every case.** `hana.logout()`, and a wallet library's disconnect,
+  now also note the sign-out in your page's own localStorage (one entry, `hana.signed-out.…`, no user data) before
+  telling Journear Passport, and remove it once it is done. If the page reloads first, the next page finishes the
+  sign-out before anything else and starts signed out. The entry is per origin: if you send the user to another
+  origin of your site right after a disconnect, their next visit to the first origin may sign them out once more.
+  Nothing to change in your code; with an earlier release a
+  reload within a moment of a disconnect could, rarely, come back signed in.
 - Added, opt-in: **addresses before sign-in finishes** ([section 4](#addresses-before-sign-in-finishes-opt-in)).
   `createHana({ …, unconfirmedAddresses: 'read-only' })` asks for a returning wallet's addresses while its sign-in is
   still finishing, as `UnconfirmedAddress` objects (`status: 'unconfirmed'`, a shortened `display`, `readOnlyAddress`),

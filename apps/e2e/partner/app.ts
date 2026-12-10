@@ -279,6 +279,15 @@ const actions: Record<string, (...args: never[]) => Promise<unknown>> = {
     await disconnect(wagmi);
     return null;
   },
+  /**
+   * The disconnect of wagmi's connector for Journear Passport itself, as wagmi's `disconnect()` calls it for a
+   * connected wallet (`wallet_revokePermissions` inside wagmi's own 100 ms). For a page whose wagmi has no connection
+   * in its state yet (right after a reload, before the wallet answered).
+   */
+  wagmiConnectorDisconnect: async () => {
+    await hanaConnector().disconnect();
+    return null;
+  },
   /** What wagmi shows: its account status and address. */
   wagmiAccount: async () => {
     const a = getAccount(wagmi);

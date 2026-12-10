@@ -53,6 +53,7 @@ import { partnerPageIssues } from './requirements.ts';
 import { HanaNear } from './near.ts';
 import { HanaEvm } from './evm-sponsor.ts';
 import { HanaStellarSigner, type StellarConfig, validateStellarConfig } from './stellar.ts';
+import { SignOutMark } from './sign-out-mark.ts';
 import { type ReadyStatus, VaultConnection } from './vault-connection.ts';
 import { type UnconfirmedAddresses, type UnconfirmedAddressesEndEvent, type UnconfirmedAddressesEvent, unconfirmedAddresses } from './unconfirmed.ts';
 
@@ -358,6 +359,13 @@ export class HanaClient extends Emitter<HanaEvents> {
   #loggingOut: Promise<void> | null = null;
   /** Moves on at each sign-in this client learns of (a login's result, or addresses arriving): see #logout. */
   #signIns = 0;
+  /** D1020: the page-side sign-out mark of this app on this origin (sign-out-mark.ts). */
+  readonly #signOutMark: SignOutMark;
+  /**
+   * D1020: a sign-out was asked for before the vault was ready (a mark an earlier page left, or logout() during the
+   * start): the sign-in the vault restores with `ready` is not shown; the sign-out, already sent, ends it.
+   */
+  #signedOutBeforeReady = false;
   /** The chains the vault's `ready` said it sponsors (`sponsoredChains`, a build property), or none. */
   #sponsoredChains: readonly number[] = [];
   readonly #windows: ApprovalWindows;
@@ -467,6 +475,11 @@ export class HanaClient extends Emitter<HanaEvents> {
       },
     );
     this.ready.catch(() => {});
+    // D1020: a sign-out an earlier page of this app asked for and did not see finished is sent again now, before
+    // anything else reaches the vault, and nothing it restores meanwhile is shown. Its mark goes when the vault answers.
+    this.#signOutMark = new SignOutMark(deps.win, this.vaultOrigin, config.publishableKey);
+    const left = this.#signOutMark.read();
+    if (left !== null) void this.#signOut(left).catch(() => undefined);
     if (evm !== undefined) this.#eip6963 = announceEip6963(deps.win, this.ethereum, rdnsFor(this.authOrigin));
     // In the page before it has anything to say: screen readers speak changes to a status region they already know.
     this.#mountAnnouncer();
@@ -917,7 +930,15 @@ export class HanaClient extends Emitter<HanaEvents> {
   logout(): Promise<void> {
     // Quiet sign-in (D1009): calls waiting for a wallet that is being signed out end now; their window closes.
     this.#wait?.end(hanaError(ErrorCode.unauthorized, 'Signed out before the wallet was ready', { reason: 'signin_ended', signin: 'logout' }));
-    const run = this.#logout();
+    // D1020: marked in the page's own storage now, synchronously, before anything is sent: a page that goes away before
+    // the vault has signed out (wagmi's disconnect waits 100 ms) is finished by the next client. A destroyed client
+    // sends nothing, so it marks nothing.
+    return this.#signOut(this.#destroyed ? null : this.#signOutMark.set());
+  }
+
+  /** One sign-out sent to the vault, counted among the sign-outs in flight; `mark`: the mark it removes once answered. */
+  #signOut(mark: string | null): Promise<void> {
+    const run = this.#logout(mark);
     const settled = run.then(
       () => undefined,
       () => undefined,
@@ -931,9 +952,15 @@ export class HanaClient extends Emitter<HanaEvents> {
     return run;
   }
 
-  async #logout(): Promise<void> {
+  async #logout(mark: string | null): Promise<void> {
     const signIns = this.#signIns;
-    await this.#request('hana_logout');
+    if (this.#destroyed) throw hanaError(ErrorCode.disconnected);
+    // Before `ready`: what the vault restores is not shown (D1020), and the request goes as soon as the vault's port
+    // is connected, not after `ready`, so a vault still starting marks the sign-out itself (D1019).
+    if (!this.#conn.isReady) this.#signedOutBeforeReady = true;
+    await this.#conn.requestConnected('hana_logout');
+    // The vault signed out: the mark has done its work (a later sign-out's own mark is left).
+    this.#signOutMark.clearIf(mark);
     // The vault signed out before it answered (its accountsChanged came first). An answer can take a while when the
     // device couldn't delete the saved sign-in (up to the revoke's limit): a sign-in that finished meanwhile is newer
     // than this logout and is kept.
@@ -1183,7 +1210,8 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.#persistence = s.persistence;
     this.#warning = s.warning ?? null;
     this.#sponsoredChains = Object.freeze([...(s.sponsoredChains ?? [])]);
-    if (s.status === 'logged_in' && s.addresses) {
+    // D1020: a sign-out asked for before `ready` is already on its way: the sign-in restored here is about to end.
+    if (s.status === 'logged_in' && s.addresses && !this.#signedOutBeforeReady) {
       this.#expiresAtMs = s.expiresAtMs ?? null;
       this.#setSupportId(s.supportId ?? null);
       this.#setAddresses(s.addresses);
@@ -1196,6 +1224,8 @@ export class HanaClient extends Emitter<HanaEvents> {
 
   #applyLogin(r: LoginResult): void {
     this.#signIns += 1;
+    // D1020: a sign-in the user just finished is newer than any sign-out mark, whoever left it.
+    this.#signOutMark.clear();
     this.#lastLogin = r;
     this.#persistence = r.persistence;
     this.#warning = r.warning ?? this.#warning;
@@ -1233,6 +1263,11 @@ export class HanaClient extends Emitter<HanaEvents> {
         const prev = this.#addresses;
         const next = e.data.addresses;
         const changed = prev?.stellar !== next?.stellar || prev?.evm !== next?.evm || prev?.near !== next?.near;
+        // D1020: a sign-in the vault reports on its own (one it started) is newer than a mark an earlier page left,
+        // but only when its addresses are new to this client (none before, or others): the session this client
+        // already shows, reported again, is the one another tab's unfinished sign-out is about. While this client's
+        // own sign-out is in flight its mark stays (its answer removes it).
+        if (next !== null && changed && this.#loggingOut === null) this.#signOutMark.clear();
         // Another session's addresses: its Support ID isn't known until hana_status says (a login's own result sets
         // it right after this event, which the refresh then confirms).
         if (changed) this.#setSupportId(null);

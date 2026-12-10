@@ -36,6 +36,13 @@ export interface Env {
    * pages passkey sign-in needs are not built, and the manifest's switch comes with a later piece.
    */
   PASSKEYS?: string;
+  /**
+   * The email issuer Worker (its default entrypoint), bound only in an env with an `emailIssuer` block
+   * (scripts/gen-wrangler.ts). Used for one thing: telling the issuer that a passkey's removal was relayed, so it mails
+   * the wallet's other email sign-ins (retire.ts `tellIssuer`; POST /v1/email/removal-notice, which answers no request
+   * from outside). Absent: no notice is asked for (logged), and the removal itself is not affected.
+   */
+  EMAIL_ISSUER?: Fetcher;
   /** "1": BLS pairing precheck of the app key on /v1/login and /v1/derive (Workers Paid plan only). Default off. */
   BLS_PRECHECK?: string;
   /** Optional Durable Object location hint for the shared objects (manifest cloudflare.durableObjectLocation). */

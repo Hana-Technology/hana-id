@@ -97,6 +97,11 @@ export interface ConfigView {
    * and while the owner hasn't accepted the wallets opened before v3: every link panics then.
    */
   links_open: boolean;
+  /**
+   * The wait of a passkey's removal, ms (contract layout v7: `retire_root`, `cancel_retire_root`). Null on a contract
+   * before v7, which has no such field and neither method: everything about removing a passkey is then off (retire.ts).
+   */
+  retire_delay_ms: number | null;
 }
 
 export interface PendingChangeView {
@@ -181,6 +186,8 @@ export async function getConfig(env: Env, opts: { fresh?: boolean } = {}): Promi
       paused: raw?.paused === true,
       // Only an explicit false opens links (a pre-v3 contract has no such field: fail closed).
       links_open: raw?.unrecorded_wallets === false,
+      // Only a whole, positive number: anything else is a contract before v7 (fail closed).
+      retire_delay_ms: Number.isSafeInteger((raw as { retire_delay_ms?: unknown } | null)?.retire_delay_ms) && ((raw as { retire_delay_ms: number }).retire_delay_ms) > 0 ? (raw as { retire_delay_ms: number }).retire_delay_ms : null,
     };
     configCache.set('config', value, Date.now(), value.paused ? PAUSED_CONFIG_TTL_MS : undefined);
     return value;

@@ -464,7 +464,7 @@ describe('RelayerKey Durable Object', () => {
     const near = new NearMock();
     near.install();
     expect(POOL_METHODS).toEqual({
-      session: ['create_session', 'create_session_and_derive', 'derive_key', 'revoke_session', 'link_identity', 'cancel_link', 'unlink_identity', 'record_wallet_fingerprints'],
+      session: ['create_session', 'create_session_and_derive', 'derive_key', 'revoke_session', 'link_identity', 'cancel_link', 'unlink_identity', 'record_wallet_fingerprints', 'retire_root', 'cancel_retire_root'],
       owner: ['propose_change', 'cancel_change', 'remove_client', 'disable_shared_login', 'execute_change'],
       home: ['create_session_and_derive'],
     });

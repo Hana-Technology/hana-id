@@ -4,7 +4,7 @@
 import { env } from 'cloudflare:workers';
 import { expect, vi } from 'vitest';
 import { base64UrlDecode, base64UrlEncode, fromUtf8, sha256, toHex, utf8 } from '../src/bytes.ts';
-import type { AccountView, Chain, IdentityView, ScopeView } from '../src/chain.ts';
+import type { AccountView, Chain, IdentityView, RetirementView, ScopeView } from '../src/chain.ts';
 import { AccessVerifier } from '../src/access.ts';
 import type { Deps } from '../src/deps.ts';
 import { GOOGLE_TOKENINFO_URL, GOOGLE_USERINFO_URL, Google } from '../src/google.ts';
@@ -46,6 +46,7 @@ interface AccountRec {
   members: { key: string; provider: string; active: boolean }[];
   epoch: number;
   unlinked: string[];
+  retirement?: RetirementView;
 }
 
 /** An in-memory hana-signer with the views the issuer reads (links.rs semantics, simplified). */
@@ -140,7 +141,27 @@ export class FakeChain implements Chain {
     const key = this.ik(scope, provider, sub);
     const acc = this.accounts.get(this.links.get(key) ?? key);
     if (!acc) return null;
-    return { root: { provider: acc.rootProvider, sub: acc.rootSub }, members: acc.members.map((m) => ({ ...m })), epoch: acc.epoch, unlinked: [...acc.unlinked] };
+    return { root: { provider: acc.rootProvider, sub: acc.rootSub }, members: acc.members.map((m) => ({ ...m })), epoch: acc.epoch, unlinked: [...acc.unlinked], ...(acc.retirement ? { retirement: { ...acc.retirement } } : {}) };
+  }
+  /** `get_config().retire_delay_ms`: null is a contract before layout v7 (the default here, as every deployed env). */
+  retireDelay: number | null = null;
+  async retireDelayMs(): Promise<number | null> {
+    if (this.failConfig) throw new (await import('../src/chain.ts')).ChainUnavailable('down');
+    return this.retireDelay;
+  }
+  /** The two providers' answers differ (`accountOnBoth` then refuses): for this many reads, or for good (true). */
+  disagree: number | boolean = false;
+  bothReads = 0;
+  async accountOnBoth(scope: string, provider: string, sub: string): Promise<AccountView | null> {
+    this.bothReads += 1;
+    if (this.disagree === true || (typeof this.disagree === 'number' && this.disagree-- > 0)) throw new (await import('../src/chain.ts')).ChainDisagreement('differ');
+    return this.account(scope, provider, sub);
+  }
+  /** A removal is asked for the account rooted at `root` by the identity key `by` (as `retire_root`: the epoch moves). */
+  retire(scope: string, root: [string, string], by: string, at: { requestedAtMs: number; effectiveAtMs: number; inForce?: boolean }): void {
+    const acc = this.accounts.get(this.ik(scope, ...root))!;
+    acc.retirement = { requestedBy: by, requestedAtMs: at.requestedAtMs, effectiveAtMs: at.effectiveAtMs, inForce: at.inForce ?? false };
+    acc.epoch += 1;
   }
 }
 

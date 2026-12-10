@@ -97,7 +97,7 @@ export const linkAccountNonce = (signer: string, scopeId: string, rootIk: Uint8A
   nonceOf(concatBytes(utf8(LINK_ACCOUNT_DOMAIN), borshString(signer), borshString(scopeId), ik32(rootIk), ik32(newIk), u64le(epoch), salt));
 
 /** link_change = "hana-id/link-change/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ borsh(action) ‖ root_ik ‖ member_ik ‖ epoch u64 LE ‖ salt */
-export const linkChangeNonce = (signer: string, scopeId: string, action: 'cancel' | 'unlink', rootIk: Uint8Array, memberIk: Uint8Array, epoch: number, salt: Uint8Array): Promise<string> =>
+export const linkChangeNonce = (signer: string, scopeId: string, action: 'cancel' | 'unlink' | 'retire-root' | 'cancel-retire-root', rootIk: Uint8Array, memberIk: Uint8Array, epoch: number, salt: Uint8Array): Promise<string> =>
   nonceOf(concatBytes(utf8(LINK_CHANGE_DOMAIN), borshString(signer), borshString(scopeId), borshString(action), ik32(rootIk), ik32(memberIk), u64le(epoch), salt));
 
 export interface AutoLinkInput {

@@ -10427,6 +10427,56 @@ removals and backups).
 passkey addresses, the passkey client and `PASSKEYS` (the end of the v6 section), and for users the removal's API
 and pages, which are not built.
 
+## Removing a passkey: the API's part
+
+D1021; `api.md` "Removing a passkey", `security.md` "Removing a passkey at the API and the email issuer". **Built,
+not deployed, and unreachable after a deploy:** the routes need `PASSKEYS` on (no generated config sets it) and a
+contract of layout v7 (sandbox-dev runs v5). Testnet only.
+
+**What a deploy of this build changes on an env below v7 (sandbox-dev):**
+
+1. **The session pool's relayer keys are replaced.** `retire_root` and `cancel_retire_root` are in the session
+   pool's method list, and a key's methods can't be edited. `pnpm deploy:prepare <env>` shows, under the session
+   pool, each key "has methods …; expected …, retire_root, cancel_retire_root: replaced", and the key step swaps them
+   in one transaction (no gap), as when `record_wallet_fingerprints` was added. A key may name a method the contract
+   does not have yet: nothing can call it. `admin <env> instant-signin:check` and `contract:prepare` compare against
+   the same list.
+2. **The email issuer's migration 0006** (`apps/email-issuer/migrations/0006_removal_notices.sql`): two new tables,
+   `email_identity_keys` and `removal_notices`. Additive only; nothing existing is changed or dropped. Safe in either
+   order: the old issuer never names the tables; the new issuer over the old schema only fails to record an identity
+   key (a warning line `identity_key_write_failed`, never a failed sign-in). Apply it with the issuer's deploy as
+   every issuer migration (`deploy:migrate <env>` lists it).
+3. **No API (hot-DB) migration and no usage-ledger migration.**
+4. Nothing else: no new var, no new secret, no new binding in a generated config.
+
+**To switch removals on in an env (by hand, until the manifest has a passkey switch; not done anywhere):**
+
+1. The contract is layout v7 ("Upgrading the signer to v7" above) and the session keys carry the two methods (1).
+2. The issuer is deployed with migration 0006.
+3. Generate the API's config with the binding and deploy the API: `corepack pnpm --filter @hana-id/api gen <env>
+   --issuer-binding`. The issuer Worker must already exist (Cloudflare refuses a binding to a Worker that does not).
+   In a brand-new env that means: deploy the API without the flag, deploy the issuer, then deploy the API again with
+   it. A later plain `gen <env>` writes a config without the binding, and the notices then stop (an error line
+   `removal_notice_asked` with `no_issuer_binding` on every request): keep the flag on every `gen` of that env.
+4. `PASSKEYS` on, as for passkey sign-in ("Passkey brakes").
+
+**A notice is tried once.** A failed send, an empty budget or a request not final on both providers within about
+4.5 s is only the log line below: nothing sends it later (`mainnet-readiness.md` 4.31). On testnet, staff who see
+the line can tell the user themselves; there is no command that re-sends it.
+
+**Watching it.** API Worker logs: `removal_notice_asked` (`ok`, or `no_issuer_binding`, `issuer_<status>`,
+`issuer_unreachable`: the removal went through, the notice was not asked for) and `passkey_removals_high` (one app
+past 20 requests an hour or 100 a day). Issuer logs: `removal_notice` with `count` (mails sent) and, when any was not
+sent, `code` (`unknown_address`, `budget`, `send_failed`, `suppressed`, `duplicate`; `chain` when the two providers
+could not be read or did not agree).
+
+**Support.** `corepack pnpm --filter @hana-id/scripts run admin <env> passkey:removal:show --scope <scope id> --key
+<the passkey's key id>` prints what both NEAR providers say of a passkey's removal. Read only. The key id is the 64
+hex characters in the wallet's path. Playbook: `passkey-removal-disputed`.
+
+**Erasing a person** (`uid:erase`) also deletes their rows of `email_identity_keys` for the scope, where the table
+exists. `removal_notices` holds identity keys only (public on chain) and is left.
+
 ## Restoring a D1 database (Time Travel)
 
 Both D1 databases, the API's `DB` (`cloudflare.d1Name`) and the watchdog's (`watchdog.cloudflare.d1Name`, on the

@@ -15,8 +15,8 @@ import { ApiUnavailable, type IssuerApp, appById, appByKey, isPublishableKey, sc
 import { forgetScope, rememberScope, rememberedScope, startEarly, useEarly } from './early-scope.ts';
 import type { ChallengeRecord, TicketRecord } from './challenge.ts';
 import { type ChallengeId, decryptEmail, encryptEmail, newChallengeId, parseChallengeId } from './challenge-id.ts';
-import { ChainUnavailable } from './chain.ts';
-import { type HomePurpose, type Purpose, commitmentNonce, homeCommitmentNonce, isHomePurpose, isScopeId, maxSessionMs, parseSessionCommitment } from './commitment.ts';
+import { type AccountView, ChainUnavailable } from './chain.ts';
+import { type HomePurpose, MALFORMED_LINK_CHANGE, type Purpose, commitmentNonce, homeCommitmentNonce, isHomePurpose, isScopeId, maxSessionMs, parseSessionCommitment } from './commitment.ts';
 import { type Judgement, type Side, judge } from './decide.ts';
 import type { Deps } from './deps.ts';
 import { recordUserEmailLater } from './directory.ts';
@@ -29,7 +29,7 @@ import { ipAggregates, ipSubject, isClientIp } from './ip.ts';
 import { type EmailClaims, TOKEN_LIFETIME_S, mintJws } from './jws.ts';
 import { CODE_RE, KeysUnavailable, codeMac, domainKey, issueDeviceTicket, mailboxKey, newCode, randomId, readDeviceTicket, requesterKey, suppressionKey } from './keys.ts';
 import { CLIENT_PROOF_SUB, clientProofNonce, emailClient, emailClientAud } from './client-proof.ts';
-import { autoLinkPreimage, EMAIL_PROVIDER, identityKey, nonceOf, sessionPreimage, type SessionCommitment } from './layouts.ts';
+import { autoLinkPreimage, EMAIL_PROVIDER, identityKey, nonceOf, RETIRE_ROOT_ACTION, sessionPreimage, type SessionCommitment } from './layouts.ts';
 import {
   CHALLENGE_TTL_MS,
   CONFIRM_TTL_MS,
@@ -61,7 +61,7 @@ import {
   type TighterLimits,
 } from './limits.ts';
 import { log } from './log.ts';
-import { codeMail, confirmMail, linkNoticeMail, mailLook, unlockMail } from './mail.ts';
+import { codeMail, confirmMail, linkNoticeMail, mailLook, removalNoticeMail, unlockMail } from './mail.ts';
 import type { BudgetKind, Limit, OwnerClaim, OwnerRef, Reservation } from './rate-limiter.ts';
 import { SignerUnavailable, verifyRs256 } from './signer.ts';
 import { readWebhookBody, SIGNATURE_HEADER, suppressionsOf, TIMESTAMP_HEADER, verifyWebhook, webhookHeadersOk } from './webhook.ts';
@@ -377,7 +377,7 @@ async function domainSubject(deps: Deps, domain: string): Promise<string> {
 async function deliver(ctx: Ctx, rec: ChallengeRecord, to: string, code: string, undo: () => Promise<void>): Promise<void> {
   const { deps } = ctx;
   try {
-    const res = await deps.sender.send(codeMail({ to, code, appName: rec.appName, authOrigin: deps.env.AUTH_ORIGIN, purpose: rec.purpose, appId: rec.appId, look: mailLook(deps.env) }));
+    const res = await deps.sender.send(codeMail({ to, code, appName: rec.appName, authOrigin: deps.env.AUTH_ORIGIN, purpose: rec.purpose, action: rec.action, appId: rec.appId, look: mailLook(deps.env) }));
     if (!res.ok) {
       await undo();
       log({ event: 'code_mail', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: 'error', code: res.reason, appId: rec.appId, ...(res.providerStatus ? { providerStatus: res.providerStatus } : {}) }, 'error');
@@ -408,6 +408,194 @@ async function notify(ctx: Ctx, to: string, appName: string, pending: boolean, a
     log({ event: 'link_notice', requestId: ctx.requestId, outcome: 'error', code: 'internal', appId }, 'error');
   }
 }
+
+// ---- removal notices ----
+//
+// docs/passkey-spec.md "Removing a passkey: the design of its own piece", section 6 "Who is told". When a passkey's
+// removal is asked for, every OTHER active email sign-in of the wallet gets one mail (mail.ts removalNoticeMail): at
+// the moment the API has relayed the request (POST /v1/email/removal-notice, below), and at the moment this issuer
+// mints a token whose declared action is `retire-root` (`noticeOnIssue`). A Google sign-in and the passkey itself have
+// no address here and learn of it at their next sign-in.
+//
+// What decides who is told is the chain, never the caller: the account is read from both RPC providers (they must
+// agree, chain.ts `accountOnBoth`), its members are the chain's, and the one who asked is the removal's own
+// `requested_by`. A member's address is found from its identity key in this issuer's own D1 (`email_identity_keys`,
+// written when that address verified a code for the scope, then `user_emails`); the API holds neither. One notice per
+// wallet, sign-in and request: `removal_notices` (migration 0006), written before the send and taken back when the
+// provider refuses it.
+//
+// Nothing here logs or returns an address, a `sub`, an identity key or a path: a log line carries an outcome word.
+
+/** How a removal notice's chain read is retried when the request is not final on both providers yet. */
+export const removalNoticeTiming = { attempts: 4, retryWaitMs: 1_500 };
+/** Notice requests a minute, across every caller (the route has no client address: it is reached only from the API). */
+export const REMOVAL_NOTICE_LIMITS: readonly Limit[] = Object.freeze([{ name: 'removal-notice:1m', windowMs: 60_000, max: 120 }]);
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Records which identity key `sub` is in `scopeId`, after the answer; a failure is logged as a code and never thrown. */
+function recordIdentityKeyLater(deps: Deps, scopeId: string, sub: string, now: number): void {
+  const fail = (): void => log({ event: 'identity_key_write_failed', outcome: 'error', scopeId }, 'warn');
+  let p: Promise<unknown>;
+  try {
+    p = deps.env.DB.prepare('INSERT INTO email_identity_keys (scope_id, identity_key, sub, first_seen_ms) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (scope_id, identity_key) DO NOTHING')
+      .bind(scopeId, toHex(identityKey(scopeId, EMAIL_PROVIDER, sub)), sub, now)
+      .run();
+  } catch {
+    fail();
+    return;
+  }
+  deps.waitUntil(p.catch(fail));
+}
+
+interface NoticeTarget {
+  scopeId: string;
+  /** Identity keys, hex: the root being removed and the member told. */
+  rootKey: string;
+  memberKey: string;
+  /** The account's epoch the request was made at. */
+  epoch: number;
+  /** The removal's `requested_at_ms` on chain; 0 for a notice sent when the token was issued (nothing is on chain yet). */
+  requestedAtMs: number;
+  effectiveAtMs: number;
+}
+
+type NoticeOutcome = 'sent' | 'duplicate' | 'unknown_address' | 'suppressed' | 'budget' | 'error';
+
+/** One notice to one member, at most once per request (see the header). Never throws. */
+async function sendRemovalNotice(ctx: Ctx, t: NoticeTarget, retireDelayMs: number, appId: string | undefined): Promise<NoticeOutcome> {
+  const { deps } = ctx;
+  const db = deps.env.DB;
+  let claimed = false;
+  const unclaim = async (): Promise<void> => {
+    if (!claimed) return;
+    await db.prepare('DELETE FROM removal_notices WHERE scope_id = ?1 AND root_key = ?2 AND member_key = ?3 AND epoch = ?4 AND requested_at_ms = ?5').bind(t.scopeId, t.rootKey, t.memberKey, t.epoch, t.requestedAtMs).run().catch(() => undefined);
+  };
+  try {
+    const known = await db.prepare('SELECT sub FROM email_identity_keys WHERE scope_id = ?1 AND identity_key = ?2').bind(t.scopeId, t.memberKey).first<{ sub: string }>();
+    // The row is believed only when its `sub` really is that key's (the key is a hash over the scope and the `sub`).
+    if (!known || toHex(identityKey(t.scopeId, EMAIL_PROVIDER, known.sub)) !== t.memberKey) return 'unknown_address';
+    const row = await db.prepare("SELECT email FROM user_emails WHERE provider = 'email' AND sub = ?1").bind(known.sub).first<{ email: string }>();
+    if (!row) return 'unknown_address';
+    if (await isSuppressed(deps, await suppressionKey(await deps.keys(), row.email))) return 'suppressed';
+    // One notice per wallet, sign-in and request. A request on chain is the same request only by its own
+    // `requested_at_ms`; a notice sent at issue (0: nothing on chain yet) is the same only as another at issue at that
+    // epoch. So a notice at issue NEVER stands in for the notice of a real request: whoever asks for a code, lets the
+    // others find nothing to stop, and then removes the passkey at the same epoch does not do it in silence.
+    const seen = await db
+      .prepare('SELECT 1 AS x FROM removal_notices WHERE scope_id = ?1 AND root_key = ?2 AND member_key = ?3 AND requested_at_ms = ?5 AND (?5 > 0 OR epoch = ?4) LIMIT 1')
+      .bind(t.scopeId, t.rootKey, t.memberKey, t.epoch, t.requestedAtMs)
+      .first();
+    if (seen) return 'duplicate';
+    const taken = await db
+      .prepare('INSERT INTO removal_notices (scope_id, root_key, member_key, epoch, requested_at_ms, sent_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (scope_id, root_key, member_key, epoch, requested_at_ms) DO NOTHING RETURNING 1 AS x')
+      .bind(t.scopeId, t.rootKey, t.memberKey, t.epoch, t.requestedAtMs, deps.now())
+      .all();
+    if (taken.results.length === 0) return 'duplicate';
+    claimed = true;
+    // The mailbox owner's own pool (as a ticketed owner's code): a notice must not wait on a general pool that
+    // whoever asked for the removal could have used up first.
+    const budget = await reserveBudget(ctx, null, 0, 'owner_aged');
+    if (!budget) {
+      await unclaim();
+      return 'budget';
+    }
+    const res = await deps.sender.send(removalNoticeMail({ to: row.email, effectiveAtMs: t.effectiveAtMs, retireDelayMs, authOrigin: deps.env.AUTH_ORIGIN, ...(appId ? { appId } : {}), look: mailLook(deps.env) }));
+    if (!res.ok) {
+      await limiter(deps, 'global').refund(budget);
+      await unclaim();
+      return 'error';
+    }
+    countDaily(deps, appId ?? null, 'sent');
+    return 'sent';
+  } catch {
+    await unclaim();
+    return 'error';
+  }
+}
+
+/** Notices to every active email member of `account` other than `askerKey`; logs one line of counts. */
+async function noticeMembers(ctx: Ctx, account: AccountView, askerKey: string, at: Omit<NoticeTarget, 'memberKey'>, retireDelayMs: number, appId: string | undefined): Promise<number> {
+  const tally: Partial<Record<NoticeOutcome, number>> = {};
+  for (const m of account.members) {
+    if (!m.active || m.provider !== EMAIL_PROVIDER || m.key === askerKey) continue;
+    const o = await sendRemovalNotice(ctx, { ...at, memberKey: m.key }, retireDelayMs, appId);
+    tally[o] = (tally[o] ?? 0) + 1;
+  }
+  const failed = (tally.error ?? 0) + (tally.budget ?? 0) + (tally.unknown_address ?? 0);
+  // `count`: notices sent; `code`: why any was not (the first reason found), never who.
+  const why = tally.error ? 'send_failed' : tally.budget ? 'budget' : tally.unknown_address ? 'unknown_address' : tally.suppressed ? 'suppressed' : tally.duplicate ? 'duplicate' : undefined;
+  log({ event: 'removal_notice', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: failed ? 'error' : 'ok', scopeId: at.scopeId, count: tally.sent ?? 0, ...(why ? { code: why } : {}), ...(appId ? { appId } : {}) }, failed ? 'error' : 'info');
+  return tally.sent ?? 0;
+}
+
+/**
+ * The notices owed when this issuer mints a `retire-root` token for the email identity `sub` (the asker). The account
+ * is the one the chain says `sub` is in, never the commitment's word: the commitment's root and epoch must be that
+ * account's (else the contract will refuse the token and nobody is told). The date is `now + retire_delay_ms`: nothing
+ * is on chain yet. Never throws.
+ */
+async function noticeOnIssue(ctx: Ctx, scopeId: string, sub: string, removal: { rootIk: string; epoch: number }, appId: string): Promise<void> {
+  const { deps } = ctx;
+  try {
+    const delay = await deps.chain.retireDelayMs();
+    if (delay === null) return;
+    const account = await deps.chain.accountOnBoth(scopeId, EMAIL_PROVIDER, sub);
+    if (!account || account.retirement) return;
+    const own = toHex(identityKey(scopeId, EMAIL_PROVIDER, sub));
+    const rootKey = toHex(identityKey(scopeId, account.root.provider, account.root.sub));
+    if (rootKey !== removal.rootIk || account.epoch !== removal.epoch || !account.members.some((m) => m.key === own && m.active)) return;
+    await noticeMembers(ctx, account, own, { scopeId, rootKey, epoch: account.epoch, requestedAtMs: 0, effectiveAtMs: deps.now() + delay }, delay, appId);
+  } catch {
+    log({ event: 'removal_notice', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: 'error', code: 'chain', scopeId }, 'error');
+  }
+}
+
+/** The passkey `sub` of a root: 64 lowercase hex characters (the hash of its key). */
+const PASSKEY_SUB_RE = /^[0-9a-f]{64}$/u;
+
+/**
+ * POST /v1/email/removal-notice `{scopeId, rootSub}`: the API's word that it relayed a `retire_root` for the wallet
+ * whose root is the passkey `rootSub` in `scopeId`. No browser calls it and it carries no secret: it is reached only
+ * through the API Worker's service binding (a request with a client address came from outside and is answered as an
+ * unknown path), and what it does is decided by the chain alone. On a contract before layout v7 it is an unknown
+ * path too. `202 {sent}`: how many notices were sent now.
+ */
+export async function handleRemovalNotice(request: Request, ctx: Ctx): Promise<Response> {
+  const { deps } = ctx;
+  if (rawIp(request) !== null || request.headers.get('origin') !== null) return fail(ctx, 404, 'not_found', 'Not found');
+  const delay = await deps.chain.retireDelayMs();
+  if (delay === null) return fail(ctx, 404, 'not_found', 'Not found');
+  const parsed = await readJson(request, MAX_BODY);
+  if (!parsed.ok) return fail(ctx, parsed.status, 'bad_request', parsed.message);
+  const b = parsed.body;
+  if (!isObj(b) || !onlyKeys(b, ['scopeId', 'rootSub']) || !isScopeId(b.scopeId) || typeof b.rootSub !== 'string' || !PASSKEY_SUB_RE.test(b.rootSub)) return fail(ctx, 400, 'bad_request', 'Body must be {scopeId, rootSub}');
+  const hit = await limiter(deps, 'removal-notice').hit(REMOVAL_NOTICE_LIMITS, deps.now());
+  if (!hit.ok) return tooMany(ctx, hit.retryAfterMs);
+  const scopeId = b.scopeId;
+  const root = { provider: PASSKEY_PROVIDER, sub: b.rootSub };
+  // The request may not be final on both providers the moment the API's relay answers: read again a few times.
+  let account: AccountView | null = null;
+  for (let i = 0; i < removalNoticeTiming.attempts; i++) {
+    if (i > 0) await sleep(removalNoticeTiming.retryWaitMs);
+    try {
+      account = await deps.chain.accountOnBoth(scopeId, root.provider, root.sub);
+    } catch (err) {
+      if (!(err instanceof ChainUnavailable) || i === removalNoticeTiming.attempts - 1) throw err;
+      continue;
+    }
+    if (account?.retirement) break;
+  }
+  const removal = account?.retirement;
+  // Nothing to tell: no such wallet, no removal waiting (never asked, cancelled, or already in force).
+  if (!account || !removal || removal.inForce || account.root.provider !== root.provider || account.root.sub !== root.sub) return ok(ctx, 202, { sent: 0 }, { scopeId });
+  const rootKey = toHex(identityKey(scopeId, root.provider, root.sub));
+  // The epoch the request was made at: the request itself moved it by one.
+  const sent = await noticeMembers(ctx, account, removal.requestedBy, { scopeId, rootKey, epoch: Math.max(0, account.epoch - 1), requestedAtMs: removal.requestedAtMs, effectiveAtMs: removal.effectiveAtMs }, delay, undefined);
+  return ok(ctx, 202, { sent }, { scopeId });
+}
+
+/** The passkey provider's name, as in a passkey wallet's path (`{scope}#passkey#{sub}#{key_index}`). */
+export const PASSKEY_PROVIDER = 'passkey';
 
 // ---- start ----
 
@@ -452,6 +640,10 @@ export async function handleStart(request: Request, ctx: Ctx): Promise<Response>
   const c = commitmentNonce(deps.env.SIGNER_ACCOUNT, b.purpose, b.commitment, now, maxSessionMs(deps.env));
   if (!c.ok) return fail(ctx, 400, 'bad_request', c.message);
   if (c.value.scopeId !== app.scopeId) return fail(ctx, 400, 'scope_mismatch', 'The commitment is for another app’s scope');
+  // A code that removes a passkey, or cancels its removal, exists only where the contract has those two methods
+  // (layout v7: `get_config` then lists `retire_delay_ms`, read here from the 60 s cache). On an older contract the
+  // answer is the one an unknown action has always had, before any limit is counted or anything is mailed.
+  if (c.value.removal && (await deps.chain.retireDelayMs()) === null) return fail(ctx, 400, 'bad_request', MALFORMED_LINK_CHANGE);
   if (isDisposableDomain(r.domain)) return fail(ctx, 400, 'email_domain_not_allowed', 'Addresses on this domain can’t be used to sign in');
 
   const ip = requesterKey(ipOf(request));
@@ -510,6 +702,8 @@ export async function handleStart(request: Request, ctx: Ctx): Promise<Response>
     purpose: c.value.purpose,
     nonce: c.value.nonce,
     autoLink: null,
+    ...(c.value.action ? { action: c.value.action } : {}),
+    ...(c.value.action === RETIRE_ROOT_ACTION && c.value.removal ? { removal: { rootIk: c.value.removal.rootIk, epoch: c.value.removal.epoch } } : {}),
     seal: c.value.session ? { sessionPublicKey: [...c.value.session.sessionPublicKey], expiresAtMs: c.value.session.expiresAtMs } : null,
     silent: suppressed,
     emailEnc: suppressed ? '' : await encryptEmail(id, r.email),
@@ -708,6 +902,9 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
   // record nothing.
   const recorded = (res: Response): Response => {
     recordUserEmailLater(deps.env.DB, deps.waitUntil, { provider: 'email', sub, email, emailVerified: true, hosted: null, appId: app.id, scopeId: rec.scopeId, nowMs: now });
+    // And which identity key this `sub` is in this scope: the one way a removal notice finds an email sign-in from
+    // the key the chain lists (removal notices, below).
+    recordIdentityKeyLater(deps, rec.scopeId, sub, now);
     return res;
   };
 
@@ -762,6 +959,10 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
     return recorded(ok(ctx, 200, { idToken, googleWallet: false, decision: 'case_a', linkImmediate: true, deviceTicket: owner }, { appId: app.id, purpose: rec.purpose, decision: 'case_a' }));
   }
 
+  // A token that asks for a passkey's removal: the wallet's other active email sign-ins are told now, before the
+  // token leaves the issuer, whatever is then done with it (it may be sent straight to the contract, where the API
+  // sees nothing). Started before the mint and finished after the answer; it never fails or slows the answer.
+  if (rec.purpose === 'link_change' && rec.action === RETIRE_ROOT_ACTION && rec.removal) deps.waitUntil(noticeOnIssue(ctx, rec.scopeId, sub, rec.removal, app.id));
   const { token: idToken } = await mint(ctx, app, scopeAudience(rec.scopeId), sub, rec.nonce!, rec.purpose);
   return recorded(ok(ctx, 200, { idToken, googleWallet: false, deviceTicket: owner }, { appId: app.id, purpose: rec.purpose }));
 }
@@ -1676,6 +1877,7 @@ export const ROUTES = {
   openid: '/v1/email/.well-known/openid-configuration',
   health: '/v1/email/health',
   sendgridWebhook: '/v1/email/webhooks/sendgrid',
+  removalNotice: '/v1/email/removal-notice',
 } as const;
 
 /** Routes whose limits key on the client's IP: refused without a usable `cf-connecting-ip` (L4). */
@@ -1718,6 +1920,7 @@ export async function route(request: Request, deps: Deps): Promise<Response> {
       [ROUTES.unlockLink]: handleUnlockLink,
       [ROUTES.confirm]: handleConfirm,
       [ROUTES.sendgridWebhook]: handleSendgridWebhook,
+      [ROUTES.removalNotice]: handleRemovalNotice,
     };
     const handler = handlers[path];
     if (!handler) return fail(base, 404, 'not_found', 'Not found');

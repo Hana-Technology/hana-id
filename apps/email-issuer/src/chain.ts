@@ -33,7 +33,25 @@ export interface AccountView {
   members: { key: string; provider: string; active: boolean }[];
   epoch: number;
   unlinked: string[];
+  /**
+   * The removal of the passkey this account was made with (contract layout v7, `retirement`): waiting, or in force.
+   * Absent: none, or a contract before v7.
+   */
+  retirement?: RetirementView;
 }
+
+/** A removal as `get_account` shows it (docs/contract-interface.md "Removing a passkey (v7)"). */
+export interface RetirementView {
+  /** Identity key (hex) of who asked. */
+  requestedBy: string;
+  requestedAtMs: number;
+  /** When it takes force (while it waits); when it took force (once in force). */
+  effectiveAtMs: number;
+  inForce: boolean;
+}
+
+/** The two RPC providers gave different answers for one account: neither is believed (as the vault's notice read, D962). */
+export class ChainDisagreement extends ChainUnavailable {}
 
 export interface Chain {
   /** `fresh`: skip the 60 s cache (client proofs read the current `action_nonce`). */
@@ -49,9 +67,42 @@ export interface Chain {
   homeEmailExit(): Promise<boolean>;
   identity(scopeId: string, provider: string, sub: string): Promise<IdentityView>;
   account(scopeId: string, provider: string, sub: string): Promise<AccountView | null>;
+  /**
+   * `get_config().retire_delay_ms`: how long a passkey's removal waits, in force now. Null on a contract before layout
+   * v7 (no such field): there the two removal actions do not exist, and everything about them stays off.
+   */
+  retireDelayMs(): Promise<number | null>;
+  /**
+   * `account`, asked of the first two RPC providers side by side, each on its own (no failover inside a read): the
+   * two answers must be the same, else `ChainDisagreement`. With one provider configured, that one is asked. A
+   * removal notice is sent only on this read (docs/passkey-spec.md "Removing a passkey", section 6).
+   */
+  accountOnBoth(scopeId: string, provider: string, sub: string): Promise<AccountView | null>;
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isU64 = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+
+/** `get_account`'s answer, shape-checked (`retirement` absent or null reads as none). Throws `ChainUnavailable`. */
+export function parseAccount(raw: unknown): AccountView | null {
+  if (raw === null) return null;
+  if (!isObj(raw) || !isRef(raw.root) || !Array.isArray(raw.members) || !Number.isSafeInteger(raw.epoch)) throw new ChainUnavailable('get_account: unexpected answer');
+  const members = raw.members.map((m) => {
+    if (!isObj(m) || !isHex32(m.key) || typeof m.provider !== 'string' || typeof m.active !== 'boolean') throw new ChainUnavailable('get_account: unexpected member');
+    return { key: m.key, provider: m.provider, active: m.active };
+  });
+  const unlinked = Array.isArray(raw.unlinked) ? raw.unlinked.filter(isHex32) : [];
+  const r = raw.retirement;
+  let retirement: RetirementView | undefined;
+  if (r !== undefined && r !== null) {
+    if (!isObj(r) || !isHex32(r.requested_by) || !isU64(r.requested_at_ms) || !isU64(r.effective_at_ms) || typeof r.in_force !== 'boolean') throw new ChainUnavailable('get_account: unexpected retirement');
+    retirement = { requestedBy: r.requested_by, requestedAtMs: r.requested_at_ms, effectiveAtMs: r.effective_at_ms, inForce: r.in_force };
+  }
+  return { root: { provider: raw.root.provider, sub: raw.root.sub }, members, epoch: raw.epoch as number, unlinked, ...(retirement ? { retirement } : {}) };
+}
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
 const isRef = (v: unknown): v is { provider: string; sub: string } => isObj(v) && typeof v.provider === 'string' && typeof v.sub === 'string';
 const isHex32 = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/u.test(v);
 const isPair = (v: unknown): v is [string, string] => Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && typeof v[1] === 'string';
@@ -69,13 +120,18 @@ export class NearChain implements Chain {
 
   /** One view call; tries each RPC in turn on a transport failure. A contract panic is not retried. */
   async view(method: string, args: Record<string, unknown>): Promise<unknown> {
+    return this.viewOn(this.rpcs, method, args);
+  }
+
+  /** `view` over the given providers only (one: no failover). */
+  private async viewOn(rpcs: readonly string[], method: string, args: Record<string, unknown>): Promise<unknown> {
     const body = JSON.stringify({
       jsonrpc: '2.0',
       id: 'email-issuer',
       method: 'query',
       params: { request_type: 'call_function', finality: 'final', account_id: this.signer, method_name: method, args_base64: base64Encode(new TextEncoder().encode(JSON.stringify(args))) },
     });
-    for (const rpc of this.rpcs) {
+    for (const rpc of rpcs) {
       let parsed: unknown;
       try {
         const res = await this.fetcher(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(RPC_TIMEOUT_MS) });
@@ -157,14 +213,20 @@ export class NearChain implements Chain {
   }
 
   async account(scopeId: string, provider: string, sub: string): Promise<AccountView | null> {
-    const raw = await this.view('get_account', { scope_id: scopeId, provider, sub });
-    if (raw === null) return null;
-    if (!isObj(raw) || !isRef(raw.root) || !Array.isArray(raw.members) || !Number.isSafeInteger(raw.epoch)) throw new ChainUnavailable('get_account: unexpected answer');
-    const members = raw.members.map((m) => {
-      if (!isObj(m) || !isHex32(m.key) || typeof m.provider !== 'string' || typeof m.active !== 'boolean') throw new ChainUnavailable('get_account: unexpected member');
-      return { key: m.key, provider: m.provider, active: m.active };
-    });
-    const unlinked = Array.isArray(raw.unlinked) ? raw.unlinked.filter(isHex32) : [];
-    return { root: raw.root, members, epoch: raw.epoch as number, unlinked };
+    return parseAccount(await this.view('get_account', { scope_id: scopeId, provider, sub }));
+  }
+
+  async retireDelayMs(): Promise<number | null> {
+    const c = await this.config();
+    return isU64(c.retire_delay_ms) && c.retire_delay_ms > 0 ? c.retire_delay_ms : null;
+  }
+
+  async accountOnBoth(scopeId: string, provider: string, sub: string): Promise<AccountView | null> {
+    const args = { scope_id: scopeId, provider, sub };
+    const urls = this.rpcs.slice(0, 2);
+    if (urls.length < 2) return parseAccount(await this.viewOn(urls, 'get_account', args));
+    const [a, b] = await Promise.all(urls.map(async (url) => parseAccount(await this.viewOn([url], 'get_account', args))));
+    if (JSON.stringify(a ?? null) !== JSON.stringify(b ?? null)) throw new ChainDisagreement('get_account: the providers differ');
+    return a ?? null;
   }
 }

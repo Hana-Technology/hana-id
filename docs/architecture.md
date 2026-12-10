@@ -2463,6 +2463,33 @@ passkey verifier mismatch.
 `contracts/integration-tests/tests/passkeys.rs`, the shared vectors
 `packages/core/test/vectors/passkey-removal-v1.json` (D1013 lists what each covers).
 
+### Removing a passkey: the API and the email issuer (D1021; built, unreachable in every env)
+
+The second part of the removal (the first is the contract's, above). Code: `apps/api/src/retire.ts` (the three
+routes), `link-views.ts` (`retirement` in the two reads), `views.ts` (`retire_delay_ms`), `session-use.ts` (the
+cut-off flag), `panics.ts` (the new refusals), `relayer-config.ts` and `scripts/lib/contract.ts` (the two methods in
+the session pool); `apps/email-issuer/src/handlers.ts` (the notice route, the notices at issue, the identity-key
+index), `commitment.ts` and `layouts.ts` (the two actions), `mail.ts` and `removal-text.ts` (the texts), `chain.ts`
+(`retireDelayMs`, `accountOnBoth`), migration `0006_removal_notices.sql`; `scripts/lib/admin-passkey-removal.ts`.
+
+```
+window / vault page ── POST /v1/link/retire {jwt, epoch, salt} ──▶ API
+   API: gate → proof (token or passkey) → chain rules → limits → relay retire_root (session pool)
+   API ── EMAIL_ISSUER binding: POST /v1/email/removal-notice {scopeId, rootSub} ──▶ issuer
+   issuer: get_account from two RPC providers (must agree) → other active email members
+           → identity key → sub (email_identity_keys) → address (user_emails) → one mail each (removal_notices)
+```
+
+- The gate that keeps it all off is one read: `get_config().retire_delay_ms`, which only a v7 contract has, behind
+  the `PASSKEYS` switch at the API.
+- The API and the issuer already had one binding, issuer to API (`IssuerRpc`, read only). This adds the other
+  direction, API to the issuer's default entrypoint, for the one notice request. It is generated only with
+  `gen --issuer-binding` (`operations.md`).
+- A code for a removal is an ordinary `link_change` code: the same challenge, limits and token, with two more
+  values of `action`.
+- Not built here: the pages (the window's and Home's removal screens), the vault and SDK parts, and a watcher of
+  the chain's `root_retiring` events.
+
 ### EVM transaction preview: core engine (D976 phases 1 and 3; built, called only by the approval window behind its switch)
 
 The EVM transaction preview: when the approval window can't say exactly what an EVM transaction does, it tries the

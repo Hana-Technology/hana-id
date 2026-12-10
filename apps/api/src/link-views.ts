@@ -26,6 +26,25 @@ export interface IdentityView {
   effectiveAtMs: number | null;
   /** The epoch of its account (its root's), 0 without one. */
   accountEpoch: number;
+  /** The removal of its account's root passkey, waiting or in force (contract v7); null without one or before v7. */
+  retirement?: RetirementView | null;
+}
+
+/**
+ * `retirement` in `get_account` and `get_identity` (contract v7, retire.rs `RetirementView`): the removal asked for an
+ * account's root passkey. The same answer whether or not a call has recorded it.
+ */
+export interface RetirementView {
+  /** The identity key of who asked, hex. */
+  requestedBy: string;
+  requestedAtMs: number;
+  /** When it takes force (while it waits); when it took force (once in force). */
+  effectiveAtMs: number;
+  inForce: boolean;
+  /** The moment it took force; null while it waits. */
+  inForceAtMs: number | null;
+  /** Whether that moment is stored on chain: only then is the removal final. */
+  recorded: boolean;
 }
 
 /** `get_account`: the account an identity is in (as root or member). */
@@ -35,6 +54,8 @@ export interface AccountView {
   epoch: number;
   /** Identity keys (hex) unlinked from it: automatic linking never re-adds them. */
   unlinked: string[];
+  /** The removal of the root passkey, waiting or in force (contract v7); null without one or before v7. */
+  retirement?: RetirementView | null;
 }
 
 /** A view answer that doesn't have the documented shape (a contract older than v3, or a broken RPC). */
@@ -56,6 +77,15 @@ export function parseSelfIssued(raw: unknown): SelfIssuedView | null {
   return { signers, required: raw.required, overlapUntilMs: isU64(overlap) ? overlap : null };
 }
 
+/** Absent or null (no removal, or a contract before v7): null. Any other shape than the documented one throws. */
+export function parseRetirement(raw: unknown, view: string): RetirementView | null {
+  if (raw === undefined || raw === null) return null;
+  if (!isObj(raw) || !isHex32(raw.requested_by) || !isU64(raw.requested_at_ms) || !isU64(raw.effective_at_ms) || typeof raw.in_force !== 'boolean' || typeof raw.recorded !== 'boolean') throw new ViewShapeError(`${view} retirement`);
+  const at = raw.in_force_at_ms;
+  if (at !== null && at !== undefined && !isU64(at)) throw new ViewShapeError(`${view} retirement`);
+  return { requestedBy: raw.requested_by, requestedAtMs: raw.requested_at_ms, effectiveAtMs: raw.effective_at_ms, inForce: raw.in_force, inForceAtMs: isU64(at) ? at : null, recorded: raw.recorded };
+}
+
 export function parseIdentity(raw: unknown): IdentityView {
   if (!isObj(raw) || !isHex32(raw.key) || !['own', 'member', 'pending'].includes(raw.status as string) || typeof raw.opened !== 'boolean' || !isU64(raw.account_epoch)) {
     throw new ViewShapeError('get_identity');
@@ -64,7 +94,7 @@ export function parseIdentity(raw: unknown): IdentityView {
   if (root === undefined) throw new ViewShapeError('get_identity root');
   const status = raw.status as IdentityView['status'];
   if ((status === 'own') !== (root === null)) throw new ViewShapeError('get_identity root');
-  return { key: raw.key, status, opened: raw.opened, root, effectiveAtMs: isU64(raw.effective_at_ms) ? raw.effective_at_ms : null, accountEpoch: raw.account_epoch };
+  return { key: raw.key, status, opened: raw.opened, root, effectiveAtMs: isU64(raw.effective_at_ms) ? raw.effective_at_ms : null, accountEpoch: raw.account_epoch, retirement: parseRetirement(raw.retirement, 'get_identity') };
 }
 
 export function parseAccount(raw: unknown): AccountView | null {
@@ -77,7 +107,7 @@ export function parseAccount(raw: unknown): AccountView | null {
     return { key: m.key, provider: m.provider, effectiveAtMs: m.effective_at_ms, active: m.active, auto: m.auto };
   });
   if (!raw.unlinked.every(isHex32)) throw new ViewShapeError('get_account unlinked');
-  return { root: { provider: raw.root.provider, sub: raw.root.sub }, members, epoch: raw.epoch, unlinked: raw.unlinked as string[] };
+  return { root: { provider: raw.root.provider, sub: raw.root.sub }, members, epoch: raw.epoch, unlinked: raw.unlinked as string[], retirement: parseRetirement(raw.retirement, 'get_account') };
 }
 
 /**

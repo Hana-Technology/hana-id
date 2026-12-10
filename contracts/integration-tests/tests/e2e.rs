@@ -439,9 +439,10 @@ fn session_allowlist_is_in_a_planned_state_everywhere() -> Result<()> {
     let mut first = vec!["create_session", "create_session_and_derive", "derive_key", "revoke_session"];
     first.extend_from_slice(LINK_RELAYER_METHODS);
     first.extend_from_slice(FINGERPRINT_RELAYER_METHODS);
+    first.extend_from_slice(REMOVAL_RELAYER_METHODS);
     assert_eq!(owned(s1), owned(&first));
     for state in SESSION_ALLOWLIST_STATES {
-        for m in LINK_RELAYER_METHODS.iter().chain(FINGERPRINT_RELAYER_METHODS) {
+        for m in LINK_RELAYER_METHODS.iter().chain(FINGERPRINT_RELAYER_METHODS).chain(REMOVAL_RELAYER_METHODS) {
             assert!(state.contains(m), "{m} missing from a session-pool state");
         }
     }

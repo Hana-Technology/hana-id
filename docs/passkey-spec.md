@@ -1526,6 +1526,22 @@ What it does and doesn't do:
 
 ### Removing a passkey: the design of its own piece (2026-12-10, D1005)
 
+**Built so far (2026-12-10):** the contract's part, sections 1 to 3 (layout v7, D1013; branch
+`feat/passkey-removal-contract`), and the API's part of section 6 with section 7's read-only command and playbook
+(D1021; branch `feat/passkey-removal-api`, stacked on it): the three routes, the two methods in the session pool, the
+removal code mail and the notice mail, the limits, and the cut-off session flag. Neither is deployed, and the API's
+part is unreachable until an env's contract is v7 and `PASSKEYS` is on. **Not built:** the pages (the window's and
+Passport Home's), the vault and SDK parts, the chain watcher. D1021 lists what the build chose where this text was
+silent. The notice mail's remaining words were approved by the Tech Lead on 2026-12-10 (the second table at the end,
+row 18).
+**Recorded by the security review of that build (PR 332), each a mainnet blocker (`mainnet-readiness.md` 4.30 to
+4.33):** a removal sent straight to the contract notifies nobody until a chain watcher exists; a notice is tried
+once; Google sign-ins, the passkey itself and email sign-ins not seen since the issuer's migration 0006 get no mail;
+and the mail's button opens Passport Home, where a reader with only the email sign-in can't cancel (an open choice
+for the Tech Lead). Two things differ from section 6's text as built: a notice sent when a code is issued never
+replaces the notice of the request itself, and a cancel has its own limit and is not held by the shared link-change
+window, the app's staff stop or the app's open passkey relays.
+
 **Status: design only, its ten questions decided by the Tech Lead on 2026-12-10 (all as recommended; the table at
 the end). The design's security review is done (2026-12-10): it recomputed the bytes and the vectors (all match),
 agreed with the ten, and asked for six changes to this text, all made below and marked "review, point N"; the Tech
@@ -2121,8 +2137,10 @@ therefore the decision. Where the text above says "question N", read "decided, b
 | 15 | Where it shows | **On every removal screen**, not only when the user says the passkey may have been copied |
 | 16 | A request sent straight to the contract with a Google backup notifies nobody (nothing watches the chain) | **Accepted for testnet.** `mainnet-readiness.md` row 4.30 blocks mainnet until a chain watcher exists or the Tech Lead accepts the limit in writing |
 | 17 | The two choices made in building the staff `--reason` change (PR 299) | **Confirmed**: no history row when the stop cleared was not in force; the short titles "Passkey sign-in paused by Journear" / "Passkey sign-in turned back on by Journear" |
+| 18 | The notice mail's words beyond its first line, as built (D1021) | **Approved 2026-12-10.** Subject and heading: "A passkey is being removed from your wallet". Button: "Keep this passkey". A date when the wait is under a day gives the time: "17 December, 14:05 UTC". The code mail for cancelling a removal keeps the existing link-change wording. Where the button leads stays an open choice (`mainnet-readiness.md` 4.33) |
 
-**What still waits, and for whom.** Nothing in this design is open. Before any of it is switched on for users the
+**What still waits, and for whom.** Nothing in this design is open except where the notice mail's button leads
+(row 18). Before any of it is switched on for users the
 Tech Lead approves every user-facing sentence from screenshots, as for every screen ([To confirm](#to-confirm));
 the line for removing a backup and the other ten shorter lines were chosen on 2026-12-10 (D1017; section 6,
 "Shorter options") and are seen then on the screens, as are Passport Home's six. The "move

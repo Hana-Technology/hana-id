@@ -17,7 +17,7 @@ const PRIMARY = endpointLabel(env.rpc);
 const FALLBACK = endpointLabel(env.rpcFallback!);
 
 type Key = { public_key: string; access_key: { nonce: number; permission: 'FullAccess' | { FunctionCall: { receiver_id: string; method_names: string[]; allowance: null } } } };
-const SESSION_METHODS = ['create_session', 'create_session_and_derive', 'derive_key', 'revoke_session', 'link_identity', 'cancel_link', 'unlink_identity', 'record_wallet_fingerprints'];
+const SESSION_METHODS = ['create_session', 'create_session_and_derive', 'derive_key', 'revoke_session', 'link_identity', 'cancel_link', 'unlink_identity', 'record_wallet_fingerprints', 'retire_root', 'cancel_retire_root'];
 const fc = (pk: string, methods: string[], receiver = env.signer): Key => ({ public_key: pk, access_key: { nonce: 1, permission: { FunctionCall: { receiver_id: receiver, method_names: methods, allowance: null } } } });
 const POOL: Key[] = [fc('ed25519:Pool1', SESSION_METHODS), fc('ed25519:Pool2', SESSION_METHODS), fc('ed25519:Owner1', ['propose_change']), { public_key: 'ed25519:Full', access_key: { nonce: 1, permission: 'FullAccess' } }];
 
@@ -280,7 +280,7 @@ describe('check-instant-signin: NEAR on both providers', () => {
   });
 
   it('a session-pool key without the write fails, with the command that swaps them (counted, never named)', async () => {
-    const old = [fc('ed25519:Pool1', SESSION_METHODS.slice(0, -1)), ...POOL.slice(1)];
+    const old = [fc('ed25519:Pool1', SESSION_METHODS.filter((x) => x !== 'record_wallet_fingerprints')), ...POOL.slice(1)];
     const r = await run({}, { [PRIMARY]: { keys: old }, [FALLBACK]: { keys: old } });
     expect(r.failures).toEqual([
       `near ${PRIMARY}: 1 session-pool key(s) of ${env.relayer} can't call record_wallet_fingerprints (deploy-contract sandbox-dev --yes swaps them)`,

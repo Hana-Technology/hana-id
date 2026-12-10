@@ -238,7 +238,7 @@ describe('/approve: a sponsored action is checked against this build', () => {
     const m = request({ authNonce: 0n, calls: [sponsoredCall(TOKEN, TRANSFER)] });
     win.message(m, ENV.vaultOrigin, vault);
     expect(shownText(document.querySelector('h2.summary-headline'))).toBe(`Send 5,000,000 units of an unlisted token to ${shortId(RECIPIENT)}`);
-    expect(shownText(document.querySelector('dl.account-facts dd'))).toBe(`${shortId(SPONSOR_ME)} (Ethereum-style)`);
+    expect(shownText(document.querySelector('dl.account-facts dd'))).toBe(shortId(SPONSOR_ME));
     expect(approveButton()).not.toBeNull();
     vi.advanceTimersByTime(GUARD_DELAY_MS);
     win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });

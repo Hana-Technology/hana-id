@@ -1240,6 +1240,12 @@ p.test-app-details {
   margin: var(--jp-space-2) 0 0;
 }
 
+/* In the fold, under a message's heading (D1007 piece 1): that its signature counts on every network, as ordinary text. */
+p.no-network-detail {
+  font-size: var(--jp-text-sm);
+  margin: var(--jp-space-2) 0;
+}
+
 header.app.app-head > p.queue-pill {
   grid-column: 3;
   grid-row: 1;

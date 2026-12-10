@@ -16,9 +16,13 @@
 //     (`data.stage: 'connect'`).
 //   After `popup_connected` it stops looking at `popup.closed`: from then on the vault watches its own handle on the
 //   popup and ends the login with `login_cancelled` (`popup_closed`) when the user closes it (D347; vault/login.ts).
-// - A newer login supersedes this one (`login_cancelled`); the partner's cancelLogin() ends it with `login_cancelled`,
-//   or `popup_blocked` when it was waiting on the launcher. Either way the vault is told (`hana_cancelLogin`) when it
-//   has the request, so it drops its pending state.
+// - A login that REPLACES this one supersedes it (`login_cancelled`); the partner's cancelLogin() ends it with
+//   `login_cancelled`, or `popup_blocked` when it was waiting on the launcher. Either way the vault is told
+//   (`hana_cancelLogin`) when it has the request, so it drops its pending state.
+// - Quiet sign-in piece 1 (D1009, docs/quiet-signin-spec.md section 3): a repeat login() while this one runs JOINS it
+//   instead (HanaClient.login decides, from what this attempt knows): `asksOther` (another method: replace),
+//   `waitingOnBlockedWindow` (replace: the new call has a click), `loading` (join: `chain` seen at least once),
+//   `windowOpen` (join, and `focusWindow()`); with none of those the client asks the vault before it replaces.
 import { type LoginMethod, type LoginResult, type PortMethod, type PortParamsMap, type PortResultMap, isEmailHint, isLoginMethod } from '@hana-id/core';
 import { type HanaError, RpcCode, asHanaError, hanaError } from './errors.ts';
 import { hasUserActivation } from './approval-window.ts';
@@ -87,6 +91,7 @@ export class LoginAttempt {
   #sent = false;
   #connected = false;
   #cancelSent = false;
+  #loading = false;
   #poll: ReturnType<typeof setInterval> | undefined;
   #deadline: ReturnType<typeof setTimeout> | undefined;
   #resolve!: (o: LoginOutcome) => void;
@@ -163,6 +168,47 @@ export class LoginAttempt {
     if (this.#settled || !this.#sent) return;
     this.#connected = true;
     this.#stopWatching();
+  }
+
+  /**
+   * The vault reported `loginProgress: chain`: from now this attempt is LOADING (the sign-in window may close itself;
+   * the wallet's key is on its way), and stays so until it ends. Sticky on purpose: the vault can send `chain`,
+   * `key_pending`, `chain` (Google's new key settling), and the last stage seen says nothing. Counted only after this
+   * attempt's own `popup_connected`, so a replaced sign-in's late `chain` is never taken for this one's.
+   */
+  sawChain(): void {
+    if (this.#settled || !this.#sent || !this.#connected) return;
+    this.#loading = true;
+  }
+
+  /** Whether `chain` was seen at least once for this attempt and it has not ended. */
+  get loading(): boolean {
+    return this.#loading && !this.#settled;
+  }
+
+  /** Whether `request` (a repeat login()'s method and email hint) asks for something this attempt isn't doing. */
+  asksOther(request: { method?: LoginMethod; emailHint?: string }): boolean {
+    if (request.method === undefined && request.emailHint === undefined) return false;
+    return request.method !== this.request.method || request.emailHint !== this.request.emailHint;
+  }
+
+  /** Whether this attempt still waits for a click on the vault's "Sign in with Journear Passport" (no window yet). */
+  get waitingOnBlockedWindow(): boolean {
+    return this.popupBlocked && !this.#connected && !this.#settled;
+  }
+
+  /** Whether the window this page opened for the attempt is still open. */
+  get windowOpen(): boolean {
+    return this.#popup !== null && !this.#popupClosed();
+  }
+
+  /** Brings the attempt's window to the front (a repeat click on Sign in while it is open). */
+  focusWindow(): void {
+    try {
+      this.#popup?.focus();
+    } catch {
+      // A cross-origin or COOP-severed handle may throw: the window stays where it is.
+    }
   }
 
   /** A newer login replaced this one (the vault cancels its own pending login when it gets the new hana_login). */

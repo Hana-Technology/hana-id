@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-10 (the new approval wording: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
+Last verified against code: 2026-12-10 (the new approval wording, a repeat login() joining a sign-in: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -342,6 +342,10 @@ Coming from 0.5.2 or earlier, follow those steps first, then these.
   for that, and gets nothing from it. Once deployed (Journear Passport's side, every SDK release), the window
   usually closes before the wallet is ready and Journear's card shows this instead
   ([section 4](#the-window-closes-before-login-resolves)): draw your loading state at `loginProgress: chain`.
+- Changed: **a repeat `login()` joins the running sign-in** instead of replacing it
+  ([section 4](#a-repeat-login-joins)); the same for `eth_requestAccounts` and `hana.stellar.getAddress()`. If your
+  code relied on a second `login()` rejecting the first with `login_cancelled`, call `cancelLogin()` first, or pass
+  another `method`. Nothing else to change; you can stop disabling your Sign in button during a sign-in.
 - Added: two `loginProgress` steps, `wallet_found` and `wallet_new` ([section 3](#3-create-the-client), its events), and
   `useHana().loginStage` in React, the running sign-in's last step; type `HanaLoginStage`.
 - Added: the error code `wallet_check_failed` (only for apps that receive early addresses: one your page was sent
@@ -822,8 +826,20 @@ button.addEventListener('click', async () => {
 - **Call `login()` synchronously in a user click.** It opens the popup before anything else, while the browser
   still allows popups. If the browser blocks it anyway, the vault shows a "Sign in with Journear Passport" button (bottom right)
   and the call resolves once the user clicks it and signs in. That costs the user one more click.
-- Already logged in: `login()` resolves at once. A second `login()` while one is pending replaces it (the first
-  rejects with `login_cancelled`). `hana.cancelLogin()` ends a pending one.
+- Already logged in: `login()` resolves at once. `hana.cancelLogin()` ends a pending one.
+- <a id="a-repeat-login-joins"></a>**A repeat `login()` joins the running sign-in** (SDK 0.6.0, a draft that is not
+  yet published; with 0.5.3 or earlier a second `login()` replaces the first, which rejects with
+  `login_cancelled`). A user who clicks your Sign in or Connect button again while a sign-in runs no longer starts
+  over. The repeat call opens no window and resolves or rejects exactly as the first call does (the same addresses,
+  or the same error). `eth_requestAccounts` and `hana.stellar.getAddress()` go through `login()`, so a wallet kit's
+  second Connect joins too. What the user sees: while the Journear Passport window is still open, it comes to the
+  front; once it has closed itself and the wallet is loading, Journear's card says "Almost ready…". A repeat call
+  still **replaces** the running sign-in (the first rejects with `login_cancelled`) in three cases: it names another
+  `method` or `emailHint` than the running one (a call with no options never does); the running one is still waiting
+  for a click on "Sign in with Journear Passport" because its window was blocked (your new call has a click, so it
+  can open the window); or the window was closed by the user and the sign-in is not yet past it. `cancelLogin()`
+  ends the sign-in for every call that joined it. So keep your Sign in button enabled while `status` is
+  `logging_in`: a second click is harmless.
 - **A closed popup**. A user who closes the Journear Passport popup while it waits for them (the method chooser, Google's
   page, the email step, a linking screen) ends the sign-in: within about 2 seconds `login()` rejects with
   `login_cancelled` and `data.reason: 'popup_closed'`, and the status is `logged_out` again. Going to Google and back
@@ -1089,7 +1105,7 @@ early.on('unconfirmedAddressesEnd', ({ attempt, outcome }) => {
 
 | `code` (`data.reason`) | What happened | What your page does |
 |---|---|---|
-| `login_cancelled` (none, or `popup_closed`) | The user closed the Journear Passport window while it was waiting for them, or your page called `cancelLogin()` or a newer `login()`. A window that closed itself at the chain step is never a cancel | nothing, or a quiet "Sign-in cancelled" |
+| `login_cancelled` (none, or `popup_closed`) | The user closed the Journear Passport window while it was waiting for them, or your page called `cancelLogin()` or a `login()` that replaced it ([section 4](#a-repeat-login-joins)). A window that closed itself at the chain step is never a cancel | nothing, or a quiet "Sign-in cancelled" |
 | `login_cancelled` (`link_remove`) | This sign-in method was linked to someone's wallet, and the user chose to remove it. The window finishes the removal | show `userMessage` as information. Next time this method opens a new wallet of its own |
 | `login_cancelled` (`email_consent_declined`, `google_account_mismatch`) | A new Google user didn't share their email address with Journear Passport, then cancelled | offer email sign-in |
 | `link_pending` (`data.effectiveAtMs`) | This method waits to join a wallet. For an email, the window offers to cancel the link | say when it can open the wallet; until then the user signs in the other way |
@@ -1133,7 +1149,8 @@ The vault's button (sign-in fallback, "Review in Journear Passport", export) is 
 of the viewport, dark in both colour schemes. Don't cover it: whenever the popup couldn't open in the click (and for every export), users can't
 continue without it. Once deployed, it is also Journear's card while a sign-in finishes after its window
 closed: "Loading your wallet…" (and, in the frame only, the wallet's shortened addresses), "Still loading your wallet.
-This is taking longer than usual." after 20 seconds, "Your wallet is ready" (all `clickable: false`; a button that
+This is taking longer than usual." after 20 seconds, "Almost ready…" once the user has asked to sign in again
+while the wallet loads ([section 4](#a-repeat-login-joins)), "Your wallet is ready" (all `clickable: false`; a button that
 needs a click, such as "Review in Journear Passport" for a signature you ask for right after `login()` resolves, shows
 over them at once), and, if the sign-in fails then, "Try signing in again" (the frame says "Sign-in didn’t finish. Tap
 to try again.") or "Sign-in stopped" (`clickable: true`). The `launcher` event's `label` carries only those fixed
@@ -2608,7 +2625,7 @@ window, not returned.
 | `popup_blocked` | The browser blocked the popup and the sign-in was cancelled | call `login()` in a click |
 | `coop_blocks_popup` | The popup closed before it connected (COOP `same-origin`, or the user closed it at once) | fix COOP |
 | `login_timeout` | The popup never connected (15 s, `data.stage: 'connect'`), or the sign-in was left unfinished for 5 min (`data.stage: 'pending'`: the popup left open, or closed within a few seconds of reaching Google's page) | retry |
-| `login_cancelled` | `cancelLogin()`, or a newer `login()`, or the user closed the Journear Passport popup (`data.reason: 'popup_closed'`: within about 2 s; about 90 s for a close within a few seconds of reaching Google's page), or the user cancelled the email step, or cancelled Google's sign-in screen and then closed the Journear Passport popup on the screen it went back to; `data.reason: 'email_consent_declined'` or `'google_account_mismatch'`: a new Google user refused Google's email permission (or chose another Google account there) and cancelled Journear Passport's explanation; `data.reason: 'link_remove'`: the user chose to remove this sign-in method from the wallet it was linked to (it will open a wallet of its own next time) | don't show it as a failure; for the consent reasons offer email sign-in; for `link_remove` show `userMessage` ([section 4](#when-sign-in-doesnt-finish)) |
+| `login_cancelled` | `cancelLogin()`, or a `login()` that replaced this one ([section 4](#a-repeat-login-joins)), or the user closed the Journear Passport popup (`data.reason: 'popup_closed'`: within about 2 s; about 90 s for a close within a few seconds of reaching Google's page), or the user cancelled the email step, or cancelled Google's sign-in screen and then closed the Journear Passport popup on the screen it went back to; `data.reason: 'email_consent_declined'` or `'google_account_mismatch'`: a new Google user refused Google's email permission (or chose another Google account there) and cancelled Journear Passport's explanation; `data.reason: 'link_remove'`: the user chose to remove this sign-in method from the wallet it was linked to (it will open a wallet of its own next time) | don't show it as a failure; for the consent reasons offer email sign-in; for `link_remove` show `userMessage` ([section 4](#when-sign-in-doesnt-finish)) |
 | `login_method_unavailable` | `login({method})` named a method your app doesn't offer (email not turned on) | offer the other method |
 | `code_invalid`, `challenge_expired` | Email login: the user cancelled after a wrong or expired code | let them retry |
 | `link_pending` | This sign-in method is waiting to join a wallet (`data.effectiveAtMs`: when it can open it) | show when; the Journear Passport window says what to do (an email's window offers to cancel the link) |

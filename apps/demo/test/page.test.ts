@@ -201,8 +201,10 @@ describe('demo page', () => {
     expect(($('login-email') as HTMLButtonElement).disabled).toBe(false);
     click('login');
     expect(fake.loginOptions).toEqual([{ method: 'google' }]);
-    // While a login is pending, both buttons are disabled.
-    expect(($('login-email') as HTMLButtonElement).disabled).toBe(true);
+    // D1009: while a sign-in runs both buttons stay enabled (the same one joins it, the other replaces it).
+    expect(($('login') as HTMLButtonElement).disabled).toBe(false);
+    expect(($('login-email') as HTMLButtonElement).disabled).toBe(false);
+    expect($('cancel-login').hidden).toBe(false);
     fake.finishLogin!(Object.assign(new Error('x'), { code: 'login_cancelled' }));
     await flush();
     click('login-email');

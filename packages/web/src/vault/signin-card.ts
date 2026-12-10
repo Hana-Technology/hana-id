@@ -76,21 +76,21 @@ export const CARD_TEXT = Object.freeze({
   stopped: 'Sign-in stopped',
   stoppedLine: 'We stopped it to keep your wallet safe. No money was moved.',
   stoppedButton: 'Sign in again',
-  /** D997 (proposed 2026-12-09, to be approved by the Tech Lead before merge): a line's copy control and its states. */
+  /** D997 (approved as built by the Tech Lead on 2026-12-10, with the three sentences below): a line's copy control and its states. */
   copy: 'Copy',
   copied: 'Copied',
-  /** D997 (proposed): the safety stop's heading when this card had offered an address for copying. */
+  /** D997 (approved 2026-12-10): the safety stop's heading when this card had offered an address for copying. */
   stoppedAfterCopy: 'Sign-in stopped. Don’t use an address you copied just now.',
-  /** D997 (proposed): the failure card's heading when this card had offered an address for copying (with `stoppedButton`). */
+  /** D997 (approved 2026-12-10): the failure card's heading when this card had offered an address for copying (with `stoppedButton`). */
   failedAfterCopy: 'Sign-in didn’t finish. Don’t use an address you copied just now.',
-  /** D997 (proposed): the notice when nothing else says it (a cancel, a newer sign-in, a sign-out); also added to `login()`'s error for the stop. */
+  /** D997 (approved 2026-12-10): the notice when nothing else says it (a cancel, a newer sign-in, a sign-out); also added to `login()`'s error for the stop. */
   stoppedCopyLine: 'If you copied an address just now, don’t use it.',
 });
 
 /** The chains' plain names, as the sign-in window shows them (auth/email-page.ts). */
 export const CARD_CHAIN_NAMES: Readonly<Record<EarlyChain, string>> = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR' });
 
-/** D997 (proposed): what a screen reader hears for a line's copy control, and after a copy. */
+/** D997: what a screen reader hears for a line's copy control, and after a copy (in PR 286's wording table; the approval of 2026-12-10 names the five visible wordings). */
 export const cardCopyLabel = (chain: EarlyChain): string => `Copy your ${CARD_CHAIN_NAMES[chain]} address`;
 export const cardCopiedSpoken = (chain: EarlyChain): string => `${CARD_CHAIN_NAMES[chain]} address copied`;
 

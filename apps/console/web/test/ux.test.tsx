@@ -778,9 +778,9 @@ describe('the fresh sign-in page', () => {
 
   it('D967: the default limits read "23 h 50 min" wherever a length is shown (the review of a change, the settings a viewer sees), never "1430 min"', async () => {
     const DAY = 23 * H + 50 * 60_000;
-    expect([DAY, 12 * H, 90 * 60_000, H, 30 * 60_000, 45_000, 48 * H, 25 * H + 60_000].map(duration)).toEqual(['23 h 50 min', '12 h', '1 h 30 min', '1 h', '30 min', '45 s', '2 d', '25 h 1 min']);
+    expect([DAY, 12 * H, 90 * 60_000, H, 30 * 60_000, 45_000, 48 * H, 25 * H + 60_000].map((ms) => duration(ms))).toEqual(['23 h 50 min', '12 h', '1 h 30 min', '1 h', '30 min', '45 s', '2 d', '25 h 1 min']);
     // A session length or idle timeout of a day or more reads in days, hours and minutes, never as a count of hours (D1008).
-    expect([DAY, 12 * H, 45_000, 24 * H, 48 * H, 25 * H + 60_000, 100 * H, 7 * 24 * H - 10 * 60_000].map(sessionSpan)).toEqual(['23 h 50 min', '12 h', '45 s', '1 d', '2 d', '1 d 1 h 1 min', '4 d 4 h', '6 d 23 h 50 min']);
+    expect([DAY, 12 * H, 45_000, 24 * H, 48 * H, 25 * H + 60_000, 100 * H, 7 * 24 * H - 10 * 60_000].map((ms) => sessionSpan(ms))).toEqual(['23 h 50 min', '12 h', '45 s', '1 d', '2 d', '1 d 1 h 1 min', '4 d 4 h', '6 d 23 h 50 min']);
     routes['/api/me'] = { body: ME };
     routes['/api/actions/act_444444444444'] = {
       body: { id: 'act_444444444444', kind: 'app.settings', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', from: { ...APP.settings, sessionTtlMs: DAY, idleTtlMs: DAY }, changes: { idleTtlMs: 2 * H } }, expiresAt: Date.now() + 60_000 },
@@ -812,6 +812,39 @@ describe('the fresh sign-in page', () => {
     expect(term.nextElementSibling!.textContent).toBe('6 d 23 h 50 min');
     expect(screen.getByText('Idle timeout').nextElementSibling!.textContent).toBe('4 d 4 h');
     expect(document.body.textContent).not.toContain('167 h');
+  });
+
+  it('a length that is not whole minutes (23.99 h typed is 86 364 s): "about" the nearest minute on the app\'s pages, exact to the second in the review of a change, never a count of seconds', async () => {
+    const odd = Math.round(23.99 * H); // 23 h 59 min 24 s
+    const long = Math.round(100.33 * H); // 4 d 4 h 19 min 48 s
+    expect([odd, long, Math.round(1.01 * H), 90_500, 45_000, 23 * H + 50 * 60_000].map((ms) => duration(ms))).toEqual(['about 23 h 59 min', 'about 100 h 20 min', 'about 1 h 1 min', 'about 2 min', '45 s', '23 h 50 min']);
+    expect([odd, long].map((ms) => sessionSpan(ms))).toEqual(['about 23 h 59 min', 'about 4 d 4 h 20 min']);
+    expect([odd, long, Math.round(1.01 * H), 90_500, 45_000, 23 * H + 50 * 60_000].map((ms) => duration(ms, { exact: true }))).toEqual(['23 h 59 min 24 s', '100 h 19 min 48 s', '1 h 36 s', '1 min 31 s', '45 s', '23 h 50 min']);
+    expect([odd, long, 7 * 24 * H - 10 * 60_000].map((ms) => sessionSpan(ms, { exact: true }))).toEqual(['23 h 59 min 24 s', '4 d 4 h 19 min 48 s', '6 d 23 h 50 min']);
+    // Rounding up to a whole day or hour reads in that unit.
+    expect([24 * H - 20_000, 2 * H - 10_000].map((ms) => sessionSpan(ms))).toEqual(['about 1 d', 'about 2 h']);
+    // A value that is whole minutes only to the nearest second (59 min 59.6 s, 1.00001 h, 59.6 s): in minutes too,
+    // never "3600 s" or "60 s"; under a minute to the nearest second stays in seconds.
+    const nearly = [3_599_600, 3_600_036, 59_600, 59_400];
+    expect(nearly.map((ms) => duration(ms))).toEqual(['about 1 h', 'about 1 h', 'about 1 min', '59 s']);
+    expect(nearly.map((ms) => duration(ms, { exact: true }))).toEqual(['1 h', '1 h', '1 min', '59 s']);
+    expect(nearly.map((ms) => sessionSpan(ms, { exact: true }))).toEqual(['1 h', '1 h', '1 min', '59 s']);
+    // The review of a change says exactly what will be saved.
+    routes['/api/me'] = { body: ME };
+    routes['/api/actions/act_666666666666'] = {
+      body: { id: 'act_666666666666', kind: 'app.settings', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', from: APP.settings, changes: { sessionTtlMs: long, idleTtlMs: odd } }, expiresAt: Date.now() + 60_000 },
+    };
+    at('/actions/act_666666666666');
+    const row = (await screen.findByText('Session length')).closest('tr')!;
+    expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['Session length', '12 h', '4 d 4 h 19 min 48 s']);
+    expect(within(screen.getByText('Idle timeout').closest('tr')!).getAllByRole('cell').map((c) => c.textContent)).toEqual(['Idle timeout', '2 h', '23 h 59 min 24 s']);
+    cleanup();
+    // The settings a viewer sees: to the nearest minute, marked "about".
+    signedIn({ settings: { ...APP.settings, sessionTtlMs: long, idleTtlMs: odd, sessionTtlMaxMs: 7 * 24 * H - 10 * 60_000 } }, 'viewer');
+    at('/orgs/org_a/apps/app_1/sessions');
+    expect((await screen.findByText('Session length')).nextElementSibling!.textContent).toBe('about 4 d 4 h 20 min');
+    expect(screen.getByText('Idle timeout').nextElementSibling!.textContent).toBe('about 23 h 59 min');
+    expect(document.body.textContent).not.toMatch(/\d{4,} s/u);
   });
 });
 

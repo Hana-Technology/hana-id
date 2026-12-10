@@ -72,7 +72,8 @@ function OwnerChange({ change }: { change: Record<string, unknown> }) {
 
 function settingText(k: string, v: unknown): string {
   if (k === 'persistence') return v === 'session' ? 'kept across reloads' : 'none';
-  if (k === 'sessionTtlMs' || k === 'idleTtlMs') return sessionSpan(Number(v));
+  // Exact, to the second: the review says what will be saved (a length typed as 23.99 h is 23 h 59 min 24 s).
+  if (k === 'sessionTtlMs' || k === 'idleTtlMs') return sessionSpan(Number(v), { exact: true });
   if (k === 'googleWebClientId') return v === null || v === undefined ? 'Journear’s shared client' : str(v);
   if (k === 'identityEmail') return identityEmailLabel(v).toLowerCase();
   if (k === 'loginMethods') return v === 'google,email' ? 'on (Google and email)' : 'off (Google only)';

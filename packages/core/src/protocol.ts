@@ -271,6 +271,11 @@ export const PORT_METHODS = [
   'hana_status',
   'hana_login',
   'hana_cancelLogin',
+  /**
+   * Quiet sign-in piece 1 (D1009): the page asked to sign in again while a sign-in runs. The vault answers whether its
+   * sign-in is past the sign-in window (`loading`), and its card may say "Almost ready…". Nothing else changes.
+   */
+  'hana_signinNudge',
   'hana_logout',
   'hana_export',
   'hana_revokeOtherDevices',
@@ -351,6 +356,7 @@ export interface PortParamsMap {
    */
   hana_login: { popupBlocked?: boolean; method?: LoginMethod; emailHint?: string } | undefined;
   hana_cancelLogin: undefined;
+  hana_signinNudge: undefined;
   hana_logout: undefined;
   /** `near` only from an SDK of NEAR_SDK_MIN or later. */
   hana_export: { chain: WalletChain };
@@ -456,6 +462,7 @@ const PARAMS: { [M in PortMethod]: (p: unknown) => PortParamsMap[M] | null } = {
     return null;
   },
   hana_cancelLogin: (p) => (noParams(p) ? undefined : null),
+  hana_signinNudge: (p) => (noParams(p) ? undefined : null),
   hana_logout: (p) => (noParams(p) ? undefined : null),
   hana_export: (p) => (isPlainObject(p) && exactKeys(p, ['chain']) && isWalletChain(p.chain) ? { chain: p.chain } : null),
   hana_revokeOtherDevices: (p) => (noParams(p) ? undefined : null),
@@ -682,6 +689,8 @@ export interface PortResultMap {
   hana_status: StatusResult;
   hana_login: LoginResult;
   hana_cancelLogin: null;
+  /** `loading`: the vault has a sign-in running that is past its sign-in window (the window was let go, or has left). */
+  hana_signinNudge: { loading: boolean };
   hana_logout: null;
   hana_export: null;
   hana_revokeOtherDevices: { revoked: number };
@@ -770,6 +779,7 @@ const RESULTS: { [M in PortMethod]: (r: unknown) => boolean } = {
     (r.timings === undefined || isTimings(r.timings)) &&
     (r.supportId === undefined || isSupportId(r.supportId)),
   hana_cancelLogin: (r) => r === null,
+  hana_signinNudge: (r) => isPlainObject(r) && exactKeys(r, ['loading']) && typeof r.loading === 'boolean',
   hana_logout: (r) => r === null,
   hana_export: (r) => r === null,
   hana_revokeOtherDevices: (r) => isPlainObject(r) && exactKeys(r, ['revoked']) && isInt(r.revoked, 0, 1_000_000),

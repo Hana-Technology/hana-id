@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-10 (branch `feat/approvals-wording-pass`, not merged, not deployed: D1007 piece 1, wording only: a message's note, the relayed call's amber line); 2026-12-09 (instant sign-in, the early close, saved addresses and no wait for the email check: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
+Last verified against code: 2026-12-10 (approval wording D1007 piece 1, instant sign-in, early close, saved addresses, no email-check wait: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works

@@ -144,10 +144,15 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                shown); a difference is real only on an on_chain or confirmed record. Needs rpcFallback
   passkey:stop:list   every app whose passkey sign-in is or was stopped (docs/operations.md "Passkey brakes"): a
                person's stop (until cleared) or an automatic one (lifts by itself), in force or ended. Read only
-  passkey:stop:set --app <app id | publishable key> [--yes]   stops the app's passkey sign-in until it is cleared (its
-               other sign-in methods go on); passkey:stop:clear --app <app id | publishable key> [--yes] clears the
-               app's stop, a person's or an automatic one. From the next request. Dry run without --yes; needs
-               migration 0039
+  passkey:stop:set --app <app id | publishable key> --reason "<why>" [--yes]   stops the app's passkey sign-in until
+               it is cleared (its other sign-in methods go on); passkey:stop:clear --app <app id | publishable key>
+               --reason "<why>" [--yes] clears the app's stop, a person's or an automatic one. From the next request.
+               --reason is required (1 to 200 characters) and THE PARTNER READS IT, as typed, in the app's history
+               (console Audit page and the feed email): "Journear paused passkey sign-in for this app. Other ways to
+               sign in still work. Reason: <why>" / "Journear turned passkey sign-in back on for this app. Reason:
+               <why>". Write it for them: plain words, no names of people, nothing secret. Each writes that history
+               line with the stop, in one write (clearing a stop that was no longer in force writes none). Dry run
+               without --yes, which prints the sentence; needs migration 0039
   home:listing --scope <scope id> (--quiet | --normal) [--yes]
                a scope's quieter listing in Hana Home (D98): it then appears only for a search of its full app name, by
                its link, or for its own users; never removed. Dry run without --yes
@@ -511,7 +516,7 @@ async function main(): Promise<void> {
     case 'passkey:stop:list':
     case 'passkey:stop:set':
     case 'passkey:stop:clear': {
-      const deps: PasskeyStopDeps = { d1: (statement) => d1Execute(m, statement, { remote }), now: () => Date.now(), log: (line) => console.log(line), remote };
+      const deps: PasskeyStopDeps = { d1: (statement) => d1Execute(m, statement, { remote }), now: () => Date.now(), log: (line) => console.log(line), remote, actor: cliActor(), newRequestId: cliIds.request };
       if (command === 'passkey:stop:list') passkeyStopList(where, deps);
       else if (command === 'passkey:stop:set') passkeyStopSet(args, where, deps);
       else passkeyStopClear(args, where, deps);

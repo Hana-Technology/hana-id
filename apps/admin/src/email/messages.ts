@@ -1,7 +1,7 @@
 // What every email says (docs/batch-c-spec.md "Email", "Notice and cancel", "Invites and owner grants", "On-chain
 // owner actions"). Builders only: who gets each message and when it is sent is notices.ts, feed.ts and watcher.ts.
 // The link tokens are passed in as finished URLs; nothing here sees a key.
-import { type ActorKind, type AppChange, type AuditRow, type InviteView, type LabelDiffLine, type LabelNotice, type MemberNotice, type SecurityEvent, actionLabel, detailFields, securityEventLabel } from '@hana-id/console-core';
+import { type ActorKind, type AppChange, type AuditRow, type InviteView, type LabelDiffLine, type LabelNotice, type MemberNotice, type SecurityEvent, actionLabel, detailFields, entryLabel, securityEventLabel } from '@hana-id/console-core';
 import type { ChangeNotice } from '../env.ts';
 import { log } from '../log.ts';
 import { durationWords } from '@hana-id/console-core/duration-words';
@@ -440,7 +440,7 @@ const AUDIT_PAGE = "the console's Audit page";
 // the details in words.
 const changeRow = (r: AppChange, time: RowTime): LogRow => ({
   line: `${time.text} ${r.kind}${r.appId ? ` on ${r.appId}` : ''} by ${r.actorKind} ${r.actorId}${detailText(r.detail) ? ` ${detailText(r.detail)}` : ''}`,
-  title: actionLabel(r.kind),
+  title: entryLabel(r.kind, r.detail),
   code: r.kind,
   fields: [['When', time.words], ['By', byWords(r.actorKind, r.actorId)], ...(r.appId ? ([['App', r.appId]] as [string, string][]) : [])],
   ...(detailWords(r.detail) ? { detail: detailWords(r.detail) } : {}),

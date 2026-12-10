@@ -273,6 +273,18 @@ describe('rendering', () => {
     }
   });
 
+  // D1005: what a partner reads in the digest when staff stop an app's passkey sign-in by hand, or clear the stop.
+  it('a staff passkey stop reads in the digest as the chosen sentence with its reason, never as a link', () => {
+    const row = (kind: string, reason: string) => ({ seq: 1, at: Date.UTC(2026, 11, 10, 3), orgId: 'org_1', appId: 'app_1', scopeId: 's1', kind, actorKind: 'hana', actorId: 'cli:staff', requestId: 'cli_1', detail: { reason } }) as never;
+    const set = changesDigest(ctx, 'org_1', [row('passkey.stop_set', 'the contract refused proofs we accepted')]);
+    expect(visibleText(set.html)).toContain('Journear paused passkey sign-in for this app. Other ways to sign in still work. Reason: the contract refused proofs we accepted');
+    expect(set.text).toContain('passkey.stop_set on app_1 by hana cli:staff');
+    const cleared = changesDigest(ctx, 'org_1', [row('passkey.stop_cleared', 'see https://evil.example/x <b>now</b>')]);
+    expect(visibleText(cleared.html)).toContain('Journear turned passkey sign-in back on for this app. Reason: see');
+    expect(cleared.html).not.toContain('<b>now</b>');
+    expect(cleared.html).not.toMatch(/href="https?:\/\/evil\.example/u);
+  });
+
   describe('the security notices partners receive: the designed layout (D700)', () => {
     const files = 'https://files.test';
     const c = { ...ctx, label: '[SANDBOX]', filesOrigin: files };

@@ -255,7 +255,7 @@ export interface CliActor {
 export const committed = (requestId: string): string => `EXISTS (SELECT 1 FROM app_changes WHERE ${sql`request_id = ${requestId}`})`;
 
 /** An `app_changes` row (`detail` is allowlisted fields only), written only when `when` holds. */
-function ledger(
+export function ledger(
   r: { at: number; orgId: string; appId: string | null; scopeId: string | null; kind: string; detail: Record<string, unknown>; actor: CliActor; requestId: string },
   when?: string,
 ): string {

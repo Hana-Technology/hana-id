@@ -193,8 +193,10 @@ describe('token_first in an app without email login (google-record, D269)', () =
     const run = await popupHello(t);
     expect(run.params).not.toHaveProperty('followKey');
     expect(run.params).not.toHaveProperty('emailRecord');
-    t.request('hana_cancelLogin');
+    // The cancel's own answer too, before the test ends (it can come after the sign-in's on a loaded machine).
+    const cancelled = t.request('hana_cancelLogin');
     await pending;
+    await cancelled;
   });
 });
 

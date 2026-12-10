@@ -97,6 +97,11 @@ export default defineConfig(async () => {
       include: ['test/**/*.test.ts'],
       setupFiles: ['./test/apply-migrations.ts'],
       testTimeout: 30_000,
+      // Hooks too: several wait on the real clock for a budget to refill (`breathe`, 0.7 to 1.5 s) and set up keys and
+      // the fake chain. Every test file shares one workerd thread, and on a loaded machine it can stall for seconds (12 s
+      // with no output at all, 2026-12-10, a standard check at load 25): vitest's 10 s default failed two hooks whose
+      // tests would have had 30 s (labels' and user-linking's `beforeEach`).
+      hookTimeout: 30_000,
       onConsoleLog: (log: string) => (process.env.LOG || !log.startsWith('{"level"') ? undefined : false),
     },
   };

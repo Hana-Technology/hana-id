@@ -236,9 +236,9 @@ export const OUT_OF_POLICY_TEXT = ['Auto-approve for ', ' didn’t cover this on
 export const AUTO_APPROVE_PAUSED_TEXT = 'Auto-approve is paused. Approving this turns it back on.';
 /**
  * The line after an answer that went ahead, around the app's name (D471; D1007 piece 1 for a request): an approved
- * request sends the person back to the app for its result; an allowed consent only says they can go back.
+ * request sends the person back to the app ("Go back to {App}.", the Tech Lead's wording on PR 300); an allowed consent only says they can go back.
  */
-export const ANSWERED_BACK = Object.freeze({ request: ['Go back to ', ' to see the result.'] as const, consent: ['You can go back to ', '.'] as const });
+export const ANSWERED_BACK = Object.freeze({ request: ['Go back to ', '.'] as const, consent: ['You can go back to ', '.'] as const });
 /** The second line of the screen for a request this window can't read (D853), around the app's name: what to do. */
 export const UNREADABLE_NEXT = ['Close this window and try again in ', '.'] as const;
 
@@ -274,8 +274,10 @@ export interface TestAppMarks {
  * only where nothing about this request rests on them: the first goes to the fold word for word, the second as
  * `TEST_APP_DEMO_DETAILS`. Every note about this request stays in view, word for word: typed data naming no network
  * keeps `TEST_APP_NOT_ONLY_TEST_NOTE` (with the demo on, `TEST_APP_DEMO_NOT_ONLY_TEST_NOTE`, where before the badge
- * the demo's paragraph said nothing about the signature); a relayed NEAR call keeps the note it had (D729); a message or
- * raw signing keeps its own network note (render-approval.ts, unchanged); a request for a demo mainnet (`demoRequest`)
+ * the demo's paragraph said nothing about the signature); a relayed NEAR call keeps the note it had (D729); a message Journear
+ * reads has its own note (render-approval.ts `MESSAGE_AGREE_*`, D1007 piece 1: a test app's carries the caution in
+ * view, and the network fact is in the fold, `noNetworkFold`); a message it can't read and raw signing keep their own
+ * network notes in view (render-approval.ts, unchanged); a request for a demo mainnet (`demoRequest`)
  * keeps the red banner. The badge's name says "test money only" only for a request limited to test money, the demo off.
  */
 export function testAppMarks(r: { readonly testApp: boolean; readonly demoOn: boolean; readonly demoRequest: boolean; readonly kind: TestAppRequestKind }): TestAppMarks {
@@ -978,8 +980,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   function answeredView(c: Current, accepted: boolean, countdown: HTMLElement): HTMLElement {
     const consent = c.kind === 'consent';
     const heading = accepted ? (consent ? 'Allowed' : 'Approved') : consent ? 'Not allowed' : 'Rejected';
-    // D1007 piece 1: an approved request says where its result shows (it was "You can go back to {App}.", which left
-    // some people waiting in this window); a consent, which has no result to see, keeps its line.
+    // D1007 piece 1: an approved request tells the person to go back (it was "You can go back to {App}.", which left
+    // some people waiting in this window); a consent keeps its line.
     const back = consent ? ANSWERED_BACK.consent : ANSWERED_BACK.request;
     const lines = accepted
       ? [d.h('p', {}, back[0], appWords(d, c.msg.appName, APP_IN_LINE), back[1]), d.h('p', { class: 'muted' }, 'If it needs another approval, it’ll appear here.')]

@@ -1059,11 +1059,11 @@ the popup decodes the bytes itself (`decodeApprovalRequest`, `packages/core/src/
 decisions D36; a line under the buttons says what to do meanwhile, `guard-hint.ts`, D878), and returns `approvalDigest` (`approval.ts:215`; empty network context for messages, typed data and
 raw, which the popup says count on every network, D35; a message's window shows the headline, then "The message" and
 the message, then a note in blue, which for a test app also carries the test-app advice in one box, D886; since D1007
-piece 1 the note says "Signing means you agree to this message. Read all of it. Sign only if you agree." and the
+piece 1 the note says "Read all of this. Sign only if you agree. It counts everywhere, not only in {App}." and the
 "every network" fact is the first line of the fold for a message the window reads, `noNetworkFold`; a message it can't
 read and raw signing still say it in view). On an Ethereum-style transaction, sponsored action or typed data with a
 "Network" row, the "Your account" row has no "(Ethereum-style)" (D1007 piece 1); every other window keeps the chain's
-name there. After an approved request the window says "Go back to {App} to see the result." (an allowed consent: "You
+name there. After an approved request the window says "Go back to {App}." (an allowed consent: "You
 can go back to {App}."). The popup's layout (D808–D813 as amended by D974 on 2026-12-07, the "at a glance" layout; `render-approval.ts`
 `renderApproval` over `summarizeApproval`, `packages/core/src/decode/summary.ts`): who is asking (`requestHeader`:
 a fixed 40 px tile with the name's first letter, or a wallet mark, under the app's logo when it has one, `appTile`;

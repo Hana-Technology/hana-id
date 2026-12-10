@@ -354,7 +354,7 @@ describe('renderApproval: NEAR delegate actions and messages', () => {
     // D886: the amber recipient line (a warning, D813) and the recipient row, then the message, then the blue note.
     const order = [...el.children].filter((c) => !c.matches('details, h2')).map((c) => (c.matches('.warning-box') ? 'warning' : c.matches('dl') ? 'for' : c.matches('p.message-label') ? 'label' : c.matches('pre') ? 'message' : c.matches('.jp-alert-info') ? 'note' : c.tagName));
     expect(order).toEqual(['warning', 'for', 'label', 'message', 'note']);
-    expect(el.querySelector('.jp-alert-info')?.textContent).toBe(MESSAGE_AGREE_NOTE);
+    expect(el.querySelector('.jp-alert-info')?.textContent).toBe(summaryString(MESSAGE_AGREE_NOTE, 'Partner App'));
     expect(el.querySelector('details p.no-network-detail')?.textContent).toBe(RAW_NO_NETWORK_NOTE);
     const test = renderApproval(dom(document), decodeApprovalRequest({ kind: 'near_message', chain: 'near', address: ME, context: {}, bytes }), 'Partner App', { envNetwork: 'testnet', testApp: true, testAppNoteHere: true });
     expect(test.querySelector('.jp-alert-info')?.textContent).toBe(MESSAGE_AGREE_TEST_APP_NOTE);

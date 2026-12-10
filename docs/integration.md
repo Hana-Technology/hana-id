@@ -1279,8 +1279,8 @@ The Approve button arms only after the request has been on screen for 1 s and th
 a mouse move, a tap, or Tab or an arrow key. The gesture that arms it doesn't approve, so a tap-only user taps twice;
 clicking in place without moving the mouse, Enter and Space never arm it. That stops clickjacking and double-click
 tricks. Message and raw requests (`personal_sign`, `stellar_signMessage`, `near_signMessage`, `signRaw`) show the
-message first, then a line that signing means agreeing to it ("Signing means you agree to this message. Read all of it.
-Sign only if you agree."; that the signature counts on every network, real-money ones included, is in "More details"
+message first, then a line that signing means agreeing to it ("Read all of this. Sign only if you agree. It counts everywhere, not
+only in {App}.", your app named as the window names it; that the signature counts on every network, real-money ones included, is in "More details"
 for a message the window reads, and in view for one it can't read or raw signing): they are valid
 wherever the key is. For a test app that line also carries the test-app advice. Typed data that names no network says,
 in amber, that it may work on any network, and a test app's note says the signature isn't limited to test money. Every

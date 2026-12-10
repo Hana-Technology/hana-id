@@ -1,7 +1,8 @@
 # Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece)
 
 Last verified: 2026-12-10 (branch `feat/approvals-wording-pass`, not merged, not deployed: the design as written, the
-Tech Lead's eight decisions (D1007), and piece 1, the wording pass on request windows, in "Piece 1 as built").
+Tech Lead's eight decisions (D1007), their standing rule that user-facing text is as short as possible, and piece 1,
+the wording pass on request windows, with the wording they decided on PR 300, in "Piece 1 as built").
 
 Status: a spec. It describes what the design round found and proposed, and what was decided. Sections 1 and 2 are a
 snapshot of `next` @ `8d8ebc8d` (2026-12-10), read from the code only: no window was run for them. Where a reference
@@ -263,6 +264,11 @@ follow. **Risk: confusion only.**
 
 ### 3.1 Principles (all compatible with D808 to D810, D853, D974)
 
+**Standing rule from the Tech Lead (2026-12-10, D1007), for every piece below:** user-facing text is as short as
+possible, because users skip long text. Each wording is the shortest version that still states the risk, offered
+first; a longer alternative second, if at all. The wordings proposed in 3.2 and 3.3 predate the rule and are to be
+shortened when their piece is built.
+
 1. Each window answers four questions, in this order: who is asking, what happens to my things, what could go
    wrong, what do I tap.
 2. A red box must be rare enough to be read. Where it cannot be rare (item 1), the window must at least look
@@ -476,7 +482,7 @@ Tech Lead decided so (decision 2).
 | 4 | On red windows, make "Reject" the main button and rename the other "Approve anyway"? | Yes, only after decision 1 is done for the pilot partners. |
 | 5 | Unlisted tokens: "N units", or the token's own name and decimals? | Keep "units"; list partners' tokens. |
 | 6 | Switch the test run on for sandbox-dev, with its one wait of up to 3 s on Approve? | Yes, after a person has run the provider probe. |
-| 7 | Which message-signing note? | "Signing means you agree to this message. Read all of it. Sign only if you agree." The "every network" fact stays, in the fold. |
+| 7 | Which message-signing note? | "Signing means you agree to this message. Read all of it. Sign only if you agree." The "every network" fact stays, in the fold. (The note's words were replaced the same day by shorter ones: "Piece 1 as built".) |
 | 8 | Test with five people who have never used a wallet before building past pieces 1 and 2? | No (not practical). Build in the order of section 4. |
 
 ## 6. What the design round did not look at
@@ -502,32 +508,35 @@ nothing about what is decoded, signed or bound by the approval digest. Recorded 
 
 | # | Where | Before | After |
 |---|---|---|---|
-| 1 | Under a message Journear reads (blue note), live app | "Your signature counts on every network, real-money ones included. Sign only if you agree with what the message says." | "Signing means you agree to this message. Read all of it. Sign only if you agree." |
-| 2 | The same note, test app | "Test app, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don't keep real money in this account." | "Signing means you agree to this message. Read all of it. Sign only if you agree. Test app, but this signature isn't limited to test money. Don't keep real money in this account." |
-| 3 | The same note, test app with the real-money demo on | (the live app's note, row 1) | "Signing means you agree to this message. Read all of it. Sign only if you agree. Test app, but this signature isn't limited to test money. Keep only small amounts in this account." |
+| 1 | Under a message Journear reads (blue note), live app | "Your signature counts on every network, real-money ones included. Sign only if you agree with what the message says." | "Read all of this. Sign only if you agree. It counts everywhere, not only in {App}." |
+| 2 | The same note, test app | "Test app, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don't keep real money in this account." | "Read all of this. Sign only if you agree. This is a test app, but your signature counts with real money too. Don't keep real money here." |
+| 3 | The same note, test app with the real-money demo on | (the live app's note, row 1) | "Read all of this. Sign only if you agree. This is a test app, but your signature counts with real money too. Keep only small amounts here." |
 | 4 | "More details" of a message Journear reads, first line under its heading | (nothing) | "Your signature counts on every network, real-money ones included." |
 | 5 | Relayed NEAR call to a program Journear hasn't reviewed (amber) | "This acts as you: {program} can use anything you keep with it." | "This is done in your name. {program} can use anything you keep with it." |
 | 6 | The same line as a bullet, when another amber line leads | "Acts as you with {program}" | "Done in your name with {program}" |
-| 7 | After Approve | "You can go back to {App}." | "Go back to {App} to see the result." |
+| 7 | After Approve | "You can go back to {App}." | "Go back to {App}." |
 | 8 | "Your account" row, on an Ethereum-style transaction, sponsored action or typed data that has a "Network" row | "0x6e5e…f350 (Ethereum-style)" | "0x6e5e…f350" |
+
+**Decided by the Tech Lead on 2026-12-10 (PR 300).** Rows 4, 5, 6 and 8 as first built. Rows 1, 2, 3 and 7 are
+their shorter wording (the first version read "Signing means you agree to this message. Read all of it. Sign only if
+you agree." and "Go back to {App} to see the result."; never merged). Confirmed with it: a test app's note keeps its
+caution in view (the security review of PR 232), and row 8's rule.
+
+Row 1's last sentence, "It counts everywhere, not only in {App}.", comes from the security review of PR 300: a live
+app's user is told in view that the signature is not tied to this app. {App} is the app's shown name, set as text in
+the window's own element for it (bold, its direction isolated). A long name wraps like any text and is shown whole. A
+name the window doesn't show (shaped like a wallet address, D970) reads "this app".
 
 Not changed: a message Journear can't read ("… Sign only if you know why you're signing it."), raw signing, the
 Signature stamp's reviewed message, the line after an allowed consent ("You can go back to {App}."), the account row
 on every window without a Network row and on every Stellar and NEAR window.
 
-Two points decided while building, for the Tech Lead to confirm:
-
-- **Rows 2 and 3.** Decision 7 gives one note. A test app's note keeps its caution in view in the same box, because
-  the security review of PR 232 holds that a request not limited to test money says so in view. The words added are
-  the ones typed data naming no network already uses.
-- **Row 8.** It takes two words out of view rather than rewording them. It applies only where the Network row right
-  under the account names the network.
-
 Left out of this piece: the design's "NEAR sent with this" row (section 3.3 h). It adds a line to the window, which
 is more than wording; it goes with piece 2.
 
 Tests: the jargon watch over every rendered window gains `retiredWording`
-(`packages/web/test/auth/plain-words.ts`): no "acts as you" above the fold; on a message's window no "every network"
+(`packages/web/test/auth/plain-words.ts`): no "acts as you" above the fold; none of the superseded forms of the note
+or of the line after Approve; a message's note says the signature counts beyond this app; on a message's window no "every network"
 above the fold and the fact present in the fold; no "(Ethereum-style)" beside a Network row. Screenshots:
 `HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/approvals-wording-shots.spec.ts`
 in `apps/e2e`.

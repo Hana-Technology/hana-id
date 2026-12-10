@@ -24,7 +24,7 @@ import { ZERO_COST } from '../../../core/test/plain-words.ts';
 import { dom } from '../../src/auth/dom.ts';
 import { policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
 import { policyJson } from '../../../core/test/policy-fixtures.ts';
-import { ACCOUNT_CONTROL_BANNER, COUNTERPARTY_GROUPS, DETAILS_LABELS, NEAR_ACCOUNT_CONTROL_BANNER, NEAR_DELEGATE_HEADING, NEAR_DELEGATE_NONE, NEAR_DELEGATE_NONE_TOKENS, UNREADABLE_NO_NETWORK_NOTE, NEAR_DELEGATE_NOTES, NEAR_SENT_FOR_YOU, NEAR_OWN_CONTRACT_TOTAL, MESSAGE_AGREE_NOTE, RAW_NO_NETWORK_NOTE, TYPED_DATA_NO_CHAIN, fullId, overflowNote, markOverflowing, nearMessageWarning, renderApproval, watchOverflowing } from '../../src/auth/render-approval.ts';
+import { ACCOUNT_CONTROL_BANNER, COUNTERPARTY_GROUPS, DETAILS_LABELS, NEAR_ACCOUNT_CONTROL_BANNER, NEAR_DELEGATE_HEADING, NEAR_DELEGATE_NONE, NEAR_DELEGATE_NONE_TOKENS, UNREADABLE_NO_NETWORK_NOTE, NEAR_DELEGATE_NOTES, NEAR_SENT_FOR_YOU, NEAR_OWN_CONTRACT_TOTAL, MESSAGE_AGREE_DEMO_NOTE, MESSAGE_AGREE_NOTE, MESSAGE_AGREE_TEST_APP_NOTE, RAW_NO_NETWORK_NOTE, TYPED_DATA_NO_CHAIN, fullId, overflowNote, markOverflowing, nearMessageWarning, renderApproval, watchOverflowing } from '../../src/auth/render-approval.ts';
 import { PASSPHRASE, USER, addSignerOp, paymentOp, txBytes } from '../../../core/test/stellar-fixtures.ts';
 import { idProblems, jargonWatch, shownText } from './plain-words.ts';
 import { shortId, summaryString } from '@hana-id/core/decode';
@@ -232,7 +232,7 @@ describe('warnings are never folded', () => {
     const el = render(decodeApprovalRequest({ kind: 'personal_sign', chain: 'evm', address: EVM, context: {}, bytes: utf8('Hello there') }));
     expect(el.querySelector('pre.message')?.textContent).toBe('Hello there');
     expect(folded(el.querySelector('pre.message'))).toBe(false);
-    expect(el.textContent).toContain(MESSAGE_AGREE_NOTE);
+    expect(el.textContent).toContain(summaryString(MESSAGE_AGREE_NOTE, 'Partner App'));
     // D1007 piece 1: the network fact in the fold, word for word.
     expect(details(el)?.textContent).toContain(RAW_NO_NETWORK_NOTE);
     expect(details(el)?.textContent).toContain('0x48656c6c6f207468657265');
@@ -587,7 +587,7 @@ describe('D859: addresses and keys in sentences: short there, whole once in thei
 
 describe('the renderer’s own fixed texts claim no zero cost (review of PR 80)', () => {
   it('every fixed note, row and banner passes the zero-cost scan', () => {
-    const fixed = [NEAR_DELEGATE_NONE, NEAR_DELEGATE_NONE_TOKENS, UNREADABLE_NO_NETWORK_NOTE, NEAR_OWN_CONTRACT_TOTAL, NEAR_SENT_FOR_YOU, NEAR_DELEGATE_HEADING, summaryString(NEAR_DELEGATE_NOTES.relayer, 'Partner App'), NEAR_DELEGATE_NOTES.network('testnet'), NEAR_DELEGATE_NOTES.network('mainnet'), MESSAGE_AGREE_NOTE, RAW_NO_NETWORK_NOTE, TYPED_DATA_NO_CHAIN, ACCOUNT_CONTROL_BANNER, NEAR_ACCOUNT_CONTROL_BANNER, TEST_APP_NOTE, TEST_APP_DEMO_NOTE, MAINNET_DEMO_BANNER, MAINNET_DEMO_WHY, OUT_OF_POLICY_TEXT.join('Partner App'), overflowNote(10)];
+    const fixed = [NEAR_DELEGATE_NONE, NEAR_DELEGATE_NONE_TOKENS, UNREADABLE_NO_NETWORK_NOTE, NEAR_OWN_CONTRACT_TOTAL, NEAR_SENT_FOR_YOU, NEAR_DELEGATE_HEADING, summaryString(NEAR_DELEGATE_NOTES.relayer, 'Partner App'), NEAR_DELEGATE_NOTES.network('testnet'), NEAR_DELEGATE_NOTES.network('mainnet'), summaryString(MESSAGE_AGREE_NOTE, 'Partner App'), MESSAGE_AGREE_TEST_APP_NOTE, MESSAGE_AGREE_DEMO_NOTE, RAW_NO_NETWORK_NOTE, TYPED_DATA_NO_CHAIN, ACCOUNT_CONTROL_BANNER, NEAR_ACCOUNT_CONTROL_BANNER, TEST_APP_NOTE, TEST_APP_DEMO_NOTE, MAINNET_DEMO_BANNER, MAINNET_DEMO_WHY, OUT_OF_POLICY_TEXT.join('Partner App'), overflowNote(10)];
     for (const t of fixed) expect(ZERO_COST.test(t), t).toBe(false);
     // The test-app note claims no more than holds: it doesn't promise nothing is approved on a real network.
     // D974: the shorter wording; it still says test money only and not to keep real money there.

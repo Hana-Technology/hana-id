@@ -16,11 +16,17 @@ describe('the request window’s retired wordings (D1007 piece 1)', () => {
   });
   it('a message Journear reads: "every network" only in the fold, and it must be there', () => {
     const fold = '<details><p class="no-network-detail">Your signature counts on every network, real-money ones included.</p></details>';
-    expect(retiredWording(win(`<div class="message-agree">Signing means you agree to this message.</div>${fold}`))).toEqual([]);
-    expect(retiredWording(win(`<div class="message-agree">Your signature counts on every network.</div>${fold}`))).toHaveLength(1);
-    expect(retiredWording(win('<div class="message-agree">Signing means you agree to this message.</div><details></details>'))).toHaveLength(1);
+    expect(retiredWording(win(`<div class="message-agree">Read all of this. Sign only if you agree. It counts everywhere, not only in App.</div>${fold}`))).toEqual([]);
+    expect(retiredWording(win(`<div class="message-agree">It counts everywhere, not only in App. Your signature counts on every network.</div>${fold}`))).toHaveLength(1);
+    expect(retiredWording(win('<div class="message-agree">Read all of this. Sign only if you agree. It counts everywhere, not only in App.</div><details></details>'))).toHaveLength(1);
     // A message it can't read, or raw signing, still says it in view: no `message-agree` note, nothing found.
     expect(retiredWording(win('<div class="no-network">Your signature counts on every network, real-money ones included.</div>'))).toEqual([]);
+  });
+  it('finds the superseded wordings, and a message’s note without its caution', () => {
+    const fold = '<details><p class="no-network-detail">Your signature counts on every network, real-money ones included.</p></details>';
+    for (const old of ['Signing means you agree to this message. Read all of it. Sign only if you agree.', 'Go back to App to see the result.', 'Sign only if you agree with what the message says.']) expect(retiredWording(win(`<p>${old}</p>`)).length, old).toBeGreaterThan(0);
+    expect(retiredWording(win(`<div class="message-agree">Read all of this. Sign only if you agree.</div>${fold}`))).toHaveLength(1);
+    expect(retiredWording(win(`<div class="message-agree">Read all of this. Sign only if you agree. This is a test app, but your signature counts with real money too. Don’t keep real money here.</div>${fold}`))).toEqual([]);
   });
   it('"(Ethereum-style)" only where no Network row names the network', () => {
     expect(retiredWording(win('<dl class="account-facts"><dt>Your account</dt><dd>0x12…ab (Ethereum-style)</dd><dt>Network</dt><dd>Sepolia</dd></dl>'))).toHaveLength(1);

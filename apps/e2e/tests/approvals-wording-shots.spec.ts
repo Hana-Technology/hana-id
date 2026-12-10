@@ -46,15 +46,15 @@ async function windows(page: Page, tag: 'test-app' | 'live-app'): Promise<void> 
 
   // 1. A message: the new note; then the fold, where the "every network" fact is.
   let popup = await popupFor(page, 'msg', 'personalSign', 'Welcome to Stamp Trail!\n\nSign this message to prove you own this wallet.');
-  await expect(popup.locator('.message-agree')).toContainText('Signing means you agree to this message.');
+  await expect(popup.locator('.message-agree')).toContainText(tag === 'live-app' ? 'It counts everywhere, not only in ' : 'your signature counts with real money too');
   await shot(popup, `1-message-${tag}`);
   await openFold(popup);
   await expect(popup.locator('details p.no-network-detail')).toHaveText('Your signature counts on every network, real-money ones included.');
   await shot(popup, `2-message-fold-open-${tag}`);
-  // 2. After Approve: where the result shows.
+  // 2. After Approve.
   await approve(popup);
   await okValue(page, 'msg');
-  await expect(popup.getByText('to see the result.')).toBeVisible();
+  await expect(popup.getByText('Go back to ')).toBeVisible();
   await shot(popup, `3-approved-${tag}`);
   await popup.close();
 

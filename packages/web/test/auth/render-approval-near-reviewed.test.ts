@@ -3,7 +3,7 @@
 // contract named as checked by Journear, in the EVM check-in's form; the raw account and method stay in the details;
 // the amber acts-as-you line goes; a near-miss renders exactly as it does with no entry at all (today's screen).
 import { type NearAction, type ReviewedNearAccounts, base64Encode, encodeNearDelegateAction, encodeNearTransaction, encodeNep413Message, nearImplicitAccountId, sha256, utf8 } from '@hana-id/core';
-import { decodeApprovalRequest } from '@hana-id/core/decode';
+import { decodeApprovalRequest, summaryString } from '@hana-id/core/decode';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -183,7 +183,7 @@ describe('reviewed NEAR calls in the window (D885)', () => {
       expect(el.querySelector('p.no-network-detail')).toBeNull();
       // Any other message: what signing means in view, D886's network fact in the fold (D1007 piece 1).
       const other = renderMessage({ message: 'Stamp my passport: someone.testnet', testApp, watch: false });
-      expect([...other.querySelectorAll('.note')].map((n) => n.textContent)).toContain(testApp ? MESSAGE_AGREE_TEST_APP_NOTE : MESSAGE_AGREE_NOTE);
+      expect([...other.querySelectorAll('.note')].map((n) => n.textContent)).toContain(testApp ? MESSAGE_AGREE_TEST_APP_NOTE : summaryString(MESSAGE_AGREE_NOTE, 'Stamp Trail'));
       expect(other.querySelector('details p.no-network-detail')?.textContent).toBe(RAW_NO_NETWORK_NOTE);
     }
     expect(REVIEWED_SIGNATURE_NOTE).toBe('This signature names your account and the stamps program. The program accepts it only from your account, to collect this one stamp.');

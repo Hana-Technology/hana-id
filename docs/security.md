@@ -6432,11 +6432,12 @@ with the partner page; there, short unlock windows and zeroing PRK are the mitig
 `approvalContextString`). Typed data carries its chain in its domain; messages and raw requests name no network, and
 the approve popup now says "This signature isn't tied to one network." on them (reworded by D886: "Your signature
 counts on every network, real-money ones included. Sign only if you agree with what the message says."). Since D1007
-piece 1 (2026-12-10, the Tech Lead's decision 7) a message Journear reads says in view "Signing means you agree to this
-message. Read all of it. Sign only if you agree." and its fold says "Your signature counts on every network, real-money
-ones included."; a test app's note keeps its caution in view in the same box ("Test app, but this signature isn't
-limited to test money. Don't keep real money in this account.", with the real-money demo on "… Keep only small amounts
-in this account."), as the security review of PR 232 requires. A message it can't read and raw signing keep their notes
+piece 1 (2026-12-10, the Tech Lead's decision 7) a message Journear reads says in view "Read all of this. Sign only if you
+agree. It counts everywhere, not only in {App}." (the last sentence from the security review of PR 300: a live app's user
+is told in view that the signature is not tied to this app; the app named as every sentence names it, "this app" when no
+name is shown) and its fold says "Your signature counts on every network, real-money
+ones included."; a test app's note keeps its caution in view in the same box ("Read all of this. Sign only if you agree. This is a test app, but your signature counts with
+real money too. Don't keep real money here.", with the real-money demo on "… Keep only small amounts here."), as the security review of PR 232 requires. A message it can't read and raw signing keep their notes
 in view, unchanged.
 
 **(m) The wallet record and an approved raw EVM signature. Accepted** (D311, as D179's residual). A raw EVM request is

@@ -351,16 +351,19 @@ describe('DirectoryRpc.issuerStats (D446)', () => {
   it('returns issuance per day, app and purpose and the daily counters; counts only; writes no audit row', async () => {
     const app = `app_${uid()}`;
     const nowS = Math.floor(Date.now() / 1000);
+    // The issuance rows' UTC day is their `iat`'s: the expected day is taken from it, never from a later read of the
+    // clock (a midnight between the insert and the check would name the next day).
+    const day = dayOf(nowS * 1000);
     await env.DB.batch([
       env.DB.prepare('INSERT INTO email_issuance (jti, app_id, purpose, kid, iat) VALUES (?1, ?2, ?3, ?4, ?5)').bind(`j${uid()}`, app, 'session', 'k', nowS),
       env.DB.prepare('INSERT INTO email_issuance (jti, app_id, purpose, kid, iat) VALUES (?1, ?2, ?3, ?4, ?5)').bind(`j${uid()}`, app, 'session', 'k', nowS),
       env.DB.prepare('INSERT INTO email_issuance (jti, app_id, purpose, kid, iat) VALUES (?1, NULL, ?3, ?4, ?5)').bind(`j${uid()}`, null, 'client_proof', 'k', nowS),
-      env.DB.prepare('INSERT INTO email_daily (day, app_id, metric, count) VALUES (?1, ?2, ?3, ?4)').bind(dayOf(Date.now()), app, 'refused:ip:start:10m', 4),
+      env.DB.prepare('INSERT INTO email_daily (day, app_id, metric, count) VALUES (?1, ?2, ?3, ?4)').bind(day, app, 'refused:ip:start:10m', 4),
     ]);
     const before = await env.DB.prepare('SELECT COUNT(*) AS n FROM email_admin_audit').first<number>('n');
     const r = await rpc().issuerStats({ requestId: rid(), accessJwt: await accessJwt(), days: 7 });
     if (!r.ok) throw new Error(`refused ${r.code}`);
-    expect(r.issuance.find((x) => x.appId === app)).toEqual({ day: dayOf(Date.now()), appId: app, purpose: 'session', count: 2 });
+    expect(r.issuance.find((x) => x.appId === app)).toEqual({ day, appId: app, purpose: 'session', count: 2 });
     expect(r.issuance.some((x) => x.appId === null && x.purpose === 'client_proof')).toBe(true);
     expect(r.metrics.find((x) => x.appId === app && x.metric === 'refused:ip:start:10m')).toMatchObject({ count: 4 });
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM email_admin_audit').first<number>('n')).toBe(before);

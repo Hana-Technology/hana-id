@@ -522,11 +522,20 @@ describe('the order forced without holding /v1/login', () => {
           await sleepReal(40);
         })();
       };
+      // Every write the vault tries in slot 2, as it sends it (the slot's state can't show a late `leave`:
+      // `fillWriteHoles` fills an unfinished slot with `early_discard` at the channel's close). The API answers only
+      // once one was tried: the sign-in's end closes the channel, and a notice not yet sent then never is.
+      const tried: { iv: string; ct: string }[] = [];
       const started = await startWith(t, (r) => {
         run = r;
+        const slot2 = followSlot(r.params.followKey as Uint8Array, 2).id;
+        b.backend.overrides.set('/v1/login-relay', (call) => {
+          if (isRelayCall(call, slot2, 'POST')) tried.push(call.body as { iv: string; ct: string });
+          return undefined;
+        });
         t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage: 'back' }, origin: ENV.authOrigin, source: r.popup });
         b.backend.overrides.set('/v1/login', async () => {
-          await t.waitUntil(() => t.launcher.label === CARD_TEXT.loading, 'card loading');
+          await t.waitUntil(() => t.launcher.label === CARD_TEXT.loading && tried.length > 0, 'card loading, slot 2 tried');
           return undefined;
         });
       });
@@ -534,8 +543,10 @@ describe('the order forced without holding /v1/login', () => {
       expect(closed).toBe(true);
       if (how === 'fails') expect(failed).toBe(2);
       expect(t.launcher.history).toEqual(expect.arrayContaining([CARD_TEXT.loading, CARD_TEXT.ready]));
-      // No leave: the slot got early_discard (or the channel closed with the window gone before it landed).
-      if (written(t, run, 2)) expect(await notice(t, run, 2)).toEqual({ t: 'early_discard' });
+      // No leave: every write tried in slot 2 is early_discard.
+      const slot2 = followSlot(run.params.followKey as Uint8Array, 2).id;
+      const notices = await Promise.all(tried.map((v) => decryptRelayValue(run.params.relayKey as Uint8Array, slot2, v, isFollowNotice)));
+      expect(notices).toEqual(notices.map(() => ({ t: 'early_discard' })));
     });
   }
 

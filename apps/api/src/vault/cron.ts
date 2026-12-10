@@ -5,7 +5,6 @@ import { log } from '../log.ts';
 import { LONG_MAX_SESSION_MS } from '../validate.ts';
 import { type Keks, loadKeks, unwrapShareKey, wrapShareKey } from './kek.ts';
 import { pruneConsents } from './consent-store.ts';
-import { pruneRevokedShares } from './revoked-shares.ts';
 import { BLANK_SHARE, blob } from './shares.ts';
 
 /** Rows re-wrapped per run, in pages of REWRAP_PAGE (bounds one run's CPU and D1 time). */
@@ -16,8 +15,6 @@ export interface VaultMaintenance {
   pruned: number;
   /** Consents past their expiry, or revoked over an hour ago (consent-store.ts `pruneConsents`). */
   prunedConsents: number;
-  /** Records of explicit revokes older than REVOKED_SHARE_KEEP_MS (revoked-shares.ts, D996). */
-  prunedRevoked: number;
   /** Dead shares whose wrapped key was blanked this run (D1008, `blankEndedShares`). */
   blanked: number;
   rewrapped: number;
@@ -124,13 +121,6 @@ export async function vaultMaintenance(env: Env, now: number = Date.now()): Prom
     log({ event: 'vault_blank_ended_failed', code: 'internal' }, 'error');
   }
   const prunedConsents = await pruneConsents(env.DB, now);
-  // D996: records of explicit revokes, REVOKED_SHARE_KEEP_MS after the revoke. A failure is logged and never stops the rest.
-  let prunedRevoked = 0;
-  try {
-    prunedRevoked = await pruneRevokedShares(env.DB, now);
-  } catch {
-    log({ event: 'revoked_shares_prune_failed', code: 'internal' }, 'error');
-  }
   const keks = await loadKeks(env);
   let rewrapped = 0;
   let unknownKek = 0;
@@ -144,6 +134,6 @@ export async function vaultMaintenance(env: Env, now: number = Date.now()): Prom
   }
   // No VAULT_KEK yet (an env that doesn't serve the vault) is a warning; shares nobody can unlock are an error.
   const level = unknownKek > 0 ? 'error' : keks ? 'info' : 'warn';
-  log({ event: 'vault_maintenance', outcome: keks ? 'ok' : 'error', code: keks ? undefined : 'vault_key_unavailable', pruned, prunedConsents, prunedRevoked, blanked, rewrapped, unknownKek }, level);
-  return { pruned, prunedConsents, prunedRevoked, blanked, rewrapped, unknownKek };
+  log({ event: 'vault_maintenance', outcome: keks ? 'ok' : 'error', code: keks ? undefined : 'vault_key_unavailable', pruned, prunedConsents, blanked, rewrapped, unknownKek }, level);
+  return { pruned, prunedConsents, blanked, rewrapped, unknownKek };
 }

@@ -35,9 +35,9 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // 0044 (D996, the record of revoked shares) and 0045 (D995, sign-in step 4's switch) follow it; the API's deploy
-  // requires the last one's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 4);
+  // 0044 (D996, the record of revoked shares), 0045 (D995, sign-in step 4's switch), 0046 (D1008) and 0047 (D1014,
+  // 0044's table dropped) follow it; the API's deploy requires the last one's name (package.json `deploy`).
+  expect(at).toBe(migrations.length - 5);
   await applyD1Migrations(db, migrations.slice(0, at));
   // Before it, the name is refused (why this migration exists).
   expect(await accepted("INSERT INTO env_settings (name, value, changed_at, changed_by) VALUES ('early_close', 0, 1, 'x')")).toBe(false);

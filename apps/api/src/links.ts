@@ -201,7 +201,7 @@ export async function revokeAccountShares(env: Env, scopeId: string, root: { pro
     )
       .bind(now, scopeId, ...hashes)
       .all();
-    // The shares ended are the statement's own rows (`meta.changes` also counts the records the trigger wrote, D996).
+    // The shares ended are the statement's own rows (RETURNING, never `meta.changes`: vault/shares.ts `markRevoked`).
     log({ event: 'link_shares_revoked', requestId: ctx.requestId, appId: ctx.appId, endpoint: ctx.endpoint, removed: res.results.length });
     return true;
   } catch {

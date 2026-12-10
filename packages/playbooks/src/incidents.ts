@@ -390,7 +390,7 @@ const vaultKekLeaked: Playbook = {
     {
       title: 'Revoke every share (skip for a routine rotation)',
       who: 'the Tech Lead',
-      detail: 'Every live share is revoked at once. Each share revoked this way leaves its record of the sign-out (`revoked_shares`, D996), as any explicit revoke does: the API still answers "signed out" for it after its row is pruned. Since quiet sign-in (D1009) a current vault no longer asks: the browser’s saved copy of addresses, the one thing that answer made it forget, is gone.',
+      detail: 'Every live share is revoked at once. Each revoked share answers "signed out" while its row is kept (7 days from its sign-in), then "unknown" (D1014: the record of sign-outs that outlived the row, D996, is retired).',
       commands: [c.revokeAllShares],
     },
     {
@@ -542,7 +542,7 @@ const originCompromised: Playbook = {
     {
       title: 'Stop key extraction',
       who: 'council (2 of 3)',
-      detail: 'Pause (stops new logins and derivation), and the Tech Lead revokes every vault share so persisted logins can\'t be unlocked by the hijacked page (users log in again). Each share revoked this way leaves its record of the sign-out (`revoked_shares`, D996), as any explicit revoke does: the API still answers "signed out" for it after its row is pruned. Since quiet sign-in (D1009) a current vault no longer asks: the browser’s saved copy of addresses, the one thing that answer made it forget, is gone.',
+      detail: 'Pause (stops new logins and derivation), and the Tech Lead revokes every vault share so persisted logins can\'t be unlocked by the hijacked page (users log in again). Each revoked share answers "signed out" while its row is kept (7 days from its sign-in), then "unknown" (D1014: the record of sign-outs that outlived the row, D996, is retired).',
       commands: [c.ownerCall('pause'), c.revokeAllShares],
     },
     { title: 'Redeploy the page Workers', who: 'the Tech Lead', detail: 'Once the origins are back.', commands: [c.webBuild, c.pagesDeploy] },
@@ -1767,8 +1767,6 @@ const fingerprintSaltKeyLeaked: Playbook = {
     'Privacy: whoever has it can tie addresses they already know or guess to Journear wallets, and prove it. No key, no funds and no signing are at risk.',
     'What is on chain stays: every entry written with the leaked key can be tested with it for good, whatever is done now. Replacing the key at once protects every record made afterwards. Each record keeps its own salt in D1, so the records already made keep working unchanged.',
     'A record rebuilt later (after a loss of the API’s D1) gets a salt from the new key, no longer matches its entry on chain and ends `refused`: that wallet loses its early display until a new generation.',
-    'The same key also keys the record of signed-out devices (`revoked_shares`, D996). Replacing it has two effects there. Every record written under the old key can no longer be found. And every sign-in that was live at the replacement still carries the old key’s values, so signing it out afterwards leaves a record nobody can find either. No sign-out fails and no one is signed in who should not be. Before quiet sign-in (D1009) the cost was that such a device, coming back after its sign-in’s row was gone, kept this browser’s saved copy of its short addresses; a current vault keeps no such copy and no longer asks, so only a tab still running an older vault is affected. Sign-ins made after the replacement are recorded under the new key.',
-    'With the leaked key and a copy of the database, the masked session keys in `revoked_shares` still cannot be read without each device’s share id, which is in no table once its row is pruned.',
     'How urgent: now.',
   ],
   steps: [

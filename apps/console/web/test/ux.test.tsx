@@ -838,6 +838,25 @@ describe('navigation', () => {
     expect(screen.getByText('app.suspended')).toBeTruthy();
   });
 
+  it('a staff passkey stop reads on the Audit page as one sentence, its reason said once (D1005)', async () => {
+    routes['/api/me'] = { body: ME };
+    routes['/api/orgs/org_a'] = { body: { org: { id: 'org_a', name: 'Acme', status: 'active' }, role: 'owner' } };
+    routes['/api/orgs/org_a/audit'] = {
+      body: {
+        entries: [
+          { source: 'api', seq: 3, at: 0, appId: 'app_1', kind: 'passkey.stop_set', detail: { reason: 'the contract refused proofs, cause unknown' }, actorKind: 'hana', actorId: 'cli:staff', requestId: 'cli_1' },
+          { source: 'api', seq: 4, at: 1, appId: 'app_1', kind: 'passkey.stop_cleared', detail: { reason: 'fixed' }, actorKind: 'hana', actorId: 'cli:staff', requestId: 'cli_2' },
+        ],
+      },
+    };
+    at('/orgs/org_a/audit');
+    expect(await screen.findByText('Journear paused passkey sign-in for this app. Other ways to sign in still work. Reason: the contract refused proofs, cause unknown')).toBeTruthy();
+    expect(screen.getByText('Journear turned passkey sign-in back on for this app. Reason: fixed')).toBeTruthy();
+    expect(screen.getByText('passkey.stop_set')).toBeTruthy();
+    // Not again in the details column.
+    expect(document.body.textContent!.split('the contract refused proofs, cause unknown')).toHaveLength(2);
+  });
+
   it('the audit’s details read as words: dates, null as none, lists of objects as plain lists, unknown keys kept', async () => {
     const t = Date.UTC(2026, 10, 11, 5, 5);
     const created = { source: 'api', seq: 5, at: t - 240_000, appId: 'app_1', kind: 'app.created', detail: { name: 'Rewards', plan: 'free', environment: 'test', keyId: 'key_1', scopeCreated: true, newOrg: true, waiver: 'no_session', origins: [{ changeId: 'gc_1', origin: 'http://localhost:5173' }] }, actorKind: 'hana', actorId: 'hana', requestId: 'req_created1' };

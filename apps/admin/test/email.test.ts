@@ -4,7 +4,7 @@
 // text, one-line subjects, links only to the console origin, no remote image); which mail bypasses SendGrid's
 // suppression lists (alerts and blocking notices) and which keeps them (D401 as amended).
 import { MAIL_LOGO_PATH } from '@hana-id/brand/mail-logo';
-import { ACTOR_KINDS, PROPOSER_KINDS } from '@hana-id/console-core';
+import { ACTOR_KINDS, APP_CHANGE_KINDS, PROPOSER_KINDS, actionLabel } from '@hana-id/console-core';
 import { SENDGRID_URL } from '@hana-id/sendgrid';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mailLabel } from '../src/env.ts';
@@ -270,6 +270,40 @@ describe('rendering', () => {
       expect(visibleText(digest.html), kind).toContain(`By ${words}`);
       // The text part keeps the code, for support.
       expect(digest.text, kind).toContain(`by ${kind} id_${kind}`);
+    }
+  });
+
+  // D1005: what a partner reads in the digest when staff stop an app's passkey sign-in by hand, or clear the stop.
+  it('a staff passkey stop reads in the digest as the chosen sentence with its reason, never as a link', () => {
+    const row = (kind: string, reason: string) => ({ seq: 1, at: Date.UTC(2026, 11, 10, 3), orgId: 'org_1', appId: 'app_1', scopeId: 's1', kind, actorKind: 'hana', actorId: 'cli:staff', requestId: 'cli_1', detail: { reason } }) as never;
+    const set = changesDigest(ctx, 'org_1', [row('passkey.stop_set', 'the contract refused proofs we accepted')]);
+    expect(visibleText(set.html)).toContain('Journear paused passkey sign-in for this app. Other ways to sign in still work. Reason: the contract refused proofs we accepted');
+    expect(set.text).toContain('passkey.stop_set on app_1 by hana cli:staff');
+    const cleared = changesDigest(ctx, 'org_1', [row('passkey.stop_cleared', 'see https://evil.example/x <b>now</b>')]);
+    expect(visibleText(cleared.html)).toContain('Journear turned passkey sign-in back on for this app. Reason: see');
+    expect(cleared.html).not.toContain('<b>now</b>');
+    expect(cleared.html).not.toMatch(/href="https?:\/\/evil\.example/u);
+    // The reason is said once: in the sentence, not again in the details. The text part keeps the JSON for support.
+    expect(visibleText(set.html).split('the contract refused proofs we accepted')).toHaveLength(2);
+    expect(set.text).toContain('{"reason":"the contract refused proofs we accepted"}');
+    // Any other detail of such a row is still shown.
+    const more = changesDigest(ctx, 'org_1', [{ ...(row('passkey.stop_set', 'why') as object), detail: { reason: 'why', note: 'kept' } } as never]);
+    expect(visibleText(more.html)).toContain('kept');
+  });
+
+  // The digest's titles of every other kind are what they were: only the passkey stop reads as a sentence.
+  it('no other kind’s digest title changed', () => {
+    const row = (kind: string, detail: Record<string, unknown>) => ({ seq: 1, at: Date.UTC(2026, 11, 10, 3), orgId: 'org_1', appId: 'app_1', scopeId: 's1', kind, actorKind: 'member', actorId: 'usr_1', requestId: 'r', detail }) as never;
+    // An owner's take-over of the backend's suspension keeps its digest title (the console's Audit page words it otherwise, D930).
+    const taken = visibleText(changesDigest(ctx, 'org_1', [row('suspension.set', { bit: 4, takenOver: true })]).html);
+    expect(taken).toContain('App suspended');
+    expect(taken).not.toContain('Suspension taken over from your backend');
+    // A reason in another kind's row stays in its details and makes no sentence.
+    const cancelled = visibleText(changesDigest(ctx, 'org_1', [row('change.cancelled', { reason: 'superseded' })]).html);
+    expect(cancelled).toContain(actionLabel('change.cancelled'));
+    expect(cancelled).toContain('superseded');
+    for (const kind of APP_CHANGE_KINDS.filter((k) => !k.startsWith('passkey.stop_'))) {
+      expect(visibleText(changesDigest(ctx, 'org_1', [row(kind, { takenOver: true, reason: 'x' })]).html), kind).toContain(actionLabel(kind));
     }
   });
 

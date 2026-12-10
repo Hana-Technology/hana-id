@@ -4649,6 +4649,13 @@ export class Vault {
       if (!api || parentOrigin === null || !walletProof || walletProof.address.toLowerCase() !== plan.account.toLowerCase()) {
         throw new VaultError(ErrorCode.unauthorized, SPONSOR_TEXT.noSignIn, { reason: 'no_wallet_proof' });
       }
+      // Right after a login the share may still be in the making (D79): the API checks it in 'session' mode and would
+      // answer "session ended" (410, `unknown_share`) for a session that has only just begun. Before the proof, so
+      // its time is the send's.
+      if (s.persist) {
+        await this.persisted(s);
+        if (this.live() !== s) throw sessionEnded(s);
+      }
       const proof = () => ({ signer: this.env.signer, appId: this.config.appId, parentOrigin, sessionPublicKey: Uint8Array.from(s.sessionPk), issuedAtMs: this.clock.now(), walletProof });
       const prepareBody = await withSessionProof(s.keyPair.privateKey, 'prepare', { chainId: plan.chain.chainId, account: plan.account, calls: wireCalls(plan) }, proof());
       let prepared: Record<string, unknown>;

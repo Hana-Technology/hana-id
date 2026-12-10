@@ -6,7 +6,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { checkEvmSponsorSessionProof, parsePortRequest } from '@hana-id/core';
 import { decodeSponsoredAction } from '@hana-id/core/decode';
-import { APP_ID, type ApiCall, Browser, apiError, persisted, ENV, type Google, PK, type Tab, START_MS, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
+import { APP_ID, type ApiCall, Browser, apiError, deliverToken, persisted, ENV, type Google, PK, popupHello, sleepReal, type Tab, START_MS, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
 import { SPONSOR_DELEGATES, decodeSponsorSubject, recoverAuthorization, recoverExecuteSigner } from '@hana-id/core/evm-sponsor';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { SPONSOR_TEXT, approvedSubject, setupNonce, sponsorChains, sponsorPreflight, sponsoredApproval } from '../../src/vault/evm-sponsor.ts';
@@ -81,6 +81,9 @@ class FakeSponsorApi {
   readonly prepares: Record<string, unknown>[] = [];
   readonly sends: Record<string, unknown>[] = [];
   readonly proofRefusals: string[] = [];
+  /** Prepare also checks the session's share, as the API does in 'session' mode; how often it found none. */
+  checkShare = false;
+  shareRefusals = 0;
   private seq = 0;
 
   readonly chain: FakeEvmChain;
@@ -98,9 +101,20 @@ class FakeSponsorApi {
     return apiError(401, r.reason);
   }
 
+  /**
+   * The session's share, as the API's step after the proof (apps/api identity/token.ts `checkShare`): an app that keeps
+   * logins has a share for the session, or the session is taken to have ended (410 `session_ended`, `unknown_share`).
+   */
+  private share(call: ApiCall): Response | null {
+    const pk = JSON.stringify((call.body as { sessionProof?: { sessionPublicKey?: unknown } }).sessionProof?.sessionPublicKey);
+    for (const s of this.t.browser.backend.shares.values()) if (JSON.stringify(Array.from(s.sessionPk)) === pk && !s.revoked) return null;
+    this.shareRefusals += 1;
+    return json(410, { error: 'The Journear Passport session has ended', code: 'session_ended', reason: 'unknown_share', requestId: 'rq' });
+  }
+
   private prepare(call: ApiCall): Response {
     this.prepares.push(call.body as Record<string, unknown>);
-    const refused = this.proof(call, 'prepare');
+    const refused = this.proof(call, 'prepare') ?? (this.checkShare ? this.share(call) : null);
     if (refused) return refused;
     return json(200, {
       delegation: this.delegation,
@@ -347,6 +361,80 @@ describe('the first action: one window with the setup, then the authorization an
     answer(t, popup, m, false);
     expect((await reply).error?.code).toBe(4001);
     expect(api.sends).toHaveLength(0);
+  });
+});
+
+describe('right after a sign-in, while the session’s share is still being stored (D79)', () => {
+  // The vault reports a sign-in before POST /v1/vault/shares has answered. The sponsorship API checks that share, so
+  // an action sent in that gap was refused "session_ended" although the user had just signed in (a click on a
+  // gas-free button within about half a second of signing in; an action that waited for the wallet, at once).
+  async function justSignedIn() {
+    const browser = new Browser();
+    let stored!: () => void;
+    const storing = new Promise<void>((resolve) => (stored = resolve));
+    browser.backend.overrides.set('/v1/vault/shares', async () => {
+      await storing;
+      return undefined;
+    });
+    const t = await readyTab(browser, { googleJwk: g.jwk, env: SPONSOR_ENV, sdk: '0.5.0' });
+    tabs.push(t);
+    const api = new FakeSponsorApi(t);
+    api.checkShare = true;
+    const pending = t.request('hana_login');
+    await deliverToken(t, g, await popupHello(t));
+    expect((await pending).result).toHaveProperty('addresses');
+    expect(browser.backend.shares.size).toBe(0);
+    return { t, api, stored };
+  }
+
+  it('a sponsored action waits for the share: nothing is sent to the API before it exists, then one window and the action goes through', async () => {
+    const { t, api, stored } = await justSignedIn();
+    const reply = send(t);
+    await sleepReal(30);
+    // Held: no prepare yet (it would be refused), no window, no answer.
+    expect(api.prepares).toHaveLength(0);
+    noWindow(t);
+    stored();
+    const { popup, m } = await windowOf(t);
+    expect(m.kind).toBe('evm_sponsored');
+    answer(t, popup, m, true);
+    expect((await reply).result).toMatchObject({ status: 'executed' });
+    expect(api.prepares).toHaveLength(1);
+    expect(api.shareRefusals).toBe(0);
+    expect(api.proofRefusals).toEqual([]);
+  });
+
+  it('the proof’s time is taken after the wait, so a slow store never makes a stale proof', async () => {
+    const { t, api, stored } = await justSignedIn();
+    const reply = send(t);
+    await sleepReal(10);
+    t.browser.timers.advance(50_000);
+    stored();
+    const { popup, m } = await windowOf(t);
+    answer(t, popup, m, true);
+    expect((await reply).result).toMatchObject({ status: 'executed' });
+    expect(api.proofRefusals).toEqual([]);
+  });
+
+  it('signed out while it waits: 4900 (the session ended), as after a prepare; nothing sent', async () => {
+    const { t, api, stored } = await justSignedIn();
+    const reply = send(t);
+    await sleepReal(10);
+    await t.request('hana_logout');
+    stored();
+    expect((await reply).error).toMatchObject({ code: 4900 });
+    expect(api.prepares).toHaveLength(0);
+    noWindow(t);
+  });
+
+  it('with the share stored (every other test here), nothing waits: prepare is sent at once', async () => {
+    const { t, api } = await session();
+    api.checkShare = true;
+    const reply = send(t);
+    const { popup, m } = await windowOf(t);
+    answer(t, popup, m, true);
+    expect((await reply).result).toMatchObject({ status: 'executed' });
+    expect(api.shareRefusals).toBe(0);
   });
 });
 

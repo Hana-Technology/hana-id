@@ -114,5 +114,7 @@ test('a Google-only app: the first leg is still measured (its address goes to th
   const callback = windowMarks.filter(([path, name]) => path === '/login/callback' && name.startsWith('hana-signin:'));
   expectCallbackMarks(callback.map(([, name]) => name));
   expectFollowMark(windowMarks);
-  expect((await vaultMarks(page)).names).toEqual(['hana-signin:token']);
+  // D1006: the record leaves once the sign-in has succeeded, so its two marks come after the answer above.
+  await expect.poll(async () => (await vaultMarks(page)).names).toEqual(['hana-signin:token', 'hana-signin:record', 'hana-signin:recorded']);
+  expect((await vaultMarks(page)).details).toBe(0);
 });

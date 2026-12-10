@@ -80,6 +80,23 @@ export async function claimKeyIndex(pool: Pool, secret: string, sessionPublicKey
   return new DataView(mac.buffer).getUint32(0) % count;
 }
 
+/**
+ * D1006: tells the key object a claimed relay will go to that the relay is about to come (RelayerKey `warm`), so its
+ * cold start and block read run beside the caller's remaining checks. The object is the one `relay` picks for the
+ * same claim (claimKeyIndex); a failover's second key is not warmed. It sends nothing to the chain and writes
+ * nothing; an unconfigured pool, or any failure: nothing happens and the relay is as before. Never rejects.
+ */
+export async function warmRelay(env: Env, pool: Pool, claim: RelayClaim): Promise<void> {
+  try {
+    const count = relayerKeyCount(env, pool);
+    if (count === 0) return;
+    const keyIndex = await claimKeyIndex(pool, env[POOL_SECRET[pool]] as string, claim.sessionPublicKey, count);
+    await placedStub(env, env.RELAYER_KEY, relayerKeyName(pool, keyIndex)).warm(pool, keyIndex);
+  } catch {
+    // The relay starts the object itself.
+  }
+}
+
 type PoolRelayResult = RelayResult & { keyIndex?: number };
 
 /**

@@ -260,9 +260,9 @@ export class VaultApi {
   }
 
   /** `deviceLabel`: the coarse "Chrome on macOS" Hana Home names the device by (device-label.ts), or null to send none. */
-  async createShare(sessionPublicKey: Uint8Array, signature: Uint8Array, deviceLabel: string | null = null): Promise<CreateShareResponse> {
+  async createShare(sessionPublicKey: Uint8Array, signature: Uint8Array, deviceLabel: string | null = null, signal?: AbortSignal): Promise<CreateShareResponse> {
     const body = { sessionPublicKey: Array.from(sessionPublicKey), signature: Array.from(signature), ...(deviceLabel ? { deviceLabel } : {}) };
-    const { value } = await this.post('/v1/vault/shares', body, isCreateShareResponse);
+    const { value } = await this.post('/v1/vault/shares', body, isCreateShareResponse, undefined, signal ? { signal } : {});
     return value;
   }
 

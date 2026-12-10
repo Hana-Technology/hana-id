@@ -34070,9 +34070,9 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
 - Address impact: none (a session's length, a row's lifetime and a consent's end are in no path and no derivation).
 
 ### D1009. Quiet sign-in: in a normal sign-in Journear shows nothing after the sign-in window closes; the card appears only when there is something to say; a four-piece build order
-- Date 2026-12-10 · Status: **direction and build order decided by the Tech Lead, 2026-12-10**; designed in
-  `docs/quiet-signin-spec.md` (branch `feat/quiet-signin-design`, docs only); **nothing built**; the wording and the
-  spec's eight questions are the Tech Lead's to decide · Relates to D990 (the card, which this hides), D992 (the
+- Date 2026-12-10 · Status: **decided by the Tech Lead, 2026-12-10**: the direction, the build order, the wording
+  and all eight of the design's questions as recommended; designed in `docs/quiet-signin-spec.md` (branch
+  `feat/quiet-signin-design`, docs only); **nothing built** · Relates to D990 (the card, which this hides), D992 (the
   browser's saved copy, which loses its only use), D997 (copy before the key, which goes away), D982 (an opted-in
   page's `unconfirmedAddresses`, untouched), D995 (untouched), the 2026-11-17 direction for non-Web3 users.
 - **Why.** The card at the bottom right ("Loading your wallet…", shortened addresses with chain names, "Still
@@ -34087,8 +34087,8 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
   (e) a safety stop: "Sign-in stopped." with "Sign in again".
   No addresses, chain names or "Still loading" lines in the card, and no "Ready" flash. Apps on an older SDK, which
   still restart the sign-in on a second click, keep a one-line "Loading your wallet…" card with no addresses until
-  they update. The wording above is a proposal under the Tech Lead's rule that user-facing text is as short and
-  plain as possible; the spec lists alternatives.
+  they update. The wording was approved by the Tech Lead on 2026-12-10 (the spec's table in 5.1, which also lists
+  the alternatives not chosen).
 - **Build order, agreed:** 1. a repeat `login()` / `eth_requestAccounts` / `getAddress()` during a loading sign-in
   joins the running one instead of replacing it (`cancelLogin()` still cancels; a different method still replaces);
   2. signing calls and `prepareApproval()` during the load wait for the wallet instead of failing with 4100 (the
@@ -34098,10 +34098,26 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
 - **What goes away when piece 3 is built:** the card's address lines (D990 step 1b), D997's copy control with its
   warnings and stored entries, and `mainnet-readiness.md` row 7.19. D990 and D997 are amended then, not now: until
   piece 3 merges the code and the reference docs describe the card as it is.
-- **Proposed in the spec, not yet decided** (its section 12): the wording; what a waiting approval window does when
-  the sign-in fails; removing D992's saved copy; showing D997 warnings already owed for one more release; a spoken
-  status the SDK adds to the partner's page; the 12 s threshold and how it is measured; one SDK release (0.7.0) for
-  pieces 1, 2 and 4; joining a repeat click while the sign-in window is still open.
+- **The eight decisions (the Tech Lead, 2026-12-10, each as the design recommended):**
+  1. The wording: "Almost ready…"; "Taking a bit longer…"; "Sign-in didn’t finish." with "Try again"; "Sign-in
+     stopped." with "Sign in again"; older SDKs "Loading your wallet…"; spoken "Signing in…" then "Signed in.".
+  2. A sign-in that fails while an approval window waits: the window closes and the card says it.
+  3. The browser's saved copy (D992) is removed with piece 3, its stored entries deleted.
+  4. Copy warnings already owed (D997, at most 24 h old) are still shown for one release, then the reader goes.
+  5. The SDK adds a spoken status to the partner's page, on by default, `announce: false` to turn it off.
+  6. The slow notice is 12 s from the window closing; after the next sandbox-dev deploy, 20 or more measured
+     sign-ins set it to the 95th percentile, between 8 and 20 s.
+  7. One SDK release, 0.7.0, with pieces 1, 2 and 4, and the quiet card switched on that version; the version
+     changes in the release commit only, so the card never goes quiet early.
+  8. A repeat click while the sign-in window is still open joins the sign-in and brings the window to the front.
+- **After the independent review of PR 308, 2026-12-10** (in the spec, marked "review"): a waiting signing call and
+  its window are bound to the sign-in attempt they began under (a replace rejects 4100 and closes the window; an
+  address that is not the finished wallet's is refused as today); a closed waiting window is "rejected by the user"
+  only after the vault has told the SDK that a window accepted the wait, else the call keeps waiting and falls back
+  to the card; "loading" is sticky (`chain` seen once: the vault can send `chain`, `key_pending`, `chain`), and
+  before replacing on a closed window the SDK asks the vault whether its sign-in is past the window; after piece 3
+  only a page that was sent addresses is stopped on a mismatch, the withdraw report still fires on every mismatch,
+  and `shownInWindow` means the window only.
 - Rejected: hiding the card first (a second click would then silently restart the sign-in, and an early swap would
   fail with "You may need to sign in again").
 - Address impact: **none.** Nothing changes a key, a path, the derivation or a contract's code. No migration.

@@ -1,6 +1,6 @@
 # hana-signer contract interface (batch A, A.2, B, governance and email login)
 
-Last verified against code: 2026-12-09 (branch `feat/passkey-contract-p3`, after the re-check of PR 292, not merged, not deployed: `set_passkey_origins(pairs, expected)` and its refusal `The passkey addresses changed since they were read`; gas and size measured again: 690,931 bytes); 2026-12-09 (branch `feat/passkey-contract-p3`, after the security review of PR 292, not merged, not deployed: "Who pays": a direct caller of a passkey proof also pays for the session's own bytes; the gas and size measured again); 2026-12-09 (branch `feat/passkey-contract-p3`, from `feat/passkey-contract-p2`, merged with `next` @ `188bd677`, not merged, not deployed: **layout v6, passkeys** (piece 3 of `passkey-spec.md`, D998, D1001 to D1004): the new "Passkeys (v6)" under Methods and "Changed in the passkey upgrade (v6, D998)", the passkey session payloads under "Byte layouts", the two session methods payable, the longest session 7 days (D999), events `1.5.0`, "Gas, storage and size of the passkey calls"); 2026-12-09 (branch `feat/passkey-contract-p2`, from `next` @ `e8e075f7`, not merged, not deployed: no method, view, event, state or byte layout of the contract changed; "Layout numbers" now gives v6 to passkeys and v7 to the second signer (D998); the new "Passkey proofs: a module nothing calls yet" and "Gas of a passkey verification (sandbox, 2026-12-09)"; the built wasm holds nothing of the module: built at one path, 626,599 bytes each time: the branch's wasm is byte for byte the wasm of the commit the branch started from with four comment lines put where `lib.rs` now declares the module, sha256 `d04e2a9d…77d0`; against that commit unedited, 23 bytes differ, each the line number of a `lib.rs` panic location, 4 higher); 2026-12-09 (branch `fix/verify-test-timeout`, from `next` @ `c3d8ebae`, docs only here, not merged: v5 deployed to sandbox-dev that day (the overview and "Changed in the wallet fingerprint upgrade": proposal #20, the `execute_upgrade` transaction, code hash `7VG1jN2v…` and `state_version` 5 read from public testnet RPC views, the relayer keys' transaction); a note under the v5 paragraph that each layout number names one layout, v5 is wallet fingerprints, and the parked, local, unpushed `feat/second-signer-s1` (also "v5"; its D565 and D630–D639 live only there) must become v6 before it merges); 2026-12-08 (branch `feat/instant-signin-contract`, from `feat/instant-signin-core` @ `8422f596`, merged with `next` @ `2833caf6` (piece 1 merged, vectors `ed33f841…` with the all-zero refused writes), not merged, not deployed: layout v5 with wallet fingerprints (instant sign-in option B, D982 piece 2; after PR 244's review: events after the storage charge, failed receipts' logs, the all-zero entry refused; D987: small-order and non-canonical session and updater keys refused, code hash `7VG1jN2v…`): `record_wallet_fingerprints`, `get_wallet_fingerprints`, `get_session_opened`, the write payload, events 1.4.0, `migrate` v4 → v5, gas, storage and size measured in the sandbox, [Changed in the wallet fingerprint upgrade](#changed-in-the-wallet-fingerprint-upgrade-v5-d982); no path, key or address changed); 2026-12-08 (branch `docs/deploy-record-20261208`, from `next` @ `1cd702c0`, docs only, not merged: sandbox-dev's code hash `2Vv9ihza…` since that day's governed upgrade (the toolchain step and D969), in the overview, "Gas and size after the toolchain step" and the v4 section; no method, layout or path changed); 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, not merged, not deployed: `derive_key`'s and `create_session_and_derive`'s new refusal `BLS key is the identity point`, the security note "The app key is never the identity", its gas in "Gas and size after the toolchain step", D969; no method, argument, layout, path or state changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
+Last verified against code: 2026-12-10 (branch `feat/passkey-removal-contract`, not merged, not deployed: layout v7, D1013: `retire_root`, `cancel_retire_root`, `set_retire_delay_ms`, `retirement` in the two account views, the two session cutoffs, an ordinary passkey proof as the account's proof of the three link methods, events `1.6.0`); 2026-12-09 (branch `feat/passkey-contract-p3`, after the re-check of PR 292, not merged, not deployed: `set_passkey_origins(pairs, expected)` and its refusal `The passkey addresses changed since they were read`; gas and size measured again: 690,931 bytes); 2026-12-09 (branch `feat/passkey-contract-p3`, after the security review of PR 292, not merged, not deployed: "Who pays": a direct caller of a passkey proof also pays for the session's own bytes; the gas and size measured again); 2026-12-09 (branch `feat/passkey-contract-p3`, from `feat/passkey-contract-p2`, merged with `next` @ `188bd677`, not merged, not deployed: **layout v6, passkeys** (piece 3 of `passkey-spec.md`, D998, D1001 to D1004): the new "Passkeys (v6)" under Methods and "Changed in the passkey upgrade (v6, D998)", the passkey session payloads under "Byte layouts", the two session methods payable, the longest session 7 days (D999), events `1.5.0`, "Gas, storage and size of the passkey calls"); 2026-12-09 (branch `feat/passkey-contract-p2`, from `next` @ `e8e075f7`, not merged, not deployed: no method, view, event, state or byte layout of the contract changed; "Layout numbers" now gives v6 to passkeys and v7 to the second signer (D998); the new "Passkey proofs: a module nothing calls yet" and "Gas of a passkey verification (sandbox, 2026-12-09)"; the built wasm holds nothing of the module: built at one path, 626,599 bytes each time: the branch's wasm is byte for byte the wasm of the commit the branch started from with four comment lines put where `lib.rs` now declares the module, sha256 `d04e2a9d…77d0`; against that commit unedited, 23 bytes differ, each the line number of a `lib.rs` panic location, 4 higher); 2026-12-09 (branch `fix/verify-test-timeout`, from `next` @ `c3d8ebae`, docs only here, not merged: v5 deployed to sandbox-dev that day (the overview and "Changed in the wallet fingerprint upgrade": proposal #20, the `execute_upgrade` transaction, code hash `7VG1jN2v…` and `state_version` 5 read from public testnet RPC views, the relayer keys' transaction); a note under the v5 paragraph that each layout number names one layout, v5 is wallet fingerprints, and the parked, local, unpushed `feat/second-signer-s1` (also "v5"; its D565 and D630–D639 live only there) must become v6 before it merges); 2026-12-08 (branch `feat/instant-signin-contract`, from `feat/instant-signin-core` @ `8422f596`, merged with `next` @ `2833caf6` (piece 1 merged, vectors `ed33f841…` with the all-zero refused writes), not merged, not deployed: layout v5 with wallet fingerprints (instant sign-in option B, D982 piece 2; after PR 244's review: events after the storage charge, failed receipts' logs, the all-zero entry refused; D987: small-order and non-canonical session and updater keys refused, code hash `7VG1jN2v…`): `record_wallet_fingerprints`, `get_wallet_fingerprints`, `get_session_opened`, the write payload, events 1.4.0, `migrate` v4 → v5, gas, storage and size measured in the sandbox, [Changed in the wallet fingerprint upgrade](#changed-in-the-wallet-fingerprint-upgrade-v5-d982); no path, key or address changed); 2026-12-08 (branch `docs/deploy-record-20261208`, from `next` @ `1cd702c0`, docs only, not merged: sandbox-dev's code hash `2Vv9ihza…` since that day's governed upgrade (the toolchain step and D969), in the overview, "Gas and size after the toolchain step" and the v4 section; no method, layout or path changed); 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, not merged, not deployed: `derive_key`'s and `create_session_and_derive`'s new refusal `BLS key is the identity point`, the security note "The app key is never the identity", its gas in "Gas and size after the toolchain step", D969; no method, argument, layout, path or state changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, from `next` @ `eeff1265`, not merged, not deployed: the intro's toolchain step (near-sdk 5.30.2 after PR 197's review, Rust 1.95.0, no layout or path change; near-sdk's `PublicKey` now also parses `ml-dsa-65:` keys), the wasm size and the gas figures re-measured on 5.30.2, with 5.31.0's beside them); 2026-11-10 (branch `docs/tidy-deployed-1110`: the intro and the v3 and v4 "Changed in" sections say what sandbox-dev runs: v4, code hash `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh`; the "not merged, not deployed" notes in the older clauses are history); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6: state v4, the exit client, the audience-shape rule, event version 1.3.0, gas); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: H6, the exit client: state version 4, `exit_clients`, `pending_exit_clients`, `exit_window`, `set_exit_clients`, `exit_session_opened`, the audience-shape rule, the gas of an exit login, D468, D480–D494); 2026-11-09 (branch `fix/before-mainnet-sweep`: the API's gas list without the methods it no longer relays, D456; the contract is unchanged); 2026-11-04 (branch `fix/sessions-allow-list`: "No claim allow-list on chain", the API's allow-list on every relayed token, D271, D274); 2026-11-02 (branch `feat/email-login-6`: the API's gas values in the conventions and in "Gas
 of the email login calls", D155); 2026-11-02 (branch `feat/batch-c-6`: the security note on unregistered clients names the
 console sink scope; the owner-action nonce is now also recomputed by the API's precheck, against the contract's
 `test_fixture.json`); 2026-11-02 (branch `docs/consistency-pass`: the conventions' gas note points at the
@@ -158,6 +158,8 @@ Conventions:
   "unrecorded_wallets": false,                  // true after a migration from pre-v3 state until accept_unrecorded_wallets: links refused
   "exit_clients": [["google","hana-exit.apps.googleusercontent.com"],["email","hana-home"]],  // v4: in force now (matured pending ones included)
   "pending_exit_clients": [],                   // v4: not yet in force (D482: governance_delay_ms)
+  "retire_delay_ms": 604800000,                 // v7: the wait of a passkey's removal, in force now (set_retire_delay_ms)
+  "pending_retire_delay": null,                 // v7: a decrease: {"change_delay_ms":600000,"effective_at_ms":...} (same shape; the field is the new value)
   "exit_window": {"window_start_ms":1800000000000,"current":2,"previous":0}  // v4: exit sessions this UTC hour and the hour before (alert only, D487)
 }
 
@@ -188,13 +190,23 @@ Conventions:
  "opened":true,                                  // its own path was derived ("has a wallet")
  "root":null,                                    // {"provider","sub"} of the account root, for member and pending
  "effective_at_ms":null,                         // pending: when logins start working (unpause floor counted); member: when it became effective
- "account_epoch":0}                              // epoch of its account (0: none); link nonces commit to it
+ "account_epoch":0,                              // epoch of its account (0: none); link nonces commit to it
+ "retirement":null}                              // v7: the removal of its account's root, as in Account below, or null
+
+// Retirement (v7; in get_identity and get_account): the removal of an account's root passkey, or null
+{"requested_by":"<hex>",                         // identity key of who asked: the root or an active member
+ "requested_at_ms":1800000000000,
+ "effective_at_ms":1800604800000,                // waiting: when it takes force (unlock floor counted); in force: when it took force
+ "in_force":false,                               // at this block's time; the same answer whether or not a call recorded it
+ "in_force_at_ms":null,                          // the moment it took force, or null while it waits
+ "recorded":false}                               // that moment is stored: only then is the removal final (see "Removing a passkey (v7)")
 
 // Account (get_account): the account an identity is in (as root or member), or null
 {"root":{"provider":"google","sub":"110248495921238986420"},
  "members":[{"key":"<hex>","provider":"email","effective_at_ms":1800086400000,"active":false,"auto":true}],
  "epoch":1,
- "unlinked":["<hex>"]}                           // identities automatic linking must not re-add
+ "unlinked":["<hex>"],                           // identities automatic linking must not re-add
+ "retirement":null}                              // v7: Retirement above, or null
 
 // Governance (get_governance)
 {
@@ -955,7 +967,9 @@ user's token with such a key, so the contract bounds who installs its keys and h
 | `set_issuer_key_delay_ms(issuer_key_delay_ms)` | owner | `{"issuer_key_delay_ms":7200000}` | ≤ 7 days (`issuer_key_delay_ms must be at most 7 days`). An increase applies now; a **decrease** applies after `governance_delay_ms` (`pending_issuer_key_delay`). Queued key changes keep their `executable_at_ms`. |
 | `set_governance_delay_ms(governance_delay_ms)` | owner | `{"governance_delay_ms":259200000}` | ≤ 30 days (`governance_delay_ms must be at most 30 days`). An increase applies now; a decrease after the **current** governance delay. Queued upgrades, owner transfers and withdrawals keep their times. |
 
-Both emit `delay_changed {which: "issuer_key" | "governance", value_ms, effective_at_ms}` (`effective_at_ms` = now
+| `set_retire_delay_ms(retire_delay_ms)` (v7) | owner | `{"retire_delay_ms":604800000}` | The wait of a passkey's removal ([Removing a passkey (v7)](#removing-a-passkey-v7)). Between the link wait in force (`change_delay_ms`) and 30 days (`Retire delay must be between the link wait and 30 days`). An increase applies now; a **decrease** after `governance_delay_ms` (`pending_retire_delay`). A waiting removal keeps the time it was given. From v7 `set_change_delay_ms` refuses a link wait above the removal wait or a scheduled decrease of it (`The link wait can't be longer than the removal wait`). 7 days in a new deployment and after the v7 migration. |
+
+All three emit `delay_changed {which: "issuer_key" | "governance" | "retire", value_ms, effective_at_ms}` (`effective_at_ms` = now
 for an increase). An increase also cancels a pending decrease. `change_delay_ms` is unchanged. Values: sandbox-dev
 120 000 / 60 000; mainnet 7 200 000 (provisional, D80) / 259 200 000.
 
@@ -1373,11 +1387,14 @@ What this costs is the signer's balance (`mainnet-readiness.md` rows 4.25 and 4.
 
 `passkey-spec.md` designs this; here is what the contract does (layout v6, D998; `src/passkeys.rs`).
 
-**Where a passkey proof is accepted.** As the `jwt` of `create_session` and `create_session_and_derive`, and
-nowhere else. Every other method that takes a token panics `A passkey proof is not accepted here` for a text that
-starts `passkey:`: the three link methods (either party), `link_jwt`, an owner's `OwnerAuth::Oidc`, a client proof
-and a register proof (D1001: links with a passkey party wait for their own byte layouts, `passkey-spec.md` "To
-confirm" 22). No token can carry the provider `passkey` either: `set_issuer("passkey", …)` panics `The provider
+**Where a passkey proof is accepted.** As the `jwt` of `create_session` and `create_session_and_derive`; and, from
+layout v7 (D1013), an **ordinary** proof as the proof of a sign-in acting on its own account: `account_jwt` of
+`link_identity`, `jwt` of `cancel_link`, `unlink_identity`, `retire_root` and `cancel_retire_root` (a registering
+proof panics `A registering proof is not accepted here`; [Removing a passkey (v7)](#removing-a-passkey-v7)).
+Nowhere else. Every other place that takes a token panics `A passkey proof is not accepted here` for a text that
+starts `passkey:`: the NEW identity of `link_identity` (`new_jwt`), `link_jwt`, an owner's `OwnerAuth::Oidc`, a
+client proof and a register proof (a passkey as the new identity and the sign-up backup wait for the links piece,
+`passkey-spec.md` "To confirm" 22; in layout v6 the three link methods refused a passkey proof as either party). No token can carry the provider `passkey` either: `set_issuer("passkey", …)` panics `The provider
 name passkey is reserved`, `set_self_issued` takes only `email`, and the token check asserts the provider is not
 `passkey` (`No token can carry the passkey provider`).
 
@@ -1611,9 +1628,99 @@ Panics (each method checks in this order where they apply):
   `Cannot unlink the root`; `No such member` (pending: cancel it instead).
 - Views: `Invalid provider`, `Invalid sub`.
 
-Unlinking (or cancelling) stops **future** sessions of the member on the root's path; sessions it already opened keep
-deriving until they end (the API revokes the vault shares of the account, build-plan batch 6). After an unlink the
-member opens its own path again (a new wallet unless it had one).
+Unlinking (or cancelling) stops **future** sessions of the member on the root's path. After an unlink the
+member opens its own path again (a new wallet unless it had one). Until layout v7 the sessions the member had
+already opened kept deriving until they ended. **From v7 an unlink ends them** (D1005 question 4, D1013):
+`unlink_identity` writes the block time under the root's key (`wallet_sessions_from`), and `derive_key` and
+`record_wallet_fingerprints` refuse a session on that wallet's path that was opened before it (`This session was
+opened before a sign-in was removed, sign in again`). The contract can't tell whose sign-in opened a session, so
+this ends **every** session on the wallet's path opened before the unlink, the root's and the other members' too:
+they sign in again. "Before" is strict: a session opened in the same millisecond as the unlink is kept (D1013, open
+question 1). `get_session` and `get_session_opened` read a refused session as absent; `revoke_session` still takes
+it. A cancel (of a member still waiting) cuts nothing: a waiting member never opened a session on the path.
+
+**The account's own proof may be a passkey's (v7, D1013 option A).** `account_jwt` of `link_identity` and `jwt` of
+`cancel_link` and `unlink_identity` are a token or an **ordinary** passkey proof (`passkey:…`, [Passkeys
+(v6)](#passkeys-v6)) of the acting sign-in. For a passkey proof the four values the checks use are provider
+`passkey`, the proof's `aud` (`passkey:<scope_id>`), its `sub`, and as the nonce the base64url (no padding) of the
+proof's 32 nonce bytes, which must equal the same `link_account` or `link_change` nonce a token would carry: no new
+byte layout. A registering proof panics `A registering proof is not accepted here`. A proof whose `aud` is
+`hana-home` is refused as a token for the wrong app is (`Token is for an unregistered app`): the scope is found
+through the scope's clients, never the exit list. The proof's own checks and panics are the verifier's
+([Passkeys (v6)](#passkeys-v6)). The NEW identity of `link_identity` (`new_jwt`) and `link_jwt` stay tokens: a
+passkey there panics `A passkey proof is not accepted here`. So a wallet whose root is a passkey can be given an
+email or Google backup after sign-up, which is what a removal needs; a passkey as the new identity and the sign-up
+backup are the links piece's.
+
+#### Removing a passkey (v7)
+
+`passkey-spec.md` "Removing a passkey: the design of its own piece" designs this (D1005); here is what the contract
+does (layout v7, D1013; `src/retire.rs`). **No path changes**: the wallet's path keeps the removed passkey's
+`provider` and `sub` for good, and the MPC is asked for the same path as before.
+
+A wallet whose **root is a passkey** can have that passkey removed: after a wait it stops being a way in, and the
+account's active members (its *backups*) go on opening the same path. A removal does **not** take the wallet's key
+back: whoever opened the wallet was sent the key of its path, and that key never changes.
+
+| Method | Who | Args | Effect |
+|---|---|---|---|
+| `retire_root(scope_id, jwt, epoch, salt)` | the root passkey or an active member, by its proof; anyone sends it; **payable** (as `link_identity`) | `{"scope_id":"s1","jwt":"…","epoch":2,"salt":[…16-64 bytes]}` | asks for the removal; returns `effective_at_ms` = now + `retire_delay_ms` in force; bumps the epoch; event `root_retiring` |
+| `cancel_retire_root(scope_id, jwt, epoch, salt)` | the root or an active member; payable | same | deletes a waiting removal at once; bumps the epoch; event `root_retire_cancelled` |
+| `set_retire_delay_ms(retire_delay_ms)` | owner | | [Delays](#delays) |
+
+**The proof.** `jwt` is a token of an active member, or an ordinary passkey proof of the root, as in the paragraph
+above. Its nonce is the `link_change` nonce ([Identity key, link nonces…](#identity-key-link-nonces-and-the-linked-ckd-payload-email-login-link_identity-cancel_link-unlink_identity-link_jwt))
+with the action `retire-root` or `cancel-retire-root`, the root's identity key, and **in the `member` field the
+actor's own identity key** (the root's again when the passkey acts). Vectors:
+`packages/core/test/vectors/passkey-removal-v1.json`.
+
+**Panics, in order** (both methods): `Paused`; `Salt must be 16-64 bytes`; the proof's or token's own panics (`A
+registering proof is not accepted here`); `Token is for another app` / `Token is for an unregistered app`; `Link
+nonce doesn't match`; `Only a passkey can be removed from its wallet` (the root is not a passkey); `Sign-in method
+link is pending` (the actor is a member still waiting); `Wrong epoch`; then `retire_root`: `A removal is already
+waiting`, `This sign-in was removed from its wallet` (one is in force), `A wallet must keep one sign-in` (no active
+member); `cancel_retire_root`: `No removal is waiting`, `This sign-in was removed from its wallet` (in force: it
+can't be cancelled); `Attached deposit doesn't cover storage: need … yoctoNEAR`.
+
+**In force is a function of time**, the same for every reader. A removal is in force when its moment is recorded
+(`in_force_at_ms`), or when `now >= max(effective_at_ms, changes_unlock_floor_ms)` **and** the account has an
+active member. Taking force bumps no epoch and needs no call. The first successful call that touches the account
+afterwards (a member's sign-in, a link method, the two methods above) stores the moment it took force (never its own
+time) and emits `root_retired`; nothing is refused or allowed because of that write. `recorded: false` in the view
+means the removal could still go back to waiting if the contract is paused and unpaused first (the unlock floor
+rises, as it does for a waiting member); a recorded one never does. A removal that comes due while the account has
+no active member is not in force, reads as `null`, and the next successful call deletes it
+(`root_retire_cancelled`, `by: null`).
+
+**Voiding.** `unlink_identity` and `cancel_link` delete a waiting removal in the same call when they leave the
+account without an active member (`root_retire_cancelled`, `by` = the caller).
+
+**Once in force:**
+
+- the passkey opens no session: `create_session` and `create_session_and_derive` panic `This sign-in was removed
+  from its wallet`, through the app's client and through Passport Home alike; a refused call records nothing;
+- it acts on no link: the same panic as the actor of `link_identity`, `cancel_link`, `unlink_identity`,
+  `retire_root`, `cancel_retire_root`;
+- sessions on the wallet's path **opened before the moment it took force** are refused by `derive_key` and
+  `record_wallet_fingerprints` (`This session was opened before a sign-in was removed, sign in again`), the
+  backups' too; one opened at or after that moment works. The views read a refused session as absent;
+- the root's power to unlink other members passes to the **oldest active member** (lowest `effective_at_ms`, then
+  the lower identity key); computed at each call, never stored;
+- the last active member can't be unlinked (`A wallet must keep one sign-in`);
+- the root's kind no longer fills its slot when a member is added (a passkey as a new member is the links piece's);
+- the passkey's record (`get_passkey`) is never deleted, and the account's `root` stays the passkey.
+
+**State (v7):** `retired` (root ik → `{requested_by, requested_at_ms, effective_at_ms, in_force_at_ms}`, 56 bytes
+of value; storage key 17), `wallet_sessions_from` (root ik → the time of the last unlink; key 18), `retire_delay_ms`
+and `pending_retire_delay`. A removal adds one entry of 129 bytes of account storage (measured); recording that it
+took force rewrites the same bytes. The caller pays for a removal as for a link (a sponsor pays nothing); the
+unlink time is 81 bytes (40 of overhead, a 33-byte key, 8 bytes), added once per wallet and paid the same way.
+
+**Gas (sandbox, 2026-12-10, near-sandbox 2.13.4):** `retire_root` and `cancel_retire_root` cost what a
+`cancel_link` with the same kind of proof costs: 4.4 Tgas in the signer's receipt with an ES256 passkey proof, 20.0
+Tgas with a 2048-bit Google token (budgets in the test: 6 and 25). `link_identity` with an ES256 passkey proof as
+the account's and a Google token as the new identity: 22.0 Tgas (with two 2048-bit tokens: 37.6). `unlink_identity` by an
+ES256 root: 4.6 Tgas. The API's attached gas for these calls is the API piece's to set.
 
 #### Link volume: the hourly counter (D200)
 
@@ -1830,7 +1937,7 @@ test fails above 800 KiB.
 
 ## Events (NEP-297)
 
-Logged as `EVENT_JSON:{"standard":"hana-id","version":"1.5.0","event":"<name>","data":[{...}]}` (`data` is a
+Logged as `EVENT_JSON:{"standard":"hana-id","version":"1.6.0","event":"<name>","data":[{...}]}` (`data` is a
 one-element array, as in NEP-171). Version `1.1.0` (governance batch, D86) is additive over `1.0.0`: new events,
 and `issuer_key_set` / `issuer_key_removed` gain fields and are now emitted when a key enters or leaves the active
 set (execution or confirmation, or an owner removal), no longer when a key is posted. Version `1.2.0` (email login)
@@ -1838,7 +1945,9 @@ is additive over `1.1.0`: the self-issued and link events below, and `issuer_key
 self-issued issuer's key. Link events carry identity keys in hex, never `sub`s. Version `1.3.0` (the exit client, H6) is
 additive over `1.2.0`: `exit_clients_set` and `exit_session_opened`. Version `1.4.0` (wallet fingerprints, v5, D982)
 is additive over `1.3.0`: `wallet_fingerprint_recorded` and `wallet_fingerprint_refused`. Version `1.5.0`
-(passkeys, v6, D998) is additive over `1.4.0`: `passkey_origins_set` and `passkey_recorded`.
+(passkeys, v6, D998) is additive over `1.4.0`: `passkey_origins_set` and `passkey_recorded`. Version `1.6.0`
+(removing a passkey, v7, D1013) is additive over `1.5.0`: `root_retiring`, `root_retired`, `root_retire_cancelled`,
+and `delay_changed` gains the `which` value `retire`.
 
 | event | data |
 |---|---|
@@ -1864,7 +1973,10 @@ is additive over `1.3.0`: `wallet_fingerprint_recorded` and `wallet_fingerprint_
 | `issuer_key_set` | `{"provider","kid","id","how":"delay"\|"confirmed","by"?}` (`by` = the watchdog, for `"confirmed"` only) |
 | `issuer_key_removed` | `{"provider","kid","id","how":"delay"\|"confirmed","by"?}` or `{"provider","kid","how":"owner"}` |
 | `issuer_key_change_cancelled` | `{"id","provider","kid","by":"account"}` (also when `remove_issuer_key` drops a pending change) |
-| `delay_changed` | `{"which":"issuer_key"\|"governance","value_ms","effective_at_ms"}` |
+| `delay_changed` | `{"which":"issuer_key"\|"governance"\|"retire","value_ms","effective_at_ms"}` |
+| `root_retiring` (v7) | `{"scope_id","root":"<hex ik>","by":"<hex ik>","effective_at_ms"}`: a removal was asked (`retire_root`) |
+| `root_retired` (v7) | `{"scope_id","root":"<hex ik>","in_force_at_ms"}`: a call recorded that a removal took force; `in_force_at_ms` is the moment it took force, not the call's time. Emitted once per removal, by the first successful call that touches the account after it took force |
+| `root_retire_cancelled` (v7) | `{"scope_id","root":"<hex ik>","by":"<hex ik>"\|null}`: a waiting removal was cancelled (`cancel_retire_root`), or voided because the account was left without an active backup (`by`: who unlinked or cancelled the member; `null` when a later call found it due with no backup) |
 | `watchdog_added` / `watchdog_removed` | `{"account_id","confirm_from_ms"}` / `{"account_id","keys_slow_until_ms"}` |
 | `updater_key_added` / `updater_key_deleted` / `updater_key_add_failed` | `{"public_key"}` / `{"public_key","by"}` / `{"public_key"}` |
 | `paused` / `unpaused` | `{"by"}` / `{"changes_unlock_floor_ms"}` |
@@ -1922,6 +2034,45 @@ the JWKS cron's own last run; the portal may read it instead of the views (it ru
 like the admin Worker, so it is no more independent than the portal itself). `scripts/admin.ts <env>
 governance:status --json` is an operator-side reference snapshot of the same chain state plus the council's open
 proposals, with the findings to show (`docs/operations.md` "Governance status for the admin portal").
+
+## Changed in the removal upgrade (v7, D1013)
+
+Layout v7, migrated **in place** by `migrate` (`execute_upgrade`); built 2026-12-10 on branch
+`feat/passkey-removal-contract`. **Not deployed anywhere**; the upgrade is in `operations.md` "Upgrading the signer
+to v7 (removing a passkey)". sandbox-dev runs v5: it goes to v7 in one upgrade.
+
+- **New:** `retire_root`, `cancel_retire_root`, `set_retire_delay_ms` ([Removing a passkey (v7)](#removing-a-passkey-v7));
+  `retirement` in `get_identity` and `get_account`; `retire_delay_ms` and `pending_retire_delay` in `get_config`;
+  events `root_retiring`, `root_retired`, `root_retire_cancelled` (version `1.6.0`).
+- **Changed:** `link_identity` (`account_jwt`), `cancel_link` and `unlink_identity` (`jwt`) take an ordinary passkey
+  proof of the acting sign-in (in v6: `A passkey proof is not accepted here`). `unlink_identity` ends the sessions
+  on the wallet's path that were opened before it, and `derive_key` and `record_wallet_fingerprints` gain the
+  refusal `This session was opened before a sign-in was removed, sign in again`. `set_change_delay_ms` refuses a
+  link wait above the removal wait. With no removal and no unlink after the upgrade, every call answers as before.
+- **Unchanged:** every existing method's arguments, results and byte layouts; every token and proof check; **every
+  path and every key derivation**. A session opened before the upgrade derives after it with the same counter and
+  gets the same key.
+- **State:** appended to the root struct, in this order: the two map prefixes (storage keys 17 and 18),
+  `retire_delay_ms: u64`, `pending_retire_delay: Option<{change_delay_ms, effective_at_ms}>`: exactly 19 bytes. No
+  existing entry is read, moved or rewritten.
+- **`migrate`:** reads the state as v7 (kept as it is), else v6, else v5, v4, v3, each whole and by its own struct,
+  and emits `state_migrated {from_version, to_version: 7}`. From v6 it keeps every field and adds the two maps
+  empty, `retire_delay_ms` = 7 days and no pending change. An older state goes through the v6 step first, with its
+  refusal `The provider name passkey is taken` (v6 section below); a v6 state is not checked for the name again (v6
+  code reserved it). v5 → v7 in one upgrade leaves the same bytes as v5 → v6 → v7 in two (tested in the crate and in
+  the sandbox). Anything else: `Unexpected state version`.
+- **No way back to the v6 code:** its `migrate` cannot read the v7 state (`Unexpected state version`, the deploy
+  reverts). A fix is a newer build.
+- **Not in this layout** (the links piece): a passkey as the NEW identity of a link, as `link_jwt`, and the sign-up
+  backup (`signup_link`).
+
+Sandbox (`contracts/integration-tests/tests/passkeys.rs`): v5 → v7 directly on a deployment in use (sandbox-dev's
+case), and v5 → v6 → v7 with the code of commit `8d990a88` in between, a passkey wallet opened on v6 and sessions
+from before each step: every storage entry but the root struct identical, every view equal but `state_version` and
+the new fields (which read "no removal, 7 days"), each session derives the key it did before, the v6 code can't
+return; then on the upgraded deployment a backup is added, the passkey is removed, and the backup opens the same
+path. `execute_upgrade` v6 → v7: 118 Tgas of 300. Wasm: 721,732 bytes (704.8 KB, 17.2% of the 4 MiB limit),
+30,801 more than the v6 code of commit `8d990a88` built here.
 
 ## Changed in the passkey upgrade (v6, D998)
 

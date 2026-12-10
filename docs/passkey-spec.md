@@ -18,6 +18,7 @@ the contract accepts a passkey proof where a session is opened, records the pass
 moves to layout v6 with the 7-day cap. **Not built, and waiting for the Tech Lead:** links with a passkey party, the
 sign-up backup and removing a passkey ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)).)*
 Last verified against code:
+2026-12-10 (branch `feat/passkey-removal-contract`, not merged, not deployed: the removal's contract part is built as layout v7 with option A for the backup, D1013; "Removing a passkey: the design of its own piece" says what is built and what the build found);
 2026-12-10 (branch `feat/session-7d-api`, not merged, not deployed: the longer session's follow-ups in the API are built behind a switch, D1008; one row of the pieces table);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the shorter "move your money" line S2 chosen, it replaces wording A, D1005);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: shorter options for every user-visible line of the removal design, none chosen, D1005);
@@ -1563,6 +1564,31 @@ contract layout v6, except the staff command of section 7.** The Tech Lead decid
 own review (D1005). The section above says what a removal is and why; it stands. This section makes it exact enough
 to build: the bytes first, then the contract, then everything around it. Where the two differ, this one is the
 later text and says so. The points that were open are collected at the end with the Tech Lead's decision on each.
+
+**Built so far (2026-12-10, D1013; branch `feat/passkey-removal-contract`, not merged, not deployed): the contract
+part, sections 1 to 3, as layout v7.** Not built: sections 4 to 9 (the API, the notices, the pages, the wording, the
+staff side) and none of the eleven unchosen wording options is chosen. The code follows this text; where the build
+had to settle a detail the text leaves to the builder, or found something, it is listed here and in D1013:
+
+- **How a passkey wallet gets its backup: option A, decided by the Tech Lead on 2026-12-10.** "Which layout" below
+  says the removal depends on the links piece. The Tech Lead chose the smallest links change, in the same v7, as
+  its own commit, with no new byte form: `link_identity` takes an ordinary passkey proof as `account_jwt` (the
+  existing `link_account` preimage, the nonce being the proof's 32 bytes, `aud` `passkey:<scope_id>`, a registering
+  proof refused); `cancel_link` and `unlink_identity` take an ordinary passkey proof as `jwt` with the existing
+  `link_change` preimage; the NEW identity stays a token (an email or Google backup). **Left to the links piece:** a
+  passkey as the NEW identity and the sign-up backup (`signup_link`). This answers the link half of [To
+  confirm](#to-confirm) 22 for the account's side only. Vectors for these are in the removal vector file
+  (`packages/core/test/vectors/passkey-removal-v1.json`, `links`).
+- The two session cutoffs compare with "opened before", strictly, as this text says ("below"). **Open, with a
+  recommendation (D1013 question 1):** make the unlink cutoff also refuse a session opened in the very millisecond
+  of the unlink.
+- `Sign-in method is not in this account` can't be reached in the two new methods (the root is looked up from the
+  actor); the check stays as a guard.
+- A waiting removal can be voided by a `cancel_link` made just after an unpause, while members that have not signed
+  in since their wait are waiting again; it fails safe (D1013 finding 2, question 2: recommended to leave).
+- The removal wait after the upgrade is 7 days everywhere; sandbox-dev's 10 minutes is an owner call after the
+  upgrade (`operations.md` "Upgrading the signer to v7").
+- The relayer's keys can't call the two new methods until the API piece adds them to a pool.
 
 **Words.** *Root*: the wallet's first sign-in, here always a passkey; its `(provider, sub)` is in the wallet's path
 for good. *Backup*: a member of the root's account (an email or Google sign-in) that is active, meaning past its own

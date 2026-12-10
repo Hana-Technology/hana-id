@@ -10686,8 +10686,9 @@ SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and th
    the release ships: it must exit 0.
 1. On a branch from `develop`: `corepack pnpm --filter @hana-id/scripts sdk-version <x.y.z>` (one version for all
    four: each `package.json` and `VERSION` constant; D72). **Check the SDK minimums against what this version really
-   carries**: `APPROVAL_WAIT_SDK_MIN` (`packages/core/src/protocol.ts`) is `0.6.0`, the unpublished draft that has
-   quiet sign-in pieces 1 and 2 (D1009). If a 0.6.0 is ever cut from a commit without piece 2, raise the constant to
+   carries**: `APPROVAL_WAIT_SDK_MIN` (`packages/core/src/protocol.ts`) is `0.6.0`, the draft that had
+   quiet sign-in pieces 1 and 2 (D1009) and was never cut as a release; 0.7.0, the first release with them, is above it
+   and above `QUIET_SIGNIN_SDK_MIN` (`0.7.0`, the quiet card), checked at that release (D1018). If a release is ever cut from a commit without piece 2, raise the constant to
    the first version that has it, in the same release (an SDK below it is sent no `approvalWaiting`; one at or above
    it that lacks the wait only drops an event it doesn't know, so a wrong value is harmless but untidy). Say what changed for partners in the PR. Merge to
    `develop`, then `develop` into `main`.

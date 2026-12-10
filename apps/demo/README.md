@@ -27,7 +27,7 @@ email* (most reviewers use it: Google sign-in is limited to the Google client's 
 - **usable while the wallet loads** (`hana.walletLoading`, quiet sign-in piece 4; the pattern for a partner app). From
   the moment the sign-in window closes the page looks and works signed in: the status says "Signed in.", the header
   shows the *Signed in* button and *Sign out*, and the sign-in buttons, *Cancel sign-in* and the progress line are
-  gone; nothing is disabled, busy or says loading. What needs no key works at once: the NEAR guestbook is read and
+  gone; nothing is disabled, busy or says loading (built with SDK 0.7.0, Journear's card shows nothing either). What needs no key works at once: the NEAR guestbook is read and
   its form takes text. The header button opens the list of addresses; only that list says "Almost ready…" while the
   wallet loads. A Sign button or the guestbook write clicked meanwhile calls `hana.prepareApproval()` in the click
   (Journear's window opens and says "Almost ready…"), shows "Almost ready…" on itself, awaits `hana.walletReady()`

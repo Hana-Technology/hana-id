@@ -207,6 +207,9 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
       NETWORK: m.network,
       // D894: partner labels (proposals and their delivery in GET /v1/app), only when the manifest turns them on.
       ...(m.partnerLabels?.enabled === true ? { PARTNER_LABELS: 'on' } : {}),
+      // D1008: sessions of up to 7 days (and app session lengths up to 7 days less 10 minutes), only when the manifest
+      // turns them on; absent, the API keeps 24 hours. On only after the env's contract is layout v6 (operations.md).
+      ...(m.longSessions?.enabled === true ? { LONG_SESSIONS: 'on' } : {}),
       REFUSED_ORIGINS: JSON.stringify(hanaOwnOrigins(m)),
       // The logo origin for `GET /v1/app`'s logoUrl (batch C11); only with the dashboard blocks.
       ...(m.files ? { FILES_ORIGIN: m.files.origin } : {}),

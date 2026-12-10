@@ -9,11 +9,10 @@ import { KeyPair } from '@near-js/crypto';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { base64Decode, base64UrlEncode, fromHex } from '../src/bytes.ts';
-import { HOME_CONSENTS_PER_SCOPE, HOME_DEVICES_ENDPOINT, HOME_DEVICES_PAGE, HOME_DEVICES_PER_SCOPE, HOME_MEMBER_READS, HOME_MEMBER_READ_BATCH } from '../src/home/devices.ts';
+import { HOME_CONSENTS_PER_SCOPE, HOME_DEVICES_ENDPOINT, HOME_DEVICES_PAGE, HOME_DEVICES_PER_SCOPE, HOME_MEMBER_READS, HOME_MEMBER_READ_BATCH, scopeStatements } from '../src/home/devices.ts';
 import { HOME_REVOKE_ENDPOINTS, HOME_REVOKE_PER_KEY_MINUTE } from '../src/home/revoke.ts';
 import { clearKekCache } from '../src/vault/kek.ts';
 import { NO_SHARE_ID } from '../src/vault/message.ts';
-import { revokedShareKey, revokedShareSessionPk } from '../src/vault/revoked-shares.ts';
 import { clearViewCaches } from '../src/views.ts';
 import { SHARE_STATUS_ENDPOINT } from '../src/vault/share-status.ts';
 import { forgetCachedApps } from '../src/app-cache.ts';
@@ -271,6 +270,57 @@ describe('GET /v1/home/devices', () => {
     expect(res.status).toBe(403);
   });
 
+  it('D1008: the apps read for a scope count an ended sign-in for 24 hours after that sign-in, as before, though the dead row is now kept 7 days; Home’s sign-out blanks the share’s wrapped key', async () => {
+    const DAY = 24 * HOUR;
+    const [young, old, expired, live] = [await policyApp(), await policyApp(), await policyApp(), await policyApp()];
+    const me = await home();
+    const [y, o, e, l] = [await device(young, me.sub), await device(old, me.sub), await device(expired, me.sub), await device(live, me.sub)];
+    // Signed out from Home: the row stays (the tombstone), without its wrapped key.
+    for (const d of [y, o]) expect(await (await stop(me, 'share', { shareId: b64(d.shareId) })).json()).toMatchObject({ revoked: true });
+    for (const d of [y, o]) expect(await storedShare(d.shareId)).toMatchObject({ share_enc: [], revoked_at: expect.any(Number) });
+    const now = Date.now();
+    // One reading of the clock; each row a minute clear of the 24-hour line.
+    await setShare(y.shareId, { created_at: now - DAY + 60_000 });
+    await setShare(o.shareId, { created_at: now - DAY - 60_000 });
+    await setShare(e.shareId, { created_at: now - DAY - 60_000, abs_expires_at: now - 60_000, idle_until: now - 60_000 });
+    await setShare(l.shareId, { created_at: now - DAY - 60_000 });
+    // The statement that reads a scope's apps (the first of `scopeStatements`), as the handler runs it.
+    const read = async (app: SeededApp): Promise<string[]> => {
+      const root = { scopeId: app.scope, root: { provider: 'google', sub: me.sub }, pathHash: Uint8Array.from(await pathHash(pathFor(app.scope, me.sub))), userSub: null, member: false };
+      const { results } = await scopeStatements(env.DB, root, now, false)[0]!.all<{ id: string }>();
+      return results.map((r) => r.id);
+    };
+    expect(await read(young)).toEqual([young.id]);
+    expect(await read(live)).toEqual([live.id]);
+    expect(await read(old)).toEqual([]);
+    expect(await read(expired)).toEqual([]);
+    // The rows are still there: it is the read that stopped counting them, not the tombstone.
+    for (const d of [o, e]) expect(await storedShare(d.shareId)).not.toBeNull();
+    // And what the page shows is unchanged: only an app with a live device is named (this one inside its 12 hours again).
+    await setShare(l.shareId, { created_at: now - HOUR });
+    expect((await ofScope(me, live.scope)).apps.map((a) => a.appId)).toEqual([live.id]);
+    expect((await ofScope(me, young.scope)).apps).toEqual([]);
+  });
+
+  it('D1008: a sign-in older than a day that is still live keeps its app listed and its device shown, also one opened while the env’s longer sessions were on and still running after they were turned off', async () => {
+    const DAY = 24 * HOUR;
+    const app = await policyApp();
+    const me = await home();
+    const d = await device(app, me.sub, { label: 'Chrome on macOS' });
+    const now = Date.now();
+    // As a 7-day sign-in made 2 days ago: the app's stored length is 7 days less 10 minutes; this env's switch is off.
+    await setSettings(app.id, { session_ttl_ms: 7 * DAY - 600_000, idle_ttl_ms: 7 * DAY - 600_000 });
+    await setShare(d.shareId, { created_at: now - 2 * DAY, abs_expires_at: now + 5 * DAY - 600_000, idle_until: now + 5 * DAY - 600_000 });
+    const s = await ofScope(me, app.scope);
+    expect(s.apps.map((a) => a.appId)).toEqual([app.id]);
+    expect(s.devices).toHaveLength(1);
+    expect(s.devices[0]).toMatchObject({ shareId: b64(d.shareId), expiresAtMs: now + 5 * DAY - 600_000 });
+    // It is live for the vault too (the same rule), so Home must show it to be able to end it; and Home ends it.
+    expect((await act(app, { spk: d.spk, shareId: d.shareId }, 'unlock', 1)).status).toBe(200);
+    expect(await (await stop(me, 'share', { shareId: b64(d.shareId) })).json()).toMatchObject({ revoked: true });
+    expect((await ofScope(me, app.scope)).devices).toEqual([]);
+  });
+
   it('an app that stopped keeping logins shows no device', async () => {
     const app = await policyApp();
     const me = await home();
@@ -459,18 +509,11 @@ describe('POST /v1/home/shares/revoke ("Sign out this device")', () => {
     await expectCode(await act(app, { spk: d.spk, shareId: d.shareId }, 'touch', 2), 410, 'share_revoked');
     expect((await ofScope(me, app.scope)).devices).toEqual([]);
     expect(await (await stop(me, 'share', { shareId: b64(d.shareId) })).json()).toMatchObject({ revoked: false });
-    // D996: the sign-out left the share's record (keyed hash, app, masked session public key, time), written by the
-    // same statement. So after the cron has pruned the row, the device's own signed question is still told it was signed out.
-    const record = await env.DB.prepare('SELECT app_id, masked_pk, revoked_at FROM revoked_shares WHERE share_key = ?1')
-      .bind(await revokedShareKey(env, app.id, Uint8Array.from(d.shareId)))
-      .first<{ app_id: string; masked_pk: ArrayBuffer; revoked_at: number }>();
-    expect(record).toMatchObject({ app_id: app.id, revoked_at: (await storedShare(d.shareId))!.revoked_at });
-    // The key is stored under its mask, never in the clear; with the share's id the API gets it back.
-    expect([...new Uint8Array(record!.masked_pk)]).not.toEqual(d.spk);
-    expect([...(await revokedShareSessionPk(env, app.id, Uint8Array.from(d.shareId)))!]).toEqual(d.spk);
-    await env.DB.prepare('DELETE FROM vault_shares WHERE share_id = ?1').bind(Uint8Array.from(d.shareId)).run();
+    // While the row is kept the device's own signed request is told `410 share_revoked`; once the cron has pruned the
+    // row it is `404 unknown_share` (D1014: D996's record of revoked shares, which used to outlive the row, is retired).
     await expectCode(await act(app, { spk: d.spk, shareId: d.shareId }, 'revoke', Number.MAX_SAFE_INTEGER), 410, 'share_revoked');
-    // Not to anyone else: another device's key gets what an unknown share gets.
+    await env.DB.prepare('DELETE FROM vault_shares WHERE share_id = ?1').bind(Uint8Array.from(d.shareId)).run();
+    await expectCode(await act(app, { spk: d.spk, shareId: d.shareId }, 'revoke', Number.MAX_SAFE_INTEGER), 404, 'unknown_share');
     const other = await device(app, me.sub);
     await expectCode(await act(app, { spk: other.spk, shareId: d.shareId }, 'revoke', Number.MAX_SAFE_INTEGER), 404, 'unknown_share');
   });

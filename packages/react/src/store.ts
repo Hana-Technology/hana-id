@@ -31,10 +31,15 @@ export interface HanaState {
    * only: the sign-in can still fail, and no step carries an address.
    */
   readonly loginStage: HanaLoginStage | null;
+  /**
+   * Quiet sign-in (D1009): true while a sign-in is loading the wallet (`hana.walletLoading`): after the sign-in window
+   * has done its part and until the sign-in ends. `status` is `logging_in` throughout. For your own loading state.
+   */
+  readonly walletLoading: boolean;
 }
 
 /** The state before a client exists (first render, server render): the client's own initial values. */
-export const INITIAL_STATE: HanaState = Object.freeze({ status: 'unlocking', addresses: null, persistence: null, error: null, supportId: null, unconfirmedAddresses: null, loginStage: null });
+export const INITIAL_STATE: HanaState = Object.freeze({ status: 'unlocking', addresses: null, persistence: null, error: null, supportId: null, unconfirmedAddresses: null, loginStage: null, walletLoading: false });
 
 export interface HanaStore {
   subscribe(onChange: () => void): () => void;
@@ -48,7 +53,7 @@ export const EMPTY_STORE: HanaStore = Object.freeze({
 });
 
 /** The client events after which a getter may read differently. */
-const EVENTS = ['statusChanged', 'accountsChanged', 'sessionExpired', 'disconnect', 'persistenceChanged', 'supportIdChanged', 'unconfirmedAddresses', 'unconfirmedAddressesEnd'] as const;
+const EVENTS = ['statusChanged', 'walletLoadingChanged', 'accountsChanged', 'sessionExpired', 'disconnect', 'persistenceChanged', 'supportIdChanged', 'unconfirmedAddresses', 'unconfirmedAddressesEnd'] as const;
 
 export function createStore(client: HanaClient): HanaStore {
   const subscribers = new Set<() => void>();
@@ -83,6 +88,8 @@ export function createStore(client: HanaClient): HanaStore {
       const unconfirmedAddresses = client.unconfirmedAddresses ?? null;
       if (status !== 'logging_in') lastStage = null;
       const loginStage = lastStage;
+      // `=== true`: a client that predates the flag reads as not loading.
+      const walletLoading = client.walletLoading === true;
       if (
         snapshot.status !== status ||
         !sameAddresses(snapshot.addresses, addresses) ||
@@ -90,9 +97,10 @@ export function createStore(client: HanaClient): HanaStore {
         snapshot.error !== error ||
         snapshot.supportId !== supportId ||
         snapshot.unconfirmedAddresses !== unconfirmedAddresses ||
-        snapshot.loginStage !== loginStage
+        snapshot.loginStage !== loginStage ||
+        snapshot.walletLoading !== walletLoading
       ) {
-        snapshot = Object.freeze({ status, addresses: addresses && Object.freeze(addresses), persistence, error, supportId, unconfirmedAddresses, loginStage });
+        snapshot = Object.freeze({ status, addresses: addresses && Object.freeze(addresses), persistence, error, supportId, unconfirmedAddresses, loginStage, walletLoading });
       }
       return snapshot;
     },

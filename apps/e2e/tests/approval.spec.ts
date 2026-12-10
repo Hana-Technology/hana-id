@@ -114,7 +114,7 @@ test('after an answer the popup says what happened, counts down, and Close now e
   await approve(popup);
   expect(await okValue(page, 'first')).toMatchObject({ valid: true });
   await expect(popup.getByRole('heading', { name: 'Approved', exact: true })).toBeVisible();
-  await expect(popup.getByText('You can go back to E2E Partner.')).toBeVisible();
+  await expect(popup.getByText('Go back to E2E Partner.')).toBeVisible();
   await expect(popup.getByText('If it needs another approval, it’ll appear here.')).toBeVisible();
   await expect(popup.locator('p.countdown')).toHaveText(/^Closing in \d+ s$/u);
   // At the popup's size, Close now isn't where Approve and Reject were.

@@ -86,7 +86,9 @@ describe('path rules', () => {
   });
 });
 
-describe('base commit', () => {
+// Each test spawns git (and the command line test node) a dozen times or more: well under 5 s on an idle machine, past
+// vitest's 5 s default on a loaded one (2026-12-10, a quick check at load average 70+), so 30 s here.
+describe('base commit', { timeout: 30_000 }, () => {
   let dir = '';
   afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true });

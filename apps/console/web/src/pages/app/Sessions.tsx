@@ -1,7 +1,8 @@
 // An app's login and session settings (persistence, session length, idle timeout, the Google web client, email sharing,
 // D411), as setting rows. An owner edits them in place: the save bar slides up at the first change, counts the changes
 // and offers Discard, or Save, which sends only the changed ones through a fresh sign-in (`app.settings`) as before.
-// The rows check the limits the console checks (1 h to 23 h 50 min; idle 15 min up to the session length) when a field
+// The rows check the limits the console checks (1 h to the env's longest length, 23 h 50 min or, with the env's longer
+// sessions on, 7 days less 10 minutes, D1008; idle 15 min up to the session length) when a field
 // is left, and Save stays off while one is out of range. A viewer, or an owner of a frozen org, sees the values in force.
 // D967: a new app's limits are both 23 h 50 min. The length shows with at most two decimals ("23.83", as the row's own
 // limit says, never 23.833333333333332), a field left as shown (or typed back to the same number, "23.830") stands for
@@ -12,7 +13,8 @@
 // either field is changed or left, not only once the idle field itself is left.
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { duration, useStepUp, useTouched } from '../../lib.tsx';
+import { durationWords } from '@hana-id/console-core/duration-words';
+import { sessionSpan, useStepUp, useTouched } from '../../lib.tsx';
 import { type Choice, ChoiceCards, Panel, SaveBar, SettingRow, StepUpHint, ToggleRow, Why, WriteNote } from '../../ui.tsx';
 import { useApp } from '../Apps.tsx';
 import { SETTINGS_PAGE } from './ChainOwner.tsx';
@@ -20,10 +22,26 @@ import { SETTINGS_PAGE } from './ChainOwner.tsx';
 const H = 3_600_000;
 const MIN = 60_000;
 const TTL_MIN = H;
-const TTL_MAX = 23 * H + 50 * MIN;
+/** The longest session length without the env's longer sessions, and what an API before D1008 means by leaving `sessionTtlMaxMs` out. */
+const TTL_MAX_DEFAULT = 23 * H + 50 * MIN;
+/** The longest with them on (D1008): 7 days less 10 minutes. */
+const TTL_MAX_LONG = 7 * 24 * H - 10 * MIN;
+const DAY = 24 * H;
 const IDLE_MIN = 15 * MIN;
-/** A length in hours as its field shows it: at most two decimals (23 h 50 min is "23.83"). */
+/** A length in hours as its field shows it: at most two decimals (23 h 50 min is "23.83", 7 days less 10 minutes "167.83"). */
 const hoursShown = (ms: number): string => String(Math.round((ms / H) * 100) / 100);
+/**
+ * The session length row's own words for the env's limit (D1008: the API says it, `settings.sessionTtlMaxMs`). A limit
+ * of a day or more reads in days and hours, its two largest units (`durationWords`: 7 days less 10 minutes is
+ * "6 days 23 hours"), never as a number of hours (the Tech Lead, 2026-12-10).
+ */
+export const sessionLengthLimit = (maxMs: number): string => (maxMs === TTL_MAX_DEFAULT ? '1 hour to 23 hours 50 minutes.' : `1 hour to ${durationWords(maxMs)}.`);
+/**
+ * The field's error. A limit of a day or more is named in days and hours (the Tech Lead, 2026-12-10, D1008), with
+ * the whole hours to type: "Enter 1 to 167 hours (6 days 23 hours)." The 23 h 50 min limit keeps its words.
+ */
+export const sessionLengthFieldError = (maxMs: number): string =>
+  maxMs < DAY ? `Enter 1 to ${hoursShown(maxMs)} hours.` : `Enter 1 to ${Math.floor(maxMs / H)} hours (${durationWords(maxMs)}).`;
 /** A length in minutes as the idle field shows it while it follows the session length. */
 const minutesShown = (ms: number): string => String(Math.round((ms / MIN) * 100) / 100);
 
@@ -44,6 +62,8 @@ export function Sessions() {
   const ctl = useApp();
   const { app, owner, frozen, org } = ctl;
   const s = app.settings;
+  // D1008: the env's longest session length, as the API gives it (23 h 50 min from an API that doesn't).
+  const TTL_MAX = s.sessionTtlMaxMs ?? TTL_MAX_DEFAULT;
   // An API before migration 0014's build omits the setting: it is off there.
   const shareNow: IdentityEmail = s.identityEmail ?? 'off';
   const step = useStepUp(org, { page: 'sessions', appId: app.id });
@@ -60,7 +80,9 @@ export function Sessions() {
   const same = (typed: string, shown: string): boolean => typed.trim() !== '' && Number(typed) === Number(shown);
   const hoursKept = same(hours, saved.hours);
   const ttl = hoursKept ? s.sessionTtlMs : same(hours, hoursShown(TTL_MAX)) ? TTL_MAX : Math.round(Number(hours) * H);
-  const ttlBad = !Number.isFinite(ttl) || hours.trim() === '' || ttl < TTL_MIN || ttl > TTL_MAX;
+  // A length left as stored is never out of range here, even one over the env's limit (set while the env's longer
+  // sessions were on): the API checks the range only when the length itself changes, and serves it as the limit.
+  const ttlBad = !Number.isFinite(ttl) || hours.trim() === '' || (!hoursKept && (ttl < TTL_MIN || ttl > TTL_MAX));
   // The idle timeout as the session length (a new app's): while its field isn't typed in, it follows the length.
   const idleFollows = idle === saved.idle && s.idleTtlMs === s.sessionTtlMs && !hoursKept && !ttlBad;
   const idleShown = idleFollows ? minutesShown(ttl) : idle;
@@ -117,9 +139,9 @@ export function Sessions() {
             <dt>Session persistence</dt>
             <dd>{s.persistence === 'session' ? 'Kept across reloads' : 'None (log in on every load)'}</dd>
             <dt>Session length</dt>
-            <dd>{duration(s.sessionTtlMs)}</dd>
+            <dd>{sessionSpan(s.sessionTtlMs)}</dd>
             <dt>Idle timeout</dt>
-            <dd>{duration(s.idleTtlMs)}</dd>
+            <dd>{sessionSpan(s.idleTtlMs)}</dd>
             <dt>Google web client</dt>
             <dd className="mono small">{s.googleWebClientId ?? 'Journear’s shared client'}</dd>
             <dt>Email sharing</dt>
@@ -151,13 +173,14 @@ export function Sessions() {
           />
           <SettingRow
             title="Session length"
-            description="How long a user stays signed in. 1 hour to 23 hours 50 minutes."
-            error={touched.seen('hours') && ttlBad ? 'Enter 1 to 23.83 hours.' : undefined}
+            description={`How long a user stays signed in. ${sessionLengthLimit(TTL_MAX)}`}
+            error={touched.seen('hours') && ttlBad ? sessionLengthFieldError(TTL_MAX) : undefined}
           >
             {(c) => (
               <>
-                <input {...c} className="jp-input" type="number" inputMode="decimal" min="1" max="23.83" step="0.25" value={hours} onChange={(e) => setHours(e.target.value)} onBlur={touched.blur('hours')} />
-                <span className="unit">hours</span>
+                <input {...c} className="jp-input" type="number" inputMode="decimal" min="1" max={hoursShown(TTL_MAX)} step="0.25" value={hours} onChange={(e) => setHours(e.target.value)} onBlur={touched.blur('hours')} />
+                {/* The field stays in hours; a day or more is also said in days and hours, so nobody has to divide. */}
+                <span className="unit">{!ttlBad && ttl >= DAY ? `hours (${durationWords(ttl)})` : 'hours'}</span>
               </>
             )}
           </SettingRow>

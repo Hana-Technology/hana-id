@@ -79,6 +79,13 @@ describe('wranglerConfig', () => {
     expect(JSON.parse(v.EMAIL_TIGHTER_LIMITS!)).toEqual(tighterLimits);
   });
 
+  it('writes LONG_SESSIONS = "on" only when the manifest turns longer sessions on (D1008); sandbox-dev’s has none', () => {
+    const vars = (top: Record<string, unknown>) => (wranglerConfig(manifest({}, top), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
+    expect(vars({})).not.toHaveProperty('LONG_SESSIONS');
+    expect(vars({ longSessions: { enabled: false } })).not.toHaveProperty('LONG_SESSIONS');
+    expect(vars({ longSessions: { enabled: true } }).LONG_SESSIONS).toBe('on');
+  });
+
   it('writes the issuer’s Worker, its D1, the API’s IssuerRpc, the Durable Objects and the public vars (no secret)', () => {
     const c = wranglerConfig(manifest({ dailySendBudget: 500 }), 'a'.repeat(8) + '-0000-4000-8000-000000000001') as Record<string, any>;
     expect(c.name).toBe('hana-id-email-issuer-sandbox-dev');

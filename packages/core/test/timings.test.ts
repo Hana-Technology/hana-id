@@ -5,6 +5,7 @@ import { RELAY_TIMINGS_MAX_KEYS, decryptRelayPayload, encryptRelayPayload, isRel
 import { relayIdFor } from '../src/layouts.ts';
 import {
   LOGIN_TIMING_DETAILS,
+  LOGIN_TIMING_IF_ROOM,
   LOGIN_TIMING_STAGES,
   TIMINGS_MAX_KEYS,
   UNLOCK_TIMING_DETAILS,
@@ -12,6 +13,7 @@ import {
   isServerTimings,
   isTimings,
   stageSum,
+  timingIfRoom,
   withOther,
 } from '../src/timings.ts';
 
@@ -21,13 +23,30 @@ describe('stage lists', () => {
       [LOGIN_TIMING_STAGES, LOGIN_TIMING_DETAILS],
       [UNLOCK_TIMING_STAGES, UNLOCK_TIMING_DETAILS],
     ] as const) {
-      const all = [...stages, ...details];
-      expect(new Set(all).size).toBe(all.length);
+      const every = [...stages, ...details];
+      expect(new Set(every).size).toBe(every.length);
+      // The details added only while there is room (`timingIfRoom`) are on top of the ones that always fit.
+      const all = every.filter((k) => !(LOGIN_TIMING_IF_ROOM as readonly string[]).includes(k));
       // `other` and `overrun` are the page's; everything else (plus those two) fits one port record.
       expect(all).not.toContain('other');
       expect(all.length + 2).toBeLessThanOrEqual(TIMINGS_MAX_KEYS);
       expect(isTimings(Object.fromEntries(all.map((k) => [k, 1])))).toBe(true);
     }
+  });
+
+  it('`loading` (D1009) is added only while the record has room: a full record is left as it is, so a released SDK never refuses it', () => {
+    expect(LOGIN_TIMING_IF_ROOM).toEqual(['loading']);
+    expect(LOGIN_TIMING_DETAILS).toContain('loading');
+    expect(timingIfRoom({ chain: 5 }, 'loading', 7)).toEqual({ chain: 5, loading: 7 });
+    const names = Array.from({ length: TIMINGS_MAX_KEYS }, (_, i) => String.fromCharCode(97 + (i % 26)).repeat(1 + Math.floor(i / 26)));
+    const almost = Object.fromEntries(names.slice(1).map((k) => [k, 1]));
+    const full = Object.fromEntries(names.map((k) => [k, 1]));
+    expect(Object.keys(timingIfRoom(almost, 'loading', 7))).toHaveLength(TIMINGS_MAX_KEYS);
+    expect(isTimings(timingIfRoom(almost, 'loading', 7))).toBe(true);
+    expect(timingIfRoom(full, 'loading', 7)).toBe(full);
+    expect(isTimings(timingIfRoom(full, 'loading', 7))).toBe(true);
+    // Already there: replaced, not counted twice.
+    expect(timingIfRoom({ ...almost, loading: 1 }, 'loading', 7).loading).toBe(7);
   });
 });
 

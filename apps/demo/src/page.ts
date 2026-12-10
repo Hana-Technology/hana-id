@@ -28,6 +28,7 @@ export type DemoClient = Pick<
   | 'warning'
   | 'lastLogin'
   | 'unconfirmedAddresses'
+  | 'walletLoading'
   | 'vaultOrigin'
   | 'login'
   | 'cancelLogin'
@@ -300,9 +301,29 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     el('status').textContent = statusText(c, clock());
     el('status').dataset.state = status;
     show('login', !loggedIn);
-    disable('login', c === null || status === 'unlocking' || status === 'logging_in' || status === 'error');
+    // Quiet sign-in piece 1 (D1009): both stay enabled while a sign-in runs. A second click on the same button joins
+    // the running sign-in (its window comes to the front, or Journear's card says "Almost ready…"); the other button
+    // asks for another method, which replaces it.
+    disable('login', c === null || status === 'unlocking' || status === 'error');
     show('login-email', !loggedIn);
-    disable('login-email', c === null || status === 'unlocking' || status === 'logging_in' || status === 'error');
+    disable('login-email', c === null || status === 'unlocking' || status === 'error');
+    // Quiet sign-in piece 4 (D1009): the sample for partners. While the wallet loads (`hana.walletLoading`: the sign-in
+    // window has closed and the wallet is on its way) the sign-in buttons show the brand's button spinner (`.jp-btn
+    // .spin`, which already pulses under reduced motion) and say they are busy to assistive technology. They keep their
+    // words and stay enabled (a second click joins); the SDK's own status element says "Signing in…" and "Signed in."
+    // to screen readers, so the page adds no words of its own.
+    const walletLoading = c !== null && c.walletLoading;
+    for (const id of ['login', 'login-email'] as const) {
+      const button = el(id);
+      const spinner = button.querySelector(':scope > .spin');
+      if (walletLoading) {
+        button.setAttribute('aria-busy', 'true');
+        if (!spinner) button.append(h('span', { class: 'spin', 'aria-hidden': 'true' }));
+      } else {
+        button.removeAttribute('aria-busy');
+        spinner?.remove();
+      }
+    }
     show('cancel-login', status === 'logging_in');
     show('logout', loggedIn);
     show('revoke', loggedIn);
@@ -419,6 +440,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     if (s !== 'logging_in') progress = '';
     render();
   });
+  c.on('walletLoadingChanged', () => render());
   c.on('accountsChanged', () => render());
   // Not yet confirmed: only the shortened form (`String(a)` is `display`), never the full address, no copy.
   const renderUnconfirmed = (): void => {
@@ -478,6 +500,8 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
    * method, so the popup skips its chooser: "Log in with email" works once the demo app's `login_methods` include
    * email (docs/operations.md "Email login demo on sandbox-dev"); until then it fails with login_method_unavailable.
    */
+  /** The sign-in result already in the timings table: a click that joined a running sign-in adds no second row. */
+  let timed: unknown = null;
   function login(method: 'google' | 'email'): void {
     const before = c.lastLogin;
     const start = now();
@@ -488,7 +512,8 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     p.then(
       () => {
         const result = c.lastLogin;
-        if (result && result !== before) {
+        if (result && result !== before && result !== timed) {
+          timed = result;
           logins.push({ at: new Date(clock()).toISOString(), method, totalMs: now() - start, stages: result.timings ? { ...result.timings } : null });
           renderTimings();
         }

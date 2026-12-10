@@ -5,10 +5,11 @@
 // record with exactly its key, app, MASKED session public key (the row's `revoked_pk`, never its `session_pk`) and
 // time, in that same statement, whichever statement it is; one without both values leaves none; a share that only ran
 // out, a pruned row, a counter move or a second revoke leave none; an app's records go with the app.
+// Migration 0047 (D1014) drops the trigger again and empties the table (migration-0047.test.ts); this file still
+// holds 0044 to what it did, on a database at 0044, since every deployed env applied it.
 import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { insertShare } from '../src/vault/shares.ts';
 
 const db = env.FRESH_DB;
 const FILE = '0044_revoked_shares.sql';
@@ -48,16 +49,28 @@ let before: Map<string, Obj>;
 let beforeRows: Record<string, unknown[]>;
 let beforeShares: Record<string, unknown>[];
 
-/** A share as the API of this build makes it (its record key included, unless `keyed` is false). */
-const make = (n: number, app = 'app_day', keyed = true) =>
-  insertShare(db, { shareId: shareId(n), appId: app, sessionPk: pk(n), pathHash: PATH, partnerOrigin: 'https://partner.example', shareEnc: ENC, kekId: 1, createdAt: NOW, idleUntil: NOW + DAY, absExpiresAt: NOW + DAY, deviceLabel: null, revoked: keyed ? { key: key(n), maskedPk: masked(n) } : null });
+/**
+ * A share as the API of 0044 to 0046 made it (its record key included, unless `keyed` is false). The API of D1014 no
+ * longer writes the two columns, so the statement is written out here.
+ */
+const make = (n: number, app = 'app_day', keyed = true): Promise<boolean> =>
+  db
+    .prepare(
+      `INSERT INTO vault_shares (share_id, app_id, session_pk, path_hash, partner_origin, share_enc, kek_id, counter, created_at, idle_until, abs_expires_at, device_label, last_opened_at, last_approved_at, revoked_key, revoked_pk)
+       VALUES (?1, ?2, ?3, ?4, 'https://partner.example', ?5, 1, 0, ?6, ?7, ?7, NULL, ?6, ?6, ?8, ?9)
+       ON CONFLICT (session_pk) DO NOTHING`,
+    )
+    .bind(shareId(n), app, pk(n), PATH, ENC, NOW, NOW + DAY, keyed ? key(n) : null, keyed ? masked(n) : null)
+    .run()
+    .then((r) => r.meta.changes === 1);
 
 beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // 0045 (D995, sign-in step 4's switch) follows it; the API's deploy requires the last one's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 2);
+  // 0045 (D995), 0046 (D1008) and 0047 (D1014, which drops this file's trigger and empties its table) follow it; the API's deploy
+  // requires the last one's name (package.json `deploy`).
+  expect(at).toBe(migrations.length - 4);
   await applyD1Migrations(db, migrations.slice(0, at));
   await run("INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at, app_user_ids) VALUES ('st', 'org_a', 'test', 1, 1, 1, 0)");
   await run(
@@ -194,7 +207,7 @@ describe('migration 0044_revoked_shares', () => {
   it('the migrations applied again change nothing; its first statement a second time is refused', async () => {
     const [shares, recs] = [await rowsOf('vault_shares'), await records()];
     const names = (await db.prepare('SELECT name FROM d1_migrations ORDER BY id').all<{ name: string }>()).results.map((r) => r.name);
-    // Up to this file again: a later migration (0045, sign-in step 4's switch) is not this test's subject.
+    // Up to this file again: later migrations (0045 to 0047) are not this test's subject.
     await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect((await db.prepare('SELECT name FROM d1_migrations ORDER BY id').all<{ name: string }>()).results.map((r) => r.name)).toEqual(names);
     expect(await rowsOf('vault_shares')).toEqual(shares);

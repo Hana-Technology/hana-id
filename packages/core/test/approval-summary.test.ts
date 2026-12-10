@@ -280,7 +280,10 @@ describe('EVM transactions', () => {
 
   it('an unknown function: Journear can’t check what it does, in red (it could move value with no visible bound)', () => {
     const s = tokenCall('0xdeadbeef0000');
-    expect(headline(s)).toBe(`${APP} wants to use the program ${TOKEN_EVM}`);
+    // D1011: alone in a request, to a program Journear doesn't know: no address in the title; the summary carries the
+    // program for its row (no sentence names it). The red line is unchanged.
+    expect(headline(s)).toBe(`${APP} wants to use an unknown program`);
+    expect(s.programRow).toBe(TOKEN_EVM);
     expect(warnings(s)).toEqual([['danger', 'cannot_explain', `Journear can’t check what this does (it asks for an action Journear doesn’t know). It could take your money or tokens. If you’re not sure, reject it.`]]);
     expect(s.explainable).toBe(false);
     // Fewer than 4 bytes, and a known selector whose arguments don't decode: the same.
@@ -295,7 +298,7 @@ describe('EVM transactions', () => {
 
   it('a value sent with a call is said; contract creation can’t be explained', () => {
     const s = evmSummary({ to: TOKEN_EVM, value: 10n ** 17n, data: parseFunctionSignature('deposit()').selector });
-    expect(headline(s)).toBe(`${APP} wants to use the program ${TOKEN_EVM} (deposit), sending it 0.1 ETH`);
+    expect(headline(s)).toBe(`${APP} wants to use an unknown program, sending it 0.1 ETH`);
     expect(s.lines).toEqual([]);
     const c = evmSummary({ to: null, value: 0n, data: '0x6000' });
     expect(headline(c)).toBe(`${APP} wants to create a new program`);
@@ -550,9 +553,13 @@ describe('Stellar', () => {
 
   it('any other Soroban call can’t be explained; an approval deep in its authorizations still warns', () => {
     const plain = stellar([invokeOp(ROUTER, 'swap', [i128(1n)])]);
-    expect(headline(plain)).toBe(`${APP} wants to use the program ${ROUTER} (swap)`);
+    // D1011 (Stellar follow-up): a program Journear doesn't know: no address and no function name in the title; the
+    // summary carries the program for its row. The red line is unchanged.
+    expect(headline(plain)).toBe(`${APP} wants to use an unknown program`);
+    expect(plain.programRow).toBe(ROUTER);
+    expect(JSON.stringify([plain.headline, plain.lines, plain.warnings])).not.toContain('swap');
     expect(plain.explainable).toBe(false);
-    expect(codes(plain)).toEqual(['cannot_explain']);
+    expect(warnings(plain)).toEqual([['danger', 'cannot_explain', 'Journear can’t check what this does. It could take your money or tokens. If you’re not sure, reject it.']]);
     const auth = sourceAuth(invocation(ROUTER, 'swap', [i128(1n)], [invocation(TOKEN, 'approve', [addr(USER), addr(OTHER), i128(2n ** 127n - 1n), xdr.ScVal.scvU32(1)])]));
     const deep = stellar([invokeOp(ROUTER, 'swap', [i128(1n)], [auth])]);
     expect(codes(deep)).toEqual(['cannot_explain', 'unlimited_spend']);
@@ -606,7 +613,7 @@ describe('NEAR', () => {
 
   it('a relayed contract call (the stamps): contract and method; the fee row speaks of the fee only; it acts as the user, in amber (D858)', () => {
     const s = delegate([call('collect', '{"stamp":"arrival"}')]);
-    expect(headline(s)).toBe(`${APP} wants to use stamps.testnet (collect)`);
+    expect(headline(s)).toBe(`${APP} wants to use stamps.testnet`);
     // Never "Journear pays" (a partner may relay it), never "costs nothing" (a call can use what the user keeps there).
     // D884: the app named as the sponsor, the same words as a sponsored EVM action's.
     expect(text(s.fee!)).toBe(`Free. Sponsored by ${APP}.`);
@@ -615,7 +622,7 @@ describe('NEAR', () => {
     expect(s.freeFee).toBe(true);
     expect(s.noNearLeaves).toBe(true);
     expect(s.explainable).toBe(true);
-    expect(warnings(s)).toEqual([['warning', 'acts_as_you', 'This acts as you: stamps.testnet can use anything you keep with it.']]);
+    expect(warnings(s)).toEqual([['warning', 'acts_as_you', 'This is done in your name. stamps.testnet can use anything you keep with it.']]);
   });
 
   it('D858: every relayed function call carries the amber acts-as-you line; no relayed request claims to cost nothing', () => {
@@ -658,9 +665,20 @@ describe('NEAR', () => {
     const own = delegate([call('m', '{}')], NEAR_ME);
     expect(free(own)).toEqual([false, fee]);
     expect(codes(own)).not.toContain('acts_as_you');
-    // Steps left out of the lines: never free, even when each is a plain call.
+    // D1011: plain calls to one program are one line whatever their methods (a line no longer names a method), so
+    // none of them is ever left out of the lines: every step is in view, and the row goes as for one such call.
     const many = delegate(['a', 'b', 'c', 'd', 'e'].map((m) => call(m, '{}')), 'tok.testnet');
-    expect(free(many)).toEqual([false, fee]);
+    expect(many.lines.map(text)).toEqual(['Use tok.testnet, 5 times']);
+    expect([...(many.shownSteps ?? [])].sort()).toEqual([0, 1, 2, 3, 4]);
+    expect(free(many)).toEqual([true, fee]);
+    // One of them with a name that may move value: amber, so never free.
+    expect(free(delegate(['a', 'b', 'withdraw'].map((m) => call(m, '{}')), 'tok.testnet'))).toEqual([false, fee]);
+    // Steps left out of the lines: never free. Plain calls to one program can no longer overflow the lines (D1011),
+    // so the overflow here is calls Journear can't read as the standard's (each its own line: their arguments differ).
+    const over = delegate([call('a', '{}'), ...[1, 2, 3, 4, 5].map((n) => call('ft_transfer', `{"receiver_id":"bob.testnet","amount":${n}}`, 1n))], 'tok.testnet');
+    expect(over.lines.map(text).at(-1)).toMatch(/^…and \d more steps/u);
+    expect(codes(over)).toContain('steps_not_listed');
+    expect(free(over)).toEqual([false, fee]);
     // The user's own transaction pays its own fee.
     expect(near([call('collect', '{}')]).noNearLeaves).toBeUndefined();
   });
@@ -676,7 +694,7 @@ describe('NEAR', () => {
     expect(headline(near([call('ft_transfer', '{"receiver_id":"bob.testnet","amount":"1000"}', 1n)], 'usdc.testnet'))).toBe(`${APP} wants to send 1,000 units of the unlisted token usdc.testnet to bob.testnet`);
     for (const args of ['{"receiver_id":"BОB.testnet","amount":"1"}', '{"receiver_id":"bob.testnet","amount":"01"}', '{"receiver_id":"bob.testnet","amount":1}', '{"receiver_id":"bob.testnet"}']) {
       const s = near([call('ft_transfer', args, 1n)], 'usdc.testnet');
-      expect(headline(s)).toBe(`${APP} wants to use usdc.testnet (ft_transfer) in a non-standard way`);
+      expect(headline(s)).toBe(`${APP} wants to use usdc.testnet in a non-standard way`);
       expect(s.explainable).toBe(false);
       expect(s.warnings.map((w) => [w.level, w.code])).toEqual([['danger', 'cannot_explain']]);
     }
@@ -686,12 +704,12 @@ describe('NEAR', () => {
     const s = near([call('nft_approve', '{"token_id":"7","account_id":"market.testnet"}', 1n)], 'nft.testnet');
     // D978: no collection is on Journear's list: the amber line an unrecognised value-moving call gets comes first.
     expect(warnings(s)).toEqual([
-      ['warning', 'may_move_tokens', `This uses nft.testnet (nft_approve). It may move tokens or NEAR you keep with nft.testnet. Approve only if you expected this from ${APP}.`],
+      ['warning', 'may_move_tokens', `This may move tokens or NEAR you keep with nft.testnet. Approve only if you expected this from ${APP}.`],
       ['warning', 'spend_permission', 'market.testnet can take your collectible 7 from nft.testnet, until they’ve used it or you cancel it elsewhere.'],
     ]);
     expect(headline(near([call('nft_transfer', '{"receiver_id":"bob.testnet","token_id":"7"}', 1n)], 'nft.testnet'))).toBe(`${APP} wants to send the collectible 7 from nft.testnet to bob.testnet`);
     // A token id with invisible characters isn't put in the summary.
-    expect(headline(near([call('nft_transfer', '{"receiver_id":"bob.testnet","token_id":"7\\u202e"}', 1n)], 'nft.testnet'))).toBe(`${APP} wants to use nft.testnet (nft_transfer) in a non-standard way`);
+    expect(headline(near([call('nft_transfer', '{"receiver_id":"bob.testnet","token_id":"7\\u202e"}', 1n)], 'nft.testnet'))).toBe(`${APP} wants to use nft.testnet in a non-standard way`);
   });
 
 
@@ -752,7 +770,7 @@ describe('NEAR standard calls: strict arguments, value-like names (review of the
   it.each(malformed)('%s with arguments that aren’t the standard’s exact shape is red and never a plain line: %s', (method, args) => {
     const s = near([call(method, args, 1n)], 'tok.testnet');
     expect(s.explainable).toBe(false);
-    expect(headline(s)).toBe(`${APP} wants to use tok.testnet (${method}) in a non-standard way`);
+    expect(headline(s)).toBe(`${APP} wants to use tok.testnet in a non-standard way`);
     expect(warnings(s)).toEqual([['danger', 'cannot_explain', `Journear can’t check what this does (it uses ${method} on tok.testnet in a non-standard way). It could take your money or tokens. If you’re not sure, reject it.`]]);
   });
 
@@ -769,9 +787,10 @@ describe('NEAR standard calls: strict arguments, value-like names (review of the
   it.each(valueLike)('a call Journear doesn’t recognise named %s stays explained, with an amber line', (method) => {
     expect(nearMayMoveValue(method)).toBe(true);
     const s = near([call(method, '{}')], 'tok.testnet');
-    expect(headline(s)).toBe(`${APP} wants to use tok.testnet (${method})`);
+    // D1011: the method's name (the program's own word) is in no title and no line.
+    expect(headline(s)).toBe(`${APP} wants to use tok.testnet`);
     expect(s.explainable).toBe(true);
-    expect(warnings(s)).toEqual([['warning', 'may_move_tokens', `This uses tok.testnet (${method}). It may move tokens or NEAR you keep with tok.testnet. Approve only if you expected this from ${APP}.`]]);
+    expect(warnings(s)).toEqual([['warning', 'may_move_tokens', `This may move tokens or NEAR you keep with tok.testnet. Approve only if you expected this from ${APP}.`]]);
   });
 
   it.each(['collect', 'add_message', 'ping', 'storage_deposit', 'nft_mint', 'smt_x', 'get_stake', 'get_swap_quote', 'view_claimable', 'is_approved', 'has_claimed', 'add_liquidity'])('a call named %s gets no amber line', (method) => {
@@ -782,10 +801,11 @@ describe('NEAR standard calls: strict arguments, value-like names (review of the
   it('grouping: identical value-like calls group and say their amber line once; a malformed standard call stays its own red line; shownSteps cover the lines', () => {
     const s = near([call('withdraw', '{}'), call('withdraw', '{}'), call('ft_transfer', '{"receiver_id":"bob.testnet","amount":"5"}', 1n), call('ft_transfer', '{"receiver_id":"bob.testnet","amount":5}', 1n)], 'tok.testnet');
     expect(headline(s)).toBe(`${APP} wants to do 4 things with tok.testnet at once`);
-    expect(s.lines.map(text)).toEqual(['Send 5 units of the unlisted token tok.testnet to bob.testnet', 'Use tok.testnet (withdraw), 2 times', 'Use tok.testnet (ft_transfer) in a non-standard way', `Journear doesn’t know this token (tok.testnet), so it can’t tell what these units are worth. Check the amount in ${APP} first.`]);
+    expect(s.lines.map(text)).toEqual(['Send 5 units of the unlisted token tok.testnet to bob.testnet', 'Use tok.testnet, 2 times', 'Use tok.testnet in a non-standard way', `Journear doesn’t know this token (tok.testnet), so it can’t tell what these units are worth. Check the amount in ${APP} first.`]);
     // Their order in the box is the page's (red first); here each is said once.
-    // D978: tok.testnet isn't on Journear's list, so its ft_transfer gets its own amber line too (one per method).
-    expect(s.warnings.map((w) => [w.level, w.code]).sort()).toEqual([['danger', 'cannot_explain'], ['warning', 'may_move_tokens'], ['warning', 'may_move_tokens']]);
+    // D978: tok.testnet isn't on Journear's list, so its ft_transfer gets the amber line too. D1011: the line no
+    // longer names a method, so it is said once for the program.
+    expect(s.warnings.map((w) => [w.level, w.code]).sort()).toEqual([['danger', 'cannot_explain'], ['warning', 'may_move_tokens']]);
     expect(s.explainable).toBe(false);
     expect([...(s.shownSteps ?? [])].sort()).toEqual([0, 1, 2, 3]);
   });
@@ -1064,7 +1084,7 @@ describe('review 2: ERC-1155 batches and withdraw (N3, N4)', () => {
   it('withdraw names its amount; deposit says what it sends in the headline', () => {
     expect(headline(tokenCall(calldata('withdraw(uint256)', 1000n)))).toBe(`${APP} wants to withdraw 1,000 units from the program ${TOKEN_EVM}`);
     const dep = evmSummary({ to: TOKEN_EVM, value: 10n ** 17n, data: parseFunctionSignature('deposit()').selector });
-    expect(headline(dep)).toBe(`${APP} wants to use the program ${TOKEN_EVM} (deposit), sending it 0.1 ETH`);
+    expect(headline(dep)).toBe(`${APP} wants to use an unknown program, sending it 0.1 ETH`);
     expect(dep.lines).toEqual([]);
   });
 });
@@ -1167,7 +1187,7 @@ describe('D814: grouped lines', () => {
     const s = stellar([pay(OTHER, '1'), pay(USER, '0.5'), pay(OTHER, '2'), invokeOp(ROUTER, 'swap', [i128(1n)]), pay(USER, '0.25'), pay(OTHER, '3')]);
     const lines = s.lines.map(text);
     expect(lines[0]).toBe('XLM leaving your account: up to 6.75 XLM, plus what its programs or pool deposits take, plus the network fee.');
-    expect(lines.slice(1)).toEqual([`Send 6 XLM to ${OTHER} in 3 payments`, `Use the program ${ROUTER} (swap)`, 'Send 0.75 XLM to your account in 2 payments']);
+    expect(lines.slice(1)).toEqual([`Send 6 XLM to ${OTHER} in 3 payments`, `Use the program ${ROUTER}`, 'Send 0.75 XLM to your account in 2 payments']);
   });
 
   it('value to others by descending total; control changes first', () => {
@@ -1180,7 +1200,10 @@ describe('D814: grouped lines', () => {
     const s = stellar([pay(OTHER, '1'), pay(OTHER, '1', usdc), pay(ATTACKER, '1')]);
     expect(s.lines.map(text).slice(1)).toEqual([`Send 1 XLM to ${OTHER}`, `Send 1 XLM to ${ATTACKER}`, `Send 1 of the asset USDC:${ISSUER} to ${OTHER}`]);
     const n = near([call('a', '{}'), call('b', '{}'), call('a', '{}', 10n ** 24n)], 'c.testnet');
-    expect(n.lines.map(text)).toEqual(['Use c.testnet (a), 2 times (attaching 1 NEAR in total)', 'Use c.testnet (b)']);
+    // D1011: a call's line no longer names its method (the program's own word), so calls to one program read the same
+    // and are one line with their count: a line never stands twice with nothing to tell the two apart.
+    expect(n.lines.map(text)).toEqual(['Use c.testnet, 3 times (attaching 1 NEAR in total)']);
+    expect([...(n.shownSteps ?? [])].sort()).toEqual([0, 1, 2]);
   });
 
   it('more than four groups: three lines, "…and N other steps", a red line when a left-out step moves value', () => {
@@ -1192,6 +1215,10 @@ describe('D814: grouped lines', () => {
     const v = stellar([invokeOp(ROUTER, 'a', []), invokeOp(ROUTER, 'b', []), invokeOp(ROUTER, 'c', []), invokeOp(ROUTER, 'd', []), bump()]);
     expect(v.warnings.find((x) => x.code === 'steps_not_listed')?.level).toBe('danger');
     expect(v.explainable).toBe(false);
+    // D1011 (Stellar follow-up): each call keeps its own line (never merged: Journear can't read them), without its
+    // function's name.
+    expect(v.lines.map(text).slice(0, 3)).toEqual([`Use the program ${ROUTER}`, `Use the program ${ROUTER}`, `Use the program ${ROUTER}`]);
+    expect(v.programRow).toBeUndefined();
   });
 
   it('the largest amount to others is never left out, even behind control changes (they stay in the red box)', () => {

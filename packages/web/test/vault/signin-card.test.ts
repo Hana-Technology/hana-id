@@ -1,11 +1,18 @@
-// D990: the sign-in card (signin-card.ts) over the real Launcher, with manual timers: what it draws in each phase, what
-// the page is told (fixed words only), the slow words at 20 s, the ready words for 3 s, the failure cards and their tap,
-// and a newer sign-in's card never hidden behind an older one's.
+// Quiet sign-in piece 3 (D1009; docs/quiet-signin-spec.md 5.1): the sign-in card (signin-card.ts) over the real
+// Launcher, with manual timers, for a page on a NEW SDK (`quiet`: nothing while the wallet loads) and on an OLD one
+// (the one line). Every state of the spec's table: what the frame draws, the label the page is told (fixed words
+// only), the slow words at 12 s, the failure and stop cards with their button and tap, that success just hides, and
+// that a newer sign-in's card is never hidden behind an older one's.
+//
+// Rewritten for piece 3. The tests of what it removed went with the code: the address lines and "Still loading"
+// (D990 step 1b), "Creating your wallet…", "Your wallet is ready" and its 3 s, the copy control, its "Copied" word,
+// its three warnings and the stored debt the card opened (D997). "nothing of an address can reach the frame" below
+// fails if a line type comes back.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { EarlyLine } from '@hana-id/core';
 import { Launcher, type LauncherCard, type LauncherView } from '../../src/vault/launcher.ts';
 import type { Timers } from '../../src/vault/runtime.ts';
-import { CARD_COPIED_MS, CARD_COPY_MARK, CARD_FAILED_MS, CARD_FAILED_TICK_MS, CARD_LINES_MARK, CARD_READY_MS, CARD_SLOW_MS, CARD_TEXT, SigninCard, cardCopiedSpoken, cardCopyLabel } from '../../src/vault/signin-card.ts';
+import { CARD_FAILED_MS, CARD_FAILED_TICK_MS, CARD_MARKS, CARD_SLOW_MS, CARD_TEXT, SigninCard } from '../../src/vault/signin-card.ts';
 
 class ManualTimers implements Timers {
   now = 0;
@@ -35,13 +42,12 @@ class ManualTimers implements Timers {
   }
 }
 
-function make() {
+function make(quiet: boolean) {
   const timers = new ManualTimers();
   let shown: { label: string; card: LauncherCard | null; click: (() => void) | null } | null = null;
   const view: LauncherView = {
     show: (label, click, card) => {
       shown = { label, card: card ?? null, click };
-      if (card?.lines?.some((l) => l.copy)) calls.owed.push('draw');
     },
     hide: () => {
       shown = null;
@@ -49,809 +55,419 @@ function make() {
   };
   const ui: { launcher: string; label: string; clickable: boolean }[] = [];
   const launcher = new Launcher(view, (u) => ui.push(u), timers);
-  /** `owed`: what the cards told the vault's store about the copy warning they owe, in order, with the launcher's draws of a copy control (`draw`). */
-  const calls = { retry: 0, drawn: 0, marks: [] as string[], copyDrawn: [] as string[], owed: [] as string[] };
+  const calls = { retry: 0, marks: [] as string[] };
   /** The vault document's visibility (a frame's follows its tab). */
   const page = { visible: true };
-  const newCard = () =>
+  const newCard = (o: { quiet?: boolean } = {}) =>
     new SigninCard(launcher, timers, {
       retry: () => void (calls.retry += 1),
-      drawn: () => void (calls.drawn += 1),
-      copyDrawn: (chains) => void calls.copyDrawn.push(chains.join(',')),
-      copyOwed: () => {
-        calls.owed.push('open');
-        return { confirmed: () => void calls.owed.push('confirmed'), ended: () => void calls.owed.push('ended'), tapped: () => void calls.owed.push('tapped') };
-      },
+      quiet: o.quiet ?? quiet,
       mark: (n) => void calls.marks.push(n),
       visible: () => page.visible,
     });
   return { timers, launcher, ui, calls, page, newCard, shown: () => shown };
 }
 
-const LINES: EarlyLine[] = [
-  { chain: 'stellar', short: 'GDQP2…7XKA' },
-  { chain: 'evm', short: '0x3623…fE72' },
-  { chain: 'near', short: '3f2a…9c01' },
-];
+const words = (state: string, text: string) => ({ label: text, card: { state, heading: text }, click: null });
+const show = (label: string, clickable = false) => ({ launcher: 'show', label, clickable });
+const HIDE = { launcher: 'hide', label: '', clickable: false };
 
-describe('SigninCard', () => {
-  it('draws nothing before the window has left, even with lines offered', () => {
-    const m = make();
+describe('the words (the Tech Lead, 2026-12-10, D1009: the spec’s table in 5.1)', () => {
+  it('are exactly the approved ones', () => {
+    expect({ ...CARD_TEXT }).toEqual({
+      loading: 'Loading your wallet…',
+      almostReady: 'Almost ready…',
+      slow: 'Taking a bit longer…',
+      failed: 'Sign-in didn’t finish.',
+      failedButton: 'Try again',
+      failedLabel: 'Try signing in again',
+      stopped: 'Sign-in stopped.',
+      stoppedLabel: 'Sign-in stopped',
+      stoppedLine: 'We stopped it to keep your wallet safe. No money was moved.',
+      stoppedButton: 'Sign in again',
+    });
+  });
+
+  it('the slow notice is 12 s from the window leaving (decision 6), one constant, inside the 8 to 20 s it may be set to', () => {
+    expect(CARD_SLOW_MS).toBe(12_000);
+    expect(CARD_SLOW_MS).toBeGreaterThanOrEqual(8_000);
+    expect(CARD_SLOW_MS).toBeLessThanOrEqual(20_000);
+  });
+});
+
+describe('a new SDK (quiet): nothing while the wallet loads', () => {
+  it('a normal sign-in draws nothing and tells the page nothing: before the window leaves, while loading, at success', () => {
+    const m = make(true);
     const c = m.newCard();
-    c.port().lines({ lines: LINES, ready: false });
     expect(m.shown()).toBeNull();
-    expect(m.calls.drawn).toBe(0);
+    c.released();
+    c.left();
+    expect(c.loading).toBe(true);
+    expect(m.shown()).toBeNull();
+    m.timers.run(CARD_SLOW_MS - 1);
+    expect(m.shown()).toBeNull();
+    c.succeeded();
+    expect(m.shown()).toBeNull();
+    m.timers.run(60_000);
+    expect(m.shown()).toBeNull();
     expect(m.ui).toEqual([]);
-  });
-
-  it('a returning wallet: “Loading your wallet…”, then its lines with “Still loading”, then the key’s own; ready 3 s; then hidden', () => {
-    const m = make();
-    const c = m.newCard();
-    c.left('found');
-    expect(m.shown()).toEqual({ label: CARD_TEXT.loading, card: { state: 'loading', heading: CARD_TEXT.loading }, click: null });
-    c.port().lines({ lines: LINES, ready: false });
-    const lines = m.shown()!.card!.lines!;
-    expect(lines.map((l) => [l.chain, l.name, l.short, l.mark])).toEqual([
-      ['stellar', 'Stellar', 'GDQP2…7XKA', CARD_TEXT.stillLoading],
-      ['evm', 'Ethereum-style', '0x3623…fE72', CARD_TEXT.stillLoading],
-      ['near', 'NEAR', '3f2a…9c01', CARD_TEXT.stillLoading],
-    ]);
-    expect(lines[1]!.spoken).toBe('Ethereum-style address starting 0x3623, ending fE72, still loading');
-    expect(m.calls.drawn).toBe(1);
-    expect(m.calls.marks).toEqual([CARD_LINES_MARK]);
-    c.port().lines({ lines: LINES, ready: true });
-    expect(m.shown()!.card!.lines!.every((l) => l.mark === null)).toBe(true);
-    c.succeeded();
-    expect(m.shown()!.card).toMatchObject({ state: 'ready', heading: CARD_TEXT.ready });
-    expect(m.shown()!.card!.lines!.map((l) => l.short)).toEqual(LINES.map((l) => l.short));
-    m.timers.advance(CARD_READY_MS - 1);
-    expect(m.shown()!.label).toBe(CARD_TEXT.ready);
-    m.timers.advance(1);
-    expect(m.shown()).toBeNull();
-    // The page was told fixed words only, never a line.
-    expect(m.ui.map((u) => u.label)).toEqual([CARD_TEXT.loading, CARD_TEXT.ready, '']);
-    expect(m.ui.every((u) => !u.clickable)).toBe(true);
-  });
-
-  it('lines taken away (a discard, or the key’s own not held) go back to the words', () => {
-    const m = make();
-    const c = m.newCard();
-    c.left('found');
-    c.port().lines({ lines: LINES, ready: false });
-    c.port().lines(null);
-    expect(m.shown()!.card).toEqual({ state: 'loading', heading: CARD_TEXT.loading });
-    c.succeeded();
-    expect(m.shown()!.card).toEqual({ state: 'ready', heading: CARD_TEXT.ready });
-  });
-
-  it('a first sign-in: “Creating your wallet…” in the frame; the page is told “Loading your wallet…”', () => {
-    const m = make();
-    const c = m.newCard();
-    c.left('new');
-    expect(m.shown()!.card).toEqual({ state: 'creating', heading: CARD_TEXT.creating });
-    expect(m.ui.at(-1)!.label).toBe(CARD_TEXT.loading);
-  });
-
-  it(`slow: after ${CARD_SLOW_MS / 1000} s the slow words over the same lines; the ready words still come`, () => {
-    const m = make();
-    const c = m.newCard();
-    c.left('found');
-    c.port().lines({ lines: LINES, ready: false });
-    m.timers.advance(CARD_SLOW_MS - 1);
-    expect(m.shown()!.card!.state).toBe('loading');
-    m.timers.advance(1);
-    const slow = m.shown()!;
-    expect(slow.label).toBe(CARD_TEXT.slow);
-    expect(slow.click).toBeNull();
-    expect(slow.card).toMatchObject({ state: 'slow', heading: CARD_TEXT.slowWithLines });
-    expect(slow.card!.lines!.map((l) => [l.short, l.mark])).toEqual(LINES.map((l) => [l.short, CARD_TEXT.stillLoading]));
-    // The page is told the whole sentence, never a line.
-    expect(m.ui.at(-1)).toEqual({ launcher: 'show', label: CARD_TEXT.slow, clickable: false });
-    c.succeeded();
-    expect(m.shown()!.label).toBe(CARD_TEXT.ready);
-  });
-
-  it('slow without lines: the whole sentence as the heading', () => {
-    const m = make();
-    const c = m.newCard();
-    c.left('found');
-    m.timers.advance(CARD_SLOW_MS);
-    expect(m.shown()).toEqual({ label: CARD_TEXT.slow, card: { state: 'slow', heading: CARD_TEXT.slow }, click: null });
-  });
-
-  it('a failure: “Sign-in didn’t finish. Tap to try again.”, clickable; the tap takes it away and asks for a fresh sign-in, once', () => {
-    const m = make();
-    const c = m.newCard();
-    c.left('found');
-    c.failed('internal');
-    expect(m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
-    // The page is told the shorter fixed words (partner pages mirror the label); the frame draws the whole sentence.
-    expect(m.ui.at(-1)).toEqual({ launcher: 'show', label: CARD_TEXT.failedLabel, clickable: true });
-    // Nothing opens by itself, however long it waits.
-    m.timers.run(CARD_FAILED_MS - 1);
-    expect(m.calls.retry).toBe(0);
-    m.shown()!.click!();
-    expect(m.calls.retry).toBe(1);
-    expect(m.shown()).toBeNull();
-  });
-
-  it('the safety stop: heading and button only (“Sign-in stopped”, “Sign in again”); the tap asks for a fresh sign-in', () => {
-    const m = make();
-    const c = m.newCard();
-    c.left('found');
-    c.port().lines({ lines: LINES, ready: false });
-    c.failed('wallet_check_failed');
-    expect(m.shown()!.card).toEqual({ state: 'stopped', heading: CARD_TEXT.stopped, button: CARD_TEXT.stoppedButton });
-    expect(m.ui.at(-1)!.label).toBe(CARD_TEXT.stopped);
-    m.shown()!.click!();
-    expect(m.calls.retry).toBe(1);
-  });
-
-  it('a cancel (the app’s or the user’s) and a used-up session show nothing', () => {
-    for (const code of ['login_cancelled', 'session_consumed']) {
-      const m = make();
-      const c = m.newCard();
-      c.left('found');
-      c.failed(code);
-      expect(m.shown()).toBeNull();
-    }
-  });
-
-  it(`the failure card goes by itself after ${CARD_FAILED_MS / 1000} s on show, untapped (login()'s rejection stays the page's signal)`, () => {
-    const m = make();
-    const c = m.newCard();
-    c.left('found');
-    c.failed('internal');
-    m.timers.run(CARD_FAILED_MS - 1);
-    expect(m.shown()!.card!.state).toBe('failed');
-    m.timers.run(1);
-    expect(m.shown()).toBeNull();
-    expect(m.ui.at(-1)).toEqual({ launcher: 'hide', label: '', clickable: false });
-    expect(m.calls.retry).toBe(0);
     expect(m.timers.pending).toBe(0);
   });
 
-  it('the failure card’s time counts only while the document is on show: a tab hidden across the failure keeps the card for when it is looked at', () => {
-    const m = make();
+  it('asked again while loading: “Almost ready…”, the same words as the label, no click; it stays until the sign-in ends, then the card just hides', () => {
+    const m = make(true);
     const c = m.newCard();
-    c.left('found');
-    // The user went to another tab during the wait; the sign-in fails there.
-    m.page.visible = false;
-    c.failed('internal');
-    m.timers.run(10 * 60_000);
-    expect(m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
-    // Back: the whole time starts to count only now (the step under way began hidden: it does not count).
-    m.page.visible = true;
-    m.timers.run(CARD_FAILED_MS);
-    expect(m.shown()!.card!.state).toBe('failed');
-    // Hidden again before the last second: it waits.
-    m.page.visible = false;
-    m.timers.run(60_000);
-    expect(m.shown()!.card!.state).toBe('failed');
-    m.page.visible = true;
-    // The step that began hidden does not count; the next one on show ends it.
-    m.timers.run(CARD_FAILED_TICK_MS);
-    expect(m.shown()!.card!.state).toBe('failed');
-    m.timers.run(CARD_FAILED_TICK_MS);
+    c.left();
+    c.nudge();
+    expect(m.shown()).toEqual(words('almost-ready', 'Almost ready…'));
+    // A second nudge changes nothing and tells the page nothing more.
+    c.nudge();
+    m.timers.run(CARD_SLOW_MS - 1_000);
+    expect(m.shown()).toEqual(words('almost-ready', 'Almost ready…'));
+    c.succeeded();
     expect(m.shown()).toBeNull();
+    expect(m.ui).toEqual([show('Almost ready…'), HIDE]);
   });
 
-  it('a step counts only if the document was on show at its start AND at its end', () => {
-    const m = make();
+  it('a nudge shows “Almost ready…” only while loading: not before the window left (and it is not remembered), not after the end', () => {
+    const m = make(true);
     const c = m.newCard();
-    c.left('found');
-    c.failed('internal');
-    // All but the last step, on show.
-    m.timers.run(CARD_FAILED_MS - CARD_FAILED_TICK_MS);
-    expect(m.shown()!.card!.state).toBe('failed');
-    // The last step began on show and ends hidden: not counted.
-    m.page.visible = false;
-    m.timers.advance(CARD_FAILED_TICK_MS);
-    expect(m.shown()!.card!.state).toBe('failed');
-    // The next began hidden and ends on show: not counted either.
-    m.page.visible = true;
-    m.timers.advance(CARD_FAILED_TICK_MS);
-    expect(m.shown()!.card!.state).toBe('failed');
-    // One whole step on show: the card's time is up.
-    m.timers.advance(CARD_FAILED_TICK_MS);
+    c.nudge();
+    c.released();
+    c.nudge();
     expect(m.shown()).toBeNull();
+    c.left();
+    // The nudges from before the window left draw nothing later.
+    expect(m.shown()).toBeNull();
+    c.succeeded();
+    c.nudge();
+    expect(m.shown()).toBeNull();
+    const failed = m.newCard();
+    failed.left();
+    failed.failed('api_unavailable');
+    failed.nudge();
+    expect(m.shown()!.card!.heading).toBe('Sign-in didn’t finish.');
+    expect(m.ui.map((u) => u.label)).toEqual(['Try signing in again']);
   });
 
-  it('a frozen page’s timers: however long the clock jumped, one timer counts one step (the card is not gone when the page comes back)', () => {
-    const m = make();
+  it('still loading at the threshold: “Taking a bit longer…” at exactly 12 s from the window leaving, never before, with no nudge needed', () => {
+    const m = make(true);
     const c = m.newCard();
-    c.left('found');
-    c.failed('internal');
-    m.timers.run(5_000);
-    // The page is frozen (a phone's background tab, the back/forward cache) with no visibility event seen; an hour
-    // later it resumes and its one pending timer fires, late.
-    m.timers.advance(60 * 60_000);
-    expect(m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
-    // 5 s + that one step are counted: the rest of the 30 s still has to pass on show.
-    m.timers.run(CARD_FAILED_MS - 5_000 - CARD_FAILED_TICK_MS - 1);
-    expect(m.shown()!.card!.state).toBe('failed');
-    m.timers.run(1);
+    c.left();
+    m.timers.advance(CARD_SLOW_MS - 1);
+    expect(m.shown()).toBeNull();
+    m.timers.advance(1);
+    expect(m.shown()).toEqual(words('slow', 'Taking a bit longer…'));
+    expect(m.ui).toEqual([show('Taking a bit longer…')]);
+    c.succeeded();
     expect(m.shown()).toBeNull();
   });
 
-  it('a visibility read that throws counts as hidden (the card stays)', () => {
-    const timers = new ManualTimers();
-    let shown = false;
-    const launcher = new Launcher({ show: () => void (shown = true), hide: () => void (shown = false) }, () => undefined, timers);
-    const c = new SigninCard(launcher, timers, {
-      retry: () => undefined,
-      drawn: () => undefined,
-      visible: () => {
-        throw new Error('no document');
-      },
-    });
-    c.left('found');
-    c.failed('internal');
-    timers.run(10 * CARD_FAILED_MS);
-    expect(shown).toBe(true);
-    // And a host that gives no visibility at all counts as on show.
-    const d = new SigninCard(launcher, timers, { retry: () => undefined, drawn: () => undefined });
-    c.dispose();
-    d.left('found');
-    d.failed('internal');
-    timers.run(CARD_FAILED_MS);
-    expect(shown).toBe(false);
+  it('the slow words replace “Almost ready…”, and a nudge after them changes nothing', () => {
+    const m = make(true);
+    const c = m.newCard();
+    c.left();
+    c.nudge();
+    m.timers.advance(CARD_SLOW_MS);
+    expect(m.shown()).toEqual(words('slow', 'Taking a bit longer…'));
+    c.nudge();
+    expect(m.shown()).toEqual(words('slow', 'Taking a bit longer…'));
+    expect(m.ui).toEqual([show('Almost ready…'), show('Taking a bit longer…')]);
   });
 
-  it('the failure card goes at a sign-out or when a session starts (clearFailure, dispose)', () => {
-    for (const end of ['clearFailure', 'dispose'] as const) {
-      const m = make();
-      const c = m.newCard();
-      c.left('found');
-      c.failed('api_unavailable');
-      expect(m.shown()!.card!.state).toBe('failed');
-      c[end]();
-      expect(m.shown()).toBeNull();
-      // Its timer is gone too: nothing else is touched later.
-      m.launcher.push('Review in Journear Passport', () => undefined);
-      m.timers.run(CARD_FAILED_MS);
-      expect(m.shown()!.label).toBe('Review in Journear Passport');
-      expect(m.timers.pending).toBe(0);
-    }
-  });
-
-  it('a sign-in whose window was never let go: success and failure draw nothing (the window said it)', () => {
-    const m = make();
-    const a = m.newCard();
-    a.succeeded();
-    const b = m.newCard();
-    b.failed('internal');
-    expect(m.shown()).toBeNull();
-    expect(m.ui).toEqual([]);
-  });
-
-  it('the vault wrote `leave` but the window has not said it left: a failure still shows the failure card', () => {
-    const m = make();
+  it('the clock starts when the window leaves, not when it was let go', () => {
+    const m = make(true);
     const c = m.newCard();
     c.released();
-    // Nothing is drawn for the release itself (the window may still be on screen).
+    m.timers.advance(CARD_SLOW_MS * 2);
+    c.left();
+    m.timers.advance(CARD_SLOW_MS - 1);
     expect(m.shown()).toBeNull();
-    c.failed('rate_limited');
-    expect(m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
-    expect(m.ui.at(-1)).toEqual({ launcher: 'show', label: CARD_TEXT.failedLabel, clickable: true });
-    // A `left` after the failure draws nothing over it.
-    c.left('found');
-    expect(m.shown()!.card!.state).toBe('failed');
-    m.shown()!.click!();
-    expect(m.calls.retry).toBe(1);
+    m.timers.advance(1);
+    expect(m.shown()!.label).toBe('Taking a bit longer…');
+  });
+});
+
+describe('an old SDK: the one line', () => {
+  it('“Loading your wallet…” from the moment the window left, no click, and nothing else: no line, no button; success just hides it (no “ready” words)', () => {
+    const m = make(false);
+    const c = m.newCard();
+    expect(m.shown()).toBeNull();
+    c.released();
+    expect(m.shown()).toBeNull();
+    c.left();
+    expect(m.shown()).toEqual(words('loading', 'Loading your wallet…'));
+    c.succeeded();
+    expect(m.shown()).toBeNull();
+    m.timers.run(10_000);
+    expect(m.ui).toEqual([show('Loading your wallet…'), HIDE]);
+    expect(m.timers.pending).toBe(0);
   });
 
-  it('released, then a cancel or a success before the window says it left: nothing drawn; a late `left` draws nothing', () => {
-    for (const end of ['cancel', 'success'] as const) {
-      const m = make();
+  it('a card made with no word about the SDK is the one-line card (the safe answer)', () => {
+    const timers = new ManualTimers();
+    const labels: string[] = [];
+    const launcher = new Launcher({ show: (l) => void labels.push(l), hide: () => undefined }, () => undefined, timers);
+    new SigninCard(launcher, timers, { retry: () => undefined }).left();
+    expect(labels).toEqual(['Loading your wallet…']);
+  });
+
+  it('the same new slow words at 12 s; a nudge (never sent by an old SDK) would say “Almost ready…”', () => {
+    const m = make(false);
+    const c = m.newCard();
+    c.left();
+    m.timers.advance(CARD_SLOW_MS - 1);
+    expect(m.shown()!.label).toBe('Loading your wallet…');
+    m.timers.advance(1);
+    expect(m.shown()).toEqual(words('slow', 'Taking a bit longer…'));
+    const d = make(false);
+    const n = d.newCard();
+    n.left();
+    n.nudge();
+    expect(d.shown()).toEqual(words('almost-ready', 'Almost ready…'));
+  });
+});
+
+for (const quiet of [true, false]) {
+  describe(`failure and stop, ${quiet ? 'a new SDK' : 'an old SDK'}`, () => {
+    it('a failure after the window left: “Sign-in didn’t finish.” with the button “Try again”; the page is told “Try signing in again”; a tap retries once and the card goes', () => {
+      const m = make(quiet);
+      const c = m.newCard();
+      c.left();
+      c.failed('api_unavailable');
+      expect(m.shown()).toMatchObject({ label: 'Try signing in again', card: { state: 'failed', heading: 'Sign-in didn’t finish.', button: 'Try again' } });
+      expect(m.ui.at(-1)).toEqual(show('Try signing in again', true));
+      // One change of label for the page: never a hide between the loading words and the failure.
+      expect(m.ui.filter((u) => u.launcher === 'hide')).toEqual([]);
+      m.shown()!.click!();
+      expect(m.calls.retry).toBe(1);
+      expect(m.shown()).toBeNull();
+      expect(m.timers.pending).toBe(0);
+    });
+
+    it('a safety stop: “Sign-in stopped.” with the button “Sign in again”; the page is told “Sign-in stopped”; a tap retries', () => {
+      const m = make(quiet);
+      const c = m.newCard();
+      c.left();
+      c.failed('wallet_check_failed');
+      expect(m.shown()).toMatchObject({ label: 'Sign-in stopped', card: { state: 'stopped', heading: 'Sign-in stopped.', button: 'Sign in again' } });
+      expect(m.ui.at(-1)).toEqual(show('Sign-in stopped', true));
+      m.shown()!.click!();
+      expect(m.calls.retry).toBe(1);
+      expect(m.shown()).toBeNull();
+    });
+
+    it('a failure once the vault let the window go, before the window says it left: the card shows it', () => {
+      const m = make(quiet);
       const c = m.newCard();
       c.released();
-      if (end === 'cancel') c.failed('login_cancelled');
-      else c.succeeded();
-      c.left('found');
+      c.failed('login_timeout');
+      expect(m.shown()!.card).toEqual({ state: 'failed', heading: 'Sign-in didn’t finish.', button: 'Try again' });
+    });
+
+    it('a failure while the window is still in use draws nothing (the window says it)', () => {
+      const m = make(quiet);
+      const c = m.newCard();
+      c.failed('api_unavailable');
       expect(m.shown()).toBeNull();
       expect(m.ui).toEqual([]);
-    }
-  });
+    });
 
-  it('a newer sign-in: the older card’s ready words and failure card go at once', () => {
-    const m = make();
-    const a = m.newCard();
-    a.left('found');
-    a.succeeded();
-    expect(m.shown()!.label).toBe(CARD_TEXT.ready);
-    a.dispose();
-    const b = m.newCard();
-    b.left('found');
-    expect(m.shown()!.label).toBe(CARD_TEXT.loading);
-    b.failed('internal');
-    expect(m.shown()!.label).toBe(CARD_TEXT.failedLabel);
-    b.dispose();
-    expect(m.shown()).toBeNull();
-  });
+    it.each(['login_cancelled', 'session_consumed'])('%s after the window left: no failure card; whatever showed goes', (code) => {
+      const m = make(quiet);
+      const c = m.newCard();
+      c.left();
+      c.nudge();
+      c.failed(code);
+      expect(m.shown()).toBeNull();
+      expect(m.timers.pending).toBe(0);
+    });
 
-  it('the ready words never hide an intent: an approval asked right after login() resolves shows and takes taps', () => {
-    const m = make();
-    const c = m.newCard();
-    c.left('found');
-    c.succeeded();
-    expect(m.shown()!.label).toBe(CARD_TEXT.ready);
-    let taps = 0;
-    m.launcher.push('Review in Journear Passport', () => void (taps += 1));
-    expect(m.shown()!.label).toBe('Review in Journear Passport');
-    m.shown()!.click!();
-    expect(taps).toBe(1);
-    // The ready words' own timer ends them under the intent, which stays.
-    m.timers.advance(CARD_READY_MS);
-    expect(m.shown()!.label).toBe('Review in Journear Passport');
-  });
-
-  it('another flash (an approval’s) is not ended by an older card’s dispose', () => {
-    const m = make();
-    const a = m.newCard();
-    a.left('found');
-    a.succeeded();
-    m.launcher.flash('Signed by Journear under Swaps', 3000);
-    a.dispose();
-    expect(m.shown()!.label).toBe('Signed by Journear under Swaps');
-  });
-});
-
-// D997: the copy control of a line whose address two sources agree on, and the rule "offered and not confirmed".
-const WHOLE = { stellar: `G${'A'.repeat(55)}`, evm: `0x${'ab'.repeat(20)}`, near: 'c'.repeat(64) };
-
-describe('SigninCard, D997: the copy control', () => {
-  /** A loading card whose lines offer the copy for `chains`. */
-  const offering = (chains: (keyof typeof WHOLE)[] = ['stellar', 'evm', 'near']) => {
-    const m = make();
-    const c = m.newCard();
-    c.left('found');
-    c.port().lines({ lines: LINES, ready: false, copy: Object.fromEntries(chains.map((k) => [k, WHOLE[k]])) });
-    return { m, c };
-  };
-  const line = (m: ReturnType<typeof make>, chain: string) => m.shown()!.card!.lines!.find((l) => l.chain === chain)!;
-
-  it('a line with a copy says “Copy” in place of “Still loading” and still shows the shortened form; the others stay as they were', () => {
-    const { m } = offering(['evm']);
-    expect(m.shown()!.card!.lines!.map((l) => [l.chain, l.short, l.mark, l.copy?.text])).toEqual([
-      ['stellar', 'GDQP2…7XKA', CARD_TEXT.stillLoading, undefined],
-      ['evm', '0x3623…fE72', CARD_TEXT.copy, WHOLE.evm],
-      ['near', '3f2a…9c01', CARD_TEXT.stillLoading, undefined],
-    ]);
-    expect(line(m, 'evm').copy).toMatchObject({ label: cardCopyLabel('evm'), copiedSpoken: cardCopiedSpoken('evm') });
-    expect(cardCopyLabel('evm')).toBe('Copy your Ethereum-style address');
-    expect(cardCopiedSpoken('near')).toBe('NEAR address copied');
-    expect(line(m, 'evm').spoken).toBe('Ethereum-style address starting 0x3623, ending fE72');
-  });
-
-  it('the page is told the same fixed words as without a copy, and never an address; the drawn controls are reported, with one mark', () => {
-    const { m, c } = offering();
-    expect(m.ui).toEqual([{ launcher: 'show', label: CARD_TEXT.loading, clickable: false }]);
-    expect(JSON.stringify(m.ui)).not.toContain('0x');
-    expect(m.calls.copyDrawn).toEqual(['stellar,evm,near']);
-    expect(m.calls.marks).toEqual([CARD_LINES_MARK, CARD_COPY_MARK]);
-    // A redraw reports again (the early part counts a chain once) and marks nothing new.
-    m.timers.advance(CARD_SLOW_MS);
-    expect(m.shown()!.card!.state).toBe('slow');
-    expect(m.calls.copyDrawn).toEqual(['stellar,evm,near', 'stellar,evm,near']);
-    expect(m.calls.marks).toEqual([CARD_LINES_MARK, CARD_COPY_MARK]);
-    c.dispose();
-  });
-
-  it('nothing is offered, reported or held before the window has left', () => {
-    const m = make();
-    const c = m.newCard();
-    c.port().lines({ lines: LINES, ready: false, copy: WHOLE });
-    expect(m.shown()).toBeNull();
-    expect(m.calls.copyDrawn).toEqual([]);
-    // Ended before it ever drew: no warning.
-    c.failed('internal');
-    c.dispose();
-    expect(m.shown()).toBeNull();
-  });
-
-  it(`a copy made: the line says “Copied” for ${CARD_COPIED_MS / 1000} s, one line at a time`, () => {
-    const { m } = offering();
-    line(m, 'evm').copy!.onCopied();
-    expect(m.shown()!.card!.lines!.map((l) => l.mark)).toEqual([CARD_TEXT.copy, CARD_TEXT.copied, CARD_TEXT.copy]);
-    m.timers.advance(CARD_COPIED_MS - 1);
-    line(m, 'near').copy!.onCopied();
-    expect(m.shown()!.card!.lines!.map((l) => l.mark)).toEqual([CARD_TEXT.copy, CARD_TEXT.copy, CARD_TEXT.copied]);
-    // The first line's time does not end the second's.
-    m.timers.advance(1);
-    expect(line(m, 'near').mark).toBe(CARD_TEXT.copied);
-    m.timers.advance(CARD_COPIED_MS - 1);
-    expect(m.shown()!.card!.lines!.map((l) => l.mark)).toEqual([CARD_TEXT.copy, CARD_TEXT.copy, CARD_TEXT.copy]);
-  });
-
-  it('the copy withdrawn while the lines stay: “Still loading” again, no whole address held, and a tap already on its way changes nothing', () => {
-    const { m, c } = offering();
-    const stale = line(m, 'evm').copy!;
-    stale.onCopied();
-    expect(line(m, 'evm').mark).toBe(CARD_TEXT.copied);
-    // The display offers the same lines without the copy.
-    c.port().lines({ lines: LINES, ready: false });
-    const plain = [
-      [CARD_TEXT.stillLoading, undefined],
-      [CARD_TEXT.stillLoading, undefined],
-      [CARD_TEXT.stillLoading, undefined],
-    ];
-    expect(m.shown()!.card!.lines!.map((l) => [l.mark, l.copy])).toEqual(plain);
-    stale.onCopied();
-    m.timers.advance(CARD_COPIED_MS);
-    expect(m.shown()!.card!.lines!.map((l) => [l.mark, l.copy])).toEqual(plain);
-  });
-
-  it('the key’s own lines never carry a copy, even if one is passed with them', () => {
-    const { m, c } = offering();
-    c.port().lines({ lines: LINES, ready: true, copy: WHOLE });
-    expect(m.shown()!.card!.lines!.map((l) => [l.mark, l.copy])).toEqual([
-      [null, undefined],
-      [null, undefined],
-      [null, undefined],
-    ]);
-  });
-});
-
-describe('SigninCard, D997: offered and not confirmed', () => {
-  const offering = (chains: (keyof typeof WHOLE)[] = ['stellar', 'evm', 'near']) => {
-    const m = make();
-    const c = m.newCard();
-    c.left('found');
-    c.port().lines({ lines: LINES, ready: false, copy: Object.fromEntries(chains.map((k) => [k, WHOLE[k]])) });
-    return { m, c };
-  };
-  const NOTICE = { state: 'copy-warning', heading: CARD_TEXT.stoppedCopyLine };
-  const ALL = ['stellar', 'evm', 'near'] as const;
-  /** Longer than anyone leaves a tab: a warning about a copy has no clock. */
-  const DAYS = 3 * 24 * 3_600_000;
-
-  it('the words', () => {
-    expect(CARD_TEXT.failedAfterCopy).toBe('Sign-in didn’t finish. Don’t use an address you copied just now.');
-    expect(CARD_TEXT.stoppedAfterCopy).toBe('Sign-in stopped. Don’t use an address you copied just now.');
-    expect(CARD_TEXT.stoppedCopyLine).toBe('If you copied an address just now, don’t use it.');
-  });
-
-  it('the key’s own lines, with the display’s word that the key’s whole addresses are the ones offered: confirmed. The ready words as today; a failure after that is a plain failure', () => {
-    const { m, c } = offering();
-    c.port().lines({ lines: LINES, ready: true, confirmed: ALL });
-    c.succeeded();
-    expect(m.shown()!.card).toMatchObject({ state: 'ready', heading: CARD_TEXT.ready });
-    m.timers.advance(CARD_READY_MS);
-    expect(m.shown()).toBeNull();
-    m.timers.run(CARD_FAILED_MS);
-    expect(m.ui.map((u) => u.label)).toEqual([CARD_TEXT.loading, CARD_TEXT.ready, '']);
-
-    const b = offering();
-    b.c.port().lines({ lines: LINES, ready: true, confirmed: ALL });
-    b.c.failed('internal');
-    expect(b.m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
-    b.c.dispose();
-    expect(b.m.shown()).toBeNull();
-  });
-
-  it.each(['internal', 'login_timeout', 'api_unavailable', 'pairing_failed'])('a failure (%s): “Sign-in didn’t finish. Don’t use an address you copied just now.” with “Sign in again”; the page is told the usual words', (code) => {
-    const { m, c } = offering(['evm']);
-    c.failed(code);
-    expect(m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failedAfterCopy, button: CARD_TEXT.stoppedButton });
-    expect(m.ui.at(-1)).toEqual({ launcher: 'show', label: CARD_TEXT.failedLabel, clickable: true });
-    // No whole address is left anywhere in what is drawn.
-    expect(JSON.stringify(m.shown()!.card)).not.toContain(WHOLE.evm);
-    // The tap asks for a fresh sign-in and takes the card away; no notice follows (the user saw the warning).
-    m.shown()!.click!();
-    expect(m.calls.retry).toBe(1);
-    expect(m.shown()).toBeNull();
-    c.dispose();
-    m.timers.run(CARD_FAILED_MS);
-    expect(m.shown()).toBeNull();
-  });
-
-  it('the safety stop: “Sign-in stopped. Don’t use an address you copied just now.”; the page is told “Sign-in stopped”', () => {
-    const { m, c } = offering(['near']);
-    // The display takes every line away first, as it does at a refusal.
-    c.port().lines(null);
-    c.failed('wallet_check_failed');
-    expect(m.shown()!.card).toEqual({ state: 'stopped', heading: CARD_TEXT.stoppedAfterCopy, button: CARD_TEXT.stoppedButton });
-    expect(m.ui.at(-1)).toEqual({ launcher: 'show', label: CARD_TEXT.stopped, clickable: true });
-    m.shown()!.click!();
-    expect(m.calls.retry).toBe(1);
-  });
-
-  it.each(['login_cancelled', 'session_consumed'])('a cancel (%s): no failure card, but the notice, which a tap only dismisses', (code) => {
-    const { m, c } = offering();
-    c.failed(code);
-    expect(m.shown()!.card).toEqual(NOTICE);
-    expect(m.ui.at(-1)).toEqual({ launcher: 'show', label: CARD_TEXT.stoppedCopyLine, clickable: true });
-    m.shown()!.click!();
-    expect(m.shown()).toBeNull();
-    expect(m.calls.retry).toBe(0);
-    // Dismissed: nothing brings it back.
-    c.dispose();
-    m.launcher.push('Review in Journear Passport', () => undefined);
-    m.timers.run(CARD_FAILED_MS);
-    expect(m.shown()!.label).toBe('Review in Journear Passport');
-  });
-
-  it('a newer sign-in or a sign-out (dispose) while the copy is on offer: the notice, until it is tapped, whatever the page does next and however long it takes', () => {
-    const { m, c } = offering();
-    c.dispose();
-    expect(m.shown()!.card).toEqual(NOTICE);
-    // The cancel that follows, a session starting, another dispose: none takes it away or shows it twice.
-    c.failed('login_cancelled');
-    c.clearFailure();
-    c.dispose();
-    expect(m.shown()!.card).toEqual(NOTICE);
-    expect(m.ui.filter((u) => u.label === CARD_TEXT.stoppedCopyLine)).toHaveLength(1);
-    // A newer sign-in's own card waits under it.
-    const next = m.newCard();
-    next.left('found');
-    expect(m.shown()!.card).toEqual(NOTICE);
-    // No clock takes it away: on show for days, hidden for days, a frozen page's late timers.
-    m.timers.run(CARD_FAILED_MS);
-    expect(m.shown()!.card).toEqual(NOTICE);
-    m.page.visible = false;
-    m.timers.advance(DAYS);
-    m.page.visible = true;
-    m.timers.advance(DAYS);
-    m.timers.run(5 * 60_000);
-    expect(m.shown()!.card).toEqual(NOTICE);
-    // The user's tap: it goes, and what waited under it shows.
-    m.shown()!.click!();
-    expect(m.shown()!.card).toMatchObject({ state: 'slow' });
-    expect(m.calls.retry).toBe(0);
-  });
-
-  it('a failure card with the warning, taken away by a newer sign-in, a sign-out or a new session: the notice stays in its place', () => {
-    for (const end of ['clearFailure', 'dispose'] as const) {
-      for (const code of ['internal', 'wallet_check_failed']) {
-        const { m, c } = offering();
+    it('a failure or stop card stays 30 s on show, then goes; `clearFailure` (a sign-out, a new session) takes it at once', () => {
+      for (const code of ['api_unavailable', 'wallet_check_failed']) {
+        const m = make(quiet);
+        const c = m.newCard();
+        c.left();
         c.failed(code);
-        expect(m.shown()!.card!.state).toBe(code === 'internal' ? 'failed' : 'stopped');
-        c[end]();
-        expect(m.shown()!.card).toEqual(NOTICE);
-        // The notice's tap never asks for a sign-in.
-        m.shown()!.click!();
-        expect(m.calls.retry).toBe(0);
+        m.timers.run(CARD_FAILED_MS - CARD_FAILED_TICK_MS);
+        expect(m.shown()).not.toBeNull();
+        m.timers.run(CARD_FAILED_TICK_MS);
         expect(m.shown()).toBeNull();
+        const n = make(quiet);
+        const d = n.newCard();
+        d.left();
+        d.failed(code);
+        d.clearFailure();
+        expect(n.shown()).toBeNull();
+        expect(n.timers.pending).toBe(0);
+      }
+    });
+
+    it('the 30 s count only while the document is on show: a hidden tab, a visibility read that throws and a frozen page’s late timers never take the card away early', () => {
+      const m = make(quiet);
+      const c = m.newCard();
+      c.left();
+      c.failed('api_unavailable');
+      m.timers.run(10_000);
+      m.page.visible = false;
+      m.timers.run(120_000);
+      expect(m.shown()).not.toBeNull();
+      m.page.visible = true;
+      // A frozen page: one late timer for a whole minute counts as one step at most.
+      m.timers.advance(60_000);
+      expect(m.shown()).not.toBeNull();
+      m.timers.run(CARD_FAILED_MS - 10_000 - 3 * CARD_FAILED_TICK_MS);
+      expect(m.shown()).not.toBeNull();
+      m.timers.run(3 * CARD_FAILED_TICK_MS);
+      expect(m.shown()).toBeNull();
+      const t = make(quiet);
+      const d = new SigninCard(t.launcher, t.timers, {
+        retry: () => undefined,
+        quiet,
+        visible: () => {
+          throw new Error('no document');
+        },
+      });
+      d.left();
+      d.failed('api_unavailable');
+      t.timers.run(CARD_FAILED_MS * 3);
+      expect(t.shown()).not.toBeNull();
+    });
+
+    it('the slow timer ends with the sign-in: nothing appears later, after a success, a failure, a cancel or a dispose', () => {
+      for (const end of [(c: SigninCard) => c.succeeded(), (c: SigninCard) => c.failed('login_cancelled'), (c: SigninCard) => c.dispose()]) {
+        const m = make(quiet);
+        const c = m.newCard();
+        c.left();
+        end(c);
+        m.timers.run(CARD_SLOW_MS * 2);
+        expect(m.shown()).toBeNull();
+        expect(m.timers.pending).toBe(0);
+      }
+    });
+
+    it('a newer sign-in: the older card is disposed (its words and its failure go) and never draws again', () => {
+      const m = make(quiet);
+      const old = m.newCard();
+      old.left();
+      old.nudge();
+      old.dispose();
+      expect(m.shown()).toBeNull();
+      const failed = m.newCard();
+      failed.left();
+      failed.failed('api_unavailable');
+      failed.dispose();
+      expect(m.shown()).toBeNull();
+      const next = m.newCard();
+      next.left();
+      next.nudge();
+      // The older cards hear late calls: none of them touches what the newer one shows.
+      old.left();
+      old.nudge();
+      old.succeeded();
+      old.failed('api_unavailable');
+      failed.clearFailure();
+      failed.dispose();
+      expect(m.shown()).toEqual(words('almost-ready', 'Almost ready…'));
+      expect(m.timers.pending).toBe(1);
+    });
+
+    it('an approval’s intent is never hidden by the loading words, and the failure card queues behind it', () => {
+      const m = make(quiet);
+      const c = m.newCard();
+      c.left();
+      c.nudge();
+      const review = m.launcher.push('Review in Journear Passport', () => undefined);
+      expect(m.shown()!.label).toBe('Review in Journear Passport');
+      c.failed('api_unavailable');
+      expect(m.shown()!.label).toBe('Review in Journear Passport');
+      review.remove();
+      expect(m.shown()!.label).toBe('Try signing in again');
+    });
+
+    it('`pastWindow` (what the nudge answers): false while the window is in use, true once let go and while loading, false once ended', () => {
+      const m = make(quiet);
+      const c = m.newCard();
+      expect(c.pastWindow).toBe(false);
+      c.released();
+      expect(c.pastWindow).toBe(true);
+      c.left();
+      expect(c.pastWindow).toBe(true);
+      c.succeeded();
+      expect(c.pastWindow).toBe(false);
+    });
+
+    it('the two marks the slow threshold is measured from: the window left, the wallet arrived after it; none for a sign-in whose window stayed, or that failed', () => {
+      const m = make(quiet);
+      const c = m.newCard();
+      c.left();
+      c.succeeded();
+      expect(m.calls.marks).toEqual([CARD_MARKS.windowLeft, CARD_MARKS.walletReady]);
+      expect(CARD_MARKS).toEqual({ windowLeft: 'hana-early:window-left', walletReady: 'hana-early:wallet-ready' });
+      const stayed = make(quiet);
+      stayed.newCard().succeeded();
+      expect(stayed.calls.marks).toEqual([]);
+      const failed = make(quiet);
+      const f = failed.newCard();
+      f.left();
+      f.failed('api_unavailable');
+      expect(failed.calls.marks).toEqual([CARD_MARKS.windowLeft]);
+      // A mark that throws never touches the card.
+      const t = make(quiet);
+      const d = new SigninCard(t.launcher, t.timers, {
+        retry: () => undefined,
+        quiet,
+        mark: () => {
+          throw new Error('no User Timing');
+        },
+      });
+      d.left();
+      d.nudge();
+      expect(t.shown()!.label).toBe('Almost ready…');
+    });
+  });
+}
+
+describe('nothing of an address can reach the frame (a test that fails if a line type comes back)', () => {
+  const SRC = (name: string) => readFileSync(new URL(`../../src/vault/${name}`, import.meta.url), 'utf8');
+
+  it('every card either SDK can be shown is a state, a heading and at most a button: fixed words, no other field', () => {
+    const fixed = new Set<string>(Object.values(CARD_TEXT));
+    for (const quiet of [true, false]) {
+      const seen: LauncherCard[] = [];
+      const timers = new ManualTimers();
+      const launcher = new Launcher({ show: (_l, _c, card) => void (card && seen.push(card)), hide: () => undefined }, () => undefined, timers);
+      for (const code of ['api_unavailable', 'wallet_check_failed', 'login_cancelled', null]) {
+        const c = new SigninCard(launcher, timers, { retry: () => undefined, quiet });
+        c.released();
+        c.left();
+        c.nudge();
+        timers.run(CARD_SLOW_MS);
+        if (code === null) c.succeeded();
+        else c.failed(code);
+        c.dispose();
+      }
+      expect(seen.length).toBeGreaterThan(0);
+      for (const card of seen) {
+        expect(Object.keys(card).every((k) => ['state', 'heading', 'button'].includes(k))).toBe(true);
+        expect(fixed.has(card.heading)).toBe(true);
+        if (card.button !== undefined) expect(fixed.has(card.button)).toBe(true);
       }
     }
   });
 
-  it.each(['internal', 'wallet_check_failed'])('a card that says not to use a copied address (%s) never goes by itself: not on show, not hidden, not after a frozen page’s timers; only the user’s tap', (code) => {
-    const { m, c } = offering();
-    // The user tapped "Copy" and went to another tab to paste; the sign-in ends there.
-    m.page.visible = false;
-    c.failed(code);
-    const card = { state: code === 'internal' ? 'failed' : 'stopped', heading: code === 'internal' ? CARD_TEXT.failedAfterCopy : CARD_TEXT.stoppedAfterCopy, button: CARD_TEXT.stoppedButton };
-    expect(m.shown()!.card).toEqual(card);
-    // It arms no timer at all.
-    expect(m.timers.pending).toBe(0);
-    m.timers.advance(DAYS);
-    m.page.visible = true;
-    m.timers.run(10 * CARD_FAILED_MS);
-    m.timers.advance(DAYS);
-    expect(m.shown()!.card).toEqual(card);
-    expect(m.calls.retry).toBe(0);
-    m.shown()!.click!();
-    expect(m.calls.retry).toBe(1);
-    expect(m.shown()).toBeNull();
-    // Seen and tapped: no notice follows.
-    c.clearFailure();
-    c.dispose();
-    expect(m.shown()).toBeNull();
-  });
-
-  it('a failure card without the warning leaves no notice (as before D997)', () => {
-    const m = make();
-    const c = m.newCard();
-    c.left('found');
-    c.port().lines({ lines: LINES, ready: false });
-    c.failed('internal');
-    expect(m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed });
-    c.dispose();
-    expect(m.shown()).toBeNull();
-  });
-
-  it('per chain: only the display’s word confirms, never the shortened form: the same short line with no word, a word for another chain, a word with no key line', () => {
-    // The key's own lines are, to the eye, exactly the lines drawn (an address that shares both ends): no word, no
-    // confirmation.
-    const same = offering();
-    same.c.port().lines({ lines: LINES, ready: true });
-    same.c.succeeded();
-    expect(same.m.shown()!.card).toEqual(NOTICE);
-    // Two chains offered; the word names one of them only.
-    const a = offering(['stellar', 'evm']);
-    a.c.port().lines({ lines: LINES, ready: true, confirmed: ['stellar', 'near'] });
-    a.c.succeeded();
-    expect(a.m.shown()!.card).toEqual(NOTICE);
-    // Both named: confirmed.
-    const ok = offering(['stellar', 'evm']);
-    ok.c.port().lines({ lines: LINES, ready: true, confirmed: ['stellar', 'evm'] });
-    ok.c.succeeded();
-    expect(ok.m.shown()!.card).toMatchObject({ state: 'ready' });
-    // A word for a chain the key's lines leave out confirms nothing.
-    const gone = offering(['near']);
-    gone.c.port().lines({ lines: [LINES[0]!, LINES[1]!], ready: true, confirmed: ['near'] });
-    gone.c.succeeded();
-    expect(gone.m.shown()!.card).toEqual(NOTICE);
-    // A word that comes without the key's lines (`ready` false) confirms nothing.
-    const early = offering(['near']);
-    early.c.port().lines({ lines: LINES, ready: false, confirmed: ['near'] } as never);
-    early.c.failed('internal');
-    expect(early.m.shown()!.card!.heading).toBe(CARD_TEXT.failedAfterCopy);
-    // The key's own lines leave the offered chain out.
-    const b = offering(['near']);
-    b.c.port().lines({ lines: [LINES[0]!, LINES[1]!], ready: true });
-    b.c.failed('internal');
-    expect(b.m.shown()!.card).toEqual({ state: 'failed', heading: CARD_TEXT.failedAfterCopy, button: CARD_TEXT.stoppedButton });
-    // Lines that are not the key's own confirm nothing.
-    const d = offering(['near']);
-    d.c.port().lines({ lines: LINES, ready: false });
-    d.c.failed('internal');
-    expect(d.m.shown()!.card!.heading).toBe(CARD_TEXT.failedAfterCopy);
-  });
-
-  it('a sign-in that finished with no key line for an offered address still warns (fail closed)', () => {
-    const { m, c } = offering();
-    c.port().lines(null);
-    c.succeeded();
-    // The notice is an intent: it shows over the ready words, which end under it.
-    expect(m.shown()!.card).toEqual(NOTICE);
-    m.timers.run(CARD_FAILED_MS);
-    expect(m.shown()!.card).toEqual(NOTICE);
-    m.shown()!.click!();
-    expect(m.shown()).toBeNull();
-  });
-
-  it('the key’s own lines after the card ended confirm nothing more and draw nothing', () => {
-    const { m, c } = offering();
-    c.failed('internal');
-    c.port().lines({ lines: LINES, ready: true });
-    expect(m.shown()!.card!.heading).toBe(CARD_TEXT.failedAfterCopy);
-  });
-});
-
-// The same warning as a debt in the vault's store (copy-warning.ts), so a reload or a closed tab does not lose it:
-// opened before the first copy control is drawn, settled only by the key confirming every offered address or by the
-// user's tap. What the store does with it is held in copy-warning.test.ts; here, what the card tells it and when.
-describe('SigninCard, D997: the warning is owed across reloads', () => {
-  const ALL = ['stellar', 'evm', 'near'] as const;
-  const offering = (chains: (keyof typeof WHOLE)[] = ['stellar', 'evm', 'near']) => {
-    const m = make();
-    const c = m.newCard();
-    c.left('found');
-    c.port().lines({ lines: LINES, ready: false, copy: Object.fromEntries(chains.map((k) => [k, WHOLE[k]])) });
-    return { m, c };
-  };
-  /** What the store was told, without the draws. */
-  const told = (m: ReturnType<typeof make>) => m.calls.owed.filter((x) => x !== 'draw');
-
-  it('opened once, BEFORE the first copy control is drawn, and not again at later redraws', () => {
-    const { m, c } = offering(['evm']);
-    expect(m.calls.owed.slice(0, 2)).toEqual(['open', 'draw']);
-    c.port().lines({ lines: LINES, ready: false, copy: WHOLE });
-    m.shown()!.card!.lines!.find((l) => l.chain === 'evm')!.copy!.onCopied();
-    m.timers.run(CARD_SLOW_MS);
-    expect(told(m)).toEqual(['open']);
-    expect(m.calls.owed.filter((x) => x === 'draw').length).toBeGreaterThan(2);
-  });
-
-  it('never opened without a copy control: lines with no copy, a copy offered before the window left, the key’s own lines', () => {
-    const m = make();
-    const c = m.newCard();
-    c.port().lines({ lines: LINES, ready: false, copy: WHOLE });
-    c.failed('internal');
-    const d = m.newCard();
-    d.left('found');
-    d.port().lines({ lines: LINES, ready: false });
-    d.port().lines({ lines: LINES, ready: true, copy: WHOLE } as never);
-    d.succeeded();
-    expect(m.calls.owed).toEqual([]);
-  });
-
-  it('the key confirms every offered address: confirmed, at that moment (before the ready words), and nothing after', () => {
-    const { m, c } = offering();
-    c.port().lines({ lines: LINES, ready: true, confirmed: ALL });
-    expect(told(m)).toEqual(['open', 'confirmed']);
-    c.succeeded();
-    m.timers.run(CARD_READY_MS);
-    c.dispose();
-    expect(told(m)).toEqual(['open', 'confirmed']);
-  });
-
-  it('the key confirms only some of the offered addresses: not confirmed; the stop that follows leaves it owed', () => {
-    const { m, c } = offering(['stellar', 'evm']);
-    c.port().lines({ lines: LINES, ready: true, confirmed: ['stellar'] });
-    expect(told(m)).toEqual(['open']);
-    c.failed('wallet_check_failed');
-    expect(told(m)).toEqual(['open', 'ended']);
-  });
-
-  it.each(['internal', 'wallet_check_failed'])('a failure card with the warning (%s): owed while it shows; its tap settles it, once, and asks for the sign-in', (code) => {
-    const { m, c } = offering();
-    c.failed(code);
-    expect(told(m)).toEqual(['open', 'ended']);
-    m.timers.run(CARD_FAILED_MS);
-    expect(told(m)).toEqual(['open', 'ended']);
-    m.shown()!.click!();
-    expect(told(m)).toEqual(['open', 'ended', 'tapped']);
-    expect(m.calls.retry).toBe(1);
-    c.dispose();
-    expect(told(m)).toEqual(['open', 'ended', 'tapped']);
-  });
-
-  it.each(['login_cancelled', 'session_consumed'])('a cancel (%s): owed while the notice shows; the notice’s tap settles it', (code) => {
-    const { m, c } = offering();
-    c.failed(code);
-    expect(told(m)).toEqual(['open', 'ended']);
-    m.shown()!.click!();
-    expect(told(m)).toEqual(['open', 'ended', 'tapped']);
-  });
-
-  it('a newer sign-in, a sign-out or a new session never settles it: the failure card becomes the notice, still owed, until the notice is tapped', () => {
-    for (const end of ['clearFailure', 'dispose'] as const) {
-      const { m, c } = offering();
-      c.failed('internal');
-      c[end]();
-      c.dispose();
-      expect(told(m)).toEqual(['open', 'ended']);
-      m.shown()!.click!();
-      expect(told(m)).toEqual(['open', 'ended', 'tapped']);
+  it('the card’s type has no line, and neither file knows an address, a chain name or a copy', () => {
+    // A card with a `lines` field does not compile.
+    // @ts-expect-error quiet sign-in piece 3 removed the card's address lines
+    const withLines: LauncherCard = { state: 'loading', heading: 'x', lines: [] };
+    expect(withLines.state).toBe('loading');
+    const card = SRC('signin-card.ts').replace(/^\s*\/\/.*$|\/\*\*[\s\S]*?\*\//gmu, '');
+    const launcher = SRC('launcher.ts').replace(/^\s*\/\/.*$|\/\*\*[\s\S]*?\*\//gmu, '');
+    for (const code of [card, launcher]) {
+      for (const gone of [/EarlyLine|LauncherCardLine|\blines\b/u, /shortAddress|shortWalletAddress/u, /Stellar|Ethereum|NEAR/u, /clipboard|execCommand|copyText/iu, /Still loading|wallet is ready|Creating your wallet|Copied/u]) {
+        expect(gone.test(code), String(gone)).toBe(false);
+      }
     }
-    const { m, c } = offering();
-    c.dispose();
-    expect(told(m)).toEqual(['open', 'ended']);
-  });
-
-  it('a sign-in that finished with no key line for an offered address: owed (fail closed)', () => {
-    const { m, c } = offering();
-    c.port().lines(null);
-    c.succeeded();
-    expect(told(m)).toEqual(['open', 'ended']);
-  });
-
-  it('a failure card WITHOUT the warning settles nothing by its tap or its time', () => {
-    const m = make();
-    const c = m.newCard();
-    c.left('found');
-    c.port().lines({ lines: LINES, ready: false });
-    c.failed('internal');
-    m.shown()!.click!();
-    expect(m.calls.owed).toEqual([]);
-    // And one whose copy the key had confirmed: its tap is a plain retry.
-    const b = offering();
-    b.c.port().lines({ lines: LINES, ready: true, confirmed: ALL });
-    b.c.failed('internal');
-    b.m.shown()!.click!();
-    expect(told(b.m)).toEqual(['open', 'confirmed']);
-  });
-
-  it('a store that throws at any call never touches the card: the control is drawn, the warning shows, the tap works', () => {
-    const timers = new ManualTimers();
-    let shown: { card: LauncherCard | null; click: (() => void) | null } | null = null;
-    const launcher = new Launcher({ show: (_l, click, card) => void (shown = { card: card ?? null, click }), hide: () => void (shown = null) }, () => undefined, timers);
-    const boom = () => {
-      throw new Error('storage');
-    };
-    let retries = 0;
-    const throwing = [() => boom(), () => ({ confirmed: boom, ended: boom, tapped: boom })];
-    for (const copyOwed of throwing) {
-      const c = new SigninCard(launcher, timers, { retry: () => void (retries += 1), drawn: () => undefined, copyOwed });
-      c.left('found');
-      c.port().lines({ lines: LINES, ready: false, copy: WHOLE });
-      expect(shown!.card!.lines!.every((l) => l.copy)).toBe(true);
-      c.failed('internal');
-      expect(shown!.card!.heading).toBe(CARD_TEXT.failedAfterCopy);
-      shown!.click!();
-      expect(shown).toBeNull();
-    }
-    expect(retries).toBe(2);
-    // And a confirmation that throws leaves the ready words as they are.
-    const c = new SigninCard(launcher, timers, { retry: () => undefined, drawn: () => undefined, copyOwed: () => ({ confirmed: boom, ended: boom, tapped: boom }) });
-    c.left('found');
-    c.port().lines({ lines: LINES, ready: false, copy: WHOLE });
-    c.port().lines({ lines: LINES, ready: true, confirmed: ALL });
-    c.succeeded();
-    expect(shown!.card).toMatchObject({ state: 'ready' });
+    expect(/@hana-id\/core/u.test(card)).toBe(false);
   });
 });

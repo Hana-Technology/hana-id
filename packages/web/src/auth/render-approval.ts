@@ -1000,7 +1000,7 @@ const asciiEscaped = (s: string): string => Array.from(s, (ch) => (/^[\x20-\x7e]
  * the note that a signature counts on every network, one that says what this one is bound to: the reviewed contract
  * only checks it to collect that stamp, and the summary names it as checked by Journear.
  */
-function nearMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'near_message' }>, ctx: ApprovalRenderContext, summary: ApprovalSummary): Parts {
+function nearMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'near_message' }>, ctx: ApprovalRenderContext, summary: ApprovalSummary, appName: string): Parts {
   const p = decoded.payload;
   const host = originHost(ctx.parentOrigin);
   const sameSite = host !== null && (p.recipient === host || p.recipient === ctx.parentOrigin);
@@ -1021,9 +1021,13 @@ function nearMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'near_mes
     visible: [
       facts(d, [row(d, 'For', d.h('strong', {}, p.recipient)), p.callbackUrl !== null && row(d, 'Then returns to', mono(d, p.callbackUrl))]),
       ...message(d, decoded.message),
-      summary.reviewed ? noteLine(d, ctx.testAppNoteHere === true ? 'note reviewed-signature test-app' : 'note reviewed-signature', ctx.testAppNoteHere === true ? REVIEWED_SIGNATURE_TEST_APP_NOTE : REVIEWED_SIGNATURE_NOTE) : noNetworkNote(d, decoded.message.text === null ? 'unreadable' : 'message', ctx),
+      summary.reviewed ? noteLine(d, ctx.testAppNoteHere === true ? 'note reviewed-signature test-app' : 'note reviewed-signature', ctx.testAppNoteHere === true ? REVIEWED_SIGNATURE_TEST_APP_NOTE : REVIEWED_SIGNATURE_NOTE) : noNetworkNote(d, decoded.message.text === null ? 'unreadable' : 'message', ctx, appName),
     ],
-    details: [d.h('h3', {}, 'Prove this NEAR account is yours (NEP-413)'), facts(d, [row(d, 'Recipient', mono(d, p.recipient)), row(d, 'Nonce', mono(d, toHex(p.nonce)))])],
+    details: [
+      d.h('h3', {}, 'Prove this NEAR account is yours (NEP-413)'),
+      ...(summary.reviewed ? [] : [noNetworkFold(d, decoded.message.text !== null)]).filter((n): n is HTMLElement => n !== null),
+      facts(d, [row(d, 'Recipient', mono(d, p.recipient)), row(d, 'Nonce', mono(d, toHex(p.nonce)))]),
+    ],
   };
 }
 
@@ -1039,9 +1043,21 @@ function nearMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'near_mes
  * would otherwise read "works only with test money", untrue for such a signature: the page leaves its own note out.
  */
 // D974's second pass: each test-app form began "This app is a test version, …".
-export const NO_NETWORK_NOTE = 'Your signature counts on every network, real-money ones included. Sign only if you agree with what the message says.';
-export const NO_NETWORK_TEST_APP_NOTE =
-  'Test app, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.';
+/**
+ * D1007 piece 1: the note under a message Journear reads, in the Tech Lead's words (2026-12-10, the wording decided
+ * on PR 300; D886's was "Your signature counts on every network, real-money ones included. Sign only if you agree
+ * with what the message says."). The same blue box in the same place.
+ *
+ * A live app's says in view that the signature is not tied to this app (the security review of PR 300): "It counts
+ * everywhere, not only in {App}.", the app named as every sentence of the window names it (bold, its direction
+ * isolated, wrapping like any text however long; "this app" when the window shows no name, D970). A test app's keeps
+ * its caution in view, in the same box (the security review of PR 232: a request not limited to test money says so in
+ * view); with the real-money demo on, the demo's advice. The fact that the signature counts on every network stays,
+ * word for word, in the fold (`noNetworkFold`).
+ */
+export const MESSAGE_AGREE_NOTE: SummaryText = Object.freeze(['Read all of this. Sign only if you agree. It counts everywhere, not only in ', { kind: 'app' }, '.']) as SummaryText;
+export const MESSAGE_AGREE_TEST_APP_NOTE = 'Read all of this. Sign only if you agree. This is a test app, but your signature counts with real money too. Don’t keep real money here.';
+export const MESSAGE_AGREE_DEMO_NOTE = 'Read all of this. Sign only if you agree. This is a test app, but your signature counts with real money too. Keep only small amounts here.';
 /**
  * A message Journear can't read (D884 review): the user can't agree with hex, so the advice is raw signing's, and the
  * box is amber like the line above it that says Journear can't read the message (never calmer than it).
@@ -1062,11 +1078,22 @@ export const REVIEWED_SIGNATURE_NOTE = 'This signature names your account and th
 export const REVIEWED_SIGNATURE_TEST_APP_NOTE =
   'Test app, so don’t keep real money in this account. This signature names your account and the stamps program, which accepts it only from your account, to collect this one stamp.';
 
-function noNetworkNote(d: Dom, kind: 'message' | 'unreadable' | 'raw', ctx: ApprovalRenderContext): HTMLElement {
+function noNetworkNote(d: Dom, kind: 'message' | 'unreadable' | 'raw', ctx: ApprovalRenderContext, appName = ''): HTMLElement {
   const test = ctx.testAppNoteHere === true;
   const cls = test ? 'note no-network test-app' : 'note no-network';
   if (kind === 'unreadable') return warnLine(d, cls, test ? UNREADABLE_NO_NETWORK_TEST_APP_NOTE : UNREADABLE_NO_NETWORK_NOTE);
-  return noteLine(d, cls, kind === 'message' ? (test ? NO_NETWORK_TEST_APP_NOTE : NO_NETWORK_NOTE) : test ? RAW_NO_NETWORK_TEST_APP_NOTE : RAW_NO_NETWORK_NOTE);
+  // D1007 piece 1: a message Journear reads; the network fact is in the fold (noNetworkFold). A live app's names the app.
+  if (kind === 'message') return test ? noteLine(d, `${cls} message-agree`, MESSAGE_AGREE_TEST_APP_NOTE) : ctx.testApp ? noteLine(d, `${cls} message-agree`, MESSAGE_AGREE_DEMO_NOTE) : noteLine(d, `${cls} message-agree`, ...summaryNodes(d, MESSAGE_AGREE_NOTE, appName));
+  return noteLine(d, cls, test ? RAW_NO_NETWORK_TEST_APP_NOTE : RAW_NO_NETWORK_NOTE);
+}
+
+/**
+ * D1007 piece 1: the fold's line for a message Journear reads, first under the details' heading: the fact the note in
+ * view used to carry, word for word (a test app's advice stays in view, in the note). Never for a message it can't
+ * read or raw signing, whose notes in view still say it; nor the Signature stamp's reviewed message (D885).
+ */
+function noNetworkFold(d: Dom, readable: boolean): HTMLElement | null {
+  return readable ? d.h('p', { class: 'no-network-detail' }, RAW_NO_NETWORK_NOTE) : null;
 }
 
 /**
@@ -1696,8 +1723,14 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
         alerts: NO_ALERTS,
         network: null,
         // D886: the message right after the headline, then the blue note about networks.
-        visible: [...message(d, decoded.message), noNetworkNote(d, decoded.message.text === null ? 'unreadable' : 'message', near)],
-        details: [d.h('h3', {}, decoded.kind === 'personal_sign' ? 'Sign a message' : 'Sign a Stellar message'), facts(d, [row(d, 'Size', `${decoded.message.length} bytes`)]), d.h('p', {}, 'The message’s bytes:'), mono(d, decoded.message.hex)],
+        visible: [...message(d, decoded.message), noNetworkNote(d, decoded.message.text === null ? 'unreadable' : 'message', near, appName)],
+        details: [
+          d.h('h3', {}, decoded.kind === 'personal_sign' ? 'Sign a message' : 'Sign a Stellar message'),
+          ...[noNetworkFold(d, decoded.message.text !== null)].filter((n): n is HTMLElement => n !== null),
+          facts(d, [row(d, 'Size', `${decoded.message.length} bytes`)]),
+          d.h('p', {}, 'The message’s bytes:'),
+          mono(d, decoded.message.hex),
+        ],
       };
     case 'evm_tx':
       return { alerts: NO_ALERTS, network: null, visible: [], details: [d.h('h3', {}, 'EVM transaction'), ...evmTx(d, decoded.chainId, decoded.tx)] };
@@ -1731,7 +1764,7 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
     case 'near_delegate':
       return nearDelegate(d, decoded, near, summary, appName);
     case 'near_message':
-      return nearMessage(d, decoded, near, summary);
+      return nearMessage(d, decoded, near, summary, appName);
   }
 }
 
@@ -1789,7 +1822,8 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   // anything else changes nothing.
   const label = windowLabel(decoded, ctx);
   // A control change's bullet repeats nothing: when its step's own line is in view (the headline of a single step, or a
-  // grouped line, which names the whole key, signer or address), the bullet is dropped. The banner always stays, and
+  // grouped line, which names the whole key, signer or address), the bullet is dropped. Only control changes carry a
+  // step (D1011: a function call never does, so plain NEAR calls merged into one line lose no red line by it). The banner always stays, and
   // steps left out of the lines keep their bullets (the summary's step_left_out).
   const shown = new Set(summary.shownSteps ?? []);
   const dangers = k.alerts.dangers.filter((it) => it.step === undefined || !shown.has(it.step));
@@ -1810,7 +1844,9 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   // D859: every long value the window names, numbered where two share a short form (or one shares the user's own).
   // D974: the title is the headline without "{App} wants to" (the header names the app); every value kept.
   const title = summaryTitle(summary.headline);
-  const book = new IdBook([title, ...summary.lines, ...[...red, ...amber].flatMap((it) => [it.full, it.short])], ctx.address ?? '');
+  // D1011: the program of "Use an unknown program" is one of them, though no sentence names it (its row is the title's).
+  const unnamed: SummaryText[] = summary.programRow === undefined ? [] : [[idp(summary.programRow, 'program')]];
+  const book = new IdBook([title, ...unnamed, ...summary.lines, ...[...red, ...amber].flatMap((it) => [it.full, it.short])], ctx.address ?? '');
   // D974: what the request moves, exactly, and who to: each counterparty whole in the card, so no box repeats it.
   const moves = summary.movements ?? [];
   for (const m of moves) book.reserve(m.counterparty);
@@ -1819,6 +1855,8 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   const headRefs: IdRef[] = [];
   // The headline is the window's heading: a name it doesn't show reads "Unnamed app" there (D970).
   const headlineEl = d.h('h2', { class: 'summary-headline' }, ...summaryNodes(d, title, appTitle(appName), book, headRefs));
+  // D1011: the program of "Use an unknown program" (no sentence names it): whole, in the row the title's values get.
+  if (summary.programRow !== undefined) headRefs.push({ role: 'program', full: summary.programRow });
   const headRows = book.rows(d, headRefs);
   const redBox = riskBox(d, 'danger', red, appName, book);
   // D974: the amber box right under the red one (both under the title, before anything a partner sizes).
@@ -1840,7 +1878,12 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   // D976, the Tech Lead's decision of 2026-12-09 ("go with option 2"): the account and the network first, in one compact
   // block right under the app's header, so nothing below (warnings, the cards, the test run) can push them off the
   // first screen. Only the fee stays in the facts after the request's lines.
-  const whoWhere = [ctx.accountFact ? row(d, 'Your account', ...ctx.accountFact) : null, network && row(d, 'Network', ...network)];
+  // D1007 piece 1: on an Ethereum-style request whose "Network" row is right under it, the account's value drops its
+  // "(Ethereum-style)" (the row below names the network itself). Everywhere else the chain's name stays: a request
+  // with no network row (a message, raw signing, typed data naming no network), Stellar and NEAR.
+  const evmNamed = network !== null && (decoded.kind === 'evm_tx' || decoded.kind === 'evm_sponsored' || decoded.kind === 'eip712');
+  const accountFact = ctx.accountFact && evmNamed ? ctx.accountFact.filter((c) => !(typeof c === 'object' && c !== null && 'classList' in c && (c as Element).classList.contains('account-chain'))) : ctx.accountFact;
+  const whoWhere = [accountFact ? row(d, 'Your account', ...accountFact) : null, network && row(d, 'Network', ...network)];
   const keyFacts = [paid];
   // D974 (amends D859): a listed token's "real token" line goes to the fold when its row in the card says so.
   const listed = moves.flatMap((m) => (m.token.kind === 'listed' ? [m.token.id] : []));

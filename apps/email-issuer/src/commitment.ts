@@ -26,7 +26,15 @@ export const HOME_SESSION_MAX_MS = 20 * 60_000;
 /** What Hana Home asks a code for: its own sign-in, or opening one app's wallet. */
 export const HOME_KINDS = ['identity', 'derive'] as const;
 
-const MAX_SESSION_MS = 24 * 60 * 60_000;
+/**
+ * The longest session a `session` commitment may ask for: the API's own figure for the env (apps/api/src/validate.ts
+ * `maxSessionMs`). 24 hours by default; 7 days where the env turned longer sessions on (manifest
+ * `longSessions.enabled` → this Worker's var `LONG_SESSIONS = "on"` too, D1008). The API and the contract judge the
+ * session's end themselves; this bound only keeps a code from being mailed for a session neither would open.
+ */
+export const MAX_SESSION_MS = 24 * 60 * 60_000;
+export const LONG_MAX_SESSION_MS = 7 * 24 * 60 * 60_000;
+export const maxSessionMs = (env: { LONG_SESSIONS?: string }): number => (env.LONG_SESSIONS === 'on' ? LONG_MAX_SESSION_MS : MAX_SESSION_MS);
 const SKEW_MS = 5 * 60_000;
 
 const isBytes = (v: unknown, min: number, max: number): v is number[] =>
@@ -39,13 +47,13 @@ export type Checked<T> = { ok: true; value: T } | { ok: false; message: string }
 const bad = (message: string): { ok: false; message: string } => ({ ok: false, message });
 
 /** The session nonce fields (`session` purpose, and google-match's commitment). */
-export function parseSessionCommitment(v: unknown, now: number): Checked<SessionCommitment> {
+export function parseSessionCommitment(v: unknown, now: number, maxMs: number = MAX_SESSION_MS): Checked<SessionCommitment> {
   if (!isObj(v) || !onlyKeys(v, ['scopeId', 'sessionPublicKey', 'expiresAtMs', 'keyIndex', 'maxUses', 'salt'])) return bad('commitment must be {scopeId, sessionPublicKey, expiresAtMs, keyIndex, maxUses, salt}');
   const { scopeId, sessionPublicKey, expiresAtMs, keyIndex, maxUses, salt } = v;
   if (!isScopeId(scopeId)) return bad('commitment.scopeId is malformed');
   if (!isBytes(sessionPublicKey, 32, 32)) return bad('commitment.sessionPublicKey must be 32 bytes');
   if (!isBytes(salt, 16, 64)) return bad('commitment.salt must be 16 to 64 bytes');
-  if (!isU64(expiresAtMs) || expiresAtMs <= now || expiresAtMs > now + MAX_SESSION_MS + SKEW_MS) return bad('commitment.expiresAtMs must be in the next 24 hours');
+  if (!isU64(expiresAtMs) || expiresAtMs <= now || expiresAtMs > now + maxMs + SKEW_MS) return bad(maxMs === LONG_MAX_SESSION_MS ? 'commitment.expiresAtMs must be in the next 7 days' : 'commitment.expiresAtMs must be in the next 24 hours');
   if (!Number.isInteger(keyIndex) || (keyIndex as number) < 0 || (keyIndex as number) > KEY_INDEX_LIMIT) return bad('commitment.keyIndex must be 0 to 2^31 - 1');
   if (!Number.isInteger(maxUses) || (maxUses as number) < 1 || (maxUses as number) > MAX_USES_LIMIT) return bad(`commitment.maxUses must be 1 to ${MAX_USES_LIMIT}`);
   return { ok: true, value: { scopeId, sessionPublicKey: Uint8Array.from(sessionPublicKey), expiresAtMs, keyIndex: keyIndex as number, maxUses: maxUses as number, salt: Uint8Array.from(salt) } };
@@ -104,11 +112,11 @@ export interface ParsedCommitment {
  * email identity's: for `link_new` it is the new identity N (provider `email`), for `link_account` the account's active
  * identity A, for `link_change` the identity that cancels or unlinks.
  */
-export function commitmentNonce(signer: string, purpose: unknown, commitment: unknown, now: number): Checked<ParsedCommitment> {
+export function commitmentNonce(signer: string, purpose: unknown, commitment: unknown, now: number, maxMs: number = MAX_SESSION_MS): Checked<ParsedCommitment> {
   if (typeof purpose !== 'string' || !(START_PURPOSES as readonly string[]).includes(purpose)) return bad(`purpose must be one of ${START_PURPOSES.join(', ')}`);
   const p = purpose as Purpose;
   if (p === 'session') {
-    const c = parseSessionCommitment(commitment, now);
+    const c = parseSessionCommitment(commitment, now, maxMs);
     if (!c.ok) return c;
     return { ok: true, value: { purpose: p, scopeId: c.value.scopeId, nonce: sessionNonceOf(signer, c.value), session: c.value } };
   }

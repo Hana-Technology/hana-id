@@ -290,7 +290,9 @@ test('a sponsored action: the calls’ own summary and warnings, the fee line, t
   // The check-in's selector on a contract Journear doesn't know: the same red line as unsponsored, no name.
   await injectSponsored(popup, subject({ executeNonce: 1n, calls: [{ to: UNKNOWN_CONTRACT, value: 0n, data: '0x183ff085' }] }));
   await expect(popup.locator('.danger-box p.risk-lead.summary-warning.cannot-explain')).toContainText('Journear can’t check what this does. It could take your money or tokens.');
-  await expect(headline).toHaveText(`Use the program ${short(UNKNOWN_CONTRACT)}`);
+  // D1011: the title names no address; the program is whole in its row.
+  await expect(headline).toHaveText('Use an unknown program');
+  await expect(popup.locator('dl.id-rows dt')).toHaveText(['Program']);
 
   // An unlimited approve, first time: as alarming as unsponsored, plus the fee line and the setup note.
   await injectSponsored(popup, subject({ authNonce: 0n, calls: [{ to: TOKEN, value: 0n, data: call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n) as `0x${string}` }] }));
@@ -378,7 +380,8 @@ test('D886: a message comes right after the headline, then one note about networ
       'Sign a message',
       'The message',
       'Sign in to Stamp Trail',
-      'Test app, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.',
+      // D1007 piece 1 (the Tech Lead's words, PR 300): the test app's caution in the same box; the network fact is in the fold.
+      'Read all of this. Sign only if you agree. This is a test app, but your signature counts with real money too. Don’t keep real money here.',
     ]);
     await expect(popup.getByText('test money only', { exact: false })).toHaveCount(0);
     await done(page, popup, name);
@@ -448,7 +451,7 @@ test('screens for review', async ({ page, browserName }) => {
   await expect(popup.locator('p.summary-line')).toHaveText([
     'Send 6,000 units of the unlisted token usdc.testnet to bob.testnet in 3 transfers',
     'Send 75 units of the unlisted token usdc.testnet to your account in 2 transfers',
-    'Use usdc.testnet (ping)',
+    'Use usdc.testnet',
     'Journear doesn’t know this token (usdc.testnet), so it can’t tell what these units are worth. Check the amount in E2E Partner first.',
   ]);
   await shot(popup, 'near-mixed-recipients', browserName);

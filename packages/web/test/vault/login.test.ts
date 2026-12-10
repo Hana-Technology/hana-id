@@ -1,5 +1,6 @@
 // Login, vault side (docs/batch-b-spec.md "Login", "Failure handling"; Tests → Web unit → Vault, Login (vault)).
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { SESSION_TTL_CAP_MS } from '../../src/vault/config.ts';
 import { SESSION_KEYGEN_ATTEMPTS, addressesFromCkdSecret, ckdAppId, createProofPayload, decryptCkd, newAppKey, sessionMessage, sessionNonce, toHex, verifyEd25519 } from '@hana-id/core';
 import {
   Browser,
@@ -626,10 +627,22 @@ describe('login (vault side)', () => {
       expect(exp).toBeLessThanOrEqual(START_MS + 24 * HOUR);
     });
 
-    it('caps the session at 24 h − 10 min whatever the setting says', async () => {
+    it('asks for the app’s longest length without longer sessions, 24 h − 10 min, as the API serves it', async () => {
       const t = await tab(new Browser(), { config: makeConfig({ settings: { sessionTtlMs: 23 * HOUR + 50 * 60_000 } }) });
       const { reply } = await login(t, g);
       expect((reply.result as { expiresAtMs: number }).expiresAtMs).toBe(START_MS + 24 * HOUR - 10 * 60_000);
+    });
+
+    it('D1008: asks for a longer length when the API serves one (an env with longer sessions on), up to 7 days − 10 min and never more', async () => {
+      expect(SESSION_TTL_CAP_MS).toBe(7 * 24 * HOUR - 10 * 60_000);
+      for (const sessionTtlMs of [24 * HOUR, 3 * 24 * HOUR, SESSION_TTL_CAP_MS]) {
+        const t = await tab(new Browser(), { config: makeConfig({ settings: { sessionTtlMs, idleTtlMs: sessionTtlMs } }) });
+        const { reply } = await login(t, g);
+        expect((reply.result as { expiresAtMs: number }).expiresAtMs, String(sessionTtlMs)).toBe(START_MS + sessionTtlMs);
+        // What the API was asked for is the same end.
+        const sent = t.browser.backend.calls.find((c) => c.path === '/v1/login')!.body as { expiresAtMs: number };
+        expect(sent.expiresAtMs, String(sessionTtlMs)).toBe(START_MS + sessionTtlMs);
+      }
     });
   });
 

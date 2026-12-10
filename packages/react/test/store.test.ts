@@ -17,6 +17,7 @@ function fakeClient() {
     error: null as HanaError | null,
     supportId: null as string | null,
     unconfirmedAddresses: null as UnconfirmedAddresses | null,
+    walletLoading: false as boolean | undefined,
   };
   const ready = new Promise<void>((res, rej) => {
     resolveReady = res;
@@ -43,6 +44,9 @@ function fakeClient() {
     // As HanaClient does: the same frozen object until the next event.
     get unconfirmedAddresses() {
       return state.unconfirmedAddresses;
+    },
+    get walletLoading() {
+      return state.walletLoading;
     },
     ready,
     on(event: string, cb: () => void) {
@@ -104,7 +108,7 @@ describe('createStore', () => {
   it('notifies subscribers on statusChanged, accountsChanged, sessionExpired, disconnect, persistenceChanged, supportIdChanged and the two unconfirmed-address events, until they unsubscribe', () => {
     const f = fakeClient();
     const store = createStore(f.client);
-    const events = ['accountsChanged', 'disconnect', 'loginProgress', 'persistenceChanged', 'sessionExpired', 'statusChanged', 'supportIdChanged', 'unconfirmedAddresses', 'unconfirmedAddressesEnd'];
+    const events = ['accountsChanged', 'disconnect', 'loginProgress', 'persistenceChanged', 'sessionExpired', 'statusChanged', 'supportIdChanged', 'unconfirmedAddresses', 'unconfirmedAddressesEnd', 'walletLoadingChanged'];
     expect([...f.listeners.keys()].sort()).toEqual(events);
     const cb = vi.fn();
     const unsubscribe = store.subscribe(cb);
@@ -133,6 +137,33 @@ describe('createStore', () => {
     // A new sign-in starts with no step until its first.
     f.state.status = 'logging_in';
     expect(store.getSnapshot().loginStage).toBeNull();
+  });
+
+  it('walletLoading (quiet sign-in piece 4, D1009): the client’s flag; a new snapshot only when it changes; false for a client that predates it', () => {
+    const f = fakeClient();
+    const store = createStore(f.client);
+    const cb = vi.fn();
+    store.subscribe(cb);
+    const before = store.getSnapshot();
+    expect(before.walletLoading).toBe(false);
+    f.state.status = 'logging_in';
+    f.emit('statusChanged');
+    const inWindow = store.getSnapshot();
+    expect(inWindow.walletLoading).toBe(false);
+    f.state.walletLoading = true;
+    f.emit('walletLoadingChanged', true);
+    const loading = store.getSnapshot();
+    expect(loading.walletLoading).toBe(true);
+    expect(loading.status).toBe('logging_in');
+    expect(loading).not.toBe(inWindow);
+    expect(store.getSnapshot()).toBe(loading);
+    f.state.walletLoading = false;
+    f.emit('walletLoadingChanged', false);
+    expect(store.getSnapshot().walletLoading).toBe(false);
+    expect(cb).toHaveBeenCalledTimes(3);
+    // An older @hana-id/web has no such getter.
+    f.state.walletLoading = undefined;
+    expect(store.getSnapshot().walletLoading).toBe(false);
   });
 
   it('unconfirmedAddresses: the client’s own object, beside and never inside addresses; null after the end', () => {

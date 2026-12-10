@@ -44,9 +44,16 @@ import { sql, sqlValue } from './sql.ts';
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
-/** Ranges of migration 0003's CHECKs (and apps/api/src/vault/settings.ts). */
+/**
+ * The ranges of apps/api/src/vault/settings.ts. The database's CHECK (migration 0046) allows a session length up to
+ * LONG_SESSION_TTL_MAX_MS; an env takes more than SESSION_TTL_MAX_MS only with its longer sessions on (manifest
+ * `longSessions.enabled`, D1008: `sessionTtlMaxOf`), as the API does.
+ */
 export const SESSION_TTL_MIN_MS = HOUR;
 export const SESSION_TTL_MAX_MS = 23 * HOUR + 50 * MINUTE;
+export const LONG_SESSION_TTL_MAX_MS = 7 * 24 * HOUR - 10 * MINUTE;
+/** The longest session length the env takes: 23h50m, or 167h50m (7 days less 10 minutes) with its longer sessions on. */
+export const sessionTtlMaxOf = (m: { longSessions?: { enabled: boolean } | undefined }): number => (m.longSessions?.enabled === true ? LONG_SESSION_TTL_MAX_MS : SESSION_TTL_MAX_MS);
 export const IDLE_TTL_MIN_MS = 15 * MINUTE;
 /** Largest policy file read (the validator caps the canonical JSON at 16 KiB). */
 export const POLICY_FILE_MAX_BYTES = 64 * 1024;
@@ -299,6 +306,8 @@ export interface PlanContext {
   newChangeId?: () => string;
   /** How a proposal is announced in this env, printed under it. */
   announceHint?: (changeId: string) => string;
+  /** The env's longest session length (`sessionTtlMaxOf(manifest)`); SESSION_TTL_MAX_MS (23h50m) when not given. */
+  sessionTtlMaxMs?: number;
 }
 
 const DEFAULT_ACTOR: CliActor = { id: 'cli' };
@@ -342,8 +351,9 @@ export function planSettings(row: SettingsRow, change: SettingsChange, ctx: Plan
 
   const sessionTtl = change.sessionTtlMs ?? row.session_ttl_ms;
   const idleTtl = change.idleTtlMs ?? row.idle_ttl_ms;
-  if (change.sessionTtlMs !== undefined && (sessionTtl < SESSION_TTL_MIN_MS || sessionTtl > SESSION_TTL_MAX_MS)) {
-    throw new CliError(`--session-ttl must be between ${formatDuration(SESSION_TTL_MIN_MS)} and ${formatDuration(SESSION_TTL_MAX_MS)} (got ${formatDuration(sessionTtl)})`);
+  const sessionTtlMax = ctx.sessionTtlMaxMs ?? SESSION_TTL_MAX_MS;
+  if (change.sessionTtlMs !== undefined && (sessionTtl < SESSION_TTL_MIN_MS || sessionTtl > sessionTtlMax)) {
+    throw new CliError(`--session-ttl must be between ${formatDuration(SESSION_TTL_MIN_MS)} and ${formatDuration(sessionTtlMax)} (got ${formatDuration(sessionTtl)})`);
   }
   if (idleTtl < IDLE_TTL_MIN_MS || idleTtl > sessionTtl) {
     throw new CliError(
@@ -778,6 +788,7 @@ export async function appSettings(m: Manifest, idOrKey: string, args: Args, wher
     requestId: deps.newRequestId?.(),
     newChangeId: deps.newChangeId,
     announceHint: (id) => announceHint(m, id),
+    sessionTtlMaxMs: sessionTtlMaxOf(m),
   });
   for (const w of plan.warnings) deps.log(w);
   if (plan.write) {

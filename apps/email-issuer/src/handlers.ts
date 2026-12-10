@@ -16,7 +16,7 @@ import { forgetScope, rememberScope, rememberedScope, startEarly, useEarly } fro
 import type { ChallengeRecord, TicketRecord } from './challenge.ts';
 import { type ChallengeId, decryptEmail, encryptEmail, newChallengeId, parseChallengeId } from './challenge-id.ts';
 import { ChainUnavailable } from './chain.ts';
-import { type HomePurpose, type Purpose, commitmentNonce, homeCommitmentNonce, isHomePurpose, isScopeId, parseSessionCommitment } from './commitment.ts';
+import { type HomePurpose, type Purpose, commitmentNonce, homeCommitmentNonce, isHomePurpose, isScopeId, maxSessionMs, parseSessionCommitment } from './commitment.ts';
 import { type Judgement, type Side, judge } from './decide.ts';
 import type { Deps } from './deps.ts';
 import { recordUserEmailLater } from './directory.ts';
@@ -449,7 +449,7 @@ export async function handleStart(request: Request, ctx: Ctx): Promise<Response>
   if (!gate.ok) return gate.response;
   const { app } = gate;
   if (b.purpose === 'auto_link') return fail(ctx, 400, 'bad_request', 'auto_link codes are started by google-match');
-  const c = commitmentNonce(deps.env.SIGNER_ACCOUNT, b.purpose, b.commitment, now);
+  const c = commitmentNonce(deps.env.SIGNER_ACCOUNT, b.purpose, b.commitment, now, maxSessionMs(deps.env));
   if (!c.ok) return fail(ctx, 400, 'bad_request', c.message);
   if (c.value.scopeId !== app.scopeId) return fail(ctx, 400, 'scope_mismatch', 'The commitment is for another app’s scope');
   if (isDisposableDomain(r.domain)) return fail(ctx, 400, 'email_domain_not_allowed', 'Addresses on this domain can’t be used to sign in');
@@ -1035,7 +1035,7 @@ async function checkGoogleSignIn(
   if (!g.ok) return g;
   const { app } = g;
   const now = deps.now();
-  const sc = parseSessionCommitment(b.commitment, now);
+  const sc = parseSessionCommitment(b.commitment, now, maxSessionMs(deps.env));
   if (!sc.ok) return refuse(fail(ctx, 400, 'bad_request', sc.message));
   if (sc.value.scopeId !== app.scopeId) return refuse(fail(ctx, 400, 'scope_mismatch', 'The commitment is for another app’s scope'));
 

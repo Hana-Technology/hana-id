@@ -6,7 +6,7 @@
 // and collection warnings) stays, as what the call says it does. On a listed token or a verified contract nothing
 // changes. No contract is read on chain: the decoder can't tell a contract from an address with no code.
 import { encodeFunctionData, parseAbiItem, toFunctionSelector } from 'viem';
-import { xdr } from '@stellar/stellar-base';
+import { Operation, xdr } from '@stellar/stellar-base';
 import { describe, expect, it } from 'vitest';
 import { evmTxSigningPayload, parseEvmTxRequest } from '../src/index.ts';
 import { type ApprovalSummary, type DecodedApproval, decodeApprovalRequest, knownFunctions, summarizeApproval, summaryString } from '../src/decode/index.ts';
@@ -27,6 +27,8 @@ const MAX = 2n ** 256n - 1n;
 const ONE_ETH = 10n ** 18n;
 const UNKNOWN_LINE = 'Journear can’t check what this does. It could take your money or tokens. If you’re not sure, reject it.';
 /** The same line for a function Journear recognises on a program it doesn't know (the Tech Lead's wording, 2026-12-08). */
+/** D1011: the title of a lone call to a program Journear doesn't know, when Journear can say no more of it. */
+const PLAIN_TITLE = 'App wants to use an unknown program';
 const CLAIM_LINE = 'Journear can’t check what this does. The title is only what the program says it does. It could take your money or tokens. If you’re not sure, reject it.';
 
 const evm = (to: string, data: string, value = 0n, chainId = 84532): DecodedApproval =>
@@ -363,7 +365,9 @@ describe('D978: NEAR standard methods', () => {
   it.each(NEAR_CALLS)('%s on a contract not on Journear’s list: the amber "may move tokens" line first, no card; never quieter than an unrecognised value-moving call', (method, args) => {
     const s = near('evil.testnet', method, args);
     expect(codes(s)[0]).toEqual(['warning', 'may_move_tokens']);
-    expect(text(s.warnings[0]!.text)).toBe(`This uses evil.testnet (${method}). It may move tokens or NEAR you keep with evil.testnet. Approve only if you expected this from App.`);
+    // D1011: the line doesn't name the method.
+    expect(text(s.warnings[0]!.text)).toBe('This may move tokens or NEAR you keep with evil.testnet. Approve only if you expected this from App.');
+    expect(text(s.warnings[0]!.short!)).toBe('May move tokens you keep with evil.testnet');
     expect(s.movements).toBeUndefined();
     expect(caution(s)).toBeGreaterThanOrEqual(caution(near('evil.testnet', 'transfer_all', {})));
     // With NEAR attached beyond the standard's yoctoNEAR: still no card (an unrecognised call's NEAR is a row only
@@ -375,16 +379,19 @@ describe('D978: NEAR standard methods', () => {
     const tx = (methods: readonly [string, object][]) =>
       sum(decodeApprovalRequest({ kind: 'near_tx', chain: 'near', address: NEAR_USER, context: { nearNetwork: 'testnet' }, bytes: nearTxBytes(methods.map(([m, a]) => functionCall(m, a, 30_000_000_000_000n, 1n)), { receiver: 'evil.testnet' }) }), NEAR_USER);
     const mine: [string, object][] = [['ft_transfer', { receiver_id: NEAR_USER, amount: '5' }], ['nft_transfer', { receiver_id: NEAR_USER, token_id: '7' }]];
-    const others: [string, object][] = [['collect_a', {}], ['collect_b', {}], ['collect_c', {}]];
+    // D1011: plain calls to one program are one line now, so the steps that fill the lines here are three calls
+    // Journear can't read as the standard's (each its own line: their arguments differ). All are at an unknown call's
+    // place (3), so the request's own order decides: the two sends to yourself come first, as two unknown calls would.
+    // At a refund's place (5) they would come last, and be the ones left out.
+    const others: [string, object][] = [5, 6, 7].map((amount) => ['ft_transfer', { receiver_id: 'carol.testnet', amount }]);
     const known = tx([...mine, ...others]);
-    const raw = tx([['do_ft', { receiver_id: NEAR_USER, amount: '5' }], ['do_nft', { receiver_id: NEAR_USER, token_id: '7' }], ...others]);
-    const firstTwo = (s: ApprovalSummary) => s.lines.slice(0, 2).map(text).join(' ');
-    expect(firstTwo(raw)).toContain('do_ft');
-    expect(firstTwo(known)).not.toContain('collect_');
-    const steps = (x: ApprovalSummary) => x.lines.map(text).findIndex((l) => l.startsWith('…and'));
-    expect(steps(known)).toBe(steps(raw));
+    expect(known.lines.map(text).slice(0, 2)).toEqual(['Send 5 units of the unlisted token evil.testnet to your account', 'Send the collectible 7 from evil.testnet to your account']);
+    expect(known.lines.map(text).slice(2, 4)).toEqual(['Use evil.testnet in a non-standard way', '…and 2 more steps (in the details).']);
     expect(known.warnings.find((w) => w.code === 'steps_not_listed')?.level).toBe('danger');
-    expect(known.lines.map(text).some((l) => l.includes('collect_c'))).toBe(raw.lines.map(text).some((l) => l.includes('collect_c')));
+    // Calls Journear doesn't recognise in their place: one line for the program, whatever their names, and none of the names.
+    const raw = tx([['do_ft', { receiver_id: NEAR_USER, amount: '5' }], ['do_nft', { receiver_id: NEAR_USER, token_id: '7' }], ['collect_a', {}]]);
+    expect(raw.lines.map(text)).toEqual(['Use evil.testnet, 3 times (attaching less than 0.000001 NEAR in total)']);
+    expect(JSON.stringify([raw.headline, raw.lines, raw.warnings])).not.toMatch(/do_ft|do_nft|collect_a/u);
   });
 
   it('on a listed token (wrap.testnet) a standard transfer is unchanged: no line, its card row', () => {
@@ -512,14 +519,30 @@ describe('re-review of PR 234, should-fix A (the Tech Lead’s wording, 2026-12-
       ['Soroban transfer', soroban(SOROBAN_UNKNOWN, 'transfer', transferArgs())],
       ['Soroban bounded approve', soroban(SOROBAN_UNKNOWN, 'approve', approveArgs())],
     ];
+    const plain: string[] = [];
     for (const [what, s] of cases) {
       expect(s.warnings[0]?.code, what).toBe('cannot_explain');
-      expect(text(s.warnings[0]!.text), what).toBe(CLAIM_LINE);
       expect(s.warnings[0]!.reason, what).toBeUndefined();
+      // D1011: a function Journear reads only by its name has the plain title, which claims nothing: its line is the
+      // plain one then (nothing about the title), and the summary carries the program for its row.
+      if (text(s.headline).startsWith(PLAIN_TITLE)) {
+        plain.push(what);
+        expect(text(s.warnings[0]!.text), what).toBe(UNKNOWN_LINE);
+        expect(s.programRow, what).toBe(UNKNOWN);
+      } else {
+        expect(text(s.warnings[0]!.text), what).toBe(CLAIM_LINE);
+        expect(s.programRow, what).toBeUndefined();
+      }
     }
+    expect(plain).toEqual(['deposit()']);
   });
 
   it('nothing changes for a function Journear doesn’t recognise, typed data it can’t read, a batch, or a listed or verified contract', () => {
+    // D1011: a lone call with a function Journear doesn't recognise has the plain title now; its line is as before.
+    for (const s of [sum(evm(UNKNOWN, '0xdeadbeef')), sum(evm(UNKNOWN, unrecognised(CALLS['approve(address,uint256)'] as string)))]) {
+      expect(text(s.headline)).toBe(PLAIN_TITLE);
+      expect(s.programRow).toBe(UNKNOWN);
+    }
     for (const s of [sum(evm(UNKNOWN, '0xdeadbeef')), sum(evm(UNKNOWN, unrecognised(CALLS['approve(address,uint256)'] as string))), typed(unknownTyped(UNKNOWN))]) {
       const w = claimOf(s)!;
       // Its lead (the reason, if any, is in the fold: D974) and its bullet, as before.
@@ -539,6 +562,102 @@ describe('re-review of PR 234, should-fix A (the Tech Lead’s wording, 2026-12-
     for (const s of [sum(evm(LISTED, fn('approve(address,uint256)', [SPENDER, MAX]))), sum(evm(VERIFIED_BASE, fn('approve(address,uint256)', [SPENDER, MAX]), 0n, 8453)), typed(permit(LISTED, MAX.toString())), soroban(TEST_USDC_SAC, 'approve', sorobanApprove(I128_MAX))]) {
       expect(claimOf(s)).toBeUndefined();
     }
+  });
+});
+
+// D1011 (simpler approvals, piece 2): a function's name is the program author's own word. On a program Journear
+// doesn't know it is in no title and no line; on a listed program it stays (its code is known).
+describe('D1011: no function name in a title or a line for a program Journear doesn’t know', () => {
+  const sponsored = (calls: ReturnType<typeof sponsoredCall>[]) => sum(decodeApprovalRequest(sponsoredApproval(sponsorSubject({ calls })), { sponsorChains: SPONSOR_CHAINS, nowMs: SPONSOR_NOW_MS }), SPONSOR_ME);
+  const DEPOSIT = CALLS['deposit()'] as `0x${string}`;
+  const said = (s: ApprovalSummary) => JSON.stringify([s.headline, s.lines, s.warnings]);
+
+  it('alone: "use an unknown program", with what it sends; the program is carried for its row; red, not explained', () => {
+    for (const s of [sum(evm(UNKNOWN, DEPOSIT)), sponsored([sponsoredCall(UNKNOWN, DEPOSIT)])]) {
+      expect(text(s.headline)).toBe(PLAIN_TITLE);
+      expect(s.programRow).toBe(UNKNOWN);
+      expect(said(s)).not.toContain('deposit');
+      expect(codes(s)[0]).toEqual(['danger', 'cannot_explain']);
+      expect(s.explainable).toBe(false);
+    }
+    const sending = sum(evm(UNKNOWN, DEPOSIT, ONE_ETH));
+    expect(text(sending.headline)).toBe(`${PLAIN_TITLE}, sending it 1 ETH`);
+    expect(sending.movements).toHaveLength(1);
+  });
+
+  it('in a batch: each line names its program by its address, never the function; no program is carried for a row', () => {
+    const s = sponsored([sponsoredCall(UNKNOWN, DEPOSIT), sponsoredCall(ANOTHER_PROGRAM, DEPOSIT)]);
+    const lines = s.lines.map(text);
+    expect(lines.some((l) => l.startsWith(`Use the program ${UNKNOWN}`))).toBe(true);
+    expect(lines.some((l) => l.startsWith(`Use the program ${ANOTHER_PROGRAM}`))).toBe(true);
+    expect(said(s)).not.toContain('deposit');
+    expect(said(s)).not.toContain('unknown program');
+    expect(s.programRow).toBeUndefined();
+    expect(codes(s)[0]).toEqual(['danger', 'cannot_explain']);
+  });
+
+  it('a listed program keeps its function’s name, and is named in the title', () => {
+    const s = sum(evm(LISTED, DEPOSIT));
+    expect(text(s.headline)).toBe(`App wants to use the program ${LISTED} (deposit)`);
+    expect(s.programRow).toBeUndefined();
+    expect(s.explainable).toBe(true);
+  });
+});
+
+// D1011, the Stellar follow-up (the Tech Lead's decision 3 of 2026-12-10): the same pattern for Stellar program calls.
+describe('D1011 (Stellar): no function name in a title or a line for a program Journear doesn’t know', () => {
+  const said = (s: ApprovalSummary) => JSON.stringify([s.headline, s.lines, s.warnings]);
+  const entry = (contract: string, fnName: string, subs: xdr.SorobanAuthorizedInvocation[] = []) =>
+    sum(decodeApprovalRequest({ kind: 'stellar_auth_entry', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: authPreimageBytes(invocation(contract, fnName, [addr(USER)], subs)) }), USER);
+
+  it('a lone call: "use an unknown program"; the program is carried for its row; the plain red line; not explained', () => {
+    const s = soroban(SOROBAN_UNKNOWN, 'claim_free_reward', [addr(USER)]);
+    expect(text(s.headline)).toBe(PLAIN_TITLE);
+    expect(s.programRow).toBe(SOROBAN_UNKNOWN);
+    expect(said(s)).not.toContain('claim_free_reward');
+    expect(s.warnings.map((w) => [w.level, w.code, text(w.text)])).toEqual([['danger', 'cannot_explain', UNKNOWN_LINE]]);
+    expect(s.explainable).toBe(false);
+    // A call made on another account still says so.
+    const onOther = sum(decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes([invokeOp(SOROBAN_UNKNOWN, 'claim_free_reward', [addr(USER)], [], OTHER)]) }), USER);
+    expect(text(onOther.headline)).toBe(`${PLAIN_TITLE} (on the account ${OTHER})`);
+    expect(onOther.programRow).toBe(SOROBAN_UNKNOWN);
+    // A token call there keeps its reading and the sentence about the title (D978): unchanged.
+    const t = soroban(SOROBAN_UNKNOWN, 'transfer', transferArgs());
+    expect(t.programRow).toBeUndefined();
+    expect(text(t.warnings[0]!.text)).toBe(CLAIM_LINE);
+  });
+
+  it('an authorization entry: "approve using an unknown program", the program carried for its row, the function nowhere', () => {
+    const s = entry(SOROBAN_UNKNOWN, 'claim_free_reward');
+    expect(text(s.headline)).toBe('App wants to approve using an unknown program');
+    expect(s.programRow).toBe(SOROBAN_UNKNOWN);
+    expect(said(s)).not.toContain('claim_free_reward');
+    expect(codes(s)[0]).toEqual(['danger', 'cannot_explain']);
+    expect(s.explainable).toBe(false);
+  });
+
+  it('a call approved under another: its line names the program, never the function', () => {
+    const s = entry(TEST_USDC_SAC, 'transfer_all', [invocation(SOROBAN_UNKNOWN, 'safe_refund_to_you', [addr(USER)])]);
+    expect(s.lines.map(text)).toContain(`It also approves using the program ${SOROBAN_UNKNOWN}.`);
+    expect(said(s)).not.toContain('safe_refund_to_you');
+  });
+
+  it('a program on Journear’s list keeps its function’s name, and is named in the title', () => {
+    const s = soroban(TEST_USDC_SAC, 'burn_all', [addr(USER)]);
+    expect(text(s.headline)).toBe(`App wants to use the program ${TEST_USDC_SAC} (burn_all)`);
+    expect(s.programRow).toBeUndefined();
+    const e = entry(TEST_USDC_SAC, 'burn_all');
+    expect(text(e.headline)).toBe(`App wants to approve using the program ${TEST_USDC_SAC} (burn_all)`);
+    expect(e.programRow).toBeUndefined();
+    const nested = entry(SOROBAN_UNKNOWN, 'x', [invocation(TEST_USDC_SAC, 'burn_all', [addr(USER)])]);
+    expect(nested.lines.map(text)).toContain(`It also approves using the program ${TEST_USDC_SAC} (burn_all).`);
+  });
+
+  it('several steps: each call’s line names its program by its address, without the function; no program is carried', () => {
+    const s = sum(decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes([invokeOp(SOROBAN_UNKNOWN, 'claim_free_reward', [addr(USER)]), Operation.bumpSequence({ bumpTo: '9' })]) }), USER);
+    expect(s.lines.map(text)).toContain(`Use the program ${SOROBAN_UNKNOWN}`);
+    expect(said(s)).not.toContain('claim_free_reward');
+    expect(s.programRow).toBeUndefined();
   });
 });
 

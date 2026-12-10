@@ -30,7 +30,8 @@
 // With `--d1` (the operator's wrangler login, logged in to the env's Cloudflare account; read-only):
 //   7. The env's switch as `instant-signin:status` reads it (`env_settings`) agrees with GET /v1/app.
 //   8. `wrangler d1 migrations list` for the API's D1: 0040 to 0045 are applied (0043: the early close's switch,
-//      D990; 0044: the record of revoked shares, D996; 0045: sign-in step 4's switch, D995).
+//      D990; 0044: the record of revoked shares, D996, retired by 0047, D1014; 0045: sign-in step 4's
+//      switch, D995).
 // Without `--d1` those two are not read (this check has no D1 access of its own), and it says so.
 //
 // It prints only public values: URLs, account ids, statuses, error codes and counts. Never the key list's keys, a
@@ -54,9 +55,10 @@ export const V5_STATE_VERSION = 5;
 /** A path no wallet can have: the contract's path form, a scope id the registry never issues (`#` and `-` included). */
 export const CANARY_PATH = 'journear-check-canary#google#instant-signin-check#0';
 /**
- * The migrations that must be applied (apps/api/migrations). 0044 (D996) is here because the saved copy's promise
- * depends on it: without the record of revoked shares, a browser that comes back after its share's row is pruned is
- * never told its device was signed out. 0045 (D995) is sign-in step 4's staff switch.
+ * The migrations that must be applied (apps/api/migrations): 0040 to 0045, one after another. 0044 (D996, the record
+ * of revoked shares) was here for the saved copy, which quiet sign-in removed (D1009); its trigger is dropped and its table
+ * emptied by 0047 (D1014), and it stays in the list only because 0045 comes after it (a database with 0045 has it anyway).
+ * 0045 (D995) is sign-in step 4's staff switch.
  */
 export const REQUIRED_MIGRATIONS = ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql', '0043_early_close_switch.sql', '0044_revoked_shares.sql', '0045_late_match_switch.sql'] as const;
 /** What the smoke pages register their test apps with (apps/smoke/README.md): the default parent origin. */

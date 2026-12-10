@@ -160,6 +160,14 @@ export interface Env {
    * either way (they only turn labels off).
    */
   PARTNER_LABELS?: string;
+  /**
+   * D1008 (manifest `longSessions.enabled`, scripts/gen-wrangler.ts): `"on"` lets this API open and serve sessions of
+   * up to 7 days (validate.ts `maxSessionMs`) and lets an app's session length be up to 7 days less 10 minutes
+   * (vault/settings.ts `sessionTtlMaxMs`). Anything else (absent in every env until the contract there is layout v6,
+   * docs/operations.md "Longer sessions") keeps 24 hours and 23 h 50 min. The tombstone of a dead share is 7 days
+   * either way (vault/cron.ts), so the switch is safe to turn on, and off again, at any time.
+   */
+  LONG_SESSIONS?: string;
   NETWORK?: string;
   REFUSED_ORIGINS?: string;
   /** The logo origin (manifest `files.origin`), from batch C11; unset without the dashboard blocks. */

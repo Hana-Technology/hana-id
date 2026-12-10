@@ -23,6 +23,8 @@ import { GUARD_DELAY_MS, KEYBOARD_DWELL_MS } from '../../src/auth/approve-guard.
 import { GuardHint } from '../../src/auth/guard-hint.ts';
 import {
   ADOPT_TIMEOUT_MS,
+  WAIT_HOLD_MS,
+  WAIT_TEXT,
   AUTO_APPROVE_PAUSED_TEXT,
   AUTO_APPROVE_REASON_TEXT,
   KEEP_OPEN_MS,
@@ -48,8 +50,9 @@ import {
 import {
   MESSAGE_LABEL,
   NEAR_DELEGATE_NOTES,
-  NO_NETWORK_NOTE,
-  NO_NETWORK_TEST_APP_NOTE,
+  MESSAGE_AGREE_DEMO_NOTE,
+  MESSAGE_AGREE_NOTE,
+  MESSAGE_AGREE_TEST_APP_NOTE,
   RAW_NO_NETWORK_NOTE,
   RAW_NO_NETWORK_TEST_APP_NOTE,
   TYPED_DATA_NO_CHAIN,
@@ -60,9 +63,13 @@ import { formatEndTime, lingeringSignaturesNote } from '../../src/auth/render-co
 import { policyJson } from '../../../core/test/policy-fixtures.ts';
 import { PASSPHRASE, POOL, USER, authPreimageBytes, invocation, paymentOp, sorobanData, sourceAuth, txBytes } from '../../../core/test/stellar-fixtures.ts';
 import { Address, Operation, xdr } from '@stellar/stellar-base';
-import { decodeApprovalRequest, shortId } from '@hana-id/core/decode';
+import { decodeApprovalRequest, shortId, summaryString } from '@hana-id/core/decode';
 import { sodaxHubWalletOf } from '@hana-id/core/mainnet-demo';
 import { ENV, EVIL, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
+import { plainAboveFold } from './plain-words.ts';
+
+/** A live app's note under a message Journear reads (D1007 piece 1), for the tests' app name. */
+const AGREE_LIVE = summaryString(MESSAGE_AGREE_NOTE, 'Partner App');
 import { OTHER, SODAX_ASSET_MANAGER_BASE, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxStellarSwapCalls, sodaxSwapDeposit } from '../vault/chains.ts';
 
 const EVM = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
@@ -430,7 +437,8 @@ describe('/approve', () => {
     expect(document.querySelector('p.account')).toBeNull();
     const facts = document.querySelector('.request > dl.account-facts:first-child');
     expect(facts?.querySelector('dt')?.textContent).toBe('Your account');
-    expect(facts?.querySelector('dd')?.textContent).toBe(`${shortId(EVM)} ${EVM} (Ethereum-style)`);
+    // D1007 piece 1: no "(Ethereum-style)" where the Network row under it names the network.
+    expect(facts?.querySelector('dd')?.textContent).toBe(`${shortId(EVM)} ${EVM}`);
     expect(facts?.querySelector('dd code.short-id')?.getAttribute('aria-hidden')).toBe('true');
     expect(facts?.querySelector('dd .sr-only')?.textContent).toBe(` ${EVM}`);
     expect(line?.textContent).toBe(`Support ID HANA-2750-G5HM ${SUPPORT_ID_HINT}`);
@@ -831,7 +839,7 @@ describe('/approve', () => {
     arm();
     click(primary());
     expect(page.state).toBe('waiting');
-    expect(pageText()).toContain('You can go back to Partner App.');
+    expect(pageText()).toContain('Go back to Partner App.');
     vi.advanceTimersByTime(KEEP_OPEN_MS - 1000);
     const next = stellarRequest({ position: 1, queued: 1 });
     send(next);
@@ -891,8 +899,8 @@ describe('/approve', () => {
     expect(pageText()).not.toContain('pay‮evil');
   });
 
-  it('says a message or raw signature counts on every network; transactions and typed data name theirs', () => {
-    const shown = (r: Req, note = NO_NETWORK_NOTE) => {
+  it('says a message or raw signature counts on every network (a message Journear reads: in the fold, D1007 piece 1); transactions and typed data name theirs', () => {
+    const shown = (r: Req, note = RAW_NO_NETWORK_NOTE) => {
       send(r);
       return pageText().includes(note);
     };
@@ -930,6 +938,8 @@ describe('/approve', () => {
         ...over,
       });
     const blue = () => [...document.querySelectorAll('.request .jp-alert-info')].map((n) => n.textContent);
+    /** The request's own words above the fold (plain-words.ts). */
+    const aboveFold = () => plainAboveFold(document.querySelector('.request') as Element);
     /** The main view's blocks, in order: the headline, the message's label and box, and every box. */
     const order = () =>
       [...document.querySelectorAll('.request > h2.summary-headline, .request > p.message-label, .request > pre.message, .request > .jp-alert, .request > .risk-box')].map((n) =>
@@ -941,21 +951,40 @@ describe('/approve', () => {
         send(r);
         expect(order()).toEqual(['headline', 'label', 'message', 'note']);
         expect(document.querySelector('.request > p.message-label')?.textContent).toBe(MESSAGE_LABEL);
-        expect(blue()).toEqual([NO_NETWORK_NOTE]);
+        // D1007 piece 1 (decision 7): what signing means, in view; the network fact word for word in the fold.
+        expect(blue()).toEqual([AGREE_LIVE]);
+        expect(aboveFold()).not.toContain('every network');
+        expect(document.querySelector('details.request-details p.no-network-detail')?.textContent).toBe(RAW_NO_NETWORK_NOTE);
       }
-      expect(NO_NETWORK_NOTE).toBe('Your signature counts on every network, real-money ones included. Sign only if you agree with what the message says.');
+      // The Tech Lead's words (PR 300, 2026-12-10); the last sentence from the security review: not tied to this app.
+      expect(AGREE_LIVE).toBe('Read all of this. Sign only if you agree. It counts everywhere, not only in Partner App.');
+      expect(document.querySelector('.request .message-agree strong.app-name')?.textContent).toBe('Partner App');
+      expect(RAW_NO_NETWORK_NOTE).toBe('Your signature counts on every network, real-money ones included.');
     });
 
-    it('a test app: one note, after the message, that says both (never "works only with test money")', () => {
+    it('a live app’s note names the app as the window does: "this app" when no name is shown, a long name whole', () => {
+      // A name shaped like a wallet address isn't shown (D967, D970).
+      send(message({ appName: `0x${'9f1e'.repeat(10)}` }));
+      expect(blue()).toEqual(['Read all of this. Sign only if you agree. It counts everywhere, not only in this app.']);
+      const long = 'A Very Long Partner Application Name That Goes On And On';
+      send(message({ appName: long }));
+      expect(blue()).toEqual([`Read all of this. Sign only if you agree. It counts everywhere, not only in ${long}.`]);
+      // The name is text in the window's own element for it (bold, its direction isolated by the page's CSS).
+      expect(document.querySelector('.request .message-agree strong.app-name')?.textContent).toBe(long);
+    });
+
+    it('a test app: one note after the message, with the test app’s caution in view; the network fact in the fold (never "works only with test money")', () => {
       for (const r of [message({ testApp: true }), stellarMessage({ testApp: true })]) {
         send(r);
         expect(order()).toEqual(['headline', 'label', 'message', 'test-app']);
-        expect(blue()).toEqual([NO_NETWORK_TEST_APP_NOTE]);
+        expect(blue()).toEqual([MESSAGE_AGREE_TEST_APP_NOTE]);
+        expect(aboveFold()).not.toContain('every network');
+        expect(document.querySelector('details.request-details p.no-network-detail')?.textContent).toBe(RAW_NO_NETWORK_NOTE);
         expect(pageText()).not.toContain(TEST_APP_NOTE);
       }
-      expect(NO_NETWORK_TEST_APP_NOTE).toBe(
-        'Test app, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.',
-      );
+      // The Tech Lead's words (PR 300, 2026-12-10): the caution in view, in the same box.
+      expect(MESSAGE_AGREE_TEST_APP_NOTE).toBe('Read all of this. Sign only if you agree. This is a test app, but your signature counts with real money too. Don’t keep real money here.');
+      expect(MESSAGE_AGREE_DEMO_NOTE).toBe('Read all of this. Sign only if you agree. This is a test app, but your signature counts with real money too. Keep only small amounts here.');
     });
 
     it('raw signing: the red line first (D809), then the note; a test app’s in one note', () => {
@@ -1032,7 +1061,8 @@ describe('/approve', () => {
 
     it('the real-money demo on: the live app’s note about networks, unchanged; the demo’s note in the fold (test-app badge, 2026-12-08)', () => {
       send(message({ testApp: true, mainnetDemo: true }));
-      expect(blue()).toEqual([NO_NETWORK_NOTE]);
+      expect(blue()).toEqual([MESSAGE_AGREE_DEMO_NOTE]);
+      expect(document.querySelector('details.request-details p.no-network-detail')?.textContent).toBe(RAW_NO_NETWORK_NOTE);
       expect(document.querySelector('details p.test-app-details')?.textContent).toBe(TEST_APP_DEMO_DETAILS);
     });
   });
@@ -1222,7 +1252,8 @@ describe('/approve', () => {
     };
     /** A live app's network notes in a test app's words (D886): what a test app's window has said since then. */
     const TEST_WORDS = new Map([
-      [NO_NETWORK_NOTE, NO_NETWORK_TEST_APP_NOTE],
+      // D1007 piece 1: a message's note says what signing means; a test app's keeps its caution in the same box.
+      [AGREE_LIVE, MESSAGE_AGREE_TEST_APP_NOTE],
       [RAW_NO_NETWORK_NOTE, RAW_NO_NETWORK_TEST_APP_NOTE],
       [UNREADABLE_NO_NETWORK_NOTE, UNREADABLE_NO_NETWORK_TEST_APP_NOTE],
     ]);
@@ -1232,6 +1263,11 @@ describe('/approve', () => {
       const text = b.slice(at + 2);
       return `${b.slice(0, at)}: ${TEST_WORDS.get(text) ?? text}`;
     };
+    /**
+     * With the demo on a test app's window has the live app's notes, but a message's (D1007 piece 1): the live note no
+     * longer says "real-money ones included" in view, so the demo's says the signature isn't limited to test money.
+     */
+    const asDemoApp = (b: string) => (b === `blue: ${AGREE_LIVE}` ? `blue: ${MESSAGE_AGREE_DEMO_NOTE}` : b);
     /**
      * A live app's relayed NEAR call has an amber line that it names no network; a test app's never had it (D726,
      * D729: the vault checks its key, nonce and expiry on the test network), the old note was its caution in view.
@@ -1426,7 +1462,7 @@ describe('/approve', () => {
           expect(redAmber(), at).toEqual(renderer);
           // The old window's blue boxes: the renderer's, and the old test-app note.
           const old = oldNoteInView(demo, oldKind);
-          const oldBlue = [...(demo ? live.blue : live.blue.map(asTestApp)), ...(old === null ? [] : [`blue: ${old}`])];
+          const oldBlue = [...(demo ? live.blue.map(asDemoApp) : live.blue.map(asTestApp)), ...(old === null ? [] : [`blue: ${old}`])];
           const now = blueBoxes();
           for (const b of oldBlue) {
             const text = b.slice('blue: '.length);
@@ -1441,7 +1477,7 @@ describe('/approve', () => {
           const added = now.filter((b) => !oldBlue.includes(b));
           expect(added, at).toEqual(demo && kind === 'not_only_test' ? [`blue: ${TEST_APP_DEMO_NOT_ONLY_TEST_NOTE}`] : []);
           // A request not limited to test money says so in view.
-          if (kind !== 'plain' && kind !== 'unreadable') expect(viewText(), at).toMatch(/real-money ones included|isn’t limited to test money|Don’t keep real money|keep only small amounts/u);
+          if (kind !== 'plain' && kind !== 'unreadable') expect(viewText(), at).toMatch(/real-money ones included|isn’t limited to test money|Don’t keep real money|keep only small amounts|counts with real money too/u);
           // "Test money only" only in a note about a relayed NEAR call that was in view before (D729's advice with it).
           if (kind !== 'near_delegate') expect(viewText(), at).not.toContain('test money only');
           // The badge and the fold line, as the rule says.
@@ -1862,7 +1898,7 @@ describe('/approve after an answer (D471)', () => {
     expect(mark()?.namespaceURI).toBe('http://www.w3.org/2000/svg');
     expect(mark()?.getAttribute('aria-hidden')).toBe('true');
     const text = pageText();
-    expect(text).toContain('You can go back to Partner App.');
+    expect(text).toContain('Go back to Partner App.');
     expect(text).toContain('If it needs another approval, it’ll appear here.');
     expect(text).toContain('Closing in 15 s');
     expect(text).not.toContain('Done');
@@ -1878,7 +1914,7 @@ describe('/approve after an answer (D471)', () => {
     expect(mark()).toBeNull();
     const text = pageText();
     expect(text).toContain('Nothing was sent or approved.');
-    expect(text).not.toContain('You can go back to');
+    expect(text).not.toContain('Go back to');
     expect(text).not.toContain('If it needs another approval');
     expect(countdown()).toBe('Closing in 15 s');
     expect(closeNow()?.textContent).toBe('Close now');
@@ -1935,7 +1971,7 @@ describe('/approve after an answer (D471)', () => {
     arm();
     click(primary());
     expect(results()[0]).toMatchObject({ approved: true, digest: approvalDigest(digestInput(r)) });
-    expect(pageText()).toContain('You can go back to this app.');
+    expect(pageText()).toContain('Go back to this app.');
     expect(pageText()).not.toContain('back to Unnamed app');
     expect(document.body.innerHTML).not.toContain('9f1e');
   });
@@ -1956,7 +1992,7 @@ describe('/approve after an answer (D471)', () => {
     const name = '<img src=x onerror="alert(1)"><b>App</b>';
     send(evmRequest({ appName: name }));
     accept();
-    expect(pageText()).toContain(`You can go back to ${name}.`);
+    expect(pageText()).toContain(`Go back to ${name}.`);
     expect(document.querySelector('.answered img')).toBeNull();
     expect(document.querySelector('.answered b')).toBeNull();
     expect(document.querySelector('.answered strong')?.textContent).toBe(name);
@@ -2534,6 +2570,154 @@ describe('/approve opened by the partner page in the click (D99)', () => {
     win = new FakeWindow('/approve', `?from=partner&v=${FRAME}`);
     page = startApprovePage({ win, env: ENV, isGesture: () => true });
     expect(page.state).toBe('error');
+  });
+
+  describe('hana:approve-wait: a sign-in is still loading the wallet (quiet sign-in piece 2, D1009)', () => {
+    const wait = (state: string, origin = ENV.vaultOrigin, source: unknown = vaultFrame) => send({ v: 1, t: 'hana:approve-wait', state }, origin, source);
+    const acks = () => results().filter((m) => m.t === 'hana:approve-waiting');
+
+    it('loading: says “Almost ready…” with no button and no request data, tells the vault, and holds the adopt timeout', () => {
+      wait('loading');
+      expect(page.state).toBe('signin-wait');
+      expect(pageText()).toBe(WAIT_TEXT.loading);
+      expect(document.querySelectorAll('button, a, input')).toHaveLength(0);
+      expect(document.querySelector('[role="status"]')?.getAttribute('aria-busy')).toBe('true');
+      expect(acks()).toEqual([{ v: 1, t: 'hana:approve-waiting' }]);
+      expect(vaultFrame.postMessage.mock.calls.at(-1)![1]).toBe(ENV.vaultOrigin);
+      // Long past the adopt timeout and the loading words' delay: still open, still the wait.
+      vi.advanceTimersByTime(ADOPT_TIMEOUT_MS * 10);
+      expect(win.closed).toBe(false);
+      expect(pageText()).toBe(WAIT_TEXT.loading);
+      expect(results().some((m) => m.t === 'hana:approve-bye')).toBe(false);
+    });
+
+    it('slow: says “Taking a bit longer…”, still nothing to press', () => {
+      wait('loading');
+      wait('slow');
+      expect(pageText()).toBe(WAIT_TEXT.slow);
+      expect(document.querySelectorAll('button, a, input')).toHaveLength(0);
+      expect(win.closed).toBe(false);
+    });
+
+    it('done: the adopt timeout runs from that moment; with no request it says bye and closes', () => {
+      wait('loading');
+      vi.advanceTimersByTime(60_000);
+      wait('done');
+      vi.advanceTimersByTime(ADOPT_TIMEOUT_MS - 1);
+      expect(win.closed).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(results().at(-1)).toEqual({ v: 1, t: 'hana:approve-bye' });
+      expect(win.closed).toBe(true);
+    });
+
+    it('done without a wait before it changes nothing (the adopt timeout is the one from the start)', () => {
+      vi.advanceTimersByTime(ADOPT_TIMEOUT_MS - 10);
+      wait('done');
+      vi.advanceTimersByTime(10);
+      expect(win.closed).toBe(true);
+    });
+
+    it('the guard’s delay starts when the request is drawn, not when the window opened or began to wait', () => {
+      wait('loading');
+      // The person moves the mouse and waits well over the guard's delay on the wait screen.
+      vi.advanceTimersByTime(GUARD_DELAY_MS * 20);
+      win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
+      wait('done');
+      send(evmRequest(), ENV.vaultOrigin, vaultFrame);
+      expect(page.state).toBe('request');
+      expect(primary()?.disabled).toBe(true);
+      // A move and a click at once, and at any time short of the delay since the request was drawn: nothing.
+      win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
+      click(primary());
+      vi.advanceTimersByTime(GUARD_DELAY_MS - 1);
+      win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
+      expect(primary()?.disabled).toBe(true);
+      click(primary());
+      expect(results().filter((m) => m.t === 'hana:approve-result')).toEqual([]);
+      // The delay since the draw has passed, then a move, then a click: approved.
+      vi.advanceTimersByTime(1);
+      win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
+      expect(primary()?.disabled).toBe(false);
+      click(primary());
+      expect(results().filter((m) => m.t === 'hana:approve-result')).toMatchObject([{ approved: true }]);
+    });
+
+    it('a request that arrives during the wait is drawn as usual, under the same guard', () => {
+      wait('loading');
+      send(evmRequest(), ENV.vaultOrigin, vaultFrame);
+      expect(page.state).toBe('request');
+      expect(pageText()).not.toContain(WAIT_TEXT.loading);
+      expect(primary()?.disabled).toBe(true);
+      // The held timeout is gone with the wait: the request stays on show.
+      vi.advanceTimersByTime(WAIT_HOLD_MS + ADOPT_TIMEOUT_MS);
+      expect(win.closed).toBe(false);
+    });
+
+    it('never over a request, and never after one: the wait message is ignored once anything was drawn', () => {
+      send(evmRequest(), ENV.vaultOrigin, vaultFrame);
+      const shown = pageText();
+      wait('loading');
+      wait('slow');
+      expect(page.state).toBe('request');
+      expect(pageText()).toBe(shown);
+      expect(acks()).toEqual([]);
+      arm();
+      click(primary());
+      expect(page.state).toBe('waiting');
+      wait('loading');
+      expect(page.state).toBe('waiting');
+      expect(pageText()).not.toContain(WAIT_TEXT.loading);
+      expect(acks()).toEqual([]);
+    });
+
+    it('only from the adopted vault: the partner page, another frame and another origin are ignored', () => {
+      wait('loading', ENV.vaultOrigin, partner);
+      wait('loading', ENV.vaultOrigin, remoteWindow());
+      wait('loading', EVIL, vaultFrame);
+      expect(page.state).toBe('connecting');
+      expect(acks()).toEqual([]);
+      vi.advanceTimersByTime(ADOPT_TIMEOUT_MS);
+      expect(win.closed).toBe(true);
+    });
+
+    it('a malformed wait (an unknown state, extra fields such as request data) is ignored', () => {
+      wait('failed');
+      send({ v: 1, t: 'hana:approve-wait', state: 'loading', bytes: new Uint8Array(4), appName: 'x' }, ENV.vaultOrigin, vaultFrame);
+      send({ v: 1, t: 'hana:approve-wait' }, ENV.vaultOrigin, vaultFrame);
+      expect(page.state).toBe('connecting');
+      expect(acks()).toEqual([]);
+    });
+
+    it('hana:approve-close during the wait (the sign-in failed) closes the window without a word', () => {
+      wait('loading');
+      const before = results().length;
+      send({ v: 1, t: 'hana:approve-close' }, ENV.vaultOrigin, vaultFrame);
+      expect(win.closed).toBe(true);
+      expect(results()).toHaveLength(before);
+    });
+
+    it(`a vault that goes away without a word: the window closes itself after ${WAIT_HOLD_MS} ms at the latest`, () => {
+      wait('loading');
+      vi.advanceTimersByTime(WAIT_HOLD_MS - 1);
+      expect(win.closed).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(win.closed).toBe(true);
+    });
+
+    it('closing the window during the wait answers nothing (there is nothing to answer)', () => {
+      wait('loading');
+      const before = results().length;
+      win.dispatch('pagehide');
+      expect(results()).toHaveLength(before);
+    });
+  });
+});
+
+describe('/approve opened by the vault: hana:approve-wait is not for it (quiet sign-in piece 2, D1009)', () => {
+  it('a window the vault’s own button opened ignores the wait message', () => {
+    send({ v: 1, t: 'hana:approve-wait', state: 'loading' });
+    expect(page.state).toBe('connecting');
+    expect(results()).toEqual([]);
   });
 });
 

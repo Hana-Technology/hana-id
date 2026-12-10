@@ -21,6 +21,11 @@ email* (most reviewers use it: Google sign-in is limited to the Google client's 
 - **Sign in with Google** (`hana.login({ method: 'google' })` in the click handler, so the popup skips its chooser once
   email is on), with the login's progress, *Cancel sign-in*, *Sign
   out* and *Sign out other devices* (`revokeOtherDevices`, which works within 5 minutes of a fresh login);
+  both sign-in buttons stay enabled while a sign-in runs (quiet sign-in piece 1, D1009): a second click on the same
+  one joins the running sign-in (its window comes to the front; once the window has closed, Journear's card says
+  "Almost ready…"), and the other one asks for another method, which replaces it; while the wallet loads
+  (`hana.walletLoading`, quiet sign-in piece 4) both show a loading mark and are marked busy for assistive
+  technology, with the same words;
 - a **status line**: signed in or out, when the session ends and the app's persistence (`session`: survives reloads
   and new tabs; `none`, or the browser's storage fallback);
 - the **Stellar and EVM addresses**, each with *Copy* and a testnet explorer link (StellarExpert testnet, Base

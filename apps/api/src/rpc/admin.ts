@@ -111,6 +111,7 @@ import { createKey, revokeKey, rotateKey } from '../changes/keys.ts';
 import { ackNotice, cancelChange, expediteChange, pendingNotices } from '../changes/lifecycle.ts';
 import { addOrigins, frameOnlyOrigins, removeOrigins } from '../changes/origins.ts';
 import { proposeSetting, setLogo, setMainnetDemo, turnOff, updateSettings } from '../changes/settings.ts';
+import { sessionTtlMaxMs } from '../vault/settings.ts';
 import { deleteApp, setSuspensionBit, suspendOrg } from '../changes/suspension.ts';
 import { governanceSnapshot } from '../governance-status.ts';
 import { systemStatus } from '../system-status.ts';
@@ -169,7 +170,7 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
   }
 
   getApp(c: unknown) {
-    return runRpc(this.env, 'admin.getApp', getAppInput, c, { actors: HANA_OR_SYSTEM }, async ({ input, db, w }) => ({ app: await getApp(db, input.appId, input.orgId, w.now, this.env.FILES_ORIGIN, { mainnetDemo: mainnetDemoEnv(this.env) }) }));
+    return runRpc(this.env, 'admin.getApp', getAppInput, c, { actors: HANA_OR_SYSTEM }, async ({ input, db, w }) => ({ app: await getApp(db, input.appId, input.orgId, w.now, this.env.FILES_ORIGIN, { mainnetDemo: mainnetDemoEnv(this.env), sessionTtlMaxMs: sessionTtlMaxMs(this.env) }) }));
   }
 
   listChanges(c: unknown) {

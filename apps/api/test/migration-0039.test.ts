@@ -40,9 +40,9 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // 0040 (D982), 0041 (its alerts piece) and 0042 (the spike rule's record age) follow it; the API's deploy requires the
-  // last one's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 7);
+  // 0040 (D982), 0041 (its alerts piece), 0042 (the spike rule's record age) and later ones follow it; the API's
+  // deploy requires the last one's name (package.json `deploy`).
+  expect(at).toBe(migrations.length - 9);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();
   await db.batch(

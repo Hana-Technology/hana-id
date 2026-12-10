@@ -103,7 +103,7 @@ const forgedActiveKey: Playbook = {
   impact: [
     "While the key was active, anyone holding its private key could open sessions for any user's path (and derive their keys), and post OIDC-owner tokens and client proofs for any scope.",
     'Paused: logins and derivation stop for every app until the unpause. Revocation, cancels, governance and views still work.',
-    "Sessions the forged key opened derive again after an unpause, for up to 24 h (`MAX_SESSION_MS`) with any `max_uses`, unless the session floor is raised first. Keys already derived through them can't be taken back: those users' keys are exposed and must be moved (see user-key-leaked).",
+    "Sessions the forged key opened derive again after an unpause, for up to 7 days once the contract is layout v6 (24 h before it; `MAX_SESSION_MS`) with any `max_uses`, unless the session floor is raised first. Keys already derived through them can't be taken back: those users' keys are exposed and must be moved (see user-key-leaked).",
   ],
   steps: [
     {

@@ -6,7 +6,7 @@ import testFixture from '../../../contracts/hana-signer/src/test_fixture.json';
 import vectors from '../../../packages/email/vectors/email-v1.json';
 import { emailSub, normalizeEmail } from '@hana-id/email';
 import { fromHex, sha256, toHex, utf8 } from '../src/bytes.ts';
-import { commitmentNonce } from '../src/commitment.ts';
+import { LONG_MAX_SESSION_MS, MAX_SESSION_MS, commitmentNonce, maxSessionMs, parseSessionCommitment } from '../src/commitment.ts';
 import { importKeys } from '../src/keys.ts';
 import {
   autoLinkPreimage,
@@ -96,6 +96,30 @@ describe('layouts against the contract fixtures', () => {
     expect(commitmentNonce(signer, 'session', { ...base, maxUses: 501 }, now).ok).toBe(false);
     expect(commitmentNonce(signer, 'link_new', { scopeId: 's1', rootIk: 'AB'.repeat(32), epoch: 0, salt: [...salt] }, now).ok).toBe(false);
     expect(commitmentNonce(signer, 'link_change', { scopeId: 's1', action: 'merge', rootIk: '00'.repeat(32), memberIk: '00'.repeat(32), epoch: 0, salt: [...salt] }, now).ok).toBe(false);
+  });
+
+  it('D1008: a session commitment may end 24 hours ahead (and the 5 minutes for clocks), or 7 days where the env turned longer sessions on', () => {
+    const now = 1800000000000;
+    const SKEW = 5 * 60_000;
+    const base = { scopeId: 's1', sessionPublicKey: [...sessionPk], keyIndex: 0, maxUses: 3, salt: [...salt] };
+    const at = (ahead: number, maxMs?: number) => parseSessionCommitment({ ...base, expiresAtMs: now + ahead }, now, maxMs);
+    expect([MAX_SESSION_MS, LONG_MAX_SESSION_MS]).toEqual([24 * 3_600_000, 7 * 24 * 3_600_000]);
+    // The switch: only the generated value turns it on.
+    for (const off of [{}, { LONG_SESSIONS: '' }, { LONG_SESSIONS: 'off' }, { LONG_SESSIONS: 'true' }, { LONG_SESSIONS: 'ON' }]) expect(maxSessionMs(off), JSON.stringify(off)).toBe(MAX_SESSION_MS);
+    expect(maxSessionMs({ LONG_SESSIONS: 'on' })).toBe(LONG_MAX_SESSION_MS);
+    // Off (no figure given, and the default figure): to the millisecond.
+    for (const maxMs of [undefined, MAX_SESSION_MS]) {
+      for (const ahead of [1, 3_600_000, MAX_SESSION_MS, MAX_SESSION_MS + SKEW]) expect(at(ahead, maxMs).ok, String(ahead)).toBe(true);
+      for (const ahead of [0, -1, MAX_SESSION_MS + SKEW + 1, 2 * MAX_SESSION_MS, LONG_MAX_SESSION_MS]) expect(at(ahead, maxMs), String(ahead)).toEqual({ ok: false, message: 'commitment.expiresAtMs must be in the next 24 hours' });
+    }
+    // On.
+    for (const ahead of [1, MAX_SESSION_MS + SKEW + 1, 3 * MAX_SESSION_MS, LONG_MAX_SESSION_MS, LONG_MAX_SESSION_MS + SKEW]) expect(at(ahead, LONG_MAX_SESSION_MS).ok, String(ahead)).toBe(true);
+    for (const ahead of [0, LONG_MAX_SESSION_MS + SKEW + 1, 8 * MAX_SESSION_MS]) expect(at(ahead, LONG_MAX_SESSION_MS), String(ahead)).toEqual({ ok: false, message: 'commitment.expiresAtMs must be in the next 7 days' });
+    // `start`'s parser takes the figure for the session purpose; the nonce commits to the same end either way.
+    const week = { ...base, expiresAtMs: now + 6 * MAX_SESSION_MS };
+    expect(commitmentNonce(signer, 'session', week, now).ok).toBe(false);
+    const on = commitmentNonce(signer, 'session', week, now, LONG_MAX_SESSION_MS);
+    expect(on.ok && on.value.session?.expiresAtMs).toBe(week.expiresAtMs);
   });
 });
 

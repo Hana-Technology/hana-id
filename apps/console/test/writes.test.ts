@@ -5,6 +5,7 @@
 // settings (a fresh sign-in); the logo routes behind the session, the membership and the owner role.
 import { env, exports } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LONG_SESSION_TTL_MAX_MS, SESSION_TTL_MAX_MS, sessionLengthError } from '../src/actions.ts';
 import { ROUTE_TABLE } from '../src/writes.ts';
 import { type Member, actionOf, breathe, createAction, getAs, member, postAs, stepUp } from './c10.ts';
 import { installChain, oidc, setChain, setScope, uninstallChain } from './chain.ts';
@@ -242,6 +243,14 @@ describe('name, suspend and resume, settings', () => {
     await stepUp(google, m, a.id);
     expect((await actionOf(m, a.id)).body).toMatchObject({ status: 'ok' });
     expect((await appRow(app.id))!.session_ttl_ms).toBe(2 * 3600_000);
+  });
+
+  it('app.settings, D1008: the refusal of a session length names the env’s limit (23 h 50 min, or 7 days less 10 minutes where the API says so)', () => {
+    expect([SESSION_TTL_MAX_MS, LONG_SESSION_TTL_MAX_MS]).toEqual([85_800_000, 604_200_000]);
+    expect(sessionLengthError(SESSION_TTL_MAX_MS)).toBe('The session length must be between 1 h and 23 h 50 min');
+    // A longer limit in days and hours (the Tech Lead, 2026-12-10), never as a count of hours.
+    expect(sessionLengthError(LONG_SESSION_TTL_MAX_MS)).toBe('The session length must be between 1 hour and 6 days 23 hours');
+    expect(sessionLengthError(48 * 3600_000)).toBe('The session length must be between 1 hour and 2 days');
   });
 
   it('app.settings: email sharing (D411) through a fresh sign-in, recorded in app_changes; an unknown value refused before it', async () => {

@@ -24,7 +24,7 @@ import { ZERO_COST } from '../../../core/test/plain-words.ts';
 import { dom } from '../../src/auth/dom.ts';
 import { policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
 import { policyJson } from '../../../core/test/policy-fixtures.ts';
-import { ACCOUNT_CONTROL_BANNER, COUNTERPARTY_GROUPS, DETAILS_LABELS, NEAR_ACCOUNT_CONTROL_BANNER, NEAR_DELEGATE_HEADING, NEAR_DELEGATE_NONE, NEAR_DELEGATE_NONE_TOKENS, UNREADABLE_NO_NETWORK_NOTE, NEAR_DELEGATE_NOTES, NEAR_SENT_FOR_YOU, NEAR_OWN_CONTRACT_TOTAL, NO_NETWORK_NOTE, RAW_NO_NETWORK_NOTE, TYPED_DATA_NO_CHAIN, fullId, overflowNote, markOverflowing, nearMessageWarning, renderApproval, watchOverflowing } from '../../src/auth/render-approval.ts';
+import { ACCOUNT_CONTROL_BANNER, COUNTERPARTY_GROUPS, DETAILS_LABELS, NEAR_ACCOUNT_CONTROL_BANNER, NEAR_DELEGATE_HEADING, NEAR_DELEGATE_NONE, NEAR_DELEGATE_NONE_TOKENS, UNREADABLE_NO_NETWORK_NOTE, NEAR_DELEGATE_NOTES, NEAR_SENT_FOR_YOU, NEAR_OWN_CONTRACT_TOTAL, MESSAGE_AGREE_DEMO_NOTE, MESSAGE_AGREE_NOTE, MESSAGE_AGREE_TEST_APP_NOTE, RAW_NO_NETWORK_NOTE, TYPED_DATA_NO_CHAIN, fullId, overflowNote, markOverflowing, nearMessageWarning, renderApproval, watchOverflowing } from '../../src/auth/render-approval.ts';
 import { PASSPHRASE, USER, addSignerOp, paymentOp, txBytes } from '../../../core/test/stellar-fixtures.ts';
 import { idProblems, jargonWatch, shownText } from './plain-words.ts';
 import { shortId, summaryString } from '@hana-id/core/decode';
@@ -127,7 +127,8 @@ describe('the summary first, the details folded', () => {
     const cases: [string, DecodedApproval, string, string][] = [
       ['unknown call', evm({ to: TOKEN, value: '0x0', data: '0xdeadbeef' }), 'cannot-explain', 'jp-alert-danger'],
       ['NEAR unreadable arguments', nearTx([{ type: 'functionCall', methodName: 'm', args: Uint8Array.of(0xff), gas: 1n, deposit: 0n }]), 'cannot-explain', 'jp-alert-danger'],
-      ['NEAR steps left out that move value', nearTx(['a', 'b', 'c', 'd', 'e'].map((m): NearAction => ({ type: 'functionCall', methodName: m, args: utf8('{}'), gas: 1n, deposit: 0n }))), 'steps-not-listed', 'jp-alert-danger'],
+      // D1011: plain calls to one program are one line, so the steps left out here are token sends to five accounts.
+      ['NEAR steps left out that move value', nearTx(['a', 'b', 'c', 'd', 'e'].map((m): NearAction => ({ type: 'functionCall', methodName: 'ft_transfer', args: utf8(`{"receiver_id":"${m}.testnet","amount":"1"}`), gas: 1n, deposit: 1n }))), 'steps-not-listed', 'jp-alert-danger'],
       ['Stellar neutral steps left out', decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes([Operation.bumpSequence({ bumpTo: '9' }), Operation.manageData({ name: 'a', value: 'b' }), Operation.manageData({ name: 'a', value: null }), Operation.setOptions({ homeDomain: 'x.example' }), Operation.inflation({})]) }), 'steps-not-listed', 'jp-alert-warning'],
       ['a message that isn’t text', decodeApprovalRequest({ kind: 'personal_sign', chain: 'evm', address: EVM, context: {}, bytes: Uint8Array.of(0xff, 0xfe) }), 'cannot-explain', 'jp-alert-warning'],
     ];
@@ -211,7 +212,7 @@ describe('warnings are never folded', () => {
     expect(folded(leaving ?? null)).toBe(false);
     const network = [...el.querySelectorAll('dl.account-facts dt')].find((x) => x.textContent === 'Network');
     expect(network?.nextElementSibling?.textContent).toBe('NEAR test network (checked by Journear)');
-    expect(el.querySelector('h2.summary-headline')?.textContent).toBe('Use your account (m)');
+    expect(el.querySelector('h2.summary-headline')?.textContent).toBe('Use your account');
   });
 
   it('NEP-413: the recipient, its warnings and the message outside; the nonce folded', () => {
@@ -232,7 +233,9 @@ describe('warnings are never folded', () => {
     const el = render(decodeApprovalRequest({ kind: 'personal_sign', chain: 'evm', address: EVM, context: {}, bytes: utf8('Hello there') }));
     expect(el.querySelector('pre.message')?.textContent).toBe('Hello there');
     expect(folded(el.querySelector('pre.message'))).toBe(false);
-    expect(el.textContent).toContain(NO_NETWORK_NOTE);
+    expect(el.textContent).toContain(summaryString(MESSAGE_AGREE_NOTE, 'Partner App'));
+    // D1007 piece 1: the network fact in the fold, word for word.
+    expect(details(el)?.textContent).toContain(RAW_NO_NETWORK_NOTE);
     expect(details(el)?.textContent).toContain('0x48656c6c6f207468657265');
   });
 });
@@ -242,7 +245,7 @@ describe('hostile values stay text', () => {
     const name = '<img src=x onerror=alert(1)>';
     const el = render(evm({ to: TOKEN, value: '0x0', data: '0xdeadbeef' }), name);
     expect(el.querySelector('img')).toBeNull();
-    expect(shownText(el.querySelector('h2.summary-headline'))).toBe(`Use the program ${shortId(TOKEN)}`);
+    expect(shownText(el.querySelector('h2.summary-headline'))).toBe('Use an unknown program');
     // The red line names no app (its ending is "If you’re not sure, reject it."); an amber one does, as text.
     expect(el.querySelector('p.cannot-explain')?.textContent).toContain('If you’re not sure, reject it.');
     const amber = render(decodeApprovalRequest({ kind: 'personal_sign', chain: 'evm', address: EVM, context: {}, bytes: new Uint8Array([0, 0xff]) }), name);
@@ -585,7 +588,7 @@ describe('D859: addresses and keys in sentences: short there, whole once in thei
 
 describe('the renderer’s own fixed texts claim no zero cost (review of PR 80)', () => {
   it('every fixed note, row and banner passes the zero-cost scan', () => {
-    const fixed = [NEAR_DELEGATE_NONE, NEAR_DELEGATE_NONE_TOKENS, UNREADABLE_NO_NETWORK_NOTE, NEAR_OWN_CONTRACT_TOTAL, NEAR_SENT_FOR_YOU, NEAR_DELEGATE_HEADING, summaryString(NEAR_DELEGATE_NOTES.relayer, 'Partner App'), NEAR_DELEGATE_NOTES.network('testnet'), NEAR_DELEGATE_NOTES.network('mainnet'), NO_NETWORK_NOTE, TYPED_DATA_NO_CHAIN, ACCOUNT_CONTROL_BANNER, NEAR_ACCOUNT_CONTROL_BANNER, TEST_APP_NOTE, TEST_APP_DEMO_NOTE, MAINNET_DEMO_BANNER, MAINNET_DEMO_WHY, OUT_OF_POLICY_TEXT.join('Partner App'), overflowNote(10)];
+    const fixed = [NEAR_DELEGATE_NONE, NEAR_DELEGATE_NONE_TOKENS, UNREADABLE_NO_NETWORK_NOTE, NEAR_OWN_CONTRACT_TOTAL, NEAR_SENT_FOR_YOU, NEAR_DELEGATE_HEADING, summaryString(NEAR_DELEGATE_NOTES.relayer, 'Partner App'), NEAR_DELEGATE_NOTES.network('testnet'), NEAR_DELEGATE_NOTES.network('mainnet'), summaryString(MESSAGE_AGREE_NOTE, 'Partner App'), MESSAGE_AGREE_TEST_APP_NOTE, MESSAGE_AGREE_DEMO_NOTE, RAW_NO_NETWORK_NOTE, TYPED_DATA_NO_CHAIN, ACCOUNT_CONTROL_BANNER, NEAR_ACCOUNT_CONTROL_BANNER, TEST_APP_NOTE, TEST_APP_DEMO_NOTE, MAINNET_DEMO_BANNER, MAINNET_DEMO_WHY, OUT_OF_POLICY_TEXT.join('Partner App'), overflowNote(10)];
     for (const t of fixed) expect(ZERO_COST.test(t), t).toBe(false);
     // The test-app note claims no more than holds: it doesn't promise nothing is approved on a real network.
     // D974: the shorter wording; it still says test money only and not to keep real money there.

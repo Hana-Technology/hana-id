@@ -63,6 +63,7 @@ import {
   platformKeyIdInput,
   platformKeyLabel,
 } from '@hana-id/console-core';
+import { durationWords } from '@hana-id/console-core/duration-words';
 import { abilityFor, fourEyesProblem } from './platform-keys.ts';
 import { buildConfirmation } from './confirmations.ts';
 import { issuesAsZod3, z } from '@hana-id/env/zod';
@@ -93,6 +94,15 @@ export const MAX_ACTION_BODY = 48 * 1024;
 /** Batch B's session ranges (apps/api/src/vault/settings.ts), checked before the sign-in; the API checks them again. */
 export const SESSION_TTL_MIN_MS = 60 * 60_000;
 export const SESSION_TTL_MAX_MS = 23 * 60 * 60_000 + 50 * 60_000;
+/** The longest length where the env's longer sessions are on (D1008); the API says which applies (`settings.sessionTtlMaxMs`). */
+export const LONG_SESSION_TTL_MAX_MS = 7 * 24 * 60 * 60_000 - 10 * 60_000;
+/**
+ * The refusal of a session length out of range, naming the env's limit: 23 h 50 min as it always read; a longer limit
+ * in days and hours, its two largest units ("6 days 23 hours"), as the page's own row says it (the Tech Lead,
+ * 2026-12-10, D1008).
+ */
+export const sessionLengthError = (maxMs: number): string =>
+  maxMs === SESSION_TTL_MAX_MS ? 'The session length must be between 1 h and 23 h 50 min' : `The session length must be between 1 hour and ${durationWords(maxMs)}`;
 export const IDLE_TTL_MIN_MS = 15 * 60_000;
 
 /** What an action does to the hot DB through ConsoleRpc, or only to CONSOLE_DB. */
@@ -372,7 +382,10 @@ async function build(env: Env, c: OrgCaller, ctx: RpcCtx, kind: StepUpKind, raw:
       if (changes.loginMethods === 'google,email' && !env.ISSUER) no('bad_request', 'Email login isn’t offered in this environment');
       const ttl = (changes.sessionTtlMs as number | undefined) ?? app.settings.sessionTtlMs;
       const idle = (changes.idleTtlMs as number | undefined) ?? app.settings.idleTtlMs;
-      if (ttl < SESSION_TTL_MIN_MS || ttl > SESSION_TTL_MAX_MS) no('bad_request', 'The session length must be between 1 h and 23 h 50 min');
+      // D1008: the env's limit as the API gives it (an API before that build: 23 h 50 min), checked when the length
+      // changes (as the API does: a stored length over the limit doesn't block the app's other settings).
+      const ttlMax = app.settings.sessionTtlMaxMs ?? SESSION_TTL_MAX_MS;
+      if (ttl !== app.settings.sessionTtlMs && (ttl < SESSION_TTL_MIN_MS || ttl > ttlMax)) no('bad_request', sessionLengthError(ttlMax));
       if (idle < IDLE_TTL_MIN_MS || idle > ttl) no('bad_request', 'The idle timeout must be at least 15 min and at most the session length');
       const fields = { app_id: app.id, settings_version: app.settingsVersion, changes };
       return generic(fields, { appId: app.id, appName: app.name, from: app.settings, changes, settingsVersion: app.settingsVersion });

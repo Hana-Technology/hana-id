@@ -28,6 +28,7 @@ import { type LoginToken, verifyLoginToken } from './login-token.ts';
 import { relay } from './relayer-pool.ts';
 import { identityKey, linkAccountNonce, linkChangeNonce, linkNewNonce } from './session-crypto.ts';
 import { MAX_BODY, isToken } from './validate.ts';
+import { BLANK_SHARE } from './vault/shares.ts';
 import { getConfig } from './views.ts';
 
 export const LINK_ENDPOINT = '/v1/link';
@@ -194,13 +195,13 @@ export async function revokeAccountShares(env: Env, scopeId: string, root: { pro
     const hashes = await Promise.all(Array.from({ length: SHARE_KEY_INDEXES }, (_, k) => sha256(new TextEncoder().encode(`${scopeId}#${root.provider}#${root.sub}#${k}`))));
     const marks = hashes.map((_, i) => `?${i + 3}`).join(', ');
     const res = await env.DB.prepare(
-      `UPDATE vault_shares SET revoked_at = ?1
+      `UPDATE vault_shares SET revoked_at = ?1, ${BLANK_SHARE}
         WHERE revoked_at IS NULL AND app_id IN (SELECT id FROM apps WHERE scope_id = ?2) AND path_hash IN (${marks})
         RETURNING 1 AS ended`,
     )
       .bind(now, scopeId, ...hashes)
       .all();
-    // The shares ended are the statement's own rows (`meta.changes` also counts the records the trigger wrote, D996).
+    // The shares ended are the statement's own rows (RETURNING, never `meta.changes`: vault/shares.ts `markRevoked`).
     log({ event: 'link_shares_revoked', requestId: ctx.requestId, appId: ctx.appId, endpoint: ctx.endpoint, removed: res.results.length });
     return true;
   } catch {

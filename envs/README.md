@@ -174,6 +174,12 @@ in `local*` envs), and optionally `dailySendBudget` (default 1000), `access` (`{
 client proofs) and `sendgridWebhookPublicKey`. A change needs `email-issuer gen` and a redeploy; a key change is also an
 owner proposal on chain and a watchdog pin change.
 
+`longSessions` (optional, testnet only; D1008): `{ "enabled": true }` lets the env's API and email issuer accept a
+sign-in that lasts up to 7 days (24 hours without it) and an app's session length of up to 7 days less 10 minutes
+(23 h 50 min without it); both get the var `LONG_SESSIONS = "on"`. Absent or `false`: off. A manifest on any other
+network with it on is refused. It changes no app by itself, and it must not go on before the env's contract is at
+layout v6: `docs/operations.md` "Longer sessions (up to 7 days): the switch and the order" has the order.
+
 `rpcFallback` (optional): a second NEAR JSON-RPC endpoint, `https` only and not `rpc` itself, ideally from another
 provider. The vault and the export window read from it (session re-syncs, the login's registry check, transaction
 polling) only when `rpc` errors or doesn't answer within 8 s; each read's answer comes from one endpoint. It is built

@@ -352,6 +352,31 @@ describe('HTTP surface', () => {
     expect((await h.call(ISSUER_HEALTH_PATH, {})).status).toBe(405);
   });
 
+  it('D1008: a code for a session of more than 24 hours is mailed only where the env turned longer sessions on', async () => {
+    const DAY = 24 * 3_600_000;
+    const body = (h: Awaited<ReturnType<typeof harness>>, app: Awaited<ReturnType<typeof seedApp>>, email: string, ahead: number) => {
+      const c = sessionCommitment(app.scope, h.clock.now).json;
+      return { pk: app.pk, email, purpose: 'session', commitment: { ...c, expiresAtMs: h.clock.now + ahead } };
+    };
+    // Off (the default): refused before anything is mailed.
+    const off = await harness();
+    const offApp = await seedApp(off);
+    for (const ahead of [DAY + 6 * 60_000, 3 * DAY, 7 * DAY - 60_000]) {
+      const r = await off.call('/v1/email/start', body(off, offApp, 'long-off@example.com', ahead));
+      expect({ status: r.status, ...((await r.json()) as { code: string; error: string }) }, String(ahead)).toMatchObject({ status: 400, code: 'bad_request', error: 'commitment.expiresAtMs must be in the next 24 hours' });
+    }
+    expect(off.sender.sent).toHaveLength(0);
+    // On: taken up to 7 days, refused past them.
+    const on = await harness();
+    on.deps.env = { ...on.deps.env, LONG_SESSIONS: 'on' };
+    const onApp = await seedApp(on);
+    const over = await on.call('/v1/email/start', body(on, onApp, 'long-on@example.com', 7 * DAY + 6 * 60_000));
+    expect({ status: over.status, ...((await over.json()) as { code: string; error: string }) }).toMatchObject({ status: 400, code: 'bad_request', error: 'commitment.expiresAtMs must be in the next 7 days' });
+    expect(on.sender.sent).toHaveLength(0);
+    expect((await on.call('/v1/email/start', body(on, onApp, 'long-on@example.com', 7 * DAY - 60_000))).status).toBe(202);
+    expect(on.sender.sent).toHaveLength(1);
+  });
+
   it('a misconfigured signer answers 503 and mints nothing', async () => {
     const { WorkerSecretSigner, SignerUnavailable } = await import('../src/signer.ts');
     await expect(WorkerSecretSigner.create(env.TEST_STANDBY_KEY, env.EMAIL_ACTIVE_KID)).rejects.toBeInstanceOf(SignerUnavailable);

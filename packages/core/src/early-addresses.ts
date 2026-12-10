@@ -18,6 +18,16 @@ export const isEarlyChain = (v: unknown): v is EarlyChain => v === 'stellar' || 
  */
 export const UNCONFIRMED_SDK_MIN = '0.6.0';
 
+/**
+ * Quiet sign-in (D1009, decision 7): the first SDK version that both joins a running sign-in on a repeat `login()`
+ * (piece 1) and makes a signing call wait for the wallet (piece 2). For a page whose hello names this version or a
+ * later one the vault's card shows nothing while the wallet loads; any other page (an older SDK, a pre-release, a
+ * hello with no version) keeps the one-line "Loading your wallet…" card. The packages' own version moves to it in the
+ * release commit only, so a build with only some of the pieces never names it. Nothing but the card depends on it: no
+ * check, key or approval.
+ */
+export const QUIET_SIGNIN_SDK_MIN = '0.7.0';
+
 /** The ellipsis between a shortened address's two ends: one character. */
 export const SHORT_ADDRESS_GAP = '…';
 

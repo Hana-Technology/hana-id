@@ -615,9 +615,9 @@ describe('POST /v1/vault/unlock', () => {
     expect(res.status).toBe(403);
   });
 
-  // D992 (PR 277's review): the vault's "was this device signed out?" question is a signed revoke with a counter no
-  // share can be at (packages/web vault.ts `SIGNED_OUT_ASK_COUNTER`). It relies on exactly these answers, and on the
-  // request changing nothing: a revoke time is named before an expiry, and a pruned or unknown share is neither.
+  // A signed revoke with a counter no share can be at (D992's "was this device signed out?" question, which a current
+  // vault no longer asks, D1009) changes nothing and names the share's state: a revoke time is named before an expiry,
+  // and a pruned or unknown share is neither.
   it('a signed revoke with a counter the share can never be at changes nothing and names the share’s state', async () => {
     const ASK = Number.MAX_SAFE_INTEGER;
     const { app, near } = await vaultSetup();
@@ -658,20 +658,15 @@ describe('POST /v1/vault/unlock', () => {
     const other = await createShare(app, near);
     const res = await act(app, { spk: other.spk, shareId: revoked.shareId }, 'revoke', ASK);
     expect(res.status).toBe(401);
-    // D996: revoked, then pruned. The record of the revoke outlives the row, so the answer is still exactly
-    // `410 share_revoked`, and still only to the share's own key (anyone else is told what an unknown share is told).
-    // The vault needs no change for it. test/revoked-shares.test.ts has every path and refusal.
-    const records = async () => (await env.DB.prepare('SELECT COUNT(*) AS n FROM revoked_shares WHERE app_id = ?1').bind(app.id).first<{ n: number }>())!.n;
+    // D1014: revoked, then pruned. With D996's record of revoked shares retired (migration 0047), a pruned share is
+    // unknown whatever happened to it: `404 unknown_share`, to its own key and to anyone else's.
+    // test/pruned-shares.test.ts has every action, the 7-day rows and the race.
     const signedOut = await createShare(app, near);
     expect((await act(app, signedOut, 'revoke', 1)).status).toBe(200);
-    const kept = await records();
+    expect(await answer(signedOut)).toEqual([410, 'share_revoked']);
     for (const share of [both, revoked, signedOut]) await env.DB.prepare('DELETE FROM vault_shares WHERE share_id = ?1').bind(Uint8Array.from(share.shareId)).run();
-    expect(await answer(signedOut)).toEqual([410, 'share_revoked']);
-    expect(await answer(signedOut)).toEqual([410, 'share_revoked']);
+    for (const share of [both, revoked, signedOut]) expect(await answer(share)).toEqual([404, 'unknown_share']);
     expect(await answer({ spk: other.spk, shareId: signedOut.shareId })).toEqual([404, 'unknown_share']);
-    // (`both` and `revoked` were revoked by the test writing the column, as any revoke does: recorded too.)
-    for (const share of [both, revoked]) expect(await answer(share)).toEqual([410, 'share_revoked']);
-    expect(await records()).toBe(kept);
     expect(await storedShare(signedOut.shareId)).toBeNull();
   });
 
@@ -1195,8 +1190,11 @@ describe('vault logging', () => {
     const unlockBody = await actionBody(share, app.id, 'unlock', 1);
     await call('/v1/vault/unlock', { headers: vaultHeaders(app), body: unlockBody });
     await act(app, share, 'unlock', 1);
-    await act(app, share, 'revoke', 2);
+    // Read before the revoke: a revoked share's row holds no wrapped key any more (D1008).
     const enc = (await storedShare(share.shareId))!.share_enc;
+    expect(enc.length).toBeGreaterThan(0);
+    await act(app, share, 'revoke', 2);
+    expect((await storedShare(share.shareId))!.share_enc).toEqual([]);
     const text = lines.join('\n');
     expect(lines.length).toBeGreaterThan(0);
     const forms = (b: number[]) => [JSON.stringify(b).slice(1, -1), hex(Uint8Array.from(b)), btoa(String.fromCharCode(...b))];

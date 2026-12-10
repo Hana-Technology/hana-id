@@ -106,6 +106,16 @@ export const KEEP_OPEN_MS = 15_000;
 export const ADOPT_TIMEOUT_MS = 8_000;
 /** A partner-opened popup stays blank this long before it says it is loading, so an instant close barely shows. */
 export const LOADING_DELAY_MS = 600;
+/**
+ * Quiet sign-in (D1009): what a window opened while the wallet loads says until the request can be drawn (approved by
+ * the Tech Lead on 2026-12-10). No button, nothing of a request.
+ */
+export const WAIT_TEXT = Object.freeze({ loading: 'Almost ready…', slow: 'Taking a bit longer…' });
+/**
+ * The longest a window holds its adopt timeout for a loading sign-in: a little over a sign-in's own limit
+ * (LOGIN_PENDING_MS, 5 minutes), so a vault that went away without a word still leaves no window behind.
+ */
+export const WAIT_HOLD_MS = 330_000;
 
 export type ApproveOpenerMode = { mode: 'vault' } | { mode: 'partner'; vaultFrame: string };
 
@@ -205,7 +215,8 @@ export const TEST_APP_DEMO_DETAILS = `Test app with ${BRAND.company}’s real-mo
 /**
  * The note for a test app's typed data that names no network (D886): the plain note's "works only with test money"
  * would be untrue next to the amber line saying the signature may work on any network. (A message or raw signing says
- * it in the window's own network note: `NO_NETWORK_TEST_APP_NOTE`.)
+ * it in the window's own network note, since D1007 piece 1 in the fold for a message it reads: render-approval.ts
+ * `noNetworkFold`.)
  */
 // D974's second pass: it began "This app is a test version, but…".
 export const TEST_APP_NOT_ONLY_TEST_NOTE = 'Test app, but this signature isn’t limited to test money. Don’t keep real money in this account.';
@@ -233,6 +244,11 @@ export const OUT_OF_POLICY_TEXT = ['Auto-approve for ', ' didn’t cover this on
  * (D971; the Tech Lead's wording of 2026-12-07). Shown only on the vault's word (`autoApprovePaused`).
  */
 export const AUTO_APPROVE_PAUSED_TEXT = 'Auto-approve is paused. Approving this turns it back on.';
+/**
+ * The line after an answer that went ahead, around the app's name (D471; D1007 piece 1 for a request): an approved
+ * request sends the person back to the app ("Go back to {App}.", the Tech Lead's wording on PR 300); an allowed consent only says they can go back.
+ */
+export const ANSWERED_BACK = Object.freeze({ request: ['Go back to ', '.'] as const, consent: ['You can go back to ', '.'] as const });
 /** The second line of the screen for a request this window can't read (D853), around the app's name: what to do. */
 export const UNREADABLE_NEXT = ['Close this window and try again in ', '.'] as const;
 
@@ -268,8 +284,10 @@ export interface TestAppMarks {
  * only where nothing about this request rests on them: the first goes to the fold word for word, the second as
  * `TEST_APP_DEMO_DETAILS`. Every note about this request stays in view, word for word: typed data naming no network
  * keeps `TEST_APP_NOT_ONLY_TEST_NOTE` (with the demo on, `TEST_APP_DEMO_NOT_ONLY_TEST_NOTE`, where before the badge
- * the demo's paragraph said nothing about the signature); a relayed NEAR call keeps the note it had (D729); a message or
- * raw signing keeps its own network note (render-approval.ts, unchanged); a request for a demo mainnet (`demoRequest`)
+ * the demo's paragraph said nothing about the signature); a relayed NEAR call keeps the note it had (D729); a message Journear
+ * reads has its own note (render-approval.ts `MESSAGE_AGREE_*`, D1007 piece 1: a test app's carries the caution in
+ * view, and the network fact is in the fold, `noNetworkFold`); a message it can't read and raw signing keep their own
+ * network notes in view (render-approval.ts, unchanged); a request for a demo mainnet (`demoRequest`)
  * keeps the red banner. The badge's name says "test money only" only for a request limited to test money, the demo off.
  */
 export function testAppMarks(r: { readonly testApp: boolean; readonly demoOn: boolean; readonly demoRequest: boolean; readonly kind: TestAppRequestKind }): TestAppMarks {
@@ -327,7 +345,7 @@ type Current =
   | { readonly kind: 'request'; readonly msg: WindowMessage<'hana:approve-request'>; readonly input: ApprovalDigestInput; readonly decodable: boolean }
   | { readonly kind: 'consent'; readonly msg: WindowMessage<'hana:consent-request'>; readonly valid: boolean };
 
-export type ApprovePageState = 'connecting' | 'request' | 'consent' | 'waiting' | 'closed' | 'error';
+export type ApprovePageState = 'connecting' | 'signin-wait' | 'request' | 'consent' | 'waiting' | 'closed' | 'error';
 
 export interface ApprovePage {
   readonly state: ApprovePageState;
@@ -355,6 +373,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   let loadingTimer: ReturnType<typeof setTimeout> | undefined;
   let primary: HTMLButtonElement | null = null;
   let stopped = false;
+  /** A request or consent screen was drawn in this window: from then on hana:approve-wait is ignored. */
+  let shownAny = false;
   /**
    * The EVM transaction preview of the request on show (D976 phase 2): only with the build's switch on
    * (`env.evmPreview`); otherwise always null and nothing of it runs.
@@ -442,8 +462,12 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   function onMessage(event: Event): void {
     const e = event as MessageEvent;
     if (stopped || !fromVault(e)) return;
-    const msg = parseWindowMessage(e.data, ['hana:approve-request', 'hana:consent-request', 'hana:approve-close', 'hana:email-revoked']);
+    const msg = parseWindowMessage(e.data, ['hana:approve-request', 'hana:consent-request', 'hana:approve-close', 'hana:approve-wait', 'hana:email-revoked']);
     if (!msg) return;
+    if (msg.t === 'hana:approve-wait') {
+      onWait(msg.state);
+      return;
+    }
     if (msg.t === 'hana:email-revoked') {
       onEmailRevoked(msg.ok);
       return;
@@ -456,11 +480,34 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     }
     clearIdle();
     clearTimeout(loadingTimer);
+    shownAny = true;
     // D967 (extended 2026-12-04): the app's own name as the window shows it everywhere, `''` if it isn't shown (a wallet
     // address's shape): "Unnamed app" in the header and the headline, "this app" in a sentence (D970). Only what is
     // shown changes, the request and its answer don't.
     if (msg.t === 'hana:approve-request') showRequest({ ...msg, appName: shownAppName(msg.appName) });
     else showConsent({ ...msg, appName: shownAppName(msg.appName) });
+  }
+
+  /**
+   * Quiet sign-in (D1009): the vault (and only it: onMessage checked) says the sign-in this window was opened under is
+   * still loading the wallet. Taken only by a window the partner page opened, and only before it has drawn any request:
+   * never over a request, never after one. `loading` and `slow` hold the adopt timeout (for WAIT_HOLD_MS at most), say
+   * so, and tell the vault the wait is on show; `done` starts the adopt timeout again, so a request that never comes
+   * still closes the window. The wait has no button and nothing of a request, and it never touches the guard: Approve's
+   * delay counts from the request being drawn (showRequest → guard.rendered()).
+   */
+  function onWait(to: 'loading' | 'slow' | 'done'): void {
+    if (opened?.mode !== 'partner' || shownAny || (state !== 'connecting' && state !== 'signin-wait')) return;
+    if (to === 'done') {
+      if (state === 'signin-wait') idleClose(ADOPT_TIMEOUT_MS);
+      return;
+    }
+    clearIdle();
+    clearTimeout(loadingTimer);
+    state = 'signin-wait';
+    d.show(d.h('section', { class: 'panel', attrs: { 'aria-busy': 'true', role: 'status' } }, d.h('h1', {}, WAIT_TEXT[to])));
+    idleTimer = setTimeout(byeAndClose, WAIT_HOLD_MS);
+    post({ t: 'hana:approve-waiting' });
   }
 
   /** Closing the popup with something on screen answers it: Reject (the vault also maps a closed popup to 4001). */
@@ -972,8 +1019,11 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   function answeredView(c: Current, accepted: boolean, countdown: HTMLElement): HTMLElement {
     const consent = c.kind === 'consent';
     const heading = accepted ? (consent ? 'Allowed' : 'Approved') : consent ? 'Not allowed' : 'Rejected';
+    // D1007 piece 1: an approved request tells the person to go back (it was "You can go back to {App}.", which left
+    // some people waiting in this window); a consent keeps its line.
+    const back = consent ? ANSWERED_BACK.consent : ANSWERED_BACK.request;
     const lines = accepted
-      ? [d.h('p', {}, 'You can go back to ', appWords(d, c.msg.appName, APP_IN_LINE), '.'), d.h('p', { class: 'muted' }, 'If it needs another approval, it’ll appear here.')]
+      ? [d.h('p', {}, back[0], appWords(d, c.msg.appName, APP_IN_LINE), back[1]), d.h('p', { class: 'muted' }, 'If it needs another approval, it’ll appear here.')]
       : [d.h('p', {}, consent ? 'Automatic approvals weren’t turned on.' : 'Nothing was sent or approved.')];
     const closeNow = d.h('button', { class: 'secondary jp-btn jp-btn-secondary', attrs: { type: 'button', id: 'approve-close' } }, 'Close now');
     const shownAt = now();

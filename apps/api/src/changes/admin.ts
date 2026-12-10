@@ -12,6 +12,7 @@ import { requireOwnersInOrg } from './chain.ts';
 import type { HotDb } from './db.ts';
 import { checkOriginRules, normaliseAll, requireChangeConfig, staffWaits } from './origins.ts';
 import { appName } from './settings.ts';
+import { sessionTtlMaxMs } from '../vault/settings.ts';
 import { type Q, q, raw } from './sql.ts';
 import { APP_CHANGE_COLUMNS, type AppChangeRow, type SecurityEventRow, appChangeView, scopeView, securityEventView } from './views.ts';
 
@@ -132,7 +133,7 @@ export async function createApp(
     );
   }
   await runWrite(db, w, stmts);
-  return { app: await getApp(db, appId, i.orgId, w.now, env.FILES_ORIGIN), publishableKey, createdScope: createScope };
+  return { app: await getApp(db, appId, i.orgId, w.now, env.FILES_ORIGIN, { sessionTtlMaxMs: sessionTtlMaxMs(env) }), publishableKey, createdScope: createScope };
 }
 
 /**

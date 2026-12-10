@@ -71,6 +71,9 @@ const { demo, known } = useMainnetDemo();                     // Journear's sand
 - `useHana().loginStage` (0.6.0) is the running sign-in's last step (`loginProgress`), else null: `wallet_found` (a
   returning wallet was recognised) or `wallet_new` (a first sign-in) come after `chain`, for wording the wait ("Loading
   your wallet…" / "Creating your wallet…"). Information only: the sign-in can still fail, and no step carries an address.
+- `useHana().walletLoading` (0.6.0) is `hana.walletLoading`: true while the wallet loads (the sign-in window has
+  done its part, the sign-in has not ended). One render per change. `useHana().walletReady()` is
+  `hana.walletReady()`: the addresses once there is a wallet; it opens nothing.
 - `useHana().client` is the underlying `HanaClient`, for what the hooks don't wrap (events, auto-approve,
   `revokeOtherDevices`, NEAR, and 0.5.0's gas sponsorship for EVM actions: `client.evm.sponsorship()` and
   `client.evm.sendSponsored()`, not live yet).

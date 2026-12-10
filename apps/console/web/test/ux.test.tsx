@@ -17,7 +17,7 @@ import { App } from '../src/App.tsx';
 import { explain } from '../src/messages.ts';
 import { entryLabel } from '@hana-id/console-core/audit-words';
 import { actionLabel, detail, detailFields, detailValue, who } from '../src/pages/Audit.tsx';
-import { duration, when } from '../src/lib.tsx';
+import { duration, sessionSpan, when } from '../src/lib.tsx';
 import { logoProblem } from '../src/pages/app/Branding.tsx';
 import { clientSnippet } from '../src/pages/app/Overview.tsx';
 import { clockOffset, nextEffectAt, useReloadAtNextEffect } from '../src/pages/Apps.tsx';
@@ -306,6 +306,70 @@ describe('no control that can’t work: one line says why', () => {
     fireEvent.click(within(bar).getByRole('button', { name: 'Review and confirm with Google' }));
     await waitFor(() => expect(window.location.pathname).toBe('/actions/act_ssssssssssss'));
     expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', idleTtlMs: 120 * 60_000 }, returnTo: { page: 'sessions', appId: 'app_1' } });
+  });
+
+  it('D1008: where the API says the env takes sessions of up to 7 days less 10 minutes, the row names that limit in days and hours, takes 167.83 hours as exactly it, says a day or more in days beside the field, and flags more', async () => {
+    const WEEK = 7 * 24 * H - 10 * 60_000;
+    signedIn({ settings: { ...APP.settings, sessionTtlMaxMs: WEEK } });
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_ssssssssssss', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    at('/orgs/org_a/apps/app_1/sessions');
+    const length = (await screen.findByLabelText(/^Session length/u)) as HTMLInputElement;
+    // The limit in days and hours, never as a number of hours (the Tech Lead, 2026-12-10).
+    expect(screen.getByText('How long a user stays signed in. 1 hour to 6 days 23 hours.')).toBeTruthy();
+    expect(screen.queryByText(/167\.83 hours/u)).toBeNull();
+    expect(length.max).toBe('167.83');
+    // The field is in hours: under a day the unit is the word alone; a day or more is also said in days and hours.
+    const unit = (): string => length.parentElement!.querySelector('.unit')!.textContent!;
+    expect(unit()).toBe('hours');
+    // Over 23 h 50 min is fine here; over the env's limit is flagged with the limit's own number.
+    fireEvent.change(length, { target: { value: '48' } });
+    fireEvent.blur(length);
+    expect(length.getAttribute('aria-invalid')).toBeNull();
+    expect(unit()).toBe('hours (2 days)');
+    fireEvent.change(length, { target: { value: '100' } });
+    expect(unit()).toBe('hours (4 days 4 hours)');
+    fireEvent.change(length, { target: { value: '23' } });
+    expect(unit()).toBe('hours');
+    fireEvent.change(length, { target: { value: '168' } });
+    expect(length.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('Enter 1 to 167 hours (6 days 23 hours).')).toBeTruthy();
+    expect(unit()).toBe('hours');
+    fireEvent.change(length, { target: { value: '167.83' } });
+    expect(length.getAttribute('aria-invalid')).toBeNull();
+    expect(unit()).toBe('hours (6 days 23 hours)');
+    const bar = screen.getByRole('region', { name: 'Unsaved changes' });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Review and confirm with Google' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_ssssssssssss'));
+    // Exactly 7 days less 10 minutes, not 167.83 hours' 604,188,000 ms; the idle timeout (2 h, typed by nobody) stays.
+    expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', sessionTtlMs: WEEK }, returnTo: { page: 'sessions', appId: 'app_1' } });
+  });
+
+  it('D1008: an API that names the default limit, or none, keeps the row as it was; a stored length over the limit (the env’s longer sessions turned off again) does not hold other settings back', async () => {
+    const DAY = 23 * H + 50 * 60_000;
+    const WEEK = 7 * 24 * H - 10 * 60_000;
+    signedIn({ settings: { ...APP.settings, sessionTtlMs: WEEK, idleTtlMs: 2 * H, sessionTtlMaxMs: DAY } });
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_ssssssssssss', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    at('/orgs/org_a/apps/app_1/sessions');
+    const length = (await screen.findByLabelText(/^Session length/u)) as HTMLInputElement;
+    const idle = screen.getByLabelText(/^Idle timeout/u);
+    expect(screen.getByText('How long a user stays signed in. 1 hour to 23 hours 50 minutes.')).toBeTruthy();
+    expect(length.value).toBe('167.83');
+    // The stored length, left as shown, is not flagged; another setting saves alone.
+    fireEvent.blur(length);
+    expect(length.getAttribute('aria-invalid')).toBeNull();
+    fireEvent.change(idle, { target: { value: '60' } });
+    const bar = screen.getByRole('region', { name: 'Unsaved changes' });
+    expect(within(bar).getByText('1 unsaved change')).toBeTruthy();
+    // A new length must be inside the limit in force.
+    fireEvent.change(length, { target: { value: '100' } });
+    fireEvent.blur(length);
+    expect(length.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('Enter 1 to 23.83 hours.')).toBeTruthy();
+    fireEvent.change(length, { target: { value: '167.83' } });
+    expect(length.getAttribute('aria-invalid')).toBeNull();
+    fireEvent.click(within(bar).getByRole('button', { name: 'Review and confirm with Google' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/actions/act_ssssssssssss'));
+    expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'app.settings', params: { appId: 'app_1', idleTtlMs: 60 * 60_000 }, returnTo: { page: 'sessions', appId: 'app_1' } });
   });
 
   it('D967: an app on shorter limits goes back to the defaults by typing 23.83 hours and 1430 minutes: both are accepted and saved as 23 h 50 min exactly', async () => {
@@ -714,7 +778,9 @@ describe('the fresh sign-in page', () => {
 
   it('D967: the default limits read "23 h 50 min" wherever a length is shown (the review of a change, the settings a viewer sees), never "1430 min"', async () => {
     const DAY = 23 * H + 50 * 60_000;
-    expect([DAY, 12 * H, 90 * 60_000, H, 30 * 60_000, 45_000, 48 * H, 25 * H + 60_000].map(duration)).toEqual(['23 h 50 min', '12 h', '1 h 30 min', '1 h', '30 min', '45 s', '2 d', '25 h 1 min']);
+    expect([DAY, 12 * H, 90 * 60_000, H, 30 * 60_000, 45_000, 48 * H, 25 * H + 60_000].map((ms) => duration(ms))).toEqual(['23 h 50 min', '12 h', '1 h 30 min', '1 h', '30 min', '45 s', '2 d', '25 h 1 min']);
+    // A session length or idle timeout of a day or more reads in days, hours and minutes, never as a count of hours (D1008).
+    expect([DAY, 12 * H, 45_000, 24 * H, 48 * H, 25 * H + 60_000, 100 * H, 7 * 24 * H - 10 * 60_000].map((ms) => sessionSpan(ms))).toEqual(['23 h 50 min', '12 h', '45 s', '1 d', '2 d', '1 d 1 h 1 min', '4 d 4 h', '6 d 23 h 50 min']);
     routes['/api/me'] = { body: ME };
     routes['/api/actions/act_444444444444'] = {
       body: { id: 'act_444444444444', kind: 'app.settings', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', from: { ...APP.settings, sessionTtlMs: DAY, idleTtlMs: DAY }, changes: { idleTtlMs: 2 * H } }, expiresAt: Date.now() + 60_000 },
@@ -728,6 +794,57 @@ describe('the fresh sign-in page', () => {
     const term = await screen.findByText('Session length');
     expect(term.nextElementSibling!.textContent).toBe('23 h 50 min');
     expect(screen.getByText('Idle timeout').nextElementSibling!.textContent).toBe('23 h 50 min');
+  });
+
+  it('D1008: a 7-day session length reads "6 d 23 h 50 min" in the review of a change and in the settings a viewer sees, never "167 h 50 min"', async () => {
+    const WEEK = 7 * 24 * H - 10 * 60_000;
+    routes['/api/me'] = { body: ME };
+    routes['/api/actions/act_555555555555'] = {
+      body: { id: 'act_555555555555', kind: 'app.settings', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', from: APP.settings, changes: { sessionTtlMs: WEEK } }, expiresAt: Date.now() + 60_000 },
+    };
+    at('/actions/act_555555555555');
+    const row = (await screen.findByText('Session length')).closest('tr')!;
+    expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['Session length', '12 h', '6 d 23 h 50 min']);
+    cleanup();
+    signedIn({ settings: { ...APP.settings, sessionTtlMs: WEEK, idleTtlMs: 100 * H, sessionTtlMaxMs: WEEK } }, 'viewer');
+    at('/orgs/org_a/apps/app_1/sessions');
+    const term = await screen.findByText('Session length');
+    expect(term.nextElementSibling!.textContent).toBe('6 d 23 h 50 min');
+    expect(screen.getByText('Idle timeout').nextElementSibling!.textContent).toBe('4 d 4 h');
+    expect(document.body.textContent).not.toContain('167 h');
+  });
+
+  it('a length that is not whole minutes (23.99 h typed is 86 364 s): "about" the nearest minute on the app\'s pages, exact to the second in the review of a change, never a count of seconds', async () => {
+    const odd = Math.round(23.99 * H); // 23 h 59 min 24 s
+    const long = Math.round(100.33 * H); // 4 d 4 h 19 min 48 s
+    expect([odd, long, Math.round(1.01 * H), 90_500, 45_000, 23 * H + 50 * 60_000].map((ms) => duration(ms))).toEqual(['about 23 h 59 min', 'about 100 h 20 min', 'about 1 h 1 min', 'about 2 min', '45 s', '23 h 50 min']);
+    expect([odd, long].map((ms) => sessionSpan(ms))).toEqual(['about 23 h 59 min', 'about 4 d 4 h 20 min']);
+    expect([odd, long, Math.round(1.01 * H), 90_500, 45_000, 23 * H + 50 * 60_000].map((ms) => duration(ms, { exact: true }))).toEqual(['23 h 59 min 24 s', '100 h 19 min 48 s', '1 h 36 s', '1 min 31 s', '45 s', '23 h 50 min']);
+    expect([odd, long, 7 * 24 * H - 10 * 60_000].map((ms) => sessionSpan(ms, { exact: true }))).toEqual(['23 h 59 min 24 s', '4 d 4 h 19 min 48 s', '6 d 23 h 50 min']);
+    // Rounding up to a whole day or hour reads in that unit.
+    expect([24 * H - 20_000, 2 * H - 10_000].map((ms) => sessionSpan(ms))).toEqual(['about 1 d', 'about 2 h']);
+    // A value that is whole minutes only to the nearest second (59 min 59.6 s, 1.00001 h, 59.6 s): in minutes too,
+    // never "3600 s" or "60 s"; under a minute to the nearest second stays in seconds.
+    const nearly = [3_599_600, 3_600_036, 59_600, 59_400];
+    expect(nearly.map((ms) => duration(ms))).toEqual(['about 1 h', 'about 1 h', 'about 1 min', '59 s']);
+    expect(nearly.map((ms) => duration(ms, { exact: true }))).toEqual(['1 h', '1 h', '1 min', '59 s']);
+    expect(nearly.map((ms) => sessionSpan(ms, { exact: true }))).toEqual(['1 h', '1 h', '1 min', '59 s']);
+    // The review of a change says exactly what will be saved.
+    routes['/api/me'] = { body: ME };
+    routes['/api/actions/act_666666666666'] = {
+      body: { id: 'act_666666666666', kind: 'app.settings', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', from: APP.settings, changes: { sessionTtlMs: long, idleTtlMs: odd } }, expiresAt: Date.now() + 60_000 },
+    };
+    at('/actions/act_666666666666');
+    const row = (await screen.findByText('Session length')).closest('tr')!;
+    expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['Session length', '12 h', '4 d 4 h 19 min 48 s']);
+    expect(within(screen.getByText('Idle timeout').closest('tr')!).getAllByRole('cell').map((c) => c.textContent)).toEqual(['Idle timeout', '2 h', '23 h 59 min 24 s']);
+    cleanup();
+    // The settings a viewer sees: to the nearest minute, marked "about".
+    signedIn({ settings: { ...APP.settings, sessionTtlMs: long, idleTtlMs: odd, sessionTtlMaxMs: 7 * 24 * H - 10 * 60_000 } }, 'viewer');
+    at('/orgs/org_a/apps/app_1/sessions');
+    expect((await screen.findByText('Session length')).nextElementSibling!.textContent).toBe('about 4 d 4 h 20 min');
+    expect(screen.getByText('Idle timeout').nextElementSibling!.textContent).toBe('about 23 h 59 min');
+    expect(document.body.textContent).not.toMatch(/\d{4,} s/u);
   });
 });
 
@@ -836,6 +953,25 @@ describe('navigation', () => {
     at('/orgs/org_a/audit');
     expect(await screen.findByText('Suspension taken over from your backend')).toBeTruthy();
     expect(screen.getByText('app.suspended')).toBeTruthy();
+  });
+
+  it('a staff passkey stop reads on the Audit page as one sentence, its reason said once (D1005)', async () => {
+    routes['/api/me'] = { body: ME };
+    routes['/api/orgs/org_a'] = { body: { org: { id: 'org_a', name: 'Acme', status: 'active' }, role: 'owner' } };
+    routes['/api/orgs/org_a/audit'] = {
+      body: {
+        entries: [
+          { source: 'api', seq: 3, at: 0, appId: 'app_1', kind: 'passkey.stop_set', detail: { reason: 'the contract refused proofs, cause unknown' }, actorKind: 'hana', actorId: 'cli:staff', requestId: 'cli_1' },
+          { source: 'api', seq: 4, at: 1, appId: 'app_1', kind: 'passkey.stop_cleared', detail: { reason: 'fixed' }, actorKind: 'hana', actorId: 'cli:staff', requestId: 'cli_2' },
+        ],
+      },
+    };
+    at('/orgs/org_a/audit');
+    expect(await screen.findByText('Journear paused passkey sign-in for this app. Other ways to sign in still work. Reason: the contract refused proofs, cause unknown')).toBeTruthy();
+    expect(screen.getByText('Journear turned passkey sign-in back on for this app. Reason: fixed')).toBeTruthy();
+    expect(screen.getByText('passkey.stop_set')).toBeTruthy();
+    // Not again in the details column.
+    expect(document.body.textContent!.split('the contract refused proofs, cause unknown')).toHaveLength(2);
   });
 
   it('the audit’s details read as words: dates, null as none, lists of objects as plain lists, unknown keys kept', async () => {

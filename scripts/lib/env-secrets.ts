@@ -504,7 +504,7 @@ export function envSecrets(argv: readonly string[], deps: EnvSecretsDeps): void 
       // Asked for by name: refused. In a run of every secret: left as it is, the others uploaded.
       if (one !== undefined) {
         throw new Error(
-          `Refusing to replace FINGERPRINT_SALT_KEY on ${api.workerName}: it is set already. A new key is used only for records made afterwards (each record keeps its own salt); a record rebuilt after a D1 loss would then end refused. It also orphans the records of signed-out devices (D996): those made so far, and those of every sign-in live now, can no longer be found, so such a device returning later keeps its saved copy until its 90 days. Only on purpose (e.g. after a leak, docs/operations.md "Instant sign-in"): add --replace-salt-key. Nothing uploaded.`,
+          `Refusing to replace FINGERPRINT_SALT_KEY on ${api.workerName}: it is set already. A new key is used only for records made afterwards (each record keeps its own salt); a record rebuilt after a D1 loss would then end refused. Only on purpose (e.g. after a leak, docs/operations.md "Instant sign-in"): add --replace-salt-key. Nothing uploaded.`,
         );
       }
       keepSalt = true;

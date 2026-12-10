@@ -33,7 +33,7 @@ import { relay, warmRelay } from './relayer-pool.ts';
 import { ckdPayload, linkedCkdPayload, sessionNonce, sessionNoncePreimage, verifySessionSignature } from './session-crypto.ts';
 import { claimCounter } from './session-use.ts';
 import { beginUsage, finishUsageOnThrow, notePath } from './usage/event.ts';
-import { type Checked, type CreateSessionRequest, MAX_BODY, isError, isToken, toCreateSession, toDeriveKey } from './validate.ts';
+import { type Checked, type CreateSessionRequest, MAX_BODY, isError, isToken, maxSessionMs, toCreateSession, toDeriveKey } from './validate.ts';
 import { jwtShape } from './jwt-shape.ts';
 import { forgetSession, getConfig, sessionKeyInUse, warmLoginViews } from './views.ts';
 
@@ -72,11 +72,12 @@ export interface LoginCall {
  * Without a link the relayed arguments are exactly batch B's (no `link_jwt`, no `link_immediate`). `jwt` may be a
  * passkey proof's text (its outer shape only is checked here); such a login carries no `linkJwt` in this build.
  */
-export function toLogin(body: unknown, scopeId: string, now = Date.now()): Checked<LoginCall> {
+export function toLogin(body: unknown, scopeId: string, now = Date.now(), maxSessionMs?: number): Checked<LoginCall> {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return { error: 'Body must be a JSON object' };
   const { signature, pk1, pk2, linkJwt, linkImmediate, exportChain, ...rest } = body as Record<string, unknown>;
   // `jwt` may be a passkey proof's text here, and only here (D972): POST /v1/sessions takes tokens only.
-  const create = toCreateSession(rest, scopeId, now, { passkey: true });
+  // `maxSessionMs`: the env's longest session (validate.ts `maxSessionMs(env)`); 24 hours when not given.
+  const create = toCreateSession(rest, scopeId, now, { passkey: true, ...(maxSessionMs === undefined ? {} : { maxSessionMs }) });
   if (isError(create)) return create;
   const extra = Object.keys(rest).find((k) => !CREATE_FIELDS.has(k));
   if (extra !== undefined) return { error: `Unexpected field ${extra.slice(0, 64)}` };
@@ -162,7 +163,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   // 2–3. Size and shape.
   const parsed = await readJson(request, MAX_BODY);
   if (!parsed.ok) return reject(ctx, parsed.status, 'bad_request', parsed.error);
-  const call = toLogin(parsed.body, app.scope_id, now);
+  const call = toLogin(parsed.body, app.scope_id, now, maxSessionMs(env));
   if (isError(call)) return reject(ctx, 400, 'bad_request', call.error);
   const req = call.request;
   // D979: the views the checks below read that take nothing from the request (`get_config`; Google's keys active on

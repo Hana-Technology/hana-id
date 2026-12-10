@@ -72,8 +72,27 @@ export const APP_CHANGE_KINDS = [
   'platform.key_expired',
   'platform.org_switch',
   'platform.org_frozen',
+  // D1005: Journear staff stopped or cleared an app's passkey sign-in by hand (scripts `passkey:stop:set` and
+  // `passkey:stop:clear`; `detail_json` is `{ reason }`, staff's own words, which the partner reads).
+  'passkey.stop_set',
+  'passkey.stop_cleared',
 ] as const;
 export type AppChangeKind = (typeof APP_CHANGE_KINDS)[number];
+
+/**
+ * What a partner reads when Journear staff stop an app's passkey sign-in by hand, and when they clear the stop (D1005,
+ * wording A, chosen by the Tech Lead 2026-12-10), each followed by "Reason: <reason>": `passkeyStopWords` is the
+ * whole sentence, and `entryLabel` gives it for a row (the console's Audit page and the feed digest).
+ */
+export const PASSKEY_STOP_SET_WORDS = 'Journear paused passkey sign-in for this app. Other ways to sign in still work.';
+export const PASSKEY_STOP_CLEARED_WORDS = 'Journear turned passkey sign-in back on for this app.';
+
+export type PasskeyStopKind = 'passkey.stop_set' | 'passkey.stop_cleared';
+
+/** The whole sentence a partner reads for a staff passkey stop or its clearing, the reason as staff typed it. */
+export function passkeyStopWords(kind: PasskeyStopKind, reason: string): string {
+  return `${kind === 'passkey.stop_set' ? PASSKEY_STOP_SET_WORDS : PASSKEY_STOP_CLEARED_WORDS} Reason: ${reason}`;
+}
 
 /**
  * A title for every code the audit can hold (D704): the API's app-change kinds (`APP_CHANGE_KINDS`), the console's
@@ -94,6 +113,9 @@ export const ACTION_TITLES: Readonly<Record<string, string>> = {
   'app.resumed': 'Suspension lifted',
   'settings.changed': 'Settings changed',
   'email.off': 'Email login turned off',
+  // The short titles (the staff SPA, and a row that has no reason); a partner reads `entryLabel`'s whole sentence.
+  'passkey.stop_set': 'Passkey sign-in paused by Journear',
+  'passkey.stop_cleared': 'Passkey sign-in turned back on by Journear',
   'suspension.set': 'App suspended',
   'suspension.cleared': 'Suspension lifted',
   'suspension.org_set': 'All apps suspended',
@@ -206,7 +228,22 @@ export const ACTION_TITLES: Readonly<Record<string, string>> = {
  */
 export function entryLabel(code: string, detail: Record<string, unknown> | undefined): string {
   if ((code === 'app.suspended' || code === 'suspension.set') && detail?.takenOver === true) return 'Suspension taken over from your backend';
+  // D1005: a staff passkey stop reads as one sentence with its reason (a row without a reason keeps its short title).
+  if ((code === 'passkey.stop_set' || code === 'passkey.stop_cleared') && typeof detail?.reason === 'string' && detail.reason) return passkeyStopWords(code, detail.reason);
   return actionLabel(code);
+}
+
+/**
+ * A row's details less what its label already says (D1005): a staff passkey stop's `reason` is in `entryLabel`'s
+ * sentence, so it is not repeated beside it. Every other row, and a stop row without a usable reason, as it is.
+ */
+export function entryDetail(code: string, detail: Record<string, unknown> | undefined): Record<string, unknown> {
+  if (!detail) return {};
+  if ((code === 'passkey.stop_set' || code === 'passkey.stop_cleared') && typeof detail.reason === 'string' && detail.reason) {
+    const { reason: _said, ...rest } = detail;
+    return rest;
+  }
+  return detail;
 }
 
 export function actionLabel(code: string): string {

@@ -110,8 +110,8 @@ describe('vault cron', () => {
     expect(result.rewrapped).toBeGreaterThanOrEqual(3);
     expect(result.unknownKek).toBe(0);
     for (const s of shares) expect((await storedShare(s.shareId))!.kek_id).toBe(5);
-    // Nothing left under the old id.
-    expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM vault_shares WHERE kek_id = 1').first<{ n: number }>())!.n).toBe(0);
+    // Nothing that holds a key is left under the old id (a dead share's blank row keeps its id until pruned, D1008).
+    expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM vault_shares WHERE kek_id = 1 AND length(share_enc) > 0').first<{ n: number }>())!.n).toBe(0);
     const res = await act(app, shares[0]!, 'unlock', 1, { env: { VAULT_KEK: current } });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ks: shares[0]!.ks });

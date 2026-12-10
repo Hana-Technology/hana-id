@@ -400,6 +400,112 @@ describe('SigninCard', () => {
 // D997: the copy control of a line whose address two sources agree on, and the rule "offered and not confirmed".
 const WHOLE = { stellar: `G${'A'.repeat(55)}`, evm: `0x${'ab'.repeat(20)}`, near: 'c'.repeat(64) };
 
+describe('SigninCard, quiet sign-in piece 1 (D1009): the page asked again while the wallet loads', () => {
+  it('the words', () => {
+    expect(CARD_TEXT.almostReady).toBe('Almost ready…');
+  });
+
+  it('a loading card says “Almost ready…”, in the frame and to the page, with no click action; the sign-in carries on and ends as before', () => {
+    const t = make();
+    const card = t.newCard();
+    card.left('found');
+    expect(t.shown()!.card!.heading).toBe(CARD_TEXT.loading);
+    card.nudge();
+    expect(t.shown()).toMatchObject({ label: CARD_TEXT.almostReady, click: null, card: { state: 'almost-ready', heading: CARD_TEXT.almostReady } });
+    expect(t.ui.at(-1)).toEqual({ launcher: 'show', label: CARD_TEXT.almostReady, clickable: false });
+    expect(card.loading).toBe(true);
+    // A second nudge tells the page nothing again.
+    const told = t.ui.length;
+    card.nudge();
+    expect(t.ui).toHaveLength(told);
+    card.succeeded();
+    expect(t.shown()!.label).toBe(CARD_TEXT.ready);
+    t.timers.advance(CARD_READY_MS);
+    expect(t.shown()).toBeNull();
+  });
+
+  it('a first sign-in says the same words (never “Creating your wallet…” again), and any lines stay under them', () => {
+    const t = make();
+    const card = t.newCard();
+    card.left('new');
+    card.port().lines({ lines: LINES, ready: false });
+    card.nudge();
+    const shown = t.shown()!;
+    expect(shown.card!.heading).toBe(CARD_TEXT.almostReady);
+    expect(shown.card!.lines!.map((l) => l.short)).toEqual(LINES.map((l) => l.short));
+    // The label carries the fixed words only.
+    for (const u of t.ui) for (const l of LINES) expect(u.label).not.toContain(l.short);
+    // A redraw (lines taken away) keeps the words.
+    card.port().lines(null);
+    expect(t.shown()!.card!.heading).toBe(CARD_TEXT.almostReady);
+  });
+
+  it(`the slow words replace it at ${CARD_SLOW_MS / 1000} s, and a nudge after them changes nothing`, () => {
+    const t = make();
+    const card = t.newCard();
+    card.left('found');
+    card.nudge();
+    t.timers.advance(CARD_SLOW_MS);
+    expect(t.shown()!.label).toBe(CARD_TEXT.slow);
+    card.nudge();
+    expect(t.shown()!.label).toBe(CARD_TEXT.slow);
+  });
+
+  it('a card that is not showing the loading wallet draws nothing for a nudge: the window still open, let go but not left, ended', () => {
+    const t = make();
+    const open = t.newCard();
+    open.nudge();
+    expect(t.shown()).toBeNull();
+    open.released();
+    open.nudge();
+    expect(t.shown()).toBeNull();
+    // The window then leaves: the nudge before it is not remembered.
+    open.left('found');
+    expect(t.shown()!.label).toBe(CARD_TEXT.loading);
+    open.failed('api_unavailable');
+    const failed = t.shown()!.label;
+    open.nudge();
+    expect(t.shown()!.label).toBe(failed);
+    const u = make();
+    const done = u.newCard();
+    done.left('found');
+    done.succeeded();
+    done.nudge();
+    expect(u.shown()!.label).toBe(CARD_TEXT.ready);
+  });
+
+  it('pastWindow: false while the window is in use, true once the vault let it go and while the wallet loads, false once the sign-in ended', () => {
+    const t = make();
+    const card = t.newCard();
+    expect(card.pastWindow).toBe(false);
+    card.released();
+    expect(card.pastWindow).toBe(true);
+    card.left('found');
+    expect(card.pastWindow).toBe(true);
+    card.succeeded();
+    expect(card.pastWindow).toBe(false);
+    const failed = t.newCard();
+    failed.left('found');
+    failed.failed('login_cancelled');
+    expect(failed.pastWindow).toBe(false);
+    const gone = t.newCard();
+    gone.left('found');
+    gone.dispose();
+    expect(gone.pastWindow).toBe(false);
+  });
+
+  it('an intent (an approval’s button) still shows over the words', () => {
+    const t = make();
+    const card = t.newCard();
+    card.left('found');
+    card.nudge();
+    const intent = t.launcher.push('Review in Journear Passport', () => undefined);
+    expect(t.shown()!.label).toBe('Review in Journear Passport');
+    intent.remove();
+    expect(t.shown()!.label).toBe(CARD_TEXT.almostReady);
+  });
+});
+
 describe('SigninCard, D997: the copy control', () => {
   /** A loading card whose lines offer the copy for `chains`. */
   const offering = (chains: (keyof typeof WHOLE)[] = ['stellar', 'evm', 'near']) => {

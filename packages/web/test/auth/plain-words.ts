@@ -39,6 +39,11 @@ export function jargonWatch(): (el: Element) => Element {
  * too"); "every network" above the fold of a message Journear reads (its note says
  * what signing means; the fact is in the fold, where it must then be); and "(Ethereum-style)" on the account row when
  * the Network row under it names the network.
+ *
+ * D1011 (piece 2, titles without method names): the amber line's old form ("This uses … (method). It may …"); a
+ * NEAR call's title or line that names a method in brackets ("Use stamps.testnet (collect)"); and the sentence about
+ * the title ("The title is only what the program says it does") under the title that claims nothing ("Use an unknown
+ * program").
  */
 export function retiredWording(el: Element): string[] {
   const out: string[] = [];
@@ -55,6 +60,13 @@ export function retiredWording(el: Element): string[] {
     if (!/It counts everywhere, not only in |counts with real money too/u.test(note)) out.push(`a message’s note doesn’t say its signature counts beyond this app: ${note}`);
     if (/every network/iu.test(words)) out.push(`“every network” above the fold of a message: ${words}`);
     if (!/counts on every network/u.test(el.querySelector('details p.no-network-detail')?.textContent ?? '')) out.push('a message’s fold doesn’t say its signature counts on every network');
+  }
+  if (/\bThis uses \S+ \(/u.test(words)) out.push(`retired wording “This uses … (method)” in: ${words}`);
+  const said = above.flatMap((c) => [...(c.matches('h2.summary-headline, p.summary-line') ? [c] : []), ...c.querySelectorAll('h2.summary-headline, p.summary-line')]).map((n) => n.textContent ?? '');
+  for (const t of said) {
+    // "Use the program … (deposit)" stays for a program on Journear's list (its function's name can be trusted there).
+    if (/^Use (?!the program )[^(]*\((?!attaching )/u.test(t)) out.push(`a method’s name in a title or a line: ${t}`);
+    if (t.startsWith('Use an unknown program') && words.includes('The title is only what the program says')) out.push(`the sentence about the title under a title that claims nothing: ${t}`);
   }
   for (const dl of Array.from(el.querySelectorAll('dl.account-facts'))) {
     const terms = Array.from(dl.querySelectorAll('dt')).map((t) => t.textContent);

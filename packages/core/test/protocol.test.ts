@@ -44,6 +44,7 @@ const VALID_PARAMS: Record<(typeof PORT_METHODS)[number], unknown> = {
   hana_status: undefined,
   hana_login: { popupBlocked: true },
   hana_cancelLogin: undefined,
+  hana_signinNudge: undefined,
   hana_logout: undefined,
   hana_export: { chain: 'evm' },
   hana_revokeOtherDevices: undefined,
@@ -81,6 +82,9 @@ describe('port requests', () => {
     expect(parsePortRequest(req('hana_status', {}))).toBeNull();
     expect(parsePortRequest(req('hana_logout', [1]))).toBeNull();
     expect(parsePortRequest(req('hana_login'))!.params).toBeUndefined();
+    // D1009: the nudge carries nothing.
+    expect(parsePortRequest(req('hana_signinNudge'))!.params).toBeUndefined();
+    expect(parsePortRequest(req('hana_signinNudge', { loading: true }))).toBeNull();
   });
 
   it('hana_login takes a method and, unless it is Google, an email hint (batch 8a)', () => {
@@ -188,6 +192,8 @@ describe('port replies', () => {
     ['hana_status', { status: 'logged_out', persistence: 'none' }],
     ['hana_login', { addresses, expiresAtMs: 5, persistence: 'none', warning: 'storage_unavailable', timings: { chainMs: 4 } }],
     ['hana_logout', null],
+    ['hana_signinNudge', { loading: true }],
+    ['hana_signinNudge', { loading: false }],
     ['hana_revokeOtherDevices', { revoked: 2 }],
     ['stellar_getAddress', { address: G }],
     ['stellar_signTransaction', { signedTxXdr: XDR, signerAddress: G }],
@@ -217,6 +223,9 @@ describe('port replies', () => {
     ['hana_signRaw', { signature: Uint8Array.from({ length: 65 }, () => 1) }],
     ['eth_accounts', [EVM, EVM]],
     ['hana_logout', undefined],
+    ['hana_signinNudge', null],
+    ['hana_signinNudge', { loading: 1 }],
+    ['hana_signinNudge', { loading: true, addresses }],
   ] as const)('refuses a bad %s result', (method, result) => {
     expect(parsePortReply({ v: 1, id: 'a', result }, method)).toBeNull();
   });

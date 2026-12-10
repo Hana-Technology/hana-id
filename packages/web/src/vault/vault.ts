@@ -501,6 +501,12 @@ export const NEAR_KEY_SETTLE_MIN_READ_MS = 100;
 
 /** A failed POST /v1/vault/shares is tried once more after this long (D79). */
 export const PERSIST_RETRY_MS = 1_000;
+/**
+ * How long one `POST /v1/vault/shares` may take before the vault gives that try up (D79). A try that stalls counts as
+ * a failed one: one more try, then the persist gives up, so everything that waits for the share (`persisted`: a
+ * sponsored action, the identity token, email sharing, a consent, a revoke) always gets an end.
+ */
+export const PERSIST_SHARE_TIMEOUT_MS = 10_000;
 /** A partner's `hana_account` calls within this long of a read share it (W-L4). */
 export const ACCOUNT_CACHE_MS = 5_000;
 
@@ -2728,7 +2734,8 @@ export class Vault {
 
   /**
    * Share creation and the record (docs/batch-b-spec.md "Share creation"), in the background after the login was
-   * reported (D79). `POST /v1/vault/shares` is tried once more after PERSIST_RETRY_MS if it fails. On success the
+   * reported (D79). `POST /v1/vault/shares` is tried once more after PERSIST_RETRY_MS if it fails or takes longer than
+   * PERSIST_SHARE_TIMEOUT_MS. On success the
    * session gets its share, and the record it overwrote (if another session's, not already revoked) has its share
    * revoked. If the session ended meanwhile (`job.cancelled`), no record is left for it and a share made for it is
    * revoked. If it gives up, the session keeps working in memory with persistence 'none' (`persistenceChanged`, hana_status), the
@@ -2762,7 +2769,7 @@ export class Vault {
         try {
           sentAt = this.clock.now();
           sentPerf = this.perfNow();
-          created = await this.api!.createShare(success.sessionKey.publicKey, signature, this.o.deviceLabel ?? null);
+          created = await this.withTimeout(PERSIST_SHARE_TIMEOUT_MS, (signal) => this.api!.createShare(success.sessionKey.publicKey, signature, this.o.deviceLabel ?? null, signal));
         } catch (e) {
           if (attempt >= 1 || job.cancelled) throw new PersistFailure(`share:${e instanceof ApiError ? e.code.slice(0, 64) : 'network'}`);
           await sleep(this.timers, PERSIST_RETRY_MS);

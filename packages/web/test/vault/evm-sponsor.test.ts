@@ -10,6 +10,7 @@ import { APP_ID, type ApiCall, Browser, apiError, deliverToken, persisted, ENV, 
 import { SPONSOR_DELEGATES, decodeSponsorSubject, recoverAuthorization, recoverExecuteSigner } from '@hana-id/core/evm-sponsor';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { SPONSOR_TEXT, approvedSubject, setupNonce, sponsorChains, sponsorPreflight, sponsoredApproval } from '../../src/vault/evm-sponsor.ts';
+import { PERSIST_SHARE_TIMEOUT_MS } from '../../src/vault/vault.ts';
 
 /** A well-known test address (anvil's first published dev account). */
 const ACCOUNT = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266' as const;
@@ -425,6 +426,72 @@ describe('right after a sign-in, while the session’s share is still being stor
     expect((await reply).error).toMatchObject({ code: 4900 });
     expect(api.prepares).toHaveLength(0);
     noWindow(t);
+  });
+
+  /** A sign-in whose POST /v1/vault/shares never answers for the tries `stall` names (1 is the first). */
+  async function stalledStore(stall: (n: number) => boolean) {
+    const browser = new Browser();
+    let tries = 0;
+    browser.backend.overrides.set('/v1/vault/shares', () => {
+      tries += 1;
+      return stall(tries) ? new Promise<undefined>(() => undefined) : undefined;
+    });
+    const t = await readyTab(browser, { googleJwk: g.jwk, env: SPONSOR_ENV, sdk: '0.5.0' });
+    tabs.push(t);
+    const api = new FakeSponsorApi(t);
+    api.checkShare = true;
+    const pending = t.request('hana_login');
+    await deliverToken(t, g, await popupHello(t));
+    expect((await pending).result).toHaveProperty('addresses');
+    /** One try's time limit passes (the clock is the test's: no real wait). */
+    const limit = async () => {
+      await sleepReal(20);
+      browser.timers.advance(PERSIST_SHARE_TIMEOUT_MS);
+      await sleepReal(20);
+    };
+    return { t, api, browser, limit, tries: () => tries };
+  }
+
+  it('the share’s store stalls once: the try is given up after its time limit, the second try stores it, and the waiting action goes through', async () => {
+    const { t, api, browser, limit, tries } = await stalledStore((n) => n === 1);
+    const reply = send(t);
+    await sleepReal(30);
+    expect(api.prepares).toHaveLength(0);
+    // Just short of the limit nothing has moved.
+    browser.timers.advance(PERSIST_SHARE_TIMEOUT_MS - 1);
+    await sleepReal(30);
+    expect(tries()).toBe(1);
+    expect(api.prepares).toHaveLength(0);
+    browser.timers.advance(1);
+    const { popup, m } = await windowOf(t);
+    expect(tries()).toBe(2);
+    answer(t, popup, m, true);
+    expect((await reply).result).toMatchObject({ status: 'executed' });
+    expect(api.shareRefusals).toBe(0);
+  });
+
+  it('the share’s store stalls on both tries: the wait ends, the action is refused in the existing words (no window), and the session stays, kept in memory only', async () => {
+    const { t, api, limit, tries } = await stalledStore(() => true);
+    const reply = send(t);
+    await limit();
+    await limit();
+    const r = await reply;
+    expect(tries()).toBe(2);
+    // The API has no share for the session and says so; the words are the sponsored action's own (D861).
+    expect(r.error).toMatchObject({ code: 'session_ended', message: SPONSOR_TEXT.signInEnded });
+    expect(api.prepares).toHaveLength(1);
+    expect(api.sends).toHaveLength(0);
+    noWindow(t);
+    expect((await t.request('hana_status')).result).toMatchObject({ status: 'logged_in', persistence: 'none' });
+    expect(await t.waitEvent('persistenceChanged')).toEqual({ persistence: 'none' });
+  });
+
+  it('the identity token, which waits for the share too, gets its end as well: identity_unavailable (no share)', async () => {
+    const { t, limit } = await stalledStore(() => true);
+    const reply = t.request('hana_identityToken');
+    await limit();
+    await limit();
+    expect((await reply).error).toMatchObject({ code: 'identity_unavailable', data: { reason: 'no_share' } });
   });
 
   it('with the share stored (every other test here), nothing waits: prepare is sent at once', async () => {

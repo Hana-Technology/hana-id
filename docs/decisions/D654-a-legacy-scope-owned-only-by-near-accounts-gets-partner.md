@@ -1,0 +1,6 @@
+### D654. A legacy scope owned only by NEAR accounts gets partner owners through a dev-env CLI command
+- Date 2026-11-10 · Status: **declined for now, confirmed by the user 2026-11-10** · Not built
+- The security review's conditions, if it is ever built: refuse every non-dev env (as `scope:add-email-client` does), and require each `--owner-google` to be a current owner of the organisation the scope belongs to (read from the console, as "Create an app" does), so the command can't hand a scope to a stranger.
+- Found: a scope whose owners are all `Owner::Near` (sandbox-dev's legacy `s1`, `s2`, "Smoke A/B") moves to an organisation freely, but then nobody in it is an on-chain owner, and the console's SetOwners needs an on-chain Google owner to sign. No tool proposes SetOwners as a NEAR owner.
+- Proposal: `admin <env> scope:set-owners --scope <id> --owner-google <sub> … [--keep-near] [--yes]`, dev envs only like `scope:add-email-client` (whose `nearOwnerKey` it reuses): the scope's NEAR owner sends `propose_change(SetOwners, auth: Near)`, then, once due, `execute_change` (or prints when to re-run). Same authority as today (the NEAR owner's key already allows it); the timelock and the announcement on chain stay. Recommended for the two legacy scopes only; a partner scope should be registered with Google owners (D651).
+

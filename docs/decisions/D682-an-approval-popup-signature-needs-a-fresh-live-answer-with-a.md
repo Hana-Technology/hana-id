@@ -1,0 +1,9 @@
+### D682. An approval-popup signature needs a fresh `'live'` answer, with a 3-minute grace when the API can't answer
+- Date 2026-11-10 · Status: **confirmed by the user 2026-11-10, amended: the grace is 3 minutes** (built with 10, changed the same day) · Built: `confirmHolder`, `shareConfirmed`, `sign()`, `SHARE_FRESH_MS`, `SHARE_GRACE_MS`, `SHARE_WAIT_MS`
+- Decision: before the approval popup, and again after Approve, a session with a share needs the API to have said "live" within 60 s (its create, an unlock, a touch, or a share read); older, it checks first (the light read, then `GET /v1/app`, waited for at most 8 s), and `'revoked'` ends the session (4900, no popup, nothing signed). With no answer (a failure, a 429 or 5xx, a timeout, a missing `share`), the signature still completes when the last "live" is under 3 minutes old; past that it is refused with `api_unavailable`, `data.reason: 'share_unconfirmed'`, before any popup, the session stays, and signing resumes with the API's next answer. Both ages are taken on the larger of the corrected clock and a monotonic one (a device clock set back or a device that slept doesn't stretch them). Auto-signing is unchanged: it already needs an `'active'` consent answer within 10 s, which a revoked share fails.
+- Trade-off: an outage longer than 3 minutes blocks approval signatures in tabs already open; in such an outage new sign-ins and reloads already fail. Someone holding the device who blocks Hana's API gets at most 3 minutes after the last "live" answer. The review's correction: before this branch a blocked API meant signing without limit (a touch's and the policy read's failures were ignored), so the grace is a strict improvement.
+- Address impact: none.
+- Amended 2026-11-10 after the re-review (Low 4): a share's create and an unlock count as "live" from when they were sent, as every other answer does, so a slow answer leaves less of the minute and the grace, never more.
+
+
+Amends: D465, D662

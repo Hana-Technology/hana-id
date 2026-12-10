@@ -1,0 +1,6 @@
+### D552. `/login?mode=home` takes its own message, `hana:home-params`, only from a same-origin opener at `/home`
+- Date 2026-11-10 · Status: built on `feat/hana-home-h7` (the condition of H1's review); **confirmed by the user 2026-11-10** (the new message) · Built: `packages/core/src/protocol.ts` (`hana:home-params`), `packages/web/src/auth/login-page.ts` (`checkHome`)
+- Decision: the Home sign-in child is `/login?mode=home`. It accepts only `hana:home-params` (`signer`, `clientId`, the Home public key, its end, the salt, the nonce, the relay slot and key), only with `event.origin === authOrigin`, `event.source === window.opener` and `opener.location.pathname === '/home'`. It recomputes `homeNonce` from the message's own key, end and salt for the pinned signer and stops on any difference, so it never sends Google a nonce it can't account for. It goes to Google with `scope=openid`, the account chooser and no `max_age`. The mode takes no `hana:auth-params`, and the partner, vault and export modes take no `hana:home-params`: no other opener can get a token with a Home nonce through Hana's pages.
+- Options: reuse `hana:auth-params` with a flag (its session fields would be dummies, and a flag could be set by the vault); a separate page (another route and policy for the same steps).
+- Address impact: none.
+

@@ -1,0 +1,7 @@
+### D577. The per-app sign-in uses its own message, fixes one use and key index 0 in the child, asks Google to sign in again, and sends no `login_hint`
+- Date 2026-11-10 · Status: built on `feat/hana-home-h8`; **confirmed by the user 2026-11-10** · Built: `packages/core/src/protocol.ts` (`hana:home-derive-params`), `login-page.ts` (`checkHomeDerive`), `home-export.ts` (`prepare`, `awaitToken`) · Deviates from the spec ("Home sends `login_hint`")
+- Decision: to open one app's wallet, `/home` sends its child `/login?mode=home` the message `hana:home-derive-params` (signer, client, scope, session key, end, salt, nonce, relay slot and key). The child takes it only from a same-origin opener at `/home` (as D552), recomputes `sessionNonce` with `keyIndex 0` and `maxUses 1` written in the child itself, and goes to Google with `max_age=0`. No other mode takes the message.
+- No `login_hint`: the hint would put the user's Google id in the child's address and the browser's history, and through a message. The page instead compares the token's account with Hana Home's sign-in before anything is sent; a different account reads "Sign in as the same account you used in Hana Home" (`home_account_mismatch`) and costs nothing. The API checks the same again.
+- Options: send the hint as the spec says (one click fewer for a user with several Google accounts; the id in a URL). Not recommended.
+- Address impact: none (`key_index` 0 is the address Home shows; the nonce layout is the existing `sessionNonce`).
+

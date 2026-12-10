@@ -1,0 +1,5 @@
+### D503. `hana_held_clients` and `admin home:client:add`: recorded only for a client the chain already lists
+- Date 2026-11-09 · Status: confirmed by the user 2026-11-09 · Built: migration 0016, `scripts/lib/admin-home.ts`, `apps/api/src/home/coverage.ts` · Implements the spec's `hana_held_clients (provider, aud, scope_id, added_at)`
+- Decision: `admin home:client:add --scope --client [--yes]` records a Google client Hana holds, only after `get_scope` lists that client in that scope (a typo or a client in another scope is refused; a row for another scope is refused, not moved). Testnet only. Coverage counts a row only while the chain still lists the client in the scope, so a stale row changes nothing. `admin home:listing` and `home:client:add` write only D1, with no `app_changes` row: they aren't app settings a partner sees, and neither changes access to anything.
+- Limit: no `home:client:remove` in this batch; a row for a client Hana no longer holds (a partner taking over the project) is removed by a D1 statement until a removal command is needed.
+

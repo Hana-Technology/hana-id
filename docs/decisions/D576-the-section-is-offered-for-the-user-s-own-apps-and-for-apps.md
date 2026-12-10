@@ -1,0 +1,7 @@
+### D576. The section is offered for the user's own apps and for apps they found themselves; never for the app a link named
+- Date 2026-11-10 · Status: built on `feat/hana-home-h8`; **confirmed by the user 2026-11-10** · Built: `home-export.ts` (`homeExportRoute`, `HOME_EXPORT_OFF_TEXT`)
+- Decision: the section offers the sign-in on an app that is the user's (`mine`), and on an app with no wallet on record that the user reached through their own list or search. That second case is the shutdown case Home exists for: a purged directory (the spec's "the user then finds the app by search, and a derive shows the addresses"). There the wording says Hana has no wallet on record and will look for one, and the API refuses with `home_no_wallet` when the chain shows none (D544), before anything is spent.
+- The app a `/home?appId=` link named, when it isn't the user's, is never offered in that page load, however the user reaches its page: the section says to open Hana Home without the link and find the app by name. Amended 2026-11-10 (D600): the same holds when the linked app is the user's own.
+- Options: (a) this; (b) the user's own apps only (simpler, but a user whose app shut down and was purged could never move the wallet, which is the point of Home; not recommended); (c) every app, the link's included (a partner's link would then lead straight to a key screen; not recommended).
+- Address impact: none.
+

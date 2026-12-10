@@ -3,7 +3,8 @@
 // D857). Runs what CI runs for the change, picked from the diff against origin/develop with CI's own rules
 // (scripts/ci-changes.mjs, D383), cheapest first, failing fast:
 //
-//   pnpm verify --quick   lockfile, gitleaks, typecheck and unit tests of the affected packages, the docs checks
+//   pnpm verify --quick   lockfile, gitleaks, no conflict markers, typecheck and unit tests of the affected packages,
+//                           the docs checks
 //   pnpm verify           + what CI runs on a PR: contract (cargo test + wasm) and sandbox e2e if Rust changed; SDK
 //                           pack check and Playwright on Chromium if web code changed; the EVM delegate (forge fmt,
 //                           test + artifacts check) if it changed and Foundry is installed; the anvil lane (EVM gas
@@ -424,7 +425,10 @@ export const SANDBOX_BEFORE_API = 'stamps';
  * `test`), so a target in any form (`tests/x.rs`, `tests/x/main.rs`, a `[[test]]` table) is in a lane. Without a
  * working `cargo`, the auto-discovered ones: each `.rs` file under `tests/`, and each folder there with a `main.rs`. */
 export function sandboxBinaries(root = ROOT) {
-  const meta = spawnSync('cargo', ['metadata', '--no-deps', '--offline', '--format-version', '1'], { cwd: join(root, SANDBOX_CRATE), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  // No manifest: Cargo can't answer, so it isn't asked (starting it can take seconds on a loaded machine).
+  const meta = existsSync(join(root, SANDBOX_CRATE, 'Cargo.toml'))
+    ? spawnSync('cargo', ['metadata', '--no-deps', '--offline', '--format-version', '1'], { cwd: join(root, SANDBOX_CRATE), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
+    : { status: null, stdout: '' };
   if (meta.status === 0) {
     try {
       return JSON.parse(meta.stdout).packages.flatMap((p) => p.targets.filter((t) => t.kind.includes('test')).map((t) => t.name)).sort();
@@ -649,8 +653,8 @@ async function stackHealth(apiPort) {
  *
  * A command's `retry` (D985) says how a failing test in it gets its one retry: 'vitest' (HANA_TEST_RETRY=1, read by
  * scripts/vitest-retry.mjs), 'playwright' (--retries=1) or 'cargo' (verify reruns the failed tests once, cargoRetry).
- * Commands without one never retry: the lockfile, gitleaks, the typecheck, the contract crates' cargo test and wasm, the
- * reviewed NEAR rebuild, the EVM delegate, the advisories, the docs checks, the pack check.
+ * Commands without one never retry: the lockfile, gitleaks, the conflict markers, the typecheck, the contract crates'
+ * cargo test and wasm, the reviewed NEAR rebuild, the EVM delegate, the advisories, the docs checks, the pack check.
  */
 export function plan({
   mode,
@@ -710,6 +714,9 @@ export function plan({
     // About 2 s when node_modules already match the lockfile; a lockfile out of step fails here, as in CI.
     step('install', 'lockfile (pnpm install --frozen-lockfile)', 0, [cmd('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'])]),
     step('secrets', `gitleaks (history${dirty ? ', uncommitted' : ''}, rule self-test)`, 1, secrets),
+    // Unresolved merge conflicts in tracked files (their working-tree copies): under a second, in every tier. A standard
+    // run once passed with markers left in five docs files, which no test reads as text (2026-12-10).
+    step('conflicts', 'merge conflict markers (tracked files)', 1, [cmd('node', ['scripts/conflict-markers.mjs'])]),
     step('typecheck', `typecheck (${count(sel)})`, 1, [recursive('typecheck', sel, Math.max(4, Math.floor(cpus / 2)))], empty(sel)),
     // Beside the typecheck, not the unit tests: from cold its cargo builds use every core for minutes (D140).
     step('contract', 'contract (cargo test + wasm)', 1, CONTRACT_CRATES.flatMap((dir) => [

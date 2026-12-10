@@ -63,6 +63,7 @@ import {
   platformKeyIdInput,
   platformKeyLabel,
 } from '@hana-id/console-core';
+import { durationWords } from '@hana-id/console-core/duration-words';
 import { abilityFor, fourEyesProblem } from './platform-keys.ts';
 import { buildConfirmation } from './confirmations.ts';
 import { issuesAsZod3, z } from '@hana-id/env/zod';
@@ -95,9 +96,13 @@ export const SESSION_TTL_MIN_MS = 60 * 60_000;
 export const SESSION_TTL_MAX_MS = 23 * 60 * 60_000 + 50 * 60_000;
 /** The longest length where the env's longer sessions are on (D1008); the API says which applies (`settings.sessionTtlMaxMs`). */
 export const LONG_SESSION_TTL_MAX_MS = 7 * 24 * 60 * 60_000 - 10 * 60_000;
-/** The refusal of a session length out of range, naming the env's limit. */
+/**
+ * The refusal of a session length out of range, naming the env's limit: 23 h 50 min as it always read; a longer limit
+ * in days and hours, its two largest units ("6 days 23 hours"), as the page's own row says it (the Tech Lead,
+ * 2026-12-10, D1008).
+ */
 export const sessionLengthError = (maxMs: number): string =>
-  `The session length must be between 1 h and ${maxMs === SESSION_TTL_MAX_MS ? '23 h 50 min' : `${Math.floor(maxMs / 3_600_000)} h${maxMs % 3_600_000 ? ` ${Math.floor((maxMs % 3_600_000) / 60_000)} min` : ''}`}`;
+  maxMs === SESSION_TTL_MAX_MS ? 'The session length must be between 1 h and 23 h 50 min' : `The session length must be between 1 hour and ${durationWords(maxMs)}`;
 export const IDLE_TTL_MIN_MS = 15 * 60_000;
 
 /** What an action does to the hot DB through ConsoleRpc, or only to CONSOLE_DB. */

@@ -5,7 +5,7 @@
 import type { MeAnswer } from '@hana-id/console-core';
 import { Link } from 'react-router';
 import { confirmWithGoogle, apiPath } from '../api.ts';
-import { duration, relative, useApi, useNow, useWrite, when } from '../lib.tsx';
+import { relative, sessionSpan, useApi, useNow, useWrite, when } from '../lib.tsx';
 import { explain } from '../messages.ts';
 import { CONFIRM_WORDS, confirmedLine } from '../confirm-words.ts';
 import { FRAME_WORDS } from '../frame-words.ts';
@@ -72,7 +72,7 @@ function OwnerChange({ change }: { change: Record<string, unknown> }) {
 
 function settingText(k: string, v: unknown): string {
   if (k === 'persistence') return v === 'session' ? 'kept across reloads' : 'none';
-  if (k === 'sessionTtlMs' || k === 'idleTtlMs') return duration(Number(v));
+  if (k === 'sessionTtlMs' || k === 'idleTtlMs') return sessionSpan(Number(v));
   if (k === 'googleWebClientId') return v === null || v === undefined ? 'Journear’s shared client' : str(v);
   if (k === 'identityEmail') return identityEmailLabel(v).toLowerCase();
   if (k === 'loginMethods') return v === 'google,email' ? 'on (Google and email)' : 'off (Google only)';

@@ -69,7 +69,8 @@ async function signedIn(page: Page): Promise<void> {
   const popup = page.waitForEvent('popup');
   await page.getByRole('button', { name: 'Sign in with Google' }).click();
   await chooseAccount(await popup);
-  await expect(page.locator('#status')).toContainText('Signed in');
+  // "Signed in ·": the finished sign-in ("Signed in." alone is the demo's look while the wallet still loads).
+  await expect(page.locator('#status')).toContainText('Signed in ·');
   expect((await status).status()).toBe(200);
 }
 

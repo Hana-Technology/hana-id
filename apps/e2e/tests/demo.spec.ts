@@ -32,7 +32,8 @@ async function loginOnDemo(page: Page): Promise<void> {
   const popup = page.waitForEvent('popup');
   await page.getByRole('button', { name: 'Sign in with Google' }).click();
   await chooseAccount(await popup);
-  await expect(page.locator('#status')).toContainText('Signed in');
+  // "Signed in ·": the finished sign-in ("Signed in." alone is the demo's look while the wallet still loads).
+  await expect(page.locator('#status')).toContainText('Signed in ·');
 }
 
 test('the demo logs in, shows addresses and timings, signs, and copies safe diagnostics, under its own CSP', async ({ page, requests }) => {
@@ -215,7 +216,7 @@ test('the demo explains a blocked popup, then signs in through the Hana button',
   await expect(page.locator('#notice')).toHaveText('Click “Sign in with Journear Passport” on the Journear button at the bottom right of the page to continue.');
   const popup = await clickLauncher(page, 'Sign in with Journear Passport');
   await chooseAccount(popup);
-  await expect(page.locator('#status')).toContainText('Signed in');
+  await expect(page.locator('#status')).toContainText('Signed in ·');
   await expect(page.locator('#notice')).toBeHidden();
   expect(await cspViolations(page)).toEqual([]);
 });

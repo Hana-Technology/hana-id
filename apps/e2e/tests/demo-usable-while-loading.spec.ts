@@ -7,8 +7,9 @@
 //    The guestbook is read and its form takes text. The pill's list, and only it, says "Almost ready…". A click on a
 //    Sign button opens Journear's window in the click ("Almost ready…" there and on the button); nothing is signed.
 //    Let go: the same window shows the request, Approve signs it, and the page lists the wallet's addresses.
-// 2. A page naming SDK 0.7.0 (the release that makes Journear's card quiet; the packages here are 0.6.0, whose
-//    card says the one line "Loading your wallet…"): Journear's card draws nothing from start to end.
+// 2. With the quiet card (SDK 0.7.0 or later: the demo's own SDK once the packages are 0.7.0, before that a page
+//    naming it): Journear's card draws nothing from start to end. A load still running 12 s after the window
+//    left: the card says "Taking a bit longer…" and the page stays usable.
 // 3. The held sign-in fails: the signed-out look again, with the card's own words, "Sign-in didn’t finish.".
 //
 // With HANA_SHOTS_DIR set it also saves each state, desktop and narrow, for review:
@@ -18,7 +19,7 @@ import { join } from 'node:path';
 import type { Page, Route } from '@playwright/test';
 import { DEMO_ORIGIN } from '../src/stack.ts';
 import { DEMO_APP, LOGIN_ENDPOINT, VAULT_FRAME, approve, chooseAccount, expect, newApp, test } from './fixtures.ts';
-import { cardShots, nameSdk, namedSdk, watchCard } from './instant-signin-steps.ts';
+import { OWN_SDK_QUIET, QUIET_PAGE, card, cardShots, nameSdk, namedSdk, watchCard } from './instant-signin-steps.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const VIEWPORTS = { desktop: { width: 1280, height: 900 }, narrow: { width: 390, height: 844 } } as const;
@@ -51,7 +52,7 @@ async function holdLogin(page: Page): Promise<{ seen: Promise<void>; release(): 
   return { seen, release: () => open(null), fail: (status, body) => open({ status, body }) };
 }
 
-/** `sdk`: the page names that SDK version to the vault instead of its own (0.6.0 here; the card is quiet from 0.7.0). */
+/** `sdk`: the page names that SDK version to the vault instead of its own (the card is quiet from 0.7.0). */
 async function openDemo(page: Page, sdk: string | null = null): Promise<void> {
   await newApp(DEMO_APP);
   if (sdk !== null) await nameSdk(page, sdk);
@@ -89,6 +90,8 @@ test.describe('the demo is usable while the wallet loads; never retried (D985)',
     await expect(pill).toHaveText(/^\s*Signed in\s*$/u);
     for (const name of ['Sign in with Google', 'Sign in with email', 'Cancel sign-in']) await expect(page.getByRole('button', { name })).toBeHidden();
     await expect(page.locator('#progress')).toBeHidden();
+    // The demo's own SDK is quiet from 0.7.0: Journear's card shows nothing either.
+    if (OWN_SDK_QUIET) await expect(card(page)).toBeHidden();
     // One status region speaks: the page's. The SDK's screen-reader status is off (`announce: false`).
     await expect(page.locator('[data-hana-status]')).toHaveCount(0);
     await expect(page.locator('#wallet')).toBeHidden();
@@ -144,9 +147,9 @@ test.describe('the demo is usable while the wallet loads; never retried (D985)',
     await shot(page, '4-ready');
   });
 
-  test('with the SDK release that makes Journear’s card quiet (a page naming 0.7.0): nothing at all says loading, from the window closing to the wallet', async ({ page }) => {
+  test('with the quiet card (SDK 0.7.0 or later): nothing at all says loading, from the window closing to the wallet', async ({ page }) => {
     test.setTimeout(120_000);
-    await openDemo(page, '0.7.0');
+    await openDemo(page, QUIET_PAGE);
     await watchCard(page);
     const hold = await signInHeld(page);
     await expect(page.locator('#status')).toHaveText('Signed in.');
@@ -158,6 +161,23 @@ test.describe('the demo is usable while the wallet loads; never retried (D985)',
     // Journear's card drew nothing at any moment.
     expect((await cardShots(page)).every((s) => s === 'hidden')).toBe(true);
     await shot(page, '7-quiet-sdk-ready');
+  });
+
+  test('with the quiet card, still loading 12 s after the window left: Journear’s card says “Taking a bit longer…”, the page stays signed in to the eye and usable; then the wallet', async ({ page }) => {
+    test.setTimeout(120_000);
+    await openDemo(page, QUIET_PAGE);
+    await watchCard(page);
+    const hold = await signInHeld(page);
+    await expect(page.locator('#status')).toHaveText('Signed in.');
+    await expect(card(page)).toHaveText('Taking a bit longer…', { timeout: 20_000 });
+    expect(await cardShots(page)).toEqual(['hidden', 'slow|Taking a bit longer…']);
+    await expect(page.locator('#status')).toHaveText('Signed in.');
+    await page.locator('#near-text').fill('still here');
+    await expect(page.getByRole('button', { name: 'Sign a message (Stellar)' })).toBeEnabled();
+    await shot(page, '8-slow-at-12s');
+    hold.release();
+    await expect(page.locator('#stellar-address')).toHaveText(/^G[A-Z2-7]{55}$/u);
+    await expect.poll(() => cardShots(page)).toEqual(['hidden', 'slow|Taking a bit longer…', 'hidden']);
   });
 
   test('the held sign-in fails: the signed-out look again, with the card’s own words, “Sign-in didn’t finish.”', async ({ page }) => {

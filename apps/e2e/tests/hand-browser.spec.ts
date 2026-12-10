@@ -113,7 +113,7 @@ async function clickToClose(p: Page, name: 'Close' | 'Done'): Promise<void> {
 async function waitingLink(h: Hand, demo: Page, a: HandAccount): Promise<void> {
   const first = await demoGoogle(demo, a);
   await closes(first);
-  await expect(demo.locator('#status')).toContainText('Signed in');
+  await expect(demo.locator('#status')).toContainText('Signed in ·');
   await signOut(demo);
   const popup = await popupOf(demo, () => demo.getByRole('button', { name: 'Sign in with email' }).click());
   await emailCode(h, popup, a);
@@ -124,7 +124,7 @@ async function waitingLink(h: Hand, demo: Page, a: HandAccount): Promise<void> {
   // D887: the link this sign-in just made: the small button alone, named for whose link it cancels.
   await expect(popup.getByRole('button', { name: 'Cancel this link for the email address', exact: true })).toBeVisible();
   await clickToClose(popup, 'Done');
-  await expect(demo.locator('#status')).toContainText('Signed in');
+  await expect(demo.locator('#status')).toContainText('Signed in ·');
 }
 
 /** Passport Home, signed in with `a`'s Google account (or its address, by email), on the demo's "Ways to sign in". */
@@ -170,7 +170,7 @@ test('the start page, a Google sign-in with a named account, and a guestbook wri
   const finn = h.who('finn');
   const popup = await demoGoogle(demo, finn);
   await closes(popup);
-  await expect(demo.locator('#status')).toContainText('Signed in');
+  await expect(demo.locator('#status')).toContainText('Signed in ·');
   const text = `gm from the hand browser ${h.tag}`;
   await demo.getByLabel('Your message').fill(text);
   await expect(demo.locator('#near-balance')).toHaveText('Balance: 0 NEAR. The guestbook write needs none.');
@@ -212,7 +212,7 @@ test('case B waiting, cancelled from a Google sign-in (D864), with Passport Home
   const demo = await openDemo(h);
   const first = await demoGoogle(demo, ben);
   await closes(first);
-  await expect(demo.locator('#status')).toContainText('Signed in');
+  await expect(demo.locator('#status')).toContainText('Signed in ·');
   const home = await homeList(h, ben);
   await expect(rows(home)).toHaveCount(1);
   await expect(rows(home).first()).toContainText('You’re signed in with this now');
@@ -244,7 +244,7 @@ test('case B waiting, cancelled from a Google sign-in (D864), with Passport Home
   await expect(again.getByRole('heading', { name: 'Link cancelled' })).toBeVisible();
   await expect(again.locator('#link-change-what')).toHaveText('The email address is no longer being linked to this wallet, so it won’t open it.');
   await clickToClose(again, 'Close');
-  await expect(demo.locator('#status')).toContainText('Signed in');
+  await expect(demo.locator('#status')).toContainText('Signed in ·');
 
   await showAgain(home);
   await expect(rows(home)).toHaveCount(1);
@@ -323,7 +323,7 @@ test('the automatic same-address link (case A), then the email’s next sign-in:
   const closed = closes(popup);
   await emailCode(h, popup, ada);
   await closed;
-  await expect(demo.locator('#status')).toContainText('Signed in');
+  await expect(demo.locator('#status')).toContainText('Signed in ·');
   const evm = await demo.locator('#evm-address').textContent();
   await signOut(demo);
   const google = await demoGoogle(demo, ada);
@@ -333,7 +333,7 @@ test('the automatic same-address link (case A), then the email’s next sign-in:
   await expect(google.locator('#link-banners')).toContainText('You already have a wallet here, made when you signed in with your email address. Your Google account uses the same address, so signing in with Google now opens that same wallet.');
   await expect(google.locator('#link-fresh-home')).toHaveText('You can see every way to sign in to your wallet in Passport Home, under “Ways to sign in”.');
   await clickToClose(google, 'Done');
-  await expect(demo.locator('#status')).toContainText('Signed in');
+  await expect(demo.locator('#status')).toContainText('Signed in ·');
   await expect(demo.locator('#evm-address')).toHaveText(evm ?? '');
   const home = await homeList(h, ada, 'email');
   await expect(rows(home)).toHaveCount(2);
@@ -353,7 +353,7 @@ test('the automatic same-address link (case A), then the email’s next sign-in:
   const remove = next.getByRole('button', { name: 'Remove it (the Google account)', exact: true });
   await expect(remove).toBeVisible();
   await expect(remove).toHaveAccessibleDescription(/^A sign-in method was added: Google on /u);
-  await expect(demo.locator('#status')).toContainText('Signed in');
+  await expect(demo.locator('#status')).toContainText('Signed in ·');
   await shots(next, 'sign-in-auto-link-recent');
   await remove.click();
   await expect(next.getByRole('heading', { name: 'Remove the Google account from this wallet?' })).toBeVisible();
@@ -389,12 +389,12 @@ test('an added sign-in 8 days old: Home’s line, the quiet line with Done, not 
   await expect(first.getByRole('button', { name: 'Remove it (the email address)', exact: true })).toBeVisible();
   await expect.poll(() => seenText(first.locator('#link-older .banner-action'))).toBe('Don’t recognise it?Remove it');
   await clickToClose(first, 'Done');
-  await expect(demo.locator('#status')).toContainText('Signed in');
+  await expect(demo.locator('#status')).toContainText('Signed in ·');
   await signOut(demo);
   // Not shown again in this browser: the window closes by itself.
   const second = await demoGoogle(demo, eve);
   await closes(second);
-  await expect(demo.locator('#status')).toContainText('Signed in');
+  await expect(demo.locator('#status')).toContainText('Signed in ·');
   await signOut(demo);
 
   await h.start.bringToFront();

@@ -3181,8 +3181,8 @@ no type for an address line any more. What it shows after the window has gone:
 The slow words replace "Almost ready…" and stay; a nudge after them changes nothing; a nudge before the window has left
 is not remembered. The version test is `sdkAtLeast(hello.sdk, QUIET_SIGNIN_SDK_MIN)` (core `early-addresses.ts`,
 `'0.7.0'`), read once at the hello into `sdkQuietSignin` and passed to the card as `quiet`; nothing else reads it, so a
-page that names another version changes only its own card and its own `ui` events. The packages are still 0.6.0 (the
-bump is the release's own commit), so until that release every page gets the one line. A failure or a stop is a
+page that names another version changes only its own card and its own `ui` events. The packages are 0.7.0 from the
+release commit on (D1018, branch `release/sdk-0.7.0`): a page built from it is quiet; every older build gets the one line. A failure or a stop is a
 clickable intent pushed once the window was let go (`released`, even before its `left` arrives); the stop's full words
 ("Sign-in stopped. We stopped it to keep your wallet safe. No money was moved.") are `login()`'s error message. A cancel
 and a used-up session show nothing. A failure card goes after 30 s on show (`CARD_FAILED_MS`; time the tab was hidden

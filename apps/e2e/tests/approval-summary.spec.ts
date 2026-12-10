@@ -378,7 +378,8 @@ test('D886: a message comes right after the headline, then one note about networ
       'Sign a message',
       'The message',
       'Sign in to Stamp Trail',
-      'Test app, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.',
+      // D1007 piece 1: what signing means, with the test app's caution in the same box; the network fact is in the fold.
+      'Signing means you agree to this message. Read all of it. Sign only if you agree. Test app, but this signature isn’t limited to test money. Don’t keep real money in this account.',
     ]);
     await expect(popup.getByText('test money only', { exact: false })).toHaveCount(0);
     await done(page, popup, name);

@@ -16,8 +16,9 @@ import {
   NEAR_DELEGATE_NONE,
   NEAR_DELEGATE_NONE_TOKENS,
   NEAR_SENT_FOR_YOU,
-  NO_NETWORK_NOTE,
-  NO_NETWORK_TEST_APP_NOTE,
+  MESSAGE_AGREE_NOTE,
+  MESSAGE_AGREE_TEST_APP_NOTE,
+  RAW_NO_NETWORK_NOTE,
   NEAR_OWN_CONTRACT_TOTAL,
   markOverflowing,
   overflowNote,
@@ -258,7 +259,7 @@ describe('renderApproval: NEAR delegate actions and messages', () => {
     expect(el.querySelector('.request > .jp-alert-info, .request > .note')).toBeNull();
     // The one real risk, amber, naming the contract; the network sentence is dropped (the vault binds a test app's).
     const amber = el.querySelector('.warning-box');
-    expect(amber?.querySelector('.risk-lead')?.textContent).toBe('This acts as you: guestbook.testnet can use anything you keep with it.');
+    expect(amber?.querySelector('.risk-lead')?.textContent).toBe('This is done in your name. guestbook.testnet can use anything you keep with it.');
     expect(amber?.querySelectorAll('li')).toHaveLength(0);
     expect(el.querySelector('.danger-box')).toBeNull();
     expect(el.textContent).not.toContain('could also be used');
@@ -290,7 +291,7 @@ describe('renderApproval: NEAR delegate actions and messages', () => {
   it('D858: a live app’s relayed call also says, in amber, that it could be used on the other NEAR network', () => {
     const el = relayed([call('{"text":"hi"}')], false);
     const amber = el.querySelector('.warning-box')!;
-    expect(amber.querySelector('.risk-lead')?.textContent).toBe('This acts as you: guestbook.testnet can use anything you keep with it.');
+    expect(amber.querySelector('.risk-lead')?.textContent).toBe('This is done in your name. guestbook.testnet can use anything you keep with it.');
     expect([...amber.querySelectorAll('li')].map((li) => li.textContent)).toEqual(['This approval could also be used on the real NEAR network if your account exists there.']);
     expect(NEAR_DELEGATE_NOTES.network('mainnet')).toBe('This approval could also be used on the NEAR test network if your account exists there.');
     // Not a blue box: a risk is never in an information box (D853).
@@ -315,9 +316,9 @@ describe('renderApproval: NEAR delegate actions and messages', () => {
     expect(aboveFold(tokens)).not.toMatch(/nothing\.|cost to you/iu);
     // Every relayed call keeps the amber acts-as-you line in view (D978: after the "may move tokens" line of a token
     // Journear doesn't know, as its bullet).
-    expect(attached.querySelector('.warning-box')?.textContent).toContain('This acts as you:');
+    expect(attached.querySelector('.warning-box')?.textContent).toContain('This is done in your name.');
     expect(tokens.querySelector('.warning-box')?.textContent).toContain('This uses usdc.testnet (ft_transfer). It may move tokens or NEAR you keep with usdc.testnet.');
-    expect(tokens.querySelector('.warning-box .summary-warning.acts-as-you')?.textContent).toBe('Acts as you with usdc.testnet');
+    expect(tokens.querySelector('.warning-box .summary-warning.acts-as-you')?.textContent).toBe('Done in your name with usdc.testnet');
     expect(NEAR_DELEGATE_NONE).toBe('None of your NEAR.');
     expect(NEAR_DELEGATE_NONE_TOKENS).toBe('None of your NEAR. It can move tokens you hold.');
   });
@@ -353,9 +354,11 @@ describe('renderApproval: NEAR delegate actions and messages', () => {
     // D886: the amber recipient line (a warning, D813) and the recipient row, then the message, then the blue note.
     const order = [...el.children].filter((c) => !c.matches('details, h2')).map((c) => (c.matches('.warning-box') ? 'warning' : c.matches('dl') ? 'for' : c.matches('p.message-label') ? 'label' : c.matches('pre') ? 'message' : c.matches('.jp-alert-info') ? 'note' : c.tagName));
     expect(order).toEqual(['warning', 'for', 'label', 'message', 'note']);
-    expect(el.querySelector('.jp-alert-info')?.textContent).toBe(NO_NETWORK_NOTE);
+    expect(el.querySelector('.jp-alert-info')?.textContent).toBe(MESSAGE_AGREE_NOTE);
+    expect(el.querySelector('details p.no-network-detail')?.textContent).toBe(RAW_NO_NETWORK_NOTE);
     const test = renderApproval(dom(document), decodeApprovalRequest({ kind: 'near_message', chain: 'near', address: ME, context: {}, bytes }), 'Partner App', { envNetwork: 'testnet', testApp: true, testAppNoteHere: true });
-    expect(test.querySelector('.jp-alert-info')?.textContent).toBe(NO_NETWORK_TEST_APP_NOTE);
+    expect(test.querySelector('.jp-alert-info')?.textContent).toBe(MESSAGE_AGREE_TEST_APP_NOTE);
+    expect(test.querySelector('details p.no-network-detail')?.textContent).toBe(RAW_NO_NETWORK_NOTE);
   });
 
   it('NEP-413: a recipient that isn’t the requesting page’s host is flagged; look-alike characters are written out', () => {

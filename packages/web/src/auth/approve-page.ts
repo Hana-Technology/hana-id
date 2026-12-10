@@ -205,7 +205,8 @@ export const TEST_APP_DEMO_DETAILS = `Test app with ${BRAND.company}’s real-mo
 /**
  * The note for a test app's typed data that names no network (D886): the plain note's "works only with test money"
  * would be untrue next to the amber line saying the signature may work on any network. (A message or raw signing says
- * it in the window's own network note: `NO_NETWORK_TEST_APP_NOTE`.)
+ * it in the window's own network note, since D1007 piece 1 in the fold for a message it reads: render-approval.ts
+ * `noNetworkFold`.)
  */
 // D974's second pass: it began "This app is a test version, but…".
 export const TEST_APP_NOT_ONLY_TEST_NOTE = 'Test app, but this signature isn’t limited to test money. Don’t keep real money in this account.';
@@ -233,6 +234,11 @@ export const OUT_OF_POLICY_TEXT = ['Auto-approve for ', ' didn’t cover this on
  * (D971; the Tech Lead's wording of 2026-12-07). Shown only on the vault's word (`autoApprovePaused`).
  */
 export const AUTO_APPROVE_PAUSED_TEXT = 'Auto-approve is paused. Approving this turns it back on.';
+/**
+ * The line after an answer that went ahead, around the app's name (D471; D1007 piece 1 for a request): an approved
+ * request sends the person back to the app for its result; an allowed consent only says they can go back.
+ */
+export const ANSWERED_BACK = Object.freeze({ request: ['Go back to ', ' to see the result.'] as const, consent: ['You can go back to ', '.'] as const });
 /** The second line of the screen for a request this window can't read (D853), around the app's name: what to do. */
 export const UNREADABLE_NEXT = ['Close this window and try again in ', '.'] as const;
 
@@ -972,8 +978,11 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   function answeredView(c: Current, accepted: boolean, countdown: HTMLElement): HTMLElement {
     const consent = c.kind === 'consent';
     const heading = accepted ? (consent ? 'Allowed' : 'Approved') : consent ? 'Not allowed' : 'Rejected';
+    // D1007 piece 1: an approved request says where its result shows (it was "You can go back to {App}.", which left
+    // some people waiting in this window); a consent, which has no result to see, keeps its line.
+    const back = consent ? ANSWERED_BACK.consent : ANSWERED_BACK.request;
     const lines = accepted
-      ? [d.h('p', {}, 'You can go back to ', appWords(d, c.msg.appName, APP_IN_LINE), '.'), d.h('p', { class: 'muted' }, 'If it needs another approval, it’ll appear here.')]
+      ? [d.h('p', {}, back[0], appWords(d, c.msg.appName, APP_IN_LINE), back[1]), d.h('p', { class: 'muted' }, 'If it needs another approval, it’ll appear here.')]
       : [d.h('p', {}, consent ? 'Automatic approvals weren’t turned on.' : 'Nothing was sent or approved.')];
     const closeNow = d.h('button', { class: 'secondary jp-btn jp-btn-secondary', attrs: { type: 'button', id: 'approve-close' } }, 'Close now');
     const shownAt = now();

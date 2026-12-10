@@ -48,8 +48,9 @@ import {
 import {
   MESSAGE_LABEL,
   NEAR_DELEGATE_NOTES,
-  NO_NETWORK_NOTE,
-  NO_NETWORK_TEST_APP_NOTE,
+  MESSAGE_AGREE_DEMO_NOTE,
+  MESSAGE_AGREE_NOTE,
+  MESSAGE_AGREE_TEST_APP_NOTE,
   RAW_NO_NETWORK_NOTE,
   RAW_NO_NETWORK_TEST_APP_NOTE,
   TYPED_DATA_NO_CHAIN,
@@ -63,6 +64,7 @@ import { Address, Operation, xdr } from '@stellar/stellar-base';
 import { decodeApprovalRequest, shortId } from '@hana-id/core/decode';
 import { sodaxHubWalletOf } from '@hana-id/core/mainnet-demo';
 import { ENV, EVIL, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
+import { plainAboveFold } from './plain-words.ts';
 import { OTHER, SODAX_ASSET_MANAGER_BASE, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxStellarSwapCalls, sodaxSwapDeposit } from '../vault/chains.ts';
 
 const EVM = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
@@ -430,7 +432,8 @@ describe('/approve', () => {
     expect(document.querySelector('p.account')).toBeNull();
     const facts = document.querySelector('.request > dl.account-facts:first-child');
     expect(facts?.querySelector('dt')?.textContent).toBe('Your account');
-    expect(facts?.querySelector('dd')?.textContent).toBe(`${shortId(EVM)} ${EVM} (Ethereum-style)`);
+    // D1007 piece 1: no "(Ethereum-style)" where the Network row under it names the network.
+    expect(facts?.querySelector('dd')?.textContent).toBe(`${shortId(EVM)} ${EVM}`);
     expect(facts?.querySelector('dd code.short-id')?.getAttribute('aria-hidden')).toBe('true');
     expect(facts?.querySelector('dd .sr-only')?.textContent).toBe(` ${EVM}`);
     expect(line?.textContent).toBe(`Support ID HANA-2750-G5HM ${SUPPORT_ID_HINT}`);
@@ -831,7 +834,7 @@ describe('/approve', () => {
     arm();
     click(primary());
     expect(page.state).toBe('waiting');
-    expect(pageText()).toContain('You can go back to Partner App.');
+    expect(pageText()).toContain('Go back to Partner App to see the result.');
     vi.advanceTimersByTime(KEEP_OPEN_MS - 1000);
     const next = stellarRequest({ position: 1, queued: 1 });
     send(next);
@@ -891,8 +894,8 @@ describe('/approve', () => {
     expect(pageText()).not.toContain('pay‮evil');
   });
 
-  it('says a message or raw signature counts on every network; transactions and typed data name theirs', () => {
-    const shown = (r: Req, note = NO_NETWORK_NOTE) => {
+  it('says a message or raw signature counts on every network (a message Journear reads: in the fold, D1007 piece 1); transactions and typed data name theirs', () => {
+    const shown = (r: Req, note = RAW_NO_NETWORK_NOTE) => {
       send(r);
       return pageText().includes(note);
     };
@@ -930,6 +933,8 @@ describe('/approve', () => {
         ...over,
       });
     const blue = () => [...document.querySelectorAll('.request .jp-alert-info')].map((n) => n.textContent);
+    /** The request's own words above the fold (plain-words.ts). */
+    const aboveFold = () => plainAboveFold(document.querySelector('.request') as Element);
     /** The main view's blocks, in order: the headline, the message's label and box, and every box. */
     const order = () =>
       [...document.querySelectorAll('.request > h2.summary-headline, .request > p.message-label, .request > pre.message, .request > .jp-alert, .request > .risk-box')].map((n) =>
@@ -941,21 +946,27 @@ describe('/approve', () => {
         send(r);
         expect(order()).toEqual(['headline', 'label', 'message', 'note']);
         expect(document.querySelector('.request > p.message-label')?.textContent).toBe(MESSAGE_LABEL);
-        expect(blue()).toEqual([NO_NETWORK_NOTE]);
+        // D1007 piece 1 (decision 7): what signing means, in view; the network fact word for word in the fold.
+        expect(blue()).toEqual([MESSAGE_AGREE_NOTE]);
+        expect(aboveFold()).not.toContain('every network');
+        expect(document.querySelector('details.request-details p.no-network-detail')?.textContent).toBe(RAW_NO_NETWORK_NOTE);
       }
-      expect(NO_NETWORK_NOTE).toBe('Your signature counts on every network, real-money ones included. Sign only if you agree with what the message says.');
+      expect(MESSAGE_AGREE_NOTE).toBe('Signing means you agree to this message. Read all of it. Sign only if you agree.');
+      expect(RAW_NO_NETWORK_NOTE).toBe('Your signature counts on every network, real-money ones included.');
     });
 
-    it('a test app: one note, after the message, that says both (never "works only with test money")', () => {
+    it('a test app: one note after the message, with the test app’s caution in view; the network fact in the fold (never "works only with test money")', () => {
       for (const r of [message({ testApp: true }), stellarMessage({ testApp: true })]) {
         send(r);
         expect(order()).toEqual(['headline', 'label', 'message', 'test-app']);
-        expect(blue()).toEqual([NO_NETWORK_TEST_APP_NOTE]);
+        expect(blue()).toEqual([MESSAGE_AGREE_TEST_APP_NOTE]);
+        expect(aboveFold()).not.toContain('every network');
+        expect(document.querySelector('details.request-details p.no-network-detail')?.textContent).toBe(RAW_NO_NETWORK_NOTE);
         expect(pageText()).not.toContain(TEST_APP_NOTE);
       }
-      expect(NO_NETWORK_TEST_APP_NOTE).toBe(
-        'Test app, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don’t keep real money in this account.',
-      );
+      // Its caution is the sentence typed data naming no network has, word for word.
+      expect(MESSAGE_AGREE_TEST_APP_NOTE).toBe(`${MESSAGE_AGREE_NOTE} ${TEST_APP_NOT_ONLY_TEST_NOTE}`);
+      expect(MESSAGE_AGREE_DEMO_NOTE).toBe(`${MESSAGE_AGREE_NOTE} ${TEST_APP_DEMO_NOT_ONLY_TEST_NOTE}`);
     });
 
     it('raw signing: the red line first (D809), then the note; a test app’s in one note', () => {
@@ -1032,7 +1043,8 @@ describe('/approve', () => {
 
     it('the real-money demo on: the live app’s note about networks, unchanged; the demo’s note in the fold (test-app badge, 2026-12-08)', () => {
       send(message({ testApp: true, mainnetDemo: true }));
-      expect(blue()).toEqual([NO_NETWORK_NOTE]);
+      expect(blue()).toEqual([MESSAGE_AGREE_DEMO_NOTE]);
+      expect(document.querySelector('details.request-details p.no-network-detail')?.textContent).toBe(RAW_NO_NETWORK_NOTE);
       expect(document.querySelector('details p.test-app-details')?.textContent).toBe(TEST_APP_DEMO_DETAILS);
     });
   });
@@ -1222,7 +1234,8 @@ describe('/approve', () => {
     };
     /** A live app's network notes in a test app's words (D886): what a test app's window has said since then. */
     const TEST_WORDS = new Map([
-      [NO_NETWORK_NOTE, NO_NETWORK_TEST_APP_NOTE],
+      // D1007 piece 1: a message's note says what signing means; a test app's keeps its caution in the same box.
+      [MESSAGE_AGREE_NOTE, MESSAGE_AGREE_TEST_APP_NOTE],
       [RAW_NO_NETWORK_NOTE, RAW_NO_NETWORK_TEST_APP_NOTE],
       [UNREADABLE_NO_NETWORK_NOTE, UNREADABLE_NO_NETWORK_TEST_APP_NOTE],
     ]);
@@ -1232,6 +1245,11 @@ describe('/approve', () => {
       const text = b.slice(at + 2);
       return `${b.slice(0, at)}: ${TEST_WORDS.get(text) ?? text}`;
     };
+    /**
+     * With the demo on a test app's window has the live app's notes, but a message's (D1007 piece 1): the live note no
+     * longer says "real-money ones included" in view, so the demo's says the signature isn't limited to test money.
+     */
+    const asDemoApp = (b: string) => (b === `blue: ${MESSAGE_AGREE_NOTE}` ? `blue: ${MESSAGE_AGREE_DEMO_NOTE}` : b);
     /**
      * A live app's relayed NEAR call has an amber line that it names no network; a test app's never had it (D726,
      * D729: the vault checks its key, nonce and expiry on the test network), the old note was its caution in view.
@@ -1426,7 +1444,7 @@ describe('/approve', () => {
           expect(redAmber(), at).toEqual(renderer);
           // The old window's blue boxes: the renderer's, and the old test-app note.
           const old = oldNoteInView(demo, oldKind);
-          const oldBlue = [...(demo ? live.blue : live.blue.map(asTestApp)), ...(old === null ? [] : [`blue: ${old}`])];
+          const oldBlue = [...(demo ? live.blue.map(asDemoApp) : live.blue.map(asTestApp)), ...(old === null ? [] : [`blue: ${old}`])];
           const now = blueBoxes();
           for (const b of oldBlue) {
             const text = b.slice('blue: '.length);
@@ -1862,7 +1880,7 @@ describe('/approve after an answer (D471)', () => {
     expect(mark()?.namespaceURI).toBe('http://www.w3.org/2000/svg');
     expect(mark()?.getAttribute('aria-hidden')).toBe('true');
     const text = pageText();
-    expect(text).toContain('You can go back to Partner App.');
+    expect(text).toContain('Go back to Partner App to see the result.');
     expect(text).toContain('If it needs another approval, it’ll appear here.');
     expect(text).toContain('Closing in 15 s');
     expect(text).not.toContain('Done');
@@ -1878,7 +1896,7 @@ describe('/approve after an answer (D471)', () => {
     expect(mark()).toBeNull();
     const text = pageText();
     expect(text).toContain('Nothing was sent or approved.');
-    expect(text).not.toContain('You can go back to');
+    expect(text).not.toContain('Go back to');
     expect(text).not.toContain('If it needs another approval');
     expect(countdown()).toBe('Closing in 15 s');
     expect(closeNow()?.textContent).toBe('Close now');
@@ -1935,7 +1953,7 @@ describe('/approve after an answer (D471)', () => {
     arm();
     click(primary());
     expect(results()[0]).toMatchObject({ approved: true, digest: approvalDigest(digestInput(r)) });
-    expect(pageText()).toContain('You can go back to this app.');
+    expect(pageText()).toContain('Go back to this app to see the result.');
     expect(pageText()).not.toContain('back to Unnamed app');
     expect(document.body.innerHTML).not.toContain('9f1e');
   });
@@ -1956,7 +1974,7 @@ describe('/approve after an answer (D471)', () => {
     const name = '<img src=x onerror="alert(1)"><b>App</b>';
     send(evmRequest({ appName: name }));
     accept();
-    expect(pageText()).toContain(`You can go back to ${name}.`);
+    expect(pageText()).toContain(`Go back to ${name} to see the result.`);
     expect(document.querySelector('.answered img')).toBeNull();
     expect(document.querySelector('.answered b')).toBeNull();
     expect(document.querySelector('.answered strong')?.textContent).toBe(name);

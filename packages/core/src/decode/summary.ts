@@ -1913,12 +1913,14 @@ export const RELAYED_FEE: SummaryText = FREE_FEE;
 /**
  * The risk that a relayed call acts as the user (it was half of the blue relayer note): the contract it calls can
  * use anything the user keeps with it. Amber, named by the receiver (an account id the decoder checked).
+ * D1007 piece 1 (the wording pass): it was "This acts as you: {contract} can use anything you keep with it." and
+ * "Acts as you with {contract}". The same fact and the same colour; only the first words changed.
  */
 export const actsAsYou = (receiver: string): SummaryWarning => ({
   level: 'warning',
   code: 'acts_as_you',
-  text: ['This acts as you: ', code(receiver, 'program'), ' can use anything you keep with it.'],
-  short: ['Acts as you with ', code(receiver, 'program')],
+  text: ['This is done in your name. ', code(receiver, 'program'), ' can use anything you keep with it.'],
+  short: ['Done in your name with ', code(receiver, 'program')],
 });
 
 // ---- Journear's reviewed NEAR calls (D885) ----

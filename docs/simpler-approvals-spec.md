@@ -497,4 +497,37 @@ Tech Lead decided so (decision 2).
 
 ## Piece 1 as built: the wording pass on request windows
 
-(Filled in by the branch that builds it.)
+Branch `feat/approvals-wording-pass` (2026-12-10). Words only: no risk rule, colour, fold rule or button changed;
+nothing about what is decoded, signed or bound by the approval digest. Recorded in D1007's dated line.
+
+| # | Where | Before | After |
+|---|---|---|---|
+| 1 | Under a message Journear reads (blue note), live app | "Your signature counts on every network, real-money ones included. Sign only if you agree with what the message says." | "Signing means you agree to this message. Read all of it. Sign only if you agree." |
+| 2 | The same note, test app | "Test app, but your signature counts on every network, real-money ones included. Sign only if you agree with what the message says, and don't keep real money in this account." | "Signing means you agree to this message. Read all of it. Sign only if you agree. Test app, but this signature isn't limited to test money. Don't keep real money in this account." |
+| 3 | The same note, test app with the real-money demo on | (the live app's note, row 1) | "Signing means you agree to this message. Read all of it. Sign only if you agree. Test app, but this signature isn't limited to test money. Keep only small amounts in this account." |
+| 4 | "More details" of a message Journear reads, first line under its heading | (nothing) | "Your signature counts on every network, real-money ones included." |
+| 5 | Relayed NEAR call to a program Journear hasn't reviewed (amber) | "This acts as you: {program} can use anything you keep with it." | "This is done in your name. {program} can use anything you keep with it." |
+| 6 | The same line as a bullet, when another amber line leads | "Acts as you with {program}" | "Done in your name with {program}" |
+| 7 | After Approve | "You can go back to {App}." | "Go back to {App} to see the result." |
+| 8 | "Your account" row, on an Ethereum-style transaction, sponsored action or typed data that has a "Network" row | "0x6e5e…f350 (Ethereum-style)" | "0x6e5e…f350" |
+
+Not changed: a message Journear can't read ("… Sign only if you know why you're signing it."), raw signing, the
+Signature stamp's reviewed message, the line after an allowed consent ("You can go back to {App}."), the account row
+on every window without a Network row and on every Stellar and NEAR window.
+
+Two points decided while building, for the Tech Lead to confirm:
+
+- **Rows 2 and 3.** Decision 7 gives one note. A test app's note keeps its caution in view in the same box, because
+  the security review of PR 232 holds that a request not limited to test money says so in view. The words added are
+  the ones typed data naming no network already uses.
+- **Row 8.** It takes two words out of view rather than rewording them. It applies only where the Network row right
+  under the account names the network.
+
+Left out of this piece: the design's "NEAR sent with this" row (section 3.3 h). It adds a line to the window, which
+is more than wording; it goes with piece 2.
+
+Tests: the jargon watch over every rendered window gains `retiredWording`
+(`packages/web/test/auth/plain-words.ts`): no "acts as you" above the fold; on a message's window no "every network"
+above the fold and the fact present in the fold; no "(Ethereum-style)" beside a Network row. Screenshots:
+`HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/approvals-wording-shots.spec.ts`
+in `apps/e2e`.

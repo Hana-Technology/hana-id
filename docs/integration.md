@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-10 (approval wording D1007 and D1011, instant sign-in, early close, saved addresses, no email-check wait: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
+Last verified against code: 2026-12-10 (the new approval wording and titles, D1007 and D1011: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -104,8 +104,8 @@ refused (when an app is created or renamed, by Journear staff or on **Branding**
 - a space other than the ordinary one (a no-break, thin, wide or other special space, or a blank-looking character),
   anywhere in the name: only the ordinary space may separate words. Type the spaces again with the space bar. A name
   saved before this rule keeps working, and users see "Unnamed app" until you rename it;
-- the words Journear Passport marks test apps with (since the security review of PR 232; not deployed yet). The
-  rule: a name can't use "Sandbox", "testnet", "test app" or "test money" (nor "test network"),
+- the words Journear Passport marks test apps with (since the security review of PR 232; live on sandbox-dev since
+  2026-12-09). The rule: a name can't use "Sandbox", "testnet", "test app" or "test money" (nor "test network"),
   written as one word or two ("Sand Box", "TestApp", "Test Net"). They count however they're written: in any capitals,
   full-width or styled letters (𝐒𝐚𝐧𝐝𝐛𝐨𝐱, Ⓢⓐⓝⓓⓑⓞⓧ, 🆂🅰🅽🅳🅱🅾🆇, 🇸🇦🇳🇩🇧🇴🇽), with digits or signs for letters ("Sandb0x",
   "$andbox", "T3st App"), spaced out ("S a n d b o x"), with anything glued on before or after ("Sandbox™",
@@ -834,8 +834,8 @@ button.addEventListener('click', async () => {
   closed while Journear Passport finishes on its own (the NEAR transaction after Google) doesn't stop the sign-in: `login()`
   resolves as usual. A popup closed before it connected
   is `coop_blocks_popup` at once; one that never connects is `login_timeout` with `data.stage: 'connect'` after 15 s.
-- <a id="the-window-closes-before-login-resolves"></a>**The window closes before `login()` resolves** (built,
-  not deployed; every SDK release, nothing to change in your code to get it). Once the sign-in reaches its last step
+- <a id="the-window-closes-before-login-resolves"></a>**The window closes before `login()` resolves** (live on
+  sandbox-dev since 2026-12-10; every SDK release, nothing to change in your code to get it). Once the sign-in reaches its last step
   on NEAR (`loginProgress: chain`), the Journear Passport window closes itself, unless it has something to ask or
   show the user (a sign-in method linked to the wallet, a link made by this sign-in, the email-sharing screen of an
   app that asks at sign-in). The wallet then finishes in the background, a few seconds more, and `login()` resolves
@@ -856,8 +856,8 @@ button.addEventListener('click', async () => {
     is involved; the user signs in again).
   - **Don't cover the card** ([section 5](#5-your-page-origins-csp-popups)): it is where the user sees the wallet
     loading and, rarely, that the sign-in stopped.
-  - **A returning user may see their shortened addresses in the card sooner** (built, not deployed; nothing to
-    change in your code). With `'session'` persistence, Journear Passport's frame keeps the wallet's shortened
+  - **A returning user may see their shortened addresses in the card sooner** (live on sandbox-dev since 2026-12-10;
+    nothing to change in your code). With `'session'` persistence, Journear Passport's frame keeps the wallet's shortened
     addresses in its own storage in that browser after a sign-in, and shows them in the card, marked "Still
     loading", at the same person's next sign-in there. Your page is told nothing new: no event, no address, the same
     `launcher` words. `login()` and `accountsChanged` remain the only source of addresses for your code. The copy is

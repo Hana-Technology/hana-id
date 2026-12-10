@@ -129,11 +129,10 @@ export const MISMATCH_CAUSE =
 /**
  * Compares every script and stylesheet the auth pages name with the integrity value on its tag.
  *
- * `skipHead`: the run only looks at what is deployed (`--skip-head`, the rollback point before a deploy), which may be
- * a build from before D994 whose pages carry no values: then that is a note, not a failure. Otherwise pages without
- * values fail the run, as a page without a build id does.
+ * Pages without values fail the run, as a page without a build id does, with `--skip-head` too: every env runs a D994
+ * build (D1012). To check an env rolled back below D994, run deploy-check from a checkout at that commit.
  */
-export async function checkPageIntegrity(authOrigin: string, fetchFn: typeof fetch = fetch, opts: { skipHead?: boolean } = {}): Promise<IntegrityResult> {
+export async function checkPageIntegrity(authOrigin: string, fetchFn: typeof fetch = fetch): Promise<IntegrityResult> {
   const base = authOrigin.replace(/\/+$/u, '');
   const result: IntegrityResult = { lines: [], failures: [], notes: [] };
   const pages = await Promise.all(AUTH_PAGE_PATHS.map(async (page) => ({ page, got: await get(`${base}${page}`, PAGE_LIMIT, fetchFn) })));
@@ -173,10 +172,8 @@ export async function checkPageIntegrity(authOrigin: string, fetchFn: typeof fet
     }
   }
   if (without.length > 0) {
-    const all = without.length === read;
-    const what = all ? 'the auth pages carry no integrity values' : `no integrity values in ${without.join(', ')}`;
-    if (all && opts.skipHead) result.notes.push(`${what}: deployed from a build before D994; nothing compared`);
-    else result.failures.push(`auth integrity: ${what}: built before D994, or not by the web build`);
+    const what = without.length === read ? 'the auth pages carry no integrity values' : `no integrity values in ${without.join(', ')}`;
+    result.failures.push(`auth integrity: ${what}: built before D994, or not by the web build`);
   }
 
   // A served page decides how many files it names: past the cap the run fails and fetches none of them.
@@ -213,12 +210,10 @@ export const VAULT_MISMATCH_CAUSE =
 /**
  * The vault origin's module against the integrity value its page names it with (see the header).
  *
- * `skipHead`: a deployment from before the change serves the whole bundle at `/vault.js` (a build id, no pointer):
- * a note then, a failure otherwise. `pagePk`: a public test app's key; with one, that app's vault page is read too,
- * also over such older files, where a `503` page is a failure (a vault Worker of this build over files without a
- * pointer refuses every page).
+ * A `/vault.js` that is not a pointer (a deployment from before the change serves the whole bundle there) fails the
+ * run, with `--skip-head` too (D1012). `pagePk`: a public test app's key; with one, that app's vault page is read too.
  */
-export async function checkVaultIntegrity(vaultOrigin: string, fetchFn: typeof fetch = fetch, opts: { skipHead?: boolean; pagePk?: string } = {}): Promise<IntegrityResult> {
+export async function checkVaultIntegrity(vaultOrigin: string, fetchFn: typeof fetch = fetch, opts: { pagePk?: string } = {}): Promise<IntegrityResult> {
   const base = vaultOrigin.replace(/\/+$/u, '');
   const result: IntegrityResult = { lines: [], failures: [], notes: [] };
   // A file longer than a pointer can be is not one (a bundle from before the change is about a megabyte).
@@ -230,17 +225,7 @@ export async function checkVaultIntegrity(vaultOrigin: string, fetchFn: typeof f
   const text = got.bytes.byteLength > VAULT_POINTER_LIMIT ? null : Buffer.from(got.bytes).toString('utf8');
   const ref = text === null ? null : parseVaultPointer(text);
   if (!ref) {
-    const what = '/vault.js is not a pointer to a content-hashed module';
-    if (opts.skipHead && parseVaultBanner(Buffer.from(got.bytes.subarray(0, 256)).toString('utf8'))) {
-      result.notes.push(`${what}: deployed from a build before the vault's script was hash-named (D994); nothing compared`);
-      // Old files under a new vault Worker: that Worker finds no pointer and answers every vault page 503. The files
-      // alone look like an older deployment, so the page is asked for too (when there is a key to ask with).
-      if (opts.pagePk !== undefined) {
-        const html = await get(`${base}/vault?pk=${encodeURIComponent(opts.pagePk)}`, PAGE_LIMIT, fetchFn);
-        if ('problem' in html && html.problem === 'HTTP 503') result.failures.push(`vault integrity: the vault page answers HTTP 503 over files from before the vault's script was hash-named (D994): the vault Worker is newer than its files, or the API cannot be reached; no vault starts (deploy the pages again by their script)`);
-        else if ('problem' in html) result.notes.push(`the vault page was not read (${html.problem})`);
-      }
-    } else result.failures.push(`vault integrity: ${what}: built before the vault's script was hash-named (D994), or not by the web build`);
+    result.failures.push(`vault integrity: /vault.js is not a pointer to a content-hashed module: built before the vault's script was hash-named (D994), or not by the web build`);
     return result;
   }
   const id = parseVaultBanner(text as string)?.id;

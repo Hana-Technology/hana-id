@@ -395,7 +395,10 @@ describe('the sponsored action’s summary (D831, D850)', () => {
     const s = sponsored([sponsoredCall(UNKNOWN, CHECK_IN_DATA)]);
     const p = plain(UNKNOWN, CHECK_IN_DATA);
     expect(text(s.headline)).toBe(text(p.headline));
-    expect(text(s.headline)).toBe(`${APP} wants to use the program ${UNKNOWN}`);
+    // D1011: one call to a program Journear doesn't know: the plain title, and the program for its row.
+    expect(text(s.headline)).toBe(`${APP} wants to use an unknown program`);
+    expect(s.programRow).toBe(UNKNOWN);
+    expect(p.programRow).toBe(UNKNOWN);
     expect(warnings(s)).toEqual(warnings(p));
     expect(warnings(s)).toEqual([['danger', 'cannot_explain', `Journear can’t check what this does (it asks for an action Journear doesn’t know). It could take your money or tokens. If you’re not sure, reject it.`]]);
     expect(s.explainable).toBe(false);
@@ -463,6 +466,9 @@ describe('the sponsored action’s summary (D831, D850)', () => {
   it('several calls, one unknown: the batch gets that call’s red "can’t tell" line; two kinds of unknown: one for the batch', () => {
     const one = sponsored([sponsoredCall(TOKEN, TRANSFER), sponsoredCall(UNKNOWN, CHECK_IN_DATA)]);
     expect(warnings(one)).toEqual(warnings(plain(UNKNOWN, CHECK_IN_DATA)));
+    // D1011: in a batch the line names the program ("Use the program …": two programs must be told apart), and the
+    // summary carries no program for a row (the line's own row has it).
+    expect(one.programRow).toBeUndefined();
     expect(one.explainable).toBe(false);
     expect(one.lines.map(text)).toEqual([`Send 5,000,000 units of an unlisted token to ${RECIPIENT}. Journear doesn’t know this token (${TOKEN}), so it can’t tell what 5,000,000 units are worth. Check the amount in ${APP} first.`, `Use the program ${UNKNOWN}`]);
     const two = sponsored([sponsoredCall(UNKNOWN, CHECK_IN_DATA), sponsoredCall(TOKEN, calldata('multicall(bytes[])', 32n, 0n))]);

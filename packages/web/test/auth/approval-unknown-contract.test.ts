@@ -6,8 +6,8 @@ import { evmTxSigningPayload, parseEvmTxRequest } from '@hana-id/core';
 import { type DecodedApproval, decodeApprovalRequest, parseFunctionSignature, shortId } from '@hana-id/core/decode';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { dom } from '../../src/auth/dom.ts';
-import { renderApproval } from '../../src/auth/render-approval.ts';
-import { NEAR_USER, functionCall, nearTxBytes } from '../../../core/test/near-fixtures.ts';
+import { nearControlWarnings, renderApproval } from '../../src/auth/render-approval.ts';
+import { NEAR_USER, deployContract, functionCall, nearTxBytes } from '../../../core/test/near-fixtures.ts';
 import { OTHER, PASSPHRASE, TOKEN as SOROBAN_UNKNOWN, USER, addr, i128, invocation, invokeOp, sourceAuth, txBytes } from '../../../core/test/stellar-fixtures.ts';
 import { xdr } from '@stellar/stellar-base';
 import { idProblems, jargonWatch, shownText } from './plain-words.ts';
@@ -153,5 +153,121 @@ describe('D978: the window for a recognised function on a contract Journear does
       expect(shownText(red.querySelector('ul.risk-more li.cannot-explain'))).toBe(`Journear doesn’t know the program ${shortId(UNKNOWN)}. It could take your money or tokens.`);
       expect(idProblems(el)).toEqual([]);
     }
+  });
+});
+
+// D1011 (simpler approvals, piece 2): no title and no line carries a word the program's author chose (a function's or
+// a method's name). The name is in the details; the program is named, whole, in its row.
+describe('D1011: titles without the program’s own words', () => {
+  const title = (el: Element) => shownText(el.querySelector('h2.summary-headline'));
+  const fold = (el: Element) => el.querySelector('details')?.textContent ?? '';
+  const nearTx = (calls: readonly [string, object, bigint?][], receiver = 'evil.testnet') =>
+    render(decodeApprovalRequest({ kind: 'near_tx', chain: 'near', address: NEAR_USER, context: { nearNetwork: 'testnet' }, bytes: nearTxBytes(calls.map(([m, a, deposit]) => functionCall(m, a, 30_000_000_000_000n, deposit ?? 0n)), { receiver }) }), NEAR_USER);
+  /** The row with the program whole: once, above the fold, right after the red box (where the title's row was). */
+  const programRow = (el: HTMLElement) => {
+    const rows = [...el.querySelectorAll('dl.id-rows')];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.closest('details')).toBeNull();
+    expect(rows[0]!.querySelector('dt')?.textContent).toBe('Program');
+    expect(rows[0]!.querySelector('code.id-full')?.textContent?.replace(/\s/gu, '')).toBe(UNKNOWN);
+    expect(el.querySelectorAll('code.id-full')).toHaveLength(1);
+    const at = (n: Element) => [...el.children].findIndex((c) => c === n || c.contains(n));
+    expect(at(rows[0]!)).toBeGreaterThan(at(el.querySelector('.danger-box')!));
+    expect(at(rows[0]!)).toBeLessThan(at(el.querySelector('details')!));
+  };
+
+  it('a function Journear reads only by its name, on a program it doesn’t know: "Use an unknown program"; the name only in the details', () => {
+    const el = render(evm(UNKNOWN, call('deposit()')), ME);
+    expect(title(el)).toBe('Use an unknown program');
+    // The red line an unknown call gets: nothing about the title, which claims nothing.
+    const lead = el.querySelector('.danger-box .risk-lead.cannot-explain');
+    expect(lead?.textContent).toBe(RED_LEAD);
+    expect(lead?.querySelector('strong.risk-title')?.textContent).toBe('Journear can’t check what this does.');
+    expect(spoken(lead)).toBe(RED_LEAD);
+    programRow(el);
+    expect(aboveFold(el)).not.toMatch(/deposit|The title is only/u);
+    expect(fold(el)).toContain('Function deposit()');
+    expect(el.querySelector('details')?.open).toBe(false);
+    expect(el.dataset.explainable).toBe('false');
+    expect(idProblems(el)).toEqual([]);
+  });
+
+  it('a function Journear doesn’t know: the same title and red line; why it can’t check, and the raw data, in the details', () => {
+    const el = render(evm(UNKNOWN, '0xdeadbeef'), ME);
+    expect(title(el)).toBe('Use an unknown program');
+    expect(el.querySelector('.danger-box .risk-lead.cannot-explain')?.textContent).toBe(RED_LEAD);
+    programRow(el);
+    expect(aboveFold(el)).not.toContain('it asks for an action');
+    expect(fold(el)).toContain('Why Journear can’t check it: it asks for an action Journear doesn’t know');
+    expect(fold(el)).toContain('Unknown function 0xdeadbeef');
+    expect(idProblems(el)).toEqual([]);
+  });
+
+  it('a program on Journear’s list asked for something Journear can’t read: named in the title as before, the plain red line', () => {
+    const el = render(evm(USDC, '0xdeadbeef'), ME);
+    expect(title(el)).toMatch(/^Use the program /u);
+    expect(title(el)).not.toContain('unknown');
+    expect(shownText(el.querySelector('.danger-box .risk-lead.cannot-explain'))).toBe(RED_LEAD);
+  });
+
+  it('a NEAR call: the program, never the method’s name, however it is worded; the name in the details', () => {
+    for (const method of ['collect', 'claim_free_reward', 'safe_refund_to_you', 'withdraw']) {
+      const el = nearTx([[method, {}]]);
+      expect(title(el), method).toBe('Use evil.testnet');
+      expect(aboveFold(el), method).not.toContain(method);
+      expect(fold(el), method).toContain(`Calls${method} on evil.testnet`);
+      expect(el.dataset.explainable, method).toBe('true');
+    }
+    // A name that may move value: the amber line, without the name.
+    const amber = nearTx([['withdraw', {}]]);
+    expect(shownText(amber.querySelector('.warning-box .risk-lead.may-move-tokens'))).toBe('This may move tokens or NEAR you keep with evil.testnet. Approve only if you expected this from Partner App.');
+    // Arguments Journear can't read as the standard's: red as before; its title names no method.
+    const odd = nearTx([['ft_transfer', { receiver_id: 'carol.testnet', amount: 5 }, 1n]]);
+    expect(title(odd)).toBe('Use evil.testnet in a non-standard way');
+    expect(odd.querySelector('.danger-box .risk-lead.cannot-explain')).not.toBeNull();
+  });
+
+  it('merged plain calls lose no red line: a function call never has a per-step red bullet, and the red lines it does have stay', () => {
+    // The page drops a red per-step bullet when its step's line is in view. Only control changes have one.
+    for (const receiver of ['evil.testnet', NEAR_USER]) {
+      for (const method of ['a', 'withdraw', 'ft_transfer']) expect(nearControlWarnings({ type: 'functionCall', methodName: method, args: new TextEncoder().encode('{}'), gas: 30_000_000_000_000n, deposit: 1n }, receiver, NEAR_USER), `${method} on ${receiver}`).toEqual([]);
+    }
+    // Calls to a program on the user's own account: merged into one line, all shown, and the red line is still there.
+    const own = nearTx([['a', {}], ['b', {}], ['c', {}]], NEAR_USER);
+    expect([...own.querySelectorAll('p.summary-line')].map(shownText)).toEqual(['Use your account, 3 times']);
+    expect(own.querySelector('.danger-box')?.textContent).toContain('Uses a program on your own account (3 times)');
+    // With a control change beside them: the banner stays, and the change is said in its own line (its bullet would
+    // only repeat that line, which is why the page drops it); the calls' red bullet stays.
+    const withKey = render(decodeApprovalRequest({ kind: 'near_tx', chain: 'near', address: NEAR_USER, context: { nearNetwork: 'testnet' }, bytes: nearTxBytes([functionCall('a', {}, 30_000_000_000_000n, 0n), functionCall('b', {}, 30_000_000_000_000n, 0n), deployContract(Uint8Array.of(0, 1, 2))], { receiver: NEAR_USER }) }), NEAR_USER);
+    expect(withKey.querySelector('p.takeover.banner')).not.toBeNull();
+    const lines = [...withKey.querySelectorAll('p.summary-line')].map(shownText);
+    expect(lines).toHaveLength(2);
+    expect(lines).toContain('Use your account, 2 times');
+    expect(lines.find((l) => l !== 'Use your account, 2 times')).toMatch(/program/u);
+    expect(withKey.querySelector('.danger-box')?.textContent).toContain('Uses a program on your own account');
+  });
+
+  it('a Stellar program call (the follow-up): "Use an unknown program", the program whole in its row, the function only in the details', () => {
+    const args = [addr(USER)];
+    const el = render(decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes([invokeOp(SOROBAN_UNKNOWN, 'claim_free_reward', args, [sourceAuth(invocation(SOROBAN_UNKNOWN, 'claim_free_reward', args))])]) }), USER);
+    expect(title(el)).toBe('Use an unknown program');
+    expect(el.querySelector('.danger-box .risk-lead.cannot-explain')?.textContent).toBe(RED_LEAD);
+    const rows = [...el.querySelectorAll('dl.id-rows')].filter((r) => r.closest('details') === null);
+    expect(rows.map((r) => r.querySelector('dt')?.textContent)).toEqual(['Program']);
+    expect(rows[0]!.querySelector('code.id-full')?.textContent?.replace(/\s/gu, '')).toBe(SOROBAN_UNKNOWN);
+    expect(aboveFold(el)).not.toContain('claim_free_reward');
+    expect(fold(el)).toContain('claim_free_reward');
+    expect(el.querySelector('details')?.open).toBe(false);
+    expect(el.dataset.explainable).toBe('false');
+    expect(idProblems(el)).toEqual([]);
+  });
+
+  it('several NEAR calls to one program: one line with their count, whatever their names; each name in the details', () => {
+    const el = nearTx([['claim_free_reward', {}], ['safe_refund_to_you', {}, 10n ** 24n], ['claim_free_reward', {}]]);
+    expect(title(el)).toBe('Do 3 things with evil.testnet at once');
+    expect([...el.querySelectorAll('p.summary-line')].map(shownText)).toEqual(['Use evil.testnet, 3 times (attaching 1 NEAR in total)']);
+    expect(aboveFold(el)).not.toMatch(/claim_free_reward|safe_refund_to_you/u);
+    expect(fold(el)).toContain('Callsclaim_free_reward on evil.testnet');
+    expect(fold(el)).toContain('Callssafe_refund_to_you on evil.testnet');
   });
 });

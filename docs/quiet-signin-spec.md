@@ -1,0 +1,461 @@
+# Quiet sign-in spec (design of 2026-12-10; direction decided by the Tech Lead the same day, D1009; nothing built)
+
+Last verified: 2026-12-10 (branch `feat/quiet-signin-design`, docs only, not merged, not deployed: the design as
+written, against the code of `next` @ `80081048`; no product code changed and no window or card was run for it).
+
+Status: a spec. Sections 1 and 2 are a snapshot of `next` @ `80081048` (2026-12-10), read from the code. Section 3 on
+is a proposal: the Tech Lead decided the direction and the build order (D1009); the wording and the eight questions
+in section 12 are theirs to decide. Where a reference doc (`architecture.md`, `security.md`, `integration.md`) and
+this file disagree, the reference doc and the code win. Each piece records what it built in its own section at the
+end, as `simpler-approvals-spec.md` does.
+
+Paths are relative to the repo root. The files that carry almost everything:
+
+- `packages/web/src/client/client.ts`, `client/login.ts`, `client/ethereum.ts`, `client/approval-window.ts`: the SDK
+  in the partner's page (short: "the SDK").
+- `packages/web/src/vault/vault.ts`, `vault/signin-card.ts`, `vault/launcher.ts`, `vault/approvals.ts`: Journear's
+  hidden frame in the partner's page (short: "the vault") and its 320 × 72 px card.
+- `packages/web/src/auth/approve-page.ts`: the approval window.
+
+Words used here: **the card** is the dark box Journear's frame shows at the bottom right of the partner's page.
+**Loading** is the part of a sign-in after it reaches its last step on NEAR (`loginProgress: chain`), when the
+sign-in window normally closes itself (D990) and the wallet's key is still on its way: 5 to 7 seconds on a usual
+day. **Old SDK** is any released SDK up to 0.6.0; **new SDK** is the first release with pieces 1 and 2 (proposed:
+0.7.0).
+
+## 0. The short version
+
+1. **Today the card shows during every sign-in**: "Loading your wallet…", then often three shortened addresses with
+   chain names and "Still loading" or "Copy", then "Your wallet is ready". To a non-Web3 person that is noise at best
+   and alarming at worst (the Tech Lead, 2026-12-10).
+2. **Decided: a normal sign-in shows nothing** once the sign-in window has closed. The wallet loads while the person
+   uses the app. The card comes back only when there is something to say: the person clicked Sign in again, tried to
+   sign early with no window, the load is slow, it failed, or it was stopped for safety.
+3. **Two things must be true first, or hiding the card hurts.** Today a second click on Sign in throws the running
+   sign-in away and starts a new one, and a swap pressed during the load fails with "You may need to sign in again".
+   With a card on screen people wait; with nothing on screen they will click. So the SDK first learns to **join** a
+   running sign-in (piece 1) and to **wait** for the wallet when asked to sign (piece 2). Only then is the card
+   hidden (piece 3), and only for pages whose SDK does both.
+4. **Old SDKs keep a card**, cut down to one line: "Loading your wallet…". No addresses, no chain names.
+5. **"Copy before the key" (D997) goes away**, with its three warnings, its stored entries and mainnet-readiness
+   row 7.19. With no address in any card there is nothing to copy. The browser's saved copy (D992) loses its only
+   use; question 3 asks whether to remove it too (recommended).
+6. **Nothing here changes a key, a path or an address.** No contract change, no migration, no new secret, no API
+   endpoint. One new SDK release.
+
+## 1. What exists today (verified in the code)
+
+### 1.1 A second click replaces the sign-in
+
+- `client.ts` `login()` (about lines 540 to 593): "A second call while one is pending supersedes it". Every call that is
+  not already signed in opens a new sign-in window (`openLoginPopup`), calls `this.#attempt?.supersede()` (the first
+  promise rejects with `login_cancelled`, "A newer sign-in replaced this one") and sends a new `hana_login`.
+- `vault.ts` `newPending()` (line 2338) does the same on its side: it aborts the pending sign-in, disposes of its
+  card and starts over. `hana_login` always reaches `newPending` (line 2281, then `login()` at 2652).
+- `client/ethereum.ts` `#requestAccounts()` (line 329) and `client/stellar.ts` `getAddress()` (line 62) call the
+  same `login()` whenever they have no address, so a wallet kit's second "Connect" restarts the sign-in too.
+- `cancelLogin()` (`client.ts` 607) ends the pending sign-in and tells the vault (`hana_cancelLogin`).
+
+### 1.2 Signing during the load fails
+
+- `client.ts` `prepareApproval()` (line 601) opens nothing unless `status === 'logged_in'`.
+- `client/ethereum.ts` `#own()` (489) and `#txCall()` (499) throw 4100 "Not logged in to Journear Passport" while the
+  page has no EVM address; `client/near.ts` (211, 265) does the same. A request that reaches the vault without a
+  session gets `notLoggedIn()` (`vault/errors.ts` 42; `vault.ts` `sign()` 4519).
+- What the person reads for 4100 is `client/user-messages.ts` line 24: "Journear Passport didn’t allow this. You may
+  need to sign in again."
+- The page does not know its addresses before `login()` resolves (an app that opted in gets them marked "not yet
+  confirmed", D982, for reading only).
+
+### 1.3 The approval window and the click
+
+- The SDK opens the approval window inside the person's click (`client/approval-window.ts` `prepare()`), and only
+  with the browser's user activation. A signing request sent within 8 s claims it (`CLAIM_MS`).
+- The window says hello to the vault and closes itself if no request arrives in 8 s
+  (`auth/approve-page.ts` `ADOPT_TIMEOUT_MS`, line 106; `idleClose` at 1048). Until a request arrives it is blank,
+  then "Review request" / "Loading the request…" after 0.6 s (`LOADING_DELAY_MS`, `loadingView` at 950).
+- Without a window (a blocker, no activation, an `await` before the call in Safari) the request goes to the card's
+  button "Review in Journear Passport" (`vault/approvals.ts`).
+
+### 1.4 The card: every state today
+
+The SDK shows the frame as a fixed 320 × 72 px box, 16 px from the bottom right (`client/vault-connection.ts`
+`#show`, line 384; the size is the SDK's, the vault cannot change it). What is drawn: `vault/signin-card.ts`
+(`CARD_TEXT`, line 65) through `vault/launcher.ts`. The page is told only a fixed label (`ui` event).
+
+| # | State today | Words today | Fate with a new SDK | Fate with an old SDK |
+|---|---|---|---|---|
+| 1 | Window left, wallet loading | "Loading your wallet…" | **hidden** | kept, one line |
+| 2 | The same, first sign-in | "Creating your wallet…" | **hidden** | "Loading your wallet…" |
+| 3 | Address lines (D990 1b, D992) | chain name, shortened address, "Still loading" | **removed** | **removed** |
+| 4 | Copy control on a line (D997) | "Copy", "Copied" | **removed** | **removed** |
+| 5 | Slow, after 20 s | "Still loading your wallet. This is taking longer than usual." | "Taking a bit longer…" after about 12 s | the same new words |
+| 6 | Success | "Your wallet is ready" for 3 s | **removed** (the card just hides) | **removed** |
+| 7 | Failure after the window left | "Sign-in didn’t finish. Tap to try again." | "Sign-in didn’t finish." + button "Try again" | the same |
+| 8 | Safety stop (`wallet_check_failed`) | "Sign-in stopped" + "Sign in again" | "Sign-in stopped." + "Sign in again" | the same |
+| 9 | Failure or stop after a copy was offered (D997) | "… Don’t use an address you copied just now." | **removed** | **removed** |
+| 10 | Notice after a copy was offered (D997) | "If you copied an address just now, don’t use it." | **removed**; owed ones still shown for one release (section 7) | the same |
+| 11 | Sign-in window was blocked | "Sign in with Journear Passport" | unchanged | unchanged |
+| 12 | A used sign-in link (`session_consumed`) | "Continue signing in" | unchanged | unchanged |
+| 13 | Approval waiting with no window | "Review in Journear Passport" | unchanged | unchanged |
+| 14 | Auto-approved notice | "Signed by Journear Passport under {label}" | unchanged | unchanged |
+| new | The person asked again while loading | | "Almost ready…" | not reachable (an old SDK restarts) |
+
+Rows 11 to 14 are not part of the load and are not touched. Timings kept: the failure card (row 7) stays 30 s of
+on-screen time or until a sign-out or a new session; the stop card (row 8) the same.
+
+## 2. Why the order matters
+
+Hide the card first and three things go wrong, each silently:
+
+- A person who sees nothing after the window closes clicks Sign in again. Today that cancels the sign-in that was two
+  seconds from done and opens Google again.
+- A person who sees the app looking signed in presses Swap. Today that is an error that tells them to sign in again.
+- A blind person hears nothing at all: the card's spoken status lives in the frame, and a hidden frame is silent.
+
+So: join (1), wait (2), then hide (3), then give the page a flag and a spoken status (4).
+
+## 3. Piece 1: a repeat sign-in call joins the running one
+
+**What changes (SDK only, plus one small message).** `login()`, and through it `eth_requestAccounts` and
+`getAddress()`, called while a sign-in is already running, returns the running sign-in's result and opens no window.
+
+The rule, in order, for a call that arrives while an attempt is pending:
+
+1. The call asks for a **different method** than the running one (`method` or `emailHint` given and not equal):
+   **replace**, as today.
+2. The running attempt is **waiting on a blocked window** ("Sign in with Journear Passport" in the card): **replace**,
+   as today. The new call has a click, so it can open the window the first could not.
+3. The running attempt is **loading** (the page has seen `loginProgress: chain` for it): **join**. The call gets the
+   same outcome as the first (same addresses or same error). The SDK sends the vault one message,
+   `hana_signinNudge`, so the card can say "Almost ready…" (the card's side is piece 3; before it, the vault answers
+   and does nothing).
+4. Otherwise the sign-in window is still in use. If the SDK's own handle says it is **open**: **join and focus it**
+   (question 8). If the handle says it is **closed** (the person closed it and the vault's cancel is a moment
+   behind): **replace**, as today.
+
+`cancelLogin()` still cancels: every joined call rejects with `login_cancelled`. A sign-out still ends the sign-in.
+
+State machine (the SDK's view of one attempt):
+
+```
+            login()                 popup_connected            chain                    key arrives
+  idle ─────────────▶ opening ───────────────────▶ in window ─────────▶ loading ───────────────────▶ signed in
+                         │ blocked                     │                    │
+                         ▼                             │ window closed      │ failure / stop / cancelLogin / sign-out
+                   waiting on card                     ▼ by the person      ▼
+                                                    cancelled             failed (every joined call rejects)
+
+  repeat call:  opening, in window (handle open) → join + focus     loading → join + nudge
+                waiting on card, handle closed, other method → replace (today's behaviour)
+```
+
+- **Popup blockers.** A joined call opens no window, so there is nothing to block. A replaced call opens one in its
+  own click, as today.
+- **Two tabs.** A sign-in belongs to one tab's vault. A second tab does not know the first is loading: its
+  `login()` starts its own sign-in, as today. Unchanged; a test pins it.
+- **Leaving the page** during the load loses the sign-in, as today (D990's residual risk). Joining changes nothing.
+
+**Tests.** Unit (`client.test.ts`, `login.test.ts`): each row of the rule; the joined promise's value and error are
+the first's; exactly one `hana_login` and one `window.open`; `cancelLogin()` rejects all; `eth_requestAccounts` and
+Stellar `getAddress()` join; a different method replaces; a blocked attempt is replaced; a closed handle before
+`chain` replaces. Vault: `hana_signinNudge` with and without a loading sign-in, and from an old SDK (never sent).
+End to end: click Sign in twice during the load, one Google round, one session.
+
+**Partners:** nothing. **Size:** small (2 to 3 days with tests).
+
+## 4. Piece 2: signing during the load waits for the wallet
+
+**What changes.** A signing call (`personal_sign`, `eth_sendTransaction`, the Stellar and NEAR signers,
+`requestAutoApprove()`) or `prepareApproval()` made while the sign-in is **loading** no longer fails with 4100. It
+opens the approval window in the click, waits for the wallet, then carries on exactly as a call made after sign-in.
+
+**Where the wait lives: in the SDK.** The request is sent to the vault only after the sign-in has finished. Reason:
+an EVM transaction needs the address to be filled in (nonce, gas, `from`), and the page has no address yet. It also
+keeps the vault's rule simple and unchanged: it never holds a signing request without a session.
+
+Second by second, the usual case:
+
+| When | The person sees | What happens |
+|---|---|---|
+| The click on Swap, wallet still loading | the approval window opens: "Almost ready…" | the SDK opens the window in the click (the only moment the browser allows it), then waits for the sign-in |
+| The window says hello | the same | the vault sees a window with no request while its sign-in is loading and tells it to wait (`hana:approve-wait`): the 8 s self-close is held |
+| About 12 s after the sign-in window closed, if still loading | "Taking a bit longer…" | the vault tells the window |
+| The key arrives | the request, as today | `login()` resolves; the SDK checks the address, fills the transaction and sends the request; the window shows it; the Approve button starts its usual guard delay from the moment the request is drawn |
+| Approve | the window closes | signed, as today |
+
+Every other path:
+
+- **No window could open** (a blocker; no activation because the app awaited first; Safari after an `await`). The
+  call still waits. The SDK sends `hana_signinNudge`, so the card says "Almost ready…". When the wallet is ready the
+  request goes to the card's "Review in Journear Passport", as today. Apps that await before signing should call
+  `prepareApproval()` at the top of the click, as today; it now works during the load too.
+- **How long a click stays usable.** A browser lets a page open a window only for a moment after a click (about 5 s
+  in Chromium, and only before the first `await` in Safari), and one click opens one window. So the window is
+  always opened at once, never "when the wallet is ready". The window then waits as long as the sign-in does.
+- **The person closes the waiting window.** That call rejects 4001 (rejected by the user). The sign-in carries on.
+  The SDK watches its own handle for this, as it does for the sign-in window.
+- **Cancel** (`cancelLogin()`, a sign-out). The sign-in ends; every waiting call rejects 4100; the SDK closes the
+  window it opened.
+- **The sign-in fails or is stopped while a window waits.** Every waiting call rejects 4100 with the sign-in's
+  reason in `data`. The window closes and the card says "Sign-in didn’t finish." or "Sign-in stopped." (question 2:
+  the alternative is that the window says it). Nothing was sent to the vault, so nothing can be signed.
+- **Timeout.** The wait has no clock of its own: it ends when the sign-in ends, and the sign-in has its own limits
+  (`TX_POLL_FOR_MS` 120 s on chain, `LOGIN_PENDING_MS` 5 min overall). After the wallet is ready the window's usual
+  8 s rule applies again.
+- **Several calls.** They wait in order and share the one window. At most 100 may wait (the vault's own limit,
+  `MAX_PENDING_APPROVALS`); more reject 4100.
+- **Before the load** (the person is still in the sign-in window): unchanged, 4100. Opening an approval window over
+  the sign-in window would take the person away from signing in.
+- **Two tabs.** Only the tab that is loading waits. Another tab is signed out until the session reaches it: 4100, as
+  today.
+- **A request the app's accepted automatic-approvals policy covers** signs without a window once the wallet is ready,
+  as it does today right after sign-in; the waiting window is told to close.
+
+State machine (one signing call made during the load):
+
+```
+  click ──▶ window opened? ──yes──▶ waiting, window says "Almost ready…" ──┐
+                 │ no                                                     │
+                 └──────────────▶ waiting, card says "Almost ready…" ─────┤
+                                                                          │
+     wallet ready ◀───────────────────────────────────────────────────────┤
+        │  checks, fill, request sent ──▶ window (or card button) shows the request ──▶ Approve / Reject (today)
+        │
+     sign-in failed, stopped or cancelled ──▶ 4100, window closed
+     waiting window closed by the person ───▶ 4001, sign-in carries on
+```
+
+**What is built.** SDK: one internal promise for "the running sign-in's end"; the signing entry points and
+`prepareApproval()` use it while loading; `ApprovalWindows` keeps a waiting window claimable until 8 s after the
+wallet is ready; the close watch. Vault: on a partner-opened window's hello with nothing queued and a sign-in
+loading, send `hana:approve-wait`; send it again with `slow` at the slow threshold and with `done` when the
+sign-in succeeds (the 8 s clock starts then); send the existing `hana:approve-close` when it fails. Approval window:
+the wait view (fixed words, nothing to approve, no request data) and the held self-close. The auth pages deploy
+before the vault, as for D990: an older approval page ignores the new message and closes itself after 8 s, and the
+request then goes to the card's button.
+
+**Tests.** Unit: every path above (SDK, vault, approval page); the wait view never arms a button; the guard delay
+counts from the request being drawn, not from the window opening; a wait message from anything but the adopted
+vault is ignored; a waiting call sends nothing to the port before the sign-in ends. End to end, never retried:
+click Swap during a slowed load (window, then request, then a real signature); the same with the window blocked;
+a sign-in failure while waiting; the waiting window closed by hand; two calls in one load.
+
+**Partners:** nothing required. Apps that drew their own "please wait" around early signing can drop it.
+**Size:** medium (about a week with tests): three surfaces and a deploy order.
+
+## 5. Piece 3: the quiet card (vault)
+
+**What changes.** For a page on a new SDK, the card shows nothing during the load. For every SDK the card loses its
+address lines, chain names, "Still loading", the copy control and "Your wallet is ready".
+
+### 5.1 States and wording (the proposal; shortest first)
+
+The Tech Lead's rule: user-facing text as short and plain as possible. The first option in each row is the
+recommendation; the others are there to choose from.
+
+| When | Recommended | Button | Alternatives | The label the page is told |
+|---|---|---|---|---|
+| (a) Sign in / Connect clicked again while loading; (b) a signing call waiting with no window | Almost ready… | none | "One moment…"; "Signing you in…" | the same words |
+| (b) The approval window, waiting | Almost ready… | none | the same alternatives | (a window, no label) |
+| (c) Still loading about 12 s after the window closed (card, and a waiting window) | Taking a bit longer… | none | "Still working…"; "Nearly there…" | the same words |
+| (d) Failure | Sign-in didn’t finish. | Try again | "Couldn’t sign you in."; "Sign-in failed." | "Try signing in again" (unchanged) |
+| (e) Safety stop | Sign-in stopped. | Sign in again | "Sign-in stopped for your safety." (too long for one line at 15 px) | "Sign-in stopped" (unchanged) |
+| Old SDK, loading | Loading your wallet… | none | "Signing you in…" (no "wallet"); "Almost ready…" | "Loading your wallet…" (unchanged) |
+| Screen reader, in the partner's page (piece 4) | Signing in… then Signed in. | | "Loading…" then "Ready." | (spoken only) |
+
+Rules for all of them: no address, no chain name, no "Still loading" line, no "Ready" flash. When the wallet
+arrives the card simply hides. "Almost ready…" stays until the sign-in ends or the slow words replace it (a card
+that came and went would look like a failure). The stop's full sentence ("We stopped it to keep your wallet safe. No
+money was moved.") stays in `login()`'s error, as today.
+
+### 5.2 How the vault tells old from new
+
+The SDK names its version in its first message (`hana:hello`, `sdk`), and the vault already switches six behaviours
+on it (`sdkAtLeast`, `vault.ts` 1084 to 1089). One more constant in core, `QUIET_SIGNIN_SDK_MIN` (proposed
+`'0.7.0'`), set to the first release that has **both** piece 1 and piece 2. A pre-release (`0.7.0-rc.1`) and anything
+that is not a version count as old: the safe answer is the one-line card.
+
+A page can lie about its version. All it gains is a quiet card on its own site while its real SDK still restarts
+sign-ins: its own users' worse experience and nothing else. No check, key or approval depends on the version.
+
+### 5.3 The slow notice
+
+Today: 20 s after the window left (`CARD_SLOW_MS`). Proposed: **12 s, then set from measurements** (question 6).
+The clock starts when the sign-in window leaves, because that is when the person starts waiting with nothing in
+front of them.
+
+How to measure: two User Timing marks in the vault frame, at the window leaving and at the key arriving (beside the
+existing `hana-early:*` marks, read by hand as `operations.md` already describes), and for test apps a `loading`
+stage in `lastLogin.timings`. Take at least 20 real sign-ins on sandbox-dev after the next deploy: new and
+returning, Google and email, Chrome and Safari on a Mac, an iPhone and an Android phone. Set the threshold to the
+95th percentile rounded up to a whole second, never under 8 s or over 20 s. Known today (D980, five Chrome
+sign-ins, 2026-12-08): 9.88 s median from Google's token to the addresses, of which about 5.6 s is the NEAR part
+the load covers. 12 s is about twice that. It is a constant: changing it is a vault deploy.
+
+### 5.4 What is removed
+
+- From the card and launcher: address lines, `CARD_CHAIN_NAMES`, `stillLoading`, `creating`, `ready` and its 3 s
+  timer, `slowWithLines`; every D997 part (`copy`, `copied`, the three warning sentences, the copy zone and hidden
+  buttons, `copyText`, the two spoken labels, the marks `hana-early:card-lines` and `hana-early:card-copy`).
+- From the early part: what the card reported back (`cardDrawn`, `cardCopyDrawn`, `tellAgreed`, the `copy_*` stop
+  reasons and the stop on a moved path, which existed only for an offered copy). The early check itself, the sign-in
+  window's own address lines and an opted-in page's `unconfirmedAddresses` (D982) are **not** touched.
+- D997's stored entries and D992's saved copy: section 7.
+- The API keeps accepting `copy_` discard reports for now: a tab opened before the deploy still runs the old vault.
+- An accepted disclosure goes away: the card's first show used to tell the page whether the window had stayed.
+
+**Tests.** `signin-card.test.ts` rewritten around the table in 5.1, for a new and an old SDK; the label the page is
+told for each state; nothing drawn during a normal load (new SDK); the nudge shows "Almost ready…" only while
+loading; the slow words at the threshold; failure and stop fit 72 px unclipped; no address text can reach the frame
+(a test that fails if a line type comes back). End to end against SDKs 0.0.0, 0.3.1, 0.5.3, 0.6.0 and the new one,
+as D997's comparison did. Mutation checks listed in the pull request.
+
+**Partners:** nothing required. **Size:** medium (about a week): mostly deletion, with the tests rewritten.
+
+## 6. Piece 4: `walletLoading`, `walletReady()` and a spoken status
+
+**SDK surface (web).**
+
+- `hana.walletLoading: boolean`: true from `loginProgress: chain` until the sign-in ends. Event `walletLoadingChanged`.
+  It is worked out from what the page is already told (its status and the `chain` step): nothing new leaves the vault.
+- `hana.walletReady(): Promise<HanaAddresses>`: resolves at once when signed in; while a sign-in runs, with that
+  sign-in's addresses (or rejects with its error); rejects 4100 when signed out with nothing running. Opens no
+  window. Worth having: it is the promise piece 2 uses inside, and it lets an app write
+  `await hana.walletReady()` before its own first read.
+- `status` keeps its values (`logging_in` during the load): no app breaks.
+
+**React.** `useHana()` gains `walletLoading`; `walletReady` is passed through. `useWallet()` is unchanged.
+
+**Spoken status in the partner's page.** With the frame hidden, its live region says nothing. The SDK adds one
+visually hidden element to the partner's page (`role="status"`, polite), beside the frame it already adds, and puts
+fixed words in it: "Signing in…" when the load starts, "Signed in." when the wallet is ready. When the card is on
+show (the five cases), the card's own live region speaks, as today, and the SDK's stays silent. Text goes in with
+`textContent`, styles through the CSSOM (a strict CSP still allows it). An app that announces sign-in itself turns
+it off: `createHana({ announce: false })` (question 5).
+
+**Accessibility, the whole picture.** Focus returns to the partner's page when the sign-in window closes (the
+browser does this). A screen-reader user then hears "Signing in…" and, seconds later, "Signed in.". The card's
+states are spoken by the frame (heading only, 200 ms after it shows, as today). The failure and stop cards are one
+real button each. The approval window's wait view is a status too, and moves no focus when the request replaces it.
+
+**Tests.** Unit: the flag's every edge (success, failure, cancel, sign-out, replace, destroy); `walletReady()` in
+each state; the live element's words, that it is absent with `announce: false`, and that it is removed on
+`destroy()`; React re-renders once per change. End to end: an accessibility-tree check of the two announcements.
+
+**Partners:** optional: show their own "loading" from `walletLoading`. **Size:** small (2 to 3 days).
+
+## 7. D997's code and stored state, and D992's saved copy
+
+- **D997's code** is deleted in piece 3 (5.4). `EARLY_COPY_WHEN_AGREE` goes. D997 is marked superseded by D1009 when
+  piece 3 merges, and `mainnet-readiness.md` row 7.19 is closed as "no longer applies": there is no copy before the
+  key to decide about. `security.md` "The card's copy", `architecture.md` and `operations.md` "Instant sign-in
+  step 3" and the first step of playbook `early-addresses-discarded` are removed or rewritten in the same branch.
+- **D997's stored warning entries** (`copy|…` in the vault's record store: a time and nothing else, kept at most
+  24 hours). D997 is in `develop`, so a deployed browser may hold one when piece 3 arrives. Recommended (question 4):
+  the vault stops writing them, but for one release still shows an owed notice ("If you copied an address just now,
+  don’t use it.", until tapped) and deletes it. The release after removes the reader and deletes any entry left. A
+  warning that was promised is still given; it can only reach someone who used the copy in the day before the deploy.
+- **D992's saved copy** (shortened addresses and salted hashes, sealed, up to 90 days, in the vault's store). Its
+  only reader was the card. Recommended (question 3): stop writing it and delete the entries at the next vault start,
+  in piece 3. Less kept in the browser, less code, and D992's "look at again before mainnet" item goes with it.
+
+## 8. Security and trust notes
+
+- **No key or path derivation changes. No address changes.** Nothing here touches the contract, the derivation, a
+  path, a session or the API's checks. No migration and no new secret.
+- **Nothing signs earlier.** The wait is in the SDK; the vault gets a signing request only after it has a session,
+  and still signs only after the window's digest matches and the person presses a guarded Approve. The wait view has
+  no button and shows no request data.
+- **The primed click.** A person watching "Almost ready…" may click where Approve will appear. The existing guard
+  (`approve-guard.ts`) must start its delay when the request is drawn. A test pins it.
+- **The wait message** goes only from the vault to the approval window it adopted, and only while that vault's own
+  sign-in is loading. The page cannot send it. The window accepts it only before any request is on show.
+- **The page learns less than today.** No card during a normal sign-in means no label events and no "the window
+  stayed" bit. `walletLoading` is built from what the page already has.
+- **Removing the copy control removes a risk** (an unconfirmed address on the clipboard) and its whole warning
+  system.
+- **What a hidden card costs.** A failure or a stop still shows, so the trust message is not lost. A page can still
+  cover the card (unchanged residual risk). Leaving the page during the load still loses the sign-in, and now nothing
+  on screen hints at a load: `integration.md` keeps "don't load a new page until `login()` resolves" and adds
+  `walletLoading` as the thing to check.
+- **The SDK writes one hidden element into the partner's page**: fixed words, never an address or a name.
+
+## 9. SDK surface and versioning, in one place
+
+| Piece | Web SDK | React | Protocol | Vault | Auth pages | Release |
+|---|---|---|---|---|---|---|
+| 1 | `login()` joins; `eth_requestAccounts`, `getAddress()` through it | none | port method `hana_signinNudge` (new SDK only) | answers it | none | merged, held |
+| 2 | signing calls and `prepareApproval()` wait while loading | none | window message `hana:approve-wait` | sends it | wait view | merged, held |
+| 3 | none | none | `QUIET_SIGNIN_SDK_MIN` | the quiet card | none | vault deploy |
+| 4 | `walletLoading`, `walletLoadingChanged`, `walletReady()`, `announce` | `walletLoading` | none | none | none | **0.7.0** |
+
+Recommended (question 7): one SDK release, 0.7.0, with pieces 1, 2 and 4. Deploy order: auth pages, then the vault
+(pieces 2 and 3), then the SDK tarballs. Until a partner updates, their users see the one-line card. An old vault
+never meets a new SDK in practice (the vault is hosted and deployed first); if it did, it answers 4200 to the nudge,
+which the SDK ignores.
+
+## 10. The demo app and the sample partner repo
+
+- **`apps/demo`** (`src/page.ts`): today it disables both sign-in buttons while `logging_in` (line 303), which hides
+  exactly what piece 1 fixes. Change: keep them enabled during the load, show `walletLoading`, and add one "Sign a
+  message" button that is live during the load (piece 2). Its `launcher` log line already shows each label.
+  `apps/demo/README.md` and the e2e specs that wait for "Your wallet is ready" or address lines are updated in
+  piece 3.
+- **`~/Documents/hana-id-sample-partner`** (read only for this design; at `2fe4aa8`, SDK 0.5.2 from vendored
+  tarballs). Until its tarballs are updated it is an old SDK and shows the one-line card: a live check of the
+  fallback. When 0.7.0 is vendored: `src/pages/ConnectPage.tsx` keeps its Cancel button and can drop to
+  `walletLoading` for its badge (`src/App.tsx` "Signing in"); the note in `src/sodax/swap.ts` about the window
+  opening outside the click stays true. `examples/sodax-wallet-kit/test/fake-hana.ts` stands in for the SDK and is
+  compared with the real one (`fake-matches-sdk.test.ts`): it must learn the join, or that test fails on purpose.
+  With Sodax's wallet kit the swap screen appears only after Connect resolves, so the early-swap case (b) is rare
+  there; the repeat-Connect case (a) is the common one.
+
+## 11. What partners must do, and rough size
+
+Partners must do **nothing**. Old SDKs keep working with a simpler card. Updating to 0.7.0 gives their users the
+quiet sign-in. Two things to tell them in `integration.md` when each piece ships (sections 4, 5 and 8, the release
+notes, and the "Journear's card" paragraphs): a second `login()` no longer rejects the first with
+`login_cancelled`; signing during the load waits instead of rejecting 4100.
+
+Rough size, with tests and docs: piece 1 small, piece 2 medium, piece 3 medium, piece 4 small: about three working
+weeks for one person, less in parallel (1 and 2 touch different parts of the SDK; 3 needs both merged).
+
+Docs that change as pieces ship: `integration.md` (sections 4, 5, 8, 10, 13 and the release notes),
+`architecture.md` "Instant sign-in step 1" to "step 3", `security.md` (the card, the card's copy, the saved copy),
+`operations.md` (the card's words, the marks, the deploy order), `mainnet-readiness.md` 7.19, the package READMEs,
+`apps/demo/README.md`.
+
+## 12. Questions for the Tech Lead
+
+1. **The wording** (table in 5.1). Recommended: "Almost ready…", "Taking a bit longer…", "Sign-in didn’t finish." +
+   "Try again", "Sign-in stopped." + "Sign in again", old SDKs "Loading your wallet…".
+2. **A sign-in fails while an approval window waits.** Recommended: the window closes and the card says it (one
+   place for failure, and "Try again" has to be a click in the page anyway). Alternative: the window says "Sign-in
+   didn’t finish." with a Close button.
+3. **The browser's saved copy (D992).** Recommended: remove it with piece 3, stored entries deleted. Alternative:
+   keep storing it, unused, for a later screen.
+4. **Copy warnings already owed (D997, at most 24 h old).** Recommended: still show them for one release, then remove
+   the reader. Alternative: drop them silently on deploy (testnet only).
+5. **A spoken status in the partner's page, on by default** ("Signing in…", "Signed in."), with `announce: false` to
+   turn it off. Recommended: yes. Alternative: off by default, partners announce from `walletLoading`.
+6. **The slow notice.** Recommended: 12 s from the window closing now; after the next sandbox-dev deploy, 20 or more
+   measured sign-ins set it to the 95th percentile, between 8 and 20 s.
+7. **One SDK release (0.7.0) with pieces 1, 2 and 4**, and the quiet card switched on that version. Recommended: yes.
+   Alternative: a release per piece, with the card switched on the later one.
+8. **A repeat click while the sign-in window is still open** (before the load). Recommended: join and bring the
+   window to the front. Alternative: replace it with a new window, as today. The decision of 2026-12-10 covers the
+   load only.
+
+## 13. What this design did not look at
+
+- No window, card or browser was run. Every statement about today's behaviour is from reading the code at
+  `next` @ `80081048`.
+- Whether a browser lets the SDK focus the sign-in window from a later click (question 8) on iOS Safari and Android
+  Chrome: to be tried in piece 1.
+- Real screen readers (VoiceOver, TalkBack, NVDA) with a live region the SDK adds to the partner's page.
+- The measured load times on phones and Safari (5.3 says how).
+- Native apps (`native-apps-spec.md`): no card exists there; not covered.
+- Whether any deployed environment already holds D997 warning entries or D992 saved copies (section 7 assumes yes).
+- `linkAccount()`, `requestEmailSharing()` and key export during the load: unchanged, not studied.
+- The sample partner repo's tests were read, not run.

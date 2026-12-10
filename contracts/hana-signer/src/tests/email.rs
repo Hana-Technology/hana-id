@@ -1804,11 +1804,11 @@ fn review_medium_1_a_case_a_token_cannot_execute_as_case_b() {
     // G: no wallet, the root of an empty account at epoch 2 (a p1 identity linked, then unlinked).
     let (g, p) = (gik(G), ik("s1", "p1", "u1"));
     let (a, n) = (nonce_of(&link_account_preimage(ME, "s1", &g, &p, 0, &SALT)), nonce_of(&link_new_preimage(ME, "s1", &g, "p1", 0, &SALT)));
-    // (Linked a change delay ago and unlinked now: since layout v7 an unlink refuses the wallet's sessions opened
-    // before it, and the logins below are at NOW_MS.)
-    ctx(RELAYER, NOW_MS - DELAY_MS);
+    // (Linked a change delay ago and unlinked a millisecond ago: since layout v7 an unlink refuses the wallet's
+    // sessions opened before it or in its own millisecond, and the logins below are at NOW_MS.)
+    ctx(RELAYER, NOW_MS - 1 - DELAY_MS);
     c.link_identity("s1".into(), google_tok(A, G, &a), p_tok("p1", "u1", &n), 0, SALT.to_vec());
-    ctx(RELAYER, NOW_MS);
+    ctx(RELAYER, NOW_MS - 1);
     c.unlink_identity("s1".into(), change_tok_google(G, "unlink", &g, &p, 1), h(&p), 1, SALT.to_vec());
     assert_eq!(c.get_identity("s1".into(), "google".into(), G.into()).account_epoch, 2);
     // A case-A token at epoch 2 while E has no wallet: the chain sees case B at epoch 2; refused.

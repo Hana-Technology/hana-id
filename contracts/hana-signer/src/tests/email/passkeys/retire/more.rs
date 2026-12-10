@@ -199,8 +199,12 @@ fn an_unlink_refuses_every_session_on_the_wallets_path_opened_before_it() {
     let c = ok(wallet(&key, &e), T1, email_login(&e, 30, T1));
     let c = ok(c, T1, key_login(&key, 31, T1));
     assert_eq!(c.wallet_sessions_from.get(&root), None);
-    // The passkey unlinks the backup ten seconds later.
+    // The passkey unlinks the backup ten seconds later. One millisecond before that, and in that very millisecond
+    // (the same block, before the unlink runs), the member opens two more sessions.
     let cut = T1 + 10_000;
+    let c = ok(c, cut - 1, email_login(&e, 36, cut - 1));
+    let c = ok(c, cut, email_login(&e, 37, cut));
+    assert_eq!((path_of(&c, 36), path_of(&c, 37)), (root_path(&key), root_path(&key)));
     let (c, before) = storage_of(c);
     let c = ok(c, cut, unlink(pproof(&key, "passkey:s1", &change("unlink", &root, &member, 1), cut, false), member, 1));
     assert_eq!(c.wallet_sessions_from.get(&root), Some(&cut));
@@ -213,15 +217,22 @@ fn an_unlink_refuses_every_session_on_the_wallets_path_opened_before_it() {
     // both sign in again. The views read them as gone; the keys stay taken.
     let c = no(c, cut, SESSION_CUT, derive_again(30));
     let c = no(c, cut, SESSION_CUT, derive_again(31));
+    // The boundary (the Tech Lead, 2026-12-10, D1013): opened one millisecond before the unlink, refused; opened in
+    // the same millisecond, refused too (the unlinked member can have opened it in the same block), at that moment
+    // and later.
+    let c = no(c, cut, SESSION_CUT, derive_again(36));
+    let c = no(c, cut, SESSION_CUT, derive_again(37));
+    let c = no(c, cut + 1, SESSION_CUT, derive_again(37));
     chain(ANYONE, cut, ZERO, storage_of(c).1);
     let c: HanaSigner = env::state_read().unwrap();
     assert_eq!((c.get_session(pk(30)), c.get_session(pk(31)), c.get_session_opened(pk(31)), c.session_key_in_use(pk(31))), (None, None, None, true));
     // Writing a wallet fingerprint is a use of the session too.
     let c = no(c, cut, SESSION_CUT, |c| ignore(c.record_wallet_fingerprints(pk(31), vec![0; 64], 1, vec![])));
-    // A session opened in the very millisecond of the unlink is kept ("opened before it" is strict), and so is
-    // every later one.
-    let c = ok(c, cut, key_login(&key, 32, cut));
-    let c = ok(c, cut + 1, derive_again(32));
+    // A sign-in in the rest of that millisecond is refused with the same text (it derives in the same call); one
+    // millisecond after the unlink a session opens and derives.
+    let c = no(c, cut, SESSION_CUT, key_login(&key, 32, cut));
+    let c = ok(c, cut + 1, key_login(&key, 32, cut + 1));
+    let c = ok(c, cut + 2, derive_again(32));
     // The unlinked identity is on its own again: its next sign-in opens its own path, which no cutoff touches.
     let c = ok(c, cut + 1, email_login(&e, 33, cut + 1));
     assert_eq!(path_of(&c, 33), format!("s1#email#{e}#0"));
@@ -641,6 +652,10 @@ fn after_any_sequence_the_wallet_keeps_a_sign_in_and_a_removal_in_force_has_an_a
             assert!(!removed || c.has_active_backup(&root, now), "walk {walk} step {step}: in force with no active backup");
             *seen.entry(if removed { "in_force" } else { "not_in_force" }).or_default() += 1;
             // The wallet has at least one sign-in the contract accepts, and it is the passkey unless it was removed.
+            // Asked one millisecond on: a session opened in the very millisecond of an unlink is refused.
+            now += 1;
+            let removed = c.removal_in_force(&root, now);
+            assert!(!removed || c.has_active_backup(&root, now), "walk {walk} step {step}: in force with no active backup a millisecond on");
             let (after, by_key) = opens(c, now, 250, &path, key_login(&key, 250, now));
             let (after, by_email) = opens(after, now, 251, &path, email_login(&e, 251, now));
             let (after, by_google) = opens(after, now, 252, &path, google_login(G, 252, now));

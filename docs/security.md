@@ -2157,7 +2157,7 @@ passkey: the design of its own piece" (D1005). **It gets its own security review
 | "In force" is the same answer for every reader at a given time, and no refusal depends on whether a call recorded it | one pure function, `removal_at`; `note_removal` only stores what it returns; unit tests compare every view and refusal before and after the recording, and after a refused call |
 | A recorded removal is final; one not yet recorded can only go back to waiting through a pause and unpause (the unlock floor), never forward | `removal_at` reads `in_force_at_ms` first; the pause tests |
 | Once in force the passkey opens no session anywhere and acts on no link | `open_session` after `settle` (`assert_not_removed`, for the app's client and the exit client alike); the three link methods and the two removal methods; unit tests per method; sandbox through the app and through Home |
-| Sessions opened before a removal took force, or before an unlink on the wallet, can't derive or write fingerprints | `session_cut_off` in `use_session` and `record_wallet_fingerprints`; a path of an unexpected shape is refused (`Corrupt session path`), never skipped; unit and sandbox tests, a session of each kind |
+| Sessions opened before a removal took force, or before an unlink on the wallet or in its millisecond, can't derive or write fingerprints | `session_cut_off` in `use_session` and `record_wallet_fingerprints`; a path of an unexpected shape is refused (`Corrupt session path`), never skipped; unit and sandbox tests, a session of each kind |
 | The removal wait is never shorter than the link wait | both setters (`set_retire_delay_ms`, `set_change_delay_ms`) compare against the other's value in force and its waiting value; a decrease of the removal wait waits the governance delay; unit tests |
 | The upgrade reads and rewrites nothing stored before it | `migrate` appends 19 bytes to the root struct; unit tests of the bytes (v6 → v7, v5 → v7 equal to v5 → v6 → v7); sandbox upgrades of a deployment in use, every other storage entry compared byte for byte |
 
@@ -2169,13 +2169,16 @@ passkey: the design of its own piece" (D1005). **It gets its own security review
 - **Someone who holds a backup can remove the passkey after the wait** (7 days in production). The wait, the
   cancel by either side and the notices are the defence; the notices are not built, and a request sent straight to
   the contract with a Google backup notifies nobody (`mainnet-readiness.md` 4.30, blocks mainnet).
-- **Same-millisecond sessions survive a cutoff.** Both cutoffs refuse a session opened strictly before the moment.
-  For the unlink cutoff this leaves a session opened by the unlinked member in the same block millisecond as the
-  unlink (D1013 open question 1, with a recommendation; not decided).
+- **The two cutoffs differ at their boundary** (decided by the Tech Lead, 2026-12-10, D1013). The unlink cutoff
+  refuses a session opened before the unlink **or in its millisecond** (its block): the unlinked member could
+  otherwise open one in the block of its own unlink and keep it. So another sign-in to that wallet in the same
+  block is refused once and works from the next block. The removal cutoff refuses only sessions opened strictly
+  before it took force: the passkey can open none at that moment, so such a session is a backup's.
 - **An unlink ends every session on the wallet's path**, the remaining sign-ins' too. Through the API nothing
   looks different: it already revokes the wallet's shares after an unlink, so those devices sign in again. A
   session used without its share meets the contract's refusal, which the API has no error code for yet.
-- **A waiting removal can be voided by a `cancel_link` just after an unpause**, while members that never signed in
+- **A waiting removal can be voided by a `cancel_link` just after an unpause** (left as built by the Tech Lead's
+  decision of 2026-12-10, D1013), while members that never signed in
   since their wait are waiting again under the unlock floor. It fails safe: the removal has to be asked again.
 - **The sign-up backup is not built**, so a passkey wallet has no backup until its holder adds one; a passkey lost
   before that still loses the wallet (the condition on real users' passkey wallets in `passkey-spec.md` stands).

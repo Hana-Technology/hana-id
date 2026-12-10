@@ -10529,9 +10529,7 @@ repeated by `migrate`.
 
 - the independent security review of this branch is done and its findings are closed (it covers the removal and the
   link methods' passkey proof);
-- the branch is merged and `corepack pnpm verify --full` passes on the commit being deployed;
-- the Tech Lead has answered D1013's open question 1 (the unlink cutoff's same-millisecond case), or said it may
-  wait: a later answer is a code change and so another upgrade.
+- the branch is merged and `corepack pnpm verify --full` passes on the commit being deployed.
 
 **What the upgrade does by itself: nothing a user sees through Journear.** From v7 `unlink_identity` ends, on
 chain, every session on that wallet's path opened before it. The API already signs those devices out after an

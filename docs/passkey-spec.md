@@ -1579,13 +1579,14 @@ had to settle a detail the text leaves to the builder, or found something, it is
   passkey as the NEW identity and the sign-up backup (`signup_link`). This answers the link half of [To
   confirm](#to-confirm) 22 for the account's side only. Vectors for these are in the removal vector file
   (`packages/core/test/vectors/passkey-removal-v1.json`, `links`).
-- The two session cutoffs compare with "opened before", strictly, as this text says ("below"). **Open, with a
-  recommendation (D1013 question 1):** make the unlink cutoff also refuse a session opened in the very millisecond
-  of the unlink.
+- **The unlink cutoff's boundary, decided by the Tech Lead on 2026-12-10 (D1013):** the unlink cutoff also refuses
+  a session opened in the very millisecond (the block) of the unlink; this text says "opened before" ("below") for
+  it, and here the decision is the later word. The removal's own cutoff stays strictly "before", as written.
 - `Sign-in method is not in this account` can't be reached in the two new methods (the root is looked up from the
   actor); the check stays as a guard.
 - A waiting removal can be voided by a `cancel_link` made just after an unpause, while members that have not signed
-  in since their wait are waiting again; it fails safe (D1013 finding 2, question 2: recommended to leave).
+  in since their wait are waiting again; it fails safe. **Left as built: decided by the Tech Lead on 2026-12-10
+  (D1013).**
 - The removal wait after the upgrade is 7 days everywhere; sandbox-dev's 10 minutes is an owner call after the
   upgrade (`operations.md` "Upgrading the signer to v7").
 - The relayer's keys can't call the two new methods until the API piece adds them to a pool.
@@ -1693,7 +1694,7 @@ account, session, record or path, and is refused on a state that is not the layo
 | Name | Shape | Holds |
 |---|---|---|
 | `retired` | `LookupMap<IdentityKey, Retirement>`, keyed by `root_ik` | `Retirement { requested_by: IdentityKey, requested_at_ms: u64, effective_at_ms: u64, in_force_at_ms: u64 }`. One per root at most. `in_force_at_ms` is 0 until a successful call records the moment the removal took force ("In force", below); it is a fixed-size field, so recording it adds no bytes. Deleted by a cancel or a voiding; once `in_force_at_ms` is set it is never deleted |
-| `wallet_sessions_from` | `LookupMap<IdentityKey, u64>`, keyed by `root_ik` | **Only for question 4** (review, point 3): the block time of the latest `unlink_identity` of an active member of that account, written by that call itself. Sessions on that wallet's path opened before it are refused. A removal does not use this map: its cutoff is read from its `Retirement` |
+| `wallet_sessions_from` | `LookupMap<IdentityKey, u64>`, keyed by `root_ik` | **Only for question 4** (review, point 3): the block time of the latest `unlink_identity` of an active member of that account, written by that call itself. Sessions on that wallet's path opened before it are refused (and, by the decision of 2026-12-10, D1013, those opened in its very millisecond). A removal does not use this map: its cutoff is read from its `Retirement` |
 | `retire_delay_ms` | `u64` in the configuration, with a waiting value | 7 days in production (D966). Owner-set under the governance delay, never below `change_delay_ms` and never above 30 days (`Retire delay must be between the link wait and 30 days`). **The rule is kept from both sides** (review, point 6): the setter of `change_delay_ms` refuses a value above `retire_delay_ms` (`The link wait can't be longer than the removal wait`), each compared with the other's value in force and its waiting value, so the owner raises the removal wait first. On sandbox-dev it is 10 minutes, which is that env's link wait and so not below it. A change applies to removals asked after it is in force; a waiting removal keeps the time it was given |
 
 No stored `Account`, `Member`, `Session` or passkey record changes shape.

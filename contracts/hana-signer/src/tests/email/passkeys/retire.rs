@@ -582,8 +582,10 @@ fn once_in_force_the_last_sign_in_stays_and_the_removed_passkey_acts_on_nothing(
     let second = T2 + DELAY_MS;
     let c = ok(c, second, unlink(etok(&e, &nonce_of(&change("unlink", &root, &member, 3)), second), member, 3));
     let c = no(c, second, KEEP_ONE, unlink(gtok(G, &nonce_of(&change("unlink", &root, &g, 4)), second), g, 4));
-    // The wallet still opens, on the passkey's path, for the one sign-in left.
-    let c = ok(c, second, google_login(G, 41, second));
+    // The wallet still opens, on the passkey's path, for the one sign-in left (one millisecond after the unlink: a
+    // session opened in the unlink's own millisecond is refused).
+    let c = no(c, second, SESSION_CUT, google_login(G, 41, second));
+    let c = ok(c, second + 1, google_login(G, 41, second + 1));
     assert_eq!(path_of(&c, 41), root_path(&key));
     assert_eq!(removal(&c, &key), in_force(&root, T1, T2, true));
 

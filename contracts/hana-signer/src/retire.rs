@@ -32,8 +32,8 @@
 //!   active member; the last active sign-in can't be unlinked; the root's kind no longer fills its slot in the
 //!   account (`assert_room`); sessions on the wallet's path opened before the removal took force are refused.
 //! - **An unlinked member's sessions** (the same hole, closed with the same refusal): `unlink_identity` writes the
-//!   block time under the root's key (`wallet_sessions_from`), and a session on that path opened before it is
-//!   refused.
+//!   block time under the root's key (`wallet_sessions_from`), and a session on that path opened before it, or in
+//!   that same millisecond, is refused.
 
 use near_sdk::serde_json::json;
 use near_sdk::{env, near};
@@ -287,8 +287,10 @@ impl HanaSigner {
 
     /// Whether `session` may no longer be used because a sign-in of its wallet was removed after it was opened:
     /// the root's removal is in force and the session was opened before the moment it took force, or a member was
-    /// unlinked after the time it was opened (both "below", as the design has it: a session opened in the very
-    /// millisecond of the cutoff is kept). Reads `retired` only for a passkey's path, `wallet_sessions_from`
+    /// unlinked at or after the time it was opened. The two differ at the boundary (decided by the Tech Lead,
+    /// 2026-12-10, D1013): a session opened in the very millisecond the removal took force is kept (the passkey
+    /// could open none then, so it is a backup's); one opened in the very millisecond of an unlink is refused (the
+    /// unlinked member can have opened it in the same block, before the unlink ran). Reads `retired` only for a passkey's path, `wallet_sessions_from`
     /// for every path; writes nothing. The root's key comes from the stored path's first three parts, which can
     /// hold no `#` (a scope id is contract-made or `global`, `valid_provider`, `valid_sub`); a path of any other
     /// shape is refused, never skipped.
@@ -304,7 +306,7 @@ impl HanaSigner {
                 }
             }
         }
-        self.wallet_sessions_from.get(&root).is_some_and(|unlinked_at| opened < *unlinked_at)
+        self.wallet_sessions_from.get(&root).is_some_and(|unlinked_at| opened <= *unlinked_at)
     }
 
     /// The checks `retire_root` and `cancel_retire_root` share, in the design's order: the salt, the proof, the

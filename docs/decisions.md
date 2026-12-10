@@ -34353,8 +34353,8 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
 - Address impact: **none** (a check script only).
 
 ### D1013. Removing a passkey, the contract part: layout v7; and the smallest change that lets a passkey wallet have a backup (option A)
-- Date 2026-12-10 · Status: **built, not merged, not deployed; option A decided by the Tech Lead on 2026-12-10; it
-  gets a security review before merge** · Built: branch `feat/passkey-removal-contract` (`contracts/hana-signer`
+- Date 2026-12-10 · Status: **built, not merged, not deployed; option A and the two points the build raised decided by
+  the Tech Lead on 2026-12-10; it gets a security review before merge** · Built: branch `feat/passkey-removal-contract` (`contracts/hana-signer`
   `src/retire.rs`, `links.rs`, `sessions.rs`, `passkeys.rs`, `migrate.rs`; `packages/core` the two action names and
   the shared vectors) · Docs: `contract-interface.md` ("Removing a passkey (v7)", "Changed in the removal upgrade"),
   `operations.md` ("Upgrading the signer to v7"), `architecture.md`, `security.md`, `api.md`, `passkey-spec.md`,
@@ -34390,9 +34390,9 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
     the other way round. A proof made for Passport Home (`aud` `hana-home`) is refused by every one of these
     methods: its `aud` opens no session in the scope.
 - **Decided while building (each follows the design; none changes it).**
-  1. *The two cutoffs use "opened before", strictly.* A session is refused when it was opened before the moment the
-     removal took force, or before the last unlink on its wallet. One opened in the very same millisecond is kept.
-     See open question 1.
+  1. *The two cutoffs.* A session is refused when it was opened before the moment the removal took force (one
+     opened in that very millisecond is kept), or at or before the last unlink on its wallet. The design said
+     "below" for both; the unlink's boundary was decided afterwards (below).
   2. *`set_retire_delay_ms`:* between the link wait in force and 30 days; an increase applies at once, a decrease
      after the governance delay (as `set_issuer_key_delay_ms`). `set_change_delay_ms` now refuses a link wait longer
      than the removal wait (`The link wait can't be longer than the removal wait`), so "the removal wait is never
@@ -34421,16 +34421,18 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
      API piece is built; until then only a full-access key or a user's own account can call them.
   5. *The removal wait after the upgrade is 7 days.* sandbox-dev's 10 minutes (design section 3) is a decrease, so it
      takes `set_retire_delay_ms` and the governance delay: a step of the upgrade (`operations.md`).
-- **Open questions for the Tech Lead, each with a recommendation. Nothing was decided here.**
-  1. *Should the unlink cutoff also refuse a session opened in the same millisecond as the unlink?* The design says
-     "below", and so does the code. A session opened by the unlinked member in the same block as the unlink (the
-     same millisecond) then survives it, for up to 7 days. Opening it takes a valid sign-in by that member at that
-     very moment, so it is narrow. Recommended: **yes, for the unlink cutoff only** (`opened <= unlinked_at`): the
-     cost is that the remaining sign-ins' sessions of that same millisecond are refused once too. For the removal
-     cutoff "below" is right as it is: a session opened at the moment the removal took force was refused already
-     if it was the passkey's, and a backup's session of that moment should stay.
-  2. *Should the same-window voiding of finding 2 be closed?* Recommended: **no**; it fails safe, and closing it
-     means counting waiting members as backups, which the design refuses elsewhere on purpose.
+- **Decided by the Tech Lead, 2026-12-10, on the two points the build raised (both as recommended):**
+  1. **The unlink cutoff also refuses a session opened in the same millisecond as the unlink** (`opened <=
+     unlinked_at`). A block has one time, so "the same millisecond" is "the same block": the unlinked member could
+     open a session in the block of its own unlink, before the unlink ran, and keep it for up to 7 days. The cost:
+     any other sign-in to that wallet in the same block is refused once (`This session was opened before a sign-in
+     was removed, sign in again`) and works from the next block. **The removal cutoff stays strictly "before":** at
+     the moment a removal takes force the passkey can open nothing, so a session of that moment is a backup's and
+     stays. Built, with tests at the boundary (one millisecond before: refused; the same: refused; one after:
+     allowed); putting the old rule back makes two unit tests fail.
+  2. **A waiting removal that a `cancel_link` voids just after an unpause (finding 2) is left as built.** It fails
+     safe, and closing it would mean counting waiting members as backups, which the design refuses on purpose.
+- **Open questions:** none.
 - **Tests.** Unit (`contracts/hana-signer/src/tests/email/passkeys/retire.rs` and `retire/more.rs`, 24 tests): every
   refusal with its exact text, by the passkey and by a backup; the wait, the unlock floor, a pause; recording and
   the views before and after; voiding; the cutoffs; the acting root; the delays; storage and payment; the v7 layout

@@ -1635,8 +1635,9 @@ already opened kept deriving until they ended. **From v7 an unlink ends them** (
 `record_wallet_fingerprints` refuse a session on that wallet's path that was opened before it (`This session was
 opened before a sign-in was removed, sign in again`). The contract can't tell whose sign-in opened a session, so
 this ends **every** session on the wallet's path opened before the unlink, the root's and the other members' too:
-they sign in again. "Before" is strict: a session opened in the same millisecond as the unlink is kept (D1013, open
-question 1). `get_session` and `get_session_opened` read a refused session as absent; `revoke_session` still takes
+they sign in again. A session opened **in the same millisecond as the unlink** (the same block) is refused too
+(decided 2026-12-10, D1013): so is a sign-in that derives in the rest of that block; from the next block a new
+session works. `get_session` and `get_session_opened` read a refused session as absent; `revoke_session` still takes
 it. A cancel (of a member still waiting) cuts nothing: a waiting member never opened a session on the path.
 
 **The account's own proof may be a passkey's (v7, D1013 option A).** `account_jwt` of `link_identity` and `jwt` of
@@ -1703,7 +1704,8 @@ account without an active member (`root_retire_cancelled`, `by` = the caller).
   `retire_root`, `cancel_retire_root`;
 - sessions on the wallet's path **opened before the moment it took force** are refused by `derive_key` and
   `record_wallet_fingerprints` (`This session was opened before a sign-in was removed, sign in again`), the
-  backups' too; one opened at or after that moment works. The views read a refused session as absent;
+  backups' too; one opened at or after that moment works (this cutoff is strictly "before"; the unlink's also
+  takes its own millisecond). The views read a refused session as absent;
 - the root's power to unlink other members passes to the **oldest active member** (lowest `effective_at_ms`, then
   the lower identity key); computed at each call, never stored;
 - the last active member can't be unlinked (`A wallet must keep one sign-in`);

@@ -10,6 +10,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { base64UrlDecode, bytesEqual } from './bytes.ts';
 import type { Purpose } from './commitment.ts';
+import type { LinkChangeAction } from './layouts.ts';
 import type { Env } from './env.ts';
 import { LINK_TOMBSTONE_MS, MAX_ATTEMPTS, MAX_RESENDS, RESEND_SPACING_MS } from './limits.ts';
 import type { SupportAction } from './support-link.ts';
@@ -53,6 +54,13 @@ export interface ChallengeRecord {
   budgetShare: number;
   /** The recipient domain's places this challenge's mails took: given back when it verifies (abuse review M1). */
   domainRes: Reservation[];
+  /**
+   * `link_change` only: the action its commitment declared (the nonce commits to it; the code mail's first line is
+   * picked from it). Absent in a record created before the field existed, and for every other purpose.
+   */
+  action?: LinkChangeAction;
+  /** A `retire-root` challenge only: the root and the epoch its commitment named (the notices at minting, D1005). */
+  removal?: { rootIk: string; epoch: number };
   /** b64url MAC of the live code; null for a prepared auto_link challenge whose first code isn't sent yet. */
   codeMac: string | null;
   attempts: number;

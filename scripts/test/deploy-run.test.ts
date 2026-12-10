@@ -198,7 +198,7 @@ describe('deploy-contract --yes gate', () => {
     const owner = perm(r.sent[1]);
     expect(session).toHaveLength(2);
     expect(owner).toHaveLength(2);
-    expect(session?.[0]).toMatchObject({ receiverId: m.signer, methodNames: ['create_session', 'create_session_and_derive', 'derive_key', 'revoke_session', 'link_identity', 'cancel_link', 'unlink_identity', 'record_wallet_fingerprints'], allowance: 3n * NEAR });
+    expect(session?.[0]).toMatchObject({ receiverId: m.signer, methodNames: ['create_session', 'create_session_and_derive', 'derive_key', 'revoke_session', 'link_identity', 'cancel_link', 'unlink_identity', 'record_wallet_fingerprints', 'retire_root', 'cancel_retire_root'], allowance: 3n * NEAR });
     expect(owner?.[0]).toMatchObject({
       receiverId: m.signer,
       methodNames: ['propose_change', 'cancel_change', 'remove_client', 'disable_shared_login', 'execute_change'],
@@ -403,7 +403,7 @@ describe('deploy-contract never prints secrets', () => {
 });
 
 describe('deploy-contract replaces a relayer key whose permission is wrong', () => {
-  const sessionMethods = 'create_session, create_session_and_derive, derive_key, revoke_session, link_identity, cancel_link, unlink_identity, record_wallet_fingerprints';
+  const sessionMethods = 'create_session, create_session_and_derive, derive_key, revoke_session, link_identity, cancel_link, unlink_identity, record_wallet_fingerprints, retire_root, cancel_retire_root';
 
   it('swaps it in one transaction (DeleteKey then AddKey), with the keys from the file', async () => {
     const old = KeyPair.fromRandom('ed25519');

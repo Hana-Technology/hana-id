@@ -482,6 +482,14 @@ async function erase(c: Ctx, p: Plan): Promise<Record<string, number>> {
     );
     out.issuerApps = iss.filter((r) => r.t === 'a').length;
     out.issuerEmails = iss.filter((r) => r.t === 'e').length;
+    // The issuer's identity-key index (its migration 0006: which identity key an email `sub` is in a scope, for a
+    // passkey's removal notices): the person's rows for this scope go too, where the table exists. `removal_notices`
+    // holds identity keys only (hashes that are public on chain, no `sub` and no address) and is left.
+    const emailSubs = p.identities.filter((i) => i.provider === 'email');
+    if (emailSubs.length) {
+      const has = await c.deps.issuerD1(c.m, "SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'email_identity_keys'", c.remote);
+      if (has.length) await c.deps.issuerD1(c.m, `DELETE FROM email_identity_keys WHERE scope_id = ${sql`${c.scopeId}`} AND sub IN (${emailSubs.map((i) => sql`${i.sub}`).join(', ')})`, c.remote);
+    }
   }
   return out;
 }

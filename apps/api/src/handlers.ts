@@ -696,7 +696,7 @@ async function appEndpoint(request: Request, env: Env, endpoint: AppEndpoint, ct
       return reject(ctx, 502, 'near_unavailable', 'Could not read the session');
     }
     const { rejection } = check;
-    if (rejection) return done(ctx, rejection.status, { error: rejection.error, code: rejection.code, nextCounter: rejection.nextCounter });
+    if (rejection) return done(ctx, rejection.status, { error: rejection.error, code: rejection.code, nextCounter: rejection.nextCounter, ...(rejection.sessionKeyInUse ? { sessionKeyInUse: true } : {}) });
     // A derive's uid comes from the path of the session it is judged against (a revoke carries none).
     if ('pk1' in call) notePath(ctx, check.session.path);
     const gov = await paused;

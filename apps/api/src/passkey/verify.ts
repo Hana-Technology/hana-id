@@ -15,7 +15,7 @@
 //
 // SECURITY: a proof is a credential while it is fresh. Nothing here logs it, and no answer carries any part of it:
 // a refusal names a fixed code and a fixed sentence (core's errors.ts), never a value.
-import { type PasskeyRefusal, type VerifiedPasskeyProof, PASSKEY_MAX_AHEAD_MS, PASSKEY_PROVIDER, passkeyAud, verifyPasskeyProofFor } from '@hana-id/core/passkey';
+import { type PasskeyRefusal, type PasskeyVerifyResult, type VerifiedPasskeyProof, PASSKEY_MAX_AHEAD_MS, PASSKEY_PROVIDER, passkeyAud, passkeyRefusalMessage, verifyPasskeyProof, verifyPasskeyProofFor } from '@hana-id/core/passkey';
 import { hex, sha256 } from '../bytes.ts';
 import type { Env } from '../env.ts';
 import type { LoginToken, LoginTokenResult } from '../login-token.ts';
@@ -53,8 +53,12 @@ const SENTENCES: Partial<Record<PasskeyRefusal, string>> = {
 /**
  * Verifies a passkey proof for a sign-in to `scopeId` whose session nonce is `nonce` (the 32 bytes: SHA-256 of the
  * session nonce preimage). Every refusal is an answer; it throws only on an unexpected error.
+ *
+ * `nonce: null` (a passkey's removal, retire.ts): the nonce is not compared here. That nonce commits to the proof's
+ * own identity key, which is known only once the proof is verified, so the caller compares `token.nonce` itself,
+ * before anything is relayed. Every other check, the audience included, is the same.
  */
-export async function verifyPasskeyLogin(env: Env, text: string, now: number, expect: { scopeId: string; nonce: Uint8Array }): Promise<PasskeyLoginResult> {
+export async function verifyPasskeyLogin(env: Env, text: string, now: number, expect: { scopeId: string; nonce: Uint8Array | null }): Promise<PasskeyLoginResult> {
   if (!passkeysOn(env)) return refuse(403, 'login_method_disabled', 'Passkey sign-in is not turned on');
   let origins;
   let inForce;
@@ -67,8 +71,14 @@ export async function verifyPasskeyLogin(env: Env, text: string, now: number, ex
   if (origins.length === 0) return refuse(403, 'login_method_disabled', 'Passkey sign-in is not turned on');
 
   const read: { failed: 'disagree' | 'read' | null } = { failed: null };
-  const result = await verifyPasskeyProofFor(
-    text,
+  const expectNonce = expect.nonce;
+  const checked = async (ctx: Parameters<typeof verifyPasskeyProof>[1]): Promise<PasskeyVerifyResult> => {
+    if (expectNonce !== null) return verifyPasskeyProofFor(text, ctx, { aud: passkeyAud(expect.scopeId), nonce: expectNonce });
+    const r = await verifyPasskeyProof(text, ctx);
+    if (r.ok && r.proof.aud !== passkeyAud(expect.scopeId)) return { ok: false, code: 'aud_mismatch', reason: passkeyRefusalMessage('aud_mismatch') };
+    return r;
+  };
+  const result = await checked(
     {
       nowMs: now,
       origins,
@@ -83,7 +93,6 @@ export async function verifyPasskeyLogin(env: Env, text: string, now: number, ex
         }
       },
     },
-    { aud: passkeyAud(expect.scopeId), nonce: expect.nonce },
   );
   if (read.failed === 'disagree') return refuse(502, 'passkey_record_unconfirmed', 'We couldn’t confirm this passkey just now, try again');
   if (read.failed === 'read') return refuse(502, 'near_unavailable', 'We couldn’t read this passkey just now, try again');

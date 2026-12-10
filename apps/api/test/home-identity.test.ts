@@ -535,7 +535,7 @@ describe('Home identity: every refusal in the spec’s list', () => {
 });
 
 describe('homeAudienceRoute', () => {
-  const config: ConfigView = { console_audiences: [], shared_clients: [['google', SHARED]], pending_shared_clients: [], exit_clients: [], pending_exit_clients: [], paused: false, links_open: true };
+  const config: ConfigView = { console_audiences: [], shared_clients: [['google', SHARED]], pending_shared_clients: [], exit_clients: [], pending_exit_clients: [], paused: false, links_open: true, retire_delay_ms: null };
   const now = 1_000;
 
   it('a shared Google client, the email Home audience on the exit list, and nothing else', () => {

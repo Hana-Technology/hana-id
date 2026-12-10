@@ -547,7 +547,7 @@ Body `{sessionPublicKey: number[32], counter: integer ≥ 1, signature: number[6
 
 | Status | Code | When |
 |---|---|---|
-| 404 | `unknown_session` | no session, or expired |
+| 404 | `unknown_session` | no session, or expired. On a v7 contract, with `sessionKeyInUse: true` when the key is still taken (a session the contract cut off, or a revoked one): sign in again with a new session key ("Removing a passkey", below) |
 | 403 | `scope_mismatch` | session in another scope |
 | 409 | `session_exhausted` | `used = max_uses` |
 | 409 | `counter_used` | `counter ≤ used` (replay); body has `nextCounter = used + 1` |
@@ -803,6 +803,88 @@ relayer's keys can't call the two methods, and the new refusal texts (`This sign
 wallet must keep one sign-in` and the others in `contract-interface.md` "Removing a passkey (v7)") have no error
 code yet. They are in the generated `src/passkey/signer-panics.ts`, so a passkey sign-in refused because its
 passkey was removed is never counted as a verifier mismatch.
+
+### Removing a passkey (`/v1/link/retire`, `/v1/link/retire/cancel`, `/v1/home/link/retire/cancel`) · built, unreachable (D1021)
+
+`src/retire.ts`; the design is `passkey-spec.md` "Removing a passkey: the design of its own piece", section 6; the
+contract's part is `contract-interface.md` "Removing a passkey (v7)". **Not reachable in any env:** the three paths
+exist only when `PASSKEYS` is `on` (no generated config sets it) **and** the env's contract is layout v7 (`get_config`
+lists `retire_delay_ms`). Otherwise the router does not match them and answers its own `404 not_found` for every
+method, `OPTIONS` included, exactly as for an unknown path: with the switch off nothing is read; with it on, only the
+cached `get_config`. Nothing is relayed and the issuer is not asked. If the switch is on and `get_config` can't be
+read: `502 near_unavailable`.
+
+| Route | Who may call | Body | Relays (session pool, 150 Tgas) | 200 |
+|---|---|---|---|---|
+| `POST /v1/link/retire` | Journear's vault and sign-in pages (`origins.ts`), with the app's key (`x-hana-key`), as `/v1/link/cancel`; never a partner page | `{jwt, epoch, salt}` | `retire_root(scope_id, jwt, epoch, salt)` | `{result: {effectiveAtMs}, nearTx}` |
+| `POST /v1/link/retire/cancel` | the same | `{jwt, epoch, salt}` | `cancel_retire_root(scope_id, jwt, epoch, salt)` | `{result: null, nearTx}` |
+| `POST /v1/home/link/retire/cancel` | Passport Home's page (`Origin` = the auth origin) with a live Home sign-in (`x-hana-home`, as every Home route: the Home token, its key's signature over this exact body, a counter used once) | `{jwt, epoch, salt, scopeId}` | `cancel_retire_root` | `{result: null, nearTx, sharesRevoked}` |
+
+`jwt` is the actor's proof, passed to the contract as it came: a backup's ID token (Google or email, whatever the
+app's `login_methods` say) whose `nonce` is the `link_change` nonce for the action (`retire-root` or
+`cancel-retire-root`) over the root's identity key, the actor's own identity key, the epoch and the salt; or the
+passkey's own **ordinary** proof for `passkey:<scope_id>` carrying that nonce's 32 bytes. Home's route takes the
+passkey's proof only. A registering proof is `422 link_refused` `reason: registering_proof`; a proof for another
+audience, `hana-home` included, is `403 scope_mismatch`. **Home has no route that asks for a removal** (`"Home may
+cancel, not ask"` is kept by Journear's pages and this API, not by the contract).
+
+Checks, in order; each refusal relays nothing:
+
+1. The gate: the app gate with the removals' per-address window (10 a minute), or the Home gate (10 a minute per
+   address, 5 a minute per Home key).
+2. The body, exactly its fields: `jwt` an ID token or a passkey proof's text, `epoch` a u64, `salt` 16 to 64 bytes
+   (`400 bad_request`).
+3. The proof. A token: `login-token.ts`, as a link removal, then its client admitted for the scope. A passkey proof:
+   the app's passkey stop (`503 passkey_relays_stopped`; a request only, never a cancel) and the address's block
+   (`429`), then `passkey/verify.ts`
+   with every check of a sign-in except the nonce, which is compared in step 5 (it commits to the proof's own
+   identity key, known only once the proof is verified). On Home's route a refused proof is `403`, never `401`.
+4. The contract not paused, the token's key active (`chainGate`).
+5. The contract's rules in its order, from `get_identity` and `get_account` now: the nonce (`422 link_refused`
+   `link_mismatch`), the root a passkey (`not_a_passkey`), the actor the root or an active member (`not_in_account`;
+   a waiting member `409 link_pending`), the epoch (`stale_epoch`), no removal in force (`409 sign_in_removed`); for
+   a request: none waiting (`removal_waiting`) and an active backup (`last_sign_in`); for a cancel: one waiting
+   (`no_removal`).
+6. One relay per proof across routes (`409 link_in_flight`), then the limits (`429 rate_limited`). A **request**:
+   the account's link-change window (10 a minute, 100 a day, shared with link cancels and unlinks) and 3 an hour and
+   6 a day for one wallet; requests across one app are only counted (a log line `passkey_removals_high` past 20 an
+   hour or 100 a day). A **cancel**: only its own window for the wallet, 20 a minute and 200 a day. A passkey proof
+   also takes an open-relay slot (`429` `reason: passkey_busy`), settled as a sign-in's: a request's from the app's
+   pool, a cancel's from the wallet's own.
+
+**What can refuse a cancel, all of it** (security review of PR 332, finding 6; whoever keeps asking for removals
+must not be able to hold a cancel shut):
+
+| What | Answer | Whose doing it can be | Why it stays |
+|---|---|---|---|
+| The gate: the app's key, origin and the address's link-change window (10 a minute); on Home's route the Home sign-in, 10 a minute per address, 5 a minute per Home key | `401`/`403`/`429` | the caller's own address or Home key | every route has it |
+| The body and the proof (step 2, 3) | `400`/`401`/`403`/`422` | the caller | a cancel is only ever the wallet's own sign-in's |
+| A passkey proof only: the address's block after refused passkey proofs, and the address's open-relay slots | `429` (`passkey_busy` for the slots, retry in 5 s) | the caller's own address | they keep one address from making the relayer pay for proofs the contract refuses; another address, or a backup's token, is not held |
+| The contract paused; NEAR, the limiter or the app registry unreachable | `503`/`502` | nobody's (an outage, or governance) | nothing could be relayed |
+| The contract's rules (step 5): `no_removal`, `stale_epoch`, `link_mismatch`, `not_in_account`, `sign_in_removed` | `422`/`409` | the chain's state | the contract would refuse it |
+| The same proof sent twice | `409 link_in_flight` | the caller | one relay per proof |
+| The wallet's own cancel window: 20 a minute, 200 a day | `429` | only good cancels for this wallet while a removal waits, and the first of those relayed ends the removal | the relayer's bound |
+
+**Not applied to a cancel:** the account's shared link-change window (requests, unlinks and link cancels fill it),
+the wallet's and the app's request windows, the app's staff stop of passkey relays, and the app's (or Home's) pool
+of open passkey relays: a cancel by passkey takes its slot from a pool of the wallet's own.
+
+After a relay that succeeded: the account's vault shares end in every app of the scope (its devices sign in again),
+the wallet directory is synced, and, for a request, the email issuer is told in the background through the
+`EMAIL_ISSUER` binding (`POST /v1/email/removal-notice`, below). A notice that can't be asked for (no binding, the
+issuer down) is one error log line `removal_notice_asked` and never changes the answer. The ledger records a request
+as `link_unlink`, a cancel as `link_cancel`, Home's cancel as `home_link_cancel` (Journear's own org, no app).
+
+The contract's own refusals come back as every link refusal does (`422 contract_rejected` with `reason`:
+`removal_waiting`, `no_removal`, `last_sign_in`, `not_a_passkey`, `registering_proof`), and two as states: `409
+sign_in_removed` ("This sign-in was removed from its wallet") and `409 session_cut_off` ("This session was opened
+before a sign-in was removed, sign in again", on `/v1/derive` and wherever a session is used).
+
+**A session the contract cut off.** On a v7 contract a session refused by a cutoff (a removal in force, or an unlink)
+reads as absent while its key stays taken until the session's own end. `/v1/derive` and `/v1/sessions/revoke` then
+answer `404 unknown_session` with `sessionKeyInUse: true` (one fresh `session_key_in_use` read, only when
+`get_session` is null on a v7 contract; a failed read leaves the plain answer): the device must sign in again with a
+**new** session key. Before v7 the answer and the reads are unchanged.
 
 ### `/v1/login-relay` — Durable Object `LoginRelay` · B; fixed route D984
 
@@ -4585,6 +4667,61 @@ alarm to check the day a minute later, so a read whose settle never arrives is s
 row or a log line (`directory_read`, `directory_refused`, `directory_rate_limited`, `directory_daily_alert`,
 `directory_alert_sent`, `directory_alert_retry`, `directory_alert_stuck`, `directory_alert_not_sent`,
 `directory_read_failed`, `directory_unavailable`, `directory_settle_failed` carry codes and counts).
+
+### `POST /v1/email/removal-notice` · E · built, unreachable (D1021)
+
+The API's word that it relayed a passkey's removal. Body `{scopeId, rootSub}` (`rootSub`: the passkey's `sub`, 64
+lowercase hex characters), else `400 bad_request`. **No browser and no other caller reaches it:** it is called only
+through the API Worker's service binding (`EMAIL_ISSUER`); a request that carries a client address
+(`cf-connecting-ip`) or an `Origin` is answered `404 not_found` as an unknown path, and so is every request while the
+env's contract is before layout v7. 120 a minute across all callers (`429`). It carries no secret and none is needed:
+what it does is decided by the chain alone.
+
+It reads `get_account` for the passkey from the first two RPC providers separately (`accountOnBoth`; they must agree,
+else `502 near_unavailable` after 4 tries 1.5 s apart, as when the removal is not final yet). With a removal
+**waiting**, every **active email** member of the wallet other than the removal's `requested_by` gets one mail
+(`removalNoticeMail`, below). `202 {sent}`: how many were sent now. No removal, one in force, or no such wallet:
+`202 {sent: 0}`.
+
+- **Finding the address.** The chain lists members by identity key. `email_identity_keys` (migration 0006) holds
+  which identity key an email `sub` is in a scope, written after the answer whenever that address verifies a code for
+  the scope; the address is then `user_emails`' row. A row whose `sub` does not hash to the key is not believed. An
+  email member with no row (it has not signed in since the migration) gets nothing, logged as `unknown_address`.
+- **Once per request.** `removal_notices` (scope, root key, member key, epoch, `requested_at_ms`): written before the
+  send, deleted when the provider refuses it (the budget is refunded), so a later call sends. A request on chain is
+  the same request only by its own `requested_at_ms`: it is mailed once, however often it is reported and whatever
+  the epoch is by then. A suppressed address (a bounce or a spam report) is sent nothing.
+- **One try.** A notice that fails (the provider refuses it, the budget is empty, the two providers do not show the
+  request within about 4.5 s) is a log line and is not tried again unless the route is called again; nothing calls
+  it again today (`mainnet-readiness.md` 4.31).
+- **Budget.** The mailbox owners' own pool (as a ticketed owner's code), not the general one.
+- Logs: one `removal_notice` line with a count and an outcome word; never an address, a `sub` or an identity key.
+
+**The same notices when a `retire-root` token is issued.** `POST /v1/email/verify` for a `link_change` challenge whose
+declared action is `retire-root` sends the notices to the other active email members of the asker's own account
+before the token leaves the issuer, with the date `now + retire_delay_ms`, when the commitment's root and epoch are
+that account's (once per account and epoch). **A notice at issue never stands in for the notice of the request
+itself** (security review of PR 332, finding 2): when the token is used and the request is on chain, the members
+are mailed again, with the chain's date. Otherwise whoever holds an email sign-in could ask for a code, let the
+others find nothing to stop, and remove the passkey later at the same epoch in silence. (The contract allows one
+sign-in of a kind, so today no wallet has two email sign-ins and this path has nobody to tell; it is built and
+tested for when that changes.)
+
+**The two removal actions of `POST /v1/email/start`.** A `link_change` commitment's `action` may also be
+`retire-root` or `cancel-retire-root` (`memberIk` is then the actor's own identity key). Only on a v7 contract:
+before it, both are refused `400 bad_request` "Malformed link_change commitment", the answer an unknown action has
+always had, before any limit is counted or anything is mailed. The code mail's first line follows the declared
+action, which is also what the token's nonce is computed from:
+
+| Mail | Text |
+|---|---|
+| Code mail, `retire-root` | First line: "This code removes a passkey from your wallet. Not you? Don’t use it." (D1017). Then the code, "It expires in 10 minutes.", the existing "Type this code only in…" line, and last: "Removing this passkey won’t make this wallet safe. If someone else may have it, move your money to a new wallet." (the decided "move your money" line). Subject and heading: the existing `link_change` ones ("Your code to remove a sign-in method in <app>", "Your code to remove a sign-in method") |
+| Code mail, `cancel-retire-root` | **Unchanged `link_change` wording** ("Your code to remove or cancel a sign-in method of the wallet this email opens in “<app>” with Journear:"): it keeps the existing wording (the Tech Lead, 2026-12-10, D1021) |
+| Notice mail | First line: "A passkey is being removed from your wallet on 17 December. Not you? Stop it:" (D1017), then a button. **Approved by the Tech Lead on 2026-12-10 (D1021):** the subject and heading "A passkey is being removed from your wallet" and the button's label "Keep this passkey". The button's link is `{authOrigin}/home`; where it should lead is an open choice (`mainnet-readiness.md` 4.33). Nothing else: no address of another sign-in, no `sub`, no app name |
+
+The date is the removal's `effective_at_ms` in UTC, "17 December"; when the env's wait is under a day it also gives
+the time, "17 December, 14:05 UTC" (the form approved by the Tech Lead, 2026-12-10; `src/removal-text.ts`; the wait in its largest whole unit is `removalWaitText`,
+for the pages).
 
 ### Staff routes (`/v1/email/admin/*`) · E
 

@@ -2140,6 +2140,63 @@ any sequence that leaves a wallet with no sign-in, or that voids a removal an at
 who gains the power to unlink, and whether a waiting member can; (6) `open_session`'s order (settle, record, the
 refusal) for a removed root through the exit client; (7) `migrate`'s v6 struct copy and the chain from v5.
 
+### Removing a passkey at the API and the email issuer (D1021; built, unreachable in every env)
+
+The contract decides everything about a removal (the section above). What the API and the issuer add, and what they
+do not:
+
+- **Off until the contract can do it.** The three routes (`api.md` "Removing a passkey") exist only with `PASSKEYS`
+  on and a contract of layout v7. On v5 or v6, or with the switch off, they are unknown paths: nothing is read past
+  the cached `get_config`, nothing relayed, no mail. The issuer refuses the two removal actions as it refuses an
+  unknown action, and its notice route is an unknown path. Tests hold each of these to the exact answer of an
+  unknown path.
+- **The API is a relay with a stricter door, never an authority.** It verifies the proof as the contract will, reads
+  the chain and refuses what the contract would refuse, so the relayer does not pay for it. A proof it accepted and
+  the contract refused is counted as every passkey mismatch is. It adds nothing the contract would not allow, and a
+  direct caller of the contract is bound by the contract alone.
+- **Home may cancel, not ask.** There is no Home route that relays `retire_root`; Home's cancel takes only the
+  passkey's ordinary proof for `passkey:<scope_id>`. A `hana-home` proof is refused for both actions. This is a
+  promise of Journear's API and pages, not of the contract (which can't tell which page made a proof).
+- **The code mail can't say otherwise.** The issuer computes the token's nonce from the declared action and picks
+  the mail's first line from the same value. A page that declares a cancel and wants a removal gets a token the
+  contract refuses; a mail that reads as a removal carries a code that can only remove.
+- **Who is told, exactly.** After a relayed request, every other active **email** sign-in of the wallet gets one
+  mail. A **Google** sign-in and the **passkey** itself have no address at Journear and are told only at their next
+  sign-in and in Passport Home. An email sign-in that has not signed in since the issuer's migration 0006 has no row
+  in the identity-key index and gets no mail (logged). A request sent **straight to the contract with a Google
+  token** tells nobody (`mainnet-readiness.md` 4.30).
+- **The notice is decided by the chain, not by the caller.** The API sends the issuer a scope and the passkey's
+  `sub` only. The issuer reads the account from two RPC providers, which must agree, takes the members and the asker
+  from that read, and finds each address in its own database. The API never holds an address. The notice route
+  answers no request from outside (a client address or an `Origin` makes it an unknown path); if it were reached, it
+  could only send the true notice of a real waiting removal, once.
+- **The mail names nobody.** No address of another sign-in, no `sub`, no identity key, no app. One link: Passport
+  Home on the auth origin.
+- **Limits.** A wallet's removal requests: 3 an hour, 6 a day, on top of the link-change windows. Each request costs
+  at most one mail per email sign-in (two when an email sign-in asked: one when its code is issued, one when the
+  request is on chain), from the mailbox owners' own budget pool.
+- **A cancel can't be held shut by someone else** (review of PR 332, finding 6). A cancel counts in no window that
+  requests, unlinks or other wallets fill: it has its own window per wallet (20 a minute, 200 a day), which only good
+  cancels for that wallet reach while a removal waits, and the first of those relayed ends the removal. The app's
+  staff stop of passkey relays does not apply to it, and its open-relay slot comes from the wallet's own pool, not
+  the app's. What is left is the caller's own: the address's link-change window, and for a passkey proof the
+  address's block after refused proofs and the address's open-relay slots, which protect the relayer and which a
+  backup's token or another network is not held by. `api.md` has the full table.
+- **A notice at issue never silences the real one** (review of PR 332, finding 2). Notices are told apart by the
+  request's own time on chain, not by the epoch: a code asked for and left unused sends its notice, and the removal
+  made later at the same epoch sends another.
+- **Known gaps of the notices, all recorded as mainnet blockers** (`mainnet-readiness.md` 4.30 to 4.33): a removal
+  sent straight to the contract is seen by nobody (no chain watcher); a notice is tried once; Google sign-ins, the
+  passkey itself and email sign-ins not seen since migration 0006 get no mail; and the mail's button opens Passport
+  Home, where a reader who has only the email sign-in can't cancel (Home's cancel takes the passkey's proof only).
+- **A cut-off session's key is not reused.** `unknown_session` with `sessionKeyInUse: true` tells the device to make
+  a new session key (`api.md`).
+- **Staff read, never write.** `admin <env> passkey:removal:show` makes view calls only; the playbook
+  `passkey-removal-disputed` tells staff never to promise an undo.
+- **Not logged, not returned:** a token, a proof, a `sub`, an identity key, a path, an address. Tests search every
+  log line of the flows for them.
+- **Address impact: none.** No path or key derivation is read or changed.
+
 ### Passkey proofs at the API (D972; `POST /v1/login`, `apps/api/src/passkey/`, migration 0039; on sandbox-dev since 2026-12-08, switched off)
 
 The API checks a passkey proof before it relays it, so the relayer does not pay for a proof the contract would

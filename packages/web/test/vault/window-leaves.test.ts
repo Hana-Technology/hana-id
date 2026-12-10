@@ -502,13 +502,21 @@ describe('the order forced without holding /v1/login', () => {
       const t = await tab(b, EMAIL_ENV, { leaveBannersWaitMs: 60_000 });
       let run!: LoginRun;
       let closed = false;
+      let failed = 0;
       b.backend.rpcGate = (body) => {
-        if (body.method !== 'query' || body.params.method_name !== 'get_account' || closed) return undefined;
+        if (body.method !== 'query' || body.params.method_name !== 'get_account') return undefined;
+        // A failed read is made once more (D995 item 17), so "fails" fails both: the read and its one retry. With the
+        // retry answered, `leave` is the product's answer, written or not by whether its write lands before the gone
+        // window's channel closes: a slow run wrote it (2026-12-10, load average 73).
+        if (closed) return how === 'fails' && failed === 1 ? ((failed += 1), Promise.reject(new TypeError('Failed to fetch'))) : undefined;
         closed = true;
         run.popup.closed = true;
         return (async () => {
           await sleepReal(40);
-          if (how === 'fails') throw new TypeError('Failed to fetch');
+          if (how === 'fails') {
+            failed += 1;
+            throw new TypeError('Failed to fetch');
+          }
           // Held past the limit, which the test ends by advancing the clock.
           t.browser.timers.advance(60_000);
           await sleepReal(40);
@@ -524,6 +532,7 @@ describe('the order forced without holding /v1/login', () => {
       });
       expect((await started.pending).error).toBeUndefined();
       expect(closed).toBe(true);
+      if (how === 'fails') expect(failed).toBe(2);
       expect(t.launcher.history).toEqual(expect.arrayContaining([CARD_TEXT.loading, CARD_TEXT.ready]));
       // No leave: the slot got early_discard (or the channel closed with the window gone before it landed).
       if (written(t, run, 2)) expect(await notice(t, run, 2)).toEqual({ t: 'early_discard' });

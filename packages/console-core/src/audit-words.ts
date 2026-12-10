@@ -292,7 +292,8 @@ export const SECURITY_EVENT_TITLES: Readonly<Record<(typeof SECURITY_EVENT_KINDS
   fingerprint_conflict: 'Instant sign-in: the chain holds a different record than Journear’s',
   fingerprint_withdrawals_held: 'Instant sign-in: many records reported wrong; later reports held (in a scope, or in every scope) or the feature switched off (the environment)',
   lookup_budget_exhausted: 'Instant sign-in: the early check’s budget ran out',
-  early_addresses_discarded: 'Instant sign-in: a partner page was told to discard early addresses',
+  // D997: also a whole address Journear's card offered for copying (`offeredForCopy`), with no page involved.
+  early_addresses_discarded: 'Instant sign-in: early addresses were shown or offered and then not confirmed',
   // D982, the alerts piece (migration 0041).
   fingerprint_record_unverified: 'Instant sign-in: a wallet record Journear served doesn’t match the one on chain',
   fingerprint_write_volume: 'Instant sign-in: many more wallet records written in an hour than usual',

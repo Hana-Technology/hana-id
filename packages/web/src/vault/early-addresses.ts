@@ -175,8 +175,6 @@ export class EarlyDisplay {
   private pageEnded = false;
   /** An early notice's slot was taken (its write may still be in flight, or have failed). */
   private windowTaken = false;
-  /** The window really got lines: the `early_found` write landed (what `shownInWindow` reports). */
-  private windowLanded = false;
   /** The chains whose lines the window's early notice carried (its verdict names the key's own for these only). */
   private windowChains: readonly EarlyChain[] = [];
   private windowEnded = false;
@@ -213,12 +211,12 @@ export class EarlyDisplay {
 
   /**
    * The check's lines are on screen in the window (its notice landed): the early part is told, once (`shownInWindow`:
-   * it counts only a result with lines to show). The window only: the card draws no line (D1009's piece 3).
+   * it counts only a result with lines to show). The window only: the card draws no line (D1009's piece 3), so this
+   * is called from the landed write alone (`draw`).
    */
   private reportShown(): void {
     const r = this.result;
     if (this.shownReported || !this.showing || !this.control || r?.kind !== 'found' || r.window.length === 0) return;
-    if (!this.windowLanded) return;
     this.shownReported = true;
     this.report(() => this.control?.shownInWindow());
   }
@@ -260,7 +258,6 @@ export class EarlyDisplay {
     // Reported only once the lines are really in the window's slot: a write whose every try failed showed nothing.
     void w.landed.then((ok) => {
       if (!ok || lines.length === 0 || this.windowEnded) return;
-      this.windowLanded = true;
       this.reportShown();
     });
   }

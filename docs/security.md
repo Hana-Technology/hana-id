@@ -4045,18 +4045,26 @@ handshake removes the frame and closes its port, as `destroy()` does.
   sign-in; 2 h before) could still use it; (iii) Passport Home lists the session
   as active until the idle limit when the revoke is lost; (iv) the 15 s limit is soft in a hidden tab (timers are
   throttled), and an API slower than 15 s leaves the share live until its idle limit; (v) a logout that hangs makes
-  account requests wait up to 5 s (`SIGN_OUT_WAIT_MS`); (vi) D1019's mark covers a sign-out the vault began: a page
-  that reloads before the vault frame ran the logout at all (the frame starved for wagmi's whole 100 ms, the message
-  still on its way) leaves neither a mark nor a delete, and the next load unlocks the session (not seen; to be closed
-  in the next SDK release with a synchronous mark on the page's side, replayed at the next connect, D1019
-  "Rejected"); the same for a sign-out asked for while the vault is starting: every SDK up to 0.7.0 holds the request
-  on the page until `ready` (`VaultConnection.request`), so a reload before `ready` loses it unposted, and the vault's
-  mark at arrival is reached only by a client that posts sooner; until the next load finishes an unfinished sign-out, the app's
+  account requests wait up to 5 s (`SIGN_OUT_WAIT_MS`); (vi) D1019's mark covers a sign-out the vault began. Two cases
+  never reach the vault in time: a page that reloads before the vault frame ran the logout at all (the frame starved
+  for wagmi's whole 100 ms), and a sign-out asked for while the vault is starting, which SDKs before 0.7.0 hold on
+  the page until `ready`. **SDK 0.7.0 closes both (D1020):** `hana.logout()` first writes a mark in the page's own
+  localStorage (`hana.signed-out.<vault origin>|<publishable key>`, a random token, no user data;
+  `packages/web/src/client/sign-out-mark.ts`), the next client that finds it sends `hana_logout` before anything else
+  and shows nothing the vault restores meanwhile, and `hana_logout` is posted at `connected`, not after `ready`. The
+  mark goes when the vault answers without an error (only that sign-out's own token), when a sign-in finishes, or
+  when the vault reports one; a stale mark never ends a sign-in made after it. Only the page's own origin can write
+  it, and a script there that plants one only signs the user out (it can call `hana.logout()` anyway); its value is
+  sent nowhere. **Left:** a page on an SDK before 0.7.0 keeps both cases (when such a page reloads, the browser ends
+  the starting vault's unlock request and the held sign-out may still get through in the page's last moments: a
+  race); a browser that refuses the page localStorage has no mark; a mark whose page went away before a sign-in's
+  answer reached it would sign that sign-in out at the next load (the sign-in must finish in a client that never
+  hears of it: not seen); until the next load finishes an unfinished sign-out, the app's
   other open tabs are not told (the broadcast follows the delete) and end as in (i); where the browser does not keep a
   framed origin's localStorage as long as its IndexedDB, a mark can be lost before the next load (Safari may drop a
   framed origin's partitioned localStorage at browser quit while IndexedDB stays: from memory, not checked). Tests: `packages/web/test/vault/persistence.test.ts` ("logout
   is local first", "logout overtakes unlocks", "the record store", "an unlock's deletes", "a sign-out the page did not
-  live to finish"), `apps/e2e/tests/evm-disconnect-reload.spec.ts`
+  live to finish"), `packages/web/test/client/sign-out-mark.test.ts`, `apps/e2e/tests/evm-disconnect-reload.spec.ts`
   (three browsers).
 - The partner client broadcasts an approved `eth_sendTransaction` on the chain it was filled and signed for, one at
   a time per chain, with a filled nonce never below one past its last broadcast.

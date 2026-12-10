@@ -121,6 +121,11 @@ export class VaultConnection {
   readonly frameName = `hana-vault-${randomHex(16)}`;
   /** Resolves with the vault's first status; rejects with `vault_unavailable`. Never rejects unhandled. */
   readonly ready: Promise<ReadyStatus>;
+  /**
+   * Resolves once the vault holds its end of the port: at `connected`, or at `ready` from a vault that predates it.
+   * Rejects as `ready` does. Never rejects unhandled.
+   */
+  readonly connected: Promise<void>;
 
   readonly #o: VaultConnectionOptions;
   readonly #pending = new Map<string, Pending>();
@@ -145,6 +150,8 @@ export class VaultConnection {
   #loadAt = 0;
   #readyAt = 0;
   #resolveReady!: (s: ReadyStatus) => void;
+  #resolveConnected!: () => void;
+  #rejectConnected!: (e: HanaError) => void;
   #rejectReady!: (e: HanaError) => void;
   readonly #onCsp = (e: Event) => this.#cspViolation(e as SecurityPolicyViolationEvent);
   readonly #onDomReady = () => this.#mount();
@@ -157,6 +164,11 @@ export class VaultConnection {
       this.#rejectReady = reject;
     });
     this.ready.catch(() => {});
+    this.connected = new Promise<void>((resolve, reject) => {
+      this.#resolveConnected = resolve;
+      this.#rejectConnected = reject;
+    });
+    this.connected.catch(() => {});
     o.win.document.addEventListener('securitypolicyviolation', this.#onCsp);
     if (o.container === null && !o.win.document.body) o.win.document.addEventListener('DOMContentLoaded', this.#onDomReady, { once: true });
     else this.#mount();
@@ -168,6 +180,11 @@ export class VaultConnection {
 
   get disconnected(): boolean {
     return this.#disconnected;
+  }
+
+  /** `ready` arrived in time. */
+  get isReady(): boolean {
+    return this.#readyOk;
   }
 
   /** The handshake's marks once `ready` arrived, else null. */
@@ -291,16 +308,18 @@ export class VaultConnection {
     clearTimeout(this.#readyTimer);
     // A failed handshake leaves nothing behind (as destroy() does): no frame, no port.
     if (reason) this.#dropFrame();
-    if (!reason) {
-      this.#rejectReady(hanaError('vault_unavailable'));
-      return;
-    }
-    if (reason === 'no_answer') {
+    let error: HanaError;
+    if (!reason) error = hanaError('vault_unavailable');
+    else if (reason === 'no_answer') {
       const origin = this.#pageOrigin();
-      this.#rejectReady(hanaError('vault_unavailable', noAnswerMessage(origin), { reason, attempts: this.#attempts, origin }));
-      return;
-    }
-    this.#rejectReady(hanaError('vault_unavailable', VAULT_UNAVAILABLE_MESSAGES[reason], { reason, attempts: this.#attempts }));
+      error = hanaError('vault_unavailable', noAnswerMessage(origin), { reason, attempts: this.#attempts, origin });
+    } else error = hanaError('vault_unavailable', VAULT_UNAVAILABLE_MESSAGES[reason], { reason, attempts: this.#attempts });
+    this.#rejectReady(error);
+    this.#rejectConnected(error);
+    // A request sent before `ready` (requestConnected) ends with the handshake. (destroy() ends it itself, with 4900.)
+    if (!reason) return;
+    for (const p of this.#pending.values()) p.reject(error);
+    this.#pending.clear();
   }
 
   /** This page's origin as the vault saw it (`null` for an opaque one). */
@@ -323,6 +342,7 @@ export class VaultConnection {
         if (this.#readyDone || this.#connected) return;
         this.#connected = true;
         this.#arm(READY_AFTER_CONNECT_MS, () => this.#failReady('ready_timeout'));
+        this.#resolveConnected();
       }
       if (event.event === 'ready') {
         if (this.#readyDone) return;
@@ -330,6 +350,8 @@ export class VaultConnection {
         this.#readyDone = true;
         this.#readyOk = true;
         clearTimeout(this.#readyTimer);
+        // First: a request waiting for `connected` (a sign-out, D1020) goes out before those waiting for `ready`.
+        this.#resolveConnected();
         this.#resolveReady(event.data);
       }
       if (event.event === 'ui') {
@@ -362,10 +384,27 @@ export class VaultConnection {
     return this.send(method, params, extra);
   }
 
+  /**
+   * Sends a port request as soon as the vault holds its end of the port (`connected`), without waiting for `ready`
+   * (D1020: `hana_logout`, so a vault still starting hears a sign-out at once). The vault answers it after its start.
+   * A handshake that fails after it was sent rejects it as it rejects `ready`.
+   */
+  async requestConnected<M extends PortMethod>(method: M, params?: PortParamsMap[M]): Promise<PortResultMap[M]> {
+    if (this.#disconnected) throw hanaError(ErrorCode.disconnected);
+    await this.connected;
+    if (this.#disconnected || !this.#port) throw hanaError(ErrorCode.disconnected);
+    return this.#post(method, params, undefined);
+  }
+
   /** As request(), without waiting for `ready` (the caller already has). */
   send<M extends PortMethod>(method: M, params?: PortParamsMap[M], extra?: RequestExtra): Promise<PortResultMap[M]> {
+    if (!this.#readyOk) return Promise.reject(hanaError(ErrorCode.disconnected));
+    return this.#post(method, params, extra);
+  }
+
+  #post<M extends PortMethod>(method: M, params: PortParamsMap[M] | undefined, extra: RequestExtra | undefined): Promise<PortResultMap[M]> {
     const port = this.#port;
-    if (this.#disconnected || !port || !this.#readyOk) return Promise.reject(hanaError(ErrorCode.disconnected));
+    if (this.#disconnected || !port || (this.#readyDone && !this.#readyOk)) return Promise.reject(hanaError(ErrorCode.disconnected));
     this.#seq += 1;
     const id = String(this.#seq);
     const message = { ...(params === undefined ? { v: 1, id, method } : { v: 1, id, method, params }), ...(extra?.popupOpened ? { popupOpened: true } : {}) };

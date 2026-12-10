@@ -78,7 +78,9 @@ Create one client per page and keep it; `hana.destroy()` removes it.
 
 `hana.logout()` signs the user out of your site on this device, in every tab, for every chain. It finishes once this
 device is signed out; Journear Passport's servers are told right after, so a reload straight after it stays signed
-out. A wallet library's disconnect does the same (0.5.1): wagmi's `disconnect` (it sends `wallet_revokePermissions`
+out. Since 0.7.0 the SDK also notes the sign-out in your page's localStorage (`hana.signed-out.…`, no user data)
+before anything else and removes it when it is done: a page that reloads before the sign-out got through starts
+signed out, and finishes it first. A wallet library's disconnect does the same (0.5.1): wagmi's `disconnect` (it sends `wallet_revokePermissions`
 for `eth_accounts`, which answers `null`) and the Stellar Wallets Kit module's `disconnect()`. The next connect opens
 the sign-in window, with Google's account chooser.
 

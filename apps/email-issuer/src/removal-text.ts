@@ -4,7 +4,7 @@
 //
 //   - the wait, in its largest whole unit: "7 days", "1 day", "2 hours", "10 minutes";
 //   - the date: "17 December"; where the wait is under a day, with the time: "17 December, 14:05 UTC" (the day alone
-//     would not tell the reader when).
+//     would not tell the reader when; the form approved by the Tech Lead, 2026-12-10, D1021).
 //
 // A mail can't know its reader's time zone, so both are UTC, and a time says so. Pure: no clock, no locale data (the
 // month names are written out, so every runtime gives the same text).

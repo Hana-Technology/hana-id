@@ -4716,11 +4716,11 @@ action, which is also what the token's nonce is computed from:
 | Mail | Text |
 |---|---|
 | Code mail, `retire-root` | First line: "This code removes a passkey from your wallet. Not you? Don’t use it." (D1017). Then the code, "It expires in 10 minutes.", the existing "Type this code only in…" line, and last: "Removing this passkey won’t make this wallet safe. If someone else may have it, move your money to a new wallet." (the decided "move your money" line). Subject and heading: the existing `link_change` ones ("Your code to remove a sign-in method in <app>", "Your code to remove a sign-in method") |
-| Code mail, `cancel-retire-root` | **Unchanged `link_change` wording** ("Your code to remove or cancel a sign-in method of the wallet this email opens in “<app>” with Journear:"): no line was chosen for it (open, D1021) |
-| Notice mail | First line: "A passkey is being removed from your wallet on 17 December. Not you? Stop it:" (D1017), then a button. **Not from D1017 (D1021, for the Tech Lead):** the subject and heading "A passkey is being removed from your wallet"; the button's label "Keep this passkey" and its link, `{authOrigin}/home`. Nothing else: no address of another sign-in, no `sub`, no app name |
+| Code mail, `cancel-retire-root` | **Unchanged `link_change` wording** ("Your code to remove or cancel a sign-in method of the wallet this email opens in “<app>” with Journear:"): it keeps the existing wording (the Tech Lead, 2026-12-10, D1021) |
+| Notice mail | First line: "A passkey is being removed from your wallet on 17 December. Not you? Stop it:" (D1017), then a button. **Approved by the Tech Lead on 2026-12-10 (D1021):** the subject and heading "A passkey is being removed from your wallet" and the button's label "Keep this passkey". The button's link is `{authOrigin}/home`; where it should lead is an open choice (`mainnet-readiness.md` 4.33). Nothing else: no address of another sign-in, no `sub`, no app name |
 
 The date is the removal's `effective_at_ms` in UTC, "17 December"; when the env's wait is under a day it also gives
-the time, "17 December, 14:05 UTC" (`src/removal-text.ts`; the wait in its largest whole unit is `removalWaitText`,
+the time, "17 December, 14:05 UTC" (the form approved by the Tech Lead, 2026-12-10; `src/removal-text.ts`; the wait in its largest whole unit is `removalWaitText`,
 for the pages).
 
 ### Staff routes (`/v1/email/admin/*`) · E

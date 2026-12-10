@@ -221,7 +221,12 @@ describe('the notice mail', () => {
   it('is the chosen first line, then the button, and nothing about who asked or who else signs in', () => {
     const m = removalNoticeMail({ to: 'backup@example.com', effectiveAtMs: DUE, retireDelayMs: WEEK, authOrigin: 'https://auth.test/' });
     expect(m.text).toBe(['A passkey is being removed from your wallet on 17 December. Not you? Stop it:', '', 'https://auth.test/home', ''].join('\n'));
-    expect(m.subject).toBe(REMOVAL_NOTICE_TITLE);
+    // The words the Tech Lead approved on 2026-12-10 (D1021), letter for letter.
+    expect(REMOVAL_NOTICE_TITLE).toBe('A passkey is being removed from your wallet');
+    expect(REMOVAL_NOTICE_BUTTON).toBe('Keep this passkey');
+    expect(m.subject).toBe('A passkey is being removed from your wallet');
+    expect(m.html).toContain('>A passkey is being removed from your wallet<');
+    expect(m.html).toMatch(/<a [^>]*href="https:\/\/auth\.test\/home"[^>]*>\s*Keep this passkey\s*<\/a>/u);
     expect(m.kind).toBe('removal_notice');
     expect(removalNoticeFirstLine(DUE, 600_000)).toBe('A passkey is being removed from your wallet on 17 December, 14:05 UTC. Not you? Stop it:');
     // One link, the button's, to Passport Home on the auth origin.

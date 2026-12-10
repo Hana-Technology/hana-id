@@ -228,9 +228,9 @@ export function linkNoticeMail(input: { to: string; appName: string; pending: bo
   };
 }
 
-/** The removal notice's button (D1017 line 4, the button that stops a removal). */
+/** The removal notice's button (D1017 line 4, the button that stops a removal; approved for the mail by the Tech Lead, 2026-12-10, D1021). */
 export const REMOVAL_NOTICE_BUTTON = 'Keep this passkey';
-/** The notice's subject, heading and preview line: the chosen first line's opening words, without its date. */
+/** The notice's subject, heading and preview line: the chosen first line's opening words, without its date (approved by the Tech Lead, 2026-12-10, D1021). */
 export const REMOVAL_NOTICE_TITLE = 'A passkey is being removed from your wallet';
 /** Where the notice's button leads: Passport Home on the auth origin (packages/web `HOME_PATH`). */
 export const removalNoticeUrl = (authOrigin: string): string => `${authOrigin.replace(/\/+$/u, '')}/home`;

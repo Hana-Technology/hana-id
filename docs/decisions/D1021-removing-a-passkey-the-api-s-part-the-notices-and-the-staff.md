@@ -1,6 +1,7 @@
 ### D1021. Removing a passkey: the API's part, the notices and the staff command
 - Date 2026-12-10 · Status: **built, not merged, not deployed, unreachable in every env** (the builder's choices where
-  the design left a detail open; each is for the Tech Lead to confirm or change, and a security review follows)
+  the design left a detail open; the mail wording of point 12 was approved by the Tech Lead on 2026-12-10; the
+  security review of PR 332 is done, its findings 2 and 6 fixed here and the rest recorded below)
   · Branch: `feat/passkey-removal-api` (stacked on `feat/passkey-removal-contract`, PR 322)
 - **Decision.** The API part of `docs/passkey-spec.md` "Removing a passkey: the design of its own piece", section 6,
   with section 7's read-only command and playbook, built as follows.
@@ -44,10 +45,11 @@
   11. **The staff command** is `admin <env> passkey:removal:show --scope <scope id> --key <the passkey's key id>`.
       `--key` is the passkey's `sub` (the 64 hex characters in the wallet's path), not an identity key: the contract
       has no view that takes an identity key.
-  12. **Words not in D1017**, kept as close to it as possible and marked for the Tech Lead: the notice's subject and
-      heading "A passkey is being removed from your wallet"; the button's label "Keep this passkey" (D1017 line 4)
-      and its target, Passport Home; "UTC" after a time; the code mail for cancelling a removal keeps today's
-      `link_change` wording, because no line was chosen for it.
+  12. **The mail's other words, chosen: approved by the Tech Lead on 2026-12-10 as built.** The notice's subject and
+      heading: "A passkey is being removed from your wallet". The button: "Keep this passkey". A time, when the
+      wait is under a day: "17 December, 14:05 UTC". The code mail for cancelling a removal keeps the existing
+      `link_change` wording. Tests pin each string. **Still open:** where the button leads (Passport Home today;
+      row 4.33 below).
 - **Recorded by the security review of PR 332 (2026-12-10), not fixed here; each blocks mainnet
   (`docs/mainnet-readiness.md`):**
   - **The notice can be skipped entirely (4.30; high for mainnet).** A stolen Google account, or a passkey's own
@@ -62,7 +64,7 @@
     token, or point the button at the app's window. Not changed here.
 - **Why.** The safest reading where the design was silent: nothing reachable until the contract can do it; the
   notice decided by the chain and not by a caller; no address or `sub` leaving the issuer; no user-facing sentence
-  invented where one was not chosen.
+  used without the Tech Lead's word (point 12).
 - **Rejected.** A named entrypoint on the issuer for the notice (the API deploys before the issuer, so the next
   deploy of every env would fail). A public, signed HTTP call from the API to the issuer (a new shared secret, and
   sandbox-dev's Workers can't call each other over workers.dev). Reading the member's address in the API (the API

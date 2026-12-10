@@ -350,8 +350,9 @@ impl HanaSigner {
     /// Drops an active member (`member_key`, hex) of an account. By the account's root or the member itself (`jwt`,
     /// nonce `link_change` with action "unlink"). Immediate. The pair is remembered (`unlinked`): automatic linking
     /// never re-adds it (an explicit `link_identity` still can). The member opens its own path again from its next
-    /// login. Sessions it already opened on the root's path keep working until they end (`docs/security.md`).
-    /// Once the root's removal is in force the root's power here is the oldest active member's, and the
+    /// login. Every session on the root's path opened before this call is refused from now on
+    /// (`wallet_sessions_from`, `retire.rs`; layout v7): the member's, and the root's and other members' too, who sign
+    /// in again. Once the root's removal is in force the root's power here is the oldest active member's, and the
     /// last active member can't be unlinked (`A wallet must keep one sign-in`); unlinking the last active backup
     /// while a removal waits voids the removal. Payable as `link_identity`.
     #[payable]
@@ -387,6 +388,7 @@ impl HanaSigner {
         assert!(matches!(self.standing(&member, now), Standing::Member { .. }), "No such member");
         let provider = self.remove_member(&root, &member, true);
         self.after_member_left(&scope_id, &root, &j, now);
+        self.wallet_sessions_from.insert(root, now);
         events::emit("identity_unlinked", json!({ "scope_id": scope_id, "root": hex(&root), "member": hex(&member), "provider": provider, "by": hex(&j) }));
         self.flush_links();
         self.charge_storage(storage_before, 0);

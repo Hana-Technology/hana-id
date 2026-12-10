@@ -287,7 +287,7 @@ impl HanaSigner {
                 }
             }
         }
-        false // An unlinked member's sessions: the next commit (`wallet_sessions_from`).
+        self.wallet_sessions_from.get(&root).is_some_and(|unlinked_at| opened < *unlinked_at)
     }
 
     /// The checks `retire_root` and `cancel_retire_root` share, in the design's order: the salt, the proof, the

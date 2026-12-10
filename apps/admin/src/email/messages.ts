@@ -1,7 +1,7 @@
 // What every email says (docs/batch-c-spec.md "Email", "Notice and cancel", "Invites and owner grants", "On-chain
 // owner actions"). Builders only: who gets each message and when it is sent is notices.ts, feed.ts and watcher.ts.
 // The link tokens are passed in as finished URLs; nothing here sees a key.
-import { type ActorKind, type AppChange, type AuditRow, type InviteView, type LabelDiffLine, type LabelNotice, type MemberNotice, type SecurityEvent, actionLabel, detailFields, entryLabel, securityEventLabel } from '@hana-id/console-core';
+import { type ActorKind, type AppChange, type AuditRow, type InviteView, type LabelDiffLine, type LabelNotice, type MemberNotice, type SecurityEvent, actionLabel, detailFields, entryDetail, entryLabel, securityEventLabel } from '@hana-id/console-core';
 import type { ChangeNotice } from '../env.ts';
 import { log } from '../log.ts';
 import { durationWords } from '@hana-id/console-core/duration-words';
@@ -438,12 +438,15 @@ const AUDIT_PAGE = "the console's Audit page";
 // codes, the ISO time and the JSON (support matches on them); the HTML part has the action in words (the same titles
 // as the console's Audit page, `@hana-id/console-core` audit-words.ts) with its code under it, the time in words, and
 // the details in words.
+const isPasskeyStop = (kind: string): boolean => kind === 'passkey.stop_set' || kind === 'passkey.stop_cleared';
 const changeRow = (r: AppChange, time: RowTime): LogRow => ({
   line: `${time.text} ${r.kind}${r.appId ? ` on ${r.appId}` : ''} by ${r.actorKind} ${r.actorId}${detailText(r.detail) ? ` ${detailText(r.detail)}` : ''}`,
-  title: entryLabel(r.kind, r.detail),
+  // D1005: only a staff passkey stop reads as its whole sentence here (`entryLabel`), its reason then left out of
+  // the details; every other kind keeps the title it had (`actionLabel`).
+  title: isPasskeyStop(r.kind) ? entryLabel(r.kind, r.detail) : actionLabel(r.kind),
   code: r.kind,
   fields: [['When', time.words], ['By', byWords(r.actorKind, r.actorId)], ...(r.appId ? ([['App', r.appId]] as [string, string][]) : [])],
-  ...(detailWords(r.detail) ? { detail: detailWords(r.detail) } : {}),
+  ...(detailWords(isPasskeyStop(r.kind) ? entryDetail(r.kind, r.detail) : r.detail) ? { detail: detailWords(isPasskeyStop(r.kind) ? entryDetail(r.kind, r.detail) : r.detail) } : {}),
 });
 
 const auditLogRow = (r: AuditRow, time: RowTime): LogRow => ({

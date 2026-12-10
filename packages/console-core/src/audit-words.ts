@@ -233,6 +233,19 @@ export function entryLabel(code: string, detail: Record<string, unknown> | undef
   return actionLabel(code);
 }
 
+/**
+ * A row's details less what its label already says (D1005): a staff passkey stop's `reason` is in `entryLabel`'s
+ * sentence, so it is not repeated beside it. Every other row, and a stop row without a usable reason, as it is.
+ */
+export function entryDetail(code: string, detail: Record<string, unknown> | undefined): Record<string, unknown> {
+  if (!detail) return {};
+  if ((code === 'passkey.stop_set' || code === 'passkey.stop_cleared') && typeof detail.reason === 'string' && detail.reason) {
+    const { reason: _said, ...rest } = detail;
+    return rest;
+  }
+  return detail;
+}
+
 export function actionLabel(code: string): string {
   const title = Object.hasOwn(ACTION_TITLES, code) ? ACTION_TITLES[code] : undefined;
   if (title) return title;

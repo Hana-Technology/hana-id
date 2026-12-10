@@ -25,13 +25,13 @@
 // `{ reason }`, actor the staff CLI's) in the SAME command as the stop's row, the stop's write depending on that row
 // (admin-sql.ts "The commit protocol"), so there is never one without the other. The partner reads the row in the
 // console's Audit page and in the feed digest as `passkeyStopWords` (`@hana-id/console-core`), the reason as typed:
-// the commands say so and print the sentence before `--yes`. Only an empty reason and one over `STOP_REASON_MAX`
-// characters are refused; nothing else about its content is. Two things leave no row: the API's automatic stop (not a
+// the commands say so and print the sentence before `--yes`. An empty reason, one over `STOP_REASON_MAX` characters
+// and one with a line break or a control, bidi or zero-width character are refused (`stopReason`); its words are not judged. Two things leave no row: the API's automatic stop (not a
 // person's act; it raises a security event), and clearing a row that was not in force (an ended automatic stop, or
 // the stop of a deleted app): nothing was switched back on, so the history must not say something was.
 import { type PasskeyStopKind, passkeyStopWords } from '@hana-id/console-core';
 import { findApp } from './admin-apps.ts';
-import { type AppRow, type CliActor, committed, ledger, printable, writeCommand } from './admin-sql.ts';
+import { type AppRow, type CliActor, UNSAFE_NAME_RE, committed, ledger, printable, writeCommand } from './admin-sql.ts';
 import { type Args, CliError } from './cli.ts';
 import { sql } from './sql.ts';
 
@@ -63,16 +63,20 @@ export const STOP_SET_CHANGED = 'The app or its stop changed since it was read (
 export const STOP_REASON_MAX = 200;
 export const REASON_REQUIRED = '--reason "<why>" is required: the partner reads it in the app\'s history, as typed';
 export const REASON_TOO_LONG = `--reason must be at most ${STOP_REASON_MAX} characters`;
+export const REASON_UNSAFE = '--reason must be one line of plain text: no line breaks, control, format (bidi, zero-width), separator or unassigned characters';
 /** Said when a clear removes a row that was not in force: nothing was switched back on, so the history says nothing. */
 export const NO_HISTORY_LINE = "No line in the app's history: this stop was not in force, so nothing was switched back on.";
 
 /**
- * `--reason`: what the partner reads, as typed, less the spaces around it. Refused only when missing, empty or all
- * spaces, or over `STOP_REASON_MAX` characters: nothing else about its content is refused.
+ * `--reason`: what the partner reads, as typed, NFC-normalised and less the spaces around it. Refused when missing,
+ * empty or all spaces, over `STOP_REASON_MAX` characters, or holding a character an app's name may not hold
+ * (`UNSAFE_NAME_RE`: a line break, a control, a bidi or zero-width character), since it is shown in the partner's
+ * console and email. Its words are not judged.
  */
 export function stopReason(reason: string | undefined): string {
-  const r = reason?.trim();
+  const r = reason?.normalize('NFC').trim();
   if (!r) throw new CliError(REASON_REQUIRED);
+  if (UNSAFE_NAME_RE.test(r)) throw new CliError(REASON_UNSAFE);
   if ([...r].length > STOP_REASON_MAX) throw new CliError(REASON_TOO_LONG);
   return r;
 }

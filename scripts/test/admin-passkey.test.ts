@@ -16,6 +16,7 @@ import {
   NO_HISTORY_LINE,
   REASON_REQUIRED,
   REASON_TOO_LONG,
+  REASON_UNSAFE,
   STOP_NOT_WRITTEN,
   STOP_REACH,
   STOP_REASON_MAX,
@@ -267,7 +268,7 @@ describe('passkey:stop:set', () => {
       expect(ledgerRows()).toBe(0);
     });
 
-    it('refuses nothing else about its content, stores it as typed, and it is data, never SQL', () => {
+    it('does not judge its words, stores it as typed, and it is data, never SQL', () => {
       const typed = `it's "odd"; DROP TABLE app_changes; -- <b>שלום</b> 你好, a: b · c`;
       expect(passkeyStopSet(bare(['--app', 'app_a', '--reason', `  ${typed} `, '--yes']), WHERE, h.deps)).toBe(true);
       expect(history().map((r) => JSON.parse(String(r.detail_json)))).toEqual([{ reason: typed }]);
@@ -276,10 +277,42 @@ describe('passkey:stop:set', () => {
       expect(history().map((r) => [r.kind, JSON.parse(String(r.detail_json))])).toEqual([['passkey.stop_set', { reason: typed }], ['passkey.stop_cleared', { reason: 'x' }]]);
     });
 
-    it('prints a control character in it safely, and stores it as typed', () => {
-      expect(passkeyStopSet(bare(['--app', 'app_a', '--reason', 'a\u001b[2Jb', '--yes']), WHERE, h.deps)).toBe(true);
-      expect(out()).not.toContain('\u001b');
-      expect(JSON.parse(String(history()[0]!.detail_json))).toEqual({ reason: 'a\u001b[2Jb' });
+    // The partner's console and email show it: nothing that can break a line, hide text or reorder it gets in.
+    it.each([
+      ['a line break', 'first\nsecond'],
+      ['a carriage return', 'a\rb'],
+      ['a tab', 'a\tb'],
+      ['an escape', 'a\u001b[2Jb'],
+      ['a NUL', 'a\u0000b'],
+      ['a bidi override', 'a\u202eb'],
+      ['a bidi isolate', 'a\u2066b'],
+      ['a zero-width space', 'a\u200bb'],
+      ['a zero-width joiner', 'a\u200db'],
+      ['a line separator', 'a\u2028b'],
+      ['a byte-order mark', 'a\ufeffb'],
+      ['a private-use character', 'a\ue000b'],
+    ])('refuses %s, writing nothing', (_name, reason) => {
+      for (const run of both) {
+        let thrown: unknown;
+        try {
+          run(bare(['--app', 'app_a', '--reason', reason, '--yes']), WHERE, h.deps);
+        } catch (e) {
+          thrown = e;
+        }
+        expect(thrown).toBeInstanceOf(CliError);
+        expect((thrown as Error).message).toBe(REASON_UNSAFE);
+      }
+      expect(rows()).toEqual([]);
+      expect(ledgerRows()).toBe(0);
+      expect(h.out).toEqual([]);
+    });
+
+    it('stores it NFC-normalised, and counts its length after that', () => {
+      // "e" with a combining acute is one character once normalised.
+      expect(stopReason('cafe\u0301')).toBe('caf\u00e9');
+      expect(stopReason('e\u0301'.repeat(200))).toBe('\u00e9'.repeat(200));
+      expect(passkeyStopSet(bare(['--app', 'app_a', '--reason', 'cafe\u0301', '--yes']), WHERE, h.deps)).toBe(true);
+      expect(JSON.parse(String(history()[0]!.detail_json))).toEqual({ reason: 'caf\u00e9' });
     });
   });
 
@@ -551,7 +584,7 @@ describe('admin.ts', () => {
     const usage = source.split('const USAGE = `')[1]!.split('`;')[0]!.replace(/\s+/gu, ' ');
     expect(usage).toContain('passkey:stop:set --app <app id | publishable key> --reason "<why>" [--yes]');
     expect(usage).toContain('passkey:stop:clear --app <app id | publishable key> --reason "<why>" [--yes]');
-    expect(usage).toContain('--reason is required (1 to 200 characters) and THE PARTNER READS IT, as typed');
+    expect(usage).toContain('--reason is required (one line, 1 to 200 characters) and THE PARTNER READS IT, as typed');
     expect(usage).toContain(`"${SET_WORDS.replace(REASON, '<why>')}"`);
     expect(usage).toContain(`"${CLEARED_WORDS.replace(REASON, '<why>')}"`);
   });

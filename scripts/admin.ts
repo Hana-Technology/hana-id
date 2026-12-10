@@ -147,7 +147,7 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
   passkey:stop:set --app <app id | publishable key> --reason "<why>" [--yes]   stops the app's passkey sign-in until
                it is cleared (its other sign-in methods go on); passkey:stop:clear --app <app id | publishable key>
                --reason "<why>" [--yes] clears the app's stop, a person's or an automatic one. From the next request.
-               --reason is required (1 to 200 characters) and THE PARTNER READS IT, as typed, in the app's history
+               --reason is required (one line, 1 to 200 characters) and THE PARTNER READS IT, as typed, in the app's history
                (console Audit page and the feed email): "Journear paused passkey sign-in for this app. Other ways to
                sign in still work. Reason: <why>" / "Journear turned passkey sign-in back on for this app. Reason:
                <why>". Write it for them: plain words, no names of people, nothing secret. Each writes that history

@@ -1,6 +1,6 @@
 // Audit rows in words (audit-words.ts), shared by the console's Audit page (D703) and the feed digests (D704).
 import { describe, expect, it } from 'vitest';
-import { ACTION_TITLES, APP_CHANGE_KINDS, DETAIL_DEPTH, SECURITY_EVENT_KINDS, SECURITY_EVENT_TITLES, actionLabel, detailFields, detailValue, entryLabel, keyLabel, passkeyStopWords, securityEventLabel } from '../src/index.ts';
+import { ACTION_TITLES, APP_CHANGE_KINDS, DETAIL_DEPTH, SECURITY_EVENT_KINDS, SECURITY_EVENT_TITLES, actionLabel, detailFields, detailValue, entryDetail, entryLabel, keyLabel, passkeyStopWords, securityEventLabel } from '../src/index.ts';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -25,6 +25,13 @@ describe('codes in words', () => {
       expect(entryLabel('passkey.stop_cleared', detail)).toBe('Passkey sign-in turned back on by Journear');
     }
     expect(actionLabel('passkey.stop_set')).toBe('Passkey sign-in paused by Journear');
+    // The details beside the sentence do not repeat the reason; anything else in them stays, and so does every
+    // other kind's reason, and a stop row whose reason the label could not use.
+    expect(entryDetail('passkey.stop_set', { reason: odd })).toEqual({});
+    expect(entryDetail('passkey.stop_cleared', { reason: 'x', note: 1 })).toEqual({ note: 1 });
+    expect(entryDetail('passkey.stop_set', { reason: 5 })).toEqual({ reason: 5 });
+    expect(entryDetail('change.cancelled', { reason: 'x' })).toEqual({ reason: 'x' });
+    expect(entryDetail('app.created', undefined)).toEqual({});
     // The reason of another kind's row is not made into a sentence.
     expect(entryLabel('change.cancelled', { reason: 'x' })).toBe(actionLabel('change.cancelled'));
   });

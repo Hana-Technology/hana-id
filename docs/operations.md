@@ -4827,9 +4827,10 @@ the `passkey_relay_stops` table of the env's hot D1, the local one unless `--rem
   request. No deploy, no cache to wait for.
 - **The reason, and the line the partner reads (D1005, decided by the Tech Lead 2026-12-10; built on
   `feat/passkey-staff-reason`).** `set` and `clear` take a required `--reason "<why>"`. **The partner reads it, as
-  typed**, so write it for them: plain words, no names of people, nothing secret. It is refused only when it is
-  missing, empty or all spaces, or longer than 200 characters (the spaces around it are dropped); nothing else
-  about its content is refused. With `--yes` the command writes one row in `app_changes` (kind `passkey.stop_set`
+  typed**, so write it for them: plain words, no names of people, nothing secret. It is refused when it is
+  missing, empty or all spaces, longer than 200 characters, or not one line of plain text (a line break, a control
+  character, a bidi or zero-width character: the rule an app's name has). It is stored NFC-normalised, without the
+  spaces around it. Its words are not judged. With `--yes` the command writes one row in `app_changes` (kind `passkey.stop_set`
   or `passkey.stop_cleared`, detail `{ reason }`, actor `hana` / `cli:<login>`, its own request id) **in the same
   write as the stop's row**: the history row first, only while the stop is as the command read it, and the stop's
   write only if that row is there, so there is never one without the other. The partner's console (Audit page) and
@@ -4837,6 +4838,7 @@ the `passkey_relay_stops` table of the env's hot D1, the local one unless `--rem
   - "Journear paused passkey sign-in for this app. Other ways to sign in still work. Reason: <why>"
   - "Journear turned passkey sign-in back on for this app. Reason: <why>"
 
+  The reason is in that sentence and is not repeated in the row's details. No other row's wording changed.
   The dry run and the write both print that sentence. Two things write **no** history row: the API's automatic
   stop (not a person's act; it raises the `passkey_relays_stopped` security event), and clearing a row that was not
   in force (an ended automatic stop, or the stop of a deleted app): nothing was switched back on, so the history

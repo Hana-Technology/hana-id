@@ -1625,6 +1625,31 @@ describe('usable while the wallet loads', () => {
     expect($('near-error').hidden).toBe(true);
   });
 
+  it('a first-time account (not yet on NEAR) writing while the wallet loads: still the one window from the click, used for the activation and the write', async () => {
+    boot();
+    rpc.key = null;
+    fake.readyWith(null);
+    await settle();
+    click('login');
+    fake.startLoading();
+    await settle();
+    type('first gm');
+    click('near-write-button');
+    expect(fake.prepareApproval).toHaveBeenCalledTimes(1);
+    fake.near.activate.mockImplementationOnce(async () => {
+      rpc.key = { nonce: 1 };
+      return { created: true };
+    });
+    fake.finishLogin!(LOGIN);
+    await settle();
+    await settle();
+    expect(fake.near.activate).toHaveBeenCalledTimes(1);
+    expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(1);
+    expect(fake.prepareApproval).toHaveBeenCalledTimes(1);
+    expect(fake.prepareApproval.mock.results[0]!.value.cancel).not.toHaveBeenCalled();
+    expect($('near-done').hidden).toBe(false);
+  });
+
   it('a NEAR message signed while the wallet loads waits the same way', async () => {
     await loading();
     click('sign-near-message');

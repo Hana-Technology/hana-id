@@ -19,9 +19,9 @@
 //!   or `now >= max(effective_at_ms, changes_unlock_floor_ms)` with an active backup in the account. Taking force
 //!   bumps no epoch. A call that succeeds and finds it in force but not recorded records the moment it took force
 //!   (`note_removal`; never that call's own time); no refusal depends on that write, so a refused call that undoes
-//!   it changes no answer. A call that records it is made by an active member, which `settle` marks active for good.
-//!   KNOWN LIMIT (D1013, found 2026-12-10): if that member later leaves and the only backup left never signed in,
-//!   an unpause sends that backup back to waiting, and nobody opens the wallet until the unlock floor. A removal not yet recorded can go back to waiting when an unpause raises the floor (as
+//!   it changes no answer. The call that records it also marks every member that is active at that moment active
+//!   for good (`settle_backups`), and so does a member's leaving under a removal in force: a recorded removal always
+//!   has a backup that no later unlock floor sends back to waiting (D1013, decided 2026-12-10). A removal not yet recorded can go back to waiting when an unpause raises the floor (as
 //!   a waiting member does); a recorded one never does.
 //! - **The epoch** moves on a request, a cancel and a voiding. Each proof names the epoch, so each works once.
 //! - **Voiding.** A waiting removal is deleted in the same call that leaves the account without an active backup
@@ -230,11 +230,35 @@ impl HanaSigner {
             Removal::InForce { since, .. } => {
                 self.retired.insert(*root, Retirement { in_force_at_ms: since, ..stored });
                 events::emit("root_retired", json!({ "scope_id": scope_id, "root": hex(root), "in_force_at_ms": since }));
+                self.settle_backups(scope_id, root, now);
             }
             Removal::None => {
                 self.retired.remove(root);
                 events::emit("root_retire_cancelled", json!({ "scope_id": scope_id, "root": hex(root), "by": null }));
             }
+        }
+    }
+
+    /// Marks every member of `root`'s account that is active at `now` (past its own wait and the unlock floor) active
+    /// for good, as its own next sign-in would (`settle`; event `identity_link_activated`). Called when a removal's
+    /// taking force is recorded and when a member leaves under a removal in force: from then the passkey opens
+    /// nothing, so a later unpause must not send the wallet's only sign-ins back to waiting (D1013, decided
+    /// 2026-12-10). A member still waiting at `now` is not marked and waits as before. The mark gives its holder
+    /// nothing a sign-in of its own would not: only a member that could already sign in gets it.
+    pub(crate) fn settle_backups(&mut self, scope_id: &str, root: &IdentityKey, now: u64) {
+        let Some(mut account) = self.accounts.get(root).cloned() else { return };
+        let floor = self.changes_unlock_floor_ms;
+        let mut marked = Vec::new();
+        for member in account.members.iter_mut().filter(|m| !m.active && now >= m.effective_at_ms && now >= floor) {
+            member.active = true;
+            marked.push((member.key, member.provider.clone()));
+        }
+        if marked.is_empty() {
+            return;
+        }
+        self.accounts.insert(*root, account);
+        for (key, provider) in marked {
+            events::emit("identity_link_activated", json!({ "scope_id": scope_id, "root": hex(root), "member": hex(&key), "provider": provider }));
         }
     }
 
@@ -244,6 +268,9 @@ impl HanaSigner {
     pub(crate) fn after_member_left(&mut self, scope_id: &str, root: &IdentityKey, by: &IdentityKey, now: u64) {
         let Some(stored) = self.retired.get(root).cloned() else { return };
         if self.has_active_backup(root, now) {
+            if self.removal_in_force(root, now) {
+                self.settle_backups(scope_id, root, now);
+            }
             return;
         }
         // Recorded, or due: the passkey is gone or going at this very moment, so the member that just left was the

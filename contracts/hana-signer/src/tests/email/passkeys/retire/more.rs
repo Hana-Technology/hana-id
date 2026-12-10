@@ -135,9 +135,9 @@ fn in_force_is_final_only_once_recorded_a_pause_can_undo_an_unrecorded_one_and_n
 
     // Recorded by the email backup's sign-in (which marks that backup active for good, as every sign-in of a member
     // does). A later pause and unpause change nothing for the removal, the passkey or that backup: the wallet is never
-    // left without a sign-in. A second backup that never signed in waits again until the floor, as it would today.
-    let c = ok(wallet(&key, &e), NOW_MS, link_google(&key, G, 1, NOW_MS));
-    let c = ok(c, T1, retire(by_key(&key, RETIRE, 2, T1), 2));
+    // left without a sign-in. A second backup that was still waiting when the removal was recorded is not marked:
+    // it waits again until the floor, as it would today.
+    let c = ok(retiring(&key, &e), T2 - 1, link_google(&key, G, 2, T2 - 1));
     let c = ok(c, T2, email_login(&e, 30, T2));
     assert_eq!(events_named("root_retired").len(), 1);
     let activated: Vec<Value> = events_named("identity_link_activated").into_iter().map(|d| d["provider"].clone()).collect();
@@ -538,6 +538,68 @@ fn a_v5_state_migrated_straight_to_v7_is_the_state_a_v6_upgrade_then_a_v7_upgrad
     }
 }
 
+#[test]
+fn a_backup_active_when_a_removal_is_recorded_or_when_another_leaves_is_active_for_good_so_an_unpause_never_closes_the_wallet() {
+    // The route found after the review of PR 322 (D1013): a removal in force and recorded, the backup that signed
+    // in gone, the only one left a backup that never signed in, then a pause and an unpause. Before the fix the
+    // unlock floor sent that backup back to waiting and nobody could open the wallet until the floor.
+    let (key, e) = (Passkey::es(1), bob());
+    let (root, member, g) = (rik(&key), eik(&e), gik(G));
+    let active_flag = |c: &HanaSigner, who: &IdentityKey| c.accounts.get(&root).and_then(|a| a.members.iter().find(|m| m.key == *who).map(|m| m.active));
+    let activated = || events_named("identity_link_activated").into_iter().map(|d| d["provider"].clone()).collect::<Vec<Value>>();
+
+    // 1. Marked when the removal's taking force is recorded. Google was linked at NOW_MS, so it is active by time
+    // from T1 and never signs in. The email backup's sign-in at T2 records the removal: both are marked.
+    let c = ok(wallet(&key, &e), NOW_MS, link_google(&key, G, 1, NOW_MS));
+    let c = ok(c, T1, retire(by_key(&key, RETIRE, 2, T1), 2));
+    assert_eq!((active_flag(&c, &member), active_flag(&c, &g)), (Some(false), Some(false)));
+    let c = ok(c, T2, email_login(&e, 30, T2));
+    assert_eq!(events_named("root_retired").len(), 1);
+    assert_eq!(activated(), vec![json!("email"), json!("google")], "the one that signed in, then the other");
+    assert_eq!((active_flag(&c, &member), active_flag(&c, &g)), (Some(true), Some(true)));
+    // The email backup leaves; the owner pauses and unpauses. Google opens the wallet at once, on the same path.
+    let c = ok(c, T2 + 1, unlink(etok(&e, &nonce_of(&change("unlink", &root, &member, 3)), T2 + 1), member, 3));
+    let c = owner(c, T2 + 2, |c| c.pause());
+    let c = owner(c, T2 + 3, |c| c.unpause());
+    assert!(c.changes_unlock_floor_ms > T2 + 4);
+    let c = no(c, T2 + 4, REMOVED, key_login(&key, 31, T2 + 4));
+    let c = ok(c, T2 + 4, google_login(G, 32, T2 + 4));
+    assert_eq!(path_of(&c, 32), root_path(&key));
+    // It is the last sign-in and stays.
+    no(c, T2 + 5, KEEP_ONE, unlink(gtok(G, &nonce_of(&change("unlink", &root, &g, 4)), T2 + 5), g, 4));
+
+    // 2. Marked when a member leaves under a removal in force. Google is linked just before the removal takes
+    // force, so it is still waiting when the email backup's sign-in records it: not marked then.
+    let c = ok(retiring(&key, &e), T2 - 1, link_google(&key, G, 2, T2 - 1));
+    let c = ok(c, T2, email_login(&e, 30, T2));
+    assert_eq!((activated(), active_flag(&c, &g)), (vec![json!("email")], Some(false)));
+    // While Google waits the email backup can't leave. Once Google is active by time it can, and its leaving marks
+    // Google active for good.
+    let google_active = T2 - 1 + DELAY_MS;
+    let c = no(c, google_active - 1, KEEP_ONE, unlink(etok(&e, &nonce_of(&change("unlink", &root, &member, 3)), google_active - 1), member, 3));
+    let c = ok(c, google_active, unlink(etok(&e, &nonce_of(&change("unlink", &root, &member, 3)), google_active), member, 3));
+    assert_eq!((activated(), active_flag(&c, &g)), (vec![json!("google")], Some(true)));
+    let c = owner(c, google_active + 1, |c| c.pause());
+    let c = owner(c, google_active + 2, |c| c.unpause());
+    let c = ok(c, google_active + 3, google_login(G, 33, google_active + 3));
+    assert_eq!(path_of(&c, 33), root_path(&key));
+    drop(c);
+
+    // 3. Nothing is marked without a removal in force: with a removal only waiting, or none, a backup that never
+    // signed in still waits again after an unpause when another member leaves.
+    let c = ok(wallet(&key, &e), NOW_MS, link_google(&key, G, 1, NOW_MS));
+    let c = ok(c, T1, retire(by_key(&key, RETIRE, 2, T1), 2));
+    let c = ok(c, T1 + 1, unlink(etok(&e, &nonce_of(&change("unlink", &root, &member, 3)), T1 + 1), member, 3));
+    assert_eq!((activated(), active_flag(&c, &g)), (vec![], Some(false)));
+    let c = owner(c, T1 + 2, |c| c.pause());
+    let c = owner(c, T1 + 3, |c| c.unpause());
+    let floor = T1 + 3 + DELAY_MS;
+    let c = no(c, floor - 1, "Sign-in method link is pending", google_login(G, 34, floor - 1));
+    // The passkey is still the root and signs in throughout; the removal now waits for the floor too.
+    let c = ok(c, floor - 1, key_login(&key, 35, floor - 1));
+    ok(c, floor, google_login(G, 34, floor));
+}
+
 // ===================================================================================================================
 // The invariant, by random sequences
 // ===================================================================================================================
@@ -572,7 +634,8 @@ fn after_any_sequence_the_wallet_keeps_a_sign_in_and_a_removal_in_force_has_an_a
     let (root, em, g) = (rik(&key), eik(&e), gik(G));
     let path = root_path(&key);
     let mut seen: BTreeMap<&str, u32> = BTreeMap::new();
-    for walk in 1..=10u64 {
+    // Ten sequences, and the one (18) that found the wallet closed after an unpause (D1013).
+    for walk in (1..=10u64).chain([18]) {
         let mut rng = Rng(walk.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut c = signed_up(passkey_setup(), &key, 20);
         c.retire_delay_ms = DELAY_MS;
@@ -654,6 +717,15 @@ fn after_any_sequence_the_wallet_keeps_a_sign_in_and_a_removal_in_force_has_an_a
                 assert!(now < due || c.has_active_backup(&root, now), "walk {walk} step {step}: a stored removal is due with no active backup");
                 assert!(c.has_active_backup(&root, now.max(due)), "walk {walk} step {step}: a stored removal will come due with no active backup");
             }
+            // A recorded removal always has a backup that is active for good: one no unlock floor sends back to
+            // waiting (D1013, decided 2026-12-10). After every call, paused or not.
+            if c.retired.get(&root).is_some_and(|r| r.in_force_at_ms != 0) {
+                let for_good = c.accounts.get(&root).is_some_and(|a| a.members.iter().any(|m| m.active));
+                assert!(for_good && c.has_active_backup(&root, now), "walk {walk} step {step}: a recorded removal with no backup active for good");
+                if what == "unpause" {
+                    *seen.entry("unpause_under_a_recorded_removal").or_default() += 1;
+                }
+            }
             if paused {
                 continue;
             }
@@ -675,7 +747,7 @@ fn after_any_sequence_the_wallet_keeps_a_sign_in_and_a_removal_in_force_has_an_a
         }
     }
     // The walks went where the rules are: removals were asked, cancelled and took force; links came and went.
-    for what in ["link", "cancel_link", "unlink", "retire", "cancel", "sign_in", "unpause", "in_force", "not_in_force", "stored_waiting"] {
+    for what in ["link", "cancel_link", "unlink", "retire", "cancel", "sign_in", "unpause", "in_force", "not_in_force", "stored_waiting", "unpause_under_a_recorded_removal"] {
         assert!(seen.get(what).copied().unwrap_or(0) > 0, "the walks never did: {what} ({seen:?})");
     }
 }

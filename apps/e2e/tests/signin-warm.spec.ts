@@ -112,9 +112,16 @@ test('an app with email login: the second provider and the issuer are warmed fro
   expect(await readViolations(page)).toEqual([]);
 });
 
-test('a Google-only app: only the second provider is warmed; the issuer’s google-match hears nothing', async ({ page, google }) => {
+test('a Google-only app: the second provider and google-record’s address are warmed (D1006); google-match hears nothing, and the record leaves only after the sign-in', async ({ page, google }) => {
   google.accounts = [{ sub: newSub(), label: 'WarmG', email: `e2e-warm-g-${rand()}@gmail.com`, emailVerified: true }];
   const w = watch(page.context());
+  // Every request to google-record's address, in order, with what it carried and whether Google's page was still open.
+  const record: { method: string; body: string | null; key: string | undefined; auth: string | undefined; frameOrigin: string; atGoogle: boolean }[] = [];
+  let atGoogle = true;
+  page.context().on('request', (r) => {
+    if (r.url() !== MATCH.replace('google-match', 'google-record')) return;
+    record.push({ method: r.method(), body: r.postData(), key: r.headers()['x-hana-key'], auth: r.headers().authorization, frameOrigin: new URL(r.frame().url()).origin, atGoogle });
+  });
   const app = await newApp({ loginMethods: 'google' });
   await openPartner(page, app);
   await vaultViolations(page);
@@ -123,9 +130,17 @@ test('a Google-only app: only the second provider is warmed; the issuer’s goog
   const popup = await popupP;
   await popup.waitForURL(`${GOOGLE_AUTH_URL}**`);
   await expect.poll(() => w.seen.filter((s) => s.status !== null).map((s) => `${s.kind} ${s.method} ${s.status}`), { timeout: 10_000 }).toContain('second POST 200');
+  // The user is still at Google: the empty request to google-record's address has left the vault frame (the browser
+  // may add its own preflight, a second OPTIONS), and nothing else has.
+  await expect.poll(() => record.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  for (const r of record) expect(r).toEqual({ method: 'OPTIONS', body: null, key: undefined, auth: undefined, frameOrigin: VAULT_ORIGIN, atGoogle: true });
+  atGoogle = false;
   await clickMayClose(popup, '#account-0');
   await closeOf(popup);
   expect((await okValue<{ evm: string }>(page, 'login')).evm).toMatch(/^0x/u);
+  // The record itself: one POST, after the sign-in, and no warm-up after the user left Google.
+  await expect.poll(() => record.filter((r) => r.method === 'POST').length, { timeout: 10_000 }).toBe(1);
+  expect(record.filter((r) => !r.atGoogle).map((r) => r.method).filter((m) => m !== 'POST').length).toBeLessThanOrEqual(1);
   expect(w.seen.filter((s) => s.kind === 'issuer')).toEqual([]);
   expect(w.failed).toEqual([]);
   expect(await readViolations(page)).toEqual([]);

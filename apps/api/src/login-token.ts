@@ -3,7 +3,8 @@
 // (`verify_token`: `is_json_form`). Either answers the same shape; the caller then checks the nonce and the scope.
 // A Google token is always held to the claim allow-list (claims.ts, `token_has_pii`), with no option to skip it: every
 // caller relays the token to the chain, where it is public (D25, D271).
-import { JwksUnavailableError, verifyIdToken } from '@hana-id/oidc';
+import { GOOGLE_PROVIDER } from '@hana-id/jwks';
+import { JwksUnavailableError, verifyIdToken, warmKeys } from '@hana-id/oidc';
 import { disallowedClaim } from './claims.ts';
 import { EMAIL_PROVIDER, isJsonForm, verifyEmailToken } from './email-token.ts';
 import type { Env } from './env.ts';
@@ -20,6 +21,20 @@ export interface LoginToken {
   /** A Google token's kid, which chainGate checks is active on chain; null for an email token (its policy is checked here). */
   kid: string | null;
   email: boolean;
+}
+
+/**
+ * D1006: Google's published keys, fetched beside a request's gate instead of after it, when this isolate holds none
+ * that are fresh (oidc `warmKeys`; a fresh set, a fetch already in flight, or one that failed in the last 10 s:
+ * nothing). The token check that follows takes this fetch's answer. It reads nothing from the request and decides
+ * nothing. The key-set observation it reports is the one the check's own fetch reports (key-observations.ts), once
+ * per fetch. Only with an execution context (the fetch must outlive a request refused at the gate). Never rejects.
+ */
+export function warmGoogleKeys(env: Env, exec: ExecutionContext | undefined, now: number): Promise<void> | null {
+  if (!exec) return null;
+  const warming = warmKeys(GOOGLE_PROVIDER, now, { observer: keyObserver(env, exec) }).catch(() => undefined);
+  exec.waitUntil(warming);
+  return warming;
 }
 
 export type LoginTokenResult = { ok: true; token: LoginToken } | { ok: false; status: number; code: string; error: string; data?: Record<string, unknown>; retryAfterS?: number };

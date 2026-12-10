@@ -174,6 +174,17 @@ export async function publishedKeys(provider: string, now: number = Date.now()):
   return (await cacheFor(provider)?.published(now)) ?? null;
 }
 
+/**
+ * Starts the fetch of `provider`'s keys that the next token check would make, when this isolate holds none that are
+ * fresh (JwksCache `warm`): the check that follows waits for this fetch instead of starting its own. It reads nothing
+ * from a request, and `opts` are the check's own (`observer`, `onStaleKeys` is not used: nothing is served here). An
+ * unknown provider: nothing. Never rejects.
+ */
+export function warmKeys(provider: string, now: number = Date.now(), opts: Pick<VerifyOptions, 'observer'> = {}): Promise<void> {
+  const { observer } = opts;
+  return cacheFor(provider)?.warm(now, { ...(observer && { onFetch: (kids, maxAgeS, at) => observer.jwks(provider, kids, maxAgeS, at) }) }) ?? Promise.resolve();
+}
+
 /** Tests only: forgets every provider's cached JWKS and fetch history. */
 export function clearJwksCache(): void {
   for (const cache of caches.values()) cache.clear();

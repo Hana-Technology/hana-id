@@ -95,6 +95,8 @@ export class JwksCache {
   private lastAttempt = -Infinity;
   /** Time of the last failed fetch. */
   private lastFailure: number | undefined;
+  /** A fetch `warm` started that has not settled: a check that finds the cache cold meanwhile waits for it instead of fetching again. */
+  private warming: Promise<Entry> | null = null;
   private readonly fetcher: Fetcher;
   private readonly staleGraceMs: number;
   private readonly timeoutMs: number;
@@ -162,7 +164,7 @@ export class JwksCache {
       const mayFetch = this.mayFetch(now);
       try {
         if (!mayFetch) throw new JwksUnavailableError('JWKS fetch failed recently');
-        entry = await this.fetchKeys(now, hooks);
+        entry = await (this.warming ?? this.fetchKeys(now, hooks));
       } catch (err) {
         // Stale-while-error: keep serving the kids we already hold for a bounded grace period.
         if (!this.usableStale(entry, now)) throw err;
@@ -178,6 +180,24 @@ export class JwksCache {
   }
 
   /**
+   * Starts the fetch a check would make, ahead of the check (the API starts it beside a request's first reads, D1006):
+   * only when the set is missing or expired, no warm fetch is in flight and the failure backoff allows one; otherwise
+   * nothing. A check that comes while it is in flight takes its answer, a failure included (as if the check had
+   * fetched), so one fetch serves both. It takes nothing from any request and decides nothing; `hooks` are the
+   * check's (the fetch is reported once, by whoever made it). Never rejects.
+   */
+  warm(now: number, hooks?: JwksHooks): Promise<void> {
+    const entry = this.entry;
+    if ((entry && entry.until > now) || this.warming || !this.mayFetch(now)) return Promise.resolve();
+    const fetching = this.fetchKeys(now, hooks);
+    this.warming = fetching;
+    const settled = (): void => {
+      if (this.warming === fetching) this.warming = null;
+    };
+    return fetching.then(settled, settled);
+  }
+
+  /**
    * Every published key as this isolate holds them (fetched when the cache is cold or expired, with the same failure
    * backoff and stale grace as `key`), or null when they can't be had.
    */
@@ -186,7 +206,7 @@ export class JwksCache {
     if (!entry || entry.until <= now) {
       if (this.mayFetch(now)) {
         try {
-          entry = await this.fetchKeys(now);
+          entry = await (this.warming ?? this.fetchKeys(now));
         } catch {
           // Served stale below, within the grace period.
         }
@@ -197,6 +217,7 @@ export class JwksCache {
 
   clear(): void {
     this.entry = undefined;
+    this.warming = null;
     this.lastAttempt = -Infinity;
     this.lastFailure = undefined;
   }

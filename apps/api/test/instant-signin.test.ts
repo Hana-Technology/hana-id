@@ -935,8 +935,12 @@ describe('POST /v1/wallets/lookup: 5b and the budgets, partly side by side, each
     expect(started).toEqual(['lookup:hour']);
     expect(unhit.mock.calls.map((c) => c[0])).toEqual([[IDENTITY]]);
     expect([await identityCount(s), await appCount(s)]).toEqual([0, 0]);
-    // A paused chain: the same.
+    // A paused chain: the same. The spies go, the file's clock stays: without it the rest ran on the real clock, an
+    // hour away from the pinned one when the test began in an hour's last minute, so the hit landed in one hour's window
+    // and was given back (or counted) in another (2026-12-10, a run across 15:00: `[1, 0]`).
+    const clock = (Date.now as unknown as { getMockImplementation(): () => number }).getMockImplementation();
     vi.restoreAllMocks();
+    vi.spyOn(Date, 'now').mockImplementation(clock);
     const unhit2 = vi.spyOn(RateLimiter.prototype, 'unhit');
     s.near.paused = true;
     clearViewCaches();

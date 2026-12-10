@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toHomeLogin } from '../src/home/login.ts';
 import { toLogin } from '../src/login.ts';
-import { MAX_SESSION_MS, SESSION_EDGE_MARGIN_MS, SESSION_EXPIRY_ERROR, toCreateSession } from '../src/validate.ts';
+import { MAX_SESSION_MS, SESSION_EDGE_MARGIN_MS, SESSION_EXPIRY_ERROR, SESSION_TOO_LONG_ERROR, sessionTooLong, toCreateSession } from '../src/validate.ts';
 import { SHARE_TOMBSTONE_MS } from '../src/vault/cron.ts';
 import { appHeaders, call, chain, seedApp, sessionBody, uid } from './helpers.ts';
 import { hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
@@ -27,11 +27,25 @@ describe('the session-end rule, at each edge to the millisecond', () => {
     expect(SESSION_EXPIRY_ERROR).toBe('expiresAtMs must be at least 1 minute and at most 23 hours 59 minutes from now');
   });
 
-  it('a share’s row outlives the longest session: the cron’s tombstone time is never shorter than the session cap', () => {
-    // A revoked or expired share's row is kept SHARE_TOMBSTONE_MS (vault/cron.ts) because its on-chain session may
-    // still be live, and the identity token's mint refuses a signed-out device only while the row exists. Raising
-    // the cap (7-day sessions) without raising this fails here.
+  it('the rule: a share’s tombstone is never shorter than the longest session the API ACCEPTS, and the API accepts none longer, whatever the contract allows', () => {
+    // A revoked or expired share's row is kept SHARE_TOMBSTONE_MS from the share's creation (vault/cron.ts): while
+    // it exists the session key can't create a share again, and the identity token's mint refuses a signed-out
+    // device. So the row must outlive the session it was made for. The contract's own cap is 7 days from layout v6
+    // (D999); what makes 24 hours enough is that every route that takes an on-chain session refuses one with more
+    // than MAX_SESSION_MS to run (sessionTooLong; vault.test.ts and identity.test.ts try the routes). Raising
+    // MAX_SESSION_MS without the tombstone fails here (D1004: the two go together).
     expect(SHARE_TOMBSTONE_MS).toBeGreaterThanOrEqual(MAX_SESSION_MS);
+    // The guard, to the millisecond: exactly MAX_SESSION_MS ahead is accepted, one more is not.
+    for (const ahead of [-1, 0, 1, HIGH - now, MAX_SESSION_MS - 1, MAX_SESSION_MS]) expect(sessionTooLong(now + ahead, now), String(ahead)).toBe(false);
+    for (const ahead of [MAX_SESSION_MS + 1, MAX_SESSION_MS + 60_000, 7 * MAX_SESSION_MS, Number.MAX_SAFE_INTEGER - now]) expect(sessionTooLong(now + ahead, now), String(ahead)).toBe(true);
+    // No session this API opens can meet it, at the moment it is opened or later: the latest end it relays is
+    // MAX_SESSION_MS less the margin after its own clock.
+    expect(sessionTooLong(HIGH, now)).toBe(false);
+    expect(sessionTooLong(HIGH, now - SESSION_EDGE_MARGIN_MS)).toBe(false);
+    expect(SESSION_TOO_LONG_ERROR).toBe('This session lasts longer than Journear accepts');
+    // And a share made at the last moment the guard allows outlives its session: created at t for a session ending
+    // at most t + MAX_SESSION_MS, pruned no earlier than t + SHARE_TOMBSTONE_MS.
+    expect(now + SHARE_TOMBSTONE_MS).toBeGreaterThanOrEqual(now + MAX_SESSION_MS);
   });
 
   it('POST /v1/sessions’ check (toCreateSession): refused under 60 s and over 24 h less 60 s, taken at both edges and between', () => {

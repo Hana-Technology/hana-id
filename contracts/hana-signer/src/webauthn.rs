@@ -204,7 +204,9 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// Every refusal, in the order of the checks.
+    /// Every refusal, in the order of the checks. Read by the tests and by what is generated from this file (the
+    /// API's list of passkey refusals); the contract itself needs only `message`.
+    #[allow(dead_code)]
     pub const ALL: [Refusal; 38] = [
         Refusal::TextTooLong,
         Refusal::TextPrefix,
@@ -246,7 +248,9 @@ impl Refusal {
         Refusal::SignatureInvalid,
     ];
 
-    /// The code the shared vectors name (`PasskeyRefusal` in `packages/core/src/passkey/errors.ts`).
+    /// The code the shared vectors name (`PasskeyRefusal` in `packages/core/src/passkey/errors.ts`). For the tests
+    /// and the gas probe; the contract panics with `message`.
+    #[allow(dead_code)]
     pub fn code(self) -> &'static str {
         match self {
             Refusal::TextTooLong => "text_too_long",
@@ -370,7 +374,8 @@ impl PasskeyKey {
     }
 
     /// The passkey's `sub`: the fingerprint as 64 lowercase hexadecimal characters, nothing before or after.
-    /// ADDRESS INPUT.
+    /// ADDRESS INPUT. (`verify` builds the same text for `Verified::sub`; this is the tests' way to it.)
+    #[allow(dead_code)]
     pub fn sub(&self) -> String {
         hex(&self.id())
     }

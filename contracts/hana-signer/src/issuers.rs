@@ -17,7 +17,7 @@ use near_sdk::serde_json::json;
 use near_sdk::{env, near, AccountId};
 
 use crate::oidc::{self, RsaPublicKey};
-use crate::{assert_provider, events, HanaSigner, HanaSignerExt};
+use crate::{assert_provider, events, webauthn, HanaSigner, HanaSignerExt};
 
 const MAX_ISS_VALUES: usize = 4;
 const MAX_KEYS_PER_ISSUER: usize = 10;
@@ -155,10 +155,13 @@ impl PendingKeyChange {
 
 #[near]
 impl HanaSigner {
-    /// Creates or updates an issuer. Its keys are kept on update.
+    /// Creates or updates an issuer. Its keys are kept on update. The name `passkey` is reserved (`The provider name
+    /// passkey is reserved`): a passkey identity is only ever what the contract computed from a verified passkey key,
+    /// so no token issuer may be named so.
     pub fn set_issuer(&mut self, provider: String, iss_values: Vec<String>) {
         self.assert_owner();
         assert_provider(&provider);
+        assert!(provider != webauthn::PROVIDER, "The provider name passkey is reserved");
         assert!(!iss_values.is_empty() && iss_values.len() <= MAX_ISS_VALUES, "An issuer needs 1 to 4 iss values");
         for (i, iss) in iss_values.iter().enumerate() {
             assert!(!iss.is_empty() && iss.len() <= 256, "Invalid iss value");
@@ -402,8 +405,16 @@ impl HanaSigner {
     /// Verifies an ID token against the stored (active) issuer keys. Panics on anything wrong, and while paused.
     /// The caller checks the nonce. A self-issued issuer's tokens must be JWS JSON passing its signer policy; every
     /// other issuer's must be a compact RS256 JWT (`Wrong token format for this issuer` otherwise).
+    ///
+    /// Tokens only. A text that starts `passkey:` is a passkey proof and is never read as a token: it is refused here
+    /// (`A passkey proof is not accepted here`), so every caller of this function (the link methods, a login's
+    /// `link_jwt`, scope registration and client proofs, owner actions) refuses one. The one place that accepts a
+    /// passkey proof is `verify_session_proof` (`passkeys.rs`), which tells the two apart before it calls this. And
+    /// no token can carry the provider `passkey`, whatever the state holds (`set_issuer` refuses the name and
+    /// `migrate` refuses a state that has it; this is the third hold).
     pub(crate) fn verify_token(&self, jwt: &str) -> VerifiedToken {
         self.assert_not_paused();
+        assert!(!webauthn::is_proof(jwt), "A passkey proof is not accepted here");
         let (provider, claims) = if oidc::is_json_form(jwt) {
             let parsed = oidc::parse_json(jwt).unwrap_or_else(|err| env::panic_str(&err));
             let provider = self.iss_index.get(&parsed.claims.iss).unwrap_or_else(|| env::panic_str("Unknown token issuer"));
@@ -420,6 +431,7 @@ impl HanaSigner {
             oidc::verify_signature(&parsed, RsaPublicKey { n: &key.n, e: &key.e }).unwrap_or_else(|err| env::panic_str(&err));
             (provider.clone(), parsed.claims)
         };
+        assert!(provider != webauthn::PROVIDER, "No token can carry the passkey provider");
         let now = env::block_timestamp_ms();
         assert!(claims.exp.saturating_mul(1000) > now, "Token expired");
         assert!(crate::valid_sub(&claims.sub), "Invalid sub");

@@ -17,6 +17,9 @@ rsa = { version = "0.9", features = ["sha2"] }
 sha2 = "0.10"
 base64 = "0.22"
 rand = "0.8"
+# Test passkeys (tests/common/passkey.rs): ES256 signatures over proofs made for the sandbox clock. The version
+# hana-signer's own tests use.
+p256 = { version = "=0.13.2", default-features = false, features = ["ecdsa"] }
 # The guestbook meta-transaction tests (tests/guestbook.rs) build NEP-366 delegate actions and send them over the
 # sandbox's RPC: near-workspaces has no Delegate action. The versions near-workspaces itself uses (already in
 # Cargo.lock).

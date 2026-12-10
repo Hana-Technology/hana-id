@@ -4,6 +4,8 @@ import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { forgetCachedApps } from '../src/app-cache.ts';
 import { hex } from '../src/bytes.ts';
+import { MAX_SESSION_MS, SESSION_TOO_LONG_ERROR } from '../src/validate.ts';
+import { SHARE_TOMBSTONE_MS, pruneShares } from '../src/vault/cron.ts';
 import { REVOKE_ALL_FRESH_MS, SHARE_PER_MINUTE, VAULT_APP_MINUTE_FACTOR, VAULT_PER_IP_MINUTE } from '../src/vault/endpoints.ts';
 import { VAULT_LIMIT_PERIOD_S, vaultIpKey, vaultShareKey } from '../src/vault/limits.ts';
 import { clearKekCache } from '../src/vault/kek.ts';
@@ -191,6 +193,63 @@ describe('POST /v1/vault/shares', () => {
     expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]);
     const conflict = results.find((r) => r.status === 409)!;
     expect(await conflict.json()).toMatchObject({ code: 'share_exists' });
+  });
+
+  it('403 session_too_long: no share for a session that ends further ahead than the API accepts, and a share at the edge', async () => {
+    const { app, near } = await vaultSetup();
+    // (A minute of slack each side for the test's own running time; validate's sessionTooLong is tried to the
+    // millisecond in session-expiry-margins.test.ts.)
+    for (const ahead of [MAX_SESSION_MS + MIN, 2 * MAX_SESSION_MS, 7 * MAX_SESSION_MS - MIN, 7 * MAX_SESSION_MS]) {
+      const spk = spentSession(near, app.scope, { expiresAtMs: Date.now() + ahead });
+      const res = await call('/v1/vault/shares', { headers: vaultHeaders(app), body: await createShareBody(spk, app.id) });
+      expect(res.status, String(ahead)).toBe(403);
+      expect(await res.json(), String(ahead)).toMatchObject({ code: 'session_too_long', error: SESSION_TOO_LONG_ERROR });
+      expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM vault_shares WHERE session_pk = ?1').bind(new Uint8Array(spk)).first<{ n: number }>())?.n).toBe(0);
+    }
+    expect((await createShare(app, near, { expiresAtMs: Date.now() + MAX_SESSION_MS - MIN })).ks).toHaveLength(32);
+    // Another scope's session is told so, however long it is.
+    const other = spentSession(near, 'someotherscope', { expiresAtMs: Date.now() + 7 * MAX_SESSION_MS });
+    expect(await (await call('/v1/vault/shares', { headers: vaultHeaders(app), body: await createShareBody(other, app.id) })).json()).toMatchObject({ code: 'scope_mismatch' });
+  });
+
+  it('a 7-day session opened by a direct call to the contract can never have a second share: refused until its last 24 hours, and then its row outlives it (D1004)', { retry: 0 }, async () => {
+    // The security review of PR 292: under layout v6 a caller of the contract itself can open a 7-day session. If
+    // the API made a share for it at once, the share could be revoked (a sign-out), its row pruned 24 hours after
+    // its creation, and the same session key could then create a share AGAIN for six more days.
+    const { app, near } = await vaultSetup();
+    const opened = Date.now();
+    const expiresAtMs = opened + 7 * MAX_SESSION_MS;
+    const spk = spentSession(near, app.scope, { expiresAtMs });
+    const body = await createShareBody(spk, app.id);
+    const create = () => call('/v1/vault/shares', { headers: vaultHeaders(app), body });
+    const real = Date.now.bind(Date);
+    let shift = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => real() + shift);
+    for (const day of [0, 1, 3, 5]) {
+      shift = day * MAX_SESSION_MS;
+      const res = await create();
+      expect({ day, status: res.status, code: ((await res.json()) as { code?: string }).code }).toEqual({ day, status: 403, code: 'session_too_long' });
+    }
+    // Inside its last 24 hours the API takes it, once.
+    shift = 6 * MAX_SESSION_MS + MIN;
+    const made = await create();
+    expect(made.status).toBe(201);
+    const { shareId } = (await made.json()) as { shareId: number[] };
+    const row = (await storedShare(shareId))!;
+    expect(row.created_at + SHARE_TOMBSTONE_MS).toBeGreaterThanOrEqual(expiresAtMs);
+    // Signed out; the row stays for as long as the session can be live, and it is what refuses a second share.
+    await setShare(shareId, { revoked_at: Date.now() });
+    for (const at of [Date.now(), expiresAtMs - 1, expiresAtMs]) {
+      await pruneShares(env.DB, at);
+      expect(await storedShare(shareId), String(at - opened)).not.toBeNull();
+    }
+    expect(await (await create()).json()).toMatchObject({ code: 'share_exists' });
+    // The row goes only after the session is dead on chain, when nothing can be made for the key any more.
+    await pruneShares(env.DB, row.created_at + SHARE_TOMBSTONE_MS + 1);
+    expect(await storedShare(shareId)).toBeNull();
+    shift = row.created_at + SHARE_TOMBSTONE_MS + 1 - real();
+    expect(Date.now()).toBeGreaterThan(expiresAtMs);
+    expect(await (await create()).json()).toMatchObject({ code: 'unknown_session' });
   });
 
   it('the parent origin must be allowed for the app, wildcard localhost included only for pk_test_ in dev envs', async () => {

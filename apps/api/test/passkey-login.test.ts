@@ -10,8 +10,9 @@ import { hex } from '../src/bytes.ts';
 import { ipKey, limiter } from '../src/handlers.ts';
 import { clearPanicCache } from '../src/panic-cache.ts';
 import { RateLimiter } from '../src/rate-limiter.ts';
-import { PASSKEY_ORIGIN_MARGIN_MS, PasskeyViewError, forgetPasskeyConfig, parsePasskeyConfig, parsePasskeyRecord } from '../src/passkey/chain.ts';
-import { PASSKEY_AUTO_STOP_MS, PASSKEY_FIRST_TIME, PASSKEY_MISMATCH, PASSKEY_OPEN, PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN_IP_LEASE, PASSKEY_OPEN_LEASE_MS, PASSKEY_RELAY_DEADLINE_MS, PASSKEY_VERIFIER_PANICS, isListedPasskeyRefusal, isPasskeyVerifierMismatch, passkeyFirstLimiterKey, passkeyOpenLimiterKey, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, reservePasskeyRelay, settledPasskeyRelay } from '../src/passkey/limits.ts';
+import { PASSKEY_ORIGIN_MARGIN_MS, PasskeyViewError, addressVerdictTiming, forgetPasskeyConfig, parsePasskeyConfig, parsePasskeyRecord, passkeyAddressVerdict, passkeyOrigins } from '../src/passkey/chain.ts';
+import { PASSKEY_REFUSAL_TEXTS } from '../src/passkey/verifier-panics.ts';
+import { PASSKEY_AUTO_STOP_MS, PASSKEY_FIRST_TIME, PASSKEY_MISMATCH, PASSKEY_OPEN, PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN_IP_LEASE, PASSKEY_OPEN_LEASE_MS, PASSKEY_RELAY_DEADLINE_MS, PASSKEY_STATE_REFUSALS, PASSKEY_TIME_REFUSALS, PASSKEY_UNCOUNTED_REFUSALS, PASSKEY_VERIFIER_PANICS, isListedPasskeyRefusal, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyFirstLimiterKey, passkeyOpenLimiterKey, passkeySeenKey, passkeyStopped, recordPasskeyAddressRefusal, recordPasskeyMismatch, reservePasskeyRelay, settledPasskeyRelay } from '../src/passkey/limits.ts';
 import { env as startupEnv } from 'cloudflare:workers';
 import { PASSKEY_WARM, passkeyKnownAnswer, warmPasskeyVerifier } from '../src/passkey/warm.ts';
 import { SIGNER_PANICS_BEFORE_PASSKEYS } from '../src/passkey/signer-panics.ts';
@@ -26,6 +27,8 @@ import { PASSKEYS_ENV, RP_ID, type PasskeyChain, type TestPasskey, es256Passkey,
 import { usageOf } from './usage-ledger.ts';
 
 beforeEach(() => {
+  // The second look's one retry waits a real second in production; a millisecond here.
+  addressVerdictTiming.retryWaitMs = 1;
   forgetPasskeyConfig();
   clearViewCaches();
   clearPanicCache();
@@ -585,22 +588,419 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     expect([after.status, (await json(after)).reason]).toEqual([429, 'passkey_busy']);
   });
 
-  it('in one app the brake only alerts (until the contract’s passkey refusals are listed): the fifth in an hour marks its event `overThreshold`, nothing is stopped, and everyone still signs in', async () => {
+  it('five refusals by the contract’s passkey check for one app in a clock hour stop its passkey sign-ins for an hour, through the handler: the stop row and its end, 503 for everyone, then it lifts by itself', { retry: 0 }, async () => {
     await startOfMinuteClock();
     const known = es256Passkey();
     const { app, near } = await setup([known]);
-    expect(PASSKEY_VERIFIER_PANICS).toEqual([]);
-    near.refuseWith = 'The passkey proof is refused';
-    for (let i = 0; i < PASSKEY_MISMATCH.perAppHour + 2; i++) expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope))).status).toBe(422);
-    near.refuseWith = null;
+    expect(PASSKEY_VERIFIER_PANICS).toContain('Invalid passkey signature');
+    const row = () => env.DB.prepare('SELECT stopped_at, mismatches, expires_at FROM passkey_relay_stops WHERE app_id = ?1').bind(app.id).first<{ stopped_at: number; mismatches: number; expires_at: number | null }>();
+    near.refuseWith = 'Invalid passkey signature';
+    // Each from another address (three from one would block that address first).
+    for (let i = 0; i < PASSKEY_MISMATCH.perAppHour - 1; i++) expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope))).status).toBe(422);
+    expect(await row()).toBeNull();
+    const before = Date.now();
+    expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope))).status).toBe(422);
+    const stop = (await row())!;
+    expect(stop.stopped_at).toBeGreaterThanOrEqual(before);
+    expect(stop).toEqual({ stopped_at: stop.stopped_at, mismatches: PASSKEY_MISMATCH.perAppHour, expires_at: stop.stopped_at + PASSKEY_AUTO_STOP_MS });
     const found = await events(app.id, 'passkey_verifier_mismatch');
-    expect(found.map((e) => e.detail.overThreshold)).toEqual([false, false, false, false, true, true, true]);
-    expect(found.every((e) => e.detail.stopped === false && e.detail.threshold === PASSKEY_MISMATCH.perAppHour)).toBe(true);
-    expect(await env.DB.prepare('SELECT 1 AS x FROM passkey_relay_stops WHERE app_id = ?1').bind(app.id).first()).toBeNull();
+    expect(found.map((e) => [e.detail.overThreshold, e.detail.stopped])).toEqual([[false, false], [false, false], [false, false], [false, false], [true, true]]);
+    expect(found.every((e) => e.detail.threshold === PASSKEY_MISMATCH.perAppHour)).toBe(true);
+    // Stopped: nothing more is relayed for this app, whoever asks and whatever the contract would now say.
+    near.refuseWith = null;
+    const sent = near.sent.length;
+    for (const body of [await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), await passkeyLoginBody(es256Passkey(), app.scope)]) {
+      const res = await login(app, body);
+      expect(res.status).toBe(503);
+      expect(await json(res)).toMatchObject({ code: 'passkey_relays_stopped', error: 'Passkey sign-in is paused for this app, try again later or use another way to sign in' });
+    }
+    expect(near.sent).toHaveLength(sent);
+    // Another app goes on.
+    const other = await setup();
+    expect((await login(other.app, await passkeyLoginBody(es256Passkey(), other.app.scope))).status).toBe(200);
+    // It lifts by itself at its end, with no one deleting the row.
+    passkeyChain(app.scope, [known]);
+    // (The clock is moved on, still running: ten seconds short of the stop's end, then to its end.)
+    const clock = (Date.now as unknown as { getMockImplementation(): () => number }).getMockImplementation();
+    const short = stop.expires_at! - 10_000 - clock();
+    vi.spyOn(Date, 'now').mockImplementation(() => clock() + short);
+    expect(await passkeyStopped(env.DB, app.id, Date.now())).toBe(true);
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status).toBe(503);
+    vi.spyOn(Date, 'now').mockImplementation(() => clock() + short + 10_000);
+    expect(Date.now()).toBeGreaterThanOrEqual(stop.expires_at!);
     expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status).toBe(200);
     expect((await login(app, await passkeyLoginBody(es256Passkey(), app.scope))).status).toBe(200);
     // The mismatches used none of the app's open relays up.
     expect(await limiter(env, passkeyOpenLimiterKey(app.id)).leases(PASSKEY_OPEN_APP_LEASE, Date.now())).toBe(0);
+  });
+
+  // An address refusal is settled by a second look at the contract's list (chain.ts passkeyAddressVerdict): two
+  // providers, each answering from a block at or after the refusal's.
+  const TWO = { ...PASSKEYS_ENV, NEAR_RPC_FALLBACKS: JSON.stringify([`${env.NEAR_RPC}/second`]) };
+  const reasons = async (appId: string): Promise<unknown[]> => (await events(appId, 'passkey_verifier_mismatch')).map((e) => (e.detail as { reason?: string }).reason);
+  const noStop = async (appId: string): Promise<void> => expect(await env.DB.prepare('SELECT 1 AS x FROM passkey_relay_stops WHERE app_id = ?1').bind(appId).first()).toBeNull();
+
+  it('refused for the web address or passkey domain while both providers, read after the refusal, still hold the pair in force: a verifier mismatch like any other (event, the address blocked at three, the app stopped at five)', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    const ip = newIp();
+    for (const panic of [PASSKEY_STATE_REFUSALS[0]!, PASSKEY_STATE_REFUSALS[1]!, PASSKEY_STATE_REFUSALS[0]!]) {
+      near.refuseWith = panic;
+      near.viewCalls.length = 0;
+      expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip, bindings: TWO })).status, panic).toBe(422);
+      // The list: once for the proof, then once from each provider after the refusal.
+      expect(near.viewCalls.filter((v) => v.method === 'get_passkey_config'), panic).toHaveLength(3);
+    }
+    const found = await events(app.id, 'passkey_verifier_mismatch');
+    expect(found.map((e) => e.detail)).toEqual([0, 1, 2].map(() => ({ nearTx: expect.any(String), overThreshold: false, threshold: PASSKEY_MISMATCH.perAppHour, stopped: false })));
+    // Counted against the address: its next passkey sign-in is refused.
+    near.refuseWith = null;
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip, bindings: TWO })).status).toBe(429);
+    // And against the app: two more from other addresses make five, and the fifth writes the stop.
+    near.refuseWith = PASSKEY_STATE_REFUSALS[1]!;
+    for (let i = 0; i < 2; i++) expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(422);
+    expect(((await events(app.id, 'passkey_verifier_mismatch')).at(-1)!.detail as { stopped: boolean }).stopped).toBe(true);
+    expect(await env.DB.prepare('SELECT 1 AS x FROM passkey_relay_stops WHERE app_id = ?1').bind(app.id).first()).not.toBeNull();
+  });
+
+  it('refused for the web address after the owner dropped it inside the cached read: an uncounted record each time, never a block or a stop, and the next proof is judged on the list in force', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    const ip = newIp();
+    const inForce = near.passkeyOrigins;
+    const n = PASSKEY_MISMATCH.perAppHour + 2;
+    for (let i = 0; i < n; i++) {
+      // This isolate's read holds the pair (a sign-in that works warms it); then the owner drops it on chain.
+      near.passkeyOrigins = inForce;
+      near.refuseWith = null;
+      forgetPasskeyConfig();
+      expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(200);
+      near.passkeyOrigins = [];
+      near.refuseWith = PASSKEY_STATE_REFUSALS[i % 2]!;
+      expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip, bindings: TWO })).status).toBe(422);
+      // The cached read was dropped: the next proof is refused by this API, nothing relayed.
+      const sent = near.sent.length;
+      expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(403);
+      expect(near.sent).toHaveLength(sent);
+    }
+    const found = await events(app.id, 'passkey_verifier_mismatch');
+    expect(found.map((e) => e.detail)).toEqual(Array.from({ length: n }, () => ({ nearTx: expect.any(String), counted: false, reason: 'address_not_in_force', overThreshold: false, threshold: PASSKEY_MISMATCH.perAppHour, stopped: false })));
+    await noStop(app.id);
+    // All seven are in the list; only the hour's first is left for the admin feed to email (one alert per app per
+    // reason per hour), the rest are written already marked notified. A counted mismatch is always left for the feed.
+    const notified = async (appId: string): Promise<boolean[]> =>
+      (await env.DB.prepare("SELECT notified_at FROM security_events WHERE app_id = ?1 AND kind = 'passkey_verifier_mismatch' ORDER BY detected_at, id").bind(appId).all<{ notified_at: number | null }>()).results.map((r) => r.notified_at !== null);
+    // (Here all seven have one reason.)
+    expect((await notified(app.id)).filter((x) => !x)).toHaveLength(1);
+    expect((await notified(app.id)).filter((x) => x)).toHaveLength(n - 1);
+    // Another app's first is its own alert. Each reason has its own: a harmless first row does not silence a more
+    // telling one in the same hour. The next clock hour's first of a reason is one again. (All on the test's
+    // clock, which starts at the top of a minute well inside its hour and is moved on by exactly an hour.)
+    const other = await setup([known]);
+    const target = { id: other.app.id, org_id: null, scope_id: other.app.scope };
+    const hourOf = (t: number): number => Math.floor(t / 3_600_000);
+    const startedIn = hourOf(Date.now());
+    const rows: [string, Parameters<typeof recordPasskeyAddressRefusal>[3]][] = [
+      ['a', 'address_not_in_force'],
+      ['b', 'address_not_in_force'],
+      ['c', 'address_list_disagrees'],
+      ['d', 'address_read_before_refusal'],
+      ['e', 'address_list_disagrees'],
+      ['f', 'address_not_in_force'],
+    ];
+    for (const [tx, reason] of rows) await recordPasskeyAddressRefusal(env, target, `tx_other_${tx}`, reason, Date.now(), `req_${tx}`);
+    expect(hourOf(Date.now())).toBe(startedIn);
+    expect(await notified(other.app.id)).toEqual([false, true, false, false, true, true]);
+    const clock = (Date.now as unknown as { getMockImplementation(): () => number }).getMockImplementation();
+    vi.spyOn(Date, 'now').mockImplementation(() => clock() + 3_600_000);
+    expect(hourOf(Date.now())).toBe(startedIn + 1);
+    await recordPasskeyAddressRefusal(env, target, 'tx_other_g', 'address_not_in_force', Date.now(), 'req_g');
+    await recordPasskeyAddressRefusal(env, target, 'tx_other_h', 'address_not_in_force', Date.now(), 'req_h');
+    await recordPasskeyAddressRefusal(env, target, 'tx_other_i', 'address_list_disagrees', Date.now(), 'req_i');
+    vi.spyOn(Date, 'now').mockImplementation(clock);
+    expect(await notified(other.app.id)).toEqual([false, true, false, false, true, true, false, true, false]);
+    // The same address, more than three times over: not blocked.
+    near.passkeyOrigins = inForce;
+    near.refuseWith = null;
+    forgetPasskeyConfig();
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip, bindings: TWO })).status).toBe(200);
+  });
+
+  it('a pair that is only waiting again on the second look is not in force; a pair this API took as an addition just come due is never counted either', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    const [rp_id, origin] = near.passkeyOrigins[0]!;
+    for (const effective_at_ms of [Date.now() + 3_600_000, Date.now() - 1_000]) {
+      near.passkeyOrigins = [[rp_id, origin]];
+      near.pendingPasskeyOrigins = [];
+      near.refuseWith = null;
+      forgetPasskeyConfig();
+      expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(200);
+      // Removed and added back: on chain it now waits.
+      near.passkeyOrigins = [];
+      near.pendingPasskeyOrigins = [{ rp_id, origin, effective_at_ms }];
+      near.refuseWith = PASSKEY_STATE_REFUSALS[0]!;
+      expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(422);
+    }
+    expect(await reasons(app.id)).toEqual(['address_not_in_force', 'address_not_in_force']);
+    // The API's read shows the pair as an addition whose time came two minutes ago (past its margin): the API
+    // accepts the proof. The contract refuses (its block's clock decides). Whatever the second look shows, even
+    // the pair in force on both providers, this is a matter of time and is not counted.
+    const ip = newIp();
+    for (let i = 0; i < PASSKEY_MISMATCH.perIpHour + 1; i++) {
+      near.passkeyOrigins = [];
+      near.pendingPasskeyOrigins = [{ rp_id, origin, effective_at_ms: Date.now() - 120_000 }];
+      near.refuseWith = PASSKEY_STATE_REFUSALS[0]!;
+      forgetPasskeyConfig();
+      let reads = 0;
+      const view = near.views.get_passkey_config!;
+      near.views.get_passkey_config = (args) => {
+        if (reads++ > 0) [near.passkeyOrigins, near.pendingPasskeyOrigins] = [[[rp_id, origin]], []];
+        return view(args);
+      };
+      expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip, bindings: TWO })).status).toBe(422);
+      near.views.get_passkey_config = view;
+    }
+    expect((await reasons(app.id)).slice(2)).toEqual(Array.from({ length: PASSKEY_MISMATCH.perIpHour + 1 }, () => 'address_newly_in_force'));
+    await noStop(app.id);
+    near.refuseWith = null;
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip, bindings: TWO })).status).toBe(200);
+  });
+
+  // (In three tests: one app's ordinary sign-in limit for a minute is not what is tested.)
+  it.each([
+    ['a read that fails or is out of shape, or one provider only', 0, 4],
+    ['providers that differ', 4, 7],
+    ['a read from before the refusal’s block, or a block that is not known', 7, 10],
+  ])('every doubt about the second look is an uncounted record that names it, however often: %s', async (_name, from, to) => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    let ip = newIp();
+    const view = near.views.get_passkey_config!;
+    const [rp_id, origin] = near.passkeyOrigins[0]!;
+    const refusedBlock = near.receiptBlockHash!;
+    const older = 'ho1derB1ock11111111111111111111111111111111';
+    type Doubt = { reason: string; bindings?: typeof TWO; arrange: () => void };
+    const all: Doubt[] = [
+      { reason: 'address_list_unreadable', arrange: () => (near.views.get_passkey_config = () => { throw new Error('rpc down'); }) },
+      { reason: 'address_list_unreadable', arrange: () => (near.views.get_passkey_config = (() => ({ origins: 'x' })) as unknown as typeof view) },
+      // One provider failing is enough: the other's word alone is not taken.
+      { reason: 'address_list_unreadable', arrange: () => { let n = 0; near.views.get_passkey_config = (args) => { if (n++ === 1) throw new Error('rpc down'); return view(args); }; } },
+      // No second provider configured: the pair is in force on the only one, and that is not enough.
+      { reason: 'address_list_one_provider', bindings: PASSKEYS_ENV as typeof TWO, arrange: () => undefined },
+      // One provider still shows the pair, the other shows it dropped (in either order).
+      { reason: 'address_list_disagrees', arrange: () => { let n = 0; near.views.get_passkey_config = () => ({ origins: n++ === 0 ? [[rp_id, origin]] : [], pending_origins: [] }); } },
+      { reason: 'address_list_disagrees', arrange: () => { let n = 0; near.views.get_passkey_config = () => ({ origins: n++ === 0 ? [] : [[rp_id, origin]], pending_origins: [] }); } },
+      // The same list in force but a different waiting list: still not one answer.
+      { reason: 'address_list_disagrees', arrange: () => { let n = 0; near.views.get_passkey_config = () => ({ origins: [[rp_id, origin]], pending_origins: n++ === 0 ? [] : [{ rp_id, origin: `${origin}:8443`, effective_at_ms: 1 }] }); } },
+      // Both show the pair in force, but one answered from a block before the one the refusal ran in (a node
+      // that is behind, or a read that raced the owner's removal): it may not show the removal yet. Still so on
+      // the one retry.
+      { reason: 'address_read_before_refusal', arrange: () => { near.blockTimes.set(refusedBlock, Date.now() + 5_000).set(older, Date.now() + 4_999); near.passkeyConfigBlockHashes.push(near.blockHash, older, near.blockHash, older); near.blockTimes.set(near.blockHash, Date.now() + 5_000); } },
+      { reason: 'address_read_before_refusal', arrange: () => { near.blockTimes.set(refusedBlock, Date.now() + 5_000).set(older, Date.now() + 4_999).set(near.blockHash, Date.now() + 6_000); near.passkeyConfigBlockHashes.push(older, near.blockHash, older, near.blockHash); } },
+      // The outcome does not say which block the refusal ran in.
+      { reason: 'address_refusal_block_unknown', arrange: () => (near.receiptBlockHash = null) },
+    ];
+    expect(all).toHaveLength(10);
+    const doubts = all.slice(from, to);
+    for (const doubt of doubts) {
+      // (Its own address for each doubt: the ordinary sign-in limit for one address is not what is tested.)
+      ip = newIp();
+      // (Four from one address for each doubt: more than would block it, were they counted.)
+      for (let i = 0; i < PASSKEY_MISMATCH.perIpHour + 1; i++) {
+        near.views.get_passkey_config = view;
+        near.receiptBlockHash = refusedBlock;
+        near.blockTimes.clear();
+        near.passkeyConfigBlockHashes.length = 0;
+        near.refuseWith = null;
+        forgetPasskeyConfig();
+        const bindings = doubt.bindings ?? TWO;
+        expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings })).status, doubt.reason).toBe(200);
+        doubt.arrange();
+        near.refuseWith = PASSKEY_STATE_REFUSALS[i % 2]!;
+        expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip, bindings })).status, doubt.reason).toBe(422);
+      }
+    }
+    near.views.get_passkey_config = view;
+    near.receiptBlockHash = refusedBlock;
+    near.blockTimes.clear();
+    near.passkeyConfigBlockHashes.length = 0;
+    near.refuseWith = null;
+    const found = await events(app.id, 'passkey_verifier_mismatch');
+    expect(found.every((e) => e.detail.counted === false && e.detail.stopped === false && e.detail.overThreshold === false)).toBe(true);
+    expect(await reasons(app.id)).toEqual(doubts.flatMap((d) => Array.from({ length: PASSKEY_MISMATCH.perIpHour + 1 }, () => d.reason)));
+    await noStop(app.id);
+    forgetPasskeyConfig();
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip, bindings: TWO })).status).toBe(200);
+  });
+
+  it('whether the pair was in force is said of the read the proof was judged against, not of the shared cache later: the cache dropped or replaced while the relay is in flight changes neither verdict', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    const [rp_id, origin] = near.passkeyOrigins[0]!;
+    // Judged against a read that held the pair IN FORCE. While the relay is in flight the cached read is dropped
+    // (another request's refusal does that): asked then, the cache would say nothing and a real mismatch would be
+    // missed. The contract refuses; both providers still hold the pair in force: counted.
+    near.refuseWith = PASSKEY_STATE_REFUSALS[0]!;
+    near.onSendTx = () => {
+      forgetPasskeyConfig();
+      return undefined;
+    };
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(422);
+    expect(await reasons(app.id)).toEqual([undefined]);
+    // And replaced by a read that shows the pair only waiting: still counted, on the same grounds (the second
+    // look, not the cache, says what the contract holds: here the pair in force on both providers).
+    near.onSendTx = undefined;
+    let reads = 0;
+    const view = near.views.get_passkey_config!;
+    near.views.get_passkey_config = (args) => (reads++ === 1 ? { origins: [], pending_origins: [{ rp_id, origin, effective_at_ms: Date.now() - 120_000 }] } : view(args));
+    near.onSendTx = async () => {
+      forgetPasskeyConfig();
+      // Another request's read fills the shared cache with a list in which the pair is a waiting addition come due.
+      expect(await passkeyOrigins(TWO as unknown as typeof env, Date.now())).toEqual([{ rpId: rp_id, origin }]);
+      return undefined;
+    };
+    forgetPasskeyConfig();
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(422);
+    expect(reads).toBe(4);
+    expect(await reasons(app.id)).toEqual([undefined, undefined]);
+
+    // The other way round: judged against a read in which the pair was a waiting addition come due. While the
+    // relay is in flight the cache is replaced by a read that holds the pair in force, and the second look shows
+    // it in force on both providers. Asked of the cache then, this would be counted; it is a matter of time.
+    reads = 0;
+    near.views.get_passkey_config = (args) => (reads++ === 0 ? { origins: [], pending_origins: [{ rp_id, origin, effective_at_ms: Date.now() - 120_000 }] } : view(args));
+    near.onSendTx = async () => {
+      forgetPasskeyConfig();
+      expect(await passkeyOrigins(TWO as unknown as typeof env, Date.now())).toEqual([{ rpId: rp_id, origin }]);
+      return undefined;
+    };
+    forgetPasskeyConfig();
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(422);
+    // (No second look is needed for that: two reads, the proof's and the other request's.)
+    expect(reads).toBe(2);
+    expect(await reasons(app.id)).toEqual([undefined, undefined, 'address_newly_in_force']);
+    near.onSendTx = undefined;
+    near.views.get_passkey_config = view;
+  });
+
+  it('a provider that answered from a block before the refusal’s is asked once more after about a second: caught up, the pair in force on both is a counted mismatch; still behind, the doubt stands; never a third read', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    const [rp_id, origin] = near.passkeyOrigins[0]!;
+    const older = 'ho1derB1ock11111111111111111111111111111111';
+    const arrange = (): void => {
+      near.blockTimes.clear();
+      near.blockTimes.set(near.receiptBlockHash!, Date.now() + 5_000).set(older, Date.now() + 4_999).set(near.blockHash, Date.now() + 5_000);
+      near.passkeyConfigBlockHashes.length = 0;
+      near.viewCalls.length = 0;
+    };
+    const lists = (): number => near.viewCalls.filter((v) => v.method === 'get_passkey_config').length;
+    // Through the sign-in: the fallback provider is a block behind on the first read and has caught up on the second.
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(200);
+    arrange();
+    near.passkeyConfigBlockHashes.push(near.blockHash, older);
+    near.refuseWith = PASSKEY_STATE_REFUSALS[0]!;
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(422);
+    expect(lists()).toBe(4);
+    expect(await reasons(app.id)).toEqual([undefined]);
+    // Caught up, and the list it now shows no longer holds the pair (the owner's removal landed): not in force.
+    near.refuseWith = null;
+    forgetPasskeyConfig();
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(200);
+    arrange();
+    near.passkeyConfigBlockHashes.push(older, older);
+    const view = near.views.get_passkey_config!;
+    let reads = 0;
+    near.views.get_passkey_config = (args) => (reads++ < 2 ? view(args) : { origins: [], pending_origins: [] });
+    near.refuseWith = PASSKEY_STATE_REFUSALS[1]!;
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(422);
+    expect(await reasons(app.id)).toEqual([undefined, 'address_not_in_force']);
+    near.views.get_passkey_config = view;
+    near.refuseWith = null;
+
+    // The function itself, with the wait in hand: it waits once, for the configured time (a second), and only for
+    // this doubt. The wait moves the test clock on; the second read is taken after it.
+    addressVerdictTiming.retryWaitMs = 1_000;
+    const pair = { rpId: rp_id, origin };
+    const E = { ...env, ...TWO } as unknown as typeof env;
+    const waits: number[] = [];
+    const waited = (onWait: () => void) => async (ms: number): Promise<void> => {
+      waits.push(ms);
+      expect(lists()).toBe(2);
+      onWait();
+    };
+    arrange();
+    near.passkeyConfigBlockHashes.push(older, near.blockHash);
+    expect(await passkeyAddressVerdict(E, pair, near.receiptBlockHash, true, waited(() => undefined))).toBe('in_force');
+    expect([waits, lists()]).toEqual([[1_000], 4]);
+    // Still behind after the wait: the doubt, and no third read.
+    arrange();
+    near.passkeyConfigBlockHashes.push(near.blockHash, older, near.blockHash, older, near.blockHash, near.blockHash);
+    expect(await passkeyAddressVerdict(E, pair, near.receiptBlockHash, true, waited(() => undefined))).toBe('address_read_before_refusal');
+    expect([waits, lists()]).toEqual([[1_000, 1_000], 4]);
+    // The retry's read failing, or the providers differing on it, is that doubt, not a count.
+    arrange();
+    near.passkeyConfigBlockHashes.push(older, older);
+    expect(await passkeyAddressVerdict(E, pair, near.receiptBlockHash, true, waited(() => (near.views.get_passkey_config = () => { throw new Error('rpc down'); })))).toBe('address_list_unreadable');
+    near.views.get_passkey_config = view;
+    arrange();
+    near.passkeyConfigBlockHashes.push(older, older);
+    let n = 0;
+    expect(await passkeyAddressVerdict(E, pair, near.receiptBlockHash, true, waited(() => (near.views.get_passkey_config = () => ({ origins: n++ === 0 ? [[rp_id, origin]] : [], pending_origins: [] }))))).toBe('address_list_disagrees');
+    near.views.get_passkey_config = view;
+    // No wait for any other answer: both at or after the block, or a doubt of another kind.
+    waits.length = 0;
+    arrange();
+    expect(await passkeyAddressVerdict(E, pair, near.receiptBlockHash, true, waited(() => undefined))).toBe('in_force');
+    expect(await passkeyAddressVerdict(E, pair, null, true, waited(() => undefined))).toBe('address_refusal_block_unknown');
+    expect(await passkeyAddressVerdict(E, pair, near.receiptBlockHash, false, waited(() => undefined))).toBe('address_newly_in_force');
+    expect(await passkeyAddressVerdict({ ...env, ...PASSKEYS_ENV, NEAR_RPC_FALLBACKS: undefined } as unknown as typeof env, pair, near.receiptBlockHash, true, waited(() => undefined))).toBe('address_list_one_provider');
+    expect(waits).toEqual([]);
+    // The whole look ends by its deadline, as a doubt: a wait that never ends does not hold the slot for ever.
+    addressVerdictTiming.deadlineMs = 20;
+    arrange();
+    near.passkeyConfigBlockHashes.push(older, older);
+    expect(await passkeyAddressVerdict(E, pair, near.receiptBlockHash, true, () => new Promise<void>(() => undefined))).toBe('address_list_unreadable');
+    addressVerdictTiming.deadlineMs = 20_000;
+    near.blockTimes.clear();
+    near.passkeyConfigBlockHashes.length = 0;
+  });
+
+  it('a read at exactly the refusal’s block counts as at or after it: the pair in force there on both providers is a mismatch', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    near.blockTimes.set(near.receiptBlockHash!, Date.now() + 5_000).set(near.blockHash, Date.now() + 5_000);
+    near.refuseWith = PASSKEY_STATE_REFUSALS[0]!;
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(422);
+    expect(await reasons(app.id)).toEqual([undefined]);
+    near.blockTimes.clear();
+  });
+
+  it('a refusal about the proof’s time, or one this API does not know, is no mismatch however often: no event, no block, no stop', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    // One address per text: an address's ordinary sign-in limit is not what is tried here.
+    let ip = newIp();
+    for (const panic of [...PASSKEY_TIME_REFUSALS, 'The passkey proof is refused']) {
+      near.refuseWith = panic;
+      ip = newIp();
+      // More than would block an address (three) from one address, then more than would stop the app from others.
+      for (let i = 0; i < PASSKEY_MISMATCH.perIpHour + 1; i++) expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip })).status, panic).toBe(422);
+      for (let i = 0; i < PASSKEY_MISMATCH.perAppHour; i++) expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status, panic).toBe(422);
+    }
+    near.refuseWith = null;
+    expect(await events(app.id, 'passkey_verifier_mismatch')).toEqual([]);
+    expect(await env.DB.prepare('SELECT 1 AS x FROM passkey_relay_stops WHERE app_id = ?1').bind(app.id).first()).toBeNull();
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip })).status).toBe(200);
   });
 
   it('a stop a person writes holds until it is deleted (503 for everyone, other sign-in methods and other apps go on); one with an end lifts by itself', async () => {
@@ -629,7 +1029,7 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status).toBe(200);
   });
 
-  it('the automatic stop, as it will work once the contract’s passkey refusals are listed: five listed refusals in an hour write a stop that ends an hour later; unlisted ones never do; a person’s stop is never replaced, an ended automatic one is', async () => {
+  it('the automatic stop, with a list of its own: five listed refusals in an hour write a stop that ends an hour later; unlisted ones never do; a person’s stop is never replaced, an ended automatic one is', async () => {
     await startOfMinuteClock();
     const { app } = await setup();
     const listed = ['Passkey signature is not valid'];
@@ -637,6 +1037,7 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     const target = { id: app.id, org_id: 'org_legacy', scope_id: app.scope };
     const row = () => env.DB.prepare('SELECT stopped_at, mismatches, expires_at FROM passkey_relay_stops WHERE app_id = ?1').bind(app.id).first<{ stopped_at: number; mismatches: number; expires_at: number | null }>();
     expect(isListedPasskeyRefusal('Smart contract panicked: Passkey signature is not valid')).toBe(false);
+    expect(isListedPasskeyRefusal('Smart contract panicked: Invalid passkey signature')).toBe(true);
     expect(isListedPasskeyRefusal('Smart contract panicked: Passkey signature is not valid', listed)).toBe(true);
     // Unlisted mismatches, however many: no stop.
     for (let i = 0; i < PASSKEY_MISMATCH.perAppHour + 3; i++) await recordPasskeyMismatch(env, request(), target, `tx_u${i}`, 'Smart contract panicked: something else', Date.now(), `req_u${i}`, listed);
@@ -717,13 +1118,80 @@ describe('open relays: requests sent side by side cannot outrun the mismatch cou
     expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }))).status).toBe(200);
   });
 
+  it('six at once from one address, all refused for the web address with the pair still in force: the same rule holds (three relayed, three 429, the address blocked)', { retry: 0 }, async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    const bindings = { ...PASSKEYS_ENV, NEAR_RPC_FALLBACKS: JSON.stringify([`${env.NEAR_RPC}/second`]) };
+    const ip = newIp();
+    near.refuseWith = PASSKEY_STATE_REFUSALS[0]!;
+    const bodies = await Promise.all(Array.from({ length: 6 }, () => passkeyLoginBody(known, app.scope, { form: 'ordinary' })));
+    const answers = await Promise.all(bodies.map((b) => login(app, b, { ip, bindings })));
+    expect(near.sent.length).toBe(PASSKEY_MISMATCH.perIpHour);
+    expect(answers.filter((r) => r.status === 422)).toHaveLength(PASSKEY_OPEN.perIp);
+    expect(answers.filter((r) => r.status === 429)).toHaveLength(6 - PASSKEY_OPEN.perIp);
+    const found = await events(app.id, 'passkey_verifier_mismatch');
+    expect(found.map((e) => e.detail.counted)).toEqual([undefined, undefined, undefined]);
+    near.refuseWith = null;
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip, bindings })).status).toBe(429);
+    expect(near.sent).toHaveLength(PASSKEY_OPEN.perIp);
+  });
+
+  it('while the second look at the list is still being read, the address’s slots stay taken: more proofs from it are answered 429 without a relay, and once the look confirms the mismatch they stay refused', { retry: 0 }, async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    const bindings = { ...PASSKEYS_ENV, NEAR_RPC_FALLBACKS: JSON.stringify([`${env.NEAR_RPC}/second`]) };
+    const ip = newIp();
+    // The proof's own read of the list is this isolate's already (a sign-in that works warms it).
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings })).status).toBe(200);
+    near.sent.length = 0;
+    near.viewCalls.length = 0;
+    // The second look's reads (two for each of three refusals) are held open.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held = 0;
+    near.onView = (method) => (method === 'get_passkey_config' && held++ < 2 * PASSKEY_OPEN.perIp ? gate : undefined);
+    near.refuseWith = PASSKEY_STATE_REFUSALS[1]!;
+    const first = (await Promise.all(Array.from({ length: PASSKEY_OPEN.perIp }, () => passkeyLoginBody(known, app.scope, { form: 'ordinary' })))).map((b) => login(app, b, { ip, bindings }));
+    await vi.waitFor(() => expect(near.viewCalls.filter((v) => v.method === 'get_passkey_config')).toHaveLength(2 * PASSKEY_OPEN.perIp));
+    expect(near.sent).toHaveLength(PASSKEY_OPEN.perIp);
+    // Refused by the contract, verdict not in yet: nothing more from this address is relayed.
+    for (let i = 0; i < 3; i++) {
+      const res = await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip, bindings });
+      expect(res.status).toBe(429);
+    }
+    expect(near.sent).toHaveLength(PASSKEY_OPEN.perIp);
+    // Another address is not held up by it (its own second look is not held: the gate's count is used up).
+    release();
+    expect((await Promise.all(first)).map((r) => r.status)).toEqual([422, 422, 422]);
+    near.onView = undefined;
+    near.refuseWith = null;
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip, bindings })).status).toBe(429);
+    expect(near.sent).toHaveLength(PASSKEY_OPEN.perIp);
+    expect(await events(app.id, 'passkey_verifier_mismatch')).toHaveLength(PASSKEY_OPEN.perIp);
+  });
+
+  it('a second look that ends in a doubt gives the slots back: the address signs in again at once', { retry: 0 }, async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    const ip = newIp();
+    // One provider only: every address refusal is a doubt.
+    near.refuseWith = PASSKEY_STATE_REFUSALS[0]!;
+    const bodies = await Promise.all(Array.from({ length: PASSKEY_OPEN.perIp }, () => passkeyLoginBody(known, app.scope, { form: 'ordinary' })));
+    expect((await Promise.all(bodies.map((b) => login(app, b, { ip })))).map((r) => r.status)).toEqual([422, 422, 422]);
+    near.refuseWith = null;
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip })).status).toBe(200);
+  });
+
   it('a slot is given back after a success, after a refusal that is no verdict on the proof, and after the app’s quota refuses: many sign-ins in a row from one address pass', async () => {
     await startOfMinuteClock();
     const known = es256Passkey();
     const { app, near } = await setup([known]);
     const ip = newIp();
     for (let i = 0; i < PASSKEY_OPEN.perIp + 3; i++) expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip })).status, String(i)).toBe(200);
-    near.refuseWith = 'Session expiry must be within 24 hours';
+    near.refuseWith = 'Session expiry must be within 7 days';
     for (let i = 0; i < PASSKEY_OPEN.perIp + 3; i++) expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip })).status, String(i)).toBe(422);
     near.refuseWith = null;
     expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip })).status).toBe(200);
@@ -791,6 +1259,37 @@ describe('an open-relay slot is a lease, settled on every path (the review of PR
     expect(await open(app.id, ip)).toEqual({ ip: 1, app: 1 });
     await other.settle(false);
     expect(await open(app.id, ip)).toEqual({ ip: 0, app: 0 });
+  });
+
+  it('a settle that lands after the slot’s lease ended: "no verdict" changes nothing; a mismatch still takes the address’s slot for the hour from then; in between the address had its slot back', async () => {
+    await startOfMinuteClock();
+    const clock = (Date.now as unknown as { getMockImplementation(): () => number }).getMockImplementation();
+    for (const mismatch of [false, true]) {
+      // (Its own app each time: the test's clock goes back between the two, which a limiter object's clock does not.)
+      const { app } = await setup();
+      const ip = newIp();
+      const slots = [];
+      for (let i = 0; i < PASSKEY_OPEN.perIp; i++) slots.push(await take(app.id, ip));
+      expect(await open(app.id, ip)).toEqual({ ip: PASSKEY_OPEN.perIp, app: PASSKEY_OPEN.perIp });
+      expect((await reservePasskeyRelay(env, requestFrom(ip), { id: app.id }, 'req_full')).ok).toBe(false);
+      // Nobody settles in time (the Worker stalled): the leases end by themselves.
+      vi.spyOn(Date, 'now').mockImplementation(() => clock() + (PASSKEY_OPEN_LEASE_MS + 1_000));
+      expect(await open(app.id, ip)).toEqual({ ip: 0, app: 0 });
+      // In the gap the address can take a slot again (and gives it back).
+      const gap = await take(app.id, ip);
+      await gap.settle(false);
+      // The late settles land now.
+      for (const slot of slots) await slot.settle(mismatch);
+      // The app's slot is never kept. A late "no verdict" leaves nothing; a late mismatch holds the address's slot
+      // for PASSKEY_IP_BLOCK_MS from the moment it lands, as an on-time one does.
+      expect(await open(app.id, ip)).toEqual({ ip: mismatch ? PASSKEY_OPEN.perIp : 0, app: 0 });
+      expect((await reservePasskeyRelay(env, requestFrom(ip), { id: app.id }, 'req_after')).ok).toBe(!mismatch);
+      if (mismatch) {
+        expect(await ipLimiter(ip).leases(PASSKEY_OPEN_IP_LEASE, Date.now() + 3_600_000 - 1_000)).toBe(PASSKEY_OPEN.perIp);
+        expect(await ipLimiter(ip).leases(PASSKEY_OPEN_IP_LEASE, Date.now() + 3_600_000 + 1_000)).toBe(0);
+      }
+      vi.spyOn(Date, 'now').mockImplementation(clock);
+    }
   });
 
   it('the caller hangs up mid-relay: nobody awaits the answer, and the chain handed to waitUntil still settles the slot when the relay answers; a mismatch is still recorded and still keeps the address’s slot', async () => {
@@ -923,13 +1422,13 @@ describe('an open-relay slot is a lease, settled on every path (the review of PR
   });
 });
 
-describe('what counts as a verifier mismatch: only a refusal that is none of the contract’s refusals of today', () => {
+describe('what counts as a verifier mismatch: only a refusal of the contract’s own passkey check', () => {
   it('the reviewer’s case and its relatives, relayed and refused more often than the stop’s count: no event, no block, no stop', async () => {
     await startOfMinuteClock();
     const known = es256Passkey();
     const { app, near } = await setup([known]);
     const ip = newIp();
-    const notAboutTheProof = ['JWT must have three parts', 'Invalid token signature', 'Session expiry must be within 24 hours', 'Token is for an unregistered app', 'Client is not in this scope', 'Scope does not allow shared login', 'Salt must be 16-64 bytes', 'Invalid session signature', 'max_uses must be 1-500'];
+    const notAboutTheProof = ['JWT must have three parts', 'Invalid token signature', 'Session expiry must be within 7 days', 'Token is for an unregistered app', 'Client is not in this scope', 'Scope does not allow shared login', 'Salt must be 16-64 bytes', 'Invalid session signature', 'max_uses must be 1-500'];
     for (const panic of notAboutTheProof) {
       near.refuseWith = panic;
       const res = await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip });
@@ -942,19 +1441,38 @@ describe('what counts as a verifier mismatch: only a refusal that is none of the
     expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { ip })).status).toBe(200);
   });
 
-  it('every refusal text of today’s contract is “not a mismatch”; a text the contract does not have yet is one', () => {
+  it('every other refusal text of the contract is “not a mismatch”, and so are the two about a proof’s time and a text nobody knows; each text of the passkey check is one', () => {
     const failure = (error: string) => ({ ok: false as const, status: 422, code: 'contract_rejected', error: `Smart contract panicked: ${error}`, executor: env.SIGNER_ACCOUNT }) as unknown as Parameters<typeof isPasskeyVerifierMismatch>[1];
     expect(SIGNER_PANICS_BEFORE_PASSKEYS.length).toBeGreaterThan(100);
     for (const text of [...SIGNER_PANICS_BEFORE_PASSKEYS, 'Paused']) expect(isPasskeyVerifierMismatch(env, failure(text)), text).toBe(false);
-    for (const text of ['Session expiry must be within 24 hours', 'Session key already in use', 'Token is for an unregistered app', 'Token is for another app', 'Client is not in this scope', 'No such scope', 'Wrong epoch']) expect(SIGNER_PANICS_BEFORE_PASSKEYS, text).toContain(text);
-    for (const text of ['Invalid passkey signature', 'No such passkey', 'Passkey proof expired', 'anything else']) expect(isPasskeyVerifierMismatch(env, failure(text)), text).toBe(true);
-    // The list's texts are matched as substrings and case-sensitively: `Invalid aud` (lib.rs's assert_aud, in the
-    // list since the scan reads lib.rs's body, 2026-12-09) must not swallow the passkey check's own aud refusal.
+    for (const text of ['Session expiry must be within 7 days', 'Session key already in use', 'Token is for an unregistered app', 'Token is for another app', 'Client is not in this scope', 'No such scope', 'Wrong epoch', 'A passkey proof is not accepted here', 'A passkey login can\'t carry a link', 'Nothing to open here']) expect(SIGNER_PANICS_BEFORE_PASSKEYS, text).toContain(text);
+    for (const text of [...PASSKEY_TIME_REFUSALS, ...PASSKEY_STATE_REFUSALS, 'Passkey proof expired', 'anything else']) expect(isPasskeyVerifierMismatch(env, failure(text)), text).toBe(false);
+    // The positive list: the passkey check's 37 texts less the two about time and the two about the address list,
+    // each a mismatch.
+    expect(PASSKEY_VERIFIER_PANICS).toHaveLength(33);
+    expect(PASSKEY_UNCOUNTED_REFUSALS).toEqual([...PASSKEY_TIME_REFUSALS, ...PASSKEY_STATE_REFUSALS]);
+    expect([...PASSKEY_VERIFIER_PANICS, ...PASSKEY_UNCOUNTED_REFUSALS].sort()).toEqual([...PASSKEY_REFUSAL_TEXTS].sort());
+    // The address refusals are told apart from everything else: in the signer's own receipt only.
+    for (const text of PASSKEY_STATE_REFUSALS) {
+      expect(isPasskeyStateRefusal(env, failure(text)), text).toBe(true);
+      expect(isPasskeyStateRefusal(env, { ...failure(text), executor: 'someone.else' } as ReturnType<typeof failure>), text).toBe(false);
+      expect(isPasskeyStateRefusal(env, { ...failure(text), code: 'relay_failed' } as ReturnType<typeof failure>), text).toBe(false);
+    }
+    for (const text of [...PASSKEY_VERIFIER_PANICS, ...PASSKEY_TIME_REFUSALS, 'Paused']) expect(isPasskeyStateRefusal(env, failure(text)), text).toBe(false);
+    for (const text of PASSKEY_VERIFIER_PANICS) expect(isPasskeyVerifierMismatch(env, failure(text)), text).toBe(true);
+    for (const text of ['Invalid passkey signature', 'No such passkey', 'The client data carries another challenge']) expect(PASSKEY_VERIFIER_PANICS, text).toContain(text);
+    for (const text of PASSKEY_UNCOUNTED_REFUSALS) expect(PASSKEY_VERIFIER_PANICS, text).not.toContain(text);
+    expect(PASSKEY_STATE_REFUSALS).toEqual(['The client data names a web address that is not allowed', 'The authenticator data names another passkey domain']);
+    // The contract reuses no text between the two lists, and no text of one sits inside a text of the other (they
+    // are matched as substrings of the receipt's failure).
+    const others = [...SIGNER_PANICS_BEFORE_PASSKEYS, 'Paused'];
+    for (const mine of [...PASSKEY_VERIFIER_PANICS, ...PASSKEY_UNCOUNTED_REFUSALS]) for (const other of others) expect(mine.includes(other) || other.includes(mine), `${mine} / ${other}`).toBe(false);
+    // No listed text sits inside another listed text of the other kind (a time refusal is never read as a verdict).
+    for (const time of PASSKEY_UNCOUNTED_REFUSALS) for (const listed of PASSKEY_VERIFIER_PANICS) expect(time.includes(listed) || listed.includes(time), `${time} / ${listed}`).toBe(false);
+    // The list's texts are matched as substrings and case-sensitively: `Invalid aud` (lib.rs's assert_aud) does not
+    // swallow the passkey check's own aud refusal.
     expect(SIGNER_PANICS_BEFORE_PASSKEYS).toContain('Invalid aud');
     expect(isPasskeyVerifierMismatch(env, failure('The passkey proof has an invalid aud'))).toBe(true);
-    // No text in the list is so short or plain that it would swallow a passkey refusal by accident.
-    for (const text of SIGNER_PANICS_BEFORE_PASSKEYS) expect(text.length >= 10 && text.includes(' '), text).toBe(true);
-    expect(SIGNER_PANICS_BEFORE_PASSKEYS.some((t) => /passkey/iu.test(t))).toBe(false);
   });
 });
 

@@ -23,8 +23,8 @@ use crate::webauthn::*;
 
 // Both sides refuse an input with two faults, but each may name another of the two: a refusal code is normative
 // only for an input with ONE fault (docs/passkey-spec.md "What the contract verifies"). The known ways, and the only
-// ones this test lets pass (three of them are a matter of order; the fourth is one fault named differently, for an
-// input the contract's own storage cannot produce):
+// ones this test lets pass (two of them are a matter of order; the one numbered 4 is one fault named differently,
+// for an input the contract's own storage cannot produce):
 
 /// 1. Refusals of the contract's check 2 for an ordinary proof (the record, and the signature's size for the
 ///    record's algorithm). The TypeScript verifier reads the record after checks 3 to 6 (its caller fetches it from
@@ -35,8 +35,8 @@ const CHECK_2: [&str; 3] = ["no_record", "record_mismatch", "sig_size"];
 ///    check 3, after everything the proof's later bytes and check 2 can be refused for.
 const AFTER_THE_END_TIME: [&str; 9] =
     ["auth_data_size", "client_data_size", "sig_size", "sig_range", "sig_high_s", "proof_truncated", "proof_trailing", "no_record", "record_mismatch"];
-// 3. A text that is not ASCII and is over 4,096 BYTES but not over 4,096 characters: the contract counts bytes ("too
-//    long"), the TypeScript verifier UTF-16 units, so it goes on and refuses the character ("not base64url").
+// 3. (Gone since 2026-12-09: the TypeScript verifier counts the text's 4,096 limit in UTF-8 bytes, as the contract
+//    does, so both say "too long". The number is kept so that "the fourth" names the same thing everywhere.)
 const CHECKS_3_TO_6: [&str; 14] = [
     "expired",
     "expires_too_far",
@@ -109,11 +109,10 @@ fn the_contract_and_the_typescript_verifier_agree_on_every_input_of_the_corpus()
                 }
             }
             (Err(refusal), code) if refusal.code() == code => {}
-            // Both refuse, each naming another fault of an input with two: only in the three known ways. Then the
+            // Both refuse, each naming another fault of an input with two: only in the two known ways. Then the
             // fourth: the record that is on no point of the curve.
             (Err(refusal), code) if CHECK_2.contains(&refusal.code()) && CHECKS_3_TO_6.contains(&code) => order += 1,
             (Err(refusal), "expires_too_far") if case["far"].as_bool() == Some(true) && AFTER_THE_END_TIME.contains(&refusal.code()) => order += 1,
-            (Err(Refusal::TextTooLong), "text_base64") if !s(case, "proof").is_ascii() && s(case, "proof").chars().count() <= MAX_PROOF_BYTES => order += 1,
             (Err(refusal), "record_mismatch") if AFTER_AN_OFF_CURVE_RECORD.contains(&refusal.code()) && names_an_off_curve_record(s(case, "proof"), &records) => off_curve += 1,
             (got, ts) => wrong.push(format!("#{i} ({}): the contract says {}, the TypeScript verifier {ts}: {}", s(case, "what"), code_of(got), s(case, "proof"))),
         }

@@ -487,7 +487,7 @@ impl HanaSigner {
     }
 
     /// Reaches a wallet: an active member (it opens its root's), or an identity outside every account that has its own.
-    fn reaches_wallet(&self, key: &IdentityKey, now: u64) -> bool {
+    pub(crate) fn reaches_wallet(&self, key: &IdentityKey, now: u64) -> bool {
         match self.standing(key, now) {
             Standing::Member { .. } => true,
             Standing::Pending { .. } => false,

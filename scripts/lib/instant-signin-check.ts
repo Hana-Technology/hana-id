@@ -19,7 +19,8 @@
 //      and the `wallet_lookups` row. Never sent with the switch on: there it would reach the token check.
 //
 // NEAR, on BOTH of the manifest's providers (`rpc` and `rpcFallback`; one missing is a failure), read-only views:
-//   4. `get_governance().state_version` is 5 (the fingerprint upgrade), the same on both.
+//   4. `get_governance().state_version` is 5 (the fingerprint upgrade) or later (6 is the passkey upgrade, which
+//      keeps the map), the same on both.
 //   5. `get_wallet_fingerprints` for a canary path no wallet can have (its scope can't exist) answers the current
 //      generation and no entry, the same on both.
 //   6. The relayer account's access keys (`view_access_key_list`): every session-pool key (a function-call key for the
@@ -48,7 +49,7 @@ export const CHECK_TIMEOUT_MS = 10_000;
 /** The most read of an answer (the vault's GET /v1/app and a key list are well under it). */
 export const BODY_LIMIT = 262_144;
 
-/** The contract's state version with the fingerprint map (contracts/hana-signer governance.rs STATE_VERSION). */
+/** The contract's first state version with the fingerprint map; every later one keeps it (6: passkeys, D998). */
 export const V5_STATE_VERSION = 5;
 /** A path no wallet can have: the contract's path form, a scope id the registry never issues (`#` and `-` included). */
 export const CANARY_PATH = 'journear-check-canary#google#instant-signin-check#0';
@@ -332,7 +333,7 @@ export async function checkInstantSignin(
     out.lines.push(
       `  near ${host}: state_version ${r.stateVersion ?? '(none)'}; canary fingerprints ${r.fingerprints ? `generation ${r.fingerprints.generation}, ${r.fingerprints.entries} entr${r.fingerprints.entries === 1 ? 'y' : 'ies'}` : '(none)'}; session-pool keys ${r.missing === null ? `all may call record_wallet_fingerprints` : `${r.missing.length} can't call record_wallet_fingerprints`}; relayer ${r.sponsor ? 'is' : 'is not'} a sponsor`,
     );
-    if (r.stateVersion !== V5_STATE_VERSION) fail(`near ${host}: state_version ${r.stateVersion ?? '(none)'}, not ${V5_STATE_VERSION} (the fingerprint upgrade)`);
+    if (r.stateVersion === null || r.stateVersion < V5_STATE_VERSION) fail(`near ${host}: state_version ${r.stateVersion ?? '(none)'}, not ${V5_STATE_VERSION} or later (the fingerprint upgrade)`);
     if (r.fingerprints && r.fingerprints.generation !== FINGERPRINT_GENERATION) fail(`near ${host}: get_wallet_fingerprints is at generation ${r.fingerprints.generation}, this build's is ${FINGERPRINT_GENERATION}`);
     if (r.fingerprints && r.fingerprints.entries !== 0) fail(`near ${host}: the canary path has ${r.fingerprints.entries} entries: nothing should be able to write it`);
     if (r.missing !== null) fail(`near ${host}: ${r.missing.length} session-pool key(s) of ${m.relayer} can't call record_wallet_fingerprints (deploy-contract ${m.name} --yes swaps them)`);

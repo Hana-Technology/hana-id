@@ -342,11 +342,14 @@ deployed it.
   new.
 - **Contract:** not upgraded. Still v5 (`state_version` 5, code hash `7VG1jN2v…`, since 2026-12-09). So passkeys and
   the 7-day session cap (layout v6, "Upgrading the signer to v6 (passkeys)") are not live.
-- **Switches after it:** the early close (D990) and the email match in the background (D995) are on by default (no
-  row in `env_settings`); the card's copy (D997) follows the environment's instant sign-in switch. Not recorded here
-  whether staff changed any of them since.
-- **Not recorded here:** the commands and their output, the order the pieces went in (D990 asks for the sign-in pages
-  before the vault, "The sign-in window closes early"), timings, and any measurement after the deploy.
+- **Commands:** the Tech Lead ran `corepack pnpm deploy:prepare sandbox-dev`, `corepack pnpm deploy:migrate
+  sandbox-dev` (the three migrations) and `corepack pnpm deploy:env sandbox-dev` on 2026-12-10. Every check after the
+  deploy passed.
+- **Switches after it:** the early close (D990) and the email match in the background (D995) were not switched off:
+  both are on (on by default, no row in `env_settings`). The card's copy (D997) follows the environment's instant
+  sign-in switch.
+- **Not recorded here:** the commands' output, the order the pieces went in (D990 asks for the sign-in pages before
+  the vault, "The sign-in window closes early"), timings, and any measurement after the deploy.
 - **The rollback point:** every Worker and site on `f858999307e5` (below). The three migrations can stay (an older
   API on 0044 is fine, "The record of signed-out devices"); roll the vault back before or with the sign-in pages
   (D990).

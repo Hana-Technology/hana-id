@@ -119,7 +119,7 @@ async fn a_sign_in_then_the_write_written_once_gas_storage_and_every_refusal() -
     let recorded = events_named(&events, "wallet_fingerprint_recorded");
     assert_eq!(recorded.len(), 3);
     assert_eq!(recorded[0], json!({"identity_key": ik, "key_index": 0, "generation": 1, "derivation_version": 1, "chain": "stellar"}));
-    assert!(events.iter().all(|e| e["version"] == "1.4.0"));
+    assert!(events.iter().all(|e| e["version"] == "1.5.0"));
     let view = fingerprints(&env.signer, &path).await?;
     assert_eq!(view, json!({"generation": 1, "entries": entries_json(&three(1))}));
     // The write counted no use, and changed nothing in get_session.
@@ -552,7 +552,7 @@ async fn the_v4_to_v5_upgrade_through_the_council_keeps_every_byte_and_path_then
     report_gas(&format!("execute_upgrade v4 → v5 ({} KB wasm, deploy + migrate)", v5.len() / 1024), &outcome, Gas::from_tgas(300));
     let events = hana_events(&outcome);
     outcome.into_result()?;
-    assert_eq!(events_named(&events, "state_migrated"), vec![json!({"from_version": 4, "to_version": 5})]);
+    assert_eq!(events_named(&events, "state_migrated"), vec![json!({"from_version": 4, "to_version": 6})]);
     assert_eq!(account_code_hash(&worker, &id).await?, code_hash(&v5));
 
     // Every storage entry but the root struct, byte for byte; the root struct gains exactly the map's prefix.
@@ -564,13 +564,15 @@ async fn the_v4_to_v5_upgrade_through_the_council_keeps_every_byte_and_path_then
         }
     }
     let (root_before, root_after) = (&state_before[b"STATE".as_slice()], &state_after[b"STATE".as_slice()]);
-    assert_eq!(root_after.len(), root_before.len() + 5);
-    assert_eq!(&root_after[root_after.len() - 5..], &[1, 0, 0, 0, 13]);
+    // The v5 map's prefix, then the v6 fields (two empty lists, the three passkey maps' prefixes): today's build is
+    // layout v6, and its migrate takes a v4 state through v5 (tests/passkeys.rs has the v5 → v6 upgrade).
+    assert_eq!(root_after.len(), root_before.len() + 5 + 23);
+    assert_eq!(&root_after[root_after.len() - 28..], &[1, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 14, 1, 0, 0, 0, 15, 1, 0, 0, 0, 16]);
     let storage_after = signer.as_account().view_account().await?.storage_usage;
     println!("STORAGE root STATE v4 {} B → v5 {} B; account storage {storage_before} → {storage_after} B (includes the code's size change)", root_before.len(), root_after.len());
     // Every view equal but state_version.
     let mut after = views(&signer, &scope, &sessions, &subs).await?;
-    assert_eq!(after["governance"]["state_version"], json!(5));
+    assert_eq!(after["governance"]["state_version"], json!(6));
     after["governance"]["state_version"] = json!(4);
     assert_eq!(after, before);
 
@@ -597,7 +599,7 @@ async fn the_v4_to_v5_upgrade_through_the_council_keeps_every_byte_and_path_then
     advance_to(&worker, due).await?;
     expect_failure(tx(outsider.call(&id, "execute_upgrade").args(v4.clone()).gas(Gas::from_tgas(300)).transact().await), "Unexpected state version");
     assert_eq!(account_code_hash(&worker, &id).await?, code_hash(&v5));
-    assert_eq!(signer.view("get_governance").await?.json::<Value>()?["state_version"], json!(5));
+    assert_eq!(signer.view("get_governance").await?.json::<Value>()?["state_version"], json!(6));
     assert_eq!(fingerprints(&signer, &path).await?["entries"].as_array().map(Vec::len), Some(3));
     Ok(())
 }

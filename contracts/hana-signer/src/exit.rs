@@ -14,6 +14,10 @@
 //!   and can't carry a link. Pause still stops it (`verify_token`). A partner has no method that touches the list.
 //! - **Disjointness**: an exit client (in force, pending or retired) is never a scope's client, a shared client or a console
 //!   audience, and none of those can become one. Checked at `set_exit_clients` and at every place those can be added.
+//! - **Passkeys** (`docs/passkey-spec.md` "Passport Home"): `("passkey", "hana-home")` may be an exit client once a passkey
+//!   domain is in force, and no other passkey audience may. One rule more than for a token: a passkey reaches a scope
+//!   through exit only where it already has a wallet there or is an active member of one (`Nothing to open here`,
+//!   `sessions.rs`), because passkey identities cost nothing to make and must not write a wallet mark in every scope.
 //! - **Alerts** (D487): one `exit_session_opened` event per session (no `sub`) and an hourly counter in `get_config` for
 //!   the watchdog. The counter never refuses: a refusing cap could be burned to lock users out of their rescue route.
 
@@ -22,7 +26,7 @@ use near_sdk::{env, near};
 
 use crate::link_counter::{window_start, LINK_WINDOW_MS};
 use crate::registry::{RemovedClient, RETIRED_EXIT};
-use crate::{assert_aud, assert_provider, events, HanaSigner, HanaSignerExt, PendingSharedClient};
+use crate::{assert_aud, assert_provider, events, webauthn, HanaSigner, HanaSignerExt, PendingSharedClient};
 
 /// Entries in the exit list, at most.
 pub const MAX_EXIT_CLIENTS: usize = 4;
@@ -79,7 +83,10 @@ impl HanaSigner {
         for (i, client) in clients.iter().enumerate() {
             assert_provider(&client.0);
             assert_aud(&client.1);
-            assert!(self.has_issuer(&client.0), "Unknown issuer");
+            assert!(self.provider_known(&client.0), "Unknown issuer");
+            // A passkey proof's `aud` is its scope's own client (`passkey:<scope_id>`) or Home's: only Home's may reach
+            // every scope.
+            assert!(client.0 != webauthn::PROVIDER || client.1 == crate::passkeys::PASSKEY_EXIT_AUD, "A passkey exit client must be hana-home");
             assert!(!clients[..i].contains(client), "Duplicate exit client");
             assert!(!self.client_index.contains_key(client), "Client is already registered");
             assert!(!self.is_shared_or_pending(client), "Client is a shared client");

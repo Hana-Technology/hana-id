@@ -1,4 +1,4 @@
-# Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece)
+# Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece; pieces 1 and 2 live on sandbox-dev since 2026-12-10)
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
@@ -501,7 +501,7 @@ Tech Lead decided so (decision 2).
 
 ## Piece 1 as built: the wording pass on request windows
 
-Branch `feat/approvals-wording-pass` (2026-12-10). Words only: no risk rule, colour, fold rule or button changed;
+Branch `feat/approvals-wording-pass` (2026-12-10; PR 300, live on sandbox-dev since 2026-12-10's second deploy). Words only: no risk rule, colour, fold rule or button changed;
 nothing about what is decoded, signed or bound by the approval digest. Recorded in D1007's dated line.
 
 | # | Where | Before | After |
@@ -541,7 +541,7 @@ in `apps/e2e`.
 
 ## Piece 2 as built: titles without the program's own words (wording approved by the Tech Lead, 2026-12-10)
 
-Branch `feat/approvals-titles` (2026-12-10), D1011. No risk level, colour, fold rule or button changed; nothing about
+Branch `feat/approvals-titles` (2026-12-10), D1011 (PR 312, live on sandbox-dev since 2026-12-10's second deploy). No risk level, colour, fold rule or button changed; nothing about
 what is decoded, signed or bound by the approval digest. One behaviour change beyond words: plain calls to one NEAR
 program are one line (row 9), with the effects D1011 lists. For each title the built wording is the shortest; the
 alternative was the next choice. **Decided by the Tech Lead on 2026-12-10: every "After (built)" row is approved and
@@ -576,7 +576,7 @@ while NEAR names the account.
 
 Screenshots: `apps/e2e/tests/approvals-titles-shots.spec.ts` saves the nine windows (`HANA_SHOTS_DIR`).
 
-### The Stellar follow-up (decision 3; branch `feat/approvals-titles-stellar`, 2026-12-10)
+### The Stellar follow-up (decision 3; branch `feat/approvals-titles-stellar`, 2026-12-10; PR 314, live on sandbox-dev since that day's second deploy)
 
 The approved pattern applied to Stellar program calls; no new wording decision. No risk level changed, and (unlike
 NEAR's plain calls) no steps are merged: Journear can't read these calls, so each keeps its own line.

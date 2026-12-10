@@ -1263,9 +1263,11 @@ export class HanaClient extends Emitter<HanaEvents> {
         const prev = this.#addresses;
         const next = e.data.addresses;
         const changed = prev?.stellar !== next?.stellar || prev?.evm !== next?.evm || prev?.near !== next?.near;
-        // D1020: a sign-in the vault reports on its own (one it started, or another tab's) is newer than a mark an
-        // earlier page left; while this client's own sign-out is in flight its mark stays (its answer removes it).
-        if (next !== null && this.#loggingOut === null) this.#signOutMark.clear();
+        // D1020: a sign-in the vault reports on its own (one it started) is newer than a mark an earlier page left,
+        // but only when its addresses are new to this client (none before, or others): the session this client
+        // already shows, reported again, is the one another tab's unfinished sign-out is about. While this client's
+        // own sign-out is in flight its mark stays (its answer removes it).
+        if (next !== null && changed && this.#loggingOut === null) this.#signOutMark.clear();
         // Another session's addresses: its Support ID isn't known until hana_status says (a login's own result sets
         // it right after this event, which the refresh then confirms).
         if (changed) this.#setSupportId(null);

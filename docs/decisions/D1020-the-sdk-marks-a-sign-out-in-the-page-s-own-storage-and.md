@@ -12,8 +12,11 @@
      One replay per client.
   3. **When the mark goes.** When the vault answers the sign-out without an error, and only if the mark is still that
      sign-out's token (a later sign-out's mark is left for it); when a sign-in finishes in the client (`login()`'s
-     result); and when the vault reports a sign-in on its own (one it started, or another tab's) while the client has
-     no sign-out in flight. A vault that answers with an error, or never answers, leaves it for the next client.
+     result); and when the vault reports a sign-in on its own (one it started) whose addresses are new to the client
+     (none before, or others) while the client has no sign-out in flight. The session a client already shows,
+     reported again, removes nothing: it may be the one another tab's unfinished sign-out is about (PR 331's
+     security review; today's vault sends addresses only when a sign-in finishes, never on a wake). Never at the
+     start of `login()`: an abandoned sign-in must not make an unsent sign-out forgotten. A vault that answers with an error, or never answers, leaves it for the next client.
   4. **Sooner on the port.** `hana_logout` is posted as soon as the vault has said `connected`, not after `ready`
      (`VaultConnection.requestConnected`), ahead of every request that waits for `ready`. A vault still starting
      therefore hears it and sets its own mark (D1019); it answers after its start. A sign-out asked for before
@@ -25,7 +28,12 @@
      vault origin) have their own marks. Only this origin's scripts can write the mark; a script on the partner's
      page that plants one only signs the user out, which it can already do with `hana.logout()`; the value is never
      sent anywhere. A browser that refuses localStorage has no mark and behaves as before.
-  6. **Older SDKs** (every release before 0.7.0, and a build of the 0.6.0 draft) keep both residuals; the vault's own
+  6. **Same site, another origin: fails safe.** The mark is per origin. A partner that sends the user to another
+     origin of the same site right after a disconnect can leave the mark on the first; the vault's storage is shared
+     by the site, so a later visit to the first origin signs out a session made on the second. It only signs out.
+  7. **A sign-out that cannot be sent or is refused.** The page still shows `logged_out` (or `error` when the vault
+     never answered the hello), `logout()` rejects as before, and the mark stays for the next load.
+  8. **Older SDKs** (every release before 0.7.0, and a build of the 0.6.0 draft) keep both residuals; the vault's own
      mark (D1019) covers them wherever the vault ran the sign-out's first task.
 - **Why.** D1019's fix is in the vault, so it needs the vault frame to run the sign-out's message. Two cases
   never get that far: a frame that gets no time inside wagmi's 100 ms, and a Disconnect pressed while the vault is

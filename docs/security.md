@@ -4053,7 +4053,9 @@ handshake removes the frame and closes its port, as `destroy()` does.
   `packages/web/src/client/sign-out-mark.ts`), the next client that finds it sends `hana_logout` before anything else
   and shows nothing the vault restores meanwhile, and `hana_logout` is posted at `connected`, not after `ready`. The
   mark goes when the vault answers without an error (only that sign-out's own token), when a sign-in finishes, or
-  when the vault reports one; a stale mark never ends a sign-in made after it. Only the page's own origin can write
+  when the vault reports one whose addresses are new to the client; a stale mark never ends a sign-in made after it,
+  except across origins of one site (the mark is per origin, the vault's storage per site: a mark left on one origin
+  signs out, at the next visit there, a session made on another; it only signs out). Only the page's own origin can write
   it, and a script there that plants one only signs the user out (it can call `hana.logout()` anyway); its value is
   sent nowhere. **Left:** a page on an SDK before 0.7.0 keeps both cases (when such a page reloads, the browser ends
   the starting vault's unlock request and the held sign-out may still get through in the page's last moments: a

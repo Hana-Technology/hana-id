@@ -344,6 +344,29 @@ describe('a mark never ends a sign-in newer than it', () => {
     }
   });
 
+  it("another tab's unfinished sign-out is not forgotten when this tab's vault reports the session it already shows; it is when the addresses are new", async () => {
+    const s = client();
+    await s.vault.connect(LOGGED_IN);
+    // Another tab of the app signed out and went away before its vault frame ran it: this tab is still on the session.
+    localStorage.setItem(KEY, 'c'.repeat(32));
+    s.vault.emit('accountsChanged', { addresses: LOGGED_IN.addresses });
+    await flush();
+    expect(mark()).toBe('c'.repeat(32));
+    // The next load of the app still finishes that sign-out.
+    const next = client();
+    next.vault.handle('hana_logout', () => ({ result: null }));
+    await next.vault.connect(LOGGED_IN);
+    await flush();
+    expect(next.vault.seen('hana_logout')).toHaveLength(1);
+    expect(next.client.status).toBe('logged_out');
+    expect(marks()).toEqual([]);
+    // Another wallet's addresses are a sign-in made since: newer than a mark.
+    localStorage.setItem(KEY, 'd'.repeat(32));
+    s.vault.emit('accountsChanged', { addresses: LOGIN_RESULT.addresses });
+    await flush();
+    expect(marks()).toEqual([]);
+  });
+
   it("another app on this origin (another app key), and another vault origin, are not signed out by this app's mark", async () => {
     await pageGoneMidSignOut();
     const otherApp = client({ config: { publishableKey: OTHER_PK } });

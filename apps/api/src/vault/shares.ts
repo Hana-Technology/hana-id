@@ -63,13 +63,6 @@ export interface NewShare {
   absExpiresAt: number;
   /** A coarse "Chrome on macOS" from the vault (D98 item 10), or null. Deleted with the share. */
   deviceLabel: string | null;
-  /**
-   * D996 (migration 0044): what the share's record of an explicit revoke will hold (revoked-shares.ts
-   * `revokedShareValues`: the record's key, and the session public key under its mask), or null when the API has no
-   * secret for them. The table's trigger copies both into `revoked_shares`, with the app and the time, when the share
-   * gets its revoke time, whichever statement that is; nothing else reads them.
-   */
-  revoked: { key: Uint8Array; maskedPk: Uint8Array } | null;
 }
 
 /** Inserts a share; false if the session key already has one (the UNIQUE `session_pk`). */
@@ -77,11 +70,12 @@ export async function insertShare(db: D1Database, s: NewShare): Promise<boolean>
   const res = await db
     .prepare(
       // A sign-in is both an opening and a person's own action: the two last-use times start at `created_at`.
-      `INSERT INTO vault_shares (share_id, app_id, session_pk, path_hash, partner_origin, share_enc, kek_id, counter, created_at, idle_until, abs_expires_at, device_label, last_opened_at, last_approved_at, revoked_key, revoked_pk)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11, ?8, ?8, ?12, ?13)
+      // D1014: `revoked_key` and `revoked_pk` (migration 0044, D996) are no longer written: they stay NULL.
+      `INSERT INTO vault_shares (share_id, app_id, session_pk, path_hash, partner_origin, share_enc, kek_id, counter, created_at, idle_until, abs_expires_at, device_label, last_opened_at, last_approved_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11, ?8, ?8)
        ON CONFLICT (session_pk) DO NOTHING`,
     )
-    .bind(s.shareId, s.appId, s.sessionPk, s.pathHash, s.partnerOrigin, s.shareEnc, s.kekId, s.createdAt, s.idleUntil, s.absExpiresAt, s.deviceLabel, s.revoked?.key ?? null, s.revoked?.maskedPk ?? null)
+    .bind(s.shareId, s.appId, s.sessionPk, s.pathHash, s.partnerOrigin, s.shareEnc, s.kekId, s.createdAt, s.idleUntil, s.absExpiresAt, s.deviceLabel)
     .run();
   return res.meta.changes === 1;
 }
@@ -113,10 +107,9 @@ export const shareBlank = (row: { share_enc: Uint8Array }): boolean => row.share
 /**
  * Marks a share revoked (no-op if it already is).
  *
- * D996: every statement that gives a share its revoke time also fires the table's trigger, which writes the share's
- * record of an explicit revoke (migration 0044). D1 counts the trigger's insert in the statement's `meta.changes`, so
- * a revoking statement that needs to know how many shares it ended counts its own rows with RETURNING (as
- * `revokeAllFrom`, `home/revoke.ts` and `links.ts` do), never with `meta.changes`.
+ * A revoking statement that needs to know how many shares it ended counts its own rows with RETURNING (as
+ * `revokeAllFrom`, `home/revoke.ts` and `links.ts` do), never with `meta.changes`, which also counts any row a trigger
+ * writes (D996's trigger did, until migration 0047 dropped it, D1014).
  */
 export async function markRevoked(db: D1Database, appId: string, shareId: Uint8Array, now: number): Promise<void> {
   await db.prepare(`UPDATE vault_shares SET revoked_at = ?3, ${BLANK_SHARE} WHERE share_id = ?1 AND app_id = ?2 AND revoked_at IS NULL`).bind(shareId, appId, now).run();
@@ -223,6 +216,6 @@ export async function revokeAllFrom(
       .bind(keepShareId, appId, counter, now),
   ]);
   const row = advance?.results[0];
-  // The shares ended are this statement's own rows (`meta.changes` also counts the records the trigger wrote, D996).
+  // The shares ended are this statement's own rows (RETURNING, never `meta.changes`: see `markRevoked`).
   return row ? { counter: row.counter, revoked: revoke?.results.length ?? 0 } : null;
 }

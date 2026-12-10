@@ -456,14 +456,15 @@ end with records made by real sign-ins: the env's switch on (`POST /__e2e/instan
 contract v5 (`get_wallet_fingerprints` on both providers, `get_session_opened`, `get_config`'s `sponsors` naming the
 stack's relayer, the relayer account's `view_access_key_list` with each stack API's session-pool key able to call
 `record_wallet_fingerprints`, and that call applied by the relay stand-in after the contract's own checks), and a
-throwaway `FINGERPRINT_SALT_KEY` per stack. The first sign-in ("Creating your wallet") writes the records (the
+throwaway `FINGERPRINT_SALT_KEY` per stack. The first sign-in writes the records (the
 Worker's POST /v1/wallets/record makes `pending` rows, the vault sends POST /v1/wallets/fingerprints, the Worker
-relays); after the confirm's margin (5 s), a second sign-in finds them only `on_chain` (no lines, nothing to the page)
+relays); after the confirm's margin (5 s), a second sign-in finds them only `on_chain` (nothing to the page)
 and confirms them, from a session other than the writer's (`GET /__e2e/fingerprint-rows?address=<evm>`: each chain's
-state, whether written and confirmed, never a salt or a key); the third shows the shortened lines before the key, the
-opted-in page gets `unconfirmedAddresses` (the partner page's `?unconfirmed=1`, `window.e2e.early`) then `confirmed`
-with the same attempt; an app without `earlyAddresses` (`newApp({earlyAddresses})`) gets nothing on its page while
-the window still shows the lines. /v1/login is held until the window has shown what comes before the key. The seed
+state, whether written and confirmed, never a salt or a key); in the third the
+opted-in page gets `unconfirmedAddresses` before the key (the partner page's `?unconfirmed=1`, `window.e2e.early`)
+then `confirmed` with the same attempt; an app without `earlyAddresses` (`newApp({earlyAddresses})`) gets nothing on
+its page. The window closes itself at the chain step (D990) and Journear's card shows one line of words, never an
+address (D1009): every drawing of it over the three sign-ins is checked. /v1/login is delayed by a fixed time. The seed
 route (`POST /__e2e/fingerprints`) is gone: nothing needs records the stack's own sign-ins can't make.
 
 `tests/instant-signin-steps.ts` holds the steps the instant sign-in specs share (the controls, the held POST /v1/login,
@@ -475,10 +476,10 @@ never came (a killed worker, a Ctrl-C) doesn't outlive the run on a reused stack
 with `POST /__e2e/fingerprint-forge {address, chain, onChain}` (D1, and with `onChain` the mocked chain's entry
 recomputed from it; D1's guard trigger is lifted for that one write) and checks, on a profile that never held the
 wallet:
-- the stop: the window's planted line, then "Sign-in stopped"; the page's `unconfirmedAddresses` then `discard`;
-  `wallet_check_failed`; no session left;
+- the stop: the page's `unconfirmedAddresses` with the planted address, then the card's "Sign-in stopped." and the
+  page's `discard`; `wallet_check_failed`; no session left; the card shows no address (D1009);
 - the record `withdrawn` and the alerts (`GET /__e2e/security-events?appId=|scopeId=`);
-- the next sign-in shows no line for that chain and signs in normally;
+- the next sign-in sends the page no address for that chain and signs in normally;
 - Passport Home's withdrawal, with the listing routed to name the planted address.
 
 `tests/instant-signin-real-network.spec.ts` (step 0, D982's line of 2026-12-09; Chromium, never retried) never holds
@@ -486,14 +487,14 @@ POST /v1/login until the early check has ended, as `holdLogin` does in the specs
 which the vault before step 0 confirmed records, and hid the defect seen on sandbox-dev): (1) the lookup reaches the
 API only after the sign-in answered: the records still reach `confirmed`; (2) the second provider's first fingerprint
 read fails (503): it is made again (at least two reads), then `confirmed` (no timing asserted); (3) the lookup answers after 3 s, past the old
-2.5 s limit, with a fixed 9 s derivation: the window's lines and the page's addresses still come, then `confirmed`.
+2.5 s limit, with a fixed 9 s derivation: the page's addresses still come, then `confirmed`.
 Where the key must come later, /v1/login gets a fixed delay, never a hold on the check.
 `tests/instant-signin-sweep.spec.ts` (the spec's "Tests for B") records every channel of every frame
 (`tests/surfaces.ts`: messages, the DOM, title and window name, storage, IndexedDB, cookies, URLs, request bodies
 and headers, console, the page's reads) during a sign-in held before the key, and looks for each address in every form
 (`needlesFor`: full, bytes, base64, shortened, 12-character fragments). Allowed: `data.addresses` of the
 `unconfirmedAddresses` event when it is exactly the expected addresses (`allowEvents`; the rest of the event is
-scanned), and the shortened form in the window's own markup. An app that didn't opt in gets nothing on any surface, nor does the opted-in app's page that
+scanned); nothing else, the card's markup included (it shows no address since D1009). An app that didn't opt in gets nothing on any surface, nor does the opted-in app's page that
 doesn't ask; after a user's cancel (`discard`) the sweep runs again with no allowance but the event already had.
 A canary on each recorded channel proves the recorder (`test/surfaces.test.ts` unit-tests the scan).
 `HANA_SWEEP_DEBUG=1` prints every hit before the rule. The wrong-record spec scans the same way. These Node-stack
@@ -514,34 +515,27 @@ first is not fixed for a sign-in that goes ahead (the match waits for the access
 Chromium) makes a wallet's records the product's way (`writeAndConfirm`), then times three sign-ins: the partner
 page's `loginProgress` `token` to its `unconfirmedAddresses` event, on the page's own clock (`window.e2e.timeline`:
 names and `performance.now()` only), and the vault's `hana-early:start` to `:looked-up` (the lookup's round trip),
-`:checked` and `:released` marks, on the vault's. **Report only**: it prints the numbers, attaches `instant-signin-timing.json` and adds a `timing`
+`:checked` and `:released` marks, and `hana-early:window-left` to `:wallet-ready` (how long the page waits with no
+window, D1009), on the vault's. **Report only**: it prints the numbers, attaches `instant-signin-timing.json` and adds a `timing`
 annotation, and never compares them with a limit (the local chain answers at once, so they are the vault's own cost;
 sandbox-dev's are taken by hand, `docs/operations.md` "Instant sign-in: timing the early display"). It fails only if
 the early display never comes.
 
-`tests/instant-signin-saved-copy.spec.ts` (D992, instant sign-in step 2; never retried) runs this browser's saved
-copy end to end. Nothing is held: the order comes from state. At a wallet's second sign-in its on-chain records are
-only `on_chain`, so the on-chain check may show nothing and any line the card draws before the key is the saved
-copy's; POST /v1/login is delayed by a fixed 5 s. A session is ended "as when it ran out" by deleting its
-stay-unlocked record from the vault frame's IndexedDB and loading the page again (a sign-out would forget the copy).
-It checks: a first sign-in shows words only and stores one `own|…` entry with no address, whole or short, readable
-in it; the second shows the three shortened lines with "Still loading" while `login()` is still pending, then the
-key's own, with nothing of it in any event the page got and the marks `hana-early:saved-read`, `:saved-lines` and
-`:card-lines` in order; another browser profile and another Google account see nothing of it; a sign-out and the
-API's "revoked" (`/__e2e/apps/<pk>/revoke`, then a reload) forget it; a session that ran out unseen (its record's
-`expiresAtMs` set into the past in the frame, the record left in place, then a reload) asks the real API once with
-the vault's signed question: revoked meanwhile forgets the copy (`410 share_revoked`), not revoked keeps it (`409
-bad_counter`), nothing is unlocked and no share's counter moves; the same after the share's row is pruned
-(`/__e2e/apps/<pk>/prune` deletes the app's share rows, as the API's cron does a day on; D996): signed out first, the
-API's record still answers `410 share_revoked` and the copy and the `ask|…` entry go; never signed out, `404
-unknown_share`, the copy stays and no entry is left; the question aborted in the page (no answer) leaves one `ask|…`
-entry, and the next load asks again and acts on the answer; an entry made older than 90 days or garbled
-shows nothing and is replaced; a sixth account pushes out the first; an entry planted from inside the frame (sealed
-in the test with the vault's own `sealSavedCopy`) is shown shortened and not selectable until the key replaces it
-(Journear's lookup made unreachable for that page with a route, set before the sign-in), or comes down as soon as
-the on-chain check contradicts it, and the stored entry opens to the true wallet afterwards; and with IndexedDB
-refusing to open in the vault frame every sign-in is as before. `vaultSavedCopyKeys` (fixtures) lists the entries;
-`vaultRecordKeys` leaves them out.
+`tests/quiet-signin-card.spec.ts` (quiet sign-in piece 3, D1009; Chromium, never retried) runs Journear's card (the
+vault frame's button, 320 × 72 px) after the sign-in window closed. The packages are still 0.6.0, so a newer SDK is a
+page that names another version in its hello (`nameSdk`: an init script that rewrites `hana:hello`'s `sdk` on its way
+to the vault frame), as a page lying about its version would. It checks: the stack's own SDK and pages naming 0.0.0,
+0.3.1 and 0.5.3 get the one line "Loading your wallet…", then hidden; a page naming 0.7.0 gets nothing in a normal
+sign-in (no drawing, no `launcher` event, the marks `hana-early:window-left` then `:wallet-ready`), "Almost ready…"
+when it asks again, "Taking a bit longer…" not before 12 s after the window left, "Sign-in didn’t finish." with "Try
+again" (the tap opens a fresh sign-in window) and, with a wrong record planted (`/__e2e/fingerprint-forge`), "Sign-in
+stopped." with "Sign in again" when the page had been sent the address, and a finished sign-in with nothing shown
+when it had not (the record still withdrawn, staff still told); a copy warning planted in the frame's IndexedDB
+(`copy|…`, D997, an hour old) is shown at the next start until tapped, and planted `own|…` and `ask|…` entries (D992,
+D996) are deleted at that start. Each card on show is checked to fit the frame. With `HANA_SHOTS_DIR=<dir>` each
+state is saved as `quiet-<state>.png`. POST /v1/login is delayed by a fixed time, never held.
+`tests/instant-signin-saved-copy.spec.ts` (D992, D996, D997) was deleted with the saved copy, the "ask again" entry
+and the card's copy (D1009 decisions 3 and 4).
 
 Google is never contacted. In the browser, each test's context routes `accounts.google.com/o/oauth2/v2/auth`,
 `www.googleapis.com/oauth2/v3/certs` and `oauth2.googleapis.com/tokeninfo` to an OIDC stub (`src/google-stub.ts`)

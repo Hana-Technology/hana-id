@@ -677,68 +677,73 @@ describe('never retried (D985): the refusal bounded, the window never left behin
   });
 });
 
-describe('never retried (D985): D990 step 1b, the card’s shortened lines once the window has left', { retry: 0 }, () => {
-  /** The window's `leave` (slot 2, read without taking it), then its `left`: the card shows the loading wallet. */
-  async function leaves(t: Tab, run: LoginRun): Promise<void> {
+// Quiet sign-in piece 3 (D1009) removed D990 step 1b, the card's shortened lines. The tests that held the lines (each
+// chain's shortened address with "Still loading", then the key's own, "Creating your wallet…") were deleted with that
+// code; what is held here instead is that no line, and nothing of an address, reaches the card or the page from the
+// early check, for an old SDK's one-line card and a new SDK's quiet one, and what a mismatch does now.
+describe('never retried (D1009 piece 3): the card after the window has left draws no address, whatever the early check found', { retry: 0 }, () => {
+  const QUIET = '0.7.0';
+  /** The window's `leave` (slot 2, read without taking it), then its `left`: the wallet is loading with no window. */
+  async function leaves(t: Tab, run: LoginRun, quiet = false): Promise<void> {
     const { id } = followSlot(run.params.followKey as Uint8Array, 2);
     await t.waitUntil(() => t.browser.backend.relay.has(id), 'the leave notice');
     t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage: 'left' }, origin: ENV2.authOrigin, source: run.popup });
-    await waitLauncher(t, CARD_TEXT.loading);
+    if (!quiet) await waitLauncher(t, CARD_TEXT.loading);
   }
-  /** /v1/login held until `release()` (replacing tab()'s own hold): the window leaves and the card shows first. */
+  /** /v1/login held until `release()` (replacing tab()'s own hold): the window leaves first. */
   function hold(b: Browser): () => void {
     let open!: () => void;
     const gate = new Promise<undefined>((r) => (open = () => r(undefined)));
     b.backend.overrides.set('/v1/login', () => gate);
     return open;
   }
-  const cardLines = (t: Tab) => (t.launcher.card?.lines ?? []).map((l) => `${l.chain} ${l.short} ${l.mark ?? ''}`.trim());
   /** Every `ui` and `launcherKind` event the page got, as text: fixed words only, never an address or a part of one. */
   const launcherEvents = (t: Tab) => JSON.stringify(t.portMessages.filter((m) => ['ui', 'launcherKind'].includes((m as { event?: string }).event ?? '')));
+  /** Every card drawn so far is a state, a heading and at most a button. */
+  const wordsOnly = (t: Tab) => t.launcher.cards.every((c) => Object.keys(c).every((k) => ['state', 'heading', 'button'].includes(k)));
 
-  for (const [label, states, chains] of [
-    ['three chains', {}, ['stellar', 'evm', 'near']],
-    ['two chains (the third’s record not confirmed yet)', { near: 'on_chain' }, ['stellar', 'evm']],
-    ['one chain', { stellar: 'on_chain', near: 'on_chain' }, ['evm']],
+  for (const [label, states] of [
+    ['three confirmed records', {}],
+    ['two (the third’s record not confirmed yet)', { near: 'on_chain' }],
+    ['one', { stellar: 'on_chain', near: 'on_chain' }],
   ] as const) {
-    it(`${label}: each checked chain’s shortened address, “Still loading”, in the fixed order; then the key’s own, ready`, async () => {
+    it(`an old SDK, ${label}: the one line “Loading your wallet…” and nothing else, before the key and after; it just hides`, async () => {
       const { b } = world({ app: ENV_ONLY, states });
-      const { t, outcomes } = await tab(b);
+      const { t, results, outcomes } = await tab(b);
       const release = hold(b);
       const { run, pending } = await startLogin(t);
       await leaves(t, run);
-      await t.waitUntil(() => (t.launcher.card?.lines?.length ?? 0) === chains.length, 'the card’s lines');
-      expect(cardLines(t)).toEqual(chains.map((c) => `${c} ${shortWalletAddress(c, OWN[c])} ${CARD_TEXT.stillLoading}`));
-      expect(t.launcher.card?.heading).toBe(CARD_TEXT.loading);
-      // The label the page is told stays the fixed words: no address, no part of one.
-      for (const a of traces(OWN)) expect(launcherEvents(t)).not.toContain(a);
-      // Nor any message to the page (the port, and the partner window itself) before the sign-in's own result.
+      await t.waitUntil(() => results.length === 1, 'the check’s result');
+      await sleepReal(20);
+      expect(t.launcher.card).toEqual({ state: 'loading', heading: CARD_TEXT.loading });
       for (const a of traces(OWN)) expect(beforeDone(t) + JSON.stringify(t.parent.posted)).not.toContain(a);
-      expect(t.launcher.label).toBe(CARD_TEXT.loading);
       release();
       expect((await pending).error).toBeUndefined();
       expect(outcomes).toMatchObject([{ kind: 'confirmed' }]);
-      const ready = t.launcher.cards.find((c) => c.state === 'ready');
-      expect(ready?.lines?.map((l) => `${l.chain} ${l.short} ${l.mark ?? ''}`.trim())).toEqual(chains.map((c) => `${c} ${shortWalletAddress(c, OWN[c])}`));
-      for (const a of traces(OWN)) expect(launcherEvents(t)).not.toContain(a);
+      await waitLauncher(t, null);
+      expect(t.launcher.cards).toEqual([{ state: 'loading', heading: CARD_TEXT.loading }]);
+      expect(wordsOnly(t)).toBe(true);
+      for (const a of traces(OWN)) expect(launcherEvents(t) + JSON.stringify(t.launcher.cards)).not.toContain(a);
     });
   }
 
-  it('records the key hasn’t confirmed yet (`on_chain`): words only, never an address', async () => {
-    const { b } = world({ app: ENV_ONLY, state: 'on_chain' });
-    const { t, results } = await tab(b);
+  it('a new SDK, three confirmed records: nothing is drawn and the page hears no launcher event at all', async () => {
+    const { b } = world({ app: ENV_ONLY });
+    const { t, results, outcomes } = await tab(b, { sdk: QUIET });
     const release = hold(b);
     const { run, pending } = await startLogin(t);
-    await leaves(t, run);
+    await leaves(t, run, true);
     await t.waitUntil(() => results.length === 1, 'the check’s result');
     await sleepReal(20);
-    expect(t.launcher.card).toEqual({ state: 'loading', heading: CARD_TEXT.loading });
+    expect(t.launcher.label).toBeNull();
     release();
     expect((await pending).error).toBeUndefined();
-    expect(t.launcher.cards.every((c) => !c.lines)).toBe(true);
+    expect(outcomes).toMatchObject([{ kind: 'confirmed' }]);
+    expect(t.launcher.cards).toEqual([]);
+    expect(launcherEvents(t)).toBe('[]');
   });
 
-  it('the env’s switch off (the API silent): words only, and not one extra request', async () => {
+  it('the env’s switch off (the API silent): the one line, and not one extra request', async () => {
     const { b, sent } = world({});
     const { t } = await tab(b);
     const release = hold(b);
@@ -746,70 +751,91 @@ describe('never retried (D985): D990 step 1b, the card’s shortened lines once 
     await leaves(t, run);
     release();
     expect((await pending).error).toBeUndefined();
-    expect(t.launcher.cards.every((c) => !c.lines)).toBe(true);
+    expect(wordsOnly(t)).toBe(true);
     expect(sent).toEqual([]);
   });
 
-  it('a first sign-in: “Creating your wallet…”, words only', async () => {
+  it('a first sign-in: the same one line (“Creating your wallet…” is gone)', async () => {
     const { b } = world({ app: ENV_ONLY, fresh: true });
     const { t } = await tab(b);
     const release = hold(b);
     const { run, pending } = await startLogin(t);
     await leaves(t, run);
-    expect(t.launcher.card).toEqual({ state: 'creating', heading: CARD_TEXT.creating });
+    expect(t.launcher.card).toEqual({ state: 'loading', heading: CARD_TEXT.loading });
     release();
     expect((await pending).error).toBeUndefined();
-    expect(t.launcher.cards.every((c) => !c.lines)).toBe(true);
+    expect(t.launcher.cards).toEqual([{ state: 'loading', heading: CARD_TEXT.loading }]);
   });
 
-  it('a line only the card showed differs from the key (decision 15’s split): replaced by the key’s own; the sign-in finishes; the report says shown, not sent', async () => {
-    const { b, sent } = world({ app: ENV_ONLY, recorded: OTHER });
-    const { t, outcomes } = await tab(b);
-    const release = hold(b);
-    const { run, pending } = await startLogin(t);
-    await leaves(t, run);
-    await t.waitUntil(() => (t.launcher.card?.lines?.length ?? 0) === 3, 'the card’s lines');
-    expect(cardLines(t)[1]).toBe(`evm ${shortWalletAddress('evm', OTHER.evm)} ${CARD_TEXT.stillLoading}`);
+  for (const sdk of [SDK, QUIET]) {
+    it(`SDK ${sdk}: a record that differs from the key, nothing sent to the page: the sign-in finishes (only a page that was sent addresses is stopped); the withdrawals still fire, each saying not sent`, async () => {
+      const { b, sent } = world({ app: ENV_ONLY, recorded: OTHER });
+      const { t, results, outcomes } = await tab(b, { sdk });
+      const release = hold(b);
+      const { run, pending } = await startLogin(t);
+      await leaves(t, run, sdk === QUIET);
+      // The check's result is let through before the key (else the comparison is the late one, with no outcome told).
+      await t.waitUntil(() => results.length === 1, 'the check’s result');
+      release();
+      const reply = await pending;
+      expect((reply.result as { addresses: unknown }).addresses).toMatchObject(OWN);
+      expect(outcomes).toMatchObject([{ kind: 'mismatch', refuse: false }]);
+      await t.waitUntil(() => sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').length === 3, 'the withdrawals');
+      expect(sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').map((x) => x.body.sentToPage)).toEqual([false, false, false]);
+      expect(sent.some((x) => x.path === '/v1/wallets/early-addresses/discarded')).toBe(false);
+      expect(wordsOnly(t)).toBe(true);
+      for (const a of [...traces(OWN), ...traces(OTHER)]) expect(launcherEvents(t) + JSON.stringify(t.launcher.cards)).not.toContain(a);
+    });
+
+    it(`SDK ${sdk}: the page was sent a differing address (every layer on): the sign-in stops; the card says “Sign-in stopped.” with “Sign in again”; login() has the full words`, async () => {
+      const { b, sent } = world({ app: BOTH, recorded: OTHER });
+      const { t } = await tab(b, { ask: true, sdk });
+      const release = hold(b);
+      const { run, pending } = await startLogin(t);
+      await leaves(t, run, sdk === QUIET);
+      await t.waitUntil(() => pageEvents(t).length === 1, 'the page’s addresses');
+      release();
+      const reply = await pending;
+      expect(reply.error).toMatchObject({ code: 'wallet_check_failed', message: 'Sign-in stopped. We stopped it to keep your wallet safe. No money was moved.' });
+      await waitLauncher(t, 'Sign-in stopped');
+      expect(t.launcher.card).toEqual({ state: 'stopped', heading: 'Sign-in stopped.', button: 'Sign in again' });
+      expect(t.launcher.clickable).toBe(true);
+      // The withdrawals fire here too, each saying it was sent; and the discard report.
+      expect(sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').map((x) => x.body.sentToPage)).toEqual([true, true, true]);
+      expect(sent.filter((x) => x.path === '/v1/wallets/early-addresses/discarded').map((x) => x.body.reason)).toEqual(['mismatch']);
+      expect(t.opened).toHaveLength(0);
+      t.launcher.click();
+      expect(t.opened).toHaveLength(1);
+    });
+  }
+
+  it('`shownInWindow` is the window’s alone: a sign-in whose window stayed and got the lines says shown; one whose window had gone before the check answered says not shown, card or no card', async () => {
+    // The window stays (no hold: it never leaves before the key): its early notice carried the lines.
+    const stay = world({ app: ENV_ONLY, recorded: OTHER });
+    const s = await tab(stay.b);
+    const first = await startLogin(s.t);
+    expect((await first.pending).error).toBeUndefined();
+    expect(s.t.launcher.cards).toEqual([]);
+    await s.t.waitUntil(() => stay.sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').length === 3, 'the withdrawals');
+    const shownStayed = stay.sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').map((x) => x.body.shownInWindow);
+    // The window left before the lookup answered: nothing of the check was ever on a screen (the card draws no line).
+    const gone = world({ app: ENV_ONLY, recorded: OTHER });
+    let answer!: () => void;
+    const lookedUp = new Promise<void>((r) => (answer = r));
+    const lookup = gone.b.backend.overrides.get('/v1/wallets/lookup')!;
+    gone.b.backend.overrides.set('/v1/wallets/lookup', async (call) => (await lookedUp, lookup(call)));
+    const g2 = await tab(gone.b);
+    const release = hold(gone.b);
+    const second = await startLogin(g2.t);
+    await leaves(g2.t, second.run);
+    answer();
+    await g2.t.waitUntil(() => g2.results.length === 1, 'the check’s result');
+    await sleepReal(20);
+    expect(g2.t.launcher.card).toEqual({ state: 'loading', heading: CARD_TEXT.loading });
     release();
-    const reply = await pending;
-    expect((reply.result as { addresses: unknown }).addresses).toMatchObject(OWN);
-    expect(outcomes).toMatchObject([{ kind: 'mismatch', refuse: false }]);
-    const ready = t.launcher.cards.find((c) => c.state === 'ready');
-    expect(ready?.lines?.map((l) => l.short)).toEqual([shortWalletAddress('stellar', OWN.stellar), shortWalletAddress('evm', OWN.evm), shortWalletAddress('near', OWN.near)]);
-    await t.waitUntil(() => sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').length === 3, 'the withdrawals');
-    expect(sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').map((x) => [x.body.sentToPage, x.body.shownInWindow])).toEqual([
-      [false, true],
-      [false, true],
-      [false, true],
-    ]);
-    for (const a of [...traces(OWN), ...traces(OTHER)]) expect(launcherEvents(t)).not.toContain(a);
-  });
-
-  it('a line the key took away before the card drew it is never reported as shown', async () => {
-    // The window never leaves: nothing is drawn; the window's own lines are what the report counts.
-    const { b, sent } = world({ app: ENV_ONLY, recorded: OTHER });
-    const { t } = await tab(b);
-    const { pending } = await startLogin(t);
-    expect((await pending).error).toBeUndefined();
-    expect(t.launcher.cards).toEqual([]);
-    await t.waitUntil(() => sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').length === 3, 'the withdrawals');
-  });
-
-  it('the page was sent a differing address (every layer on): the sign-in stops; the card says “Sign-in stopped” with “Sign in again”; login() has the full words', async () => {
-    const { b } = world({ app: BOTH, recorded: OTHER });
-    const { t } = await tab(b, { ask: true });
-    const release = hold(b);
-    const { run, pending } = await startLogin(t);
-    await leaves(t, run);
-    await t.waitUntil(() => pageEvents(t).length === 1, 'the page’s addresses');
-    release();
-    const reply = await pending;
-    expect(reply.error).toMatchObject({ code: 'wallet_check_failed', message: `${CARD_TEXT.stopped}. ${CARD_TEXT.stoppedLine}` });
-    await waitLauncher(t, CARD_TEXT.stopped);
-    expect(t.launcher.card).toEqual({ state: 'stopped', heading: CARD_TEXT.stopped, button: CARD_TEXT.stoppedButton });
-    expect(t.launcher.clickable).toBe(true);
-    expect(t.opened).toHaveLength(0);
-    t.launcher.click();
-    expect(t.opened).toHaveLength(1);
+    expect((await second.pending).error).toBeUndefined();
+    await g2.t.waitUntil(() => gone.sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').length === 3, 'the withdrawals');
+    expect(gone.sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').map((x) => x.body.shownInWindow)).toEqual([false, false, false]);
+    expect(shownStayed).toEqual([true, true, true]);
   });
 });

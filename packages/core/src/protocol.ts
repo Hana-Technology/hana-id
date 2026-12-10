@@ -597,6 +597,16 @@ export const NEAR_SDK_MIN = '0.4.0';
  */
 export const EVM_SPONSOR_SDK_MIN = '0.5.0';
 
+/**
+ * Quiet sign-in (D1009): the first SDK that holds signing calls made while the wallet loads and knows the
+ * `approvalWaiting` event (an older one would drop the message).
+ */
+export const APPROVAL_WAIT_SDK_MIN = '0.6.0';
+
+/** The states of hana:approve-wait. */
+export const APPROVE_WAIT_STATES = ['loading', 'slow', 'done'] as const;
+export type ApproveWaitState = (typeof APPROVE_WAIT_STATES)[number];
+
 export interface StatusResult {
   status: VaultStatus;
   addresses?: PortAddresses;
@@ -939,6 +949,12 @@ export interface PortEventMap {
    * adopted). The SDK then reuses it instead of opening another in the next click.
    */
   approvalWindow: { open: boolean };
+  /**
+   * Quiet sign-in (D1009): an approval window the page opened while the wallet was loading took the vault's
+   * hana:approve-wait and is on show, saying so. Only then does the SDK read that window's closing as the user's
+   * "no" (4001). Sent only to an SDK of APPROVAL_WAIT_SDK_MIN or later.
+   */
+  approvalWaiting: null;
   autoApproved: { kind: SignMethod; chain: 'stellar' | 'evm'; contract: string; function: string };
   /**
    * The session's persistence changed after it was reported: today only to 'none', when the share and record made
@@ -999,6 +1015,7 @@ const EVENTS: { [E in PortEventName]: (d: unknown) => boolean } = {
   ui: (d) => isPlainObject(d) && exactKeys(d, ['launcher', 'label']) && (d.launcher === 'show' || d.launcher === 'hide') && isStr(d.label, 0, 80),
   launcherKind: (d) => isPlainObject(d) && exactKeys(d, ['clickable']) && typeof d.clickable === 'boolean',
   approvalWindow: (d) => isPlainObject(d) && exactKeys(d, ['open']) && typeof d.open === 'boolean',
+  approvalWaiting: (d) => d === null,
   autoApproved: (d) =>
     isPlainObject(d) && exactKeys(d, ['kind', 'chain', 'contract', 'function']) && isSignMethod(d.kind) && isChain(d.chain) && isStr(d.contract, 1, 128) && isStr(d.function, 1, 128),
   persistenceChanged: (d) => isPlainObject(d) && exactKeys(d, ['persistence']) && isPersistence(d.persistence),
@@ -1257,6 +1274,15 @@ export interface WindowMessageMap {
    * already has a popup in use, and when the vault drops its popup (logout, a stale window).
    */
   'hana:approve-close': Record<string, never>;
+  /**
+   * Quiet sign-in (D1009). Vault → a partner-opened approval popup it adopted while a sign-in is loading the wallet,
+   * before any request: `loading` (hold the adopt timeout and say "Almost ready…"), `slow` (say "Taking a bit
+   * longer…"), `done` (the wallet is ready: the adopt timeout runs from now). It carries nothing of a request. A page
+   * that predates it drops it and closes after its adopt timeout, as before.
+   */
+  'hana:approve-wait': { state: ApproveWaitState };
+  /** Approval popup → vault: it took hana:approve-wait `loading` and is showing the wait. */
+  'hana:approve-waiting': Record<string, never>;
   'hana:export-hello': Record<string, never>;
   'hana:export-context': {
     pk: string;
@@ -1514,6 +1540,8 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:approve-result': (m) => exactKeys(m, ['v', 't', 'id', 'approved', 'digest']) && isRequestId(m.id) && typeof m.approved === 'boolean' && isBytes(m.digest, 32, 32),
   'hana:approve-bye': (m) => exactKeys(m, ['v', 't']),
   'hana:approve-close': (m) => exactKeys(m, ['v', 't']),
+  'hana:approve-wait': (m) => exactKeys(m, ['v', 't', 'state']) && (APPROVE_WAIT_STATES as readonly unknown[]).includes(m.state),
+  'hana:approve-waiting': (m) => exactKeys(m, ['v', 't']),
   'hana:export-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:export-end': (m) => exactKeys(m, ['v', 't']),
   'hana:export-context': (m) =>

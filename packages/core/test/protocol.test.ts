@@ -258,6 +258,8 @@ describe('port events', () => {
     [{ v: 1, event: 'persistenceChanged', data: { persistence: 'none' } }],
     [{ v: 1, event: 'approvalWindow', data: { open: true } }],
     [{ v: 1, event: 'approvalWindow', data: { open: false } }],
+    [{ v: 1, event: 'approvalWaiting', data: null }],
+    [{ v: 1, event: 'approvalWaiting' }],
   ])('accepts %j', (data) => {
     expect(parsePortEvent(data)).not.toBeNull();
   });
@@ -277,6 +279,8 @@ describe('port events', () => {
     [{ v: 1, event: 'approvalWindow', data: { open: 'yes' } }],
     [{ v: 1, event: 'approvalWindow', data: { open: true, name: 'hana-approve-x' } }],
     [{ v: 1, event: 'approvalWindow', data: null }],
+    [{ v: 1, event: 'approvalWaiting', data: {} }],
+    [{ v: 1, event: 'approvalWaiting', data: { id: 'x' } }],
     [{ v: 1, event: 'connected', data: {} }],
     [{ v: 1, event: 'connected', data: { status: 'logged_out' } }],
   ])('refuses %j', (data) => {
@@ -369,6 +373,8 @@ const VALID_WINDOW: Record<WindowMessageType, Record<string, unknown>> = {
   'hana:approve-result': { v: 1, t: 'hana:approve-result', id: newRequestId(), approved: true, digest: new Uint8Array(32) },
   'hana:approve-bye': { v: 1, t: 'hana:approve-bye' },
   'hana:approve-close': { v: 1, t: 'hana:approve-close' },
+  'hana:approve-wait': { v: 1, t: 'hana:approve-wait', state: 'loading' },
+  'hana:approve-waiting': { v: 1, t: 'hana:approve-waiting' },
   'hana:export-hello': { v: 1, t: 'hana:export-hello' },
   'hana:export-end': { v: 1, t: 'hana:export-end' },
   'hana:export-context': {
@@ -875,5 +881,23 @@ describe('vault BroadcastChannel', () => {
     expect(parseVaultBroadcast({ v: 1, t: 'links', shareId: new Uint8Array(16) })).toBeNull();
     expect(parseVaultBroadcast({ v: 2, t: 'links' })).toBeNull();
     expect(parseVaultBroadcast({ t: 'links' })).toBeNull();
+  });
+});
+
+describe('hana:approve-wait (quiet sign-in piece 2, D1009)', () => {
+  it.each(['loading', 'slow', 'done'])('accepts state %s', (state) => {
+    expect(parseWindowMessage({ v: 1, t: 'hana:approve-wait', state }, ['hana:approve-wait'])).not.toBeNull();
+  });
+  it.each([
+    [{ v: 1, t: 'hana:approve-wait' }],
+    [{ v: 1, t: 'hana:approve-wait', state: 'failed' }],
+    [{ v: 1, t: 'hana:approve-wait', state: 'loading', id: 'x' }],
+    [{ v: 1, t: 'hana:approve-wait', state: 'loading', bytes: new Uint8Array(1) }],
+    [{ v: 1, t: 'hana:approve-waiting', state: 'loading' }],
+  ])('refuses %j', (m) => {
+    expect(parseWindowMessage(m, ['hana:approve-wait', 'hana:approve-waiting'])).toBeNull();
+  });
+  it('is not taken where a receiver does not list it', () => {
+    expect(parseWindowMessage({ v: 1, t: 'hana:approve-wait', state: 'loading' }, ['hana:approve-request', 'hana:approve-close'])).toBeNull();
   });
 });

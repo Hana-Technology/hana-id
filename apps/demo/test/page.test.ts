@@ -27,6 +27,7 @@ type Listener = (...args: unknown[]) => void;
 
 class FakeClient {
   status: HanaStatus = 'unlocking';
+  walletLoading = false;
   addresses: HanaAddresses | null = null;
   supportId: string | null = null;
   expiresAtMs: number | null = null;
@@ -191,6 +192,43 @@ describe('demo page', () => {
     expect($('progress').textContent).toBe('Loading your wallet…');
     fake.emit('loginProgress', { stage: 'wallet_new' });
     expect($('progress').textContent).toBe('Creating your wallet…');
+  });
+
+  it('quiet sign-in piece 4 (D1009): while hana.walletLoading the sign-in buttons show a loading mark and say busy; same words, still enabled; gone when it ends', async () => {
+    boot();
+    fake.readyWith(null);
+    await flush();
+    const buttons = ['login', 'login-email'].map((id) => $(id) as HTMLButtonElement);
+    const words = buttons.map((b) => b.textContent);
+    for (const b of buttons) {
+      expect((b.querySelectorAll('.spin').length === 1)).toBe(false);
+      expect(b.hasAttribute('aria-busy')).toBe(false);
+    }
+    click('login');
+    // In the sign-in window: logging_in, not loading yet.
+    for (const b of buttons) expect((b.querySelectorAll('.spin').length === 1)).toBe(false);
+    fake.walletLoading = true;
+    fake.emit('walletLoadingChanged', true);
+    for (const b of buttons) {
+      expect((b.querySelectorAll('.spin').length === 1)).toBe(true);
+      expect(b.getAttribute('aria-busy')).toBe('true');
+      expect(b.disabled).toBe(false);
+    }
+    expect(buttons.map((b) => b.textContent)).toEqual(words);
+    // Drawn again while loading (any other event): still one mark each, hidden from assistive technology.
+    fake.emit('walletLoadingChanged', true);
+    for (const b of buttons) {
+      expect(b.querySelectorAll('.spin')).toHaveLength(1);
+      expect(b.querySelector('.spin')!.getAttribute('aria-hidden')).toBe('true');
+    }
+    fake.walletLoading = false;
+    fake.emit('walletLoadingChanged', false);
+    for (const b of buttons) {
+      expect((b.querySelectorAll('.spin').length === 1)).toBe(false);
+      expect(b.hasAttribute('aria-busy')).toBe(false);
+    }
+    fake.finishLogin!(Object.assign(new Error('x'), { code: 'login_cancelled' }));
+    await flush();
   });
 
   it('“Sign in with Google” and “Sign in with email” each open their own method (batch 8a)', async () => {

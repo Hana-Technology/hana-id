@@ -43,8 +43,8 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // The last migration: the API's deploy requires this file's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 1);
+  // 0047 (D1014, the record of revoked shares emptied) follows it; the API's deploy requires the last one's name
+  // (package.json `deploy`).
   await applyD1Migrations(db, migrations.slice(0, at));
   await run("INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at, app_user_ids) VALUES ('st', 'org_a', 'test', 1, 1, 1, 0), ('sl', 'org_b', 'live', 1, 1, 1, 0)");
   // The columns' own defaults (12 h and 2 h, by naming neither), limits someone chose, the longest of before, the

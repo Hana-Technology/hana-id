@@ -88,6 +88,12 @@ export interface EthereumHost {
   request<M extends PortMethod>(method: M, params?: PortParamsMap[M]): Promise<PortResultMap[M]>;
   /** hana.prepareApproval(): opens the approval popup now, for a request sent after an await. */
   prepareApproval?(): ApprovalTicket;
+  /**
+   * Quiet sign-in (D1009), called synchronously in the caller's click: null unless a sign-in is loading the wallet;
+   * then the approval window opens now and the promise settles when that sign-in does (the call's hold on the window,
+   * to cancel() if it ends without a request; rejected 4100 or 4001 otherwise).
+   */
+  walletWait?(): Promise<ApprovalTicket> | null;
   fetch: FetchLike;
   /** A pk_test_ app: only the testnet chains of @hana-id/core TEST_EVM_CHAINS can be switched to or sent on. */
   testApp?: boolean;
@@ -358,23 +364,25 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
         this.#chainParam(params);
         return null;
       case 'eth_sendTransaction':
-        return this.#sendTransaction(params);
+        return this.#afterWallet(() => this.#sendTransaction(params), true);
       case 'eth_signTransaction':
-        return (await this.#signTransaction(this.#txCall(params))).raw;
-      case 'personal_sign': {
-        if (!Array.isArray(params) || params.length < 2 || typeof params[0] !== 'string') throw err(RpcCode.invalidParams, 'personal_sign takes [message, address]');
-        const address = this.#own(params[1]);
-        // As other wallets do: a 0x hex string is the message bytes, anything else is UTF-8 text.
-        const message: Hex = /^0x(?:[0-9a-fA-F]{2})*$/u.test(params[0]) ? (params[0] as Hex) : `0x${toHex(utf8(params[0]))}`;
-        return this.#host.request('personal_sign', [message, address]);
-      }
-      case 'eth_signTypedData_v4': {
-        if (!Array.isArray(params) || params.length !== 2) throw err(RpcCode.invalidParams, 'eth_signTypedData_v4 takes [address, typedData]');
-        const address = this.#own(params[0]);
-        const typed = typeof params[1] === 'string' ? params[1] : isObject(params[1]) ? JSON.stringify(params[1]) : null;
-        if (typed === null) throw err(RpcCode.invalidParams, 'typedData must be a JSON string or object');
-        return this.#host.request('eth_signTypedData_v4', [address, typed]);
-      }
+        return this.#afterWallet(async () => (await this.#signTransaction(this.#txCall(params))).raw, true);
+      case 'personal_sign':
+        return this.#afterWallet(() => {
+          if (!Array.isArray(params) || params.length < 2 || typeof params[0] !== 'string') throw err(RpcCode.invalidParams, 'personal_sign takes [message, address]');
+          const address = this.#own(params[1]);
+          // As other wallets do: a 0x hex string is the message bytes, anything else is UTF-8 text.
+          const message: Hex = /^0x(?:[0-9a-fA-F]{2})*$/u.test(params[0]) ? (params[0] as Hex) : `0x${toHex(utf8(params[0]))}`;
+          return this.#host.request('personal_sign', [message, address]);
+        });
+      case 'eth_signTypedData_v4':
+        return this.#afterWallet(() => {
+          if (!Array.isArray(params) || params.length !== 2) throw err(RpcCode.invalidParams, 'eth_signTypedData_v4 takes [address, typedData]');
+          const address = this.#own(params[0]);
+          const typed = typeof params[1] === 'string' ? params[1] : isObject(params[1]) ? JSON.stringify(params[1]) : null;
+          if (typed === null) throw err(RpcCode.invalidParams, 'typedData must be a JSON string or object');
+          return this.#host.request('eth_signTypedData_v4', [address, typed]);
+        });
       case 'wallet_getCapabilities':
         // Before `ready` the sponsored chains aren't known: wait for it (bounded by the client's timeouts), as
         // hana.evm.sponsorship() does, rather than answer no capabilities.
@@ -382,7 +390,7 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
         if (this.#retired) throw disconnectedError(); // destroyed while waiting
         return this.#capabilities(params);
       case 'wallet_sendCalls':
-        return this.#sendCalls(params);
+        return this.#afterWallet(() => this.#sendCalls(params));
       case 'wallet_getCallsStatus':
         return this.#callsStatus(params);
       case 'eth_sendRawTransaction':
@@ -483,6 +491,29 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
       this.emit('chainChanged', chainHex(chain.id));
     }
     return null;
+  }
+
+  /**
+   * Quiet sign-in (D1009): runs a signing call now, or, while a sign-in is loading the wallet, once that wallet is
+   * there. Called before any await, so the approval window opens in the caller's click either way. After a wait `run`
+   * is exactly the call it would have been: the same checks against the finished wallet (an address that isn't its own
+   * is 4100, as #own and #txCall say), the same request. A call that then ends without a request lets go of the
+   * waiting window. `chainBound`: a transaction is for the chain current at the call; a switch during the wait refuses it.
+   */
+  #afterWallet<T>(run: () => T | Promise<T>, chainBound = false): T | Promise<T> {
+    const wait = this.#host.walletWait?.() ?? null;
+    if (wait === null) return run();
+    const chainAtCall = this.#chainId;
+    return wait.then(async (hold) => {
+      try {
+        if (this.#retired) throw disconnectedError(); // destroyed while waiting
+        if (chainBound && this.#chainId !== chainAtCall) throw err(RpcCode.invalidParams, 'The chain changed while the transaction was being prepared');
+        return await run();
+      } catch (e) {
+        hold.cancel();
+        throw e;
+      }
+    });
   }
 
   /** `address` must be the vault's (any case); returns the vault's form. */

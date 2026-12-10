@@ -29,6 +29,7 @@ function Probe() {
         supportId: hana.supportId,
         unconfirmedAddresses: hana.unconfirmedAddresses,
         loginStage: hana.loginStage,
+        walletLoading: hana.walletLoading,
         client: hana.client === null ? null : 'client',
         stellar: { address: stellar.address, signer: stellar.signer === null ? null : 'signer' },
         evm: { address: evm.address, provider: evm.provider === null ? null : 'provider' },

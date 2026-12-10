@@ -1,0 +1,28 @@
+-- D1014 (the Tech Lead, 2026-12-10): the record of explicitly revoked vault shares (migration 0044, D996) is retired.
+--
+-- Why: the record's one purpose was to keep answering `410 share_revoked`, rather than `404 unknown_share`, to a
+-- browser asking about a share whose row the cron had pruned, so that the browser would forget its saved copy of the
+-- wallet's short addresses (D992). Quiet sign-in piece 3 (D1009) removed the saved copy and the vault's "ask again"
+-- entries, so nothing asks that question any more and the record has no reader. It held personal data (a masked
+-- session public key per signed-out device, 91 days), so its rows go now rather than staying unread.
+--
+-- What this file does:
+--   * drops the trigger `vault_shares_revoked_record`: a revoke writes no record any more, whichever API runs;
+--   * empties `revoked_shares`. THIS DELETES EVERY RECORD IN IT FOR GOOD: no code of this build reads them, and none
+--     is copied anywhere first. On sandbox-dev the restore point taken before the migrations are applied (D1 Time
+--     Travel, docs/operations.md) covers it.
+-- What it keeps, on purpose: the empty table, its two indexes, and `vault_shares.revoked_key` / `revoked_pk`. An API
+-- from before D1014 (the one still running between `deploy:migrate` and `deploy:env`, or one rolled back to later)
+-- reads the table and names the two columns. With the table there and empty it behaves exactly as this build does: a
+-- share action about a share with no row finds no record and is answered `404 unknown_share`, and its hourly cron's
+-- delete succeeds, deleting nothing. Its shares still get the two column values, which nothing copies any more and
+-- which go with their rows. The API of this build neither reads nor writes the table or the columns. Dropping them is
+-- a later migration, once no rollback below this build is expected (D1014).
+--
+-- No other table, column, index, trigger, view or row changes; no ledger row is touched.
+--
+-- Order: before the API of this build (its `deploy` requires this file's name in `d1_migrations`); safe under the API
+-- before it, as above. Applied by a person on a deployed env; `deploy:prepare` lists it. Running it twice fails on the
+-- DROP TRIGGER ("no such trigger"), which `d1_migrations` prevents.
+DROP TRIGGER vault_shares_revoked_record;
+DELETE FROM revoked_shares;

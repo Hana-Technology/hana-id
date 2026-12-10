@@ -211,7 +211,9 @@ pub fn link_account_preimage(signer: &str, scope_id: &str, root: &IdentityKey, n
 }
 
 /// "hana-id/link-change/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ borsh(action) ‖ root_ik ‖ member_ik ‖ epoch u64 LE ‖
-/// salt, where action is "cancel" or "unlink".
+/// salt, where action is "cancel" or "unlink" (the member field names the member acted on), or, since layout v7,
+/// "retire-root" or "cancel-retire-root" (`retire.rs`: there the member field names THE ACTOR, the root itself or
+/// the backup that asks). Vectors: `packages/core/test/vectors/passkey-removal-v1.json`.
 pub fn link_change_preimage(signer: &str, scope_id: &str, action: &str, root: &IdentityKey, member: &IdentityKey, epoch: u64, salt: &[u8]) -> Vec<u8> {
     let mut preimage = LINK_CHANGE_DOMAIN.to_vec();
     preimage.extend(borsh_str(signer));
@@ -565,7 +567,7 @@ impl HanaSigner {
 
     /// Room in `root`'s account for one more member of `provider`: fewer than `MAX_MEMBERS` members, and no sign-in
     /// method of that provider yet (the root's included, unless the root was removed: `retire.rs`).
-    fn assert_room(&self, root: &IdentityKey, root_provider: &str, provider: &str) {
+    pub(crate) fn assert_room(&self, root: &IdentityKey, root_provider: &str, provider: &str) {
         let members = self.accounts.get(root).map(|a| a.members.clone()).unwrap_or_default();
         assert!(members.len() < MAX_MEMBERS, "Account is full");
         let root_counts = !self.removal_in_force(root, env::block_timestamp_ms());

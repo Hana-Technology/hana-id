@@ -19,7 +19,9 @@
 //!   or `now >= max(effective_at_ms, changes_unlock_floor_ms)` with an active backup in the account. Taking force
 //!   bumps no epoch. A call that succeeds and finds it in force but not recorded records the moment it took force
 //!   (`note_removal`; never that call's own time); no refusal depends on that write, so a refused call that undoes
-//!   it changes no answer. A removal not yet recorded can go back to waiting when an unpause raises the floor (as
+//!   it changes no answer. Every call that can record it is made by an active member, which `settle` marks active for
+//!   good in the same call: so a recorded removal always has a backup that no later unlock floor sends back to
+//!   waiting (another backup that never signed in does wait again under such a floor, as any member does today). A removal not yet recorded can go back to waiting when an unpause raises the floor (as
 //!   a waiting member does); a recorded one never does.
 //! - **The epoch** moves on a request, a cancel and a voiding. Each proof names the epoch, so each works once.
 //! - **Voiding.** A waiting removal is deleted in the same call that leaves the account without an active backup

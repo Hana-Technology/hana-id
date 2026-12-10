@@ -11,6 +11,8 @@
 //! - `Passkey`, a test passkey that signs any claims (ES256 with the `p256` crate, RS256 with `test_rsa.rs`), for
 //!   other sessions, audiences and times.
 
+mod retire;
+
 use std::collections::HashMap;
 
 use p256::ecdsa::signature::Signer as _;
@@ -1166,7 +1168,7 @@ fn a_passkey_proof_is_refused_everywhere_but_where_a_session_opens_and_as_an_acc
         // The three link methods. Since layout v7 (D1013) the ACCOUNT's proof of `link_identity` and the actor's of
         // `cancel_link` and `unlink_identity` may be an ordinary passkey proof: it gets past the verifier and is
         // refused by what comes next (these proofs carry a session's nonce and name no member). A registering proof
-        // is refused there by name. The NEW identity of a link is a token still. `tests/email/retire.rs` has the
+        // is refused there by name. The NEW identity of a link is a token still. `tests/email/passkeys/retire.rs` has the
         // accepting cases.
         let past_the_verifier = |next: &'static str| if is_registering { NOT_REGISTERING } else { next };
         expect_panic(past_the_verifier("Link nonce doesn't match"), || ignore(c.link_identity("s1".into(), p.clone(), token.clone(), 0, salt.clone())));
@@ -1655,7 +1657,7 @@ pub(super) const V6_TAIL: [u8; 23] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 14, 1,
 pub(super) const V7_TAIL: [u8; 19] = [1, 0, 0, 0, 17, 1, 0, 0, 0, 18, 0, 132, 12, 36, 0, 0, 0, 0, 0];
 
 /// The v6 root struct of a v7 state whose removal wait was never changed: every field as it is, without the v7
-/// fields. The v6 bytes of a state the v6 code wrote are exactly this (`tests/email/retire.rs` shows it on the bytes).
+/// fields. The v6 bytes of a state the v6 code wrote are exactly this (`retire.rs` here shows it on the bytes).
 pub(super) fn v6_root(v7: &[u8]) -> Vec<u8> {
     let (v6, tail) = v7.split_at(v7.len() - V7_TAIL.len());
     assert_eq!(tail, V7_TAIL);

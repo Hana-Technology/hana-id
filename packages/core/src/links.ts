@@ -48,8 +48,18 @@ export const linkNewNonce = (signer: string, scopeId: string, rootIk: Uint8Array
 export const linkAccountNonce = (signer: string, scopeId: string, rootIk: Uint8Array, newIk: Uint8Array, epoch: number, salt: Uint8Array): string =>
   nonceOf(concatBytes(utf8(LINK_ACCOUNT_DOMAIN), borshString(signer), borshString(scopeId), ik32(rootIk), ik32(newIk), u64le(epoch), salt));
 
-/** link_change = "hana-id/link-change/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ borsh(action) ‖ root_ik ‖ member_ik ‖ epoch u64 LE ‖ salt */
-export const linkChangeNonce = (signer: string, scopeId: string, action: 'cancel' | 'unlink', rootIk: Uint8Array, memberIk: Uint8Array, epoch: number, salt: Uint8Array): string =>
+/** Asks for the removal of the passkey that is a wallet's root (contract layout v7, `retire_root`; D1005, D1013). */
+export const RETIRE_ROOT_ACTION = 'retire-root';
+/** Cancels a removal that is still waiting (`cancel_retire_root`). */
+export const CANCEL_RETIRE_ROOT_ACTION = 'cancel-retire-root';
+/** The actions of a `link_change` nonce. For `cancel` and `unlink` the member field names the member acted on; for
+ * the two removal actions it names THE ACTOR (the root itself, or the backup that asks). */
+export type LinkChangeAction = 'cancel' | 'unlink' | typeof RETIRE_ROOT_ACTION | typeof CANCEL_RETIRE_ROOT_ACTION;
+
+/** link_change = "hana-id/link-change/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ borsh(action) ‖ root_ik ‖ member_ik ‖ epoch u64 LE ‖ salt.
+ * A token carries the result as its nonce claim; an ordinary passkey proof carries the same 32 bytes (the base64url
+ * decoded) as its nonce field (test/vectors/passkey-removal-v1.json). */
+export const linkChangeNonce = (signer: string, scopeId: string, action: LinkChangeAction, rootIk: Uint8Array, memberIk: Uint8Array, epoch: number, salt: Uint8Array): string =>
   nonceOf(concatBytes(utf8(LINK_CHANGE_DOMAIN), borshString(signer), borshString(scopeId), borshString(action), ik32(rootIk), ik32(memberIk), u64le(epoch), salt));
 
 export interface AutoLinkInput {

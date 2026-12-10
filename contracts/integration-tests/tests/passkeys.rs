@@ -10,7 +10,12 @@
 //! - Passport Home (the exit client) opens only a scope where the passkey has a wallet;
 //! - a direct caller pays for what a proof stores, the relayer (a sponsor) does not;
 //! - the 7-day session cap;
-//! - the v5 → v6 upgrade of a deployment in use, with live sessions; the refusal when the name `passkey` is taken;
+//! - the v5 → v7 upgrade of a deployment in use (sandbox-dev's case), with live sessions; the refusal when the name
+//!   `passkey` is taken;
+//! - removing a passkey (layout v7, D1013): a passkey wallet gets a backup through `link_identity` with the
+//!   passkey's own ordinary proof, the passkey or the backup asks for the removal, either cancels, it takes force,
+//!   the backup keeps the wallet on the same path, and sessions opened before it are refused; an unlink ends the
+//!   sessions opened before it; the v5 → v6 → v7 upgrades in two steps (the code of `V6_COMMIT` in between);
 //! - gas of whole calls, storage per record and the wasm's size, printed (`grep -E '^(GAS|STORAGE|SIZE)'`) and held
 //!   under budgets.
 //!
@@ -119,7 +124,7 @@ impl World {
         let due = config["pending_origins"][0]["effective_at_ms"].as_u64().context("a waiting pair")?;
         assert_eq!(config["pending_origins"], json!([{"rp_id": RP, "origin": ORIGIN, "effective_at_ms": due}]));
         assert_eq!(events_named(&events, "passkey_origins_set"), vec![json!({"origins": [], "pending_origins": config["pending_origins"]})]);
-        assert!(events.iter().all(|e| e["version"] == "1.5.0"));
+        assert!(events.iter().all(|e| e["version"] == "1.6.0"));
         // Still waiting: the client can't be proposed.
         expect_failure(tx(env.alice.call(id, "propose_change").args_json(propose.clone()).deposit(NearToken::from_millinear(100)).gas(GAS).transact().await), "No passkey domain is in force");
         env.advance_to(due).await?;
@@ -690,10 +695,12 @@ impl V5World {
 }
 
 #[tokio::test]
-async fn the_v5_to_v6_upgrade_keeps_every_byte_session_and_path_and_then_passkeys_can_be_switched_on() -> Result<()> {
+async fn the_v5_to_v7_upgrade_keeps_every_byte_session_and_path_and_then_passkeys_can_be_switched_on() -> Result<()> {
+    // Straight from v5 to today's build (layout v7), which is sandbox-dev's case: its v6 upgrade was never run. The
+    // variable keeps its name from when today's build was v6. The v5 → v6 → v7 path in two upgrades is the next test.
     let v5 = v5_wasm()?;
     let v6 = deploy_wasm()?;
-    println!("CODE v5 (V5_COMMIT) {} ({} B); v6 today's build {} ({} B), +{} B", code_hash(&v5), v5.len(), code_hash(&v6), v6.len(), v6.len() as i64 - v5.len() as i64);
+    println!("CODE v5 (V5_COMMIT) {} ({} B); v7 today's build {} ({} B), +{} B", code_hash(&v5), v5.len(), code_hash(&v6), v6.len(), v6.len() as i64 - v5.len() as i64);
     let matches = if code_hash(&v5) == SANDBOX_DEV_V5_LIVE_CODE_HASH { "matches" } else { "differs from" };
     println!("CODE the v5 build here {matches} sandbox-dev's live code hash {SANDBOX_DEV_V5_LIVE_CODE_HASH}");
     let w = V5World::setup(&v5).await?;
@@ -732,10 +739,10 @@ async fn the_v5_to_v6_upgrade_keeps_every_byte_session_and_path_and_then_passkey
     assert_eq!(before["config"]["pending_shared_clients"].as_array().map(Vec::len), Some(1), "a change still waiting");
     let state_before = w.worker.view_state(id).await?;
     let outcome = w.execute(&v6).await?;
-    report_gas(&format!("execute_upgrade v5 → v6 ({} KB wasm, deploy + migrate)", v6.len() / 1024), &outcome, Gas::from_tgas(300));
+    report_gas(&format!("execute_upgrade v5 → v7 ({} KB wasm, deploy + migrate)", v6.len() / 1024), &outcome, Gas::from_tgas(300));
     let events = hana_events(&outcome);
     outcome.into_result()?;
-    assert_eq!(events_named(&events, "state_migrated"), vec![json!({"from_version": 5, "to_version": 6})]);
+    assert_eq!(events_named(&events, "state_migrated"), vec![json!({"from_version": 5, "to_version": 7})]);
     assert_eq!(account_code_hash(&w.worker, id).await?, code_hash(&v6));
 
     // Every storage entry but the root struct, byte for byte; the root struct gains two empty lists and the three
@@ -750,13 +757,16 @@ async fn the_v5_to_v6_upgrade_keeps_every_byte_session_and_path_and_then_passkey
     let (root_before, root_after) = (&state_before[b"STATE".as_slice()], &state_after[b"STATE".as_slice()]);
     // (The root also lost the executed proposal: 48 bytes, the hash and the two times behind the Option's flag. The
     // unit tests hold the migration's bytes exactly, with no proposal in the way.)
-    assert_eq!(root_after.len(), root_before.len() - 48 + 23);
-    assert_eq!(&root_after[root_after.len() - 23..], &[0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 14, 1, 0, 0, 0, 15, 1, 0, 0, 0, 16]);
-    println!("STORAGE root STATE v5 {} B (with the proposal) → v6 {} B", root_before.len(), root_after.len());
+    // Then the v6 fields (23 bytes) and the v7 fields (19 bytes: two map prefixes, the removal wait, no change of it).
+    assert_eq!(root_after.len(), root_before.len() - 48 + 23 + 19);
+    assert_eq!(&root_after[root_after.len() - 42..], [&V6_ROOT_TAIL[..], &V7_ROOT_TAIL[..]].concat().as_slice());
+    println!("STORAGE root STATE v5 {} B (with the proposal) → v7 {} B", root_before.len(), root_after.len());
     // Every view equal but state_version and the proposal the upgrade used up.
     let mut after = views(&w.signer, &w.scope, &sessions, &subs).await?;
-    assert_eq!(after["governance"]["state_version"], json!(6));
+    assert_eq!(after["governance"]["state_version"], json!(7));
     after["governance"]["state_version"] = json!(5);
+    // And but the fields v7 added to the views: no removal anywhere, the removal wait at 7 days.
+    take_v7_view_fields(&mut after);
     assert_ne!(before["governance"]["pending_upgrade"], Value::Null);
     before["governance"]["pending_upgrade"] = Value::Null;
     for (key, value) in before.as_object().context("views")? {
@@ -832,13 +842,13 @@ async fn the_v5_to_v6_upgrade_keeps_every_byte_session_and_path_and_then_passkey
     let outcome = w.signer.call("migrate").gas(GAS).transact().await?;
     let events = hana_events(&outcome);
     outcome.into_result()?;
-    assert_eq!(events_named(&events, "state_migrated"), vec![json!({"from_version": 6, "to_version": 6})]);
+    assert_eq!(events_named(&events, "state_migrated"), vec![json!({"from_version": 7, "to_version": 7})]);
     assert_eq!(w.worker.view_state(id).await?, state_v6);
 
     // ---- the v5 code can't come back: its migrate reads the v5 layout, which the v6 state isn't ----
     expect_failure(w.upgrade(&v5).await, "Unexpected state version");
     assert_eq!(account_code_hash(&w.worker, id).await?, code_hash(&v6));
-    assert_eq!(w.signer.view("get_governance").await?.json::<Value>()?["state_version"], json!(6));
+    assert_eq!(w.signer.view("get_governance").await?.json::<Value>()?["state_version"], json!(7));
     Ok(())
 }
 
@@ -877,5 +887,453 @@ async fn the_upgrade_is_refused_and_reverted_while_the_name_passkey_is_taken() -
     expect_failure(w.upgrade(&v6).await, "The provider name passkey is taken");
     assert_eq!(account_code_hash(&w.worker, id).await?, code_hash(&v5));
     assert_eq!(w.worker.view_state(id).await?, state_before);
+    Ok(())
+}
+
+// ===================================================================================================================
+// Removing a passkey from its wallet (layout v7, D1013; docs/passkey-spec.md "Removing a passkey: the design of its
+// own piece"), and giving a passkey wallet its backup (the link methods take the account's ordinary passkey proof)
+// ===================================================================================================================
+
+const REMOVED: &str = "This sign-in was removed from its wallet";
+const SESSION_CUT: &str = "This session was opened before a sign-in was removed, sign in again";
+const KEEP_ONE: &str = "A wallet must keep one sign-in";
+const SALT: [u8; 16] = [9; 16];
+/// Budgets for the signer's receipts of `retire_root` and `cancel_retire_root`, about a quarter above what was
+/// measured on 2026-12-10 (near-sandbox 2.13.4): an ES256 passkey's proof 4.4 Tgas, a 2048-bit Google token 20.0 Tgas
+/// (the same cost as a `cancel_link` with the same kind of proof: one proof checked, one small entry written).
+const REMOVAL_PASSKEY_BUDGET: Gas = Gas::from_tgas(6);
+const REMOVAL_TOKEN_BUDGET: Gas = Gas::from_tgas(25);
+
+/// A refusal whose text is exactly `text`: the whole panic message (a refusal of the passkey verifier, made with
+/// `panic_str`), or the whole message after the place in the source that an `assert!` of the contract puts first
+/// (`panicked at src/links.rs:1:2:\n<text>`, as every link refusal reads).
+fn refused(res: Result<ExecutionFinalResult>, text: &str) {
+    let failure = expect_failure(res, text);
+    let exact = failure.contains(&format!("Smart contract panicked: {text}\"")) || failure.contains(&format!(":\\n{text}\""));
+    assert!(exact, "not exactly {text:?}: {failure}");
+}
+
+/// What the removal tests need of a deployment: the signer, a passkey client's scope, its clock, and the accounts
+/// that call it (the relayer is a sponsor; `owner` owns the contract).
+struct Removal<'a> {
+    worker: &'a Worker<Sandbox>,
+    signer: &'a Contract,
+    mpc: &'a Contract,
+    relayer: &'a Account,
+    owner: &'a Account,
+    issuer: &'a TestIssuer,
+    scope: String,
+}
+
+impl<'a> Removal<'a> {
+    fn of(w: &'a World) -> Removal<'a> {
+        Removal { worker: &w.env.worker, signer: &w.env.signer, mpc: &w.env.mpc, relayer: &w.env.relayer, owner: &w.env.admin, issuer: &w.env.issuer, scope: w.env.scope_a.clone() }
+    }
+
+    fn id(&self) -> &AccountId {
+        self.signer.id()
+    }
+
+    async fn now(&self) -> Result<u64> {
+        now_ms(self.worker).await
+    }
+
+    fn root_ik(&self, passkey: &TestPasskey) -> [u8; 32] {
+        identity_key(&self.scope, PASSKEY, &passkey.sub())
+    }
+
+    fn path(&self, passkey: &TestPasskey) -> String {
+        format!("{}#{PASSKEY}#{}#0", self.scope, passkey.sub())
+    }
+
+    /// A proof of `passkey` for `aud` with these 32 nonce bytes, ending in ten minutes.
+    async fn proof_with(&self, passkey: &TestPasskey, aud: &str, nonce: [u8; 32], registering: bool) -> Result<String> {
+        Ok(passkey.proof(&Claims { registering, aud: aud.into(), expires_at_ms: self.now().await? + 600_000, nonce, rp_id: RP.into(), origin: ORIGIN.into(), auth_data_extra: 0, client_data_bytes: 0 }))
+    }
+
+    /// A proof of `passkey` for `aud` whose nonce is the hash of `preimage`.
+    async fn proof_for(&self, passkey: &TestPasskey, aud: &str, preimage: &[u8], registering: bool) -> Result<String> {
+        self.proof_with(passkey, aud, sha256(preimage).try_into().expect("32 bytes"), registering).await
+    }
+
+    /// An ordinary proof for this scope's passkey client.
+    async fn proof(&self, passkey: &TestPasskey, preimage: &[u8]) -> Result<String> {
+        self.proof_for(passkey, &passkey_aud(&self.scope), preimage, false).await
+    }
+
+    /// A Google token of `sub` in the scope's client whose nonce is the hash of `preimage`.
+    async fn token(&self, sub: &str, preimage: &[u8]) -> Result<String> {
+        Ok(self.issuer.jwt(APP_A, sub, Some(&nonce_of(preimage)), self.now().await?))
+    }
+
+    fn change(&self, action: &str, root: &[u8; 32], member: &[u8; 32], epoch: u64) -> Vec<u8> {
+        link_change_preimage(self.id().as_str(), &self.scope, action, root, member, epoch, &SALT)
+    }
+
+    async fn call(&self, method: &str, args: Value) -> Result<ExecutionFinalResult> {
+        tx(self.relayer.call(self.id(), method).args_json(args).gas(GAS).transact().await)
+    }
+
+    /// `retire_root` or `cancel_retire_root` with `jwt`.
+    async fn removal(&self, method: &str, jwt: &str, epoch: u64) -> Result<ExecutionFinalResult> {
+        self.call(method, json!({"scope_id": self.scope, "jwt": jwt, "epoch": epoch, "salt": SALT})).await
+    }
+
+    /// The root passkey's own proof of a removal action.
+    async fn by_passkey(&self, passkey: &TestPasskey, action: &str, epoch: u64) -> Result<String> {
+        let root = self.root_ik(passkey);
+        self.proof(passkey, &self.change(action, &root, &root, epoch)).await
+    }
+
+    /// The Google backup's token for a removal action: the member field names the actor.
+    async fn by_backup(&self, passkey: &TestPasskey, sub: &str, action: &str, epoch: u64) -> Result<String> {
+        self.token(sub, &self.change(action, &self.root_ik(passkey), &identity_key(&self.scope, PROVIDER, sub), epoch)).await
+    }
+
+    async fn account(&self, passkey: &TestPasskey) -> Result<Value> {
+        Ok(self.signer.view("get_account").args_json(json!({"scope_id": self.scope, "provider": PASSKEY, "sub": passkey.sub()})).await?.json()?)
+    }
+
+    async fn epoch(&self, passkey: &TestPasskey) -> Result<u64> {
+        let view: Value = self.signer.view("get_identity").args_json(json!({"scope_id": self.scope, "provider": PASSKEY, "sub": passkey.sub()})).await?.json()?;
+        view["account_epoch"].as_u64().context("account_epoch")
+    }
+
+    /// The owner sets the removal wait to the link wait, as on sandbox-dev (a decrease: it waits the governance delay).
+    async fn short_removal_wait(&self) -> Result<()> {
+        let outcome = self.owner.call(self.id(), "set_retire_delay_ms").args_json(json!({"retire_delay_ms": CHANGE_DELAY_MS})).gas(GAS).transact().await?;
+        let events = hana_events(&outcome);
+        outcome.into_result()?;
+        let config: Value = self.signer.view("get_config").await?.json()?;
+        let due = config["pending_retire_delay"]["effective_at_ms"].as_u64().context("a scheduled decrease")?;
+        assert_eq!(events_named(&events, "delay_changed"), vec![json!({"which": "retire", "value_ms": CHANGE_DELAY_MS, "effective_at_ms": due})]);
+        assert_eq!(config["retire_delay_ms"], json!(7 * DAY_MS));
+        advance_to(self.worker, due).await?;
+        let config: Value = self.signer.view("get_config").await?.json()?;
+        assert_eq!((config["retire_delay_ms"].clone(), config["pending_retire_delay"].clone()), (json!(CHANGE_DELAY_MS), Value::Null));
+        Ok(())
+    }
+
+    /// The passkey signs in (an ordinary proof, or a registering one the first time) and derives. Three uses: what a
+    /// session through Passport Home may have at most.
+    async fn passkey_login(&self, passkey: &TestPasskey, aud: &str, registering: bool, ttl_ms: u64) -> Result<(TestSession, ExecutionFinalResult)> {
+        let mut session = TestSession::new(&self.scope, self.now().await? + ttl_ms, 0, 3);
+        let proof = self.proof_with(passkey, aud, session.nonce_bytes(self.id()), registering).await?;
+        let outcome = tx(self.relayer.call(self.id(), "create_session_and_derive").args_json(session.passkey_login_args(&proof, PK1, PK2)).gas(api_gas("create_session_and_derive")).transact().await)?;
+        Ok((session, outcome))
+    }
+
+    /// The Google identity `sub` signs in and derives.
+    async fn google_login(&self, sub: &str) -> Result<(TestSession, ExecutionFinalResult)> {
+        let now = self.now().await?;
+        let mut session = TestSession::new(&self.scope, now + 3_600_000, 0, 5);
+        let jwt = self.issuer.jwt(APP_A, sub, Some(&session.nonce(self.id())), now);
+        let outcome = tx(self.relayer.call(self.id(), "create_session_and_derive").args_json(session.login_args(&jwt, PK1, PK2)).gas(api_gas("create_session_and_derive")).transact().await)?;
+        Ok((session, outcome))
+    }
+
+    async fn derive(&self, session: &mut TestSession) -> Result<ExecutionFinalResult> {
+        tx(self.relayer.call(self.id(), "derive_key").args_json(session.derive_args(PK1, PK2)).gas(api_gas("derive_key")).transact().await)
+    }
+
+    async fn expected_ckd(&self, path: &str) -> Result<CkdResponse> {
+        let request = json!({"derivation_path": path, "app_public_key": {"AppPublicKeyPV": {"pk1": PK1, "pk2": PK2}}, "domain_id": CKD_DOMAIN_ID});
+        Ok(self.mpc.view("expected_response").args_json(json!({"request": request})).await?.json()?)
+    }
+
+    /// The root passkey adds the Google identity `sub` as a backup (`link_identity`: the account's proof is the
+    /// passkey's ordinary proof, the new identity's a token). Returns when the backup becomes active.
+    async fn add_backup(&self, passkey: &TestPasskey, sub: &str, epoch: u64) -> Result<u64> {
+        let (root, new) = (self.root_ik(passkey), identity_key(&self.scope, PROVIDER, sub));
+        let account = self.proof(passkey, &link_account_preimage(self.id().as_str(), &self.scope, &root, &new, epoch, &SALT)).await?;
+        let new_jwt = self.token(sub, &link_new_preimage(self.id().as_str(), &self.scope, &root, PROVIDER, epoch, &SALT)).await?;
+        let outcome = self.call("link_identity", json!({"scope_id": self.scope, "account_jwt": account, "new_jwt": new_jwt, "epoch": epoch, "salt": SALT})).await?;
+        report_gas("link_identity, the account's proof an ES256 passkey's, the new identity a Google token", &outcome, GAS);
+        Ok(outcome.into_result()?.json()?)
+    }
+}
+
+#[tokio::test]
+async fn a_passkey_wallet_gets_a_backup_the_passkey_is_removed_and_the_backup_keeps_the_wallet() -> Result<()> {
+    let w = World::setup().await?;
+    let r = Removal::of(&w);
+    let id = r.id();
+    r.short_removal_wait().await?;
+    let passkey = TestPasskey::es256();
+    let (root, backup_sub) = (r.root_ik(&passkey), "backup-sub-1");
+    let backup = identity_key(&r.scope, PROVIDER, backup_sub);
+    let path = r.path(&passkey);
+    let expected = r.expected_ckd(&path).await?;
+
+    // The passkey opens its wallet. With no backup it can't be removed: it is the wallet's only sign-in.
+    let (mut first, outcome) = r.passkey_login(&passkey, &w.aud, true, 3_600_000).await?;
+    assert_eq!(outcome.into_result()?.json::<CkdResponse>()?, expected);
+    refused(r.removal("retire_root", &r.by_passkey(&passkey, "retire-root", 0).await?, 0).await, KEEP_ONE);
+
+    // It adds a Google backup. A registering proof and a proof made for Passport Home are refused as the account's
+    // proof; so is a passkey as the new identity.
+    let account_preimage = link_account_preimage(id.as_str(), &r.scope, &root, &backup, 0, &SALT);
+    let new_jwt = r.token(backup_sub, &link_new_preimage(id.as_str(), &r.scope, &root, PROVIDER, 0, &SALT)).await?;
+    let link = |account: String, new: String| r.call("link_identity", json!({"scope_id": r.scope, "account_jwt": account, "new_jwt": new, "epoch": 0, "salt": SALT}));
+    refused(link(r.proof_for(&passkey, &w.aud, &account_preimage, true).await?, new_jwt.clone()).await, "A registering proof is not accepted here");
+    refused(link(r.proof_for(&passkey, HOME, &account_preimage, false).await?, new_jwt.clone()).await, "Token is for an unregistered app");
+    refused(link(r.proof(&passkey, &account_preimage).await?, r.proof(&passkey, &account_preimage).await?).await, "A passkey proof is not accepted here");
+    assert_eq!(r.account(&passkey).await?, Value::Null, "the refused calls left nothing");
+    let active_at = r.add_backup(&passkey, backup_sub, 0).await?;
+    let account = r.account(&passkey).await?;
+    assert_eq!((account["root"].clone(), account["epoch"].clone(), account["retirement"].clone()), (json!({"provider": PASSKEY, "sub": passkey.sub()}), json!(1), Value::Null));
+    assert_eq!(account["members"][0]["key"], json!(hex(&backup)));
+    // Still waiting: the backup opens nothing, and does not count as a backup yet.
+    refused(r.google_login(backup_sub).await.map(|(_, o)| o), "Sign-in method link is pending");
+    refused(r.removal("retire_root", &r.by_passkey(&passkey, "retire-root", 1).await?, 1).await, KEEP_ONE);
+    advance_to(r.worker, active_at).await?;
+    let (mut backup_session, outcome) = r.google_login(backup_sub).await?;
+    assert_eq!(outcome.into_result()?.json::<CkdResponse>()?, expected, "the backup opens the passkey's wallet");
+    assert_eq!(w.env.mpc_calls().await?.last().context("an MPC call")?.derivation_path, path);
+
+    // ---- the passkey asks for its own removal ----
+    // Refused: a registering proof, a proof for Home, the cancel action's bytes, a stale epoch.
+    let own = r.change("retire-root", &root, &root, 1);
+    refused(r.removal("retire_root", &r.proof_for(&passkey, &w.aud, &own, true).await?, 1).await, "A registering proof is not accepted here");
+    refused(r.removal("retire_root", &r.proof_for(&passkey, HOME, &own, false).await?, 1).await, "Token is for an unregistered app");
+    refused(r.removal("retire_root", &r.by_passkey(&passkey, "cancel-retire-root", 1).await?, 1).await, "Link nonce doesn't match");
+    refused(r.removal("retire_root", &r.by_passkey(&passkey, "retire-root", 0).await?, 0).await, "Wrong epoch");
+    refused(r.removal("cancel_retire_root", &r.by_passkey(&passkey, "cancel-retire-root", 1).await?, 1).await, "No removal is waiting");
+    let (entries_before, usage_before) = (r.worker.view_state(id).await?.len(), r.signer.as_account().view_account().await?.storage_usage);
+    let outcome = r.removal("retire_root", &r.by_passkey(&passkey, "retire-root", 1).await?, 1).await?;
+    report_gas("retire_root, an ES256 passkey's own proof", &outcome, GAS);
+    let used = signer_receipts_gas(&outcome, id);
+    println!("GAS   of which the signer's receipts: {:.2} Tgas", used.as_gas() as f64 / 1e12);
+    assert!(used <= REMOVAL_PASSKEY_BUDGET, "retire_root by a passkey used {used:?}");
+    let events = hana_events(&outcome);
+    let due: u64 = outcome.into_result()?.json()?;
+    assert_eq!(events_named(&events, "root_retiring"), vec![json!({"scope_id": r.scope, "root": hex(&root), "by": hex(&root), "effective_at_ms": due})]);
+    assert!(events.iter().all(|e| e["version"] == "1.6.0"));
+    let (entries_after, usage_after) = (r.worker.view_state(id).await?.len(), r.signer.as_account().view_account().await?.storage_usage);
+    assert_eq!(entries_after, entries_before + 1);
+    println!("STORAGE a removal: one entry, {} B of account storage", usage_after - usage_before);
+    assert_eq!(usage_after - usage_before, 40 + 33 + 56);
+    let retirement = r.account(&passkey).await?["retirement"].clone();
+    assert_eq!(retirement["requested_by"], json!(hex(&root)));
+    assert_eq!((retirement["effective_at_ms"].clone(), retirement["in_force"].clone(), retirement["in_force_at_ms"].clone(), retirement["recorded"].clone()), (json!(due), json!(false), Value::Null, json!(false)));
+    assert_eq!(due - retirement["requested_at_ms"].as_u64().context("requested_at_ms")?, CHANGE_DELAY_MS);
+    assert_eq!(r.epoch(&passkey).await?, 2);
+    // The proof worked once; a second ask is refused; while it waits the passkey still signs in.
+    refused(r.removal("retire_root", &r.by_passkey(&passkey, "retire-root", 2).await?, 2).await, "A removal is already waiting");
+    let (mut waiting_session, outcome) = r.passkey_login(&passkey, &w.aud, false, 3_600_000).await?;
+    assert_eq!(outcome.into_result()?.json::<CkdResponse>()?, expected);
+
+    // ---- it takes force ----
+    advance_to(r.worker, due).await?;
+    let retirement = r.account(&passkey).await?["retirement"].clone();
+    assert_eq!((retirement["in_force"].clone(), retirement["in_force_at_ms"].clone(), retirement["recorded"].clone()), (json!(true), json!(due), json!(false)));
+    // The passkey opens nothing: through the app, through Passport Home. A refused call records nothing.
+    refused(r.passkey_login(&passkey, &w.aud, false, 3_600_000).await.map(|(_, o)| o), REMOVED);
+    refused(r.passkey_login(&passkey, HOME, false, 600_000).await.map(|(_, o)| o), REMOVED);
+    assert_eq!(r.account(&passkey).await?["retirement"]["recorded"], json!(false));
+    // Sessions opened before it took force are refused, the passkey's and the backup's alike.
+    refused(r.derive(&mut first).await, SESSION_CUT);
+    refused(r.derive(&mut waiting_session).await, SESSION_CUT);
+    refused(r.derive(&mut backup_session).await, SESSION_CUT);
+    // It can be neither cancelled nor asked again, by either sign-in.
+    refused(r.removal("cancel_retire_root", &r.by_passkey(&passkey, "cancel-retire-root", 2).await?, 2).await, REMOVED);
+    refused(r.removal("cancel_retire_root", &r.by_backup(&passkey, backup_sub, "cancel-retire-root", 2).await?, 2).await, REMOVED);
+    // The backup signs in again: the same wallet, the same key from the MPC, and its call records the removal.
+    let calls_before = w.env.mpc_calls().await?.len();
+    let (mut fresh, outcome) = r.google_login(backup_sub).await?;
+    let events = hana_events(&outcome);
+    assert_eq!(outcome.into_result()?.json::<CkdResponse>()?, expected);
+    assert_eq!(events_named(&events, "root_retired"), vec![json!({"scope_id": r.scope, "root": hex(&root), "in_force_at_ms": due})]);
+    let calls = w.env.mpc_calls().await?;
+    assert_eq!((calls.len(), calls.last().context("an MPC call")?.derivation_path.clone()), (calls_before + 1, path.clone()));
+    let retirement = r.account(&passkey).await?["retirement"].clone();
+    assert_eq!((retirement["in_force"].clone(), retirement["in_force_at_ms"].clone(), retirement["recorded"].clone()), (json!(true), json!(due), json!(true)));
+    assert_eq!(r.derive(&mut fresh).await?.into_result()?.json::<CkdResponse>()?, expected);
+    // The last sign-in can't leave; the removed passkey acts on nothing; its record is still there.
+    let unlink = |jwt: String| r.call("unlink_identity", json!({"scope_id": r.scope, "jwt": jwt, "member_key": hex(&backup), "epoch": 2, "salt": SALT}));
+    refused(unlink(r.token(backup_sub, &r.change("unlink", &root, &backup, 2)).await?).await, KEEP_ONE);
+    refused(unlink(r.proof(&passkey, &r.change("unlink", &root, &backup, 2)).await?).await, REMOVED);
+    assert_ne!(w.record(&passkey).await?, Value::Null);
+    assert_eq!(r.epoch(&passkey).await?, 2, "taking force moved no epoch");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_backup_asks_the_passkey_cancels_and_an_unlink_ends_the_sessions_opened_before_it() -> Result<()> {
+    let w = World::setup().await?;
+    let r = Removal::of(&w);
+    let id = r.id();
+    r.short_removal_wait().await?;
+    let passkey = TestPasskey::es256();
+    let (root, backup_sub) = (r.root_ik(&passkey), "backup-sub-2");
+    let backup = identity_key(&r.scope, PROVIDER, backup_sub);
+    let expected = r.expected_ckd(&r.path(&passkey)).await?;
+    r.passkey_login(&passkey, &w.aud, true, 3_600_000).await?.1.into_result()?;
+    let active_at = r.add_backup(&passkey, backup_sub, 0).await?;
+    advance_to(r.worker, active_at).await?;
+
+    // The backup asks (a token: the member field names the backup). The passkey's bytes under the backup's name, and
+    // a token of somebody outside the account, are refused.
+    refused(r.removal("retire_root", &r.token(backup_sub, &r.change("retire-root", &root, &root, 1)).await?, 1).await, "Link nonce doesn't match");
+    refused(r.removal("retire_root", &r.by_backup(&passkey, "a-stranger", "retire-root", 1).await?, 1).await, "Link nonce doesn't match");
+    let outcome = r.removal("retire_root", &r.by_backup(&passkey, backup_sub, "retire-root", 1).await?, 1).await?;
+    report_gas("retire_root, a backup's Google token (2048 bits)", &outcome, GAS);
+    let used = signer_receipts_gas(&outcome, id);
+    println!("GAS   of which the signer's receipts: {:.2} Tgas", used.as_gas() as f64 / 1e12);
+    assert!(used <= REMOVAL_TOKEN_BUDGET, "retire_root by a token used {used:?}");
+    let events = hana_events(&outcome);
+    let due: u64 = outcome.into_result()?.json()?;
+    assert_eq!(events_named(&events, "root_retiring"), vec![json!({"scope_id": r.scope, "root": hex(&root), "by": hex(&backup), "effective_at_ms": due})]);
+    // Paused: nobody cancels. Unpaused: the removal waits at least one link wait more (the unlock floor).
+    w.env.admin.call(id, "pause").gas(GAS).transact().await?.into_result()?;
+    refused(r.removal("cancel_retire_root", &r.by_passkey(&passkey, "cancel-retire-root", 2).await?, 2).await, "Paused");
+    w.env.admin.call(id, "unpause").gas(GAS).transact().await?.into_result()?;
+    let floor = w.env.get_config().await?["changes_unlock_floor_ms"].as_u64().context("the floor")?;
+    assert!(floor > due);
+    assert_eq!(r.account(&passkey).await?["retirement"]["effective_at_ms"], json!(floor));
+    // The passkey cancels (its own ordinary proof).
+    let outcome = r.removal("cancel_retire_root", &r.by_passkey(&passkey, "cancel-retire-root", 2).await?, 2).await?;
+    report_gas("cancel_retire_root, an ES256 passkey's own proof", &outcome, GAS);
+    assert!(signer_receipts_gas(&outcome, id) <= REMOVAL_PASSKEY_BUDGET);
+    let events = hana_events(&outcome);
+    outcome.into_result()?;
+    assert_eq!(events_named(&events, "root_retire_cancelled"), vec![json!({"scope_id": r.scope, "root": hex(&root), "by": hex(&root)})]);
+    assert_eq!((r.account(&passkey).await?["retirement"].clone(), r.epoch(&passkey).await?), (Value::Null, 3));
+    // Nothing took force: after the time the cancelled removal named, the passkey signs in.
+    advance_to(r.worker, floor).await?;
+    let (mut before_unlink, outcome) = r.passkey_login(&passkey, &w.aud, false, 3_600_000).await?;
+    assert_eq!(outcome.into_result()?.json::<CkdResponse>()?, expected);
+    let (mut backup_session, outcome) = r.google_login(backup_sub).await?;
+    assert_eq!(outcome.into_result()?.json::<CkdResponse>()?, expected);
+
+    // The passkey unlinks the backup (its ordinary proof as the actor's). Every session on the wallet's path opened
+    // before that is refused, the passkey's own too; a new one works; the backup is on its own path again.
+    let unlink = r.proof(&passkey, &r.change("unlink", &root, &backup, 3)).await?;
+    let outcome = r.call("unlink_identity", json!({"scope_id": r.scope, "jwt": unlink, "member_key": hex(&backup), "epoch": 3, "salt": SALT})).await?;
+    report_gas("unlink_identity, the root an ES256 passkey", &outcome, GAS);
+    outcome.into_result()?;
+    refused(r.derive(&mut backup_session).await, SESSION_CUT);
+    refused(r.derive(&mut before_unlink).await, SESSION_CUT);
+    let (mut after_unlink, outcome) = r.passkey_login(&passkey, &w.aud, false, 3_600_000).await?;
+    assert_eq!(outcome.into_result()?.json::<CkdResponse>()?, expected);
+    assert_eq!(r.derive(&mut after_unlink).await?.into_result()?.json::<CkdResponse>()?, expected);
+    let (_, outcome) = r.google_login(backup_sub).await?;
+    assert_eq!(outcome.into_result()?.json::<CkdResponse>()?, r.expected_ckd(&format!("{}#{PROVIDER}#{backup_sub}#0", r.scope)).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_v5_to_v6_to_v7_upgrades_keep_every_byte_session_and_path_and_then_a_passkey_can_be_removed() -> Result<()> {
+    let (v5, v6, v7) = (v5_wasm()?, v6_wasm()?, deploy_wasm()?);
+    println!("CODE v6 (V6_COMMIT) {} ({} B); v7 today's build {} ({} B), +{} B", code_hash(&v6), v6.len(), code_hash(&v7), v7.len(), v7.len() as i64 - v6.len() as i64);
+    println!("SIZE hana-signer wasm v7 (as deployed, --no-abi): {} B = {:.1} KB, {:.1}% of the 4 MiB limit", v7.len(), v7.len() as f64 / 1024.0, 100.0 * v7.len() as f64 / MAX_CONTRACT_BYTES as f64);
+    assert!(v7.len() <= SIZE_BUDGET_BYTES);
+    let w = V5World::setup(&v5).await?;
+    let id = w.id();
+    // A wallet opened by v5 code.
+    let (mut oldest, old_ckd) = w.login(USER_SUB, 23 * 3_600_000, 5).await?;
+
+    // ---- v5 → v6, by the code of V6_COMMIT; then passkeys are switched on and used, on v6 code ----
+    let outcome = w.upgrade(&v6).await?;
+    let events = hana_events(&outcome);
+    outcome.into_result()?;
+    assert_eq!(events_named(&events, "state_migrated"), vec![json!({"from_version": 5, "to_version": 6})]);
+    w.admin.call(id, "set_passkey_origins").args_json(json!({"pairs": [[RP, ORIGIN]], "expected": []})).gas(GAS).transact().await?.into_result()?;
+    let due = w.signer.view("get_passkey_config").await?.json::<Value>()?["pending_origins"][0]["effective_at_ms"].as_u64().context("waiting")?;
+    advance_to(&w.worker, due).await?;
+    let aud = passkey_aud(&w.scope);
+    let add = json!({"AddClient": {"provider": PASSKEY, "aud": aud}});
+    let change: u64 = w.admin.call(id, "propose_change").args_json(json!({"scope_id": w.scope, "auth": "Near", "change": add, "client_proof": null})).deposit(NearToken::from_millinear(100)).gas(GAS).transact().await?.into_result()?.json()?;
+    w.admin.call(id, "set_exit_clients").args_json(json!({"clients": [[PASSKEY, HOME]]})).gas(GAS).transact().await?.into_result()?;
+    let exit_due = w.signer.view("get_config").await?.json::<Value>()?["pending_exit_clients"][0]["effective_at_ms"].as_u64().context("a waiting exit client")?;
+    advance_to(&w.worker, exit_due).await?;
+    w.outsider.call(id, "execute_change").args_json(json!({"scope_id": w.scope, "change_id": change})).gas(GAS).transact().await?.into_result()?;
+    let r = Removal { worker: &w.worker, signer: &w.signer, mpc: &w.mpc, relayer: &w.relayer, owner: &w.admin, issuer: &w.issuer, scope: w.scope.clone() };
+    let passkey = TestPasskey::es256();
+    let (root, path) = (r.root_ik(&passkey), r.path(&passkey));
+    let expected = r.expected_ckd(&path).await?;
+    let (mut passkey_session, outcome) = r.passkey_login(&passkey, &aud, true, 3_600_000).await?;
+    assert_eq!(outcome.into_result()?.json::<CkdResponse>()?, expected);
+    // The v6 code has no removal: the methods are not there, and a passkey proof is refused by every link method.
+    let text = expect_failure(r.removal("retire_root", &r.by_passkey(&passkey, "retire-root", 0).await?, 0).await, "");
+    assert!(text.contains("MethodNotFound"), "{text}");
+    let backup_sub = "backup-sub-3";
+    let backup = identity_key(&r.scope, PROVIDER, backup_sub);
+    let account = r.proof(&passkey, &link_account_preimage(id.as_str(), &r.scope, &root, &backup, 0, &SALT)).await?;
+    let new_jwt = r.token(backup_sub, &link_new_preimage(id.as_str(), &r.scope, &root, PROVIDER, 0, &SALT)).await?;
+    refused(r.call("link_identity", json!({"scope_id": r.scope, "account_jwt": account, "new_jwt": new_jwt, "epoch": 0, "salt": SALT})).await, "A passkey proof is not accepted here");
+
+    // ---- v6 → v7 ----
+    w.propose(&v7).await?;
+    let sessions = [&oldest, &passkey_session];
+    let subs = [USER_SUB, backup_sub];
+    let mut before = views(&w.signer, &w.scope, &sessions, &subs).await?;
+    let passkey_views = |signer: &Contract| {
+        let (signer, scope, sub, cred) = (signer.clone(), w.scope.clone(), passkey.sub(), passkey.cred_hex());
+        async move {
+            Ok::<Value, anyhow::Error>(json!({
+                "passkey_config": signer.view("get_passkey_config").await?.json::<Value>()?,
+                "record": signer.view("get_passkey").args_json(json!({"cred": cred, "key_id": sub})).await?.json::<Value>()?,
+                "identity": signer.view("get_identity").args_json(json!({"scope_id": scope, "provider": PASSKEY, "sub": sub})).await?.json::<Value>()?,
+            }))
+        }
+    };
+    let passkey_before = passkey_views(&w.signer).await?;
+    let state_before = w.worker.view_state(id).await?;
+    let outcome = w.execute(&v7).await?;
+    report_gas(&format!("execute_upgrade v6 → v7 ({} KB wasm, deploy + migrate)", v7.len() / 1024), &outcome, Gas::from_tgas(300));
+    let events = hana_events(&outcome);
+    outcome.into_result()?;
+    assert_eq!(events_named(&events, "state_migrated"), vec![json!({"from_version": 6, "to_version": 7})]);
+    assert_eq!(account_code_hash(&w.worker, id).await?, code_hash(&v7));
+    // Every storage entry but the root struct, byte for byte; the root struct gains the v7 fields (19 bytes) and its
+    // version, and loses the executed proposal (48 bytes).
+    let state_after = w.worker.view_state(id).await?;
+    assert_eq!(state_after.len(), state_before.len(), "no storage entry added or removed");
+    for (k, v) in &state_before {
+        if k.as_slice() != b"STATE" {
+            assert_eq!(state_after.get(k), Some(v), "entry {}", hex(k));
+        }
+    }
+    let (root_before, root_after) = (&state_before[b"STATE".as_slice()], &state_after[b"STATE".as_slice()]);
+    assert_eq!(root_after.len(), root_before.len() - 48 + 19);
+    assert_eq!(&root_after[root_after.len() - 19..], &V7_ROOT_TAIL);
+    println!("STORAGE root STATE v6 {} B (with the proposal) → v7 {} B", root_before.len(), root_after.len());
+    // Every view equal but state_version, the used-up proposal and the fields v7 added (no removal, 7 days).
+    let mut after = views(&w.signer, &w.scope, &sessions, &subs).await?;
+    assert_eq!(after["governance"]["state_version"], json!(7));
+    after["governance"]["state_version"] = json!(6);
+    take_v7_view_fields(&mut after);
+    before["governance"]["pending_upgrade"] = Value::Null;
+    assert_eq!(after, before);
+    let mut passkey_after = passkey_views(&w.signer).await?;
+    take_v7_view_fields(&mut passkey_after);
+    assert_eq!(passkey_after, passkey_before);
+
+    // ---- the sessions opened before both upgrades and between them derive on their paths ----
+    assert_eq!(r.derive(&mut oldest).await?.into_result()?.json::<CkdResponse>()?, old_ckd);
+    assert_eq!(r.derive(&mut passkey_session).await?.into_result()?.json::<CkdResponse>()?, expected);
+    let (_, again) = w.login(USER_SUB, 600_000, 3).await?;
+    assert_eq!(again, old_ckd);
+
+    // ---- on the upgraded deployment: a backup, a removal, and the wallet stays where it was ----
+    r.short_removal_wait().await?;
+    let active_at = r.add_backup(&passkey, backup_sub, 0).await?;
+    advance_to(&w.worker, active_at).await?;
+    let outcome = r.removal("retire_root", &r.by_passkey(&passkey, "retire-root", 1).await?, 1).await?;
+    let due: u64 = outcome.into_result()?.json()?;
+    advance_to(&w.worker, due).await?;
+    refused(r.passkey_login(&passkey, &aud, false, 3_600_000).await.map(|(_, o)| o), REMOVED);
+    refused(r.derive(&mut passkey_session).await, SESSION_CUT);
+    let (_, outcome) = r.google_login(backup_sub).await?;
+    assert_eq!(outcome.into_result()?.json::<CkdResponse>()?, expected, "the backup opens the passkey's wallet: the same path, the same key");
+    // The Google wallet opened by v5 code is where it was, and its old session still derives: no removal touched it.
+    assert_eq!(r.derive(&mut oldest).await?.into_result()?.json::<CkdResponse>()?, old_ckd);
+
+    // ---- the v6 code can't come back: its migrate reads the v6 layout, which the v7 state isn't ----
+    expect_failure(w.upgrade(&v6).await, "Unexpected state version");
+    assert_eq!(account_code_hash(&w.worker, id).await?, code_hash(&v7));
+    assert_eq!(w.signer.view("get_governance").await?.json::<Value>()?["state_version"], json!(7));
     Ok(())
 }

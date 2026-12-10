@@ -522,10 +522,12 @@ sandbox-dev's are taken by hand, `docs/operations.md` "Instant sign-in: timing t
 the early display never comes.
 
 `tests/quiet-signin-card.spec.ts` (quiet sign-in piece 3, D1009; Chromium, never retried) runs Journear's card (the
-vault frame's button, 320 × 72 px) after the sign-in window closed. The packages are still 0.6.0, so a newer SDK is a
-page that names another version in its hello (`nameSdk`: an init script that rewrites `hana:hello`'s `sdk` on its way
-to the vault frame), as a page lying about its version would. It checks: the stack's own SDK and pages naming 0.0.0,
-0.3.1 and 0.5.3 get the one line "Loading your wallet…", then hidden; a page naming 0.7.0 gets nothing in a normal
+vault frame's button, 320 × 72 px) after the sign-in window closed. The quiet page is the stack's own SDK once the packages
+are 0.7.0 (`QUIET_PAGE` in `tests/instant-signin-steps.ts`; before the release commit, a page naming 0.7.0). An older
+SDK is a page that names another version in its hello (`nameSdk`: an init script that rewrites `hana:hello`'s `sdk` on its way
+to the vault frame), as a page lying about its version would; the instant sign-in specs, which check the one-line
+card, open every page that way (`openOldSdk`, 0.6.0). It checks: pages naming 0.6.0, 0.0.0,
+0.3.1 and 0.5.3 get the one line "Loading your wallet…", then hidden; the quiet page gets nothing in a normal
 sign-in (no drawing, no `launcher` event, the marks `hana-early:window-left` then `:wallet-ready`), "Almost ready…"
 when it asks again, "Taking a bit longer…" not before 12 s after the window left, "Sign-in didn’t finish." with "Try
 again" (the tap opens a fresh sign-in window) and, with a wrong record planted (`/__e2e/fingerprint-forge`), "Sign-in

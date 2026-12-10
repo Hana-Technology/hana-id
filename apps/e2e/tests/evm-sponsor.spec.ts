@@ -9,6 +9,10 @@
 // through (`busy`), EIP-5792 through viem's own sendCalls, and the generic typed-data path still refusing the
 // delegate's domain (D833).
 //
+// And a gas-free action pressed while the wallet is still loading (quiet sign-in, D1009): its window opens in the click
+// and says "Almost ready…"; when the wallet is ready the action goes on at once, which is the moment the session's
+// share is still being stored (D79): the vault waits for the share, so the API never refuses it as "session ended".
+//
 // With HANA_SHOTS_DIR=<dir> (Chromium only) it saves the windows for the Tech Lead: sponsored-first-time(-details),
 // sponsored-later, sponsored-token-first-time, sponsored-token-later, sponsored-unknown-call and
 // sponsored-approve-warning.
@@ -16,7 +20,8 @@ import { type Page } from '@playwright/test';
 import { parseFunctionSignature, shortId } from '@hana-id/core/decode';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { API_URL, EVM_CHAIN_ID } from '../src/stack.ts';
-import { approve, clickAction, expect, fontsLoaded, login, newApp, okValue, openPartner, reject, settled, test } from './fixtures.ts';
+import { LOGIN_ENDPOINT, approve, clickAction, closeOf, expect, fontsLoaded, login, newApp, okValue, openPartner, peek, reject, settled, test } from './fixtures.ts';
+import { delay, googleStart, newSub, stages } from './instant-signin-steps.ts';
 import { expectPlainWindow } from './plain-checks.ts';
 import { expectEvenDividers } from './divider-checks.ts';
 
@@ -210,6 +215,53 @@ test.describe('never retried (D985)', () => {
       await sponsorControl({ appId, hold: false });
     }
     expect(await okValue(page, 'one')).toMatchObject({ status: 'executed' });
+  });
+});
+
+test.describe('a gas-free action pressed while the wallet loads; never retried (D985)', () => {
+  // An ordering guard (the action, the sign-in and the share's store overlap): a pass on a second try has lost it once.
+  test.describe.configure({ retries: 0 });
+  test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium: one browser is enough for the stack’s wiring');
+
+  test('the window opens in the click and says “Almost ready…”; with the wallet it shows the check-in, and it runs although the share is stored only later', async ({ page, google }) => {
+    test.setTimeout(90_000);
+    const sub = newSub();
+    google.accounts = [{ sub, label: 'SW', email: `e2e-sw-${sub.slice(0, 8)}@mail-e2e.example.com`, emailVerified: true }];
+    const app = await newApp({ scopeId: `sp${Math.random().toString(36).slice(2, 12)}`, loginMethods: 'google,email' });
+    await openPartner(page, app);
+    // The wallet takes 5 s to load, and the share another 2 s to store after it: fixed times, as a slow network.
+    const SHARES = new RegExp(`^${API_URL.replace(/[.]/gu, '\\.')}/v1/vault/shares$`, 'u');
+    const undelay = await delay(page, LOGIN_ENDPOINT, 5_000);
+    const unslow = await delay(page, SHARES, 2_000);
+    const prepares: number[] = [];
+    page.on('response', (r) => {
+      if (new URL(r.url()).pathname === '/v1/evm/sponsor/prepare') prepares.push(r.status());
+    });
+    const signin = await googleStart(page, 'login');
+    await closeOf(signin);
+    expect(await stages(page)).toContain('chain');
+    expect((await peek(page, 'login'))?.state).toBe('pending');
+
+    // The click, while the wallet is loading.
+    const windowP = page.waitForEvent('popup');
+    await clickAction(page, 'gas', 'sendSponsored', [CHECK_IN_CALL]);
+    const win = await windowP;
+    await expect(win.getByRole('heading', { name: 'Almost ready…' })).toBeVisible();
+    await expect(win.getByRole('button')).toHaveCount(0);
+    expect((await peek(page, 'gas'))?.state).toBe('pending');
+    expect(prepares).toEqual([]);
+
+    // The wallet arrives: the same window shows the check-in, and it runs.
+    await okValue(page, 'login');
+    await expect(win.locator('h2.summary-headline')).toHaveText('Check in', { timeout: 15_000 });
+    expect(win.isClosed()).toBe(false);
+    await approve(win);
+    expect(await okValue(page, 'gas')).toMatchObject({ status: 'executed' });
+    await undelay();
+    await unslow();
+    // One prepare, answered 200: never "session ended" for a session that had only just begun.
+    expect(prepares).toEqual([200]);
+    expect((await sponsorLog(app.appId)).executed).toBe(1);
   });
 });
 

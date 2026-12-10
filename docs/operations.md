@@ -3318,7 +3318,7 @@ for both.
 With staff's switch off there is no `hana-match:` mark at all.
 
 **Why a sign-in waited: measured after the second deploy of 2026-12-10** (`dc30cb6a32b9`; a returning Google user,
-two sign-ins, Chrome 158 on macOS, ms). Total 15,500 / 13,400. `verify` 2,423 / 1,032, of which `matchRtt` 1,931 / 582.
+two sign-ins, Chrome 158 on macOS, ms). Total 15,514 / 13,403. `verify` 2,423 / 1,032, of which `matchRtt` 1,931 / 582.
 `loginServerWait` (NEAR and the MPC) 5,582 / 5,985. `loading` (the window closed to the wallet ready) 6,217 / 6,072.
 Both sign-ins marked `hana-match:why-pin-other-root`: this browser last opened a linked wallet, so D995's skip did
 not apply, and `why-slow` is ruled out. What to do for linked accounts is not decided. The numbers before it, on

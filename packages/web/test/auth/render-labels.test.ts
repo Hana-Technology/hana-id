@@ -356,7 +356,7 @@ describe('a described request that doesn’t meet its description: one line in J
       expect(el.querySelector('.partner-mismatch'), what).not.toBeNull();
     }
     const changed = render(collect(), [STAMPS_DOC], { ...NEAR_CTX, labelFacts: { near: { account: STAMPS, codeHash: (parsed(GUESTBOOK_DOC_JSON).context as { codeHash: string }).codeHash } } }, 'Stamp Trail');
-    expect(text(changed.querySelector('.risk-box.warning-box p.risk-lead'))).toMatch(/^This acts as you/u);
+    expect(text(changed.querySelector('.risk-box.warning-box p.risk-lead'))).toMatch(/^This is done in your name/u);
     expect(text(changed.querySelector('li.partner-mismatch'))).toBe('Doesn’t match how Stamp Trail describes this kind of request');
   });
 });
@@ -550,7 +550,7 @@ describe('D900: NEAR and Soroban labels in the real window, with their code tied
     const amber = kids.findIndex((c) => c.matches('.risk-box.warning-box'));
     const box = kids.findIndex((c) => c.matches('div.partner-label'));
     expect(amber).toBeGreaterThanOrEqual(0);
-    expect(text(kids[amber])).toMatch(/^This acts as you/u);
+    expect(text(kids[amber])).toMatch(/^This is done in your name/u);
     expect(box).toBeGreaterThan(amber);
     expect(kids[box + 1]!.matches('details.request-details')).toBe(true);
     expect(text(el.querySelector('p.partner-says'))).toBe('Stamp Trail says: collect the stamp Fare paid');

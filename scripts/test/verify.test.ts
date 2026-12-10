@@ -334,13 +334,13 @@ describe('the plan', () => {
 
   it('--quick: lockfile, gitleaks, typecheck, unit tests and docs checks, never the Rust, pack or browser jobs', () => {
     const p = plan('quick', ['packages/web/src/index.ts', 'contracts/hana-signer/src/lib.rs']);
-    expect(ran(p)).toEqual(['install', 'secrets', 'typecheck', 'unit-api', 'unit', 'docs']);
+    expect(ran(p)).toEqual(['install', 'secrets', 'conflicts', 'typecheck', 'unit-api', 'unit', 'docs']);
     for (const id of ['contract', 'sandbox-build', 'evm', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest', 'anvil', 'anvil-preview', 'pack', 'e2e']) expect(step(p, id).skip, id).toBe('not in --quick');
   });
 
   it('default: what CI runs on a PR, by CI’s rules (scripts/ci-changes.mjs)', () => {
     const web = plan('default', ['packages/web/src/index.ts']);
-    expect(ran(web)).toEqual(['install', 'secrets', 'typecheck', 'unit-api', 'unit', 'docs', 'pack', 'e2e']);
+    expect(ran(web)).toEqual(['install', 'secrets', 'conflicts', 'typecheck', 'unit-api', 'unit', 'docs', 'pack', 'e2e']);
     expect(step(web, 'e2e').run.map(line)).toEqual(['pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium --retries=1 --reporter=list,json,../../scripts/playwright-tests.mjs']);
     // On the run's own base (HANA_E2E_PORT_BASE, else the checkout's), one stack.
     // Never a stack it didn't start (HANA_E2E_NO_REUSE: playwright.config.ts then doesn't reuse a listening server).
@@ -349,7 +349,7 @@ describe('the plan', () => {
     expect(step(web, 'contract').skip).toBe('no Rust change');
 
     const rust = plan('default', ['contracts/hana-signer/src/lib.rs']);
-    expect(ran(rust)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'sandbox-build', 'unit-api', 'unit', 'docs', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest']);
+    expect(ran(rust)).toEqual(['install', 'secrets', 'conflicts', 'typecheck', 'contract', 'sandbox-build', 'unit-api', 'unit', 'docs', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest']);
     expect(step(rust, 'pack').skip).toBe('no web change');
 
     // The demo guestbook is a contract too (D744): its change runs the contract and sandbox lanes.
@@ -363,7 +363,7 @@ describe('the plan', () => {
     expect(ran(both)).toContain('e2e');
 
     const docs = plan('default', ['docs/operations.md']);
-    expect(ran(docs)).toEqual(['install', 'secrets', 'typecheck', 'unit', 'docs']);
+    expect(ran(docs)).toEqual(['install', 'secrets', 'conflicts', 'typecheck', 'unit', 'docs']);
     // A doc the API's suite doesn't read: no lane of its own.
     expect(step(docs, 'unit').title).not.toContain('but');
     expect(step(docs, 'evm').skip).toBe('no EVM delegate change');
@@ -372,7 +372,7 @@ describe('the plan', () => {
   it('the EVM delegate (D841): its change runs forge and the artifacts check, not the Rust lanes', () => {
     const evm = plan('default', ['contracts/evm-delegate/src/HanaDelegateExecutor.sol']);
     // The anvil lane deploys the delegate's artifacts, so it runs too (D868).
-    expect(ran(evm)).toEqual(['install', 'secrets', 'typecheck', 'evm', 'unit-api', 'unit', 'docs', 'anvil']);
+    expect(ran(evm)).toEqual(['install', 'secrets', 'conflicts', 'typecheck', 'evm', 'unit-api', 'unit', 'docs', 'anvil']);
     expect(step(evm, 'contract').skip).toBe('no Rust change');
     expect(step(evm, 'evm').run.map((c) => [c.cwd, line(c)])).toEqual([
       ['contracts/evm-delegate', 'forge fmt --check'],
@@ -429,7 +429,7 @@ describe('the plan', () => {
 
   it('--full: every package and job whatever changed, Playwright on all three browsers', () => {
     const p = plan('full', ['docs/operations.md']);
-    expect(ran(p)).toEqual(['install', 'secrets', 'typecheck', 'contract', 'reviewed-near', 'passkey-diff', 'sandbox-build', 'evm', 'audit', 'unit-api', 'unit', 'docs', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest', 'anvil', 'anvil-preview', 'pack', 'e2e', 'e2e-firefox', 'e2e-webkit']);
+    expect(ran(p)).toEqual(['install', 'secrets', 'conflicts', 'typecheck', 'contract', 'reviewed-near', 'passkey-diff', 'sandbox-build', 'evm', 'audit', 'unit-api', 'unit', 'docs', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest', 'anvil', 'anvil-preview', 'pack', 'e2e', 'e2e-firefox', 'e2e-webkit']);
     expect(p.selection.all).toBe(true);
     // D885: the reviewed NEAR rebuild, in the contract lane after its builds, only in --full.
     expect(step(p, 'reviewed-near').run.map(line)).toEqual(['pnpm --filter @hana-id/scripts run reviewed-near-rebuild']);
@@ -469,11 +469,11 @@ describe('the plan', () => {
   it('cheapest first: lockfile; gitleaks + typecheck + the builds; unit + docs; sandbox lanes beside pack; then a stack per browser (D423, D942)', () => {
     const p = plan('full', null);
     expect(Object.fromEntries(p.steps.map((s) => [s.id, s.phase]))).toEqual({
-      install: 0, secrets: 1, typecheck: 1, contract: 1, 'reviewed-near': 1, 'passkey-diff': 1, 'sandbox-build': 1, evm: 1, audit: 1, 'unit-api': 2, unit: 2, docs: 2,
+      install: 0, secrets: 1, conflicts: 1, typecheck: 1, contract: 1, 'reviewed-near': 1, 'passkey-diff': 1, 'sandbox-build': 1, evm: 1, audit: 1, 'unit-api': 2, unit: 2, docs: 2,
       'sandbox-e2e': 3, 'sandbox-governance': 3, sandbox: 3, 'sandbox-rest': 3, anvil: 3, 'anvil-preview': 3, pack: 3, e2e: 3, 'e2e-firefox': 3, 'e2e-webkit': 3,
     });
     const laneIds = (ph: number) => V.lanes(p.steps, ph).map(([lane, steps]) => [lane, steps.map((s) => s.id)]);
-    expect(laneIds(1)).toEqual([['secrets', ['secrets']], ['typecheck', ['typecheck']], ['contract', ['contract', 'reviewed-near', 'passkey-diff']], ['sandbox-build', ['sandbox-build']], ['evm', ['evm']], ['audit', ['audit']]]);
+    expect(laneIds(1)).toEqual([['secrets', ['secrets']], ['conflicts', ['conflicts']], ['typecheck', ['typecheck']], ['contract', ['contract', 'reviewed-near', 'passkey-diff']], ['sandbox-build', ['sandbox-build']], ['evm', ['evm']], ['audit', ['audit']]]);
     // The sandbox suite's lanes, the anvil lane, the pack check and a stack per browser, side by side; each browser
     // after the pack check (it rewrites @hana-id/web's generated envs and dist/ while a stack's build bundles them).
     expect(laneIds(3)).toEqual([
@@ -590,11 +590,18 @@ describe('the plan', () => {
     expect([...named, V.UNIT_LEAD].sort()).toEqual(some.selection.names.filter((n) => !V.DOCS_PACKAGES.includes(n)).sort());
   });
 
+  it('the conflict-marker check runs in every tier, on its own, never retried (2026-12-10)', () => {
+    for (const mode of ['quick', 'default', 'full'] as const) {
+      const c = step(plan(mode, mode === 'full' ? null : []), 'conflicts');
+      expect([c.skip, c.phase, c.lane, c.run.map((r) => [line(r), r.retry ?? null])]).toEqual([null, 1, 'conflicts', [['node scripts/conflict-markers.mjs', null]]]);
+    }
+  });
+
   it('nothing changed: typecheck and unit tests skip; gitleaks and the docs checks still run', () => {
     const p = plan('default', []);
     expect(step(p, 'typecheck').skip).toBe('no package affected');
     expect(step(p, 'unit').skip).toBe('no package affected');
-    expect(ran(p)).toEqual(['install', 'secrets', 'docs']);
+    expect(ran(p)).toEqual(['install', 'secrets', 'conflicts', 'docs']);
   });
 
   it('gitleaks scans the history, and the uncommitted changes when the tree is dirty, then self-tests its rules', () => {
@@ -1247,6 +1254,7 @@ describe('one retry for a failing test (D985)', () => {
     expect(Object.fromEntries(full.steps.map((s) => [s.id, s.run.map((c) => c.retry ?? null)]))).toEqual({
       install: [null],
       secrets: [null, null],
+      conflicts: [null],
       typecheck: [null],
       contract: [null, null, null, null, null, null],
       'reviewed-near': [null],

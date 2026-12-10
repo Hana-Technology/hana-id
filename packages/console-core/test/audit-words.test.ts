@@ -1,6 +1,6 @@
 // Audit rows in words (audit-words.ts), shared by the console's Audit page (D703) and the feed digests (D704).
 import { describe, expect, it } from 'vitest';
-import { ACTION_TITLES, APP_CHANGE_KINDS, DETAIL_DEPTH, SECURITY_EVENT_KINDS, SECURITY_EVENT_TITLES, actionLabel, detailFields, detailValue, keyLabel, securityEventLabel } from '../src/index.ts';
+import { ACTION_TITLES, APP_CHANGE_KINDS, DETAIL_DEPTH, SECURITY_EVENT_KINDS, SECURITY_EVENT_TITLES, actionLabel, detailFields, detailValue, entryDetail, entryLabel, keyLabel, passkeyStopWords, securityEventLabel } from '../src/index.ts';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -8,6 +8,32 @@ describe('codes in words', () => {
   it('every app-change kind the API writes has a title (a new kind without one fails here)', () => {
     for (const k of APP_CHANGE_KINDS) expect(Object.hasOwn(ACTION_TITLES, k), k).toBe(true);
     expect(new Set(APP_CHANGE_KINDS).size).toBe(APP_CHANGE_KINDS.length);
+  });
+
+  // D1005, wording A as the Tech Lead chose it on 2026-12-10: these are the words a partner reads, to the letter.
+  it('a staff passkey stop and its clearing read as the chosen sentences, the reason as staff typed it', () => {
+    expect(passkeyStopWords('passkey.stop_set', 'the contract refused proofs')).toBe('Journear paused passkey sign-in for this app. Other ways to sign in still work. Reason: the contract refused proofs');
+    expect(passkeyStopWords('passkey.stop_cleared', 'the cause is fixed')).toBe('Journear turned passkey sign-in back on for this app. Reason: the cause is fixed');
+    expect((APP_CHANGE_KINDS as readonly string[]).includes('passkey.stop_set') && (APP_CHANGE_KINDS as readonly string[]).includes('passkey.stop_cleared')).toBe(true);
+    // The row's label is the whole sentence; the reason is never quoted or cut by the label, whatever it holds.
+    const odd = 'a, b: c · d; "e" <b>';
+    expect(entryLabel('passkey.stop_set', { reason: odd })).toBe(`Journear paused passkey sign-in for this app. Other ways to sign in still work. Reason: ${odd}`);
+    expect(entryLabel('passkey.stop_cleared', { reason: odd })).toBe(`Journear turned passkey sign-in back on for this app. Reason: ${odd}`);
+    // A row without a usable reason keeps its short title and invents no reason.
+    for (const detail of [undefined, {}, { reason: '' }, { reason: 5 }]) {
+      expect(entryLabel('passkey.stop_set', detail)).toBe('Passkey sign-in paused by Journear');
+      expect(entryLabel('passkey.stop_cleared', detail)).toBe('Passkey sign-in turned back on by Journear');
+    }
+    expect(actionLabel('passkey.stop_set')).toBe('Passkey sign-in paused by Journear');
+    // The details beside the sentence do not repeat the reason; anything else in them stays, and so does every
+    // other kind's reason, and a stop row whose reason the label could not use.
+    expect(entryDetail('passkey.stop_set', { reason: odd })).toEqual({});
+    expect(entryDetail('passkey.stop_cleared', { reason: 'x', note: 1 })).toEqual({ note: 1 });
+    expect(entryDetail('passkey.stop_set', { reason: 5 })).toEqual({ reason: 5 });
+    expect(entryDetail('change.cancelled', { reason: 'x' })).toEqual({ reason: 'x' });
+    expect(entryDetail('app.created', undefined)).toEqual({});
+    // The reason of another kind's row is not made into a sentence.
+    expect(entryLabel('change.cancelled', { reason: 'x' })).toBe(actionLabel('change.cancelled'));
   });
 
   it('titles say what happened; an unknown code reads as its words; nothing is hidden', () => {

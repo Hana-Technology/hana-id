@@ -233,7 +233,10 @@ describe('POST /v1/login with a passkey proof: the session’s own times and wha
 });
 
 describe('POST /v1/login with a passkey proof: what is refused before a relay', () => {
-  const refusedCases: [string, Parameters<typeof passkeyLoginBody>[2], number, string, string | undefined][] = [
+  type Options = Parameters<typeof passkeyLoginBody>[2];
+  // An expiry is made from the clock when the request is made (`(now) => …`), never when the file is collected: a
+  // margin of 30 s or 60 s can pass between the two on a busy machine.
+  const refusedCases: [string, Options | ((now: number) => Options), number, string, string | undefined][] = [
     ['a signature that does not verify', { breakSignature: true }, 401, 'invalid_passkey_proof', 'signature_invalid'],
     ['“user verified” not set', { flags: 0x01 }, 400, 'invalid_passkey_proof', 'user_not_verified'],
     ['“user present” not set', { flags: 0x04 }, 400, 'invalid_passkey_proof', 'user_not_present'],
@@ -242,10 +245,10 @@ describe('POST /v1/login with a passkey proof: what is refused before a relay', 
     ['a web address that is not on the list', { origin: 'https://x.auth.test' }, 400, 'invalid_passkey_proof', 'client_data_origin'],
     ['a creation statement', { type: 'webauthn.create' }, 400, 'invalid_passkey_proof', 'client_data_type'],
     ['a prompt inside a frame', { crossOrigin: true }, 400, 'invalid_passkey_proof', 'client_data_cross_origin'],
-    ['a proof already past its end', { expiresAtMs: Date.now() - 1 }, 401, 'invalid_passkey_proof', 'expired'],
-    ['a proof with less than the relay margin left', { expiresAtMs: Date.now() + PASSKEY_RELAY_MARGIN_MS - 5_000 }, 401, 'invalid_passkey_proof', 'expired'],
-    ['a proof dated more than an hour ahead', { expiresAtMs: Date.now() + PASSKEY_MAX_AHEAD_MS + 60_000 }, 400, 'invalid_passkey_proof', 'expires_too_far'],
-    ['a proof inside the margin before the hour’s edge', { expiresAtMs: Date.now() + PASSKEY_MAX_AHEAD_MS - PASSKEY_RELAY_MARGIN_MS + 30_000 }, 400, 'invalid_passkey_proof', 'expires_too_far'],
+    ['a proof already past its end', (now) => ({ expiresAtMs: now - 1 }), 401, 'invalid_passkey_proof', 'expired'],
+    ['a proof with less than the relay margin left', (now) => ({ expiresAtMs: now + PASSKEY_RELAY_MARGIN_MS - 5_000 }), 401, 'invalid_passkey_proof', 'expired'],
+    ['a proof dated more than an hour ahead', (now) => ({ expiresAtMs: now + PASSKEY_MAX_AHEAD_MS + 60_000 }), 400, 'invalid_passkey_proof', 'expires_too_far'],
+    ['a proof inside the margin before the hour’s edge', (now) => ({ expiresAtMs: now + PASSKEY_MAX_AHEAD_MS - PASSKEY_RELAY_MARGIN_MS + 30_000 }), 400, 'invalid_passkey_proof', 'expires_too_far'],
     ['a proof for another app’s audience', { aud: 'passkey:someoneelse' }, 403, 'scope_mismatch', 'aud_mismatch'],
     ['a proof for Passport Home’s audience', { aud: 'hana-home' }, 403, 'scope_mismatch', 'aud_mismatch'],
     ['a proof whose nonce commits to another scope’s session', { nonceScope: 'otherscope' }, 400, 'nonce_mismatch', 'nonce_mismatch'],
@@ -255,7 +258,7 @@ describe('POST /v1/login with a passkey proof: what is refused before a relay', 
     for (const form of ['registering', 'ordinary'] as const) {
       const passkey = es256Passkey();
       near.passkeyRecords.set(recordKey(passkey), { alg: passkey.alg, key: hex(passkey.key) });
-      const res = await login(app, await passkeyLoginBody(passkey, app.scope, { ...options, form }));
+      const res = await login(app, await passkeyLoginBody(passkey, app.scope, { ...(typeof options === 'function' ? options(Date.now()) : options), form }));
       const out = await json(res);
       expect([res.status, out.code, (out.data as Json | undefined)?.reason], form).toEqual([status, code, reason]);
     }
@@ -701,6 +704,10 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     const other = await setup([known]);
     const target = { id: other.app.id, org_id: null, scope_id: other.app.scope };
     const hourOf = (t: number): number => Math.floor(t / 3_600_000);
+    // Each row a time of its own, later than the one before: the list is read in time order, and two rows written in
+    // the same millisecond (1 or 2 ms apart is usual) would come back in their ids' order, which is random.
+    let last = 0;
+    const at = (): number => (last = Math.max(Date.now(), last + 1));
     const startedIn = hourOf(Date.now());
     const rows: [string, Parameters<typeof recordPasskeyAddressRefusal>[3]][] = [
       ['a', 'address_not_in_force'],
@@ -710,15 +717,15 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
       ['e', 'address_list_disagrees'],
       ['f', 'address_not_in_force'],
     ];
-    for (const [tx, reason] of rows) await recordPasskeyAddressRefusal(env, target, `tx_other_${tx}`, reason, Date.now(), `req_${tx}`);
-    expect(hourOf(Date.now())).toBe(startedIn);
+    for (const [tx, reason] of rows) await recordPasskeyAddressRefusal(env, target, `tx_other_${tx}`, reason, at(), `req_${tx}`);
+    expect(hourOf(last)).toBe(startedIn);
     expect(await notified(other.app.id)).toEqual([false, true, false, false, true, true]);
     const clock = (Date.now as unknown as { getMockImplementation(): () => number }).getMockImplementation();
     vi.spyOn(Date, 'now').mockImplementation(() => clock() + 3_600_000);
     expect(hourOf(Date.now())).toBe(startedIn + 1);
-    await recordPasskeyAddressRefusal(env, target, 'tx_other_g', 'address_not_in_force', Date.now(), 'req_g');
-    await recordPasskeyAddressRefusal(env, target, 'tx_other_h', 'address_not_in_force', Date.now(), 'req_h');
-    await recordPasskeyAddressRefusal(env, target, 'tx_other_i', 'address_list_disagrees', Date.now(), 'req_i');
+    await recordPasskeyAddressRefusal(env, target, 'tx_other_g', 'address_not_in_force', at(), 'req_g');
+    await recordPasskeyAddressRefusal(env, target, 'tx_other_h', 'address_not_in_force', at(), 'req_h');
+    await recordPasskeyAddressRefusal(env, target, 'tx_other_i', 'address_list_disagrees', at(), 'req_i');
     vi.spyOn(Date, 'now').mockImplementation(clock);
     expect(await notified(other.app.id)).toEqual([false, true, false, false, true, true, false, true, false]);
     // The same address, more than three times over: not blocked.

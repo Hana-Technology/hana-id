@@ -20,11 +20,18 @@
 // passkey:stop:set writes a person's stop, in place of an automatic one if there is one (the API never does the
 // reverse: an automatic stop never replaces a person's).
 //
-// NOT here: an `app_changes` row. That ledger is what the partner's console shows as the app's history, and what a
-// partner reads there about a stop is not decided (docs/passkey-spec.md "Before the switch goes on" line 4). Until it
-// is, a stop leaves the same trace as the hand-typed statement did: the row itself and this command's output.
+// A person's act leaves a line in the app's history (D1005 d, decided by the Tech Lead 2026-12-10): `set` and `clear`
+// take a required `--reason` and write one `app_changes` row (`passkey.stop_set` / `passkey.stop_cleared`, detail
+// `{ reason }`, actor the staff CLI's) in the SAME command as the stop's row, the stop's write depending on that row
+// (admin-sql.ts "The commit protocol"), so there is never one without the other. The partner reads the row in the
+// console's Audit page and in the feed digest as `passkeyStopWords` (`@hana-id/console-core`), the reason as typed:
+// the commands say so and print the sentence before `--yes`. An empty reason, one over `STOP_REASON_MAX` characters
+// and one with a line break or a control, bidi or zero-width character are refused (`stopReason`); its words are not judged. Two things leave no row: the API's automatic stop (not a
+// person's act; it raises a security event), and clearing a row that was not in force (an ended automatic stop, or
+// the stop of a deleted app): nothing was switched back on, so the history must not say something was.
+import { type PasskeyStopKind, passkeyStopWords } from '@hana-id/console-core';
 import { findApp } from './admin-apps.ts';
-import { type AppRow, printable } from './admin-sql.ts';
+import { type AppRow, type CliActor, UNSAFE_NAME_RE, committed, ledger, printable, writeCommand } from './admin-sql.ts';
 import { type Args, CliError } from './cli.ts';
 import { sql } from './sql.ts';
 
@@ -35,6 +42,10 @@ export interface PasskeyStopDeps {
   log: (line: string) => void;
   /** Whether `d1` is the deployed database (`--remote`). The local one is a developer's copy: the deployed API never reads it. */
   remote: boolean;
+  /** Who runs the command: the `app_changes` row's actor (the staff CLI's, as for every staff write). */
+  actor: CliActor;
+  /** A new request id for the `app_changes` row. */
+  newRequestId: () => string;
 }
 
 /** A row of `passkey_relay_stops`. */
@@ -47,6 +58,64 @@ export interface StopRow {
 
 export const NO_STOPS_TABLE = "This env's D1 has no passkey_relay_stops table: apply migration 0039 first (pnpm deploy:migrate, docs/operations.md \"Passkey brakes\")";
 export const STOP_NOT_WRITTEN = 'The stop did not come back as written: check with passkey:stop:list';
+export const STOP_SET_CHANGED = 'The app or its stop changed since it was read (another operator stopped it, or the app was deleted): nothing was written. Run passkey:stop:list and the command again.';
+/** The longest reason, in characters: one line of the partner's history. */
+export const STOP_REASON_MAX = 200;
+export const REASON_REQUIRED = '--reason "<why>" is required: the partner reads it in the app\'s history, as typed';
+export const REASON_TOO_LONG = `--reason must be at most ${STOP_REASON_MAX} characters`;
+export const REASON_UNSAFE = '--reason must be one line of plain text: no line breaks, control, format (bidi, zero-width), separator or unassigned characters';
+/** Said when a clear removes a row that was not in force: nothing was switched back on, so the history says nothing. */
+export const NO_HISTORY_LINE = "No line in the app's history: this stop was not in force, so nothing was switched back on.";
+
+/**
+ * `--reason`: what the partner reads, as typed, NFC-normalised and less the spaces around it. Refused when missing,
+ * empty or all spaces, over `STOP_REASON_MAX` characters, or holding a character an app's name may not hold
+ * (`UNSAFE_NAME_RE`: a line break, a control, a bidi or zero-width character), since it is shown in the partner's
+ * console and email. Its words are not judged.
+ */
+export function stopReason(reason: string | undefined): string {
+  const r = reason?.normalize('NFC').trim();
+  if (!r) throw new CliError(REASON_REQUIRED);
+  if (UNSAFE_NAME_RE.test(r)) throw new CliError(REASON_UNSAFE);
+  if ([...r].length > STOP_REASON_MAX) throw new CliError(REASON_TOO_LONG);
+  return r;
+}
+
+/** What the command prints about the history line: the sentence itself, safe to print. */
+const historyLine = (kind: PasskeyStopKind, reason: string, written: boolean): string =>
+  `${written ? "Written to the app's history, where the partner reads it" : "The partner will read this in the app's history"}: "${printable(passkeyStopWords(kind, reason))}"`;
+
+interface StopWrite {
+  now: number;
+  app: Pick<AppRow, 'id' | 'org_id' | 'scope_id'>;
+  reason: string;
+  actor: CliActor;
+  requestId: string;
+}
+
+const historyRow = (w: StopWrite, kind: PasskeyStopKind) => ({ at: w.now, orgId: w.app.org_id, appId: w.app.id, scopeId: w.app.scope_id, kind, detail: { reason: w.reason }, actor: w.actor, requestId: w.requestId });
+
+/**
+ * A person's stop with its history row, one command: the row first, only while the app is not deleted and has no
+ * person's stop; then the stop, only if that row was written.
+ */
+export function setStopWrite(w: StopWrite): string {
+  const holds = `EXISTS (SELECT 1 FROM apps WHERE ${sql`id = ${w.app.id}`} AND deleted_at IS NULL) AND NOT EXISTS (SELECT 1 FROM passkey_relay_stops WHERE ${sql`app_id = ${w.app.id}`} AND expires_at IS NULL)`;
+  const stop = `${sql`INSERT INTO passkey_relay_stops (app_id, stopped_at) SELECT ${w.app.id}, ${w.now}`} WHERE ${committed(w.requestId)} ON CONFLICT (app_id) DO UPDATE SET stopped_at = excluded.stopped_at, mismatches = 0, expires_at = NULL`;
+  return writeCommand({ statements: [ledger(historyRow(w, 'passkey.stop_set'), holds), stop], requestId: w.requestId });
+}
+
+/** The clearing of the stop that was read, with its history row: the row first, only while that very stop is there; then its DELETE, only if the row was written. */
+export function clearStopWrite(w: StopWrite, row: StopRow): string {
+  const same = `${sql`app_id = ${row.app_id} AND stopped_at = ${row.stopped_at}`} AND ${row.expires_at === null ? 'expires_at IS NULL' : sql`expires_at = ${row.expires_at}`}`;
+  return writeCommand({
+    statements: [ledger(historyRow(w, 'passkey.stop_cleared'), `EXISTS (SELECT 1 FROM passkey_relay_stops WHERE ${same})`), `DELETE FROM passkey_relay_stops WHERE ${same} AND ${committed(w.requestId)}`],
+    requestId: w.requestId,
+  });
+}
+
+/** Whether a write's history row is there: the last row the command answers (admin-sql.ts `committedSql`). */
+const wasCommitted = (rows: Record<string, unknown>[]): boolean => Number(rows[rows.length - 1]?.committed ?? 0) === 1;
 export const STOP_CHANGED = 'The stop changed since it was read (the API or another operator wrote one): nothing was cleared. Run passkey:stop:list and the command again.';
 /** What a stop does and when, exactly as the API applies it: said after every write, so staff know what follows. */
 export const STOP_REACH = 'From the next request: every passkey sign-in to this app answers 503 passkey_relays_stopped; its other sign-in methods go on.';
@@ -147,10 +216,11 @@ export function passkeyStopList(where: string, deps: PasskeyStopDeps): StopRow[]
 }
 
 /**
- * passkey:stop:set --app <app> [--yes]: a person's stop on the app's passkey relays, until it is cleared. A dry run
- * without --yes. Returns whether it wrote.
+ * passkey:stop:set --app <app> --reason "<why>" [--yes]: a person's stop on the app's passkey relays, until it is
+ * cleared, and its line in the app's history. A dry run without --yes. Returns whether it wrote.
  */
 export function passkeyStopSet(args: Args, where: string, deps: PasskeyStopDeps): boolean {
+  const reason = stopReason(args.str('reason'));
   assertTable(deps);
   const app = stopApp(deps, args, { deleted: false });
   const now = deps.now();
@@ -163,23 +233,28 @@ export function passkeyStopSet(args: Args, where: string, deps: PasskeyStopDeps)
   const line = `${appLabel(app)} (${where}): passkey sign-in ${before} → stopped by a person, until it is cleared`;
   if (!args.flag('yes')) {
     deps.log(`Dry run: ${line}`);
+    deps.log(historyLine('passkey.stop_set', reason, false));
     deps.log('Run again with --yes to write it.');
     if (!deps.remote) deps.log(LOCAL_ONLY);
     return false;
   }
-  const rows = deps.d1(setStopSql(app.id, now));
-  const written = rows[0] ? stopRow(rows[0]) : null;
-  if (rows.length !== 1 || !written || written.app_id !== app.id || written.expires_at !== null || written.stopped_at !== now || written.mismatches !== 0) throw new Error(STOP_NOT_WRITTEN);
+  if (!wasCommitted(deps.d1(setStopWrite({ now, app, reason, actor: deps.actor, requestId: deps.newRequestId() })))) throw new Error(STOP_SET_CHANGED);
+  const written = readStop(deps, app.id);
+  if (!written || written.app_id !== app.id || written.expires_at !== null || written.stopped_at !== now || written.mismatches !== 0) throw new Error(STOP_NOT_WRITTEN);
   deps.log(`${at(now)} ${line}`);
+  deps.log(historyLine('passkey.stop_set', reason, true));
   deps.log(deps.remote ? `${STOP_REACH} Clear it with passkey:stop:clear once the cause is known.` : LOCAL_ONLY);
   return true;
 }
 
 /**
- * passkey:stop:clear --app <app> [--yes]: deletes the app's stop row, a person's or an automatic one, live or ended.
- * A dry run without --yes. Returns whether it deleted.
+ * passkey:stop:clear --app <app> --reason "<why>" [--yes]: deletes the app's stop row, a person's or an automatic
+ * one, live or ended, and writes its line in the app's history when the stop was in force (clearing a row that was
+ * not, an ended automatic stop or a deleted app's, switches nothing back on and writes no line). A dry run without
+ * --yes. Returns whether it deleted.
  */
 export function passkeyStopClear(args: Args, where: string, deps: PasskeyStopDeps): boolean {
+  const reason = stopReason(args.str('reason'));
   assertTable(deps);
   const app = stopApp(deps, args, { deleted: true });
   const now = deps.now();
@@ -189,14 +264,21 @@ export function passkeyStopClear(args: Args, where: string, deps: PasskeyStopDep
     return false;
   }
   const line = `${appLabel(app)} (${where}): passkey sign-in ${describeStop(current, now)} → not stopped`;
+  // Only a stop the API was refusing on is "turned back on" by its clearing.
+  const inHistory = app.deleted_at === null && stopInForce(current, now);
   if (!args.flag('yes')) {
     deps.log(`Dry run: ${line}`);
+    deps.log(inHistory ? historyLine('passkey.stop_cleared', reason, false) : NO_HISTORY_LINE);
     deps.log('Run again with --yes to clear it.');
     if (!deps.remote) deps.log(LOCAL_ONLY);
     return false;
   }
-  if (deps.d1(clearStopSql(current)).length !== 1) throw new Error(STOP_CHANGED);
+  if (inHistory) {
+    if (!wasCommitted(deps.d1(clearStopWrite({ now, app, reason, actor: deps.actor, requestId: deps.newRequestId() }, current)))) throw new Error(STOP_CHANGED);
+    if (readStop(deps, app.id)) throw new Error(STOP_CHANGED);
+  } else if (deps.d1(clearStopSql(current)).length !== 1) throw new Error(STOP_CHANGED);
   deps.log(`${at(now)} ${line}`);
+  deps.log(inHistory ? historyLine('passkey.stop_cleared', reason, true) : NO_HISTORY_LINE);
   deps.log(deps.remote ? `${CLEAR_REACH} An automatic stop can be written again if the contract goes on refusing proofs the API accepted.` : LOCAL_ONLY);
   return true;
 }

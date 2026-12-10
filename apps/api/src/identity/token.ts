@@ -49,6 +49,7 @@ import { SESSION_RETRY_FOR_MS, SESSION_RETRY_INTERVAL_MS, vaultApp, vaultIpLimit
 import { parentOriginAllowed } from '../vault/origins.ts';
 import { getSettingsRow } from '../vault/settings.ts';
 import { getShareBySessionPk } from '../vault/shares.ts';
+import { SESSION_TOO_LONG_ERROR, sessionTooLong } from '../validate.ts';
 import { type SessionView, getConfig, getSession } from '../views.ts';
 import {
   HOUR_MS,
@@ -164,7 +165,9 @@ export type ChainCheck = { ok: true; session: SessionView } | { ok: false; respo
 
 /**
  * The on-chain session (step 3): live (get_session answers null for a revoked session and for one before
- * `sessions_valid_from_ms`), in the app's scope, not expired. A cached answer that would refuse is re-read fresh, and
+ * `sessions_valid_from_ms`), in the app's scope, not expired, and not ending further ahead than this API accepts
+ * (`sessionTooLong`, validate.ts: 403 `session_too_long`; only a session opened by a direct call to the v6 contract
+ * can). A cached answer that would refuse is re-read fresh, and
  * a missing one is re-read for a while (SESSION_RETRY_FOR_MS, as share creation does): the node that answers may be a
  * block behind the login that created the session, and a wrong "no session" would end the user's session in the vault.
  *
@@ -172,8 +175,9 @@ export type ChainCheck = { ok: true; session: SessionView } | { ok: false; respo
  * then answers 503 `session_not_visible` with `retry-after`, so a lagging node ends nothing and the vault tries again.
  */
 export async function checkChainSession(env: Env, ctx: Ctx, app: App, sessionPk: Uint8Array, now: number, opts: { singleRead?: boolean } = {}): Promise<ChainCheck> {
-  const judge = (s: SessionView | null): 'ok' | 'missing' | 'expired' | 'scope_mismatch' =>
-    !s ? 'missing' : s.expires_at_ms <= now ? 'expired' : s.scope_id !== app.scope_id ? 'scope_mismatch' : 'ok';
+  // 'too_long' after the scope: a session of another scope is told so, whatever its length.
+  const judge = (s: SessionView | null): 'ok' | 'missing' | 'expired' | 'scope_mismatch' | 'too_long' =>
+    !s ? 'missing' : s.expires_at_ms <= now ? 'expired' : s.scope_id !== app.scope_id ? 'scope_mismatch' : sessionTooLong(s.expires_at_ms, now) ? 'too_long' : 'ok';
   let read;
   try {
     read = await getSession(env, [...sessionPk]);
@@ -190,6 +194,7 @@ export async function checkChainSession(env: Env, ctx: Ctx, app: App, sessionPk:
   if (verdict === 'missing' && opts.singleRead) return { ok: false, response: reject(ctx, 503, 'session_not_visible', 'The session is not visible on chain yet, try again', { 'retry-after': '1' }) };
   if (verdict === 'missing' || verdict === 'expired') return { ok: false, response: sessionEnded(ctx, 'no_session') };
   if (verdict === 'scope_mismatch') return { ok: false, response: reject(ctx, 403, 'scope_mismatch', 'The session is for another scope') };
+  if (verdict === 'too_long') return { ok: false, response: reject(ctx, 403, 'session_too_long', SESSION_TOO_LONG_ERROR) };
   return { ok: true, session: read.session! };
 }
 

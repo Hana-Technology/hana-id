@@ -152,7 +152,7 @@ export async function watchCard(page: Page): Promise<void> {
     const shots: string[] = [];
     w.__cardShots = shots;
     const shot = (): string => {
-      const b = document.querySelector('button');
+      const b = document.querySelector<HTMLButtonElement>('button.jp-launcher');
       if (!b || b.style.display === 'none') return 'hidden';
       const state = b.dataset.card;
       if (!state) return `label|${b.textContent ?? ''}`;
@@ -173,7 +173,8 @@ export const cardShots = (page: Page): Promise<CardShot[]> => vaultFrame(page).e
 /** The card's drawings with their lines dropped (state and heading only), consecutive repeats folded. */
 export const cardWords = async (page: Page): Promise<string[]> => (await cardShots(page)).map((s) => s.split('|').slice(0, 2).join('|')).filter((s, i, a) => i === 0 || a[i - 1] !== s);
 /** The vault frame's button, as the eye and a click reach it. */
-export const card = (page: Page) => launcher(page).locator('button');
+/** (D997: the launcher's own button; a line's copy control is another button, `button.jp-card-copy`.) */
+export const card = (page: Page) => launcher(page).locator('button.jp-launcher');
 
 /** The vault's latest mark of each name (its own clock). */
 export async function vaultMarks(page: Page, names: readonly string[]): Promise<Record<string, number | null>> {

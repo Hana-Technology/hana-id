@@ -23,10 +23,13 @@ export interface VaultMaintenance {
 }
 
 /**
- * The contract's longest session (`MAX_SESSION_MS`, sessions.rs): no session outlives its share row by more. It must
- * never be shorter than the API's `MAX_SESSION_MS` (validate.ts; test/session-expiry-margins.test.ts holds that): a
- * row pruned while its session can still be live would let the identity token's mint take a signed-out device's key.
- * With 7-day sessions (decided 2026-12-09) it follows the cap.
+ * How long a dead share's row is kept, counted from the share's creation. It must never be shorter than the longest
+ * session this API ACCEPTS (`MAX_SESSION_MS`, validate.ts; test/session-expiry-margins.test.ts holds that): a row
+ * pruned while its session can still be live would let the session key create a share again (the row is the only
+ * "one share per session key" check) and let the identity token's mint take a signed-out device's key. The contract's
+ * own cap is 7 days from layout v6 (sessions.rs, D999); the API refuses a session with more than `MAX_SESSION_MS` to
+ * run wherever it takes one (`sessionTooLong`), which is what keeps this figure enough. This and that go up together
+ * (D1004).
  */
 export const SHARE_TOMBSTONE_MS = 24 * 60 * 60 * 1000;
 

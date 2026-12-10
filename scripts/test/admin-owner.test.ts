@@ -4,7 +4,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { loadEnv, type Manifest, rsaJwkThumbprint } from '@hana-id/env';
 import { KeyPair } from '@near-js/crypto';
 import { assertCommandPositionals } from '../lib/admin-args.ts';
-import { emailKeyProblem, governanceStatus, governanceStatusCmd, issuerIssCmd, OWNER_DRY_RUN_LINE, ownerCallCmd, ownerProposalsCmd, ownerVoteCmd } from '../lib/admin-owner.ts';
+import { emailKeyProblem, governanceStatus, governanceStatusCmd, isLocalhostPair, issuerIssCmd, OWNER_DRY_RUN_LINE, ownerCallCmd, ownerProposalsCmd, ownerVoteCmd, PASSKEY_LIST_CHANGED, PASSKEY_REMOVAL_LINE, passkeyExpectedList, passkeyOriginsCmd, passkeyPairProblem } from '../lib/admin-owner.ts';
 import { parseCli } from '../lib/cli.ts';
 import { writeCouncilKey } from '../lib/council.ts';
 import { councilPolicy, readPin } from '../lib/sputnik.ts';
@@ -87,6 +87,151 @@ describe('admin owner:call', () => {
     expect(() => assertCommandPositionals('owner:call', [])).toThrow('owner:call takes exactly one <method>');
     expect(() => assertCommandPositionals('owner:vote', ['1', '2'])).toThrow('exactly one <proposal id>');
     expect(() => assertCommandPositionals('owner:proposals', ['x'])).toThrow('Unexpected argument');
+  });
+});
+
+describe('admin passkey:origins (the contract’s passkey addresses, changed without retyping the list)', () => {
+  const pkArgv = (a: string[]) => parseCli(a, { strings: ['gas', 'member', 'approve-with'], multiple: ['add', 'remove'], booleans: ['yes'] });
+  const AUTH: [string, string] = ['auth.example', 'https://auth.example'];
+  const LOGIN: [string, string] = ['auth.example', 'https://login.auth.example'];
+  const WAITING: [string, string] = ['auth.example', 'https://new.auth.example'];
+  const pair = (p: readonly string[]) => `${p[0]} ${p[1]}`;
+  const sets = () => chain.sent.filter((t) => JSON.stringify(t).includes('set_passkey_origins')).length;
+  beforeEach(() => {
+    chain.passkeyConfig = { origins: [AUTH, LOGIN], pending: [[...WAITING, NOW + 30_000]] };
+  });
+
+  it('with no flag it shows the list, in force and waiting, and sends nothing', async () => {
+    await passkeyOriginsCmd(daoOwned, pkArgv([]), deps());
+    expect(out).toEqual([
+      `Passkey addresses on ${base.signer}: `,
+      `  ${pair(AUTH)} (in force)`,
+      `  ${pair(LOGIN)} (in force)`,
+      `  ${pair(WAITING)} (waiting until ${new Date(NOW + 30_000).toISOString()})`,
+    ]);
+    chain.passkeyConfig = { origins: [], pending: [] };
+    out.length = 0;
+    await passkeyOriginsCmd(daoOwned, pkArgv(['--yes']), deps());
+    expect(out).toEqual([`Passkey addresses on ${base.signer}: none`]);
+    expect(sets()).toBe(0);
+  });
+
+  it('an add keeps every pair there is, in force or waiting, with its time; a dry run until --yes', async () => {
+    const add = 'auth.example https://app.auth.example:8443';
+    await passkeyOriginsCmd(daoOwned, pkArgv(['--add', add, '--approve-with', B]), deps());
+    const text = out.join('\n');
+    expect(text).toContain(`  ADD    ${add}: counts only after the governance delay`);
+    for (const kept of [AUTH, LOGIN]) expect(text).toContain(`  keep   ${pair(kept)} (in force)`);
+    expect(text).toContain(`  keep   ${pair(WAITING)} (waiting until`);
+    expect(text).not.toContain('REMOVE');
+    expect(text).toContain(`set_passkey_origins(${JSON.stringify({ pairs: [AUTH, LOGIN, WAITING, ['auth.example', 'https://app.auth.example:8443']], expected: [AUTH, LOGIN, WAITING] })})`);
+    expect(out.at(-1)).toBe(OWNER_DRY_RUN_LINE);
+    expect(sets()).toBe(0);
+    expect(chain.passkeyConfig).toEqual({ origins: [AUTH, LOGIN], pending: [[...WAITING, NOW + 30_000]] });
+
+    await passkeyOriginsCmd(daoOwned, pkArgv(['--add', add, '--approve-with', B, '--yes']), deps());
+    expect(chain.passkeyConfig).toEqual({ origins: [AUTH, LOGIN], pending: [[...WAITING, NOW + 30_000], ['auth.example', 'https://app.auth.example:8443', chain.now + 60_000]] });
+    expect(out.at(-1)).toMatch(/approved and executed; 4 pair\(s\) in the list\./u);
+    // A fifth is refused here, before any proposal.
+    await expect(passkeyOriginsCmd(daoOwned, pkArgv(['--add', 'auth.example https://five.auth.example', '--yes']), deps())).rejects.toThrow('That would be 5 pairs: the contract takes at most 4');
+  });
+
+  it('nothing leaves the list unless a --remove names it exactly; a removal says what it does and that a second person confirms', async () => {
+    await passkeyOriginsCmd(daoOwned, pkArgv(['--remove', pair(LOGIN), '--approve-with', B]), deps());
+    const text = out.join('\n');
+    expect(text).toContain(`  REMOVE ${pair(LOGIN)} (in force): stops at once`);
+    expect(text).toContain(PASSKEY_REMOVAL_LINE);
+    expect(text).toContain(`set_passkey_origins(${JSON.stringify({ pairs: [AUTH, WAITING], expected: [AUTH, LOGIN, WAITING] })})`);
+    expect(sets()).toBe(0);
+    await passkeyOriginsCmd(daoOwned, pkArgv(['--remove', pair(LOGIN), '--remove', pair(WAITING), '--add', 'auth.example https://x.auth.example', '--approve-with', B, '--yes']), deps());
+    expect(chain.passkeyConfig).toEqual({ origins: [AUTH], pending: [['auth.example', 'https://x.auth.example', chain.now + 60_000]] });
+    // Not in the list (a near miss included), named twice, in both flags, already there.
+    for (const [flags, message] of [
+      [['--remove', pair(LOGIN)], /is not in the list: nothing to remove/u],
+      [['--remove', 'auth.example https://auth.example/'], /is not in the list/u],
+      [['--remove', 'AUTH.example https://auth.example'], /is not in the list/u],
+      [['--remove', pair(AUTH), '--remove', pair(AUTH)], /is named twice/u],
+      [['--remove', pair(AUTH), '--add', pair(AUTH)], /is named twice/u],
+      [['--add', pair(AUTH)], /is already in the list \(in force\)/u],
+      [['--add', 'auth.example https://x.auth.example'], /is already in the list \(waiting until/u],
+    ] as const) {
+      await expect(passkeyOriginsCmd(daoOwned, pkArgv([...flags, '--yes']), deps()), flags.join(' ')).rejects.toThrow(message);
+    }
+    expect(chain.passkeyConfig?.origins).toEqual([AUTH]);
+  });
+
+  it('refuses a mistyped pair, and a localhost pair on any network but testnet', async () => {
+    for (const [value, message] of [
+      ['auth.example', /one quoted value, "<rp_id> <origin>"/u],
+      ['auth.example  https://auth.example', /one quoted value/u],
+      ['auth.example https://auth.example extra', /one quoted value/u],
+      ['Auth.example https://auth.example', /is not a passkey domain/u],
+      ['example https://example', /is not a passkey domain/u],
+      ['auth.example http://auth.example', /http is for http:\/\/localhost only/u],
+      ['auth.example https://auth.example/path', /not a web address of the form/u],
+      ['auth.example https://other.example', /is not on the passkey domain auth.example/u],
+      ['auth.example https://evilauth.example', /is not on the passkey domain auth.example/u],
+    ] as const) {
+      await expect(passkeyOriginsCmd(daoOwned, pkArgv(['--add', value]), deps()), value).rejects.toThrow(message);
+    }
+    chain.passkeyConfig = { origins: [], pending: [] };
+    // Testnet takes a localhost pair (a developer's machine); any other network never does.
+    await passkeyOriginsCmd(daoOwned, pkArgv(['--add', 'localhost http://localhost:5173']), deps());
+    expect(out.at(-1)).toBe(OWNER_DRY_RUN_LINE);
+    const mainnet = { ...daoOwned, network: 'mainnet' } as unknown as Manifest;
+    for (const local of ['localhost http://localhost:5173', 'localhost https://localhost', 'localhost http://localhost']) {
+      await expect(passkeyOriginsCmd(mainnet, pkArgv(['--add', local, '--yes']), deps()), local).rejects.toThrow(/is a localhost pair: never on mainnet/u);
+    }
+    expect(isLocalhostPair({ rpId: 'auth.example', origin: 'https://auth.example' })).toBe(false);
+    expect(isLocalhostPair({ rpId: 'auth.example', origin: 'https://localhost.auth.example' })).toBe(false);
+    expect(passkeyPairProblem({ rpId: 'auth.example', origin: 'https://a.b.auth.example:8443' })).toBeNull();
+    expect(sets()).toBe(0);
+  });
+
+  it('the list read goes with the call, sorted as the contract sorts it; two proposals written from one reading: the one that runs second is refused by the contract and changes nothing', async () => {
+    // By passkey domain, then web address, as bytes (an upper-case letter and a port sort before a lower-case letter).
+    expect(passkeyExpectedList([{ rpId: 'b.example', origin: 'https://b.example' }, { rpId: 'auth.example', origin: 'https://z.auth.example' }, { rpId: 'auth.example', origin: 'https://auth.example:8443' }, { rpId: 'auth.example', origin: 'https://auth.example' }])).toEqual([
+      ['auth.example', 'https://auth.example'],
+      ['auth.example', 'https://auth.example:8443'],
+      ['auth.example', 'https://z.auth.example'],
+      ['b.example', 'https://b.example'],
+    ]);
+    chain.passkeyConfig = { origins: [LOGIN, AUTH], pending: [] };
+    const one = 'auth.example https://one.auth.example';
+    const two = 'auth.example https://two.auth.example';
+    await passkeyOriginsCmd(daoOwned, pkArgv(['--add', one, '--yes']), deps());
+    expect(out.at(-1)).toContain(`If the list on chain changes before it executes, the contract refuses it ("${PASSKEY_LIST_CHANGED}") and changes nothing; that proposal has then failed: run this command again for a new one.`);
+    await passkeyOriginsCmd(daoOwned, pkArgv(['--add', two, '--yes']), deps());
+    expect(chain.passkeyConfig).toEqual({ origins: [LOGIN, AUTH], pending: [] });
+    const ids = [...out.join('\n').matchAll(/Proposed #(\d+)/gu)].map((m) => m[1]!);
+    expect(ids).toHaveLength(2);
+    for (const member of [B, C]) await ownerVoteCmd(daoOwned, ids[0]!, argv(['--member', member, '--yes']), deps());
+    const afterFirst = { origins: [LOGIN, AUTH], pending: [['auth.example', 'https://one.auth.example', chain.now + 60_000]] };
+    expect(chain.passkeyConfig).toEqual(afterFirst);
+    // The second would have dropped the pair the first added. The contract refuses it; the list is as it was.
+    out.length = 0;
+    await ownerVoteCmd(daoOwned, ids[1]!, argv(['--member', B, '--yes']), deps());
+    const second = await ownerVoteCmd(daoOwned, ids[1]!, argv(['--member', C, '--yes']), deps()).then(() => 'voted', (e: unknown) => String(e));
+    expect(chain.passkeyConfig).toEqual(afterFirst);
+    expect(second).toBe('voted');
+    expect(out.at(-1)).toBe(`#${ids[1]!} reached the threshold but its call failed (status Failed).`);
+    // Run again from a fresh reading: both additions are there.
+    await passkeyOriginsCmd(daoOwned, pkArgv(['--add', two, '--approve-with', B, '--yes']), deps());
+    expect(chain.passkeyConfig?.pending.map((p) => p[1])).toEqual(['https://one.auth.example', 'https://two.auth.example']);
+  });
+
+  it('a list that changed between the reading shown and the send is not overwritten; a contract without the view is told so', async () => {
+    const d = deps();
+    let reads = 0;
+    const view = d.rpc.view.bind(d.rpc);
+    const racing = { ...d, rpc: new Proxy(d.rpc, { get: (t, p) => (p === 'view' ? async (...a: Parameters<typeof view>) => {
+      if (a[1] === 'get_passkey_config' && ++reads === 2) chain.passkeyConfig!.origins.push(['auth.example', 'https://late.auth.example']);
+      return view(...a);
+    } : t[p as keyof typeof t]) }) };
+    await expect(passkeyOriginsCmd(daoOwned, pkArgv(['--remove', pair(LOGIN), '--approve-with', B, '--yes']), racing)).rejects.toThrow('The list on chain changed since it was read: nothing was sent');
+    expect(sets()).toBe(0);
+    chain.passkeyConfig = null;
+    await expect(passkeyOriginsCmd(daoOwned, pkArgv([]), deps())).rejects.toThrow();
   });
 });
 

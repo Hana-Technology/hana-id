@@ -19,7 +19,7 @@ import { type PasskeyRefusal, type VerifiedPasskeyProof, PASSKEY_MAX_AHEAD_MS, P
 import { hex, sha256 } from '../bytes.ts';
 import type { Env } from '../env.ts';
 import type { LoginToken, LoginTokenResult } from '../login-token.ts';
-import { PasskeyRecordDisagreement, passkeyOrigins, readPasskeyRecord } from './chain.ts';
+import { PasskeyRecordDisagreement, passkeyOriginsRead, readPasskeyRecord } from './chain.ts';
 
 /** `PASSKEYS`: only this value turns passkey sign-in on. */
 export const PASSKEYS_ON = 'on';
@@ -34,7 +34,13 @@ export const passkeysOn = (env: Pick<Env, 'PASSKEYS'>): boolean => env.PASSKEYS 
  */
 export const PASSKEY_RELAY_MARGIN_MS = 60_000;
 
-export type PasskeyLoginResult = { ok: true; token: LoginToken; proof: VerifiedPasskeyProof } | Extract<LoginTokenResult, { ok: false }>;
+/**
+ * `pairInForce`: whether the proof's passkey domain and web address were in the contract's list IN FORCE in the read
+ * this proof was judged against (false: accepted as a waiting addition whose time had come). It is said of that
+ * one read, taken before the proof is looked at; the shared cache is not asked again (it can be replaced or dropped
+ * by another request while this one waits). login.ts settles an address refusal on it.
+ */
+export type PasskeyLoginResult = { ok: true; token: LoginToken; proof: VerifiedPasskeyProof; pairInForce: boolean } | Extract<LoginTokenResult, { ok: false }>;
 
 const refuse = (status: number, code: string, error: string, reason?: PasskeyRefusal): Extract<LoginTokenResult, { ok: false }> => ({ ok: false, status, code, error, ...(reason ? { data: { reason } } : {}) });
 
@@ -51,8 +57,9 @@ const SENTENCES: Partial<Record<PasskeyRefusal, string>> = {
 export async function verifyPasskeyLogin(env: Env, text: string, now: number, expect: { scopeId: string; nonce: Uint8Array }): Promise<PasskeyLoginResult> {
   if (!passkeysOn(env)) return refuse(403, 'login_method_disabled', 'Passkey sign-in is not turned on');
   let origins;
+  let inForce;
   try {
-    origins = await passkeyOrigins(env, now);
+    ({ origins, inForce } = await passkeyOriginsRead(env, now));
   } catch {
     // The view failed, or the contract has no passkey settings (one from before the passkey change).
     return refuse(502, 'near_unavailable', 'Could not read the passkey settings');
@@ -90,7 +97,7 @@ export async function verifyPasskeyLogin(env: Env, text: string, now: number, ex
   const p = result.proof;
   if (p.expiresAtMs - now < PASSKEY_RELAY_MARGIN_MS) return refuse(401, 'invalid_passkey_proof', SENTENCES.expired!, 'expired');
   if (p.expiresAtMs > now + PASSKEY_MAX_AHEAD_MS - PASSKEY_RELAY_MARGIN_MS) return refuse(400, 'invalid_passkey_proof', SENTENCES.expires_too_far!, 'expires_too_far');
-  return { ok: true, token: { provider: PASSKEY_PROVIDER, aud: p.aud, sub: p.sub, nonce: p.nonce, kid: null, email: false }, proof: p };
+  return { ok: true, token: { provider: PASSKEY_PROVIDER, aud: p.aud, sub: p.sub, nonce: p.nonce, kid: null, email: false }, proof: p, pairInForce: inForce.some((o) => o.rpId === p.rpId && o.origin === p.origin) };
 }
 
 /**

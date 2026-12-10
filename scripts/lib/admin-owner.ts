@@ -6,6 +6,8 @@
 //   it executes; elsewhere it only proposes and prints the vote each member must sign.
 // owner:vote <id> --member <m> [--reject]   one VoteApprove, or VoteReject (dev envs: key from .secrets/<env>/council/).
 // owner:proposals [--json]            the council's recent proposals, decoded.
+// passkey:origins [--add "<rp_id> <origin>"]… [--remove "<rp_id> <origin>"]…   the contract's passkey addresses:
+//   shows them; adds and removes only what is named (set_passkey_origins replaces the whole list).
 // governance:status [--json]          get_config / get_governance / get_key_changes / the signer's keys / the council,
 //   with findings. Its --json output is the machine-readable source batch C's "Security & monitoring" view starts
 //   from (docs/operations.md "Governance status for the admin portal").
@@ -121,6 +123,138 @@ export async function issuerIssCmd(m: Manifest, provider: string, args: Args, de
   if (r.kind === 'executed') deps.log(`Done: ${provider} iss ${next.map((v) => JSON.stringify(v)).join(', ')}.`);
   else if (r.kind === 'approved') deps.log(`Done: proposal #${r.proposalId} approved and executed; ${provider} iss ${next.map((v) => JSON.stringify(v)).join(', ')}.`);
   else deps.log(`Proposed #${r.proposalId}: waiting for ${r.needed - r.approvals.length} more approval(s).`);
+}
+
+/** The contract's limit on passkey address pairs (contracts/hana-signer/src/passkeys.rs MAX_PASSKEY_ORIGINS). */
+export const MAX_PASSKEY_ORIGINS = 4;
+
+export interface PasskeyPair {
+  rpId: string;
+  origin: string;
+}
+interface PasskeyConfigRead {
+  origins: PasskeyPair[];
+  pending: (PasskeyPair & { effectiveAtMs: number })[];
+}
+
+const samePair = (a: PasskeyPair, b: PasskeyPair): boolean => a.rpId === b.rpId && a.origin === b.origin;
+const showPair = (p: PasskeyPair): string => `${p.rpId} ${p.origin}`;
+
+/** `get_passkey_config`, read strictly (docs/contract-interface.md "Passkeys (v6)"); anything else is refused. */
+function readPasskeyConfig(v: unknown): PasskeyConfigRead {
+  const bad = (): never => {
+    throw new CliError('get_passkey_config did not answer in the v6 shape: is the contract at layout v6?');
+  };
+  if (!v || typeof v !== 'object') return bad();
+  const { origins, pending_origins: pending } = v as { origins?: unknown; pending_origins?: unknown };
+  if (!Array.isArray(origins) || !Array.isArray(pending)) return bad();
+  const inForce = origins.map((o) => (Array.isArray(o) && o.length === 2 && typeof o[0] === 'string' && typeof o[1] === 'string' ? { rpId: o[0], origin: o[1] } : bad()));
+  const waiting = pending.map((p) => {
+    const { rp_id: rpId, origin, effective_at_ms: effectiveAtMs } = (p ?? {}) as { rp_id?: unknown; origin?: unknown; effective_at_ms?: unknown };
+    return typeof rpId === 'string' && typeof origin === 'string' && typeof effectiveAtMs === 'number' && Number.isSafeInteger(effectiveAtMs) ? { rpId, origin, effectiveAtMs } : bad();
+  });
+  return { origins: inForce, pending: waiting };
+}
+
+/** One `--add` or `--remove` value: `"<rp_id> <origin>"`, one argument, the two separated by one space. */
+function pairArg(flag: string, value: string): PasskeyPair {
+  const parts = value.split(' ');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) throw new CliError(`--${flag} takes one quoted value, "<rp_id> <origin>" (got ${JSON.stringify(value)})`);
+  return { rpId: parts[0], origin: parts[1] };
+}
+
+/** Whether a pair is for this machine only: the passkey domain `localhost`, or a web address on it. */
+export function isLocalhostPair(p: PasskeyPair): boolean {
+  return p.rpId === 'localhost' || /^https?:\/\/(?:[^/]*\.)?localhost(?::\d+)?$/u.test(p.origin);
+}
+
+/**
+ * Why a pair can't be added, or null. The contract's own rule is stricter and decides (`origin_shape_problem`,
+ * passkeys.rs); this catches a mistyped value before a proposal is made for it.
+ */
+export function passkeyPairProblem(p: PasskeyPair): string | null {
+  if (p.rpId !== 'localhost' && !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(p.rpId)) return `${p.rpId} is not a passkey domain (a lowercase domain name, or localhost)`;
+  const m = /^(https|http):\/\/([a-z0-9.-]+)(?::[1-9]\d{0,4})?$/u.exec(p.origin);
+  if (!m) return `${p.origin} is not a web address of the form https://host[:port] (lowercase, no path)`;
+  const host = m[2]!;
+  if (m[1] === 'http' && host !== 'localhost') return `${p.origin}: http is for http://localhost only`;
+  if (host !== p.rpId && !host.endsWith(`.${p.rpId}`)) return `${p.origin} is not on the passkey domain ${p.rpId} or a name under it`;
+  return null;
+}
+
+export const PASSKEY_REMOVAL_LINE = 'A removal stops that address for every passkey user AT ONCE, and adding it back waits the governance delay: a second person confirms each removal before it is sent (docs/operations.md "Passkey addresses").';
+
+/**
+ * `passkey:origins [--add "<rp_id> <origin>"]… [--remove "<rp_id> <origin>"]…` (D1001, after the security review of
+ * PR 292): the contract's passkey domains and web addresses, changed without retyping the list. `set_passkey_origins`
+ * replaces the whole list, a pair left out stops at once, and adding it back waits the governance delay; so this reads
+ * the list on chain (in force and waiting), applies only what the flags name, and sends the list whole, with the list
+ * it read as `expected`: the contract refuses the call if the list is another one by the time it runs (a council
+ * proposal runs after its votes). Nothing leaves the list unless a `--remove` names it exactly. With no flag it only shows the list. Refused: a `--remove` of a pair
+ * that isn't there, an `--add` of one that is, the same pair in both, a fifth pair, a mistyped pair, and a
+ * `localhost` pair on a mainnet env.
+ */
+/** The contract's refusal of a `set_passkey_origins` whose `expected` is not the list on chain (passkeys.rs). */
+export const PASSKEY_LIST_CHANGED = 'The passkey addresses changed since they were read';
+
+/**
+ * `set_passkey_origins`'s `expected`: every pair read from `get_passkey_config`, in force and waiting, in the
+ * contract's order (by passkey domain, then web address, as bytes: Rust's order for a pair of strings).
+ */
+export function passkeyExpectedList(pairs: readonly PasskeyPair[]): [string, string][] {
+  const bytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+  return pairs.map((p): [string, string] => [p.rpId, p.origin]).sort((a, b) => bytes(a[0], b[0]) || bytes(a[1], b[1]));
+}
+
+export async function passkeyOriginsCmd(m: Manifest, args: Args, deps: AdminOwnerDeps): Promise<void> {
+  const adds = args.list('add').map((v) => pairArg('add', v));
+  const removes = args.list('remove').map((v) => pairArg('remove', v));
+  const cfg = readPasskeyConfig(await deps.rpc.view<unknown>(m.signer, 'get_passkey_config', {}));
+  const current: PasskeyPair[] = [...cfg.origins, ...cfg.pending.map(({ rpId, origin }) => ({ rpId, origin }))];
+  const state = (p: PasskeyPair): string => {
+    const waiting = cfg.pending.find((w) => samePair(w, p));
+    return waiting ? `waiting until ${new Date(waiting.effectiveAtMs).toISOString()}` : 'in force';
+  };
+  deps.log(`Passkey addresses on ${m.signer}: ${current.length ? '' : 'none'}`);
+  for (const p of current) deps.log(`  ${showPair(p)} (${state(p)})`);
+  if (!adds.length && !removes.length) return;
+
+  for (const [i, p] of [...adds, ...removes].entries()) {
+    if ([...adds, ...removes].findIndex((q) => samePair(p, q)) !== i) throw new CliError(`${showPair(p)} is named twice`);
+  }
+  for (const p of removes) if (!current.some((c) => samePair(c, p))) throw new CliError(`${showPair(p)} is not in the list: nothing to remove (a --remove names a pair exactly as shown above)`);
+  for (const p of adds) {
+    if (current.some((c) => samePair(c, p))) throw new CliError(`${showPair(p)} is already in the list (${state(p)})`);
+    const problem = passkeyPairProblem(p);
+    if (problem) throw new CliError(problem);
+    if (m.network !== 'testnet' && isLocalhostPair(p)) throw new CliError(`${showPair(p)} is a localhost pair: never on ${m.network} (any program on a user's machine can serve localhost)`);
+  }
+  const next = [...current.filter((c) => !removes.some((r) => samePair(r, c))), ...adds];
+  if (next.length > MAX_PASSKEY_ORIGINS) throw new CliError(`That would be ${next.length} pairs: the contract takes at most ${MAX_PASSKEY_ORIGINS}`);
+  // The whole point of the command: nothing is dropped that a --remove did not name.
+  for (const c of current) if (!next.some((n) => samePair(n, c)) && !removes.some((r) => samePair(r, c))) throw new Error(`${showPair(c)} would be dropped without a --remove`);
+
+  deps.log('The change:');
+  for (const p of removes) deps.log(`  REMOVE ${showPair(p)} (${state(p)}): stops at once`);
+  for (const p of adds) deps.log(`  ADD    ${showPair(p)}: counts only after the governance delay, from the block that executes this`);
+  for (const p of current) if (!removes.some((r) => samePair(r, p))) deps.log(`  keep   ${showPair(p)} (${state(p)})`);
+  if (removes.length) deps.log(PASSKEY_REMOVAL_LINE);
+  // `expected`: the list as read, which the contract checks when the call runs. A council proposal runs after its
+  // votes; if another change to the list ran in between, this one is refused whole instead of undoing it.
+  const call: OwnerCall = { method: 'set_passkey_origins', args: { pairs: next.map((p) => [p.rpId, p.origin]), expected: passkeyExpectedList(current) }, gas: BigInt(args.int('gas', 100, { min: 1, max: 250 })) * TGAS };
+  const opts = ownerTxOptions(args);
+  deps.log(`${describeOwnerCall(m, call, opts)} on ${m.signer}`);
+  if (!args.flag('yes')) return void deps.log(OWNER_DRY_RUN_LINE);
+  await assertTestnet(deps.rpc, m);
+  // Read again just before sending: a list that changed since it was shown (another operator's change executed) is
+  // not overwritten from the old reading.
+  const again = readPasskeyConfig(await deps.rpc.view<unknown>(m.signer, 'get_passkey_config', {}));
+  const nowPairs: PasskeyPair[] = [...again.origins, ...again.pending];
+  if (nowPairs.length !== current.length || !current.every((c) => nowPairs.some((n) => samePair(n, c)))) throw new CliError('The list on chain changed since it was read: nothing was sent. Run the command again.');
+  const r = await sendOwnerCall(m, call, opts, deps);
+  if (r.kind === 'executed') deps.log(`Done: ${next.length} pair(s) in the list.`);
+  else if (r.kind === 'approved') deps.log(`Done: proposal #${r.proposalId} approved and executed; ${next.length} pair(s) in the list.`);
+  else deps.log(`Proposed #${r.proposalId}: waiting for ${r.needed - r.approvals.length} more approval(s). If the list on chain changes before it executes, the contract refuses it ("${PASSKEY_LIST_CHANGED}") and changes nothing; that proposal has then failed: run this command again for a new one.`);
 }
 
 /**

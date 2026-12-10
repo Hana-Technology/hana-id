@@ -16,7 +16,7 @@
 // A stop is one of two kinds, told apart by `expires_at`:
 //   a person's    no `expires_at`: it holds until it is cleared. Written here (or by the statement in operations.md).
 //   automatic     an `expires_at` one hour after it was written: it lifts by itself. Written by the API only, and
-//                 only once the contract's passkey refusals are listed there (PASSKEY_VERIFIER_PANICS, empty today).
+//                 for the contract's listed passkey refusals (PASSKEY_VERIFIER_PANICS, filled since the contract piece, D1003).
 // passkey:stop:set writes a person's stop, in place of an automatic one if there is one (the API never does the
 // reverse: an automatic stop never replaces a person's).
 //

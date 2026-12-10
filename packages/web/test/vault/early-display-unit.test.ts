@@ -101,7 +101,7 @@ function rig(o: { allowed?: () => Promise<boolean>; noWindow?: boolean; control?
 const pageLog = (r: ReturnType<typeof rig>) => r.log.filter((l) => l.startsWith('page:'));
 const confirmed = (pageEnd: 'confirmed' | 'discard' | null = 'confirmed'): EarlyOutcome => ({ kind: 'confirmed', attempt: ATTEMPT, chains: CHAINS, pageEnd });
 const voided = (pageEnd: 'confirmed' | 'discard' | null = 'discard'): EarlyOutcome => ({ kind: 'void', attempt: ATTEMPT, pageEnd });
-const refusing: EarlyOutcome = { kind: 'mismatch', attempt: ATTEMPT, chains: ['evm'], refuse: true, reported: Promise.resolve(), pageEnd: 'discard' };
+const refusing: EarlyOutcome = { kind: 'mismatch', attempt: ATTEMPT, chains: ['evm'], refuse: true, copyOffered: false, reported: Promise.resolve(), pageEnd: 'discard' };
 
 describe('the result, mapped and failing closed (join items 2, 3)', { retry: 0 }, () => {
   it('unverifiedAddress → the display’s address; window gets windowAddresses, the page sendableAddresses', () => {
@@ -254,7 +254,7 @@ describe('the key compared by the display itself (join item 7, H1)', { retry: 0 
     r.result(found(OTHER, { chains: ['evm'] }));
     await tick();
     r.display.keyArrived(OWN);
-    r.display.settled({ kind: 'mismatch', attempt: ATTEMPT, chains: ['evm'], refuse: false, reported: Promise.resolve(), pageEnd: null });
+    r.display.settled({ kind: 'mismatch', attempt: ATTEMPT, chains: ['evm'], refuse: false, copyOffered: false, reported: Promise.resolve(), pageEnd: null });
     expect(r.notices[1]).toEqual({ t: 'early_confirmed', lines: [{ chain: 'evm', short: shortWalletAddress('evm', OWN.evm) }] });
   });
 

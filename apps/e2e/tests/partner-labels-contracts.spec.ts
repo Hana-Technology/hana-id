@@ -133,7 +133,7 @@ test.describe('partner labels for NEAR programs and Soroban contracts (D900)', (
     const box = popup.locator('div.partner-label');
     await expect(box.locator('p.partner-says')).toHaveText('Club Trail says: collect the stamp Fare paid');
     await expect(box.locator('p.partner-attribution')).toHaveText('These are Club Trail’s words, not Journear’s.');
-    await expect(popup.locator('.risk-box.warning-box p.risk-lead')).toHaveText(/^This acts as you/u);
+    await expect(popup.locator('.risk-box.warning-box p.risk-lead')).toHaveText(/^This is done in your name/u);
     const kids = await order(popup);
     expect(kids.indexOf('partner-label')).toBeGreaterThan(kids.findIndex((k) => k === 'risk-box'));
     expect(kids.slice(-2)).toEqual(['partner-label', 'request-details']);

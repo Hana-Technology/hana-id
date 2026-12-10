@@ -497,36 +497,57 @@ describe('the order forced without holding /v1/login', () => {
   });
 
   for (const how of ['fails', 'is slower than the limit'] as const) {
-    it(`the window closed before the chain step and the banners read ${how}: early_discard, yet the card shows (the window has left)`, async () => {
+    // An ordering test (it holds the API's answer until slot 2 was tried): no retry, which would hide a real failure (D985).
+    it(`the window closed before the chain step and the banners read ${how}: early_discard, yet the card shows (the window has left)`, { retry: 0 }, async () => {
       const b = browser();
       const t = await tab(b, EMAIL_ENV, { leaveBannersWaitMs: 60_000 });
       let run!: LoginRun;
       let closed = false;
+      let failed = 0;
       b.backend.rpcGate = (body) => {
-        if (body.method !== 'query' || body.params.method_name !== 'get_account' || closed) return undefined;
+        if (body.method !== 'query' || body.params.method_name !== 'get_account') return undefined;
+        // A failed read is made once more (D995 item 17), so "fails" fails both: the read and its one retry. With the
+        // retry answered, `leave` is the product's answer, written or not by whether its write lands before the gone
+        // window's channel closes: a slow run wrote it (2026-12-10, load average 73).
+        if (closed) return how === 'fails' && failed === 1 ? ((failed += 1), Promise.reject(new TypeError('Failed to fetch'))) : undefined;
         closed = true;
         run.popup.closed = true;
         return (async () => {
           await sleepReal(40);
-          if (how === 'fails') throw new TypeError('Failed to fetch');
+          if (how === 'fails') {
+            failed += 1;
+            throw new TypeError('Failed to fetch');
+          }
           // Held past the limit, which the test ends by advancing the clock.
           t.browser.timers.advance(60_000);
           await sleepReal(40);
         })();
       };
+      // Every write the vault tries in slot 2, as it sends it (the slot's state can't show a late `leave`:
+      // `fillWriteHoles` fills an unfinished slot with `early_discard` at the channel's close). The API answers only
+      // once one was tried: the sign-in's end closes the channel, and a notice not yet sent then never is.
+      const tried: { iv: string; ct: string }[] = [];
       const started = await startWith(t, (r) => {
         run = r;
+        const slot2 = followSlot(r.params.followKey as Uint8Array, 2).id;
+        b.backend.overrides.set('/v1/login-relay', (call) => {
+          if (isRelayCall(call, slot2, 'POST')) tried.push(call.body as { iv: string; ct: string });
+          return undefined;
+        });
         t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage: 'back' }, origin: ENV.authOrigin, source: r.popup });
         b.backend.overrides.set('/v1/login', async () => {
-          await t.waitUntil(() => t.launcher.label === CARD_TEXT.loading, 'card loading');
+          await t.waitUntil(() => t.launcher.label === CARD_TEXT.loading && tried.length > 0, 'card loading, slot 2 tried');
           return undefined;
         });
       });
       expect((await started.pending).error).toBeUndefined();
       expect(closed).toBe(true);
+      if (how === 'fails') expect(failed).toBe(2);
       expect(t.launcher.history).toEqual(expect.arrayContaining([CARD_TEXT.loading, CARD_TEXT.ready]));
-      // No leave: the slot got early_discard (or the channel closed with the window gone before it landed).
-      if (written(t, run, 2)) expect(await notice(t, run, 2)).toEqual({ t: 'early_discard' });
+      // No leave: every write tried in slot 2 is early_discard.
+      const slot2 = followSlot(run.params.followKey as Uint8Array, 2).id;
+      const notices = await Promise.all(tried.map((v) => decryptRelayValue(run.params.relayKey as Uint8Array, slot2, v, isFollowNotice)));
+      expect(notices).toEqual(notices.map(() => ({ t: 'early_discard' })));
     });
   }
 

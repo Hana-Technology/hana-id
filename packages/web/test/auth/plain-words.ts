@@ -27,8 +27,40 @@ export function jargonWatch(): (el: Element) => Element {
     const z = ZERO_COST.exec(allowed.reduce((t, a) => t.split(a).join(' '), words));
     if (z) hits.push(`zero-cost claim “${z[0]}” in: ${words}`);
     hits.push(...idProblems(el));
+    hits.push(...retiredWording(el));
     return el;
   };
+}
+
+/**
+ * D1007 piece 1 (the wording pass): wordings that left the request window's view, held on every rendered window.
+ * "acts as you" (now "done in your name"); the superseded forms of a message's note and of the line after Approve;
+ * a message's note without its caution (a live app's "It counts everywhere", a test app's "counts with real money
+ * too"); "every network" above the fold of a message Journear reads (its note says
+ * what signing means; the fact is in the fold, where it must then be); and "(Ethereum-style)" on the account row when
+ * the Network row under it names the network.
+ */
+export function retiredWording(el: Element): string[] {
+  const out: string[] = [];
+  const words = plainAboveFold(el);
+  if (/\bacts? as you\b/iu.test(words)) out.push(`retired wording “acts as you” in: ${words}`);
+  // The wordings PR 300's first version had, superseded by the Tech Lead's on 2026-12-10, and the ones before them.
+  for (const old of ['Signing means you agree to this message', 'Read all of it.', 'to see the result', 'Sign only if you agree with what the message says']) {
+    if (words.includes(old)) out.push(`retired wording “${old}” in: ${words}`);
+  }
+  const above = [...el.children].filter((c) => !c.matches('details'));
+  const inView = (sel: string) => above.some((c) => c.matches(sel) || c.querySelector(sel) !== null);
+  if (inView('.message-agree')) {
+    const note = above.flatMap((c) => [...(c.matches('.message-agree') ? [c] : []), ...c.querySelectorAll('.message-agree')])[0]?.textContent ?? '';
+    if (!/It counts everywhere, not only in |counts with real money too/u.test(note)) out.push(`a message’s note doesn’t say its signature counts beyond this app: ${note}`);
+    if (/every network/iu.test(words)) out.push(`“every network” above the fold of a message: ${words}`);
+    if (!/counts on every network/u.test(el.querySelector('details p.no-network-detail')?.textContent ?? '')) out.push('a message’s fold doesn’t say its signature counts on every network');
+  }
+  for (const dl of Array.from(el.querySelectorAll('dl.account-facts'))) {
+    const terms = Array.from(dl.querySelectorAll('dt')).map((t) => t.textContent);
+    if (terms.includes('Network') && /\(Ethereum-style\)/u.test(dl.textContent ?? '')) out.push('“(Ethereum-style)” beside a Network row');
+  }
+  return out;
 }
 
 /**

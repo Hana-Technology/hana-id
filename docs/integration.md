@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-09 (instant sign-in, the early close, saved addresses and no wait for the email check: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
+Last verified against code: 2026-12-10 (approval wording D1007 piece 1, instant sign-in, early close, saved addresses, no email-check wait: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -1279,7 +1279,9 @@ The Approve button arms only after the request has been on screen for 1 s and th
 a mouse move, a tap, or Tab or an arrow key. The gesture that arms it doesn't approve, so a tap-only user taps twice;
 clicking in place without moving the mouse, Enter and Space never arm it. That stops clickjacking and double-click
 tricks. Message and raw requests (`personal_sign`, `stellar_signMessage`, `near_signMessage`, `signRaw`) show the
-message first, then a line that the signature counts on every network, real-money ones included: they are valid
+message first, then a line that signing means agreeing to it ("Read all of this. Sign only if you agree. It counts everywhere, not
+only in {App}.", your app named as the window names it; that the signature counts on every network, real-money ones included, is in "More details"
+for a message the window reads, and in view for one it can't read or raw signing): they are valid
 wherever the key is. For a test app that line also carries the test-app advice. Typed data that names no network says,
 in amber, that it may work on any network, and a test app's note says the signature isn't limited to test money. Every
 request window of a test app has a small "Sandbox" badge at the right edge of the box with your app's name; its other note about test money
@@ -1326,7 +1328,7 @@ are yours.
   stamps contract's `collect`, the demo guestbook's `add_message`, on the environment's locked accounts): "Your App
   wants to collect the Arrival stamp for you", "It uses **Journear demo stamps** (…, checked by Journear)." Any other
   call, to your contracts too, reads as described above: the contract and the method, and for a relayed call the amber
-  "This acts as you" line. Your own words reach the window only as request labels ([below](#request-labels-your-words-in-the-approval-window)),
+  "This is done in your name." line. Your own words reach the window only as request labels ([below](#request-labels-your-words-in-the-approval-window)),
   in a box of their own after everything Journear says.
 - **When something fails** inside a Journear Passport window, it says what happened and what to do, with "Error code
   (for support): …" at the end. Your page gets the same `code` in the error.
@@ -1950,7 +1952,7 @@ on the user's own account (it decides what it moves: the popup says "Unknown") a
 key the action adds (up to its allowance). The actions run as the user's account, so a contract they call acts in the
 user's name (it can move tokens the user holds there). The approval window says so: no fee row in view, and behind
 **More details** "Network fee: Free. Sponsored by {your app's name}." (whoever relays it: the window can't tell who);
-for every call an amber "This acts as you: {contract} can use anything you keep with it." (except Journear's own
+for every call an amber "This is done in your name. {contract} can use anything you keep with it." (except Journear's own
 reviewed demo calls, which say in plain words that they move no money or tokens); NEAR the action attaches
 or sends is in its own row, "NEAR it sends, not from your account"; a "NEAR leaving your account" row says what it
 costs: "None of your NEAR." for a plain call, "None of your NEAR. It can move tokens you hold." when a call can move

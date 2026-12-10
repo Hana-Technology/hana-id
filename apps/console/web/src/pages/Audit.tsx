@@ -2,7 +2,7 @@
 // newest first, a page at a time. Rows of one request (the same request id) are shown together.
 import type { AuditAnswer, PartnerAuditEntry } from '@hana-id/console-core';
 // The subpath, not the package root: the SPA bundles only these functions, not the schemas.
-import { actionLabel, detailFields as coreDetailFields, detailValue as coreDetailValue, entryLabel } from '@hana-id/console-core/audit-words';
+import { actionLabel, detailFields as coreDetailFields, detailValue as coreDetailValue, entryDetail, entryLabel } from '@hana-id/console-core/audit-words';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiError, getJson, apiPath, withQuery } from '../api.ts';
@@ -47,7 +47,8 @@ export const detailValue = (k: string, v: unknown): string | null => coreDetailV
 export const detailFields = (d: Record<string, unknown>): string[] => coreDetailFields(d, when);
 
 export function detail(e: PartnerAuditEntry): string {
-  const parts = detailFields(e.source === 'console' ? e.details : e.detail);
+  // A staff passkey stop's reason is in the row's label (`entryLabel`), so it is not said twice (D1005).
+  const parts = detailFields(e.source === 'console' ? e.details : entryDetail(e.kind, e.detail));
   if (e.source === 'console' && e.target) parts.unshift(e.target);
   if (e.appId) parts.unshift(e.appId);
   return parts.join(' · ');

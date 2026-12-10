@@ -134,10 +134,13 @@ describe('exact amounts', () => {
 });
 
 describe('usage', () => {
-  // The page's default range ends on the UTC day it renders: each test within one day (a day's last 3 s waited out).
-  beforeEach(async () => {
-    const left = 86_400_000 - (Date.now() % 86_400_000);
-    if (left < 3000) await new Promise((r) => setTimeout(r, left + 50));
+  // The page's default range ends on the UTC day it renders (its Date.now()): each test on a running clock moved to
+  // noon UTC of the day it starts, so the page and `defaultUsage` always name one day, however long the test runs.
+  beforeEach(() => {
+    const real = Date.now.bind(Date);
+    const start = real();
+    const noon = Math.floor(start / 86_400_000) * 86_400_000 + 12 * 3_600_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => noon + (real() - start));
   });
 
   it('this UTC month by day; every count the statement CSV has, exact NEAR and USD, app names', async () => {

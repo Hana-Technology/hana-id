@@ -3,12 +3,12 @@
 // contract named as checked by Journear, in the EVM check-in's form; the raw account and method stay in the details;
 // the amber acts-as-you line goes; a near-miss renders exactly as it does with no entry at all (today's screen).
 import { type NearAction, type ReviewedNearAccounts, base64Encode, encodeNearDelegateAction, encodeNearTransaction, encodeNep413Message, nearImplicitAccountId, sha256, utf8 } from '@hana-id/core';
-import { decodeApprovalRequest } from '@hana-id/core/decode';
+import { decodeApprovalRequest, summaryString } from '@hana-id/core/decode';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { dom } from '../../src/auth/dom.ts';
-import { NO_NETWORK_NOTE, NO_NETWORK_TEST_APP_NOTE, REVIEWED_SIGNATURE_NOTE, REVIEWED_SIGNATURE_TEST_APP_NOTE, nearMessageWarning, renderApproval } from '../../src/auth/render-approval.ts';
+import { MESSAGE_AGREE_NOTE, MESSAGE_AGREE_TEST_APP_NOTE, RAW_NO_NETWORK_NOTE, REVIEWED_SIGNATURE_NOTE, REVIEWED_SIGNATURE_TEST_APP_NOTE, nearMessageWarning, renderApproval } from '../../src/auth/render-approval.ts';
 import { jargonWatch } from './plain-words.ts';
 
 const PUB = Uint8Array.from({ length: 32 }, (_, i) => i + 3);
@@ -62,7 +62,7 @@ describe('reviewed NEAR calls in the window (D885)', () => {
     expect(uses.querySelector('code')?.textContent).toBe(STAMPS);
     expect(el.querySelector('.warning-box')).toBeNull();
     expect(el.querySelector('.danger-box')).toBeNull();
-    expect(el.textContent).not.toContain('This acts as you');
+    expect(el.textContent).not.toContain('done in your name');
     // The raw account and method stay where they were: the details' To row and its call.
     expect(details(el).open).toBe(false);
     expect(details(el).textContent).toContain(STAMPS);
@@ -78,7 +78,7 @@ describe('reviewed NEAR calls in the window (D885)', () => {
     expect(rows(now)).toEqual(rows(before));
     expect(details(now).outerHTML).toBe(details(before).outerHTML);
     expect(headline(before)).toBe(`Use ${STAMPS} (collect)`);
-    expect(before.querySelector('.warning-box .risk-lead')?.textContent).toBe(`This acts as you: ${STAMPS} can use anything you keep with it.`);
+    expect(before.querySelector('.warning-box .risk-lead')?.textContent).toBe(`This is done in your name. ${STAMPS} can use anything you keep with it.`);
   });
 
   it('a note and a guestbook message: the words in a box of their own under their label, never inside a sentence, text only', () => {
@@ -179,9 +179,12 @@ describe('reviewed NEAR calls in the window (D885)', () => {
       expect(notes).toContain(testApp ? REVIEWED_SIGNATURE_TEST_APP_NOTE : REVIEWED_SIGNATURE_NOTE);
       expect(el.textContent).not.toContain('counts on every network');
       expect(el.querySelector('.warning-box')).toBeNull();
-      // Today's screen for any other message keeps D886's note.
+      // The reviewed message has no fold line about networks either.
+      expect(el.querySelector('p.no-network-detail')).toBeNull();
+      // Any other message: what signing means in view, D886's network fact in the fold (D1007 piece 1).
       const other = renderMessage({ message: 'Stamp my passport: someone.testnet', testApp, watch: false });
-      expect(other.textContent).toContain(testApp ? NO_NETWORK_TEST_APP_NOTE : NO_NETWORK_NOTE);
+      expect([...other.querySelectorAll('.note')].map((n) => n.textContent)).toContain(testApp ? MESSAGE_AGREE_TEST_APP_NOTE : summaryString(MESSAGE_AGREE_NOTE, 'Stamp Trail'));
+      expect(other.querySelector('details p.no-network-detail')?.textContent).toBe(RAW_NO_NETWORK_NOTE);
     }
     expect(REVIEWED_SIGNATURE_NOTE).toBe('This signature names your account and the stamps program. The program accepts it only from your account, to collect this one stamp.');
     expect(REVIEWED_SIGNATURE_TEST_APP_NOTE).toBe('Test app, so don’t keep real money in this account. This signature names your account and the stamps program, which accepts it only from your account, to collect this one stamp.');

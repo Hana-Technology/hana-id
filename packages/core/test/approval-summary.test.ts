@@ -615,7 +615,7 @@ describe('NEAR', () => {
     expect(s.freeFee).toBe(true);
     expect(s.noNearLeaves).toBe(true);
     expect(s.explainable).toBe(true);
-    expect(warnings(s)).toEqual([['warning', 'acts_as_you', 'This acts as you: stamps.testnet can use anything you keep with it.']]);
+    expect(warnings(s)).toEqual([['warning', 'acts_as_you', 'This is done in your name. stamps.testnet can use anything you keep with it.']]);
   });
 
   it('D858: every relayed function call carries the amber acts-as-you line; no relayed request claims to cost nothing', () => {

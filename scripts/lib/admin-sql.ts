@@ -73,7 +73,7 @@ export function assertEnvironment(s: string): Environment {
  * characters), line and paragraph separators, private-use and unassigned code points. The name is shown beside the
  * verified origin in the consent and approval popups, and printed to the operator's terminal.
  */
-const UNSAFE_NAME_RE = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u;
+export const UNSAFE_NAME_RE = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u;
 
 /** A trimmed, NFC-normalised app name of 1..100 characters with nothing UNSAFE_NAME_RE refuses. */
 export function assertAppName(s: string): string {
@@ -255,7 +255,7 @@ export interface CliActor {
 export const committed = (requestId: string): string => `EXISTS (SELECT 1 FROM app_changes WHERE ${sql`request_id = ${requestId}`})`;
 
 /** An `app_changes` row (`detail` is allowlisted fields only), written only when `when` holds. */
-function ledger(
+export function ledger(
   r: { at: number; orgId: string; appId: string | null; scopeId: string | null; kind: string; detail: Record<string, unknown>; actor: CliActor; requestId: string },
   when?: string,
 ): string {

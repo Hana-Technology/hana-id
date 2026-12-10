@@ -1,6 +1,7 @@
 # Quiet sign-in spec (design of 2026-12-10; decided by the Tech Lead the same day, D1009; built piece by piece)
 
-Last verified: 2026-12-10 (branch `feat/quiet-signin-join`, not merged, not deployed: "Piece 1 as built" added;
+Last verified: 2026-12-10 (branch `feat/quiet-signin-wait`, not merged, not deployed: "Piece 2 as built" added);
+2026-12-10 (branch `feat/quiet-signin-join`, not merged, not deployed: "Piece 1 as built" added;
 the design itself, the Tech Lead's eight decisions and the five review changes are as merged with PR 308).
 
 Status: a spec. Sections 1 and 2 are a snapshot of `next` @ `80081048` (2026-12-10), read from the code. Section 3 on
@@ -569,3 +570,82 @@ Changed after PR 313's review (ready; two Low findings), 2026-12-10:
 Still untried: whether a browser lets the page focus the sign-in window from a later click on iOS Safari and Android
 Chrome (section 13); the browser spec runs in Chromium only and does not assert that the window really came to the
 front (the unit tests assert the `focus()` call).
+
+## Piece 2 as built: signing during the load waits for the wallet
+
+Built 2026-12-10 on branch `feat/quiet-signin-wait` (from piece 1's branch; not merged, not deployed; no SDK version
+bump). Section 4 is the design; this is what the code does and where it differs.
+
+**SDK** (`packages/web/src/client`).
+
+- `client.ts` `#walletWait()`: null unless this client's sign-in attempt is loading (piece 1's sticky `chain`) and
+  not settled. Otherwise, synchronously: it opens the waiting window (`ApprovalWindows.prepare(true)`), or sends
+  `hana_signinNudge` when none can open; it takes a hold on the window; and it returns a promise that settles with
+  the attempt. One wait per attempt (`WalletWait`); at most `MAX_WAITING_CALLS` (100) calls.
+- Every signing entry point calls it before anything else: `#request` for the approval methods (`hana.stellar.*`,
+  `hana.signRaw`, `hana.requestAutoApprove`); `hana.ethereum` (`personal_sign`, `eth_signTypedData_v4`,
+  `eth_signTransaction`, `eth_sendTransaction`, `wallet_sendCalls`), `hana.near.sign*` and `hana.evm.sendSponsored`
+  before their own "not signed in" checks. After the wait each runs exactly the code a signed-in call runs, so the
+  address checks are made against the finished wallet and the request sent is the same request.
+- `prepareApproval()` during the load opens the waiting window too; its ticket closes a window nothing used.
+- `approval-window.ts`: a waiting window cannot be claimed; `walletReady()` makes it claimable for 8 s from then;
+  `hold()` per waiting call; `waitingAcked()` on the vault's `approvalWaiting`; `waitingWindow()` for the close watch
+  (`WAITING_WINDOW_POLL_MS`, 0.5 s).
+- Ends: the attempt fails, is cancelled or is replaced: 4100, `data: { reason: 'signin_ended', signin: <code> }`,
+  window closed. `logout()`: the same at once (`signin: 'logout'`). `destroy()` or a dead vault: 4900. The window
+  closed after `approvalWaiting`: 4001 for every call that shared it, the sign-in carries on. Closed without it: the
+  calls keep waiting, the card is nudged, the request later goes unflagged to the card's button.
+
+**Protocol** (`packages/core/src/protocol.ts`): window messages `hana:approve-wait { state: 'loading' | 'slow' |
+'done' }` (vault to window) and `hana:approve-waiting` (window to vault); port event `approvalWaiting` (data null),
+sent to an SDK of `APPROVAL_WAIT_SDK_MIN` (0.6.0) or later.
+
+**Vault** (`packages/web/src/vault`). `approvals.ts`: a partner-opened window's hello with nothing queued asks
+`signinWait()`; while the pending sign-in is loading the window is adopted as `waiting` and told `loading` (or
+`slow`); it is the window in use; its `hana:approve-waiting` is relayed. `signinChanged('slow' | 'done' |
+'failed')` moves it on. `vault.ts`: `signinWaitFor` (binds the window to that pending sign-in), `signinEnded`,
+`abortPending`. `signin-card.ts`: a `slowed` hook at the slow threshold.
+
+**Approval page** (`packages/web/src/auth/approve-page.ts` `onWait`): state `signin-wait`; "Almost ready…" or
+"Taking a bit longer…" in a `role="status"` panel, no button, nothing of a request; the adopt timeout held until
+`done` (and for `WAIT_HOLD_MS`, 5 min 30 s, at most). Taken only from the vault, only in a partner-opened window,
+only before any request was drawn.
+
+**Where it differs from section 4, or adds to it.**
+
+1. **The vault's "loading" for a window is "the pending sign-in's `chain` step began"**, the event the SDK counts,
+   not the card's state. So the two sides agree even where the sign-in window is still open.
+2. **The vault closes a waiting window at the abort itself** (cancel, a newer sign-in, a sign-out), not when the
+   aborted sign-in's last request comes back.
+3. **The rejection's data** is `{ reason: 'signin_ended', signin }`. `hana.evm.sendSponsored` gives the reason only:
+   its errors carry a fixed set of fields. Too many waiting calls: `{ reason: 'too_many_waiting' }`.
+4. **A hold per call.** Section 4 says a refused call's window closes. With several calls on one window, a refused
+   call lets go of its hold and the window closes only when no call holds it and no request claimed it.
+5. **An EVM transaction is for the chain current at the call.** If the page switched chains during the wait, it is
+   refused (-32602, the words the fill uses today for the same case).
+6. **A waiting window holds its self-close for 5 min 30 s at most**, a little over a sign-in's own limit, so a vault
+   that went away leaves no window behind.
+7. **`requestAutoApprove()` waits too** (it opens the same window). `wallet_getCapabilities` does not: it signs
+   nothing.
+8. **A call with bad arguments** made during the load opens the window, waits, and is refused when the wallet is
+   ready (the checks run then, unchanged); the window closes. Before, it was refused at once.
+9. **A signing request that reaches the vault while a window waits** (only an SDK without the wait could send one)
+   is refused 4100 as before and does not close the waiting window.
+
+**Tests.** `packages/web/test/client/wallet-wait.test.ts` (every entry point: the window in the click, nothing sent
+before the end, the same request as a signed-in call, 4100 on failure, unchanged before the load; replace, a foreign
+address, a chain switch, cancel, sign-out, time-out, safety stop, destroy; the close with and without the
+acknowledgement; no activation, a blocker, an older vault; several calls, the limit; `prepareApproval()` and the 8 s
+from ready; a second tab). `packages/web/test/vault/approval-wait.test.ts` (adoption and the three states, the relay
+and its SDK gate, success then Approve, Reject, a request during the load, fail, cancel, sign-out, replace, a second
+window, a reload, a foreign opener, a closed window, a second tab, before the chain step, signed in).
+`packages/web/test/auth/approve-page.test.ts` (the wait view, `done`, the guard's delay from the request's draw,
+never over or after a request, only from the vault, malformed messages, close, the hold's limit).
+`packages/core/test/protocol.test.ts`. End to end, Chromium, never retried:
+`apps/e2e/tests/quiet-signin-wait.spec.ts` (the window says "Almost ready…", then shows the request with Approve
+held, and the signature is the wallet's; the user closes the waiting window: 4001; the sign-in fails: the window
+closes, 4100, the card says "Sign-in didn’t finish").
+
+**Not covered.** A request covered by auto-approval after a wait is closed by the code that already closes an
+unused partner-opened window; it has no test of its own here. Real iOS Safari and Android Chrome are untried: whether
+the window opened in the click survives a long load in a background tab there.

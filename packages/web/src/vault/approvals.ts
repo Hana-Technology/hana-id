@@ -20,6 +20,12 @@
 //   hana:approve-bye     → the popup closes itself after 15 s idle, or the user pressed its Close now
 //   hana:auto-approve-stop → "Stop auto-approving"
 //   hana:email-revoke      → "Stop sharing" on the account line (D411, D442), answered hana:email-revoked
+//   hana:approve-waiting → a window told to wait for a loading sign-in shows the wait (quiet sign-in, D1009)
+//
+// Quiet sign-in (D1009): a partner-opened window that says hello while a sign-in is loading the wallet, with nothing
+// to show, is adopted and told to wait (hana:approve-wait `loading`, then `slow`, then `done`). The message carries
+// nothing of a request, and no request can be queued before the session exists (the vault refuses to sign without
+// one), so the window waits on words alone. A sign-in that fails closes it (hana:approve-close).
 // Reject, a popup closed while a request is on show, or a request older than 5 min resolves 'rejected' (4001).
 // A request is refused at once (4100) when MAX_PENDING_APPROVALS are already waiting or on show, or when the message
 // the popup would get fails the popup's own validator (parseWindowMessage), which would otherwise drop it silently and
@@ -199,6 +205,13 @@ export interface ApprovalDeps {
   partnerLabels?: WindowLabels;
   /** D912: the other apps that use this wallet (absent: none, as before). */
   otherApps?: WindowOtherApps;
+  /**
+   * Quiet sign-in (D1009): asked when a partner-opened window says hello with nothing for it to show. `loading` or
+   * `slow` while a sign-in in this vault is loading the wallet (the window then waits for it), else null (as before).
+   */
+  signinWait?: () => 'loading' | 'slow' | null;
+  /** The waiting window said it took the wait and shows it (hana:approve-waiting). */
+  onWaiting?(): void;
 }
 
 export class Approvals {
@@ -222,6 +235,12 @@ export class Approvals {
    * the vault's first answer about the other apps that use the wallet).
    */
   private labelWait: Item | null = null;
+  /**
+   * Quiet sign-in (D1009): the popup is a partner-opened one adopted while a sign-in loads the wallet. It has been told
+   * to wait (hana:approve-wait) and nothing of a request has been sent to it. Ends with signinChanged, a request, or
+   * the window going.
+   */
+  private waiting = false;
 
   constructor(private readonly d: ApprovalDeps) {}
 
@@ -261,10 +280,35 @@ export class Approvals {
   /** A flagged request ended: a partner-opened popup that nothing used is told to close (now, or when it arrives). */
   private claimEnded(): void {
     if (this.claims.size === 0 && this.queue.length === 0 && !this.current) {
-      if (this.popup && this.fresh) this.dropPopup(true);
+      // A window waiting for a sign-in (D1009) is not this request's to close: the sign-in's end decides.
+      if (this.popup && this.fresh && !this.waiting) this.dropPopup(true);
       else if (!this.popup) this.lateCloseUntil = this.d.now() + LATE_CLOSE_MS;
     }
     this.syncLauncher();
+  }
+
+  /**
+   * Quiet sign-in (D1009): the sign-in a window waits for moved on. `slow`: the window says so. `done`: the wallet is
+   * ready; the window is told, and from now it is an adopted window like any other (the SDK's request reaches it, or
+   * it closes itself after its adopt timeout). `failed`: the window closes. Nothing happens when no window waits.
+   */
+  signinChanged(to: 'slow' | 'done' | 'failed'): void {
+    if (!this.waiting) return;
+    if (to === 'failed' || !this.popup || !this.popupUsable()) {
+      this.dropPopup(true);
+      this.syncLauncher();
+      return;
+    }
+    if (to === 'done') {
+      this.waiting = false;
+      this.lastActivity = this.d.now();
+    }
+    tellWait(this.popup, this.d.authOrigin, to);
+  }
+
+  /** Whether a partner-opened window is waiting for a sign-in (signinChanged ends it). */
+  get windowWaiting(): boolean {
+    return this.waiting;
   }
 
   /** Number of requests waiting or on show. */
@@ -350,6 +394,11 @@ export class Approvals {
       this.syncLauncher();
       return;
     }
+    if (this.waiting) {
+      // A request while a window waits (a session was there all along): the wait is over, the window takes it.
+      this.waiting = false;
+      this.lastActivity = this.d.now();
+    }
     if (this.popupUsable() && this.connected && this.d.now() - this.lastActivity <= POPUP_REUSE_MS) {
       this.send(next);
       try {
@@ -400,7 +449,7 @@ export class Approvals {
 
   /** The popup is open and busy: a request on show, still loading, or active in the last POPUP_REUSE_MS. */
   private popupInUse(): boolean {
-    return this.popupUsable() && (this.current !== null || !this.connected || this.d.now() - this.lastActivity <= POPUP_REUSE_MS);
+    return this.popupUsable() && (this.waiting || this.current !== null || !this.connected || this.d.now() - this.lastActivity <= POPUP_REUSE_MS);
   }
 
   /**
@@ -423,7 +472,9 @@ export class Approvals {
     }
     if (this.popup) this.dropPopup(true); // A stale, idle window.
     for (const c of this.claims) c.waiting = false;
-    if (this.queue.length === 0 && this.claims.size === 0 && !this.current && this.d.now() < this.lateCloseUntil) {
+    // Quiet sign-in (D1009): nothing to show it, and a sign-in is loading the wallet: it waits for that sign-in.
+    const wait = this.queue.length === 0 && this.claims.size === 0 && !this.current ? (this.d.signinWait?.() ?? null) : null;
+    if (wait === null && this.queue.length === 0 && this.claims.size === 0 && !this.current && this.d.now() < this.lateCloseUntil) {
       // The request it was opened for already ended (auto-approved or refused) before it loaded.
       this.lateCloseUntil = 0;
       tell(popup, this.d.authOrigin);
@@ -437,6 +488,10 @@ export class Approvals {
     this.batchDone = 0;
     this.lastActivity = this.d.now();
     this.startClosedPoll();
+    if (wait !== null) {
+      this.waiting = true;
+      tellWait(popup, this.d.authOrigin, wait);
+    }
     this.pump();
   }
 
@@ -459,6 +514,7 @@ export class Approvals {
     this.popup = null;
     this.connected = false;
     this.fresh = false;
+    this.waiting = false;
     if (this.closedPoll !== null) {
       this.d.timers.clearTimeout(this.closedPoll);
       this.closedPoll = null;
@@ -617,7 +673,7 @@ export class Approvals {
 
   /** Handles a window message meant for the approval popup protocol; true if it was one (accepted or not). */
   handleMessage(e: WindowMessageEvent): boolean {
-    const m = parseWindowMessage(e.data, ['hana:approve-hello', 'hana:approve-result', 'hana:consent-result', 'hana:approve-bye', 'hana:auto-approve-stop', 'hana:email-revoke']);
+    const m = parseWindowMessage(e.data, ['hana:approve-hello', 'hana:approve-result', 'hana:consent-result', 'hana:approve-bye', 'hana:approve-waiting', 'hana:auto-approve-stop', 'hana:email-revoke']);
     if (!m) return false;
     if (e.origin !== this.d.authOrigin) return true;
     if (m.t === 'hana:approve-hello' && e.source !== this.popup) {
@@ -635,7 +691,17 @@ export class Approvals {
           this.current = null;
           this.queue.unshift(again);
         }
+        if (this.waiting) {
+          // A reloaded waiting window lost its words: told again, or let go if the sign-in is no longer loading.
+          const wait = this.d.signinWait?.() ?? null;
+          if (wait === null) this.waiting = false;
+          else tellWait(this.popup, this.d.authOrigin, wait);
+        }
         this.pump();
+        break;
+      case 'hana:approve-waiting':
+        // Only from the window that was told to wait, and only while it waits.
+        if (this.waiting) this.d.onWaiting?.();
         break;
       case 'hana:approve-result':
       case 'hana:consent-result': {
@@ -713,3 +779,12 @@ function isClosed(w: WindowRef): boolean {
 
 /** A plain-object copy of the policy (frozen objects clone fine, but a copy keeps the queue's value private). */
 const structuredPolicy = (policy: AutoApprovePolicyV1): Record<string, unknown> => JSON.parse(JSON.stringify(policy)) as Record<string, unknown>;
+
+/** Quiet sign-in (D1009): tells a waiting popup how its sign-in stands (hana:approve-wait); a window that is gone is ignored. */
+function tellWait(w: WindowRef, authOrigin: string, state: 'loading' | 'slow' | 'done'): void {
+  try {
+    w.postMessage({ v: 1, t: 'hana:approve-wait', state }, authOrigin);
+  } catch {
+    // Closed or navigated away.
+  }
+}

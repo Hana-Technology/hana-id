@@ -23,6 +23,8 @@ import { GUARD_DELAY_MS, KEYBOARD_DWELL_MS } from '../../src/auth/approve-guard.
 import { GuardHint } from '../../src/auth/guard-hint.ts';
 import {
   ADOPT_TIMEOUT_MS,
+  WAIT_HOLD_MS,
+  WAIT_TEXT,
   AUTO_APPROVE_PAUSED_TEXT,
   AUTO_APPROVE_REASON_TEXT,
   KEEP_OPEN_MS,
@@ -2568,6 +2570,154 @@ describe('/approve opened by the partner page in the click (D99)', () => {
     win = new FakeWindow('/approve', `?from=partner&v=${FRAME}`);
     page = startApprovePage({ win, env: ENV, isGesture: () => true });
     expect(page.state).toBe('error');
+  });
+
+  describe('hana:approve-wait: a sign-in is still loading the wallet (quiet sign-in piece 2, D1009)', () => {
+    const wait = (state: string, origin = ENV.vaultOrigin, source: unknown = vaultFrame) => send({ v: 1, t: 'hana:approve-wait', state }, origin, source);
+    const acks = () => results().filter((m) => m.t === 'hana:approve-waiting');
+
+    it('loading: says “Almost ready…” with no button and no request data, tells the vault, and holds the adopt timeout', () => {
+      wait('loading');
+      expect(page.state).toBe('signin-wait');
+      expect(pageText()).toBe(WAIT_TEXT.loading);
+      expect(document.querySelectorAll('button, a, input')).toHaveLength(0);
+      expect(document.querySelector('[role="status"]')?.getAttribute('aria-busy')).toBe('true');
+      expect(acks()).toEqual([{ v: 1, t: 'hana:approve-waiting' }]);
+      expect(vaultFrame.postMessage.mock.calls.at(-1)![1]).toBe(ENV.vaultOrigin);
+      // Long past the adopt timeout and the loading words' delay: still open, still the wait.
+      vi.advanceTimersByTime(ADOPT_TIMEOUT_MS * 10);
+      expect(win.closed).toBe(false);
+      expect(pageText()).toBe(WAIT_TEXT.loading);
+      expect(results().some((m) => m.t === 'hana:approve-bye')).toBe(false);
+    });
+
+    it('slow: says “Taking a bit longer…”, still nothing to press', () => {
+      wait('loading');
+      wait('slow');
+      expect(pageText()).toBe(WAIT_TEXT.slow);
+      expect(document.querySelectorAll('button, a, input')).toHaveLength(0);
+      expect(win.closed).toBe(false);
+    });
+
+    it('done: the adopt timeout runs from that moment; with no request it says bye and closes', () => {
+      wait('loading');
+      vi.advanceTimersByTime(60_000);
+      wait('done');
+      vi.advanceTimersByTime(ADOPT_TIMEOUT_MS - 1);
+      expect(win.closed).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(results().at(-1)).toEqual({ v: 1, t: 'hana:approve-bye' });
+      expect(win.closed).toBe(true);
+    });
+
+    it('done without a wait before it changes nothing (the adopt timeout is the one from the start)', () => {
+      vi.advanceTimersByTime(ADOPT_TIMEOUT_MS - 10);
+      wait('done');
+      vi.advanceTimersByTime(10);
+      expect(win.closed).toBe(true);
+    });
+
+    it('the guard’s delay starts when the request is drawn, not when the window opened or began to wait', () => {
+      wait('loading');
+      // The person moves the mouse and waits well over the guard's delay on the wait screen.
+      vi.advanceTimersByTime(GUARD_DELAY_MS * 20);
+      win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
+      wait('done');
+      send(evmRequest(), ENV.vaultOrigin, vaultFrame);
+      expect(page.state).toBe('request');
+      expect(primary()?.disabled).toBe(true);
+      // A move and a click at once, and at any time short of the delay since the request was drawn: nothing.
+      win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
+      click(primary());
+      vi.advanceTimersByTime(GUARD_DELAY_MS - 1);
+      win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
+      expect(primary()?.disabled).toBe(true);
+      click(primary());
+      expect(results().filter((m) => m.t === 'hana:approve-result')).toEqual([]);
+      // The delay since the draw has passed, then a move, then a click: approved.
+      vi.advanceTimersByTime(1);
+      win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
+      expect(primary()?.disabled).toBe(false);
+      click(primary());
+      expect(results().filter((m) => m.t === 'hana:approve-result')).toMatchObject([{ approved: true }]);
+    });
+
+    it('a request that arrives during the wait is drawn as usual, under the same guard', () => {
+      wait('loading');
+      send(evmRequest(), ENV.vaultOrigin, vaultFrame);
+      expect(page.state).toBe('request');
+      expect(pageText()).not.toContain(WAIT_TEXT.loading);
+      expect(primary()?.disabled).toBe(true);
+      // The held timeout is gone with the wait: the request stays on show.
+      vi.advanceTimersByTime(WAIT_HOLD_MS + ADOPT_TIMEOUT_MS);
+      expect(win.closed).toBe(false);
+    });
+
+    it('never over a request, and never after one: the wait message is ignored once anything was drawn', () => {
+      send(evmRequest(), ENV.vaultOrigin, vaultFrame);
+      const shown = pageText();
+      wait('loading');
+      wait('slow');
+      expect(page.state).toBe('request');
+      expect(pageText()).toBe(shown);
+      expect(acks()).toEqual([]);
+      arm();
+      click(primary());
+      expect(page.state).toBe('waiting');
+      wait('loading');
+      expect(page.state).toBe('waiting');
+      expect(pageText()).not.toContain(WAIT_TEXT.loading);
+      expect(acks()).toEqual([]);
+    });
+
+    it('only from the adopted vault: the partner page, another frame and another origin are ignored', () => {
+      wait('loading', ENV.vaultOrigin, partner);
+      wait('loading', ENV.vaultOrigin, remoteWindow());
+      wait('loading', EVIL, vaultFrame);
+      expect(page.state).toBe('connecting');
+      expect(acks()).toEqual([]);
+      vi.advanceTimersByTime(ADOPT_TIMEOUT_MS);
+      expect(win.closed).toBe(true);
+    });
+
+    it('a malformed wait (an unknown state, extra fields such as request data) is ignored', () => {
+      wait('failed');
+      send({ v: 1, t: 'hana:approve-wait', state: 'loading', bytes: new Uint8Array(4), appName: 'x' }, ENV.vaultOrigin, vaultFrame);
+      send({ v: 1, t: 'hana:approve-wait' }, ENV.vaultOrigin, vaultFrame);
+      expect(page.state).toBe('connecting');
+      expect(acks()).toEqual([]);
+    });
+
+    it('hana:approve-close during the wait (the sign-in failed) closes the window without a word', () => {
+      wait('loading');
+      const before = results().length;
+      send({ v: 1, t: 'hana:approve-close' }, ENV.vaultOrigin, vaultFrame);
+      expect(win.closed).toBe(true);
+      expect(results()).toHaveLength(before);
+    });
+
+    it(`a vault that goes away without a word: the window closes itself after ${WAIT_HOLD_MS} ms at the latest`, () => {
+      wait('loading');
+      vi.advanceTimersByTime(WAIT_HOLD_MS - 1);
+      expect(win.closed).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(win.closed).toBe(true);
+    });
+
+    it('closing the window during the wait answers nothing (there is nothing to answer)', () => {
+      wait('loading');
+      const before = results().length;
+      win.dispatch('pagehide');
+      expect(results()).toHaveLength(before);
+    });
+  });
+});
+
+describe('/approve opened by the vault: hana:approve-wait is not for it (quiet sign-in piece 2, D1009)', () => {
+  it('a window the vault’s own button opened ignores the wait message', () => {
+    send({ v: 1, t: 'hana:approve-wait', state: 'loading' });
+    expect(page.state).toBe('connecting');
+    expect(results()).toEqual([]);
   });
 });
 

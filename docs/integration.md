@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-10 (the new approval wording, a repeat login() joining a sign-in: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
+Last verified against code: 2026-12-10 (new approval wording, a repeat login() joining, signing that waits for a loading wallet: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -346,6 +346,9 @@ Coming from 0.5.2 or earlier, follow those steps first, then these.
   ([section 4](#a-repeat-login-joins)); the same for `eth_requestAccounts` and `hana.stellar.getAddress()`. If your
   code relied on a second `login()` rejecting the first with `login_cancelled`, call `cancelLogin()` first, or pass
   another `method`. Nothing else to change; you can stop disabling your Sign in button during a sign-in.
+- Changed: **a signing call made while the wallet loads waits for the wallet** instead of failing with `4100`; its
+  approval window opens in the click and says "Almost ready…"
+  ([section 4](#signing-while-the-wallet-loads)). `prepareApproval()` does the same.
 - Added: two `loginProgress` steps, `wallet_found` and `wallet_new` ([section 3](#3-create-the-client), its events), and
   `useHana().loginStage` in React, the running sign-in's last step; type `HanaLoginStage`.
 - Added: the error code `wallet_check_failed` (only for apps that receive early addresses: one your page was sent
@@ -840,6 +843,29 @@ button.addEventListener('click', async () => {
   can open the window); or the window was closed by the user and the sign-in is not yet past it. `cancelLogin()`
   ends the sign-in for every call that joined it. So keep your Sign in button enabled while `status` is
   `logging_in`: a second click is harmless.
+- <a id="signing-while-the-wallet-loads"></a>**Signing while the wallet loads waits for the wallet** (SDK 0.6.0, the
+  same draft; with 0.5.3 or earlier such a call fails with `4100`). After the Journear Passport window has closed
+  itself and before `login()` resolves (the `loginProgress` stage `chain` has been seen), a signing call no longer
+  fails. Every signing method does this: `hana.stellar.sign*`, `hana.near.sign*`, `hana.signRaw`,
+  `hana.evm.sendSponsored`, `hana.requestAutoApprove`, and on `hana.ethereum` `personal_sign`,
+  `eth_signTypedData_v4`, `eth_signTransaction`, `eth_sendTransaction` and `wallet_sendCalls`.
+  `hana.prepareApproval()` opens the window in the same way. What happens:
+  - Called in a click, the approval window opens in that click and says "Almost ready…". When the wallet is ready the
+    same window shows the request. Nothing is sent to be signed before that, and the user still has to approve.
+  - With no window (no click, or a popup blocker) the call waits too. Journear's card says "Almost ready…", and the
+    request goes to the "Review in Journear Passport" button when the wallet is ready.
+  - The call has no time limit of its own. It ends when the sign-in ends.
+  - It rejects with `4100` and `data.reason: 'signin_ended'` if the sign-in fails, is cancelled (`cancelLogin()`,
+    `logout()`) or is replaced by another `login()`. `data.signin` is the sign-in's own error code, for example
+    `login_cancelled` or `api_unavailable` (`hana.evm.sendSponsored` gives the reason only). Its window closes.
+  - It rejects with `4001` if the user closes the waiting window. The sign-in carries on.
+  - An address you pass that is not the signed-in wallet's is refused with `4100` once the wallet is ready, as it is
+    for a signed-in user. An `eth_sendTransaction` or `eth_signTransaction` is refused (`-32602`) if your page
+    switched chains while it waited.
+  - At most 100 calls wait at once; one more rejects with `4100` (`data.reason: 'too_many_waiting'`).
+  - Before the wallet is loading (the user is still in the sign-in window) and on a signed-out page, nothing
+    changes: `4100`.
+  So you can enable your Sign and Send buttons as soon as the sign-in window closes.
 - **A closed popup**. A user who closes the Journear Passport popup while it waits for them (the method chooser, Google's
   page, the email step, a linking screen) ends the sign-in: within about 2 seconds `login()` rejects with
   `login_cancelled` and `data.reason: 'popup_closed'`, and the status is `logged_out` again. Going to Google and back
@@ -1270,7 +1296,9 @@ signButton.addEventListener('click', () => {
   not in the click handler. `eth_sendTransaction` may fill gas and fees itself; that happens after the popup is open.
 - **Safari blocks popups after an `await`.** If the handler must await something first, call `hana.prepareApproval()`
   at its top: it opens the popup now, and the next signing call uses it. If you end up not signing, call the ticket's
-  `cancel()` (or leave it: an unused popup closes itself after 8 s).
+  `cancel()` (or leave it: an unused popup closes itself after 8 s). While the wallet is still loading after a
+  sign-in, the window opens too and says "Almost ready…"
+  ([section 4](#signing-while-the-wallet-loads)); its 8 s start when the wallet is ready.
 
   ```ts
   button.addEventListener('click', async () => {

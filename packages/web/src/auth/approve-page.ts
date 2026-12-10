@@ -106,6 +106,16 @@ export const KEEP_OPEN_MS = 15_000;
 export const ADOPT_TIMEOUT_MS = 8_000;
 /** A partner-opened popup stays blank this long before it says it is loading, so an instant close barely shows. */
 export const LOADING_DELAY_MS = 600;
+/**
+ * Quiet sign-in (D1009): what a window opened while the wallet loads says until the request can be drawn (approved by
+ * the Tech Lead on 2026-12-10). No button, nothing of a request.
+ */
+export const WAIT_TEXT = Object.freeze({ loading: 'Almost ready…', slow: 'Taking a bit longer…' });
+/**
+ * The longest a window holds its adopt timeout for a loading sign-in: a little over a sign-in's own limit
+ * (LOGIN_PENDING_MS, 5 minutes), so a vault that went away without a word still leaves no window behind.
+ */
+export const WAIT_HOLD_MS = 330_000;
 
 export type ApproveOpenerMode = { mode: 'vault' } | { mode: 'partner'; vaultFrame: string };
 
@@ -335,7 +345,7 @@ type Current =
   | { readonly kind: 'request'; readonly msg: WindowMessage<'hana:approve-request'>; readonly input: ApprovalDigestInput; readonly decodable: boolean }
   | { readonly kind: 'consent'; readonly msg: WindowMessage<'hana:consent-request'>; readonly valid: boolean };
 
-export type ApprovePageState = 'connecting' | 'request' | 'consent' | 'waiting' | 'closed' | 'error';
+export type ApprovePageState = 'connecting' | 'signin-wait' | 'request' | 'consent' | 'waiting' | 'closed' | 'error';
 
 export interface ApprovePage {
   readonly state: ApprovePageState;
@@ -363,6 +373,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   let loadingTimer: ReturnType<typeof setTimeout> | undefined;
   let primary: HTMLButtonElement | null = null;
   let stopped = false;
+  /** A request or consent screen was drawn in this window: from then on hana:approve-wait is ignored. */
+  let shownAny = false;
   /**
    * The EVM transaction preview of the request on show (D976 phase 2): only with the build's switch on
    * (`env.evmPreview`); otherwise always null and nothing of it runs.
@@ -450,8 +462,12 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   function onMessage(event: Event): void {
     const e = event as MessageEvent;
     if (stopped || !fromVault(e)) return;
-    const msg = parseWindowMessage(e.data, ['hana:approve-request', 'hana:consent-request', 'hana:approve-close', 'hana:email-revoked']);
+    const msg = parseWindowMessage(e.data, ['hana:approve-request', 'hana:consent-request', 'hana:approve-close', 'hana:approve-wait', 'hana:email-revoked']);
     if (!msg) return;
+    if (msg.t === 'hana:approve-wait') {
+      onWait(msg.state);
+      return;
+    }
     if (msg.t === 'hana:email-revoked') {
       onEmailRevoked(msg.ok);
       return;
@@ -464,11 +480,34 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     }
     clearIdle();
     clearTimeout(loadingTimer);
+    shownAny = true;
     // D967 (extended 2026-12-04): the app's own name as the window shows it everywhere, `''` if it isn't shown (a wallet
     // address's shape): "Unnamed app" in the header and the headline, "this app" in a sentence (D970). Only what is
     // shown changes, the request and its answer don't.
     if (msg.t === 'hana:approve-request') showRequest({ ...msg, appName: shownAppName(msg.appName) });
     else showConsent({ ...msg, appName: shownAppName(msg.appName) });
+  }
+
+  /**
+   * Quiet sign-in (D1009): the vault (and only it: onMessage checked) says the sign-in this window was opened under is
+   * still loading the wallet. Taken only by a window the partner page opened, and only before it has drawn any request:
+   * never over a request, never after one. `loading` and `slow` hold the adopt timeout (for WAIT_HOLD_MS at most), say
+   * so, and tell the vault the wait is on show; `done` starts the adopt timeout again, so a request that never comes
+   * still closes the window. The wait has no button and nothing of a request, and it never touches the guard: Approve's
+   * delay counts from the request being drawn (showRequest → guard.rendered()).
+   */
+  function onWait(to: 'loading' | 'slow' | 'done'): void {
+    if (opened?.mode !== 'partner' || shownAny || (state !== 'connecting' && state !== 'signin-wait')) return;
+    if (to === 'done') {
+      if (state === 'signin-wait') idleClose(ADOPT_TIMEOUT_MS);
+      return;
+    }
+    clearIdle();
+    clearTimeout(loadingTimer);
+    state = 'signin-wait';
+    d.show(d.h('section', { class: 'panel', attrs: { 'aria-busy': 'true', role: 'status' } }, d.h('h1', {}, WAIT_TEXT[to])));
+    idleTimer = setTimeout(byeAndClose, WAIT_HOLD_MS);
+    post({ t: 'hana:approve-waiting' });
   }
 
   /** Closing the popup with something on screen answers it: Reject (the vault also maps a closed popup to 4001). */

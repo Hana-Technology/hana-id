@@ -1150,8 +1150,9 @@ fn no_passkey_proof_is_accepted_while_paused() {
 }
 
 #[test]
-fn a_passkey_proof_is_refused_everywhere_but_where_a_session_opens() {
+fn a_passkey_proof_is_refused_everywhere_but_where_a_session_opens_and_as_an_account_s_own_proof() {
     const NOT_HERE: &str = "A passkey proof is not accepted here";
+    const NOT_REGISTERING: &str = "A registering proof is not accepted here";
     let key = Passkey::es(1);
     let mut c = signed_up(passkey_setup(), &key, 20);
     // Valid proofs, so that only the place refuses them.
@@ -1161,13 +1162,18 @@ fn a_passkey_proof_is_refused_everywhere_but_where_a_session_opens() {
     let member = h(&ik("s1", PASSKEY, &key.sub()));
     let token = g_session(G, 8);
     ctx(RELAYER, NOW_MS);
-    for p in [&proof, &registering] {
-        // The three link methods, as either party.
-        expect_panic(NOT_HERE, || ignore(c.link_identity("s1".into(), p.clone(), token.clone(), 0, salt.clone())));
+    for (p, is_registering) in [(&proof, false), (&registering, true)] {
+        // The three link methods. Since layout v7 (D1013) the ACCOUNT's proof of `link_identity` and the actor's of
+        // `cancel_link` and `unlink_identity` may be an ordinary passkey proof: it gets past the verifier and is
+        // refused by what comes next (these proofs carry a session's nonce and name no member). A registering proof
+        // is refused there by name. The NEW identity of a link is a token still. `tests/email/retire.rs` has the
+        // accepting cases.
+        let past_the_verifier = |next: &'static str| if is_registering { NOT_REGISTERING } else { next };
+        expect_panic(past_the_verifier("Link nonce doesn't match"), || ignore(c.link_identity("s1".into(), p.clone(), token.clone(), 0, salt.clone())));
         expect_panic(NOT_HERE, || ignore(c.link_identity("s1".into(), token.clone(), p.clone(), 0, salt.clone())));
-        expect_panic(NOT_HERE, || ignore(c.link_identity("s1".into(), p.clone(), p.clone(), 0, salt.clone())));
-        expect_panic(NOT_HERE, || c.cancel_link("s1".into(), p.clone(), member.clone(), 0, salt.clone()));
-        expect_panic(NOT_HERE, || c.unlink_identity("s1".into(), p.clone(), member.clone(), 0, salt.clone()));
+        expect_panic(past_the_verifier(NOT_HERE), || ignore(c.link_identity("s1".into(), p.clone(), p.clone(), 0, salt.clone())));
+        expect_panic(past_the_verifier("No such member"), || c.cancel_link("s1".into(), p.clone(), member.clone(), 0, salt.clone()));
+        expect_panic(past_the_verifier("No such member"), || c.unlink_identity("s1".into(), p.clone(), member.clone(), 0, salt.clone()));
         // A login's link token, whatever the session's proof is.
         expect_panic(NOT_HERE, || {
             let sig = login_sig(8, Some(p), Some(true));

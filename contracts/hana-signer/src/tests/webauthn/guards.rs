@@ -152,9 +152,10 @@ fn the_module_writes_its_refusals_as_values_not_as_panics() {
 fn one_funnel_reaches_the_verifier_and_the_module_holds_no_state() {
     // Piece 3 wired the module in. What must stay true: one place calls the verifier (`passkeys.rs`
     // `verify_passkey`), two places call that (`verify_session_proof`, which only the session opener calls, and since
-    // layout v7 `verify_account_proof`, which refuses a registering proof and which only `retire.rs` calls, once, for
-    // `retire_root` and `cancel_retire_root`). So a passkey proof can be accepted nowhere else, whatever is added
-    // later, without this test being changed.
+    // layout v7 `verify_account_proof`, which refuses a registering proof and which `retire.rs` calls once, for
+    // `retire_root` and `cancel_retire_root`, and `links.rs` three times: for the account's proof of `link_identity`
+    // (never the new identity's, which stays a token) and for the actor of `cancel_link` and `unlink_identity`). So a
+    // passkey proof can be accepted nowhere else, whatever is added later, without this test being changed.
     let code_of = |source: &str| source.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
     for (name, source) in other_sources() {
         let code = code_of(&source);
@@ -165,6 +166,7 @@ fn one_funnel_reaches_the_verifier_and_the_module_holds_no_state() {
         expect("verify_account_proof(", match name.as_str() {
             "passkeys.rs" => 1, // the definition
             "retire.rs" => 1,   // removal_actor, shared by retire_root and cancel_retire_root
+            "links.rs" => 3,    // link_identity (the account's proof only), cancel_link, unlink_identity (D1013, option A)
             _ => 0,
         });
         expect("verify_session_proof(", match name.as_str() {

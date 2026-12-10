@@ -299,12 +299,16 @@ impl HanaSigner {
         (token, Some(verified))
     }
 
-    /// The proof of a sign-in acting on its account outside a session (`retire.rs`): a token, or an ORDINARY passkey
-    /// proof, whose four fields are then `("passkey", aud, sub, base64url(nonce))` as in `verify_session_proof`. A
-    /// registering proof is refused (`A registering proof is not accepted here`): a record is written only where a
+    /// The proof of a sign-in acting on its account outside a session: a token, or an ORDINARY passkey proof, whose
+    /// four fields are then `("passkey", aud, sub, base64url(nonce))` as in `verify_session_proof`. Called by
+    /// `retire.rs` (`retire_root`, `cancel_retire_root`) and by `links.rs` for the account's proof of `link_identity`
+    /// and the actor of `cancel_link` and `unlink_identity` (D1013): so a wallet whose root is a passkey can be given
+    /// a backup, which a removal needs. The NEW identity of a link stays a token (`verify_token`).
+    /// A registering proof is refused (`A registering proof is not accepted here`): a record is written only where a
     /// session is opened, and a passkey that acts on an account has had its record since it opened the wallet. The
     /// caller checks the nonce (a `link_*` preimage, whose domain string no session nonce shares, and which names
-    /// the actor's identity key) and resolves `aud` through `session_scope`, never the exit list.
+    /// the root and the epoch) and resolves `aud` through `session_scope`, never the exit list: a proof for
+    /// `hana-home` is refused by every one of these methods.
     pub(crate) fn verify_account_proof(&self, jwt: &str) -> VerifiedToken {
         if !webauthn::is_proof(jwt) {
             return self.verify_token(jwt);

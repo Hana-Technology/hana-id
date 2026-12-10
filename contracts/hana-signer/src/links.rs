@@ -277,7 +277,9 @@ pub(crate) struct AutoLinked {
 impl HanaSigner {
     /// Explicit "add a sign-in method": the new identity N (`new_jwt`, nonce `link_new`) joins the account of the
     /// identity A that `account_jwt` proves (nonce `link_account`), pending for `change_delay_ms` (and never active
-    /// before `changes_unlock_floor_ms`). Returns when it becomes active. Both tokens must open sessions in `scope_id`
+    /// before `changes_unlock_floor_ms`). `account_jwt` is a token or, since layout v7 (D1013), an ordinary passkey
+    /// proof with the same nonce bytes (`passkeys.rs` `verify_account_proof`); `new_jwt` is always a token, so a
+    /// passkey can't yet join an account as a member. So is `jwt` of `cancel_link` and `unlink_identity`. Returns when it becomes active. Both tokens must open sessions in `scope_id`
     /// (a scope client, or a shared client in an `allow_shared` scope). Payable: the caller pays the storage it adds
     /// (sponsors pay nothing, excess refunded).
     #[payable]
@@ -286,7 +288,7 @@ impl HanaSigner {
         let storage_before = env::storage_usage();
         assert_salt(&salt);
         self.assert_wallets_recorded();
-        let account_token = self.verify_token(&account_jwt);
+        let account_token = self.verify_account_proof(&account_jwt);
         let new_token = self.verify_token(&new_jwt);
         let scope_id = self.session_scope(&account_token.provider, &account_token.aud, &scope_id);
         self.session_scope(&new_token.provider, &new_token.aud, &scope_id);
@@ -323,7 +325,7 @@ impl HanaSigner {
         self.assert_not_paused();
         let storage_before = env::storage_usage();
         assert_salt(&salt);
-        let token = self.verify_token(&jwt);
+        let token = self.verify_account_proof(&jwt);
         let scope_id = self.session_scope(&token.provider, &token.aud, &scope_id);
         let j = ik(&scope_id, &token.provider, &token.sub);
         let member = parse_identity_key(&member_key);
@@ -360,7 +362,7 @@ impl HanaSigner {
         self.assert_not_paused();
         let storage_before = env::storage_usage();
         assert_salt(&salt);
-        let token = self.verify_token(&jwt);
+        let token = self.verify_account_proof(&jwt);
         let scope_id = self.session_scope(&token.provider, &token.aud, &scope_id);
         let j = ik(&scope_id, &token.provider, &token.sub);
         let member = parse_identity_key(&member_key);

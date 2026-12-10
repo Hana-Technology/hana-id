@@ -443,19 +443,26 @@ describe('right after a sign-in, while the session’s share is still being stor
     const pending = t.request('hana_login');
     await deliverToken(t, g, await popupHello(t));
     expect((await pending).result).toHaveProperty('addresses');
-    /** One try's time limit passes (the clock is the test's: no real wait). */
-    const limit = async () => {
-      await sleepReal(20);
-      browser.timers.advance(PERSIST_SHARE_TIMEOUT_MS);
-      await sleepReal(20);
+    /** Waits (real time, briefly) until try `n` of the store has been sent: its time limit is then running. */
+    const sent = async (n: number) => {
+      for (let i = 0; tries < n; i++) {
+        if (i > 400) throw new Error(`try ${n} of the share's store was never sent`);
+        await sleepReal(5);
+      }
+      await sleepReal(10);
     };
-    return { t, api, browser, limit, tries: () => tries };
+    /** Try `n`'s time limit passes (the clock is the test's: no real 10 s). */
+    const limit = async (n: number) => {
+      await sent(n);
+      browser.timers.advance(PERSIST_SHARE_TIMEOUT_MS);
+    };
+    return { t, api, browser, limit, sent, tries: () => tries };
   }
 
   it('the share’s store stalls once: the try is given up after its time limit, the second try stores it, and the waiting action goes through', async () => {
-    const { t, api, browser, limit, tries } = await stalledStore((n) => n === 1);
+    const { t, api, browser, sent, tries } = await stalledStore((n) => n === 1);
     const reply = send(t);
-    await sleepReal(30);
+    await sent(1);
     expect(api.prepares).toHaveLength(0);
     // Just short of the limit nothing has moved.
     browser.timers.advance(PERSIST_SHARE_TIMEOUT_MS - 1);
@@ -473,8 +480,8 @@ describe('right after a sign-in, while the session’s share is still being stor
   it('the share’s store stalls on both tries: the wait ends, the action is refused in the existing words (no window), and the session stays, kept in memory only', async () => {
     const { t, api, limit, tries } = await stalledStore(() => true);
     const reply = send(t);
-    await limit();
-    await limit();
+    await limit(1);
+    await limit(2);
     const r = await reply;
     expect(tries()).toBe(2);
     // The API has no share for the session and says so; the words are the sponsored action's own (D861).
@@ -489,8 +496,8 @@ describe('right after a sign-in, while the session’s share is still being stor
   it('the identity token, which waits for the share too, gets its end as well: identity_unavailable (no share)', async () => {
     const { t, limit } = await stalledStore(() => true);
     const reply = t.request('hana_identityToken');
-    await limit();
-    await limit();
+    await limit(1);
+    await limit(2);
     expect((await reply).error).toMatchObject({ code: 'identity_unavailable', data: { reason: 'no_share' } });
   });
 

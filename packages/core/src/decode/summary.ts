@@ -1225,6 +1225,13 @@ function sorobanTokenCall(passphrase: string, c: StellarContractCall, me: string
   return null;
 }
 
+/**
+ * D1011 (Stellar follow-up): " (swap)" after a program Journear knows (on its reviewed list or verified: its code is
+ * known, so its function's name can be trusted); nothing after a program it doesn't know, whose function's name is
+ * whatever its author wrote. The details name the function either way.
+ */
+const sorobanFunctionName = (passphrase: string, f: StellarContractCall): SummaryText => (knownContract({ kind: 'stellar', networkPassphrase: passphrase }, f.contract) ? [' (', code(f.function), ')'] : []);
+
 /** Two contract calls are the same call: same contract, function and arguments. */
 const sameCall = (a: StellarContractCall, b: StellarContractCall): boolean => a.contract === b.contract && a.function === b.function && JSON.stringify(a.args) === JSON.stringify(b.args);
 
@@ -1236,7 +1243,8 @@ const sameCall = (a: StellarContractCall, b: StellarContractCall): boolean => a.
 function otherAuthorizations(passphrase: string, inv: StellarInvocation, me: string, warnings: SummaryWarning[], lines: SummaryText[]): void {
   const f = inv.function;
   const said = f.type === 'contractFn' ? sorobanTokenCall(passphrase, f, me, warnings, 'nested') : null;
-  lines.push(said ?? (f.type === 'contractFn' ? ['It also approves using the program ', code(f.contract, 'program'), ' (', code(f.function), ').'] : ['It also approves creating a program.']));
+  // D1011 (Stellar follow-up): the function's name (the program author's word) only for a program Journear knows.
+  lines.push(said ?? (f.type === 'contractFn' ? ['It also approves using the program ', code(f.contract, 'program'), ...sorobanFunctionName(passphrase, f), '.'] : ['It also approves creating a program.']));
   for (const s of inv.subInvocations) otherAuthorizations(passphrase, s, me, warnings, lines);
 }
 
@@ -1258,6 +1266,11 @@ interface OpSummary {
   readonly risk?: RiskLevel;
   /** D978: not explainable only because its token call's contract (this one) is one whose code Journear doesn't know. */
   readonly unknownCode?: string;
+  /**
+   * D1011 (Stellar follow-up): a call to a program Journear doesn't know (this one) that Journear can only call "use
+   * the program …". Alone in a request its title is "use an unknown program" and the program has its row.
+   */
+  readonly plainProgram?: string;
 }
 
 /**
@@ -1373,7 +1386,13 @@ function stellarOp(passphrase: string, op: StellarOperation, me: string, warning
         }
       }
       // A contract call Journear can't summarise, or one that authorizes more: it could move value with no visible bound.
-      return { text: token ?? ['use the program ', code(f.contract, 'program'), ' (', code(f.function), ')'], explainable, ...(explainable ? {} : { risk: 'danger' as const }), ...(token !== null && !knownCode && !moreAuth ? { unknownCode: f.contract } : {}) };
+      return {
+        text: token ?? ['use the program ', code(f.contract, 'program'), ...sorobanFunctionName(passphrase, f)],
+        explainable,
+        ...(explainable ? {} : { risk: 'danger' as const }),
+        ...(token !== null && !knownCode && !moreAuth ? { unknownCode: f.contract } : {}),
+        ...(token === null && !knownCode ? { plainProgram: f.contract } : {}),
+      };
     }
   }
 }
@@ -1652,6 +1671,8 @@ function stellarTxWith(decoded: Extract<DecodedApproval, { kind: 'stellar_tx' }>
     // An operation on another account than the transaction's says so in its own line.
     const suffix: SummaryText = op.source === null || op.source === tx.source ? [] : [' (on ', ...(isMeStellar(op.source, me) ? stellarWho(op.source, me) : ['the account ', code(op.source, 'account')]), ')'];
     const text: SummaryText = [...o.text, ...suffix];
+    // D1011: a call Journear can't read keeps its own step (grouped only with the identical operation), as NEAR's
+    // unreadable calls do, though its line no longer names its function: it is red, and never merged with another.
     return { ...o, text, step: stellarStep(op, text, me, tx.source, suffix) };
   });
   let explainable = ops.every((o) => o.explainable);
@@ -1662,8 +1683,14 @@ function stellarTxWith(decoded: Extract<DecodedApproval, { kind: 'stellar_tx' }>
   let headline: SummaryText;
   // The steps whose own line is in view (the headline of a single step counts as its line).
   let shownSteps: number[] = [];
+  // D1011: the program of a lone "use an unknown program" (no sentence names it then): the page gives it its row.
+  let programRow: string | undefined;
   if (ops.length === 1) {
-    headline = [APP, ' wants to ', ...(ops[0] as OpSummary).text];
+    const only = ops[0] as OpSummary;
+    programRow = only.plainProgram;
+    const op = tx.operations[0] as StellarOperation;
+    const suffix: SummaryText = op.source === null || op.source === tx.source ? [] : only.text.slice(only.text.findIndex((p) => p === ' (on '));
+    headline = [APP, ' wants to ', ...(programRow === undefined ? only.text : ['use an unknown program', ...suffix])];
     shownSteps = [0];
   } else {
     headline = [APP, ` wants to do ${ops.length} things at once on Stellar`];
@@ -1703,6 +1730,7 @@ function stellarTxWith(decoded: Extract<DecodedApproval, { kind: 'stellar_tx' }>
     warnings,
     explainable,
     shownSteps,
+    ...(programRow === undefined ? {} : { programRow }),
   };
 }
 
@@ -1725,7 +1753,10 @@ function stellarAuthWith(decoded: Extract<DecodedApproval, { kind: 'stellar_auth
   for (const s of inv.subInvocations) otherAuthorizations(decoded.networkPassphrase, s, me, warnings, extra);
   const more = capped(extra);
   if (more.capped) explainable = false;
-  const what: SummaryText = root ?? (f.type === 'contractFn' ? ['approve using the program ', code(f.contract, 'program'), ' (', code(f.function), ')'] : ['approve creating a program']);
+  // D1011 (Stellar follow-up): a program Journear doesn't know, an action it can't read: no address and no function
+  // name in the title; the program has its row.
+  const programRow = root === null && f.type === 'contractFn' && !knownCode ? f.contract : undefined;
+  const what: SummaryText = root ?? (f.type === 'contractFn' ? (programRow === undefined ? ['approve using the program ', code(f.contract, 'program'), ' (', code(f.function), ')'] : ['approve using an unknown program']) : ['approve creating a program']);
   if (!explainable) {
     const line = cannotTell('danger', 'it approves an action Journear can’t read');
     // D978: one token call whose only unknown is its contract: its own red grant (if any) leads, as on EVM, with the
@@ -1736,7 +1767,7 @@ function stellarAuthWith(decoded: Extract<DecodedApproval, { kind: 'stellar_auth
       warnings.splice(0, warnings.length, ...withClaimLine(warnings, grant ? unknownProgramLine(f.contract) : line));
     } else warnings.unshift(line);
   }
-  return { headline: [APP, ' wants to ', ...what], lines: more.lines, fee: null, network: stellarNetwork(decoded.networkPassphrase), warnings, explainable };
+  return { headline: [APP, ' wants to ', ...what], lines: more.lines, fee: null, network: stellarNetwork(decoded.networkPassphrase), warnings, explainable, ...(programRow === undefined ? {} : { programRow }) };
 }
 
 // ---- NEAR ----

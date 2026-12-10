@@ -8,6 +8,7 @@
 import { type Page } from '@playwright/test';
 import { type NearAction, base64Encode, encodeNearTransaction, nearImplicitPublicKey } from '@hana-id/core';
 import { parseFunctionSignature } from '@hana-id/core/decode';
+import { Account, Networks, Operation, StrKey, TransactionBuilder, nativeToScVal } from '@stellar/stellar-base';
 import { EVM_CHAIN_ID } from '../src/stack.ts';
 import { clickLauncher, expect, fontsLoaded, login, newApp, openPartner, runAction, test } from './fixtures.ts';
 
@@ -108,6 +109,25 @@ test.describe('D1011: titles without the program’s own words, their windows', 
     await shot(popup, '8-near-several-calls');
     await openFold(popup);
     await shot(popup, '9-near-several-calls-fold-open');
+    await popup.close();
+
+    // 6. The Stellar follow-up: a program call whose function is named to reassure.
+    const stellar = (await page.evaluate(() => (window as any).e2e.addresses().stellar)) as string;
+    const contract = StrKey.encodeContract(Buffer.alloc(32, 3));
+    const soroban = new TransactionBuilder(new Account(stellar, '100'), { fee: '100', networkPassphrase: Networks.TESTNET })
+      .addOperation(Operation.invokeContractFunction({ contract, function: 'claim_free_reward', args: [nativeToScVal(stellar, { type: 'address' })] }))
+      .setTimeout(300)
+      .build()
+      .toXDR();
+    popup = await popupFor(page, 'soroban', 'stellarSignXdr', soroban);
+    await expect(popup.locator('h2.summary-headline')).toHaveText('Use an unknown program');
+    await expect(popup.locator('.danger-box p.risk-lead.cannot-explain')).toHaveText(RED);
+    await expect(popup.locator('dl.id-rows dt')).toHaveText(['Program']);
+    expect(await aboveFold(popup)).not.toContain('claim_free_reward');
+    await shot(popup, '10-stellar-unknown-program');
+    await openFold(popup);
+    await expect(popup.locator('details.request-details')).toContainText('claim_free_reward');
+    await shot(popup, '11-stellar-unknown-program-fold-open');
     await popup.close();
   });
 });

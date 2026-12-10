@@ -247,6 +247,21 @@ describe('D1011: titles without the program’s own words', () => {
     expect(withKey.querySelector('.danger-box')?.textContent).toContain('Uses a program on your own account');
   });
 
+  it('a Stellar program call (the follow-up): "Use an unknown program", the program whole in its row, the function only in the details', () => {
+    const args = [addr(USER)];
+    const el = render(decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes([invokeOp(SOROBAN_UNKNOWN, 'claim_free_reward', args, [sourceAuth(invocation(SOROBAN_UNKNOWN, 'claim_free_reward', args))])]) }), USER);
+    expect(title(el)).toBe('Use an unknown program');
+    expect(el.querySelector('.danger-box .risk-lead.cannot-explain')?.textContent).toBe(RED_LEAD);
+    const rows = [...el.querySelectorAll('dl.id-rows')].filter((r) => r.closest('details') === null);
+    expect(rows.map((r) => r.querySelector('dt')?.textContent)).toEqual(['Program']);
+    expect(rows[0]!.querySelector('code.id-full')?.textContent?.replace(/\s/gu, '')).toBe(SOROBAN_UNKNOWN);
+    expect(aboveFold(el)).not.toContain('claim_free_reward');
+    expect(fold(el)).toContain('claim_free_reward');
+    expect(el.querySelector('details')?.open).toBe(false);
+    expect(el.dataset.explainable).toBe('false');
+    expect(idProblems(el)).toEqual([]);
+  });
+
   it('several NEAR calls to one program: one line with their count, whatever their names; each name in the details', () => {
     const el = nearTx([['claim_free_reward', {}], ['safe_refund_to_you', {}, 10n ** 24n], ['claim_free_reward', {}]]);
     expect(title(el)).toBe('Do 3 things with evil.testnet at once');

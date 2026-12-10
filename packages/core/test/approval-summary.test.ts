@@ -553,9 +553,13 @@ describe('Stellar', () => {
 
   it('any other Soroban call can’t be explained; an approval deep in its authorizations still warns', () => {
     const plain = stellar([invokeOp(ROUTER, 'swap', [i128(1n)])]);
-    expect(headline(plain)).toBe(`${APP} wants to use the program ${ROUTER} (swap)`);
+    // D1011 (Stellar follow-up): a program Journear doesn't know: no address and no function name in the title; the
+    // summary carries the program for its row. The red line is unchanged.
+    expect(headline(plain)).toBe(`${APP} wants to use an unknown program`);
+    expect(plain.programRow).toBe(ROUTER);
+    expect(JSON.stringify([plain.headline, plain.lines, plain.warnings])).not.toContain('swap');
     expect(plain.explainable).toBe(false);
-    expect(codes(plain)).toEqual(['cannot_explain']);
+    expect(warnings(plain)).toEqual([['danger', 'cannot_explain', 'Journear can’t check what this does. It could take your money or tokens. If you’re not sure, reject it.']]);
     const auth = sourceAuth(invocation(ROUTER, 'swap', [i128(1n)], [invocation(TOKEN, 'approve', [addr(USER), addr(OTHER), i128(2n ** 127n - 1n), xdr.ScVal.scvU32(1)])]));
     const deep = stellar([invokeOp(ROUTER, 'swap', [i128(1n)], [auth])]);
     expect(codes(deep)).toEqual(['cannot_explain', 'unlimited_spend']);
@@ -1183,7 +1187,7 @@ describe('D814: grouped lines', () => {
     const s = stellar([pay(OTHER, '1'), pay(USER, '0.5'), pay(OTHER, '2'), invokeOp(ROUTER, 'swap', [i128(1n)]), pay(USER, '0.25'), pay(OTHER, '3')]);
     const lines = s.lines.map(text);
     expect(lines[0]).toBe('XLM leaving your account: up to 6.75 XLM, plus what its programs or pool deposits take, plus the network fee.');
-    expect(lines.slice(1)).toEqual([`Send 6 XLM to ${OTHER} in 3 payments`, `Use the program ${ROUTER} (swap)`, 'Send 0.75 XLM to your account in 2 payments']);
+    expect(lines.slice(1)).toEqual([`Send 6 XLM to ${OTHER} in 3 payments`, `Use the program ${ROUTER}`, 'Send 0.75 XLM to your account in 2 payments']);
   });
 
   it('value to others by descending total; control changes first', () => {
@@ -1211,6 +1215,10 @@ describe('D814: grouped lines', () => {
     const v = stellar([invokeOp(ROUTER, 'a', []), invokeOp(ROUTER, 'b', []), invokeOp(ROUTER, 'c', []), invokeOp(ROUTER, 'd', []), bump()]);
     expect(v.warnings.find((x) => x.code === 'steps_not_listed')?.level).toBe('danger');
     expect(v.explainable).toBe(false);
+    // D1011 (Stellar follow-up): each call keeps its own line (never merged: Journear can't read them), without its
+    // function's name.
+    expect(v.lines.map(text).slice(0, 3)).toEqual([`Use the program ${ROUTER}`, `Use the program ${ROUTER}`, `Use the program ${ROUTER}`]);
+    expect(v.programRow).toBeUndefined();
   });
 
   it('the largest amount to others is never left out, even behind control changes (they stay in the red box)', () => {

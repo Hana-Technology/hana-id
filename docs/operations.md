@@ -11142,7 +11142,7 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     stall for seconds (12 s with no output, 2026-12-10), so their `beforeEach` waits (`breathe`) have 30 s, not vitest's
     10 s (`apps/console/vitest.config.ts` `hookTimeout`). A vault test settles every request it starts before it ends,
     the one that ends a sign-in included (a cancel or a sign-out answers after its own work): `early-display.test.ts`,
-    `token-first.test.ts`, as `early-login.test.ts` on `feat/quiet-signin-join`. A time a request carries (an expiry, a deadline) is made from the clock in the
+    `token-first.test.ts`, `early-login.test.ts`. A time a request carries (an expiry, a deadline) is made from the clock in the
     test, never when the file is collected: an `it.each` table takes `(now) => …` (`passkey-login.test.ts`).
     A test that means "this read fails" fails every try the product makes of it: since D995 item 17 a failed banners
     read is made once more, and a test that failed only the first got `leave` on a slow run (2026-12-10,

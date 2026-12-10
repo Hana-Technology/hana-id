@@ -185,6 +185,39 @@ test('the first check-in carries the one-time setup, the second doesn’t; both 
   expect(await page.evaluate(() => (window as any).__cspViolations)).toEqual([]);
 });
 
+test.describe('right after signing in, while the session’s share is still being stored (D79); never retried (D985)', () => {
+  // An ordering guard: the vault reports the sign-in before POST /v1/vault/shares has answered, and the sponsorship
+  // API checks that share. A pass on a second try would hide the action being sent too early.
+  test.describe.configure({ retries: 0 });
+
+  test('a check-in pressed at once waits for the share: the window opens with the check-in and it goes through, never “Your sign-in has ended”', async ({ page, google }) => {
+    test.setTimeout(60_000);
+    google.accounts = [freshAccount()];
+    // The share's store takes 3 s here (a slow network): a fixed time, never held on the test's own steps.
+    const SHARES = new RegExp(`^${API_URL.replace(/[.]/gu, '\\.')}/v1/vault/shares$`, 'u');
+    let storedAt = 0;
+    const prepares: number[] = [];
+    await page.route(SHARES, async (route) => {
+      await new Promise<void>((r) => setTimeout(r, 3_000));
+      await route.fallback();
+      storedAt = Date.now();
+    });
+    page.on('response', (r) => {
+      if (sponsorRoute('prepare')(new URL(r.url()))) prepares.push(r.status());
+    });
+    await signedIn(page);
+    // Signed in to the eye and to the SDK, the share not stored yet.
+    expect(storedAt).toBe(0);
+    const popup = await checkInWindow(page);
+    await expect(page.locator('#gas-free-error')).toBeHidden();
+    await approve(popup);
+    await expect(page.locator('#gas-free-done-text')).toHaveText(DONE, { timeout: 20_000 });
+    // One prepare, answered 200, and only once the share was there.
+    expect(prepares).toEqual([200]);
+    expect(storedAt).toBeGreaterThan(0);
+  });
+});
+
 test('a rejection in the window is quiet: one plain line, no error, ready again', async ({ page, google }) => {
   google.accounts = [freshAccount()];
   await signedIn(page);

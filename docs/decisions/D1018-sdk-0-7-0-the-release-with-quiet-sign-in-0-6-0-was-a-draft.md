@@ -17,8 +17,8 @@
      0.6.0 (`openOldSdk`, `OLD_SDK`). The demo spec gains the slow case.
   5. **Not in this release:** the reader of a copy warning an older vault left owed stays one more release
      (D1009); no new environment; nothing is published to a registry.
-  6. **Still to do by people after the merge:** the COOP canary, the tag `sdk-v0.7.0` on `main`, the tarballs
-     with `SHA256SUMS` (`operations.md` "Releasing the SDK packages"); the sample partner app (on 0.5.2) needs
+  6. **Still to do by people:** the COOP canary against sandbox-dev (step 0; it must pass before the tag and the
+     tarballs), then after the merge the tag `sdk-v0.7.0` on `main` and the tarballs with `SHA256SUMS` (`operations.md` "Releasing the SDK packages"); the sample partner app (on 0.5.2) needs
      the four 0.7.0 tarballs vendored and its stand-in SDK taught the join (`quiet-signin-spec.md` section 10).
 - **Why.** The Tech Lead approved the demo that is usable while the wallet loads; with the 0.6.0 build Journear's
   card still says "Loading your wallet…" in its corner, which only the 0.7.0 release removes.

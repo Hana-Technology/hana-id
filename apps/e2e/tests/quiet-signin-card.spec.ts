@@ -20,7 +20,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from '@playwright/test';
 import { type App, LOGIN_ENDPOINT, VAULT_FRAME, clickAction, closeOf, expect, newApp, okValue, openPartner, peek, runAction, settled, test, vaultFrame, waitPersisted } from './fixtures.ts';
-import { card, cardShots, control, delay, earlyEvents, forge, googleStart, newSub, otherDevice, securityEvents, short, stages, statesOf, vaultMarks, watchCard, writeAndConfirm } from './instant-signin-steps.ts';
+import { card, cardShots, control, delay, earlyEvents, forge, googleStart, nameSdk, namedSdk, newSub, otherDevice, securityEvents, short, stages, statesOf, vaultMarks, watchCard, writeAndConfirm } from './instant-signin-steps.ts';
 
 const DERIVE_MS = 5_000;
 /** The first SDK the card is quiet for (packages/core early-addresses.ts `QUIET_SIGNIN_SDK_MIN`). */
@@ -31,31 +31,6 @@ const SHOTS = process.env.HANA_SHOTS_DIR;
 
 type Wallet = { stellar: string; evm: string; near?: string };
 
-/**
- * The page names `sdk` in its hello to the vault instead of its SDK's own version (before the page loads). Nothing
- * else of the page or its SDK changes.
- */
-async function nameSdk(page: Page, sdk: string): Promise<void> {
-  await page.addInitScript((v) => {
-    if (window.top !== window) return;
-    const real = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow')!.get!;
-    Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
-      configurable: true,
-      get(this: HTMLIFrameElement) {
-        const w = real.call(this) as Window | null;
-        if (!w) return w;
-        return {
-          postMessage: (m: { t?: string } | null, origin: string, transfer?: Transferable[]) => {
-            const hello = m !== null && typeof m === 'object' && m.t === 'hana:hello';
-            if (hello) (window as unknown as { __namedSdk?: string }).__namedSdk = v;
-            w.postMessage(hello ? { ...m, sdk: v } : m, origin, transfer);
-          },
-        };
-      },
-    });
-  }, sdk);
-}
-const namedSdk = (page: Page) => page.evaluate(() => (window as unknown as { __namedSdk?: string }).__namedSdk ?? null);
 
 /** The vault frame as the partner page shows it; for a state with nothing on show, the page's corner where it would be. */
 async function shot(page: Page, name: string): Promise<void> {

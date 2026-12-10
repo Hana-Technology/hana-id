@@ -28,6 +28,12 @@ export interface UseHanaResult extends HanaState {
    */
   login(options?: LoginOptions | SyntheticEvent | Event): Promise<HanaAddresses>;
   logout(): Promise<void>;
+  /**
+   * `hana.walletReady()`: the addresses once there is a wallet. Resolves at once when signed in, with the running
+   * sign-in's addresses while one runs (or rejects with its error), and rejects 4100 when signed out with none
+   * running. Opens no window. Handle its rejection.
+   */
+  walletReady(): Promise<HanaAddresses>;
   /** Starts a key export: the key is shown only in a Hana window, never returned to the page. */
   exportKey(chain: HanaChain): Promise<null>;
   /** The underlying client, for the calls this hook doesn't wrap (signRaw, revokeOtherDevices, auto-approve, events). */
@@ -94,7 +100,8 @@ export function useHana(): UseHanaResult {
   );
   const logout = useCallback(() => (client ? client.logout() : notMounted()), [client]);
   const exportKey = useCallback((chain: HanaChain) => (client ? client.exportKey(chain) : notMounted()), [client]);
-  return useMemo(() => ({ ...state, login, logout, exportKey, client }), [state, login, logout, exportKey, client]);
+  const walletReady = useCallback(() => (client ? client.walletReady() : notMounted()), [client]);
+  return useMemo(() => ({ ...state, login, logout, walletReady, exportKey, client }), [state, login, logout, walletReady, exportKey, client]);
 }
 
 export interface UseMainnetDemoResult {

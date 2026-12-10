@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-10 (the new approval wording and titles, a repeat login() joining, signing that waits, the quiet card: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
+Last verified against code: 2026-12-10 (new approval wording and titles, a repeat login() joining, signing that waits, quiet card, walletLoading: not deployed; rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -350,6 +350,10 @@ Coming from 0.5.2 or earlier, follow those steps first, then these.
 - Changed: **a signing call made while the wallet loads waits for the wallet** instead of failing with `4100`; its
   approval window opens in the click and says "Almost ready…"
   ([section 4](#signing-while-the-wallet-loads)). `prepareApproval()` does the same.
+- Added: **`hana.walletLoading`**, the `walletLoadingChanged` event and **`hana.walletReady()`**; in React
+  `useHana().walletLoading` and `useHana().walletReady` ([section 4](#your-own-loading-state)). Nothing to change.
+- Added: the SDK says "Signing in…" and "Signed in." to screen readers from a hidden status element in your page.
+  On by default; `createHana({ announce: false })` turns it off ([section 4](#your-own-loading-state)).
 - Added: two `loginProgress` steps, `wallet_found` and `wallet_new` ([section 3](#3-create-the-client), its events), and
   `useHana().loginStage` in React, the running sign-in's last step; type `HanaLoginStage`.
 - Added: the error code `wallet_check_failed` (only for apps that receive early addresses: one your page was sent
@@ -679,6 +683,8 @@ const hana = createHana({
   stellar: { networkPassphrase: 'Test SDF Network ; September 2015' },
   // optional: where the vault iframe goes (default document.body)
   container: document.body,
+  // optional (SDK 0.6.0): false turns off the SDK's screen-reader status (section 4, "Your own loading state")
+  announce: true,
 });
 
 await hana.ready; // the vault is up and the status is known (a reload has already been restored)
@@ -711,6 +717,7 @@ hana.on('statusChanged', (status) => {});
 hana.on('accountsChanged', (addresses) => {}); // { stellar, evm, near } or null
 hana.on('sessionExpired', () => {});            // the session reached its limit: log in again
 hana.on('disconnect', ({ code, reason }) => {}); // 4900; reason 'signed_out': Hana signed this device out (log in again), else the vault is gone
+hana.on('walletLoadingChanged', (loading) => {}); // SDK 0.6.0: hana.walletLoading changed (section 4, "Your own loading state")
 hana.on('loginProgress', ({ stage }) => {});    // 'popup_connected' | 'google' | 'email_code' | 'token' | 'linking' | 'chain' | 'wallet_found' | 'wallet_new' | 'key_pending' | 'done'
 hana.on('launcher', ({ visible, label, clickable }) => {}); // Hana's button or notice is shown or hidden; clickable: the user must click it ("Review in Journear Passport", …)
 hana.on('autoApproved', ({ kind, chain, contract, function: fn }) => {});
@@ -867,6 +874,22 @@ button.addEventListener('click', async () => {
   - Before the wallet is loading (the user is still in the sign-in window) and on a signed-out page, nothing
     changes: `4100`.
   So you can enable your Sign and Send buttons as soon as the sign-in window closes.
+- <a id="your-own-loading-state"></a>**Your own loading state** (SDK 0.6.0, a draft that is not yet published).
+  - `hana.walletLoading` is `true` while the wallet loads: from the moment the sign-in window has done its part
+    (`loginProgress: chain`) until the sign-in ends, however it ends. It is `false` while the user is still in the
+    sign-in window, when signed in and when signed out. `status` stays `logging_in` throughout. The
+    `walletLoadingChanged` event gives the new value at each change. Use it for a spinner on your Connect button;
+    keep the button enabled (a repeat `login()` joins).
+  - `await hana.walletReady()` gives the wallet's addresses once there is a wallet. Signed in: at once. While a
+    sign-in runs: when it finishes, or it rejects with that sign-in's error. Signed out with no sign-in running: it
+    rejects with `4100`. It never opens a window and never starts a sign-in.
+  - **Screen readers.** The SDK adds one visually hidden status element to your page, beside its iframe. It says
+    "Signing in…" when the wallet starts loading and "Signed in." when it is ready. If the loading sign-in fails
+    and Journear's own card is not there to say so, it says "Sign-in didn’t finish.". The last two are emptied
+    after 5 seconds, and "Signed in." at once when the user is signed out. It says nothing while Journear's card
+    is on show (the card speaks for itself), and nothing when your page ends the sign-in itself. If your page
+    announces sign-in itself, turn it off: `createHana({ announce: false })`. The element has no styles a
+    Content-Security-Policy would block.
 - **A closed popup**. A user who closes the Journear Passport popup while it waits for them (the method chooser, Google's
   page, the email step, a linking screen) ends the sign-in: within about 2 seconds `login()` rejects with
   `login_cancelled` and `data.reason: 'popup_closed'`, and the status is `logged_out` again. Going to Google and back
@@ -2453,6 +2476,9 @@ const { identityToken, refresh, error } = useIdentityToken(); // for your backen
   nothing to copy, never a deposit address until confirmed.
 - `useHana().loginStage` (SDK 0.6.0) is the running sign-in's last `loginProgress` step, else null; `wallet_found` /
   `wallet_new` let you word the wait ("Loading your wallet…" / "Creating your wallet…").
+- `useHana().walletLoading` (SDK 0.6.0) is `hana.walletLoading`: true while the wallet loads
+  ([section 4](#your-own-loading-state)); it re-renders once per change. `useHana().walletReady()` is
+  `hana.walletReady()`. The screen-reader status is the client's: pass `announce: false` in `config` to turn it off.
 - React 18 and 19 are both supported (peer dependency `^18 || ^19`); the test suite runs on both, and the source
   typechecks against `@types/react` 18 and 19.
 

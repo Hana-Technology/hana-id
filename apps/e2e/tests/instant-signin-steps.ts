@@ -181,4 +181,32 @@ export async function vaultMarks(page: Page, names: readonly string[]): Promise<
   return vaultFrame(page).evaluate((ns) => Object.fromEntries(ns.map((n) => [n, performance.getEntriesByName(n, 'mark').at(-1)?.startTime ?? null])), [...names]);
 }
 
+// ---- quiet sign-in (D1009): a page that names another SDK version ----
+
+/**
+ * The page names `sdk` in its hello to the vault instead of its SDK's own version (before the page loads). Nothing
+ * else of the page or its SDK changes.
+ */
+export async function nameSdk(page: Page, sdk: string): Promise<void> {
+  await page.addInitScript((v) => {
+    if (window.top !== window) return;
+    const real = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow')!.get!;
+    Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+      configurable: true,
+      get(this: HTMLIFrameElement) {
+        const w = real.call(this) as Window | null;
+        if (!w) return w;
+        return {
+          postMessage: (m: { t?: string } | null, origin: string, transfer?: Transferable[]) => {
+            const hello = m !== null && typeof m === 'object' && m.t === 'hana:hello';
+            if (hello) (window as unknown as { __namedSdk?: string }).__namedSdk = v;
+            w.postMessage(hello ? { ...m, sdk: v } : m, origin, transfer);
+          },
+        };
+      },
+    });
+  }, sdk);
+}
+export const namedSdk = (page: Page) => page.evaluate(() => (window as unknown as { __namedSdk?: string }).__namedSdk ?? null);
+
 export type { App };

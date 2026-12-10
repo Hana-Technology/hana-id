@@ -1,6 +1,8 @@
 # Quiet sign-in spec (design of 2026-12-10; decided by the Tech Lead the same day, D1009; built piece by piece)
 
-Last verified: 2026-12-10 (branch `feat/quiet-signin-card`, not merged, not deployed: "Piece 3 as built" added);
+Last verified: 2026-12-10 (branch `feat/quiet-signin-flag`, not merged, not deployed: "Where there is no follow-up channel" added);
+2026-12-10 (branch `feat/quiet-signin-flag`, not merged, not deployed: "Piece 4 as built" added);
+2026-12-10 (branch `feat/quiet-signin-card`, not merged, not deployed: "Piece 3 as built" added);
 2026-12-10 (branch `feat/quiet-signin-wait`, not merged, not deployed: "Piece 2 as built" added);
 2026-12-10 (branch `feat/quiet-signin-join`, not merged, not deployed: "Piece 1 as built" added;
 the design itself, the Tech Lead's eight decisions and the five review changes are as merged with PR 308).
@@ -798,3 +800,87 @@ Piece 2 (`feat/quiet-signin-wait`) and piece 3 (`feat/quiet-signin-card`) were b
   (0.6.0) waits and shows the one-line card.
 
 Tests: `packages/web/test/vault/approval-wait.test.ts` "with the quiet card" (three cases).
+
+## Where there is no follow-up channel (fixed after the merge's security review, 2026-12-10)
+
+On an env with no email issuer the vault never writes `leave`: the sign-in window closes itself after it relayed
+the token, and the card stayed waiting for a window that was gone. A nudge was answered `loading: true` but drew
+nothing, the slow threshold never started, a waiting approval window never heard "slow", and a failure drew no
+card (silent, not stuck). Fixed on `feat/quiet-signin-flag` (`Vault.cardWindowGone`): once something waits on such
+a sign-in, a nudge or a waiting approval window, the card is told its window left.
+
+- A nudge: "Almost ready…" in one drawing (never the loading line first), for a quiet SDK and an older one.
+- A waiting approval window with no nudge: the card is as in the usual case (nothing for a quiet SDK, the one
+  line for an older one).
+- The slow threshold counts from that moment, and reaches the card and the waiting window together.
+- A failure after it draws "Sign-in didn’t finish." with "Try again".
+- With no nudge and no waiting window nothing changes: nothing is drawn, and a failure draws no card. The SDK's
+  status then says "Sign-in didn’t finish." (piece 4), which it never does while a card is on show.
+- The `hana-card:window-left` timing mark is written at that moment there, not when the window really closed.
+
+Tests: `packages/web/test/vault/window-leaves.test.ts`, "an env without an email issuer".
+
+## Piece 4 as built: `walletLoading`, `walletReady()` and the spoken status
+
+Built 2026-12-10 on branch `feat/quiet-signin-flag` (on top of piece 2; not merged, not deployed; no SDK version
+bump). Section 6 is the design; this is what the code does.
+
+- **`hana.walletLoading`** and **`walletLoadingChanged`** (`packages/web/src/client/client.ts`, `#syncLoading`):
+  true from the running `login()`'s `chain` step until that sign-in settles. One event per change.
+- **`hana.walletReady()`**: signed in, the addresses at once; a sign-in running, its own copy of that sign-in's
+  result or its error; signed out, 4100. It opens nothing and sends the vault nothing.
+- **The status element**: one `div` with `role="status"`, `aria-live="polite"`, `aria-atomic="true"` and
+  `data-hana-status`, visually hidden through the CSSOM, in `config.container` or the body. Words only through
+  `textContent`: "Signing in…", "Signed in." and, after the review below, "Sign-in didn’t finish."
+  (`ANNOUNCE_TEXT`). `announce: false` adds no element.
+  `destroy()` removes it.
+- **React**: `useHana().walletLoading` and `useHana().walletReady`; the store listens to `walletLoadingChanged`.
+- **Demo** (`apps/demo/src/page.ts`): both sign-in buttons get the brand's button spinner (`.jp-btn .spin`) and `aria-busy` while
+  the flag is true. They keep their words and stay enabled.
+
+**Differs from the design.**
+
+1. **The flag follows the page's own `login()`**, not every sign-in the vault runs. It is worked out from the SDK's
+   running sign-in (the sticky mark piece 1 joins on). A sign-in the page did not start through this client has
+   no flag. Section 6 says "from what the page is already told (its status and the `chain` step)": the same
+   information, tied to the call.
+2. **`walletReady()` before `ready` waits for `ready`**, then answers as above (a reload that restores a session
+   resolves; one that does not rejects 4100). After `destroy()` it rejects 4900; with the vault down, with the
+   vault's error. The design named only three states.
+3. **The status is silent whenever Journear's card or button is on show**, whatever it shows (the SDK is told only
+   that it is shown, not which case). The design says "when the card is on show (the five cases)".
+4. **Both strings are heard only with the quiet card** (a page whose SDK is 0.7.0 or later, piece 3). With an
+   older SDK's one-line card, the card comes up a moment after `chain` and is still up when the sign-in ends: the
+   status says "Signing in…", is emptied when the card shows, and the card's own frame speaks from there. Pieces 3
+   and 4 were merged on 2026-12-10 and the end-to-end test now requires both strings, in order, with nothing
+   drawn, for a page naming 0.7.0; the packages are still 0.6.0, so the build of `next` itself is the older case.
+5. **A sign-in the page ends itself empties the status** (`cancelLogin()`, `logout()`, another method,
+   `destroy()`): no words for what the page did.
+6. **No SDK version bump**, and `docs/integration.md` names these under the 0.6.0 draft, as pieces 1 and 2 do
+   (section 9 says 0.7.0 in the release commit).
+7. **`ANNOUNCE_TEXT` is exported from the client module only**, not from the package's index: it is not public API.
+8. **The end-to-end check** finds the element by its role in the page's accessibility tree (Playwright's role
+   query) and records every text it ever holds; it is not a screen-reader run.
+9. **The sample partner repo is untouched** (read only). The demo is the sample for partners.
+10. **Section 10's "Sign a message" button live during the load** is not part of this piece.
+
+Changed after PR 319's review (ready; two low accessibility fixes), 2026-12-10:
+
+1. **"Signed in." is cleared.** It is emptied 5 seconds after it is said (`ANNOUNCE_CLEAR_MS`) and at once when
+   the status leaves `logged_in` (sign-out, session expiry, the vault down). Left in place it would be read again
+   later and be untrue after a sign-out. "Signing in…" stays for as long as it is true.
+2. **A failure is never silent.** When a loading sign-in fails by itself, or the vault goes down mid-load, and
+   Journear's card is not on show, the status says "Sign-in didn’t finish." (the card's own failure heading from
+   the wording table; no new wording), emptied after 5 seconds. Never while the card shows; emptied if the card
+   comes up a moment later. A failure while the person is still in the sign-in window says nothing here: the
+   window says it.
+
+**Tests.** `packages/web/test/client/wallet-loading.test.ts` (the flag's every edge: success, failure, cancel,
+sign-out, replace, a joining call, destroy; `walletReady()` in each state; the element's words, silence over the
+card, `announce: false`, the container, removal on `destroy()`), `packages/react/test/store.test.ts` and
+`hooks.test.tsx` (one render per change, `walletReady` passed through), `apps/demo/test/page.test.ts` (the loading
+mark), `apps/e2e/tests/quiet-signin-flag.spec.ts` (a real browser: the flag and its events around a delayed
+sign-in, `walletReady()` meanwhile, the status element by role, only the approved strings and never over the card,
+`announce: false`).
+
+**Not covered.** A real screen reader (VoiceOver, NVDA, TalkBack) has not been run against it.

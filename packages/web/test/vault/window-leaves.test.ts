@@ -14,7 +14,7 @@ import type { HanaEnv } from '../../src/hana-env.ts';
 import { LEAVE_BANNERS_WAIT_MS, LEAVE_TIMED_OUT_MARK, LEAVE_TIMER_LATE_MS, type PopupWatch, yieldTask } from '../../src/vault/login.ts';
 import { POLICY_FRESH_MS, STATUS_READ_TIMEOUT_MS } from '../../src/vault/vault.ts';
 import { CARD_FAILED_MS, CARD_MARKS, CARD_SLOW_MS, CARD_TEXT } from '../../src/vault/signin-card.ts';
-import { Browser, EMAIL_ENV, ENV, type EmailIssuer, isRelayCall, type Google, type LoginRun, SCOPE, START_MS, SUB, type Tab, apiError, emailIssuer, enableEmail, google, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
+import { Browser, EMAIL_ENV, ENV, type EmailIssuer, isRelayCall, type Google, type LoginRun, SCOPE, START_MS, SUB, type Tab, apiError, emailIssuer, enableEmail, google, partnerApproval, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
 
 let g: Google;
 let issuer: EmailIssuer;
@@ -663,15 +663,103 @@ describe('hana_signinNudge (quiet sign-in piece 1, D1009)', () => {
       await relay();
       run.popup.closed = true;
       await hold.seen;
-      expect(await nudge(t)).toEqual({ loading: true });
-      // This sign-in never had a card (the window was never let go by a `leave`): the nudge draws nothing.
+      // Nothing asked yet: this sign-in has no card (the window was never let go by a `leave`).
       expect(t.launcher.label).toBeNull();
       expect(t.launcher.cards).toEqual([]);
+      expect(await nudge(t)).toEqual({ loading: true });
+      // PR 318/319's review of the merge: the nudge tells the card its window is gone, so it says "Almost ready…".
+      await waitLauncher(t, CARD_TEXT.almostReady);
+      expect(t.launcher.card).toEqual({ state: 'almost-ready', heading: CARD_TEXT.almostReady });
+      expect(t.launcher.clickable).toBe(false);
       expect(t.opened).toHaveLength(0);
       hold.release();
       expect((await pending).error).toBeUndefined();
       expect(stages(t).filter((x) => x === 'done')).toHaveLength(1);
+      await waitLauncher(t, null);
       expect(await nudge(t)).toEqual({ loading: false });
+    });
+
+    it('with no nudge and no waiting window, nothing is drawn while the wallet loads (as before)', async () => {
+      const { t, run, pending, hold, relay } = await noIssuer();
+      signal(t, run, 'relayed');
+      await relay();
+      run.popup.closed = true;
+      await hold.seen;
+      t.browser.timers.advance(CARD_SLOW_MS);
+      await sleepReal(20);
+      expect(t.launcher.label).toBeNull();
+      expect(t.launcher.cards).toEqual([]);
+      hold.release();
+      expect((await pending).error).toBeUndefined();
+    });
+
+    it('after a nudge the slow threshold counts from the nudge: "Taking a bit longer…" on the card, and a waiting approval window is told slow', async () => {
+      const { t, run, pending, hold, relay } = await noIssuer();
+      signal(t, run, 'relayed');
+      await relay();
+      run.popup.closed = true;
+      await hold.seen;
+      expect(await nudge(t)).toEqual({ loading: true });
+      await waitLauncher(t, CARD_TEXT.almostReady);
+      const w = partnerApproval(t);
+      const waits = () => w.posted.filter((p) => p.message.t === 'hana:approve-wait').map((p) => p.message.state);
+      expect(waits()).toEqual(['loading']);
+      t.browser.timers.advance(CARD_SLOW_MS - 1);
+      await sleepReal(20);
+      expect(t.launcher.label).toBe(CARD_TEXT.almostReady);
+      t.browser.timers.advance(1);
+      await waitLauncher(t, CARD_TEXT.slow);
+      expect(waits()).toEqual(['loading', 'slow']);
+      hold.release();
+      expect((await pending).error).toBeUndefined();
+      expect(waits()).toEqual(['loading', 'slow', 'done']);
+      await waitLauncher(t, null);
+    });
+
+    it('a waiting approval window alone (no nudge) also tells the card its window is gone: the one-line card, slow reaches both', async () => {
+      const { t, run, pending, hold, relay } = await noIssuer();
+      signal(t, run, 'relayed');
+      await relay();
+      run.popup.closed = true;
+      await hold.seen;
+      await t.waitUntil(() => stages(t).includes('chain'), 'chain');
+      const w = partnerApproval(t);
+      const waits = () => w.posted.filter((p) => p.message.t === 'hana:approve-wait').map((p) => p.message.state);
+      expect(waits()).toEqual(['loading']);
+      await waitLauncher(t, CARD_TEXT.loading);
+      t.browser.timers.advance(CARD_SLOW_MS);
+      await waitLauncher(t, CARD_TEXT.slow);
+      expect(waits()).toEqual(['loading', 'slow']);
+      hold.release();
+      expect((await pending).error).toBeUndefined();
+    });
+
+    it('after a nudge a failure draws its card: "Sign-in didn’t finish." with "Try again"', async () => {
+      const { t, run, pending, hold, relay } = await noIssuer();
+      signal(t, run, 'relayed');
+      await relay();
+      run.popup.closed = true;
+      await hold.seen;
+      expect(await nudge(t)).toEqual({ loading: true });
+      await waitLauncher(t, CARD_TEXT.almostReady);
+      hold.release(apiError(500, 'internal'));
+      expect((await pending).error).toBeDefined();
+      await waitLauncher(t, CARD_TEXT.failedLabel);
+      expect(t.launcher.card).toEqual({ state: 'failed', heading: CARD_TEXT.failed, button: CARD_TEXT.failedButton });
+      // One change of label per step: never the loading line between them.
+      expect(uiLabels(t)).toEqual([CARD_TEXT.almostReady, CARD_TEXT.failedLabel]);
+    });
+
+    it('with no nudge a failure still draws no card (the window never left for the vault)', async () => {
+      const { t, run, pending, hold, relay } = await noIssuer();
+      signal(t, run, 'relayed');
+      await relay();
+      run.popup.closed = true;
+      await hold.seen;
+      hold.release(apiError(500, 'internal'));
+      expect((await pending).error).toBeDefined();
+      await sleepReal(30);
+      expect(t.launcher.label).toBeNull();
     });
 
     it('the token is in but the user closed the window by hand before it said it relays: not "closed itself", {loading: false} is never turned true by the close alone', async () => {

@@ -48,8 +48,18 @@ export const linkNewNonce = (signer: string, scopeId: string, rootIk: Uint8Array
 export const linkAccountNonce = (signer: string, scopeId: string, rootIk: Uint8Array, newIk: Uint8Array, epoch: number, salt: Uint8Array): string =>
   nonceOf(concatBytes(utf8(LINK_ACCOUNT_DOMAIN), borshString(signer), borshString(scopeId), ik32(rootIk), ik32(newIk), u64le(epoch), salt));
 
-/** link_change = "hana-id/link-change/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ borsh(action) ‖ root_ik ‖ member_ik ‖ epoch u64 LE ‖ salt */
-export const linkChangeNonce = (signer: string, scopeId: string, action: 'cancel' | 'unlink', rootIk: Uint8Array, memberIk: Uint8Array, epoch: number, salt: Uint8Array): string =>
+/** Asks for the removal of the passkey that is a wallet's root (contract layout v7, `retire_root`; D1005, D1013). */
+export const RETIRE_ROOT_ACTION = 'retire-root';
+/** Cancels a removal that is still waiting (`cancel_retire_root`). */
+export const CANCEL_RETIRE_ROOT_ACTION = 'cancel-retire-root';
+/** The actions of a `link_change` nonce. For `cancel` and `unlink` the member field names the member acted on; for
+ * the two removal actions it names THE ACTOR (the root itself, or the backup that asks). */
+export type LinkChangeAction = 'cancel' | 'unlink' | typeof RETIRE_ROOT_ACTION | typeof CANCEL_RETIRE_ROOT_ACTION;
+
+/** link_change = "hana-id/link-change/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ borsh(action) ‖ root_ik ‖ member_ik ‖ epoch u64 LE ‖ salt.
+ * A token carries the result as its nonce claim; an ordinary passkey proof carries the same 32 bytes (the base64url
+ * decoded) as its nonce field (test/vectors/passkey-removal-v1.json). */
+export const linkChangeNonce = (signer: string, scopeId: string, action: LinkChangeAction, rootIk: Uint8Array, memberIk: Uint8Array, epoch: number, salt: Uint8Array): string =>
   nonceOf(concatBytes(utf8(LINK_CHANGE_DOMAIN), borshString(signer), borshString(scopeId), borshString(action), ik32(rootIk), ik32(memberIk), u64le(epoch), salt));
 
 export interface AutoLinkInput {
@@ -139,6 +149,22 @@ export interface AccountView {
   epoch: number;
   /** Identity keys (hex) unlinked from it: automatic linking never re-adds them. */
   unlinked: string[];
+  /** The removal of the passkey this account was made with, when one waits or is in force. Absent: none, or a contract before layout v7. */
+  retirement?: RetirementView;
+}
+
+/** A removal as `get_account` shows it (contract layout v7, `RetirementView`; D1013). */
+export interface RetirementView {
+  /** Identity key (hex) of who asked. */
+  requestedBy: string;
+  requestedAtMs: number;
+  /** When it takes force (while it waits); when it took force (once in force). */
+  effectiveAtMs: number;
+  /** In force at the view's block time: the passkey no longer opens the wallet. */
+  inForce: boolean;
+  inForceAtMs: number | null;
+  /** Whether a call has stored that moment (only then is it final). */
+  recorded: boolean;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -175,7 +201,20 @@ export function parseAccountView(raw: unknown): AccountView | null {
     return { key: m.key, provider: m.provider, effectiveAtMs: m.effective_at_ms, active: m.active, auto: m.auto };
   });
   if (raw.unlinked.length > 8 || !raw.unlinked.every(isHex32)) throw new ViewShapeError('get_account unlinked');
-  return { root: { provider: raw.root.provider, sub: raw.root.sub }, members, epoch: raw.epoch, unlinked: raw.unlinked as string[] };
+  const retirement = parseRetirement(raw.retirement);
+  return { root: { provider: raw.root.provider, sub: raw.root.sub }, members, epoch: raw.epoch, unlinked: raw.unlinked as string[], ...(retirement ? { retirement } : {}) };
+}
+
+/** `retirement` of `get_account`: absent or null (none, or a contract before v7) reads as none; anything else must have the v7 shape. */
+function parseRetirement(raw: unknown): RetirementView | null {
+  if (raw === undefined || raw === null) return null;
+  const at = isObj(raw) ? raw.in_force_at_ms : undefined;
+  if (!isObj(raw) || !isHex32(raw.requested_by) || !isU64(raw.requested_at_ms) || !isU64(raw.effective_at_ms) || typeof raw.in_force !== 'boolean' || typeof raw.recorded !== 'boolean' || (at !== null && !isU64(at))) {
+    throw new ViewShapeError('get_account retirement');
+  }
+  // In force and its moment go together; only one in force can be recorded.
+  if (raw.in_force !== (at !== null) || (raw.recorded && !raw.in_force)) throw new ViewShapeError('get_account retirement');
+  return { requestedBy: raw.requested_by, requestedAtMs: raw.requested_at_ms, effectiveAtMs: raw.effective_at_ms, inForce: raw.in_force, inForceAtMs: at, recorded: raw.recorded };
 }
 
 // ---- judgements ----

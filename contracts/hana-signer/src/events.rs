@@ -5,13 +5,14 @@
 //! and `issuer_key_proposed` gains `signer` for a self-issued issuer's key. Version 1.3.0 (the exit client) is additive
 //! over 1.2.0: `exit_clients_set`, `exit_session_opened`. Version 1.4.0 (wallet fingerprints, D982) is additive over
 //! 1.3.0: `wallet_fingerprint_recorded`, `wallet_fingerprint_refused`. Version 1.5.0 (passkeys, layout v6) is additive
-//! over 1.4.0: `passkey_origins_set`, `passkey_recorded`.
+//! over 1.4.0: `passkey_origins_set`, `passkey_recorded`. Version 1.6.0 (removing a passkey, layout v7) is additive
+//! over 1.5.0: `root_retiring`, `root_retire_cancelled`, `root_retired`, and `delay_changed` with `which`: `retire`.
 
 use near_sdk::env;
 use near_sdk::serde_json::{json, Value};
 
 pub const STANDARD: &str = "hana-id";
-pub const VERSION: &str = "1.5.0";
+pub const VERSION: &str = "1.6.0";
 
 pub fn emit(event: &str, data: Value) {
     let line = json!({ "standard": STANDARD, "version": VERSION, "event": event, "data": [data] });

@@ -791,6 +791,19 @@ count, a failure `link_shares_revoke_failed`, never failing the answer). → `20
 (`email_usage.links`) for `/v1/link` only; every request past the gate is one usage event (endpoints `link`,
 `link_cancel`, `link_unlink`, with its relay facts; migrations-usage 0005). Failed relays as in "Relay errors".
 
+**With a contract of layout v7 (D1013; built, not deployed; no route here changes):** `unlink_identity` also ends,
+on chain, every session on the wallet's path that was opened before it. The share revocation above already signs
+those devices out, so a user sees the same thing as today. A session that is used without its share afterwards (a
+share at `key_index` ≥ 64, a revocation that failed, a direct caller) is refused by `derive_key` and
+`record_wallet_fingerprints` with `This session was opened before a sign-in was removed, sign in again`, which the
+API passes on like any contract refusal it has no code for (`422 contract_rejected` with the text, "Relay errors"). The contract's three link methods
+accept a passkey's ordinary proof as the acting sign-in's from v7; these routes still take tokens only. **There is
+no route for removing a passkey** (`retire_root`, `cancel_retire_root`): the removal's API piece is not built, the
+relayer's keys can't call the two methods, and the new refusal texts (`This sign-in was removed from its wallet`, `A
+wallet must keep one sign-in` and the others in `contract-interface.md` "Removing a passkey (v7)") have no error
+code yet. They are in the generated `src/passkey/signer-panics.ts`, so a passkey sign-in refused because its
+passkey was removed is never counted as a verifier mismatch.
+
 ### `/v1/login-relay` — Durable Object `LoginRelay` · B; fixed route D984
 
 Hands the end-to-end encrypted Google token from `/login/callback` to the vault. No `x-hana-key`. The slot's `relayId`

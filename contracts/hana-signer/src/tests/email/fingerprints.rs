@@ -892,14 +892,14 @@ fn storage_key_of_the_fingerprint_map_is_appended_for_good() {
 }
 
 #[test]
-fn migrate_v4_to_v6_keeps_every_storage_byte_view_session_and_path() {
+fn migrate_v4_to_v7_keeps_every_storage_byte_view_session_and_path() {
     let f = v4_fixture();
     let e = f["email_sub"].as_str().unwrap().to_string();
     let before = v4_storage();
     ctx_with_storage(ME, NOW_MS, before.clone());
     let c = HanaSigner::migrate();
-    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":4,"to_version":6}))]);
-    assert_eq!(c.state_version, 6);
+    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":4,"to_version":7}))]);
+    assert_eq!(c.state_version, 7);
     env::state_write(&c);
     drop(c);
     let after = near_sdk::mock::with_mocked_blockchain(|b| b.take_storage());
@@ -910,24 +910,30 @@ fn migrate_v4_to_v6_keeps_every_storage_byte_view_session_and_path() {
             assert_eq!(after.get(k), Some(v), "entry {}", hexs(k));
         }
     }
-    // The root struct: the v4 bytes with state_version 6, then the v5 map's prefix, then the v6 fields: two empty
-    // lists and the three passkey maps' prefixes (storage keys 14, 15, 16).
+    // The root struct: the v4 bytes with state_version 7, then the v5 map's prefix, then the v6 fields: two empty
+    // lists and the three passkey maps' prefixes (storage keys 14, 15, 16), then the v7 fields: two map prefixes
+    // (17, 18), the removal wait of 7 days and no scheduled change of it.
     use near_sdk::borsh::BorshDeserialize;
     let mut v4 = crate::migrate::HanaSignerV4::try_from_slice(&before[b"STATE".as_slice()]).unwrap();
-    v4.state_version = 6;
+    v4.state_version = 7;
     let mut expected = near_sdk::borsh::to_vec(&v4).unwrap();
     expected.extend([1, 0, 0, 0, 13]);
     expected.extend([0, 0, 0, 0, 0, 0, 0, 0]);
     expected.extend([1, 0, 0, 0, 14, 1, 0, 0, 0, 15, 1, 0, 0, 0, 16]);
+    expected.extend([1, 0, 0, 0, 17, 1, 0, 0, 0, 18, 0, 132, 12, 36, 0, 0, 0, 0, 0]);
     assert_eq!(after[b"STATE".as_slice()], expected);
 
     // Every view the fixture recorded, byte for byte (only state_version differs).
     ctx_with_storage(ME, NOW_MS, after);
     let c: HanaSigner = env::state_read().unwrap();
     let mut views = views_of(&c, &e);
-    assert_eq!(views["governance"]["state_version"], json!(6));
+    assert_eq!(views["governance"]["state_version"], json!(7));
     views["governance"]["state_version"] = json!(4);
     views["config"] = serde_json::to_value(c.get_config()).unwrap();
+    // The v7 fields the fixture predates: the removal wait at its default, no change of it scheduled.
+    let config = views["config"].as_object_mut().unwrap();
+    assert_eq!(config.remove("retire_delay_ms"), Some(json!(7 * 24 * HOUR_MS)));
+    assert_eq!(config.remove("pending_retire_delay"), Some(Value::Null));
     views["session11"] = serde_json::to_value(c.get_session(pk(11))).unwrap();
     assert_eq!(views["identity_email"]["key"], json!(hexs(&eik(&e))));
     strip_identity_keys(&mut views);
@@ -971,7 +977,7 @@ fn after_the_v4_to_v5_migration_sessions_derive_the_same_paths_revoke_and_write(
 }
 
 #[test]
-fn migrate_refuses_a_v4_layout_that_claims_another_version_and_a_v6_state_runs_as_v6() {
+fn migrate_refuses_a_v4_layout_that_claims_another_version_and_a_v7_state_runs_as_v7() {
     use near_sdk::borsh::BorshDeserialize;
     for version in [3u32, 5, 6, 0] {
         let mut storage = v4_storage();
@@ -987,14 +993,14 @@ fn migrate_refuses_a_v4_layout_that_claims_another_version_and_a_v6_state_runs_a
     storage.get_mut(b"STATE".as_slice()).unwrap().push(0);
     ctx_with_storage(ME, NOW_MS, storage);
     expect_panic("Unexpected state version", || drop(HanaSigner::migrate()));
-    // A v6 state keeps its fingerprints through a v6 → v6 upgrade.
+    // A v7 state keeps its fingerprints through a v7 → v7 upgrade.
     let mut c = bob();
     record(&mut c, 7, three(1));
     env::state_write(&c);
     drop(c);
     ctx(ME, NOW_MS);
     let c = HanaSigner::migrate();
-    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":6,"to_version":6}))]);
+    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":7,"to_version":7}))]);
     assert_eq!(view(&c, &bob_path()), three(1));
 }
 

@@ -220,7 +220,7 @@ async fn email_issuer_end_to_end_with_a_local_key() -> Result<()> {
     let ik = hex(&identity_key(&scope, EMAIL, &sub));
     let view: String = env.signer.view("identity_key").args_json(json!({"scope_id": scope, "provider": EMAIL, "sub": sub})).await?.json()?;
     assert_eq!(view, ik);
-    assert_eq!(env.get_identity(&scope, EMAIL, &sub).await?, json!({"key": ik, "status": "own", "opened": true, "root": null, "effective_at_ms": null, "account_epoch": 0}));
+    assert_eq!(env.get_identity(&scope, EMAIL, &sub).await?, json!({"key": ik, "status": "own", "opened": true, "root": null, "effective_at_ms": null, "account_epoch": 0, "retirement": null}));
     assert_eq!(env.get_account(&scope, EMAIL, &sub).await?, Value::Null);
     // derive_key on the same session: same path.
     env.relayer_fc.call(&signer, "derive_key").args_json(s.derive_args(PK1, PK2)).gas(api_gas("derive_key")).transact().await?.into_result()?;

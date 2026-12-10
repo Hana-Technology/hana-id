@@ -62,6 +62,11 @@ pub const V4_COMMIT: &str = "11f0c820847371203c9a2f79e5bd9c5d61026160";
 /// `contracts/hana-signer` is the code the passkey upgrade (state v6, D998) replaces: the v5 → v6 upgrade tests build
 /// its wasm (`v5_wasm`).
 pub const V5_COMMIT: &str = "e8e075f75e9b4e023873b39a09b7f7a84582a006";
+/// The `next` commit whose `contracts/hana-signer` is layout v6 (passkeys, D998; PR 292 and the address-verdict retry
+/// merged): the commit the removal branch started from. Its `contracts/hana-signer` is the code the removal upgrade
+/// (state v7, D1013) replaces on a deployment that already ran the v6 upgrade: the v6 → v7 upgrade test builds its
+/// wasm (`v6_wasm`). sandbox-dev never ran it (it was on v5 when v7 was written).
+pub const V6_COMMIT: &str = "8d990a8883c789a9f089583959d4ed77eca98b88";
 /// The code hash sandbox-dev's signer runs since 2026-12-09 (v5), as the Tech Lead built it. Logged, never asserted
 /// (another machine's build of the same source can differ in a path baked into panic locations).
 pub const SANDBOX_DEV_V5_LIVE_CODE_HASH: &str = "7VG1jN2vFCGijaaZVqEfRihXRRikDSRQW9aGTqWEjnSU";
@@ -497,6 +502,43 @@ pub fn v5_wasm() -> Result<Vec<u8>> {
         })
         .clone()
         .map_err(|e| anyhow!(e))
+}
+
+static V6_WASM: OnceLock<std::result::Result<Vec<u8>, String>> = OnceLock::new();
+
+/// The v6 hana-signer wasm: `contracts/hana-signer` at `V6_COMMIT`, built as `v5_wasm` is. `HANA_SIGNER_V6_WASM=<path>`
+/// overrides the build.
+pub fn v6_wasm() -> Result<Vec<u8>> {
+    V6_WASM
+        .get_or_init(|| {
+            if let Ok(path) = std::env::var("HANA_SIGNER_V6_WASM") {
+                return std::fs::read(&path).map_err(|e| format!("reading HANA_SIGNER_V6_WASM={path}: {e}"));
+            }
+            build_signer_at(V6_COMMIT, "v6").map_err(|e| format!("{e:#}"))
+        })
+        .clone()
+        .map_err(|e| anyhow!(e))
+}
+
+/// What layout v6 appended to the root struct (two empty passkey lists, three map prefixes), and layout v7 (two map
+/// prefixes, the removal wait of 7 days as a little-endian u64, no scheduled change of it).
+pub const V6_ROOT_TAIL: [u8; 23] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 14, 1, 0, 0, 0, 15, 1, 0, 0, 0, 16];
+pub const V7_ROOT_TAIL: [u8; 19] = [1, 0, 0, 0, 17, 1, 0, 0, 0, 18, 0, 132, 12, 36, 0, 0, 0, 0, 0];
+
+/// Takes the fields layout v7 added to the views out of a set of views (an object with `config` and any number of
+/// `identity…` entries), after checking that they say "no removal, the removal wait at 7 days": what is left is
+/// comparable with the same views read from older code.
+pub fn take_v7_view_fields(views: &mut Value) {
+    let Some(all) = views.as_object_mut() else { return };
+    for (name, view) in all.iter_mut() {
+        let Some(view) = view.as_object_mut() else { continue };
+        if name == "config" {
+            assert_eq!(view.remove("retire_delay_ms"), Some(json!(7u64 * 24 * 3_600_000)), "{name}");
+            assert_eq!(view.remove("pending_retire_delay"), Some(Value::Null), "{name}");
+        } else if name.starts_with("identity") || name.starts_with("account") {
+            assert_eq!(view.remove("retirement"), Some(Value::Null), "{name}");
+        }
+    }
 }
 
 /// `contracts/hana-signer` at `commit`, exported with `git archive` into `target/<label>-src/<commit>` and built there

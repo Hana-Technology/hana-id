@@ -241,10 +241,41 @@ export function parseAskAgain(v: unknown): AskAgainRecord | null {
   return v as unknown as AskAgainRecord;
 }
 
+// ---- the copy warning owed (D997; copy-warning.ts has every rule) ----
+//
+// From the moment a sign-in's card draws a "Copy" control, this browser owes the user a warning ("If you copied an
+// address just now, don’t use it.") until the key confirms every address that was offered or the user taps the
+// warning. This entry is that debt, so it outlives the vault document (a reload after a stopped sign-in, a tab closed
+// mid sign-in). It holds a time and nothing else: no address, short or whole, no chain, no path, no identity, no
+// session. The key names the app (as every key here) and a random id per sign-in.
+
+/** The entry as stored. */
+export interface CopyWarningRecord {
+  v: 1;
+  t: 'copy-warning';
+  /** When the first copy control was drawn (the vault's server-corrected clock, ms): the entry's age limit. */
+  sinceMs: number;
+}
+
+/** Every app's entries start with this (a vault start deletes expired ones of any app). */
+export const COPY_WARNING_KEY_PREFIX = 'copy|';
+/** One app's entries, in one scope under one signer: the only ones its vault ever shows. */
+export const copyWarningPrefix = (signer: string, appId: string, scopeId: string): string => `${COPY_WARNING_KEY_PREFIX}${signer}|${appId}|${scopeId}|`;
+/** `id`: random, one per sign-in whose card drew a copy control (32 hex). */
+export const copyWarningKey = (signer: string, appId: string, scopeId: string, id: string): string => `${copyWarningPrefix(signer, appId, scopeId)}${id}`;
+const COPY_WARNING_FIELDS = ['sinceMs', 't', 'v'];
+
+/** The stored value as an entry, or null when it is anything else, or has any field beyond its own (the caller deletes it). */
+export function parseCopyWarning(v: unknown): CopyWarningRecord | null {
+  if (!isObj(v) || v.v !== 1 || v.t !== 'copy-warning') return null;
+  if (Object.keys(v).sort().join() !== COPY_WARNING_FIELDS.join()) return null;
+  return isMs(v.sinceMs) ? (v as unknown as CopyWarningRecord) : null;
+}
+
 /** The object store, as the vault uses it. Every method may throw (storage blocked, quota, private mode). */
 export interface RecordStore {
   get(key: string): Promise<unknown>;
-  put(key: string, record: RecordV1 | RootPinRecord | NearRecordedMark | EarlyMismatchMark | SavedLinesRecord | AskAgainRecord): Promise<void>;
+  put(key: string, record: RecordV1 | RootPinRecord | NearRecordedMark | EarlyMismatchMark | SavedLinesRecord | AskAgainRecord | CopyWarningRecord): Promise<void>;
   delete(key: string): Promise<void>;
   /** Every stored key that starts with `prefix`, with its value, read in one transaction (D992's housekeeping). */
   list(prefix: string): Promise<{ key: string; value: unknown }[]>;

@@ -9,14 +9,14 @@
 //      `confirmed`, by a session that is not the writer;
 //   2. one of the second provider's reads fails once: it is made again, the check passes (`wallet_found`), and the
 //      records reach `confirmed`;
-//   3. the lookup answers after the old 2.5 s limit but before the key: the card's lines (D990) and the page's unconfirmed
+//   3. the lookup answers after the old 2.5 s limit but before the key: the page's unconfirmed
 //      addresses still come, then `confirmed`.
 // In 2 and 3, /v1/login is delayed by a fixed time (a real derivation takes about 5.6 s on sandbox-dev), never held
 // until something of the early check happened. Every sign-in that makes the records here is unheld too.
 import type { Page, Route } from '@playwright/test';
 import { API_URL, NEAR_RPC_FALLBACK } from '../src/stack.ts';
 import { type App, LOGIN_ENDPOINT, closeOf, expect, newApp, okValue, openPartner, runAction, test, waitPersisted } from './fixtures.ts';
-import { CONFIRM_MARGIN_MS, card, control, earlyEvents, googleStart, newSub, rows, short, statesOf } from './instant-signin-steps.ts';
+import { CONFIRM_MARGIN_MS, card, control, earlyEvents, googleStart, newSub, rows, statesOf } from './instant-signin-steps.ts';
 
 const LOOKUP_ENDPOINT = new RegExp(`^${API_URL.replace(/[.]/gu, '\\.')}/v1/wallets/lookup$`, 'u');
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -131,7 +131,7 @@ test.describe('step 0: records confirm, and show, on a real network’s order (n
     await expect.poll(() => statesOf(w.evm), { timeout: 20_000 }).toEqual(['stellar:confirmed', 'evm:confirmed', 'near:confirmed']);
   });
 
-  test('3. the lookup answers after the old 2.5 s limit, before the key: the lines and the page’s addresses still come, then `confirmed`', async ({ page }) => {
+  test('3. the lookup answers after the old 2.5 s limit, before the key: the page’s addresses still come, then `confirmed`', async ({ page }) => {
     test.setTimeout(150_000);
     const w = await written(page, 'slow');
     // The second sign-in confirms (unheld), as the product does.
@@ -143,10 +143,9 @@ test.describe('step 0: records confirm, and show, on a real network’s order (n
     const unLogin = await delay(page, LOGIN_ENDPOINT, 9_000);
     const from = (await earlyEvents(page)).length;
     const popup = await googleStart(page, 'slow-3');
-    // D990: the window closes itself at the chain step; the lines are in Journear's card (the vault frame's button).
+    // D990: the window closes itself at the chain step; Journear's card shows its one line (D1009: no address).
     await closeOf(popup);
-    await expect(card(page)).toContainText('Loading your wallet…', { timeout: 15_000 });
-    await expect(card(page).locator('.jp-card-line[data-chain="evm"]')).toContainText(short('evm', w.evm), { timeout: 15_000 });
+    await expect(card(page)).toHaveText('Loading your wallet…', { timeout: 15_000 });
     // Before the key: the sign-in has not answered yet.
     expect(await page.evaluate(() => (window as any).e2e.hana.addresses)).toBeNull();
     await expect.poll(async () => (await earlyEvents(page)).slice(from).map((e) => e.name), { timeout: 15_000 }).toEqual(['unconfirmedAddresses']);

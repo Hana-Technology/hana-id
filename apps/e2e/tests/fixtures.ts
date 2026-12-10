@@ -324,21 +324,11 @@ export async function clickLauncher(page: Page, label: string | RegExp): Promise
 
 /**
  * The record keys in the vault frame's IndexedDB (as this top-level site's partition sees them). The root pins
- * beside them (`pin|…`, D263: they outlive a logout on purpose) are listed by vaultPinKeys; instant sign-in's saved
- * copies (`own|…`, D992: they outlive a session that ran out, never a sign-out) by vaultSavedCopyKeys.
+ * beside them (`pin|…`, D263: they outlive a logout on purpose) are listed by vaultPinKeys. The kinds quiet sign-in
+ * removed (`own|…`, `ask|…`; D1009) and the owed copy warnings an older vault left (`copy|…`) are left out.
  */
 export async function vaultRecordKeys(page: Page): Promise<string[]> {
-  return (await vaultStoreKeys(page)).filter((k) => !['pin|', 'near|', 'own|', 'ask|'].some((p) => k.startsWith(p)));
-}
-
-/** The "ask again" entries' keys in the vault frame's IndexedDB (D996): `ask|<record key>`, left by a session that ran out without a final answer. */
-export async function vaultAskKeys(page: Page): Promise<string[]> {
-  return (await vaultStoreKeys(page)).filter((k) => k.startsWith('ask|'));
-}
-
-/** Instant sign-in's saved copies' keys in the vault frame's IndexedDB (D992): `own|<signer>|<app>|<scope>|<identity key>`. */
-export async function vaultSavedCopyKeys(page: Page): Promise<string[]> {
-  return (await vaultStoreKeys(page)).filter((k) => k.startsWith('own|')).sort();
+  return (await vaultStoreKeys(page)).filter((k) => !['pin|', 'near|', 'own|', 'ask|', 'copy|'].some((p) => k.startsWith(p)));
 }
 
 /** The NEAR record marks' keys (D756): `near|<record key>`, beside a record whose session's NEAR account the API recorded. */

@@ -2,11 +2,12 @@
 // both show, the window's lines and notices (src/relay.ts), the port's opt-in request and two events (src/protocol.ts),
 // and the app setting (src/api-types.ts).
 import { describe, expect, it } from 'vitest';
-import { checksumEvmAddress, fromHex } from '../src/index.ts';
+import { checksumEvmAddress, fromHex, sdkAtLeast } from '../src/index.ts';
 import { isAppConfig } from '../src/api-types.ts';
 import {
   EARLY_CHAINS,
   SHORT_ADDRESS_GAP,
+  QUIET_SIGNIN_SDK_MIN,
   UNCONFIRMED_SDK_MIN,
   earlyLines,
   isCanonicalAddress,
@@ -163,6 +164,14 @@ describe('the port: hana_unconfirmedAddresses and the two events', () => {
 
   it('the SDK minimum is 0.6.0', () => {
     expect(UNCONFIRMED_SDK_MIN).toBe('0.6.0');
+  });
+
+  // Quiet sign-in (D1009): the card is quiet only for an SDK that joins a repeat call and makes signing wait, which is
+  // the release after this one. Until that release's own commit bumps the packages, no released SDK is quiet.
+  it('the quiet card’s SDK minimum is 0.7.0: no SDK up to this package’s own is quiet; a pre-release and a version that is not one are not either', () => {
+    expect(QUIET_SIGNIN_SDK_MIN).toBe('0.7.0');
+    for (const old of ['0.0.0', '0.3.1', '0.5.3', '0.6.0', '0.6.99', '0.7.0-rc.1', '0.7', 'latest', '', undefined, null, 7]) expect(sdkAtLeast(old as string, QUIET_SIGNIN_SDK_MIN), String(old)).toBe(false);
+    for (const quiet of ['0.7.0', '0.7.1', '0.10.0', '1.0.0']) expect(sdkAtLeast(quiet, QUIET_SIGNIN_SDK_MIN), quiet).toBe(true);
   });
 });
 

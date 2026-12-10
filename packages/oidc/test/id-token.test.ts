@@ -358,31 +358,38 @@ describe('warmKeys: Google’s keys fetched ahead of the token check (D1006)', (
     const seen: string[] = [];
     const observer: KeyObserver = { jwks: (provider, kids) => void seen.push(`jwks:${provider}:${kids.join()}`), token: (provider, kid) => void seen.push(`token:${provider}:${kid}`) };
     const jwt = await token();
-    const warmed = warmKeys(GOOGLE_PROVIDER, T0, { observer });
-    const checked = verifyIdToken(jwt, T0, { observer });
-    await warmed;
+    const keysAhead = warmKeys(GOOGLE_PROVIDER, T0, { observer });
+    expect(keysAhead).toBeInstanceOf(Promise);
+    const checked = verifyIdToken(jwt, T0, { observer, keysAhead });
     expect((await checked).ok).toBe(true);
     expect(jwks.fetches).toBe(1);
     expect(seen).toEqual([`jwks:${GOOGLE_PROVIDER}:google-kid`, `token:${GOOGLE_PROVIDER}:google-kid`]);
-    // Warm again while fresh: nothing.
-    await warmKeys(GOOGLE_PROVIDER, T0 + 1, { observer });
+    // Warm again while fresh: nothing started, nothing to hand on.
+    expect(warmKeys(GOOGLE_PROVIDER, T0 + 1, { observer })).toBeNull();
+    expect(jwks.fetches).toBe(1);
+  });
+
+  it('`keysAhead: null` (nothing was started for this request) is the plain check: it fetches for itself', async () => {
+    expect((await verifyIdToken(await token(), T0, { keysAhead: null })).ok).toBe(true);
     expect(jwks.fetches).toBe(1);
   });
 
   it('it decides nothing: a token the check refuses is refused the same after a warm, and a failed warm never rejects', async () => {
-    await warmKeys(GOOGLE_PROVIDER, T0);
+    const first = warmKeys(GOOGLE_PROVIDER, T0);
+    await first;
     const other = await rsaSigner('google-kid');
     expect(await verifyIdToken(await token({}, T0, other), T0)).toMatchObject({ ok: false, code: 'invalid_token' });
     clearJwksCache();
     jwks.networkError = true;
-    await expect(warmKeys(GOOGLE_PROVIDER, T0)).resolves.toBeUndefined();
-    await expect(verifyIdToken(await token(), T0 + 1)).rejects.toBeInstanceOf(JwksUnavailableError);
+    const keysAhead = warmKeys(GOOGLE_PROVIDER, T0);
+    await expect(keysAhead).resolves.toBeUndefined();
+    await expect(verifyIdToken(await token(), T0, { keysAhead })).rejects.toBeInstanceOf(JwksUnavailableError);
     expect(jwks.fetches).toBe(2);
   });
 
   it('an unknown provider: nothing is fetched', async () => {
-    await expect(warmKeys('email', T0)).resolves.toBeUndefined();
-    await expect(warmKeys('__proto__', T0)).resolves.toBeUndefined();
+    expect(warmKeys('email', T0)).toBeNull();
+    expect(warmKeys('__proto__', T0)).toBeNull();
     expect(jwks.fetches).toBe(0);
   });
 });

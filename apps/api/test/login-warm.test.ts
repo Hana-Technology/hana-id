@@ -3,12 +3,13 @@
 // decides anything, and neither leaves anything behind when the sign-in is refused or abandoned: no nonce used, no
 // storage write, no limit counted. Orders are pinned by held reads, never by time; nothing here is retried.
 import { env } from 'cloudflare:workers';
-import { runInDurableObject } from 'cloudflare:test';
+import { createExecutionContext, runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BLOCK_HASH_MAX_AGE_MS, NONCE_RESERVATION, type RelayerKey, type RelayResult, parseRelayerKeys } from '../src/relayer-key.ts';
 import { claimKeyIndex, relayerKeyCount, relayerKeyName, warmRelay } from '../src/relayer-pool.ts';
 import { call, chain, google, newKey, seedApp, uid } from './helpers.ts';
 import { hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
+import { GOOGLE_JWKS_URL } from '../src/issuer-keys.ts';
 import { NearMock, rsaSigner } from './near-mock.ts';
 import { PASSKEYS_ENV, es256Passkey, passkeyChain, passkeyLoginBody } from './passkey-helpers.ts';
 
@@ -81,6 +82,55 @@ describe('Google’s keys are fetched beside the gate', { retry: 0 }, () => {
     const again = await call('/v1/login', { headers: hanaHeaders(app), body: await loginBody(app.scope, Object.keys(near.clients)[0]!) });
     expect(again.status).toBe(200);
     expect(near.jwksFetches).toBe(1);
+  });
+
+  it('the request’s own check waits for the fetch its gate began: with Google’s answer held, the check starts no second fetch, and signs in on the one answer', async () => {
+    const { app, near, req } = await setup();
+    const real = installedFetch();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      const res = await real(input as RequestInfo, init);
+      if (String(input instanceof Request ? input.url : input) === GOOGLE_JWKS_URL) await held;
+      return res;
+    });
+    const pending = call('/v1/login', { headers: hanaHeaders(app), body: req });
+    // `get_config` is asked just before the token check (D979): by then the check is under way.
+    for (let i = 0; !near.viewCalls.some((v) => v.method === 'get_config'); i++) {
+      if (i > 2_000) throw new Error('the request did not reach its token check');
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    expect(near.jwksFetches).toBe(1);
+    expect(near.sent).toHaveLength(0);
+    release();
+    expect((await pending).status).toBe(200);
+    expect(near.jwksFetches).toBe(1);
+  });
+
+  it('a warm fetch that never settles (its request was cancelled mid-fetch) holds up no other request: the next sign-in fetches for itself and passes (PR 298’s review)', async () => {
+    const { app, near, req } = await setup();
+    const real = installedFetch();
+    let dead = 0;
+    vi.mocked(globalThis.fetch).mockImplementation((input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      // The first request's fetch of Google's keys is never answered, and ignores its abort signal: a dead promise.
+      if (url === GOOGLE_JWKS_URL && dead++ === 0) return new Promise<Response>(() => {});
+      return real(input as RequestInfo, init);
+    });
+    // Refused at the gate, its warm fetch left hanging (its execution context is never waited for).
+    const first = await call('/v1/login', { headers: hanaHeaders({ key: newKey() }), body: req, exec: createExecutionContext() });
+    expect(first.status).toBe(401);
+    expect(dead).toBe(1);
+    // Another request: handed nothing of the first's, its check fetches for itself, and it signs in.
+    const res = await call('/v1/login', { headers: hanaHeaders(app), body: req });
+    expect(res.status).toBe(200);
+    expect(near.jwksFetches).toBe(1);
+    expect(dead).toBe(2);
+    // And the one after finds the set cached.
+    const again = await call('/v1/login', { headers: hanaHeaders(app), body: await loginBody(app.scope, Object.keys(near.clients)[0]!) });
+    expect(again.status).toBe(200);
+    expect(dead).toBe(2);
   });
 
   it('the token check is the same check: a token signed by another key is refused, with the keys warmed', async () => {

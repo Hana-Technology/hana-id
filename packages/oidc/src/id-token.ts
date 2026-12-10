@@ -88,6 +88,11 @@ export interface VerifyOptions {
   /** The env's identity token issuer (IDENTITY_ISS): a token with this `iss` is refused as `bad_token`. */
   identityIssuer?: string | undefined;
   /**
+   * D1006: the promise `warmKeys` returned to this same request (never another's: the caller's rule). The check
+   * waits for it before it reads the cache, so the fetch begun ahead serves it. Null or absent: as before.
+   */
+  keysAhead?: Promise<void> | null | undefined;
+  /**
    * A present optional claim (`email`, `email_verified`, `iat`, `hd`, `azp`, `amr`, `auth_time`) of the wrong type:
    * `'ignore'` (default, the API) drops it and keeps the token; `'strict'` (the console, which reads them) refuses the
    * token as `invalid_token`. Either way `email_verified` may be the strings `"true"` / `"false"`, as Google's docs
@@ -155,10 +160,15 @@ export async function verifyIdToken(jwt: string, now: number = Date.now(), opts:
   if (!optional) return fail('invalid_token', 'Malformed token claims');
 
   const { observer, onStaleKeys } = opts;
-  const jwk = await cache.key(header.kid, now, {
-    ...(observer && { onFetch: (kids, maxAgeS, at) => observer.jwks(provider, kids, maxAgeS, at) }),
-    ...(onStaleKeys && { onStale: onStaleKeys }),
-  });
+  const jwk = await cache.key(
+    header.kid,
+    now,
+    {
+      ...(observer && { onFetch: (kids, maxAgeS, at) => observer.jwks(provider, kids, maxAgeS, at) }),
+      ...(onStaleKeys && { onStale: onStaleKeys }),
+    },
+    opts.keysAhead ?? undefined,
+  );
   if (!jwk) return fail('invalid_token', 'Unknown token signing key');
   if (!(await verifyRs256(jwk, `${parts[0]}.${parts[1]}`, parts[2]))) return fail('invalid_token', 'Invalid token signature');
   observer?.token(provider, header.kid, now);
@@ -175,14 +185,15 @@ export async function publishedKeys(provider: string, now: number = Date.now()):
 }
 
 /**
- * Starts the fetch of `provider`'s keys that the next token check would make, when this isolate holds none that are
- * fresh (JwksCache `warm`): the check that follows waits for this fetch instead of starting its own. It reads nothing
- * from a request, and `opts` are the check's own (`observer`, `onStaleKeys` is not used: nothing is served here). An
- * unknown provider: nothing. Never rejects.
+ * Starts the fetch of `provider`'s keys that this request's token check would make, when this isolate holds none
+ * that are fresh (JwksCache `warm`), and returns its promise (never rejects), or null when nothing was started (a
+ * fresh set, a recent failure, an unknown provider). The caller hands the promise to its own check as
+ * `VerifyOptions.keysAhead`, in the same request and nowhere else: nothing is kept for other requests. It reads
+ * nothing from a request; `opts.observer` is the check's own.
  */
-export function warmKeys(provider: string, now: number = Date.now(), opts: Pick<VerifyOptions, 'observer'> = {}): Promise<void> {
+export function warmKeys(provider: string, now: number = Date.now(), opts: Pick<VerifyOptions, 'observer'> = {}): Promise<void> | null {
   const { observer } = opts;
-  return cacheFor(provider)?.warm(now, { ...(observer && { onFetch: (kids, maxAgeS, at) => observer.jwks(provider, kids, maxAgeS, at) }) }) ?? Promise.resolve();
+  return cacheFor(provider)?.warm(now, { ...(observer && { onFetch: (kids, maxAgeS, at) => observer.jwks(provider, kids, maxAgeS, at) }) }) ?? null;
 }
 
 /** Tests only: forgets every provider's cached JWKS and fetch history. */

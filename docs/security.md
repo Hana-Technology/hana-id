@@ -4501,7 +4501,13 @@ What a reviewer checks first, each with its tests:
   published keys before the gate has answered, when the isolate holds none that are fresh. It takes no input from
   the request. What an outsider can drive is what they could already drive by sending a JWT-shaped token to a known
   app: at most one fetch per cache lifetime (5 min to 6 h) per isolate, and after a failed one none for 10 s
-  (`JwksCache`); a fetch under way is joined, never doubled. Its one write is the key-set observation every fetch
+  (`JwksCache`). The fetch's promise belongs to the request that began it: it is handed to that request's own token
+  check and kept nowhere in the isolate, so no request ever waits on another's fetch. (PR 298's review: a promise
+  kept for other requests would never settle if the runtime cancelled its request mid-fetch, and once the keys
+  expired every Google sign-in on that isolate would wait on it. Not built that way.) Other requests fetch for
+  themselves, as before; the request's own check is bounded by the fetch's 8 s timeout. A warm-up starts no fetch
+  within 8 s of the last one a warm-up started (a time kept, not a promise), so requests that never pass the gate
+  cannot start more than one fetch per 8 s even while Google answers slowly. Its one write is the key-set observation every fetch
   made (`issuer_key_observations`, an upsert of Google's public key ids). No limit is counted for it, and the gate
   refuses exactly what it refused. The token is checked against the same keys by the same code. (2) *The relayer
   key object beside the chain reads.* Only after the token's signature, claims and nonce passed for this very

@@ -25,15 +25,17 @@ export interface LoginToken {
 
 /**
  * D1006: Google's published keys, fetched beside a request's gate instead of after it, when this isolate holds none
- * that are fresh (oidc `warmKeys`; a fresh set, a fetch already in flight, or one that failed in the last 10 s:
- * nothing). The token check that follows takes this fetch's answer. It reads nothing from the request and decides
- * nothing. The key-set observation it reports is the one the check's own fetch reports (key-observations.ts), once
- * per fetch. Only with an execution context (the fetch must outlive a request refused at the gate). Never rejects.
+ * that are fresh (oidc `warmKeys`; a fresh set, or a fetch that failed in the last 10 s: null). The promise is this
+ * request's alone: it goes to this request's token check (`LoginTokenOptions.keysAhead`) and is kept nowhere, so no
+ * other request ever waits on it (a request cancelled mid-fetch leaves a promise that never settles). It reads
+ * nothing from the request and decides nothing. The key-set observation it reports is the one the check's own fetch
+ * reports (key-observations.ts), once per fetch. Only with an execution context (so a request refused at the gate
+ * still lets the fetch finish for the isolate). Never rejects.
  */
 export function warmGoogleKeys(env: Env, exec: ExecutionContext | undefined, now: number): Promise<void> | null {
   if (!exec) return null;
-  const warming = warmKeys(GOOGLE_PROVIDER, now, { observer: keyObserver(env, exec) }).catch(() => undefined);
-  exec.waitUntil(warming);
+  const warming = warmKeys(GOOGLE_PROVIDER, now, { observer: keyObserver(env, exec) });
+  if (warming) exec.waitUntil(warming);
   return warming;
 }
 
@@ -49,7 +51,11 @@ const EMAIL_KEY_PENDING_RETRY_S = 30;
  * outlives a suspended or deleted app, D463), so there `appId` is simply not given. It is required otherwise, so the
  * app-less case can't be reached by forgetting it.
  */
-export type LoginTokenOptions = ({ appId: string; anyLoginMethod?: boolean } | { appId?: undefined; anyLoginMethod: true }) & { exec?: ExecutionContext | undefined };
+export type LoginTokenOptions = ({ appId: string; anyLoginMethod?: boolean } | { appId?: undefined; anyLoginMethod: true }) & {
+  exec?: ExecutionContext | undefined;
+  /** D1006: what `warmGoogleKeys` returned to this same request (never one from another request). */
+  keysAhead?: Promise<void> | null | undefined;
+};
 
 /**
  * Verifies `jwt` (see the top of this file). Every refusal is an answer (a chain read that fails is 502
@@ -81,7 +87,7 @@ export async function verifyLoginToken(env: Env, jwt: string, now: number, opts:
   }
   let verified;
   try {
-    verified = await verifyIdToken(jwt, now, { skewMs: TOKEN_EXP_SKEW_MS, observer: keyObserver(env, opts.exec), onStaleKeys: logStaleJwks, identityIssuer: env.IDENTITY_ISS });
+    verified = await verifyIdToken(jwt, now, { skewMs: TOKEN_EXP_SKEW_MS, observer: keyObserver(env, opts.exec), onStaleKeys: logStaleJwks, identityIssuer: env.IDENTITY_ISS, keysAhead: opts.keysAhead });
   } catch (err) {
     if (err instanceof JwksUnavailableError) return { ok: false, status: 503, code: 'issuer_keys_unavailable', error: 'Could not read the token issuer keys, try again' };
     throw err;

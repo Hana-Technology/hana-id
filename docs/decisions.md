@@ -33203,8 +33203,7 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
 - **Cut 4a, Google's keys (`apps/api/src/login-token.ts` `warmGoogleKeys`, `packages/oidc` `warmKeys`,
   `JwksCache.warm`).** `POST /v1/login` fetched Google's keys inside the token check, which starts after the gate
   (the app's D1 read and the per-IP limiter). Now the fetch starts beside the gate when the isolate holds no fresh
-  set, and the check joins it (`JwksCache` keeps the fetch in flight; a check that finds one waits for it instead of
-  starting a second). It starts only for a request whose `x-hana-key` is shaped like a publishable key, and only
+  set, and the same request's check waits for it (the promise is handed to that check as `keysAhead`). It starts only for a request whose `x-hana-key` is shaped like a publishable key, and only
   with an execution context. *Saves:* on a request that has to fetch (a cold isolate, or a set past its 5 min to
   6 h lifetime), about the smaller of the fetch and the gate (`app` + `limits`); nothing otherwise. The vault's
   prefetch (D979) already keeps most isolates warm, so this is for the ones it misses. *Harmless because:* no
@@ -33243,6 +33242,16 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
   defensible change of D269's rule; it needs that decision, the issuer's record written only for a sign-in that
   went on to succeed (or the acceptance that a refused sign-in's address is recorded), and `security.md` rewritten.
   Until then the remaining gap is best closed on the reading side, as D995 item 15 says (`Session.emailArriving`).
+- **2026-12-10, PR 298's review (same branch).** (1) The first build kept the warm fetch's promise in the isolate's
+  cache, so a check in any request would wait for it. A request the runtime cancels mid-fetch leaves a promise
+  that never settles in Workers; once the key set expired, every Google sign-in on that isolate would have waited
+  on it until eviction. Changed to the simpler rule: the promise goes **only to the check of the request that
+  began it** and is kept nowhere; other requests fetch for themselves as on `next` (two requests on a cold isolate
+  may each fetch, as before). The request's own check is bounded by the fetch's 8 s timeout. So that requests
+  refused at the gate cannot each start a fetch while Google is slow, a warm-up starts none within 8 s of the last
+  warm-up's (a kept time, not a promise). Tested with a fetch
+  that never settles (`jwks-cache.test.ts`, `login-warm.test.ts`). (2) **The Tech Lead decided on 2026-12-10 to
+  leave the declined half of cut 6 unbuilt until the sandbox-dev deploy is measured.**
 - **Tests.** `packages/oidc/test/jwks-cache.test.ts`, `id-token.test.ts`; `apps/api/test/login-warm.test.ts`
   (order pinned by held reads, never by time); `packages/web/test/vault/warm.test.ts`, `signin-marks.test.ts`;
   `apps/e2e/tests/signin-marks.spec.ts`.

@@ -147,10 +147,9 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   // token check below does not start that fetch only after the gate's reads (login-token.ts warmGoogleKeys). It takes
   // nothing from the request (only whether the key header is shaped like a publishable key, so a stray request to
   // this route starts nothing) and decides nothing; the gate and every check are what they were.
-  if (PUBLISHABLE_KEY_RE.test(request.headers.get('x-hana-key') ?? '')) {
-    const warming = warmGoogleKeys(env, exec, now);
-    if (warming) void timed(ctx, 'keysWarm', warming);
-  }
+  // The promise stays in this request: it is handed to this request's token check below and kept nowhere else.
+  const keysAhead = PUBLISHABLE_KEY_RE.test(request.headers.get('x-hana-key') ?? '') ? warmGoogleKeys(env, exec, now) : null;
+  if (keysAhead) void timed(ctx, 'keysWarm', keysAhead);
   // 1. App, caller (the vault or the export window, for an allowed parent origin), the per-IP limit.
   const gate = await appGate(request, env, ctx, 'relay');
   if (!gate.ok) return gate.response;
@@ -206,7 +205,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     passkey = proved.proof;
     token = proved.token;
   } else {
-    const verified = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { appId: app.id, exec }));
+    const verified = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { appId: app.id, exec, keysAhead }));
     if (!verified.ok) return loginTokenRefusal(ctx, verified);
     token = verified.token;
   }

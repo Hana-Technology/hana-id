@@ -299,6 +299,21 @@ impl HanaSigner {
         (token, Some(verified))
     }
 
+    /// The proof of a sign-in acting on its account outside a session (`retire.rs`): a token, or an ORDINARY passkey
+    /// proof, whose four fields are then `("passkey", aud, sub, base64url(nonce))` as in `verify_session_proof`. A
+    /// registering proof is refused (`A registering proof is not accepted here`): a record is written only where a
+    /// session is opened, and a passkey that acts on an account has had its record since it opened the wallet. The
+    /// caller checks the nonce (a `link_*` preimage, whose domain string no session nonce shares, and which names
+    /// the actor's identity key) and resolves `aud` through `session_scope`, never the exit list.
+    pub(crate) fn verify_account_proof(&self, jwt: &str) -> VerifiedToken {
+        if !webauthn::is_proof(jwt) {
+            return self.verify_token(jwt);
+        }
+        let verified = self.verify_passkey(jwt);
+        assert!(!verified.registering, "A registering proof is not accepted here");
+        VerifiedToken { provider: webauthn::PROVIDER.to_string(), aud: verified.aud.clone(), sub: verified.sub.clone(), nonce: Some(verified.nonce_text()) }
+    }
+
     /// Check 9: records the key of a registering proof under `(cred, key_id)` if nothing is there, and an RSA key's
     /// `key_id` in the list under `cred`. An ordinary proof writes nothing; a record that exists is left exactly as
     /// it is (it is this same key: the place is worked out from the key). Returns the bytes of storage it added, for

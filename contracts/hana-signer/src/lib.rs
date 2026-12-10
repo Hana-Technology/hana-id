@@ -46,6 +46,7 @@ mod migrate;
 mod oidc;
 mod passkeys;
 mod registry;
+mod retire;
 mod self_issued;
 mod sessions;
 mod webauthn;
@@ -64,6 +65,7 @@ pub use issuers::{Issuer, IssuerKeyView, IssuerView, KeyChangeView, KeyOp, Pendi
 pub use passkeys::{PasskeyConfigView, PasskeyRecord, PasskeyView, PendingPasskeyOrigin, MAX_PASSKEY_ORIGINS, MAX_RSA_PASSKEYS_PAGE, OPENED_RECORD_BYTES, PASSKEY_EXIT_AUD};
 pub use links::{Account, AccountView, IdentityRef, IdentityView, Member, MemberRecord, MemberView, MAX_MEMBERS, MAX_UNLINKED};
 pub use registry::{Change, Owner, OwnerAuth, PendingChange, RemovedClient, Scope};
+pub use retire::{Retirement, RetirementView, DEFAULT_RETIRE_DELAY_MS, MAX_RETIRE_DELAY_MS};
 pub use self_issued::{SelfIssued, SelfIssuedView, SignerView, MAX_SELF_ISSUED_KEYS, MAX_SIGNERS, POLICY_OVERLAP_MS, SELF_ISSUABLE};
 pub use sessions::{CkdAppPublicKey, CkdRequestArgs, Session};
 
@@ -100,6 +102,9 @@ pub(crate) enum StorageKey {
     Passkeys,
     RsaPasskeyCounts,
     RsaPasskeyList,
+    // v7 (removing a passkey, D1013). Appended (borsh tags 17, 18), fixed for good as the ones above.
+    Retired,
+    WalletSessionsFrom,
 }
 
 /// A scheduled decrease of a delay (increases apply at once): of `change_delay_ms`, `issuer_key_delay_ms` or
@@ -169,12 +174,16 @@ pub struct ConfigView {
     pub pending_exit_clients: Vec<PendingSharedClient>,
     /// Exit sessions opened this UTC hour and the hour before it (alert only, never refuses, D487).
     pub exit_window: ExitWindow,
+    /// How long a passkey's removal waits before it takes force (`retire.rs`), the value in force now.
+    pub retire_delay_ms: u64,
+    pub pending_retire_delay: Option<DelayChange>,
 }
 
-/// Contract state, layout version 6 (`state_version`). The fields before `state_version` are the v1 layout, then the
+/// Contract state, layout version 7 (`state_version`). The fields before `state_version` are the v1 layout, then the
 /// v2 fields (governance), then the v3 fields (email login), then the v4 fields (the exit client), then the v5 field
-/// (wallet fingerprints), then the v6 fields (passkeys), each unchanged by the next (`migrate.rs` keeps copies of v3,
-/// v4 and v5 for the migration). The next layout change ships a `migrate` that reads a copy of this exact struct.
+/// (wallet fingerprints), then the v6 fields (passkeys), then the v7 fields (removing a passkey), each unchanged by
+/// the next (`migrate.rs` keeps copies of v3 to v6 for the migration). The next layout change ships a `migrate` that
+/// reads a copy of this exact struct.
 #[near(contract_state)]
 #[derive(PanicOnDefault)]
 pub struct HanaSigner {
@@ -302,6 +311,19 @@ pub struct HanaSigner {
     pub(crate) rsa_passkey_counts: LookupMap<[u8; 32], u32>,
     /// (cred, index) → the `key_id` of the RSA passkey recorded `index`-th under that cred. Append-only.
     pub(crate) rsa_passkey_list: LookupMap<([u8; 32], u32), [u8; 32]>,
+
+    // ---- v7 (removing a passkey, docs/passkey-spec.md "Removing a passkey: the design of its own piece", D1005, D1013) ----
+    /// Root identity key → the removal asked for it, waiting or in force (`retire.rs`). One per root at most; deleted
+    /// by a cancel or a voiding, never once it is recorded as in force.
+    pub(crate) retired: LookupMap<links::IdentityKey, retire::Retirement>,
+    /// Root identity key → the block time of the latest `unlink_identity` of an active member of that account:
+    /// sessions on that wallet's path opened before it are refused (`retire.rs` `session_cut_off`).
+    pub(crate) wallet_sessions_from: LookupMap<links::IdentityKey, u64>,
+    /// How long a removal waits. Read through `retire_delay_at`. Never below `change_delay_ms`, never above
+    /// `MAX_RETIRE_DELAY_MS`.
+    pub(crate) retire_delay_ms: u64,
+    /// A decrease of `retire_delay_ms`, due after `governance_delay_ms`.
+    pub(crate) pending_retire_delay: Option<DelayChange>,
 }
 
 #[near]
@@ -353,6 +375,9 @@ impl HanaSigner {
         self.assert_owner();
         assert!(change_delay_ms <= MAX_CHANGE_DELAY_MS, "change_delay_ms must be at most 7 days");
         let now = env::block_timestamp_ms();
+        // A removal never waits less than a link does (`retire.rs`): against the removal wait in force and, if a
+        // decrease of it is scheduled, the value it is going to.
+        assert!(change_delay_ms <= self.lowest_retire_delay(now), "The link wait can't be longer than the removal wait");
         let current = self.change_delay_at(now);
         self.change_delay_ms = current;
         if change_delay_ms >= current {
@@ -469,6 +494,8 @@ impl HanaSigner {
             exit_clients: self.exit_clients_at(now),
             pending_exit_clients: self.pending_exit_clients.iter().filter(|p| now < p.effective_at_ms).cloned().collect(),
             exit_window: self.exit_window.at(now),
+            retire_delay_ms: self.retire_delay_at(now),
+            pending_retire_delay: not_yet(&self.pending_retire_delay),
         }
     }
 }
@@ -532,6 +559,7 @@ impl HanaSigner {
             (&mut self.change_delay_ms, &mut self.pending_change_delay),
             (&mut self.issuer_key_delay_ms, &mut self.pending_issuer_key_delay),
             (&mut self.governance_delay_ms, &mut self.pending_governance_delay),
+            (&mut self.retire_delay_ms, &mut self.pending_retire_delay),
         ] {
             if let Some(p) = pending.take_if(|p| now >= p.effective_at_ms) {
                 *value = p.change_delay_ms;
@@ -566,7 +594,7 @@ impl HanaSigner {
 }
 
 /// `value`, or the scheduled decrease once its time has come.
-fn delay_at(value: u64, pending: &Option<DelayChange>, now: u64) -> u64 {
+pub(crate) fn delay_at(value: u64, pending: &Option<DelayChange>, now: u64) -> u64 {
     match pending {
         Some(p) if now >= p.effective_at_ms => p.change_delay_ms,
         _ => value,

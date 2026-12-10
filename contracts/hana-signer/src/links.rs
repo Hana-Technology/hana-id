@@ -29,6 +29,7 @@ use near_sdk::serde_json::json;
 use near_sdk::{env, near};
 
 use crate::issuers::VerifiedToken;
+use crate::retire::RetirementView;
 use crate::{assert_provider, events, oidc, valid_sub, HanaSigner, HanaSignerExt};
 
 /// Members of one account (the root not counted), at most.
@@ -109,6 +110,9 @@ pub struct IdentityView {
     pub effective_at_ms: Option<u64>,
     /// The epoch of the account it is in, or roots (0: no account yet). Link nonces commit to it.
     pub account_epoch: u64,
+    /// The removal asked for the root of its account (itself, for a root), waiting or in force; `null` if none
+    /// (`retire.rs`, layout v7).
+    pub retirement: Option<RetirementView>,
 }
 
 #[near(serializers = [json])]
@@ -131,6 +135,8 @@ pub struct AccountView {
     pub epoch: u64,
     /// Identity keys (hex) unlinked from this account: automatic linking never re-adds them.
     pub unlinked: Vec<String>,
+    /// The removal asked for the root, waiting or in force; `null` if none (`retire.rs`, layout v7).
+    pub retirement: Option<RetirementView>,
 }
 
 /// Where an identity stands at a given time.
@@ -257,7 +263,7 @@ pub fn nonce_of(preimage: &[u8]) -> String {
     oidc::b64url(&env::sha256(preimage))
 }
 
-fn assert_salt(salt: &[u8]) {
+pub(crate) fn assert_salt(salt: &[u8]) {
     assert!((16..=64).contains(&salt.len()), "Salt must be 16-64 bytes");
 }
 
@@ -293,8 +299,10 @@ impl HanaSigner {
         assert!(new_ok && account_ok, "Link nonce doesn't match");
         assert!(a != n, "Identities must differ");
         let now = env::block_timestamp_ms();
-        // A must be an active identity of the account (its root, or an active member).
+        // A must be an active identity of the account (its root, or an active member); a root that was removed is none.
         self.settle(&scope_id, &a, now);
+        self.note_removal(&scope_id, &root, now);
+        self.assert_not_removed(&a, now);
         assert!(!self.opened.contains(&n), "Sign-in method already has a wallet");
         assert!(!self.is_linked(&n), "Sign-in method is already linked");
         let (root_provider, root_sub) = self.identity_of(&root, &account_token);
@@ -325,9 +333,12 @@ impl HanaSigner {
         if j != member {
             self.assert_active_in(&scope_id, &j, &root, now);
         }
+        self.note_removal(&scope_id, &root, now);
+        self.assert_not_removed(&j, now);
         assert!(epoch == self.epoch_of(&root), "Wrong epoch");
         assert!(matches!(self.standing(&member, now), Standing::Pending { .. }), "No such member");
         let provider = self.remove_member(&root, &member, false);
+        self.after_member_left(&scope_id, &root, &j, now);
         events::emit(
             "identity_link_cancelled",
             json!({ "scope_id": scope_id, "root": hex(&root), "member": hex(&member), "provider": provider, "by": hex(&j) }),
@@ -340,7 +351,9 @@ impl HanaSigner {
     /// nonce `link_change` with action "unlink"). Immediate. The pair is remembered (`unlinked`): automatic linking
     /// never re-adds it (an explicit `link_identity` still can). The member opens its own path again from its next
     /// login. Sessions it already opened on the root's path keep working until they end (`docs/security.md`).
-    /// Payable as `link_identity`.
+    /// Once the root's removal is in force the root's power here is the oldest active member's, and the
+    /// last active member can't be unlinked (`A wallet must keep one sign-in`); unlinking the last active backup
+    /// while a removal waits voids the removal. Payable as `link_identity`.
     #[payable]
     pub fn unlink_identity(&mut self, scope_id: String, jwt: String, member_key: String, epoch: u64, salt: Vec<u8>) {
         self.assert_not_paused();
@@ -357,7 +370,11 @@ impl HanaSigner {
         };
         self.assert_link_change_nonce(&token, &scope_id, "unlink", &root, &member, epoch, &salt);
         let now = env::block_timestamp_ms();
-        if j != root && j != member {
+        self.note_removal(&scope_id, &root, now);
+        self.assert_not_removed(&j, now);
+        // The root's power: the root's, or the oldest active member's once the root was removed.
+        let holder = self.acting_root(&root, now);
+        if j != holder && j != member {
             let in_account = match self.standing(&j, now) {
                 Standing::Member { root: r } | Standing::Pending { root: r, .. } => r == root,
                 Standing::Own => false,
@@ -369,6 +386,7 @@ impl HanaSigner {
         assert!(member != root, "Cannot unlink the root");
         assert!(matches!(self.standing(&member, now), Standing::Member { .. }), "No such member");
         let provider = self.remove_member(&root, &member, true);
+        self.after_member_left(&scope_id, &root, &j, now);
         events::emit("identity_unlinked", json!({ "scope_id": scope_id, "root": hex(&root), "member": hex(&member), "provider": provider, "by": hex(&j) }));
         self.flush_links();
         self.charge_storage(storage_before, 0);
@@ -395,6 +413,7 @@ impl HanaSigner {
             root: root_ref,
             effective_at_ms,
             account_epoch: self.epoch_of(&root.unwrap_or(key)),
+            retirement: self.retirement_view(&root.unwrap_or(key), now),
         }
     }
 
@@ -423,6 +442,7 @@ impl HanaSigner {
                 .collect(),
             epoch: a.epoch,
             unlinked: a.unlinked.iter().map(|k| hex(k)).collect(),
+            retirement: self.retirement_view(&root, now),
         })
     }
 
@@ -463,7 +483,7 @@ impl HanaSigner {
         self.accounts.get(root).and_then(|a| a.members.iter().find(|m| m.key == *key).cloned())
     }
 
-    fn member_active(&self, m: &Member, now: u64) -> bool {
+    pub(crate) fn member_active(&self, m: &Member, now: u64) -> bool {
         m.active || (now >= m.effective_at_ms && now >= self.changes_unlock_floor_ms)
     }
 
@@ -477,7 +497,7 @@ impl HanaSigner {
         }
     }
 
-    fn epoch_of(&self, root: &IdentityKey) -> u64 {
+    pub(crate) fn epoch_of(&self, root: &IdentityKey) -> u64 {
         self.accounts.get(root).map_or(0, |a| a.epoch)
     }
 
@@ -525,7 +545,7 @@ impl HanaSigner {
     }
 
     /// Panics unless `j` is an active identity of `root`'s account (the root, or an active member).
-    fn assert_active_in(&mut self, scope_id: &str, j: &IdentityKey, root: &IdentityKey, now: u64) {
+    pub(crate) fn assert_active_in(&mut self, scope_id: &str, j: &IdentityKey, root: &IdentityKey, now: u64) {
         match self.standing(j, now) {
             Standing::Own => assert!(j == root, "Sign-in method is not in this account"),
             Standing::Pending { root: r, .. } => {
@@ -540,11 +560,13 @@ impl HanaSigner {
     }
 
     /// Room in `root`'s account for one more member of `provider`: fewer than `MAX_MEMBERS` members, and no sign-in
-    /// method of that provider yet (the root's included).
+    /// method of that provider yet (the root's included, unless the root was removed: `retire.rs`).
     fn assert_room(&self, root: &IdentityKey, root_provider: &str, provider: &str) {
         let members = self.accounts.get(root).map(|a| a.members.clone()).unwrap_or_default();
         assert!(members.len() < MAX_MEMBERS, "Account is full");
-        assert!(root_provider != provider && !members.iter().any(|m| m.provider == provider), "Account already has a sign-in method of this kind");
+        let root_counts = !self.removal_in_force(root, env::block_timestamp_ms());
+        let taken = (root_counts && root_provider == provider) || members.iter().any(|m| m.provider == provider);
+        assert!(!taken, "Account already has a sign-in method of this kind");
     }
 
     fn assert_link_change_nonce(&self, token: &VerifiedToken, scope_id: &str, action: &str, root: &IdentityKey, member: &IdentityKey, epoch: u64, salt: &[u8]) {
@@ -681,6 +703,8 @@ impl HanaSigner {
     }
 
     fn flush_links(&mut self) {
+        self.retired.flush();
+        self.wallet_sessions_from.flush();
         self.links.flush();
         self.accounts.flush();
         self.link_counter.flush();

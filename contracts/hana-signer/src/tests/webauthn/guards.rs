@@ -151,15 +151,22 @@ fn the_module_writes_its_refusals_as_values_not_as_panics() {
 #[test]
 fn one_funnel_reaches_the_verifier_and_the_module_holds_no_state() {
     // Piece 3 wired the module in. What must stay true: one place calls the verifier (`passkeys.rs`
-    // `verify_passkey`), one place calls that (`verify_session_proof`), and only the session opener calls that. So a
-    // passkey proof can be accepted nowhere else, whatever is added later, without this test being changed.
+    // `verify_passkey`), two places call that (`verify_session_proof`, which only the session opener calls, and since
+    // layout v7 `verify_account_proof`, which refuses a registering proof and which only `retire.rs` calls, once, for
+    // `retire_root` and `cancel_retire_root`). So a passkey proof can be accepted nowhere else, whatever is added
+    // later, without this test being changed.
     let code_of = |source: &str| source.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
     for (name, source) in other_sources() {
         let code = code_of(&source);
         let expect = |needle: &str, count: usize| assert_eq!(code.matches(needle).count(), count, "{name}: {needle}");
         expect("webauthn::verify(", usize::from(name == "passkeys.rs"));
-        // Its definition and its one call, both in passkeys.rs.
-        expect("verify_passkey(", if name == "passkeys.rs" { 2 } else { 0 });
+        // Its definition and its two calls, all in passkeys.rs.
+        expect("verify_passkey(", if name == "passkeys.rs" { 3 } else { 0 });
+        expect("verify_account_proof(", match name.as_str() {
+            "passkeys.rs" => 1, // the definition
+            "retire.rs" => 1,   // removal_actor, shared by retire_root and cancel_retire_root
+            _ => 0,
+        });
         expect("verify_session_proof(", match name.as_str() {
             "passkeys.rs" => 1, // the definition
             "sessions.rs" => 1, // open_session

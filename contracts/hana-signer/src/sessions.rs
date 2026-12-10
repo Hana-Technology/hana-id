@@ -193,7 +193,7 @@ impl StoredSession {
     /// The earliest time it can have been opened: `created_at_ms`, or for a v1 session `expires_at_ms -
     /// V1_MAX_SESSION_MS` (v1's `create_session` refused an expiry more than 24 hours ahead, so it was opened no
     /// earlier). Not `MAX_SESSION_MS`: that is 7 days since layout v6, a bound no v1 session was opened under.
-    fn opened_no_earlier_than(&self) -> u64 {
+    pub(crate) fn opened_no_earlier_than(&self) -> u64 {
         self.created_at_ms.unwrap_or(self.expires_at_ms.saturating_sub(V1_MAX_SESSION_MS))
     }
 }
@@ -410,7 +410,8 @@ impl HanaSigner {
 
     /// `null` if there is no session for this key, it was revoked, or it was opened before `sessions_valid_from_ms`.
     pub fn get_session(&self, session_public_key: Vec<u8>) -> Option<Session> {
-        self.sessions.get(&session_public_key).filter(|s| self.in_force(s)).map(StoredSession::view)
+        let now = env::block_timestamp_ms();
+        self.sessions.get(&session_public_key).filter(|s| self.in_force(s) && !self.session_cut_off(s, now)).map(StoredSession::view)
     }
 
     /// When the session was opened (`created_at_ms`), for a live session: `null` if there is none for this key, it was
@@ -419,7 +420,7 @@ impl HanaSigner {
     /// so `get_session`'s answer doesn't change.
     pub fn get_session_opened(&self, session_public_key: Vec<u8>) -> Option<u64> {
         let now = env::block_timestamp_ms();
-        self.sessions.get(&session_public_key).filter(|s| self.in_force(s) && now < s.expires_at_ms).and_then(|s| s.created_at_ms)
+        self.sessions.get(&session_public_key).filter(|s| self.in_force(s) && now < s.expires_at_ms && !self.session_cut_off(s, now)).and_then(|s| s.created_at_ms)
     }
 
     /// True if create_session would refuse this key with "Session key already in use": a session for it, revoked or
@@ -601,6 +602,10 @@ impl HanaSigner {
         // The path identity: the token's own, or its account root's (a pending member is refused).
         let x = crate::links::ik(&scope_id, &token.provider, &token.sub);
         let mut root = self.settle(&scope_id, &x, now);
+        // A root whose removal is in force opens nothing, through an app or through Home (`retire.rs`). Its record
+        // stays: the same passkey may be the root of wallets in other scopes.
+        self.note_removal(&scope_id, &root, now);
+        self.assert_not_removed(&x, now);
         if let Some((link_jwt, immediate)) = link {
             root = self.auto_link(&scope_id, x, root, &token, &link_jwt, immediate, &env::sha256_array(&preimage), now).path_root;
         }
@@ -672,7 +677,9 @@ impl HanaSigner {
     /// Checks expiry, use limit, counter and signature over `payload`, counts the use, returns the path.
     fn use_session(&mut self, session_public_key: &Vec<u8>, counter: u64, signature: Vec<u8>, payload: &[u8]) -> String {
         let mut session = self.live_session(session_public_key);
-        assert!(env::block_timestamp_ms() < session.expires_at_ms, "Session expired");
+        let now = env::block_timestamp_ms();
+        assert!(now < session.expires_at_ms, "Session expired");
+        assert!(!self.session_cut_off(&session, now), "{}", crate::retire::SESSION_CUT);
         assert!(session.used < session.max_uses, "Session use limit reached");
         assert!(counter == u64::from(session.used) + 1, "Wrong counter (replayed or out of order)");
         verify_session_signature(session_public_key, signature, &session_message_bytes(counter, payload));

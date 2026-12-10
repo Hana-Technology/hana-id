@@ -171,7 +171,7 @@ funding are still being arranged (the Tech Lead: "it may be in the next 3-4 week
 ## How to keep this current
 
 - When a decision changes an item, update its row (status, what it waits on, where it is recorded) in the same branch
-  as the decision, and bump the "Last verified" line.
+  as the decision, and add a line for this page to the branch's note in `docs/verified/` (D1015).
 - An item leaves this page when it ships; the decision log keeps its history.
 - A new plan, deferral or parked item gets a row here when it is decided, with its decision number.
 - The detail stays in its source: link to it, don't copy it here.

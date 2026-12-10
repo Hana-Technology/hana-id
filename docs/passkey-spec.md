@@ -18,6 +18,7 @@ the contract accepts a passkey proof where a session is opened, records the pass
 moves to layout v6 with the 7-day cap. **Not built, and waiting for the Tech Lead:** links with a passkey party, the
 sign-up backup and removing a passkey ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)).)*
 Last verified against code:
+2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the revised design's review: "in force" is final only once recorded, the issuer sends the notices for a `retire-root` token, D1005);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the removal design after its security review: six changes to the text, three more decisions, D1005);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the removal design's ten questions decided, all as recommended, D1005);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: D1005: the removal's state stays out of v6; the design of the removal piece added, with its bytes and worked vectors, under "Removing a lost or copied passkey"; the auto-approve consent cap and the staff stop's reason decided);
@@ -1719,6 +1720,15 @@ refused `Wrong epoch`, have the refusal undo the settling, and repeat for ever. 
   recorded (no successful call touched the account), and then met a pause and an unpause, waits again until the
   new floor, during which the passkey works again and a cancel is possible. A removal already recorded
   (`in_force_at_ms != 0`) is never undone by a later floor.
+- **So "in force" is final only once it is recorded (the review of the revised text, 2026-12-10).** A view can say
+  `in_force: true` and, after a pause and an unpause, `in_force: false` again, as long as no call has recorded it.
+  The views therefore also say `recorded: true | false` (whether `in_force_at_ms` is stored), and **the sign-in
+  window, Passport Home and the partner field `passkeyRemoval` must not treat a removal as final unless it is
+  recorded**: an unrecorded one reads "This passkey has stopped working here" with the cancel hidden, never "was
+  removed for good", is read again at every sign-in, and no page drops the passkey from its list, forgets it or
+  offers "add a new passkey" on the strength of it. The partner field carries the same flag (`final: boolean`).
+  Tested: a view that said in force and then says waiting; each of the three surfaces on an unrecorded removal;
+  the same after a call has recorded it.
 - **No active backup when the time comes:** the removal is not in force (the rule above needs one), and the next
   successful call that touches the account deletes the `Retirement` and emits `root_retire_cancelled { scope_id,
   root, by: null }`, with no epoch bump. It can only get here if the voiding below was somehow missed; the rule is
@@ -1796,7 +1806,7 @@ methods, these two, sign-ins and the passage of time, every account that has eve
 sign-in that the contract accepts, and a removal in force always has an active member.
 
 **Views and events.** `get_account` and `get_identity` gain `retirement: { requested_by, requested_at_ms,
-effective_at_ms, in_force, in_force_at_ms } | null`, where `in_force` is the rule above computed at the view's block
+effective_at_ms, in_force, in_force_at_ms, recorded } | null`, where `recorded` says whether `in_force_at_ms` is stored (only then is the removal final), and where `in_force` is the rule above computed at the view's block
 time and `in_force_at_ms` the moment it took force (the recorded one, else the computed one; null while waiting). Both
 say the same whether or not a call has recorded it. Events `root_retiring`, `root_retire_cancelled`, `root_retired`, with identity
 keys only and never a `sub`; the events version goes up by a minor.
@@ -1881,7 +1891,7 @@ All behind the `PASSKEYS` switch, and built only after the contract's part is re
 | Notices (new mail; see "Who is told" below) | After the API relays a `retire_root` that succeeded, a notice goes to **every other active sign-in of the wallet** (decided by the Tech Lead 2026-12-10), not to the asker only |
 | The vault and the sign-in window | Builds the nonce and the proof; shows a waiting removal before the wallet opens, with **Keep this passkey** and **Remove the sign-in that asked**; after a removal, the refusal's message with its date. The screen that asks for a removal carries the "move your money" line (below) |
 | Passport Home | A waiting removal for every scope the passkey has a wallet in, with the cancel, beside today's `/v1/home/link/cancel`. New route `POST /v1/home/link/retire/cancel`. **Exactly what it sends** (review, point 6): for each scope, an ordinary passkey proof whose `aud` is `passkey:<scope_id>`, never `hana-home`, with the `cancel-retire-root` nonce for that scope. The contract resolves the scope with `session_scope`, as for every link method, and never with `exit_scope` (which stays private to `open_session`: an exit proof must never pass a link method). So a Home cancel is the same bytes as a cancel from an app's window: **vector 3 is its passing vector**, and a `hana-home` proof fails for both actions. Home has no route that relays `retire_root` |
-| SDK (`packages/web`, `packages/react`) | Nothing a partner must call. The account object a partner can already read gains `passkeyRemoval: { effectiveAt, requestedByKind } | null`, so an app can show its own notice. It is filled from the same two-provider read as the vault's (`null` with an error, never a guess, when the providers differ). The request and the cancel happen in Journear's window, never in the partner's page |
+| SDK (`packages/web`, `packages/react`) | Nothing a partner must call. The account object a partner can already read gains `passkeyRemoval: { effectiveAt, requestedByKind, inForce, final } | null` (`final` only once the removal is recorded on chain: section 2), so an app can show its own notice. It is filled from the same two-provider read as the vault's (`null` with an error, never a guess, when the providers differ). The request and the cancel happen in Journear's window, never in the partner's page |
 | `packages/core` | The two action strings, the nonce builder, `passkey-removal-v1.json` |
 
 **"Home may cancel, not ask" is kept by Journear's pages and API, not by the contract.** The contract can't tell
@@ -1899,11 +1909,21 @@ notified).** Said exactly, because the first text promised more than it could ke
 | The **passkey** itself (when a backup asked) | **Only at its next sign-in**, and in Home. A passkey has no address. A holder who does not sign in for 7 days is not told by Journear; the partner's app can tell them (`passkeyRemoval`), and the long wait is there for this |
 | The **asker** | The mail's own first line (an email asker), and the window |
 
-- **A request sent straight to the contract, not through the API, sends no mail.** Nothing in Journear watches the
-  chain for `root_retiring` today. The waiting removal is still shown at every sign-in and in Home, because those
-  read the chain and not the API's memory. A watcher (a scheduled job that reads the contract's events and sends
-  the same notices) is the fix; whether it is in this piece or a marked follow-up is the one limit left for the
-  Tech Lead (section 10). The first text's "the existing takeover-notice path, D961" was wrong: D961 is the
+- **A request sent straight to the contract, not through the API, is the attacker's path, and this piece covers
+  half of it** (the review of the revised text, 2026-12-10). Someone who took over a backup and wants no notice
+  sent will not use Journear's relay.
+  - **An email asker is covered inside this piece.** The token for a `retire-root` can only come from the email
+    issuer, and the issuer knows what it is for (it computed the nonce from the declared action). So **the issuer
+    sends the notices to the wallet's other active sign-ins when it issues a token whose declared action is
+    `retire-root`**, before the token leaves it, whatever is then done with the token. The notice says a removal
+    "was asked for or is about to be" (the token may never be used); the API's notice after a relay is then not
+    sent twice for the same request (one notice per wallet, root and epoch).
+  - **A Google asker on the direct path is not covered.** Google issues that token, Journear sees nothing, and
+    nothing in Journear watches the chain for `root_retiring` today. Only a chain watcher (a scheduled job that
+    reads the contract's events and sends the same notices) closes it. Until one exists, a removal asked for with
+    a taken-over Google backup straight at the contract is seen only by a sign-in that looks: at its next sign-in
+    and in Home, which read the chain and not the API's memory. `mainnet-readiness.md` row 4.30 says this plainly
+    and blocks mainnet on the watcher or on the Tech Lead accepting the limit (section 10). The first text's "the existing takeover-notice path, D961" was wrong: D961 is the
   window's "That was me" notice, not a mail, and no such mail path exists.
 - The notice mail names no address of another sign-in and no `sub`; it says a removal was asked for, when it
   takes force, and how to stop it.
@@ -1963,8 +1983,10 @@ wallet only its user opens. What staff have:
   (console Audit page and the changes digest), while the row's short title, used where no reason is at hand, is
   "Passkey sign-in paused by Journear" / "Passkey sign-in turned back on by Journear"; and clearing a stop that was
   **not in force** (an automatic stop already ended, or the stop of a deleted app) writes no row, because nothing
-  was turned back on and the history must not say something was. The reason is refused only when empty or all
-  spaces, or over 200 characters.
+  was turned back on and the history must not say something was. The reason is refused when empty or all
+  spaces, over 200 characters, or not one line of plain text (a line break, a control, bidi or zero-width
+  character, the rule an app's name has; added after the PR's review); it is stored NFC-normalised and is said
+  once, in the sentence, not again in the row's details. No other row's wording changed.
 
 #### 8. Not in this piece
 
@@ -1985,7 +2007,10 @@ wallet only its user opens. What staff have:
 #### 9. Tests the piece must have
 
 Unit (contract): every row of the "who may" table; every refusal text; the vectors, passing and failing; the
-settle and void rules at the exact millisecond either side; the random-sequence invariant; `migrate` from the layout
+settle and void rules at the exact millisecond either side; the random-sequence invariant, whose sequences include
+"no active backup when the removal comes due" reached **both ways** (the last backup unlinked or cancelled before
+the due time, which voids at once; and the state forced in the test with the voiding skipped, where the rule "not
+in force without an active backup" must hold by itself and the next call must delete the removal); `migrate` from the layout
 before, byte for byte; the session refusal after a removal for a session opened one millisecond before and after.
 Sandbox: a removal end to end by the passkey and by a backup, with the clock moved 7 days; a 7-day session opened
 by a direct caller refused after the removal; gas and storage budgets; the upgrade through a council on real state.
@@ -2036,9 +2061,10 @@ therefore the decision. Where the text above says "question N", read "decided, b
 1. The wording of the "move your money" line: A, B or C (section 6). Recommended A.
 2. Whether that line is on every removal screen (recommended) or only after the user says the passkey may have
    been copied.
-3. A request sent straight to the contract sends no mail, because nothing watches the chain. Accept that for this
-   piece with a marked row in `mainnet-readiness.md` (recommended: the mail reaches only email sign-ins in any case,
-   and every sign-in is shown the removal from the chain), or build the watcher in this piece.
+3. A request sent straight to the contract by a **Google** asker sends no notice, because nothing watches the
+   chain (an email asker is covered: the issuer sends the notices when it issues the token). This is the path a
+   thief would choose. Accept it for testnet with `mainnet-readiness.md` row 4.30 blocking mainnet (recommended),
+   or build the chain watcher in this piece.
 
 ### A second passkey later
 

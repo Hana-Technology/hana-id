@@ -332,6 +332,33 @@ describe('not loading: the hello is handled as before', { retry: 0 }, () => {
     await pending;
   });
 
+  it('a sign-in started over a live session (a page speaking the port itself): no window waits for it; the live session’s request is drawn with that session’s own account, as before', async () => {
+    const b = browser();
+    const t = await tab(b);
+    const first = await start(t);
+    const a = ((await first.pending).result as { addresses: { stellar: string } }).addresses;
+    // The SDK's login() resolves at once when signed in; a hana_login on the port starts a second sign-in all the same.
+    const hold = holdLogin(b);
+    const second = await start(t);
+    await hold.seen;
+    expect(t.events.filter((e) => e.event === 'loginProgress' && (e.data as { stage: string }).stage === 'chain').length).toBeGreaterThan(1);
+    const w = partnerApproval(t);
+    expect(waits(w)).toEqual([]);
+    sayWaiting(t, w);
+    await sleepReal(20);
+    expect(ackEvents(t)).toHaveLength(0);
+    // The session that is live signs, and its window says whose account it is.
+    const sign = t.request('stellar_signMessage', { message: 'still the first wallet' }, { popupOpened: true });
+    const m = await w.next('hana:approve-request');
+    expect(m.address).toBe(a.stellar);
+    answer(t, w, m, false);
+    expect((await sign).error?.code).toBe(4001);
+    expect(waits(w)).toEqual([]);
+    hold.release();
+    await second.pending;
+    expect(waits(w)).toEqual([]);
+  });
+
   it('signed in: a partner-opened window with a flagged request gets the request and no wait message', async () => {
     const b = browser();
     const t = await tab(b);

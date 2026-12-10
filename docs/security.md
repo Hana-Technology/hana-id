@@ -5430,6 +5430,11 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
   sign-in rejects it (4100) and closes the window (the vault at the abort itself, the SDK on its side too), and an
   address that is not the finished wallet's is refused as for a signed-in page. What is sent after the wait is
   exactly the request a signed-in call sends (`packages/web/test/client/wallet-wait.test.ts` compares them).
+  A window never waits while a session is live: a page that speaks the port itself can start a sign-in over a live
+  session, and a window opened then is adopted exactly as before piece 2, so the live session's request is drawn
+  with that session's own account and signed only by it (`approval-wait.test.ts`). No request is ever drawn for a
+  wallet other than the one that will sign it: the vault builds each request from the session that signs, and a
+  session that a newer sign-in replaces ends with every request of its own cancelled (`endSession`).
 - **After an answer.** The screen offers only Close now: it says `hana:approve-bye` and closes, as the 15 s timeout
   does, and can sign nothing. It ignores clicks in its first 1 s, so the rest of a double-click on Approve or Reject
   can't close the window. A follow-up still needs its own guarded Approve (D471).

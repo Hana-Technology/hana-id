@@ -34177,6 +34177,11 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
   is refused does not close it for the others; a close of the waiting window by the user rejects every call that
   shared it; `approvalWaiting` goes to SDK 0.6.0 or later, the same unpublished draft as piece 1. Address impact:
   none. What is signed for a request is unchanged: the request sent after the wait is the one a signed-in page sends.
+  **After PR 317's security review (ready, no blockers), 2026-12-10:** a waited request that fails lets go of the
+  window in every entry point; a window never waits while a session is live (a sign-in started over a live session
+  by a page speaking the port itself leaves approval windows as before: drawn for the live session's own account);
+  a test for a request covered by auto-approval after a wait; the release steps check `APPROVAL_WAIT_SDK_MIN`;
+  no deploy order is needed (the tool deploys the vault, then the pages; that mix falls back to the card's button).
 - Address impact: **none.** Nothing changes a key, a path, the derivation or a contract's code. No migration.
 
 ### D1010. The first measured sign-ins on sandbox-dev: why a returning user still waited for the email match, a diagnostic mark, and the remaining cuts ranked by what was measured

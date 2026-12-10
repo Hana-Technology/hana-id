@@ -3109,7 +3109,10 @@ message only from the vault, only in a partner-opened window, only before any re
 `signin-wait`, fixed words, no button, the adopt timeout held (`WAIT_HOLD_MS`, 5 min 30 s at most) until `done`.
 The vault still refuses a signing request without a session, and the guard's delay counts from the request's draw.
 Old and new mix safely: an older page ignores the wait message and closes after 8 s, an older vault sends none, an
-older SDK is sent no `approvalWaiting`; each ends at the card's button. Deploy the auth pages before the vault.
+older SDK is sent no `approvalWaiting`; each ends at the card's button. No deploy order is needed: `deploy:env`
+deploys the vault and then the pages seconds apart, and that mix is one of these (`operations.md`). A window never
+waits while a session is live (`signinWaitFor`): a sign-in started over a live session leaves approval windows as
+they were, drawn for the live session's own account.
 
 **The card** (`SigninCard`, one per sign-in, disposed of when a newer one starts) draws in the vault frame's button,
 320×72, through `Launcher.status` (shown when no flash and no intent shows): from the window's departure

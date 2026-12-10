@@ -2670,6 +2670,10 @@ export class Vault {
   private signinWaitFor(): 'loading' | 'slow' | null {
     const pending = this.pending;
     if (!pending || pending.aborted || !this.loadingLogins.has(pending)) return null;
+    // Only where there is no wallet yet. A sign-in started over a live session (a page speaking the port itself can
+    // do that; the SDK's login() resolves at once when signed in) changes nothing for approval windows: that session
+    // still signs, its requests are drawn with its own account as before, and no window waits for the newer sign-in.
+    if (this.live()) return null;
     this.windowWaitsFor = pending;
     return this.signinCards.get(pending)?.isSlow ? 'slow' : 'loading';
   }

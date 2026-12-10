@@ -34,6 +34,8 @@ const SPONSORED_CALLS = [{ to: TO, data: '0x12345678' }];
 
 let s: Setup;
 let now = 0;
+/** Added to the clock on every reading (a page whose main thread is far behind). */
+let slowClock = 0;
 /** The client's timers, run by hand (the close watch). */
 let timers: Map<number, { fn: () => void; ms: number }>;
 let nextTimer = 0;
@@ -92,12 +94,13 @@ function handlers(x: Setup): void {
 
 function make(o: SetupOptions = {}): Setup {
   now = 1000;
+  slowClock = 0;
   timers = new Map();
   nextTimer = 0;
   s = setup({
     config: { stellar: { networkPassphrase: TESTNET }, evm: EVM_CONFIG },
     fetch: rpcFetch(CHAIN),
-    now: () => now,
+    now: () => (now += slowClock),
     timers: {
       setTimeout: (fn: () => void, ms: number) => {
         timers.set(++nextTimer, { fn, ms });
@@ -492,6 +495,46 @@ describe('quiet sign-in piece 2: signing while the wallet loads waits for the wa
       await succeed();
       await Promise.all(calls);
       expect(s.vault.seen('stellar_signMessage')).toHaveLength(MAX_WAITING_CALLS);
+    });
+  });
+
+  describe('a waited request that fails lets go of the window (PR 317 review)', () => {
+    it('refused by the vault after it claimed the window: the SDK does not close it (the vault closes a window it showed nothing in)', async () => {
+      await loading();
+      s.vault.handle('stellar_signTransaction', () => ({ error: { code: 4100, message: 'refused' } }));
+      const p = rejection(s.client.stellar.signTransaction(XDR));
+      await flush();
+      await succeed();
+      expect((await p).code).toBe(4100);
+      expect(s.vault.last('stellar_signTransaction').raw.popupOpened).toBe(true);
+      expect(approvalWindow().close).not.toHaveBeenCalled();
+    });
+
+    it('refused without having claimed the window (the claim time had passed when it was sent): the window closes at once', async () => {
+      await loading();
+      s.vault.handle('stellar_signTransaction', () => ({ error: { code: 4100, message: 'refused' } }));
+      const p = rejection(s.client.stellar.signTransaction(XDR));
+      await flush();
+      // The page was frozen between the wallet arriving and the call going on: every reading of the clock is later.
+      slowClock = CLAIM_MS + 1;
+      await succeed();
+      expect((await p).code).toBe(4100);
+      expect(s.vault.last('stellar_signTransaction').raw.popupOpened).toBeUndefined();
+      expect(approvalWindow().close).toHaveBeenCalledTimes(1);
+    });
+
+    it('of two waiting calls, the one that fails does not close the window the other still holds', async () => {
+      await loading();
+      s.vault.handle('stellar_signMessage', () => ({ error: { code: 4100, message: 'refused' } }));
+      slowClock = CLAIM_MS + 1; // neither claims: only the holds decide
+      const bad = rejection(s.client.stellar.signMessage('hi'));
+      s.vault.handle('stellar_signTransaction', () => 'manual');
+      const good = s.client.stellar.signTransaction(XDR);
+      good.catch(() => {});
+      await flush();
+      await succeed();
+      expect((await bad).code).toBe(4100);
+      expect(approvalWindow().close).not.toHaveBeenCalled();
     });
   });
 

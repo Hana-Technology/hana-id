@@ -632,6 +632,28 @@ only before any request was drawn.
 9. **A signing request that reaches the vault while a window waits** (only an SDK without the wait could send one)
    is refused 4100 as before and does not close the waiting window.
 
+10. **No deploy order is needed.** Section 4 and section 9 say the auth pages deploy before the vault. The deploy
+    tool does the reverse (`deploy:pages`: the vault, then the pages, seconds apart). That is safe: a new vault that
+    meets an older approval page sends a wait message the page ignores, the page closes after 8 s, and the request
+    goes to the card's button. `docs/operations.md` says so beside the instant sign-in order; the tool is unchanged.
+
+Changed after PR 317's security review (ready, no blockers), 2026-12-10:
+
+1. **A waited request that fails lets go of the window** in `#request` too (the Stellar signer, `signRaw`,
+   `requestAutoApprove`), as the EVM, NEAR and sponsored calls already did. A window the request claimed is the
+   vault's to close (it closes one it drew nothing in); one it did not claim closes at once.
+2. **A window never waits while a session is live.** A page that speaks the port itself can start a sign-in over a
+   live session (the SDK's `login()` resolves at once when signed in, so the SDK never does). Before this fix a
+   window opened during that second sign-in was told to wait, and a request of the live session was then drawn in
+   it. That request was always the live session's own, shown with its own account and signed only by it after
+   Approve, so no request was drawn for another wallet; but the wait served nothing there. Now `signinWaitFor`
+   answers null while a session is live: such a window is adopted exactly as before piece 2. Pinned by a test.
+3. **A request covered by auto-approval after a wait** has its test (`auto-approve.test.ts`): the window that waited
+   takes the consent screen, and a covered request sent with its own window is signed as always, nothing drawn, the
+   unused window told to close.
+4. **`APPROVAL_WAIT_SDK_MIN` is the unpublished 0.6.0**: the SDK release steps in `docs/operations.md` now say to
+   check it.
+
 **Tests.** `packages/web/test/client/wallet-wait.test.ts` (every entry point: the window in the click, nothing sent
 before the end, the same request as a signed-in call, 4100 on failure, unchanged before the load; replace, a foreign
 address, a chain switch, cancel, sign-out, time-out, safety stop, destroy; the close with and without the
@@ -646,6 +668,5 @@ never over or after a request, only from the vault, malformed messages, close, t
 held, and the signature is the wallet's; the user closes the waiting window: 4001; the sign-in fails: the window
 closes, 4100, the card says "Sign-in didn’t finish").
 
-**Not covered.** A request covered by auto-approval after a wait is closed by the code that already closes an
-unused partner-opened window; it has no test of its own here. Real iOS Safari and Android Chrome are untried: whether
+**Not covered.** Real iOS Safari and Android Chrome are untried: whether
 the window opened in the click survives a long load in a background tab there.

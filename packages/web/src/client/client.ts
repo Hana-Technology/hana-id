@@ -991,7 +991,16 @@ export class HanaClient extends Emitter<HanaEvents> {
     // Quiet sign-in (D1009): while a sign-in is loading the wallet the call waits for it. Its approval window opens in
     // this click all the same; the request itself is sent, unchanged, only once the wallet is there.
     const wait = this.#walletWait();
-    if (wait !== null) return wait.then(() => (this.#destroyed ? Promise.reject(hanaError(ErrorCode.disconnected)) : this.#sendApproval(method, params)));
+    if (wait !== null) {
+      return wait.then((hold) => {
+        // A request that fails lets go of the waiting window, as the EVM, NEAR and sponsored calls do: one no request
+        // claimed then closes at once instead of saying "Almost ready…" until its own time runs out. (A window the
+        // request did claim is the vault's to close; letting go of it does nothing.)
+        const sent = this.#destroyed ? Promise.reject(hanaError(ErrorCode.disconnected)) : this.#sendApproval(method, params);
+        sent.catch(() => hold.cancel());
+        return sent;
+      });
+    }
     return this.#sendApproval(method, params);
   }
 

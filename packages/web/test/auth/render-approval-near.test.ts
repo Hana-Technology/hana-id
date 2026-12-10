@@ -317,7 +317,7 @@ describe('renderApproval: NEAR delegate actions and messages', () => {
     // Every relayed call keeps the amber acts-as-you line in view (D978: after the "may move tokens" line of a token
     // Journear doesn't know, as its bullet).
     expect(attached.querySelector('.warning-box')?.textContent).toContain('This is done in your name.');
-    expect(tokens.querySelector('.warning-box')?.textContent).toContain('This uses usdc.testnet (ft_transfer). It may move tokens or NEAR you keep with usdc.testnet.');
+    expect(tokens.querySelector('.warning-box')?.textContent).toContain('This may move tokens or NEAR you keep with usdc.testnet.');
     expect(tokens.querySelector('.warning-box .summary-warning.acts-as-you')?.textContent).toBe('Done in your name with usdc.testnet');
     expect(NEAR_DELEGATE_NONE).toBe('None of your NEAR.');
     expect(NEAR_DELEGATE_NONE_TOKENS).toBe('None of your NEAR. It can move tokens you hold.');

@@ -321,6 +321,7 @@ describe('the "What changes" card and the fold, by kind (D974)', () => {
   it('an unknown program: the D810 line without its bracket, its first sentence in bold; the reason in the fold', () => {
     const el = render(evm({ value: '0x2386f26fc10000', data: '0xdeadbeef' }), ME);
     const lead = el.querySelector('.danger-box p.risk-lead')!;
+    expect(el.querySelector('h2.summary-headline')?.textContent).toBe('Use an unknown program, sending it 0.01 ETH');
     expect(lead.textContent).toBe('Journear can’t check what this does. It could take your money or tokens. If you’re not sure, reject it.');
     expect(lead.querySelector('strong.risk-title')?.textContent).toBe('Journear can’t check what this does.');
     expect(fold(el).querySelector('p.why-unchecked')?.textContent).toBe(`${WHY_LABEL}: it asks for an action Journear doesn’t know`);

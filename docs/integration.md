@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-10 (the new approval wording, a repeat login() joining a sign-in: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
+Last verified against code: 2026-12-10 (the new approval wording and titles, a repeat login() joining a sign-in: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -1222,7 +1222,7 @@ and raw signing `'off'` refuses raw requests within 10 s too (the vault re-reads
 
 Every signing request goes through the user. The Journear Passport popup decodes the request bytes itself, so your page can't
 misdescribe them. Under your app's name, logo and website it starts with one short title built only from those bytes ("Send 0.1 NEAR to
-bob.testnet", "Use stamps.testnet (collect)", "Sign a message"; your app is named in the header above, not in the
+bob.testnet", "Use stamps.testnet", "Sign a message"; your app is named in the header above, not in the
 title), any red or amber line right under it, then a "What changes" card when Journear Passport can read exactly what
 moves: "You send", "They get", "You get" or "You allow" rows (an EVM coin or ERC-20 send, a listed token's
 `transferFrom` from the user, an allowance of a token on Journear's reviewed list (`approve`, `increaseAllowance`,
@@ -2085,7 +2085,7 @@ recipient first, flags one that isn't your page's host, and writes out a recipie
 ASCII (look-alikes). `nonce` is 32 bytes (`-32602` otherwise).
 
 **What the approval window shows** (decoded by Journear Passport from the bytes, never from your description): one plain
-title first ("Send 0.1 NEAR to bob.testnet", "Use your-contract.testnet (method)"; an `ft_transfer`'s receiver and amount and an `nft_transfer`'s item are read from its JSON arguments), the
+title first ("Send 0.1 NEAR to bob.testnet", "Use your-contract.testnet": the method's name is in the details; an `ft_transfer`'s receiver and amount and an `nft_transfer`'s item are read from its JSON arguments), the
 network and whether Journear Passport checked it, the fee line (a relayed action's free fee only in the details), and the NEAR leaving the account (including what
 publishing a global contract burns: 0.0001 NEAR per byte of code). Behind **More details**: sender and receiver, every
 action (a call with its method, attached deposit, gas in Tgas and its arguments as escaped JSON, or hex when they aren't

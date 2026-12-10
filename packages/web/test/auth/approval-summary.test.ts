@@ -127,7 +127,8 @@ describe('the summary first, the details folded', () => {
     const cases: [string, DecodedApproval, string, string][] = [
       ['unknown call', evm({ to: TOKEN, value: '0x0', data: '0xdeadbeef' }), 'cannot-explain', 'jp-alert-danger'],
       ['NEAR unreadable arguments', nearTx([{ type: 'functionCall', methodName: 'm', args: Uint8Array.of(0xff), gas: 1n, deposit: 0n }]), 'cannot-explain', 'jp-alert-danger'],
-      ['NEAR steps left out that move value', nearTx(['a', 'b', 'c', 'd', 'e'].map((m): NearAction => ({ type: 'functionCall', methodName: m, args: utf8('{}'), gas: 1n, deposit: 0n }))), 'steps-not-listed', 'jp-alert-danger'],
+      // D1011: plain calls to one program are one line, so the steps left out here are token sends to five accounts.
+      ['NEAR steps left out that move value', nearTx(['a', 'b', 'c', 'd', 'e'].map((m): NearAction => ({ type: 'functionCall', methodName: 'ft_transfer', args: utf8(`{"receiver_id":"${m}.testnet","amount":"1"}`), gas: 1n, deposit: 1n }))), 'steps-not-listed', 'jp-alert-danger'],
       ['Stellar neutral steps left out', decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes([Operation.bumpSequence({ bumpTo: '9' }), Operation.manageData({ name: 'a', value: 'b' }), Operation.manageData({ name: 'a', value: null }), Operation.setOptions({ homeDomain: 'x.example' }), Operation.inflation({})]) }), 'steps-not-listed', 'jp-alert-warning'],
       ['a message that isn’t text', decodeApprovalRequest({ kind: 'personal_sign', chain: 'evm', address: EVM, context: {}, bytes: Uint8Array.of(0xff, 0xfe) }), 'cannot-explain', 'jp-alert-warning'],
     ];
@@ -211,7 +212,7 @@ describe('warnings are never folded', () => {
     expect(folded(leaving ?? null)).toBe(false);
     const network = [...el.querySelectorAll('dl.account-facts dt')].find((x) => x.textContent === 'Network');
     expect(network?.nextElementSibling?.textContent).toBe('NEAR test network (checked by Journear)');
-    expect(el.querySelector('h2.summary-headline')?.textContent).toBe('Use your account (m)');
+    expect(el.querySelector('h2.summary-headline')?.textContent).toBe('Use your account');
   });
 
   it('NEP-413: the recipient, its warnings and the message outside; the nonce folded', () => {
@@ -244,7 +245,7 @@ describe('hostile values stay text', () => {
     const name = '<img src=x onerror=alert(1)>';
     const el = render(evm({ to: TOKEN, value: '0x0', data: '0xdeadbeef' }), name);
     expect(el.querySelector('img')).toBeNull();
-    expect(shownText(el.querySelector('h2.summary-headline'))).toBe(`Use the program ${shortId(TOKEN)}`);
+    expect(shownText(el.querySelector('h2.summary-headline'))).toBe('Use an unknown program');
     // The red line names no app (its ending is "If you’re not sure, reject it."); an amber one does, as text.
     expect(el.querySelector('p.cannot-explain')?.textContent).toContain('If you’re not sure, reject it.');
     const amber = render(decodeApprovalRequest({ kind: 'personal_sign', chain: 'evm', address: EVM, context: {}, bytes: new Uint8Array([0, 0xff]) }), name);

@@ -11,16 +11,19 @@ disagree, this file describes the code.
 ## Status of each part
 
 Every part below is on `develop` unless the Where column names only a branch. sandbox-dev (testnet) is the only
-deployed env; how each part was deployed is in `docs/operations.md`. **Since 2026-12-10** every Worker and site there
-runs `develop` @ `9ac745177016` (PR 305, tag `sandbox-dev-2026-12-10`: everything merged into `next` up to PR 304),
-with the API's D1 through migration 0045, the console's through 0007 and the Neon ledger through 0012. The signer is
+deployed env; how each part was deployed is in `docs/operations.md`. **Since 2026-12-10's second deploy** every
+Worker and site there runs `develop` @ `dc30cb6a32b9` (PR 324, tag `sandbox-dev-2026-12-10b`: everything merged into
+`next` up to PR 321), with the API's D1 through migration 0047, the console's through 0007 and the Neon ledger through
+0012. The signer is
 **contract v5** (wallet fingerprints, D982; code hash `7VG1jN2vFCGijaaZVqEfRihXRRikDSRQW9aGTqWEjnSU`, state version 5,
 upgraded 2026-12-09; no address changed). Layout v6 (passkeys, the 7-day session cap) is in this code but not on chain.
 Switched off there: passkey sign-in (`PASSKEYS`; its brakes' tables are there), the platform API for every
 organisation, the shared-wallet mark, partner labels, EVM gas sponsorship (no manifest block) and the EVM transaction
 preview. A row or section below that still says "on `next`", "built, not deployed" or "not applied" from before that
-deploy runs there now (instant sign-in's steps 1 to 4, D990, D992, D997 and D995, and D996's record of signed-out
-devices, retired since by D1014, included), except those switches, contract v6 and the parts only a branch holds. From 2026-12-08 to
+deploy runs there now (instant sign-in's steps 1 to 4, D990 and D995; quiet sign-in's four pieces, D1009, with the
+one-line card for SDK 0.6.0 and earlier; D1007 piece 1, D1011, D1010's marks and D1014 included), except those
+switches, the 7-day sessions' switch (D1008, off), contract v6 and the parts only a branch holds. On 2026-12-10, before
+that deploy, it was `develop` @ `9ac745177016` (PR 305, tag `sandbox-dev-2026-12-10`). From 2026-12-08 to
 2026-12-10 it was, in turn, `develop` @ `11f0c8208473` (PR 229, with contract v4 rebuilt with the toolchain step and
 D969, code hash `2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3`), `9820ea49aa55`, `beba91b6a81b` (with the upgrade to
 contract v5) and `f858999307e5`. From the afternoon of 2026-12-03 to 2026-12-08 it was `develop` @ `1a4d31f1ee65` (PR 191, D959, the
@@ -1078,7 +1081,7 @@ doesn't know the program {0x1111…1111}. It could take your money or tokens.", 
 this program. …" from the warning's `spoken`: `withClaimLine`, the page's `RED_RANK`
 ranking the two alike; a batch of several calls keeps its one plain line), and get no card rows (coin sent with the call stays "and maybe more"); a NEAR standard method on a
 contract not on the list carries the amber "may move tokens" line (D810's) and gets no card.
-**Since D1011 (2026-12-10, built, not merged; wording approved by the Tech Lead the same day)** no title
+**Since D1011 (2026-12-10, wording approved by the Tech Lead the same day; live on sandbox-dev since 2026-12-10's second deploy)** no title
 and no line carries a word the program's author chose. A lone EVM call to a program Journear doesn't know, when
 Journear can say no more than "use the program" (a function it doesn't know, a multicall, or one it reads only by its
 name, such as `deposit()`), is titled "Use an unknown program" (", sending it 0.01 ETH" with coin): `aloneCall` in
@@ -3012,7 +3015,7 @@ left at the release), or from a possible COOP switch's deadline passing after th
 takes over. If the window stays, the vault sees no `left` and goes on as before (window notices, the 2 s wait, the
 last word).
 
-**A repeat sign-in call joins (quiet sign-in piece 1, D1009; built, not deployed).** `hana.login()` called while a
+**A repeat sign-in call joins (quiet sign-in piece 1, D1009; live on sandbox-dev since 2026-12-10).** `hana.login()` called while a
 sign-in runs no longer replaces it (`client.ts` `login()`, `client/login.ts` `LoginAttempt`); `eth_requestAccounts`
 and `hana.stellar.getAddress()` go through the same call. In order: (1) another `method` or `emailHint` than the
 running one replaces, as before (a call with no options never does); (2) an attempt still waiting for a click on
@@ -3036,7 +3039,7 @@ too; with neither, no card is drawn for that sign-in); where the card shows the 
 told) until the sign-in ends or the slow words replace it. The nudge never starts, ends or
 changes a sign-in. A sign-in still belongs to one tab: another tab's `login()` starts its own, as before.
 
-**Signing while the wallet loads waits for the wallet (quiet sign-in piece 2, D1009; built, not deployed).** The wait
+**Signing while the wallet loads waits for the wallet (quiet sign-in piece 2, D1009; live on sandbox-dev since 2026-12-10).** The wait
 lives in the SDK. While its sign-in attempt is loading (the same sticky `chain` as above) and not yet settled,
 `HanaClient.#walletWait()` holds every signing entry point: `#request` for the approval methods (so
 `hana.stellar`, `hana.signRaw`, `hana.requestAutoApprove`), and, before their own address checks, `hana.ethereum`
@@ -3073,7 +3076,7 @@ deploys the vault and then the pages seconds apart, and that mix is one of these
 waits while a session is live (`signinWaitFor`): a sign-in started over a live session leaves approval windows as
 they were, drawn for the live session's own account.
 
-**What the page is told while the wallet loads (quiet sign-in piece 4, D1009; built, not merged, not deployed).**
+**What the page is told while the wallet loads (quiet sign-in piece 4, D1009; live on sandbox-dev since 2026-12-10).**
 All of it is in the SDK (`packages/web/src/client/client.ts`); nothing new leaves the vault. `hana.walletLoading` is
 true while the page's own running `login()` has seen its window's part end (`loginProgress: chain` after its own
 `popup_connected`, the same sticky mark piece 1 joins on) and has not settled; `walletLoadingChanged` says each
@@ -3090,7 +3093,7 @@ while the vault's launcher is on show (the `ui` event), whose own frame speaks t
 `useHana().walletLoading` (one render per change) and `useHana().walletReady`. The demo's two sign-in buttons show
 a loading mark and `aria-busy` from the flag.
 
-**The card (quiet sign-in piece 3, D1009; built, not deployed).** `SigninCard` (one per sign-in, disposed of when a
+**The card (quiet sign-in piece 3, D1009; live on sandbox-dev since 2026-12-10).** `SigninCard` (one per sign-in, disposed of when a
 newer one starts) draws in the vault frame's button, 320×72, through `Launcher.status` (shown when no flash and no
 intent shows). A card is a heading and at most one button: `LauncherCard` is `{state, heading, button?}`, and there is
 no type for an address line any more. What it shows after the window has gone:
@@ -3140,8 +3143,8 @@ is the same span on the vault's clock (absent when the window stayed; added only
 
 ### Removed by quiet sign-in piece 3: the card's lines, the saved copy and the copy before the key (D990 step 1b, D992, D997)
 
-Built on `next` and live on sandbox-dev from 2026-12-10 until the deploy that carries piece 3; a tab opened before
-that deploy still runs them until it reloads.
+Live on sandbox-dev from 2026-12-10 until the second deploy that day (`dc30cb6a32b9`), which carried piece 3; a tab
+opened before that deploy still runs them until it reloads.
 
 - **Step 1b, the checked addresses in the card** (D990): removed. The early check still feeds the sign-in window and
   an opted-in page.
@@ -3346,7 +3349,7 @@ What it saves: one conditional request per vault load, for a browser that loaded
 dated line has the estimate and what was measured). **Still not built:** the window reading `leave` in the callback
 page (cut 7; D994 says why).
 
-**The record of signed-out devices (D996): retired (D1014).** From 2026-12-09 to 2026-12-10 each explicit revoke left
+**The record of signed-out devices (D996): retired (D1014; on sandbox-dev since 2026-12-10's second deploy).** From 2026-12-09 to 2026-12-10 each explicit revoke left
 a small record that outlived the share's row (`revoked_shares`, migration 0044: a keyed hash of the share id, the
 app, the session public key under a mask, the time; 91 days), and the vault kept an "ask again" entry, so that a
 browser coming back after the row was pruned was still told `410 share_revoked` and forgot its saved copy of
@@ -3461,7 +3464,7 @@ providers for it, the match awaited with `link: true`, the banners read at the c
 late-match:off --reason "<why>" [--yes]` and `late-match:on` (`docs/operations.md` "Sign-in step 4: the email match
 in the background").
 
-**Why a sign-in waited (D1010, 2026-12-10).** A sign-in that waits for the match also sets one mark that names the
+**Why a sign-in waited (D1010, 2026-12-10; live on sandbox-dev since that day's second deploy).** A sign-in that waits for the match also sets one mark that names the
 rule that stopped it (`LATE_MATCH_WHY_MARKS`, `vault/login.ts`): `hana-match:why-not-plain`, `why-one-provider`
 (nothing was asked), `why-unread-primary`, `why-unread-second`, `why-malformed`, `why-other-identity`,
 `why-disagree`, `why-not-own`, `why-not-opened`, `why-pin-unknown`, `why-pin-other-root`, `why-slow` (no answer by

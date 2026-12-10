@@ -1,10 +1,13 @@
-# Quiet sign-in spec (design of 2026-12-10; decided by the Tech Lead the same day, D1009; built piece by piece)
+# Quiet sign-in spec (design of 2026-12-10; decided by the Tech Lead the same day, D1009; all four pieces built, live on sandbox-dev since 2026-12-10)
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
 Status: a spec. Sections 1 and 2 are a snapshot of `next` @ `80081048` (2026-12-10), read from the code. Section 3 on
 is the design: the Tech Lead decided the direction and the build order, and on the same day the wording and all
-eight questions of section 12 as recommended (D1009). Nothing is left open. Where a reference doc
+eight questions of section 12 as recommended (D1009). Nothing is left open. All four pieces are merged (PRs 313, 317,
+318 and 319) and live on sandbox-dev since the second deploy of 2026-12-10 (`develop` @ `dc30cb6a32b9`, tag
+`sandbox-dev-2026-12-10b`); the hosted demo is on SDK 0.6.0, so it shows the one-line card, and the fully quiet
+sign-in waits for SDK 0.7.0, not released. Where a reference doc
 (`architecture.md`, `security.md`, `integration.md`) and
 this file disagree, the reference doc and the code win. Each piece records what it built in its own section at the
 end, as `simpler-approvals-spec.md` does.
@@ -497,7 +500,7 @@ All eight questions were decided as the design recommended, with the wording tab
 
 ## Piece 1 as built: a repeat sign-in call joins
 
-Branch `feat/quiet-signin-join` (2026-12-10; not merged, not deployed; no SDK version bump). Section 3 is built as
+Branch `feat/quiet-signin-join` (2026-12-10; PR 313, live on sandbox-dev since 2026-12-10; no SDK version bump). Section 3 is built as
 written, with rule 5's wait for the vault's answer. Where things are:
 
 - **SDK** (`packages/web/src/client/client.ts` `login()` and `#startLogin()`, `client/login.ts` `LoginAttempt`):
@@ -571,8 +574,8 @@ front (the unit tests assert the `focus()` call).
 
 ## Piece 2 as built: signing during the load waits for the wallet
 
-Built 2026-12-10 on branch `feat/quiet-signin-wait` (from piece 1's branch; not merged, not deployed; no SDK version
-bump). Section 4 is the design; this is what the code does and where it differs.
+Built 2026-12-10 on branch `feat/quiet-signin-wait` (from piece 1's branch; PR 317, live on sandbox-dev since
+2026-12-10; no SDK version bump). Section 4 is the design; this is what the code does and where it differs.
 
 **SDK** (`packages/web/src/client`).
 
@@ -671,7 +674,8 @@ the window opened in the click survives a long load in a background tab there.
 
 ## Piece 3 as built: the quiet card
 
-Branch `feat/quiet-signin-card` (2026-12-10; stacked on piece 1; not merged, not deployed; no SDK version bump).
+Branch `feat/quiet-signin-card` (2026-12-10; stacked on piece 1; PR 318, live on sandbox-dev since 2026-12-10; no SDK
+version bump).
 Section 5 and section 7 are built as written. The wording table of 5.1 and the eight decisions are unchanged.
 
 **Every state of the card** (`packages/web/src/vault/signin-card.ts` `CARD_TEXT`; one heading, at most one button):
@@ -817,8 +821,8 @@ Tests: `packages/web/test/vault/window-leaves.test.ts`, "an env without an email
 
 ## Piece 4 as built: `walletLoading`, `walletReady()` and the spoken status
 
-Built 2026-12-10 on branch `feat/quiet-signin-flag` (on top of piece 2; not merged, not deployed; no SDK version
-bump). Section 6 is the design; this is what the code does.
+Built 2026-12-10 on branch `feat/quiet-signin-flag` (on top of piece 2; PR 319, live on sandbox-dev since 2026-12-10;
+no SDK version bump). Section 6 is the design; this is what the code does.
 
 - **`hana.walletLoading`** and **`walletLoadingChanged`** (`packages/web/src/client/client.ts`, `#syncLoading`):
   true from the running `login()`'s `chain` step until that sign-in settles. One event per change.

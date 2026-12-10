@@ -89,6 +89,8 @@ test.describe('the demo is usable while the wallet loads; never retried (D985)',
     await expect(pill).toHaveText(/^\s*Signed in\s*$/u);
     for (const name of ['Sign in with Google', 'Sign in with email', 'Cancel sign-in']) await expect(page.getByRole('button', { name })).toBeHidden();
     await expect(page.locator('#progress')).toBeHidden();
+    // One status region speaks: the page's. The SDK's screen-reader status is off (`announce: false`).
+    await expect(page.locator('[data-hana-status]')).toHaveCount(0);
     await expect(page.locator('#wallet')).toBeHidden();
     await expect(page.locator('main [aria-busy], main .spin')).toHaveCount(0);
     // The words on show (not what is hidden): nothing about loading.

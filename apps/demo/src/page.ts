@@ -445,6 +445,9 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
       // The demo asks for a returning wallet's addresses while its sign-in finishes; Journear sends them only when the
       // app is switched on for it. Shown shortened and marked, never copied or used until confirmed.
       unconfirmedAddresses: 'read-only',
+      // The page says its own state in `#status` ("Signed in." from the moment the sign-in window closes), so the SDK's
+      // screen-reader status is off: two status regions would say different things at the same moment.
+      announce: false,
     });
   } catch (e) {
     showError('load', e);

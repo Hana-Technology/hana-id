@@ -884,7 +884,8 @@ button.addEventListener('click', async () => {
     sign-in runs: when it finishes, or it rejects with that sign-in's error. Signed out with no sign-in running: it
     rejects with `4100`. It never opens a window and never starts a sign-in.
   - **Usable while it loads** (what the demo app does). When `walletLoading` turns `true`, show your app as signed
-    in and let people use it. An action that needs the wallet opens Journear's window in the click and waits:
+    in and let people use it. An action that needs the wallet opens Journear's window in the click and waits.
+    If your page then announces "signed in" itself, pass `announce: false` so screen readers hear one status:
 
     ```ts
     signButton.onclick = async () => {

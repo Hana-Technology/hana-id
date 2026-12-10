@@ -244,6 +244,7 @@ describe('demo page', () => {
       evm: { chains: [{ id: 84532, rpcUrl: 'https://sepolia.base.org' }], defaultChainId: 84532 },
       stellar: { networkPassphrase: 'Test SDF Network ; September 2015' },
       unconfirmedAddresses: 'read-only',
+      announce: false,
     });
     expect($('testnet-banner').textContent).toBe('This demo uses test networks only (Stellar, EVM and NEAR), so nothing here holds real money.');
     expect(document.querySelector('.lead')!.textContent).toMatch(/^\s*Sign in with email \(we send a code to your inbox; Google sign-in works for listed testers\) to get\s+a Stellar, an EVM and a NEAR wallet/u);
@@ -1484,6 +1485,43 @@ describe('usable while the wallet loads', () => {
     // No window was opened and nothing was asked of the wallet by drawing the page.
     expect(fake.prepareApproval).not.toHaveBeenCalled();
     expect(fake.walletReady).not.toHaveBeenCalled();
+  });
+
+  it('one status region speaks: the SDK’s screen-reader status is off (announce: false) and the page’s own says "Signed in." once; no other region says anything about signing in', async () => {
+    await loading();
+    expect((fake.config as { announce?: boolean }).announce).toBe(false);
+    expect(document.querySelectorAll('[data-hana-status]')).toHaveLength(0);
+    const speaking = [...document.querySelectorAll<HTMLElement>('[role="status"], [role="alert"]')].filter((n) => visible(n.id) && n.textContent!.trim() !== '');
+    // The only other region with words is the guestbook's own (how many messages it holds): nothing about signing in.
+    expect(speaking.map((n) => [n.id, n.textContent])).toEqual([
+      ['status', 'Signed in.'],
+      ['near-book-status', $('near-book-status').textContent],
+    ]);
+    expect($('near-book-status').textContent).not.toMatch(/sign|loading|ready|wallet/iu);
+    // The wallet arriving changes that one region; it never says "Signing in…" after "Signed in.".
+    const said: string[] = [];
+    const seen = new MutationObserver(() => said.push($('status').textContent!));
+    seen.observe($('status'), { childList: true, characterData: true, subtree: true });
+    fake.finishLogin!(LOGIN);
+    await settle();
+    seen.disconnect();
+    expect(said.every((t) => t.startsWith('Signed in'))).toBe(true);
+  });
+
+  it('today’s rule while an action waits for the wallet (one request at a time; the Tech Lead is deciding whether to keep it): Sign out and the other action buttons are disabled until it ends', async () => {
+    await loading();
+    const others = ['logout', 'sign-stellar', 'sign-evm-tx', 'near-write-button', 'sign-near-message', 'sign-near-tx'];
+    click('sign-personal');
+    for (const id of others) expect(($(id) as HTMLButtonElement).disabled).toBe(true);
+    // The guestbook form and the addresses list stay usable.
+    expect(($('near-text') as HTMLInputElement).disabled).toBe(false);
+    click('wallet-pill');
+    expect(visible('wallet-menu')).toBe(true);
+    click('logout');
+    expect(fake.logout).not.toHaveBeenCalled();
+    fake.finishLogin!(LOGIN);
+    await settle();
+    for (const id of others) expect(($(id) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('what needs no key works at once: the guestbook is read and listed, the form takes text and counts it; read once, not again when the wallet arrives', async () => {

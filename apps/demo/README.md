@@ -33,7 +33,9 @@ email* (most reviewers use it: Google sign-in is limited to the Google client's 
   (Journear's window opens and says "Almost ready…"), shows "Almost ready…" on itself, awaits `hana.walletReady()`
   and goes on. *Your addresses*, *Export key*, *Identity token* and *Sign out other devices* appear with the wallet.
   If the sign-in fails, the page is signed out again and says "Sign-in didn’t finish." (the full reason is in
-  *Copy diagnostics*);
+  *Copy diagnostics*). The page announces its own state (its status line is a status region), so it creates the
+  client with `announce: false`: the SDK's screen-reader status would otherwise say "Signing in…" while the page
+  says "Signed in.";
 - a **status line**: signed in or out, when the session ends and the app's persistence (`session`: survives reloads
   and new tabs; `none`, or the browser's storage fallback);
 - the **Stellar and EVM addresses**, each with *Copy* and a testnet explorer link (StellarExpert testnet, Base

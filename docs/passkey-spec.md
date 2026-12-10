@@ -18,6 +18,7 @@ the contract accepts a passkey proof where a session is opened, records the pass
 moves to layout v6 with the 7-day cap. **Not built, and waiting for the Tech Lead:** links with a passkey party, the
 sign-up backup and removing a passkey ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)).)*
 Last verified against code:
+2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the shorter "move your money" line S2 chosen, it replaces wording A, D1005);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: shorter options for every user-visible line of the removal design, none chosen, D1005);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the last four points decided, nothing in the removal design left open, D1005);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the revised design's review: "in force" is final only once recorded, the issuer sends the notices for a `retire-root` token, D1005);
@@ -1934,28 +1935,30 @@ User-facing words (plain, per the wording rule; final texts go to the Tech Lead 
 passkey from your wallet", "This takes 7 days. You can stop it any time before then.", "Keep this passkey", "This
 passkey will stop working on 17 December", "This passkey was removed from this wallet on 17 December".
 
-**The "move your money" line (decided by the Tech Lead 2026-12-10: wording A, on every removal screen).** The
-options as they were put, plainest first:
+**The "move your money" line. Decided text (the Tech Lead, 2026-12-10, the shorter line S2, which replaces
+wording A): "Removing this passkey won't make this wallet safe. If someone else may have it, move your money to a new wallet."** It shows on every removal screen. The options as they were first put, plainest first (A was
+chosen first and then replaced the same day, under the rule that user-facing text is as short as possible):
 
 | | On the screen that asks for a removal |
 |---|---|
-| **A (chosen 2026-12-10)** | "Removing this passkey does not make this wallet safe. If someone else may have it, move your money to a new wallet now." |
+| A (chosen 2026-12-10, then replaced by S2 the same day) | "Removing this passkey does not make this wallet safe. If someone else may have it, move your money to a new wallet now." |
 | B | "If someone else may have this passkey, they may still be able to use this wallet after you remove it. Move your money to a new wallet first." |
 | C | "Removing a passkey only stops new sign-ins with it. It can't undo a sign-in that already happened. If the passkey may have been copied or stolen, move your money to a new wallet." |
 
-**A it is, shown on every removal screen** and not behind a "why are you removing it?" question (a user in a
+**The line is shown on every removal screen** and not behind a "why are you removing it?" question (a user in a
 hurry should not have to pick the right answer to be told). The same line, with "sign-in" for "passkey", goes on the
 screen that removes a backup (question 4): "Removing this sign-in does not make this wallet safe. If someone else
-may have used it, move your money to a new wallet now." The mail and the Home screen repeat it.
+may have used it, move your money to a new wallet now." (That backup line is not yet shortened: its own S2 is in
+the table below, unchosen.) The mail and the Home screen repeat the line.
 
 **Shorter options for every line a user sees (the Tech Lead's rule of 2026-12-10: user-facing text is as short as
-possible, because users skip long text).** Shortest first in each row. **None of these is chosen.** Until the Tech
-Lead picks, the text in the first column stands; for the "move your money" line that is wording A, which stays the
-decided text. No option drops a safety fact: each keeps what the line must tell (in the last column).
+possible, because users skip long text).** Shortest first in each row. **One is chosen: S2 of the first row, on 2026-12-10, which is now the decided
+"move your money" text. The other eleven rows are unchosen** until this piece is built; until then the text in
+their first column stands. No option drops a safety fact: each keeps what the line must tell (in the last column).
 
 | The line today | Shorter options, shortest first (not yet chosen) | Must still tell |
 |---|---|---|
-| **Decided, wording A:** "Removing this passkey does not make this wallet safe. If someone else may have it, move your money to a new wallet now." (22 words) | S1: "Someone else may have this passkey? Move your money to a new wallet. Removing it won't make this one safe." (20 words, the action first) · S2: "Removing this passkey won't make this wallet safe. If someone else may have it, move your money to a new wallet." (21 words) | Removing is not enough; the act is to move the money; it applies when someone else may have the passkey |
+| Wording A, replaced: "Removing this passkey does not make this wallet safe. If someone else may have it, move your money to a new wallet now." (22 words) | S1: "Someone else may have this passkey? Move your money to a new wallet. Removing it won't make this one safe." (20 words, the action first) · **S2, chosen by the Tech Lead 2026-12-10, the decided text:** "Removing this passkey won't make this wallet safe. If someone else may have it, move your money to a new wallet." (21 words) | Removing is not enough; the act is to move the money; it applies when someone else may have the passkey |
 | For a backup: "Removing this sign-in does not make this wallet safe. If someone else may have used it, move your money to a new wallet now." | S1: "Someone else used this sign-in? Move your money to a new wallet. Removing it won't make this one safe." · S2: "Removing this sign-in won't make this wallet safe. If someone else may have used it, move your money to a new wallet." | The same three facts |
 | Title: "Remove this passkey from your wallet" | "Remove this passkey" | Which sign-in is removed |
 | "This takes 7 days. You can stop it any time before then." | "Takes 7 days. You can stop it until then." | The wait; that it can be stopped |
@@ -2084,17 +2087,16 @@ therefore the decision. Where the text above says "question N", read "decided, b
 
 | # | Point | Decided |
 |---|---|---|
-| 14 | The "move your money" wording | **A**: "Removing this passkey does not make this wallet safe. If someone else may have it, move your money to a new wallet now." |
+| 14 | The "move your money" wording | First **A** ("Removing this passkey does not make this wallet safe. If someone else may have it, move your money to a new wallet now."); **replaced the same day by the shorter S2, the decided text: "Removing this passkey won't make this wallet safe. If someone else may have it, move your money to a new wallet."** |
 | 15 | Where it shows | **On every removal screen**, not only when the user says the passkey may have been copied |
 | 16 | A request sent straight to the contract with a Google backup notifies nobody (nothing watches the chain) | **Accepted for testnet.** `mainnet-readiness.md` row 4.30 blocks mainnet until a chain watcher exists or the Tech Lead accepts the limit in writing |
 | 17 | The two choices made in building the staff `--reason` change (PR 299) | **Confirmed**: no history row when the stop cleared was not in force; the short titles "Passkey sign-in paused by Journear" / "Passkey sign-in turned back on by Journear" |
 
 **What still waits, and for whom.** Nothing in this design is open. Before any of it is switched on for users the
 Tech Lead approves every user-facing sentence from screenshots, as for every screen ([To confirm](#to-confirm));
-the line for removing a backup ("Removing this sign-in does not make this wallet safe…") is wording A with one
-word changed and is seen then. **One choice is with the Tech Lead now:** the shorter options for every user-visible
-line (section 6, "Shorter options"), asked for by the rule of 2026-12-10 that user-facing text is as short as
-possible; wording A stays the decided "move your money" text until one is picked. Before mainnet: row 4.30.
+the line for removing a backup ("Removing this sign-in does not make this wallet safe…") is seen then, with the
+other ten unchosen shorter options (section 6, "Shorter options"), which wait until this piece is built. The "move
+your money" line is decided (S2). Before mainnet: row 4.30.
 
 ### A second passkey later
 

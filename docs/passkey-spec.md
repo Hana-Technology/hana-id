@@ -18,6 +18,7 @@ the contract accepts a passkey proof where a session is opened, records the pass
 moves to layout v6 with the 7-day cap. **Not built, and waiting for the Tech Lead:** links with a passkey party, the
 sign-up backup and removing a passkey ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)).)*
 Last verified against code:
+2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the removal design's ten questions decided, all as recommended, D1005);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: D1005: the removal's state stays out of v6; the design of the removal piece added, with its bytes and worked vectors, under "Removing a lost or copied passkey"; the auto-approve consent cap and the staff stop's reason decided);
 2026-12-09 (branch `feat/passkey-contract-p3`, after the re-check of PR 292, not merged, not deployed: an address refusal is settled by a second look at the contract's list; `set_passkey_origins` takes `expected`);
 2026-12-09 (branch `feat/passkey-contract-p3`, after the security review of PR 292, not merged, not deployed: the six questions with the builder's and the reviewer's view; a direct caller pays for the session's bytes; the stop list is 33 texts; the staff command for the address list; "Removing a lost or copied passkey" notes that open sessions of a removed passkey can last up to 7 days for a direct caller);
@@ -1546,12 +1547,13 @@ What it does and doesn't do:
 
 ### Removing a passkey: the design of its own piece (2026-12-10, D1005)
 
-**Status: design only. Nothing here is built, and nothing here is in contract layout v6.** The Tech Lead decided on
+**Status: design only, its ten questions decided by the Tech Lead on 2026-12-10 (all as recommended; the table at
+the end). A security review of the design is running and may still change details. Nothing here is built, and
+nothing here is in contract layout v6.** The Tech Lead decided on
 2026-12-10 that the removal's state stays out of v6 and that removal is built soon, as a piece of its own with its
 own review (D1005). The section above says what a removal is and why; it stands. This section makes it exact enough
 to build: the bytes first, then the contract, then everything around it. Where the two differ, this one is the
-later text and says so. Open points are collected at the end as questions for the Tech Lead, each with a
-recommendation; the piece is not started until they are answered.
+later text and says so. The points that were open are collected at the end with the Tech Lead's decision on each.
 
 **Words.** *Root*: the wallet's first sign-in, here always a passkey; its `(provider, sub)` is in the wallet's path
 for good. *Backup*: a member of the root's account (an email or Google sign-in) that is active, meaning past its own
@@ -1637,7 +1639,7 @@ a registering proof carrying a right nonce; a proof whose `aud` is `hana-home` (
 **Which layout.** Not v6 (D1005 b). The removal is the layout that follows the one in which a passkey wallet can
 have a backup. Today no passkey wallet can have one: every link method refuses a passkey proof and there is no
 sign-up backup (D1001 questions 1 and 2), so a removal built now could never be asked for. **So this piece depends
-on the links piece.** Two orders work, and the choice is question 1:
+on the links piece.** Two orders work. **Decided 2026-12-10: one upgrade, v7, with links** (question 1):
 
 - *One upgrade:* links, the sign-up backup and removal go in together as v7. One `migrate`, one governance wait, one
   audit pass over `links.rs`.
@@ -1834,7 +1836,7 @@ wallet only its user opens. What staff have:
 
   | | When a stop is set | When it is cleared |
   |---|---|---|
-  | A | "Journear paused passkey sign-in for this app. Other ways to sign in still work. Reason: <reason>" | "Journear turned passkey sign-in back on for this app. Reason: <reason>" |
+  | **A (chosen 2026-12-10)** | "Journear paused passkey sign-in for this app. Other ways to sign in still work. Reason: <reason>" | "Journear turned passkey sign-in back on for this app. Reason: <reason>" |
   | B | "Passkey sign-in is paused for this app by Journear staff. Reason: <reason>" | "Passkey sign-in is back on. Reason: <reason>" |
   | C | "Passkey sign-in paused (Journear). <reason>" | "Passkey sign-in resumed (Journear). <reason>" |
 
@@ -1869,9 +1871,12 @@ by a direct caller refused after the removal; gas and storage budgets; the upgra
 notice read from two providers. Scripts: `--reason` required, the `app_changes` row written with the stop and never
 without it.
 
-#### 10. Questions for the Tech Lead
+#### 10. The questions, decided
 
-| # | Question | Recommendation |
+**All ten were decided by the Tech Lead on 2026-12-10, each as recommended (D1005).** The right-hand column is
+therefore the decision. Where the text above says "question N", read "decided, below".
+
+| # | Question | Decided (2026-12-10): as recommended |
 |---|---|---|
 | 1 | **One upgrade or two?** Removal can't be used until a passkey wallet can have a backup, which is the links piece. Links, the sign-up backup and removal together as v7; or links first as v7 and removal as v8 | **Together, as v7**, reviewed as two PRs on one branch. One governance wait and one audit pass over `links.rs`; and there is never a deployed state in which backups exist but a lost passkey can't be replaced. If the links design slips, removal does not block it: v8 costs one more `migrate` that appends two maps |
 | 2 | **A removal ends every open session on that wallet, the backup's too** (they sign in again). The alternative is to store who opened each session, which changes the stored session's shape | **Yes, end them all.** It is one re-sign-in on the day a sign-in is removed, and it closes the 7-day hole without touching a stored session |

@@ -6825,6 +6825,14 @@ pause state with `get_config`, cached 60 s (10 s while paused), so logins resume
 pauses and unpauses, and what each watchdog alert means, is the watchdog runbook (`docs/governance-spec.md`
 "Alerts"); the API raises no alert.
 
+**What an unpause does to links and removals** (`changes_unlock_floor_ms` = the unpause + the link wait). A member
+that has not signed in since its link's wait waits again until the floor; one that has signed in does not. From
+contract layout v7 (D1013; not deployed): a passkey's removal that is waiting, or in force but not yet recorded by
+any call, waits until the floor too (the passkey signs in again meanwhile, and either side can cancel); a
+recorded removal stays as it is. Under a recorded removal the wallet's backups that were active when it was
+recorded, or when another member left, do **not** wait again, whether or not they ever signed in: otherwise a
+pause could close such a wallet to everyone until the floor. A backup that was still waiting then waits as usual.
+
 ### Link volume thresholds (D200)
 
 The contract counts new links (a combined login with a `link_jwt`, or `link_identity`) per UTC hour, per scope and in
@@ -10102,6 +10110,11 @@ the passkey upgrade"): layout v6 lets the contract accept a passkey proof where 
 passkey record and the list of passkey addresses, and raises the longest session from 24 hours to 7 days (D999).
 **Written 2026-12-09 and not run anywhere.** Testnet only, never mainnet.
 
+**Since 2026-12-10 the build is layout v7** (D1013, "Upgrading the signer to v7 (removing a passkey)" below): an env
+on v5 goes to v7 in one upgrade, which includes everything this section says. Read this section with 7 where it
+says 6 for the layout after the upgrade, then the v7 section for what it adds. The open point about `retired` and
+`retire_delay_ms` under "Do not start" is settled: they are in v7 (D1005 b, D1013).
+
 **What must be true before v6 is deployed anywhere** (the security reviewer's list, PR 292; steps 3 and 4 below
 are how the first four are checked):
 
@@ -10347,6 +10360,72 @@ corepack pnpm --filter @hana-id/scripts run admin <env> passkey:origins --remove
   otherwise forbids. `expected` is the whole list as `get_passkey_config` shows it at that moment, every pair in
   force and waiting as `["<rp_id>","<origin>"]`, sorted by passkey domain and then web address; a wrong one is
   refused and stops nothing, so prefer the command, which fills it in.
+
+## Upgrading the signer to v7 (removing a passkey)
+
+The removal's contract part (D1013; `contract-interface.md` "Changed in the removal upgrade" and "Removing a passkey
+(v7)"; the design is `passkey-spec.md` "Removing a passkey: the design of its own piece"): layout v7 adds
+`retire_root`, `cancel_retire_root`, the removal wait, the two session cutoffs, and lets a passkey wallet's own
+passkey prove the three link methods so the wallet can have a backup. **Written 2026-12-10 and not run anywhere.**
+Testnet only, never mainnet.
+
+**An env on v5 (sandbox-dev) takes one upgrade, v5 → v7.** Layout v6 was never deployed, and the v7 code's `migrate`
+reads a v5 state through the v6 step and leaves exactly the bytes two upgrades would (tested in the
+crate's unit tests and in the sandbox, `tests/passkeys.rs`). So **everything in "Upgrading the signer to v6 (passkeys)" above
+applies to this upgrade as written**, with 7 where it says 6: its list of what must be true, its order (the API
+release first), its steps 1 to 7, the 7-day session cap, the check that nothing is named `passkey`. This section
+lists only what v7 adds. An env already on v6 (none today) takes v6 → v7 the same way; its name check is not
+repeated by `migrate`.
+
+**No path, key or address changes.** Sessions opened before the upgrade keep working and derive the keys they did.
+
+**Do not start until:**
+
+- the independent security review of this branch is done and its findings are closed (it covers the removal and the
+  link methods' passkey proof);
+- the branch is merged and `corepack pnpm verify --full` passes on the commit being deployed.
+
+**What the upgrade does by itself: nothing a user sees through Journear.** From v7 `unlink_identity` ends, on
+chain, every session on that wallet's path opened before it. The API already signs those devices out after an
+unlink it relays (it revokes the wallet's shares, `api.md` "Link relays"), so they sign in again as today. Only a
+session used without its share (a direct caller, a revocation that failed) meets the new refusal (`This session was
+opened before a sign-in was removed, sign in again`), which the API passes on without a code of its own until the
+removal's API piece. Nothing else changes for a wallet with no removal: no passkey address is set, so no passkey
+proof is accepted anywhere, and no removal can be asked.
+
+**What v7 adds to the v6 section's steps:**
+
+- **Step 3, the balance.** The v7 code built here is 722,935 bytes, 32,004 more than the v6 code and 96,336
+  more than the v5 code on sandbox-dev (626,599): about **0.96 NEAR** more locked than today. `contract:prepare` shows the free
+  balance against what the new code needs.
+- **Step 5.** `contract:prepare` should show layout version 5 now and **7** after, and no relay key to replace: v7
+  adds no method to the relayer's pools. (`retire_root` and `cancel_retire_root` join a pool with the removal's API
+  piece; until then only a full-access key or a user's own account can send them.)
+- **Step 6, the result.** `state_version` 7; the deploy receipt logs `state_migrated
+  {"from_version":5,"to_version":7}`; `get_config` shows `"retire_delay_ms": 604800000` and `"pending_retire_delay":
+  null`; `get_passkey_config` is empty.
+- **After step 6, on sandbox-dev only: set the removal wait to that env's link wait** (10 minutes; the design's
+  section 3; a mainnet deployment keeps 7 days, D966). It is a decrease, so it takes force after the governance
+  delay. Through the council, as any owner call:
+  ```sh
+  corepack pnpm --filter @hana-id/scripts run admin sandbox-dev owner:call set_retire_delay_ms --args '{"retire_delay_ms":600000}' --member <your council account>
+  near contract call-function as-read-only $SIGNER get_config json-args '{}' network-config testnet now
+  ```
+  Expected, once a second member approved and the call ran: `pending_retire_delay` `{"change_delay_ms":600000,
+  "effective_at_ms":…}`, and after that time `"retire_delay_ms": 600000`. The contract refuses a value below the
+  link wait in force or above 30 days (`Retire delay must be between the link wait and 30 days`). From v7 the link
+  wait can't be raised above the removal wait (`The link wait can't be longer than the removal wait`): raise the
+  removal wait first.
+- **Step 7, record it** in `contract-interface.md` "Changed in the removal upgrade" and here.
+
+**There is no way back to the v5 or the v6 code**: neither's `migrate` can read a v7 state. A fault found after the
+upgrade is fixed by a newer build. To stop removals and every link change without an upgrade: `pause` (a removal
+that is waiting then waits at least one link wait after the unpause; "Pause" above says what an unpause does to
+removals and backups).
+
+**Removals are not switched on by this upgrade.** A removal needs a passkey wallet with a backup, so it needs the
+passkey addresses, the passkey client and `PASSKEYS` (the end of the v6 section), and for users the removal's API
+and pages, which are not built.
 
 ## Restoring a D1 database (Time Travel)
 

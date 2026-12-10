@@ -299,6 +299,25 @@ impl HanaSigner {
         (token, Some(verified))
     }
 
+    /// The proof of a sign-in acting on its account outside a session: a token, or an ORDINARY passkey proof, whose
+    /// four fields are then `("passkey", aud, sub, base64url(nonce))` as in `verify_session_proof`. Called by
+    /// `retire.rs` (`retire_root`, `cancel_retire_root`) and by `links.rs` for the account's proof of `link_identity`
+    /// and the actor of `cancel_link` and `unlink_identity` (D1013): so a wallet whose root is a passkey can be given
+    /// a backup, which a removal needs. The NEW identity of a link stays a token (`verify_token`).
+    /// A registering proof is refused (`A registering proof is not accepted here`): a record is written only where a
+    /// session is opened, and a passkey that acts on an account has had its record since it opened the wallet. The
+    /// caller checks the nonce (a `link_*` preimage, whose domain string no session nonce shares, and which names
+    /// the root and the epoch) and resolves `aud` through `session_scope`, never the exit list: a proof for
+    /// `hana-home` is refused by every one of these methods.
+    pub(crate) fn verify_account_proof(&self, jwt: &str) -> VerifiedToken {
+        if !webauthn::is_proof(jwt) {
+            return self.verify_token(jwt);
+        }
+        let verified = self.verify_passkey(jwt);
+        assert!(!verified.registering, "A registering proof is not accepted here");
+        VerifiedToken { provider: webauthn::PROVIDER.to_string(), aud: verified.aud.clone(), sub: verified.sub.clone(), nonce: Some(verified.nonce_text()) }
+    }
+
     /// Check 9: records the key of a registering proof under `(cred, key_id)` if nothing is there, and an RSA key's
     /// `key_id` in the list under `cred`. An ordinary proof writes nothing; a record that exists is left exactly as
     /// it is (it is this same key: the place is worked out from the key). Returns the bytes of storage it added, for

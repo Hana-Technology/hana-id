@@ -679,7 +679,9 @@ impl HanaSigner {
         let mut session = self.live_session(session_public_key);
         let now = env::block_timestamp_ms();
         assert!(now < session.expires_at_ms, "Session expired");
-        assert!(!self.session_cut_off(&session, now), "{}", crate::retire::SESSION_CUT);
+        if self.session_cut_off(&session, now) {
+            crate::retire::refuse_cut_session();
+        }
         assert!(session.used < session.max_uses, "Session use limit reached");
         assert!(counter == u64::from(session.used) + 1, "Wrong counter (replayed or out of order)");
         verify_session_signature(session_public_key, signature, &session_message_bytes(counter, payload));

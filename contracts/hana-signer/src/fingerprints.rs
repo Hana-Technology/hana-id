@@ -137,7 +137,9 @@ impl HanaSigner {
         let storage_before = env::storage_usage();
         let session = self.live_session(&session_public_key);
         assert!(env::block_timestamp_ms() < session.expires_at_ms, "Session expired");
-        assert!(!self.session_cut_off(&session, env::block_timestamp_ms()), "{}", crate::retire::SESSION_CUT);
+        if self.session_cut_off(&session, env::block_timestamp_ms()) {
+            crate::retire::refuse_cut_session();
+        }
         assert!(session.used >= 1, "Session has not been used");
         assert_derivation_version(derivation_version);
         assert_entries(&entries);

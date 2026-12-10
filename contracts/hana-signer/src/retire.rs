@@ -51,9 +51,18 @@ pub const CANCEL_RETIRE_ACTION: &str = "cancel-retire-root";
 pub const DEFAULT_RETIRE_DELAY_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 pub const MAX_RETIRE_DELAY_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
-pub(crate) const REMOVED: &str = "This sign-in was removed from its wallet";
-pub(crate) const KEEP_ONE: &str = "A wallet must keep one sign-in";
-pub(crate) const SESSION_CUT: &str = "This session was opened before a sign-in was removed, sign in again";
+// The three refusals this layout adds to calls that existed before it. Each text is the whole panic message (no
+// place in the source before it, as the passkey verifier's are), written once, as a literal the API's generated
+// list of the contract's refusals reads (`apps/api/scripts/signer-panics.ts`).
+pub(crate) fn refuse_removed() -> ! {
+    env::panic_str("This sign-in was removed from its wallet")
+}
+pub(crate) fn refuse_last_sign_in() -> ! {
+    env::panic_str("A wallet must keep one sign-in")
+}
+pub(crate) fn refuse_cut_session() -> ! {
+    env::panic_str("This session was opened before a sign-in was removed, sign in again")
+}
 
 /// A removal asked for a root, stored under the root's identity key (`HanaSigner::retired`). Fixed size, so recording
 /// that it took force adds no storage.
@@ -113,10 +122,12 @@ impl HanaSigner {
         let (scope_id, root, j, now) = self.removal_actor(scope_id, &jwt, RETIRE_ACTION, epoch, &salt);
         match self.removal_at(&root, now) {
             Removal::Waiting(_) => env::panic_str("A removal is already waiting"),
-            Removal::InForce { .. } => env::panic_str(REMOVED),
+            Removal::InForce { .. } => refuse_removed(),
             Removal::None => {}
         }
-        assert!(self.has_active_backup(&root, now), "{}", KEEP_ONE);
+        if !self.has_active_backup(&root, now) {
+            refuse_last_sign_in();
+        }
         let effective_at_ms = now.saturating_add(self.retire_delay_at(now));
         self.retired.insert(root, Retirement { requested_by: j, requested_at_ms: now, effective_at_ms, in_force_at_ms: 0 });
         self.bump_epoch(&root);
@@ -135,7 +146,7 @@ impl HanaSigner {
         let (scope_id, root, j, now) = self.removal_actor(scope_id, &jwt, CANCEL_RETIRE_ACTION, epoch, &salt);
         match self.removal_at(&root, now) {
             Removal::None => env::panic_str("No removal is waiting"),
-            Removal::InForce { .. } => env::panic_str(REMOVED),
+            Removal::InForce { .. } => refuse_removed(),
             Removal::Waiting(_) => {}
         }
         self.retired.remove(&root);
@@ -200,7 +211,9 @@ impl HanaSigner {
 
     /// Panics if `key` is a root whose removal is in force.
     pub(crate) fn assert_not_removed(&self, key: &IdentityKey, now: u64) {
-        assert!(!self.removal_in_force(key, now), "{}", REMOVED);
+        if self.removal_in_force(key, now) {
+            refuse_removed();
+        }
     }
 
     /// Brings the stored removal of `root` in line with `removal_at`, in a call that touches the account: one in
@@ -235,7 +248,9 @@ impl HanaSigner {
         }
         // Recorded, or due: the passkey is gone or going at this very moment, so the member that just left was the
         // wallet's last way in.
-        assert!(stored.in_force_at_ms == 0 && now < stored.effective_at_ms.max(self.changes_unlock_floor_ms), "{}", KEEP_ONE);
+        if stored.in_force_at_ms != 0 || now >= stored.effective_at_ms.max(self.changes_unlock_floor_ms) {
+            refuse_last_sign_in();
+        }
         self.retired.remove(root);
         events::emit("root_retire_cancelled", json!({ "scope_id": scope_id, "root": hex(root), "by": hex(by) }));
     }
@@ -316,7 +331,7 @@ impl HanaSigner {
 
     /// The account of `root` exists wherever this is called (a removal needs a member, and so an account).
     fn bump_epoch(&mut self, root: &IdentityKey) {
-        let mut account = self.accounts.get(root).cloned().unwrap_or_else(|| env::panic_str(KEEP_ONE));
+        let mut account = self.accounts.get(root).cloned().unwrap_or_else(|| refuse_last_sign_in());
         account.epoch += 1;
         self.accounts.insert(*root, account);
     }

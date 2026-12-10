@@ -10,8 +10,11 @@
 // frame's button, then shows one line of words for this page's SDK (older than the quiet one) and never an address,
 // shortened or whole. POST /v1/login is never held until something of the early check happened: it is delayed by a
 // fixed time, as a real derivation takes (about 5.6 s on sandbox-dev).
-import { type App, LOGIN_ENDPOINT, closeOf, expect, newApp, okValue, openPartner, peek, runAction, test, waitPersisted, walletDirectory } from './fixtures.ts';
-import { CONFIRM_MARGIN_MS, card, cardShots, cardWords, control, delay, earlyEvents, googleStart, newSub, rows, short, stages, statesOf, watchCard } from './instant-signin-steps.ts';
+//
+// Every partner page here names SDK 0.6.0 (`openOldSdk`): the last SDK with the one-line card "Loading your wallet…".
+// From SDK 0.7.0 the card shows nothing in a normal sign-in (quiet-signin-card.spec.ts covers that, with the stack's own SDK).
+import { type App, LOGIN_ENDPOINT, closeOf, expect, newApp, okValue, peek, runAction, test, waitPersisted, walletDirectory } from './fixtures.ts';
+import { card, cardShots, cardWords, CONFIRM_MARGIN_MS, control, delay, earlyEvents, googleStart, newSub, openOldSdk, rows, short, stages, statesOf, watchCard } from './instant-signin-steps.ts';
 
 const DERIVE_MS = 5_000;
 
@@ -27,7 +30,7 @@ test.describe('never retried (D985)', () => {
     await control('/__e2e/instant-signin', { on: true });
     try {
       const app: App = await newApp({ loginMethods: 'google,email', earlyAddresses: true });
-      await openPartner(page, app, { unconfirmed: true });
+      await openOldSdk(page, app, { unconfirmed: true });
       await watchCard(page);
 
       // 1. A first sign-in: the window closes before the key; "Loading your wallet…" in the card; nothing to the page.
@@ -96,7 +99,7 @@ test.describe('never retried (D985)', () => {
       // 4. An app without the setting (same scope, same wallet), its page asking too: nothing on the page.
       const other = await newApp({ loginMethods: 'google,email' });
       const page2 = await context.newPage();
-      await openPartner(page2, other, { unconfirmed: true });
+      await openOldSdk(page2, other, { unconfirmed: true });
       await waitPersisted(page, wallet.evm);
       undelay = await delay(page2, LOGIN_ENDPOINT, DERIVE_MS);
       popup = await googleStart(page2, 'other');

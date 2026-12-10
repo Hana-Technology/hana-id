@@ -1,0 +1,8 @@
+### D798. A second, NEAR-only site with its own app: `apps/stamps`, Worker `hana-id-stamps-<env>`
+- Date 2026-11-13 · Status: asked for by the user 2026-11-13 (a NEAR-only passport stamps demo for the hackathon); details decided while building, to confirm · Built: `apps/stamps` (`src/config.ts`, `src/csp.ts`, `scripts/gen-wrangler.ts`, `worker/index.ts`, `vite.config.ts`, `package.json`), `test/config.test.ts`, `test/csp.test.ts`, `test/gen-wrangler.test.ts`, `test/worker.test.ts`, `test/brand.test.ts`; `docs/operations.md` "Hosted stamps demo"
+- Confirmed by the user 2026-11-13.
+- Decision: a separate Vite + Worker app beside the hosted demo, built and served like it (the demo's headers, a Worker that runs first, plain `wrangler deploy`, not in `deploy-check`). `createHana` gets the env and key only: no EVM chain, no Stellar setting; the CSP connects to the NEAR RPCs and the API only. Its own app (`HANA_STAMPS_PUBLISHABLE_KEY`, required, no default key), on sandbox-dev's demo scope `s2` (email login already set up). The build reads `near.demoStamps` defensively and refuses an env without it ("sets no near.demoStamps"); `near.relay.maxGasTgas` sets the gas on `collect` (default 10). Guard tests fail on Stellar, EVM or Ethereum text or addresses in the page's strings, its DOM and its views.
+- Why: the hackathon entry is NEAR; the all-chains demo stays as reviewers know it. A key of its own keeps its origins and usage apart from Smoke B's.
+- Rejected: a NEAR-only mode of `apps/demo` (two products in one page, and the demo must not change); defaulting to Smoke B's key (its origins are the demo's).
+- Address impact: none (same scope as the demo: a user's NEAR account is the one they have on the demo).
+

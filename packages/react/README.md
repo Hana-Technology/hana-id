@@ -13,7 +13,7 @@ The packages aren't on a registry yet. Journear sends you the tarballs with thei
 install them together, next to your React:
 
 ```sh
-npm install ./hana-id-core-0.6.0.tgz ./hana-id-web-0.6.0.tgz ./hana-id-react-0.6.0.tgz
+npm install ./hana-id-core-0.7.0.tgz ./hana-id-web-0.7.0.tgz ./hana-id-react-0.7.0.tgz
 ```
 
 Peer dependency: `react` `^18.0.0 || ^19.0.0` (tested with 18.3.1 and 19.3.1). ESM only, with TypeScript
@@ -68,10 +68,10 @@ const { demo, known } = useMainnetDemo();                     // Journear's sand
   the Journear Passport API has `error.requestId`, to send Journear with `useHana().supportId`), and the promise
   `login()` returns is already marked handled, so `onClick={login}` never raises an unhandled rejection. `logout()`
   and `exportKey()` reject as usual: handle them.
-- `useHana().loginStage` (0.6.0) is the running sign-in's last step (`loginProgress`), else null: `wallet_found` (a
+- `useHana().loginStage` (0.7.0) is the running sign-in's last step (`loginProgress`), else null: `wallet_found` (a
   returning wallet was recognised) or `wallet_new` (a first sign-in) come after `chain`, for wording the wait ("Loading
   your wallet…" / "Creating your wallet…"). Information only: the sign-in can still fail, and no step carries an address.
-- `useHana().walletLoading` (0.6.0) is `hana.walletLoading`: true while the wallet loads (the sign-in window has
+- `useHana().walletLoading` (0.7.0) is `hana.walletLoading`: true while the wallet loads (the sign-in window has
   done its part, the sign-in has not ended). One render per change. `useHana().walletReady()` is
   `hana.walletReady()`: the addresses once there is a wallet; it opens nothing.
 - `useHana().client` is the underlying `HanaClient`, for what the hooks don't wrap (events, auto-approve,

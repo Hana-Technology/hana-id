@@ -1,10 +1,6 @@
-# Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece)
+# Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece; pieces 1 and 2 live on sandbox-dev since 2026-12-10)
 
-Last verified: 2026-12-10 (branch `feat/approvals-titles-stellar`, not merged, not deployed: the Stellar follow-up
-to piece 2, at the end of "Piece 2 as built"); 2026-12-10 (branch `feat/approvals-titles`, not merged, not deployed: piece 2, titles without the
-program's own words, D1011, in "Piece 2 as built", its wording and grouping decided by the Tech Lead the same day); 2026-12-10 (branch `feat/approvals-wording-pass`, not merged, not deployed: the design as written, the
-Tech Lead's eight decisions (D1007), their standing rule that user-facing text is as short as possible, and piece 1,
-the wording pass on request windows, with the wording they decided on PR 300, in "Piece 1 as built").
+Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
 Status: a spec. It describes what the design round found and proposed, and what was decided. Sections 1 and 2 are a
 snapshot of `next` @ `8d8ebc8d` (2026-12-10), read from the code only: no window was run for them. Where a reference
@@ -505,7 +501,7 @@ Tech Lead decided so (decision 2).
 
 ## Piece 1 as built: the wording pass on request windows
 
-Branch `feat/approvals-wording-pass` (2026-12-10). Words only: no risk rule, colour, fold rule or button changed;
+Branch `feat/approvals-wording-pass` (2026-12-10; PR 300, live on sandbox-dev since 2026-12-10's second deploy). Words only: no risk rule, colour, fold rule or button changed;
 nothing about what is decoded, signed or bound by the approval digest. Recorded in D1007's dated line.
 
 | # | Where | Before | After |
@@ -545,7 +541,7 @@ in `apps/e2e`.
 
 ## Piece 2 as built: titles without the program's own words (wording approved by the Tech Lead, 2026-12-10)
 
-Branch `feat/approvals-titles` (2026-12-10), D1011. No risk level, colour, fold rule or button changed; nothing about
+Branch `feat/approvals-titles` (2026-12-10), D1011 (PR 312, live on sandbox-dev since 2026-12-10's second deploy). No risk level, colour, fold rule or button changed; nothing about
 what is decoded, signed or bound by the approval digest. One behaviour change beyond words: plain calls to one NEAR
 program are one line (row 9), with the effects D1011 lists. For each title the built wording is the shortest; the
 alternative was the next choice. **Decided by the Tech Lead on 2026-12-10: every "After (built)" row is approved and
@@ -580,7 +576,7 @@ while NEAR names the account.
 
 Screenshots: `apps/e2e/tests/approvals-titles-shots.spec.ts` saves the nine windows (`HANA_SHOTS_DIR`).
 
-### The Stellar follow-up (decision 3; branch `feat/approvals-titles-stellar`, 2026-12-10)
+### The Stellar follow-up (decision 3; branch `feat/approvals-titles-stellar`, 2026-12-10; PR 314, live on sandbox-dev since that day's second deploy)
 
 The approved pattern applied to Stellar program calls; no new wording decision. No risk level changed, and (unlike
 NEAR's plain calls) no steps are merged: Journear can't read these calls, so each keeps its own line.

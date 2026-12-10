@@ -1,0 +1,7 @@
+### D599. Migration 0008 waits at most 5 s for its lock and has no down path; refusals are final, so the API is deployed first (review L3, L4)
+- Date 2026-11-10 · Status: confirmed by the user 2026-11-10 · Built: `apps/api/migrations-usage/0008_home_logins.sql` (`SET LOCAL lock_timeout`), `docs/operations.md` "Hana Home billing: deploy" · Extends D592
+- Decision: 0008 sets `lock_timeout` to 5 s, so it fails cleanly instead of queueing behind a long statement with every writer behind it; run it again. `ADD CONSTRAINT … NOT VALID` then `VALIDATE` works on a partitioned table (tried on Postgres 18 in PGlite; not tried on Neon), but each migration file is one transaction and the first lock is held to the commit, so it would gain nothing and isn't used.
+- No down path: the schema after 0008 accepts everything the older one did. To go back, deploy the older API and leave the schema.
+- Order and why: 0008, the API, then the admin Worker. A settlement refusal is final (the event has its row and is never read again), so an admin Worker that settles a Home event against an API listing no Home key would refuse it for good. For the same reason a key is removed from a pool's secret only once nothing it signed is left to settle; there is no list of recently rotated keys (D321's trade-off stands).
+- Not built: keeping a rotated-out key accepted by settlement for 24 h. It would need a list of retired public keys beside the pool secrets; proposed as a follow-up if rotations become routine.
+

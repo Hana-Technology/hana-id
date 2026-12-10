@@ -2,16 +2,18 @@
 // window, SDK and API Worker: Journear's card (the vault frame's button, 320 × 72 px) after the sign-in window closed.
 //
 // - A page whose SDK is older than the quiet one (0.7.0): the one line "Loading your wallet…", then hidden. Checked for
-//   the SDK this stack builds and for a page that names 0.0.0, 0.3.1 and 0.5.3.
-// - A page whose SDK names 0.7.0: nothing in a normal sign-in; "Almost ready…" when the page asks again; "Taking a bit
+//   a page that names 0.6.0, 0.0.0, 0.3.1 and 0.5.3.
+// - A page whose SDK is 0.7.0 or later: nothing in a normal sign-in; "Almost ready…" when the page asks again; "Taking a bit
 //   longer…" 12 s after the window left; "Sign-in didn’t finish." with "Try again"; "Sign-in stopped." with "Sign in
 //   again". No address, shortened or whole, in any of them.
 // - A copy warning an older vault left owed (D997) is still shown at the next start, until tapped; the saved copies of
 //   addresses (D992) and the "ask again" entries (D996) a browser still holds are deleted at a vault start.
 //
-// The packages here are still 0.6.0 (the bump to 0.7.0 is the release's own commit), so the newer SDK is a page that
-// NAMES another version in its hello (`nameSdk`): exactly what a page lying about its version would do, which is why
-// the version may change only the card.
+// The quiet page is the SDK this stack builds, unchanged, once the packages are 0.7.0 (`QUIET_PAGE`, `OWN_SDK_QUIET`
+// in instant-signin-steps.ts); in a build from before the release commit it is a page that NAMES 0.7.0 in its hello
+// (`nameSdk`). The older SDKs are always pages that name their version: exactly what a page lying about its version
+// would do, which is why the version may change only the card. One case keeps a page naming a version newer than its
+// code.
 //
 // With HANA_SHOTS_DIR=<dir> each state is saved there as `quiet-<state>.png`: the vault frame as the partner page shows
 // it, for the Tech Lead's wording table. POST /v1/login is delayed by a fixed time, as a real derivation takes, or
@@ -20,11 +22,15 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from '@playwright/test';
 import { type App, LOGIN_ENDPOINT, VAULT_FRAME, clickAction, closeOf, expect, newApp, okValue, openPartner, peek, runAction, settled, test, vaultFrame, waitPersisted } from './fixtures.ts';
-import { card, cardShots, control, delay, earlyEvents, forge, googleStart, nameSdk, namedSdk, newSub, otherDevice, securityEvents, short, stages, statesOf, vaultMarks, watchCard, writeAndConfirm } from './instant-signin-steps.ts';
+import { OLD_SDK, OWN_SDK_QUIET, QUIET_PAGE, QUIET_SDK, card, cardShots, control, delay, earlyEvents, forge, googleStart, nameSdk, namedSdk, newSub, otherDevice, securityEvents, short, stages, statesOf, vaultMarks, watchCard, writeAndConfirm } from './instant-signin-steps.ts';
 
 const DERIVE_MS = 5_000;
-/** The first SDK the card is quiet for (packages/core early-addresses.ts `QUIET_SIGNIN_SDK_MIN`). */
-const QUIET = '0.7.0';
+/** What the quiet page names: nothing (the stack's own SDK) once the packages are quiet, else the quiet version. */
+const QUIET = QUIET_PAGE;
+/** A version later than any package here: a page that names it is quiet too. */
+const NEWER = '0.8.0';
+/** How the titles call it. */
+const QUIET_NAME = OWN_SDK_QUIET ? `this stack’s own SDK (${QUIET_SDK} or later)` : `a page naming SDK ${QUIET_SDK}`;
 const STOP_TEXT = 'Sign-in stopped. We stopped it to keep your wallet safe. No money was moved.';
 const NOTICE = 'If you copied an address just now, don’t use it.';
 const SHOTS = process.env.HANA_SHOTS_DIR;
@@ -135,9 +141,9 @@ test.describe('the quiet card; never retried (D985)', () => {
     return page;
   }
 
-  test('older SDKs (the stack’s own, and pages naming 0.0.0, 0.3.1 and 0.5.3): the one line “Loading your wallet…”, then hidden', async ({ context }) => {
+  test('older SDKs (pages naming 0.6.0, 0.0.0, 0.3.1 and 0.5.3): the one line “Loading your wallet…”, then hidden', async ({ context }) => {
     test.setTimeout(180_000);
-    for (const sdk of [null, '0.0.0', '0.3.1', '0.5.3']) {
+    for (const sdk of [OLD_SDK, '0.0.0', '0.3.1', '0.5.3']) {
       const page = await open(context, sdk);
       const undelay = await delay(page, LOGIN_ENDPOINT, DERIVE_MS);
       const popup = await googleStart(page, 'in');
@@ -146,7 +152,7 @@ test.describe('the quiet card; never retried (D985)', () => {
       await expect(card(page)).toHaveAttribute('data-card', 'loading');
       await expect(card(page)).toHaveText('Loading your wallet…');
       await expectCardFits(page);
-      await shot(page, `old-sdk-${sdk ?? 'own'}-loading`);
+      await shot(page, `old-sdk-${sdk}-loading`);
       const w = await okValue<Wallet>(page, 'in');
       await undelay();
       await expect.poll(() => cardShots(page), { timeout: 10_000 }).toEqual(['hidden', 'loading|Loading your wallet…', 'hidden']);
@@ -161,7 +167,7 @@ test.describe('the quiet card; never retried (D985)', () => {
     }
   });
 
-  test('SDK 0.7.0, a normal sign-in: nothing is drawn and the page is told nothing, from the window closing to the wallet', async ({ context }) => {
+  test(`${QUIET_NAME}, a normal sign-in: nothing is drawn and the page is told nothing, from the window closing to the wallet`, async ({ context }) => {
     const page = await open(context, QUIET);
     const undelay = await delay(page, LOGIN_ENDPOINT, DERIVE_MS);
     const popup = await googleStart(page, 'in');
@@ -185,7 +191,7 @@ test.describe('the quiet card; never retried (D985)', () => {
     expect(marks['hana-early:wallet-ready']!).toBeGreaterThan(marks['hana-early:window-left']!);
   });
 
-  test('SDK 0.7.0, the page asks again while the wallet loads: “Almost ready…”, then hidden', async ({ context }) => {
+  test(`${QUIET_NAME}, the page asks again while the wallet loads: “Almost ready…”, then hidden`, async ({ context }) => {
     const page = await open(context, QUIET);
     const undelay = await delay(page, LOGIN_ENDPOINT, DERIVE_MS);
     const popup = await googleStart(page, 'first');
@@ -203,7 +209,7 @@ test.describe('the quiet card; never retried (D985)', () => {
     await expect.poll(() => cardShots(page), { timeout: 10_000 }).toEqual(['hidden', 'almost-ready|Almost ready…', 'hidden']);
   });
 
-  test('SDK 0.7.0, still loading 12 s after the window left: “Taking a bit longer…”, not before; then hidden', async ({ context }) => {
+  test(`${QUIET_NAME}, still loading 12 s after the window left: “Taking a bit longer…”, not before; then hidden`, async ({ context }) => {
     test.setTimeout(90_000);
     const page = await open(context, QUIET);
     const undelay = await delay(page, LOGIN_ENDPOINT, 17_000);
@@ -223,7 +229,7 @@ test.describe('the quiet card; never retried (D985)', () => {
     await expect.poll(() => cardShots(page), { timeout: 10_000 }).toEqual(['hidden', 'slow|Taking a bit longer…', 'hidden']);
   });
 
-  test('SDK 0.7.0, a failure after the window left: “Sign-in didn’t finish.” with “Try again”, the first thing the card shows; the tap opens a fresh sign-in window that signs in', async ({ context }) => {
+  test(`${QUIET_NAME}, a failure after the window left: “Sign-in didn’t finish.” with “Try again”, the first thing the card shows; the tap opens a fresh sign-in window that signs in`, async ({ context }) => {
     test.setTimeout(90_000);
     const page = await open(context, QUIET);
     const undelay = await delay(page, LOGIN_ENDPOINT, 3_000, { status: 503, body: { error: 'unavailable', message: 'unavailable' } });
@@ -271,7 +277,7 @@ test.describe('the quiet card; never retried (D985)', () => {
     await runAction(first, 'out', 'logout');
     await okValue(first, 'out');
     const scopeKey = record!.replace(/\|0$/u, '');
-    for (const sdk of [null, QUIET]) {
+    for (const sdk of [OLD_SDK, QUIET]) {
       const owed = `copy|${scopeKey}|${'a1'.repeat(16)}`;
       await storePut(first, [
         [owed, { v: 1, t: 'copy-warning', sinceMs: Date.now() - 3_600_000 }],
@@ -324,9 +330,10 @@ test.describe('the quiet card and a wrong record; never retried (D985)', () => {
 
           device = await otherDevice(context, google);
           const pageB = await device.newPage();
-          await nameSdk(pageB, QUIET);
+          // A page naming a version newer than its code: the version changes only the card.
+          await nameSdk(pageB, NEWER);
           expect(await openPartner(pageB, app, asks ? { unconfirmed: true } : {})).toBe('ok');
-          expect(await namedSdk(pageB)).toBe(QUIET);
+          expect(await namedSdk(pageB)).toBe(NEWER);
           await watchCard(pageB);
           const undelay = await delay(pageB, LOGIN_ENDPOINT, 6_000);
           const popup = await googleStart(pageB, 'in');

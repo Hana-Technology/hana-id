@@ -82,7 +82,12 @@ describe('playbook ids and shape', () => {
 });
 
 describe('refs and links', () => {
-  const decisions = read('docs/decisions.md');
+  // One file per decision since D1015: docs/decisions/D<number>-<slug>.md, its first line the decision's heading.
+  const decisionIds = new Set(
+    readdirSync(join(root, 'docs/decisions'))
+      .filter((f) => /^D\d+[a-z]?-.+\.md$/u.test(f))
+      .map((f) => /^### (D\d+[a-z]?)\. /u.exec(read(`docs/decisions/${f}`))?.[1]),
+  );
 
   it('refs are unique per playbook and well-formed', () => {
     for (const p of PLAYBOOKS) {
@@ -91,8 +96,9 @@ describe('refs and links', () => {
     }
   });
 
-  it('decision refs exist in docs/decisions.md', () => {
-    for (const p of PLAYBOOKS) for (const r of p.refs.filter((x) => DECISION_RE.test(x))) expect(decisions, `${p.id}: ${r}`).toMatch(new RegExp(`^### ${r}\\. `, 'mu'));
+  it('decision refs exist in docs/decisions/', () => {
+    expect(decisionIds.size).toBeGreaterThan(800);
+    for (const p of PLAYBOOKS) for (const r of p.refs.filter((x) => DECISION_RE.test(x))) expect(decisionIds.has(r), `${p.id}: ${r}`).toBe(true);
   });
 
   it('doc refs name an existing file and one of its headings', () => {

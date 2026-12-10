@@ -86,6 +86,42 @@ describe('useHana', () => {
     expect(m.renders.last.hana).toMatchObject({ status: 'logged_out', addresses: null, persistence: 'session', error: null });
   });
 
+  it('a sign-out the page before did not see finished (D1020): the hook never shows the sign-in the vault restores; unlocking, then logged_out', async () => {
+    // The page before: signed in, asked to sign out, and went away before the vault answered.
+    const before = mount();
+    await act(() => before.vault.connect(LOGGED_IN));
+    expect(before.renders.last.hana).toMatchObject({ status: 'logged_in' });
+    before.vault.handle('hana_logout', () => 'manual');
+    void before.client.logout().catch(() => undefined);
+    await settle();
+    cleanup();
+    await settle();
+    createHanaSpy.mockClear();
+    document.body.replaceChildren();
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('hana.signed-out.'))).toHaveLength(1);
+
+    const m = mount();
+    m.vault.handle('hana_logout', () => 'manual');
+    await act(async () => {
+      m.vault.load();
+      await settle();
+      m.vault.emit('connected');
+      await settle();
+      // The vault restored the session with its start, and says so before it runs the sign-out.
+      m.vault.emit('ready', LOGGED_IN);
+    });
+    await settle();
+    expect(m.vault.requests.map((r) => r.method)).toEqual(['hana_logout']);
+    await act(async () => {
+      m.vault.emit('accountsChanged', { addresses: null });
+      m.vault.reply(m.vault.last('hana_logout').id, null);
+    });
+    await settle();
+    expect(m.renders.hana.map((h) => h.status).filter((x, i, all) => x !== all[i - 1])).toEqual(['unlocking', 'logged_out']);
+    expect(m.renders.hana.every((h) => h.addresses === null)).toBe(true);
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('hana.signed-out.'))).toEqual([]);
+  });
+
   it('walletLoading (quiet sign-in piece 4, D1009): false in the sign-in window, true from `chain`, false at the end; one render per change', async () => {
     const m = mount();
     await act(() => m.vault.connect(LOGGED_OUT));

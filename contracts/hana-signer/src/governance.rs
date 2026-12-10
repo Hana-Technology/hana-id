@@ -16,7 +16,7 @@ use near_sdk::{env, near, AccountId, Allowance, CryptoHash, Gas, NearToken, Prom
 use crate::{events, DelayChange, HanaSigner, HanaSignerExt};
 
 /// Layout version of the state this code reads and writes (`HanaSigner::state_version`).
-pub const STATE_VERSION: u32 = 6;
+pub const STATE_VERSION: u32 = 7;
 pub const MAX_ISSUER_KEY_DELAY_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 pub const MAX_GOVERNANCE_DELAY_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const MAX_WATCHDOGS: usize = 3;
@@ -385,7 +385,7 @@ impl HanaSigner {
 
 /// Applies `value` to a delay now if it is an increase (or equal), else schedules it as a decrease after `wait`.
 /// `current` must already hold the value in force. Returns when the new value is in force.
-fn schedule(current: &mut u64, pending: &mut Option<DelayChange>, value: u64, now: u64, wait: u64) -> u64 {
+pub(crate) fn schedule(current: &mut u64, pending: &mut Option<DelayChange>, value: u64, now: u64, wait: u64) -> u64 {
     if value >= *current {
         *current = value;
         *pending = None;

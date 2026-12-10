@@ -2,9 +2,11 @@
 // wallet_revokePermissions, and a page may reload or navigate right after `await disconnect(config)`. The stored session
 // must already be gone then, whatever the API does: slow, failing, or never reached. The server revoke follows,
 // detached and best effort.
+// When the browser's storage is slower than wagmi's 100 ms the delete is still queued at the reload and is lost with the
+// page: the vault's sign-out mark (D1019) makes the next load finish the sign-out.
 import { type BrowserContext, type Page, type Route } from '@playwright/test';
-import { API_URL } from '../src/stack.ts';
-import { chooseAccount, clickAction, clickLauncher, closeOf, errorCode, expect, login, newApp, okValue, openPartner, runAction, shares, status, test, vaultRecordKeys, waitPersisted, waitReady } from './fixtures.ts';
+import { API_URL, VAULT_ORIGIN } from '../src/stack.ts';
+import { chooseAccount, clickAction, clickLauncher, closeOf, errorCode, expect, login, newApp, okValue, openPartner, runAction, shares, status, test, vaultFrame, vaultRecordKeys, waitPersisted, waitReady } from './fixtures.ts';
 
 const REVOKE = `${API_URL}/v1/vault/revoke`;
 
@@ -81,6 +83,156 @@ test.describe('never retried (D985)', () => {
       await nextConnectOpensSignIn(page);
     });
   }
+});
+
+/**
+ * The browser's storage is busy from now on: a write transaction on the vault's store that stays open (until the vault
+ * frame goes away), so the vault's delete of the stored session queues behind it. As a disk under load.
+ */
+async function keepStorageBusy(page: Page): Promise<void> {
+  await vaultFrame(page).evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('hana-vault');
+        open.onerror = () => reject(open.error ?? new Error('open failed'));
+        open.onsuccess = () => {
+          const store = open.result.transaction('records', 'readwrite').objectStore('records');
+          // Each answered read asks the next, which keeps the transaction open.
+          const again = (): void => {
+            store.get('busy').onsuccess = again;
+          };
+          again();
+          resolve();
+        };
+      }),
+  );
+}
+
+/** The sign-out marks in the vault origin's localStorage (D1019). */
+const signOutMarks = (page: Page): Promise<string[]> => vaultFrame(page).evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('hana.signed-out.')));
+
+test.describe('never retried (D985)', () => {
+  // A sign-out safety check with fixed timing (the storage is held, not raced): a pass on a second try is a regression.
+  test.describe.configure({ retries: 0 });
+  test("wagmi disconnect while the browser's storage is busy, then an immediate reload: the next load finishes the sign-out (D1019)", async ({ page }) => {
+    const app = await newApp();
+    await openPartner(page, app);
+    await wagmiSignedIn(page);
+    await keepStorageBusy(page);
+    // As `await disconnect(config); location.reload()`, noting what the SDK said when wagmi's disconnect returned.
+    await Promise.all([
+      page.waitForEvent('load'),
+      page
+        .evaluate(async () => {
+          const e2e = (window as any).e2e;
+          const started = performance.now();
+          e2e.run('off', 'wagmiDisconnect');
+          while (e2e.results.off.state === 'pending') await new Promise((r) => setTimeout(r, 0));
+          sessionStorage.setItem('e2e-disconnect', JSON.stringify({ ms: Math.round(performance.now() - started), status: e2e.hana.status }));
+          location.reload();
+        })
+        .catch(() => {}), // the reload ends the evaluate's context
+    ]);
+    await waitReady(page);
+    // wagmi gave up after its 100 ms with the sign-out still waiting on storage: the very case.
+    const atReturn = JSON.parse((await page.evaluate(() => sessionStorage.getItem('e2e-disconnect')))!) as { ms: number; status: string };
+    expect(atReturn.status).toBe('logged_in');
+    expect(atReturn.ms).toBeGreaterThanOrEqual(90);
+    expect(await status(page)).toBe('logged_out');
+    expect(await vaultRecordKeys(page)).toEqual([]);
+    expect(await signOutMarks(page)).toEqual([]);
+    // The load that finished the sign-out revoked the share (the first load never got as far as sending a revoke).
+    await expect.poll(async () => (await shares(app)).every((x) => x.revoked), { timeout: 10_000 }).toBe(true);
+    await nextConnectOpensSignIn(page);
+  });
+});
+
+/** The SDK's sign-out marks in the partner page's own localStorage (D1020). */
+const pageSignOutMarks = (page: Page): Promise<string[]> => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('hana.signed-out.')));
+
+/** In the page: runs `action` as `off`, waits for it to settle, notes how long it took and the SDK's status, and reloads at once. */
+async function runThenReload(page: Page, action: string, before: 'nothing' | 'remove the vault frame' = 'nothing'): Promise<{ ms: number; status: string }> {
+  await Promise.all([
+    page.waitForEvent('load'),
+    page
+      .evaluate(
+        async ([name, first]) => {
+          const e2e = (window as any).e2e;
+          if (first === 'remove the vault frame') document.querySelector('iframe[name^="hana-vault-"]')!.remove();
+          const started = performance.now();
+          e2e.run('off', name);
+          while (e2e.results.off.state === 'pending') await new Promise((r) => setTimeout(r, 0));
+          sessionStorage.setItem('e2e-disconnect', JSON.stringify({ ms: Math.round(performance.now() - started), status: e2e.hana.status }));
+          location.reload();
+        },
+        [action, before] as const,
+      )
+      .catch(() => {}), // the reload ends the evaluate's context
+  ]);
+  await waitReady(page);
+  return JSON.parse((await page.evaluate(() => sessionStorage.getItem('e2e-disconnect')))!) as { ms: number; status: string };
+}
+
+test.describe('never retried (D985)', () => {
+  // Sign-out safety checks with fixed timing (nothing is raced): a pass on a second try is a regression.
+  test.describe.configure({ retries: 0 });
+
+  test('wagmi disconnect when the vault frame never runs the sign-out, then an immediate reload: the next load signs out first (D1020)', async ({ page }) => {
+    const app = await newApp();
+    await openPartner(page, app);
+    await wagmiSignedIn(page);
+    // The vault frame goes before the sign-out's message can reach it: as a frame that got no time inside wagmi's 100 ms.
+    const atReturn = await runThenReload(page, 'wagmiDisconnect', 'remove the vault frame');
+    expect(atReturn.status).toBe('logged_in');
+    expect(atReturn.ms).toBeGreaterThanOrEqual(90);
+    expect(await status(page)).toBe('logged_out');
+    await expect.poll(() => vaultRecordKeys(page)).toEqual([]);
+    await expect.poll(() => pageSignOutMarks(page)).toEqual([]);
+    expect(await signOutMarks(page)).toEqual([]);
+    await expect.poll(async () => (await shares(app)).every((x) => x.revoked), { timeout: 10_000 }).toBe(true);
+    // A reload now is an ordinary signed-out load, and the next connect a real sign-in.
+    await page.reload();
+    await waitReady(page);
+    expect(await status(page)).toBe('logged_out');
+    await nextConnectOpensSignIn(page);
+    expect(await pageSignOutMarks(page)).toEqual([]);
+  });
+
+  test('Disconnect pressed while the vault is still starting (its storage is busy), then an immediate reload: signed out (D1020)', async ({ page }) => {
+    const app = await newApp();
+    await openPartner(page, app);
+    await wagmiSignedIn(page);
+    // The next vault frame (once) finds its storage busy before its own script runs: a write transaction that stays
+    // open, so its start waits at the stored session's read and never says `ready`. (Not a held API call: the browser
+    // ends a fetch when the page goes, which would let that vault finish its start in the page's last moments.)
+    await page.addInitScript((vaultOrigin) => {
+      if (location.origin !== vaultOrigin || location.pathname !== '/vault' || sessionStorage.getItem('e2e-busy-start')) return;
+      sessionStorage.setItem('e2e-busy-start', '1');
+      const open = indexedDB.open('hana-vault');
+      open.onsuccess = () => {
+        const store = open.result.transaction('records', 'readwrite').objectStore('records');
+        const again = (): void => {
+          store.get('busy').onsuccess = again;
+        };
+        again();
+      };
+    }, VAULT_ORIGIN);
+    await page.reload();
+    // The vault took the hello (the SDK's own approval windows know its frame) and is starting; the page has no answer.
+    await expect.poll(() => vaultFrame(page).evaluate(() => sessionStorage.getItem('e2e-busy-start'))).toBe('1');
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => (window as any).e2e.ready)).toBe('pending');
+    const atReturn = await runThenReload(page, 'wagmiConnectorDisconnect');
+    // The page had no answer from the vault when it reloaded.
+    expect(atReturn.status).toBe('unlocking');
+    expect(atReturn.ms).toBeGreaterThanOrEqual(90);
+    expect(await status(page)).toBe('logged_out');
+    await expect.poll(() => vaultRecordKeys(page)).toEqual([]);
+    await expect.poll(() => pageSignOutMarks(page)).toEqual([]);
+    expect(await signOutMarks(page)).toEqual([]);
+    await expect.poll(async () => (await shares(app)).every((x) => x.revoked), { timeout: 10_000 }).toBe(true);
+    await nextConnectOpensSignIn(page);
+  });
 });
 
 test.describe('never retried (D985)', () => {

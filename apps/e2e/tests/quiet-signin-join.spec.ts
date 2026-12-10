@@ -7,7 +7,7 @@
 //
 // POST /v1/login is delayed by a fixed time (as a real derivation takes), never held on the test's own steps.
 import { type App, LOGIN_ENDPOINT, RequestLog, clickAction, closeOf, expect, newApp, okValue, openPartner, peek, test } from './fixtures.ts';
-import { card, cardWords, delay, googleStart, newSub, stages, watchCard } from './instant-signin-steps.ts';
+import { OWN_SDK_QUIET, card, cardWords, delay, googleStart, newSub, stages, watchCard } from './instant-signin-steps.ts';
 
 /** How long POST /v1/login takes here: room for a person's second click, as a real key derivation gives. */
 const DERIVE_MS = 5_000;
@@ -37,8 +37,10 @@ test.describe('a repeat click on Sign in joins the running sign-in; never retrie
     // The window closes itself at the chain step (D990); the wallet is still loading.
     await closeOf(popup);
     expect((await peek(page, 'first'))?.state).toBe('pending');
-    await expect(card(page)).toBeVisible();
     expect(await stages(page)).toContain('chain');
+    // Before the second click: nothing with the quiet card (SDK 0.7.0 or later), the one line with an older build.
+    if (OWN_SDK_QUIET) await expect(card(page)).toBeHidden();
+    else await expect(card(page)).toBeVisible();
 
     // The second click, in a real click (the page has user activation: it could open a window, and must not).
     await clickAction(page, 'second', 'login');

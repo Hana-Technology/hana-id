@@ -1,0 +1,9 @@
+### D550. Hana Home's page (H7) lists apps and addresses from the API and derives nothing
+- Date 2026-11-10 · Status: built on `feat/hana-home-h7`; **confirmed by the user 2026-11-10** · Built: `packages/web/src/auth/home-page.ts`, `home-api.ts`, `entries/home.ts` · Source: the plan's H7; `docs/hana-home-spec.md` "Wallets and export" ("Viewing needs no chain transaction and no re-auth")
+- Decision: `/home` signs the user in with Google and shows what `GET /v1/home/apps` answers: their apps first, each with whether Hana can still open the wallet, the addresses on record and the Support ID where the API gives one. It never calls `POST /v1/home/login`: the first derive belongs to export (H8). An app with no address on record says so and offers nothing more until H8.
+- The Home sign-in itself uses the shared Google client through `/login?mode=home` and `/login/callback` (the spec's "Identity" step 3). With no shared Google client in force the page says sign-in isn't available: signing in to Home through the exit client needs `/home/callback` (D491), which arrives with the per-app sign-in (H8) or email (H10).
+- Why: the spec says viewing needs no chain transaction; a derive marks an identity `opened` on chain for good (D544) and spends the daily ceiling, so it shouldn't happen just to look.
+- Seams left: the app page's `home-app-extras` element (export in H8, devices in H9), `SIGN_IN_METHODS` (email in H10), and the page's sentences for the derive's refusals (`home_no_wallet`, `home_busy`, `home_account_mismatch`, `link_pending`), already written and tested.
+- Address impact: none. No path, key rule or derivation is read or changed.
+- Note, 2026-11-10 (H10, confirmed by the user 2026-11-10): the open point is settled by D618: with no shared client in force Home signs in through the exit client and `/home/callback`.
+

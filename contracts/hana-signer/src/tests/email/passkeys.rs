@@ -11,6 +11,8 @@
 //! - `Passkey`, a test passkey that signs any claims (ES256 with the `p256` crate, RS256 with `test_rsa.rs`), for
 //!   other sessions, audiences and times.
 
+mod retire;
+
 use std::collections::HashMap;
 
 use p256::ecdsa::signature::Signer as _;
@@ -1150,8 +1152,9 @@ fn no_passkey_proof_is_accepted_while_paused() {
 }
 
 #[test]
-fn a_passkey_proof_is_refused_everywhere_but_where_a_session_opens() {
+fn a_passkey_proof_is_refused_everywhere_but_where_a_session_opens_and_as_an_account_s_own_proof() {
     const NOT_HERE: &str = "A passkey proof is not accepted here";
+    const NOT_REGISTERING: &str = "A registering proof is not accepted here";
     let key = Passkey::es(1);
     let mut c = signed_up(passkey_setup(), &key, 20);
     // Valid proofs, so that only the place refuses them.
@@ -1161,13 +1164,18 @@ fn a_passkey_proof_is_refused_everywhere_but_where_a_session_opens() {
     let member = h(&ik("s1", PASSKEY, &key.sub()));
     let token = g_session(G, 8);
     ctx(RELAYER, NOW_MS);
-    for p in [&proof, &registering] {
-        // The three link methods, as either party.
-        expect_panic(NOT_HERE, || ignore(c.link_identity("s1".into(), p.clone(), token.clone(), 0, salt.clone())));
+    for (p, is_registering) in [(&proof, false), (&registering, true)] {
+        // The three link methods. Since layout v7 (D1013) the ACCOUNT's proof of `link_identity` and the actor's of
+        // `cancel_link` and `unlink_identity` may be an ordinary passkey proof: it gets past the verifier and is
+        // refused by what comes next (these proofs carry a session's nonce and name no member). A registering proof
+        // is refused there by name. The NEW identity of a link is a token still. `tests/email/passkeys/retire.rs` has the
+        // accepting cases.
+        let past_the_verifier = |next: &'static str| if is_registering { NOT_REGISTERING } else { next };
+        expect_panic(past_the_verifier("Link nonce doesn't match"), || ignore(c.link_identity("s1".into(), p.clone(), token.clone(), 0, salt.clone())));
         expect_panic(NOT_HERE, || ignore(c.link_identity("s1".into(), token.clone(), p.clone(), 0, salt.clone())));
-        expect_panic(NOT_HERE, || ignore(c.link_identity("s1".into(), p.clone(), p.clone(), 0, salt.clone())));
-        expect_panic(NOT_HERE, || c.cancel_link("s1".into(), p.clone(), member.clone(), 0, salt.clone()));
-        expect_panic(NOT_HERE, || c.unlink_identity("s1".into(), p.clone(), member.clone(), 0, salt.clone()));
+        expect_panic(past_the_verifier(NOT_HERE), || ignore(c.link_identity("s1".into(), p.clone(), p.clone(), 0, salt.clone())));
+        expect_panic(past_the_verifier("No such member"), || c.cancel_link("s1".into(), p.clone(), member.clone(), 0, salt.clone()));
+        expect_panic(past_the_verifier("No such member"), || c.unlink_identity("s1".into(), p.clone(), member.clone(), 0, salt.clone()));
         // A login's link token, whatever the session's proof is.
         expect_panic(NOT_HERE, || {
             let sig = login_sig(8, Some(p), Some(true));
@@ -1632,13 +1640,30 @@ fn a_session_lasts_at_most_seven_days_for_a_token_and_for_a_passkey() {
 /// The v5 root struct of a v6 state whose passkey fields are empty: every field as it is, without the v6 fields.
 /// (The v5 bytes of a state the v5 code wrote are exactly this: the v6 layout is the v5 layout with fields appended,
 /// which `the_v6_layout_is_the_v5_layout_with_the_passkey_fields_appended` shows on the bytes.)
-fn v5_root(v6: &[u8]) -> Vec<u8> {
+fn v5_root(v7: &[u8]) -> Vec<u8> {
+    let v6 = v6_root(v7);
     // Two empty lists (4 + 4 bytes) and three one-byte map prefixes (5 bytes each).
-    let (v5, tail) = v6.split_at(v6.len() - 23);
-    assert_eq!(tail, [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 14, 1, 0, 0, 0, 15, 1, 0, 0, 0, 16]);
+    let (v5, tail) = v6.split_at(v6.len() - V6_TAIL.len());
+    assert_eq!(tail, V6_TAIL);
     let mut v5 = v5.to_vec();
     set_version(&mut v5, 5);
     v5
+}
+
+/// What layout v6 appended to v5 when the passkey fields are empty.
+pub(super) const V6_TAIL: [u8; 23] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 14, 1, 0, 0, 0, 15, 1, 0, 0, 0, 16];
+/// What layout v7 appends to v6 (removing a passkey): the two maps' prefixes (17, 18), the removal wait of 7 days
+/// (604 800 000 ms, a little-endian u64) and no scheduled change of it.
+pub(super) const V7_TAIL: [u8; 19] = [1, 0, 0, 0, 17, 1, 0, 0, 0, 18, 0, 132, 12, 36, 0, 0, 0, 0, 0];
+
+/// The v6 root struct of a v7 state whose removal wait was never changed: every field as it is, without the v7
+/// fields. The v6 bytes of a state the v6 code wrote are exactly this (`retire.rs` here shows it on the bytes).
+pub(super) fn v6_root(v7: &[u8]) -> Vec<u8> {
+    let (v6, tail) = v7.split_at(v7.len() - V7_TAIL.len());
+    assert_eq!(tail, V7_TAIL);
+    let mut v6 = v6.to_vec();
+    set_version(&mut v6, 6);
+    v6
 }
 
 /// Rewrites `state_version` in a root struct of any layout from v3 on (the field sits in the v1 part, before every
@@ -1708,14 +1733,14 @@ fn the_v6_layout_is_the_v5_layout_with_the_passkey_fields_appended() {
 }
 
 #[test]
-fn migrate_v5_to_v6_keeps_every_storage_byte_view_session_and_path() {
+fn migrate_v5_to_v7_keeps_every_storage_byte_view_session_and_path() {
     let before = v5_storage();
     // What the v5 state answers, read through this code on the same bytes migrated (the views below) and pinned
     // against the state before the layout change by the bytes: every entry but the root struct is identical.
     chain(ME, NOW_MS, ZERO, before.clone());
     let c = HanaSigner::migrate();
-    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":5,"to_version":6}))]);
-    assert_eq!(c.state_version, 6);
+    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":5,"to_version":7}))]);
+    assert_eq!(c.state_version, 7);
     let seen = views(&c);
     env::state_write(&c);
     drop(c);
@@ -1726,18 +1751,21 @@ fn migrate_v5_to_v6_keeps_every_storage_byte_view_session_and_path() {
             assert_eq!(after.get(k), Some(v), "entry {}", hex(k));
         }
     }
-    // The root struct: the v5 bytes with state_version 6, then two empty lists and the three maps' prefixes.
+    // The root struct: the v5 bytes with state_version 7, then the v6 fields (two empty lists and the three maps'
+    // prefixes), then the v7 fields.
     let mut expected = before[b"STATE".as_slice()].clone();
-    set_version(&mut expected, 6);
-    expected.extend([0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 14, 1, 0, 0, 0, 15, 1, 0, 0, 0, 16]);
+    set_version(&mut expected, 7);
+    expected.extend(V6_TAIL);
+    expected.extend(V7_TAIL);
     assert_eq!(after[b"STATE".as_slice()], expected);
 
-    // Every view is what the same deployment answers without the migration (a v6 state built the same way), but for
-    // nothing: state_version is 6 in both.
+    // Every view is what the same deployment answers without the migration (a v7 state built the same way), but for
+    // nothing: state_version is 7 in both.
     let mut unmigrated = v5_storage();
     let root = unmigrated.get_mut(b"STATE".as_slice()).unwrap();
-    set_version(root, 6);
-    root.extend([0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 14, 1, 0, 0, 0, 15, 1, 0, 0, 0, 16]);
+    set_version(root, 7);
+    root.extend(V6_TAIL);
+    root.extend(V7_TAIL);
     chain(ANYONE, NOW_MS, ZERO, unmigrated);
     let twin: HanaSigner = env::state_read().unwrap();
     assert_eq!(seen, views(&twin));
@@ -1775,7 +1803,7 @@ fn migrate_twice_changes_nothing_the_second_time() {
     let (_, once) = storage_of(c);
     chain(ME, NOW_MS, ZERO, once.clone());
     let c = HanaSigner::migrate();
-    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":6,"to_version":6}))]);
+    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":7,"to_version":7}))]);
     let (_, twice) = storage_of(c);
     assert_eq!(once, twice);
     // And on a v6 state in use: its passkey addresses, records and RSA lists are kept.

@@ -4,22 +4,23 @@
 // 1. `hana.walletLoading` is false in the sign-in window, true once that window has closed and the wallet is on its
 //    way, false when the sign-in ends; `walletLoadingChanged` says each change once; `walletReady()` asked meanwhile
 //    resolves with the sign-in's own addresses and opens nothing.
-// 2. The SDK's status element is in the partner page's accessibility tree as a status. With the quiet card (a page
-//    naming SDK 0.7.0: nothing is drawn in a normal sign-in) it says "Signing in…" and then "Signed in.", both, in
-//    that order, and "Signed in." is emptied a few seconds later. With an older SDK's one-line card it is silent
+// 2. The SDK's status element is in the partner page's accessibility tree as a status. With the quiet card (SDK
+//    0.7.0 or later, this stack's own once the packages are 0.7.0: nothing is drawn in a normal sign-in) it says "Signing in…" and then "Signed in.", both, in
+//    that order, and "Signed in." is emptied a few seconds later. With an older SDK's one-line card (a page naming
+//    0.6.0) it is silent
 //    whenever that card is on show (the card's frame speaks then).
 // 3. `announce: false`: no status element at all; the flag and the event work the same.
 //
 // POST /v1/login is delayed by a fixed time (as a real derivation takes), never held on the test's own steps.
 import type { Page } from '@playwright/test';
 import { type App, LOGIN_ENDPOINT, type PartnerOptions, closeOf, expect, newApp, okValue, openPartner, peek, test } from './fixtures.ts';
-import { card, cardShots, delay, googleStart, nameSdk, namedSdk, newSub, stages, watchCard } from './instant-signin-steps.ts';
+import { OLD_SDK, QUIET_PAGE, card, cardShots, delay, googleStart, nameSdk, namedSdk, newSub, stages, watchCard } from './instant-signin-steps.ts';
 
 const DERIVE_MS = 4_000;
 const APPROVED = ['Signing in…', 'Signed in.'];
 
-/** The first SDK the card is quiet for (`QUIET_SIGNIN_SDK_MIN`); the packages here are still 0.6.0, so a page names it. */
-const QUIET = '0.7.0';
+/** The quiet page: this stack's own SDK once the packages are 0.7.0; before that a page naming 0.7.0. */
+const QUIET = QUIET_PAGE;
 
 async function partner({ page, google, label }: { page: Page; google: { accounts: unknown[] }; label: string }, o: PartnerOptions = {}, sdk: string | null = null): Promise<App> {
   if (sdk !== null) await nameSdk(page, sdk);
@@ -91,7 +92,7 @@ test.describe('what the page is told while the wallet loads; never retried (D985
     expect(await okValue(page, 'readyAgain')).toEqual(wallet);
   });
 
-  test('the quiet card (SDK 0.7.0): the status says “Signing in…” and then “Signed in.”, both, with no card drawn at any moment; “Signed in.” is emptied a few seconds later', async ({ page, google }) => {
+  test('the quiet card (SDK 0.7.0 or later): the status says “Signing in…” and then “Signed in.”, both, with no card drawn at any moment; “Signed in.” is emptied a few seconds later', async ({ page, google }) => {
     test.setTimeout(90_000);
     await partner({ page, google: google as never, label: 'QQ' }, {}, QUIET);
     const status = page.locator('[data-hana-status]');
@@ -118,9 +119,9 @@ test.describe('what the page is told while the wallet loads; never retried (D985
     expect((await cardShots(page)).every((shot) => shot === 'hidden')).toBe(true);
   });
 
-  test('an older SDK’s one-line card (this stack’s own 0.6.0): a status in the page’s accessibility tree, only the approved strings, silent while Journear’s card is on show', async ({ page, google }) => {
+  test('an older SDK’s one-line card (a page naming 0.6.0): a status in the page’s accessibility tree, only the approved strings, silent while Journear’s card is on show', async ({ page, google }) => {
     test.setTimeout(90_000);
-    await partner({ page, google: google as never, label: 'QG' });
+    await partner({ page, google: google as never, label: 'QG' }, {}, OLD_SDK);
     const status = page.locator('[data-hana-status]');
     await expect(status).toHaveCount(1);
     // Hidden from the eye, not from assistive technology: found by its role.

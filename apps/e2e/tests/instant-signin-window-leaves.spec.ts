@@ -4,8 +4,11 @@
 // with its tap; quiet-signin-card.spec.ts has the card for a newer SDK. POST /v1/login is never held until something
 // happened: it is delayed by a fixed time, as a real derivation takes (about 5.6 s on sandbox-dev), or answered with an
 // error after that time.
-import { type App, LOGIN_ENDPOINT, closeOf, expect, newApp, okValue, openPartner, peek, settled, test } from './fixtures.ts';
-import { card, cardShots, control, delay, googleStart, newSub, watchCard } from './instant-signin-steps.ts';
+//
+// Every partner page here names SDK 0.6.0 (`openOldSdk`): the last SDK with the one-line card "Loading your wallet…".
+// From SDK 0.7.0 the card shows nothing in a normal sign-in (quiet-signin-card.spec.ts covers that, with the stack's own SDK).
+import { type App, LOGIN_ENDPOINT, closeOf, expect, newApp, okValue, peek, settled, test } from './fixtures.ts';
+import { card, cardShots, control, delay, googleStart, newSub, openOldSdk, watchCard } from './instant-signin-steps.ts';
 
 const DERIVE_MS = 5_000;
 
@@ -20,7 +23,7 @@ test.describe('never retried (D985)', () => {
     google.accounts = [{ sub, label: 'WL', email: `e2e-wl-${sub.slice(0, 8)}@mail-e2e.example.com`, emailVerified: true }];
     await control('/__e2e/instant-signin', { on: true });
     app = await newApp({ loginMethods: 'google,email', earlyAddresses: true });
-    await openPartner(page, app, { unconfirmed: true });
+    await openOldSdk(page, app, { unconfirmed: true });
     await watchCard(page);
   });
   test.afterEach(async () => {

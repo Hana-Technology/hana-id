@@ -12,8 +12,11 @@
 //   - windowLeftToWalletMs: `hana-early:window-left` → `hana-early:wallet-ready` (D1009, the vault's clock): the time
 //     the page waits with no window, which the quiet card covers (nothing, or its one line for an older SDK).
 // POST /v1/login is delayed by a fixed time (a real derivation's), never held until the display came.
-import { type App, LOGIN_ENDPOINT, closeOf, expect, newApp, okValue, openPartner, runAction, test, vaultFrame, waitPersisted } from './fixtures.ts';
-import { card, control, delay, earlyEvents, googleStart, newSub, writeAndConfirm } from './instant-signin-steps.ts';
+//
+// Every partner page here names SDK 0.6.0 (`openOldSdk`): the last SDK with the one-line card "Loading your wallet…".
+// From SDK 0.7.0 the card shows nothing in a normal sign-in (quiet-signin-card.spec.ts covers that, with the stack's own SDK).
+import { type App, LOGIN_ENDPOINT, closeOf, expect, newApp, okValue, runAction, test, vaultFrame, waitPersisted } from './fixtures.ts';
+import { card, control, delay, earlyEvents, googleStart, newSub, openOldSdk, writeAndConfirm } from './instant-signin-steps.ts';
 
 /** How many timed sign-ins after the records are made and confirmed. */
 const RUNS = 3;
@@ -37,7 +40,7 @@ test('instant sign-in timing, report only: from the token to the early display, 
   await control('/__e2e/instant-signin', { on: true });
   try {
     const app: App = await newApp({ loginMethods: 'google,email', earlyAddresses: true });
-    await openPartner(page, app, { unconfirmed: true });
+    await openOldSdk(page, app, { unconfirmed: true });
     // The records the product makes: a first sign-in writes them, a second confirms them; the timed runs follow.
     await writeAndConfirm(page, 'tm');
 

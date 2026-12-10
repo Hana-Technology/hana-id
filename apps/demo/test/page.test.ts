@@ -11,7 +11,7 @@ import { base58 } from '@scure/base';
 import type { HanaAddresses, HanaConfig, HanaStatus, UnconfirmedAddresses } from '@hana-id/web';
 import { loadEnv } from '@hana-id/env';
 import { demoConfigFromVars } from '../src/config.ts';
-import { type DemoClient, startDemo, statusText, untilText } from '../src/page.ts';
+import { ALMOST_READY, type DemoClient, SIGNIN_FAILED, startDemo, statusText, untilText } from '../src/page.ts';
 import { TEST_MESSAGE, utf8Hex } from '../src/requests.ts';
 import { ADDRESSES, CONFIG, NEAR_ACCOUNT } from './fixtures.ts';
 import { BLOCK_HASH, FakeNearRpc, TX_HASH, fakeNear } from './near-fakes.ts';
@@ -54,6 +54,24 @@ class FakeClient {
   readonly ethereum = { request: vi.fn(async (_a: { method: string; params?: unknown }): Promise<unknown> => `0x${'ab'.repeat(65)}`) };
   readonly near = fakeNear(() => this.addresses?.near ?? null);
   readonly prepareApproval = vi.fn(() => ({ cancel: vi.fn() }));
+  /** The running sign-in, as `hana.walletReady()` follows it. */
+  running: Promise<HanaAddresses> | null = null;
+  readonly walletReady = vi.fn((): Promise<HanaAddresses> => {
+    if (this.status === 'logged_in' && this.addresses) return Promise.resolve({ ...this.addresses });
+    if (this.running) return this.running.then((a) => ({ ...a }));
+    return Promise.reject(Object.assign(new Error('4100'), { code: 4100 }));
+  });
+  /** The sign-in window has closed and the wallet is on its way (`loginProgress: chain`, then the flag). */
+  startLoading(): void {
+    this.emit('loginProgress', { stage: 'chain' });
+    this.walletLoading = true;
+    this.emit('walletLoadingChanged', true);
+  }
+  private endLoading(): void {
+    if (!this.walletLoading) return;
+    this.walletLoading = false;
+    this.emit('walletLoadingChanged', false);
+  }
   /** How often the page read `hana.evm` (the gas-free card's only way in, D867). */
   evmReads = 0;
   readonly fakeEvm = {
@@ -97,11 +115,13 @@ class FakeClient {
     this.loginOptions.push(options);
     this.status = 'logging_in';
     this.emit('statusChanged', 'logging_in');
-    return new Promise((resolve, reject) => {
+    const running = new Promise<HanaAddresses>((resolve, reject) => {
       this.finishLogin = (r) => {
+        this.running = null;
         if (r instanceof Error) {
           this.status = 'logged_out';
           this.emit('statusChanged', 'logged_out');
+          this.endLoading();
           reject(r);
           return;
         }
@@ -112,9 +132,13 @@ class FakeClient {
         this.status = 'logged_in';
         this.emit('accountsChanged', r.addresses);
         this.emit('statusChanged', 'logged_in');
+        this.endLoading();
         resolve(r.addresses);
       };
     });
+    this.running = running;
+    running.catch(() => {});
+    return running;
   }
 }
 
@@ -194,43 +218,6 @@ describe('demo page', () => {
     expect($('progress').textContent).toBe('Creating your wallet…');
   });
 
-  it('quiet sign-in piece 4 (D1009): while hana.walletLoading the sign-in buttons show a loading mark and say busy; same words, still enabled; gone when it ends', async () => {
-    boot();
-    fake.readyWith(null);
-    await flush();
-    const buttons = ['login', 'login-email'].map((id) => $(id) as HTMLButtonElement);
-    const words = buttons.map((b) => b.textContent);
-    for (const b of buttons) {
-      expect((b.querySelectorAll('.spin').length === 1)).toBe(false);
-      expect(b.hasAttribute('aria-busy')).toBe(false);
-    }
-    click('login');
-    // In the sign-in window: logging_in, not loading yet.
-    for (const b of buttons) expect((b.querySelectorAll('.spin').length === 1)).toBe(false);
-    fake.walletLoading = true;
-    fake.emit('walletLoadingChanged', true);
-    for (const b of buttons) {
-      expect((b.querySelectorAll('.spin').length === 1)).toBe(true);
-      expect(b.getAttribute('aria-busy')).toBe('true');
-      expect(b.disabled).toBe(false);
-    }
-    expect(buttons.map((b) => b.textContent)).toEqual(words);
-    // Drawn again while loading (any other event): still one mark each, hidden from assistive technology.
-    fake.emit('walletLoadingChanged', true);
-    for (const b of buttons) {
-      expect(b.querySelectorAll('.spin')).toHaveLength(1);
-      expect(b.querySelector('.spin')!.getAttribute('aria-hidden')).toBe('true');
-    }
-    fake.walletLoading = false;
-    fake.emit('walletLoadingChanged', false);
-    for (const b of buttons) {
-      expect((b.querySelectorAll('.spin').length === 1)).toBe(false);
-      expect(b.hasAttribute('aria-busy')).toBe(false);
-    }
-    fake.finishLogin!(Object.assign(new Error('x'), { code: 'login_cancelled' }));
-    await flush();
-  });
-
   it('“Sign in with Google” and “Sign in with email” each open their own method (batch 8a)', async () => {
     boot();
     fake.readyWith(null);
@@ -257,6 +244,7 @@ describe('demo page', () => {
       evm: { chains: [{ id: 84532, rpcUrl: 'https://sepolia.base.org' }], defaultChainId: 84532 },
       stellar: { networkPassphrase: 'Test SDF Network ; September 2015' },
       unconfirmedAddresses: 'read-only',
+      announce: false,
     });
     expect($('testnet-banner').textContent).toBe('This demo uses test networks only (Stellar, EVM and NEAR), so nothing here holds real money.');
     expect(document.querySelector('.lead')!.textContent).toMatch(/^\s*Sign in with email \(we send a code to your inbox; Google sign-in works for listed testers\) to get\s+a Stellar, an EVM and a NEAR wallet/u);
@@ -574,7 +562,7 @@ describe('the design system’s patterns on the demo (D765)', () => {
     await loginFlow();
     expect($('wallet-pill').hidden).toBe(false);
     expect($('wallet-pill-address').textContent).toBe('0x8ba1…BA72');
-    expect($('wallet-pill').getAttribute('href')).toBe('#wallet');
+    expect($('wallet-pill').getAttribute('aria-label')).toBe('Signed in as 0x8ba1…BA72: show your addresses');
     expect($('status').dataset.state).toBe('logged_in');
     click('logout');
     await flush();
@@ -1418,5 +1406,371 @@ describe('the gas-free check-in card (D867)', () => {
     expect($('gas-free-error')!.hidden).toBe(true);
     await settle();
     expect($('gas-free-done')!.hidden).toBe(false);
+  });
+});
+
+// The best case for a partner app (quiet sign-in, D1009; the Tech Lead's ask of 2026-12-11): from the moment the
+// sign-in window closes (`hana.walletLoading`) the page looks and works signed in. Only the addresses list, opened by
+// a click on the header pill, says the wallet is still loading; an action that needs the wallet waits for it.
+describe('usable while the wallet loads', () => {
+  const LOGIN = { addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session' as const, timings: TIMINGS };
+  const visible = (id: string): boolean => {
+    for (let n: HTMLElement | null = $(id); n; n = n.parentElement) if (n.hidden) return false;
+    return true;
+  };
+  /** Every word on show in the page's main part (not the header's list, which is its own check). */
+  const mainWords = (): string => {
+    const words: string[] = [];
+    const walk = (n: Element): void => {
+      if ((n as HTMLElement).hidden) return;
+      for (const child of n.childNodes) {
+        if (child.nodeType === 3) words.push(child.textContent ?? '');
+        else if (child.nodeType === 1) walk(child as Element);
+      }
+    };
+    walk(document.querySelector('main')!);
+    return words.join(' ');
+  };
+
+  async function loading(): Promise<void> {
+    boot();
+    fake.readyWith(null);
+    await settle();
+    click('login');
+    fake.emit('loginProgress', { stage: 'popup_connected' });
+    fake.startLoading();
+    await settle();
+  }
+
+  it('while the person is still in the sign-in window nothing changes: the sign-in buttons, Cancel, the progress line; no pill, no sections', async () => {
+    boot();
+    fake.readyWith(null);
+    await settle();
+    click('login');
+    fake.emit('loginProgress', { stage: 'popup_connected' });
+    expect($('status').textContent).toBe('Signing in…');
+    expect(visible('login')).toBe(true);
+    expect(visible('cancel-login')).toBe(true);
+    expect($('progress').textContent).toBe('The Journear sign-in window is open.');
+    expect(visible('wallet-pill')).toBe(false);
+    expect(visible('signing')).toBe(false);
+    expect(visible('near')).toBe(false);
+  });
+
+  it('the moment the window closes the page looks signed in: the pill, "Signed in.", Sign out; no sign-in buttons, no progress line, no spinner, nothing busy or disabled, and no word about loading', async () => {
+    await loading();
+    expect(fake.status).toBe('logging_in');
+    expect($('status').textContent).toBe('Signed in.');
+    expect($('status').dataset.state).toBe('logged_in');
+    expect(visible('wallet-pill')).toBe(true);
+    expect($('wallet-pill').textContent!.trim()).toBe('Signed in');
+    expect($('wallet-pill-address').textContent).toBe('');
+    expect($('wallet-pill').getAttribute('aria-label')).toBe('Signed in: show your addresses');
+    expect($('wallet-pill').getAttribute('aria-expanded')).toBe('false');
+    for (const id of ['login', 'login-email', 'cancel-login', 'progress', 'wallet-menu']) expect(visible(id)).toBe(false);
+    expect(visible('logout')).toBe(true);
+    expect(($('logout') as HTMLButtonElement).disabled).toBe(false);
+    // Nothing that reads as waiting.
+    expect(document.querySelectorAll('.spin')).toHaveLength(0);
+    expect(document.querySelectorAll('[aria-busy]')).toHaveLength(0);
+    expect(mainWords()).not.toMatch(/loading|almost ready|signing in|creating your wallet|a few seconds/iu);
+    // What works at once.
+    expect(visible('signing')).toBe(true);
+    for (const id of ['sign-personal', 'sign-stellar', 'sign-evm-tx', 'near-write-button', 'sign-near-message', 'sign-near-tx']) {
+      expect(visible(id)).toBe(true);
+      expect(($(id) as HTMLButtonElement).disabled).toBe(false);
+    }
+    // What needs the finished session comes with it: the addresses, export, the identity token, the other devices.
+    for (const id of ['wallet', 'export', 'identity', 'revoke', 'revoke-hint']) expect(visible(id)).toBe(false);
+    // No window was opened and nothing was asked of the wallet by drawing the page.
+    expect(fake.prepareApproval).not.toHaveBeenCalled();
+    expect(fake.walletReady).not.toHaveBeenCalled();
+  });
+
+  it('one status region speaks: the SDK’s screen-reader status is off (announce: false) and the page’s own says "Signed in." once; no other region says anything about signing in', async () => {
+    await loading();
+    expect((fake.config as { announce?: boolean }).announce).toBe(false);
+    expect(document.querySelectorAll('[data-hana-status]')).toHaveLength(0);
+    const speaking = [...document.querySelectorAll<HTMLElement>('[role="status"], [role="alert"]')].filter((n) => visible(n.id) && n.textContent!.trim() !== '');
+    // The only other region with words is the guestbook's own (how many messages it holds): nothing about signing in.
+    expect(speaking.map((n) => [n.id, n.textContent])).toEqual([
+      ['status', 'Signed in.'],
+      ['near-book-status', $('near-book-status').textContent],
+    ]);
+    expect($('near-book-status').textContent).not.toMatch(/sign|loading|ready|wallet/iu);
+    // The wallet arriving changes that one region; it never says "Signing in…" after "Signed in.".
+    const said: string[] = [];
+    const seen = new MutationObserver(() => said.push($('status').textContent!));
+    seen.observe($('status'), { childList: true, characterData: true, subtree: true });
+    fake.finishLogin!(LOGIN);
+    await settle();
+    seen.disconnect();
+    expect(said.every((t) => t.startsWith('Signed in'))).toBe(true);
+  });
+
+  it('today’s rule while an action waits for the wallet (one request at a time; the Tech Lead is deciding whether to keep it): Sign out and the other action buttons are disabled until it ends', async () => {
+    await loading();
+    const others = ['logout', 'sign-stellar', 'sign-evm-tx', 'near-write-button', 'sign-near-message', 'sign-near-tx'];
+    click('sign-personal');
+    for (const id of others) expect(($(id) as HTMLButtonElement).disabled).toBe(true);
+    // The guestbook form and the addresses list stay usable.
+    expect(($('near-text') as HTMLInputElement).disabled).toBe(false);
+    click('wallet-pill');
+    expect(visible('wallet-menu')).toBe(true);
+    click('logout');
+    expect(fake.logout).not.toHaveBeenCalled();
+    fake.finishLogin!(LOGIN);
+    await settle();
+    for (const id of others) expect(($(id) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('what needs no key works at once: the guestbook is read and listed, the form takes text and counts it; read once, not again when the wallet arrives', async () => {
+    boot();
+    rpc.messages = [message(0, 'someone.testnet', 'gm early')];
+    fake.readyWith(null);
+    await settle();
+    click('login');
+    fake.startLoading();
+    await settle();
+    expect(visible('near')).toBe(true);
+    expect(visible('near-account-row')).toBe(false);
+    expect(visible('near-balance')).toBe(false);
+    expect(visible('near-book')).toBe(true);
+    expect($('near-messages').textContent).toContain('gm early');
+    const reads = () => rpc.count((c) => c.params.method_name === 'get_messages');
+    expect(reads()).toBe(1);
+    // Nothing of the account was read: there is none yet.
+    expect(rpc.count((c) => c.params.request_type === 'view_access_key')).toBe(0);
+    type('hello while loading');
+    expect($('near-count').textContent).toBe('19 / 200');
+    click('near-refresh');
+    await settle();
+    expect(reads()).toBe(2);
+    fake.finishLogin!(LOGIN);
+    await settle();
+    expect(visible('near-account-row')).toBe(true);
+    expect($('near-account').textContent).toBe(`${NEAR_ACCOUNT.slice(0, 6)}…${NEAR_ACCOUNT.slice(-6)}`);
+    expect(reads()).toBe(2);
+    expect(($('near-text') as HTMLInputElement).value).toBe('hello while loading');
+  });
+
+  it('only the addresses list says so: a click on the pill opens it with "Almost ready…"; Escape and a click elsewhere close it; with the wallet it lists the three addresses, short', async () => {
+    await loading();
+    click('wallet-pill');
+    expect(visible('wallet-menu')).toBe(true);
+    expect($('wallet-pill').getAttribute('aria-expanded')).toBe('true');
+    expect(visible('wallet-menu-loading')).toBe(true);
+    expect($('wallet-menu-loading').textContent).toBe('Almost ready…');
+    expect($('wallet-menu-loading').textContent).toBe(ALMOST_READY);
+    expect(visible('wallet-menu-list')).toBe(false);
+    expect($('wallet-menu').textContent!.trim()).toBe('Almost ready…');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(visible('wallet-menu')).toBe(false);
+    expect($('wallet-pill').getAttribute('aria-expanded')).toBe('false');
+    click('wallet-pill');
+    expect(visible('wallet-menu')).toBe(true);
+    $('status').click();
+    expect(visible('wallet-menu')).toBe(false);
+    // Open when the wallet arrives: the line goes, the addresses come.
+    click('wallet-pill');
+    fake.finishLogin!(LOGIN);
+    await settle();
+    expect(visible('wallet-menu')).toBe(true);
+    expect(visible('wallet-menu-loading')).toBe(false);
+    expect([...$('wallet-menu-list').querySelectorAll('li')].map((li) => [li.querySelector('span')!.textContent, li.querySelector('code')!.textContent])).toEqual([
+      ['Stellar test network', 'GAEQSC…SH7S'],
+      [$('evm-label').textContent!.replace('EVM · ', ''), '0x8ba1…BA72'],
+      ['NEAR test network', `${NEAR_ACCOUNT.slice(0, 6)}…${NEAR_ACCOUNT.slice(-4)}`],
+    ]);
+    expect($('wallet-pill-address').textContent).toBe('0x8ba1…BA72');
+    // A click on the pill closes it again; signing out closes and hides it.
+    click('wallet-pill');
+    expect(visible('wallet-menu')).toBe(false);
+    click('wallet-pill');
+    click('logout');
+    await settle();
+    expect(visible('wallet-pill')).toBe(false);
+    expect($('wallet-menu').hidden).toBe(true);
+  });
+
+  it('addresses sent before the key confirms them are shown only in that list, under "Almost ready…", shortened and marked', async () => {
+    await loading();
+    const early = (chain: 'stellar' | 'evm', display: string) => ({ chain, display, toString: () => display });
+    fake.unconfirmedAddresses = { attempt: 'a1', stellar: early('stellar', 'GAEQSC…SH7S'), evm: early('evm', '0x8ba1…BA72') } as unknown as UnconfirmedAddresses;
+    fake.emit('unconfirmedAddresses', {});
+    expect(visible('unconfirmed')).toBe(false);
+    expect($('wallet-menu').contains($('unconfirmed'))).toBe(true);
+    click('wallet-pill');
+    expect(visible('unconfirmed')).toBe(true);
+    expect($('unconfirmed').textContent).toBe('Stellar GAEQSC…SH7S (still loading)Ethereum-style 0x8ba1…BA72 (still loading)');
+    expect(mainWords()).not.toMatch(/loading/iu);
+  });
+
+  it('a signing button clicked while the wallet loads: Journear’s window opens in the click, the button says "Almost ready…", nothing is asked to be signed; with the wallet the request goes on and the button is itself again', async () => {
+    await loading();
+    const words = $('sign-personal').textContent;
+    click('sign-personal');
+    expect(fake.prepareApproval).toHaveBeenCalledTimes(1);
+    expect(fake.walletReady).toHaveBeenCalledTimes(1);
+    expect($('sign-personal').textContent).toBe('Almost ready…');
+    expect($('sign-personal').getAttribute('aria-busy')).toBe('true');
+    expect(fake.ethereum.request).not.toHaveBeenCalled();
+    // One request at a time, as when signed in: a second click starts nothing.
+    click('sign-stellar');
+    expect(fake.prepareApproval).toHaveBeenCalledTimes(1);
+    expect($('sign-stellar').textContent).toBe('Sign a message (Stellar)');
+    // Nowhere else: the page still says nothing about loading.
+    expect(mainWords().match(/Almost ready…/gu)).toHaveLength(1);
+    fake.finishLogin!(LOGIN);
+    await settle();
+    expect(fake.ethereum.request).toHaveBeenCalledTimes(1);
+    expect(fake.ethereum.request).toHaveBeenCalledWith({ method: 'personal_sign', params: [utf8Hex(TEST_MESSAGE), ADDRESSES.evm] });
+    expect($('sign-personal').textContent).toBe(words);
+    expect($('sign-personal').hasAttribute('aria-busy')).toBe(false);
+    expect($('results').querySelector('li')!.textContent).toContain('EVM personal_sign: signed');
+    // The window the click opened was used, not closed.
+    expect(fake.prepareApproval.mock.results[0]!.value.cancel).not.toHaveBeenCalled();
+    expect(($('sign-personal') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('signed in, a signing button works as before: synchronously in the click, no window prepared, no waiting words', async () => {
+    boot();
+    await loginFlow();
+    click('sign-stellar');
+    expect(fake.stellar.signMessage).toHaveBeenCalledTimes(1);
+    expect(fake.prepareApproval).not.toHaveBeenCalled();
+    expect(fake.walletReady).not.toHaveBeenCalled();
+    expect($('sign-stellar').textContent).toBe('Sign a message (Stellar)');
+    await settle();
+  });
+
+  it('the guestbook write clicked while the wallet loads: the window opens in the click, "Almost ready…" on the button, then the write goes on in that same window', async () => {
+    await loading();
+    type('gm before the wallet');
+    click('near-write-button');
+    expect(fake.prepareApproval).toHaveBeenCalledTimes(1);
+    expect($('near-write-button').textContent).toBe('Almost ready…');
+    expect(fake.near.signDelegateAction).not.toHaveBeenCalled();
+    expect(fake.near.activate).not.toHaveBeenCalled();
+    fake.finishLogin!(LOGIN);
+    await settle();
+    await settle();
+    expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(1);
+    // The one window the click opened: no second one for the card's own reads.
+    expect(fake.prepareApproval).toHaveBeenCalledTimes(1);
+    expect($('near-write-button').textContent).toBe('Write to the guestbook (no NEAR needed)');
+    expect($('near-done').hidden).toBe(false);
+    expect($('near-error').hidden).toBe(true);
+  });
+
+  it('a first-time account (not yet on NEAR) writing while the wallet loads: still the one window from the click, used for the activation and the write', async () => {
+    boot();
+    rpc.key = null;
+    fake.readyWith(null);
+    await settle();
+    click('login');
+    fake.startLoading();
+    await settle();
+    type('first gm');
+    click('near-write-button');
+    expect(fake.prepareApproval).toHaveBeenCalledTimes(1);
+    fake.near.activate.mockImplementationOnce(async () => {
+      rpc.key = { nonce: 1 };
+      return { created: true };
+    });
+    fake.finishLogin!(LOGIN);
+    await settle();
+    await settle();
+    expect(fake.near.activate).toHaveBeenCalledTimes(1);
+    expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(1);
+    expect(fake.prepareApproval).toHaveBeenCalledTimes(1);
+    expect(fake.prepareApproval.mock.results[0]!.value.cancel).not.toHaveBeenCalled();
+    expect($('near-done').hidden).toBe(false);
+  });
+
+  it('a NEAR message signed while the wallet loads waits the same way', async () => {
+    await loading();
+    click('sign-near-message');
+    expect($('sign-near-message').textContent).toBe('Almost ready…');
+    expect(fake.near.signMessage).not.toHaveBeenCalled();
+    fake.finishLogin!(LOGIN);
+    await settle();
+    expect(fake.near.signMessage).toHaveBeenCalledTimes(1);
+    expect($('near-results').textContent).toContain('NEAR message (NEP-413): signed');
+    expect($('sign-near-message').textContent).toBe('Sign a message (NEP-413)');
+  });
+
+  it('the sign-in fails while the page looked signed in: the signed-out look again, with the card’s own words, once; a waiting action ends quietly and its window is closed', async () => {
+    await loading();
+    click('sign-personal');
+    const held = fake.prepareApproval.mock.results[0]!.value;
+    fake.finishLogin!(hanaError('api_unavailable'));
+    await settle();
+    expect($('error').hidden).toBe(false);
+    expect($('error-text').textContent).toBe('Sign-in didn’t finish.');
+    expect($('error-text').textContent).toBe(SIGNIN_FAILED);
+    expect($('status').textContent).toBe('Signed out.');
+    expect($('status').dataset.state).toBe('logged_out');
+    for (const id of ['login', 'login-email']) {
+      expect(visible(id)).toBe(true);
+      expect(($(id) as HTMLButtonElement).disabled).toBe(false);
+    }
+    for (const id of ['wallet-pill', 'wallet-menu', 'logout', 'signing', 'near', 'wallet']) expect(visible(id)).toBe(false);
+    // The waiting action: its window closed, its button itself again, nothing signed, no "not signed" entry, no second message.
+    expect(held.cancel).toHaveBeenCalledTimes(1);
+    expect($('sign-personal').textContent).toBe('Sign a message (EVM personal_sign)');
+    expect(fake.ethereum.request).not.toHaveBeenCalled();
+    expect($('results').children).toHaveLength(0);
+    expect($('near-messages').children).toHaveLength(0);
+    // The real reason is kept for the report.
+    click('copy-diagnostics');
+    expect($('diagnostics').textContent).toContain('api_unavailable');
+    // Signing in again works.
+    click('login');
+    expect(fake.loginOptions).toHaveLength(2);
+    expect($('error').hidden).toBe(true);
+  });
+
+  it('a sign-in that fails while its window is still open keeps its own message (the page never looked signed in)', async () => {
+    boot();
+    fake.readyWith(null);
+    await settle();
+    click('login');
+    fake.finishLogin!(hanaError('api_unavailable'));
+    await settle();
+    expect($('error-text').textContent).not.toBe(SIGNIN_FAILED);
+    expect($('error-text').textContent!.length).toBeGreaterThan(0);
+  });
+
+  it('Sign out works while the wallet loads: the sign-in ends, the signed-out look, and no failure words for the page’s own act', async () => {
+    await loading();
+    fake.logout.mockImplementationOnce(async () => {
+      fake.finishLogin!(hanaError('login_cancelled'));
+    });
+    click('logout');
+    await settle();
+    expect(fake.logout).toHaveBeenCalledTimes(1);
+    expect($('status').textContent).toBe('Signed out.');
+    expect($('error-text').textContent).not.toBe(SIGNIN_FAILED);
+    expect(visible('wallet-pill')).toBe(false);
+    expect(visible('login')).toBe(true);
+  });
+
+  it('the wallet arrives with nothing clicked: the same page, now with the addresses, export and the identity token; nothing flashed "loading" on the way', async () => {
+    await loading();
+    fake.finishLogin!(LOGIN);
+    await settle();
+    expect($('status').textContent).toContain('Signed in');
+    for (const id of ['wallet', 'export', 'identity', 'revoke', 'signing', 'near', 'wallet-pill']) expect(visible(id)).toBe(true);
+    expect($('wallet-pill-address').textContent).toBe('0x8ba1…BA72');
+    expect(fake.walletReady).not.toHaveBeenCalled();
+  });
+
+  it('statusText: "Signed in." while the wallet loads, "Signing in…" while the sign-in window is open', () => {
+    const base = { expiresAtMs: null, persistence: null, warning: null };
+    expect(statusText({ ...base, status: 'logging_in', walletLoading: true }, 0)).toBe('Signed in.');
+    expect(statusText({ ...base, status: 'logging_in', walletLoading: false }, 0)).toBe('Signing in…');
+    expect(statusText({ ...base, status: 'logging_in' }, 0)).toBe('Signing in…');
+    expect(statusText({ ...base, status: 'logged_out', walletLoading: true }, 0)).toBe('Signed out.');
   });
 });

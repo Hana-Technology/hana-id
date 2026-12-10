@@ -17,40 +17,13 @@ in the same upgrade (D999).)*
 the contract accepts a passkey proof where a session is opened, records the passkey, holds the address list, and
 moves to layout v6 with the 7-day cap. **Not built, and waiting for the Tech Lead:** links with a passkey party, the
 sign-up backup and removing a passkey ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)).)*
-Last verified against code:
-2026-12-10 (branch `feat/session-7d-api`, not merged, not deployed: the longer session's follow-ups in the API are built behind a switch, D1008; one row of the pieces table);
-2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the shorter "move your money" line S2 chosen, it replaces wording A, D1005);
-2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: shorter options for every user-visible line of the removal design, none chosen, D1005);
-2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the last four points decided, nothing in the removal design left open, D1005);
-2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the revised design's review: "in force" is final only once recorded, the issuer sends the notices for a `retire-root` token, D1005);
-2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the removal design after its security review: six changes to the text, three more decisions, D1005);
-2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the removal design's ten questions decided, all as recommended, D1005);
-2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: D1005: the removal's state stays out of v6; the design of the removal piece added, with its bytes and worked vectors, under "Removing a lost or copied passkey"; the auto-approve consent cap and the staff stop's reason decided);
-2026-12-09 (branch `feat/passkey-contract-p3`, after the re-check of PR 292, not merged, not deployed: an address refusal is settled by a second look at the contract's list; `set_passkey_origins` takes `expected`);
-2026-12-09 (branch `feat/passkey-contract-p3`, after the security review of PR 292, not merged, not deployed: the six questions with the builder's and the reviewer's view; a direct caller pays for the session's bytes; the stop list is 33 texts; the staff command for the address list; "Removing a lost or copied passkey" notes that open sessions of a removed passkey can last up to 7 days for a direct caller);
-2026-12-09 (branch `feat/passkey-contract-p3`, merged with `next` @ `188bd677`, not merged, not deployed: "Notes
-from the build of piece 3" with the checklist's thirteen points answered and what is left; the measured gas, storage
-and size of whole calls; "To confirm" 3, 26 and 29 answered, 22 still open; the automatic stop is on in the API's
-code, D1003);
-2026-12-09 (branch `feat/passkey-p5-next`, from `feat/passkey-contract-p2` @ `d1959b00`, not merged, not deployed:
-the second part of piece 5, the two things left of it that need nothing from piece 3. "To confirm" 27 is done: the
-TypeScript verifier counts the text limit in UTF-8 bytes, so the third difference under "Notes from the build of piece
-2" is gone. The staff commands that see, write and clear a stop are built ("Before the switch goes on" line 4, with
-one open question). "Piece 5 is built in parts" says what is left and what each item waits for);
-2026-12-09 (the same branch after the security review of PR 287: a fourth difference between the two verifiers in
-"Notes from the build of piece 2", "What piece 3 must do that the module cannot", "To confirm" 27 to 30 recorded as
-recommended by both, the longer differential run in `pnpm verify --full`);
-2026-12-09 (branch `feat/passkey-contract-p2`, from `next` @ `e8e075f7`, not merged, not deployed: piece 2; "To
-confirm" 1 and 2 answered from the sandbox, 3 and 26 in part, 27 to 30 opened; the measured gas of a verification);
-2026-12-08 (branch `docs/instant-signin-b-design`, from `next` @ `bd5c7796`, docs only, not merged: a dated note under
-"One thing may join state v5": instant sign-in's direction B is chosen (D982), and whether the fingerprint joins this
-change's v5 or goes in an upgrade of its own first is that spec's decision 10; checked that no passkey contract code
-exists yet); 2026-12-07 (branch `fix/session-expiry-margins`, merged with `next` @ `08b211ac`, not merged, not deployed: "Before the switch goes on", the relay deadline against a proof's time, and line 7, late relay outcomes recorded before mainnet (D972 T8); piece 5's first part is merged, PR 213). The corrections from that
-review are marked "(review of piece 4)" where they stand: the proof's byte form, the grammar of the browser's
-statement, the RSA rules, and what is still to be defined before piece 3. Designs `docs/decisions.md` D964 (passkey
-sign-in, shown to users as part of "Journear Passport"). The code was read on `origin/next` @ `437a6ecf`; the branch
-is merged with `next` @ `28c47789`, which changed no contract, API or page source. An earlier feasibility study
-(2026-12-03, kept outside the repository) compared the options; this spec designs the one D964 chose.
+
+Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
+
+Designs `docs/decisions.md` D964 (passkey sign-in, shown to users as part of "Journear Passport"). The code was read on
+`origin/next` @ `437a6ecf`; the branch is merged with `next` @ `28c47789`, which changed no contract, API or page
+source. An earlier feasibility study (2026-12-03, kept outside the repository) compared the options; this spec designs
+the one D964 chose.
 
 **Its 14 decisions are answered.** On 2026-12-04 the Tech Lead accepted the recommendation on every one ("agree to
 all", D966). The spec as a whole is still a draft: it is not approved, and its "To confirm" items are still open.
@@ -1564,6 +1537,42 @@ own review (D1005). The section above says what a removal is and why; it stands.
 to build: the bytes first, then the contract, then everything around it. Where the two differ, this one is the
 later text and says so. The points that were open are collected at the end with the Tech Lead's decision on each.
 
+**Built so far (2026-12-10, D1013; branch `feat/passkey-removal-contract`, not merged, not deployed): the contract
+part, sections 1 to 3, as layout v7.** Not built: sections 4 to 9 (the API, the notices, the pages, the wording, the
+staff side). The eleven wording options were chosen on 2026-12-10 (D1017, section 6) and are not built. The code follows this text; where the build
+had to settle a detail the text leaves to the builder, or found something, it is listed here and in D1013:
+
+- **How a passkey wallet gets its backup: option A, decided by the Tech Lead on 2026-12-10.** "Which layout" below
+  says the removal depends on the links piece. The Tech Lead chose the smallest links change, in the same v7, as
+  its own commit, with no new byte form: `link_identity` takes an ordinary passkey proof as `account_jwt` (the
+  existing `link_account` preimage, the nonce being the proof's 32 bytes, `aud` `passkey:<scope_id>`, a registering
+  proof refused); `cancel_link` and `unlink_identity` take an ordinary passkey proof as `jwt` with the existing
+  `link_change` preimage; the NEW identity stays a token (an email or Google backup). **Left to the links piece:** a
+  passkey as the NEW identity and the sign-up backup (`signup_link`). This answers the link half of [To
+  confirm](#to-confirm) 22 for the account's side only. Vectors for these are in the removal vector file
+  (`packages/core/test/vectors/passkey-removal-v1.json`, `links`).
+- **The unlink cutoff's boundary, decided by the Tech Lead on 2026-12-10 (D1013):** the unlink cutoff also refuses
+  a session opened in the very millisecond (the block) of the unlink; this text says "opened before" ("below") for
+  it, and here the decision is the later word. The removal's own cutoff stays strictly "before", as written.
+- `Sign-in method is not in this account` can't be reached in the two new methods (the root is looked up from the
+  actor); the check stays as a guard.
+- A waiting removal can be voided by a `cancel_link` made just after an unpause, while members that have not signed
+  in since their wait are waiting again; it fails safe. **Left as built: decided by the Tech Lead on 2026-12-10
+  (D1013).**
+- **Under a removal in force, backups active at that moment are active for good (decided by the Tech Lead on
+  2026-12-10, D1013 "Found after the review").** This text has "in force" recorded by a call of an active member,
+  which that call marks active. That was not enough: once that member left, a backup that never signed in could be
+  the only one, and an unpause sent it back to waiting with the passkey removed. Now the call that records the
+  removal, and a member's leaving under a removal in force, mark every member active at that moment. Cost,
+  accepted: such a backup does not wait again after an unpause.
+- The removal wait after the upgrade is 7 days everywhere; sandbox-dev's 10 minutes is an owner call after the
+  upgrade (`operations.md` "Upgrading the signer to v7").
+- The relayer's keys can't call the two new methods until the API piece adds them to a pool.
+- **For the API piece (from the security review of PR 322; not built):** check that the API handles `get_session`
+  answering `null` while `session_key_in_use` answers `true`. Since v7 that is what a session refused by a cutoff
+  looks like (a removal in force, or an unlink): the views read it as absent, but its key is still taken until the
+  session ends, so the device must make a new session key to sign in again, not reuse the old one.
+
 **Words.** *Root*: the wallet's first sign-in, here always a passkey; its `(provider, sub)` is in the wallet's path
 for good. *Backup*: a member of the root's account (an email or Google sign-in) that is active, meaning past its own
 wait. *Removal*: the root stops being a way in. *Actor*: whoever's proof a call carries.
@@ -1667,7 +1676,7 @@ account, session, record or path, and is refused on a state that is not the layo
 | Name | Shape | Holds |
 |---|---|---|
 | `retired` | `LookupMap<IdentityKey, Retirement>`, keyed by `root_ik` | `Retirement { requested_by: IdentityKey, requested_at_ms: u64, effective_at_ms: u64, in_force_at_ms: u64 }`. One per root at most. `in_force_at_ms` is 0 until a successful call records the moment the removal took force ("In force", below); it is a fixed-size field, so recording it adds no bytes. Deleted by a cancel or a voiding; once `in_force_at_ms` is set it is never deleted |
-| `wallet_sessions_from` | `LookupMap<IdentityKey, u64>`, keyed by `root_ik` | **Only for question 4** (review, point 3): the block time of the latest `unlink_identity` of an active member of that account, written by that call itself. Sessions on that wallet's path opened before it are refused. A removal does not use this map: its cutoff is read from its `Retirement` |
+| `wallet_sessions_from` | `LookupMap<IdentityKey, u64>`, keyed by `root_ik` | **Only for question 4** (review, point 3): the block time of the latest `unlink_identity` of an active member of that account, written by that call itself. Sessions on that wallet's path opened before it are refused (and, by the decision of 2026-12-10, D1013, those opened in its very millisecond). A removal does not use this map: its cutoff is read from its `Retirement` |
 | `retire_delay_ms` | `u64` in the configuration, with a waiting value | 7 days in production (D966). Owner-set under the governance delay, never below `change_delay_ms` and never above 30 days (`Retire delay must be between the link wait and 30 days`). **The rule is kept from both sides** (review, point 6): the setter of `change_delay_ms` refuses a value above `retire_delay_ms` (`The link wait can't be longer than the removal wait`), each compared with the other's value in force and its waiting value, so the owner raises the removal wait first. On sandbox-dev it is 10 minutes, which is that env's link wait and so not below it. A change applies to removals asked after it is in force; a waiting removal keeps the time it was given |
 
 No stored `Account`, `Member`, `Session` or passkey record changes shape.
@@ -1949,30 +1958,50 @@ chosen first and then replaced the same day, under the rule that user-facing tex
 **The line is shown on every removal screen** and not behind a "why are you removing it?" question (a user in a
 hurry should not have to pick the right answer to be told). The same line, with "sign-in" for "passkey", goes on the
 screen that removes a backup (question 4): "Removing this sign-in does not make this wallet safe. If someone else
-may have used it, move your money to a new wallet now." (That backup line is not yet shortened: its own S2 is in
-the table below, unchosen.) The mail and the Home screen repeat the line.
+may have used it, move your money to a new wallet now." (That backup line's own S2 was chosen on 2026-12-10, D1017, in
+the table below.) The mail and the Home screen repeat the line.
 
 **Shorter options for every line a user sees (the Tech Lead's rule of 2026-12-10: user-facing text is as short as
 possible, because users skip long text).** Shortest first in each row. **One is chosen: S2 of the first row, on 2026-12-10, which is now the decided
-"move your money" text. The other eleven rows are unchosen** until this piece is built; until then the text in
-their first column stands. No option drops a safety fact: each keeps what the line must tell (in the last column).
+"move your money" text. The other eleven rows were chosen by the Tech Lead on 2026-12-10 ("go all recommended", D1017): the text
+marked chosen in each row.** They are built with the removal's pages. No option drops a safety fact: each keeps what the line must tell (in the last column).
 
-| The line today | Shorter options, shortest first (not yet chosen) | Must still tell |
+| The line today | Shorter options, shortest first (the one marked chosen: the Tech Lead, 2026-12-10, D1017) | Must still tell |
 |---|---|---|
 | Wording A, replaced: "Removing this passkey does not make this wallet safe. If someone else may have it, move your money to a new wallet now." (22 words) | S1: "Someone else may have this passkey? Move your money to a new wallet. Removing it won't make this one safe." (20 words, the action first) · **S2, chosen by the Tech Lead 2026-12-10, the decided text:** "Removing this passkey won't make this wallet safe. If someone else may have it, move your money to a new wallet." (21 words) | Removing is not enough; the act is to move the money; it applies when someone else may have the passkey |
-| For a backup: "Removing this sign-in does not make this wallet safe. If someone else may have used it, move your money to a new wallet now." | S1: "Someone else used this sign-in? Move your money to a new wallet. Removing it won't make this one safe." · S2: "Removing this sign-in won't make this wallet safe. If someone else may have used it, move your money to a new wallet." | The same three facts |
-| Title: "Remove this passkey from your wallet" | "Remove this passkey" | Which sign-in is removed |
-| "This takes 7 days. You can stop it any time before then." | "Takes 7 days. You can stop it until then." | The wait; that it can be stopped |
-| Button: "Keep this passkey" | (already three words; keep) | That the removal is stopped |
-| Button: "Remove the sign-in that asked" | "Remove that sign-in" (beside the line that names which sign-in asked) | Which sign-in goes |
-| Waiting, shown before the wallet opens: "This passkey will stop working on 17 December" | "This passkey stops working on 17 December" · with the cause, where there is room: "Another sign-in asked to remove this passkey. It stops working on 17 December." | The date; on the passkey holder's screen, that someone asked for it |
-| In force but not yet recorded: "This passkey has stopped working here" | "This passkey no longer works here" | Not "for good" (section 2: final only once recorded) |
-| Removed, recorded: "This passkey was removed from this wallet on 17 December" | "Passkey removed on 17 December" | That it is final; the date |
-| After the removal, a session opened before it: "Sign in again" with the reason | "Sign in again" (the reason, "a sign-in was removed", one line under it) | That nothing is lost; what to do |
-| Notice mail, first line: "Someone asked to remove a passkey from your wallet. It stops working on 17 December unless you stop it." | "A passkey is being removed from your wallet on 17 December. Not you? Stop it:" then the button | That it was asked; the date; that it can be stopped and where |
-| Code mail for a removal, first line: "This code removes a passkey from your wallet." | "This code removes a passkey from your wallet. Not you? Don't use it." | What the code does (never an ordinary sign-in line) |
+| For a backup: "Removing this sign-in does not make this wallet safe. If someone else may have used it, move your money to a new wallet now." | S1: "Someone else used this sign-in? Move your money to a new wallet. Removing it won't make this one safe." · **S2, chosen 2026-12-10:** "Removing this sign-in won't make this wallet safe. If someone else may have used it, move your money to a new wallet." | The same three facts |
+| Title: "Remove this passkey from your wallet" | **Chosen 2026-12-10:** "Remove this passkey" | Which sign-in is removed |
+| "This takes 7 days. You can stop it any time before then." | **Chosen 2026-12-10:** "Takes 7 days. You can stop it until then." | The wait; that it can be stopped |
+| Button: "Keep this passkey" | **Chosen 2026-12-10:** "Keep this passkey" (already three words) | That the removal is stopped |
+| Button: "Remove the sign-in that asked" | **Chosen 2026-12-10:** "Remove that sign-in" (beside the line that names which sign-in asked) | Which sign-in goes |
+| Waiting, shown before the wallet opens: "This passkey will stop working on 17 December" | "This passkey stops working on 17 December" · **chosen 2026-12-10, the passkey holder's waiting notice:** "Another sign-in asked to remove this passkey. It stops working on 17 December." | The date; on the passkey holder's screen, that someone asked for it |
+| In force but not yet recorded: "This passkey has stopped working here" | **Chosen 2026-12-10:** "This passkey no longer works here" | Not "for good" (section 2: final only once recorded) |
+| Removed, recorded: "This passkey was removed from this wallet on 17 December" | **Chosen 2026-12-10:** "Passkey removed on 17 December" | That it is final; the date |
+| After the removal, a session opened before it: "Sign in again" with the reason | **Chosen 2026-12-10:** "Sign in again", with one line under it: "A sign-in was removed." | That nothing is lost; what to do |
+| Notice mail, first line: "Someone asked to remove a passkey from your wallet. It stops working on 17 December unless you stop it." | **Chosen 2026-12-10:** "A passkey is being removed from your wallet on 17 December. Not you? Stop it:" then the button | That it was asked; the date; that it can be stopped and where |
+| Code mail for a removal, first line: "This code removes a passkey from your wallet." | **Chosen 2026-12-10:** "This code removes a passkey from your wallet. Not you? Don't use it." | What the code does (never an ordinary sign-in line) |
 
-The Tech Lead picks from screenshots, as for every screen; a line not picked stays as in the first column.
+The screens are still shown to the Tech Lead before any merge of the build, as for every screen.
+
+**The wait and the dates follow the contract (D1017).** Dates above are examples, and "7 days" is the contract's
+wait, never a fixed text: the number comes from the env's `retire_delay_ms`, written in the largest whole unit ("7
+days", "1 day", "2 hours", "10 minutes" on sandbox-dev's 10-minute wait). Where the wait is under a day, every date
+line also gives the time ("on 17 December, 14:05"), as the day alone would not tell the user when. These variants go
+to the Tech Lead with the screens.
+
+**Passport Home's ways-to-sign-in list: six more lines, chosen 2026-12-10 (D1017), built with the removal's pages,
+not in PR 322.** They fill the places where, from layout v7, an existing sentence would be untrue in a wallet made
+with a passkey and the row today shows no line (`docs/architecture.md` "Ways to sign in against a layout v7
+contract").
+
+| Where | Chosen 2026-12-10 |
+|---|---|
+| A passkey's own row | "This wallet was made with this passkey." |
+| A removal waiting | "This passkey stops working on 17 December." |
+| A passkey removed | "Passkey removed on 17 December" |
+| The last sign-in left | "A wallet must keep one sign-in." |
+| Another sign-in's row after the passkey is removed | "Only your oldest sign-in, or this sign-in itself, can remove it." |
+| A waiting Google account viewing its own row in a wallet made with a passkey | "Only the passkey this wallet was made with can cancel this." then the existing warning "If you didn't set this up, don't add money to that wallet." (PR 322 already shows the warning alone) |
 
 #### 7. Staff's part
 
@@ -2095,8 +2124,8 @@ therefore the decision. Where the text above says "question N", read "decided, b
 
 **What still waits, and for whom.** Nothing in this design is open. Before any of it is switched on for users the
 Tech Lead approves every user-facing sentence from screenshots, as for every screen ([To confirm](#to-confirm));
-the line for removing a backup ("Removing this sign-in does not make this wallet safe…") is seen then, with the
-other ten unchosen shorter options (section 6, "Shorter options"), which wait until this piece is built. The "move
+the line for removing a backup and the other ten shorter lines were chosen on 2026-12-10 (D1017; section 6,
+"Shorter options") and are seen then on the screens, as are Passport Home's six. The "move
 your money" line is decided (S2). Before mainnet: row 4.30.
 
 ### A second passkey later

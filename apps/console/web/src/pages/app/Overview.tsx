@@ -3,7 +3,7 @@
 // the app's settings with links to their sections.
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { duration } from '../../lib.tsx';
+import { sessionSpan } from '../../lib.tsx';
 import { Badge, Callout, Panel, Snippet, Stats } from '../../ui.tsx';
 import { keyWords, suspension, useApp } from '../Apps.tsx';
 import { PendingChanges, isWaiting } from './Changes.tsx';
@@ -163,9 +163,9 @@ export function Overview() {
             <dt>Stay signed in across reloads</dt>
             <dd>{s.persistence === 'session' ? 'Yes' : 'No: log in on every page load'}</dd>
             <dt>Session length</dt>
-            <dd>{duration(s.sessionTtlMs)}</dd>
+            <dd>{sessionSpan(s.sessionTtlMs)}</dd>
             <dt>Idle timeout</dt>
-            <dd>{duration(s.idleTtlMs)}</dd>
+            <dd>{sessionSpan(s.idleTtlMs)}</dd>
             <dt>Google client</dt>
             <dd>{s.googleWebClientId ? <span className="mono small">{s.googleWebClientId}</span> : 'Journear’s shared client'}</dd>
           </dl>

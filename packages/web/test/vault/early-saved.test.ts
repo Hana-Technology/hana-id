@@ -9,9 +9,12 @@ import { type EarlyLine, type FollowNotice, type WalletAddresses, shortWalletAdd
 import type { EarlyApi } from '../../src/vault/api.ts';
 import { type EarlyCardPort, EarlyDisplay, type EarlyPagePort, type EarlyStage, type EarlyWindow } from '../../src/vault/early-addresses.ts';
 import {
+  EARLY_COPY_WHEN_AGREE,
   EARLY_MARKS,
+  EARLY_REPORT_WAIT_MS,
   EARLY_SAVED_READ_MS,
   type EarlyAddress,
+  type EarlyCopyControl,
   type EarlyObserver,
   type EarlyOutcome,
   EarlyPage,
@@ -19,6 +22,7 @@ import {
   type EarlySavedCopy,
   type EarlySentControl,
   type EarlyStartInput,
+  earlyStop,
   sendableAddresses,
   startEarlySignin,
   windowAddresses,
@@ -90,6 +94,10 @@ async function world(
     failing?: string;
     recorded?: Partial<Record<Chain, string>>;
     send?: boolean;
+    /** This route never answers. */
+    hang?: 'discarded';
+    /** D997: the display reports these chains' copy control as drawn, as soon as it is told they agree (true: all told). */
+    offer?: readonly Chain[] | true;
     throws?: boolean;
     timers?: Timers;
     page?: EarlyPage;
@@ -117,7 +125,7 @@ async function world(
     },
     earlyConfirm: async (body) => note('confirm', body, { confirmed: Object.keys(body.addresses) }),
     earlyWithdraw: async (body) => note('withdraw', body, { reported: true }),
-    earlyDiscarded: async (body) => note('discarded', body, { reported: true }),
+    earlyDiscarded: async (body) => (o.hang === 'discarded' ? new Promise<never>(() => undefined) : note('discarded', body, { reported: true })),
     earlyUnverified: async (body) => note('unverified', body, { reported: true }),
   };
   const log: string[] = [];
@@ -146,7 +154,16 @@ async function world(
       log.push(`savedEnd:${how}`);
       if (o.throws) throw new Error('a broken display');
     },
+    // D997. Not in `log` (the step 2 tests above read it whole): `agreed` and `copyControl` below.
+    onAgreed(addresses, control) {
+      agreed.push(addresses);
+      copyControl = control;
+      if (o.offer) control.offeredForCopy(o.offer === true ? addresses.map((a) => a.chain) : o.offer);
+      if (o.throws) throw new Error('a broken display');
+    },
   };
+  const agreed: (readonly EarlyAddress[])[] = [];
+  let copyControl: EarlyCopyControl | null = null;
   const marks: string[] = [];
   const page = o.page ?? new EarlyPage();
   const ctl = new AbortController();
@@ -192,12 +209,14 @@ async function world(
     }
   };
   const e = startEarlySignin(input, { api, page, observer, defer: (fn) => void setTimeout(fn, 0), mark: (n) => void marks.push(n), track: (x) => void works.push(x), ...(o.timers ? { timers: o.timers } : {}) })!;
-  return { e, log, results, outcomes, saved, calls, marks, page, path, idle, reads: () => reads, drops: () => drops };
+  return { e, log, results, outcomes, saved, calls, marks, page, path, idle, reads: () => reads, drops: () => drops, agreed, copyControl: () => copyControl };
 }
 
 const derived = (a: Record<Chain, string>) => a as unknown as WalletAddresses;
 const chain = (o: { path?: string; linked?: boolean; sameIdentity?: boolean; fresh?: boolean } = {}) => ({ path: o.path ?? PATH, linked: o.linked ?? false, sameIdentity: o.sameIdentity ?? true, ...(o.fresh !== undefined ? { fresh: o.fresh } : {}) });
 const reports = (t: { calls: Call[] }) => t.calls.filter((c) => c.route !== 'lookup').map((c) => c.route);
+/** The "early addresses discarded" reports made: each one's chains and reason. */
+const discards = (t: { calls: Call[] }) => t.calls.filter((c) => c.route === 'discarded').map((c) => [c.body.chains, c.body.reason]);
 
 describe('the saved copy under the one rule', { retry: 0 }, () => {
   it('nothing before the chain step, however early the read answered; then its lines, with a mark for the read and one for the release', async () => {
@@ -525,7 +544,7 @@ const found = (a: Record<Chain, string>, o: { page?: boolean; each?: Partial<Rec
 const fresh: EarlyResult = Object.freeze({ kind: 'new' as const, attempt: ATTEMPT, page: true });
 const confirmed: EarlyOutcome = { kind: 'confirmed', attempt: ATTEMPT, chains: CHAINS, pageEnd: 'confirmed' };
 const voided = (pageEnd: 'discard' | null = null): EarlyOutcome => ({ kind: 'void', attempt: ATTEMPT, pageEnd });
-const refusing: EarlyOutcome = { kind: 'mismatch', attempt: ATTEMPT, chains: ['evm'], refuse: true, reported: Promise.resolve(), pageEnd: 'discard' };
+const refusing: EarlyOutcome = { kind: 'mismatch', attempt: ATTEMPT, chains: ['evm'], refuse: true, copyOffered: false, reported: Promise.resolve(), pageEnd: 'discard' };
 const tick = async (n = 6): Promise<void> => {
   for (let i = 0; i < n; i++) await Promise.resolve();
 };
@@ -546,13 +565,14 @@ function rig(o: { noWindow?: boolean; noCard?: boolean; landed?: Promise<boolean
       return { landed: o.landed ?? Promise.resolve(true), refill: async () => true };
     },
   };
-  const cards: ({ lines: readonly EarlyLine[]; ready: boolean } | null)[] = [];
+  const cards: ({ lines: readonly EarlyLine[]; ready: boolean; copy?: Readonly<Partial<Record<Chain, string>>> } | null)[] = [];
   const card: EarlyCardPort = {
     lines: (u) => {
       cards.push(u);
-      log.push(u ? `card:${u.ready ? 'ready' : 'loading'}:${u.lines.map((l) => l.chain).join(',')}` : 'card:none');
+      log.push(u ? `card:${u.ready ? 'ready' : 'loading'}:${u.lines.map((l) => l.chain).join(',')}${u.copy ? `:copy:${Object.keys(u.copy).join(',')}` : ''}` : 'card:none');
     },
   };
+  const copyControl: EarlyCopyControl = { offeredForCopy: (chains) => void log.push(`control:offeredForCopy:${chains.join(',')}`) };
   const control: EarlySentControl = { sentToPage: (chains) => void log.push(`control:sentToPage:${chains.join(',')}`), shownInWindow: () => void log.push('control:shownInWindow') };
   const stages: EarlyStage[] = [];
   const timers = handTimers();
@@ -569,6 +589,7 @@ function rig(o: { noWindow?: boolean; noCard?: boolean; landed?: Promise<boolean
     savedEnd: (how: 'key' | 'gone') => observer.onSavedEnd!(how),
     result: (r: EarlyResult) => observer.onResult!(r, control),
     outcome: (x: EarlyOutcome) => observer.onOutcome!(x),
+    agreed: (a: readonly EarlyAddress[]) => observer.onAgreed!(a, copyControl),
   };
 }
 
@@ -813,5 +834,574 @@ describe('the display: the key replaces the saved lines', { retry: 0 }, () => {
     r.display.cardDrawn();
     r.display.cardDrawn();
     expect(r.log.filter((l) => l.startsWith('control:'))).toEqual(['control:shownInWindow']);
+  });
+});
+
+
+// ---- D997: full and copyable only where both sources agree ----
+
+const agreedChains = (t: { agreed: (readonly EarlyAddress[])[] }) => t.agreed.map((a) => a.map((x) => x.chain).join(','));
+/** The three whole addresses of a wallet, by chain (what the card's port may carry for copying). */
+const whole = (a: Record<Chain, string>): Record<Chain, string> => ({ stellar: a.stellar, evm: a.evm, near: a.near });
+
+describe('D997, the agree rule: this browser’s saved copy AND the on-chain check, exactly, per chain', { retry: 0 }, () => {
+  it('the switch in the code is on', () => {
+    expect(EARLY_COPY_WHEN_AGREE).toBe(true);
+  });
+
+  it('both agree on confirmed records: told once, after the result, with a mark; the objects name no address in text or JSON', async () => {
+    const t = await world();
+    t.e.atChain(chain());
+    await t.idle();
+    expect(t.log).toEqual(['saved:stellar,evm,near', 'result:found']);
+    expect(agreedChains(t)).toEqual(['stellar,evm,near']);
+    expect(t.marks).toEqual([EARLY_MARKS.start, EARLY_MARKS.savedRead, EARLY_MARKS.savedLines, EARLY_MARKS.lookedUp, EARLY_MARKS.checked, EARLY_MARKS.released, EARLY_MARKS.agreed]);
+    const told = t.agreed[0] as readonly EarlyAddress[];
+    expect(told.map((a) => a.unverifiedAddress)).toEqual(CHAINS.map((c) => ADDR[c]));
+    for (const a of Object.values(whole(ADDR))) expect(`${JSON.stringify(told)}${told.map(String).join('')}`).not.toContain(a);
+    expect(Object.isFrozen(told)).toBe(true);
+  });
+
+  it.each([
+    ['no saved copy in this browser', { copy: null }],
+    ['no source of saved copies (an app that keeps nothing on the device)', { noSource: true }],
+    ['a read of the copy that fails', { failing: 'blocked' }],
+    ['a copy written for another path', { copy: copyOf(ADDR, { path: pathOf(ROOT) }) }],
+    ['a wallet the sign-in read as never opened', { fresh: true }],
+    ['records written but not confirmed yet (`on_chain`)', { state: 'on_chain' as const }],
+    ['a lookup that knows no record', { answer: { known: false } as EarlyLookupAnswer }],
+    ['a lookup that fails (Journear’s API or a provider down)', { lookupFails: 'down' }],
+    ['a copy that disagrees with the check on every chain', { copy: copyOf(OTHER) }],
+    ['a copy that disagrees on one chain of three (every saved line comes down)', { copy: copyOf({ ...ADDR, near: OTHER.near }) }],
+  ] as [string, Parameters<typeof world>[0]][])('%s: nothing is told as agreed', async (_what, o) => {
+    const t = await world(o);
+    t.e.atChain(o?.fresh ? chain({ fresh: true }) : chain());
+    await t.idle();
+    expect(t.agreed).toEqual([]);
+    expect(t.marks).not.toContain(EARLY_MARKS.agreed);
+  });
+
+  it('a link attached, or another identity than the token’s: nothing (the one rule)', async () => {
+    for (const at of [chain({ linked: true }), chain({ sameIdentity: false })]) {
+      const t = await world();
+      t.e.atChain(at);
+      await t.idle();
+      expect(t.agreed).toEqual([]);
+    }
+  });
+
+  it('per chain: a copy with one line agrees on that chain only', async () => {
+    const t = await world({ copy: copyOf(ADDR, { chains: ['evm'] }) });
+    t.e.atChain(chain());
+    await t.idle();
+    expect(agreedChains(t)).toEqual(['evm']);
+  });
+
+  it('per chain: a chain this browser marked after a mismatch is never agreed; the others are', async () => {
+    const page = new EarlyPage();
+    await page.mark(PATH, lookupAnswer(PATH).generation, 'evm');
+    const t = await world({ page });
+    t.e.atChain(chain());
+    await t.idle();
+    expect(agreedChains(t)).toEqual(['stellar,near']);
+  });
+
+  it('per chain: mixed record states agree only where the record is confirmed', async () => {
+    const mixed = lookupAnswer(PATH, { state: 'confirmed', addresses: ADDR }) as Extract<EarlyLookupAnswer, { known: true }>;
+    const answer = { ...mixed, entries: mixed.entries.map((e) => (e.chain === 'stellar' ? { ...e, state: 'on_chain' as const } : e)) } as EarlyLookupAnswer;
+    const t = await world({ answer });
+    t.e.atChain(chain());
+    await t.idle();
+    expect(agreedChains(t)).toEqual(['evm,near']);
+  });
+
+  it('a display that throws on it never touches the sign-in', async () => {
+    const t = await world({ throws: true });
+    t.e.atChain(chain());
+    await t.idle();
+    expect(t.e.settle({ path: PATH, pathMoved: false, addresses: derived(ADDR) })).toMatchObject({ kind: 'confirmed' });
+  });
+});
+
+describe('D997, the key against an address offered for copying', { retry: 0 }, () => {
+  it('the key agrees: confirmed as today, nothing reported, nothing refused', async () => {
+    const t = await world({ offer: true });
+    t.e.atChain(chain());
+    await t.idle();
+    const outcome = t.e.settle({ path: PATH, pathMoved: false, addresses: derived(ADDR) });
+    expect(outcome).toMatchObject({ kind: 'confirmed', pageEnd: null });
+    t.e.done();
+    await t.idle();
+    expect(reports(t)).toEqual([]);
+    expect(t.log).toEqual(['saved:stellar,evm,near', 'result:found', 'savedEnd:key', 'outcome:confirmed']);
+  });
+
+  it('both sources wrong and the copy control was drawn: the sign-in is refused at once, the record withdrawn (staff told), this page stopped, the entry deleted; the page had nothing to discard', async () => {
+    // The copy and the confirmed on-chain record agree with each other, and the key with neither.
+    const t = await world({ copy: copyOf(OTHER), recorded: OTHER, offer: true });
+    t.e.atChain(chain());
+    await t.idle();
+    expect(agreedChains(t)).toEqual(['stellar,evm,near']);
+    const outcome = t.e.settle({ path: PATH, pathMoved: false, addresses: derived(ADDR) });
+    expect(outcome).toMatchObject({ kind: 'mismatch', refuse: true, copyOffered: true, pageEnd: null, chains: ['stellar', 'evm', 'near'] });
+    // Told at once (not held for `done`), after the saved lines came down.
+    expect(t.log).toEqual(['saved:stellar,evm,near', 'result:found', 'drop', 'savedEnd:gone', 'outcome:mismatch']);
+    await (outcome as Extract<EarlyOutcome, { kind: 'mismatch' }>).reported;
+    await t.idle();
+    // One withdrawal per chain, naming the key's own address, and the "discarded" report of the chains offered for
+    // copying (`copy_mismatch`: the page was sent nothing).
+    expect(reports(t).sort()).toEqual(['discarded', 'withdraw', 'withdraw', 'withdraw']);
+    expect(discards(t)).toEqual([[['stellar', 'evm', 'near'], 'copy_mismatch']]);
+    const withdrawals = t.calls.filter((c) => c.route === 'withdraw').map((c) => [c.body.chain, c.body.address, c.body.sentToPage] as [Chain, string, boolean]);
+    expect(withdrawals.sort((a, b) => CHAINS.indexOf(a[0]) - CHAINS.indexOf(b[0]))).toEqual(CHAINS.map((c) => [c, ADDR[c], false]));
+    expect(t.page.stopped).toBe(true);
+    expect(t.e.writePlan()).toBeNull();
+  });
+
+  it('both sources wrong but no copy control was drawn (the window never left): today’s handling, never a refusal', async () => {
+    const t = await world({ copy: copyOf(OTHER), recorded: OTHER });
+    t.e.atChain(chain());
+    await t.idle();
+    expect(agreedChains(t)).toEqual(['stellar,evm,near']);
+    const outcome = t.e.settle({ path: PATH, pathMoved: false, addresses: derived(ADDR) });
+    expect(outcome).toMatchObject({ kind: 'mismatch', refuse: false, copyOffered: false });
+    t.e.done();
+    await t.idle();
+    expect(reports(t)).toEqual(['withdraw', 'withdraw', 'withdraw']);
+  });
+
+  it('only a chain whose copy control was drawn AND that differs refuses', async () => {
+    // EVM differs from the key; the copy control was drawn for Stellar only (which the key confirms).
+    const wrong = { ...ADDR, evm: OTHER.evm };
+    const t = await world({ copy: copyOf(wrong), recorded: wrong, offer: ['stellar'] });
+    t.e.atChain(chain());
+    await t.idle();
+    const outcome = t.e.settle({ path: PATH, pathMoved: false, addresses: derived(ADDR) });
+    expect(outcome).toMatchObject({ kind: 'mismatch', refuse: false, copyOffered: false, chains: ['evm'] });
+  });
+
+  it('a chain that was never told as agreed cannot be reported as offered', async () => {
+    // Records only on chain: nothing agreed, so there is no control; a copy with one line: only that chain counts.
+    const wrong = { ...ADDR, evm: OTHER.evm };
+    const t = await world({ copy: copyOf(wrong, { chains: ['stellar'] }), recorded: wrong });
+    t.e.atChain(chain());
+    await t.idle();
+    expect(agreedChains(t)).toEqual(['stellar']);
+    t.copyControl()!.offeredForCopy(['evm', 'near']);
+    expect(t.e.settle({ path: PATH, pathMoved: false, addresses: derived(ADDR) })).toMatchObject({ kind: 'mismatch', refuse: false, copyOffered: false });
+  });
+
+  it('a report after the key arrived is too late to count', async () => {
+    const t = await world({ copy: copyOf(OTHER), recorded: OTHER });
+    t.e.atChain(chain());
+    await t.idle();
+    const outcome = t.e.settle({ path: PATH, pathMoved: false, addresses: derived(ADDR) });
+    t.copyControl()!.offeredForCopy(['stellar', 'evm', 'near']);
+    expect(outcome).toMatchObject({ refuse: false, copyOffered: false });
+  });
+
+  it('with the page sent the same wrong addresses too: refused, and the page discards as today', async () => {
+    const t = await world({ copy: copyOf(OTHER), recorded: OTHER, offer: true, send: true });
+    t.e.atChain(chain());
+    await t.idle();
+    const outcome = t.e.settle({ path: PATH, pathMoved: false, addresses: derived(ADDR) });
+    expect(outcome).toMatchObject({ kind: 'mismatch', refuse: true, copyOffered: true, pageEnd: 'discard' });
+    await (outcome as Extract<EarlyOutcome, { kind: 'mismatch' }>).reported;
+    await t.idle();
+    expect(reports(t).sort()).toEqual(['discarded', 'withdraw', 'withdraw', 'withdraw']);
+    // The page's report, with the page's chains and the plain reason: never both.
+    expect(discards(t)).toEqual([[['stellar', 'evm', 'near'], 'mismatch']]);
+  });
+
+  it('the path moved and no copy control was drawn: hidden, never compared, no refusal, nothing reported (as for the window’s lines)', async () => {
+    const t = await world();
+    t.e.atChain(chain());
+    await t.idle();
+    expect(agreedChains(t)).toEqual(['stellar,evm,near']);
+    const outcome = t.e.settle({ path: pathOf(ROOT), pathMoved: true, addresses: derived(OTHER) });
+    expect(outcome).toEqual({ kind: 'void', attempt: outcome.attempt, pageEnd: null });
+    expect(earlyStop(outcome)).toBeNull();
+    expect(t.log).toEqual(['saved:stellar,evm,near', 'result:found', 'savedEnd:gone', 'outcome:void']);
+    await t.idle();
+    expect(reports(t)).toEqual([]);
+  });
+});
+
+describe('D997, offered and not confirmed: every end of a sign-in whose card offered a copy', { retry: 0 }, () => {
+  /** A sign-in at the moment the card has drawn the copy control of `offer`. */
+  const offered = async (o: Parameters<typeof world>[0] = {}) => {
+    const t = await world({ offer: true, ...o });
+    t.e.atChain(chain());
+    await t.idle();
+    return t;
+  };
+  const err = (code: string, data?: Record<string, unknown>) => Object.assign(new Error(code), { code, ...(data ? { data } : {}) });
+
+  it('the key arrives equal: confirmed; a failure in the vault’s last steps after that is not “unconfirmed” (nothing reported)', async () => {
+    const t = await offered();
+    const outcome = t.e.settle({ path: PATH, pathMoved: false, addresses: derived(ADDR) });
+    expect(outcome).toMatchObject({ kind: 'confirmed' });
+    expect(earlyStop(outcome)).toBeNull();
+    t.e.fail(err('api_unavailable'));
+    await t.idle();
+    expect(reports(t)).toEqual([]);
+    expect(t.outcomes.map((x) => x.kind)).toEqual(['void']);
+  });
+
+  it('the key arrives different: a stop that says the copy was offered, told at once', async () => {
+    const t = await offered({ copy: copyOf(OTHER), recorded: OTHER });
+    const outcome = t.e.settle({ path: PATH, pathMoved: false, addresses: derived(ADDR) });
+    const stop = earlyStop(outcome);
+    expect(stop).toMatchObject({ copyOffered: true });
+    expect(stop!.reported).toBe((outcome as Extract<EarlyOutcome, { kind: 'mismatch' }>).reported);
+    await stop!.reported;
+    expect(discards(t)).toEqual([[['stellar', 'evm', 'near'], 'copy_mismatch']]);
+    // The failure that follows the stop (`wallet_check_failed`) reports nothing more.
+    t.e.fail(err('wallet_check_failed'));
+    await t.idle();
+    expect(discards(t)).toHaveLength(1);
+  });
+
+  it('the key differs on a chain that was not offered while the offered one is confirmed: no stop, and a later failure reports nothing', async () => {
+    const wrong = { ...ADDR, evm: OTHER.evm };
+    const t = await offered({ copy: copyOf(wrong), recorded: wrong, offer: ['stellar'] });
+    const outcome = t.e.settle({ path: PATH, pathMoved: false, addresses: derived(ADDR) });
+    expect(outcome).toMatchObject({ kind: 'mismatch', refuse: false, copyOffered: false });
+    expect(earlyStop(outcome)).toBeNull();
+    t.e.fail(err('api_unavailable'));
+    await t.idle();
+    expect(discards(t)).toEqual([]);
+  });
+
+  it('the path moved (the key is another wallet’s): the sign-in stops, staff are told, nothing is compared or withdrawn', async () => {
+    const t = await offered();
+    const outcome = t.e.settle({ path: pathOf(ROOT), pathMoved: true, addresses: derived(OTHER) });
+    expect(outcome).toMatchObject({ kind: 'void', pageEnd: null });
+    const stop = earlyStop(outcome);
+    expect(stop).toMatchObject({ copyOffered: true });
+    // Told at once, after the saved lines came down; the report is awaited by the sign-in (bounded).
+    expect(t.log).toEqual(['saved:stellar,evm,near', 'result:found', 'savedEnd:gone', 'outcome:void']);
+    await stop!.reported;
+    expect(reports(t)).toEqual(['discarded']);
+    expect(discards(t)).toEqual([[['stellar', 'evm', 'near'], 'copy_path_moved']]);
+    expect(t.page.stopped).toBe(false);
+    expect(t.e.writePlan()).toBeNull();
+    // The failure that follows the stop reports nothing more.
+    t.e.fail(err('wallet_check_failed'));
+    await t.idle();
+    expect(discards(t)).toHaveLength(1);
+  });
+
+  it('the path moved by the path alone (no flag): the same stop', async () => {
+    const t = await offered();
+    expect(earlyStop(t.e.settle({ path: pathOf(ROOT), pathMoved: false, addresses: derived(ADDR) }))).toMatchObject({ copyOffered: true });
+  });
+
+  it('the path moved with only some chains offered: the report names exactly those, in the fixed order', async () => {
+    const t = await offered({ offer: ['near', 'stellar'] });
+    const stop = earlyStop(t.e.settle({ path: pathOf(ROOT), pathMoved: true, addresses: derived(OTHER) }));
+    await stop!.reported;
+    expect(discards(t)).toEqual([[['stellar', 'near'], 'copy_path_moved']]);
+  });
+
+  it('the path moved and the report never answers: the stop waits no longer than EARLY_REPORT_WAIT_MS', async () => {
+    // Timers fired by hand, each with the time it was set for.
+    const due = new Map<number, { ms: number; fn: () => void }>();
+    let n = 0;
+    const timers: Timers = { setTimeout: (fn, ms) => (due.set(++n, { ms, fn }), n), clearTimeout: (h) => void due.delete(h as number) };
+    const t = await offered({ timers, hang: 'discarded' });
+    const before = new Set(due.keys());
+    const stop = earlyStop(t.e.settle({ path: pathOf(ROOT), pathMoved: true, addresses: derived(OTHER) }))!;
+    let done = false;
+    void stop.reported.then(() => (done = true));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(done).toBe(false);
+    const bounds = [...due].filter(([k]) => !before.has(k)).map(([, v]) => v);
+    expect(bounds.map((b) => b.ms)).toEqual([EARLY_REPORT_WAIT_MS]);
+    bounds[0]!.fn();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(done).toBe(true);
+  });
+
+  it('the path moved and the page had the addresses too: the same stop, one report, the page’s (plain reason)', async () => {
+    const t = await offered({ send: true });
+    const outcome = t.e.settle({ path: pathOf(ROOT), pathMoved: true, addresses: derived(OTHER) });
+    expect(outcome).toMatchObject({ kind: 'void', pageEnd: 'discard' });
+    await earlyStop(outcome)!.reported;
+    await t.idle();
+    expect(discards(t)).toEqual([[['stellar', 'evm', 'near'], 'path_moved']]);
+  });
+
+  it.each([
+    ['a refusal before the key (the wallet changed during the sign-in)', err('api_unavailable', { reason: 'identity_unchecked' }), 'copy_identity_unchecked'],
+    ['the key failed its check', err('pairing_failed'), 'copy_pairing_failed'],
+    ['the sign-in’s time limit', err('login_timeout'), 'copy_timeout'],
+    ['any other error', err('api_unavailable'), 'copy_other'],
+    ['something that is not an error object', 'boom', 'copy_other'],
+  ])('%s: the lines come down at once and staff are told, with the chains offered', async (_name, e, reason) => {
+    const t = await offered();
+    t.e.fail(e);
+    expect(t.log).toEqual(['saved:stellar,evm,near', 'result:found', 'savedEnd:gone', 'outcome:void']);
+    await t.idle();
+    expect(reports(t)).toEqual(['discarded']);
+    expect(discards(t)).toEqual([[['stellar', 'evm', 'near'], reason]]);
+    // Over: a key that still arrived is not compared, and nothing more is reported.
+    const late = t.e.settle({ path: PATH, pathMoved: false, addresses: derived(OTHER) });
+    expect(late).toEqual({ kind: 'void', attempt: late.attempt, pageEnd: null });
+    expect(earlyStop(late)).toBeNull();
+    await t.idle();
+    expect(reports(t)).toEqual(['discarded']);
+  });
+
+  it.each([
+    ['the user’s cancel', err('login_cancelled')],
+    ['a blocked window', err('popup_blocked')],
+  ])('%s: the lines come down at once; the user’s own act is not reported', async (_name, e) => {
+    const t = await offered();
+    t.e.fail(e);
+    expect(t.log).toEqual(['saved:stellar,evm,near', 'result:found', 'savedEnd:gone', 'outcome:void']);
+    await t.idle();
+    expect(reports(t)).toEqual([]);
+  });
+
+  it('the page really goes away: reported at once as `copy_page_closed` (the API only counts it)', async () => {
+    const t = await offered();
+    t.e.unload();
+    await t.idle();
+    expect(discards(t)).toEqual([[['stellar', 'evm', 'near'], 'copy_page_closed']]);
+  });
+
+  it('no copy control drawn: none of these ends reports anything (as before D997)', async () => {
+    for (const e of [err('login_timeout'), err('pairing_failed'), err('api_unavailable')]) {
+      const t = await world();
+      t.e.atChain(chain());
+      await t.idle();
+      expect(agreedChains(t)).toEqual(['stellar,evm,near']);
+      t.e.fail(e);
+      await t.idle();
+      expect(reports(t)).toEqual([]);
+    }
+  });
+
+  it('the report is signed by the session key over the copy reason, and carries no address', async () => {
+    const t = await offered();
+    t.e.fail(err('login_timeout'));
+    await t.idle();
+    const call = t.calls.find((c) => c.route === 'discarded')!;
+    expect(Object.keys(call.body).sort()).toEqual(['chains', 'issuedAtMs', 'reason', 'sessionPublicKey', 'signature']);
+    const text = JSON.stringify(call.body);
+    for (const a of Object.values(ADDR)) expect(text).not.toContain(a);
+  });
+
+  it('`earlyStop` reads only a refusing mismatch or a copy stop', () => {
+    const reported = Promise.resolve();
+    expect(earlyStop(null)).toBeNull();
+    expect(earlyStop({ kind: 'void', attempt: 'a', pageEnd: 'discard' })).toBeNull();
+    expect(earlyStop({ kind: 'confirmed', attempt: 'a', chains: [], pageEnd: 'confirmed' })).toBeNull();
+    expect(earlyStop({ kind: 'mismatch', attempt: 'a', chains: ['evm'], refuse: false, copyOffered: false, reported, pageEnd: null })).toBeNull();
+    expect(earlyStop({ kind: 'mismatch', attempt: 'a', chains: ['evm'], refuse: true, copyOffered: false, reported, pageEnd: 'discard' })).toEqual({ reported, copyOffered: false });
+    expect(earlyStop({ kind: 'mismatch', attempt: 'a', chains: ['evm'], refuse: true, copyOffered: true, reported, pageEnd: null })).toEqual({ reported, copyOffered: true });
+    expect(earlyStop({ kind: 'void', attempt: 'a', pageEnd: null, copyStop: { reported } })).toEqual({ reported, copyOffered: true });
+  });
+});
+
+describe('D997, the display: the whole address goes to the card only', { retry: 0 }, () => {
+  const everything = (r: ReturnType<typeof rig>) => JSON.stringify([r.log, r.notices, r.stages]);
+
+  it('short lines first (the saved copy), then the copy offered once the check agrees; the window’s notice and the page get nothing new', async () => {
+    const r = rig();
+    r.chain();
+    r.saved(linesOf(ADDR));
+    await tick();
+    expect(r.log).toEqual(['card:loading:stellar,evm,near', 'window:early_found']);
+    r.result(found(ADDR, { page: false }));
+    r.agreed(CHAINS.map((c) => addr(c, ADDR[c])));
+    await tick();
+    expect(r.log).toEqual(['card:loading:stellar,evm,near', 'window:early_found', 'card:loading:stellar,evm,near', 'control:shownInWindow', 'card:loading:stellar,evm,near:copy:stellar,evm,near']);
+    expect(r.cards.at(-1)).toEqual({ lines: linesOf(ADDR), ready: false, copy: whole(ADDR) });
+    // Nothing whole anywhere but the card's own port: not in the window's notice, a stage or the log of what was sent.
+    for (const a of Object.values(whole(ADDR))) expect(everything(r)).not.toContain(a);
+    expect(r.notices).toEqual([{ t: 'early_found', lines: linesOf(ADDR) }]);
+  });
+
+  it('the page’s own early addresses (an app that asked for them) go as today, neither more nor fewer for the copy', async () => {
+    const withCopy = rig();
+    withCopy.chain();
+    withCopy.saved(linesOf(ADDR));
+    withCopy.result(found(ADDR));
+    withCopy.agreed(CHAINS.map((c) => addr(c, ADDR[c])));
+    await tick();
+    const without = rig();
+    without.chain();
+    without.saved(linesOf(ADDR));
+    without.result(found(ADDR));
+    await tick();
+    const page = (r: ReturnType<typeof rig>) => r.log.filter((l) => l.startsWith('page:') || l.startsWith('control:sentToPage'));
+    expect(page(withCopy)).toEqual(page(without));
+    expect(page(withCopy)).toEqual(['control:sentToPage:stellar,evm,near', 'page:send:stellar,evm,near']);
+  });
+
+  it.each([
+    ['the saved lines are not up', (r: ReturnType<typeof rig>) => void r.result(found(ADDR)), ADDR],
+    ['the check’s result is not the one being shown (none came)', (r: ReturnType<typeof rig>) => void r.saved(linesOf(ADDR)), ADDR],
+    ['an address the result does not show for that chain', (r: ReturnType<typeof rig>) => (r.saved(linesOf(ADDR)), void r.result(found(ADDR))), { ...ADDR, evm: OTHER.evm }],
+    ['a chain the result may not show (its record only on chain)', (r: ReturnType<typeof rig>) => (r.saved(linesOf(ADDR)), void r.result(found(ADDR, { each: { evm: { recordState: 'on_chain' } } }))), ADDR],
+    ['an address that does not shorten to the saved line', (r: ReturnType<typeof rig>) => (r.saved(linesOf(OTHER)), void r.result(found(ADDR))), ADDR],
+    ['an address that is not canonical', (r: ReturnType<typeof rig>) => (r.saved(linesOf(ADDR)), void r.result(found(ADDR))), { ...ADDR, evm: ADDR.evm.toUpperCase() }],
+  ] as [string, (r: ReturnType<typeof rig>) => void, Record<Chain, string>][])('checked again, fail closed: %s offers no copy at all', async (_what, before, told) => {
+    const r = rig();
+    r.chain();
+    before(r);
+    r.agreed(CHAINS.map((c) => addr(c, told[c])));
+    await tick();
+    expect(r.cards.every((c) => !c?.copy)).toBe(true);
+    r.display.cardCopyDrawn(['stellar', 'evm', 'near']);
+    expect(r.log.filter((l) => l.startsWith('control:offeredForCopy'))).toEqual([]);
+  });
+
+  it('per chain: only the agreed chains carry the copy; the other lines stay as they were', async () => {
+    const r = rig();
+    r.chain();
+    r.saved(linesOf(ADDR));
+    r.result(found(ADDR));
+    r.agreed([addr('evm', ADDR.evm)]);
+    await tick();
+    expect(r.cards.at(-1)).toEqual({ lines: linesOf(ADDR), ready: false, copy: { evm: ADDR.evm } });
+  });
+
+  it('the card reports the controls it drew: only agreed chains are passed on, and only while something may still show', async () => {
+    const r = rig();
+    r.chain();
+    r.saved(linesOf(ADDR));
+    r.result(found(ADDR));
+    r.agreed([addr('evm', ADDR.evm), addr('near', ADDR.near)]);
+    await tick();
+    r.display.cardCopyDrawn(['stellar', 'evm']);
+    expect(r.log.filter((l) => l.startsWith('control:offeredForCopy'))).toEqual(['control:offeredForCopy:evm']);
+    r.display.keyArrived(ADDR);
+    r.display.cardCopyDrawn(['near']);
+    expect(r.log.filter((l) => l.startsWith('control:offeredForCopy'))).toEqual(['control:offeredForCopy:evm']);
+  });
+
+  it('only the first telling counts, and one before the chain step waits for it', async () => {
+    const r = rig();
+    r.saved(linesOf(ADDR));
+    r.result(found(ADDR));
+    r.agreed([addr('evm', ADDR.evm)]);
+    r.agreed(CHAINS.map((c) => addr(c, ADDR[c])));
+    await tick();
+    expect(r.cards).toEqual([]);
+    r.chain();
+    await tick();
+    expect(r.cards.at(-1)).toEqual({ lines: linesOf(ADDR), ready: false, copy: { evm: ADDR.evm } });
+  });
+
+  it('the saved lines come down (the sign-in ended, the path moved): the copy goes with them at once', async () => {
+    const r = rig();
+    r.chain();
+    r.saved(linesOf(ADDR));
+    r.result(found(ADDR));
+    r.agreed(CHAINS.map((c) => addr(c, ADDR[c])));
+    await tick();
+    r.savedEnd('gone');
+    await tick();
+    // The check's own lines stay (shortened, as today), with no copy.
+    expect(r.cards.at(-1)).toEqual({ lines: linesOf(ADDR), ready: false });
+  });
+
+  it('the key arrives and agrees: the key’s own lines, ready, with no copy control', async () => {
+    const r = rig();
+    r.chain();
+    r.saved(linesOf(ADDR));
+    r.result(found(ADDR));
+    r.agreed(CHAINS.map((c) => addr(c, ADDR[c])));
+    await tick();
+    r.display.keyArrived(ADDR);
+    r.savedEnd('key');
+    r.display.settled(confirmed);
+    expect(r.cards.at(-1)).toEqual({ lines: linesOf(ADDR), ready: true });
+  });
+
+  it('the card drew the controls and the key’s whole addresses are exactly the ones offered: the key’s lines go to the card with the word “confirmed” for those chains', async () => {
+    const r = rig();
+    r.chain();
+    r.saved(linesOf(ADDR));
+    r.result(found(ADDR));
+    r.agreed([addr('evm', ADDR.evm), addr('near', ADDR.near)]);
+    await tick();
+    // The card drew two controls (the Stellar line offered none).
+    r.display.cardCopyDrawn(['evm', 'near']);
+    r.display.keyArrived(ADDR);
+    // The saved lines end with the key (the agreed addresses are no longer offered), then the early part settles.
+    r.savedEnd('key');
+    r.display.settled(confirmed);
+    expect(r.cards.at(-1)).toEqual({ lines: linesOf(ADDR), ready: true, confirmed: ['evm', 'near'] });
+    // Nothing whole went anywhere else, and a second settle has nothing left to confirm with.
+    for (const a of Object.values(whole(ADDR))) expect(everything(r)).not.toContain(a);
+    r.display.settled(confirmed);
+    expect(r.cards.at(-1)).toEqual({ lines: linesOf(ADDR), ready: true });
+  });
+
+  it('a key whose address shares both shortened ends with the one offered but is another address: NOT confirmed, whatever the early part said', async () => {
+    // The same first and last characters, another address in between: to the eye, and to the shortened line, the same.
+    const twin = `${ADDR.near.slice(0, 8)}${ADDR.near.slice(8, -8).replace(/[0-9a-f]/gu, (h) => ((parseInt(h, 16) + 1) % 16).toString(16))}${ADDR.near.slice(-8)}`;
+    expect(twin).not.toBe(ADDR.near);
+    const key = { ...ADDR, near: twin };
+    expect(linesOf(key)).toEqual(linesOf(ADDR));
+    const r = rig();
+    r.chain();
+    r.saved(linesOf(ADDR));
+    r.result(found(ADDR));
+    r.agreed(CHAINS.map((c) => addr(c, ADDR[c])));
+    await tick();
+    r.display.cardCopyDrawn(['stellar', 'evm', 'near']);
+    r.display.keyArrived(key);
+    r.savedEnd('key');
+    // Even told `confirmed` (the early part's own comparison is the first line of defence; this is the second).
+    r.display.settled(confirmed);
+    expect(r.cards.at(-1)).toEqual({ lines: linesOf(ADDR), ready: true, confirmed: ['stellar', 'evm'] });
+  });
+
+  it('a control the card reports after the saved lines ended, or for a chain that was not agreed, is not held for the key', async () => {
+    const r = rig();
+    r.chain();
+    r.saved(linesOf(ADDR));
+    r.result(found(ADDR));
+    r.agreed([addr('evm', ADDR.evm)]);
+    await tick();
+    r.display.cardCopyDrawn(['stellar']);
+    r.display.keyArrived(ADDR);
+    r.savedEnd('key');
+    r.display.cardCopyDrawn(['evm']);
+    r.display.settled(confirmed);
+    expect(r.cards.at(-1)).toEqual({ lines: linesOf(ADDR), ready: true });
+  });
+
+  it('the key arrives and disagrees with what was offered (a refusal): every line and the copy are taken from the card at once', async () => {
+    const r = rig();
+    r.chain();
+    r.saved(linesOf(OTHER));
+    r.result(found(OTHER, { page: false }));
+    r.agreed(CHAINS.map((c) => addr(c, OTHER[c])));
+    await tick();
+    expect(r.cards.at(-1)?.copy).toEqual(whole(OTHER));
+    const refused: EarlyOutcome = { kind: 'mismatch', attempt: ATTEMPT, chains: CHAINS, refuse: true, copyOffered: true, reported: Promise.resolve(), pageEnd: null };
+    r.display.keyArrived(ADDR);
+    r.savedEnd('gone');
+    r.outcome(refused);
+    r.display.settled(refused);
+    expect(r.cards.at(-1)).toBeNull();
+    expect(r.log.slice(-2)).toEqual(['window:early_discard', 'card:none']);
+    expect(r.log.filter((l) => l.startsWith('page:'))).toEqual([]);
+  });
+
+  it('no card (nothing to draw in): nothing is offered anywhere', async () => {
+    const r = rig({ noCard: true });
+    r.chain();
+    r.saved(linesOf(ADDR));
+    r.result(found(ADDR, { page: false }));
+    r.agreed(CHAINS.map((c) => addr(c, ADDR[c])));
+    await tick();
+    for (const a of Object.values(whole(ADDR))) expect(everything(r)).not.toContain(a);
   });
 });

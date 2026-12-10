@@ -351,6 +351,11 @@ export async function vaultPinKeys(page: Page): Promise<string[]> {
   return (await vaultStoreKeys(page)).filter((k) => k.startsWith('pin|'));
 }
 
+/** D997: the copy warnings this browser owes (`copy|<signer>|<app>|<scope>|<id>`; packages/web vault/copy-warning.ts). */
+export async function vaultCopyWarningKeys(page: Page): Promise<string[]> {
+  return (await vaultStoreKeys(page)).filter((k) => k.startsWith('copy|')).sort();
+}
+
 async function vaultStoreKeys(page: Page): Promise<string[]> {
   return vaultFrame(page).evaluate(
     () =>

@@ -6,7 +6,7 @@ sign-in with Google or email with a switch. This page says what works today, wha
 the risks and the questions to settle with Sodax. Decisions: D909, D913 and D923 in `decisions.md`. The build spec
 for the portal connection (the platform API) and per-app User IDs: `partner-platform-spec.md`.
 
-Last verified: 2026-12-03 (branch `fix/two-tab-sign-out`, from `next`, after PR 190's review, not merged, not deployed: a sign-out in another tab, another account, a reload after it, "Disconnect, chain by chain", D959); 2026-12-02 (branch `feat/evm-disconnect-signs-out`, from `next`, not merged, not deployed, after PR 177's review: "Disconnect, chain by chain" in Sodax's kit, D949); 2026-11-26 (branch `feat/sdk-stable-announce`, after PR 163's second review: one EIP-6963 entry per environment, D936); 2026-11-26 (branch `feat/sdk-stable-announce`: the EIP-6963 uuid and the toggle-off step, D936); 2026-11-26 (branch `feat/widget-frames`, after PR 162's review: the windows' wording and the Firefox residual, D934); 2026-11-26 (branch `feat/widget-frames`: section 12 and "Open", P11 and P12 built, D934); 2026-11-26 (branch `docs/platform-guide`, after PRs 158 and 159 merged: "Open" and section 12, the Tech Lead's settled module id and approved P11 and P12, D923, D926); 2026-11-26 (branch `docs/platform-guide`, from `feat/owner-confirmation`, not merged, docs only: the summary's portal-switch row and a pointer at the top of section 3 to `platform-guide.md`, D932; no other text changed); 2026-11-26 (branch `docs/confirmations-1126`, docs only: the fork's Actions switched off and its commit email, the worked example's branch pushed to the sample repository, D928; no other text changed); 2026-11-25 (branch `feat/app-user-linking`, from `next`, not merged, not deployed: section 4's item 2, the linking built, D925); 2026-11-25 (branch `docs/sodax-decisions`, from `next`, not merged, docs only: the Tech Lead's
+Last verified: 2026-12-10 (branch `docs/deployed-round2`, docs only: the platform API, P6, P7, P11 and P12 marked on sandbox-dev since 2026-12-01 from the deploy tags, the switch still off; nothing else re-checked); 2026-12-03 (branch `fix/two-tab-sign-out`, from `next`, after PR 190's review, not merged, not deployed: a sign-out in another tab, another account, a reload after it, "Disconnect, chain by chain", D959); 2026-12-02 (branch `feat/evm-disconnect-signs-out`, from `next`, not merged, not deployed, after PR 177's review: "Disconnect, chain by chain" in Sodax's kit, D949); 2026-11-26 (branch `feat/sdk-stable-announce`, after PR 163's second review: one EIP-6963 entry per environment, D936); 2026-11-26 (branch `feat/sdk-stable-announce`: the EIP-6963 uuid and the toggle-off step, D936); 2026-11-26 (branch `feat/widget-frames`, after PR 162's review: the windows' wording and the Firefox residual, D934); 2026-11-26 (branch `feat/widget-frames`: section 12 and "Open", P11 and P12 built, D934); 2026-11-26 (branch `docs/platform-guide`, after PRs 158 and 159 merged: "Open" and section 12, the Tech Lead's settled module id and approved P11 and P12, D923, D926); 2026-11-26 (branch `docs/platform-guide`, from `feat/owner-confirmation`, not merged, docs only: the summary's portal-switch row and a pointer at the top of section 3 to `platform-guide.md`, D932; no other text changed); 2026-11-26 (branch `docs/confirmations-1126`, docs only: the fork's Actions switched off and its commit email, the worked example's branch pushed to the sample repository, D928; no other text changed); 2026-11-25 (branch `feat/app-user-linking`, from `next`, not merged, not deployed: section 4's item 2, the linking built, D925); 2026-11-25 (branch `docs/sodax-decisions`, from `next`, not merged, docs only: the Tech Lead's
 answers to D923 (D926): the fork holding the Stellar change (section 2, "The Stellar change, on our fork"), the
 widget decided as one app per partner (section 12), switching off decided, the worked example's home (section 2), "Open";
 nothing else re-checked); 2026-11-25 (branch `chore/tidy-1125`, from `next`, not merged, not deployed: "Chains", the window's details
@@ -50,7 +50,7 @@ talked to Sodax (D913); the spec is `partner-platform-spec.md`.
 | Inside Sodax's swap widget (an iframe on the partner's page) | **Works only if every page around the widget is a registered web address of the app**; decided: one app per partner listing the widget's address and the partner's pages (D926); the approval window names the widget's address, not the partner's page (section 12) |
 | Sodax's built-in Hana Wallet entries | Sodax's "Hana" calls also catch our Stellar module (`hana-id`); hosts can now pick another id (`journear-passport`, D923; section 11) |
 | One wallet across partner sites | **Works** (one scope); the sign-in and approval windows say the wallet is also used on other apps (D912) |
-| A switch in Sodax's portal | **Built, not deployed or switched on**: the platform API (`partner-platform-spec.md`), with the guide for Sodax's backend team, `platform-guide.md` (section 3) |
+| A switch in Sodax's portal | **Built, on sandbox-dev since 2026-12-01, switched on for no organisation**: the platform API (`partner-platform-spec.md`), with the guide for Sodax's backend team, `platform-guide.md` (section 3) |
 | Our SDK on npm | **No** (tarballs, D706) |
 | Real swaps for Sodax partners | Only through the staff-only mainnet demo (Base and Stellar, $9.99 a transaction); real launch needs live keys |
 | Sodax's chains | EVM chains (all 14 named in our windows, D910) and Stellar covered; Solana, Sui, Bitcoin, Injective, ICON and Stacks planned (below); NEAR: not planned for the swap |
@@ -219,7 +219,7 @@ a protected environment, and removing `"private": true` (`operations.md`, "Publi
 
 ## 3. The portal switch: what our side lacks
 
-**Since 2026-11-25 (not deployed, not switched on for any organisation):** the platform API below is built
+**Since 2026-11-25 (on sandbox-dev since 2026-12-01, not switched on for any organisation):** the platform API below is built
 (`partner-platform-spec.md`, its status line), and `platform-guide.md` is the guide for Sodax's backend team (keys,
 signing, every endpoint, the wait and the owner's confirmation, limits, the toggle recipe). The rest of this section
 is the first design note, kept as it was written; where they differ, the guide and `api.md` are current.
@@ -295,8 +295,8 @@ still lists the apps that use a wallet. The line must be live before the partner
    can match the same person across sites. Decided (D913): each app on a shared scope gets its own User ID, with
    linking for Sodax and Journear staff (`partner-platform-spec.md` Part B). The wallet addresses stay the same on
    every site, so partners who compare addresses can still match users. **The per-app User IDs are built (D919, piece
-   P6, not deployed):** an app created after staff mark the scope gets its own User ID and Support ID; Sodax's own
-   apps made before the mark keep theirs. **The linking is built too (D925, piece P7, not deployed):** Sodax's owners
+   P6, on sandbox-dev since 2026-12-01):** an app created after staff mark the scope gets its own User ID and Support ID; Sodax's own
+   apps made before the mark keep theirs. **The linking is built too (D925, piece P7, on sandbox-dev since 2026-12-01):** Sodax's owners
    see one person across its partners' apps in our partner portal (a person's "This person on your apps", and a
    search by any app's User ID or Support ID; owners only, each look-up recorded and limited, never from Sodax's
    backend), and Journear staff find a person by either kind of code. Sodax may not give one partner another
@@ -455,7 +455,7 @@ recommendation, to be adjusted after the talk with Sodax. Still open:
 - Settled by the Tech Lead (2026-11-26, D923): `hana-id` stays the default Stellar module id, with `journear-passport`
   offered through the `productId` option for hosts (section 11). Still to confirm: no EVM change, the production
   domain decides it (section 11).
-- Approved by the Tech Lead (2026-11-26, D926) and built on `feat/widget-frames` (D934, not merged, not deployed):
+- Approved by the Tech Lead (2026-11-26, D926) and built on `feat/widget-frames` (D934, PR 162, on sandbox-dev since 2026-12-01):
   pieces P11 (the partner's page in our windows) and P12 (the widget's origin only as a frame). Sodax's backend marks
   the widget's address `{ "origin": "…", "frameOnly": true }` in each partner app's create (`platform-guide.md`).
 

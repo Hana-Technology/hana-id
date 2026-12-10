@@ -1721,7 +1721,7 @@ unlink time is 81 bytes (40 of overhead, a 33-byte key, 8 bytes), added once per
 `cancel_link` with the same kind of proof costs: 4.4 Tgas in the signer's receipt with an ES256 passkey proof, 20.0
 Tgas with a 2048-bit Google token (budgets in the test: 6 and 25). `link_identity` with an ES256 passkey proof as
 the account's and a Google token as the new identity: 22.0 Tgas (with two 2048-bit tokens: 37.6). `unlink_identity` by an
-ES256 root: 4.6 Tgas. The API attaches 150 Tgas to `retire_root` and to `cancel_retire_root`, as to `cancel_link` (`apps/api/src/gas.ts`, D1019), and both are in the session pool's method list.
+ES256 root: 4.6 Tgas. The API attaches 150 Tgas to `retire_root` and to `cancel_retire_root`, as to `cancel_link` (`apps/api/src/gas.ts`, D1021), and both are in the session pool's method list.
 
 #### Link volume: the hourly counter (D200)
 

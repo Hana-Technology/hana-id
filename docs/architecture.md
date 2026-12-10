@@ -2463,7 +2463,7 @@ passkey verifier mismatch.
 `contracts/integration-tests/tests/passkeys.rs`, the shared vectors
 `packages/core/test/vectors/passkey-removal-v1.json` (D1013 lists what each covers).
 
-### Removing a passkey: the API and the email issuer (D1019; built, unreachable in every env)
+### Removing a passkey: the API and the email issuer (D1021; built, unreachable in every env)
 
 The second part of the removal (the first is the contract's, above). Code: `apps/api/src/retire.ts` (the three
 routes), `link-views.ts` (`retirement` in the two reads), `views.ts` (`retire_delay_ms`), `session-use.ts` (the

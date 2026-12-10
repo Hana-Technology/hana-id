@@ -10429,7 +10429,7 @@ and pages, which are not built.
 
 ## Removing a passkey: the API's part
 
-D1019; `api.md` "Removing a passkey", `security.md` "Removing a passkey at the API and the email issuer". **Built,
+D1021; `api.md` "Removing a passkey", `security.md` "Removing a passkey at the API and the email issuer". **Built,
 not deployed, and unreachable after a deploy:** the routes need `PASSKEYS` on (no generated config sets it) and a
 contract of layout v7 (sandbox-dev runs v5). Testnet only.
 

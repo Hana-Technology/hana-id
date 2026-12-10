@@ -804,7 +804,7 @@ wallet must keep one sign-in` and the others in `contract-interface.md` "Removin
 code yet. They are in the generated `src/passkey/signer-panics.ts`, so a passkey sign-in refused because its
 passkey was removed is never counted as a verifier mismatch.
 
-### Removing a passkey (`/v1/link/retire`, `/v1/link/retire/cancel`, `/v1/home/link/retire/cancel`) · built, unreachable (D1019)
+### Removing a passkey (`/v1/link/retire`, `/v1/link/retire/cancel`, `/v1/home/link/retire/cancel`) · built, unreachable (D1021)
 
 `src/retire.ts`; the design is `passkey-spec.md` "Removing a passkey: the design of its own piece", section 6; the
 contract's part is `contract-interface.md` "Removing a passkey (v7)". **Not reachable in any env:** the three paths
@@ -4648,7 +4648,7 @@ row or a log line (`directory_read`, `directory_refused`, `directory_rate_limite
 `directory_alert_sent`, `directory_alert_retry`, `directory_alert_stuck`, `directory_alert_not_sent`,
 `directory_read_failed`, `directory_unavailable`, `directory_settle_failed` carry codes and counts).
 
-### `POST /v1/email/removal-notice` · E · built, unreachable (D1019)
+### `POST /v1/email/removal-notice` · E · built, unreachable (D1021)
 
 The API's word that it relayed a passkey's removal. Body `{scopeId, rootSub}` (`rootSub`: the passkey's `sub`, 64
 lowercase hex characters), else `400 bad_request`. **No browser and no other caller reaches it:** it is called only
@@ -4689,8 +4689,8 @@ action, which is also what the token's nonce is computed from:
 | Mail | Text |
 |---|---|
 | Code mail, `retire-root` | First line: "This code removes a passkey from your wallet. Not you? Don’t use it." (D1017). Then the code, "It expires in 10 minutes.", the existing "Type this code only in…" line, and last: "Removing this passkey won’t make this wallet safe. If someone else may have it, move your money to a new wallet." (the decided "move your money" line). Subject and heading: the existing `link_change` ones ("Your code to remove a sign-in method in <app>", "Your code to remove a sign-in method") |
-| Code mail, `cancel-retire-root` | **Unchanged `link_change` wording** ("Your code to remove or cancel a sign-in method of the wallet this email opens in “<app>” with Journear:"): no line was chosen for it (open, D1019) |
-| Notice mail | First line: "A passkey is being removed from your wallet on 17 December. Not you? Stop it:" (D1017), then a button. **Not from D1017 (D1019, for the Tech Lead):** the subject and heading "A passkey is being removed from your wallet"; the button's label "Keep this passkey" and its link, `{authOrigin}/home`. Nothing else: no address of another sign-in, no `sub`, no app name |
+| Code mail, `cancel-retire-root` | **Unchanged `link_change` wording** ("Your code to remove or cancel a sign-in method of the wallet this email opens in “<app>” with Journear:"): no line was chosen for it (open, D1021) |
+| Notice mail | First line: "A passkey is being removed from your wallet on 17 December. Not you? Stop it:" (D1017), then a button. **Not from D1017 (D1021, for the Tech Lead):** the subject and heading "A passkey is being removed from your wallet"; the button's label "Keep this passkey" and its link, `{authOrigin}/home`. Nothing else: no address of another sign-in, no `sub`, no app name |
 
 The date is the removal's `effective_at_ms` in UTC, "17 December"; when the env's wait is under a day it also gives
 the time, "17 December, 14:05 UTC" (`src/removal-text.ts`; the wait in its largest whole unit is `removalWaitText`,

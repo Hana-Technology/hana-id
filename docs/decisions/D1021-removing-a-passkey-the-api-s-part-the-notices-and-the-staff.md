@@ -1,4 +1,4 @@
-### D1019. Removing a passkey: the API's part, the notices and the staff command
+### D1021. Removing a passkey: the API's part, the notices and the staff command
 - Date 2026-12-10 · Status: **built, not merged, not deployed, unreachable in every env** (the builder's choices where
   the design left a detail open; each is for the Tech Lead to confirm or change, and a security review follows)
   · Branch: `feat/passkey-removal-api` (stacked on `feat/passkey-removal-contract`, PR 322)

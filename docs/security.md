@@ -2140,7 +2140,7 @@ any sequence that leaves a wallet with no sign-in, or that voids a removal an at
 who gains the power to unlink, and whether a waiting member can; (6) `open_session`'s order (settle, record, the
 refusal) for a removed root through the exit client; (7) `migrate`'s v6 struct copy and the chain from v5.
 
-### Removing a passkey at the API and the email issuer (D1019; built, unreachable in every env)
+### Removing a passkey at the API and the email issuer (D1021; built, unreachable in every env)
 
 The contract decides everything about a removal (the section above). What the API and the issuer add, and what they
 do not:

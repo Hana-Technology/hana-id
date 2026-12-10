@@ -107,7 +107,7 @@ pub const SHARED_2: &str = "hana-shared-2.apps.googleusercontent.com";
 /// (create_session leaves the relayer); 3. the ship gate fails (create_session_and_derive leaves, and later the
 /// contract). Email login batch 6 adds the three link methods to every state (`LINK_RELAYER_METHODS`, another
 /// delete-and-re-add); instant sign-in (D982, contract v5) adds `record_wallet_fingerprints` the same way
-/// (`FINGERPRINT_RELAYER_METHODS`); removing a passkey (D1019, contract v7) adds `retire_root` and
+/// (`FINGERPRINT_RELAYER_METHODS`); removing a passkey (D1021, contract v7) adds `retire_root` and
 /// `cancel_retire_root` the same way (`REMOVAL_RELAYER_METHODS`).
 pub const SESSION_ALLOWLIST_STATES: [&[&str]; 3] = [
     &["create_session", "create_session_and_derive", "derive_key", "revoke_session", "link_identity", "cancel_link", "unlink_identity", "record_wallet_fingerprints", "retire_root", "cancel_retire_root"],
@@ -118,7 +118,7 @@ pub const SESSION_ALLOWLIST_STATES: [&[&str]; 3] = [
 pub const LINK_RELAYER_METHODS: &[&str] = &["link_identity", "cancel_link", "unlink_identity"];
 /// Instant sign-in's fingerprint write the session pool relays (POST /v1/wallets/fingerprints, D982), in every state.
 pub const FINGERPRINT_RELAYER_METHODS: &[&str] = &["record_wallet_fingerprints"];
-/// Removing a passkey (POST /v1/link/retire, /v1/link/retire/cancel, /v1/home/link/retire/cancel; contract v7, D1019),
+/// Removing a passkey (POST /v1/link/retire, /v1/link/retire/cancel, /v1/home/link/retire/cancel; contract v7, D1021),
 /// in every state: another delete-and-re-add of every session-pool key.
 pub const REMOVAL_RELAYER_METHODS: &[&str] = &["retire_root", "cancel_retire_root"];
 /// The state in force (index into SESSION_ALLOWLIST_STATES: state 1).

@@ -491,7 +491,7 @@ describe('a repeat login() joins the running sign-in (quiet sign-in piece 1, D10
       const statuses: string[] = [];
       s.client.on('statusChanged', (st) => statuses.push(st));
       const second = s.client.login();
-      expect(second).toBe(first);
+      expect(second).not.toBe(first); // its own promise (and its own copy of the addresses), the same sign-in
       expect(focus).toHaveBeenCalledTimes(1);
       expect(s.open).toHaveBeenCalledTimes(1);
       await flush();
@@ -511,12 +511,12 @@ describe('a repeat login() joins the running sign-in (quiet sign-in piece 1, D10
       s.vault.handle('hana_login', () => 'manual');
       const first = s.client.login();
       const second = s.client.login();
-      expect(second).toBe(first);
+      expect(second).not.toBe(first); // its own promise (and its own copy of the addresses), the same sign-in
       expect(s.open).toHaveBeenCalledTimes(1);
       await s.vault.connect();
       expect(s.vault.seen('hana_login')).toHaveLength(1);
       const third = s.client.login();
-      expect(third).toBe(first);
+      expect(third).not.toBe(first); // its own promise (and its own copy of the addresses), the same sign-in
       expect(s.open).toHaveBeenCalledTimes(1);
       s.vault.reply(s.vault.last('hana_login').id, LOGIN_RESULT);
       await expect(third).resolves.toEqual({ stellar: STELLAR, evm: EVM });
@@ -527,8 +527,11 @@ describe('a repeat login() joins the running sign-in (quiet sign-in piece 1, D10
       vi.spyOn(s.popups[0]!, 'focus').mockImplementation(() => {
         throw new Error('cross-origin');
       });
-      expect(s.client.login()).toBe(first);
+      s.client.login().catch(() => {});
       expect(s.open).toHaveBeenCalledTimes(1);
+      await flush();
+      expect(s.vault.seen('hana_login')).toHaveLength(1);
+      void first;
     });
   });
 
@@ -537,7 +540,7 @@ describe('a repeat login() joins the running sign-in (quiet sign-in piece 1, D10
       const first = (await loading()).p;
       s.vault.handle('hana_signinNudge', () => ({ result: { loading: true } }));
       const second = s.client.login();
-      expect(second).toBe(first);
+      expect(second).not.toBe(first); // its own promise (and its own copy of the addresses), the same sign-in
       expect(s.open).toHaveBeenCalledTimes(1);
       await flush();
       expect(s.vault.seen('hana_signinNudge')).toHaveLength(1);
@@ -557,7 +560,7 @@ describe('a repeat login() joins the running sign-in (quiet sign-in piece 1, D10
         if (answer === 'error') s.vault.handle('hana_signinNudge', () => ({ error: { code: 4200, message: 'Unsupported method' } }));
         if (answer === 'silent') s.vault.handle('hana_signinNudge', () => 'manual');
         const second = s.client.login();
-        expect(second).toBe(first);
+        expect(second).not.toBe(first); // its own promise (and its own copy of the addresses), the same sign-in
         await flush();
         expect(s.open).toHaveBeenCalledTimes(1);
         expect(s.vault.seen('hana_login')).toHaveLength(1);
@@ -568,6 +571,47 @@ describe('a repeat login() joins the running sign-in (quiet sign-in piece 1, D10
       }
     });
 
+    it('each joined call gets its own copy of the addresses: changing one changes no other, nor hana.addresses', async () => {
+      const first = (await loading()).p;
+      const second = s.client.login();
+      const third = s.client.login();
+      await flush();
+      s.vault.reply(s.vault.last('hana_login').id, LOGIN_RESULT);
+      const [a, b, c] = await Promise.all([first, second, third]);
+      expect(b).toEqual(a);
+      expect(c).toEqual(a);
+      expect(b).not.toBe(a);
+      expect(c).not.toBe(b);
+      (b as { evm: string }).evm = 'changed';
+      expect(a.evm).toBe(EVM);
+      expect(c.evm).toBe(EVM);
+      expect(s.client.addresses).toEqual({ stellar: STELLAR, evm: EVM });
+    });
+
+    it('loading with its window still open (a link to show, the email-sharing sheet, a slow read): joined, nudged AND the window brought to the front', async () => {
+      const first = (await running()).p;
+      s.vault.emit('loginProgress', { stage: 'chain' });
+      await flush();
+      const focus = vi.spyOn(s.popups[0]!, 'focus');
+      const second = s.client.login();
+      expect(focus).toHaveBeenCalledTimes(1);
+      expect(s.open).toHaveBeenCalledTimes(1);
+      await flush();
+      expect(s.vault.seen('hana_signinNudge')).toHaveLength(1);
+      expect(s.vault.seen('hana_login')).toHaveLength(1);
+      s.vault.reply(s.vault.last('hana_login').id, LOGIN_RESULT);
+      await expect(second).resolves.toEqual(await first);
+      // Once the window has closed itself there is nothing to focus: joined and nudged only.
+      focus.mockClear();
+    });
+
+    it('loading, the window closed: nothing is focused', async () => {
+      await loading();
+      const focus = vi.spyOn(s.popups[0]!, 'focus');
+      s.client.login().catch(() => {});
+      expect(focus).not.toHaveBeenCalled();
+    });
+
     it('loading is sticky: `chain`, `key_pending`, `chain` (and `chain`, `key_pending` alone) still join without asking first', async () => {
       for (const after of [['key_pending'], ['key_pending', 'chain'], ['wallet_found', 'key_pending']] as const) {
         const first = (await running()).p;
@@ -575,13 +619,16 @@ describe('a repeat login() joins the running sign-in (quiet sign-in piece 1, D10
         for (const stage of after) s.vault.emit('loginProgress', { stage });
         await flush();
         s.popups[0]!.closed = true;
-        // Never answered: a call that waited for the answer (rule 5) could not be the first promise.
-        s.vault.handle('hana_signinNudge', () => 'manual');
+        // Answered "not past the window": a call that waited for the answer (rule 5) would replace the sign-in.
+        s.vault.handle('hana_signinNudge', () => ({ result: { loading: false } }));
         const second = s.client.login();
-        expect(second).toBe(first);
+        second.catch(() => {});
+        void first;
         await flush();
+        expect(s.vault.seen('hana_signinNudge')).toHaveLength(1);
         expect(s.open).toHaveBeenCalledTimes(1);
         expect(s.vault.seen('hana_login')).toHaveLength(1);
+        expect(s.vault.seen('hana_cancelLogin')).toHaveLength(0);
         s.client.destroy();
         document.body.replaceChildren();
       }
@@ -634,14 +681,16 @@ describe('a repeat login() joins the running sign-in (quiet sign-in piece 1, D10
       s.vault.emit('loginProgress', { stage: 'popup_connected' });
       await flush();
       s.popups[1]!.closed = true;
-      s.vault.handle('hana_signinNudge', () => 'manual');
+      s.vault.handle('hana_signinNudge', () => ({ result: { loading: false } }));
       const third = s.client.login();
       third.catch(() => {});
-      // Not joined at once: the vault is asked first (rule 5).
-      expect(third).not.toBe(second);
+      // Not joined at once (rule 3 would join whatever the answer): the vault is asked first, and its "not past the
+      // window" replaces (rule 5).
+      expect(s.open).toHaveBeenCalledTimes(2);
       await flush();
       expect(s.vault.seen('hana_signinNudge')).toHaveLength(1);
-      expect(s.open).toHaveBeenCalledTimes(2);
+      expect((await rejection(second)).code).toBe('login_cancelled');
+      expect(s.open).toHaveBeenCalledTimes(3);
     });
   });
 
@@ -674,15 +723,23 @@ describe('a repeat login() joins the running sign-in (quiet sign-in piece 1, D10
       ['no options after no options', undefined, undefined],
     ] as const)('%s joins', async (_name, a, b) => {
       const first = (await running({}, a)).p;
-      expect(s.client.login(b)).toBe(first);
+      const second = s.client.login(b);
       expect(s.open).toHaveBeenCalledTimes(1);
+      await flush();
+      expect(s.vault.seen('hana_login')).toHaveLength(1);
+      s.vault.reply(s.vault.last('hana_login').id, LOGIN_RESULT);
+      await expect(second).resolves.toEqual(await first);
     });
 
     it('bad options are refused before anything is joined or replaced', async () => {
       const first = (await running()).p;
       expect((await rejection(s.client.login({ method: 'apple' } as never))).code).toBe(-32602);
       expect(s.open).toHaveBeenCalledTimes(1);
-      expect(s.client.login()).toBe(first);
+      s.client.login().catch(() => {});
+      await flush();
+      expect(s.open).toHaveBeenCalledTimes(1);
+      expect(s.vault.seen('hana_login')).toHaveLength(1);
+      void first;
     });
   });
 
@@ -725,7 +782,7 @@ describe('a repeat login() joins the running sign-in (quiet sign-in piece 1, D10
       s.vault.emit('loginProgress', { stage: 'chain' });
       await flush();
       activation(true);
-      expect(s.client.login()).toBe(first);
+      s.client.login().catch(() => {});
       expect(s.open).not.toHaveBeenCalled();
       await flush();
       expect(s.vault.seen('hana_login')).toHaveLength(1);

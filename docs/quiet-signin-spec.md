@@ -504,7 +504,7 @@ written, with rule 5's wait for the vault's answer. Where things are:
 - **SDK** (`packages/web/src/client/client.ts` `login()` and `#startLogin()`, `client/login.ts` `LoginAttempt`):
   `asksOther` (rule 1), `waitingOnBlockedWindow` (rule 2), `loading` and `sawChain()` (rule 3), `windowOpen` and
   `focusWindow()` (rule 4); rule 5 races the nudge's answer against the running sign-in's end. A joined call gets
-  the first call's own promise. `eth_requestAccounts` and Stellar `getAddress()` needed no change: they call
+  the first call's outcome (see the review's change 3 below). `eth_requestAccounts` and Stellar `getAddress()` needed no change: they call
   `login()`.
 - **Protocol** (`packages/core/src/protocol.ts`): port method `hana_signinNudge`, no params, answered
   `{ loading: boolean }`.
@@ -545,5 +545,27 @@ page asked again"; `packages/core/test/protocol.test.ts`; `apps/demo/test/page.t
 run by hand (counting `chain` before `popup_connected`; joining whatever the vault answers in rule 5): each fails
 tests.
 
-Not done in this piece: no end-to-end (browser) test was added or run; whether a browser lets the page focus the
-sign-in window from a later click on iOS Safari and Android Chrome is still untried (section 13).
+Changed after PR 313's review (ready; two Low findings), 2026-12-10:
+
+1. **An env with no email issuer.** There is no follow-up channel, the vault never writes `leave`, and the window
+   closes itself right after it relayed the token. Between that close and `chain` reaching the page a repeat click
+   hit rule 5, the vault answered `loading: false`, and a good sign-in was replaced. Now the vault also answers
+   `loading: true` once the pending sign-in has read its token and its window said it closes itself
+   (`PendingLogin.windowClosedItselfAfterToken`; only where there is no follow-up channel). No card is drawn for it:
+   that sign-in never had one. A window the person closed by hand without that signal still answers `false`.
+2. **Loading with the window still open** (a linked method to show, the email-sharing sheet, a slow read): the
+   repeat call is joined and nudged as before, and the window is now also brought to the front. The card draws
+   nothing while its window is open, so before this the second click showed nothing at all.
+3. **Each joined call gets its own copy of the addresses object.** As first built, a joined call was given the first
+   call's own promise, so every caller held the same object and one caller changing it changed it for the others.
+   Now a joined call gets a promise of its own that resolves with a copy; a failure still rejects every call with
+   the same error.
+4. **End to end** (`apps/e2e/tests/quiet-signin-join.spec.ts`, Chromium, never retried; real vault, the suite's
+   Google stub, POST /v1/login delayed 5 s): a second click after the window closed and before the wallet is ready
+   gives one window, one POST /v1/login, one `done`, one `accountsChanged`, the same addresses for both calls, and
+   the card saying "Almost ready…"; a second click while the window is open opens no second window and the same
+   single sign-in finishes for both.
+
+Still untried: whether a browser lets the page focus the sign-in window from a later click on iOS Safari and Android
+Chrome (section 13); the browser spec runs in Chromium only and does not assert that the window really came to the
+front (the unit tests assert the `focus()` call).

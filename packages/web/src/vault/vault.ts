@@ -2649,8 +2649,12 @@ export class Vault {
    * card's label is fixed words).
    */
   private signinNudge(): PortResultMap['hana_signinNudge'] {
-    const card = this.pending ? this.signinCards.get(this.pending) : undefined;
-    if (!card || this.pending?.aborted || !card.pastWindow) return { loading: false };
+    const pending = this.pending;
+    const card = pending ? this.signinCards.get(pending) : undefined;
+    if (!pending || !card || pending.aborted) return { loading: false };
+    // Past the window: the vault let it go (`leave`) or it has left; or, where there is no follow-up channel and so
+    // never a `leave`, the window closed itself after it relayed the token (the card draws nothing for that one).
+    if (!card.pastWindow && !pending.windowClosedItselfAfterToken) return { loading: false };
     card.nudge();
     return { loading: true };
   }

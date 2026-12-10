@@ -436,6 +436,74 @@ describe('hana_signinNudge (quiet sign-in piece 1, D1009)', () => {
     expect(off.t.launcher.history).not.toContain(CARD_TEXT.almostReady);
   });
 
+  // PR 313's review: an env without an email issuer has no follow-up channel, so the vault never writes `leave`; the
+  // window closes itself right after it relayed the token. A repeat click between that close and `chain` reaching
+  // the page asks the vault (rule 5): it must hear "past the window", or a good sign-in would be replaced.
+  describe('an env without an email issuer (no follow-up channel, never a `leave`)', () => {
+    async function noIssuer() {
+      const b = new Browser();
+      b.backend.opened.add(hex(G));
+      const hold = holdLogin(b);
+      const t = await tab(b, ENV);
+      const pending = t.request('hana_login');
+      pending.catch(() => undefined);
+      const run = await popupHello(t);
+      expect(run.params.followKey).toBeUndefined();
+      const token = await g.token(tokenClaims(run.params, {}, t.browser.timers.now));
+      const relay = () => b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token });
+      return { b, t, run, pending, hold, relay };
+    }
+
+    it('the window is still in use (no token yet): {loading: false}, even if it already said it relays', async () => {
+      const { t, run, pending, hold, relay } = await noIssuer();
+      expect(await nudge(t)).toEqual({ loading: false });
+      signal(t, run, 'relayed');
+      await run.popup.next('hana:auth-progress-ack', 0);
+      expect(await nudge(t)).toEqual({ loading: false });
+      await relay();
+      hold.release();
+      expect((await pending).error).toBeUndefined();
+    });
+
+    it('the token is in and the window closed itself: {loading: true} while the key is on its way; no card is drawn; the same sign-in finishes', async () => {
+      const { t, run, pending, hold, relay } = await noIssuer();
+      signal(t, run, 'relayed');
+      await relay();
+      run.popup.closed = true;
+      await hold.seen;
+      expect(await nudge(t)).toEqual({ loading: true });
+      // This sign-in never had a card (the window was never let go by a `leave`): the nudge draws nothing.
+      expect(t.launcher.label).toBeNull();
+      expect(t.launcher.cards).toEqual([]);
+      expect(t.opened).toHaveLength(0);
+      hold.release();
+      expect((await pending).error).toBeUndefined();
+      expect(stages(t).filter((x) => x === 'done')).toHaveLength(1);
+      expect(await nudge(t)).toEqual({ loading: false });
+    });
+
+    it('the token is in but the user closed the window by hand before it said it relays: not "closed itself", {loading: false} is never turned true by the close alone', async () => {
+      const { t, run, pending, hold, relay } = await noIssuer();
+      await relay();
+      await hold.seen;
+      run.popup.closed = true;
+      expect(await nudge(t)).toEqual({ loading: false });
+      hold.release();
+      await pending;
+    });
+
+    it('cancelled after the window closed itself: {loading: false}', async () => {
+      const { t, run, pending, hold, relay } = await noIssuer();
+      signal(t, run, 'relayed');
+      await relay();
+      await hold.seen;
+      await t.request('hana_cancelLogin');
+      expect(await nudge(t)).toEqual({ loading: false });
+      hold.release();
+      expect((await pending).error).toMatchObject({ code: 'login_cancelled' });
+    });
+  });
+
   it('the label the page is told stays fixed words, never an address', async () => {
     const { t, run, pending, hold } = await held();
     signal(t, run, 'left');

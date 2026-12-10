@@ -34147,7 +34147,13 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
   is sent on every joining call while loading (the card changes once); "Almost ready…" replaces "Loading your
   wallet…" and "Creating your wallet…" on today's card and leaves any address lines under it until piece 3 removes
   them; the vault answers `loading: true` from the moment it let the window go, before the window says it left;
-  two repeat calls that are both told "not past the window" make one replacement, and the second joins it. Open,
+  two repeat calls that are both told "not past the window" make one replacement, and the second joins it.
+  **After PR 313's review (ready; two Low), 2026-12-10:** in an env with no email issuer the vault never writes
+  `leave` and the window closes itself after the token, so the nudge now also answers `loading: true` once the
+  token is read and the window said it closes itself (before, a repeat click in that gap replaced a good sign-in);
+  a loading sign-in whose window is still open has that window focused as well as being joined and nudged; each
+  joined call gets its own copy of the addresses object (before, joiners shared one object with the first call);
+  an end-to-end spec in a real browser (`apps/e2e/tests/quiet-signin-join.spec.ts`, never retried). Open,
   for the Tech Lead: `integration.md` calls SDK 0.6.0 a draft that is not yet published, so this change is in that
   draft; decision 7 names 0.7.0 as the release that switches the card. Address impact: none.
 - Address impact: **none.** Nothing changes a key, a path, the derivation or a contract's code. No migration.

@@ -3062,14 +3062,17 @@ running one replaces, as before (a call with no options never does); (2) an atte
 "Sign in with Journear Passport" (its window was blocked and no window has connected) is replaced: the new call
 has a click; (3) an attempt that is **loading** joins: the page has seen `loginProgress: chain` at least once for
 it, counted only after that attempt's own `popup_connected`, and sticky, because the vault can send `chain`,
-`key_pending`, `chain`; the SDK sends `hana_signinNudge`; (4) an attempt whose window (the SDK's own handle) is
+`key_pending`, `chain`; the SDK sends `hana_signinNudge`, and focuses the window if it is still open (it stayed
+for a link, the email-sharing sheet or a slow read, and the card draws nothing while it is open); (4) an attempt whose window (the SDK's own handle) is
 open joins, and the window is focused; (5) a closed handle with no `chain` seen: the SDK sends `hana_signinNudge`
 and waits for `{ loading }` before it replaces anything: `true` joins; `false`, a refusal or the attempt ending
 first replaces (the replacing window then opens one port round trip after the click; a browser that no longer
 counts that as the click blocks it, and the card's "Sign in with Journear Passport" is the fallback). A joined call
-is given the first call's own promise. The vault answers `hana_signinNudge` (`vault.ts` `signinNudge`) with
-`loading: true` only while its pending sign-in is past its window (`SigninCard.pastWindow`: the vault wrote `leave`,
-or the window has left) and not aborted; where the card shows the loading wallet it then says "Almost ready…"
+gets the first call's outcome through a promise of its own, with its own copy of the addresses object. The vault
+answers `hana_signinNudge` (`vault.ts` `signinNudge`) with `loading: true` only while its pending sign-in is not
+aborted and past its window: `SigninCard.pastWindow` (the vault wrote `leave`, or the window has left), or, in an
+env with no follow-up channel (no email issuer, so never a `leave`), `PendingLogin.windowClosedItselfAfterToken`
+(the token was read and the window said it relayed and closes itself; no card is drawn for that sign-in); where the card shows the loading wallet it then says "Almost ready…"
 (`CARD_TEXT.almostReady`, state `almost-ready`, no click action, the same fixed words as the label the page is
 told; any lines stay under it) until the sign-in ends or the slow words replace it. The nudge never starts, ends or
 changes a sign-in. A sign-in still belongs to one tab: another tab's `login()` starts its own, as before.

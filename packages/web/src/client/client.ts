@@ -262,6 +262,9 @@ const GLOBAL_TIMERS: ClientTimers = {
   clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
 
+/** D1009: a call that joined a running sign-in gets that sign-in's outcome, with its own copy of the addresses. */
+const ownCopy = (joined: Promise<HanaAddresses>): Promise<HanaAddresses> => joined.then((a) => ({ ...a }));
+
 /** The vault's own parts of the iframe's load (unlock timings), taken out of the frame load the partner sees. */
 const VAULT_LOAD_STAGES: readonly string[] = UNLOCK_TIMING_STAGES.filter((s) => s.startsWith('vault'));
 
@@ -540,7 +543,7 @@ export class HanaClient extends Emitter<HanaEvents> {
    * anything else, so the browser's user activation still holds. Already logged in: resolves at once, no popup. A
    * blocked popup falls back to the vault's "Sign in with Hana" launcher, and the call resolves after that login.
    * A repeat call while a sign-in runs JOINS it (quiet sign-in, D1009): it opens no window and resolves or rejects as
-   * the first call does. While the sign-in window is open it is brought to the front; while the wallet is loading
+   * the first call does (each call its own copy of the addresses). While the sign-in window is open it is brought to the front; while the wallet is loading
    * (`loginProgress: chain` seen) the vault's card may say "Almost ready…". A repeat call REPLACES the running
    * sign-in (the first rejects with `login_cancelled`) only when it asks for another method or email hint, when the
    * running one still waits on a blocked window, or when its window is closed and the vault says it is not past it.
@@ -560,13 +563,16 @@ export class HanaClient extends Emitter<HanaEvents> {
     if (!running || !joined || running.settled || running.asksOther(request) || running.waitingOnBlockedWindow) return this.#startLogin(request);
     // Rule 3: the wallet is loading. The same sign-in carries on; the card may say so.
     if (running.loading) {
+      // A window that stayed (a linked method to show, the email-sharing sheet, a slow read) comes to the front: the
+      // card draws nothing while its window is open.
+      if (running.windowOpen) running.focusWindow();
       this.#conn.request('hana_signinNudge').catch(() => {});
-      return joined;
+      return ownCopy(joined);
     }
     // Rule 4: its window is open. The same sign-in, and its window to the front.
     if (running.windowOpen) {
       running.focusWindow();
-      return joined;
+      return ownCopy(joined);
     }
     // Rule 5: no open window of this page's and no `chain` yet. The user closed it (the vault's cancel is a moment
     // behind), or it closed itself and `chain` hasn't reached this page: the vault says which, before anything is
@@ -580,7 +586,7 @@ export class HanaClient extends Emitter<HanaEvents> {
       () => false,
     );
     return Promise.race([asked, ended]).then((loading) => {
-      if (this.#attempt === running && !running.settled) return loading ? joined : this.#startLogin(request);
+      if (this.#attempt === running && !running.settled) return loading ? ownCopy(joined) : this.#startLogin(request);
       // Something newer began meanwhile (another repeat call replaced it): this call is judged against that one.
       return this.#attempt && !this.#attempt.settled ? this.login(options) : this.#startLogin(request);
     });

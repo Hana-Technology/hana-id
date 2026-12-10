@@ -1,0 +1,7 @@
+### D678. Hana Home's header names an email account by its address
+- Date 2026-11-10 · Status: **asked for by the user 2026-11-10** ("which email? I think we should show the email used for sign in somewhere"); the layout **confirmed by the user 2026-11-10** · Built: `home-page.ts` (`whoText`), `dom.ts` (`addressText`), `auth.css` (`.home-who-email`, `.mail-address`) · Extends D623, D627
+- Decision: after an email sign-in the header reads "Signed in as {address}", the address in bold, from the memory D623 already keeps (never storage, the URL or a log). It is gone on sign-out and replaced when another account signs in; a reload drops it as before. It stays on screen after the sign-in's 15 minutes end, like the rest of the screen, since "Sign in again" sends its code to it. A Google account keeps "Signed in with Google".
+- Layout: the line takes the header's full width under the title, Sign out at its end; the address wraps at `@` and before each `.` (`<wbr>`, the rule `originText` uses for web addresses since H9), and inside a part only when that part alone is wider than the line, so no truncation and nothing hidden. Text nodes only, bidi-isolated (a hostile-looking address is shown as typed, never as markup or a link).
+- Address impact: none.
+- Amended 2026-11-10 by D689 (the security review, confirmed by the user 2026-11-10): once the sign-in has ended the header shows the address masked.
+

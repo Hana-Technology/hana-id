@@ -1,0 +1,8 @@
+### D513. A consent's server-side details: the share is the expiry bound, and a dead share's revoke says so
+- Date 2026-11-09 · Status: confirmed by the user 2026-11-09 · Built on `feat/hana-home-h4` (`vault/consents.ts`)
+- Decision: in 'session' mode `expiresAtMs` must be after now and at most the share's capped end (`min(abs_expires_at,
+  created_at + session_ttl_ms)`), not the chain's session expiry (no chain read). So H5 clamps a consent's end to the share's
+  absolute end. A device's revoke of a consent whose share is dead answers `410 share_revoked` or `share_expired`, and
+  `revoked_by = 'share'` is left for H9's Home sign-out: the status read already treats such a consent as `'revoked'`
+  from the share row. `/v1/vault/consents*` count in the share's 10/min window, in 'none' mode under the session key.
+- Amended 2026-11-09 (H4's security review): a 'none'-mode register makes at most one `get_session` read (`checkChainSession`'s `singleRead`, no retry loop): a fresh keypair used to cost about 7 reads over 2 s against a budget of one. A session the chain doesn't show yet answers `503 session_not_visible` with `retry-after: 1` rather than `410 session_ended`, so a just-created session behind a lagging node recovers on the vault's retry (H5) and nothing ends the session. A session key can hold at most 20 rows (`CONSENT_MAX_PER_SESSION_KEY`, `429 too_many_consents`, read through the `path_hash` index, no new index): one register writes several rows, so without a bound a single session key could spend most of D1's free daily writes at 10/min. A user registers once per Allow, so the cap is safe; the count isn't atomic with the insert, bounded by the 10/min window.

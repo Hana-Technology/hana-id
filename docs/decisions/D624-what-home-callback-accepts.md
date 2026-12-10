@@ -1,0 +1,4 @@
+### D624. What `/home/callback` accepts
+- Date 2026-11-10 · Status: built; **confirmed by the user 2026-11-10** · Built: `home-callback-page.ts`, `callback-page.ts`, `login-storage.ts` (`exit`), `google.ts` (`HOME_CALLBACK_PATH`) · For D491
+- Decision: the page clears the fragment first; relays only for a `state` whose entry the Home child stored for the exit client (with the client and the nonce), only an ID token whose unverified `aud` and `nonce` are those (anything else is relayed as `invalid_response`, a claim outside the allow-list as `token_has_pii`), Google's errors as they are; it refuses a framed window and one whose opener is another site's or another Hana page (a missing opener is accepted: Google's pages may cut it). `/login/callback` refuses an exit entry. Its policy is `connect-src {apiUrl}` and no logo.
+

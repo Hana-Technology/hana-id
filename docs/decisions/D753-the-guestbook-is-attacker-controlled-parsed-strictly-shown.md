@@ -1,0 +1,7 @@
+### D753. The guestbook is attacker-controlled: parsed strictly, shown as text, invisible and direction-changing characters replaced
+- Date 2026-11-11 · Status: asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon); details decided while building, confirmed by the user 2026-11-12 · Built: `apps/demo/src/near.ts` (`parseMessages`, `displayText`, `shortAccount`, `checkGuestbookText`), `src/near-card.ts`, `test/near.test.ts`, `test/page.test.ts`.
+- Decision: `get_messages` is read with a 20-message limit; entries without a valid NEAR account id, integer index and time, or with a text over 800 UTF-16 units are dropped. Text goes into text nodes only (`textContent`, `dir="auto"`, `unicode-bidi: isolate`), never HTML, never auto-linked; tab, LF and CR become spaces; every other Cc, Cf, Co, Cs, Zl and Zp code point becomes U+FFFD, except a zero-width joiner between two pictographs (emoji sequences); text is cut to 200 characters. Authors show shortened, with the full id as a tooltip and "you" on the user's own. The input is checked as the contract checks it: Rust's `trim` (Unicode White_Space) and 1 to 200 Unicode scalar values, and a lone surrogate is refused.
+- Why: anyone can write anything to the guestbook; a right-to-left override or a zero-width character could disguise a message or an author.
+- Rejected: dropping unsafe messages entirely (hides that something was there); core's `isDisplaySafeText` as a filter (it would turn most emoji, which carry U+FE0F, into hex).
+- Address impact: none.
+

@@ -1,0 +1,5 @@
+### D665. What one devices request costs, and the key index Home sees
+- Date 2026-11-10 · Status: built on `feat/hana-home-h9`; **confirmed by the user 2026-11-10** · From H9's review (low 6, note 7)
+- Decision: D1 counts a `batch()` as one query against its per-invocation limit (50 on the free plan), whatever its statement count (Cloudflare's D1 limits page, read 2026-11-10). A list request makes at most 3 D1 queries (the roots, the batch, and a second batch only before migration 0014), 3 Durable Object calls (`homeGate`'s limiter and marker), at most 4 fetches for `get_config` when it isn't cached, and at most 25 fetches for the member checks (D661): 35 in the worst case, inside the free plan's 50 subrequests. A stop makes at most 3 D1 queries, 3 Durable Object calls and 4 fetches for one `get_identity`. Shares and consents at a key index other than 0 are invisible to Home: the vault opens only index 0 (`KEY_INDEX`), so none exist today; a future index would need Home to read its path too.
+- Address impact: none.
+

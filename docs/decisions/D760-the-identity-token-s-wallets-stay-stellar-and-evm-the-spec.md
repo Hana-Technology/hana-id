@@ -1,0 +1,6 @@
+### D760. The identity token's `wallets` stay Stellar and EVM: the spec promises a closed shape
+- Date 2026-11-11 · Status: asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon); decided while building, confirmed by the user 2026-11-12 · Built: nothing (docs only: `docs/architecture.md` "Partner identity token", `docs/integration.md` section 2)
+- Cause: D728 item 2 asked for a NEAR entry in the token's `wallets` if it can't break existing partner backends. `docs/identity-token-spec.md` tells verifiers `chain` ∈ `stellar`, `evm` and "No other claim", and its example verifier types `wallets` as exactly those two chains; a backend that validates the shape could refuse every token of a NEAR user.
+- Decision: no change to the token, its wallet proofs or `POST /v1/identity/token`. Adding NEAR needs a versioned change partners opt into (a new claim name, or a `wallets` entry announced ahead with the spec's promise rewritten), the user's call. Until then a partner reads `hana.near.accountId` and proves it with `hana.near.signMessage` (NEP-413). (`canonicalWalletAddress`, `signWalletProof`, `verifyWalletProof` and `walletProofMessage` take `near` already, for that later change; `IDENTITY_CHAINS` and the proofs hash stay exactly Stellar then EVM.)
+- Address impact: none.
+

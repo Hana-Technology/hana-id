@@ -1,0 +1,3 @@
+### D787. The other NEAR accounts' balances are left out of the page for now (proposed follow-up)
+- Date 2026-11-12 · Status: decided while building 2026-11-12, confirmed by the user 2026-11-12 · Built: nothing
+- Decision: the optional row of the signer contract's, the watchdog's and the council DAO's balances isn't built. The API knows the signer only (the watchdog and council accounts would be new API vars from `gen`), and it would add three NEAR reads to every cold read for accounts that move rarely. If wanted, a separate branch can read them in the API's status call behind a cache, or the watchdog can report them.

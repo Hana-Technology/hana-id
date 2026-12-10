@@ -4,7 +4,7 @@ Embedded wallets from social login (Google now, email later), keys derived by NE
 A Privy-style service: partners integrate an SDK; users log in with Google; the NEAR contract `hana-signer` checks the
 Google token on-chain and asks the MPC for the user's key, encrypted so only the user's browser can read it.
 
-Start with `docs/README.md` (doc index): `docs/architecture.md` for how it works today, `docs/decisions.md` for why.
+Start with `docs/README.md` (doc index): `docs/architecture.md` for how it works today, `docs/decisions/` for why.
 Plan doc: an internal planning document (not in this repository).
 
 ## Rules
@@ -21,9 +21,11 @@ Plan doc: an internal planning document (not in this repository).
   A gitleaks pre-commit hook blocks secrets; never bypass it (`--no-verify`).
 - Target is a production MVP (mainnet, real funds): production standards everywhere, tests for every behaviour.
 - Docs ship with the code. Any change to behaviour, an endpoint, a key, a flow, a command or a security property updates
-  the matching current-state doc (`docs/README.md` lists them) in the same branch and bumps its "Last verified" line.
-  Decisions made in conversation go into `docs/decisions.md` when they're made. Batch specs are history: don't treat
-  them as the current state, and don't update them after the batch merges.
+  the matching current-state doc (`docs/README.md` lists them) in the same branch and adds a docs/verified entry: a
+  line for that doc in the branch's note, `docs/verified/<YYYY-MM-DD>-<branch>.md` (`docs/verified/README.md`; never
+  a date in the doc's own "Last verified" line). Decisions made in conversation go into `docs/decisions/` when they're
+  made, one file each via `pnpm decision:new "<title>"`. Batch specs are history: don't treat them as the current
+  state, and don't update them after the batch merges.
 
 ## Layout
 
@@ -34,6 +36,8 @@ Plan doc: an internal planning document (not in this repository).
 
 - Contract: `cd contracts/hana-signer && cargo test`; wasm: `cargo near build non-reproducible-wasm`
 - TS: `pnpm install`, `pnpm -r test`, `pnpm -r typecheck`
+- Docs records (D1015): `pnpm docs:verified [doc]`, `pnpm decision:new "<title>"`, `pnpm decision:index [D<n>]`; a
+  branch from before them, while merging `next` into it: `node scripts/docs-migrate-branch.mjs`
 - API dev: `pnpm --filter @hana-id/api gen <env> [--dev-vars]`, then `pnpm --filter @hana-id/api dev`
 - Deploy an env (testnet, by a person): `pnpm deploy:prepare <env>`, `pnpm deploy:migrate <env>` if it lists database changes, then `pnpm deploy:env <env>` (docs/operations.md "Simpler deploy")
 - Upgrade the contract on a sandbox env (testnet, by people): `pnpm contract:prepare <env>`, then the steps it prints

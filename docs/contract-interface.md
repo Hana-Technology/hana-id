@@ -2078,8 +2078,8 @@ case), and v5 → v6 → v7 with the code of commit `8d990a88` in between, a pas
 from before each step: every storage entry but the root struct identical, every view equal but `state_version` and
 the new fields (which read "no removal, 7 days"), each session derives the key it did before, the v6 code can't
 return; then on the upgraded deployment a backup is added, the passkey is removed, and the backup opens the same
-path. `execute_upgrade` v6 → v7: 118 Tgas of 300. Wasm: 721,548 bytes (704.6 KB, 17.2% of the 4 MiB limit),
-30,617 more than the v6 code of commit `8d990a88` built here.
+path. `execute_upgrade` v6 → v7: 118 Tgas of 300. Wasm: 722,935 bytes (706.0 KB, 17.2% of the 4 MiB limit),
+32,004 more than the v6 code of commit `8d990a88` built here.
 
 ## Changed in the passkey upgrade (v6, D998)
 

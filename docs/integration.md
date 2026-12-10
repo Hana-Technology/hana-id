@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code: 2026-12-10 (new approval wording, a repeat login() joining, signing that waits for a loading wallet: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
+Last verified against code: 2026-12-10 (the new approval wording and titles, a repeat login() joining, signing that waits for a loading wallet: not deployed; the rest live on sandbox-dev), SDK 0.6.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -339,7 +339,7 @@ Coming from 0.5.2 or earlier, follow those steps first, then these.
   `@hana-id/react`); `HanaConfig.unconfirmedAddresses`; two entries in `HanaEvents`.
 - Journear Passport's sign-in window may now show a returning wallet's shortened addresses while it finishes
   ("Loading your wallet", "Still loading"), and "Creating your wallet" for a first sign-in. Your page needs nothing
-  for that, and gets nothing from it. Once deployed (Journear Passport's side, every SDK release), the window
+  for that, and gets nothing from it. On sandbox-dev since 2026-12-10 (Journear Passport's side, every SDK release), the window
   usually closes before the wallet is ready and Journear's card shows this instead
   ([section 4](#the-window-closes-before-login-resolves)): draw your loading state at `loginProgress: chain`.
 - Changed: **a repeat `login()` joins the running sign-in** instead of replacing it
@@ -1173,7 +1173,7 @@ untested: the vault frame sends no COEP header, so such a page may refuse to emb
 
 The vault's button (sign-in fallback, "Review in Journear Passport", export) is a fixed 320×72 px Journear Passport frame at the bottom right
 of the viewport, dark in both colour schemes. Don't cover it: whenever the popup couldn't open in the click (and for every export), users can't
-continue without it. Once deployed, it is also Journear's card while a sign-in finishes after its window
+continue without it. On sandbox-dev since 2026-12-10, it is also Journear's card while a sign-in finishes after its window
 closed: "Loading your wallet…" (and, in the frame only, the wallet's shortened addresses), "Still loading your wallet.
 This is taking longer than usual." after 20 seconds, "Almost ready…" once the user has asked to sign in again
 while the wallet loads ([section 4](#a-repeat-login-joins)), "Your wallet is ready" (all `clickable: false`; a button that
@@ -1248,7 +1248,7 @@ and raw signing `'off'` refuses raw requests within 10 s too (the vault re-reads
 
 Every signing request goes through the user. The Journear Passport popup decodes the request bytes itself, so your page can't
 misdescribe them. Under your app's name, logo and website it starts with one short title built only from those bytes ("Send 0.1 NEAR to
-bob.testnet", "Use stamps.testnet (collect)", "Sign a message"; your app is named in the header above, not in the
+bob.testnet", "Use stamps.testnet", "Sign a message"; your app is named in the header above, not in the
 title), any red or amber line right under it, then a "What changes" card when Journear Passport can read exactly what
 moves: "You send", "They get", "You get" or "You allow" rows (an EVM coin or ERC-20 send, a listed token's
 `transferFrom` from the user, an allowance of a token on Journear's reviewed list (`approve`, `increaseAllowance`,
@@ -2113,7 +2113,7 @@ recipient first, flags one that isn't your page's host, and writes out a recipie
 ASCII (look-alikes). `nonce` is 32 bytes (`-32602` otherwise).
 
 **What the approval window shows** (decoded by Journear Passport from the bytes, never from your description): one plain
-title first ("Send 0.1 NEAR to bob.testnet", "Use your-contract.testnet (method)"; an `ft_transfer`'s receiver and amount and an `nft_transfer`'s item are read from its JSON arguments), the
+title first ("Send 0.1 NEAR to bob.testnet", "Use your-contract.testnet": the method's name is in the details; an `ft_transfer`'s receiver and amount and an `nft_transfer`'s item are read from its JSON arguments), the
 network and whether Journear Passport checked it, the fee line (a relayed action's free fee only in the details), and the NEAR leaving the account (including what
 publishing a global contract burns: 0.0001 NEAR per byte of code). Behind **More details**: sender and receiver, every
 action (a call with its method, attached deposit, gas in Tgas and its arguments as escaped JSON, or hex when they aren't
@@ -2702,7 +2702,7 @@ them.
   for it can ignore it. The pages tell the user to "ask the app's support to send a new email" when a link was used or
   expired, or when the user still can't sign in: that is you, so ask Journear again. The unlock needs private
   browsing off. Journear can send each at most once a day and 3 times in 30 days for one address. These pages
-  are new and not on sandbox-dev yet; until they are, a lock ends at 00:00 UTC by itself.
+  are on sandbox-dev since 2026-12-01.
 
 ## 14. Security notes for integrators
 

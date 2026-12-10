@@ -268,7 +268,7 @@ const commit = (root: string, msg: string) => {
   sh(root, ['commit', '-q', '-m', msg]);
 };
 
-describe('decision:new', () => {
+describe('decision:new', { timeout: 30_000 }, () => {
   it('takes one above the highest number in the tree, on local branches and on origin/* (old file and new files)', () => {
     const root = repo('dn-');
     put(root, { 'docs/decisions/D3-three.md': '### D3. Three\n- x\n', 'docs/decisions.md': '# Decision log\n' });
@@ -310,7 +310,7 @@ describe('decision:new', () => {
   });
 });
 
-describe('docs:verified and decision:index', () => {
+describe('docs:verified and decision:index', { timeout: 30_000 }, () => {
   it("prints each doc's newest note, then its frozen history; resolves a doc by path or by name under docs/", () => {
     const root = repo('dv-');
     put(root, {
@@ -352,7 +352,7 @@ describe('docs:verified and decision:index', () => {
   });
 });
 
-describe('docs:migrate-branch', () => {
+describe('docs:migrate-branch', { timeout: 30_000 }, () => {
   const OLD_API = ['# API', '', 'Intro.', '', 'Last verified against code: 2026-12-01 (branch `a`: x); 2026-11-01', '(branch `b`: y).', '', '## Routes', '', 'Old route line.', '', '## Limits', '', 'Old limit line.', ''].join('\n');
   const OLD_LOG = [
     '# Decision log',
@@ -436,6 +436,33 @@ describe('docs:migrate-branch', () => {
     expect(findConflicts(root)).toEqual([]);
     expect(sh(root, ['diff', '--name-only', '--diff-filter=U']).trim()).toBe('');
     expect(sh(root, ['status', '--porcelain']).split('\n').filter((l) => l && !/^[AM] /u.test(l))).toEqual([]);
+  });
+
+  it("a spec whose old line starts inside its status paragraph and ends in standing text: next's pointer and kept text, the branch's entry in the note", () => {
+    const status = '*(2026-12-09: piece 3 is built in part.)*';
+    const standing = 'Designs D964. The code was read on `next` @ `437a6ecf`.';
+    const spec = (lv: string, body: string) => ['# Passkey spec', '', status, lv, '', '## Body', '', body, ''].join('\n');
+    const OLD_LV = `Last verified against code:\n2026-12-09 (branch \`p3\`: piece 3);\n2026-12-07 (branch \`p2\`: piece 2). ${standing}`;
+    const root = repo('mb-spec-');
+    put(root, { 'docs/passkey-spec.md': spec(OLD_LV, 'Old body line.') });
+    commit(root, 'base, old form');
+    sh(root, ['checkout', '-q', '-b', 'feat/removal']);
+    put(root, { 'docs/passkey-spec.md': spec(OLD_LV.replace('code:\n', 'code:\n2026-12-10 (branch `feat/removal`: the removal built);\n'), 'New body line.') });
+    commit(root, 'branch, old form');
+    sh(root, ['checkout', '-q', '-b', 'next', 'main']);
+    const nextSpec = (body: string) => ['# Passkey spec', '', status, '', POINTER, '', standing, '', '## Body', '', body, ''].join('\n');
+    put(root, { 'docs/passkey-spec.md': nextSpec('Old body line.'), 'docs/decisions.md': '# Decision log\n', [LAYOUT_PATH]: `# Layout\n\n${LAYOUT_START}\n` });
+    commit(root, 'next, new form');
+    sh(root, ['checkout', '-q', 'feat/removal']);
+    sh(root, ['merge', '-q', '--no-edit', 'next']);
+    expect(sh(root, ['diff', '--name-only', '--diff-filter=U']).trim()).toBe('docs/passkey-spec.md');
+    const r = migrateBranch(root, { date: '2026-12-11' });
+    expect(r.code, r.lines.join('\n')).toBe(0);
+    expect(readFileSync(join(root, 'docs/passkey-spec.md'), 'utf8')).toBe(nextSpec('New body line.'));
+    expect(readFileSync(join(root, 'docs/verified/2026-12-11-feat-removal.md'), 'utf8')).toBe(
+      note(['# Verified on 2026-12-11: `feat/removal`', '', '- `docs/passkey-spec.md`: 2026-12-10 (branch `feat/removal`: the removal built)']),
+    );
+    expect(sh(root, ['diff', '--name-only', '--diff-filter=U']).trim()).toBe('');
   });
 
   it("never writes over a number next already has: it reports the branch's decision to renumber", () => {

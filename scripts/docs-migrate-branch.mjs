@@ -7,8 +7,9 @@
 //
 // From the merge base and the branch (HEAD) it reads what the branch added in the old form, and writes it in the new:
 //
-// - entries the branch prepended to a doc's "Last verified" text (and to `LAST_VERIFIED` in packages/playbooks)
-//   become one note, docs/verified/<date>-<branch>.md; the doc itself is merged as if the branch had left that text
+// - entries the branch prepended to a doc's "Last verified" text (every doc in POINTER_DOCS and PARTNER_DOCS, the
+//   specs still being built included, such as passkey-spec.md, whose old text starts inside its status paragraph;
+//   and `LAST_VERIFIED` in packages/playbooks) become one note, docs/verified/<date>-<branch>.md; the doc itself is merged as if the branch had left that text
 //   alone (git merge-file of the branch's version with the base's "Last verified" text, the base, and next's);
 // - decisions it appended to docs/decisions.md become docs/decisions/D<n>-<slug>.md files (never over a file next
 //   already has: a taken number is reported, to renumber with `pnpm decision:new`); decisions it changed are changed

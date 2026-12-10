@@ -8,6 +8,7 @@ import { POPUP_STAGES, SIGNIN_MARKS } from '../../src/vault/login.ts';
 import {
   ACCESS_TOKEN,
   Browser,
+  apiError,
   EMAIL_ENV,
   type EmailIssuer,
   type Google,
@@ -187,6 +188,20 @@ describe('the vault’s marks (hana-signin:*)', () => {
     expect(reply.error).toBeUndefined();
     expect(reply.result).not.toHaveProperty('timings');
     expect(signinMarks(spy)).toEqual(['hana-signin:token']);
+  });
+
+  it('D1006: an app without email login whose sign-in is recorded: the token, then google-record sent and answered (or failed)', async () => {
+    for (const answer of [undefined, () => apiError(500, 'internal')]) {
+      const spy = vi.spyOn(globalThis.performance, 'mark');
+      const browser = new Browser();
+      if (answer) browser.backend.googleRecord = answer;
+      const t = await tab(browser, { env: EMAIL_ENV });
+      expect((await googleWithSlot1(t)).reply.error).toBeUndefined();
+      await t.waitUntil(() => signinMarks(spy).includes('hana-signin:recorded'), 'the record’s answer');
+      expect(signinMarks(spy)).toEqual(['hana-signin:token', 'hana-signin:record', 'hana-signin:recorded']);
+      for (const call of spy.mock.calls.filter((c) => String(c[0]).startsWith('hana-signin:'))) expect(call).toHaveLength(1);
+      spy.mockRestore();
+    }
   });
 
   it('a browser whose User Timing throws signs in the same', async () => {

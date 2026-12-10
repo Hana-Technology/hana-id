@@ -15,6 +15,7 @@ export {
   providerForIssuer,
   publishedKeys,
   verifyIdToken,
+  warmKeys,
 } from './id-token.ts';
 export {
   ACCESS_CERTS_MAX_TTL_MS,

@@ -128,9 +128,16 @@ export interface IssuerApi {
    * allows the POST, so google-match goes out at once. A plain GET (the issuer's health line) would need no preflight
    * but would do only the first. It sends no app key, no token and no body; the vault reads nothing of the answer and
    * decides nothing from it; a failure changes nothing. Bounded by WARM_TIMEOUT_MS and the caller's signal.
+   *
+   * D1006: `route` names the address: google-match's (the default) or google-record's, for an app without email
+   * login, whose sign-in sends the issuer only its record, after the sign-in has succeeded (D269). The same request
+   * in every other way: nothing of the sign-in is in it, and the issuer learns only that a browser asked.
    */
-  warm?(signal?: AbortSignal): Promise<void>;
+  warm?(signal?: AbortSignal, route?: WarmRoute): Promise<void>;
 }
+
+/** The issuer addresses a warm-up may name (IssuerApi `warm`). */
+export type WarmRoute = 'google-match' | 'google-record';
 
 /** How long the warm-up request gets: it only opens a connection, and nothing waits for it. */
 export const WARM_TIMEOUT_MS = 5_000;
@@ -175,12 +182,12 @@ export function issuerApi(issuerUrl: string, fetchFn: Fetch = (...args) => fetch
       if (body.accepted !== true) throw bad();
       return { sealedEmail: isSealedEmailText(body.sealedEmail) ? body.sealedEmail : null };
     },
-    async warm(signal) {
+    async warm(signal, route = 'google-match') {
       const timeout = AbortSignal.timeout(WARM_TIMEOUT_MS);
       // The same address and fetch options as google-match's (no credentials): one connection, one preflight answer.
       // The answer (204, no body) is left untouched: not read, and not cancelled either, which in some browsers ends
       // the connection this request was sent to open.
-      await fetchFn(`${base}/google-match`, { method: 'OPTIONS', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+      await fetchFn(`${base}/${route === 'google-record' ? 'google-record' : 'google-match'}`, { method: 'OPTIONS', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     },
   };
 }

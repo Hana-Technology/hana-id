@@ -618,7 +618,15 @@ export const POPUP_STAGES = [
  * `accessRead` (follow-up slot 1's read, the access token, answered), `match` (a google-match request left for the
  * email issuer) and `matched` (it answered, or failed). Fixed names only: never a token, a key, a `sub` or an address.
  */
-export const SIGNIN_MARKS = Object.freeze({ token: 'hana-signin:token', accessRead: 'hana-signin:access-read', match: 'hana-signin:match', matched: 'hana-signin:matched' });
+export const SIGNIN_MARKS = Object.freeze({
+  token: 'hana-signin:token',
+  accessRead: 'hana-signin:access-read',
+  match: 'hana-signin:match',
+  matched: 'hana-signin:matched',
+  /** D1006: an app without email login: the google-record request left for the email issuer, and it answered (or failed). */
+  record: 'hana-signin:record',
+  recorded: 'hana-signin:recorded',
+});
 
 /** Sets one of SIGNIN_MARKS on this frame's User Timing; a browser without it, or a mark that throws, changes nothing. */
 function signinMark(name: (typeof SIGNIN_MARKS)[keyof typeof SIGNIN_MARKS]): void {
@@ -1561,6 +1569,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     try {
       void this.ctx.near.warmSecond(this.abortCtl.signal).catch(() => undefined);
       if (this.emailOffered) void this.ctx.issuer?.warm?.(this.abortCtl.signal).catch(() => undefined);
+      // D1006: an app without email login sends the issuer its record once the sign-in has succeeded (D269): the
+      // connection and the preflight answer for that address are made ready now, with the same empty request.
+      else if (this.recordOffered) void this.ctx.issuer?.warm?.(this.abortCtl.signal, 'google-record').catch(() => undefined);
     } catch {
       // A warm-up never touches the sign-in.
     }
@@ -2635,7 +2646,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       const { id, readKey } = followSlot(keys.followKey, 1);
       const a = await readSlot(ctx.api, ctx.timers, keys.relayKey, id, readKey, ctl.signal, () => (ctl.signal.aborted ? fail('login_timeout', 'The record took too long') : null));
       if (!('accessToken' in a) || 'idToken' in a) return null;
-      const r = await issuer.googleRecord({ pk: ctx.config.publishableKey, accessToken: a.accessToken, googleIdToken: google.token, commitment }, ctl.signal);
+      signinMark(SIGNIN_MARKS.record);
+      const r = await issuer.googleRecord({ pk: ctx.config.publishableKey, accessToken: a.accessToken, googleIdToken: google.token, commitment }, ctl.signal).finally(() => signinMark(SIGNIN_MARKS.recorded));
       // D438: its sealed address goes with the session (the vault attaches it when it arrives).
       return r.sealedEmail;
     };

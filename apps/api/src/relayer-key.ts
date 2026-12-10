@@ -92,6 +92,11 @@ export interface RelayInstance {
   blockRefresh: boolean;
   served: number;
   ageMs: number;
+  /**
+   * D1006: a `warm` call did this instance's cold start or block read before this relay came (set on the first relay
+   * after it, which then reports `cold: false` and no chain read of its own). Absent otherwise.
+   */
+  warmed?: boolean;
 }
 
 /**
@@ -189,6 +194,8 @@ export class RelayerKey extends DurableObject<Env> {
   private readonly startedAt = Date.now();
   private served = 0;
   private inflight = 0;
+  /** D1006: `warm` did the cold start or a block read that the next relay would have done (reported once, RelayInstance.warmed). */
+  private warmedAhead = false;
   /**
    * Requests signed once (D455, security.md (g)). Every copy of one lands here, from any isolate (relayer-pool.ts
    * claimKeyIndex; a copy that failed here moves on to the next key, the same one for every copy): held while the
@@ -217,6 +224,45 @@ export class RelayerKey extends DurableObject<Env> {
    */
   async relay(pool: Pool, keyIndex: number, request: ContractCall, requestId?: string, claim?: string, notAfterMs?: number): Promise<RelayResult> {
     return this.claimed(claim, () => this.relayOnce(pool, keyIndex, request, requestId, notAfterMs), notAfterMs);
+  }
+
+  /**
+   * D1006: gets this object ready for a relay that is about to come (POST /v1/login calls it beside its chain reads,
+   * once the token has passed its check; relayer-pool.ts `warmRelay`). It does what a relay's first steps do and
+   * nothing more: loads the pool's key, takes the nonce where a cold start takes it (the stored reservation, or the
+   * chain when there is none) and reads a final block when the kept one is missing or older than
+   * BLOCK_HASH_MAX_AGE_MS. Inside the same critical section as a dispatch, so a relay that arrives meanwhile waits
+   * for these reads instead of making them. It signs nothing, sends nothing, uses no nonce and writes nothing to
+   * storage (a block it read is stored by the next dispatch, as a relay's own is): a sign-in abandoned after it
+   * leaves the object as an evicted-and-restarted one would be. Never throws; a failure leaves the relay to do it all,
+   * as before. Not for the NEAR relay's keys.
+   */
+  async warm(pool: Pool, keyIndex: number): Promise<void> {
+    try {
+      if (!isPool(pool)) return;
+      // An object that already holds a key keeps it (loadKey): a call naming another pool or index readies that key.
+      this.loadKey(pool, keyIndex);
+      const stale = (): boolean => !this.blockHash || Date.now() - this.blockHashAt > BLOCK_HASH_MAX_AGE_MS;
+      if (this.nonce !== null && !stale()) return;
+      const rpc = nearRpc(this.env);
+      await this.exclusive(
+        async () => {
+          let did = false;
+          if (this.nonce === null) {
+            await this.initNonce(rpc);
+            did = true;
+          }
+          if (stale()) {
+            await this.refreshBlockHash(rpc);
+            did = true;
+          }
+          if (did) this.warmedAhead = true;
+        },
+        { queueMs: 0, chainReadMs: 0, signMs: 0, persistMs: 0 },
+      );
+    } catch {
+      // The relay does it itself, as before.
+    }
   }
 
   /**
@@ -505,6 +551,10 @@ export class RelayerKey extends DurableObject<Env> {
    */
   private async dispatch(rpc: Rpc, sign: SignFor, parts: DispatchTiming, instance: RelayInstance, notAfterMs?: number, blockJustRead = false): Promise<Dispatched> {
     if (!this.keyPair) throw new Error('Relayer key not loaded');
+    if (this.warmedAhead) {
+      instance.warmed = true;
+      this.warmedAhead = false;
+    }
     let at = Date.now();
     if (this.nonce === null) {
       instance.cold = true;

@@ -23,9 +23,17 @@ email* (most reviewers use it: Google sign-in is limited to the Google client's 
   out* and *Sign out other devices* (`revokeOtherDevices`, which works within 5 minutes of a fresh login);
   both sign-in buttons stay enabled while a sign-in runs (quiet sign-in piece 1, D1009): a second click on the same
   one joins the running sign-in (its window comes to the front; once the window has closed, Journear's card says
-  "Almost ready…"), and the other one asks for another method, which replaces it; while the wallet loads
-  (`hana.walletLoading`, quiet sign-in piece 4) both show a loading mark and are marked busy for assistive
-  technology, with the same words;
+  "Almost ready…"), and the other one asks for another method, which replaces it;
+- **usable while the wallet loads** (`hana.walletLoading`, quiet sign-in piece 4; the pattern for a partner app). From
+  the moment the sign-in window closes the page looks and works signed in: the status says "Signed in.", the header
+  shows the *Signed in* button and *Sign out*, and the sign-in buttons, *Cancel sign-in* and the progress line are
+  gone; nothing is disabled, busy or says loading. What needs no key works at once: the NEAR guestbook is read and
+  its form takes text. The header button opens the list of addresses; only that list says "Almost ready…" while the
+  wallet loads. A Sign button or the guestbook write clicked meanwhile calls `hana.prepareApproval()` in the click
+  (Journear's window opens and says "Almost ready…"), shows "Almost ready…" on itself, awaits `hana.walletReady()`
+  and goes on. *Your addresses*, *Export key*, *Identity token* and *Sign out other devices* appear with the wallet.
+  If the sign-in fails, the page is signed out again and says "Sign-in didn’t finish." (the full reason is in
+  *Copy diagnostics*);
 - a **status line**: signed in or out, when the session ends and the app's persistence (`session`: survives reloads
   and new tabs; `none`, or the browser's storage fallback);
 - the **Stellar and EVM addresses**, each with *Copy* and a testnet explorer link (StellarExpert testnet, Base

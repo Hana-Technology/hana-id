@@ -883,6 +883,22 @@ button.addEventListener('click', async () => {
   - `await hana.walletReady()` gives the wallet's addresses once there is a wallet. Signed in: at once. While a
     sign-in runs: when it finishes, or it rejects with that sign-in's error. Signed out with no sign-in running: it
     rejects with `4100`. It never opens a window and never starts a sign-in.
+  - **Usable while it loads** (what the demo app does). When `walletLoading` turns `true`, show your app as signed
+    in and let people use it. An action that needs the wallet opens Journear's window in the click and waits:
+
+    ```ts
+    signButton.onclick = async () => {
+      const ticket = hana.prepareApproval(); // in the click: the window opens and says "Almost ready…"
+      try {
+        const { evm } = await hana.walletReady();
+        await hana.ethereum.request({ method: 'personal_sign', params: [message, evm] });
+      } catch (e) {
+        ticket.cancel(); // closes the window if it was not used
+        throw e;
+      }
+    };
+    ```
+
   - **Screen readers.** The SDK adds one visually hidden status element to your page, beside its iframe. It says
     "Signing in…" when the wallet starts loading and "Signed in." when it is ready. If the loading sign-in fails
     and Journear's own card is not there to say so, it says "Sign-in didn’t finish.". The last two are emptied

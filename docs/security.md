@@ -1989,7 +1989,7 @@ provider name can't contain `#`.
   never shorter than the longest session the API accepts". `/v1/derive` and `/v1/sessions/revoke` are not guarded:
   they relay the contract's own calls and keep no state of the API's, and a revoke must always go through.
 - **Sessions of up to 7 days through Journear: what holds a sign-out for the whole week** (D1008, 2026-12-10; built,
-  on in no env). Two numbers, raised in one change and held together by tests:
+  on in no env; the API side on sandbox-dev since 2026-12-10's second deploy, switched off). Two numbers, raised in one change and held together by tests:
   - **The row of a signed-out or ended sign-in is kept 7 days after the sign-in, in every env**
     (`SHARE_TOMBSTONE_MS` = `LONG_MAX_SESSION_MS`, `apps/api/src/vault/cron.ts`), whether or not the env has longer
     sessions on. It is the longest session the contract can hold from layout v6, so no row is deleted while the
@@ -3438,7 +3438,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   of one and never turns the left-out line amber. A NEAR standard method (`ft_transfer`, `ft_transfer_call`, `nft_transfer`, `nft_approve`, …) on a contract
   not on the list gets D810's amber "may move tokens" line and no card. So a recognised function on an unknown
   contract never reads safer than an unknown function on it (a property test, `approval-unknown-contract.test.ts`).
-  **D1011 (2026-12-10, built, not merged):** a function's or a NEAR method's name is the program author's own word
+  **D1011 (2026-12-10; live on sandbox-dev since that day's second deploy):** a function's or a NEAR method's name is the program author's own word
   (a harmful method can be named `claim_free_reward`), so it is in no title and no line: a lone EVM call that
   Journear can only call "use the program", on a program it doesn't know, is titled "Use an unknown program", with
   the program whole in its "Program" row and the plain red line; a NEAR call is "Use stamps.testnet", and its amber
@@ -4325,7 +4325,7 @@ terms, not something Journear can enforce (spec B6).
   isn't passed (the window reads ahead only in its early wait, so with instant sign-in off it makes exactly the reads
   it made before), and the window waits for its limit as it does for any lost notice.
 
-### The sign-in window leaves at the chain step; Journear's card (D990, live on sandbox-dev since 2026-12-10; the quiet card, D1009 piece 3, built, not deployed)
+### The sign-in window leaves at the chain step; Journear's card (D990, live on sandbox-dev since 2026-12-10; the quiet card, D1009 piece 3, since that day's second deploy)
 
 The window may close before the wallet is ready (the Tech Lead's call, 2026-12-09), and the vault frame's button,
 Journear's card, carries the sign-in to its end (`architecture.md` "Instant sign-in step 1"). Invariants and where
@@ -5178,7 +5178,7 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
   signs under the user's accepted policy, or refuses, it is told to close (`hana:approve-close`); it shows nothing for
   its first 0.6 s and nothing to approve at any time, since only the vault's requests render an Approve button. A
   popup no request reaches closes itself after 8 s.
-- **A window opened while the wallet loads (quiet sign-in piece 2, D1009; built, not deployed).** A signing call made
+- **A window opened while the wallet loads (quiet sign-in piece 2, D1009; live on sandbox-dev since 2026-12-10).** A signing call made
   while a sign-in is loading the wallet opens the same popup in the click. The SDK holds the call: nothing is sent
   to the vault before the sign-in has finished, and a vault without a session still refuses every signing request
   (4100), so nothing can be signed before the key exists. The vault adopts the popup by the same checks and, with
@@ -5202,7 +5202,7 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
   with that session's own account and signed only by it (`approval-wait.test.ts`). No request is ever drawn for a
   wallet other than the one that will sign it: the vault builds each request from the session that signs, and a
   session that a newer sign-in replaces ends with every request of its own cancelled (`endSession`).
-- **What the SDK tells the page while the wallet loads (quiet sign-in piece 4, D1009; not merged, not deployed).**
+- **What the SDK tells the page while the wallet loads (quiet sign-in piece 4, D1009; live on sandbox-dev since 2026-12-10).**
   `walletLoading`, `walletReady()` and the screen-reader status are worked out inside the SDK from what the page
   already gets (its own `login()` and the `chain` step): the vault sends nothing new, and no address or account
   detail before the sign-in's own result. The status element in the partner's page holds only three fixed strings,

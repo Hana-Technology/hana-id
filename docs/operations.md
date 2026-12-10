@@ -249,8 +249,36 @@ partner's redirect registration (not addresses).
 
 ### What sandbox-dev runs (2026-12-10; the pieces since M4, 2026-11-06)
 
-**Since 2026-12-10: `develop` @ `9ac745177016`** (`9ac745177016e86315ca1aed1217c536a9764983`), the merge of PR 305
-(`next` into `develop`). Every Worker and site runs it. Tagged `sandbox-dev-2026-12-10` on this commit. The Tech Lead
+**Since 2026-12-10 (the day's second deploy): `develop` @ `dc30cb6a32b9`**
+(`dc30cb6a32b960afcee519555ffdff42a7053d42`), the merge of PR 324 (`next` @ `6daa88dc` into `develop`). Every Worker
+and site runs it. Tagged `sandbox-dev-2026-12-10b` on this commit (`sandbox-dev-2026-12-10` stays on `9ac745177016`).
+The Tech Lead deployed it.
+
+- **What it adds** to `9ac745177016` (below), PRs 300 to 302, 306 to 316, 320 and 321 (quiet sign-in pieces 2 to 4,
+  PRs 317 to 319, through PR 321):
+  - **Users notice:** quiet sign-in, all four pieces (D1009, PRs 313, 317, 318 and 319: a repeat sign-in call joins
+    the running one, signing during the load waits for the wallet, the quiet card, `walletLoading` / `walletReady()`
+    and the spoken status). The hosted demo is on SDK 0.6.0, so it shows the one-line card "Loading your wallet…";
+    the fully quiet sign-in needs SDK 0.7.0, not released. The approval windows' wording pass (D1007 piece 1, PR 300)
+    and titles without the program's own words, Stellar included (D1011, PRs 312 and 314).
+  - **Under the hood:** the `hana-match:why-*` marks naming why a sign-in waited (D1010, PR 311); the record of
+    signed-out devices retired and its rows deleted (D1014, PR 321, migration 0047); `deploy-check --skip-head`'s
+    integrity reads (D1012, PR 315); a longer session limit read in days and hours (PR 307), and a length that isn't whole minutes read as about the
+    nearest minute, exact on the review page (PR 310). The API's
+    sessions of up to 7 days are in the code behind the manifest's `longSessions` switch, which is off (D1008,
+    PR 302, migration 0046: "Longer sessions (up to 7 days)").
+  - The rest is tests and docs (PRs 301, 306, 308, 309, 316 and 320).
+- **Databases:** the API's D1 migrations 0046 (`0046_session_ttl_week.sql`, D1008) and 0047
+  (`0047_empty_revoked_shares.sql`, D1014); 45 migrations recorded. No console, ledger, issuer or watchdog migration.
+- **Contract:** not upgraded; still v5. Passkeys and the 7-day session cap (layout v6) are not live.
+- **Before it:** `verify --full` passed on `6daa88dc` (21 min 20 s).
+- **Measured after it** (a returning Google user, two sign-ins): "Why a sign-in waited: measured after the second
+  deploy of 2026-12-10" in "Sign-in step 4".
+- **The rollback point:** every Worker and site on `9ac745177016` (below).
+- No wallet address changed.
+
+**2026-12-10 (the day's first deploy): `develop` @ `9ac745177016`** (`9ac745177016e86315ca1aed1217c536a9764983`), the merge of PR 305
+(`next` into `develop`). Every Worker and site ran it. Tagged `sandbox-dev-2026-12-10` on this commit. The Tech Lead
 deployed it.
 
 - **What it adds** to `f858999307e5` (below), PRs 268 to 304:
@@ -808,7 +836,7 @@ gated request.
 
 After a `wrangler rollback`, the rolled-back Worker reports the id of the version it returned to (an older commit, or
 none before D384/D406): check from a checkout at that commit, or with `--skip-head` once every piece is rolled back.
-Below D994 (on sandbox-dev, anything before `9ac745177016`, such as the rollback point `f858999307e5`), `--skip-head`
+Below D994 (on sandbox-dev, anything before `9ac745177016`, such as `f858999307e5`), `--skip-head`
 from a newer checkout fails the `pages` group's two integrity reads (D1012): check from a checkout at that commit.
 
 Not stamped: the hosted demo (`apps/demo`, not an env Worker).
@@ -3153,7 +3181,7 @@ the sign-in pages back below this build while the vault stays makes every sign-i
 read `leave`: roll the vault back first, or both together.
 
 **What users see** (the window's words approved on 2026-12-09; the card's on 2026-12-10, D1009, quiet sign-in piece
-3, built, not deployed): the window says "Almost done" / "You can close this window. Your wallet is loading in the
+3, live on sandbox-dev since 2026-12-10's second deploy): the window says "Almost done" / "You can close this window. Your wallet is loading in the
 app." for a moment and closes. Then Journear's card:
 
 | When | The card says |
@@ -3174,7 +3202,7 @@ the app's own page should show that it is signing in (`integration.md`). The win
 wallet's banners read fails or takes more than 1.5 seconds, or when the sign-in fails, is cancelled or has its key
 before that read answers.
 
-For one release after the deploy that carries piece 3, a user whose card had offered a copy in the day before it
+For one release after the deploy that carries piece 3 (on sandbox-dev, `dc30cb6a32b9`, 2026-12-10), a user whose card had offered a copy in the day before it
 (D997) and who never got its warning sees, at the next page load, "If you copied an address just now, don’t use it."
 until they tap it. Nothing to do; the release after removes it.
 
@@ -3183,10 +3211,10 @@ until they tap it. Nothing to do; the release after removes it.
 `window-left` → `wallet-ready` is how long the person waited with no window in front of them. For a test app
 (`pk_test_`) the same span is `lastLogin.timings.loading`, in ms on the vault's clock (absent when the window stayed
 to the end). The slow notice's threshold (`CARD_SLOW_MS` in `packages/web/src/vault/signin-card.ts`, 12 s) is to be
-set from these: **after the next sandbox-dev deploy, take at least 20 real sign-ins** (new and returning, Google
+set from these: **now that piece 3 is on sandbox-dev (2026-12-10), take at least 20 real sign-ins** (new and returning, Google
 and email, Chrome and Safari on a Mac, an iPhone and an Android phone), read the two marks in each profile as in
 "Instant sign-in: timing the early display" below, and set the threshold to the 95th percentile rounded up to a
-whole second, never under 8 s or over 20 s. Changing it is a vault deploy. Locally
+whole second, never under 8 s or over 20 s. Two so far (2026-12-10, a returning Google user): 6,217 and 6,072 ms. Changing it is a vault deploy. Locally
 `instant-signin-timing.spec.ts` prints the span with the other marks.
 
 ### Sign-in step 4: the email match in the background (D995; live on sandbox-dev since 2026-12-10)
@@ -3288,6 +3316,13 @@ for both.
 | `why-switched-off`, `why-aborted` | staff's switch went off meanwhile; the sign-in was cancelled | expected |
 
 With staff's switch off there is no `hana-match:` mark at all.
+
+**Why a sign-in waited: measured after the second deploy of 2026-12-10** (`dc30cb6a32b9`; a returning Google user,
+two sign-ins, Chrome 158 on macOS, ms). Total 15,514 / 13,403. `verify` 2,423 / 1,032, of which `matchRtt` 1,931 / 582.
+`loginServerWait` (NEAR and the MPC) 5,582 / 5,985. `loading` (the window closed to the wallet ready) 6,217 / 6,072.
+Both sign-ins marked `hana-match:why-pin-other-root`: this browser last opened a linked wallet, so D995's skip did
+not apply, and `why-slow` is ruled out. What to do for linked accounts is not decided. The numbers before it, on
+`9ac745177016`: D1010.
 
 **The alert: `late_match_disagrees`** (the Tech Lead's answer to question 2). When a background check answers "join
 this Google account to an email wallet" (`case_a`), the email issuer writes one warn-level line:
@@ -10191,7 +10226,8 @@ Every entry must show a `block_hash`. If a provider leaves it out, every address
 
 ### Longer sessions (up to 7 days): the switch and the order (D1008)
 
-**Built 2026-12-10, not deployed, on in no env.** A user stays signed in for at most 23 h 50 min today. The
+**Built 2026-12-10; on in no env.** On sandbox-dev step 1 below is done (migration 0046 and this API, the second
+deploy of 2026-12-10); steps 2 to 4 are not. A user stays signed in for at most 23 h 50 min today. The
 Tech Lead decided on 2026-12-09 that this may become 7 days (D999). Three things must all be true before any user
 gets it, and they are done in this order. **Doing them in another order breaks sign-in for the apps that were
 given a longer length** (the contract or the email issuer refuses the sign-in), never anyone's wallet.

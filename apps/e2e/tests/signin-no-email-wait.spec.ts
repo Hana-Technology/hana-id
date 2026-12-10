@@ -8,7 +8,7 @@
 // median on sandbox-dev, 2026-12-08), and the tests read the order things then happen in.
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
 import { API_URL, ISSUER_URL } from '../src/stack.ts';
-import { LOGIN_ENDPOINT, clickAction, clickMayClose, clickUntilTaken, closeOf, directoryView, expect, newApp, okValue, openPartner, runAction, test, waitPersisted } from './fixtures.ts';
+import { LOGIN_ENDPOINT, clickAction, clickMayClose, clickUntilTaken, closeOf, directoryView, expect, newApp, okValue, openPartner, runAction, test, vaultFrame, waitPersisted } from './fixtures.ts';
 import { delay } from './instant-signin-steps.ts';
 
 const MATCH = `${ISSUER_URL}/v1/email/google-match`;
@@ -97,6 +97,16 @@ const timings = (page: Page): Promise<Record<string, number>> => page.evaluate((
 const linkEvents = (page: Page): Promise<unknown[]> => page.evaluate(() => (window as any).e2e.events.filter((e: { name: string }) => e.name === 'linkChanged').map((e: { data: unknown }) => e.data));
 
 test.describe('never retried (D985)', () => {
+  /** The vault frame's `hana-match:*` marks, in order (D995, D1010: fixed names). */
+  const matchMarks = (page: Page): Promise<string[]> =>
+    vaultFrame(page).evaluate(() =>
+      performance
+        .getEntriesByType('mark')
+        .map((m) => m.name)
+        .filter((n) => n.startsWith('hana-match:')),
+    );
+  const whyMarks = async (page: Page): Promise<string[]> => (await matchMarks(page)).filter((n) => n.startsWith('hana-match:why-'));
+
   // What a sign-in waits for is an ordering guard: a pass on a second try is a regression.
   test.describe.configure({ retries: 0 });
 
@@ -167,6 +177,8 @@ test.describe('never retried (D985)', () => {
     expect(seen.links).toEqual([true]);
     expect(seen.order).toEqual(['match sent', 'match answered', 'login sent']);
     expect((await timings(page)).verify!).toBeGreaterThanOrEqual(MATCH_MS - 100);
+    // D1010: the vault frame says why it waited, as a mark's name.
+    expect(await whyMarks(page)).toEqual(['hana-match:why-not-opened']);
     await logout(page, 'out1');
 
     // Returning: the wallet is opened now, so the sign-in goes ahead and the match runs behind it.
@@ -177,6 +189,8 @@ test.describe('never retried (D985)', () => {
     // (Whether the match has answered by now is the machine's speed; the first test is the one that says it hasn't.)
     expectAhead(seen.order.slice(mark));
     await expect.poll(() => seen.answered, { timeout: MATCH_MS + 10_000 }).toBe(2);
+    // The sign-in that went ahead added no reason.
+    expect(await whyMarks(page)).toEqual(['hana-match:why-not-opened']);
     await logout(page, 'out2');
 
     // Staff's switch off, as GET /v1/app tells the vault (`lateMatch: false`): exactly as before D995.
@@ -192,6 +206,8 @@ test.describe('never retried (D985)', () => {
     expect(seen.links).toEqual([true, false, true]);
     expect(seen.order.slice(off)).toEqual(['match sent', 'match answered', 'login sent']);
     expect(await timings(page)).not.toHaveProperty('standing');
+    // Off is exactly as before D995: this page's frame has no `hana-match:` mark at all.
+    expect(await matchMarks(page)).toEqual([]);
     await undelay();
   });
 

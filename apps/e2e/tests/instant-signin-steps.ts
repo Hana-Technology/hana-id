@@ -3,11 +3,12 @@
 // deployed Worker's), the held POST /v1/login, the Google start of an app with email, and the two sign-ins that make a
 // wallet's records the way the product does (the first writes them, a second, different one confirms them).
 import type { BrowserContext, Page, Route } from '@playwright/test';
-import { shortWalletAddress } from '@hana-id/core';
+import { QUIET_SIGNIN_SDK_MIN, sdkAtLeast, shortWalletAddress } from '@hana-id/core';
+import { VERSION } from '@hana-id/web';
 import { routeStubs } from '../src/browser-routes.ts';
 import { GoogleStub, stackGoogleKey } from '../src/google-stub.ts';
 import { API_URL } from '../src/stack.ts';
-import { type App, LOGIN_ENDPOINT, clickAction, closeOf, expect, launcher, okValue, runAction, vaultFrame, waitPersisted, walletDirectory } from './fixtures.ts';
+import { type App, LOGIN_ENDPOINT, type PartnerOptions, clickAction, closeOf, expect, launcher, okValue, openPartner, runAction, vaultFrame, waitPersisted, walletDirectory } from './fixtures.ts';
 
 export type Chain = 'stellar' | 'evm' | 'near';
 export type Wallet = { stellar: string; evm: string; near: string };
@@ -208,5 +209,25 @@ export async function nameSdk(page: Page, sdk: string): Promise<void> {
   }, sdk);
 }
 export const namedSdk = (page: Page) => page.evaluate(() => (window as unknown as { __namedSdk?: string }).__namedSdk ?? null);
+
+/** The first SDK the card is quiet for (packages/core early-addresses.ts). */
+export const QUIET_SDK = QUIET_SIGNIN_SDK_MIN;
+/** The last SDK with the one-line card "Loading your wallet…" (it has everything else: the join, the wait, the early addresses). */
+export const OLD_SDK = '0.6.0';
+/** Whether the SDK this stack builds is itself quiet: true from the 0.7.0 release commit on. */
+export const OWN_SDK_QUIET = sdkAtLeast(VERSION, QUIET_SIGNIN_SDK_MIN);
+/**
+ * What a page that must be quiet names: nothing (its SDK's own version, the real thing) once the packages are quiet
+ * themselves; before that, the quiet version in its hello.
+ */
+export const QUIET_PAGE: string | null = OWN_SDK_QUIET ? null : QUIET_SDK;
+
+/** `openPartner` for a page on the last SDK with the one-line card: it names `OLD_SDK` in its hello. */
+export async function openOldSdk(page: Page, app: App, o: PartnerOptions = {}): Promise<'ok' | 'error'> {
+  await nameSdk(page, OLD_SDK);
+  const ready = await openPartner(page, app, o);
+  expect(await namedSdk(page)).toBe(OLD_SDK);
+  return ready;
+}
 
 export type { App };

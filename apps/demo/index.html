@@ -38,7 +38,16 @@
         </a>
         <span id="env-badge" class="jp-badge jp-badge-info"></span>
         <span class="spacer"></span>
-        <a id="wallet-pill" class="jp-wallet-pill" href="#wallet" hidden><span class="jp-avatar sm"><svg class="ic" aria-hidden="true"><use href="#i-wallet"/></svg></span><span class="label">Signed in</span> <small id="wallet-pill-address"></small></a>
+        <div class="wallet-nav">
+          <button id="wallet-pill" type="button" class="jp-wallet-pill" aria-expanded="false" aria-controls="wallet-menu" hidden><span class="jp-avatar sm"><svg class="ic" aria-hidden="true"><use href="#i-wallet"/></svg></span><span class="label">Signed in</span> <small id="wallet-pill-address"></small></button>
+          <!-- The addresses list: only here does a wallet that is still loading say so ("Almost ready…"). -->
+          <div id="wallet-menu" class="jp-menu wallet-menu" role="group" aria-label="Your addresses" hidden>
+            <p id="wallet-menu-loading" class="wallet-menu-note" role="status" hidden>Almost ready…</p>
+            <!-- Addresses before the key confirms them (unconfirmedAddresses: read-only): shortened, marked, nothing to copy. -->
+            <ul id="unconfirmed" class="unconfirmed" aria-label="Your wallet, still loading" hidden></ul>
+            <ul id="wallet-menu-list" class="wallet-menu-list" hidden></ul>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -72,8 +81,6 @@
           <button id="revoke" type="button" class="jp-btn jp-btn-secondary" hidden>Sign out other devices</button>
         </div>
         <p id="progress" class="progress" hidden></p>
-        <!-- Addresses before the key confirms them (unconfirmedAddresses: read-only): shortened, marked, nothing to copy. -->
-        <ul id="unconfirmed" class="unconfirmed" aria-label="Your wallet, still loading" hidden></ul>
         <p class="card-hint" id="revoke-hint" hidden>“Sign out other devices” signs this app out everywhere else. It works within 5 minutes of signing in.</p>
       </section>
 
@@ -105,7 +112,7 @@
           <h2 id="h-near">NEAR</h2>
           <span class="jp-chain chain-near"><i></i>NEAR test network</span>
         </div>
-        <dl class="jp-kv addresses">
+        <dl id="near-account-row" class="jp-kv addresses">
           <dt>Your NEAR account</dt>
           <dd>
             <code id="near-account" title="Your NEAR account"></code>

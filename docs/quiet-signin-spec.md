@@ -7,7 +7,7 @@ is the design: the Tech Lead decided the direction and the build order, and on t
 eight questions of section 12 as recommended (D1009). Nothing is left open. All four pieces are merged (PRs 313, 317,
 318 and 319, the last three through PR 321) and live on sandbox-dev since the second deploy of 2026-12-10 (`develop` @ `dc30cb6a32b9`, tag
 `sandbox-dev-2026-12-10b`); the hosted demo is on SDK 0.6.0, so it shows the one-line card, and the fully quiet
-sign-in waits for SDK 0.7.0, not released. Where a reference doc
+sign-in comes with SDK 0.7.0, prepared on `release/sdk-0.7.0` (D1018; not merged, not deployed). Where a reference doc
 (`architecture.md`, `security.md`, `integration.md`) and
 this file disagree, the reference doc and the code win. Each piece records what it built in its own section at the
 end, as `simpler-approvals-spec.md` does.
@@ -883,3 +883,18 @@ sign-in, `walletReady()` meanwhile, the status element by role, only the approve
 `announce: false`).
 
 **Not covered.** A real screen reader (VoiceOver, NVDA, TalkBack) has not been run against it.
+
+## The 0.7.0 release as prepared (D1018)
+
+Branch `release/sdk-0.7.0`, not merged. The version moves in the release commit only, as section 9 says.
+
+- The four packages are 0.7.0. There is no 0.6.0 release: the draft was never sent out, and the partner guide's
+  notes have one entry for all of it.
+- `QUIET_SIGNIN_SDK_MIN` stays `'0.7.0'`, `APPROVAL_WAIT_SDK_MIN` stays `'0.6.0'`: a page on 0.7.0 gets the quiet
+  card and the waiting windows; a page on any older build keeps the one-line card.
+- "A real 0.7.0 package" (piece 3's "Not checked") is now checked: the e2e specs' quiet page is the stack's own SDK
+  (`QUIET_PAGE` in `apps/e2e/tests/instant-signin-steps.ts`); the one-line card is checked with pages naming 0.6.0
+  and older.
+- The demo (`apps/demo`, usable while the wallet loads) shows no Journear card in a normal sign-in.
+- Left for the next release, as decided: the reader of a copy warning an older vault left owed.
+- The sample partner app is untouched (section 10 lists what it needs).

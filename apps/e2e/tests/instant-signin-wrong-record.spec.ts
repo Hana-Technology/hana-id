@@ -18,11 +18,14 @@
 // session is left (on the chain, in the page, after a reload), the EVM record is withdrawn and staff get
 // `fingerprint_mismatch`; the planted addresses are on no surface but the page's two events. The next sign-in shows no
 // address for EVM or Stellar to the page (NEAR's only) and signs in with the wallet's own addresses.
+//
+// Every partner page here names SDK 0.6.0 (`openOldSdk`): the last SDK with the one-line card "Loading your wallet…".
+// From SDK 0.7.0 the card shows nothing in a normal sign-in (quiet-signin-card.spec.ts covers that, with the stack's own SDK).
 import type { BrowserContext, Page, Request } from '@playwright/test';
 import { API_URL, AUTH_ORIGIN, GOOGLE_CLIENT_ID, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
-import { LOGIN_ENDPOINT, chooseAccount, closeOf, expect, newApp, okValue, openPartner, settled, test } from './fixtures.ts';
+import { LOGIN_ENDPOINT, chooseAccount, closeOf, expect, newApp, okValue, settled, test } from './fixtures.ts';
 import { routeApps } from './home-steps.ts';
-import { card, control, delay, earlyEvents, forge, googleStart, newSub, otherDevice, securityEvents, short, statesOf, writeAndConfirm } from './instant-signin-steps.ts';
+import { card, control, delay, earlyEvents, forge, googleStart, newSub, openOldSdk, otherDevice, securityEvents, short, statesOf, writeAndConfirm } from './instant-signin-steps.ts';
 import { type Needle, type Record_, allowEvents, dumpSurfaces, findAddresses, needlesFor, recordSurfaces, watchContext } from './surfaces.ts';
 
 /** login()'s error (the card shows its heading and button only). */
@@ -57,7 +60,7 @@ test.describe('never retried (D985)', () => {
       // row would be `disputed` instead.
       const scopeId = `wr${Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => 'hjkmnpqrstuvwxyz'[x % 16]).join('')}`;
       const app = await newApp({ scopeId, loginMethods: 'google,email', earlyAddresses: true });
-      await openPartner(page, app, { unconfirmed: true });
+      await openOldSdk(page, app, { unconfirmed: true });
       const wallet = await writeAndConfirm(page, 'mk');
       const planted = { evm: await forge(wallet.evm, 'evm', true), stellar: await forge(wallet.evm, 'stellar', false) };
       expect(planted.evm.toLowerCase()).not.toBe(wallet.evm.toLowerCase());
@@ -68,7 +71,7 @@ test.describe('never retried (D985)', () => {
       await recordSurfaces(device);
       const seen = watchContext(device);
       const pageB = await device.newPage();
-      await openPartner(pageB, app, { unconfirmed: true });
+      await openOldSdk(pageB, app, { unconfirmed: true });
 
       // The stopped sign-in: the planted address in the page's event; Journear's card (D990: the window has closed
       // itself at the chain step) shows its one line and no address. /v1/login is delayed by a fixed time, as a
@@ -119,7 +122,7 @@ test.describe('never retried (D985)', () => {
       expect(stopped.some((r) => r.origin === VAULT_ORIGIN && r.surface === 'dom' && r.text.includes('Sign-in stopped'))).toBe(true);
 
       // A reload: still signed out (nothing stored).
-      await openPartner(pageB, app, { unconfirmed: true });
+      await openOldSdk(pageB, app, { unconfirmed: true });
       expect(await pageB.evaluate(() => (window as any).e2e.status())).toBe('logged_out');
 
       // The next sign-in: no address for EVM (withdrawn) or Stellar (unverified) to the page, NEAR's alone; then the wallet's own.
@@ -152,7 +155,7 @@ test.describe('never retried (D985)', () => {
     try {
       const scopeId = `hw${browserName}${Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => 'hjkmnpqrstuvwxyz'[b % 16]).join('')}`;
       const app = await newApp({ name: 'Sodax', scopeId, loginMethods: 'google,email', earlyAddresses: true });
-      await openPartner(page, app, { unconfirmed: true });
+      await openOldSdk(page, app, { unconfirmed: true });
       const wallet = await writeAndConfirm(page, 'mk');
       // The EVM record (in D1 only) and the listing both name the planted address, as a bad restore of the database
       // would leave them; Home's own derive finds the wallet's.

@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code with every change. Current release: SDK 0.6.0.
+Last verified against code with every change. Current release: SDK 0.7.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -290,13 +290,13 @@ release with their SHA-256 checksums: check them (`shasum -a 256 *.tgz`), then i
 or yarn. Install every package you use, `@hana-id/core` included, from its tarball, never from a registry:
 
 ```sh
-npm install ./hana-id-core-0.6.0.tgz ./hana-id-web-0.6.0.tgz              # always
-npm install ./hana-id-react-0.6.0.tgz                                      # React apps
-npm install ./hana-id-sodax-0.6.0.tgz @sodax/types@2.2.0                   # Sodax adapters
+npm install ./hana-id-core-0.7.0.tgz ./hana-id-web-0.7.0.tgz              # always
+npm install ./hana-id-react-0.7.0.tgz                                      # React apps
+npm install ./hana-id-sodax-0.7.0.tgz @sodax/types@2.2.0                   # Sodax adapters
 ```
 
 Commit the tarballs to your repository (or a private artifact store) and depend on them by path
-(`"@hana-id/web": "file:vendor/hana-id-web-0.6.0.tgz"`), so every install gets the same bytes.
+(`"@hana-id/web": "file:vendor/hana-id-web-0.7.0.tgz"`), so every install gets the same bytes.
 
 | Package | What | Peer dependencies (tested) |
 |---|---|---|
@@ -319,12 +319,23 @@ at the top). A new environment means a new release.
 
 ### Release notes
 
-**0.6.0** (after 0.5.3, **a draft, not yet published**: nothing of 0.6.0 is sent out until all of instant
-sign-in's SDK changes are in it, so these notes may still grow; until Journear sends you its tarballs, stay on 0.4.1;
-same environments: `sandbox-dev`). Code written for 0.5.3 builds and runs as it is: nothing you use changed, and nothing new
-happens unless you ask for it. Replace all the tarballs you use together (they depend on each other at `^0.6.0`).
-Coming from 0.5.2 or earlier, follow those steps first, then these.
+**0.7.0** (after 0.5.3, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
+environments: `sandbox-dev`). There is no 0.6.0: it was a draft that was never sent out, and everything in it is in
+0.7.0. Code written for 0.5.3 builds as it is. Two things the SDK does changed (a repeat `login()`, signing while
+the wallet loads; both below), and Journear's card is now quiet. Replace all the tarballs you use together (they
+depend on each other at `^0.7.0`). Coming from 0.5.2 or earlier, follow those steps first, then these.
 
+In short: **sign-in is quiet**. Once the Journear Passport window has closed, Journear shows nothing while the
+wallet loads, so your page is what the user sees. Show your app as signed in from that moment and let people use
+it ([Your own loading state](#your-own-loading-state)).
+
+- Changed: **Journear's card shows nothing while the wallet loads**
+  ([section 4](#the-window-closes-before-login-resolves)). With an earlier release it says "Loading your wallet…"
+  at the bottom right. With 0.7.0 it appears only when there is something to say: "Almost ready…" if the user asks
+  to sign in again, "Taking a bit longer…" after 12 seconds, "Sign-in didn’t finish." with "Try again", "Sign-in
+  stopped." with "Sign in again". **What to show yourself:** at `walletLoading` (or `loginProgress: chain`), your
+  signed-in screen, usable; a Connect button that looks connected; your own short failure message if `login()`
+  rejects.
 - Added, opt-in: **addresses before sign-in finishes** ([section 4](#addresses-before-sign-in-finishes-opt-in)).
   `createHana({ …, unconfirmedAddresses: 'read-only' })` asks for a returning wallet's addresses while its sign-in is
   still finishing, as `UnconfirmedAddress` objects (`status: 'unconfirmed'`, a shortened `display`, `readOnlyAddress`),
@@ -340,9 +351,8 @@ Coming from 0.5.2 or earlier, follow those steps first, then these.
 - Journear Passport's sign-in window may now show a returning wallet's shortened addresses while it finishes
   ("Loading your wallet", "Still loading"), and "Creating your wallet" for a first sign-in. Your page needs nothing
   for that, and gets nothing from it. On sandbox-dev since 2026-12-10 (Journear Passport's side, every SDK
-  release), the window usually closes before the wallet is ready and Journear's card takes over; since the quiet
-  card (on sandbox-dev since 2026-12-10) it says "Loading your wallet…" instead, with no address
-  ([section 4](#the-window-closes-before-login-resolves)): draw your loading state at `loginProgress: chain`.
+  release), the window usually closes before the wallet is ready
+  ([section 4](#the-window-closes-before-login-resolves)).
 - Changed: **a repeat `login()` joins the running sign-in** instead of replacing it
   ([section 4](#a-repeat-login-joins)); the same for `eth_requestAccounts` and `hana.stellar.getAddress()`. If your
   code relied on a second `login()` rejecting the first with `login_cancelled`, call `cancelLogin()` first, or pass
@@ -359,7 +369,7 @@ Coming from 0.5.2 or earlier, follow those steps first, then these.
 - Added: the error code `wallet_check_failed` (only for apps that receive early addresses: one your page was sent
   differed from the wallet's own, so the sign-in was stopped; [section 13](#13-errors)).
 
-**Upgrading from 0.5.3 to 0.6.0:**
+**Upgrading from 0.5.3 to 0.7.0:**
 
 1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
    clear your bundler's cache (Vite: delete `node_modules/.vite`), or it keeps serving the old SDK.
@@ -683,7 +693,7 @@ const hana = createHana({
   stellar: { networkPassphrase: 'Test SDF Network ; September 2015' },
   // optional: where the vault iframe goes (default document.body)
   container: document.body,
-  // optional (SDK 0.6.0): false turns off the SDK's screen-reader status (section 4, "Your own loading state")
+  // optional (SDK 0.7.0): false turns off the SDK's screen-reader status (section 4, "Your own loading state")
   announce: true,
 });
 
@@ -717,7 +727,7 @@ hana.on('statusChanged', (status) => {});
 hana.on('accountsChanged', (addresses) => {}); // { stellar, evm, near } or null
 hana.on('sessionExpired', () => {});            // the session reached its limit: log in again
 hana.on('disconnect', ({ code, reason }) => {}); // 4900; reason 'signed_out': Hana signed this device out (log in again), else the vault is gone
-hana.on('walletLoadingChanged', (loading) => {}); // SDK 0.6.0: hana.walletLoading changed (section 4, "Your own loading state")
+hana.on('walletLoadingChanged', (loading) => {}); // SDK 0.7.0: hana.walletLoading changed (section 4, "Your own loading state")
 hana.on('loginProgress', ({ stage }) => {});    // 'popup_connected' | 'google' | 'email_code' | 'token' | 'linking' | 'chain' | 'wallet_found' | 'wallet_new' | 'key_pending' | 'done'
 hana.on('launcher', ({ visible, label, clickable }) => {}); // Hana's button or notice is shown or hidden; clickable: the user must click it ("Review in Journear Passport", …)
 hana.on('autoApproved', ({ kind, chain, contract, function: fn }) => {});
@@ -739,7 +749,7 @@ request that was waiting when it happened (a signature, an export) rejects with 
 'signed_out'`, so show one message for both. Your own `logout()` sends no `disconnect` (only `accountsChanged` with
 null), and neither does a disconnect from a wallet library, which is the same sign-out.
 
-`loginProgress: wallet_found` and `wallet_new` (SDK 0.6.0) come after `chain` when Journear has switched instant
+`loginProgress: wallet_found` and `wallet_new` (SDK 0.7.0) come after `chain` when Journear has switched instant
 sign-in on: a returning wallet was recognised ("Loading your wallet…"), or this is a first sign-in ("Creating your
 wallet…"). Use them only to word the wait: they carry no address, and the sign-in can still fail. An older SDK never
 gets them.
@@ -838,8 +848,8 @@ button.addEventListener('click', async () => {
   still allows popups. If the browser blocks it anyway, the vault shows a "Sign in with Journear Passport" button (bottom right)
   and the call resolves once the user clicks it and signs in. That costs the user one more click.
 - Already logged in: `login()` resolves at once. `hana.cancelLogin()` ends a pending one.
-- <a id="a-repeat-login-joins"></a>**A repeat `login()` joins the running sign-in** (SDK 0.6.0, a draft that is not
-  yet published; with 0.5.3 or earlier a second `login()` replaces the first, which rejects with
+- <a id="a-repeat-login-joins"></a>**A repeat `login()` joins the running sign-in** (SDK 0.7.0; with 0.5.3 or
+  earlier a second `login()` replaces the first, which rejects with
   `login_cancelled`). A user who clicks your Sign in or Connect button again while a sign-in runs no longer starts
   over. The repeat call opens no window and resolves or rejects exactly as the first call does (the same addresses,
   or the same error). `eth_requestAccounts` and `hana.stellar.getAddress()` go through `login()`, so a wallet kit's
@@ -851,8 +861,8 @@ button.addEventListener('click', async () => {
   can open the window); or the window was closed by the user and the sign-in is not yet past it. `cancelLogin()`
   ends the sign-in for every call that joined it. So keep your Sign in button enabled while `status` is
   `logging_in`: a second click is harmless.
-- <a id="signing-while-the-wallet-loads"></a>**Signing while the wallet loads waits for the wallet** (SDK 0.6.0, the
-  same draft; with 0.5.3 or earlier such a call fails with `4100`). After the Journear Passport window has closed
+- <a id="signing-while-the-wallet-loads"></a>**Signing while the wallet loads waits for the wallet** (SDK 0.7.0;
+  with 0.5.3 or earlier such a call fails with `4100`). After the Journear Passport window has closed
   itself and before `login()` resolves (the `loginProgress` stage `chain` has been seen), a signing call no longer
   fails. Every signing method does this: `hana.stellar.sign*`, `hana.near.sign*`, `hana.signRaw`,
   `hana.evm.sendSponsored`, `hana.requestAutoApprove`, and on `hana.ethereum` `personal_sign`,
@@ -874,15 +884,32 @@ button.addEventListener('click', async () => {
   - Before the wallet is loading (the user is still in the sign-in window) and on a signed-out page, nothing
     changes: `4100`.
   So you can enable your Sign and Send buttons as soon as the sign-in window closes.
-- <a id="your-own-loading-state"></a>**Your own loading state** (SDK 0.6.0, a draft that is not yet published).
+- <a id="your-own-loading-state"></a>**Your own loading state** (SDK 0.7.0).
   - `hana.walletLoading` is `true` while the wallet loads: from the moment the sign-in window has done its part
     (`loginProgress: chain`) until the sign-in ends, however it ends. It is `false` while the user is still in the
     sign-in window, when signed in and when signed out. `status` stays `logging_in` throughout. The
-    `walletLoadingChanged` event gives the new value at each change. Use it for a spinner on your Connect button;
-    keep the button enabled (a repeat `login()` joins).
+    `walletLoadingChanged` event gives the new value at each change. Use it to show your app as signed in
+    ("Usable while it loads", below); keep your Connect button enabled (a repeat `login()` joins).
   - `await hana.walletReady()` gives the wallet's addresses once there is a wallet. Signed in: at once. While a
     sign-in runs: when it finishes, or it rejects with that sign-in's error. Signed out with no sign-in running: it
     rejects with `4100`. It never opens a window and never starts a sign-in.
+  - **Usable while it loads** (what the demo app does). When `walletLoading` turns `true`, show your app as signed
+    in and let people use it. An action that needs the wallet opens Journear's window in the click and waits.
+    If your page then announces "signed in" itself, pass `announce: false` so screen readers hear one status:
+
+    ```ts
+    signButton.onclick = async () => {
+      const ticket = hana.prepareApproval(); // in the click: the window opens and says "Almost ready…"
+      try {
+        const { evm } = await hana.walletReady();
+        await hana.ethereum.request({ method: 'personal_sign', params: [message, evm] });
+      } catch (e) {
+        ticket.cancel(); // closes the window if it was not used
+        throw e;
+      }
+    };
+    ```
+
   - **Screen readers.** The SDK adds one visually hidden status element to your page, beside its iframe. It says
     "Signing in…" when the wallet starts loading and "Signed in." when it is ready. If the loading sign-in fails
     and Journear's own card is not there to say so, it says "Sign-in didn’t finish.". The last two are emptied
@@ -907,15 +934,15 @@ button.addEventListener('click', async () => {
   app that asks at sign-in). The wallet then finishes in the background, a few seconds more, and `login()` resolves
   when it is ready, as before. Meanwhile Journear's card (the vault's 320×72 frame at the bottom right, below) says
   "Loading your wallet…" and hides when the wallet is ready. That is the quiet card (on sandbox-dev since
-  2026-12-10), for SDK 0.6.0 and earlier; before it the card also said "Creating your wallet…" for a first
+  2026-12-10), for releases before 0.7.0; before it the card also said "Creating your wallet…" for a first
   sign-in, could show the wallet's shortened addresses, and said "Your wallet is ready" for 3 seconds. **From SDK
-  0.7.0 on (not yet released) the card shows nothing while the wallet loads**: your page's own loading state is what
+  0.7.0 on the card shows nothing while the wallet loads**: your page's own loading state is what
   the user sees. With any SDK the quiet card never shows an address, and says "Almost
   ready…" if the user asks to sign in again, and "Taking a bit longer…" after 12 seconds. What this means for your
   page:
   - **A closed window means neither "signed in" nor "cancelled".** Wait for `login()`. After the window has
     closed itself, the user can no longer cancel the sign-in by closing it; your Cancel (`cancelLogin()`) still works.
-  - **Draw your loading state at `loginProgress: chain`** (and on `wallet_found` or `wallet_new` with SDK 0.6.0,
+  - **Draw your loading state at `loginProgress: chain`** (and on `wallet_found` or `wallet_new` with SDK 0.7.0,
     when your environment sends them): your signed-in screen with a loading wallet, not the sign-in buttons.
   - **`login()` can still reject after the window is gone** (a network failure, `wallet_check_failed`). The card then
     says "Sign-in didn’t finish." with a "Try again" button (the `launcher` event's label is "Try signing in again";
@@ -1086,7 +1113,7 @@ button.addEventListener('click', async () => {
 
 ### Addresses before sign-in finishes (opt-in)
 
-A returning user's sign-in can take a few seconds after they pick their account. With SDK 0.6.0, your page can get
+A returning user's sign-in can take a few seconds after they pick their account. With SDK 0.7.0, your page can get
 their wallet's addresses during that wait, so it can start loading balances. **These addresses are not yet
 confirmed**: they come from an earlier sign-in's records, checked on NEAR, but this sign-in's key has not confirmed
 them yet. Almost always it does; if it doesn't, you are told to drop them.
@@ -1201,7 +1228,7 @@ The vault's button (sign-in fallback, "Review in Journear Passport", export) is 
 of the viewport, dark in both colour schemes. Don't cover it: whenever the popup couldn't open in the click (and for every export), users can't
 continue without it. On sandbox-dev since 2026-12-10, it is also Journear's card while a sign-in finishes after
 its window closed. Since the quiet card (on sandbox-dev since 2026-12-10) its `launcher` labels are: "Loading your
-wallet…" (SDK 0.6.0 and earlier only; from 0.7.0 on nothing shows while the wallet loads), "Almost ready…" once the
+wallet…" (releases before 0.7.0 only; from 0.7.0 on nothing shows while the wallet loads), "Almost ready…" once the
 user has asked to sign in again while the wallet loads ([section 4](#a-repeat-login-joins)), "Taking a bit
 longer…" after 12 seconds (all `clickable: false`; a button that needs a click, such as "Review in Journear
 Passport" for a signature you ask for right after `login()` resolves, shows over them at once), and, if the
@@ -2469,14 +2496,14 @@ const { identityToken, refresh, error } = useIdentityToken(); // for your backen
 - Server rendering (Next.js): the modules are `'use client'`, and the client is created in an effect, so a server
   render shows the initial state (`status: 'unlocking'`, no addresses, `signer` / `provider` null) and never touches
   `window`.
-- `useHana().unconfirmedAddresses` (SDK 0.6.0) is `hana.unconfirmedAddresses`: the open sign-in's addresses before
+- `useHana().unconfirmedAddresses` (SDK 0.7.0) is `hana.unconfirmedAddresses`: the open sign-in's addresses before
   its key confirms them, beside and never inside `addresses`, or null. Only with `unconfirmedAddresses: 'read-only'`
   in the config and your app switched on ([section 4](#addresses-before-sign-in-finishes-opt-in)); `@hana-id/react`
   has no component that shows addresses, so the same rules apply to yours: `display` only, marked as still loading,
   nothing to copy, never a deposit address until confirmed.
-- `useHana().loginStage` (SDK 0.6.0) is the running sign-in's last `loginProgress` step, else null; `wallet_found` /
+- `useHana().loginStage` (SDK 0.7.0) is the running sign-in's last `loginProgress` step, else null; `wallet_found` /
   `wallet_new` let you word the wait ("Loading your wallet…" / "Creating your wallet…").
-- `useHana().walletLoading` (SDK 0.6.0) is `hana.walletLoading`: true while the wallet loads
+- `useHana().walletLoading` (SDK 0.7.0) is `hana.walletLoading`: true while the wallet loads
   ([section 4](#your-own-loading-state)); it re-renders once per change. `useHana().walletReady()` is
   `hana.walletReady()`. The screen-reader status is the client's: pass `announce: false` in `config` to turn it off.
 - React 18 and 19 are both supported (peer dependency `^18 || ^19`); the test suite runs on both, and the source

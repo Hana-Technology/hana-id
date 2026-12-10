@@ -29,6 +29,7 @@ export type DemoClient = Pick<
   | 'lastLogin'
   | 'unconfirmedAddresses'
   | 'walletLoading'
+  | 'walletReady'
   | 'vaultOrigin'
   | 'login'
   | 'cancelLogin'
@@ -83,6 +84,21 @@ export function loginMethodOf(stages: Readonly<Record<string, number>>): 'google
 export function signInMs(stages: Readonly<Record<string, number>>): number | undefined {
   if (loginMethodOf(stages) === 'google') return stages.google;
   return EMAIL_SIGN_IN_STAGES.reduce((sum, k) => sum + (stages[k] ?? 0), 0);
+}
+
+/**
+ * The one line the page says about a wallet that is still loading: in the addresses list, and on a button whose
+ * action waits for the wallet. Journear's own words for it (the card and the approval window say the same).
+ */
+export const ALMOST_READY = 'Almost ready…';
+/** A sign-in that failed after its window closed: Journear's card's own words. */
+export const SIGNIN_FAILED = 'Sign-in didn’t finish.';
+
+/** The wallet a waiting action was waiting for never came (the sign-in ended): the sign-in's own message says why. */
+export class WalletGone extends Error {
+  constructor(readonly why: unknown) {
+    super('The sign-in ended before the wallet was ready');
+  }
 }
 
 /** D889: Stellar's test network on a label, as the approval window names it ("Stellar (test network)" there). */
@@ -191,9 +207,11 @@ const PERSISTENCE: Record<string, string> = {
 };
 
 /** The one-line status under the explainer. */
-export function statusText(c: Pick<DemoClient, 'status' | 'expiresAtMs' | 'persistence' | 'warning'> | null, nowMs: number): string {
+export function statusText(c: (Pick<DemoClient, 'status' | 'expiresAtMs' | 'persistence' | 'warning'> & { walletLoading?: boolean }) | null, nowMs: number): string {
   if (!c) return 'The Journear client could not start.';
   const s: HanaStatus = c.status;
+  // The sign-in window has closed and the wallet is on its way: the page is as good as signed in.
+  if (s === 'logging_in' && c.walletLoading) return 'Signed in.';
   switch (s) {
     case 'unlocking':
       return 'Connecting to the Journear vault…';
@@ -275,9 +293,10 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
 
   // ---- rendering ----
 
-  function renderAddresses(a: HanaAddresses | null): void {
+  /** `usable`: signed in, or the wallet is loading (the page looks and works signed in; `a` is null until it is there). */
+  function renderAddresses(a: HanaAddresses | null, usable: boolean): void {
     show('wallet', a !== null);
-    show('signing', a !== null);
+    show('signing', usable);
     show('export', a !== null);
     show('export-near', a?.near !== undefined);
     el('stellar-address').textContent = a?.stellar ?? '';
@@ -288,10 +307,23 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     evmLink.hidden = !a || config.evm.explorer === null;
     if (a && config.stellar.explorer) stellarLink.href = `${config.stellar.explorer}/account/${encodeURIComponent(a.stellar)}`;
     if (a && config.evm.explorer) evmLink.href = `${config.evm.explorer}/address/${encodeURIComponent(a.evm)}`;
-    // The wallet pill in the top bar: signed in, with the EVM address short; it links to the addresses.
-    show('wallet-pill', a !== null);
+    // The wallet pill in the top bar: signed in at once (no "loading" on it), with the EVM address short once it is
+    // there. A click opens the addresses list; only that list says a loading wallet is "Almost ready…".
+    show('wallet-pill', usable);
     el('wallet-pill-address').textContent = a ? shorten(a.evm, 6, 4) : '';
-    if (a) el('wallet-pill').setAttribute('aria-label', `Signed in as ${shorten(a.evm, 6, 4)}: show your addresses`);
+    el('wallet-pill').classList.toggle('no-address', a === null);
+    el('wallet-pill').setAttribute('aria-label', a ? `Signed in as ${shorten(a.evm, 6, 4)}: show your addresses` : 'Signed in: show your addresses');
+    if (!usable) openMenu(false);
+    show('wallet-menu-loading', usable && a === null);
+    const rows: [string, string][] = a ? [[STELLAR_NETWORK_LABEL, shorten(a.stellar, 6, 4)], [evmNetworkLabel, shorten(a.evm, 6, 4)], ...(a.near ? [['NEAR test network', shorten(a.near, 6, 4)] as [string, string]] : [])] : [];
+    el('wallet-menu-list').replaceChildren(...rows.map(([chain, address]) => h('li', {}, h('span', {}, chain), h('code', {}, address))));
+    show('wallet-menu-list', rows.length > 0);
+  }
+
+  /** Opens or closes the addresses list under the pill. */
+  function openMenu(open: boolean): void {
+    el('wallet-menu').hidden = !open;
+    el('wallet-pill').setAttribute('aria-expanded', String(open));
   }
 
   function render(): void {
@@ -300,42 +332,31 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     const loggedIn = c !== null && c.addresses !== null && status === 'logged_in';
     el('status').textContent = statusText(c, clock());
     el('status').dataset.state = status;
-    show('login', !loggedIn);
-    // Quiet sign-in piece 1 (D1009): both stay enabled while a sign-in runs. A second click on the same button joins
-    // the running sign-in (its window comes to the front, or Journear's card says "Almost ready…"); the other button
-    // asks for another method, which replaces it.
+    // The best case for a partner app (quiet sign-in, D1009): from the moment the sign-in window closes
+    // (`hana.walletLoading`) the page looks and works signed in. Nothing says "loading" and nothing is disabled; an
+    // action that needs the wallet waits for it by itself (`act`).
+    const loading = c !== null && status === 'logging_in' && c.walletLoading;
+    const usable = loggedIn || loading;
+    if (loading) el('status').dataset.state = 'logged_in';
+    show('login', !usable);
+    // Quiet sign-in piece 1 (D1009): both stay enabled while the sign-in window is open. A second click on the same
+    // button joins the running sign-in (its window comes to the front); the other button asks for another method.
     disable('login', c === null || status === 'unlocking' || status === 'error');
-    show('login-email', !loggedIn);
+    show('login-email', !usable);
     disable('login-email', c === null || status === 'unlocking' || status === 'error');
-    // Quiet sign-in piece 4 (D1009): the sample for partners. While the wallet loads (`hana.walletLoading`: the sign-in
-    // window has closed and the wallet is on its way) the sign-in buttons show the brand's button spinner (`.jp-btn
-    // .spin`, which already pulses under reduced motion) and say they are busy to assistive technology. They keep their
-    // words and stay enabled (a second click joins); the SDK's own status element says "Signing in…" and "Signed in."
-    // to screen readers, so the page adds no words of its own.
-    const walletLoading = c !== null && c.walletLoading;
-    for (const id of ['login', 'login-email'] as const) {
-      const button = el(id);
-      const spinner = button.querySelector(':scope > .spin');
-      if (walletLoading) {
-        button.setAttribute('aria-busy', 'true');
-        if (!spinner) button.append(h('span', { class: 'spin', 'aria-hidden': 'true' }));
-      } else {
-        button.removeAttribute('aria-busy');
-        spinner?.remove();
-      }
-    }
-    show('cancel-login', status === 'logging_in');
-    show('logout', loggedIn);
+    show('cancel-login', status === 'logging_in' && !loading);
+    show('logout', usable);
     show('revoke', loggedIn);
     show('revoke-hint', loggedIn);
     const p = el('progress');
-    p.textContent = status === 'logging_in' ? progress : '';
+    p.textContent = status === 'logging_in' && !loading ? progress : '';
     p.hidden = !p.textContent;
-    renderAddresses(loggedIn ? c.addresses : null);
+    renderAddresses(loggedIn ? c.addresses : null, usable);
     show('identity', loggedIn);
     if (!loggedIn) renderIdentity(null);
-    for (const id of ['logout', 'revoke', 'sign-personal', 'sign-stellar', 'sign-evm-tx', 'export-stellar', 'export-evm', 'export-near', 'identity-token', 'email-share']) disable(id, pending || !loggedIn);
-    nearCard?.render(loggedIn, pending);
+    for (const id of ['revoke', 'export-stellar', 'export-evm', 'export-near', 'identity-token', 'email-share']) disable(id, pending || !loggedIn);
+    for (const id of ['logout', 'sign-personal', 'sign-stellar', 'sign-evm-tx']) disable(id, pending || !usable);
+    nearCard?.render(loggedIn ? 'in' : loading ? 'loading' : 'out', pending);
     gasFreeCard?.render(loggedIn, pending);
   }
 
@@ -424,6 +445,9 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
       // The demo asks for a returning wallet's addresses while its sign-in finishes; Journear sends them only when the
       // app is switched on for it. Shown shortened and marked, never copied or used until confirmed.
       unconfirmedAddresses: 'read-only',
+      // The page says its own state in `#status` ("Signed in." from the moment the sign-in window closes), so the SDK's
+      // screen-reader status is off: two status regions would say different things at the same moment.
+      announce: false,
     });
   } catch (e) {
     showError('load', e);
@@ -502,7 +526,13 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
    */
   /** The sign-in result already in the timings table: a click that joined a running sign-in adds no second row. */
   let timed: unknown = null;
+  /** Whether the running sign-in got as far as loading the wallet (its window had closed). */
+  let loaded = false;
+  c.on('walletLoadingChanged', (on) => {
+    if (on) loaded = true;
+  });
   function login(method: 'google' | 'email'): void {
+    loaded = false;
     const before = c.lastLogin;
     const start = now();
     const p = c.login({ method });
@@ -523,6 +553,10 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
       (e: unknown) => {
         notice(null);
         showError('login', e);
+        // The page already looked signed in: back to the signed-out look, with Journear's card's own words. (A
+        // sign-out or cancel of the page's own, a sign-in stopped for safety and "signed out elsewhere" keep theirs.)
+        const code = errorInfo(e).code;
+        if (loaded && code !== 'login_cancelled' && code !== 'wallet_check_failed' && !isSignedOut(e)) alertText('error', SIGNIN_FAILED);
         render();
       },
     );
@@ -539,7 +573,10 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     notice(null);
     render();
     task()
-      .catch((e: unknown) => showError(action, e, box))
+      .catch((e: unknown) => {
+        // The wallet this action waited for never came: the sign-in's own failure is on the page already.
+        if (!(e instanceof WalletGone)) showError(action, e, box);
+      })
       .finally(() => {
         pending = false;
         render();
@@ -554,10 +591,53 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     el('results').prepend(resultItem({ title: label, ok: failure === null, chain: { kind: chain, name: CHAIN_NAME[chain] }, facts: fact ? [fact] : [], note: failure }));
   }
 
-  function sign(chain: SignChain, label: string, valueLabel: string, send: (a: HanaAddresses) => Promise<string>): void {
-    const a = c.addresses;
-    if (!a) return;
-    run('sign', async () => {
+  /**
+   * The wallet's addresses for an action started while the wallet loads: `hana.walletReady()`, with "Almost ready…" on
+   * the action's own button meanwhile (the only place besides the addresses list that says so). Rejects `WalletGone`
+   * when that sign-in ends without a wallet.
+   */
+  function whenWallet(buttonId: string): Promise<HanaAddresses> {
+    const button = el(buttonId);
+    const kept = [...button.childNodes];
+    button.replaceChildren(ALMOST_READY);
+    button.setAttribute('aria-busy', 'true');
+    return c
+      .walletReady()
+      .then(
+        (a) => a,
+        (e: unknown) => {
+          throw new WalletGone(e);
+        },
+      )
+      .finally(() => {
+        button.replaceChildren(...kept);
+        button.removeAttribute('aria-busy');
+      });
+  }
+
+  /**
+   * Runs `task` with the wallet's addresses. Signed in: at once, synchronously in the click. While the wallet loads:
+   * the click opens Journear's approval window at once (`prepareApproval()`: it says "Almost ready…" until the wallet
+   * is there, then shows the request), the page waits for `walletReady()`, and the task goes on. Signed out: nothing.
+   */
+  function act(action: DemoAction, buttonId: string, task: (a: HanaAddresses) => Promise<void>): void {
+    const a = c.status === 'logged_in' ? c.addresses : null;
+    if (a) return run(action, () => task(a));
+    if (!c.walletLoading) return;
+    run(action, async () => {
+      const held = c.prepareApproval();
+      try {
+        await task(await whenWallet(buttonId));
+      } catch (e) {
+        // Closes the window if no request used it (nothing once one did).
+        held.cancel();
+        throw e;
+      }
+    });
+  }
+
+  function sign(buttonId: string, chain: SignChain, label: string, valueLabel: string, send: (a: HanaAddresses) => Promise<string>): void {
+    act('sign', buttonId, async (a) => {
       try {
         result(chain, `${label}: signed`, { label: valueLabel, value: await send(a) }, null);
       } catch (e) {
@@ -601,14 +681,26 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     }),
   );
   el('sign-personal').addEventListener('click', () =>
-    sign('evm', 'EVM personal_sign', 'Signature', async (a) => String(await c.ethereum.request({ method: 'personal_sign', params: [utf8Hex(TEST_MESSAGE), a.evm] }))),
+    sign('sign-personal', 'evm', 'EVM personal_sign', 'Signature', async (a) => String(await c.ethereum.request({ method: 'personal_sign', params: [utf8Hex(TEST_MESSAGE), a.evm] }))),
   );
-  el('sign-stellar').addEventListener('click', () => sign('stellar', 'Stellar message', 'Signature', async (a) => (await c.stellar.signMessage(TEST_MESSAGE, { address: a.stellar })).signedMessage));
+  el('sign-stellar').addEventListener('click', () => sign('sign-stellar', 'stellar', 'Stellar message', 'Signature', async (a) => (await c.stellar.signMessage(TEST_MESSAGE, { address: a.stellar })).signedMessage));
   el('sign-evm-tx').addEventListener('click', () =>
-    sign('evm', `${config.evm.name} transaction (0 to yourself, not broadcast)`, 'Signed transaction', async (a) =>
+    sign('sign-evm-tx', 'evm', `${config.evm.name} transaction (0 to yourself, not broadcast)`, 'Signed transaction', async (a) =>
       String(await c.ethereum.request({ method: 'eth_signTransaction', params: [testEvmTransaction(a.evm, config.evm.id)] })),
     ),
   );
+  // The addresses list under the pill: a click opens or closes it; Escape or a click elsewhere closes it.
+  el('wallet-pill').addEventListener('click', () => openMenu(el('wallet-menu').hidden));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !el('wallet-menu').hidden) {
+      openMenu(false);
+      el('wallet-pill').focus();
+    }
+  });
+  document.addEventListener('click', (e) => {
+    const nav = el('wallet-pill').parentElement;
+    if (!el('wallet-menu').hidden && e.target instanceof Node && nav && !nav.contains(e.target)) openMenu(false);
+  });
   for (const chain of ['stellar', 'evm', 'near'] as const) {
     el(`export-${chain}`).addEventListener('click', () =>
       run('export', async () => {
@@ -667,6 +759,8 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     recipient: location.host,
     sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
     run,
+    whenWallet: (buttonId) => whenWallet(buttonId).then(() => undefined),
+    loading: () => c.status === 'logging_in' && c.walletLoading,
     toast,
     showError,
     plainMessage,

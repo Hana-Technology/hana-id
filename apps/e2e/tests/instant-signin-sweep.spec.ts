@@ -29,11 +29,14 @@
 // that doesn't ask. After the user cancels (the page's `discard`), the same sweep runs twice with no window allowance. A canary on each recorded channel
 // in each frame proves the recorder caught it. What a browser can't see (the React hooks, adapters that would start a
 // sign-in) is covered at unit level: packages/react/test/hooks.test.tsx, packages/web/test/client/unconfirmed.test.ts.
+//
+// Every partner page here names SDK 0.6.0 (`openOldSdk`): the last SDK with the one-line card "Loading your wallet…".
+// From SDK 0.7.0 the card shows nothing in a normal sign-in (quiet-signin-card.spec.ts covers that, with the stack's own SDK).
 import type { BrowserContext, Page } from '@playwright/test';
 import { API_URL, AUTH_ORIGIN, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
-import { closeOf, expect, newApp, okValue, openPartner, runAction, test } from './fixtures.ts';
+import { closeOf, expect, newApp, okValue, runAction, test } from './fixtures.ts';
 import type { GoogleStub } from '../src/google-stub.ts';
-import { type Wallet, card, control, earlyEvents, googleStart, holdLogin, newSub, otherDevice, vaultMarks, writeAndConfirm } from './instant-signin-steps.ts';
+import { card, control, earlyEvents, googleStart, holdLogin, newSub, openOldSdk, otherDevice, vaultMarks, type Wallet, writeAndConfirm } from './instant-signin-steps.ts';
 import { CANARY_SURFACES, type Needle, type Record_, type Watched, allowEvents, canary, dumpSurfaces, findAddresses, needlesFor, recordSurfaces, watchContext } from './surfaces.ts';
 
 const needles = (w: Wallet): Needle[] => (['stellar', 'evm', 'near'] as const).map((chain) => needlesFor(chain, w[chain]));
@@ -110,13 +113,13 @@ async function sweepRecords(seen: Watched, page: Page, popup: Page | null): Prom
 }
 
 /** A held sign-in on a fresh profile ("device"), recorded from its start; the window gone, the early check ended. */
-async function heldSignin(context: BrowserContext, google: GoogleStub, devices: BrowserContext[], app: Parameters<typeof openPartner>[1], o: { ask: boolean; name: string; wallet: Wallet }) {
+async function heldSignin(context: BrowserContext, google: GoogleStub, devices: BrowserContext[], app: Parameters<typeof openOldSdk>[1], o: { ask: boolean; name: string; wallet: Wallet }) {
   const d = await otherDevice(context, google);
   devices.push(d);
   await recordSurfaces(d);
   const seen = watchContext(d);
   const page = await d.newPage();
-  await openPartner(page, app, o.ask ? { unconfirmed: true } : {});
+  await openOldSdk(page, app, o.ask ? { unconfirmed: true } : {});
   const hold = await holdLogin(page);
   const popup = await googleStart(page, o.name);
   await hold.held;
@@ -138,7 +141,7 @@ test.describe('never retried (D985)', () => {
     const devices: BrowserContext[] = [];
     try {
       const app = await newApp({ loginMethods: 'google,email', earlyAddresses: true });
-      await openPartner(page, app, { unconfirmed: true });
+      await openOldSdk(page, app, { unconfirmed: true });
       const wallet = await writeAndConfirm(page, 'mk');
 
       // An opted-in app on a profile that has never held this wallet.
@@ -147,7 +150,7 @@ test.describe('never retried (D985)', () => {
       await recordSurfaces(b);
       const seenB = watchContext(b);
       const pageB = await b.newPage();
-      await openPartner(pageB, app, { unconfirmed: true });
+      await openOldSdk(pageB, app, { unconfirmed: true });
       const hold = await holdLogin(pageB);
       const popup = await googleStart(pageB, 'b');
       await hold.held;
@@ -180,7 +183,7 @@ test.describe('never retried (D985)', () => {
       await recordSurfaces(c);
       const seenC = watchContext(c);
       const pageC = await c.newPage();
-      await openPartner(pageC, other, { unconfirmed: true });
+      await openOldSdk(pageC, other, { unconfirmed: true });
       const holdC = await holdLogin(pageC);
       const popupC = await googleStart(pageC, 'c');
       await holdC.held;

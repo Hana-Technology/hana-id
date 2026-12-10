@@ -107,6 +107,13 @@ export interface NearCardDeps {
   sleep: (ms: number) => Promise<void>;
   /** The page's one-request-at-a-time runner (synchronous up to the task's first await); errors go to `box`. */
   run: (action: DemoAction, task: () => Promise<void>, box?: string) => void;
+  /**
+   * Resolves once the wallet that is loading is there (`hana.walletReady()`), with "Almost ready…" on the button
+   * `buttonId` meanwhile; rejects when that sign-in ends without a wallet (the page says why).
+   */
+  whenWallet: (buttonId: string) => Promise<void>;
+  /** Whether the sign-in window has closed and the wallet is on its way (the page looks signed in). */
+  loading: () => boolean;
   /** A transient result (the page's toasts). */
   toast: (tone: ToastTone, title: string, body?: string) => void;
   showError: (action: DemoAction, e: unknown, box?: string) => void;
@@ -114,8 +121,12 @@ export interface NearCardDeps {
 }
 
 export interface NearCard {
-  /** Shows or hides the card for the session's NEAR account; `pending`: a request is running. */
-  render(loggedIn: boolean, pending: boolean): void;
+  /**
+   * Shows or hides the card. `in`: for the session's NEAR account. `loading`: the wallet is on its way: the guestbook
+   * is read and the form and buttons work (an action waits for the wallet), with no account to show yet. `out`:
+   * hidden. `pending`: a request is running.
+   */
+  render(state: 'in' | 'loading' | 'out', pending: boolean): void;
 }
 
 /** What the card read from NEAR for one account. */
@@ -152,6 +163,8 @@ export function startNearCard(deps: NearCardDeps): NearCard {
   const rpc = new NearRpc([config.near.rpcUrl, ...(config.near.rpcFallbackUrl ? [config.near.rpcFallbackUrl] : [])], deps.fetch);
 
   let shownFor: string | null = null;
+  /** The card is on show for a wallet that is still loading (the guestbook was read for it). */
+  let shownEarly = false;
   let prep: Prep | null = null;
   let reading: { accountId: string; promise: Promise<Prep> } | null = null;
   /** Accounts known to exist on testnet this session (a key was read, or activate answered). */
@@ -407,10 +420,38 @@ export function startNearCard(deps: NearCardDeps): NearCard {
 
   // ---- actions ----
 
+  /**
+   * Runs `task` for the NEAR account. Signed in: at once, synchronously in the click (`held` is null). While the
+   * wallet loads: the click opens Journear's approval window at once (`prepareApproval()`: it says "Almost ready…",
+   * then shows the request), the card waits for the wallet with "Almost ready…" on the button, and the task goes on
+   * with that window as `held`.
+   */
+  function begin(action: DemoAction, buttonId: string, task: (accountId: string, held: ApprovalTicket | null) => Promise<void>, box?: string): void {
+    const now = c.near.accountId;
+    if (now !== null) return deps.run(action, () => task(now, null), box);
+    if (!deps.loading()) return;
+    deps.run(
+      action,
+      async () => {
+        const held = c.prepareApproval();
+        try {
+          await deps.whenWallet(buttonId);
+          const accountId = c.near.accountId;
+          if (accountId !== null) await task(accountId, held);
+          else held.cancel();
+        } catch (e) {
+          // Closes the window if no request used it (nothing once one did).
+          held.cancel();
+          throw e;
+        }
+      },
+      box,
+    );
+  }
+
   /** The gasless write. Synchronous up to signDelegateAction when the reads are fresh; else prepareApproval first. */
   function write(): void {
-    const accountId = c.near.accountId;
-    if (accountId === null || guestbook === null) return;
+    if (guestbook === null) return;
     const check = checkGuestbookText(input.value);
     if (!check.ok) {
       hint(textProblem());
@@ -418,9 +459,10 @@ export function startNearCard(deps: NearCardDeps): NearCard {
       return;
     }
     hint(null);
-    deps.run(
+    begin(
       'near',
-      async () => {
+      'near-write-button',
+      async (accountId, held) => {
         done(null);
         sentPending(null);
         clearCardError();
@@ -430,7 +472,7 @@ export function startNearCard(deps: NearCardDeps): NearCard {
           let ready = fresh(accountId);
           if (ready === null || ready.key === null) {
             // Not prepared: Journear's window opens now, in the click, and the next signing call uses it.
-            const ticket: ApprovalTicket = c.prepareApproval();
+            const ticket: ApprovalTicket = held ?? c.prepareApproval();
             try {
               stage(STAGES.reading);
               ({ prep: ready } = await ensureReady(accountId, stage));
@@ -527,18 +569,17 @@ export function startNearCard(deps: NearCardDeps): NearCard {
 
   /** A real add_message transaction, signed; sent only when the account holds NEAR for its fee. */
   function signTransaction(): void {
-    const accountId = c.near.accountId;
-    if (accountId === null || guestbook === null) return;
+    if (guestbook === null) return;
     const check = checkGuestbookText(input.value);
     const text = check.ok ? check.text : DEFAULT_TX_TEXT;
     const label = 'NEAR transaction (a message to the guestbook)';
-    deps.run('sign', async () => {
+    begin('sign', 'sign-near-tx', async (accountId, held) => {
       // D889: whether the approval came back, so a failure after it says "signed" (it was), not "not signed".
       let signed = false;
       try {
         let ready = fresh(accountId);
         if (ready === null) {
-          const ticket = c.prepareApproval();
+          const ticket = held ?? c.prepareApproval();
           try {
             ready = await refresh(accountId);
           } catch (e) {
@@ -578,9 +619,8 @@ export function startNearCard(deps: NearCardDeps): NearCard {
   }
 
   function signMessage(): void {
-    if (c.near.accountId === null) return;
     const label = 'NEAR message (NEP-413)';
-    deps.run('sign', async () => {
+    begin('sign', 'sign-near-message', async () => {
       try {
         const r = await c.near.signMessage({ message: NEAR_TEST_MESSAGE, recipient: deps.recipient, nonce: deps.random(32) });
         result(
@@ -647,11 +687,30 @@ export function startNearCard(deps: NearCardDeps): NearCard {
   if (guestbook !== null) el('near-guestbook').textContent = guestbook;
 
   return {
-    render(loggedIn: boolean, pending: boolean): void {
-      const id = loggedIn ? c.near.accountId : null;
-      el('near').hidden = id === null;
+    render(state: 'in' | 'loading' | 'out', pending: boolean): void {
+      const id = state === 'in' ? c.near.accountId : null;
+      // The wallet is on its way: everything that needs no key works now (the guestbook is read, the form takes
+      // text), and the buttons are live (an action waits for the wallet). No account to show yet, and no word of it.
+      const early = state === 'loading' && id === null;
+      el('near').hidden = id === null && !early;
+      el('near-account-row').hidden = id === null;
+      if (early) {
+        el('near-write').hidden = guestbook === null;
+        el('near-book').hidden = guestbook === null;
+        el('near-unavailable').hidden = true;
+        for (const b of ['near-write-button', 'sign-near-message']) el<HTMLButtonElement>(b).disabled = pending;
+        el<HTMLButtonElement>('sign-near-tx').disabled = pending || guestbook === null;
+        if (!shownEarly) {
+          shownEarly = true;
+          renderCount();
+          loadList().catch(() => {});
+        }
+        return;
+      }
       if (id === null) {
-        if (shownFor !== null) {
+        const wasEarly = shownEarly;
+        shownEarly = false;
+        if (shownFor !== null || wasEarly) {
           shownFor = null;
           prep = null;
           interestAt = -Infinity;
@@ -686,8 +745,10 @@ export function startNearCard(deps: NearCardDeps): NearCard {
         renderBalance();
         renderCount();
         refresh(id).catch(() => {});
-        loadList().catch(() => {});
+        // Already read while the wallet loaded: not read twice.
+        if (!shownEarly) loadList().catch(() => {});
       }
+      shownEarly = false;
     },
   };
 }

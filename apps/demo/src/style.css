@@ -43,7 +43,15 @@ body {
 }
 :root[data-theme='dark'] .lockup :is(.word, .sub) { fill: var(--jp-gray-0); }
 .topbar .spacer { flex: 1; }
-.jp-wallet-pill { text-decoration: none; color: var(--jp-fg); }
+.jp-wallet-pill { text-decoration: none; color: var(--jp-fg); font-family: inherit; }
+/* The addresses list under the pill (the brand's menu surface), at the bar's right edge. */
+.wallet-nav { position: relative; }
+.wallet-menu { position: absolute; right: 0; top: calc(100% + var(--jp-space-2)); z-index: var(--jp-z-sticky); min-width: 260px; max-width: calc(100vw - 2 * var(--jp-space-4)); padding: var(--jp-space-3); }
+.wallet-menu-note { margin: 0; color: var(--jp-fg-muted); }
+.wallet-menu-note + .unconfirmed:not([hidden]) { margin-top: var(--jp-space-2); }
+.wallet-menu-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--jp-space-2); }
+.wallet-menu-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--jp-space-3); }
+.wallet-menu-list code { font-family: var(--jp-font-mono); color: var(--jp-fg-muted); }
 .jp-wallet-pill:focus-visible { outline: 2px solid var(--jp-focus); outline-offset: 2px; }
 .jp-wallet-pill .jp-avatar .ic { width: 14px; height: 14px; }
 
@@ -185,7 +193,8 @@ footer { margin-top: var(--jp-space-8); padding-top: var(--jp-space-4); border-t
   .result .jp-kv dd + dt { margin-top: var(--jp-space-2); }
   .row .jp-btn { white-space: normal; height: auto; min-height: var(--jp-control-md); padding-top: var(--jp-space-2); padding-bottom: var(--jp-space-2); flex: 1 1 100%; }
   .topbar-in { min-height: 56px; gap: var(--jp-space-2); }
-  .jp-wallet-pill .label { display: none; }
+  /* Narrow: the address alone says it; with no address yet (the wallet is on its way) the words stay. */
+  .jp-wallet-pill:not(.no-address) .label { display: none; }
   /* No room for three things: the environment stays in the footer and the testnet alert. */
   .topbar #env-badge { display: none; }
   .toasts { top: var(--jp-space-4); bottom: auto; left: var(--jp-space-4); right: var(--jp-space-4); width: auto; margin: 0 auto; }

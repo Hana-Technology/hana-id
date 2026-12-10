@@ -7,7 +7,7 @@ import { toHex } from '@hana-id/core';
 import { type RecordV1, openRecordStore, recordKey, sameStoredSession } from '../../src/vault/record.ts';
 import { bytesEqual } from '@hana-id/core';
 import type { Channel, Locks } from '../../src/vault/runtime.ts';
-import { LOGOUT_REVOKE_TIMEOUT_MS, MEMORY_IDLE_MAX_MS, SHARE_NO_ANSWER_REUSE_MS, TOUCH_EVERY_MS, UNLOCK_TIMEOUT_MS } from '../../src/vault/vault.ts';
+import { LOGOUT_REVOKE_TIMEOUT_MS, MEMORY_IDLE_MAX_MS, SHARE_NO_ANSWER_REUSE_MS, SIGNED_OUT_KEY_PREFIX, TOUCH_EVERY_MS, UNLOCK_TIMEOUT_MS } from '../../src/vault/vault.ts';
 import { OTHER as OTHER_STELLAR, PASSPHRASE } from './chains.ts';
 import {
   APP_ID,
@@ -1207,6 +1207,239 @@ describe('logout overtakes unlocks, and fails only when nothing ended the sessio
     d.pageRestore();
     await until(async () => (await statusOf(c)) === 'logged_out' && (await statusOf(d)) === 'logged_out', 'c and d to end');
     expect(await c.waitEvent('disconnect')).toEqual({ code: 4900 });
+  });
+});
+
+/** The vault origin's localStorage, shared by the browser's tabs. `refuse()`: every call throws from then on. */
+class Marks {
+  readonly map = new Map<string, string>();
+  refusing = false;
+  private check(): void {
+    if (this.refusing) throw new Error('localStorage refused');
+  }
+  getItem(k: string): string | null {
+    this.check();
+    return this.map.get(k) ?? null;
+  }
+  setItem(k: string, v: string): void {
+    this.check();
+    this.map.set(k, v);
+  }
+  removeItem(k: string): void {
+    this.check();
+    this.map.delete(k);
+  }
+}
+const MARK = SIGNED_OUT_KEY_PREFIX + KEY;
+
+/**
+ * The browser's storage is busy: from `stall()` a read-and-delete (`take`) is asked for and never runs, as a delete
+ * queued behind another transaction when its page goes away.
+ */
+function busyStore(browser: Browser): { stall: () => void; asked: () => number } {
+  let stalled = false;
+  let asked = 0;
+  const open = browser.openStore;
+  browser.openStore = async () => {
+    const store = await open();
+    return {
+      ...store,
+      take: (key) => {
+        if (!stalled) return store.take(key);
+        asked += 1;
+        return new Promise<unknown>(() => undefined);
+      },
+    };
+  };
+  return {
+    stall: () => {
+      stalled = true;
+    },
+    asked: () => asked,
+  };
+}
+
+/** `t` is asked to sign out and its page goes away before the browser ran the delete: no reply is ever read. */
+async function signOutThenGone(t: Tab, busy: { stall: () => void; asked: () => number }): Promise<void> {
+  busy.stall();
+  t.port.postMessage({ v: 1, id: 'gone-1', method: 'hana_logout' });
+  await until(() => busy.asked() === 1, 'the delete asked for');
+  t.close();
+}
+
+describe('a sign-out the page did not live to finish is finished by the next load (D1019)', () => {
+  it("the page goes away while the stored session's delete waits on storage: the next load is signed out, the record deleted, the share revoked, the other tabs told", { retry: 0 }, async () => {
+    const browser = new Browser();
+    const marks = new Marks();
+    const busy = busyStore(browser);
+    const { first } = await loggedInAt(browser, { options: { keptStore: marks } });
+    // Another tab of the app, signed in from the record: the unfinished sign-out never told it.
+    const other = await tab(browser, { options: { keptStore: marks } });
+    expect(await statusOf(other)).toBe('logged_in');
+    expect(marks.map.has(MARK)).toBe(false);
+    await signOutThenGone(first, busy);
+    // What the page left behind: the saved sign-in, its share live, and the mark.
+    expect(await stored(browser)).toBeDefined();
+    expect(liveShares(browser)).toHaveLength(1);
+    expect(marks.map.get(MARK)).toBe('1');
+    const unlocksBefore = browser.backend.calls.filter((c) => c.path === '/v1/vault/unlock').length;
+
+    browser.openStore = () => openRecordStore(browser.idb);
+    const next = await tab(browser, { options: { keptStore: marks } });
+    expect((await next.ready()).status).toBe('logged_out');
+    expect(await statusOf(next)).toBe('logged_out');
+    expect(prkOf(next)).toBeUndefined();
+    expect(await stored(browser)).toBeUndefined();
+    await until(() => liveShares(browser).length === 0, 'the share revoked');
+    // Nothing was unlocked on the way, and the mark is gone with the record.
+    expect(browser.backend.calls.filter((c) => c.path === '/v1/vault/unlock')).toHaveLength(unlocksBefore);
+    expect(marks.map.has(MARK)).toBe(false);
+    await until(async () => (await statusOf(other)) === 'logged_out', 'the other tab told');
+    expect(prkOf(other)).toBeUndefined();
+    // And the load after that is an ordinary signed-out load.
+    expect((await (await tab(browser, { options: { keptStore: marks } })).ready()).status).toBe('logged_out');
+  });
+
+  it('a sign-out that finished leaves no mark, and the mark says nothing', async () => {
+    const browser = new Browser();
+    const marks = new Marks();
+    const seen: string[] = [];
+    const set = marks.setItem.bind(marks);
+    marks.setItem = (k, v) => {
+      seen.push(`${k}=${v}`);
+      set(k, v);
+    };
+    const { first } = await loggedInAt(browser, { options: { keptStore: marks } });
+    expect((await first.request('hana_logout')).result).toBeNull();
+    // Set during the sign-out (before the delete), gone by the reply: only the fixed key and "1".
+    // (Twice: when the request arrived, and at the logout itself.)
+    expect(seen.filter((x) => x.startsWith(SIGNED_OUT_KEY_PREFIX))).toEqual([`${MARK}=1`, `${MARK}=1`]);
+    expect(marks.map.has(MARK)).toBe(false);
+    expect(await stored(browser)).toBeUndefined();
+  });
+
+  it('a newer sign-in stored after the unfinished sign-out takes the mark away: the next load keeps it', async () => {
+    const browser = new Browser();
+    const marks = new Marks();
+    const busy = busyStore(browser);
+    const { first } = await loggedInAt(browser, { options: { keptStore: marks } });
+    // A tab of the app that is open and signed out (it missed the first tab's sign-in).
+    const open = await tab(browser, { options: { ...deaf(browser), keptStore: marks } });
+    await signOutThenGone(first, busy);
+    expect(marks.map.get(MARK)).toBe('1');
+    browser.openStore = () => openRecordStore(browser.idb);
+    const { reply } = await login(open, g, { sub: '220000000000000000002' });
+    const addresses = (reply.result as { addresses: { evm: string } }).addresses;
+    expect(marks.map.has(MARK)).toBe(false);
+    const next = await tab(browser, { options: { keptStore: marks } });
+    expect(await next.ready()).toMatchObject({ status: 'logged_in', addresses });
+  });
+
+  it('a record the browser will not delete and an API that fails, at the next load: nothing is unlocked while the mark stands; once the API answers, the load after finishes it', async () => {
+    const browser = new Browser();
+    const marks = new Marks();
+    const busy = busyStore(browser);
+    const { first } = await loggedInAt(browser, { options: { keptStore: marks } });
+    await signOutThenGone(first, busy);
+    const stuck = stuckStore(browser);
+    stuck.fail();
+    browser.backend.overrides.set('/v1/vault/revoke', () => apiError(503, 'config_unavailable'));
+    const unlocksBefore = browser.backend.calls.filter((c) => c.path === '/v1/vault/unlock').length;
+    const quiet = spyConsole();
+    try {
+      const next = await tab(browser, { options: { keptStore: marks } });
+      expect((await next.ready()).status).toBe('logged_out');
+      expect(await stored(browser)).toBeDefined();
+      expect(marks.map.get(MARK)).toBe('1');
+      expect(browser.backend.calls.filter((c) => c.path === '/v1/vault/unlock')).toHaveLength(unlocksBefore);
+      expect(quiet.said()).toEqual([]);
+    } finally {
+      quiet.restore();
+    }
+    // The API is back (the browser still refuses the delete): the share is revoked, which makes the record useless.
+    browser.backend.overrides.delete('/v1/vault/revoke');
+    const later = await tab(browser, { options: { keptStore: marks } });
+    expect((await later.ready()).status).toBe('logged_out');
+    expect(liveShares(browser)).toHaveLength(0);
+  });
+
+  it('a sign-out asked for while the vault is still starting (its unlock waits on the API), then the page goes away: the next load is signed out, the record deleted, the share revoked', { retry: 0 }, async () => {
+    const browser = new Browser();
+    const marks = new Marks();
+    await loggedInAt(browser, { options: { keptStore: marks } });
+    const held = holdUnlocks(browser);
+    const b = openTab(browser, { googleJwk: g.jwk, options: { keptStore: marks } });
+    tabs.push(b);
+    b.hello();
+    await until(() => held.calls() === 1, 'the start-up unlock sent');
+    b.port.postMessage({ v: 1, id: 'early-1', method: 'hana_logout' });
+    await until(() => marks.map.has(MARK), 'the mark');
+    // Marked in the task the request arrived in, with the start still waiting; then the page goes.
+    expect(marks.map.get(MARK)).toBe('1');
+    expect(await stored(browser)).toBeDefined();
+    b.close();
+    held.release();
+    const next = await tab(browser, { options: { keptStore: marks } });
+    expect((await next.ready()).status).toBe('logged_out');
+    expect(prkOf(next)).toBeUndefined();
+    expect(await stored(browser)).toBeUndefined();
+    await until(() => liveShares(browser).length === 0, 'the share revoked');
+    expect(marks.map.has(MARK)).toBe(false);
+  });
+
+  it('a sign-out asked for while the vault is still starting, and the page stays: the unlock in flight finishes, then the logout ends it; nothing stays stored, live or marked', { retry: 0 }, async () => {
+    const browser = new Browser();
+    const marks = new Marks();
+    await loggedInAt(browser, { options: { keptStore: marks } });
+    const held = holdUnlocks(browser);
+    const b = openTab(browser, { googleJwk: g.jwk, options: { keptStore: marks } });
+    tabs.push(b);
+    b.hello();
+    await until(() => held.calls() === 1, 'the start-up unlock sent');
+    const reply = b.request('hana_logout');
+    await until(() => marks.map.has(MARK), 'the mark');
+    held.release();
+    expect((await reply).result).toBeNull();
+    expect(await statusOf(b)).toBe('logged_out');
+    expect(prkOf(b)).toBeUndefined();
+    expect(await stored(browser)).toBeUndefined();
+    await until(() => liveShares(browser).length === 0, 'the share revoked');
+    expect(marks.map.has(MARK)).toBe(false);
+    expect((await (await tab(browser, { options: { keptStore: marks } })).ready()).status).toBe('logged_out');
+  });
+
+  it('a sign-out asked for while a vault with nothing stored is starting leaves no mark, and a later sign-in is kept', async () => {
+    const browser = new Browser();
+    const marks = new Marks();
+    const t = openTab(browser, { googleJwk: g.jwk, options: { keptStore: marks } });
+    tabs.push(t);
+    t.hello();
+    expect((await t.request('hana_logout')).result).toBeNull();
+    expect(marks.map.has(MARK)).toBe(false);
+    const { reply } = await login(t, g);
+    const addresses = (reply.result as { addresses: { evm: string } }).addresses;
+    expect(await (await tab(browser, { options: { keptStore: marks } })).ready()).toMatchObject({ status: 'logged_in', addresses });
+  });
+
+  it('a browser that refuses localStorage: sign-out and the next load work as before', async () => {
+    const browser = new Browser();
+    const marks = new Marks();
+    marks.refusing = true;
+    const { first } = await loggedInAt(browser, { options: { keptStore: marks } });
+    expect((await (await tab(browser, { options: { keptStore: marks } })).ready()).status).toBe('logged_in');
+    expect((await first.request('hana_logout')).result).toBeNull();
+    expect(await stored(browser)).toBeUndefined();
+    expect((await (await tab(browser, { options: { keptStore: marks } })).ready()).status).toBe('logged_out');
+  });
+
+  it("'none' mode stores nothing, so it marks nothing", async () => {
+    const browser = new Browser();
+    const marks = new Marks();
+    const config = makeConfig({ settings: { persistence: 'none' } });
+    const t = await tab(browser, { config, options: { keptStore: marks } });
+    await login(t, g);
+    expect((await t.request('hana_logout')).result).toBeNull();
+    expect([...marks.map.keys()].filter((k) => k.startsWith(SIGNED_OUT_KEY_PREFIX))).toEqual([]);
   });
 });
 

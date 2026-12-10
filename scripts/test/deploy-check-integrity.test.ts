@@ -152,24 +152,21 @@ describe('checkPageIntegrity', () => {
     expect(paths()).not.toContain(entryOf('/approve'));
   });
 
-  it('pages without any value: a failure after a deploy; a note for --skip-head (a build from before D994 is what runs)', async () => {
+  it('pages without any value: a failure (a build from before D994, or not the web build; no --skip-head leniency since D1012)', async () => {
     const s = site();
     for (const [page, html] of s.pages) s.pages.set(page, html.replaceAll(/ integrity="[^"]*"/gu, ''));
     const after = serve(s);
     expect(await checkPageIntegrity(AUTH, after.fetchFn)).toEqual({ lines: [], failures: ['auth integrity: the auth pages carry no integrity values: built before D994, or not by the web build'], notes: [] });
     // Nothing to compare: no file is fetched.
     expect(after.paths().sort()).toEqual([...AUTH_PAGE_PATHS].sort());
-    expect(await checkPageIntegrity(AUTH, serve(s).fetchFn, { skipHead: true })).toEqual({ lines: [], failures: [], notes: ['the auth pages carry no integrity values: deployed from a build before D994; nothing compared'] });
   });
 
-  it('some pages without values is a failure either way (the pages are from two builds)', async () => {
+  it('some pages without values is a failure (the pages are from two builds)', async () => {
     const s = site();
     s.pages.set('/export', s.pages.get('/export')!.replaceAll(/ integrity="[^"]*"/gu, ''));
-    for (const skipHead of [false, true]) {
-      const r = await checkPageIntegrity(AUTH, serve(s).fetchFn, { skipHead });
-      expect(r.failures).toEqual(['auth integrity: no integrity values in /export: built before D994, or not by the web build']);
-      expect(r.notes).toEqual([]);
-    }
+    const r = await checkPageIntegrity(AUTH, serve(s).fetchFn);
+    expect(r.failures).toEqual(['auth integrity: no integrity values in /export: built before D994, or not by the web build']);
+    expect(r.notes).toEqual([]);
   });
 
   it('a tag the build would not write fails the run: no value, not a sha384 value, a file outside /assets (never fetched, never printed)', async () => {
@@ -292,36 +289,14 @@ describe('checkVaultIntegrity (D994’s vault change): the vault’s module agai
     expect((await checkVaultIntegrity(VAULT, v.fetchFn)).failures).toEqual([`vault integrity: ${ref.path} does not start with the build id /vault.js names: not the web build's module`]);
   });
 
-  it('--skip-head, old files under a new vault Worker (every vault page 503): a failure; the test app refused (403) or the page unreadable otherwise: notes', async () => {
+  it('a bundle from before the change at /vault.js fails, with --skip-head too (D1012): one GET, the page not asked for; anything else there fails', async () => {
     const old = () => new Response(`${vaultBanner(ID)}\nvar a=1;${'x'.repeat(100_000)}`);
-    const note = "/vault.js is not a pointer to a content-hashed module: deployed from a build before the vault's script was hash-named (D994); nothing compared";
-    const refused = await checkVaultIntegrity(VAULT, vaultSite({ '/vault.js': old, [`/vault?pk=${PK}`]: () => new Response('<!doctype html>', { status: 503 }) }).fetchFn, { skipHead: true, pagePk: PK });
-    expect(refused.lines).toEqual([]);
-    expect(refused.notes).toEqual([note]);
-    expect(refused.failures).toEqual(["vault integrity: the vault page answers HTTP 503 over files from before the vault's script was hash-named (D994): the vault Worker is newer than its files, or the API cannot be reached; no vault starts (deploy the pages again by their script)"]);
-    for (const status of [403, 500]) {
-      const r = await checkVaultIntegrity(VAULT, vaultSite({ '/vault.js': old, [`/vault?pk=${PK}`]: () => new Response('no', { status }) }).fetchFn, { skipHead: true, pagePk: PK });
-      expect(r, String(status)).toEqual({ lines: [], failures: [], notes: [note, `the vault page was not read (HTTP ${status})`] });
-    }
-  });
-
-  it('a bundle from before the change at /vault.js: a note with --skip-head, a failure without; anything else there always fails', async () => {
-    const old = () => new Response(`${vaultBanner(ID)}\nvar a=1;${'x'.repeat(100_000)}`);
-    const before = await checkVaultIntegrity(VAULT, vaultSite({ '/vault.js': old }).fetchFn, { skipHead: true, pagePk: PK });
-    expect(before).toEqual({ lines: [], failures: [], notes: ["/vault.js is not a pointer to a content-hashed module: deployed from a build before the vault's script was hash-named (D994); nothing compared"] });
-    // The page was asked for too (an old Worker over old files answers it; its tag is the old one, not compared).
-    const oldPage = () => new Response('<script type="module" src="/vault.js"></script>', { headers: { 'content-type': 'text/html' } });
-    const whole = vaultSite({ '/vault.js': old, [`/vault?pk=${PK}`]: oldPage });
-    expect(await checkVaultIntegrity(VAULT, whole.fetchFn, { skipHead: true, pagePk: PK })).toEqual(before);
-    expect(whole.seen).toEqual([`${VAULT}/vault.js`, `${VAULT}/vault?pk=${PK}`]);
-    // Without a key there is nothing to ask with: the note alone, one GET.
-    const noKey = vaultSite({ '/vault.js': old });
-    expect(await checkVaultIntegrity(VAULT, noKey.fetchFn, { skipHead: true })).toEqual(before);
-    expect(noKey.seen).toEqual([`${VAULT}/vault.js`]);
-    const now = await checkVaultIntegrity(VAULT, vaultSite({ '/vault.js': old }).fetchFn, { pagePk: PK });
-    expect(now.failures).toEqual(["vault integrity: /vault.js is not a pointer to a content-hashed module: built before the vault's script was hash-named (D994), or not by the web build"]);
+    const failure = "vault integrity: /vault.js is not a pointer to a content-hashed module: built before the vault's script was hash-named (D994), or not by the web build";
+    const whole = vaultSite({ '/vault.js': old });
+    expect(await checkVaultIntegrity(VAULT, whole.fetchFn, { pagePk: PK })).toEqual({ lines: [], failures: [failure], notes: [] });
+    expect(whole.seen).toEqual([`${VAULT}/vault.js`]);
     for (const body of ['export {}', '', `${vaultPointer(ID, vaultSite().ref)}export{};`]) {
-      const r = await checkVaultIntegrity(VAULT, vaultSite({ '/vault.js': () => new Response(body) }).fetchFn, { skipHead: body !== `${vaultPointer(ID, vaultSite().ref)}export{};` });
+      const r = await checkVaultIntegrity(VAULT, vaultSite({ '/vault.js': () => new Response(body) }).fetchFn, { pagePk: PK });
       expect(r.failures, body).toHaveLength(1);
     }
   });
@@ -392,15 +367,15 @@ describe('deployCheck reads it with the pages group', () => {
     expect(out).toContain('1 failure(s)');
   });
 
-  it('--skip-head over a build from before D994: a note, exit 0; without it, a failure', async () => {
+  it('pages from before D994 fail with --skip-head too (D1012: every env runs a D994 build)', async () => {
     const s = site();
     for (const [page, html] of s.pages) s.pages.set(page, html.replaceAll(/ integrity="[^"]*"/gu, ''));
-    const before = await run(['sandbox-dev', '--only', 'pages', '--skip-head'], env(s).fetchFn);
-    expect(before.out).toContain('note: the auth pages carry no integrity values: deployed from a build before D994; nothing compared');
-    expect(before.code, before.out).toBe(0);
-    const after = await run(['sandbox-dev', '--only', 'pages'], env(s).fetchFn);
-    expect(after.code).toBe(1);
-    expect(after.out).toContain('FAIL: auth integrity: the auth pages carry no integrity values');
+    for (const argv of [['sandbox-dev', '--only', 'pages', '--skip-head'], ['sandbox-dev', '--only', 'pages']]) {
+      const r = await run(argv, env(s).fetchFn);
+      expect(r.code, r.out).toBe(1);
+      expect(r.out).toContain('FAIL: auth integrity: the auth pages carry no integrity values: built before D994, or not by the web build');
+      expect(r.out).not.toContain('nothing compared');
+    }
   });
 
   it('a run that does not read the pages group reads none of it', async () => {
@@ -422,13 +397,12 @@ describe('deployCheck reads it with the pages group', () => {
     expect(bad.out).toContain(`FAIL: vault integrity: ${v.ref.path} is not the file the vault page names`);
   });
 
-  it('the vault, --skip-head over a build from before the change: a note, exit 0; without it, a failure', async () => {
+  it('the vault from before the change fails with --skip-head too (D1012)', async () => {
     const old = vaultSite({ '/vault.js': () => new Response(`${vaultBanner(ID)}\nvar a=1;`) });
-    const before = await run(['sandbox-dev', '--only', 'pages', '--skip-head'], env(site(), {}, old.fetchFn).fetchFn);
-    expect(before.out).toContain('note: /vault.js is not a pointer to a content-hashed module');
-    expect(before.code, before.out).toBe(0);
-    const after = await run(['sandbox-dev', '--only', 'pages'], env(site(), {}, old.fetchFn).fetchFn);
-    expect(after.code).toBe(1);
-    expect(after.out).toContain('FAIL: vault integrity: /vault.js is not a pointer');
+    for (const argv of [['sandbox-dev', '--only', 'pages', '--skip-head'], ['sandbox-dev', '--only', 'pages']]) {
+      const r = await run(argv, env(site(), {}, old.fetchFn).fetchFn);
+      expect(r.code, r.out).toBe(1);
+      expect(r.out).toContain('FAIL: vault integrity: /vault.js is not a pointer');
+    }
   });
 });

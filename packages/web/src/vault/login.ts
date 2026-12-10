@@ -1858,6 +1858,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // D1010: why this sign-in waits, as a mark (names only; decides nothing: `goAhead` above is the decision).
         const why: WaitWhy | null = goAhead ? null : stood === null ? this.notAskedWhy(app, relayed.payload) : stood !== 'ahead' ? stood : this.aborted ? 'aborted' : 'switchedOff';
         if (why) this.markLate(LATE_MATCH_WHY_MARKS[why]);
+        // D1010: a sign-in cancelled during the wait ends here, with the cancel's own error. Before, the code went
+        // on to google-match with an aborted signal and relied on `fetch` refusing to send it.
+        this.check();
         if (ahead && goAhead) {
           // Both providers say this Google identity has its own opened wallet and the device's pin names no other
           // root: google-match can change nothing for it (it attaches a link only for an identity without a wallet),

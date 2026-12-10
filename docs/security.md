@@ -4782,7 +4782,9 @@ What a reviewer checks first, each with its tests:
   names are fixed; no identity, key, address or provider address is in them, nothing is logged or sent, and no code
   reads a mark back. The decision is taken before the mark and is unchanged: every reason is the wait D995 had.
   What a script in the vault frame (there is none but the vault's) or a person at the browser's tools can learn is
-  the rule's name, for example that this browser's pin names another wallet.
+  the rule's name, for example that this browser's pin names another wallet. A sign-in cancelled during
+  that wait ends right after it, before google-match: it no longer reaches the request with an aborted signal and
+  relies on `fetch` to send nothing.
 - **The two server-side warm-ups of `/v1/login` decide nothing and leave nothing (D1006).** (1) *Google's keys
   beside the gate.* A request whose `x-hana-key` is shaped like a publishable key starts the fetch of Google's
   published keys before the gate has answered, when the isolate holds none that are fresh. It takes no input from

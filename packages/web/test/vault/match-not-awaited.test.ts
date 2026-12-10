@@ -461,7 +461,7 @@ describe('everyone else waits for google-match exactly as before', () => {
     await finishes(b, w, pathOf(G));
   });
 
-  it('a sign-in cancelled while the providers are asked: marked `aborted`, and it ends cancelled as before', { retry: 0 }, async () => {
+  it('a sign-in cancelled while the providers are asked: marked `aborted`, it ends cancelled as before, and google-match is never reached (the fake issuer ignores the abort signal, so a request would be seen)', { retry: 0 }, async () => {
     const b = browser();
     const gate = new Promise<void>(() => undefined);
     b.backend.rpcGate = (body) => (isIdentityRead(body, G) ? gate : undefined);
@@ -472,6 +472,10 @@ describe('everyone else waits for google-match exactly as before', () => {
     expect((await t.request('hana_cancelLogin')).error).toBeUndefined();
     expect((await pending).error).toMatchObject({ code: 'login_cancelled' });
     expect(whyOf(marks)).toEqual([WHY.aborted]);
+    await sleepReal(30);
+    // Not left to `fetch` honouring an aborted signal: the request is not made at all.
+    expect(b.backend.matchCalls).toEqual([]);
+    expect(marks).not.toContain(LATE_MATCH_MARKS.waited);
     expect(b.backend.count('/v1/login')).toBe(0);
   });
 

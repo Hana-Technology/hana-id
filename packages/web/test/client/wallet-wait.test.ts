@@ -6,7 +6,7 @@
 //
 // Never retried: most tests here start calls before a sign-in ends and settle them out of order.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CLAIM_MS } from '../../src/client/approval-window.ts';
+import { ApprovalWindows, CLAIM_MS } from '../../src/client/approval-window.ts';
 import { MAX_WAITING_CALLS, WAITING_WINDOW_POLL_MS } from '../../src/client/client.ts';
 import type { HanaError } from '../../src/client/errors.ts';
 import { EVM, EVM_2, LOGGED_IN, ORIGINS, STELLAR, STELLAR_2, type Setup, type SetupOptions, flush, rpcFetch, setup } from './harness.ts';
@@ -549,12 +549,62 @@ describe('quiet sign-in piece 2: signing while the wallet loads waits for the wa
     });
   });
 
-  it('a request is never claimed for a window that is still waiting', async () => {
-    await loading();
-    s.client.prepareApproval();
-    // Not a signing call: goes straight to the vault, flag or no flag it must not carry one.
-    s.vault.handle('hana_account', () => ({ result: { methods: [] } }));
-    await s.client.account().catch(() => {});
-    expect(s.vault.requests.every((r) => r.raw.popupOpened === undefined)).toBe(true);
+  it('ApprovalWindows: a waiting window is never claimed; after walletReady() it is, once, within the claim time', () => {
+    let t = 0;
+    const opened: { closed: boolean; close(): void; focus(): void }[] = [];
+    const win = {
+      navigator: {},
+      open: () => {
+        const w = { closed: false, close: () => void (w.closed = true), focus: () => {} };
+        opened.push(w);
+        return w;
+      },
+    } as unknown as Window;
+    const windows = new ApprovalWindows(win, ORIGINS.authOrigin, 'hana-vault-x', () => t);
+    windows.prepare(true);
+    expect(opened).toHaveLength(1);
+    expect(windows.waitingWindow()).toBe('open');
+    expect(windows.claim()).toBe(false);
+    t += 60_000;
+    expect(windows.claim()).toBe(false);
+    windows.walletReady();
+    expect(windows.waitingWindow()).toBe('none');
+    t += CLAIM_MS;
+    expect(windows.claim()).toBe(true);
+    expect(windows.claim()).toBe(false);
+    // A hold let go after the claim closes nothing; closeWaiting() no longer applies either.
+    windows.closeWaiting();
+    expect(opened[0]!.closed).toBe(false);
+  });
+
+  it('ApprovalWindows: holds. The window closes when the last hold lets go and nothing claimed it; the closed state is told once', () => {
+    const opened: { closed: boolean; close(): void; focus(): void }[] = [];
+    const win = {
+      navigator: {},
+      open: () => {
+        const w = { closed: false, close: () => void (w.closed = true), focus: () => {} };
+        opened.push(w);
+        return w;
+      },
+    } as unknown as Window;
+    const windows = new ApprovalWindows(win, ORIGINS.authOrigin, 'hana-vault-x', () => 0);
+    windows.prepare(true);
+    const a = windows.hold();
+    const b = windows.hold();
+    a.cancel();
+    a.cancel(); // twice is once
+    expect(opened[0]!.closed).toBe(false);
+    b.cancel();
+    expect(opened[0]!.closed).toBe(true);
+    expect(windows.waitingWindow()).toBe('none');
+
+    windows.prepare(true);
+    windows.waitingAcked();
+    opened[1]!.closed = true;
+    expect(windows.waitingWindow()).toBe('closed_acked');
+    expect(windows.waitingWindow()).toBe('none');
+    windows.prepare(true);
+    opened[2]!.closed = true;
+    expect(windows.waitingWindow()).toBe('closed_unacked');
   });
 });

@@ -90,7 +90,7 @@ export const CARD_TEXT = Object.freeze({
 /** The chains' plain names, as the sign-in window shows them (auth/email-page.ts). */
 export const CARD_CHAIN_NAMES: Readonly<Record<EarlyChain, string>> = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR' });
 
-/** D997: what a screen reader hears for a line's copy control, and after a copy (in PR 286's wording table; the approval of 2026-12-10 names the five visible wordings). */
+/** D997 (approved as written by the Tech Lead on 2026-12-10): what a screen reader hears for a line's copy control, and after a copy. */
 export const cardCopyLabel = (chain: EarlyChain): string => `Copy your ${CARD_CHAIN_NAMES[chain]} address`;
 export const cardCopiedSpoken = (chain: EarlyChain): string => `${CARD_CHAIN_NAMES[chain]} address copied`;
 

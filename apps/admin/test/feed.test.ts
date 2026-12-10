@@ -289,6 +289,21 @@ describe('security_events', () => {
     expect(await env.HOT_DB.prepare('SELECT notified_at FROM security_events WHERE id = ?1').bind(id).first('notified_at')).not.toBeNull();
   });
 
+  it('a passkey address refusal that was not counted goes to the alias only; a counted passkey mismatch goes to the org’s contacts too', async () => {
+    await drain(env);
+    const app = await seedHotApp();
+    const [uncounted, counted] = [`se_${uid()}`, `se_${uid()}`];
+    const insert = "INSERT INTO security_events (id, detected_at, kind, org_id, app_id, scope_id, detail_json) VALUES (?1, ?2, 'passkey_verifier_mismatch', ?3, ?4, ?5, ?6)";
+    await env.HOT_DB.prepare(insert).bind(uncounted, Date.now(), app.org, app.id, app.scope, JSON.stringify({ nearTx: 'tx1', counted: false, reason: 'address_not_in_force', overThreshold: false, threshold: 5, stopped: false })).run();
+    await env.HOT_DB.prepare(insert).bind(counted, Date.now(), app.org, app.id, app.scope, JSON.stringify({ nearTx: 'tx2', overThreshold: false, threshold: 5, stopped: false })).run();
+    const fake = new FakeEmail();
+    await feedSecurityEvents(env, fake, big());
+    expect([...new Set(fake.sent.filter((m) => m.text.includes(uncounted)).map((m) => m.to))]).toEqual([ALIAS]);
+    expect([...new Set(fake.sent.filter((m) => m.text.includes(counted)).map((m) => m.to))].sort()).toEqual([ALIAS, app.contact].sort());
+    expect(fake.sent.filter((m) => m.to === app.contact).some((m) => m.text.includes(uncounted))).toBe(false);
+    for (const id of [uncounted, counted]) expect(await env.HOT_DB.prepare('SELECT notified_at FROM security_events WHERE id = ?1').bind(id).first('notified_at')).not.toBeNull();
+  });
+
   it('emails the alias and the org’s contacts once, then marks each event notified', async () => {
     await drain(env);
     const app = await seedHotApp();

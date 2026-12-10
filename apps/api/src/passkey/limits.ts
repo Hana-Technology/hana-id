@@ -104,6 +104,10 @@ const IP_MISMATCH: Limit[] = [{ name: 'passkey-mismatch:hour', windowMs: HOUR, m
 const APP_MISMATCH: Limit[] = [{ name: 'hour', windowMs: HOUR, max: PASSKEY_MISMATCH.perAppHour - 1 }];
 // The listed refusals alone (the ones that may stop an app), counted apart from the hour's every mismatch.
 const APP_LISTED: Limit[] = [{ name: 'listed:hour', windowMs: HOUR, max: PASSKEY_MISMATCH.perAppHour - 1 }];
+// Uncounted address refusals whose event is left for the admin feed to email: one per app, per reason, per clock
+// hour. Per reason, so that a harmless first row (`address_not_in_force` after an owner removal) does not silence a
+// more telling one (`address_list_disagrees`, `address_read_before_refusal`) for the rest of the hour.
+const uncountedAlertLimit = (reason: AddressRefusalReason): Limit[] => [{ name: `uncounted-alert:${reason}:hour`, windowMs: HOUR, max: 1 }];
 const IP_BLOCK_MARK = 'passkey-mismatch-block';
 /**
  * Passkey relays that are open (sent, not yet answered), per IP address and per app; an address's slot is also kept
@@ -415,12 +419,26 @@ export type AddressRefusalReason = Exclude<AddressVerdict, 'in_force'>;
  * table's kinds are fixed by a migration, and this is the same alarm's uncounted form), and an error log line
  * `passkey_address_refusal`. A burst of them with no owner change behind it is worth a person's look
  * (docs/playbooks.md `passkey-verifier-mismatch`).
+ *
+ * WHO IS TOLD. Every row is in the list of security events. The admin feed emails rows whose `notified_at` is
+ * empty, and for a minute after the owner removes an address every sign-in from it makes one of these, so: the
+ * FIRST uncounted row of an app WITH A GIVEN REASON in a clock hour is left for the feed (one alert per app per
+ * reason per hour, so one reason never hides another), and the rest of that hour with that reason are written
+ * already marked notified (listed, never emailed). The feed sends an uncounted row to the
+ * security alias only, not to the partner's contacts (apps/admin/src/feed.ts): it is about the contract owner's
+ * list, not the partner's app. If the hour's count can't be read the row is left for the feed (seen, not silenced).
  */
 export async function recordPasskeyAddressRefusal(env: Env, app: { id: string; org_id: string | null; scope_id: string }, nearTx: string | undefined, reason: AddressRefusalReason, now: number, requestId?: string): Promise<void> {
   log({ event: 'passkey_address_refusal', requestId, appId: app.id, endpoint: '/v1/login', nearTx, code: reason }, 'error');
+  let alert = true;
   try {
-    await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, org_id, app_id, scope_id, detail_json) VALUES (?1, ?2, 'passkey_verifier_mismatch', ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING")
-      .bind(await eventId('passkey_verifier_mismatch', app.id, nearTx ?? `${requestId ?? ''}:${now}`), now, app.org_id, app.id, app.scope_id, JSON.stringify({ nearTx: nearTx ?? null, counted: false, reason, overThreshold: false, threshold: PASSKEY_MISMATCH.perAppHour, stopped: false }))
+    alert = (await limiter(env, passkeyMismatchLimiterKey(app.id)).hit(uncountedAlertLimit(reason), now)).ok;
+  } catch {
+    log({ event: 'passkey_alarm_failed', requestId, appId: app.id, endpoint: '/v1/login', what: 'address_refusal_alert_count' }, 'error');
+  }
+  try {
+    await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, org_id, app_id, scope_id, detail_json, notified_at) VALUES (?1, ?2, 'passkey_verifier_mismatch', ?3, ?4, ?5, ?6, ?7) ON CONFLICT (id) DO NOTHING")
+      .bind(await eventId('passkey_verifier_mismatch', app.id, nearTx ?? `${requestId ?? ''}:${now}`), now, app.org_id, app.id, app.scope_id, JSON.stringify({ nearTx: nearTx ?? null, counted: false, reason, overThreshold: false, threshold: PASSKEY_MISMATCH.perAppHour, stopped: false }), alert ? null : now)
       .run();
   } catch {
     log({ event: 'passkey_alarm_failed', requestId, appId: app.id, endpoint: '/v1/login', what: 'address_refusal' }, 'error');

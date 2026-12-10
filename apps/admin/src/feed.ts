@@ -312,6 +312,8 @@ export function feedAudit(rawEnv: Env, ops: OpsStore, sender: EmailSender, budge
   );
 }
 
+const isUncountedPasskeyRefusal = (e: SecurityEvent): boolean => e.kind === 'passkey_verifier_mismatch' && (e.detail as { counted?: unknown } | null | undefined)?.counted === false;
+
 /** Security events: the API's `notified_at` is their cursor; marked once the group's sends were all accepted. */
 export async function feedSecurityEvents(rawEnv: Env, sender: EmailSender, budget: Budget): Promise<FeedStepResult> {
   const env = meteredEnv(rawEnv, budget);
@@ -324,7 +326,10 @@ export async function feedSecurityEvents(rawEnv: Env, sender: EmailSender, budge
   const result: FeedStepResult = { read: r.events.length, emailedGroups: 0, failedGroups: 0 };
   // D894 after review: a `label_blocked` event goes to the security alias only; the partner already gets the blocked
   // mail (feedChanges), so they get one message for one block.
-  for (const g of groupByOrg<SecurityEvent>(r.events, (e) => (e.kind === 'label_blocked' ? null : (e.orgId ?? null)))) {
+  // A passkey address refusal that was not counted (`passkey_verifier_mismatch` with `counted: false`, D1003) goes
+  // to the security alias only: it is about the contract owner's address list, not something the partner did or
+  // can act on. (The API leaves one such row per app per hour for this feed; the rest are written already notified.)
+  for (const g of groupByOrg<SecurityEvent>(r.events, (e) => (e.kind === 'label_blocked' || isUncountedPasskeyRefusal(e) ? null : (e.orgId ?? null)))) {
     const outcome = await sendGroup(env, sender, budget, contacts, g.orgId, [], securityDigest(mail(env), g.orgId, g.rows), `feed:security_events:${g.rows.map((e) => e.id).join(',')}`, true, 1);
     if (outcome === 'budget') break;
     if (outcome === 'failed') {

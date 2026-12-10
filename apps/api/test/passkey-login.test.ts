@@ -10,9 +10,9 @@ import { hex } from '../src/bytes.ts';
 import { ipKey, limiter } from '../src/handlers.ts';
 import { clearPanicCache } from '../src/panic-cache.ts';
 import { RateLimiter } from '../src/rate-limiter.ts';
-import { PASSKEY_ORIGIN_MARGIN_MS, PasskeyViewError, forgetPasskeyConfig, parsePasskeyConfig, parsePasskeyRecord, passkeyOrigins } from '../src/passkey/chain.ts';
+import { PASSKEY_ORIGIN_MARGIN_MS, PasskeyViewError, addressVerdictTiming, forgetPasskeyConfig, parsePasskeyConfig, parsePasskeyRecord, passkeyAddressVerdict, passkeyOrigins } from '../src/passkey/chain.ts';
 import { PASSKEY_REFUSAL_TEXTS } from '../src/passkey/verifier-panics.ts';
-import { PASSKEY_AUTO_STOP_MS, PASSKEY_FIRST_TIME, PASSKEY_MISMATCH, PASSKEY_OPEN, PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN_IP_LEASE, PASSKEY_OPEN_LEASE_MS, PASSKEY_RELAY_DEADLINE_MS, PASSKEY_STATE_REFUSALS, PASSKEY_TIME_REFUSALS, PASSKEY_UNCOUNTED_REFUSALS, PASSKEY_VERIFIER_PANICS, isListedPasskeyRefusal, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyFirstLimiterKey, passkeyOpenLimiterKey, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, reservePasskeyRelay, settledPasskeyRelay } from '../src/passkey/limits.ts';
+import { PASSKEY_AUTO_STOP_MS, PASSKEY_FIRST_TIME, PASSKEY_MISMATCH, PASSKEY_OPEN, PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN_IP_LEASE, PASSKEY_OPEN_LEASE_MS, PASSKEY_RELAY_DEADLINE_MS, PASSKEY_STATE_REFUSALS, PASSKEY_TIME_REFUSALS, PASSKEY_UNCOUNTED_REFUSALS, PASSKEY_VERIFIER_PANICS, isListedPasskeyRefusal, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyFirstLimiterKey, passkeyOpenLimiterKey, passkeySeenKey, passkeyStopped, recordPasskeyAddressRefusal, recordPasskeyMismatch, reservePasskeyRelay, settledPasskeyRelay } from '../src/passkey/limits.ts';
 import { env as startupEnv } from 'cloudflare:workers';
 import { PASSKEY_WARM, passkeyKnownAnswer, warmPasskeyVerifier } from '../src/passkey/warm.ts';
 import { SIGNER_PANICS_BEFORE_PASSKEYS } from '../src/passkey/signer-panics.ts';
@@ -27,6 +27,8 @@ import { PASSKEYS_ENV, RP_ID, type PasskeyChain, type TestPasskey, es256Passkey,
 import { usageOf } from './usage-ledger.ts';
 
 beforeEach(() => {
+  // The second look's one retry waits a real second in production; a millisecond here.
+  addressVerdictTiming.retryWaitMs = 1;
   forgetPasskeyConfig();
   clearViewCaches();
   clearPanicCache();
@@ -686,6 +688,39 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     const found = await events(app.id, 'passkey_verifier_mismatch');
     expect(found.map((e) => e.detail)).toEqual(Array.from({ length: n }, () => ({ nearTx: expect.any(String), counted: false, reason: 'address_not_in_force', overThreshold: false, threshold: PASSKEY_MISMATCH.perAppHour, stopped: false })));
     await noStop(app.id);
+    // All seven are in the list; only the hour's first is left for the admin feed to email (one alert per app per
+    // reason per hour), the rest are written already marked notified. A counted mismatch is always left for the feed.
+    const notified = async (appId: string): Promise<boolean[]> =>
+      (await env.DB.prepare("SELECT notified_at FROM security_events WHERE app_id = ?1 AND kind = 'passkey_verifier_mismatch' ORDER BY detected_at, id").bind(appId).all<{ notified_at: number | null }>()).results.map((r) => r.notified_at !== null);
+    // (Here all seven have one reason.)
+    expect((await notified(app.id)).filter((x) => !x)).toHaveLength(1);
+    expect((await notified(app.id)).filter((x) => x)).toHaveLength(n - 1);
+    // Another app's first is its own alert. Each reason has its own: a harmless first row does not silence a more
+    // telling one in the same hour. The next clock hour's first of a reason is one again. (All on the test's
+    // clock, which starts at the top of a minute well inside its hour and is moved on by exactly an hour.)
+    const other = await setup([known]);
+    const target = { id: other.app.id, org_id: null, scope_id: other.app.scope };
+    const hourOf = (t: number): number => Math.floor(t / 3_600_000);
+    const startedIn = hourOf(Date.now());
+    const rows: [string, Parameters<typeof recordPasskeyAddressRefusal>[3]][] = [
+      ['a', 'address_not_in_force'],
+      ['b', 'address_not_in_force'],
+      ['c', 'address_list_disagrees'],
+      ['d', 'address_read_before_refusal'],
+      ['e', 'address_list_disagrees'],
+      ['f', 'address_not_in_force'],
+    ];
+    for (const [tx, reason] of rows) await recordPasskeyAddressRefusal(env, target, `tx_other_${tx}`, reason, Date.now(), `req_${tx}`);
+    expect(hourOf(Date.now())).toBe(startedIn);
+    expect(await notified(other.app.id)).toEqual([false, true, false, false, true, true]);
+    const clock = (Date.now as unknown as { getMockImplementation(): () => number }).getMockImplementation();
+    vi.spyOn(Date, 'now').mockImplementation(() => clock() + 3_600_000);
+    expect(hourOf(Date.now())).toBe(startedIn + 1);
+    await recordPasskeyAddressRefusal(env, target, 'tx_other_g', 'address_not_in_force', Date.now(), 'req_g');
+    await recordPasskeyAddressRefusal(env, target, 'tx_other_h', 'address_not_in_force', Date.now(), 'req_h');
+    await recordPasskeyAddressRefusal(env, target, 'tx_other_i', 'address_list_disagrees', Date.now(), 'req_i');
+    vi.spyOn(Date, 'now').mockImplementation(clock);
+    expect(await notified(other.app.id)).toEqual([false, true, false, false, true, true, false, true, false]);
     // The same address, more than three times over: not blocked.
     near.passkeyOrigins = inForce;
     near.refuseWith = null;
@@ -763,9 +798,10 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
       // The same list in force but a different waiting list: still not one answer.
       { reason: 'address_list_disagrees', arrange: () => { let n = 0; near.views.get_passkey_config = () => ({ origins: [[rp_id, origin]], pending_origins: n++ === 0 ? [] : [{ rp_id, origin: `${origin}:8443`, effective_at_ms: 1 }] }); } },
       // Both show the pair in force, but one answered from a block before the one the refusal ran in (a node
-      // that is behind, or a read that raced the owner's removal): it may not show the removal yet.
-      { reason: 'address_read_before_refusal', arrange: () => { near.blockTimes.set(refusedBlock, Date.now() + 5_000).set(older, Date.now() + 4_999); near.passkeyConfigBlockHashes.push(near.blockHash, older); near.blockTimes.set(near.blockHash, Date.now() + 5_000); } },
-      { reason: 'address_read_before_refusal', arrange: () => { near.blockTimes.set(refusedBlock, Date.now() + 5_000).set(older, Date.now() + 4_999).set(near.blockHash, Date.now() + 6_000); near.passkeyConfigBlockHashes.push(older, near.blockHash); } },
+      // that is behind, or a read that raced the owner's removal): it may not show the removal yet. Still so on
+      // the one retry.
+      { reason: 'address_read_before_refusal', arrange: () => { near.blockTimes.set(refusedBlock, Date.now() + 5_000).set(older, Date.now() + 4_999); near.passkeyConfigBlockHashes.push(near.blockHash, older, near.blockHash, older); near.blockTimes.set(near.blockHash, Date.now() + 5_000); } },
+      { reason: 'address_read_before_refusal', arrange: () => { near.blockTimes.set(refusedBlock, Date.now() + 5_000).set(older, Date.now() + 4_999).set(near.blockHash, Date.now() + 6_000); near.passkeyConfigBlockHashes.push(older, near.blockHash, older, near.blockHash); } },
       // The outcome does not say which block the refusal ran in.
       { reason: 'address_refusal_block_unknown', arrange: () => (near.receiptBlockHash = null) },
     ];
@@ -851,6 +887,90 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     expect(await reasons(app.id)).toEqual([undefined, undefined, 'address_newly_in_force']);
     near.onSendTx = undefined;
     near.views.get_passkey_config = view;
+  });
+
+  it('a provider that answered from a block before the refusal’s is asked once more after about a second: caught up, the pair in force on both is a counted mismatch; still behind, the doubt stands; never a third read', async () => {
+    await startOfMinuteClock();
+    const known = es256Passkey();
+    const { app, near } = await setup([known]);
+    const [rp_id, origin] = near.passkeyOrigins[0]!;
+    const older = 'ho1derB1ock11111111111111111111111111111111';
+    const arrange = (): void => {
+      near.blockTimes.clear();
+      near.blockTimes.set(near.receiptBlockHash!, Date.now() + 5_000).set(older, Date.now() + 4_999).set(near.blockHash, Date.now() + 5_000);
+      near.passkeyConfigBlockHashes.length = 0;
+      near.viewCalls.length = 0;
+    };
+    const lists = (): number => near.viewCalls.filter((v) => v.method === 'get_passkey_config').length;
+    // Through the sign-in: the fallback provider is a block behind on the first read and has caught up on the second.
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(200);
+    arrange();
+    near.passkeyConfigBlockHashes.push(near.blockHash, older);
+    near.refuseWith = PASSKEY_STATE_REFUSALS[0]!;
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(422);
+    expect(lists()).toBe(4);
+    expect(await reasons(app.id)).toEqual([undefined]);
+    // Caught up, and the list it now shows no longer holds the pair (the owner's removal landed): not in force.
+    near.refuseWith = null;
+    forgetPasskeyConfig();
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(200);
+    arrange();
+    near.passkeyConfigBlockHashes.push(older, older);
+    const view = near.views.get_passkey_config!;
+    let reads = 0;
+    near.views.get_passkey_config = (args) => (reads++ < 2 ? view(args) : { origins: [], pending_origins: [] });
+    near.refuseWith = PASSKEY_STATE_REFUSALS[1]!;
+    expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(422);
+    expect(await reasons(app.id)).toEqual([undefined, 'address_not_in_force']);
+    near.views.get_passkey_config = view;
+    near.refuseWith = null;
+
+    // The function itself, with the wait in hand: it waits once, for the configured time (a second), and only for
+    // this doubt. The wait moves the test clock on; the second read is taken after it.
+    addressVerdictTiming.retryWaitMs = 1_000;
+    const pair = { rpId: rp_id, origin };
+    const E = { ...env, ...TWO } as unknown as typeof env;
+    const waits: number[] = [];
+    const waited = (onWait: () => void) => async (ms: number): Promise<void> => {
+      waits.push(ms);
+      expect(lists()).toBe(2);
+      onWait();
+    };
+    arrange();
+    near.passkeyConfigBlockHashes.push(older, near.blockHash);
+    expect(await passkeyAddressVerdict(E, pair, near.receiptBlockHash, true, waited(() => undefined))).toBe('in_force');
+    expect([waits, lists()]).toEqual([[1_000], 4]);
+    // Still behind after the wait: the doubt, and no third read.
+    arrange();
+    near.passkeyConfigBlockHashes.push(near.blockHash, older, near.blockHash, older, near.blockHash, near.blockHash);
+    expect(await passkeyAddressVerdict(E, pair, near.receiptBlockHash, true, waited(() => undefined))).toBe('address_read_before_refusal');
+    expect([waits, lists()]).toEqual([[1_000, 1_000], 4]);
+    // The retry's read failing, or the providers differing on it, is that doubt, not a count.
+    arrange();
+    near.passkeyConfigBlockHashes.push(older, older);
+    expect(await passkeyAddressVerdict(E, pair, near.receiptBlockHash, true, waited(() => (near.views.get_passkey_config = () => { throw new Error('rpc down'); })))).toBe('address_list_unreadable');
+    near.views.get_passkey_config = view;
+    arrange();
+    near.passkeyConfigBlockHashes.push(older, older);
+    let n = 0;
+    expect(await passkeyAddressVerdict(E, pair, near.receiptBlockHash, true, waited(() => (near.views.get_passkey_config = () => ({ origins: n++ === 0 ? [[rp_id, origin]] : [], pending_origins: [] }))))).toBe('address_list_disagrees');
+    near.views.get_passkey_config = view;
+    // No wait for any other answer: both at or after the block, or a doubt of another kind.
+    waits.length = 0;
+    arrange();
+    expect(await passkeyAddressVerdict(E, pair, near.receiptBlockHash, true, waited(() => undefined))).toBe('in_force');
+    expect(await passkeyAddressVerdict(E, pair, null, true, waited(() => undefined))).toBe('address_refusal_block_unknown');
+    expect(await passkeyAddressVerdict(E, pair, near.receiptBlockHash, false, waited(() => undefined))).toBe('address_newly_in_force');
+    expect(await passkeyAddressVerdict({ ...env, ...PASSKEYS_ENV, NEAR_RPC_FALLBACKS: undefined } as unknown as typeof env, pair, near.receiptBlockHash, true, waited(() => undefined))).toBe('address_list_one_provider');
+    expect(waits).toEqual([]);
+    // The whole look ends by its deadline, as a doubt: a wait that never ends does not hold the slot for ever.
+    addressVerdictTiming.deadlineMs = 20;
+    arrange();
+    near.passkeyConfigBlockHashes.push(older, older);
+    expect(await passkeyAddressVerdict(E, pair, near.receiptBlockHash, true, () => new Promise<void>(() => undefined))).toBe('address_list_unreadable');
+    addressVerdictTiming.deadlineMs = 20_000;
+    near.blockTimes.clear();
+    near.passkeyConfigBlockHashes.length = 0;
   });
 
   it('a read at exactly the refusal’s block counts as at or after it: the pair in force there on both providers is a mismatch', async () => {
@@ -1139,6 +1259,37 @@ describe('an open-relay slot is a lease, settled on every path (the review of PR
     expect(await open(app.id, ip)).toEqual({ ip: 1, app: 1 });
     await other.settle(false);
     expect(await open(app.id, ip)).toEqual({ ip: 0, app: 0 });
+  });
+
+  it('a settle that lands after the slot’s lease ended: "no verdict" changes nothing; a mismatch still takes the address’s slot for the hour from then; in between the address had its slot back', async () => {
+    await startOfMinuteClock();
+    const clock = (Date.now as unknown as { getMockImplementation(): () => number }).getMockImplementation();
+    for (const mismatch of [false, true]) {
+      // (Its own app each time: the test's clock goes back between the two, which a limiter object's clock does not.)
+      const { app } = await setup();
+      const ip = newIp();
+      const slots = [];
+      for (let i = 0; i < PASSKEY_OPEN.perIp; i++) slots.push(await take(app.id, ip));
+      expect(await open(app.id, ip)).toEqual({ ip: PASSKEY_OPEN.perIp, app: PASSKEY_OPEN.perIp });
+      expect((await reservePasskeyRelay(env, requestFrom(ip), { id: app.id }, 'req_full')).ok).toBe(false);
+      // Nobody settles in time (the Worker stalled): the leases end by themselves.
+      vi.spyOn(Date, 'now').mockImplementation(() => clock() + (PASSKEY_OPEN_LEASE_MS + 1_000));
+      expect(await open(app.id, ip)).toEqual({ ip: 0, app: 0 });
+      // In the gap the address can take a slot again (and gives it back).
+      const gap = await take(app.id, ip);
+      await gap.settle(false);
+      // The late settles land now.
+      for (const slot of slots) await slot.settle(mismatch);
+      // The app's slot is never kept. A late "no verdict" leaves nothing; a late mismatch holds the address's slot
+      // for PASSKEY_IP_BLOCK_MS from the moment it lands, as an on-time one does.
+      expect(await open(app.id, ip)).toEqual({ ip: mismatch ? PASSKEY_OPEN.perIp : 0, app: 0 });
+      expect((await reservePasskeyRelay(env, requestFrom(ip), { id: app.id }, 'req_after')).ok).toBe(!mismatch);
+      if (mismatch) {
+        expect(await ipLimiter(ip).leases(PASSKEY_OPEN_IP_LEASE, Date.now() + 3_600_000 - 1_000)).toBe(PASSKEY_OPEN.perIp);
+        expect(await ipLimiter(ip).leases(PASSKEY_OPEN_IP_LEASE, Date.now() + 3_600_000 + 1_000)).toBe(0);
+      }
+      vi.spyOn(Date, 'now').mockImplementation(clock);
+    }
   });
 
   it('the caller hangs up mid-relay: nobody awaits the answer, and the chain handed to waitUntil still settles the slot when the relay answers; a mismatch is still recorded and still keeps the address’s slot', async () => {

@@ -18,6 +18,7 @@ the contract accepts a passkey proof where a session is opened, records the pass
 moves to layout v6 with the 7-day cap. **Not built, and waiting for the Tech Lead:** links with a passkey party, the
 sign-up backup and removing a passkey ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)).)*
 Last verified against code:
+2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the removal design after its security review: six changes to the text, three more decisions, D1005);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the removal design's ten questions decided, all as recommended, D1005);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: D1005: the removal's state stays out of v6; the design of the removal piece added, with its bytes and worked vectors, under "Removing a lost or copied passkey"; the auto-approve consent cap and the staff stop's reason decided);
 2026-12-09 (branch `feat/passkey-contract-p3`, after the re-check of PR 292, not merged, not deployed: an address refusal is settled by a second look at the contract's list; `set_passkey_origins` takes `expected`);
@@ -1548,8 +1549,11 @@ What it does and doesn't do:
 ### Removing a passkey: the design of its own piece (2026-12-10, D1005)
 
 **Status: design only, its ten questions decided by the Tech Lead on 2026-12-10 (all as recommended; the table at
-the end). A security review of the design is running and may still change details. Nothing here is built, and
-nothing here is in contract layout v6.** The Tech Lead decided on
+the end). The design's security review is done (2026-12-10): it recomputed the bytes and the vectors (all match),
+agreed with the ten, and asked for six changes to this text, all made below and marked "review, point N"; the Tech
+Lead decided three further points the same day (the second table at the end). Three things still wait for the Tech
+Lead: two wordings and one accepted limit (the end of section 10). Nothing here is built, and nothing here is in
+contract layout v6, except the staff command of section 7.** The Tech Lead decided on
 2026-12-10 that the removal's state stays out of v6 and that removal is built soon, as a piece of its own with its
 own review (D1005). The section above says what a removal is and why; it stands. This section makes it exact enough
 to build: the bytes first, then the contract, then everything around it. Where the two differ, this one is the
@@ -1632,7 +1636,10 @@ df8012fd9a4bf2fc62c5f1d41b501cbf00e453045c4eb1ca7d80272d379b25c6  actor_ik (the 
 The vector file also holds, as the proof vectors do, the cases that must fail: each action's nonce presented for
 the other action; the backup's nonce presented by the root and the reverse; a nonce for epoch 2 or 4; another
 scope; another signer; a salt of 15 and of 65 bytes; `Retire-root`, `retire_root` and `retire-root ` as the action;
-a registering proof carrying a right nonce; a proof whose `aud` is `hana-home` (question 6).
+a registering proof carrying a right nonce; a proof whose `aud` is `hana-home`, **for each of the two actions**
+(review, point 6: neither method ever resolves a scope through the exit list, so no `hana-home` proof passes either;
+a cancel made in Passport Home carries `aud` `passkey:<scope_id>` and is vector 3 itself, byte for byte: section 6
+says why).
 
 #### 2. The contract
 
@@ -1654,14 +1661,15 @@ account, session, record or path, and is refused on a state that is not the layo
 
 | Name | Shape | Holds |
 |---|---|---|
-| `retired` | `LookupMap<IdentityKey, Retirement>`, keyed by `root_ik` | `Retirement { requested_by: IdentityKey, requested_at_ms: u64, effective_at_ms: u64, in_force: bool }`. One per root at most. Deleted by a cancel or a voiding; once `in_force` it is never deleted |
-| `wallet_sessions_from` | `LookupMap<IdentityKey, u64>`, keyed by `root_ik` | The block time at which a removal took force. Sessions on that wallet's path opened before it are refused (below). Written once per removal |
-| `retire_delay_ms` | `u64` in the configuration, with a waiting value | 7 days in production (D966). Owner-set under the governance delay, never below `change_delay_ms` and never above 30 days (`Retire delay must be between the link wait and 30 days`). A change applies to removals asked after it is in force; a waiting removal keeps the time it was given |
+| `retired` | `LookupMap<IdentityKey, Retirement>`, keyed by `root_ik` | `Retirement { requested_by: IdentityKey, requested_at_ms: u64, effective_at_ms: u64, in_force_at_ms: u64 }`. One per root at most. `in_force_at_ms` is 0 until a successful call records the moment the removal took force ("In force", below); it is a fixed-size field, so recording it adds no bytes. Deleted by a cancel or a voiding; once `in_force_at_ms` is set it is never deleted |
+| `wallet_sessions_from` | `LookupMap<IdentityKey, u64>`, keyed by `root_ik` | **Only for question 4** (review, point 3): the block time of the latest `unlink_identity` of an active member of that account, written by that call itself. Sessions on that wallet's path opened before it are refused. A removal does not use this map: its cutoff is read from its `Retirement` |
+| `retire_delay_ms` | `u64` in the configuration, with a waiting value | 7 days in production (D966). Owner-set under the governance delay, never below `change_delay_ms` and never above 30 days (`Retire delay must be between the link wait and 30 days`). **The rule is kept from both sides** (review, point 6): the setter of `change_delay_ms` refuses a value above `retire_delay_ms` (`The link wait can't be longer than the removal wait`), each compared with the other's value in force and its waiting value, so the owner raises the removal wait first. On sandbox-dev it is 10 minutes, which is that env's link wait and so not below it. A change applies to removals asked after it is in force; a waiting removal keeps the time it was given |
 
 No stored `Account`, `Member`, `Session` or passkey record changes shape.
 
 **New methods.** Both payable as the link methods are (the caller pays for bytes added, a sponsor pays nothing),
-both refused while paused, both taking the same arguments as `cancel_link` less the member:
+both refused while paused (the pause rule is below), both taking the same arguments as `cancel_link` less the
+member:
 
 - `retire_root(scope_id, jwt, epoch, salt)`. In order: the salt's length; the proof (`jwt` is a token, or an
   ordinary passkey proof, through a third verifier entry that only these two methods call, so no other method comes
@@ -1675,28 +1683,61 @@ both refused while paused, both taking the same arguments as `cancel_link` less 
   - no removal is waiting or in force for this root (`A removal is already waiting`, `This sign-in was removed from
     its wallet`);
   - **at least one active backup exists** (`A wallet must keep one sign-in`).
-  Then it stores the `Retirement` with `effective_at_ms = now + retire_delay_ms`, bumps the epoch, and emits
-  `root_retiring { scope_id, root, by, effective_at_ms }`.
+  Then it stores the `Retirement` with `effective_at_ms = now + retire_delay_ms` and `in_force_at_ms = 0`, bumps
+  the epoch, and emits `root_retiring { scope_id, root, by, effective_at_ms }`.
 - `cancel_retire_root(scope_id, jwt, epoch, salt)`. The same checks with the action `cancel-retire-root`; the actor
   is the root or any active member; a removal must be waiting (`No removal is waiting`; one in force can't be
   cancelled: `This sign-in was removed from its wallet`). It deletes the `Retirement`, bumps the epoch and emits
   `root_retire_cancelled { scope_id, root, by }`.
 
-**Settling.** A waiting removal whose time has come is settled at the start of every call that touches the account
-(the session methods, the link methods, these two), before anything else is judged, as waiting links are:
+**In force: a function of time, not of who calls (review, points 2, 3 and 4).** The first text had a "settling"
+step that bumped the epoch at the start of the next call. The review showed the fault: a refused call undoes
+everything it did, the settling included, so a page could read epoch E, send a call that settles to E + 1, be
+refused `Wrong epoch`, have the refusal undo the settling, and repeat for ever. So there is no such step:
 
-- an active backup exists at that moment: `in_force = true`, `wallet_sessions_from[root] = now`, the epoch bumped,
-  `root_retired { scope_id, root }`;
-- none exists: the `Retirement` is deleted, the epoch bumped, `root_retire_cancelled { scope_id, root, by: null }`.
-  (It can only get here if the voiding below was somehow missed; the rule is kept so that the invariant does not
-  rest on one code path.)
-
-A removal that has come due but that no call has settled yet **counts as in force** wherever it is read (views, the
-passkey's own sign-in), the way a waiting member past its time counts as active, so nothing depends on who calls
-first.
+- **A removal is in force at `now` when** `in_force_at_ms != 0`, **or** `now >= max(effective_at_ms,
+  changes_unlock_floor_ms)` and the account has an active backup. That is the same form as a waiting member's
+  (`member_active`: `active || (now >= effective_at_ms && now >= changes_unlock_floor_ms)`, `links.rs`), and every
+  reader uses the one function: the session methods, the link methods, these two, the views.
+- **Taking force bumps nothing.** The epoch moves on a request, a cancel and a voiding, never on the passage of
+  time. Nothing needs it to: once a removal is in force a `retire-root` proof is refused `This sign-in was removed
+  from its wallet` and a `cancel-retire-root` proof is refused the same way, whatever their epoch; and before it,
+  a request's own bump has already killed every proof made before the request.
+- **Recording it is a courtesy write, and only in a call that succeeds.** A call that touches the account and
+  finds the removal in force with `in_force_at_ms == 0` writes `in_force_at_ms = max(effective_at_ms,
+  changes_unlock_floor_ms)` (the moment it took force, **not** this call's `now`) and emits `root_retired { scope_id,
+  root, in_force_at_ms }`, as `settle` marks a member `active` today. If the call is then refused the write is
+  undone and nothing is lost: the next reader computes the same answer. No refusal ever depends on that write, so
+  **the views say the same before and after it, and the same after a refused call** (tested).
+- **The pause (decided by the Tech Lead 2026-12-10: the floor rule only).** Both methods are refused while the
+  contract is paused, so a holder can't cancel during a pause. The 7 days keep running through it: paused time
+  counts. What protects the holder is the floor the links already use: an unpause sets `changes_unlock_floor_ms` to
+  at least `now + change_delay_ms`, and a removal not yet recorded as in force can't be in force before that
+  floor. So after any pause there is at least one full link wait in which a cancel works again, and no more than
+  that is promised. Two consequences, both the same as for a waiting member today and both tested: a removal that
+  came due during a pause takes force at the floor, not at its own time; and a removal that came due, was never
+  recorded (no successful call touched the account), and then met a pause and an unpause, waits again until the
+  new floor, during which the passkey works again and a cancel is possible. A removal already recorded
+  (`in_force_at_ms != 0`) is never undone by a later floor.
+- **No active backup when the time comes:** the removal is not in force (the rule above needs one), and the next
+  successful call that touches the account deletes the `Retirement` and emits `root_retire_cancelled { scope_id,
+  root, by: null }`, with no epoch bump. It can only get here if the voiding below was somehow missed; the rule is
+  kept so that the invariant does not rest on one code path.
 
 **Voiding.** `unlink_identity` and `cancel_link` gain one step: after removing the member, if a removal is waiting
 and the account now has no active backup, the removal is deleted in the same call (`root_retire_cancelled`).
+
+**What a removal does not do (review, point 1; this is a promise the first text got wrong).** A removal stops the
+passkey from **opening new sessions and getting new derivations** in this scope. **It does not take the wallet's key
+back, and nothing can.** The key of a path never changes: the path holds the root's `(provider, sub)` for good, and
+the MPC derives the same key for the same path every time. Whoever opened the wallet with the passkey, even once,
+was sent that private key and may have kept it. To them the removal changes nothing: they can sign with the key
+they hold, outside Journear, for ever. So "the copy stops working" is true of a copied passkey that has **not yet
+been used** to open the wallet, and of nothing else, and the user can't know which case they are in. **A user who
+thinks their passkey was copied or stolen must move their money to a new wallet; removing the passkey does not make
+this wallet safe.** The Tech Lead decided on 2026-12-10 that the flow says so plainly (section 6 has the wording
+options). The same holds for a member that is unlinked (question 4): unlinking stops its new sign-ins and, with
+question 4, its open sessions; it does not take back a key it was already sent.
 
 **Once in force:**
 
@@ -1707,24 +1748,48 @@ and the account now has no active backup, the removal is deleted in the same cal
 - it is refused as an actor of every link method, for the same reason;
 - `assert_room` stops counting the root's kind, so a new passkey can join as a member (`link_identity`, its usual
   wait);
+- **the removed root itself can never come back**, as a root or as a member (review, point 6): its identity key
+  stays in `opened`, so `link_identity` refuses it as a new member (`Sign-in method already has a wallet`), and no
+  method deletes a `Retirement` that is in force. Pinned by a test at the build;
 - the root's powers pass to the **oldest active member** (the lowest `effective_at_ms`; the lower identity key
   breaks a tie), computed when needed and stored nowhere;
 - the last active sign-in can't be removed and can't remove itself (`A wallet must keep one sign-in`);
-- **sessions opened before it took force stop working at once** (next).
+- **sessions opened before it took force are refused from then on** (next). That stops further derivations through
+  those sessions; it does not take back a key a session already fetched (above).
 
 **A removed passkey's open sessions (the point carried from the review of PR 292).** Under v6 a session opened by a
 direct call to the contract can last 7 days (D999), so "its sessions end within 24 hours" is no longer true of a
-copied passkey: a thief who opened a 7-day session just before the removal took force would keep the wallet for a
-week after it. A session stores its path and when it was opened, not who opened it, so the contract can't tell the
-passkey's sessions from the backup's. The design: **when a removal takes force, every session on that wallet's path
-opened before that moment is refused**, at `derive_key` and wherever else a session is used
-(`This session was opened before a sign-in was removed, sign in again`). The backup signs in once more and goes on.
-How it is checked: the session methods already know the root when a session is opened; a use reads
-`wallet_sessions_from` under the root's key, which the build takes from the session's stored path (the path is
-`{scope_id}#{provider}#{sub}#{key_index}`, and `provider` and `sub` are the root's). The cost is one storage read
-per use of a session whose path is a passkey's (a token wallet's sessions are not read for it); it is measured in
-the sandbox with a budget, as every figure of pieces 2 and 3 was. The same gap exists today for an unlinked
-member's sessions; closing that is not in this piece (below).
+copied passkey: a thief who opened a 7-day session just before the removal took force would keep asking for
+derivations through it for a week after. A session stores its path and when it was opened, not who opened it, so
+the contract can't tell the passkey's sessions from the backup's. The design: **when a removal is in force, every
+session on that wallet's path opened before the moment it took force is refused**, at `derive_key` and wherever
+else a session is used (`This session was opened before a sign-in was removed, sign in again`). The backup signs in
+once more and goes on.
+
+How it is checked (review, point 3):
+
+- **The cutoff is the removal's own time, read from its `Retirement`**: `in_force_at_ms` when recorded, else
+  `max(effective_at_ms, changes_unlock_floor_ms)` when the removal is in force by the rule above. It is never the
+  `now` of whichever call happened to notice. A session is refused when the removal is in force and the session's
+  `created_at_ms` is below the cutoff. **The refusal reads and writes nothing else**, so it does not depend on a
+  write that the refusal itself would undo.
+- **The root's key comes from the session's stored path.** The path is `{scope_id}#{provider}#{sub}#{key_index}`;
+  split on `#` it has exactly four parts, and `ik(scope_id, provider, sub)` of the first three is the root's key,
+  as `note_opened` (`links.rs`) already computes it. The split is exact because none of the parts can hold a `#`:
+  a scope id is made by the contract (`s` and a base-36 number, `insert_scope`) or is the one chosen id `global`,
+  a provider is lowercase letters, digits, `_` and `-` (`valid_provider`), and a `sub` with a `#` is refused
+  (`valid_sub`). A stored path that does not split into four parts is refused (`Corrupt session path`), never
+  skipped. Nothing new is stored on a session.
+- The cost is one storage read (`retired` under the root's key) per use of a session whose path's provider is
+  `passkey`; a token wallet's sessions are not read for it. With question 4 there is a second read
+  (`wallet_sessions_from`) for every session of an account that has ever had a member unlinked. Both are measured
+  in the sandbox with a budget, as every figure of pieces 2 and 3 was.
+
+**The same hole for an unlinked member (question 4, decided: in this piece, as its own commit).** `unlink_identity`
+of an active member writes `wallet_sessions_from[root] = now` in the same call (the call succeeds, so the write
+stands; the caller pays for the entry the first time, as for any byte it adds). Every session on that path with
+`created_at_ms` below it is refused with the same text. Unlinking a member that was still waiting writes nothing:
+it never had a session on this path.
 
 **The invariant, tested by random sequences** (as the section above promises): after any sequence of the link
 methods, these two, sign-ins and the passage of time, every account that has ever been opened has at least one
@@ -1738,9 +1803,9 @@ keys only and never a `sub`; the events version goes up by a minor.
 build). Its caller pays for it as for a link (`charge_storage`); the API's relayer is a sponsor and pays nothing. A
 cancel or a voiding frees those bytes and **nobody is refunded**: the contract has never refunded freed storage (a
 removed member's bytes stay with the contract today), a refund would need the payer stored, and the amount is about
-a thousandth of a NEAR. Taking force adds the `wallet_sessions_from` entry (about 50 bytes) inside whichever call
-settles it; that call's caller may be anyone, so those bytes are **reserved and charged at `retire_root`** (the
-`reserved_bytes` argument `charge_storage` already has, as a change's execution is paid for when it is proposed).
+a thousandth of a NEAR. Taking force adds no bytes (`in_force_at_ms` is in the `Retirement` from the start), so
+nothing is reserved and whoever's call records it pays nothing for it. The `wallet_sessions_from` entry of question
+4 (about 50 bytes, once per account) is paid by the caller of the `unlink_identity` that writes it.
 
 **Gas.** Both methods verify one proof and write one small entry: the cost of a `cancel_link` with the same kind of
 proof, so about 5 TGas for an ES256 passkey and about 21 for RS256 or a token (the sign-in figures of piece 3).
@@ -1770,18 +1835,24 @@ Budgets are set from sandbox measurements in the build.
 
 | They hold | They can | They cannot |
 |---|---|---|
-| **The passkey** (a stolen unlocked device, a copied synced passkey) | Open the wallet and move the money at once (true today, with or without this piece). Cancel a removal the user asked for from the backup, as often as it is asked. Remove the backup (the root's power). Ask for their own passkey's removal, which only locks themselves out | Shorten the wait. Remove the passkey's holder's other wallets in other scopes by this (each is its own account). Survive a removal that takes force: from that moment the passkey and every session opened before it are refused |
-| **The backup, once** (read one email code) | Open the wallet for as long as that session lasts and move the money. Ask for a removal | Make it take force early. Hide it: it is on chain, shown at the passkey's next sign-in and in Home, and mailed to the backup's address |
+| **The passkey** (a stolen unlocked device, a copied synced passkey) | Open the wallet and move the money at once (true today, with or without this piece). Cancel a removal the user asked for from the backup, as often as it is asked. Remove the backup (the root's power). Ask for their own passkey's removal, which only locks themselves out | Shorten the wait. Remove the passkey's holder's other wallets in other scopes by this (each is its own account). Open a new session, or use one opened before, once a removal is in force. **But if they opened the wallet even once, they hold its private key, and no removal takes that back** (section 2, "What a removal does not do") |
+| **The backup, once** (read one email code) | Open the wallet for as long as that session lasts, move the money, and keep the private key for good. Ask for a removal | Make it take force early. Hide it from someone who looks: it is on chain and shown at every other sign-in's next sign-in and in Home. (Who is told without looking is in section 6, and it is less than "everyone") |
 | **The backup, for good** (owns the mailbox now) | All of the above, and ask again after each cancel | Stop the passkey's holder from cancelling, or from removing the backup (the root's power) within the 7 days. If the holder does neither in 7 days, the wallet is theirs: that is the limit the section above states, and why the wait is long |
 | **A session key only** (malware that read one) | Use that session until it ends or is revoked | Ask for or cancel a removal: both need a fresh proof from a sign-in, and a session key is not one |
 
-The remedy for a copied passkey stays "move the money first, then remove it". This piece makes the second half
-possible and makes it final when it lands.
+**The remedy for a copied or stolen passkey is to move the money to a new wallet. Removing the passkey is not the
+remedy** (review, point 1). The removal is for what comes after: a lost device, a passkey no longer wanted, or
+closing the door on a copy that has not been used yet. It does not make a wallet safe again once someone else may
+have opened it, because the key they were sent is the wallet's key for good. The same is true of every row above:
+whoever opened the wallet once has its key.
 
 #### 5. Replay and reordering
 
-- **Each proof works once.** Its nonce commits to the account's epoch, and a request, a cancel, a voiding and a
-  settling each bump it. The same proof sent again is `Wrong epoch`.
+- **Each proof works once.** Its nonce commits to the account's epoch, and a request, a cancel and a voiding each
+  bump it. The same proof sent again is `Wrong epoch`. Taking force bumps nothing (review, point 2), and needs no
+  bump: from that moment both actions are refused for this root whatever the proof's epoch.
+- **A refused call changes nothing a page reads.** The epoch a page reads from the views is the epoch its proof
+  must carry, before and after a removal comes due, and after any refused call.
 - **A proof is for one action, one scope, one deployment, one actor**: the action string, `scope_id`, the signer's
   account and `actor_ik` are in the preimage. A `cancel` or `unlink` proof can't ask for a removal and the reverse.
 - **A proof is fresh.** A token's `exp` and a passkey proof's `expires_at_ms` (at most an hour ahead) are judged
@@ -1791,9 +1862,9 @@ possible and makes it final when it lands.
 - **A proof that failed in public** (say, on `Wrong epoch` after another change) is dead: its epoch is past.
 - **A passkey proof made for a session** can't be used here: a session's nonce has another domain string
   (`session_nonce_preimage`), and these methods never take the session payload.
-- **Two calls in one block** are ordered by the chain; the second meets the first's epoch bump. A removal that
-  comes due in the same block as a cancel is settled first, at the start of the call, and the cancel is then
-  refused as too late. A cancel one block earlier wins. The tests pin both orders.
+- **Two calls in one block** are ordered by the chain; the second meets the first's epoch bump. A cancel in a
+  block whose time is at or past the moment the removal takes force is refused as too late (`This sign-in was
+  removed from its wallet`); a cancel one millisecond earlier wins. The tests pin both.
 
 #### 6. API and SDK
 
@@ -1804,15 +1875,54 @@ All behind the `PASSKEYS` switch, and built only after the contract's part is re
 | `POST /v1/link/retire` (beside today's `/v1/link`, `/v1/link/cancel`, `/v1/link/unlink`) | Relays `retire_root`. Body: the scope's app key as usual, `jwt` (a backup's token or the passkey's ordinary proof), `epoch`, `salt`. The API verifies the proof itself first, as for a sign-in, and takes an open-relay slot for a passkey proof (the existing brake). Limits: the existing per-address and per-app link limits |
 | `POST /v1/link/retire/cancel` | Relays `cancel_retire_root`. The same shape |
 | The account read the vault already makes (`get_account`, `get_identity`) | Gains `retirement`, read from both RPC providers and refused when they differ, as the member's notice is (D962) |
-| The email issuer | The code mail for a token that will ask for a removal says so in its first line; a notice mail goes to the backup's address when `root_retiring` is seen (the existing takeover-notice path, D961) |
-| The vault and the sign-in window | Builds the nonce and the proof; shows a waiting removal before the wallet opens, with **Keep this passkey** and **Remove the sign-in that asked**; after a removal, the refusal's message with its date |
-| Passport Home | A waiting removal for every scope the passkey has a wallet in, with the cancel, beside today's `/v1/home/link/cancel` (question 6) |
-| SDK (`packages/web`, `packages/react`) | Nothing a partner must call. The account object a partner can already read gains `passkeyRemoval: { effectiveAt, requestedByKind } | null`, so an app can show its own notice. The request and the cancel happen in Journear's window, never in the partner's page |
+| The email issuer | **The code mail says what the code is for, and can't say otherwise** (review, point 5): a code for a removal is asked with the existing `link_change` purpose and its declared parts (`commitment.ts`), whose `action` gains `retire-root` and `cancel-retire-root`. The issuer computes the token's nonce itself from those parts and the pinned signer, as it does today, and picks the mail's first line from the same declared action. So a mail that reads as an ordinary sign-in can never carry a code whose token asks for a removal, and a page that declares one action and wants another gets a token the contract refuses. Tested by a mismatch |
+| Notices (new mail; see "Who is told" below) | After the API relays a `retire_root` that succeeded, a notice goes to **every other active sign-in of the wallet** (decided by the Tech Lead 2026-12-10), not to the asker only |
+| The vault and the sign-in window | Builds the nonce and the proof; shows a waiting removal before the wallet opens, with **Keep this passkey** and **Remove the sign-in that asked**; after a removal, the refusal's message with its date. The screen that asks for a removal carries the "move your money" line (below) |
+| Passport Home | A waiting removal for every scope the passkey has a wallet in, with the cancel, beside today's `/v1/home/link/cancel`. New route `POST /v1/home/link/retire/cancel`. **Exactly what it sends** (review, point 6): for each scope, an ordinary passkey proof whose `aud` is `passkey:<scope_id>`, never `hana-home`, with the `cancel-retire-root` nonce for that scope. The contract resolves the scope with `session_scope`, as for every link method, and never with `exit_scope` (which stays private to `open_session`: an exit proof must never pass a link method). So a Home cancel is the same bytes as a cancel from an app's window: **vector 3 is its passing vector**, and a `hana-home` proof fails for both actions. Home has no route that relays `retire_root` |
+| SDK (`packages/web`, `packages/react`) | Nothing a partner must call. The account object a partner can already read gains `passkeyRemoval: { effectiveAt, requestedByKind } | null`, so an app can show its own notice. It is filled from the same two-provider read as the vault's (`null` with an error, never a guess, when the providers differ). The request and the cancel happen in Journear's window, never in the partner's page |
 | `packages/core` | The two action strings, the nonce builder, `passkey-removal-v1.json` |
+
+**"Home may cancel, not ask" is kept by Journear's pages and API, not by the contract.** The contract can't tell
+which page a `passkey:<scope_id>` proof was made on: every listed web address is Journear's own, and the rule is
+that Home's page never builds a `retire-root` nonce and the API has no Home route for one. It is tested at the API
+and in the page; it is not a contract promise, and this text does not call it one.
+
+**Who is told, and who is not (review, point 5; the Tech Lead decided 2026-12-10 that every other active sign-in is
+notified).** Said exactly, because the first text promised more than it could keep:
+
+| Sign-in of the wallet | How it learns of a waiting removal |
+|---|---|
+| An **email** sign-in (not the asker) | A mail to its address, sent by the email issuer when the API has relayed the request. The issuer finds the address from the member's `sub` in its own directory; the API never holds it |
+| A **Google** sign-in (not the asker) | **Only at its next sign-in** (the window shows the waiting removal before the wallet opens) and in Home. Journear holds no mail address for a Google sign-in. Said plainly in `security.md` |
+| The **passkey** itself (when a backup asked) | **Only at its next sign-in**, and in Home. A passkey has no address. A holder who does not sign in for 7 days is not told by Journear; the partner's app can tell them (`passkeyRemoval`), and the long wait is there for this |
+| The **asker** | The mail's own first line (an email asker), and the window |
+
+- **A request sent straight to the contract, not through the API, sends no mail.** Nothing in Journear watches the
+  chain for `root_retiring` today. The waiting removal is still shown at every sign-in and in Home, because those
+  read the chain and not the API's memory. A watcher (a scheduled job that reads the contract's events and sends
+  the same notices) is the fix; whether it is in this piece or a marked follow-up is the one limit left for the
+  Tech Lead (section 10). The first text's "the existing takeover-notice path, D961" was wrong: D961 is the
+  window's "That was me" notice, not a mail, and no such mail path exists.
+- The notice mail names no address of another sign-in and no `sub`; it says a removal was asked for, when it
+  takes force, and how to stop it.
 
 User-facing words (plain, per the wording rule; final texts go to the Tech Lead with the build): "Remove this
 passkey from your wallet", "This takes 7 days. You can stop it any time before then.", "Keep this passkey", "This
 passkey will stop working on 17 December", "This passkey was removed from this wallet on 17 December".
+
+**The "move your money" line (decided 2026-12-10: the flow says it plainly; the exact words go to the Tech Lead
+before merge).** Options, plainest first:
+
+| | On the screen that asks for a removal |
+|---|---|
+| A | "Removing this passkey does not make this wallet safe. If someone else may have it, move your money to a new wallet now." |
+| B | "If someone else may have this passkey, they may still be able to use this wallet after you remove it. Move your money to a new wallet first." |
+| C | "Removing a passkey only stops new sign-ins with it. It can't undo a sign-in that already happened. If the passkey may have been copied or stolen, move your money to a new wallet." |
+
+Recommended: **A**, shown on every removal screen and not behind a "why are you removing it?" question (a user in a
+hurry should not have to pick the right answer to be told). The same line, with "sign-in" for "passkey", goes on the
+screen that removes a backup (question 4): "Removing this sign-in does not make this wallet safe. If someone else
+may have used it, move your money to a new wallet now." The mail and the Home screen repeat it.
 
 #### 7. Staff's part
 
@@ -1846,15 +1956,25 @@ wallet only its user opens. What staff have:
 
   This command change needs nothing from the contract and can be built before the rest of the piece (question 7).
 
+  **Built 2026-12-10** on branch `feat/passkey-staff-reason` (PR 299, head `98601abf`, not merged), with wording A. Two
+  things the build settled that the text above left open: the partner reads the whole sentence as the row's label
+  (console Audit page and the changes digest), while the row's short title, used where no reason is at hand, is
+  "Passkey sign-in paused by Journear" / "Passkey sign-in turned back on by Journear"; and clearing a stop that was
+  **not in force** (an automatic stop already ended, or the stop of a deleted app) writes no row, because nothing
+  was turned back on and the history must not say something was. The reason is refused only when empty or all
+  spaces, or over 200 characters.
+
 #### 8. Not in this piece
 
 - Links with a passkey party and the sign-up backup: the links piece, which this one needs.
 - Removing a Google or email root. A passkey is the one sign-in that can simply be gone ([decision
   7](#the-decisions-and-their-reasons)).
 - A second passkey in one wallet, and replacing a passkey in one step (remove and add in one wait).
-- Closing the same session gap for an **unlinked member** (its sessions on the root's path keep working until they
-  end, up to 7 days for a direct caller under v6). The same `wallet_sessions_from` entry would do it; it changes an
-  existing method's effect and is asked as question 4.
+- (Closing the same session gap for an **unlinked member** was listed here; the Tech Lead decided on 2026-12-10
+  that it is **in** this piece, as its own commit: section 2.)
+- **Taking a key back.** Nothing in this piece, or in any piece, makes a wallet safe again after someone else
+  opened it: the key of a path never changes. Moving the money to a new wallet is the user's act, and this piece
+  only tells them to.
 - Any way for staff, a partner or the owner to remove, cancel or hurry a removal.
 - Deleting a passkey's record, or reusing its storage.
 - Auto-approve consents: they stay at 24 hours (D1005 c).
@@ -1870,6 +1990,18 @@ by a direct caller refused after the removal; gas and storage budgets; the upgra
 `packages/core`: the vectors, and the differential check against the contract. API: the two routes, the limits, the
 notice read from two providers. Scripts: `--reason` required, the `app_changes` row written with the stop and never
 without it.
+
+Added by the review (2026-12-10): the views (`get_account`, `get_identity`, the epoch) say the same one millisecond
+before a removal comes due, after it, after a refused call that met it, and after the call that records it; a page
+that reads the epoch and sends a call that is refused for another reason reads the same epoch again (no loop); a
+session's cutoff is the removal's time and not the noticing call's (a session opened between the due time and the
+first call after it is not refused); a stored path that does not split into four parts is refused; pause: both
+methods refused while paused, a removal that came due during a pause takes force at the floor and can be cancelled
+until then, the unrecorded removal that meets a later floor, the recorded one that does not; the removed root
+refused as a new member; `hana-home` proofs refused for both actions, and vector 3 accepted when sent by Home's
+route; the two delay setters, each refusing to cross the other, in force and waiting values; the issuer refusing a
+declared action that does not match, and the mail's first line for each action; a notice to every other active
+email member and none to the asker alone; the partner field from two providers that differ.
 
 #### 10. The questions, decided
 
@@ -1888,6 +2020,23 @@ therefore the decision. Where the text above says "question N", read "decided, b
 | 8 | **The wording a partner reads for a staff stop**: A, B or C | **A** |
 | 9 | **`retire_delay_ms` on sandbox-dev.** Production is 7 days (D966). Testing a 7-day wait by hand is not practical | **10 minutes on sandbox-dev**, the same as its link wait, set by the owner at the upgrade; the sandbox tests move the clock and test the real 7 days |
 | 10 | **How many removals may wait or be asked per wallet per day?** The contract has no limit beyond "one at a time"; each request and cancel is relayed by the API | **No contract limit; the API's existing per-address and per-app link limits apply**, and a wallet with more than three requests in a day raises a security event for staff to read |
+
+**Decided after the security review (the Tech Lead, 2026-12-10):**
+
+| # | Point | Decided |
+|---|---|---|
+| 11 | A removal does not take the wallet's key back. Does the flow say so? | **Yes.** When a user removes a passkey because it may have been copied or stolen, the flow tells them plainly to move their money to a new wallet; removal does not make the wallet safe. The exact wording goes to the Tech Lead before merge (options in section 6) |
+| 12 | The pause: should paused time not count toward the 7 days? | **The floor rule only**: in force when `now >= max(effective_at_ms, changes_unlock_floor_ms)`. Paused time still counts |
+| 13 | Who is notified of a request? | **Every other active sign-in of the wallet**, not only the asker (with the limits of "Who is told": a Google sign-in and the passkey itself learn at their next sign-in) |
+
+**Still for the Tech Lead:**
+
+1. The wording of the "move your money" line: A, B or C (section 6). Recommended A.
+2. Whether that line is on every removal screen (recommended) or only after the user says the passkey may have
+   been copied.
+3. A request sent straight to the contract sends no mail, because nothing watches the chain. Accept that for this
+   piece with a marked row in `mainnet-readiness.md` (recommended: the mail reaches only email sign-ins in any case,
+   and every sign-in is shown the removal from the chain), or build the watcher in this piece.
 
 ### A second passkey later
 

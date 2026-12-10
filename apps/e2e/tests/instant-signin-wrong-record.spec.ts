@@ -98,7 +98,13 @@ test.describe('never retried (D985)', () => {
         .poll(async () => (await securityEvents(app.appId)).map((e) => `${e.kind}:${String(e.detail.chain)}`).sort(), { timeout: 15_000 })
         .toEqual(expect.arrayContaining(['fingerprint_mismatch:evm', 'fingerprint_record_unverified:stellar']));
       const mismatch = (await securityEvents(app.appId)).find((e) => e.kind === 'fingerprint_mismatch')!;
-      // `shownInWindow` is the sign-in window's alone now (D1009): the card showed no address.
+      // `shownInWindow` is the sign-in window's alone now (D1009): the card showed no address. Here the window
+      // closes itself at the chain step, and whether its early notice landed before that is not fixed in a real
+      // browser, so only the type is checked. Both values are pinned where the order is forced:
+      // packages/web/test/vault/early-display.test.ts, "`shownInWindow` is the window’s alone" (the window stayed
+      // and got the lines: true on every report; it had left before the check answered: false on every report),
+      // and early-signin.test.ts "D1009: `earlyStop` stops a sign-in only for a refusing mismatch" (true with the
+      // window shown and nothing sent to the page).
       expect(mismatch.detail).toMatchObject({ chain: 'evm', sentToPage: true });
       expect(typeof mismatch.detail.shownInWindow).toBe('boolean');
       // The planted addresses: on the page's two events and nowhere else (the failed login(), the page's reads, every

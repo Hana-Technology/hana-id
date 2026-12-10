@@ -33025,7 +33025,8 @@ From `next` @ `2833caf6`; docs only, not merged.
   deletes every `ask|…` entry at a vault start. **The API's side is untouched**: `revoked_shares`, its trigger, its
   91 days, its answers and `mainnet-readiness.md` 7.18. A current vault has no reader for it. **Open, for the Tech
   Lead:** keep the record (a later feature may want "this device was signed out" again; it is personal data kept 91
-  days) or remove it in a later change (a migration, the cron's prune, 7.18 closed). Address impact: none.
+  days) or remove it in a later change (a migration, the cron's prune, 7.18 closed). After PR 318's security review
+  the plan is to retire it in a follow-up, pending the Tech Lead's answer (D1009). Address impact: none.
 
 ### D997. Instant sign-in step 3: the card offers the wallet's whole address for copying before the key, only where this browser's saved copy and the on-chain check agree exactly; an address offered and not confirmed is warned about, and staff are told
 - Date 2026-12-09 · Status: **superseded by D1009 (quiet sign-in piece 3, 2026-12-10; see the last line)**; before that: **asked for by the coordinator, 2026-12-09** (with the Tech Lead's confirmation of the
@@ -34204,8 +34205,14 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
   gone from the card with the other removed states (the old-SDK card is the one line for a first sign-in too); (4)
   the port's timings record was already full (48 names), so `loading` is added only while the record has room,
   which keeps every released SDK reading it; (5) a nudge before the window has left is still not remembered
-  (piece 1's behaviour). **Open, for the Tech Lead:** whether to keep the API's `revoked_shares` record now that no
-  vault reads it (D996's last line); nothing else. **Owed in the release after this one:** remove the copy warning's
+  (piece 1's behaviour). **After PR 318's security review (ready; removing D996's vault side judged sound),
+  2026-12-10:** the API side of D996 (`revoked_shares`: per signed-out device a masked session public key, kept 91
+  days, personal data) now has no reader, so it **is to be retired in a follow-up change** (a migration that drops
+  the table, its trigger and the two `vault_shares` columns, the cron's prune, the `410 share_revoked` answer for a
+  pruned share, `mainnet-readiness.md` 7.18 closed), **pending the Tech Lead's answer**; until then it is written
+  and pruned as before. The e2e wrong-record spec no longer fixes `shownInWindow` (the window's leaving is not
+  ordered against its notice in a browser) and names the unit tests that pin both values. **Open, for the Tech
+  Lead:** confirm retiring the API's `revoked_shares` record (D996's last line); nothing else. **Owed in the release after this one:** remove the copy warning's
   reader and delete any `copy|…` entry left. Address impact: none.
 - Address impact: **none.** Nothing changes a key, a path, the derivation or a contract's code. No migration.
 

@@ -615,8 +615,10 @@ decision was taken:
 2. **D996's vault side goes with the saved copy.** The signed question "was this device signed out?" and the "ask
    again" entry (`ask|…`, an ended session's key pair) existed only to forget saved copies. They are removed and
    the entries deleted. The API's record of revoked shares (`revoked_shares`, migration 0044, 91 days, personal
-   data) is untouched and now has no reader in a current vault. **Open, for the Tech Lead:** keep it or remove it
-   in a later change.
+   data) is untouched and now has no reader in a current vault. After PR 318's security review (2026-12-10): it
+   **is to be retired in a follow-up change** (the table, its trigger and columns, the cron's prune, the answer for
+   a pruned share, `mainnet-readiness.md` 7.18), **pending the Tech Lead's answer**; until then it is written and
+   pruned as before.
 3. **"Creating your wallet…" is gone** with the other removed states (5.4 lists `creating`): an old SDK's card says
    "Loading your wallet…" for a first sign-in too.
 4. **`loading` is added to the timings only while the record has room.** The port's timings record was already
@@ -645,8 +647,12 @@ Tests (all never retried where they check an order or a guard):
   any card, label or port message for either SDK; a mismatch with nothing sent finishes the sign-in and still
   withdraws; with an address sent it stops; `shownInWindow` is the window's alone).
 - `test/vault/quiet-removed.test.ts` (new: `own|` and `ask|` entries of any app deleted at a start; a sign-in, a
-  reload, a session running out and a sign-out write none and ask the API nothing; the owed notice for both SDK
-  paths, its age limit, another app's entry, a sign-in over it).
+  reload, a session running out and a sign-out write none and ask the API nothing; the owed copy warning read and
+  shown after `ready` until tapped, once for SDK 0.6.0 and once for 0.7.0, its age limit, another app's entry, a
+  sign-in over it).
+- `shownInWindow` on the staff report, both values, where the order is forced: `early-display.test.ts`
+  "`shownInWindow` is the window’s alone" (the window stayed: true; it left first: false). The e2e wrong-record
+  spec checks only that it is a boolean and points there.
 - `test/vault/copy-warning.test.ts` (rewritten for the reader that is left).
 - `packages/core/test/early-addresses.test.ts`, `test/timings.test.ts`.
 - End to end, `apps/e2e/tests/quiet-signin-card.spec.ts` (Chromium, never retried): the stack's own SDK and pages

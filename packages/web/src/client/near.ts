@@ -16,6 +16,7 @@
 //
 // Each sign method sends its request synchronously in the call, so a call from a click opens the approval popup in
 // that click (client.ts, D99). Inputs are checked here only for shape; the vault decides.
+import type { ApprovalTicket } from './approval-window.ts';
 import { type NearNetwork, NEP366_SIGNING_PREFIX, type PortMethod, type PortParamsMap, type PortResultMap, base64Decode, base64Encode, isNearNetwork, nearImplicitPublicKey, nearPublicKeyString } from '@hana-id/core';
 import { HanaError, RpcCode, hanaError } from './errors.ts';
 import type { FetchLike } from './rpc.ts';
@@ -24,6 +25,12 @@ export interface NearHost {
   /** The vault's NEAR account (the session's), or null. */
   nearAccountId(): string | null;
   request<M extends PortMethod>(method: M, params?: PortParamsMap[M]): Promise<PortResultMap[M]>;
+  /**
+   * Quiet sign-in (D1009), called synchronously in the caller's click: null unless a sign-in is loading the wallet;
+   * then the approval window opens now and the promise settles when that sign-in does (the call's hold on the window,
+   * to cancel() if it ends without a request; rejected 4100 or 4001 otherwise).
+   */
+  walletWait?(): Promise<ApprovalTicket> | null;
   /** The Hana API of this env (`apiUrl`), for the relay; null when the build doesn't know it. */
   apiUrl: string | null;
   publishableKey: string;
@@ -166,27 +173,33 @@ export class HanaNear {
 
   /** Signs a NEAR transaction after the user approves it in Hana's window. */
   async signTransaction(p: NearSignTransactionParams): Promise<NearSignTransactionResult> {
-    this.#ready();
-    if (typeof p !== 'object' || p === null) throw invalid('signTransaction takes { network, transaction }');
-    return this.#host.request('near_signTransaction', { network: checkNetwork(p.network), transaction: toBase64(p.transaction, 'transaction') });
+    return this.#afterWallet(() => {
+      this.#ready();
+      if (typeof p !== 'object' || p === null) throw invalid('signTransaction takes { network, transaction }');
+      return this.#host.request('near_signTransaction', { network: checkNetwork(p.network), transaction: toBase64(p.transaction, 'transaction') });
+    });
   }
 
   /** Signs a NEP-366 delegate action (a gasless meta transaction) after the user approves it. */
   async signDelegateAction(p: NearSignDelegateActionParams): Promise<NearSignDelegateActionResult> {
-    this.#ready();
-    if (typeof p !== 'object' || p === null) throw invalid('signDelegateAction takes { network, delegateAction }');
-    const network = checkNetwork(p.network);
-    return this.#host.request('near_signDelegateAction', { network, delegateAction: base64Encode(stripDelegatePrefix(toBytes(p.delegateAction, 'delegateAction'))) });
+    return this.#afterWallet(() => {
+      this.#ready();
+      if (typeof p !== 'object' || p === null) throw invalid('signDelegateAction takes { network, delegateAction }');
+      const network = checkNetwork(p.network);
+      return this.#host.request('near_signDelegateAction', { network, delegateAction: base64Encode(stripDelegatePrefix(toBytes(p.delegateAction, 'delegateAction'))) });
+    });
   }
 
   /** NEP-413: signs `message` for `recipient` with `nonce` after the user approves it. */
   async signMessage(p: NearSignMessageParams): Promise<NearSignMessageResult> {
-    this.#ready();
-    if (typeof p !== 'object' || p === null) throw invalid('signMessage takes { message, recipient, nonce, callbackUrl? }');
-    if (typeof p.message !== 'string' || typeof p.recipient !== 'string' || (p.callbackUrl !== undefined && typeof p.callbackUrl !== 'string')) throw invalid('message, recipient and callbackUrl must be strings');
-    const nonce = toBytes(p.nonce, 'nonce');
-    if (nonce.length !== 32) throw invalid('nonce must be 32 bytes');
-    return this.#host.request('near_signMessage', { message: p.message, recipient: p.recipient, nonce: base64Encode(nonce), ...(p.callbackUrl !== undefined ? { callbackUrl: p.callbackUrl } : {}) });
+    return this.#afterWallet(() => {
+      this.#ready();
+      if (typeof p !== 'object' || p === null) throw invalid('signMessage takes { message, recipient, nonce, callbackUrl? }');
+      if (typeof p.message !== 'string' || typeof p.recipient !== 'string' || (p.callbackUrl !== undefined && typeof p.callbackUrl !== 'string')) throw invalid('message, recipient and callbackUrl must be strings');
+      const nonce = toBytes(p.nonce, 'nonce');
+      if (nonce.length !== 32) throw invalid('nonce must be 32 bytes');
+      return this.#host.request('near_signMessage', { message: p.message, recipient: p.recipient, nonce: base64Encode(nonce), ...(p.callbackUrl !== undefined ? { callbackUrl: p.callbackUrl } : {}) });
+    });
   }
 
   /**
@@ -258,6 +271,23 @@ export class HanaNear {
     const b = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
     if (!res.ok) throw relayError(res.status, b, retryAfterHeader(res));
     return b;
+  }
+
+  /**
+   * Quiet sign-in (D1009): runs a signing call now, or, while a sign-in is loading the wallet, once that wallet is
+   * there (the approval window opens in the caller's click either way). The call after the wait is the same call.
+   */
+  #afterWallet<T>(run: () => Promise<T>): Promise<T> {
+    const wait = this.#host.walletWait?.() ?? null;
+    if (wait === null) return run();
+    return wait.then(async (hold) => {
+      try {
+        return await run();
+      } catch (e) {
+        hold.cancel();
+        throw e;
+      }
+    });
   }
 
   /** NEAR requests need a vault that reported a NEAR account: an older vault would drop them unanswered. */

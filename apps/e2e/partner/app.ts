@@ -53,6 +53,8 @@ const hana = createHana({
   stellar: { networkPassphrase: PASSPHRASE },
   // D982: `?unconfirmed=1` asks for a returning wallet's addresses before its key confirms them (SDK 0.6.0).
   ...(q.get('unconfirmed') === '1' ? { unconfirmedAddresses: 'read-only' as const } : {}),
+  // Quiet sign-in piece 4 (D1009): `?announce=0` turns the SDK's screen-reader status off.
+  ...(q.get('announce') === '0' ? { announce: false } : {}),
 });
 /** D982: the early events, as plain data: the attempt, each chain's whole address (read-only use) and its `display`. */
 const early: { name: string; attempt: string; outcome?: string; chains?: Record<string, { address: string; display: string }> }[] = [];
@@ -96,7 +98,7 @@ hana.ready.then(
     readyMs = performance.now() - createdAt;
   },
 );
-for (const name of ['statusChanged', 'accountsChanged', 'sessionExpired', 'disconnect', 'launcher', 'loginProgress', 'autoApproved', 'identityTokenChanged', 'linkChanged'] as const) {
+for (const name of ['statusChanged', 'accountsChanged', 'sessionExpired', 'disconnect', 'launcher', 'loginProgress', 'autoApproved', 'identityTokenChanged', 'linkChanged', 'walletLoadingChanged'] as const) {
   hana.on(name, (...args: unknown[]) => events.push({ name, data: args[0] ?? null }));
 }
 
@@ -191,6 +193,8 @@ const actions: Record<string, (...args: never[]) => Promise<unknown>> = {
   loginWith: (options: Parameters<typeof hana.login>[0]) => hana.login(options),
   logout: () => hana.logout(),
   cancelLogin: async () => hana.cancelLogin(),
+  // Quiet sign-in piece 4 (D1009): the wallet's addresses once there is a wallet; opens nothing.
+  walletReady: () => hana.walletReady(),
   exportKey: (chainName: 'stellar' | 'evm') => hana.exportKey(chainName),
   // The wallet's sign-in methods (batches 7 and 8b).
   account: () => hana.account(),

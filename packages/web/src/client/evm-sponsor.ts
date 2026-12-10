@@ -17,6 +17,7 @@
 import { ErrorCode, type PortMethod, type PortParamsMap, type PortResultMap, isApiRequestId, isEvmAddress } from '@hana-id/core';
 import { HanaError, RpcCode, asHanaError, markSponsored } from './errors.ts';
 import { type SponsorReason, type SponsorshipReason } from './user-messages.ts';
+import type { ApprovalTicket } from './approval-window.ts';
 import type { FetchLike } from './rpc.ts';
 
 export interface EvmSponsorHost {
@@ -25,6 +26,8 @@ export interface EvmSponsorHost {
   /** The chains the vault reported in `sponsoredChains`, or [] (an older vault, a build without sponsorship). */
   sponsoredChains(): readonly number[];
   request<M extends PortMethod>(method: M, params?: PortParamsMap[M]): Promise<PortResultMap[M]>;
+  /** Quiet sign-in (D1009), synchronously in the caller's click: null unless a sign-in is loading the wallet (client.ts #walletWait). */
+  walletWait?(): Promise<ApprovalTicket> | null;
   /** The client's `ready` (it rejects as `hana.ready` does, after the client's own timeouts), for `sponsorship`. */
   ready?(): Promise<unknown>;
   /** The Journear API of this env (`apiUrl`), for `sponsorship`; null when the build doesn't know it. */
@@ -180,10 +183,27 @@ export class HanaEvm {
       const { chainId, calls: raw } = p as unknown as Record<string, unknown>;
       if (typeof chainId !== 'number' || !Number.isSafeInteger(chainId) || chainId <= 0) throw invalid('chainId must be a positive integer');
       const calls = sponsoredCalls(raw);
-      if (this.#host.evmAddress() === null) throw new HanaSponsorError(ErrorCode.unauthorized, 'Not logged in to Journear Passport');
-      if (!this.#host.sponsoredChains().includes(chainId)) throw new HanaSponsorError(ErrorCode.unauthorized, NOT_OFFERED, { reason: 'chain_not_sponsored', chainId });
-      // Synchronously, before any await: the approval window opens in the caller's click.
-      return this.#host.request('evm_sendSponsored', { chainId, calls }).then(
+      const send = () => {
+        if (this.#host.evmAddress() === null) throw new HanaSponsorError(ErrorCode.unauthorized, 'Not logged in to Journear Passport');
+        if (!this.#host.sponsoredChains().includes(chainId)) throw new HanaSponsorError(ErrorCode.unauthorized, NOT_OFFERED, { reason: 'chain_not_sponsored', chainId });
+        // Synchronously, before any await: the approval window opens in the caller's click.
+        return this.#host.request('evm_sendSponsored', { chainId, calls });
+      };
+      // Quiet sign-in (D1009): while a sign-in is loading the wallet the call waits for it (the window opens in this
+      // click all the same) and is then the same call; one that ends without a request lets go of the waiting window.
+      const wait = this.#host.walletWait?.() ?? null;
+      const sent =
+        wait === null
+          ? send()
+          : wait.then((hold) => {
+              try {
+                return send();
+              } catch (e) {
+                hold.cancel();
+                throw e;
+              }
+            });
+      return sent.then(
         (r) => ({ transactionHash: r.transactionHash.toLowerCase() as `0x${string}`, status: r.status }),
         (e: unknown) => {
           throw asSponsorError(e);

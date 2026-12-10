@@ -144,15 +144,6 @@ export async function revokeShares(app: App): Promise<number> {
   return ((await res.json()) as { revoked: number }).revoked;
 }
 
-/**
- * Deletes the app's share rows on the API, as its cron does to a share that is revoked or past its end once it is a
- * day old (D996: an explicitly revoked share leaves its record, so its own key is still told `410 share_revoked`).
- */
-export async function pruneShares(app: App): Promise<number> {
-  const res = await fetch(`${API_URL}/__e2e/apps/${app.pk}/prune`, { method: 'POST' });
-  return ((await res.json()) as { pruned: number }).pruned;
-}
-
 /** The app's share rows on the API; the two times are the stored last use (D971), null for a row from before them. */
 export interface ShareView {
   counter: number;
@@ -238,6 +229,8 @@ export interface PartnerOptions {
   coop?: string;
   /** D982: the page asks for unconfirmed addresses (`createHana({unconfirmedAddresses: 'read-only'})`). */
   unconfirmed?: boolean;
+  /** Quiet sign-in piece 4 (D1009): false turns the SDK's screen-reader status off (`createHana({announce: false})`). */
+  announce?: boolean;
 }
 
 export function partnerUrl(app: App, o: PartnerOptions = {}): string {
@@ -245,6 +238,7 @@ export function partnerUrl(app: App, o: PartnerOptions = {}): string {
   if (o.blockPopups) q.set('blockPopups', o.blockPopups === 'approve' ? 'approve' : '1');
   if (o.coop) q.set('coop', o.coop);
   if (o.unconfirmed) q.set('unconfirmed', '1');
+  if (o.announce === false) q.set('announce', '0');
   if (o.live) q.set('env', LIVE_ENV_NAME);
   return `${o.origin ?? (o.live ? LIVE_PARTNER_ORIGIN : PARTNER_ORIGIN)}/?${q.toString()}`;
 }
@@ -324,21 +318,11 @@ export async function clickLauncher(page: Page, label: string | RegExp): Promise
 
 /**
  * The record keys in the vault frame's IndexedDB (as this top-level site's partition sees them). The root pins
- * beside them (`pin|…`, D263: they outlive a logout on purpose) are listed by vaultPinKeys; instant sign-in's saved
- * copies (`own|…`, D992: they outlive a session that ran out, never a sign-out) by vaultSavedCopyKeys.
+ * beside them (`pin|…`, D263: they outlive a logout on purpose) are listed by vaultPinKeys. The kinds quiet sign-in
+ * removed (`own|…`, `ask|…`; D1009) and the owed copy warnings an older vault left (`copy|…`) are left out.
  */
 export async function vaultRecordKeys(page: Page): Promise<string[]> {
-  return (await vaultStoreKeys(page)).filter((k) => !['pin|', 'near|', 'own|', 'ask|'].some((p) => k.startsWith(p)));
-}
-
-/** The "ask again" entries' keys in the vault frame's IndexedDB (D996): `ask|<record key>`, left by a session that ran out without a final answer. */
-export async function vaultAskKeys(page: Page): Promise<string[]> {
-  return (await vaultStoreKeys(page)).filter((k) => k.startsWith('ask|'));
-}
-
-/** Instant sign-in's saved copies' keys in the vault frame's IndexedDB (D992): `own|<signer>|<app>|<scope>|<identity key>`. */
-export async function vaultSavedCopyKeys(page: Page): Promise<string[]> {
-  return (await vaultStoreKeys(page)).filter((k) => k.startsWith('own|')).sort();
+  return (await vaultStoreKeys(page)).filter((k) => !['pin|', 'near|', 'own|', 'ask|', 'copy|'].some((p) => k.startsWith(p)));
 }
 
 /** The NEAR record marks' keys (D756): `near|<record key>`, beside a record whose session's NEAR account the API recorded. */

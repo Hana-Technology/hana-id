@@ -3,13 +3,13 @@
 // `record_wallet_fingerprints` through the relay stand-in) and the env's switch on (`/__e2e/instant-signin`). The records
 // come from real sign-ins, never the seed: the first sign-in writes them (POST /v1/wallets/record makes the `pending`
 // rows, the vault signs and sends POST /v1/wallets/fingerprints, the Worker relays); a second, different sign-in finds
-// them only `on_chain` (nothing shown, nothing sent to the page) and confirms them; the third shows the shortened lines
-// before the key, and the opted-in page gets the unconfirmed addresses then `confirmed`. An app without the setting gets
-// nothing on its page while Journear's card still shows its lines.
+// them only `on_chain` (nothing sent to the page) and confirms them; in the third the opted-in page gets the unconfirmed
+// addresses before the key, then `confirmed`. An app without the setting gets nothing on its page.
 //
-// D990: the sign-in window closes itself at the chain step; what the window showed (the words, the lines) is in the
-// card, the vault frame's button. POST /v1/login is never held until something of the early check happened: it is
-// delayed by a fixed time, as a real derivation takes (about 5.6 s on sandbox-dev).
+// D990: the sign-in window closes itself at the chain step. D1009 (quiet sign-in piece 3): Journear's card, the vault
+// frame's button, then shows one line of words for this page's SDK (older than the quiet one) and never an address,
+// shortened or whole. POST /v1/login is never held until something of the early check happened: it is delayed by a
+// fixed time, as a real derivation takes (about 5.6 s on sandbox-dev).
 import { type App, LOGIN_ENDPOINT, closeOf, expect, newApp, okValue, openPartner, peek, runAction, test, waitPersisted, walletDirectory } from './fixtures.ts';
 import { CONFIRM_MARGIN_MS, card, cardShots, cardWords, control, delay, earlyEvents, googleStart, newSub, rows, short, stages, statesOf, watchCard } from './instant-signin-steps.ts';
 
@@ -20,7 +20,7 @@ test.describe('never retried (D985)', () => {
   test.describe.configure({ retries: 0 });
   test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium: one browser is enough for the stack’s wiring');
 
-  test('the env’s switch on: “Creating your wallet…” and its records written, a second sign-in confirms them, the third shows the lines before the key; the opted-in page gets them then confirmed; another app’s page nothing', async ({ page, google, context }) => {
+  test('the env’s switch on: a first sign-in writes its records, a second confirms them, in the third the opted-in page gets the addresses before the key, then confirmed; the card shows one line of words and never an address; another app’s page nothing', async ({ page, google, context }) => {
     test.setTimeout(150_000);
     const sub = newSub();
     google.accounts = [{ sub, label: 'IS', email: `e2e-is-${sub.slice(0, 8)}@mail-e2e.example.com`, emailVerified: true }];
@@ -30,13 +30,13 @@ test.describe('never retried (D985)', () => {
       await openPartner(page, app, { unconfirmed: true });
       await watchCard(page);
 
-      // 1. A first sign-in: the window closes before the key; "Creating your wallet…" in the card; nothing to the page.
+      // 1. A first sign-in: the window closes before the key; "Loading your wallet…" in the card; nothing to the page.
       let undelay = await delay(page, LOGIN_ENDPOINT, DERIVE_MS);
       let popup = await googleStart(page, 'first');
       await closeOf(popup);
       expect((await peek(page, 'first'))?.state).toBe('pending');
-      await expect(card(page)).toHaveAttribute('data-card', 'creating');
-      await expect(card(page)).toContainText('Creating your wallet…');
+      await expect(card(page)).toHaveAttribute('data-card', 'loading');
+      await expect(card(page)).toHaveText('Loading your wallet…');
       const wallet = await okValue<{ stellar: string; evm: string; near?: string }>(page, 'first');
       await undelay();
       await waitPersisted(page, wallet.evm);
@@ -52,8 +52,8 @@ test.describe('never retried (D985)', () => {
       // The confirm needs a session opened after the records went on chain, with the API's margin for clocks.
       await page.waitForTimeout(CONFIRM_MARGIN_MS);
 
-      // 2. A second, different sign-in: the records are only `on_chain`, so no line in the card and nothing sent to the
-      //    page; once the key derived the same addresses, it confirms them.
+      // 2. A second, different sign-in: the records are only `on_chain`, so nothing is sent to the page; once the key
+      //    derived the same addresses, it confirms them.
       undelay = await delay(page, LOGIN_ENDPOINT, DERIVE_MS);
       const from2 = (await cardShots(page)).length;
       popup = await googleStart(page, 'second');
@@ -70,17 +70,12 @@ test.describe('never retried (D985)', () => {
       await runAction(page, 'out2', 'logout');
       await okValue(page, 'out2');
 
-      // 3. The third sign-in: the card's lines and the page's unconfirmed addresses before the key.
+      // 3. The third sign-in: the page's unconfirmed addresses before the key; the card's one line, no address in it.
       undelay = await delay(page, LOGIN_ENDPOINT, DERIVE_MS);
       popup = await googleStart(page, 'again');
       await closeOf(popup);
-      const evmLine = card(page).locator('.jp-card-line[data-chain="evm"]');
-      await expect(evmLine).toContainText(short('evm', wallet.evm), { timeout: 15_000 });
-      await expect(evmLine).toContainText('Still loading');
-      expect(await card(page).locator('.jp-card-line').evaluateAll((rs) => rs.map((r) => (r as HTMLElement).dataset.chain))).toEqual(['stellar', 'evm', 'near']);
-      // Never a whole address in the card.
-      expect(await card(page).innerHTML()).not.toContain(wallet.evm);
-      await expect.poll(async () => (await earlyEvents(page)).map((e) => e.name), { timeout: 10_000 }).toEqual(['unconfirmedAddresses']);
+      await expect.poll(async () => (await earlyEvents(page)).map((e) => e.name), { timeout: 15_000 }).toEqual(['unconfirmedAddresses']);
+      await expect(card(page)).toHaveText('Loading your wallet…');
       const [start] = await earlyEvents(page);
       expect(start!.chains).toEqual({
         stellar: { address: wallet.stellar, display: short('stellar', wallet.stellar) },
@@ -94,13 +89,11 @@ test.describe('never retried (D985)', () => {
       const end = (await earlyEvents(page))[1]!;
       expect(end).toMatchObject({ attempt: start!.attempt, outcome: 'confirmed' });
       expect(await stages(page)).toContain('wallet_found');
-      // The card's words over the three sign-ins, in order.
-      await expect
-        .poll(() => cardWords(page))
-        .toEqual(['hidden', 'creating|Creating your wallet…', 'ready|Your wallet is ready', 'hidden', 'loading|Loading your wallet…', 'ready|Your wallet is ready', 'hidden', 'loading|Loading your wallet…', 'ready|Your wallet is ready', 'hidden']);
+      // Everything the card drew over the three sign-ins, in order: the one line, then hidden; no address, short or whole.
+      await expect.poll(() => cardShots(page)).toEqual(['hidden', 'loading|Loading your wallet…', 'hidden', 'loading|Loading your wallet…', 'hidden', 'loading|Loading your wallet…', 'hidden']);
+      expect(await cardWords(page)).toEqual(await cardShots(page));
 
-      // 4. An app without the setting (same scope, same wallet), its page asking too: nothing on the page, the card's
-      //    lines all the same.
+      // 4. An app without the setting (same scope, same wallet), its page asking too: nothing on the page.
       const other = await newApp({ loginMethods: 'google,email' });
       const page2 = await context.newPage();
       await openPartner(page2, other, { unconfirmed: true });
@@ -108,7 +101,7 @@ test.describe('never retried (D985)', () => {
       undelay = await delay(page2, LOGIN_ENDPOINT, DERIVE_MS);
       popup = await googleStart(page2, 'other');
       await closeOf(popup);
-      await expect(card(page2).locator('.jp-card-line[data-chain="evm"]')).toContainText(short('evm', wallet.evm), { timeout: 15_000 });
+      await expect(card(page2)).toHaveText('Loading your wallet…');
       expect(await okValue(page2, 'other')).toMatchObject({ evm: wallet.evm });
       await undelay();
       expect(await earlyEvents(page2)).toEqual([]);

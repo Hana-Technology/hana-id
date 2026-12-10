@@ -28,6 +28,7 @@ import {
   makeConfig,
   openApproval,
   partnerApproval,
+  persisted,
   popupHello,
   readyTab,
   sleepReal,
@@ -375,6 +376,55 @@ describe('with consent', () => {
     browser.timers.advance(31 * 60_000);
     expect((await s.t.request('eth_signTransaction', { tx: evmTx({ nonce: '0x9' }) })).result).toMatch(/^0x02/u);
     expect((await s.t.request('hana_autoApproveStatus')).result).toMatchObject({ used: { count: 1 } });
+  });
+});
+
+describe('after a window waited for the sign-in (quiet sign-in piece 2, D1009; PR 317 review)', { retry: 0 }, () => {
+  it('the waiting window takes the consent screen; a covered request sent with its own window is then signed as always, with nothing drawn and that unused window told to close', async () => {
+    const browser = new Browser();
+    browser.backend.serverNow = () => browser.timers.now;
+    const t = await readyTab(browser, { googleJwk: g.jwk, sdk: '0.6.0', config: makeConfig({ settings: { autoApprovePolicy: POLICY() } }) });
+    tabs.push(t);
+    await t.ready();
+    // A sign-in held at POST /v1/login: the wallet is loading.
+    let open!: () => void;
+    const gate = new Promise<undefined>((r) => (open = () => r(undefined)));
+    let seen!: () => void;
+    const reached = new Promise<void>((r) => (seen = r));
+    browser.backend.overrides.set('/v1/login', () => {
+      seen();
+      return gate;
+    });
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    await deliverToken(t, g, run);
+    await reached;
+    const waiting = partnerApproval(t);
+    const waits = () => waiting.posted.filter((p) => p.message.t === 'hana:approve-wait').map((p) => p.message.state);
+    expect(waits()).toEqual(['loading']);
+    open();
+    const a = ((await pending).result as { addresses: { stellar: string; evm: string } }).addresses;
+    expect(waits()).toEqual(['loading', 'done']);
+
+    // The call that waited was requestAutoApprove(): its consent screen is drawn in the window that waited.
+    const consent = t.request('hana_requestAutoApprove', undefined, { popupOpened: true });
+    const c = await waiting.next('hana:consent-request');
+    answerConsent(t, waiting, c, true);
+    expect((await consent).result).toMatchObject({ granted: true });
+    t.dispatch({ data: { v: 1, t: 'hana:approve-bye' }, origin: ENV.authOrigin, source: waiting });
+
+    // A covered request, its own window opened in the click: signed under the policy exactly as today.
+    const drawn = (w: FakeWindow) => w.posted.filter((p) => p.message.t === 'hana:approve-request');
+    const closes = (w: FakeWindow) => w.posted.filter((p) => p.message.t === 'hana:approve-close');
+    const own = partnerApproval(t);
+    const xdr = stellarTx(a.stellar, [invoke(POOL, 'swap', [addr(a.stellar)])]);
+    const r = (await t.request('stellar_signTransaction', { xdr, networkPassphrase: PASSPHRASE }, { popupOpened: true })).result as { signedTxXdr: string };
+    expect(stellarTxSignedBy(r.signedTxXdr, a.stellar)).toBe(true);
+    await t.waitUntil(() => closes(own).length === 1, 'approve-close');
+    expect(drawn(own)).toEqual([]);
+    expect(drawn(waiting)).toEqual([]);
+    expect(own.posted.filter((p) => p.message.t === 'hana:approve-wait')).toEqual([]);
+    await persisted(t);
   });
 });
 

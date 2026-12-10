@@ -28,6 +28,7 @@ export type DemoClient = Pick<
   | 'warning'
   | 'lastLogin'
   | 'unconfirmedAddresses'
+  | 'walletLoading'
   | 'vaultOrigin'
   | 'login'
   | 'cancelLogin'
@@ -306,6 +307,23 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     disable('login', c === null || status === 'unlocking' || status === 'error');
     show('login-email', !loggedIn);
     disable('login-email', c === null || status === 'unlocking' || status === 'error');
+    // Quiet sign-in piece 4 (D1009): the sample for partners. While the wallet loads (`hana.walletLoading`: the sign-in
+    // window has closed and the wallet is on its way) the sign-in buttons show the brand's button spinner (`.jp-btn
+    // .spin`, which already pulses under reduced motion) and say they are busy to assistive technology. They keep their
+    // words and stay enabled (a second click joins); the SDK's own status element says "Signing in…" and "Signed in."
+    // to screen readers, so the page adds no words of its own.
+    const walletLoading = c !== null && c.walletLoading;
+    for (const id of ['login', 'login-email'] as const) {
+      const button = el(id);
+      const spinner = button.querySelector(':scope > .spin');
+      if (walletLoading) {
+        button.setAttribute('aria-busy', 'true');
+        if (!spinner) button.append(h('span', { class: 'spin', 'aria-hidden': 'true' }));
+      } else {
+        button.removeAttribute('aria-busy');
+        spinner?.remove();
+      }
+    }
     show('cancel-login', status === 'logging_in');
     show('logout', loggedIn);
     show('revoke', loggedIn);
@@ -422,6 +440,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     if (s !== 'logging_in') progress = '';
     render();
   });
+  c.on('walletLoadingChanged', () => render());
   c.on('accountsChanged', () => render());
   // Not yet confirmed: only the shortened form (`String(a)` is `display`), never the full address, no copy.
   const renderUnconfirmed = (): void => {

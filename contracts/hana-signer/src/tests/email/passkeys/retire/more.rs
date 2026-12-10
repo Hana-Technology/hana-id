@@ -642,12 +642,22 @@ fn after_any_sequence_the_wallet_keeps_a_sign_in_and_a_removal_in_force_has_an_a
                 // Every refusal is one the methods name: nothing panics on a broken invariant.
                 assert!(!err.contains("Corrupt") && !err.contains("expect") && !err.contains("account of a member"), "walk {walk} step {step}: {err}");
             }
+            chain(ANYONE, now, ZERO, storage_of(c).1);
+            c = env::state_read().expect("contract state");
+            // No stored removal that is not yet recorded is ever due, or going to come due, with no active backup (the
+            // security review of PR 322): such an entry reads as absent, and if a waiting member then became active
+            // before any call deleted it, it would take force dated in the past. Checked after every call, paused or
+            // not, at this moment and at the moment the removal comes due if nothing else is called.
+            if let Some(stored) = c.retired.get(&root).cloned().filter(|r| r.in_force_at_ms == 0) {
+                *seen.entry("stored_waiting").or_default() += 1;
+                let due = stored.effective_at_ms.max(c.changes_unlock_floor_ms);
+                assert!(now < due || c.has_active_backup(&root, now), "walk {walk} step {step}: a stored removal is due with no active backup");
+                assert!(c.has_active_backup(&root, now.max(due)), "walk {walk} step {step}: a stored removal will come due with no active backup");
+            }
             if paused {
                 continue;
             }
             // A removal in force always has an active backup.
-            chain(ANYONE, now, ZERO, storage_of(c).1);
-            c = env::state_read().expect("contract state");
             let removed = c.removal_in_force(&root, now);
             assert!(!removed || c.has_active_backup(&root, now), "walk {walk} step {step}: in force with no active backup");
             *seen.entry(if removed { "in_force" } else { "not_in_force" }).or_default() += 1;
@@ -665,7 +675,7 @@ fn after_any_sequence_the_wallet_keeps_a_sign_in_and_a_removal_in_force_has_an_a
         }
     }
     // The walks went where the rules are: removals were asked, cancelled and took force; links came and went.
-    for what in ["link", "cancel_link", "unlink", "retire", "cancel", "sign_in", "unpause", "in_force", "not_in_force"] {
+    for what in ["link", "cancel_link", "unlink", "retire", "cancel", "sign_in", "unpause", "in_force", "not_in_force", "stored_waiting"] {
         assert!(seen.get(what).copied().unwrap_or(0) > 0, "the walks never did: {what} ({seen:?})");
     }
 }

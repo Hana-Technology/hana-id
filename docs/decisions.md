@@ -34505,9 +34505,10 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
      since its wait waits again (the unlock floor). A `cancel_link` in that window on an account whose only other
      member is in that state voids a waiting removal. This errs on the safe side (the removal has to be asked
      again); the holder of a backup can't use it to do more than a cancel already lets them do.
-  3. *A recorded removal always has a backup that stays active.* Every call that can record it is made by an active
-     member, which the same call marks active for good. Another backup that never signed in waits again under a
-     later unlock floor, as any member does today: not a lockout.
+  3. *A recorded removal has a backup that stays active only while the member that recorded it stays.* A call
+     that records it is made by an active member, which the same call marks active for good. **Corrected after the
+     security review of PR 322 (see "Found after the review" below): if that member later leaves, a backup that
+     never signed in can be the only one left, and an unpause sends it back to waiting.**
   4. *The relayer's function-call keys* need `retire_root` and `cancel_retire_root` on their method list when the
      API piece is built; until then only a full-access key or a user's own account can call them.
   5. *The removal wait after the upgrade is 7 days.* sandbox-dev's 10 minutes (design section 3) is a decrease, so it
@@ -34524,6 +34525,25 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
   2. **A waiting removal that a `cancel_link` voids just after an unpause (finding 2) is left as built.** It fails
      safe, and closing it would mean counting waiting members as backups, which the design refuses on purpose.
 - **Open questions:** none.
+- **Found after the review of PR 322 (2026-12-10), while adding the reviewer's check to the random-sequence test.
+  Not fixed; for the Tech Lead.**
+  - *The reviewer's point holds.* A stored removal that is due with no active backup would read as absent and, if
+    a waiting member then became active before any call deleted it, take force dated in the past. The test now
+    asserts after every call that no unrecorded removal is due, or will come due, with no active backup. It holds
+    over the test's ten sequences and over one run of eighty (3,600 calls). No route to that state was found.
+  - *A different state was found: nobody can open the wallet for one link wait.* The route: a removal is in force
+    and recorded; the wallet has two backups, one that signed in (settled) and one that became active by time but
+    never signed in; the settled one leaves (`unlink_identity`, allowed because the other is active); the owner
+    pauses and unpauses. The unlock floor then sends the remaining backup back to waiting until the floor (one
+    link wait, `change_delay_ms`: 10 minutes on sandbox-dev), and the passkey is removed, so no sign-in opens
+    the wallet until then. It ends by itself; no money or key is lost; it takes the owner's pause and unpause. The
+    same floor rule already makes such a member wait in a token wallet, where the root can still sign in.
+    **Recommended: fix it in this layout before any deploy, by marking every member that is active at that moment
+    as active for good when a removal's taking force is recorded and when a member leaves an account whose removal
+    is in force** (a few lines in `note_removal` and `after_member_left`, no new state). The cost: such a backup no
+    longer waits again after an unpause, which is the floor's protection against a link added just before an
+    incident; under a removal in force that protection already cannot apply to the last sign-in. The alternative
+    is to accept it and write it in the pause playbook. Not built: it changes a rule of the design.
 - **Tests.** Unit (`contracts/hana-signer/src/tests/email/passkeys/retire.rs` and `retire/more.rs`, 24 tests): every
   refusal with its exact text, by the passkey and by a backup; the wait, the unlock floor, a pause; recording and
   the views before and after; voiding; the cutoffs; the acting root; the delays; storage and payment; the v7 layout

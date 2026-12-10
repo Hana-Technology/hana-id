@@ -1590,6 +1590,10 @@ had to settle a detail the text leaves to the builder, or found something, it is
 - The removal wait after the upgrade is 7 days everywhere; sandbox-dev's 10 minutes is an owner call after the
   upgrade (`operations.md` "Upgrading the signer to v7").
 - The relayer's keys can't call the two new methods until the API piece adds them to a pool.
+- **For the API piece (from the security review of PR 322; not built):** check that the API handles `get_session`
+  answering `null` while `session_key_in_use` answers `true`. Since v7 that is what a session refused by a cutoff
+  looks like (a removal in force, or an unlink): the views read it as absent, but its key is still taken until the
+  session ends, so the device must make a new session key to sign in again, not reuse the old one.
 
 **Words.** *Root*: the wallet's first sign-in, here always a passkey; its `(provider, sub)` is in the wallet's path
 for good. *Backup*: a member of the root's account (an email or Google sign-in) that is active, meaning past its own

@@ -2153,7 +2153,7 @@ passkey: the design of its own piece" (D1005). **It gets its own security review
 | Only the root passkey or an active member of its account can ask for or cancel a removal, each proof works once, and a proof for one action or one actor can't serve another | `removal_actor`: the `link_change` nonce binds the signer account, the scope, the action, the root, **the actor's own key**, the epoch and a salt; every request, cancel and voiding bumps the epoch; unit tests of each cross-use (the cancel bytes for a request, the root's bytes under a member's token, a stale epoch, a waiting member, a stranger) |
 | A passkey proof acts on an account only as an ordinary proof made for that scope's client: a registering proof, a proof for Passport Home and a session's proof are refused | `verify_account_proof` (`A registering proof is not accepted here`); the scope comes from `session_scope`, never the exit list; the nonce is a `link_*` preimage whose domain string no session nonce has; `guards.rs` counts the callers of `verify_account_proof` and `verify_passkey` per file |
 | A passkey can never be the NEW identity of a link or a `link_jwt` | `verify_token` still refuses a proof (`A passkey proof is not accepted here`); unit and sandbox tests |
-| A removal needs an active backup when it is asked and when it takes force; a wallet is never left with no sign-in | `retire_root` (`A wallet must keep one sign-in`); `removal_at` (not in force without an active member); `after_member_left` (a waiting removal is voided, the last member under a removal in force or due can't leave); the invariant under random sequences: at every step some sign-in can open the wallet's path |
+| A removal needs an active backup when it is asked and when it takes force; no stored removal is or comes due without one; a wallet is never left with no sign-in (one known exception after a pause, under "Residuals") | `retire_root` (`A wallet must keep one sign-in`); `removal_at` (not in force without an active member); `after_member_left` (a waiting removal is voided, the last member under a removal in force or due can't leave); the invariant under random sequences: at every step some sign-in can open the wallet's path |
 | "In force" is the same answer for every reader at a given time, and no refusal depends on whether a call recorded it | one pure function, `removal_at`; `note_removal` only stores what it returns; unit tests compare every view and refusal before and after the recording, and after a refused call |
 | A recorded removal is final; one not yet recorded can only go back to waiting through a pause and unpause (the unlock floor), never forward | `removal_at` reads `in_force_at_ms` first; the pause tests |
 | Once in force the passkey opens no session anywhere and acts on no link | `open_session` after `settle` (`assert_not_removed`, for the app's client and the exit client alike); the three link methods and the two removal methods; unit tests per method; sandbox through the app and through Home |
@@ -2166,6 +2166,18 @@ passkey: the design of its own piece" (D1005). **It gets its own security review
 - **A removal does not take the wallet's key back.** Whoever opened the wallet was sent its key. The removal stops
   new sessions by the passkey and the sessions opened before it; a thief who already derived the key keeps it. The
   user-facing line for this is decided in the design (S2) and is not built.
+- **A removal does not evict a thief who holds the passkey.** While the removal waits the passkey is still the
+  root: whoever holds it (a stolen unlocked device, a copied synced passkey) can cancel the removal at once
+  (`cancel_retire_root`) or unlink the backup at once (`unlink_identity`, which also voids the removal), as often
+  as it is asked again, and can open the wallet and move the money the whole time. This is D1005's design, on
+  purpose: the same power is what lets the real holder stop a removal asked by a stolen backup. A removal helps
+  only against a passkey that is lost, or copied by someone who is not watching; against one who is, the answer is
+  moving the money to a new wallet.
+- **A self-unlink by any member ends every session on the wallet once.** `unlink_identity` by a member for itself
+  is allowed (as before v7) and writes the same cutoff as an unlink by the root: every session on the wallet's
+  path opened before it, or in its block, is refused, the root's and the other members' too. Nothing is lost and
+  each signs in again; a member can do it once (it is then out of the account). A holder of any one sign-in can
+  therefore sign the wallet's other devices out one time.
 - **Someone who holds a backup can remove the passkey after the wait** (7 days in production). The wait, the
   cancel by either side and the notices are the defence; the notices are not built, and a request sent straight to
   the contract with a Google backup notifies nobody (`mainnet-readiness.md` 4.30, blocks mainnet).
@@ -2180,6 +2192,12 @@ passkey: the design of its own piece" (D1005). **It gets its own security review
 - **A waiting removal can be voided by a `cancel_link` just after an unpause** (left as built by the Tech Lead's
   decision of 2026-12-10, D1013), while members that never signed in
   since their wait are waiting again under the unlock floor. It fails safe: the removal has to be asked again.
+- **After a pause and unpause, a wallet whose passkey was removed can be closed to everyone for one link wait**
+  (found 2026-12-10 after the review of PR 322; not fixed, with the Tech Lead, D1013 "Found after the review"). It
+  needs a removal in force, the backup that signed in gone, the only backup left one that never signed in, and the
+  owner's pause and unpause: the unlock floor sends that backup back to waiting, and the passkey is removed. It
+  ends by itself at the floor; nothing is lost. The random-sequence test passes with its ten sequences but does
+  not cover this route.
 - **The sign-up backup is not built**, so a passkey wallet has no backup until its holder adds one; a passkey lost
   before that still loses the wallet (the condition on real users' passkey wallets in `passkey-spec.md` stands).
 

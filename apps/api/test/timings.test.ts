@@ -19,7 +19,9 @@ const LAPS = ['app', 'limits', 'checks', 'relay', 'relayDispatch', 'relayQueue',
 /** The parts of a lap, each read's own round trip (handlers.ts `timed`; 2026-12-09): not added up with the laps. */
 const LOGIN_PARTS = ['tokenCheck', 'standing', 'counter', 'scope', 'sessionKey', 'chainGate', 'quota'];
 const VAULT_PARTS = ['ipLimit', 'appLimit', 'shareLimit', 'shareRow', 'settingsRow'];
-const PHASES = new Set([...LAPS, ...LOGIN_PARTS, 'link', ...VAULT_PARTS]);
+/** D1006: /v1/login's two warm-ups, each there only when it ran and settled before the line was written. */
+const LOGIN_WARMS = ['keysWarm', 'relayWarm'];
+const PHASES = new Set([...LAPS, ...LOGIN_PARTS, ...LOGIN_WARMS, 'link', ...VAULT_PARTS]);
 /** What the vault accepts as a timings record (core timings.ts `isTimings`): more keys, or another kind of name, and it drops them all. */
 const TIMINGS_MAX_KEYS = 48;
 const TIMINGS_KEY = /^[a-zA-Z]{1,32}$/u;

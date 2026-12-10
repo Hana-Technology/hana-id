@@ -1,9 +1,16 @@
 # Linked accounts: signing in without waiting for the email check (design)
 
-Status: **design only, 2026-12-10. Nothing is built. Needs a security review and the Tech Lead's decisions (last
-section) before any code.** The proposed decision text is at the end of this file; it is not in `decisions.md` yet.
+Status: **Design only, PARKED by the Tech Lead on 2026-12-10 (D1016). Nothing is built, and nothing is to be built
+from this file as it stands.**
 
-This is a batch spec: once built and merged it is history, and the current-state docs describe what was built.
+- **Why parked.** It helps only linked accounts on a browser that has signed in before. The gain is small and
+  uneven: about 1.5 s on the first measured sign-in and 0.1 to 0.3 s on the second, and none when the NEAR providers
+  answer after the 300 ms grace. It sits next to the roughly 6 s wait for NEAR, which quiet sign-in already hides.
+- **Revisit only if** measurements on real linked users show that the wait for the email check is usually well
+  above 0.6 s. Then this design still needs its security review and the decisions of section 11 before any code.
+
+If it is ever built, this becomes a batch spec: once merged it is history, and the current-state docs describe what
+was built.
 
 **No change to how a path or a key is derived.** Nothing here changes a path, a derivation input, a token check, a
 contract call or an API route. The wallet a sign-in opens is chosen exactly as today: by the contract, checked by the
@@ -258,7 +265,10 @@ browser context between two sign-ins; a v7 chain with a retiring root. A by-hand
 6. **Who reviews?** Recommended: a security review of the built rule against section 5 before merge, and a second
    person confirming the review (the four-eyes rule), since a wrong "go ahead" here touches which wallet opens.
 
-## 12. Proposed decision text (to file in `decisions.md` when the Tech Lead decides)
+## 12. If it is ever built: the decision text to file then
+
+Not a decision today (D1016 parks the design). If the Tech Lead takes it up again, this is the text to file as a
+new decision, after the answers to section 11:
 
 > **Dxxxx. A linked member's sign-in may go on without waiting for the email match.**
 > Date · Status: proposed (design `docs/linked-match-skip-spec.md`), not built.

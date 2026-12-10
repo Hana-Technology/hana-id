@@ -822,7 +822,45 @@ describe('a wallet made with a passkey (layout v7, D1013): the table follows ret
       // The waiting Google account itself: the contract lets it cancel, no window offers it, and the old sentence names an email the wallet wasn't made with.
       const own = model(passkeyWallet(oneAndWaiting, r), G);
       expect(mayCancel(own.viewer, own.rows[0]!)).toBe(true);
-      expect(pointerFor(own.viewer, own.rows[0]!, T0)).toBeNull();
+      // Its warning stays, alone, as a risk line (the security review of 2026-12-10).
+      const p = pointerFor(own.viewer, own.rows[0]!, T0);
+      expect(p).toEqual({ kind: 'cancel_own_warn' });
+      expect(pointerText(p!, own.rows[0]!)).toEqual({ lines: ['If you didn’t set this up, don’t add money to that wallet.'], risk: true });
+      expect(pointerSignsIn(p)).toBe(false);
+    }
+    expect(SIGN_IN_TEXT.cancelOwnNone.endsWith(` ${SIGN_IN_TEXT.cancelOwnNoneMoney}`)).toBe(true);
+    // Unchanged in a wallet made with Google or an email: the whole sentence.
+    for (const rootKind of ['google', 'email'] as const) {
+      const v = viewer('waiting', 'g', 'google', { rootKind });
+      const r = row('waiting', 'g', { kind: 'google', you: true });
+      expect(pointerFor(v, r, T0)).toEqual({ kind: 'cancel_own_none' });
+      expect(pointerText({ kind: 'cancel_own_none' }, r)).toEqual({ lines: [SIGN_IN_TEXT.cancelOwnNone], risk: true });
+    }
+  });
+
+  it('on the page: a waiting Google account in a wallet made with a passkey sees the warning, and only it, in the amber box', async () => {
+    const h = start(passkeyWallet(oneAndWaiting), who(G));
+    await shown(h);
+    const box = document.querySelector('#home-sign-ins-list > li[data-you="true"] .home-sign-in-risk');
+    expect(box?.textContent).toBe(SIGN_IN_TEXT.cancelOwnNoneMoney);
+    expect(pageText()).not.toContain('Only the email this wallet was made with');
+  });
+
+  it('no dropped line was a warning: every risk line a viewer had before is still a risk line in a wallet made with a passkey', () => {
+    for (const r of [undefined, null, waiting, inForce(false), inForce(true)]) {
+      for (const members of [two, tie, oneAndWaiting, one]) {
+        for (const me of members.map((m) => m.who)) {
+          const m = model(passkeyWallet(members, r), me);
+          for (const x of m.rows) {
+            // What the same viewer and row got before v7's rules (a wallet made with an email, nothing removed).
+            const old = pointerFor({ ...m.viewer, rootKind: 'email', rootRemoved: false, rootPower: false }, { ...x, keep: false }, T0);
+            if (old && pointerText(old, x).risk) {
+              const now = pointerFor(m.viewer, x, T0);
+              expect(now && pointerText(now, x).risk, `${me.provider}→${x.kind}`).toBe(true);
+            }
+          }
+        }
+      }
     }
   });
 

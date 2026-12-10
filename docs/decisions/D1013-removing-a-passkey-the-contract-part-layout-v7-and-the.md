@@ -127,6 +127,13 @@
   unchanged (no `retirement`, and no passkey wallet has a second sign-in there). No new wording was added: where an
   existing sentence would be untrue in a wallet made with a passkey, the row has no line. The words for a passkey's
   row, a waiting removal and a removed passkey are owed to the Tech Lead with the removal's pages.
+  After the security review of the same day: a waiting Google account in a wallet made with a passkey keeps the
+  warning "If you didn't set this up, don't add money to that wallet." alone, as a warning line (the existing
+  sentence's second half; its first half names an email the wallet wasn't made with); no other dropped line was a
+  warning. Follow-ups for the removal's pages: (1) once the passkey is removed the oldest sign-in can remove
+  another, but no window offers it; (2) a waiting removal shows nothing in Home; (3) a removed passkey as the
+  viewer reads as a disputed read, which can't happen while Home has no passkey sign-in: it gets its own state
+  when Home gains one. The words for the six places were chosen the same day: D1017.
 - **Tests.** Unit (`contracts/hana-signer/src/tests/email/passkeys/retire.rs` and `retire/more.rs`, 25 tests): every
   refusal with its exact text, by the passkey and by a backup; the wait, the unlock floor, a pause; recording and
   the views before and after; voiding; the cutoffs; the acting root; the delays; storage and payment; the v7 layout

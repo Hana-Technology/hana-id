@@ -172,6 +172,8 @@ export type SignInPointer =
   | { readonly kind: 'cancel_own_email' }
   /** The contract allows a waiting Google account to cancel itself, but no window offers it. */
   | { readonly kind: 'cancel_own_none' }
+  /** The same in a wallet made with a passkey (layout v7): only the warning not to add money, as no email made the wallet. */
+  | { readonly kind: 'cancel_own_warn' }
   /** D259: the sign-in window's banner offers "Cancel this link" to every sign-in that opens the wallet. */
   | { readonly kind: 'cancel_at_sign_in' }
   /** D865: the member's own sign-in asks first ("I didn't do this", then "Yes, remove it", D961). */
@@ -191,8 +193,8 @@ export function pointerFor(viewer: SignInViewer, row: SignInRow, nowMs: number):
   if (row.role === 'first') return null;
   if (row.role === 'waiting') {
     if (!mayCancel(viewer, row)) return null;
-    // `cancel_own_none` names "the email this wallet was made with": no line in a wallet made with a passkey.
-    if (row.key === viewer.key) return row.kind === 'email' ? { kind: 'cancel_own_email' } : viewer.rootKind === 'other' ? null : { kind: 'cancel_own_none' };
+    // `cancel_own_none` names "the email this wallet was made with": in a wallet made with a passkey, its warning alone.
+    if (row.key === viewer.key) return { kind: row.kind === 'email' ? 'cancel_own_email' : viewer.rootKind === 'other' ? 'cancel_own_warn' : 'cancel_own_none' };
     return { kind: 'cancel_at_sign_in' };
   }
   if (viewer.role === 'waiting') return null;
@@ -235,6 +237,8 @@ export const SIGN_IN_TEXT = Object.freeze({
   privacy: 'Journear doesn’t show the addresses of your other sign-ins, only what kind they are.',
   cancelOwnEmail: 'Didn’t set this up? Sign in to this app with this email and choose “Cancel this link”. If you’re not sure, cancel it.',
   cancelOwnNone: 'Only the email this wallet was made with can cancel this. If you didn’t set this up, don’t add money to that wallet.',
+  /** `cancelOwnNone`'s warning alone, for a wallet made with a passkey (its first sentence is untrue there). */
+  cancelOwnNoneMoney: 'If you didn’t set this up, don’t add money to that wallet.',
   cancelAtSignIn: 'Don’t recognise it? Sign in to this app the way you signed in here, and choose “Cancel this link”. If you’re not sure, cancel it.',
   /** D898 option A: the same advice where Home can open the app for the person. */
   cancelOpenLead: 'Don’t recognise it? If you’re not sure, cancel it.',
@@ -305,6 +309,8 @@ export function pointerText(p: SignInPointer, row: SignInRow): { lines: string[]
       return { lines: [SIGN_IN_TEXT.cancelOwnEmail], risk: true };
     case 'cancel_own_none':
       return { lines: [SIGN_IN_TEXT.cancelOwnNone], risk: true };
+    case 'cancel_own_warn':
+      return { lines: [SIGN_IN_TEXT.cancelOwnNoneMoney], risk: true };
     case 'cancel_at_sign_in':
       return { lines: [SIGN_IN_TEXT.cancelAtSignIn], risk: true };
     case 'remove_own':

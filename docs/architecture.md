@@ -2078,8 +2078,11 @@ the root's power (`rootPower`), and the only sign-in left can't be removed (`kee
 be untrue in a wallet made with a passkey, the row has no line rather than a new one: "The wallet was made with this
 sign-in, so it can't be removed" (a passkey can be), "Only the sign-in this wallet was made with, or this sign-in
 itself, can remove it" (once the passkey was removed), "Only the email this wallet was made with can cancel this"
-(a waiting Google account), and the banner's "Remove it" (offered to the wallet's own sign-in only). The words for
-these cases belong to the removal's pages, which are not built.
+(a waiting Google account, which keeps the warning that follows it, "If you didn't set this up, don't add money to
+that wallet.", alone in the amber box), and the banner's "Remove it" (offered to the wallet's own sign-in only). The
+words for these cases belong to the removal's pages, which are not built; so do three follow-ups: the oldest sign-in
+can remove another once the passkey is removed but no window offers it, a waiting removal shows nothing in Home, and
+a removed passkey as the viewer reads as a disputed read (unreachable while Home has no passkey sign-in).
 
 **Cancel this link inside Home (D902, D898 option B; `home-link-cancel.ts`, `apps/api/src/home/link-cancel.ts`; PR 131,
 live on sandbox-dev since 2026-12-01).** On a waiting email or Google account that the viewer may cancel (an active sign-in of the wallet, not

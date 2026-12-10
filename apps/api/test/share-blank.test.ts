@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { revokeAccountShares } from '../src/links.ts';
 import { BLANK_ENDED_AFTER_MS, blankEndedShares, rewrapShares, vaultMaintenance } from '../src/vault/cron.ts';
 import { clearKekCache, loadKeks } from '../src/vault/kek.ts';
-import { BLANK_SHARE, markRevoked } from '../src/vault/shares.ts';
+import { BLANK_SHARE, advanceShare, blob, getShare, markRevoked, shareBlank } from '../src/vault/shares.ts';
 import { call, uid } from './helpers.ts';
 import { mint } from './identity-helpers.ts';
 import { HOUR, type Share, act, createShare, createShareBody, newKek, setSettings, setShare, storedShare, vaultHeaders, vaultSetup } from './vault-helpers.ts';
@@ -147,6 +147,41 @@ describe('D1008: the hourly cron blanks shares that ran out, and only those', ()
     const unlocked = await act(app, live!, 'unlock', 1);
     expect(unlocked.status).toBe(200);
     expect(await unlocked.json()).toMatchObject({ ks: live!.ks });
+  });
+
+  it('a blanked row is never slid or woken back to life, even by a caller whose clock reading is from before the share’s end', async () => {
+    const { app, near } = await vaultSetup();
+    const [control, blanked] = [await createShare(app, near), await createShare(app, near)];
+    const now = Date.now();
+    // Both ran out two minutes ago; a request read its clock three minutes ago, while they were live.
+    for (const s of [control, blanked]) await setShare(s.shareId, { abs_expires_at: now - 2 * 60_000, idle_until: now - 2 * 60_000 });
+    const stale = now - 3 * 60_000;
+    await env.DB.prepare(`UPDATE vault_shares SET ${BLANK_SHARE} WHERE share_id = ?1`).bind(Uint8Array.from(blanked.shareId)).run();
+    for (const update of [{ kind: 'slide', use: 'opened' }, { kind: 'slide', use: 'approved' }, { kind: 'wake' }] as const) {
+      expect(await advanceShare(env.DB, app.id, Uint8Array.from(blanked.shareId), 1, stale, update), JSON.stringify(update)).toBeNull();
+    }
+    expect(await storedShare(blanked.shareId)).toMatchObject({ counter: 0, share_enc: [], idle_until: now - 2 * 60_000 });
+    // The control shows the stale reading would otherwise have moved the row: only the blank stops it.
+    expect(await advanceShare(env.DB, app.id, Uint8Array.from(control.shareId), 1, stale, { kind: 'slide', use: 'approved' })).not.toBeNull();
+    // A blank row can still be given its revoke time (nothing to keep alive there).
+    expect(await advanceShare(env.DB, app.id, Uint8Array.from(blanked.shareId), 1, stale, { kind: 'revoke' })).not.toBeNull();
+  });
+
+  it('the column: `share_enc` is NOT NULL, and the blank is a zero-length blob, which D1 returns as an empty array of bytes', async () => {
+    const { app, near } = await vaultSetup();
+    const share = await createShare(app, near);
+    const id = Uint8Array.from(share.shareId);
+    await expect(env.DB.prepare('UPDATE vault_shares SET share_enc = NULL WHERE share_id = ?1').bind(id).run()).rejects.toThrow(/NOT NULL/u);
+    expect((await env.DB.prepare("SELECT \"notnull\" AS n FROM pragma_table_info('vault_shares') WHERE name = 'share_enc'").first<{ n: number }>())!.n).toBe(1);
+    await env.DB.prepare(`UPDATE vault_shares SET ${BLANK_SHARE} WHERE share_id = ?1`).bind(id).run();
+    const row = (await env.DB.prepare('SELECT share_enc, typeof(share_enc) AS t, length(share_enc) AS n, share_enc IS NULL AS is_null FROM vault_shares WHERE share_id = ?1').bind(id).first<Record<string, unknown>>())!;
+    expect({ t: row.t, n: row.n, is_null: row.is_null }).toEqual({ t: 'blob', n: 0, is_null: 0 });
+    // What the driver hands back for it: a byte sequence of length 0, never null (`blob()` reads it as an empty Uint8Array).
+    expect(row.share_enc).not.toBeNull();
+    expect(Array.isArray(row.share_enc) || row.share_enc instanceof ArrayBuffer).toBe(true);
+    expect(blob(row.share_enc)).toEqual(new Uint8Array(0));
+    expect(shareBlank({ share_enc: blob(row.share_enc) })).toBe(true);
+    expect(shareBlank((await getShare(env.DB, app.id, id))!)).toBe(true);
   });
 
   it('`vaultMaintenance` runs it and reports the count', async () => {

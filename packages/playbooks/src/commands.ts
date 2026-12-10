@@ -120,11 +120,15 @@ export const watchdogD1Bookmark = 'corepack pnpm --dir apps/watchdog exec wrangl
 export const watchdogD1BookmarkAt = 'corepack pnpm --dir apps/watchdog exec wrangler d1 time-travel info <watchdog.cloudflare.d1Name> --timestamp=<RFC 3339 time before the loss>';
 export const watchdogD1Restore = 'corepack pnpm --dir apps/watchdog exec wrangler d1 time-travel restore <watchdog.cloudflare.d1Name> --bookmark=<bookmark>';
 
-/** Revoke every live vault share (`docs/operations.md` "`VAULT_KEK`", KEK compromised). */
+/**
+ * Revoke every live vault share (`docs/operations.md` "`VAULT_KEK`", KEK compromised). As every revoke in the API, it
+ * empties the share's wrapped key in the same statement (D1008: the row stays 7 days as the tombstone, without a key),
+ * and the count of rows left under the old key passes rows without one by.
+ */
 export const revokeAllShares =
-  "corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command \"UPDATE vault_shares SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000 WHERE revoked_at IS NULL\"";
+  "corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command \"UPDATE vault_shares SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000, share_enc = x'' WHERE revoked_at IS NULL\"";
 export const countOldKekRows =
-  'corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "SELECT COUNT(*) AS n FROM vault_shares WHERE kek_id = <old id>"';
+  'corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "SELECT COUNT(*) AS n FROM vault_shares WHERE kek_id = <old id> AND length(share_enc) > 0"';
 export const deletePreviousKek = `${API_THERE}corepack pnpm --dir apps/api exec wrangler secret delete VAULT_KEK_PREVIOUS --name <cloudflare.workerName>`;
 
 /** Fund the relayer account (`docs/operations.md` "Relayer keys (either pool)"); testnet only. */

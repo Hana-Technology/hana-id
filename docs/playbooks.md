@@ -2855,7 +2855,7 @@ The key that wraps every vault share `K_s` in D1 leaked. Revoke every share firs
 1. **Revoke every share (skip for a routine rotation)** (who: the Tech Lead). Every live share is revoked at once. Each share revoked this way leaves its record of the sign-out (`revoked_shares`, D996), as any explicit revoke does: a browser that comes back after its row is pruned is still told it was signed out, and forgets its saved copy.
 
    ```sh
-   corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE vault_shares SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000 WHERE revoked_at IS NULL"
+   corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE vault_shares SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000, share_enc = x'' WHERE revoked_at IS NULL"
    ```
 
 2. **Rotate the KEK** (who: the Tech Lead). Copies the current key to `vault-kek.previous`, writes a new key with the next id, sets `VAULT_KEK_PREVIOUS` and `VAULT_KEK`. If it stops part way, run it again (it resumes with the same new key). It refuses while a previous rotation's `vault-kek.previous` is still there.
@@ -2867,7 +2867,7 @@ The key that wraps every vault share `K_s` in D1 leaked. Revoke every share firs
 3. **Retire the old key** (who: the Tech Lead). Unlocks and the hourly cron re-wrap old rows (≤ 2000 per run). Once no row is left under the old id, delete `VAULT_KEK_PREVIOUS` and `.secrets/<env>/vault-kek.previous`.
 
    ```sh
-   corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "SELECT COUNT(*) AS n FROM vault_shares WHERE kek_id = <old id>"
+   corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "SELECT COUNT(*) AS n FROM vault_shares WHERE kek_id = <old id> AND length(share_enc) > 0"
    corepack pnpm --dir apps/api exec wrangler secret list --name <cloudflare.workerName> >/dev/null && corepack pnpm --dir apps/api exec wrangler secret delete VAULT_KEK_PREVIOUS --name <cloudflare.workerName>
    rm .secrets/<env>/vault-kek.previous
    ```
@@ -2993,7 +2993,7 @@ Someone changed what the API or page Workers run, or controls Journear's main Cl
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call pause --yes
-   corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE vault_shares SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000 WHERE revoked_at IS NULL"
+   corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE vault_shares SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000, share_enc = x'' WHERE revoked_at IS NULL"
    ```
 
 3. **Redeploy the page Workers** (who: the Tech Lead). Once the origins are back.
@@ -3556,7 +3556,7 @@ The API's D1 (apps, origins, settings, usage, vault shares, issuer-key sync stat
    corepack pnpm --dir apps/api exec wrangler d1 migrations apply <cloudflare.d1Name> --remote
    corepack pnpm --filter @hana-id/scripts run admin <env> app:suspend --app <app id | publishable key> --remote
    corepack pnpm --filter @hana-id/scripts run admin <env> app:origins:remove --app <app id | publishable key> --origin <origin> --remote
-   corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE vault_shares SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000 WHERE revoked_at IS NULL"
+   corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE vault_shares SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000, share_enc = x'' WHERE revoked_at IS NULL"
    corepack pnpm --filter @hana-id/scripts run vault-kek <env> put --yes
    ```
 

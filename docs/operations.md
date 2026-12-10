@@ -6938,7 +6938,7 @@ the new key, so whoever holds the old KEK and a D1 copy still has every live sha
 then rotate:
 
 ```sh
-corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE vault_shares SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000 WHERE revoked_at IS NULL"
+corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "UPDATE vault_shares SET revoked_at = CAST(strftime('%s','now') AS INTEGER) * 1000, share_enc = x'' WHERE revoked_at IS NULL"   # share_enc = x'': a revoked share's row keeps no wrapped key (D1008)
 corepack pnpm --filter @hana-id/scripts run vault-kek <env> rotate --yes
 ```
 

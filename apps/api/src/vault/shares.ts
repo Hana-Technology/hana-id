@@ -174,7 +174,9 @@ export async function advanceShare(db: D1Database, appId: string, shareId: Uint8
         `${update.use === 'opened' ? 'last_opened_at' : 'last_approved_at'} = ?4`,
       );
     }
-    where.push(`?4 < ${CAPPED_ABS}`, "(SELECT persistence FROM apps WHERE id = ?2) = 'session'");
+    // `length(share_enc) > 0` (D1008): a share whose wrapped key was blanked is dead for good and is never slid or
+    // woken, whatever `now` the caller holds (a request in flight past the share's end by more than the cron's margin).
+    where.push(`?4 < ${CAPPED_ABS}`, "(SELECT persistence FROM apps WHERE id = ?2) = 'session'", 'length(share_enc) > 0');
     if (update.rewrap) {
       sets.push('share_enc = ?5', 'kek_id = ?6');
       binds.push(update.rewrap.shareEnc, update.rewrap.kekId);

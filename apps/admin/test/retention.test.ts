@@ -26,6 +26,19 @@ afterEach(() => {
 const run = (over: Partial<RetentionRun>): RetentionRun => ({ id: 1, month: '2026-11', startedAt: Date.UTC(2026, 10, 1, 1), finishedAt: Date.UTC(2026, 10, 1, 1, 1), status: 'ok', rows: {}, error: null, alertedAt: null, ...over });
 
 describe('GET /api/retention', () => {
+  // The month's state turns at its first instant and an hour after it is due (`dueAt`, the 1st at RETENTION_HOUR_UTC):
+  // a page read just before either and a test's expectation made just after would disagree, and on the 1st before
+  // the warning's hour the test below would check nothing. So each test runs from noon UTC on the 15th of this month,
+  // its clock still running.
+  const midMonth = () => {
+    const real = Date.now.bind(Date);
+    const start = real();
+    const d = new Date(start);
+    const mid = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 15, 12);
+    vi.spyOn(Date, 'now').mockImplementation(() => mid + (real() - start));
+  };
+  beforeEach(midMonth);
+
   it('needs a staff Access JWT and a ledger', async () => {
     expect((await adminRequest('/api/retention', { jwt: null })).status).toBe(401);
     const r = await adminRequest('/api/retention');
@@ -50,13 +63,13 @@ describe('GET /api/retention', () => {
     const failed = (await json(await adminRequest('/api/retention'))) as { warning: string | null };
     expect(failed.warning).toMatch(/failed: directory: internal/u);
     vi.restoreAllMocks();
+    midMonth();
     await stubNetwork();
     withRetention(retentionStub({ runs: [run({ status: 'partial' })] }));
     const partial = (await json(await adminRequest('/api/retention'))) as { warning: string | null; state: string };
-    if (Date.now() >= dueAt(Date.now()) + 60 * 60_000) {
-      expect(partial.warning).toMatch(/No run of \d{4}-\d{2} has completed yet \(the last one ran out of its calls/u);
-      expect(partial.state).toBe('continuing');
-    }
+    expect(Date.now()).toBeGreaterThanOrEqual(dueAt(Date.now()) + 60 * 60_000);
+    expect(partial.warning).toMatch(/No run of \d{4}-\d{2} has completed yet \(the last one ran out of its calls/u);
+    expect(partial.state).toBe('continuing');
   });
 });
 

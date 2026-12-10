@@ -340,8 +340,8 @@ Coming from 0.5.2 or earlier, follow those steps first, then these.
 - Journear Passport's sign-in window may now show a returning wallet's shortened addresses while it finishes
   ("Loading your wallet", "Still loading"), and "Creating your wallet" for a first sign-in. Your page needs nothing
   for that, and gets nothing from it. On sandbox-dev since 2026-12-10 (Journear Passport's side, every SDK
-  release), the window usually closes before the wallet is ready and Journear's card takes over; once the quiet
-  card is deployed (built, not deployed) it says "Loading your wallet…" instead, with no address
+  release), the window usually closes before the wallet is ready and Journear's card takes over; since the quiet
+  card (on sandbox-dev since 2026-12-10) it says "Loading your wallet…" instead, with no address
   ([section 4](#the-window-closes-before-login-resolves)): draw your loading state at `loginProgress: chain`.
 - Changed: **a repeat `login()` joins the running sign-in** instead of replacing it
   ([section 4](#a-repeat-login-joins)); the same for `eth_requestAccounts` and `hana.stellar.getAddress()`. If your
@@ -906,11 +906,11 @@ button.addEventListener('click', async () => {
   show the user (a sign-in method linked to the wallet, a link made by this sign-in, the email-sharing screen of an
   app that asks at sign-in). The wallet then finishes in the background, a few seconds more, and `login()` resolves
   when it is ready, as before. Meanwhile Journear's card (the vault's 320×72 frame at the bottom right, below) says
-  "Loading your wallet…" and hides when the wallet is ready. That is the card once the quiet card is deployed (built,
-  not deployed), for SDK 0.6.0 and earlier; until then the card also says "Creating your wallet…" for a first
-  sign-in, may show the wallet's shortened addresses, and says "Your wallet is ready" for 3 seconds. **From SDK
+  "Loading your wallet…" and hides when the wallet is ready. That is the quiet card (on sandbox-dev since
+  2026-12-10), for SDK 0.6.0 and earlier; before it the card also said "Creating your wallet…" for a first
+  sign-in, could show the wallet's shortened addresses, and said "Your wallet is ready" for 3 seconds. **From SDK
   0.7.0 on (not yet released) the card shows nothing while the wallet loads**: your page's own loading state is what
-  the user sees. With any SDK the card never shows an address once the quiet card is deployed, and says "Almost
+  the user sees. With any SDK the quiet card never shows an address, and says "Almost
   ready…" if the user asks to sign in again, and "Taking a bit longer…" after 12 seconds. What this means for your
   page:
   - **A closed window means neither "signed in" nor "cancelled".** Wait for `login()`. After the window has
@@ -927,8 +927,8 @@ button.addEventListener('click', async () => {
     is involved; the user signs in again).
   - **Don't cover the card** ([section 5](#5-your-page-origins-csp-popups)): it is where the user sees the wallet
     loading and, rarely, that the sign-in stopped.
-  - **Nothing of the wallet is kept for the card.** Until the quiet card is deployed, Journear Passport's frame keeps
-    the wallet's shortened addresses in its own storage in that browser and shows them in the card at the next
+  - **Nothing of the wallet is kept for the card.** Before the quiet card (on sandbox-dev since 2026-12-10), Journear Passport's frame kept
+    the wallet's shortened addresses in its own storage in that browser and showed them in the card at the next
     sign-in. The quiet card removes that: the stored copies are deleted the next time the frame runs on your site,
     and the card shows no address. Your page was never told any of it. `login()` and `accountsChanged` remain the
     only source of addresses for your code.
@@ -1200,7 +1200,7 @@ untested: the vault frame sends no COEP header, so such a page may refuse to emb
 The vault's button (sign-in fallback, "Review in Journear Passport", export) is a fixed 320×72 px Journear Passport frame at the bottom right
 of the viewport, dark in both colour schemes. Don't cover it: whenever the popup couldn't open in the click (and for every export), users can't
 continue without it. On sandbox-dev since 2026-12-10, it is also Journear's card while a sign-in finishes after
-its window closed. Once the quiet card is deployed (built, not deployed) its `launcher` labels are: "Loading your
+its window closed. Since the quiet card (on sandbox-dev since 2026-12-10) its `launcher` labels are: "Loading your
 wallet…" (SDK 0.6.0 and earlier only; from 0.7.0 on nothing shows while the wallet loads), "Almost ready…" once the
 user has asked to sign in again while the wallet loads ([section 4](#a-repeat-login-joins)), "Taking a bit
 longer…" after 12 seconds (all `clickable: false`; a button that needs a click, such as "Review in Journear

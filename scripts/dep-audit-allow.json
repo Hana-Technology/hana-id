@@ -90,10 +90,11 @@
   },
   "RUSTSEC-2026-0387": {
     "where": [
-      "contracts/hana-signer/Cargo.lock"
+      "contracts/hana-signer/Cargo.lock",
+      "contracts/integration-tests/Cargo.lock"
     ],
     "reviewBy": "2026-12-31",
-    "reason": "crypto-bigint 0.5.5 through near-sdk (unit-testing) > near-vm-runner > p256, host unit-test builds only: cargo tree --target wasm32-unknown-unknown -e normal -i crypto-bigint prints nothing for hana-signer, so it is not in the contract wasm, and the unit-test VM handles no secret. The fix (0.7.6) is out of p256 0.13's reach. Arrived with the toolchain step (near-sdk 5.30.2)."
+    "reason": "crypto-bigint 0.5.5 through near-sdk (unit-testing) > near-vm-runner > p256, host unit-test builds only: cargo tree --target wasm32-unknown-unknown -e normal -i crypto-bigint prints nothing for hana-signer, so it is not in the contract wasm, and the unit-test VM handles no secret. The fix (0.7.6) is out of p256 0.13's reach. Arrived with the toolchain step (near-sdk 5.30.2). In contracts/integration-tests it is a dev-dependency only (p256 0.13.2 > elliptic-curve, added with the sandbox passkey tests): the test harness signs test proofs with throwaway test keys on a local node, is never deployed and handles no user secret."
   },
   "RUSTSEC-2026-0650": {
     "where": [

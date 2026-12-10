@@ -6,7 +6,8 @@
 //! and the differential corpus (`passkey-diff-v1.json`: inputs with the TypeScript verifier's verdicts). The
 //! TypeScript verifier (`packages/core/src/passkey`) reads the same files.
 
-mod support;
+// Also read by the tests of the contract around the verifier (tests/email/passkeys.rs).
+pub(super) mod support;
 
 mod client_data;
 mod differential;

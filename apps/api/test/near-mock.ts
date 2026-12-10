@@ -59,6 +59,10 @@ export class NearMock {
   viewFinality: unknown = undefined;
   /** Block times (ms) by block hash for `block` with a `block_id`; others answer `finalBlockTimeMs`, else the time of the read. */
   readonly blockTimes = new Map<string, number>();
+  /** When non-empty, each `get_passkey_config` answer takes its `block_hash` from here (a node answering from another block), then falls back. */
+  readonly passkeyConfigBlockHashes: string[] = [];
+  /** The `block_hash` of each receipt in an outcome (the block it ran in); null: the node does not say. */
+  receiptBlockHash: string | null = baseEncode(new Uint8Array(32).fill(9));
   readonly rpcMethods: string[] = [];
   readonly blockHash = baseEncode(new Uint8Array(32).fill(7));
   /** Hash of the latest final block (`block` with finality final); the access key view answers with `blockHash`. */
@@ -245,7 +249,7 @@ export class NearMock {
       if (!view) return { error: { name: 'HANDLER_ERROR', cause: { name: 'CONTRACT_EXECUTION_ERROR' }, data: `MethodNotFound ${name}` } };
       this.viewFinality = params.finality;
       try {
-        return { result: { result: [...new TextEncoder().encode(JSON.stringify(view(args) ?? null))], logs: [], block_height: 1000, block_hash: params.finality === 'final' ? this.finalBlockHash : this.blockHash } };
+        return { result: { result: [...new TextEncoder().encode(JSON.stringify(view(args) ?? null))], logs: [], block_height: 1000, block_hash: (name === 'get_passkey_config' ? this.passkeyConfigBlockHashes.shift() : undefined) ?? (params.finality === 'final' ? this.finalBlockHash : this.blockHash) } };
       } finally {
         this.viewFinality = undefined;
       }
@@ -323,7 +327,7 @@ export class NearMock {
       status,
       transaction: { hash },
       transaction_outcome: { outcome: { ...MOCK_TX_GAS } },
-      receipts_outcome: receiptsFor(tx.receiverId, status, failedIn),
+      receipts_outcome: receiptsFor(tx.receiverId, status, failedIn, this.receiptBlockHash),
       final_execution_status: 'EXECUTED',
     };
     this.outcomes.set(hash, outcome);
@@ -401,8 +405,8 @@ export function receiptFailure(executor: string | null, msg: string): { Failure:
 export const MOCK_TX_GAS = { gas_burnt: 2_427_922_607_472, tokens_burnt: '242792260747200000000' } as const;
 export const MOCK_RECEIPT_GAS = { gas_burnt: 5_123_456_789_012, tokens_burnt: '512345678901200000000' } as const;
 
-function receiptsFor(signer: string, status: Record<string, unknown>, failedIn: string | null): unknown[] {
-  const outcome = (executor: string, s: unknown): unknown => ({ outcome: { executor_id: executor, logs: [], status: s, ...MOCK_RECEIPT_GAS } });
+function receiptsFor(signer: string, status: Record<string, unknown>, failedIn: string | null, block: string | null): unknown[] {
+  const outcome = (executor: string, s: unknown): unknown => ({ ...(block === null ? {} : { block_hash: block }), outcome: { executor_id: executor, logs: [], status: s, ...MOCK_RECEIPT_GAS } });
   if (!('Failure' in status)) return [outcome(signer, status)];
   if (failedIn === null) return [];
   if (failedIn === signer) return [outcome(signer, status)];

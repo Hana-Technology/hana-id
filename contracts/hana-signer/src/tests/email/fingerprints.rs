@@ -892,14 +892,14 @@ fn storage_key_of_the_fingerprint_map_is_appended_for_good() {
 }
 
 #[test]
-fn migrate_v4_to_v5_keeps_every_storage_byte_view_session_and_path() {
+fn migrate_v4_to_v6_keeps_every_storage_byte_view_session_and_path() {
     let f = v4_fixture();
     let e = f["email_sub"].as_str().unwrap().to_string();
     let before = v4_storage();
     ctx_with_storage(ME, NOW_MS, before.clone());
     let c = HanaSigner::migrate();
-    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":4,"to_version":5}))]);
-    assert_eq!(c.state_version, 5);
+    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":4,"to_version":6}))]);
+    assert_eq!(c.state_version, 6);
     env::state_write(&c);
     drop(c);
     let after = near_sdk::mock::with_mocked_blockchain(|b| b.take_storage());
@@ -910,19 +910,22 @@ fn migrate_v4_to_v5_keeps_every_storage_byte_view_session_and_path() {
             assert_eq!(after.get(k), Some(v), "entry {}", hexs(k));
         }
     }
-    // The root struct: the v4 bytes with state_version 5, then the new map's prefix.
+    // The root struct: the v4 bytes with state_version 6, then the v5 map's prefix, then the v6 fields: two empty
+    // lists and the three passkey maps' prefixes (storage keys 14, 15, 16).
     use near_sdk::borsh::BorshDeserialize;
     let mut v4 = crate::migrate::HanaSignerV4::try_from_slice(&before[b"STATE".as_slice()]).unwrap();
-    v4.state_version = 5;
+    v4.state_version = 6;
     let mut expected = near_sdk::borsh::to_vec(&v4).unwrap();
     expected.extend([1, 0, 0, 0, 13]);
+    expected.extend([0, 0, 0, 0, 0, 0, 0, 0]);
+    expected.extend([1, 0, 0, 0, 14, 1, 0, 0, 0, 15, 1, 0, 0, 0, 16]);
     assert_eq!(after[b"STATE".as_slice()], expected);
 
     // Every view the fixture recorded, byte for byte (only state_version differs).
     ctx_with_storage(ME, NOW_MS, after);
     let c: HanaSigner = env::state_read().unwrap();
     let mut views = views_of(&c, &e);
-    assert_eq!(views["governance"]["state_version"], json!(5));
+    assert_eq!(views["governance"]["state_version"], json!(6));
     views["governance"]["state_version"] = json!(4);
     views["config"] = serde_json::to_value(c.get_config()).unwrap();
     views["session11"] = serde_json::to_value(c.get_session(pk(11))).unwrap();
@@ -968,9 +971,9 @@ fn after_the_v4_to_v5_migration_sessions_derive_the_same_paths_revoke_and_write(
 }
 
 #[test]
-fn migrate_refuses_a_v4_layout_that_claims_another_version_and_a_v5_state_runs_as_v5() {
+fn migrate_refuses_a_v4_layout_that_claims_another_version_and_a_v6_state_runs_as_v6() {
     use near_sdk::borsh::BorshDeserialize;
-    for version in [3u32, 5, 0] {
+    for version in [3u32, 5, 6, 0] {
         let mut storage = v4_storage();
         let raw = storage.get_mut(b"STATE".as_slice()).unwrap();
         let mut v4 = crate::migrate::HanaSignerV4::try_from_slice(raw).unwrap();
@@ -984,14 +987,14 @@ fn migrate_refuses_a_v4_layout_that_claims_another_version_and_a_v5_state_runs_a
     storage.get_mut(b"STATE".as_slice()).unwrap().push(0);
     ctx_with_storage(ME, NOW_MS, storage);
     expect_panic("Unexpected state version", || drop(HanaSigner::migrate()));
-    // A v5 state keeps its fingerprints through a v5 → v5 upgrade.
+    // A v6 state keeps its fingerprints through a v6 → v6 upgrade.
     let mut c = bob();
     record(&mut c, 7, three(1));
     env::state_write(&c);
     drop(c);
     ctx(ME, NOW_MS);
     let c = HanaSigner::migrate();
-    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":5,"to_version":5}))]);
+    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":6,"to_version":6}))]);
     assert_eq!(view(&c, &bob_path()), three(1));
 }
 

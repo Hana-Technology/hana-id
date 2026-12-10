@@ -122,7 +122,7 @@ export interface FinalOutcome {
   /** The transaction's own conversion step (it creates the first receipt). */
   transaction_outcome?: { outcome: BurntGas };
   /** Every receipt's outcome; `executor_id` is the account that ran it (the contract, or a contract it called). */
-  receipts_outcome?: { outcome: BurntGas & { logs?: string[]; executor_id?: string; status: { Failure?: unknown } | string } }[];
+  receipts_outcome?: { block_hash?: string; outcome: BurntGas & { logs?: string[]; executor_id?: string; status: { Failure?: unknown } | string } }[];
   transaction?: { hash: string };
   final_execution_status?: string;
 }

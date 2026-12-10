@@ -248,10 +248,19 @@ describe('check-instant-signin: NEAR on both providers', () => {
     const r = await run({}, { [PRIMARY]: v4, [FALLBACK]: v4 });
     expect(r.failures).toEqual([
       `near ${PRIMARY}: get_wallet_fingerprints: the contract has no such view (not the fingerprint upgrade, v5)`,
-      `near ${PRIMARY}: state_version 4, not 5 (the fingerprint upgrade)`,
+      `near ${PRIMARY}: state_version 4, not 5 or later (the fingerprint upgrade)`,
       `near ${FALLBACK}: get_wallet_fingerprints: the contract has no such view (not the fingerprint upgrade, v5)`,
-      `near ${FALLBACK}: state_version 4, not 5 (the fingerprint upgrade)`,
+      `near ${FALLBACK}: state_version 4, not 5 or later (the fingerprint upgrade)`,
     ]);
+  });
+
+  it('a later layout passes (6, the passkey upgrade, keeps the map), the same on both; one provider behind fails', async () => {
+    const v6 = { stateVersion: 6 };
+    const ok = await run({}, { [PRIMARY]: v6, [FALLBACK]: v6 });
+    expect(ok.failures).toEqual([]);
+    expect(ok.lines.join('\n')).toContain(`near ${PRIMARY}: state_version 6;`);
+    const split = await run({}, { [PRIMARY]: v6 });
+    expect(split.failures).toEqual(['near: the two providers disagree about state_version']);
   });
 
   it('the providers disagreeing fails: the canary view, the state, the keys, the sponsor', async () => {

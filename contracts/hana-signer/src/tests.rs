@@ -122,6 +122,22 @@ fn ctx(caller: &str, ms: u64) {
     ctx_with(caller, ms, NearToken::from_near(1));
 }
 
+/// The receipts created so far, without the one a session method makes to return the caller's deposit (since layout
+/// v6 `create_session` and `create_session_and_derive` are payable and a token session is charged nothing; these
+/// tests attach 1 NEAR to every call). Asserts that receipt, when there, is exactly that: the whole deposit, back to
+/// the caller, and at most one.
+fn mpc_receipts() -> Vec<near_sdk::mock::Receipt> {
+    let (refunds, rest): (Vec<_>, Vec<_>) = get_created_receipts().into_iter().partition(|r| matches!(r.actions.as_slice(), [MockAction::Transfer { .. }]));
+    assert!(refunds.len() <= 1, "{refunds:?}");
+    for refund in &refunds {
+        let [MockAction::Transfer { deposit, .. }] = refund.actions.as_slice() else { unreachable!() };
+        // To whoever made the call (the helpers open sessions as the relayer or as the admin).
+        assert!([acc(RELAYER), acc(ADMIN)].contains(&refund.receiver_id), "{refund:?}");
+        assert_eq!(*deposit, NearToken::from_near(1));
+    }
+    rest
+}
+
 fn panic_msg(err: Box<dyn std::any::Any + Send>) -> String {
     err.downcast_ref::<String>().cloned().or_else(|| err.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()
 }
@@ -536,8 +552,8 @@ fn session_argument_bounds() {
         (vec![1; 31], EXPIRES_MS, SALT.to_vec(), 3, "32-byte"),
         (pk(7), EXPIRES_MS, vec![9; 15], 3, "Salt must be 16-64 bytes"),
         (pk(7), EXPIRES_MS, vec![9; 65], 3, "Salt must be 16-64 bytes"),
-        (pk(7), NOW_MS, SALT.to_vec(), 3, "within 24 hours"),
-        (pk(7), NOW_MS + 24 * HOUR_MS + 1, SALT.to_vec(), 3, "within 24 hours"),
+        (pk(7), NOW_MS, SALT.to_vec(), 3, "within 7 days"),
+        (pk(7), NOW_MS + 7 * 24 * HOUR_MS + 1, SALT.to_vec(), 3, "within 7 days"),
         (pk(7), EXPIRES_MS, SALT.to_vec(), 0, "max_uses must be 1-500"),
         (pk(7), EXPIRES_MS, SALT.to_vec(), 501, "max_uses must be 1-500"),
     ];
@@ -557,7 +573,7 @@ fn derive_key_calls_the_mpc_with_the_session_path() {
     open(&mut c, "session_a", "s1", 7, 0);
     derive(&mut c, 7, 1);
     assert_eq!(c.get_session(pk(7)).unwrap().used, 1);
-    let receipts = get_created_receipts();
+    let receipts = mpc_receipts();
     assert_eq!(receipts.len(), 1);
     assert_eq!(receipts[0].receiver_id, acc("v1.signer-prod.testnet"));
     let MockAction::FunctionCallWeight { method_name, args, attached_deposit, prepaid_gas, .. } = &receipts[0].actions[0] else { panic!() };
@@ -743,7 +759,7 @@ fn login(c: &mut HanaSigner, token: &str, seed: u8, max_uses: u32) {
 /// Asserts the one MPC request created so far: `request_app_private_key` on the MPC for `path` with (PK1, PK2),
 /// domain 2, 1 yoctoNEAR and 20 Tgas.
 fn assert_one_mpc_request(path: &str) {
-    let receipts = get_created_receipts();
+    let receipts = mpc_receipts();
     assert_eq!(receipts.len(), 1);
     assert_eq!(receipts[0].receiver_id, acc("v1.signer-prod.testnet"));
     assert_eq!(receipts[0].actions.len(), 1);
@@ -791,8 +807,8 @@ fn combined_login_create_panics_leave_nothing() {
         (Box::new(call("session_a", "s1", vec![7; 31], EXPIRES_MS, SALT.to_vec(), 0, 3)), "32-byte"),
         (Box::new(call("session_a", "s1", pk(7), EXPIRES_MS, vec![9; 15], 0, 3)), "Salt must be 16-64 bytes"),
         (Box::new(call("session_a", "s1", pk(7), EXPIRES_MS, vec![9; 65], 0, 3)), "Salt must be 16-64 bytes"),
-        (Box::new(call("session_a", "s1", pk(7), NOW_MS, SALT.to_vec(), 0, 3)), "within 24 hours"),
-        (Box::new(call("session_a", "s1", pk(7), NOW_MS + 24 * HOUR_MS + 1, SALT.to_vec(), 0, 3)), "within 24 hours"),
+        (Box::new(call("session_a", "s1", pk(7), NOW_MS, SALT.to_vec(), 0, 3)), "within 7 days"),
+        (Box::new(call("session_a", "s1", pk(7), NOW_MS + 7 * 24 * HOUR_MS + 1, SALT.to_vec(), 0, 3)), "within 7 days"),
         (Box::new(call("session_a", "s1", pk(7), EXPIRES_MS, SALT.to_vec(), 0, 0)), "max_uses must be 1-500"),
         (Box::new(call("session_a", "s1", pk(7), EXPIRES_MS, SALT.to_vec(), 0, 501)), "max_uses must be 1-500"),
         (Box::new(call("session_a_k_reserved", "s1", pk(7), EXPIRES_MS, SALT.to_vec(), KEY_INDEX_LIMIT, 3)), "key_index must be below 2^31"),
@@ -949,7 +965,7 @@ fn combined_login_refuses_the_identity_app_key_and_leaves_nothing() {
     });
     assert_eq!(err, None);
     assert_eq!(c.get_session(pk(7)).unwrap().used, 1);
-    assert_eq!(get_created_receipts().len(), 1);
+    assert_eq!(mpc_receipts().len(), 1);
 }
 
 #[test]
@@ -1146,7 +1162,7 @@ fn vault_signatures_are_rejected_as_derive_and_revoke() {
         // The session is untouched and still live (get_session hides a revoked one).
         let session = c.get_session(pk(7)).expect("session still live");
         assert_eq!(session.used, 0);
-        assert!(get_created_receipts().is_empty());
+        assert!(mpc_receipts().is_empty());
     }
 }
 
@@ -1324,6 +1340,7 @@ fn owner_only_calls() -> Vec<(&'static str, Box<dyn Fn(&mut HanaSigner)>)> {
         ("enable_public_registration", Box::new(|c| c.enable_public_registration())),
         ("set_shared_clients", Box::new(|c| c.set_shared_clients(vec![]))),
         ("set_exit_clients", Box::new(|c| c.set_exit_clients(vec![]))),
+        ("set_passkey_origins", Box::new(|c| c.set_passkey_origins(vec![], vec![]))),
         ("set_issuer", Box::new(|c| c.set_issuer("evil".into(), vec!["https://evil.example".into()]))),
         ("mark_self_issued", Box::new(|c| c.mark_self_issued("google".into()))),
         ("accept_unrecorded_wallets", Box::new(|c| c.accept_unrecorded_wallets())),
@@ -1431,7 +1448,7 @@ fn admin_registration_emits_an_event() {
     c.admin_register_scope(vec![near_owner(ADMIN)], vec![google(C)], None, false);
     assert_eq!(
         events(),
-        vec![serde_json::json!({"standard":"hana-id","version":"1.4.0","event":"scope_registered","data":[{"scope_id":"s3","owners":[{"Near":{"account_id":ADMIN}}],"clients":[["google",C]],"allow_shared":false,"by":ADMIN,"admin":true}]})]
+        vec![serde_json::json!({"standard":"hana-id","version":"1.5.0","event":"scope_registered","data":[{"scope_id":"s3","owners":[{"Near":{"account_id":ADMIN}}],"clients":[["google",C]],"allow_shared":false,"by":ADMIN,"admin":true}]})]
     );
 }
 
@@ -1891,7 +1908,7 @@ fn owners_remove_clients_immediately() {
     c.remove_client("s1".into(), OwnerAuth::Near, "google".into(), A2.into());
     assert_eq!(
         events()[0],
-        serde_json::json!({"standard":"hana-id","version":"1.4.0","event":"client_removed","data":[{"scope_id":"s1","provider":"google","aud":A2,"free_at_ms":NOW_MS + DELAY_MS,"by":{"Near":{"account_id":ALICE}}}]})
+        serde_json::json!({"standard":"hana-id","version":"1.5.0","event":"client_removed","data":[{"scope_id":"s1","provider":"google","aud":A2,"free_at_ms":NOW_MS + DELAY_MS,"by":{"Near":{"account_id":ALICE}}}]})
     );
     assert_eq!(c.scope_for_client("google".into(), A2.into()), None);
     assert_eq!(c.get_scope("s1".into()).unwrap().clients, vec![google(A)]);
@@ -2315,7 +2332,7 @@ fn shared_client_additions_are_delayed() {
     c.set_shared_clients(vec![google(SHARED)]);
     assert_eq!(
         events()[0],
-        serde_json::json!({"standard":"hana-id","version":"1.4.0","event":"shared_clients_set","data":[{"shared_clients":[],"pending_shared_clients":[{"provider":"google","aud":SHARED,"effective_at_ms":NOW_MS + DELAY_MS}]}]})
+        serde_json::json!({"standard":"hana-id","version":"1.5.0","event":"shared_clients_set","data":[{"shared_clients":[],"pending_shared_clients":[{"provider":"google","aud":SHARED,"effective_at_ms":NOW_MS + DELAY_MS}]}]})
     );
     let cfg = c.get_config();
     assert!(cfg.shared_clients.is_empty());
@@ -2536,7 +2553,7 @@ fn disabling_shared_login_is_immediate() {
     c.disable_shared_login("s1".into(), OwnerAuth::Near);
     assert_eq!(
         events()[1],
-        serde_json::json!({"standard":"hana-id","version":"1.4.0","event":"shared_login_disabled","data":[{"scope_id":"s1","by":{"Near":{"account_id":ALICE}}}]})
+        serde_json::json!({"standard":"hana-id","version":"1.5.0","event":"shared_login_disabled","data":[{"scope_id":"s1","by":{"Near":{"account_id":ALICE}}}]})
     );
     let s1 = c.get_scope("s1".into()).unwrap();
     assert!(!s1.allow_shared);
@@ -2786,7 +2803,7 @@ fn a_dropped_pending_shared_client_is_retired_too() {
 
 /// One NEP-297 event line as the contract logs it.
 fn ev(event: &str, data: Value) -> Value {
-    serde_json::json!({"standard":"hana-id","version":"1.4.0","event":event,"data":[data]})
+    serde_json::json!({"standard":"hana-id","version":"1.5.0","event":event,"data":[data]})
 }
 
 /// Like ctx, with `input` as the call's raw input and no deposit.
@@ -3660,8 +3677,11 @@ fn the_session_floor_is_owner_only_raised_only_and_never_in_the_future() {
 }
 
 #[test]
-fn a_session_without_created_at_counts_as_opened_max_session_ms_before_its_expiry() {
-    use crate::sessions::MAX_SESSION_MS;
+fn a_session_without_created_at_counts_as_opened_24_hours_before_its_expiry_whatever_the_cap_is_now() {
+    // D999: the cap is 7 days since layout v6, but a v1 record was opened under the 24-hour cap, and that is the
+    // bound it is judged by. With today's cap the floor below would have to be 6 days earlier to cut it off.
+    use crate::sessions::V1_MAX_SESSION_MS as MAX_SESSION_MS;
+    assert_eq!((MAX_SESSION_MS, crate::sessions::MAX_SESSION_MS), (24 * HOUR_MS, 7 * 24 * HOUR_MS));
     // A session record written by v1 code has no created_at_ms (a deployment migrated from v1, as sandbox-dev was,
     // may still hold one). This one expires at EXPIRES_MS: it was opened no earlier than EXPIRES_MS - 24 h, and that
     // is what the floor is compared with.
@@ -4200,7 +4220,7 @@ fn governance_view() {
     assert_eq!(
         serde_json::to_value(c.get_governance()).unwrap(),
         serde_json::json!({
-            "state_version":5,
+            "state_version":6,
             "watchdogs":[{"account_id":WATCHDOG,"confirm_from_ms":NOW_MS}],
             "keys_slow_until_ms":0,
             "updater_keys":[],
@@ -4221,7 +4241,7 @@ fn unhex(s: &str) -> Vec<u8> {
 
 #[test]
 fn migrations_refuse_a_state_they_do_not_migrate_from() {
-    // migrate on a state that is neither the v3, the v4 nor the v5 layout: here a v5 state cut short by one byte (corrupt).
+    // migrate on a state that is none of the v3 to v6 layouts: here a v6 state cut short by one byte (corrupt).
     // A v2 state, which has no migration any more, is refused the same way (tests/email.rs
     // migrate_refuses_every_state_it_does_not_migrate_from: a state shorter than the v3 layout).
     let c = setup();
@@ -4231,7 +4251,7 @@ fn migrations_refuse_a_state_they_do_not_migrate_from() {
     // On no state at all.
     ctx_with_storage(ME, NOW_MS, Default::default());
     expect_panic("Unexpected state version", || drop(HanaSigner::migrate()));
-    // migrate on a v5 layout that claims another version.
+    // migrate on a v6 layout that claims another version.
     let mut c = setup();
     c.state_version = 3;
     env::state_write(&c);
@@ -4239,7 +4259,7 @@ fn migrations_refuse_a_state_they_do_not_migrate_from() {
 }
 
 #[test]
-fn migrate_keeps_a_v5_state_as_it_is() {
+fn migrate_keeps_a_v6_state_as_it_is() {
     let mut c = setup();
     ctx(ADMIN, NOW_MS);
     c.add_watchdog(acc(WATCHDOG2));
@@ -4250,7 +4270,7 @@ fn migrate_keeps_a_v5_state_as_it_is() {
     drop(c);
     ctx(ME, NOW_MS);
     let migrated = HanaSigner::migrate();
-    assert_eq!(events(), vec![ev("state_migrated", serde_json::json!({"from_version":5,"to_version":5}))]);
+    assert_eq!(events(), vec![ev("state_migrated", serde_json::json!({"from_version":6,"to_version":6}))]);
     assert_eq!((migrated.get_config(), migrated.get_governance(), migrated.get_key_changes()), (config, governance, changes));
     assert_eq!(migrated.get_key_changes()[0].id, key);
 }

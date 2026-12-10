@@ -13,6 +13,7 @@ import { log } from '../log.ts';
 import { ipSubject } from '../ip.ts';
 import { nearRpc } from '../near/rpc.ts';
 import type { Limit } from '../rate-limiter.ts';
+import { SESSION_TOO_LONG_ERROR, sessionTooLong } from '../validate.ts';
 import { type SessionView, isSessionView } from '../views.ts';
 import { type Keks, SHARE_KEY_BYTES, kekFor, loadKeks, unwrapShareKey, wrapShareKey } from './kek.ts';
 import { SHARE_PER_MINUTE, VAULT_LIMIT_PERIOD_S, VAULT_PER_IP_MINUTE, fingerprintIpKey, vaultIpKey, vaultShareKey } from './limits.ts';
@@ -262,7 +263,8 @@ type SpentSession = { ok: true; session: SessionView } | { ok: false; status: nu
 
 /**
  * The session for `sessionPk`, read fresh from chain (never the cache), if it is live, in `scopeId` and used up
- * (`used === max_uses`): then the share is the only way back to the key. A missing or not-yet-spent session is
+ * (`used === max_uses`): then the share is the only way back to the key. A session that ends further ahead than this
+ * API accepts is refused (`session_too_long`). A missing or not-yet-spent session is
  * re-read for a while, since the node that answers may be a block behind the login that created it.
  */
 async function spentSession(env: Env, sessionPk: Uint8Array, scopeId: string): Promise<SpentSession> {
@@ -282,6 +284,9 @@ async function spentSession(env: Env, sessionPk: Uint8Array, scopeId: string): P
       if (session.scope_id !== scopeId) return { ok: false, status: 403, code: 'scope_mismatch', error: 'The session is for another scope' };
       // get_session still returns an expired session until it is pruned; it can't come back to life.
       if (session.expires_at_ms <= Date.now()) return { ok: false, status: 404, code: 'unknown_session', error: 'No live session for this key' };
+      // A share's row is kept SHARE_TOMBSTONE_MS from its creation, and "one share per session key" holds only
+      // while the row exists: so no share for a session that could outlive it (validate.ts sessionTooLong, D1004).
+      if (sessionTooLong(session.expires_at_ms, Date.now())) return { ok: false, status: 403, code: 'session_too_long', error: SESSION_TOO_LONG_ERROR };
       if (session.used === session.max_uses) return { ok: true, session };
     }
     if (Date.now() + SESSION_RETRY_INTERVAL_MS > deadline) break;

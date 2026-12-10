@@ -128,7 +128,7 @@ fn no_passkey_refusal_text_is_or_contains_or_is_inside_another_text_of_the_contr
     }
     // The reader does find the contract's panics.
     let all: Vec<String> = sources.iter().flat_map(|(_, source)| string_literals(source)).collect();
-    for known in ["Paused", "Invalid token signature", "Invalid aud", "Session expiry must be within 24 hours"] {
+    for known in ["Paused", "Invalid token signature", "Invalid aud", "Session expiry must be within 7 days"] {
         assert!(all.iter().any(|l| l == known), "{known}");
     }
 }
@@ -149,18 +149,32 @@ fn the_module_writes_its_refusals_as_values_not_as_panics() {
 }
 
 #[test]
-fn nothing_in_the_contract_reaches_the_module_yet() {
-    // ADDRESS IMPACT of piece 2: none. The module is compiled into the crate but no method, no stored type and no
-    // other module names it, so the deployed contract's behaviour cannot change. PIECE 3 REMOVES THIS TEST when it
-    // wires the module into the funnel (`issuers.rs`), and takes over the proof of what changes.
+fn one_funnel_reaches_the_verifier_and_the_module_holds_no_state() {
+    // Piece 3 wired the module in. What must stay true: one place calls the verifier (`passkeys.rs`
+    // `verify_passkey`), one place calls that (`verify_session_proof`), and only the session opener calls that. So a
+    // passkey proof can be accepted nowhere else, whatever is added later, without this test being changed.
+    let code_of = |source: &str| source.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
     for (name, source) in other_sources() {
-        let code: String = source.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
-        if name == "lib.rs" {
-            assert_eq!(code.matches("webauthn").count(), 1, "lib.rs names the module once, to compile it");
-            assert!(code.contains("#[allow(dead_code)]\nmod webauthn;"));
-        } else {
-            assert!(!code.contains("webauthn"), "{name} names the passkey module");
+        let code = code_of(&source);
+        let expect = |needle: &str, count: usize| assert_eq!(code.matches(needle).count(), count, "{name}: {needle}");
+        expect("webauthn::verify(", usize::from(name == "passkeys.rs"));
+        // Its definition and its one call, both in passkeys.rs.
+        expect("verify_passkey(", if name == "passkeys.rs" { 2 } else { 0 });
+        expect("verify_session_proof(", match name.as_str() {
+            "passkeys.rs" => 1, // the definition
+            "sessions.rs" => 1, // open_session
+            _ => 0,
+        });
+        // The record is written in one place and deleted nowhere.
+        expect("passkeys.insert(", usize::from(name == "passkeys.rs"));
+        for forbidden in ["passkeys.remove(", "passkeys.set(", "passkeys.get_mut(", "passkeys.entry(", "rsa_passkey_list.remove(", "rsa_passkey_counts.remove("] {
+            expect(forbidden, 0);
         }
+        expect("record_passkey(", match name.as_str() {
+            "passkeys.rs" => 1,
+            "sessions.rs" => 1,
+            _ => 0,
+        });
     }
     let source = source_text("webauthn.rs");
     for forbidden in ["#[near", "near_bindgen", "storage_", "env::state", "LookupMap", "IterableMap", "Promise", "env::log", "env::block", "env::predecessor", "env::signer", "env::current_account"] {

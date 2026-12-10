@@ -235,8 +235,7 @@ key export from Home on testnet; the exported key matched the one the app's own 
 from a link was refused as designed. That is one account, through Google and Hana's shared login only: an email user's
 Home sign-in and the exit route have not been tried live. H9 (devices and stopping auto-approve, device sessions and
 email sharing from Home) and H10 (email users in Home, and Home through the exit client) are built and independently
-security-reviewed with fixes in; they are live on sandbox-dev since 2026-11-10. Until H10 ships, Home export doesn't cover
-apps reachable only through the exit client or by email. H12 (linking Home from the consent and approval screens, and
+security-reviewed with fixes in; they are live on sandbox-dev since 2026-11-10. H10 has not been tried live yet. H12 (linking Home from the consent and approval screens, and
 real testnet runs of the remaining cases) is not started. Until then nothing links to Home: it is reachable only by
 typing its address.
 
@@ -561,9 +560,9 @@ anything. After a forged key, the runbook retires older sessions before unpausin
   Hana's shared login, through the exit client. It runs on sandbox-dev, but nothing links to it yet, so users can't
   find it, and the exit route hasn't been tried live (section 2.7).
 - **If a partner shuts down:** its users' wallets still exist on their chains. Through Home and the exit client, Hana
-  can still open them. A suspended or deleted app doesn't stop Home: Home works by scope. Exception: until Home's export
-  covers the exit and email routes (H10: built and reviewed, on sandbox-dev since 2026-11-10, not tried live), some users of a partner that
-  removed every route could see their wallet but not move it from Home.
+  can still open them. A suspended or deleted app doesn't stop Home: Home works by scope. Home's export
+  covers the exit and email routes on sandbox-dev since 2026-11-10 (H10), but they are not yet proven: H10 has not been
+  tried live yet.
 - **If Hana shuts down:** funds stay on Stellar, EVM and NEAR chains, untouched. But logging in needs Hana's pages (Google
   only returns tokens to Hana's registered page), Hana's relayer (or someone paying NEAR gas directly), the contract
   (whose Google keys are kept current by Hana's cron or the council), and NEAR's MPC network. A standalone, open-source

@@ -16,7 +16,10 @@
      a strict form a test parses (`docs/verified/README.md`). Each current-state doc's "Last verified" line is fixed
      text pointing there; the three partner-facing docs (`integration.md`, `partner-start-here.md`,
      `platform-guide.md`) get a fixed line naming no repository path ("Last verified against code with every
-     change.", the guide adding its SDK release). The old lines moved once, unchanged, to
+     change.", the guide adding its SDK release). The five specs still being built (`instant-signin-spec.md`,
+     `passkey-spec.md`, `partner-platform-spec.md`, `quiet-signin-spec.md`, `simpler-approvals-spec.md`), whose
+     status lines grew the same way, get the same pointer; a merged batch's spec keeps its text. Standing sentences
+     that shared a paragraph with an old line stay in the doc. The old lines moved once, unchanged, to
      `docs/verified/history/<doc>.md`, one entry per line. `pnpm docs:verified [doc]` prints the newest. The playbooks'
      `LAST_VERIFIED` (the admin portal's "last verified" date) is now the newest note's date for
      `docs/playbooks.md`, written by `gen-docs` into `packages/playbooks/src/last-verified.ts` and checked by its test.
@@ -45,8 +48,7 @@
   Each history file's entries, joined, equal the doc's old text with whitespace normalised.
 - **Rejected.** A generated index or a single verified log committed in the repository (every branch would edit it
   again); one note per doc per branch (more files, no gain); rewriting the code's "`docs/decisions.md` Dnnn"
-  references (the pointer keeps them true); converting the active specs' own status lines (specs are history; they
-  keep their text).
+  references (the pointer keeps them true).
 - Address impact: **none** (docs and tooling only).
 
 Amends: D705, D932

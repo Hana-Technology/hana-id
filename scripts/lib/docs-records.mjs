@@ -23,7 +23,8 @@ export const PARTNER_POINTER = 'Last verified against code with every change.';
 /** The partner guide's, which also names the current SDK release. */
 export const integrationPointer = (sdkVersion) => `${PARTNER_POINTER} Current release: SDK ${sdkVersion}.`;
 
-/** The current-state docs whose "Last verified" line is the fixed pointer (docs/README.md lists them). */
+/** The docs whose "Last verified" line is the fixed pointer: the current-state docs docs/README.md lists, the app
+ * READMEs, and the specs still being built. */
 export const POINTER_DOCS = [
   'docs/README.md',
   'docs/system-overview.md',
@@ -42,6 +43,12 @@ export const POINTER_DOCS = [
   'apps/console/README.md',
   'apps/email-issuer/README.md',
   'apps/watchdog/README.md',
+  // The specs still being built, whose status lines every branch of theirs used to prepend to.
+  'docs/instant-signin-spec.md',
+  'docs/passkey-spec.md',
+  'docs/partner-platform-spec.md',
+  'docs/quiet-signin-spec.md',
+  'docs/simpler-approvals-spec.md',
 ];
 /** The partner-facing current-state docs, with their own repository-free fixed line. */
 export const PARTNER_DOCS = ['docs/integration.md', 'docs/partner-start-here.md', 'docs/platform-guide.md'];

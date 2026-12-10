@@ -1,7 +1,7 @@
 # Verified on 2026-12-10: `chore/docs-per-change`
 
 - `docs/README.md`: the Reference rows for `decisions/` and `verified/` and "Where to put new knowledge" (notes, `decision:new`, a branch from before), D1015; its "Last verified" line is the fixed pointer, the old text in `docs/verified/history/docs-README.md`; nothing else re-checked (not merged)
-- `docs/system-overview.md`: its "Last verified" line is the fixed pointer, the old text moved unchanged to `docs/verified/history/docs-system-overview.md`, D1015; nothing else re-checked (not merged)
+- `docs/system-overview.md`: its "Last verified" line is the fixed pointer, the old text moved unchanged to `docs/verified/history/docs-system-overview.md`; its standing caveat (sandbox-dev's live state is as `operations.md` records it; nothing else checked against the live system) kept in the body, D1015; nothing else re-checked (not merged)
 - `docs/architecture.md`: its "Last verified" line is the fixed pointer, the old text moved unchanged to `docs/verified/history/docs-architecture.md`, D1015; nothing else re-checked (not merged)
 - `docs/security.md`: its "Last verified" line is the fixed pointer, the old text moved unchanged to `docs/verified/history/docs-security.md`, D1015; nothing else re-checked (not merged)
 - `docs/contract-interface.md`: its "Last verified" line is the fixed pointer, the old text moved unchanged to `docs/verified/history/docs-contract-interface.md`, D1015; nothing else re-checked (not merged)
@@ -21,3 +21,8 @@
 - `docs/partner-start-here.md`: its "Last verified" line is the fixed partner line, the old text in `docs/verified/history/docs-partner-start-here.md`, D1015; nothing else re-checked (not merged)
 - `docs/platform-guide.md`: its "Last verified" line is the fixed partner line, the old text in `docs/verified/history/docs-platform-guide.md`, D1015; nothing else re-checked (not merged)
 - `docs/decisions.md`: now a pointer to `docs/decisions/` (873 files split byte for byte; the sections and the "Superseded or amended" table frozen in `docs/decisions/history/layout.md`; the rows as link lines), D1015 added; its old "Last verified" text in `docs/verified/history/docs-decisions.md` (not merged)
+- `docs/instant-signin-spec.md`: its "Last verified" line is the fixed pointer, the old text moved unchanged to `docs/verified/history/docs-instant-signin-spec.md`; the standing sentences after the old dates (where the code was read) kept in the body, D1015; nothing else re-checked (not merged)
+- `docs/passkey-spec.md`: its "Last verified" line is the fixed pointer, the old text moved unchanged to `docs/verified/history/docs-passkey-spec.md`; the standing sentences after the old dates (where the code was read) kept in the body, D1015; nothing else re-checked (not merged)
+- `docs/partner-platform-spec.md`: its "Last verified" line is the fixed pointer, the old text moved unchanged to `docs/verified/history/docs-partner-platform-spec.md`, D1015; nothing else re-checked (not merged)
+- `docs/quiet-signin-spec.md`: its "Last verified" line is the fixed pointer, the old text moved unchanged to `docs/verified/history/docs-quiet-signin-spec.md`, D1015; nothing else re-checked (not merged)
+- `docs/simpler-approvals-spec.md`: its "Last verified" line is the fixed pointer, the old text moved unchanged to `docs/verified/history/docs-simpler-approvals-spec.md`, D1015; nothing else re-checked (not merged)

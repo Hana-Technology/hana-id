@@ -43,7 +43,7 @@ describe('verification notes (docs/verified/)', () => {
   });
 
   it('every tracked doc carries its fixed "Last verified" line once, and no line of the old growing form', () => {
-    expect(POINTER_DOCS.length + PARTNER_DOCS.length).toBe(20);
+    expect(POINTER_DOCS.length + PARTNER_DOCS.length).toBe(25);
     for (const doc of [...POINTER_DOCS, ...PARTNER_DOCS]) {
       const expected = expectedHead(doc, sdkVersion)!;
       expect(headProblems(doc, read(doc), expected), doc).toEqual([]);
@@ -119,20 +119,18 @@ describe('decisions (docs/decisions/)', () => {
 
 // Numbers named but never given, each for a reason the text around it states.
 const KNOWN_GAPS: Record<string, string> = {
-  D407: 'a number one branch wrote down and gave back (D406 note)',
+  D407: "a number one branch wrote down and gave back (D406's and D409's notes)",
   D472: 'an early number of D474 on an unmerged branch (hana-home-h6-design.md)',
-  D565: 'the second signer, on a local branch only (contract-interface.md)',
-  D911: 'taken by a branch open beside D912, never merged',
-  D933: 'unused (D935 says so)',
-  D993: 'left for a branch that merged with no new number (D991 note)',
-  D1013: 'the passkey removal, on `feat/passkey-removal-contract` until it merges',
+  D565: 'the second signer, on a local branch only (contract-interface.md, D998)',
+  D993: "left for a branch that merged with no new number (D994's and D995's notes)",
+  D1013: 'the passkey removal, on `feat/passkey-removal-contract` until it merges (D1014 notes it)',
 };
 const KNOWN_GAP_RANGES: Record<string, string> = {
   'D630–D639': "the second signer's decisions, on a local branch only (contract-interface.md, D998)",
 };
 
-/** Files whose decision numbers are made up on purpose: the tooling's own fixtures. */
-const FIXTURE_FILES = new Set(['scripts/test/docs-records-tools.test.ts']);
+/** Files whose decision numbers are made up on purpose, or are the gap list itself: this file and the tooling's. */
+const FIXTURE_FILES = new Set(['scripts/test/docs-records.test.ts', 'scripts/test/docs-records-tools.test.ts']);
 
 /** Tracked and new files whose text names decisions (not the frozen history, not data files such as vectors). */
 function scannedFiles(): string[] {
@@ -153,28 +151,47 @@ function scannedFiles(): string[] {
 /** A Markdown file's text outside its fenced code blocks (examples there name numbers that do not exist yet). */
 const outsideFences = (text: string) => text.replace(/^```[^\n]*\n[\s\S]*?^```[^\n]*$/gmu, '');
 
-describe('decision references in the code and the docs', () => {
-  it('every Dnnn named exists, a range D<a>–D<b> has a decision in it, and the known gaps are named for a reason', () => {
-    const missing: string[] = [];
-    const gapsSeen = new Set<string>();
-    for (const f of scannedFiles()) {
-      let text = read(f);
-      if (f.endsWith('.md')) text = outsideFences(text);
-      // Ranges first: either end may be a number never used.
-      text = text.replace(/(?<![\w-])D(\d{1,4})\s?[–-]\s?D(\d{1,4})(?![\w-])/gu, (_m, a: string, b: string) => {
-        let any = false;
-        for (let n = Number(a); n <= Number(b); n++) if (ids.has(`D${n}`)) any = true;
-        if (!any && !(`D${a}–D${b}` in KNOWN_GAP_RANGES)) missing.push(`${f}: D${a}–D${b}`);
-        return ' ';
-      });
-      for (const id of decisionRefs(text)) {
-        if (ids.has(id)) continue;
-        if (id in KNOWN_GAPS) gapsSeen.add(id);
-        else missing.push(`${f}: ${id}`);
-      }
+/** Every file's text as the check reads it, once. */
+const scanned = scannedFiles().map((f) => ({ f, text: f.endsWith('.md') ? outsideFences(read(f)) : read(f) }));
+
+/**
+ * What is wrong with the references, given a gap list: `missing`, a number (or a range with no decision in it) named
+ * but neither given nor a known gap; `stale`, a known gap no file names any more and no decision has since taken.
+ */
+function referenceProblems(gaps: Record<string, string>, gapRanges: Record<string, string>): { missing: string[]; stale: string[] } {
+  const missing = new Set<string>();
+  const seen = new Set<string>();
+  for (const { f, text: raw } of scanned) {
+    // Ranges first: either end may be a number never used.
+    const text = raw.replace(/(?<![\w-])D(\d{1,4})\s?[–-]\s?D(\d{1,4})(?![\w-])/gu, (_m, a: string, b: string) => {
+      const range = `D${a}–D${b}`;
+      let any = false;
+      for (let n = Number(a); n <= Number(b); n++) if (ids.has(`D${n}`)) any = true;
+      if (any) return ' ';
+      if (range in gapRanges) seen.add(range);
+      else missing.add(`${f}: ${range}`);
+      return ' ';
+    });
+    for (const id of decisionRefs(text)) {
+      if (ids.has(id)) continue;
+      if (id in gaps) seen.add(id);
+      else missing.add(`${f}: ${id}`);
     }
-    expect([...new Set(missing)]).toEqual([]);
-    // A gap no longer named anywhere leaves the list (one given since, such as D1013 once merged, may stay).
-    for (const id of Object.keys(KNOWN_GAPS)) expect(gapsSeen.has(id) || ids.has(id), `${id} is no longer named`).toBe(true);
+  }
+  const stale = [...Object.keys(gaps), ...Object.keys(gapRanges)].filter((g) => !seen.has(g) && !ids.has(g));
+  return { missing: [...missing], stale };
+}
+
+describe('decision references in the code and the docs', () => {
+  it('every Dnnn named exists, a range D<a>–D<b> has a decision in it, and every known gap is still named', () => {
+    expect(referenceProblems(KNOWN_GAPS, KNOWN_GAP_RANGES)).toEqual({ missing: [], stale: [] });
+  });
+
+  it('the check bites: a gap no file names is stale, and a named gap left off the list is missing', () => {
+    expect(referenceProblems({ ...KNOWN_GAPS, D9998: 'named nowhere' }, { ...KNOWN_GAP_RANGES, 'D9990–D9991': 'named nowhere' }).stale).toEqual(['D9998', 'D9990–D9991']);
+    const { D407: _named, ...withoutD407 } = KNOWN_GAPS;
+    const r = referenceProblems(withoutD407, {});
+    expect(r.missing).toEqual(expect.arrayContaining([expect.stringMatching(/: D407$/u), expect.stringMatching(/: D630–D639$/u)]));
+    expect(r.stale).toEqual([]);
   });
 });

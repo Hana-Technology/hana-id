@@ -5,7 +5,10 @@ questions honestly. It states every gap plainly. Decide later what to share outs
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
-Where the docs lag the code or git, this file says so.
+Where the docs lag the code or git, this file says so. Sandbox-dev's live state is as `docs/operations.md` "What
+sandbox-dev runs" records it, corrected on 2026-11-10 by the person who ran that day's deploy and tests (Hana Home, the
+email co-signer, alerting, the Google consent screen, partner onboarding, the demo site, priorities). Nothing else here
+was checked against the live system.
 
 Names: users, partners and staff now read the product as **Journear Passport**, the company or service as **Journear**,
 and Hana Home as **Passport Home** (D765, live on sandbox-dev since 2026-11-12). This

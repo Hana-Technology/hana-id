@@ -25,7 +25,9 @@ lower case with every run of other characters turned into one `-` (`chore/docs-p
 `scripts/test/docs-records.test.ts` (in the docs step of `pnpm verify`) refuses a note that breaks any of this.
 
 The docs this covers carry one fixed line instead of a date: every reference doc that `docs/README.md` lists, and the
-app READMEs (`apps/admin`, `apps/console`, `apps/email-issuer`, `apps/watchdog`). The three partner-facing docs
+app READMEs (`apps/admin`, `apps/console`, `apps/email-issuer`, `apps/watchdog`), and the specs still being built
+(`instant-signin-spec.md`, `passkey-spec.md`, `partner-platform-spec.md`, `quiet-signin-spec.md`,
+`simpler-approvals-spec.md`; `POINTER_DOCS` in `scripts/lib/docs-records.mjs`). The three partner-facing docs
 (`integration.md`, `partner-start-here.md`, `platform-guide.md`) name no repository path, so theirs says only "Last
 verified against code with every change." (the partner guide adds its SDK release). A note may name any existing doc,
 specs included.

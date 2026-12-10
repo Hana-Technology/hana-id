@@ -20,12 +20,12 @@ import { signerPanic } from '../src/panics.ts';
 import { forgetPasskeyConfig } from '../src/passkey/chain.ts';
 import { POOL_METHODS, parseRelayerKeys } from '../src/relayer-config.ts';
 import {
+  CANCELS_PER_REMOVAL,
   CANCEL_RETIRE_ROOT_ACTION,
   HOME_LINK_RETIRE_CANCEL_ENDPOINT,
   LINK_RETIRE_CANCEL_ENDPOINT,
   LINK_RETIRE_ENDPOINT,
   REMOVALS_PER_ROOT_HOUR,
-  REMOVAL_CANCELS_PER_ROOT_MINUTE,
   RETIRE_ROOT_ACTION,
   type RemovalAction,
   removalOn,
@@ -450,18 +450,86 @@ describe('POST /v1/link/retire', () => {
     expect(sentOf('retire_root')).toHaveLength(0);
   });
 
-  it('a cancel has its own window for one wallet, and counts nowhere a request counts', async () => {
+  it('a cancel is counted per waiting removal and epoch, and counts nowhere a request counts', async () => {
     retirement = waiting();
     fresh();
-    for (let i = 0; i < REMOVAL_CANCELS_PER_ROOT_MINUTE; i++) expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, i % 2 ? 'email' : 'google')).status).toBe(200);
+    for (let i = 0; i < CANCELS_PER_REMOVAL; i++) expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(200);
     const over = await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google');
-    expect([over.status, (await json(over)).error]).toEqual([429, 'Rate limit exceeded (removal cancels per wallet per minute)']);
+    expect([over.status, (await json(over)).error]).toEqual([429, 'Rate limit exceeded (cancels of this removal by this sign-in per day)']);
     expect(over.headers.get('retry-after')).toMatch(/^\d+$/u);
-    expect(sentOf('cancel_retire_root')).toHaveLength(REMOVAL_CANCELS_PER_ROOT_MINUTE);
-    // Twenty cancels took nothing from the shared window or the requests' own: a request still goes.
+    expect(sentOf('cancel_retire_root')).toHaveLength(CANCELS_PER_REMOVAL);
+    // The same removal after the account's epoch moved: counted from zero (a cancel made for the old epoch can only
+    // have failed on chain, and must not stand in the way of one made for the new).
+    epoch += 1;
+    wallet();
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey')).status).toBe(200);
+    // The cancels took nothing from the shared window or the requests' own: a request still goes.
     retirement = null;
     fresh();
     expect((await send(LINK_RETIRE_ENDPOINT, 'google')).status).toBe(200);
+  });
+
+  // Re-review of PR 332: whoever holds a backup sends removals straight to the contract (no API limit) and bursts good
+  // cancels through the API each time. With a count per wallet (20 a minute, 200 a day) that used the wallet's cancels
+  // up, and one more removal left the owner's cancel refused for up to a day: longer than sandbox-dev's 10-minute wait.
+  it('bursts of good cancels of earlier removals never leave a later removal’s cancel refused', async () => {
+    const t0 = Date.now() - 3_600_000;
+    for (let n = 0; n < 45; n++) {
+      // A new removal on chain (its own time), then the burst: every cancel the API will take for it.
+      retirement = { ...waiting(), requested_at_ms: t0 + n };
+      fresh();
+      for (let i = 0; i < CANCELS_PER_REMOVAL; i++) expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(200);
+      expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(429);
+    }
+    expect(sentOf('cancel_retire_root')).toHaveLength(45 * CANCELS_PER_REMOVAL);
+    // One more removal: the owner's cancel goes, by passkey or by the other backup.
+    retirement = { ...waiting(), requested_at_ms: t0 + 1000 };
+    fresh();
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey')).status).toBe(200);
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'email')).status).toBe(200);
+  });
+
+  // Security review of PR 334: a cancel the API accepts can be refused by the contract with the removal left waiting
+  // (a token just past its `exp`, inside the API's tolerated clock skew; any difference between the two checks). With
+  // one count for the removal, five of those by whoever holds one sign-in left every other sign-in's cancel refused.
+  it('five cancels by one sign-in that the contract refuses leave the other sign-ins’ cancels free', async () => {
+    retirement = waiting();
+    fresh();
+    near.contract.cancel_retire_root = () => {
+      throw new Error('Token expired');
+    };
+    for (let i = 0; i < CANCELS_PER_REMOVAL; i++) {
+      const r = await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google');
+      expect(r.status, `refused on chain ${i}`).toBeGreaterThanOrEqual(400);
+      expect(r.status).not.toBe(429);
+    }
+    expect(sentOf('cancel_retire_root')).toHaveLength(CANCELS_PER_REMOVAL);
+    // Executed and refused: counted, for that sign-in only.
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(429);
+    near.contract.cancel_retire_root = () => null;
+    // The removal still waits at the same epoch: the passkey's cancel, and the other backup's, are relayed.
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey')).status).toBe(200);
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'email')).status).toBe(200);
+    expect(sentOf('cancel_retire_root')).toHaveLength(CANCELS_PER_REMOVAL + 2);
+  });
+
+  it('a cancel that was certainly not executed is not counted; a refused one is not counted either', async () => {
+    retirement = waiting();
+    fresh();
+    // No relayer key: the relay is not sent.
+    for (let i = 0; i < CANCELS_PER_REMOVAL + 2; i++) {
+      const r = await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google', { env: { ...onEnv(), RELAYER_KEYS: '' } });
+      expect([r.status, (await json(r)).code]).toEqual([503, 'relayer_unconfigured']);
+    }
+    expect(sentOf('cancel_retire_root')).toHaveLength(0);
+    for (let i = 0; i < CANCELS_PER_REMOVAL; i++) expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(200);
+    // Refused hits count nothing: after many of them the count is still exactly the limit.
+    for (let i = 0; i < 3; i++) expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(429);
+    const subject = `retire-cancel:${scope}:${rootIk()}:${retirement.requested_at_ms}:${epoch}:${ikOf('google')}`;
+    const limits = [{ name: 'day', windowMs: 86_400_000, max: CANCELS_PER_REMOVAL }];
+    await limiter(env, subject).unhit(limits, Date.now());
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(200);
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(429);
   });
 
   it('what still refuses a cancel by passkey is the caller’s own address: its block after refused proofs; a backup’s token is not held by it', async () => {

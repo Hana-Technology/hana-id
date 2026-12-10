@@ -10465,8 +10465,9 @@ contract of layout v7 (sandbox-dev runs v5). Testnet only.
 the line can tell the user themselves; there is no command that re-sends it.
 
 **Watching it.** API Worker logs: `removal_notice_asked` (`ok`, or `no_issuer_binding`, `issuer_<status>`,
-`issuer_unreachable`: the removal went through, the notice was not asked for) and `passkey_removals_high` (one app
-past 20 requests an hour or 100 a day). Issuer logs: `removal_notice` with `count` (mails sent) and, when any was not
+`issuer_unreachable`: the removal went through, the notice was not asked for) , `passkey_removals_high` (one app
+past 20 requests an hour or 100 a day) and `passkey_removal_cancels_high` (one wallet past 20 cancels an hour:
+someone is fighting over it, or the API accepts what the contract refuses; it refuses nothing, D1022). Issuer logs: `removal_notice` with `count` (mails sent) and, when any was not
 sent, `code` (`unknown_address`, `budget`, `send_failed`, `suppressed`, `duplicate`; `chain` when the two providers
 could not be read or did not agree).
 

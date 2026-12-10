@@ -572,6 +572,7 @@ describe('the plan', () => {
     expect(step(p, 'docs').run.map(line)).toEqual([
       'pnpm --filter @hana-id/playbooks --filter @hana-id/example-identity-verify --reporter=append-only test',
       'pnpm --filter @hana-id/core exec vitest run test/integration-doc.test.ts',
+      'pnpm --filter @hana-id/scripts exec vitest run test/docs-records.test.ts',
     ]);
   });
 
@@ -1264,7 +1265,7 @@ describe('one retry for a failing test (D985)', () => {
       audit: [null],
       'unit-api': ['vitest'],
       unit: ['vitest'],
-      docs: [null, null],
+      docs: [null, null, null],
       'sandbox-e2e': ['cargo'],
       'sandbox-governance': ['cargo'],
       sandbox: ['cargo', 'vitest'],
@@ -1281,7 +1282,7 @@ describe('one retry for a failing test (D985)', () => {
     for (const id of ['e2e', 'e2e-firefox', 'e2e-webkit']) expect(full.steps.find((s) => s.id === id)!.run[0]!.args).toEqual(expect.arrayContaining(['--retries=1', '--reporter=list,json,../../scripts/playwright-tests.mjs']));
     // No Playwright retry anywhere else, and the docs checks run without the retry env.
     for (const s of full.steps.filter((x) => !x.id.startsWith('e2e'))) for (const c of s.run) expect(c.args.some((a) => a.startsWith('--retries')), s.id).toBe(false);
-    expect(retries('docs')).toEqual([null, null]);
+    expect(retries('docs')).toEqual([null, null, null]);
   });
 
   it('the runner records go beside the step\'s log, one per command', () => {

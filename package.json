@@ -23,6 +23,10 @@
     "secrets:scan": "gitleaks git --no-banner --redact --config .gitleaks.toml",
     "deps:audit": "node scripts/dep-audit.mjs",
     "verify": "node scripts/verify.mjs",
-    "verify:install-hook": "node scripts/verify-hook.mjs install"
+    "verify:install-hook": "node scripts/verify-hook.mjs install",
+    "docs:verified": "node scripts/docs-verified.mjs",
+    "decision:new": "node scripts/decision-new.mjs",
+    "decision:index": "node scripts/decision-index.mjs",
+    "docs:migrate-branch": "node scripts/docs-migrate-branch.mjs"
   }
 }

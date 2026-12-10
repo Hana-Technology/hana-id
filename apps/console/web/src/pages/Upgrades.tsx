@@ -159,8 +159,9 @@ export function Upgrades() {
               {p.delayDecreases.map((d) => (
                 <tr key={d.delay}>
                   <td>{DELAY_LABEL[d.delay]}</td>
-                  <td>{duration(d.currentMs)}</td>
-                  <td>{duration(d.valueMs)}</td>
+                  {/* Exact, to the second: what the chain holds and will hold. */}
+                  <td>{duration(d.currentMs, { exact: true })}</td>
+                  <td>{duration(d.valueMs, { exact: true })}</td>
                   <td>
                     <When atMs={d.effectiveAtMs} due={false} now={now} verb="apply" />
                   </td>

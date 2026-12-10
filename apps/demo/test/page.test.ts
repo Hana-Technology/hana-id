@@ -201,24 +201,30 @@ describe('demo page', () => {
     const buttons = ['login', 'login-email'].map((id) => $(id) as HTMLButtonElement);
     const words = buttons.map((b) => b.textContent);
     for (const b of buttons) {
-      expect(b.classList.contains('is-loading')).toBe(false);
+      expect((b.querySelectorAll('.spin').length === 1)).toBe(false);
       expect(b.hasAttribute('aria-busy')).toBe(false);
     }
     click('login');
     // In the sign-in window: logging_in, not loading yet.
-    for (const b of buttons) expect(b.classList.contains('is-loading')).toBe(false);
+    for (const b of buttons) expect((b.querySelectorAll('.spin').length === 1)).toBe(false);
     fake.walletLoading = true;
     fake.emit('walletLoadingChanged', true);
     for (const b of buttons) {
-      expect(b.classList.contains('is-loading')).toBe(true);
+      expect((b.querySelectorAll('.spin').length === 1)).toBe(true);
       expect(b.getAttribute('aria-busy')).toBe('true');
       expect(b.disabled).toBe(false);
     }
     expect(buttons.map((b) => b.textContent)).toEqual(words);
+    // Drawn again while loading (any other event): still one mark each, hidden from assistive technology.
+    fake.emit('walletLoadingChanged', true);
+    for (const b of buttons) {
+      expect(b.querySelectorAll('.spin')).toHaveLength(1);
+      expect(b.querySelector('.spin')!.getAttribute('aria-hidden')).toBe('true');
+    }
     fake.walletLoading = false;
     fake.emit('walletLoadingChanged', false);
     for (const b of buttons) {
-      expect(b.classList.contains('is-loading')).toBe(false);
+      expect((b.querySelectorAll('.spin').length === 1)).toBe(false);
       expect(b.hasAttribute('aria-busy')).toBe(false);
     }
     fake.finishLogin!(Object.assign(new Error('x'), { code: 'login_cancelled' }));

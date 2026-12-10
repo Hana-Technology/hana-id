@@ -685,7 +685,7 @@ bump). Section 6 is the design; this is what the code does.
   `textContent`: "Signing in…" and "Signed in." (`ANNOUNCE_TEXT`). `announce: false` adds no element.
   `destroy()` removes it.
 - **React**: `useHana().walletLoading` and `useHana().walletReady`; the store listens to `walletLoadingChanged`.
-- **Demo** (`apps/demo/src/page.ts`): both sign-in buttons get a loading mark (`is-loading`) and `aria-busy` while
+- **Demo** (`apps/demo/src/page.ts`): both sign-in buttons get the brand's button spinner (`.jp-btn .spin`) and `aria-busy` while
   the flag is true. They keep their words and stay enabled.
 
 **Differs from the design.**

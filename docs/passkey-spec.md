@@ -1526,6 +1526,14 @@ What it does and doesn't do:
 
 ### Removing a passkey: the design of its own piece (2026-12-10, D1005)
 
+**Built so far (2026-12-10):** the contract's part, sections 1 to 3 (layout v7, D1013; branch
+`feat/passkey-removal-contract`), and the API's part of section 6 with section 7's read-only command and playbook
+(D1019; branch `feat/passkey-removal-api`, stacked on it): the three routes, the two methods in the session pool, the
+removal code mail and the notice mail, the limits, and the cut-off session flag. Neither is deployed, and the API's
+part is unreachable until an env's contract is v7 and `PASSKEYS` is on. **Not built:** the pages (the window's and
+Passport Home's), the vault and SDK parts, the chain watcher. D1019 lists what the build chose where this text was
+silent, and the words it needs from the Tech Lead (the notice's subject and button, the cancel code mail's line).
+
 **Status: design only, its ten questions decided by the Tech Lead on 2026-12-10 (all as recommended; the table at
 the end). The design's security review is done (2026-12-10): it recomputed the bytes and the vectors (all match),
 agreed with the ten, and asked for six changes to this text, all made below and marked "review, point N"; the Tech

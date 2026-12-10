@@ -115,6 +115,10 @@ describe('Origin × x-hana-parent-origin matrix (appGate)', () => {
       '/v1/link': ['vault', 'auth'],
       '/v1/link/cancel': ['vault', 'auth'],
       '/v1/link/unlink': ['vault', 'auth'],
+      // Removing a passkey (retire.ts, D1019): the same two pages. The routes exist only on a v7 contract with
+      // passkeys on, so the matrix above does not walk them; test/retire.test.ts holds their origin rule.
+      '/v1/link/retire': ['vault', 'auth'],
+      '/v1/link/retire/cancel': ['vault', 'auth'],
       // The NEAR relay (D735): the vault may call it; the SDK calls it from the partner's page.
       '/v1/near/relay': ['vault'],
       '/v1/near/activate': ['vault'],

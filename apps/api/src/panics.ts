@@ -15,6 +15,12 @@ const STATE_PANICS: readonly [string, string][] = [
   ['Sign-in method is linked to an account', 'identity_linked'],
   // The session's (or an acting) identity is a pending member: refused until the link activates or is cancelled.
   ['Sign-in method link is pending', 'link_pending'],
+  // Contract v7 (retire.rs). The session was opened before a sign-in of its wallet was removed (a passkey's removal
+  // in force, or an unlink): the device signs in again, with a new session key (the old one stays taken until the
+  // session's own end).
+  ['This session was opened before a sign-in was removed, sign in again', 'session_cut_off'],
+  // The proof is of a passkey whose removal from its wallet is in force: it opens nothing and changes nothing.
+  ['This sign-in was removed from its wallet', 'sign_in_removed'],
 ];
 
 /** Link refusals (contract_rejected, 422), each with a `reason` (docs/api.md "Links"). */
@@ -35,6 +41,12 @@ const LINK_PANICS: readonly [string, string][] = [
   ['Sign-in method is not in this account', 'not_in_account'],
   ['Only the root or the member itself can unlink', 'not_allowed'],
   ['Cannot unlink the root', 'cannot_unlink_root'],
+  // Contract v7: removing a passkey (retire.rs), and the last sign-in rule it adds to unlink_identity.
+  ['Only a passkey can be removed from its wallet', 'not_a_passkey'],
+  ['A removal is already waiting', 'removal_waiting'],
+  ['No removal is waiting', 'no_removal'],
+  ['A wallet must keep one sign-in', 'last_sign_in'],
+  ['A registering proof is not accepted here', 'registering_proof'],
 ];
 
 export interface MappedPanic {

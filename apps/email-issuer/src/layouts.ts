@@ -52,7 +52,20 @@ export const linkNewPreimage = (signer: string, scopeId: string, rootIk: Uint8Ar
 export const linkAccountPreimage = (signer: string, scopeId: string, rootIk: Uint8Array, newIk: Uint8Array, epoch: number, s: Uint8Array): Bytes =>
   concatBytes(utf8(LINK_ACCOUNT_DOMAIN), borshString(signer), borshString(scopeId), ik32(rootIk, 'root_ik'), ik32(newIk, 'new_ik'), u64le(epoch), salt(s));
 
-export const linkChangePreimage = (signer: string, scopeId: string, action: 'cancel' | 'unlink', rootIk: Uint8Array, memberIk: Uint8Array, epoch: number, s: Uint8Array): Bytes =>
+/** Asks for the removal of the passkey a wallet was made with (contract layout v7, `retire_root`; D1005). */
+export const RETIRE_ROOT_ACTION = 'retire-root';
+/** Cancels a removal that is still waiting (`cancel_retire_root`). */
+export const CANCEL_RETIRE_ROOT_ACTION = 'cancel-retire-root';
+/**
+ * The actions of a `link_change` nonce. For `cancel` and `unlink` the member field names the member acted on; for the
+ * two removal actions it names THE ACTOR: the email identity the token is for (docs/passkey-spec.md "Removing a
+ * passkey: the design of its own piece", section 1).
+ */
+export const LINK_CHANGE_ACTIONS = ['cancel', 'unlink', RETIRE_ROOT_ACTION, CANCEL_RETIRE_ROOT_ACTION] as const;
+export type LinkChangeAction = (typeof LINK_CHANGE_ACTIONS)[number];
+export const isRemovalAction = (a: unknown): a is typeof RETIRE_ROOT_ACTION | typeof CANCEL_RETIRE_ROOT_ACTION => a === RETIRE_ROOT_ACTION || a === CANCEL_RETIRE_ROOT_ACTION;
+
+export const linkChangePreimage = (signer: string, scopeId: string, action: LinkChangeAction, rootIk: Uint8Array, memberIk: Uint8Array, epoch: number, s: Uint8Array): Bytes =>
   concatBytes(utf8(LINK_CHANGE_DOMAIN), borshString(signer), borshString(scopeId), borshString(action), ik32(rootIk, 'root_ik'), ik32(memberIk, 'member_ik'), u64le(epoch), salt(s));
 
 export interface AutoLinkJoin {

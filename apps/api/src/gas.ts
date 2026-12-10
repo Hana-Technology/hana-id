@@ -15,7 +15,10 @@ export const MAX_TGAS = 300;
  * largest the contract accepts (D155, measured in the sandbox: docs/contract-interface.md "Gas of the email login
  * calls"): create_session 100 (68.8 burnt at 4096 bits), create_session_and_derive 150 (≈ 89 needed), link_identity
  * 250, cancel_link and unlink_identity 150; a linked login is LINKED_LOGIN_TGAS. record_wallet_fingerprints (contract v5,
- * D982) 30: ≈ 3.4 Tgas used for 3 entries in the sandbox (docs/contract-interface.md "Wallet fingerprints"). Values stay numeric literals, with no
+ * D982) 30: ≈ 3.4 Tgas used for 3 entries in the sandbox (docs/contract-interface.md "Wallet fingerprints").
+ * retire_root and cancel_retire_root (contract v7) 150, as cancel_link: they cost what a cancel_link with the same
+ * kind of proof costs (measured 4.4 Tgas with an ES256 passkey proof, 20.0 with a 2048-bit Google token;
+ * docs/contract-interface.md "Removing a passkey (v7)"), so the same room for a 4096-bit key. Values stay numeric literals, with no
  * comments inside the table: contracts/integration-tests parses it.
  */
 export const DEFAULT_GAS_TGAS: Readonly<Record<RelayMethod, number>> = {
@@ -32,6 +35,8 @@ export const DEFAULT_GAS_TGAS: Readonly<Record<RelayMethod, number>> = {
   cancel_link: 150,
   unlink_identity: 150,
   record_wallet_fingerprints: 30,
+  retire_root: 150,
+  cancel_retire_root: 150,
 };
 
 /**

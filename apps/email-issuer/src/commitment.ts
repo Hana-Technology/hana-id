@@ -5,7 +5,7 @@
 import { HOME_IDENTITY_MAX_LIFETIME_MS, HOME_KEY_BYTES, HOME_SALT_BYTES, homeNonce } from '@hana-id/core/home';
 import { KEY_INDEX_LIMIT, MAX_USES_LIMIT, fromHex } from './bytes.ts';
 import { isObj, onlyKeys } from './http.ts';
-import { EMAIL_PROVIDER, type SessionCommitment, linkAccountPreimage, linkChangePreimage, linkNewPreimage, nonceOf, sessionNonceOf } from './layouts.ts';
+import { EMAIL_PROVIDER, LINK_CHANGE_ACTIONS, type LinkChangeAction, type SessionCommitment, isRemovalAction, linkAccountPreimage, linkChangePreimage, linkNewPreimage, nonceOf, sessionNonceOf } from './layouts.ts';
 
 /**
  * Every purpose an email token can serve. `auto_link` challenges are created by google-match only (D195); `home` and
@@ -105,6 +105,16 @@ export interface ParsedCommitment {
   nonce: string;
   /** The parsed session commitment (purpose `session` only, else null): its key and expiry seal the address (D438). */
   session: SessionCommitment | null;
+  /**
+   * `link_change` only: the action the commitment declares, which the nonce commits to and the code mail's first line
+   * is picked from (so a mail can never read as one action while its token asks for another).
+   */
+  action?: LinkChangeAction;
+  /**
+   * The two removal actions only (`retire-root`, `cancel-retire-root`): the root being acted on, the actor's identity
+   * key the commitment names (the caller checks it is this email identity's own) and the account's epoch.
+   */
+  removal?: { rootIk: string; actorIk: string; epoch: number };
 }
 
 /**
@@ -134,11 +144,25 @@ export function commitmentNonce(signer: string, purpose: unknown, commitment: un
   }
   // link_change
   if (!onlyKeys(c, ['scopeId', 'action', 'rootIk', 'memberIk', 'epoch', 'salt'])) return bad('commitment must be {scopeId, action, rootIk, memberIk, epoch, salt}');
-  if (!isScopeId(c.scopeId) || (c.action !== 'cancel' && c.action !== 'unlink') || !isIk(c.rootIk) || !isIk(c.memberIk) || !isU64(c.epoch) || !isBytes(c.salt, 16, 64)) {
-    return bad('Malformed link_change commitment');
+  // The action is one of the four exact strings (lowercase ASCII, a hyphen): `Retire-root`, `retire_root` or a
+  // trailing space is no action. The two removal actions exist from contract layout v7: `start` refuses them on an
+  // older contract with this same message (handlers.ts), so an env below v7 answers exactly as before.
+  if (!isScopeId(c.scopeId) || !(LINK_CHANGE_ACTIONS as readonly unknown[]).includes(c.action) || !isIk(c.rootIk) || !isIk(c.memberIk) || !isU64(c.epoch) || !isBytes(c.salt, 16, 64)) {
+    return bad(MALFORMED_LINK_CHANGE);
   }
+  const action = c.action as LinkChangeAction;
   return {
     ok: true,
-    value: { purpose: p, scopeId: c.scopeId, nonce: nonceOf(linkChangePreimage(signer, c.scopeId, c.action, fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, Uint8Array.from(c.salt))), session: null },
+    value: {
+      purpose: p,
+      scopeId: c.scopeId,
+      nonce: nonceOf(linkChangePreimage(signer, c.scopeId, action, fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, Uint8Array.from(c.salt))),
+      session: null,
+      action,
+      ...(isRemovalAction(action) ? { removal: { rootIk: c.rootIk, actorIk: c.memberIk, epoch: c.epoch } } : {}),
+    },
   };
 }
+
+/** The refusal of a `link_change` commitment that is not in its shape, or names an action this contract doesn't have. */
+export const MALFORMED_LINK_CHANGE = 'Malformed link_change commitment';

@@ -76,6 +76,9 @@ export const HANA_CALLERS: Readonly<Record<string, readonly HanaPage[]>> = {
   '/v1/link': ['vault', 'auth'],
   '/v1/link/cancel': ['vault', 'auth'],
   '/v1/link/unlink': ['vault', 'auth'],
+  // Removing a passkey and cancelling it (retire.ts): the same two pages, never a partner page.
+  '/v1/link/retire': ['vault', 'auth'],
+  '/v1/link/retire/cancel': ['vault', 'auth'],
 };
 
 /** Endpoints partner pages may call with any key, in any env. */

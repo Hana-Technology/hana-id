@@ -277,6 +277,18 @@ describe('wrangler.jsonc', () => {
     expect((wranglerConfig(loadEnv('sandbox-dev'), LOCAL_D1_ID) as { vars: Record<string, string> }).vars.LONG_SESSIONS).toBeUndefined();
   });
 
+  it('binds the email issuer only when asked (--issuer-binding), and only where there is one: no deploy config has the binding', () => {
+    const issuer = loadEnv('sandbox-dev');
+    expect(issuer.emailIssuer).toBeDefined();
+    // As every deploy command generates it: no binding to another Worker.
+    expect(wranglerConfig(issuer, LOCAL_D1_ID)).not.toHaveProperty('services');
+    expect(wranglerConfig(issuer, LOCAL_D1_ID, { issuerBinding: false })).not.toHaveProperty('services');
+    // Asked for: the issuer's default entrypoint (no `entrypoint`), under the name the API reads.
+    expect((wranglerConfig(issuer, LOCAL_D1_ID, { issuerBinding: true }) as { services: unknown }).services).toEqual([{ binding: 'EMAIL_ISSUER', service: issuer.emailIssuer!.cloudflare.workerName }]);
+    // An env without an issuer has nothing to bind: refused, nothing written.
+    expect(() => wranglerConfig(manifestSchema.parse(manifest), LOCAL_D1_ID, { issuerBinding: true })).toThrow('no emailIssuer block');
+  });
+
   it('never writes PASSKEYS (D972): passkey sign-in at /v1/login stays off in every generated config, whatever the manifest says, until the manifest gets its own switch', () => {
     const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
     for (const m of [manifest, { ...manifest, partnerLabels: { enabled: true } }]) expect(vars(m)).not.toHaveProperty('PASSKEYS');

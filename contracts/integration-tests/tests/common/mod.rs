@@ -107,16 +107,20 @@ pub const SHARED_2: &str = "hana-shared-2.apps.googleusercontent.com";
 /// (create_session leaves the relayer); 3. the ship gate fails (create_session_and_derive leaves, and later the
 /// contract). Email login batch 6 adds the three link methods to every state (`LINK_RELAYER_METHODS`, another
 /// delete-and-re-add); instant sign-in (D982, contract v5) adds `record_wallet_fingerprints` the same way
-/// (`FINGERPRINT_RELAYER_METHODS`).
+/// (`FINGERPRINT_RELAYER_METHODS`); removing a passkey (D1019, contract v7) adds `retire_root` and
+/// `cancel_retire_root` the same way (`REMOVAL_RELAYER_METHODS`).
 pub const SESSION_ALLOWLIST_STATES: [&[&str]; 3] = [
-    &["create_session", "create_session_and_derive", "derive_key", "revoke_session", "link_identity", "cancel_link", "unlink_identity", "record_wallet_fingerprints"],
-    &["create_session_and_derive", "derive_key", "revoke_session", "link_identity", "cancel_link", "unlink_identity", "record_wallet_fingerprints"],
-    &["create_session", "derive_key", "revoke_session", "link_identity", "cancel_link", "unlink_identity", "record_wallet_fingerprints"],
+    &["create_session", "create_session_and_derive", "derive_key", "revoke_session", "link_identity", "cancel_link", "unlink_identity", "record_wallet_fingerprints", "retire_root", "cancel_retire_root"],
+    &["create_session_and_derive", "derive_key", "revoke_session", "link_identity", "cancel_link", "unlink_identity", "record_wallet_fingerprints", "retire_root", "cancel_retire_root"],
+    &["create_session", "derive_key", "revoke_session", "link_identity", "cancel_link", "unlink_identity", "record_wallet_fingerprints", "retire_root", "cancel_retire_root"],
 ];
 /// The email-login link methods the session pool relays (/v1/link, /v1/link/cancel, /v1/link/unlink), in every state.
 pub const LINK_RELAYER_METHODS: &[&str] = &["link_identity", "cancel_link", "unlink_identity"];
 /// Instant sign-in's fingerprint write the session pool relays (POST /v1/wallets/fingerprints, D982), in every state.
 pub const FINGERPRINT_RELAYER_METHODS: &[&str] = &["record_wallet_fingerprints"];
+/// Removing a passkey (POST /v1/link/retire, /v1/link/retire/cancel, /v1/home/link/retire/cancel; contract v7, D1019),
+/// in every state: another delete-and-re-add of every session-pool key.
+pub const REMOVAL_RELAYER_METHODS: &[&str] = &["retire_root", "cancel_retire_root"];
 /// The state in force (index into SESSION_ALLOWLIST_STATES: state 1).
 pub const SESSION_ALLOWLIST_STATE: usize = 0;
 /// Session pool (`RELAYER_KEYS`): the methods its function-call keys may call now.
@@ -192,6 +196,9 @@ pub const ALL_CHANGE_METHODS: &[&str] = &[
     "set_link_thresholds",
     "set_exit_clients",
     "record_wallet_fingerprints",
+    "retire_root",
+    "cancel_retire_root",
+    "set_retire_delay_ms",
 ];
 
 /// Gas for calls a user or the admin signs with their own wallet (not relayed by the API), which choose their own

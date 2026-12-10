@@ -95,6 +95,8 @@ export class JwksCache {
   private lastAttempt = -Infinity;
   /** Time of the last failed fetch. */
   private lastFailure: number | undefined;
+  /** When `warm` last started a fetch: a time, never a promise (no request waits on another's fetch). */
+  private lastWarm = -Infinity;
   private readonly fetcher: Fetcher;
   private readonly staleGraceMs: number;
   private readonly timeoutMs: number;
@@ -156,7 +158,10 @@ export class JwksCache {
    * The key for `kid`, or null when the issuer doesn't publish it. Throws JwksUnavailableError only when the JWKS
    * can't be had (no fresh or, within the grace, stale set; or the unknown-kid refetch failed).
    */
-  async key(kid: string, now: number, hooks?: JwksHooks): Promise<Jwk | null> {
+  async key(kid: string, now: number, hooks?: JwksHooks, ahead?: Promise<void>): Promise<Jwk | null> {
+    // D1006: the fetch this same request started ahead of its check (`warm`): waited for, then the cache is read as
+    // by any check (a fresh set if it succeeded; the failure backoff if it failed, so no second fetch).
+    if (ahead) await ahead;
     let entry = this.entry;
     if (!entry || entry.until <= now) {
       const mayFetch = this.mayFetch(now);
@@ -175,6 +180,28 @@ export class JwksCache {
     // Unknown kid: refetch at most once a minute, counting failed attempts.
     if (now - this.lastAttempt < REFETCH_MIN_MS) return null;
     return (await this.fetchKeys(now, hooks)).keys.get(kid) ?? null;
+  }
+
+  /**
+   * Starts the fetch a check would make, ahead of the check (the API starts it beside a request's first reads, D1006):
+   * only when the set is missing or expired, the failure backoff allows a fetch and no `warm` started one within
+   * the last `timeoutMs` (so requests that pass no check cannot start more than one fetch per fetch lifetime, however
+   * slowly the issuer answers); otherwise null. The promise
+   * settles when the fetch did and never rejects. It is for the request that started it, and for no other: that
+   * request hands it to its own check (`key`'s `ahead`), which waits for it and then reads the cache. The cache
+   * keeps no reference to it, so nothing another request does ever waits on this request's fetch: a request the
+   * runtime cancels mid-fetch leaves a promise that never settles, and it dies with that request (PR 298's review).
+   * Other requests fetch for themselves, as they always did. It takes nothing from any request and decides
+   * nothing; `hooks` are the check's (the fetch is reported once, by the request that made it).
+   */
+  warm(now: number, hooks?: JwksHooks): Promise<void> | null {
+    const entry = this.entry;
+    if ((entry && entry.until > now) || !this.mayFetch(now) || now - this.lastWarm < this.timeoutMs) return null;
+    this.lastWarm = now;
+    return this.fetchKeys(now, hooks).then(
+      () => undefined,
+      () => undefined,
+    );
   }
 
   /**
@@ -197,6 +224,7 @@ export class JwksCache {
 
   clear(): void {
     this.entry = undefined;
+    this.lastWarm = -Infinity;
     this.lastAttempt = -Infinity;
     this.lastFailure = undefined;
   }

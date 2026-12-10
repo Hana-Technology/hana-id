@@ -17,7 +17,7 @@ import { GOOGLE_PROVIDER } from './issuer-keys.ts';
 import { inBackground, syncAfterLogin } from './directory/sync.ts';
 import { recordKeyExport } from './mainnet-demo.ts';
 import { getAccount, getIdentity } from './link-views.ts';
-import { type LoginToken, verifyLoginToken } from './login-token.ts';
+import { type LoginToken, verifyLoginToken, warmGoogleKeys } from './login-token.ts';
 import { log } from './log.ts';
 import { signerPanic } from './panics.ts';
 import { type FirstTimeHit, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS, recordPasskeyAddressRefusal, type RelaySlot, hitPasskeyFirstTime, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
@@ -26,9 +26,10 @@ import { passkeyRequestKey, passkeysOn, verifyPasskeyLogin } from './passkey/ver
 import { recalledPanic, rememberPanic, requestKey } from './panic-cache.ts';
 import { sessionStanding } from './session-standing.ts';
 import { isTestApp } from './origins.ts';
+import { PUBLISHABLE_KEY_RE } from './apps.ts';
 import type { RelayResult } from './relayer-key.ts';
 import { ALREADY_RELAYED } from './relayer-config.ts';
-import { relay } from './relayer-pool.ts';
+import { relay, warmRelay } from './relayer-pool.ts';
 import { ckdPayload, linkedCkdPayload, sessionNonce, sessionNoncePreimage, verifySessionSignature } from './session-crypto.ts';
 import { claimCounter } from './session-use.ts';
 import { beginUsage, finishUsageOnThrow, notePath } from './usage/event.ts';
@@ -143,6 +144,13 @@ export async function handleLogin(request: Request, env: Env, requestId: string,
 async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionContext): Promise<Response> {
   const { requestId } = ctx;
   const now = Date.now();
+  // D1006: Google's published keys are fetched beside the gate when this isolate holds none that are fresh, so the
+  // token check below does not start that fetch only after the gate's reads (login-token.ts warmGoogleKeys). It takes
+  // nothing from the request (only whether the key header is shaped like a publishable key, so a stray request to
+  // this route starts nothing) and decides nothing; the gate and every check are what they were.
+  // The promise stays in this request: it is handed to this request's token check below and kept nowhere else.
+  const keysAhead = PUBLISHABLE_KEY_RE.test(request.headers.get('x-hana-key') ?? '') ? warmGoogleKeys(env, exec, now) : null;
+  if (keysAhead) void timed(ctx, 'keysWarm', keysAhead);
   // 1. App, caller (the vault or the export window, for an allowed parent origin), the per-IP limit.
   const gate = await appGate(request, env, ctx, 'relay');
   if (!gate.ok) return gate.response;
@@ -203,7 +211,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     pairWasInForce = proved.pairInForce;
     token = proved.token;
   } else {
-    const verified = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { appId: app.id, exec }));
+    const verified = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { appId: app.id, exec, keysAhead }));
     if (!verified.ok) return loginTokenRefusal(ctx, verified);
     token = verified.token;
   }
@@ -259,6 +267,12 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   // beside it (at most one can succeed), and is then refused by session_key_in_use.
   const release = await timed(ctx, 'counter', claimCounter(req.sessionPublicKey, 1));
   try {
+    // D1006: the token and its nonce passed: the relayer key object this session's relay will go to is told now, so
+    // its cold start and block read run beside the chain reads below instead of after them (relayer-pool.ts
+    // warmRelay; RelayerKey `warm`: nothing signed, sent, counted or stored). Never before the token check, so only
+    // a genuine token for this very session reaches the object. Not for a passkey proof (its relay has its own slots
+    // and deadline, D972). A request refused below leaves the object as it was, only awake.
+    if (!passkey && exec) exec.waitUntil(timed(ctx, 'relayWarm', warmRelay(env, 'session', { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 })));
     // 5. Scope, session key, and governance (not paused; the token's kid active on chain, not still in its
     //    issuer-key delay), side by side (all read the chain).
     const [scope, inUse, gov, linkScope, standing] = await Promise.all([

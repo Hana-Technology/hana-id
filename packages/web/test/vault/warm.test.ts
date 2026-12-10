@@ -20,11 +20,13 @@ import {
   RPC_FALLBACK,
   CLIENT_ID,
   type Tab,
+  apiError,
   deliverEmailToken,
   deliverToken,
   emailIssuer,
   enableEmail,
   google,
+  isRelayCall,
   popupHello,
   readyTab,
   tokenClaims,
@@ -203,16 +205,73 @@ describe('an app with email login: the warm-up waits for the window to say it is
     expect(b.backend.matchCalls).toHaveLength(1);
   });
 
-  it('a record-only app (no email login) sends the issuer nothing early: its record runs in the background anyway', async () => {
+});
+
+/** Holds or replaces the backend's answer to POST /v1/login (its private `route`), counting the calls. */
+function onLogin(b: Browser, answer: () => Promise<Response | void>): { calls: () => number } {
+  let calls = 0;
+  const backend = b.backend as unknown as { route(call: { path: string }, ...rest: unknown[]): Promise<Response> };
+  const real = backend.route.bind(backend);
+  backend.route = async (call, ...rest) => {
+    if (call.path !== '/v1/login') return real(call, ...rest);
+    calls++;
+    return (await answer()) ?? real(call, ...rest);
+  };
+  return { calls: () => calls };
+}
+
+describe('an app without email login whose sign-in is recorded (D1006): google-record’s address is readied, and nothing else is earlier', { retry: 0 }, () => {
+  it('as the window opens: one bare OPTIONS to google-record, before any token; the record itself is still sent only after the sign-in succeeded', async () => {
     const b = new Browser();
     const t = await tab(b, TWO_EMAIL);
     const pending = t.request('hana_login');
     const run = await popupHello(t);
-    await t.waitUntil(() => second(b).length === 1, 'the warm-up read');
+    await t.waitUntil(() => second(b).length === 1 && b.backend.issuerWarms.length === 1, 'the two warm-up requests');
+    // google-record's own address: no body, no credentials, no header at all (so no app key and no token).
+    expect(b.backend.issuerWarms).toEqual([{ path: '/v1/email/google-record', headers: {}, hasBody: false, credentials: 'omit', at: 0 }]);
+    expect(b.backend.recordCalls).toEqual([]);
+    // The token is here and the sign-in is held at the API: still no record, and slot 1 was not read (D269).
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const login = onLogin(b, () => held);
+    await relayGoogle(t, run);
+    await t.waitUntil(() => login.calls() === 1, 'POST /v1/login');
+    await quiet();
+    expect(b.backend.recordCalls).toEqual([]);
+    const slot1 = followSlot(run.params.followKey as Uint8Array, 1).id;
+    expect(b.backend.calls.filter((c) => isRelayCall(c, slot1, 'GET'))).toEqual([]);
+    release();
+    expect((await pending).error).toBeUndefined();
+    await t.waitUntil(() => b.backend.recordCalls.length === 1, 'google-record');
+    expect(b.backend.issuerWarms).toHaveLength(1);
+    expect(b.backend.matchCalls).toEqual([]);
+  });
+
+  it('a sign-in the API refuses: the issuer got the one empty request and no record', async () => {
+    const b = new Browser();
+    const t = await tab(b, TWO_EMAIL);
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    await t.waitUntil(() => b.backend.issuerWarms.length === 1, 'the warm-up');
+    const login = onLogin(b, async () => apiError(403, 'app_suspended'));
+    await relayGoogle(t, run);
+    expect((await pending).error).toBeTruthy();
+    expect(login.calls()).toBe(1);
+    await quiet();
+    expect(b.backend.recordCalls).toEqual([]);
+    expect(b.backend.issuerWarms).toHaveLength(1);
+  });
+
+  it('a warm-up the issuer never takes changes nothing: the sign-in succeeds and the record is sent as before', async () => {
+    const b = new Browser();
+    b.backend.issuerWarmDown = true;
+    const t = await tab(b, TWO_EMAIL);
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    await t.waitUntil(() => b.backend.issuerWarms.length === 1, 'the warm-up');
     await relayGoogle(t, run);
     expect((await pending).error).toBeUndefined();
     await t.waitUntil(() => b.backend.recordCalls.length === 1, 'google-record');
-    expect(b.backend.issuerWarms).toEqual([]);
   });
 });
 
@@ -393,6 +452,22 @@ describe('issuerApi.warm', () => {
     // Left as it came: a cancelled answer can end the connection the request was sent to open.
     expect(answer.bodyUsed).toBe(false);
     expect(cancelled).toBe(false);
+  });
+
+  it('D1006: `google-record` names that address instead, the same request otherwise; anything else is google-match', async () => {
+    const seen: { url: string; init: RequestInit }[] = [];
+    const api = issuerApi('https://issuer.test', async (url, init) => {
+      seen.push({ url: String(url), init: init ?? {} });
+      return new Response(null, { status: 204 });
+    });
+    await api.warm!(undefined, 'google-record');
+    await api.warm!(undefined, 'google-match');
+    await api.warm!(undefined, '../start' as never);
+    expect(seen.map((s) => s.url)).toEqual(['https://issuer.test/v1/email/google-record', 'https://issuer.test/v1/email/google-match', 'https://issuer.test/v1/email/google-match']);
+    for (const { init } of seen) {
+      expect(Object.keys(init).sort()).toEqual(['cache', 'credentials', 'method', 'referrerPolicy', 'signal']);
+      expect(init).toMatchObject({ method: 'OPTIONS', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+    }
   });
 
   it(`ends with the caller’s signal, and by itself after WARM_TIMEOUT_MS (${WARM_TIMEOUT_MS} ms)`, async () => {

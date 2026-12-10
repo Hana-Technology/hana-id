@@ -18,6 +18,7 @@ the contract accepts a passkey proof where a session is opened, records the pass
 moves to layout v6 with the 7-day cap. **Not built, and waiting for the Tech Lead:** links with a passkey party, the
 sign-up backup and removing a passkey ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)).)*
 Last verified against code:
+2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the last four points decided, nothing in the removal design left open, D1005);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the revised design's review: "in force" is final only once recorded, the issuer sends the notices for a `retire-root` token, D1005);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the removal design after its security review: six changes to the text, three more decisions, D1005);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the removal design's ten questions decided, all as recommended, D1005);
@@ -1552,8 +1553,8 @@ What it does and doesn't do:
 **Status: design only, its ten questions decided by the Tech Lead on 2026-12-10 (all as recommended; the table at
 the end). The design's security review is done (2026-12-10): it recomputed the bytes and the vectors (all match),
 agreed with the ten, and asked for six changes to this text, all made below and marked "review, point N"; the Tech
-Lead decided three further points the same day (the second table at the end). Three things still wait for the Tech
-Lead: two wordings and one accepted limit (the end of section 10). Nothing here is built, and nothing here is in
+Lead decided three further points the same day, and the last four after that (the second table at the end).
+Nothing in this design waits for the Tech Lead now; what does wait is said at the end of section 10. Nothing here is built, and nothing here is in
 contract layout v6, except the staff command of section 7.** The Tech Lead decided on
 2026-12-10 that the removal's state stays out of v6 and that removal is built soon, as a piece of its own with its
 own review (D1005). The section above says what a removal is and why; it stands. This section makes it exact enough
@@ -1932,16 +1933,16 @@ User-facing words (plain, per the wording rule; final texts go to the Tech Lead 
 passkey from your wallet", "This takes 7 days. You can stop it any time before then.", "Keep this passkey", "This
 passkey will stop working on 17 December", "This passkey was removed from this wallet on 17 December".
 
-**The "move your money" line (decided 2026-12-10: the flow says it plainly; the exact words go to the Tech Lead
-before merge).** Options, plainest first:
+**The "move your money" line (decided by the Tech Lead 2026-12-10: wording A, on every removal screen).** The
+options as they were put, plainest first:
 
 | | On the screen that asks for a removal |
 |---|---|
-| A | "Removing this passkey does not make this wallet safe. If someone else may have it, move your money to a new wallet now." |
+| **A (chosen 2026-12-10)** | "Removing this passkey does not make this wallet safe. If someone else may have it, move your money to a new wallet now." |
 | B | "If someone else may have this passkey, they may still be able to use this wallet after you remove it. Move your money to a new wallet first." |
 | C | "Removing a passkey only stops new sign-ins with it. It can't undo a sign-in that already happened. If the passkey may have been copied or stolen, move your money to a new wallet." |
 
-Recommended: **A**, shown on every removal screen and not behind a "why are you removing it?" question (a user in a
+**A it is, shown on every removal screen** and not behind a "why are you removing it?" question (a user in a
 hurry should not have to pick the right answer to be told). The same line, with "sign-in" for "passkey", goes on the
 screen that removes a backup (question 4): "Removing this sign-in does not make this wallet safe. If someone else
 may have used it, move your money to a new wallet now." The mail and the Home screen repeat it.
@@ -1978,8 +1979,8 @@ wallet only its user opens. What staff have:
 
   This command change needs nothing from the contract and can be built before the rest of the piece (question 7).
 
-  **Built 2026-12-10** on branch `feat/passkey-staff-reason` (PR 299, head `98601abf`, not merged), with wording A. Two
-  things the build settled that the text above left open: the partner reads the whole sentence as the row's label
+  **Built 2026-12-10** on branch `feat/passkey-staff-reason` (PR 299, not merged), with wording A. Two
+  things the build settled that the text above left open, both confirmed by the Tech Lead on 2026-12-10: the partner reads the whole sentence as the row's label
   (console Audit page and the changes digest), while the row's short title, used where no reason is at hand, is
   "Passkey sign-in paused by Journear" / "Passkey sign-in turned back on by Journear"; and clearing a stop that was
   **not in force** (an automatic stop already ended, or the stop of a deleted app) writes no row, because nothing
@@ -2052,19 +2053,23 @@ therefore the decision. Where the text above says "question N", read "decided, b
 
 | # | Point | Decided |
 |---|---|---|
-| 11 | A removal does not take the wallet's key back. Does the flow say so? | **Yes.** When a user removes a passkey because it may have been copied or stolen, the flow tells them plainly to move their money to a new wallet; removal does not make the wallet safe. The exact wording goes to the Tech Lead before merge (options in section 6) |
+| 11 | A removal does not take the wallet's key back. Does the flow say so? | **Yes.** When a user removes a passkey because it may have been copied or stolen, the flow tells them plainly to move their money to a new wallet; removal does not make the wallet safe. Wording A, on every removal screen (row 14) |
 | 12 | The pause: should paused time not count toward the 7 days? | **The floor rule only**: in force when `now >= max(effective_at_ms, changes_unlock_floor_ms)`. Paused time still counts |
 | 13 | Who is notified of a request? | **Every other active sign-in of the wallet**, not only the asker (with the limits of "Who is told": a Google sign-in and the passkey itself learn at their next sign-in) |
 
-**Still for the Tech Lead:**
+**Decided last (the Tech Lead, 2026-12-10, each as recommended):**
 
-1. The wording of the "move your money" line: A, B or C (section 6). Recommended A.
-2. Whether that line is on every removal screen (recommended) or only after the user says the passkey may have
-   been copied.
-3. A request sent straight to the contract by a **Google** asker sends no notice, because nothing watches the
-   chain (an email asker is covered: the issuer sends the notices when it issues the token). This is the path a
-   thief would choose. Accept it for testnet with `mainnet-readiness.md` row 4.30 blocking mainnet (recommended),
-   or build the chain watcher in this piece.
+| # | Point | Decided |
+|---|---|---|
+| 14 | The "move your money" wording | **A**: "Removing this passkey does not make this wallet safe. If someone else may have it, move your money to a new wallet now." |
+| 15 | Where it shows | **On every removal screen**, not only when the user says the passkey may have been copied |
+| 16 | A request sent straight to the contract with a Google backup notifies nobody (nothing watches the chain) | **Accepted for testnet.** `mainnet-readiness.md` row 4.30 blocks mainnet until a chain watcher exists or the Tech Lead accepts the limit in writing |
+| 17 | The two choices made in building the staff `--reason` change (PR 299) | **Confirmed**: no history row when the stop cleared was not in force; the short titles "Passkey sign-in paused by Journear" / "Passkey sign-in turned back on by Journear" |
+
+**What still waits, and for whom.** Nothing in this design is open. Before any of it is switched on for users the
+Tech Lead approves every user-facing sentence from screenshots, as for every screen ([To confirm](#to-confirm));
+the line for removing a backup ("Removing this sign-in does not make this wallet safe…") is wording A with one
+word changed and is seen then. Before mainnet: row 4.30.
 
 ### A second passkey later
 

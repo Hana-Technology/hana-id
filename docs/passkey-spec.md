@@ -1530,8 +1530,10 @@ What it does and doesn't do:
 `feat/passkey-removal-contract`), and the API's part of section 6 with section 7's read-only command and playbook
 (D1021; branch `feat/passkey-removal-api`, stacked on it): the three routes, the two methods in the session pool, the
 removal code mail and the notice mail, the limits, and the cut-off session flag. Neither is deployed, and the API's
-part is unreachable until an env's contract is v7 and `PASSKEYS` is on. **Not built:** the pages (the window's and
-Passport Home's), the vault and SDK parts, the chain watcher. D1021 lists what the build chose where this text was
+part is unreachable until an env's contract is v7 and `PASSKEYS` is on. **Of the pages, Passport Home's six lines and its
+waiting-removal line are built (D1023; branch `feat/passkey-removal-pages`, not merged; the screens go to the Tech
+Lead first).** **Not built:** the window's screens and Home's cancel (they wait for the passkey sign-in pages, piece
+6, and a backup's flow for words that were not chosen: D1023 lists them), the vault and SDK parts, the chain watcher. D1021 lists what the build chose where this text was
 silent. The notice mail's remaining words were approved by the Tech Lead on 2026-12-10 (the second table at the end,
 row 18).
 **Recorded by the security review of that build (PR 332), each a mainnet blocker (`mainnet-readiness.md` 4.30 to

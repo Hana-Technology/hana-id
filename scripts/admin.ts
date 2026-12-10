@@ -27,6 +27,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { loadEnv, type Manifest } from '@hana-id/env';
 import { assertCommandPositionals } from './lib/admin-args.ts';
+import { type PasskeyStopDeps, passkeyStopClear, passkeyStopList, passkeyStopSet } from './lib/admin-passkey.ts';
 import {
   type AppCmdDeps,
   appChangesAnnounce,
@@ -57,13 +58,15 @@ import {
   parseOnOff,
   parseReason,
   instantSigninCheckRecord,
+  earlyCloseSet,
+  lateMatchSet,
 } from './lib/admin-instant-signin.ts';
 import { CliError, parseCli, run } from './lib/cli.ts';
 import { scopeRegister } from './lib/admin-scope.ts';
 import { scopeAddEmailClient } from './lib/admin-email-client.ts';
 import { homeClientAdd, homeListing } from './lib/admin-home.ts';
 import { consoleRemoveAudienceCmd } from './lib/admin-console-sink.ts';
-import { governanceStatusCmd, issuerIssCmd, ownerCallCmd, ownerProposalsCmd, ownerVoteCmd } from './lib/admin-owner.ts';
+import { governanceStatusCmd, issuerIssCmd, ownerCallCmd, passkeyOriginsCmd, ownerProposalsCmd, ownerVoteCmd } from './lib/admin-owner.ts';
 import { councilReplaceMemberCmd } from './lib/council-members.ts';
 import { tryView } from './lib/contract.ts';
 import { apiPrivateD1Execute, d1Execute, issuerD1Execute } from './lib/d1.ts';
@@ -119,6 +122,13 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
   instant-signin:on --reason "<why>" [--yes]   turns the env's switch on (refused with disputed records or a contract
                before v5); instant-signin:off --reason "<why>" [--yes] turns it off (always allowed). Dry run without --yes
   instant-signin:member-pin --set on|off --reason "<why>" [--yes]   decision 16's member pin rule. Dry run without --yes
+  early-close:off --reason "<why>" [--yes]   the sign-in window stays to the last word again (D990: it closes at the
+               chain step by default); early-close:on --reason "<why>" [--yes] back to the default. One audit line each;
+               needs migration 0043; shown by instant-signin:status. Dry run without --yes
+  late-match:off --reason "<why>" [--yes]   every Google sign-in of an app with email login waits for the email match
+               again (D995: a returning user whose own wallet both NEAR providers confirm goes ahead by default, the
+               match in the background); late-match:on --reason "<why>" [--yes] back to the default. One audit line
+               each; needs migration 0045; shown by instant-signin:status. Dry run without --yes
   instant-signin:release <scope id | *> --reason "<why>" [--yes]   ends a scope's held reports (D986: its later reports are
                taken as final again; refused while it has disputed records; '*' or instant-signin:on: every hold)
   instant-signin:resolve-disputed <scope id | *> --as withdrawn|restored [--support-id <HANA-XXXX-XXXX> | --release] --reason "<why>" [--yes]   the scope's disputed
@@ -132,6 +142,12 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                wallet's records, its state, whether both NEAR providers agree, and matches / differs / no entry on
                chain / providers disagree / generation differs (recomputed here; never a salt, an entry or an address
                shown); a difference is real only on an on_chain or confirmed record. Needs rpcFallback
+  passkey:stop:list   every app whose passkey sign-in is or was stopped (docs/operations.md "Passkey brakes"): a
+               person's stop (until cleared) or an automatic one (lifts by itself), in force or ended. Read only
+  passkey:stop:set --app <app id | publishable key> [--yes]   stops the app's passkey sign-in until it is cleared (its
+               other sign-in methods go on); passkey:stop:clear --app <app id | publishable key> [--yes] clears the
+               app's stop, a person's or an automatic one. From the next request. Dry run without --yes; needs
+               migration 0039
   home:listing --scope <scope id> (--quiet | --normal) [--yes]
                a scope's quieter listing in Hana Home (D98): it then appears only for a search of its full app name, by
                its link, or for its own users; never removed. Dry run without --yes
@@ -162,6 +178,7 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                council DAO proposal by --member; --approve-with (dev envs on testnet only) approves it with a
                second member in the same command, so it executes; elsewhere it prints what members must sign
   issuer:iss <provider> --add <iss> | --remove <iss> [--member <m>] [--approve-with <m>] [--yes]
+  passkey:origins [--add "<rp_id> <origin>"]... [--remove "<rp_id> <origin>"]... [--member <m>] [--approve-with <m>] [--yes]
                one set_issuer owner call that adds an iss beside the provider's values on chain, or removes one
                (keys and addresses unchanged: paths name the provider, not the iss); moving an issuer's URL (D404)
   console:remove-audience <aud> [--provider google] [--member <m>] [--approve-with <m>] [--yes]
@@ -221,6 +238,7 @@ const COMMANDS = [
   'issuer-keys:lead-times',
   'owner:call',
   'issuer:iss',
+  'passkey:origins',
   'console:remove-audience',
   'owner:vote',
   'owner:proposals',
@@ -243,6 +261,13 @@ const COMMANDS = [
   'instant-signin:stop-sending',
   'instant-signin:replay',
   'instant-signin:check-record',
+  'early-close:on',
+  'early-close:off',
+  'passkey:stop:list',
+  'passkey:stop:set',
+  'passkey:stop:clear',
+  'late-match:on',
+  'late-match:off',
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -309,8 +334,8 @@ async function scopeExists(m: Manifest, scopeId: string): Promise<boolean> {
 
 async function main(): Promise<void> {
   const args = parseCli(process.argv.slice(2), {
-    strings: ['name', 'scope', 'plan', 'app', 'org', 'environment', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'reason', 'set', 'args', 'gas', 'member', 'approve-with', 'limit', 'remove', 'add', 'd1-name', 'provider', 'search', 'email', 'sub', 'address', 'user', 'days', 'baseline', 'out'],
-    multiple: ['origin', 'client', 'owner-near', 'owner-google', 'request-id'],
+    strings: ['name', 'scope', 'plan', 'app', 'org', 'environment', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'reason', 'set', 'args', 'gas', 'member', 'approve-with', 'limit', 'd1-name', 'provider', 'search', 'email', 'sub', 'address', 'user', 'days', 'baseline', 'out'],
+    multiple: ['origin', 'client', 'owner-near', 'owner-google', 'request-id', 'remove', 'add'],
     booleans: ['remote', 'yes', 'allow-shared', 'shared-wallet', 'json', 'reject', 'help', 'quiet', 'normal', 'save', 'same-build', 'release'],
   });
   if (args.flag('help')) return void console.log(USAGE);
@@ -412,6 +437,9 @@ async function main(): Promise<void> {
     case 'issuer:iss':
       await issuerIssCmd(m, rest[0]!, args, ownerDeps(m));
       return;
+    case 'passkey:origins':
+      await passkeyOriginsCmd(m, args, ownerDeps(m));
+      return;
     case 'console:remove-audience':
       await consoleRemoveAudienceCmd(m, rest[0]!, args, ownerDeps(m));
       return;
@@ -464,6 +492,41 @@ async function main(): Promise<void> {
           second: (method, a) => new NearRpc(m.rpcFallback ?? m.rpc).view(m.signer, method, a),
         },
         log: (line) => console.log(line),
+      });
+      return;
+    }
+    case 'early-close:on':
+    case 'early-close:off': {
+      const ids = appDeps(m, remote);
+      const reason = parseReason(args.str('reason'));
+      await earlyCloseSet(m, command === 'early-close:on', { reason, yes: args.flag('yes'), where }, {
+        d1: (statement) => d1Execute(m, statement, { remote }),
+        now: () => Date.now(),
+        log: (line) => console.log(line),
+        actor: ids.actor,
+        newRequestId: ids.ids.request,
+      });
+      return;
+    }
+    case 'passkey:stop:list':
+    case 'passkey:stop:set':
+    case 'passkey:stop:clear': {
+      const deps: PasskeyStopDeps = { d1: (statement) => d1Execute(m, statement, { remote }), now: () => Date.now(), log: (line) => console.log(line), remote };
+      if (command === 'passkey:stop:list') passkeyStopList(where, deps);
+      else if (command === 'passkey:stop:set') passkeyStopSet(args, where, deps);
+      else passkeyStopClear(args, where, deps);
+      return;
+    }
+    case 'late-match:on':
+    case 'late-match:off': {
+      const ids = appDeps(m, remote);
+      const reason = parseReason(args.str('reason'));
+      await lateMatchSet(m, command === 'late-match:on', { reason, yes: args.flag('yes'), where }, {
+        d1: (statement) => d1Execute(m, statement, { remote }),
+        now: () => Date.now(),
+        log: (line) => console.log(line),
+        actor: ids.actor,
+        newRequestId: ids.ids.request,
       });
       return;
     }

@@ -60,6 +60,11 @@ export interface StubAccount {
    * `interaction_required`, …): a Google session that needs the user once more (D273). The interactive retry answers.
    */
   silentIdError?: string;
+  /**
+   * D273's interactive retry for this account (the ID request with its hint, no `prompt=none`) is answered with
+   * `access_denied`: the user pressed Cancel on Google's own page (D341, D994's regression test).
+   */
+  retryCancelled?: boolean;
 }
 
 export const DEFAULT_ACCOUNTS: readonly StubAccount[] = Object.freeze([
@@ -270,7 +275,7 @@ export class GoogleStub {
     if (r.kind === 'proof' || r.kind === 'access' || r.kind === 'id') {
       // A named account: Google answers without a chooser (the account is signed in in this browser).
       const account = this.accounts.find((a) => a.sub === r.loginHint);
-      const to = !account
+      const to = !account || (r.kind === 'proof' && account.retryCancelled)
         ? fragment({ state: r.state, error: r.silent ? 'login_required' : 'access_denied' })
         : r.kind === 'access'
           ? access(account)

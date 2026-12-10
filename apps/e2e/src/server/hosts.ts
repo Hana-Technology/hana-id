@@ -2,6 +2,7 @@
 // built, exactly as the deployed vault and auth Workers serve them: the vault page is rendered per request by
 // apps/api's handleVaultPage from D1 (frame-ancestors, CSP, inlined config), the auth pages get their per-page headers,
 // and every other path is a static asset of that origin only.
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { PAGES_DIR } from '../build.ts';
@@ -22,16 +23,67 @@ const TYPES: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-/** A Workers static-assets binding over one directory: 200 with the file, or 404. */
+/** What Cloudflare's assets send for a file no rule names: asked for again on every load. */
+export const ASSET_CACHE_DEFAULT = 'public, max-age=0, must-revalidate';
+/** The assets root's rules file (D994, cut 8; packages/web scripts/build-auth-pages.ts writes the auth root's, build-vault.ts the vault root's). */
+const HEADERS_FILE = '_headers';
+
+/**
+ * A `_headers` file's rules, in the one form the build writes: a path line with at most one `*` (which takes
+ * anything, slashes included), then indented `Name: value` lines. Anything else throws: this stand-in must not
+ * quietly read a rule another way than Cloudflare would.
+ */
+export function parseAssetHeaders(text: string): { path: string; headers: [string, string][] }[] {
+  const rules: { path: string; headers: [string, string][] }[] = [];
+  for (const line of text.split('\n')) {
+    if (line.trim() === '') continue;
+    const header = /^ {2}([A-Za-z-]+): (.+)$/u.exec(line);
+    if (header) {
+      const rule = rules.at(-1);
+      if (!rule) throw new Error(`${HEADERS_FILE}: a header before any path`);
+      rule.headers.push([header[1]!.toLowerCase(), header[2]!]);
+    } else if (/^\/[A-Za-z0-9._/-]*(?:\*[A-Za-z0-9._/-]*)?$/u.test(line)) rules.push({ path: line, headers: [] });
+    else throw new Error(`${HEADERS_FILE}: a line this stand-in can't read: ${JSON.stringify(line)}`);
+  }
+  return rules;
+}
+
+/** Whether a rule's path takes a request path. */
+function ruleTakes(rule: string, path: string): boolean {
+  if (!rule.includes('*')) return rule === path;
+  const [head, tail] = rule.split('*') as [string, string];
+  return path.length >= head.length + tail.length && path.startsWith(head) && path.endsWith(tail);
+}
+
+/**
+ * A Workers static-assets binding over one directory: 200 with the file, or 404. As Cloudflare's: a file is sent with
+ * ASSET_CACHE_DEFAULT unless the root's `_headers` names its path (read once, here), and `_headers` itself is never
+ * served.
+ */
 export function assetsFetcher(root: string): Fetcher {
+  let rules: ReturnType<typeof parseAssetHeaders> | null = null;
+  const rulesNow = (): ReturnType<typeof parseAssetHeaders> => {
+    if (rules) return rules;
+    let text = '';
+    try {
+      text = readFileSync(join(root, HEADERS_FILE), 'utf8');
+    } catch {
+      // No rules file: every file gets the default.
+    }
+    rules = parseAssetHeaders(text);
+    return rules;
+  };
   return {
     async fetch(request: Request): Promise<Response> {
       const path = decodeURIComponent(new URL(request.url).pathname);
       const file = normalize(join(root, path));
       if (!file.startsWith(root.endsWith(sep) ? root : `${root}${sep}`)) return new Response('Not found', { status: 404 });
+      if (path === `/${HEADERS_FILE}`) return new Response('Not found', { status: 404 });
       try {
         const body = await readFile(file);
-        return new Response(body, { status: 200, headers: { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' } });
+        const headers = new Headers({ 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': ASSET_CACHE_DEFAULT });
+        for (const rule of rulesNow()) if (ruleTakes(rule.path, path)) for (const [name, value] of rule.headers) headers.set(name, value);
+        return new Response(body, { status: 200, headers });
       } catch {
         return new Response('Not found', { status: 404 });
       }

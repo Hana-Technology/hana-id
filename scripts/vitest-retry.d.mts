@@ -3,12 +3,14 @@ interface RetryReporter {
   onTestCaseResult(testCase: {
     fullName: string;
     module: { moduleId: string };
-    result(): { state: string };
+    result(): { state: string; errors?: ReadonlyArray<{ message?: string }> };
     diagnostic(): { retryCount?: number; flaky?: boolean } | undefined;
   }): void;
   onTestRunEnd(testModules: ReadonlyArray<{ moduleId: string; errors(): { message?: string }[] }>, unhandled?: ReadonlyArray<{ message?: string }>): void;
 }
 export const RETRY_ENV: string;
 export const TEST_LOG_ENV: string;
-export function verifyRetry(env?: Record<string, string | undefined>): { retry?: number; reporters?: ['default', RetryReporter] };
+export const TEST_WORKERS_ENV: string;
+export function verifyRetry(env?: Record<string, string | undefined>): { retry?: number; reporters?: ['default', RetryReporter]; maxWorkers?: number };
+export function parseTestWorkers(value: string | undefined): number | null;
 export function retryReporter(path: string | null, root?: string): RetryReporter;

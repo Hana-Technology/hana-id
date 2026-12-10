@@ -176,11 +176,111 @@ export const earlyMismatchKey = (signer: string, appId: string, markKey: string)
 /** Whether `v` is a stored mark (anything else: no mark). */
 export const isEarlyMismatchMark = (v: unknown): boolean => typeof v === 'object' && v !== null && (v as { v?: unknown }).v === 1 && (v as { t?: unknown }).t === 'early-mismatch';
 
+// ---- instant sign-in's saved copy (D992; saved-lines.ts has the format, the seal and every rule) ----
+//
+// Beside the pins, one entry per identity that finished a full sign-in to this app in this browser on this partner
+// site: the SHORT forms of the wallet's addresses and a salted hash of each full one, sealed. Never a full address, a
+// path, a `sub` or a key. Unlike the pins it is forgotten at a sign-out. The key lists only the identity key (a
+// scope-bound hash, as the pins').
+
+/** A saved copy as stored: everything about the wallet is inside `ct`. */
+export interface SavedLinesRecord {
+  v: 1;
+  t: 'saved-lines';
+  /** When it was written (the vault's server-corrected clock, ms): its age limit and the oldest-goes rule. */
+  savedAtMs: number;
+  /** The sealing key's HKDF salt (16 random bytes) and the seal's nonce (12 random bytes). */
+  salt: Uint8Array;
+  iv: Uint8Array;
+  ct: Uint8Array;
+}
+
+/** Every app's saved copies start with this (housekeeping sweeps expired ones of any app). */
+export const SAVED_LINES_KEY_PREFIX = 'own|';
+/** One app's saved copies, in one scope under one signer: what a sign-out forgets. */
+export const savedLinesPrefix = (signer: string, appId: string, scopeId: string): string => `${SAVED_LINES_KEY_PREFIX}${signer}|${appId}|${scopeId}|`;
+export const savedLinesKey = (signer: string, appId: string, scopeId: string, identityKeyHex: string): string => `${savedLinesPrefix(signer, appId, scopeId)}${identityKeyHex}`;
+
+// ---- the "ask again" entry (D996) ----
+//
+// A session that ran out in this browser asks the API, once, whether its device was signed out meanwhile (vault.ts
+// `signedOutAsk`): the saved copies above are forgotten on the answer "revoked". The question is signed by the
+// session's own key, and the stay-signed-in record that held that key is discarded at once, so a question that got no
+// answer (offline, a timeout, the API down) could never be asked again. This entry keeps exactly what the question
+// needs, and nothing of the wallet: the session's key pair (non-extractable; its on-chain session ended with the
+// record, so it can sign nothing but questions the API refuses), the share id, the page it was signed in on, and when
+// it was written. It stays until the API's answer is final ("revoked", or "unknown": no row and no record of a
+// revoke, which can never become one), until this browser holds no saved copy of the app, or 90 days.
+
+/** The entry as stored. */
+export interface AskAgainRecord {
+  v: 1;
+  t: 'ask-again';
+  /** When the session ran out here (the vault's server-corrected clock, ms): the entry's age limit. */
+  sinceMs: number;
+  shareId: Uint8Array;
+  /** The session's own key pair, as its record held it (the private key non-extractable). */
+  sessionKeyPair: CryptoKeyPair;
+  /** The partner page the session was signed in on: only that page's vault asks. */
+  parentOrigin: string;
+}
+
+/** Every app's entries start with this (the page-load housekeeping deletes old ones of any app). */
+export const ASK_AGAIN_KEY_PREFIX = 'ask|';
+/** One per stay-signed-in record slot: the newest session that ran out there. */
+export const askAgainKey = (recordId: string): string => `${ASK_AGAIN_KEY_PREFIX}${recordId}`;
+/** As long as a saved copy can live (saved-lines.ts `SAVED_COPY_MAX_AGE_MS`; a test holds the two equal). */
+export const ASK_AGAIN_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+const ASK_AGAIN_FIELDS = ['parentOrigin', 'sessionKeyPair', 'shareId', 'sinceMs', 't', 'v'];
+
+/** The stored value as an entry, or null when it is anything else, or has any field beyond its own (the caller deletes it). */
+export function parseAskAgain(v: unknown): AskAgainRecord | null {
+  if (!isObj(v) || v.v !== 1 || v.t !== 'ask-again') return null;
+  if (Object.keys(v).sort().join() !== ASK_AGAIN_FIELDS.join()) return null;
+  if (!isMs(v.sinceMs) || !isBytes(v.shareId, 16) || !isKeyPair(v.sessionKeyPair) || !isStr(v.parentOrigin)) return null;
+  return v as unknown as AskAgainRecord;
+}
+
+// ---- the copy warning owed (D997; copy-warning.ts has every rule) ----
+//
+// From the moment a sign-in's card draws a "Copy" control, this browser owes the user a warning ("If you copied an
+// address just now, don’t use it.") until the key confirms every address that was offered or the user taps the
+// warning. This entry is that debt, so it outlives the vault document (a reload after a stopped sign-in, a tab closed
+// mid sign-in). It holds a time and nothing else: no address, short or whole, no chain, no path, no identity, no
+// session. The key names the app (as every key here) and a random id per sign-in.
+
+/** The entry as stored. */
+export interface CopyWarningRecord {
+  v: 1;
+  t: 'copy-warning';
+  /** When the first copy control was drawn (the vault's server-corrected clock, ms): the entry's age limit. */
+  sinceMs: number;
+}
+
+/** Every app's entries start with this (a vault start deletes expired ones of any app). */
+export const COPY_WARNING_KEY_PREFIX = 'copy|';
+/** One app's entries, in one scope under one signer: the only ones its vault ever shows. */
+export const copyWarningPrefix = (signer: string, appId: string, scopeId: string): string => `${COPY_WARNING_KEY_PREFIX}${signer}|${appId}|${scopeId}|`;
+/** `id`: random, one per sign-in whose card drew a copy control (32 hex). */
+export const copyWarningKey = (signer: string, appId: string, scopeId: string, id: string): string => `${copyWarningPrefix(signer, appId, scopeId)}${id}`;
+const COPY_WARNING_FIELDS = ['sinceMs', 't', 'v'];
+
+/** The stored value as an entry, or null when it is anything else, or has any field beyond its own (the caller deletes it). */
+export function parseCopyWarning(v: unknown): CopyWarningRecord | null {
+  if (!isObj(v) || v.v !== 1 || v.t !== 'copy-warning') return null;
+  if (Object.keys(v).sort().join() !== COPY_WARNING_FIELDS.join()) return null;
+  return isMs(v.sinceMs) ? (v as unknown as CopyWarningRecord) : null;
+}
+
 /** The object store, as the vault uses it. Every method may throw (storage blocked, quota, private mode). */
 export interface RecordStore {
   get(key: string): Promise<unknown>;
-  put(key: string, record: RecordV1 | RootPinRecord | NearRecordedMark | EarlyMismatchMark): Promise<void>;
+  put(key: string, record: RecordV1 | RootPinRecord | NearRecordedMark | EarlyMismatchMark | SavedLinesRecord | AskAgainRecord | CopyWarningRecord): Promise<void>;
   delete(key: string): Promise<void>;
+  /** Every stored key that starts with `prefix`, with its value, read in one transaction (D992's housekeeping). */
+  list(prefix: string): Promise<{ key: string; value: unknown }[]>;
+  /** Deletes every key that starts with `prefix`, in one transaction (D992: a sign-out forgets the saved copies). */
+  deleteAll(prefix: string): Promise<void>;
   /**
    * Writes `record` over a stored record of the same session (`sessionPk` and `shareId`) in one transaction, and
    * nothing when the key is empty or holds another session's: an update can never bring back a record a logout deleted
@@ -236,6 +336,38 @@ export async function openRecordStore(factory: IDBFactory | undefined): Promise<
     delete: async (key) => {
       await run('readwrite', (s) => s.delete(key));
     },
+    // No key range: the store is small (a record, a few pins and marks), and its keys are read in one request.
+    list: (prefix) =>
+      new Promise<{ key: string; value: unknown }[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const store = tx.objectStore(STORE_NAME);
+        const out: { key: string; value: unknown }[] = [];
+        tx.oncomplete = () => resolve(out);
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+        const keys = store.getAllKeys();
+        keys.onsuccess = () => {
+          for (const key of keys.result) {
+            if (typeof key !== 'string' || !key.startsWith(prefix)) continue;
+            const get = store.get(key);
+            get.onsuccess = () => {
+              if (get.result !== undefined) out.push({ key, value: get.result });
+            };
+          }
+        };
+      }),
+    deleteAll: (prefix) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+        const keys = store.getAllKeys();
+        keys.onsuccess = () => {
+          for (const key of keys.result) if (typeof key === 'string' && key.startsWith(prefix)) store.delete(key);
+        };
+      }),
     update: (key, record) =>
       new Promise<boolean>((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readwrite');

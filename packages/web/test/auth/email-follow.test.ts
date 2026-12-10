@@ -3,10 +3,11 @@
 // D139), and the follow-up mode: the vault's notices read from their slots (link_code, use_email, prove, done with
 // banners and their Cancel, stop) and the popup's answers written to the next slot.
 import { ApiError, type FollowNotice, type LinkBanner, RECENT_LINK_MS, type RelayCiphertext, decryptRelayPayload, encryptRelayValue, followSlot, relayIdFor, sessionNonce } from '@hana-id/core';
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthApi } from '../../src/auth/api.ts';
 import type { EmailApi } from '../../src/auth/email-api.ts';
-import { BANNER_ACTION_TEXT, CHANGE_TEXT, EARLY_TEXT, type EmailPage, FOLLOW_LIMIT_MS, FRESH_TEXT, HOME_SIGN_INS_SECTION, KEEP_WRITE_MS, OLDER_LINK_NOTE, changeFailure, kindName, earlyLineSpoken, olderLinkText, startEmailPage } from '../../src/auth/email-page.ts';
+import { BANNER_ACTION_TEXT, CHANGE_TEXT, EARLY_TEXT, EMAIL_PAGE_MARKS, type EmailPage, type EmailPageMark, FOLLOW_LIMIT_MS, FRESH_TEXT, HOME_SIGN_INS_SECTION, KEEP_WRITE_MS, LEAVE_TEXT, OLDER_LINK_NOTE, changeFailure, kindName, earlyLineSpoken, olderLinkText, startEmailPage } from '../../src/auth/email-page.ts';
 import { HOME_SIGN_INS_TITLE, SIGN_IN_TEXT } from '../../src/auth/home-sign-ins.ts';
 import { EMAIL_ENTRY_PREFIX, readEmailContext } from '../../src/auth/email-storage.ts';
 import type { GoogleEmailFlow } from '../../src/auth/google.ts';
@@ -66,7 +67,7 @@ interface Setup {
 }
 
 /** The page with a login of an app with email: the context, and the login entry (`next` set: follow-up mode). */
-function setup(o: { next?: number; flow?: GoogleEmailFlow; serverNow?: number; tickets?: Storage | null; realTimers?: boolean } = {}): Setup {
+function setup(o: { next?: number; flow?: GoogleEmailFlow; serverNow?: number; tickets?: Storage | null; realTimers?: boolean; mark?: (name: EmailPageMark) => void } = {}): Setup {
   const sessionPublicKey = crypto.getRandomValues(new Uint8Array(32));
   const salt = crypto.getRandomValues(new Uint8Array(32));
   const expiresAtMs = 1_900_000_000_000;
@@ -128,7 +129,7 @@ function setup(o: { next?: number; flow?: GoogleEmailFlow; serverNow?: number; t
       return { ...v, serverTimeMs: o.serverNow ?? NOW };
     }),
   };
-  const page = startEmailPage({ win, env: EMAIL_ENV, issuer: issuer as unknown as EmailApi, api: api as never, tickets: o.tickets === undefined ? window.localStorage : o.tickets, now: () => NOW, setTimeout: (fn, ms) => setTimeout(fn, o.realTimers ? ms : Math.min(ms, 5)), clearTimeout: () => {}, ...(o.flow ? { googleEmailFlow: o.flow } : {}) });
+  const page = startEmailPage({ win, env: EMAIL_ENV, issuer: issuer as unknown as EmailApi, api: api as never, tickets: o.tickets === undefined ? window.localStorage : o.tickets, now: () => NOW, setTimeout: (fn, ms) => setTimeout(fn, o.realTimers ? ms : Math.min(ms, 5)), clearTimeout: () => {}, ...(o.flow ? { googleEmailFlow: o.flow } : {}), ...(o.mark ? { mark: o.mark } : {}) });
   return {
     win,
     page,
@@ -951,25 +952,30 @@ describe('D875: the wallet’s own sign-in sees its older ways to sign in quietl
     expect(seen(document.getElementById('banner-unlink-0'))).toBe('Remove it');
   });
 
-  it('the window waits for the keep write before it closes (Done, and the screen that shows nothing), and never longer than KEEP_WRITE_MS', async () => {
-    for (const via of ['done', 'nothing to show'] as const) {
-      window.localStorage.clear();
-      if (via === 'nothing to show') await pressDone(await signedIn([older(NOW - 30 * DAY)]));
-      resetDom();
-      const s = setup({ next: 2, realTimers: true });
-      let release: () => void = () => undefined;
-      s.api.writeRelay.mockImplementation(() => new Promise<void>((r) => (release = r)));
-      await s.vaultSays(2, { t: 'done', banners: [older(NOW - 30 * DAY)] });
-      await vi.waitFor(() => expect(['banners', 'done']).toContain(s.page.stage));
-      if (via === 'done') click('banner-done');
-      await vi.waitFor(() => expect(s.api.writeRelay).toHaveBeenCalled());
-      await new Promise((r) => setTimeout(r, 200));
-      expect(s.win.closed, via).toBe(false);
-      release();
-      await vi.waitFor(() => expect(s.win.closed, via).toBe(true));
-    }
-    // A write that never answers gives way after KEEP_WRITE_MS (real time).
+  // One test per case (real timers: a 200 ms hold each, then KEEP_WRITE_MS for the write that never answers).
+  it.each(['done', 'nothing to show'] as const)('the window waits for the keep write before it closes (Done, and the screen that shows nothing), and never longer than KEEP_WRITE_MS: %s', async (via) => {
+    window.localStorage.clear();
+    if (via === 'nothing to show') await pressDone(await signedIn([older(NOW - 30 * DAY)]));
+    resetDom();
+    const s = setup({ next: 2, realTimers: true });
+    let release: () => void = () => undefined;
+    s.api.writeRelay.mockImplementation(() => new Promise<void>((r) => (release = r)));
+    await s.vaultSays(2, { t: 'done', banners: [older(NOW - 30 * DAY)] });
+    await vi.waitFor(() => expect(['banners', 'done']).toContain(s.page.stage));
+    if (via === 'done') click('banner-done');
+    await vi.waitFor(() => expect(s.api.writeRelay).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 200));
+    expect(s.win.closed, via).toBe(false);
+    release();
+    await vi.waitFor(() => expect(s.win.closed, via).toBe(true));
+  });
+
+  it('the window waits for the keep write before it closes (Done, and the screen that shows nothing), and never longer than KEEP_WRITE_MS: a write that never answers', async () => {
+    // A write that never answers gives way after KEEP_WRITE_MS (real time), on the screen that shows nothing (Done
+    // already pressed in this browser: what the case before it left, when the cases were one test).
     expect(KEEP_WRITE_MS).toBe(1_500);
+    window.localStorage.clear();
+    await pressDone(await signedIn([older(NOW - 30 * DAY)]));
     resetDom();
     const hung = setup({ next: 2, realTimers: true });
     hung.api.writeRelay.mockImplementation(() => new Promise(() => undefined));
@@ -1839,5 +1845,145 @@ describe('instant sign-in: the wait with the wallet’s shortened addresses', ()
   it('earlyLineSpoken: the chain’s plain name and the two ends only', () => {
     expect(earlyLineSpoken({ chain: 'evm', short: '0x3623…fE72' }, false)).toBe('Ethereum-style address starting 0x3623, ending fE72, still loading');
     expect(earlyLineSpoken({ chain: 'near', short: '3f2a…9c01' }, true)).toBe('NEAR address starting 3f2a, ending 9c01, confirmed');
+  });
+});
+
+describe('D990: the window leaves at the sign-in’s chain step (the `leave` notice)', () => {
+  const DAY = 24 * 60 * 60_000;
+  const vaultOf = (s: Setup) => (s.win.opener as unknown as { frames: Record<string, { postMessage: ReturnType<typeof vi.fn> }> }).frames[VAULT_FRAME]!;
+  const stagesOf = (s: Setup) => vaultOf(s).postMessage.mock.calls.filter((c) => (c[0] as { t?: string }).t === 'hana:auth-progress').map((c) => (c[0] as { stage: string }).stage);
+  const recent: LinkBanner = { provider: 'email', status: 'active', effectiveAtMs: NOW - DAY, fresh: false };
+  const pending: LinkBanner = { provider: 'email', status: 'pending', effectiveAtMs: NOW + DAY, fresh: false };
+  const olderOne: LinkBanner = { provider: 'email', status: 'active', effectiveAtMs: NOW - 30 * DAY, fresh: false };
+  /** The page's own key for an older line it was told is dismissed (email-page.ts `olderId`: sha256 over the text, hex). */
+  const olderKey = (b: LinkBanner) => `hana.ol.${createHash('sha256').update(`hana-id/older-link/v1|${b.provider}|${b.effectiveAtMs}`).digest('hex')}`;
+
+  it('nothing worth showing: says it is almost done, tells the vault `left`, closes itself, and answers nothing', async () => {
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'leave', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(stagesOf(s)).toEqual(['left']);
+    expect(s.page.stage).toBe('done');
+    expect(seen(document.getElementById('signin-left'))).toBe(`${LEAVE_TEXT.heading}${LEAVE_TEXT.text}`);
+    // No answer in the next slot: the notice needs none.
+    expect(s.api.writeRelay).not.toHaveBeenCalled();
+  });
+
+  it('a window that can’t close itself (some mobile browsers): the words stay on screen, nothing else happens', async () => {
+    const s = setup({ next: 2 });
+    let tried = 0;
+    s.win.close = () => {
+      tried += 1;
+    };
+    await s.vaultSays(2, { t: 'leave', banners: [] });
+    await vi.waitFor(() => expect(tried).toBe(1));
+    expect(s.win.closed).toBe(false);
+    // Not "Signed in": the sign-in hasn't finished (the wallet is still loading in the app).
+    expect(document.querySelector('h1')?.textContent).toBe('Almost done');
+    expect(pageText()).not.toContain('Signed in');
+    expect(pageText()).toContain('You can close this window. Your wallet is loading in the app.');
+    expect(stagesOf(s)).toEqual(['left']);
+  });
+
+  for (const [name, banners] of [
+    ['a pending link (its Cancel)', [pending]],
+    ['a link added in the last 7 days', [recent]],
+    ['an older link not yet dismissed in this browser', [olderOne]],
+  ] as const) {
+    it(`stays for ${name}: says nothing to the vault, and reads the next notice as before (the last word’s banners)`, async () => {
+      const s = setup({ next: 2 });
+      await s.vaultSays(2, { t: 'leave', banners: [...banners] });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(s.win.closed).toBe(false);
+      expect(stagesOf(s)).toEqual([]);
+      expect(s.page.stage).toBe('following');
+      // The last word comes in slot 4, with the banners and their actions: shown as without D990.
+      await s.vaultSays(4, { t: 'done', banners: [...banners] });
+      await vi.waitFor(() => expect(s.page.stage).toBe('banners'));
+      expect(s.win.closed).toBe(false);
+    });
+  }
+
+  it('an older link this browser already dismissed (Done) is no reason to stay: it leaves', async () => {
+    window.localStorage.setItem(olderKey(olderOne), String(NOW));
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'leave', banners: [olderOne] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(stagesOf(s)).toEqual(['left']);
+  });
+
+  it('a notice that needs no answer before it (the sign-in is new) doesn’t keep the window: the leave that follows lets it go', async () => {
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'early_new' });
+    await s.vaultSays(4, { t: 'leave', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(stagesOf(s)).toEqual(['left']);
+  });
+
+  it('a leave carrying an action is refused as unreadable (the core check): the window stops, it never leaves', async () => {
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'leave', banners: [{ ...recent, action: { kind: 'unlink', prove: { method: 'google', nonce: 'N'.repeat(43), loginHint: SUBJECT } } }] } as FollowNotice);
+    await vi.waitFor(() => expect(s.page.stage).toBe('error'));
+    expect(stagesOf(s)).toEqual([]);
+  });
+});
+
+describe('D994: the follow page’s own mark (hana-signin:follow-page)', () => {
+  it('is one fixed name in the style of the other hana-signin:* marks', () => {
+    expect(EMAIL_PAGE_MARKS).toEqual({ follow: 'hana-signin:follow-page' });
+    expect(Object.isFrozen(EMAIL_PAGE_MARKS)).toBe(true);
+    for (const name of Object.values(EMAIL_PAGE_MARKS)) expect(name).toMatch(/^hana-signin:[a-z0-9]+(-[a-z0-9]+)*$/u);
+  });
+
+  it('a load after a Google leg (the follow-up mode from the start): set once, with the name only, before the first read of the vault’s notices', async () => {
+    const order: string[] = [];
+    const mark = vi.fn((name: EmailPageMark) => void order.push(name));
+    const s = setup({ next: 2, mark });
+    // Set while the page starts, and before its first read is asked for.
+    expect(mark.mock.calls).toEqual([['hana-signin:follow-page']]);
+    await vi.waitFor(() => expect(s.api.readRelay).toHaveBeenCalled());
+    expect(mark.mock.invocationCallOrder[0]!).toBeLessThan(s.api.readRelay.mock.invocationCallOrder[0]!);
+    // Not set again by later reads, notices or the close.
+    await s.vaultSays(2, { t: 'early_new' });
+    await s.vaultSays(4, { t: 'leave', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(order).toEqual(['hana-signin:follow-page']);
+  });
+
+  it('a load that shows the address screen sets none, and neither does an email sign-in going on to the follow-up mode in the same page (no load)', async () => {
+    const mark = vi.fn();
+    const s = setup({ mark });
+    expect(s.page.stage).toBe('address');
+    await toCode();
+    typeInto('email-code', '123456');
+    submit('email-verify');
+    await vi.waitFor(() => expect(s.page.stage).toBe('following'));
+    await s.vaultSays(2, { t: 'done', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(mark).not.toHaveBeenCalled();
+  });
+
+  it('by default it goes to the page’s own User Timing, with nothing but the name', async () => {
+    const spy = vi.spyOn(globalThis.performance, 'mark');
+    try {
+      const s = setup({ next: 2 });
+      await s.vaultSays(2, { t: 'leave', banners: [] });
+      await vi.waitFor(() => expect(s.win.closed).toBe(true));
+      expect(spy.mock.calls.filter((c) => String(c[0]).startsWith('hana-signin:'))).toEqual([['hana-signin:follow-page']]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a mark that throws changes nothing: the page reads its notice and leaves as without it', async () => {
+    const s = setup({
+      next: 2,
+      mark: () => {
+        throw new Error('no User Timing');
+      },
+    });
+    await s.vaultSays(2, { t: 'leave', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(s.page.stage).toBe('done');
   });
 });

@@ -8,6 +8,9 @@
 //                                        scripts/test/no-retry-races.test.ts) is still never retried
 //   HANA_VERIFY_TEST_LOG=<path>          where each test that passed only on its retry, and each test that failed,
 //                                        is written, one JSON line each
+//   HANA_TEST_WORKERS=<n>                the unit tests only, on a loaded machine (verify's unitWorkers): at most n
+//                                        vitest workers for the package (vitest's `maxWorkers`); unset, vitest's own
+//                                        number (the cores less one)
 //
 // verify reads that file after the step: it lists each test that passed only on its retry, loudly, at the end of the
 // run, and keeps the failed ones for `--full --resume` (scripts/verify.mjs). Files are named from the repo root. A
@@ -21,13 +24,16 @@ import { fileURLToPath } from 'node:url';
 export const RETRY_ENV = 'HANA_TEST_RETRY';
 /** The file the tests' records are written to. */
 export const TEST_LOG_ENV = 'HANA_VERIFY_TEST_LOG';
+/** At most this many vitest workers for the package (read only beside HANA_TEST_RETRY=1: under verify). */
+export const TEST_WORKERS_ENV = 'HANA_TEST_WORKERS';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
- * The test options verify's retry needs: `{}` when HANA_TEST_RETRY is off; otherwise `retry: 1` and, beside vitest's
- * default reporter, one that records each test that passed only on its retry and each test that failed. Throws on any
- * other value, so a typo can't silently retry more.
+ * The test options verify needs: `{}` when HANA_TEST_RETRY is off; otherwise `retry: 1` and, beside vitest's default
+ * reporter, one that records each test that passed only on its retry and each test that failed; and `maxWorkers` when
+ * HANA_TEST_WORKERS is set (a whole number, 1 to 64). Throws on any other value, so a typo can't silently retry more or
+ * run with a number nobody chose.
  *
  * @param {NodeJS.ProcessEnv} [env]
  */
@@ -35,15 +41,32 @@ export function verifyRetry(env = process.env) {
   const value = env[RETRY_ENV];
   if (value === undefined || value === '' || value === '0') return {};
   if (value !== '1') throw new Error(`${RETRY_ENV} must be 0 or 1 (one retry at most), not ${JSON.stringify(value)}`);
-  return { retry: 1, reporters: ['default', retryReporter(env[TEST_LOG_ENV] || null)] };
+  const workers = parseTestWorkers(env[TEST_WORKERS_ENV]);
+  return { retry: 1, reporters: ['default', retryReporter(env[TEST_LOG_ENV] || null)], ...(workers === null ? {} : { maxWorkers: workers }) };
 }
 
 /**
+ * HANA_TEST_WORKERS: unset or empty = null (vitest's own number); else a whole number 1 … 64. Throws on anything else.
+ *
+ * @param {string | undefined} value
+ * @returns {number | null}
+ */
+export function parseTestWorkers(value) {
+  if (value === undefined || value === '') return null;
+  if (!/^[1-9]\d*$/u.test(value) || Number(value) > 64) throw new Error(`${TEST_WORKERS_ENV} must be a whole number of vitest workers per package, 1 to 64, not ${JSON.stringify(value)}`);
+  return Number(value);
+}
+
+/** An error's first line, at most 200 characters. */
+const firstLine = (e) => String(e?.message ?? 'an error').split('\n')[0].slice(0, 200);
+
+/**
  * A vitest reporter. For each test that passed after a failed attempt: a line on the run's output and a JSON line
- * `{ kind: "flaky", file, test, retries }`. For each test that failed: `{ kind: "failed", file, test, retried }`
- * (`retried` false for a test that was never retried: `{ retry: 0 }`); for a file that failed outside its tests (it
- * didn't load, a hook failed): `{ kind: "failed", file, test: "(the file: <error>)", retried: null }`. `file` from the
- * repo root (the package's folder included).
+ * `{ kind: "flaky", file, test, retries, error }`, `error` the failed attempt's first line (vitest keeps a retried
+ * test's errors), so a test that needed its retry can be fixed at its cause without catching it again. For each test
+ * that failed: `{ kind: "failed", file, test, retried }` (`retried` false for a test that was never retried:
+ * `{ retry: 0 }`); for a file that failed outside its tests (it didn't load, a hook failed): `{ kind: "failed", file,
+ * test: "(the file: <error>)", retried: null }`. `file` from the repo root (the package's folder included).
  *
  * @param {string | null} path
  * @param {string} [root] the repo root
@@ -54,7 +77,7 @@ export function retryReporter(path, root = REPO) {
   };
   const fileOf = (moduleId) => relative(root, moduleId);
   return {
-    /** @param {{ fullName: string, module: { moduleId: string }, result(): { state: string }, diagnostic(): { retryCount?: number, flaky?: boolean } | undefined }} testCase */
+    /** @param {{ fullName: string, module: { moduleId: string }, result(): { state: string, errors?: ReadonlyArray<{ message?: string }> }, diagnostic(): { retryCount?: number, flaky?: boolean } | undefined }} testCase */
     onTestCaseResult(testCase) {
       const d = testCase.diagnostic();
       const file = fileOf(testCase.module.moduleId);
@@ -63,8 +86,9 @@ export function retryReporter(path, root = REPO) {
         return;
       }
       if (!d?.flaky) return;
-      const line = { kind: 'flaky', file, test: testCase.fullName, retries: d.retryCount ?? 1 };
-      console.log(`verify: PASSED ONLY ON A RETRY: ${line.file} > ${line.test}`);
+      const failedTry = testCase.result().errors?.[0];
+      const line = { kind: 'flaky', file, test: testCase.fullName, retries: d.retryCount ?? 1, ...(failedTry ? { error: firstLine(failedTry) } : {}) };
+      console.log(`verify: PASSED ONLY ON A RETRY: ${line.file} > ${line.test}${line.error ? ` (the failed try: ${line.error})` : ''}`);
       write(line);
     },
     /**
@@ -74,12 +98,11 @@ export function retryReporter(path, root = REPO) {
      * @param {ReadonlyArray<{ message?: string }>} unhandled
      */
     onTestRunEnd(testModules, unhandled = []) {
-      const first = (e) => String(e?.message ?? 'an error').split('\n')[0].slice(0, 200);
       for (const m of testModules ?? []) {
         const errors = m.errors?.() ?? [];
-        if (errors.length) write({ kind: 'failed', file: fileOf(m.moduleId), test: `(the file: ${first(errors[0])})`, retried: null });
+        if (errors.length) write({ kind: 'failed', file: fileOf(m.moduleId), test: `(the file: ${firstLine(errors[0])})`, retried: null });
       }
-      for (const e of unhandled) write({ kind: 'failed', file: '(outside any test)', test: first(e), retried: null });
+      for (const e of unhandled) write({ kind: 'failed', file: '(outside any test)', test: firstLine(e), retried: null });
     },
   };
 }

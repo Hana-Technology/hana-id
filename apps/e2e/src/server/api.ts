@@ -33,6 +33,8 @@
 //                                     (with publishableKey: created once, then the same app is returned; live: a
 //                                     pk_live_ key, on LIVE_SCOPE_ID unless scopeId says otherwise)
 //   POST /__e2e/apps/<pk>/revoke      every live share of the app is revoked (an unlock then gets 410 share_revoked)
+//   POST /__e2e/apps/<pk>/prune       the app's share rows are deleted, as the API's cron deletes a share that is revoked
+//                                     or past its end once it is a day old (D996: a revoked one leaves its record)
 //   GET  /__e2e/apps/<pk>/shares      [{counter, revoked, partnerOrigin}], oldest first
 //   GET  /__e2e/health                {ok, fingerprint} (fingerprint.ts)
 //   GET  /__e2e/chain[?sub=<sub>]     {relayed: [{method, tokens: [{provider, sub, claims}]}], sessions}: the transactions
@@ -478,6 +480,14 @@ export class MockApi {
       .prepare('UPDATE vault_shares SET revoked_at = ? WHERE app_id = (SELECT app_id FROM app_keys WHERE key = ?) AND revoked_at IS NULL')
       .run(Date.now(), pk);
     return Number(r.changes);
+  }
+
+  /**
+   * Deletes every share row of the app: what the API's cron does (`pruneShares`) to a share that is revoked or past
+   * its end, without the day's wait. D996: the record of an explicitly revoked share stays (`revoked_shares`).
+   */
+  pruneApp(pk: string): number {
+    return Number(this.d1.db.prepare('DELETE FROM vault_shares WHERE app_id = (SELECT app_id FROM app_keys WHERE key = ?)').run(pk).changes);
   }
 
   /** The app's shares, oldest first. */
@@ -934,8 +944,9 @@ export class MockApi {
       if (typeof rootSub !== 'string' || !Number.isSafeInteger(ageMs) || (ageMs as number) < 0) return json(400, { error: 'bad_request' });
       return json(200, { moved: this.chain.ageMembers(rootSub, ageMs as number) });
     }
-    const m = /^\/__e2e\/apps\/(pk_(?:test|live)_[1-9A-HJ-NP-Za-km-z]+)\/(revoke|shares|age-approved)$/u.exec(p);
+    const m = /^\/__e2e\/apps\/(pk_(?:test|live)_[1-9A-HJ-NP-Za-km-z]+)\/(revoke|prune|shares|age-approved)$/u.exec(p);
     if (m?.[2] === 'revoke' && req.method === 'POST') return json(200, { revoked: this.revokeApp(m[1] as string) });
+    if (m?.[2] === 'prune' && req.method === 'POST') return json(200, { pruned: this.pruneApp(m[1] as string) });
     if (m?.[2] === 'shares' && req.method === 'GET') return json(200, this.shares(m[1] as string));
     if (m?.[2] === 'age-approved' && req.method === 'POST') {
       const { ageMs } = (await req.json()) as { ageMs?: unknown };

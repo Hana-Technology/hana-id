@@ -24,6 +24,10 @@
 //! - Governance (`governance.rs`, `issuers.rs`, `docs/governance-spec.md`): an issuer key enters the active set only
 //!   after `issuer_key_delay_ms` or a watchdog's confirmation; upgrades, owner transfers and surplus withdrawals wait
 //!   `governance_delay_ms`; the owner or a watchdog can pause every token path, and only the owner unpauses.
+//! - Passkeys (`passkeys.rs`, `webauthn.rs`, `docs/passkey-spec.md`, layout v6): a session's proof may be a passkey
+//!   proof, a text that starts `passkey:`, checked entirely on-chain; the identity is provider `passkey` with `sub` =
+//!   the hex fingerprint of the passkey's public key, which the contract records from the passkey's first proof. No
+//!   token can carry that provider. Accepted only where a session is opened; refused everywhere else.
 //! - Wallet fingerprints (`fingerprints.rs`, `docs/instant-signin-spec.md`, D982): a session on a wallet's path records
 //!   one salted hash per chain of the wallet's addresses, written once and never changed, for instant sign-in's early
 //!   check. Not an address input: nothing here changes a path, a key or an address.
@@ -40,9 +44,11 @@ mod link_counter;
 mod links;
 mod migrate;
 mod oidc;
+mod passkeys;
 mod registry;
 mod self_issued;
 mod sessions;
+mod webauthn;
 #[cfg(test)]
 mod test_rsa;
 #[cfg(test)]
@@ -55,6 +61,7 @@ pub use governance::{
 pub use fingerprints::{WalletFingerprint, WalletFingerprintsView, FINGERPRINT_CHAINS, FINGERPRINT_DERIVATION_VERSIONS, FINGERPRINT_GENERATION};
 pub use exit::{ExitWindow, MAX_EXIT_CLIENTS, MAX_EXIT_SESSION_MS, MAX_EXIT_USES};
 pub use issuers::{Issuer, IssuerKeyView, IssuerView, KeyChangeView, KeyOp, PendingKeyChange, RsaKey, MAX_PENDING_KEY_CHANGES};
+pub use passkeys::{PasskeyConfigView, PasskeyRecord, PasskeyView, PendingPasskeyOrigin, MAX_PASSKEY_ORIGINS, MAX_RSA_PASSKEYS_PAGE, OPENED_RECORD_BYTES, PASSKEY_EXIT_AUD};
 pub use links::{Account, AccountView, IdentityRef, IdentityView, Member, MemberRecord, MemberView, MAX_MEMBERS, MAX_UNLINKED};
 pub use registry::{Change, Owner, OwnerAuth, PendingChange, RemovedClient, Scope};
 pub use self_issued::{SelfIssued, SelfIssuedView, SignerView, MAX_SELF_ISSUED_KEYS, MAX_SIGNERS, POLICY_OVERLAP_MS, SELF_ISSUABLE};
@@ -89,6 +96,10 @@ pub(crate) enum StorageKey {
     // v5 (wallet fingerprints, D982). Appended, and its position (borsh tag 13) is fixed for good: later layouts
     // append after it.
     WalletFingerprints,
+    // v6 (passkeys, D998). Appended (borsh tags 14, 15, 16), fixed for good as the ones above.
+    Passkeys,
+    RsaPasskeyCounts,
+    RsaPasskeyList,
 }
 
 /// A scheduled decrease of a delay (increases apply at once): of `change_delay_ms`, `issuer_key_delay_ms` or
@@ -160,10 +171,10 @@ pub struct ConfigView {
     pub exit_window: ExitWindow,
 }
 
-/// Contract state, layout version 5 (`state_version`). The fields before `state_version` are the v1 layout, then the
+/// Contract state, layout version 6 (`state_version`). The fields before `state_version` are the v1 layout, then the
 /// v2 fields (governance), then the v3 fields (email login), then the v4 fields (the exit client), then the v5 field
-/// (wallet fingerprints), each unchanged by the next (`migrate.rs` keeps copies of v3 and v4 for the migration). The
-/// next layout change ships a `migrate` that reads a copy of this exact struct.
+/// (wallet fingerprints), then the v6 fields (passkeys), each unchanged by the next (`migrate.rs` keeps copies of v3,
+/// v4 and v5 for the migration). The next layout change ships a `migrate` that reads a copy of this exact struct.
 #[near(contract_state)]
 #[derive(PanicOnDefault)]
 pub struct HanaSigner {
@@ -277,6 +288,20 @@ pub struct HanaSigner {
     /// (the path's identity key, key_index, generation, derivation_version) → at most one (chain, entry) per accepted
     /// chain, in the fixed chain order. Each entry is written once and never changed or deleted (`fingerprints.rs`).
     pub(crate) wallet_fingerprints: LookupMap<fingerprints::FingerprintKey, Vec<(String, [u8; 32])>>,
+
+    // ---- v6 (passkeys, docs/passkey-spec.md, D998) ----
+    /// Pairs `(rp_id, origin)` in force: the passkey domains and the web addresses a passkey proof may name. Read
+    /// through `passkey_origins_at`, which also counts matured `pending_passkey_origins`.
+    pub(crate) passkey_origins: Vec<(String, String)>,
+    /// Additions to that list waiting for `governance_delay_ms`.
+    pub(crate) pending_passkey_origins: Vec<passkeys::PendingPasskeyOrigin>,
+    /// (cred, key_id) → the passkey's public key. Written once, by a registering proof that signed both, and never
+    /// changed or deleted (`passkeys.rs` `record_passkey`).
+    pub(crate) passkeys: LookupMap<([u8; 32], [u8; 32]), passkeys::PasskeyRecord>,
+    /// cred → how many RSA passkeys are recorded under it.
+    pub(crate) rsa_passkey_counts: LookupMap<[u8; 32], u32>,
+    /// (cred, index) → the `key_id` of the RSA passkey recorded `index`-th under that cred. Append-only.
+    pub(crate) rsa_passkey_list: LookupMap<([u8; 32], u32), [u8; 32]>,
 }
 
 #[near]
@@ -299,6 +324,7 @@ impl HanaSigner {
         for (i, (provider, aud)) in audiences.iter().enumerate() {
             assert_provider(provider);
             assert_aud(aud);
+            assert!(provider != webauthn::PROVIDER, "A passkey client can't be a console audience");
             assert!(!audiences[..i].contains(&audiences[i]), "Duplicate console audience");
             assert!(!self.is_exit_or_pending(&audiences[i]), "Client is an exit client");
             assert!(self.removed_clients.get(&audiences[i]).is_none_or(|r| r.scope_id != registry::RETIRED_EXIT), "Client was an exit client and is retired");
@@ -362,6 +388,7 @@ impl HanaSigner {
         for (i, client) in clients.iter().enumerate() {
             assert_provider(&client.0);
             assert_aud(&client.1);
+            assert!(client.0 != webauthn::PROVIDER, "A passkey client can't be a shared client");
             assert!(self.has_issuer(&client.0), "Unknown issuer");
             assert!(!clients[..i].contains(client), "Duplicate shared client");
             assert!(!self.is_exit_or_pending(client), "Client is an exit client");
@@ -494,12 +521,13 @@ impl HanaSigner {
         self.exit_clients.contains(client) || self.pending_exit_clients.iter().any(|p| p.provider == client.0 && p.aud == client.1)
     }
 
-    /// Moves matured pending shared clients, console audiences and exit clients into their lists and applies scheduled delay
+    /// Moves matured pending shared clients, console audiences, exit clients and passkey addresses into their lists and applies scheduled delay
     /// decreases whose time has come. Changes nothing anyone can observe through views or checks.
     pub(crate) fn apply_matured_config(&mut self, now: u64) {
         fold_matured(&mut self.shared_clients, &mut self.pending_shared_clients, now);
         fold_matured(&mut self.console_audiences, &mut self.pending_console_audiences, now);
         fold_matured(&mut self.exit_clients, &mut self.pending_exit_clients, now);
+        self.fold_matured_passkey_origins(now);
         for (value, pending) in [
             (&mut self.change_delay_ms, &mut self.pending_change_delay),
             (&mut self.issuer_key_delay_ms, &mut self.pending_issuer_key_delay),
@@ -515,7 +543,13 @@ impl HanaSigner {
     /// `reserved_bytes` that a later free call (e.g. `execute_change`) will add on the caller's behalf.
     /// Sponsors pay nothing and get any deposit back; everyone else must attach at least the cost, excess refunded.
     pub(crate) fn charge_storage(&self, storage_before: u64, reserved_bytes: u64) {
-        let added = env::storage_usage().saturating_sub(storage_before).saturating_add(reserved_bytes);
+        self.charge_bytes(env::storage_usage().saturating_sub(storage_before).saturating_add(reserved_bytes));
+    }
+
+    /// Charges the caller for `added` bytes of storage, as `charge_storage` does: sponsors pay nothing and get any
+    /// deposit back; everyone else must attach at least the cost, excess refunded. With 0 bytes it only returns
+    /// whatever was attached.
+    pub(crate) fn charge_bytes(&self, added: u64) {
         let cost = env::storage_byte_cost().saturating_mul(u128::from(added));
         let attached = env::attached_deposit();
         let caller = env::predecessor_account_id();

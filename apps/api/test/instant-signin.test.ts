@@ -9,17 +9,17 @@ import { HOME_EMAIL_AUDIENCE, encodeHomeIdentity, homeMessage, homeNonce } from 
 import { type FingerprintChain, earlyAddressesDiscardedMessage, walletConfirmMessage, walletLookupMessage, walletUnverifiedMessage, walletWithdrawMessage } from '@hana-id/core/wallet-fingerprint';
 import { type WalletRecordChain, signWalletRecord, walletRecordSessionMessage, walletRecordStatement } from '@hana-id/core/wallet-record';
 import { KeyPair } from '@near-js/crypto';
-import { createExecutionContext, createScheduledController, waitOnExecutionContext } from 'cloudflare:test';
+import { createExecutionContext, createScheduledController, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import worker from '../src/index.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearFingerprintChainCache } from '../src/fingerprints/chain.ts';
-import { LOOKUP_APP_FACTOR, LOOKUP_IDENTITY_PER_HOUR, LOOKUP_PER_SESSION_KEY, clearLookupAlerts } from '../src/fingerprints/lookup.ts';
+import { EARLY_ROWS_MAX_AGE_MS, LOOKUP_APP_FACTOR, LOOKUP_IDENTITY_PER_HOUR, LOOKUP_PER_SESSION_KEY, clearLookupAlerts } from '../src/fingerprints/lookup.ts';
 import { fingerprintSalt, fingerprintSaltInput, fingerprintSaltKey } from '../src/fingerprints/salt.ts';
-import { ENV_HOLD, clearInstantSigninCache, holdInstantSignin, readInstantSignin, setHold } from '../src/fingerprints/settings.ts';
+import { ENV_HOLD, clearInstantSigninCache, earlyCloseOff, holdInstantSignin, lateMatchOff, readInstantSignin, setHold } from '../src/fingerprints/settings.ts';
 import { FINGERPRINT_LOG_RETENTION_MS, PRUNE_BATCH, PRUNE_MAX_ROUNDS, PRUNE_TIME_BUDGET_MS, hexOf, pathWallet, pruneFingerprintLogs, pruneLogLine } from '../src/fingerprints/store.ts';
 import { CONFIRM_PER_KEY, LOOKUP_FRESH_MS, OPENED_MARGIN_MS } from '../src/fingerprints/confirm.ts';
-import { DISCARD_ALERTS_PER_HOUR } from '../src/fingerprints/discarded.ts';
+import { DISCARD_ALERTS_PER_HOUR, DISCARD_STOP_ALERTS_PER_HOUR, DISCARD_STOP_REASONS } from '../src/fingerprints/discarded.ts';
 import { UNVERIFIED_ALERTS_PER_HOUR, UNVERIFIED_PER_KEY } from '../src/fingerprints/unverified.ts';
 import { RECORD_SPIKE_FACTOR, RECORD_SPIKE_MIN, checkRecordVolume, recordSpikeThreshold } from '../src/fingerprints/volume.ts';
 import {
@@ -42,8 +42,10 @@ import {
 } from '../src/fingerprints/withdraw.ts';
 import { HOME_FINGERPRINT_WITHDRAW_ENDPOINT } from '../src/home/fingerprint-withdraw.ts';
 import { limiter } from '../src/handlers.ts';
+import { type HitResult, type Limit, RateLimiter } from '../src/rate-limiter.ts';
 import { identityKey } from '../src/session-crypto.ts';
-import { GOOGLE_ISS, type Chain, appHeaders, call, chain, google, seedApp, sessionBody, sessionKeyPair, uid } from './helpers.ts';
+import { cachedScopeForClient, clearViewCaches, scopeForClient } from '../src/views.ts';
+import { GOOGLE_ISS, type Chain, appHeaders, call, chain, google, minuteHeadroom, seedApp, sessionBody, sessionKeyPair, startOfMinuteClock, uid } from './helpers.ts';
 import { hanaHeaders } from './login-helpers.ts';
 import { HOUR, VAULT, pathFor, spentSession, vaultHeaders } from './vault-helpers.ts';
 
@@ -51,11 +53,17 @@ const G_SUB = '1234567890';
 const AUTH = env.AUTH_ORIGIN!;
 
 beforeEach(async () => {
+  // Every test on this isolate's clock moved a second into a minute, never into an hour's last (helpers.ts): the
+  // budgets, alert caps and alert keys here are fixed minute, hour and UTC-day windows (`hourOf`), which a test that
+  // straddled a boundary would count twice or find empty (2026-12-09: a run crossed 23:00 between two tests).
+  await startOfMinuteClock();
   clearFingerprintChainCache();
   clearLookupAlerts();
   clearInstantSigninCache();
-  // The env-wide rows (one D1 for the whole file): every test starts with the switches absent (off) and empty logs.
-  await env.DB.batch([env.DB.prepare('DELETE FROM env_settings'), env.DB.prepare('DELETE FROM wallet_lookups'), env.DB.prepare('DELETE FROM fingerprint_withdrawals'), env.DB.prepare('DELETE FROM fingerprint_holds'), env.DB.prepare('DELETE FROM fingerprint_hold_releases')]);
+  // The env-wide rows (one D1 for the whole file): every test starts with the switches absent (off) and empty logs. The
+  // env-wide alerts too (no scope on them, so no test's own): one an earlier test wrote in another clock hour is a second
+  // row beside this test's (2026-12-09: a run that crossed 23:00 counted two `identity` alerts where one was written).
+  await env.DB.batch([env.DB.prepare('DELETE FROM env_settings'), env.DB.prepare('DELETE FROM wallet_lookups'), env.DB.prepare('DELETE FROM fingerprint_withdrawals'), env.DB.prepare('DELETE FROM fingerprint_holds'), env.DB.prepare('DELETE FROM fingerprint_hold_releases'), env.DB.prepare('DELETE FROM security_events WHERE scope_id IS NULL')]);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -64,7 +72,7 @@ const json = async (res: Response): Promise<Record<string, unknown>> => {
   return b;
 };
 
-async function setSwitch(name: 'instant_signin' | 'member_pin_rule', on: boolean): Promise<void> {
+async function setSwitch(name: 'instant_signin' | 'member_pin_rule' | 'early_close' | 'late_match', on: boolean): Promise<void> {
   clearInstantSigninCache();
   await env.DB.prepare("INSERT INTO env_settings (name, value, changed_at, changed_by) VALUES (?1, ?2, ?3, 'test') ON CONFLICT (name) DO UPDATE SET value = excluded.value").bind(name, on ? 1 : 0, Date.now()).run();
 }
@@ -313,6 +321,90 @@ describe('the switch is off by default: nothing changes', () => {
     // Without migration 0040: both left out, the app still loads.
     const missing = countingDb({ match: 'early_addresses', error: 'D1_ERROR: no such column: a.early_addresses: SQLITE_ERROR' });
     expect(await read(VAULT, missing.db)).toEqual({ instantSignin: undefined, earlyAddresses: undefined });
+  });
+
+  it('GET /v1/app has `earlyClose: false` on the vault’s read only when staff turned the early close off (D990); absent is on; never for a partner page; the same statement', async () => {
+    const s = await setup({ off: true });
+    const read = async (origin: string, db?: D1Database) => {
+      const res = await call('/v1/app', { method: 'GET', headers: origin === VAULT ? hanaHeaders(s.app, VAULT) : appHeaders(s.app), env: db ? { DB: db } : undefined });
+      expect(res.status).toBe(200);
+      const b = await json(res);
+      return 'earlyClose' in b ? b.earlyClose : 'absent';
+    };
+    try {
+      // No row: on, the field left out (an older API never sends it either).
+      expect(await read(VAULT)).toBe('absent');
+      await setSwitch('early_close', false);
+      expect(await read(VAULT)).toBe(false);
+      expect(await read('https://wallet.example.com')).toBe('absent');
+      // Whatever instant sign-in's own switch says.
+      await setSwitch('instant_signin', true);
+      expect(await read(VAULT)).toBe(false);
+      await setSwitch('early_close', true);
+      expect(await read(VAULT)).toBe('absent');
+      await setSwitch('early_close', false);
+      const { db, sql } = countingDb();
+      expect(await read(VAULT, db)).toBe(false);
+      expect(sql.filter((q) => q.includes('env_settings'))).toHaveLength(1);
+      expect(sql.filter((q) => q.includes('env_settings'))[0]).toContain("'early_close'");
+      // A read that fails on the 0040 columns: the read before 0040, the field left out (on).
+      const missing = countingDb({ match: 'early_addresses', error: 'D1_ERROR: no such column: a.early_addresses: SQLITE_ERROR' });
+      expect(await read(VAULT, missing.db)).toBe('absent');
+    } finally {
+      await env.DB.prepare("DELETE FROM env_settings WHERE name = 'early_close'").run();
+    }
+  });
+
+  it('earlyCloseOff: false only for a row of 0', () => {
+    expect(earlyCloseOff(null)).toBeUndefined();
+    expect(earlyCloseOff({})).toBeUndefined();
+    expect(earlyCloseOff({ early_close: null })).toBeUndefined();
+    expect(earlyCloseOff({ early_close: 1 })).toBeUndefined();
+    expect(earlyCloseOff({ early_close: 0 })).toBe(false);
+  });
+
+  it('GET /v1/app has `lateMatch: false` on the vault’s read only when staff turned sign-in step 4 off (D995); absent is on; never for a partner page; the same statement; apart from the early close', async () => {
+    const s = await setup({ off: true });
+    const read = async (origin: string, db?: D1Database) => {
+      const res = await call('/v1/app', { method: 'GET', headers: origin === VAULT ? hanaHeaders(s.app, VAULT) : appHeaders(s.app), env: db ? { DB: db } : undefined });
+      expect(res.status).toBe(200);
+      const b = await json(res);
+      return { lateMatch: 'lateMatch' in b ? b.lateMatch : 'absent', earlyClose: 'earlyClose' in b ? b.earlyClose : 'absent' };
+    };
+    try {
+      // No row: on, the field left out (an older API never sends it either).
+      expect(await read(VAULT)).toEqual({ lateMatch: 'absent', earlyClose: 'absent' });
+      await setSwitch('late_match', false);
+      expect(await read(VAULT)).toEqual({ lateMatch: false, earlyClose: 'absent' });
+      expect(await read('https://wallet.example.com')).toEqual({ lateMatch: 'absent', earlyClose: 'absent' });
+      // Whatever instant sign-in's own switch and the early close's say.
+      await setSwitch('instant_signin', true);
+      await setSwitch('early_close', false);
+      expect(await read(VAULT)).toEqual({ lateMatch: false, earlyClose: false });
+      await setSwitch('late_match', true);
+      expect(await read(VAULT)).toEqual({ lateMatch: 'absent', earlyClose: false });
+      await setSwitch('late_match', false);
+      await setSwitch('early_close', true);
+      const { db, sql } = countingDb();
+      expect(await read(VAULT, db)).toEqual({ lateMatch: false, earlyClose: 'absent' });
+      expect(sql.filter((q) => q.includes('env_settings'))).toHaveLength(1);
+      expect(sql.filter((q) => q.includes('env_settings'))[0]).toContain("'late_match'");
+      // A read that fails on the 0040 columns: the read before 0040, the field left out (on).
+      const missing = countingDb({ match: 'early_addresses', error: 'D1_ERROR: no such column: a.early_addresses: SQLITE_ERROR' });
+      expect(await read(VAULT, missing.db)).toEqual({ lateMatch: 'absent', earlyClose: 'absent' });
+    } finally {
+      await env.DB.prepare("DELETE FROM env_settings WHERE name IN ('late_match', 'early_close')").run();
+    }
+  });
+
+  it('lateMatchOff: false only for a row of 0', () => {
+    expect(lateMatchOff(null)).toBeUndefined();
+    expect(lateMatchOff({})).toBeUndefined();
+    expect(lateMatchOff({ late_match: null })).toBeUndefined();
+    expect(lateMatchOff({ late_match: 1 })).toBeUndefined();
+    expect(lateMatchOff({ late_match: 0 })).toBe(false);
+    // The early close's row says nothing about it.
+    expect(lateMatchOff({ early_close: 0 } as { late_match?: number | null })).toBeUndefined();
   });
 
   it('the switches read off when their rows are absent, and on only at 1', async () => {
@@ -585,6 +677,12 @@ describe('POST /v1/wallets/lookup', () => {
   });
 
   it(`the per-identity budget (${LOOKUP_IDENTITY_PER_HOUR} an hour) and the app’s (${LOOKUP_APP_FACTOR}× its sign-ins a minute): past either \`{known: false}\`, never a 429, and an alert naming the budget`, async () => {
+    // Fixed windows on RateLimiter objects (an hour's, then a minute's filled by 120 hits one after another): the
+    // whole test a second into a minute of this isolate's clock, which the objects share (the file's beforeEach). The
+    // describe's `minuteHeadroom` (8 s on the real clock) was not enough on a loaded machine: the test took 8.3 s once
+    // (2026-12-09), the app's window turned over before the lookup and it answered `known: true`. The env-wide alerts
+    // counted below are this test's own (the file's beforeEach deletes the earlier tests'): an earlier test's alert
+    // from the hour before was once a second row (2026-12-09, a run across 23:00).
     const s = await setup();
     await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
     const ik = hexOf(await identityKey(s.scope, 'google', G_SUB));
@@ -611,6 +709,721 @@ describe('POST /v1/wallets/lookup', () => {
     // The budgets are the lookup's own: the app's vault quota window is untouched.
     const quota = await limiter(env, `app:${t.app.id}`).hit([{ name: 'vault:minute', windowMs: 60_000, max: 1 }]);
     expect(quota.ok).toBe(true);
+  });
+});
+
+// ---- the lookup's budgets (D982, 2026-12-09: `budgets` was 1244 ms of a 1867 ms lookup; PR 272's security review) ----
+
+describe('POST /v1/wallets/lookup: 5b and the budgets, partly side by side, each budget refusing and charged exactly as before', () => {
+  const IDENTITY = { name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR };
+  const identityOf = async (s: Pick<Setup, 'scope'>, sub = G_SUB) => `lookup-id:${hexOf(await identityKey(s.scope, 'google', sub))}`;
+  /** What a limiter object holds in `name`'s windows (every window still stored, so a count is never missed). */
+  const counted = (subject: string, name: string): Promise<number> =>
+    runInDurableObject(limiter(env, subject), (_i, state) => {
+      let n = 0;
+      for (const [, v] of state.storage.kv.list<number>({ prefix: `${name}@` })) n += v;
+      return n;
+    });
+  const identityCount = async (s: Pick<Setup, 'scope'>, sub = G_SUB) => counted(await identityOf(s, sub), 'lookup:hour');
+  const appCount = (s: Pick<Setup, 'app'>) => counted(`app:${s.app.id}`, 'lookup:minute');
+  const fillIdentity = async (s: Pick<Setup, 'scope'>, n: number) => {
+    const subject = await identityOf(s);
+    for (let i = 0; i < n; i++) expect((await limiter(env, subject).hit([IDENTITY])).ok).toBe(true);
+  };
+  /** The lookup's own log lines: its "no" reason (`wallet_lookup`) and its request line's phases. */
+  const logged = (spy: { mock: { calls: unknown[][] } }) => {
+    const lines = spy.mock.calls
+      .flatMap((c) => {
+        try {
+          return [JSON.parse(String(c[0])) as Record<string, unknown>];
+        } catch {
+          return [];
+        }
+      })
+      .filter((l) => l.endpoint === '/v1/wallets/lookup');
+    return { code: lines.find((l) => l.event === 'wallet_lookup')?.code, phases: lines.find((l) => l.event === 'request')?.phases as Record<string, number> | undefined };
+  };
+  /** A client of another scope: any Google sign-in site holds validly signed tokens of its own users for its own `aud`. */
+  const otherScopeClient = (s: Setup) => {
+    const aud = `${uid()}.apps.googleusercontent.com`;
+    s.near.clients[aud] = `s${uid()}`;
+    return { ...s, aud };
+  };
+  /** The app's own Google web client is the token's `aud` (the audience is then known good without a chain read). */
+  const ownClient = async (s: Setup) => {
+    await env.DB.prepare('UPDATE apps SET google_web_client_id = ?1 WHERE id = ?2').bind(s.aud, s.app.id).run();
+  };
+  /**
+   * Runs `f` while Google's key isn't on chain (a key just rotated, not yet added): 5b's chain gate refuses every
+   * token (`issuer_key_pending`) though the token is validly signed and its audience the app's own.
+   */
+  const keyOffChain = async <T>(s: Setup, f: () => Promise<T>): Promise<T> => {
+    s.near.activeKids.delete(google.jwk.kid);
+    clearViewCaches();
+    try {
+      return await f();
+    } finally {
+      s.near.activeKids.add(google.jwk.kid);
+      clearViewCaches();
+    }
+  };
+  const real = RateLimiter.prototype.hit;
+  const realUnhit = RateLimiter.prototype.unhit;
+  /** Every limiter hit, by window name, in the order they started; `fail` makes the hits of that window throw. */
+  function watchHits(fail?: string): string[] {
+    const started: string[] = [];
+    vi.spyOn(RateLimiter.prototype, 'hit').mockImplementation(function (this: RateLimiter, limits, ...rest) {
+      started.push(limits[0]!.name);
+      if (limits[0]!.name === fail) throw new Error('limiter down');
+      return real.call(this, limits, ...rest);
+    });
+    return started;
+  }
+  /** Every limiter hit started is noted in `started`; the identity window's hits wait for `gate` first (the object answers a held call when it settles). */
+  function holdIdentityHits(started: string[], gate: () => Promise<unknown> | boolean): void {
+    const held = async function (this: RateLimiter, limits: Limit[], caller?: number, n?: number): Promise<HitResult> {
+      started.push(limits[0]!.name);
+      if (limits[0]!.name === 'lookup:hour') await gate();
+      return real.call(this, limits, caller, n);
+    };
+    vi.spyOn(RateLimiter.prototype, 'hit').mockImplementation(held as unknown as typeof real);
+  }
+  const until = async (ok: () => boolean, ms = 3000): Promise<boolean> => {
+    for (const end = Date.now() + ms; !ok() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 5));
+    return ok();
+  };
+  const lookupWith = (s: Pick<Setup, 'app'>, body: Record<string, unknown>, o: { exec?: ExecutionContext; db?: D1Database } = {}) =>
+    call('/v1/wallets/lookup', { headers: vaultHeaders(s.app), body, exec: o.exec, env: o.db ? { DB: o.db } : undefined });
+
+  beforeEach(async () => {
+    // The app's window is a minute: no test straddles one (an hour's end is a minute's end too).
+    await minuteHeadroom();
+    // Every test starts with this isolate's view caches empty, so it says itself which audience is known good.
+    clearViewCaches();
+  });
+
+  it('a validly signed token for another client never touches the identity’s limiter object (no hit, no give-back, nothing to wait on), cached or not, even for an app with its own web client', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    await ownClient(s);
+    // Any identity hit would never answer: a lookup that sent one would hang here.
+    const started: string[] = [];
+    holdIdentityHits(started, () => new Promise(() => undefined));
+    const unhit = vi.spyOn(RateLimiter.prototype, 'unhit');
+    const out = vi.spyOn(console, 'log');
+    const other = otherScopeClient(s);
+    for (let i = 0; i < 2; i++) {
+      out.mockClear();
+      expect(await json(await lookup(s, await lookupBody(other)))).toEqual({ known: false });
+      expect(logged(out).code).toBe('lookup_audience');
+    }
+    // The second time this isolate held the other client's scope: not the app's, so still one after the other.
+    expect(cachedScopeForClient('google', other.aud)).toBe(s.near.clients[other.aud]);
+    // A client registered nowhere.
+    expect(await json(await lookup(s, await lookupBody({ ...s, aud: `${uid()}.apps.googleusercontent.com` })))).toEqual({ known: false });
+    expect(started).toEqual([]);
+    expect(unhit).not.toHaveBeenCalled();
+    expect([await identityCount(s), await appCount(s)]).toEqual([0, 0]);
+  });
+
+  it('the app’s own web client: the identity budget is asked while 5b’s chain reads are still out, and the session-key count while the app’s budget is; the answer and every count are as before', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    await ownClient(s);
+    const started: string[] = [];
+    let identityBeforeScope = false;
+    // scope_for_client is held until the identity budget's hit has started (or 3 s): one after the other, it never would.
+    s.near.onView = async (method) => {
+      if (method === 'scope_for_client') identityBeforeScope = await until(() => started.includes('lookup:hour'));
+    };
+    const { db, sql } = countingDb();
+    let countBeforeApp = false;
+    // The app's hit is held until the session-key count has been sent (or 3 s).
+    const held = async function (this: RateLimiter, limits: Limit[], caller?: number, n?: number): Promise<HitResult> {
+      started.push(limits[0]!.name);
+      if (limits[0]!.name === 'lookup:minute') countBeforeApp = await until(() => sql.some((q) => q.startsWith('SELECT COUNT(*) AS n FROM wallet_lookups')));
+      return real.call(this, limits, caller, n);
+    };
+    vi.spyOn(RateLimiter.prototype, 'hit').mockImplementation(held as unknown as typeof real);
+    expect((await json(await lookupWith(s, await lookupBody(s), { db }))).known).toBe(true);
+    expect({ identityBeforeScope, countBeforeApp }).toEqual({ identityBeforeScope: true, countBeforeApp: true });
+    expect(started).toEqual(['lookup:hour', 'lookup:minute']);
+    expect([await identityCount(s), await appCount(s)]).toEqual([1, 1]);
+  });
+
+  it('this isolate’s cached `scope_for_client` naming the app’s scope: side by side; nothing cached (and no web client): 5b first, then the hit', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const started: string[] = [];
+    holdIdentityHits(started, () => true);
+    let identityDuringIssuerRead = false;
+    // The chain gate's get_issuer read is held until the identity's hit has started (or 300 ms).
+    s.near.onView = async (method) => {
+      if (method === 'get_issuer') identityDuringIssuerRead = await until(() => started.includes('lookup:hour'), 300);
+    };
+    expect(cachedScopeForClient('google', s.aud)).toBeUndefined();
+    expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+    expect(identityDuringIssuerRead).toBe(false);
+    // Now only scope_for_client is cached (this isolate read it for this client): the issuer is read again.
+    clearViewCaches();
+    expect(await scopeForClient(env, 'google', s.aud)).toBe(s.scope);
+    started.length = 0;
+    expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+    expect(identityDuringIssuerRead).toBe(true);
+    expect([await identityCount(s), await appCount(s)]).toEqual([2, 2]);
+  });
+
+  it('keeps `budgets` (comparable with before) and adds each read’s own round trip: `audience`, `identityBudget`, `appBudget`, `sessionCount`', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    for (const own of [false, true]) {
+      if (own) await ownClient(s);
+      const out = vi.spyOn(console, 'log');
+      out.mockClear();
+      expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+      const { phases } = logged(out);
+      expect(Object.keys(phases ?? {})).toEqual(expect.arrayContaining(['checks', 'audience', 'identityBudget', 'appBudget', 'sessionCount', 'budgets', 'path', 'rows']));
+      // 2026-12-09 (the sign-in speed work's cut 16): the parts of `checks`, `path` and `rows` too.
+      expect(Object.keys(phases ?? {})).toEqual(expect.arrayContaining(['ipLimit', 'switch', 'tokenCheck', 'standing', 'rowsRead', 'record']));
+      // Not a member: no second identity budget, so no `pathBudget`.
+      expect(phases).not.toHaveProperty('pathBudget');
+      for (const [k, v] of Object.entries(phases!)) expect(/^[a-zA-Z]{1,32}$/u.test(k) && Number.isInteger(v) && v >= 0).toBe(true);
+    }
+  });
+
+  it('a member’s lookup also times its account root’s budget (`pathBudget`); the log line carries durations under names and nothing else', async () => {
+    const s = await setup();
+    const rootUser = await walletOf(s.scope, '42');
+    await putRow(rootUser, 'stellar', addressesOf().stellar, 'confirmed');
+    const config = s.near.views.get_config!;
+    s.near.views.get_config = (x) => ({ ...(config(x) as object), unrecorded_wallets: false });
+    s.near.views.get_identity = () => ({ key: 'ab'.repeat(32), status: 'member', opened: true, root: { provider: 'google', sub: '42' }, account_epoch: 0, effective_at_ms: 1 });
+    const out = vi.spyOn(console, 'log');
+    const body = await lookupBody(s, { sub: 'member-1' });
+    const answer = await json(await lookup(s, body));
+    expect(answer.known).toBe(true);
+    const { phases } = logged(out);
+    expect(Object.keys(phases ?? {})).toEqual(expect.arrayContaining(['standing', 'pathBudget', 'rowsRead', 'record']));
+    // Never a token, a `sub`, a path, an address or a salt in any line of the lookup.
+    const text = out.mock.calls.map((c) => String(c[0])).join('\n');
+    const entries = answer.entries as { address: string; salt: string }[];
+    for (const secret of [body.jwt as string, 'member-1', answer.path as string, entries[0]!.address, entries[0]!.salt]) expect(text).not.toContain(secret);
+  });
+
+  it('5b refuses a known-good audience (a Google key not on chain yet, a paused chain): answered without waiting on the hit, which is given back after it lands (registered before the first wait); counts 0', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    await ownClient(s);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    const started: string[] = [];
+    holdIdentityHits(started, () => gate);
+    const unhit = vi.spyOn(RateLimiter.prototype, 'unhit');
+    const out = vi.spyOn(console, 'log');
+    // The hit is held: the refusal comes back first, before the hit (or its give-back) has happened.
+    const exec = createExecutionContext();
+    const body = await lookupBody(s);
+    expect(await json(await keyOffChain(s, () => lookupWith(s, body, { exec })))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_chain_gate');
+    // Answered while the hit is still out (not yet started, or held): nothing counted, nothing given back yet.
+    expect(started.filter((n) => n !== 'lookup:hour')).toEqual([]);
+    expect(unhit).not.toHaveBeenCalled();
+    expect(await identityCount(s)).toBe(0);
+    // The connection may be gone; the request's waitUntil still lands the hit and gives it back.
+    release();
+    await waitOnExecutionContext(exec);
+    expect(started).toEqual(['lookup:hour']);
+    expect(unhit.mock.calls.map((c) => c[0])).toEqual([[IDENTITY]]);
+    expect([await identityCount(s), await appCount(s)]).toEqual([0, 0]);
+    // A paused chain: the same.
+    vi.restoreAllMocks();
+    const unhit2 = vi.spyOn(RateLimiter.prototype, 'unhit');
+    s.near.paused = true;
+    clearViewCaches();
+    try {
+      expect(await json(await lookup(s, await lookupBody(s)))).toEqual({ known: false });
+    } finally {
+      s.near.paused = false;
+      clearViewCaches();
+    }
+    expect(unhit2.mock.calls.map((c) => c[0])).toEqual([[IDENTITY]]);
+    expect([await identityCount(s), await appCount(s)]).toEqual([0, 0]);
+  });
+
+  it(`a known-good 5b refusal of an identity already at ${LOOKUP_IDENTITY_PER_HOUR}: nothing is given back (its hit counted nothing), the count stays at the limit`, async () => {
+    const s = await setup();
+    await ownClient(s);
+    await fillIdentity(s, LOOKUP_IDENTITY_PER_HOUR);
+    const unhit = vi.spyOn(RateLimiter.prototype, 'unhit');
+    const out = vi.spyOn(console, 'log');
+    const body = await lookupBody(s);
+    expect(await json(await keyOffChain(s, () => lookup(s, body)))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_chain_gate');
+    expect(unhit).not.toHaveBeenCalled();
+    expect(await identityCount(s)).toBe(LOOKUP_IDENTITY_PER_HOUR);
+    // Still refused for a lookup 5b passes, with the identity's alert, as before.
+    out.mockClear();
+    expect(await json(await lookup(s, await lookupBody(s)))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_budget_identity');
+    expect([await identityCount(s), await appCount(s)]).toEqual([LOOKUP_IDENTITY_PER_HOUR, 0]);
+  });
+
+  it(`at ${LOOKUP_IDENTITY_PER_HOUR - 1}, a known-good 5b refusal racing passing lookups never lets a ${LOOKUP_IDENTITY_PER_HOUR + 1}st through: while it holds the last slot they are refused; given back, exactly one more passes`, { retry: 0 }, async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    await ownClient(s);
+    await fillIdentity(s, LOOKUP_IDENTITY_PER_HOUR - 1);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    // The refused lookup's give-back waits until the passing lookups have run.
+    const held = async function (this: RateLimiter, limits: Limit[], at: number, n?: number): Promise<void> {
+      await gate;
+      return realUnhit.call(this, limits, at, n);
+    };
+    vi.spyOn(RateLimiter.prototype, 'unhit').mockImplementation(held as unknown as typeof realUnhit);
+    const exec = createExecutionContext();
+    const body = await lookupBody(s);
+    expect(await json(await keyOffChain(s, () => lookupWith(s, body, { exec })))).toEqual({ known: false });
+    for (let i = 0; i < 100 && (await identityCount(s)) < LOOKUP_IDENTITY_PER_HOUR; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(await identityCount(s)).toBe(LOOKUP_IDENTITY_PER_HOUR);
+    const racing = await Promise.all([0, 1, 2].map(async () => (await json(await lookup(s, await lookupBody(s)))).known));
+    expect(racing).toEqual([false, false, false]);
+    release();
+    await waitOnExecutionContext(exec);
+    expect(await identityCount(s)).toBe(LOOKUP_IDENTITY_PER_HOUR - 1);
+    const after = await Promise.all([0, 1, 2].map(async () => (await json(await lookup(s, await lookupBody(s)))).known));
+    expect(after.filter(Boolean)).toHaveLength(1);
+    expect(await identityCount(s)).toBe(LOOKUP_IDENTITY_PER_HOUR);
+  });
+
+  it('a give-back that fails leaves the count (stricter, never looser) and logs `rate_limit_unhit_failed`, nothing more', async () => {
+    const s = await setup();
+    await ownClient(s);
+    vi.spyOn(RateLimiter.prototype, 'unhit').mockImplementation(() => {
+      throw new Error('limiter down');
+    });
+    const warn = vi.spyOn(console, 'warn');
+    const body = await lookupBody(s);
+    expect(await json(await keyOffChain(s, () => lookup(s, body)))).toEqual({ known: false });
+    expect(await identityCount(s)).toBe(1);
+    const lines = warn.mock.calls.map((c) => JSON.parse(String(c[0])) as Record<string, unknown>).filter((l) => l.event === 'rate_limit_unhit_failed');
+    expect(lines).toEqual([expect.objectContaining({ endpoint: '/v1/wallets/lookup', requestId: expect.any(String) })]);
+    expect(Object.keys(lines[0]!).sort()).toEqual(['endpoint', 'event', 'level', 'requestId', 'ts']);
+  });
+
+  it('a give-back names the window its hit counted in: one naming an hour that has ended frees nothing in the current one', async () => {
+    // The limiter's rule (D935, H1; also platform-limits.test.ts "counted, and undone, only in the window now current").
+    const subject = `lookup-id:${'ab'.repeat(16)}${uid()}`;
+    const t = Date.now();
+    for (let i = 0; i < LOOKUP_IDENTITY_PER_HOUR; i++) expect((await limiter(env, subject).hit([IDENTITY], t)).ok).toBe(true);
+    expect((await limiter(env, subject).hit([IDENTITY], t)).ok).toBe(false);
+    await limiter(env, subject).unhit([IDENTITY], t - HOUR);
+    expect((await limiter(env, subject).hit([IDENTITY], t)).ok).toBe(false);
+    await limiter(env, subject).unhit([IDENTITY], t);
+    expect((await limiter(env, subject).hit([IDENTITY], t)).ok).toBe(true);
+    expect((await limiter(env, subject).hit([IDENTITY], t)).ok).toBe(false);
+  });
+
+  it('the identity budget refuses or can’t answer: the app’s budget is never asked (count 0); with 5b refusing too, 5b’s reason and nothing given back', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    await fillIdentity(s, LOOKUP_IDENTITY_PER_HOUR);
+    const out = vi.spyOn(console, 'log');
+    expect(await json(await lookup(s, await lookupBody(s)))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_budget_identity');
+    expect(await appCount(s)).toBe(0);
+
+    const t = await setup();
+    await putRow(t.userId, 'evm', addressesOf().evm, 'confirmed');
+    await ownClient(t);
+    const started = watchHits('lookup:hour');
+    const unhit = vi.spyOn(RateLimiter.prototype, 'unhit');
+    out.mockClear();
+    expect(await json(await lookup(t, await lookupBody(t)))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_limiter_unavailable');
+    expect(started).toEqual(['lookup:hour']);
+    expect([await identityCount(t), await appCount(t)]).toEqual([0, 0]);
+    // The limiter down and 5b refusing a known-good audience: 5b's reason; nothing given back (nothing known counted).
+    out.mockClear();
+    const tb = await lookupBody(t);
+    expect(await json(await keyOffChain(t, () => lookup(t, tb)))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_chain_gate');
+    expect(unhit).not.toHaveBeenCalled();
+  });
+
+  it('the app’s budget refuses: the identity budget stays counted (as before); the app’s limiter down: the same, `lookup_limiter_unavailable`', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const max = LOOKUP_APP_FACTOR * 60;
+    for (let i = 0; i < max; i++) await limiter(env, `app:${s.app.id}`).hit([{ name: 'lookup:minute', windowMs: 60_000, max }]);
+    const out = vi.spyOn(console, 'log');
+    expect(await json(await lookup(s, await lookupBody(s)))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_budget_app');
+    expect([await identityCount(s), await appCount(s)]).toEqual([1, max]);
+
+    const t = await setup();
+    await putRow(t.userId, 'evm', addressesOf().evm, 'confirmed');
+    watchHits('lookup:minute');
+    out.mockClear();
+    expect(await json(await lookup(t, await lookupBody(t)))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_limiter_unavailable');
+    expect([await identityCount(t), await appCount(t)]).toEqual([1, 0]);
+  });
+
+  it(`the session-key cap refuses: both budgets stay counted (as before); the count unreadable: \`lookup_limiter_unavailable\`, both counted`, async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const body = await lookupBody(s);
+    for (let i = 0; i < LOOKUP_PER_SESSION_KEY; i++) expect((await json(await lookup(s, body))).known).toBe(true);
+    const out = vi.spyOn(console, 'log');
+    expect(await json(await lookup(s, body))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_budget_session_key');
+    expect([await identityCount(s), await appCount(s)]).toEqual([LOOKUP_PER_SESSION_KEY + 1, LOOKUP_PER_SESSION_KEY + 1]);
+    expect(await lookupsOf(body.sessionPublicKey as number[])).toHaveLength(LOOKUP_PER_SESSION_KEY);
+
+    const t = await setup();
+    await putRow(t.userId, 'evm', addressesOf().evm, 'confirmed');
+    const down = countingDb({ match: 'SELECT COUNT(*) AS n FROM wallet_lookups', error: 'D1_ERROR: Network connection lost.' });
+    out.mockClear();
+    const tb = await lookupBody(t);
+    expect(await json(await lookupWith(t, tb, { db: down.db }))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_limiter_unavailable');
+    expect([await identityCount(t), await appCount(t)]).toEqual([1, 1]);
+    expect(await lookupsOf(tb.sessionPublicKey as number[])).toEqual([]);
+  });
+
+  it('the app’s budget refusing and the count unreadable at once: the app’s refusal and its alert, as when the count was read after it', async () => {
+    const s = await setup();
+    const max = LOOKUP_APP_FACTOR * 60;
+    for (let i = 0; i < max; i++) await limiter(env, `app:${s.app.id}`).hit([{ name: 'lookup:minute', windowMs: 60_000, max }]);
+    const down = countingDb({ match: 'SELECT COUNT(*) AS n FROM wallet_lookups', error: 'D1_ERROR: Network connection lost.' });
+    const out = vi.spyOn(console, 'log');
+    expect(await json(await lookupWith(s, await lookupBody(s), { db: down.db }))).toEqual({ known: false });
+    expect(logged(out).code).toBe('lookup_budget_app');
+    expect((await events('lookup_budget_exhausted', s.scope)).map((e) => JSON.parse(e.detail_json as string).budget)).toEqual(['app']);
+  });
+});
+
+// ---- the lookup's warm reads (D979's rule, as /v1/login; D982, 2026-12-09) ----
+
+describe('POST /v1/wallets/lookup: the two request-independent views are warmed beside the token check, never earlier than /v1/login warms them', () => {
+  const methods = (s: Pick<Setup, 'near'>) => s.near.viewCalls.map((v) => v.method);
+  const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/=+$/u, '').replace(/\+/gu, '-').replace(/\//gu, '_');
+  /** A JWT-shaped token (nothing about it valid): `header` and `payload` as given, a junk signature. */
+  const fakeJwt = (header: Record<string, unknown>, payload: Record<string, unknown>) => `${b64(header)}.${b64(payload)}.c2lnbmF0dXJl`;
+
+  beforeEach(() => {
+    clearViewCaches();
+  });
+
+  it('a lookup with a bad session signature still warms `get_config` and `get_issuer` (they start before the signature is checked), but reads nothing that takes request input', async () => {
+    const s = await setup();
+    const res = await lookup(s, await lookupBody(s, { mutate: (b) => (b.signature = Array(64).fill(0)) }));
+    expect(res.status).toBe(401);
+    expect(methods(s).sort()).toEqual(['get_config', 'get_issuer']);
+  });
+
+  it('a passing lookup reads the two warm views first, then 5b’s request-dependent read, each once, and answers as before', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+    const m = methods(s);
+    expect(m.slice(0, 2).sort()).toEqual(['get_config', 'get_issuer']);
+    expect(m.filter((x) => x === 'get_config')).toHaveLength(1);
+    expect(m.filter((x) => x === 'get_issuer')).toHaveLength(1);
+    expect(m.indexOf('scope_for_client')).toBeGreaterThan(1);
+  });
+
+  it('bounded by the 60 s cache: lookups one after another (refused or not) read each view once per instance', { retry: 0 }, async () => {
+    const s = await setup();
+    for (let i = 0; i < 3; i++) expect((await lookup(s, await lookupBody(s, { mutate: (b) => (b.signature = Array(64).fill(0)) }))).status).toBe(401);
+    await Promise.all([0, 1, 2].map(async () => lookup(s, await lookupBody(s, { mutate: (b) => (b.signature = Array(64).fill(0)) }))));
+    expect(methods(s).sort()).toEqual(['get_config', 'get_issuer']);
+  });
+
+  it('nothing is read before what /v1/login asks first, nor with the switch off or a stale request: the vault gate, the body’s shape, `issuedAtMs`, the switch', async () => {
+    const s = await setup();
+    // The vault gate: another origin; an unknown key.
+    expect((await lookup(s, await lookupBody(s), vaultHeaders(s.app, 'https://wallet.example.com', 'https://wallet.example.com'))).status).toBe(403);
+    expect((await lookup(s, await lookupBody(s), { ...vaultHeaders(s.app), 'x-hana-key': 'pk_test_unknownunknownunknownunknownun' })).status).toBe(401);
+    // The body's shape; a stale lookup.
+    expect((await lookup(s, await lookupBody(s, { mutate: (b) => (b.path = 'x') }))).status).toBe(400);
+    expect((await lookup(s, await lookupBody(s, { issuedAtMs: Date.now() - 6 * 60_000 }))).status).toBe(400);
+    expect(methods(s)).toEqual([]);
+    // The switch off (env-wide).
+    const off = await setup({ off: true });
+    await setSwitch('instant_signin', false);
+    expect(await json(await lookup(off, await lookupBody(off)))).toEqual({ known: false });
+    expect(methods(off)).toEqual([]);
+  });
+
+  it('only for a token that looks like a JWT naming a key; `get_issuer` only for Google’s unverified `iss`', async () => {
+    const s = await setup();
+    const withJwt = (jwt: string) => lookupBody(s, { mutate: (b) => (b.jwt = jwt) });
+    // No `kid` in the header: nothing warmed.
+    expect((await lookup(s, await withJwt(fakeJwt({ alg: 'RS256' }, { iss: GOOGLE_ISS })))).status).toBeGreaterThanOrEqual(400);
+    // Not a JWT at all (the `{…}` form): nothing warmed.
+    expect((await lookup(s, await withJwt('{"not":"a jwt"}'))).status).toBeGreaterThanOrEqual(400);
+    expect(methods(s)).toEqual([]);
+    // A key named, an issuer that isn't Google's: `get_config` only.
+    expect((await lookup(s, await withJwt(fakeJwt({ alg: 'RS256', kid: 'k1' }, { iss: 'https://issuer.example' })))).status).toBeGreaterThanOrEqual(400);
+    expect(methods(s)).toEqual(['get_config']);
+  });
+
+  it('a warm read that fails changes nothing: the refused request answers as before, the next lookup reads afresh and is judged in 5b as before', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const config = s.near.views.get_config!;
+    s.near.views.get_config = () => {
+      throw new Error('node down');
+    };
+    expect((await lookup(s, await lookupBody(s, { mutate: (b) => (b.signature = Array(64).fill(0)) }))).status).toBe(401);
+    s.near.views.get_config = config;
+    // Nothing cached from the failure: the next lookup reads get_config again, and 5b judges it.
+    expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+    expect(methods(s).filter((m) => m === 'get_config')).toHaveLength(2);
+    // A paused chain read by the warm read is still 5b's "no".
+    clearViewCaches();
+    s.near.paused = true;
+    try {
+      expect(await json(await lookup(s, await lookupBody(s)))).toEqual({ known: false });
+    } finally {
+      s.near.paused = false;
+      clearViewCaches();
+    }
+  });
+});
+
+// ---- the lookup's rows beside `get_identity` (D982, 2026-12-09: cut 5's part that keeps `get_identity` after 5b and step 6's three budgets) ----
+
+// Never retried: each test is a rule about what a refused request may reach, or about which wallet's rows are answered.
+describe('POST /v1/wallets/lookup: the rows of the token’s own wallet are read beside `get_identity`, only once 5b and step 6’s three budgets (identity, app, session key) admitted the request', { retry: 0 }, () => {
+  const ROWS = 'FROM wallet_fingerprints';
+  const IDENTITY = { name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR };
+  const ownView = () => ({ key: 'ab'.repeat(32), status: 'own', opened: true, root: null, account_epoch: 0, effective_at_ms: null });
+  const memberOf = (sub: string) => () => ({ key: 'ab'.repeat(32), status: 'member', opened: true, root: { provider: 'google', sub }, account_epoch: 0, effective_at_ms: 1 });
+  /** Links open on chain, so the path waits for `get_identity` (as on sandbox-dev), which answers `view`. */
+  const linksOpen = (s: Setup, view: () => unknown) => {
+    const config = s.near.views.get_config!;
+    s.near.views.get_config = (x) => ({ ...(config(x) as object), unrecorded_wallets: false });
+    s.near.views.get_identity = view;
+    clearViewCaches();
+  };
+  /** The real D1, noting every statement; the first `failFirst` statements containing `match` throw instead. */
+  function watchDb(match = ROWS, failFirst = 0): { db: D1Database; sql: string[] } {
+    const sql: string[] = [];
+    let failed = 0;
+    const db = new Proxy(env.DB, {
+      get(t, k) {
+        if (k === 'prepare')
+          return (q: string) => {
+            sql.push(q);
+            if (q.includes(match) && failed < failFirst) {
+              failed++;
+              const boom = async () => {
+                throw new Error('D1_ERROR: Network connection lost.');
+              };
+              const fake = { first: boom, all: boom, run: boom, raw: boom };
+              return { ...fake, bind: () => fake };
+            }
+            return t.prepare(q);
+          };
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    return { db: db as D1Database, sql };
+  }
+  const rowsReads = (sql: string[]) => sql.filter((q) => q.includes(ROWS)).length;
+  const identityReads = (s: Setup) => s.near.viewCalls.filter((v) => v.method === 'get_identity').length;
+  const until = async (ok: () => boolean, ms = 3000): Promise<boolean> => {
+    for (const end = Date.now() + ms; !ok() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 5));
+    return ok();
+  };
+  const ask = (s: Pick<Setup, 'app'>, body: Record<string, unknown>, db: D1Database) => call('/v1/wallets/lookup', { headers: vaultHeaders(s.app), body, env: { DB: db } });
+  const codeOf = (spy: { mock: { calls: unknown[][] } }) =>
+    spy.mock.calls
+      .flatMap((c) => {
+        try {
+          return [JSON.parse(String(c[0])) as Record<string, unknown>];
+        } catch {
+          return [];
+        }
+      })
+      .find((l) => l.event === 'wallet_lookup' && l.endpoint === '/v1/wallets/lookup')?.code;
+  const real = RateLimiter.prototype.hit;
+
+  beforeEach(async () => {
+    await minuteHeadroom();
+    clearViewCaches();
+  });
+
+  it('an identity on its own path: the rows are asked while `get_identity` is still out, read once, and the answer is as before', async () => {
+    const s = await setup();
+    const a = addressesOf();
+    await putRow(s.userId, 'stellar', a.stellar, 'confirmed');
+    await putRow(s.userId, 'evm', a.evm, 'on_chain');
+    linksOpen(s, ownView);
+    const { db, sql } = watchDb();
+    let rowsBeforeChain = false;
+    // `get_identity` is held until the rows statement has been sent (or 3 s): one after the other, it never would be.
+    s.near.onView = async (method) => {
+      if (method === 'get_identity') rowsBeforeChain = await until(() => rowsReads(sql) > 0);
+    };
+    const body = await lookupBody(s);
+    const answer = await json(await ask(s, body, db));
+    expect(rowsBeforeChain).toBe(true);
+    expect(answer).toMatchObject({ known: true, path: pathFor(s.scope), entries: [{ chain: 'stellar', address: a.stellar, state: 'confirmed' }, { chain: 'evm', address: a.evm, state: 'on_chain' }] });
+    expect(rowsReads(sql)).toBe(1);
+    expect(identityReads(s)).toBe(1);
+    expect(await lookupsOf(body.sessionPublicKey as number[])).toEqual([{ app_id: s.app.id, user_id: s.userId, chains: 'stellar,evm' }]);
+  });
+
+  it('a request 5b or a budget refuses reaches neither `get_identity` nor the rows: another client’s token, the identity budget, the app’s budget, the session-key cap, a limiter that can’t answer', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    linksOpen(s, ownView);
+    const out = vi.spyOn(console, 'log');
+    const refused = async (t: Setup, body: Record<string, unknown>, code: string) => {
+      const { db, sql } = watchDb();
+      const before = identityReads(t);
+      out.mockClear();
+      expect(await json(await ask(t, body, db))).toEqual({ known: false });
+      expect(codeOf(out)).toBe(code);
+      expect([rowsReads(sql), identityReads(t) - before]).toEqual([0, 0]);
+    };
+    // 5b: a validly signed token for a client of another scope.
+    const otherAud = `${uid()}.apps.googleusercontent.com`;
+    s.near.clients[otherAud] = `s${uid()}`;
+    await refused(s, await lookupBody({ ...s, aud: otherAud }), 'lookup_audience');
+    // The session-key cap (the D1 count), after three lookups that passed.
+    const body = await lookupBody(s);
+    for (let i = 0; i < LOOKUP_PER_SESSION_KEY; i++) expect((await json(await lookup(s, body))).known).toBe(true);
+    await refused(s, body, 'lookup_budget_session_key');
+    // The app's budget.
+    const max = LOOKUP_APP_FACTOR * 60;
+    for (let i = 0; i < max; i++) await limiter(env, `app:${s.app.id}`).hit([{ name: 'lookup:minute', windowMs: 60_000, max }]);
+    await refused(s, await lookupBody(s), 'lookup_budget_app');
+    // The identity budget.
+    const t = await setup();
+    linksOpen(t, ownView);
+    const ik = hexOf(await identityKey(t.scope, 'google', G_SUB));
+    for (let i = 0; i < LOOKUP_IDENTITY_PER_HOUR; i++) await limiter(env, `lookup-id:${ik}`).hit([IDENTITY]);
+    await refused(t, await lookupBody(t), 'lookup_budget_identity');
+    // A limiter that can't answer (the app's): refused, never let through.
+    const u = await setup();
+    linksOpen(u, ownView);
+    vi.spyOn(RateLimiter.prototype, 'hit').mockImplementation(function (this: RateLimiter, limits, ...rest) {
+      if (limits[0]!.name === 'lookup:minute') throw new Error('limiter down');
+      return real.call(this, limits, ...rest);
+    });
+    await refused(u, await lookupBody(u), 'lookup_limiter_unavailable');
+  });
+
+  it('a member: the rows answered are its account root’s (the chain’s path); its own wallet’s rows, read beside the chain, are dropped and never answered', async () => {
+    const s = await setup({ sub: 'member-1' });
+    const own = addressesOf();
+    const root = addressesOf();
+    // The member's own wallet has a confirmed record too (it signed in alone before it was linked).
+    await putRow(s.userId, 'evm', own.evm, 'confirmed');
+    const rootUser = await walletOf(s.scope, '42');
+    await putRow(rootUser, 'stellar', root.stellar, 'confirmed');
+    linksOpen(s, memberOf('42'));
+    const { db, sql } = watchDb();
+    const body = await lookupBody(s, { sub: 'member-1' });
+    const res = await ask(s, body, db);
+    const text = await res.clone().text();
+    expect(await json(res)).toMatchObject({ known: true, path: `${s.scope}#google#42#0`, entries: [{ chain: 'stellar', address: root.stellar, state: 'confirmed' }] });
+    expect(text).not.toContain(own.evm);
+    // Two reads: the member's own (dropped) and the root's (answered). The record names the root's wallet.
+    expect(rowsReads(sql)).toBe(2);
+    expect(await lookupsOf(body.sessionPublicKey as number[])).toEqual([{ app_id: s.app.id, user_id: rootUser, chains: 'stellar' }]);
+  });
+
+  it('the "no"s after the budgets are as before, each with at most the one rows read beside the chain (said in D982): a member whose root’s budget is used up, a pending member, an unread path', async () => {
+    const s = await setup({ sub: 'member-1' });
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const rootUser = await walletOf(s.scope, '42');
+    await putRow(rootUser, 'stellar', addressesOf().stellar, 'confirmed');
+    const out = vi.spyOn(console, 'log');
+    const no = async (code: string) => {
+      const { db, sql } = watchDb();
+      out.mockClear();
+      const body = await lookupBody(s, { sub: 'member-1' });
+      expect(await json(await ask(s, body, db))).toEqual({ known: false });
+      expect(codeOf(out)).toBe(code);
+      expect(rowsReads(sql)).toBe(1);
+      expect(await lookupsOf(body.sessionPublicKey as number[])).toEqual([]);
+    };
+    // The root's budget used up: the member is refused with the identity budget's "no", as before.
+    linksOpen(s, memberOf('42'));
+    const rootIk = hexOf(await identityKey(s.scope, 'google', '42'));
+    for (let i = 0; i < LOOKUP_IDENTITY_PER_HOUR; i++) await limiter(env, `lookup-id:${rootIk}`).hit([IDENTITY]);
+    await no('lookup_budget_identity');
+    // A pending member.
+    s.near.views.get_identity = () => ({ key: 'ab'.repeat(32), status: 'pending', opened: false, root: { provider: 'google', sub: '43' }, account_epoch: 0, effective_at_ms: null });
+    await no('lookup_pending_member');
+    // The identity view unreadable.
+    s.near.views.get_identity = () => {
+      throw new Error('node down');
+    };
+    await no('lookup_path_unread');
+    // The rows read failing beside a path that is refused anyway: the same "no", and no rejection left unhandled
+    // (vitest fails the run on one).
+    const down = watchDb(ROWS, 1);
+    out.mockClear();
+    expect(await json(await ask(s, await lookupBody(s, { sub: 'member-1' }), down.db))).toEqual({ known: false });
+    expect(codeOf(out)).toBe('lookup_path_unread');
+    expect(rowsReads(down.sql)).toBe(1);
+  });
+
+  it('a rows read that fails beside the chain is made once more when the path is known (the answer as before); failing again: `lookup_store_unavailable`, nothing recorded', async () => {
+    const s = await setup();
+    const a = addressesOf();
+    await putRow(s.userId, 'evm', a.evm, 'confirmed');
+    linksOpen(s, ownView);
+    const once = watchDb(ROWS, 1);
+    expect(await json(await ask(s, await lookupBody(s), once.db))).toMatchObject({ known: true, entries: [{ chain: 'evm', address: a.evm }] });
+    expect(rowsReads(once.sql)).toBe(2);
+    const twice = watchDb(ROWS, 2);
+    const out = vi.spyOn(console, 'log');
+    const body = await lookupBody(s);
+    expect(await json(await ask(s, body, twice.db))).toEqual({ known: false });
+    expect(codeOf(out)).toBe('lookup_store_unavailable');
+    expect(rowsReads(twice.sql)).toBe(2);
+    expect(await lookupsOf(body.sessionPublicKey as number[])).toEqual([]);
+  });
+
+  it(`rows read more than ${EARLY_ROWS_MAX_AGE_MS} ms before the chain answered are read again: a record withdrawn while a slow get_identity was out is not answered`, async () => {
+    const s = await setup();
+    const a = addressesOf();
+    await putRow(s.userId, 'evm', a.evm, 'confirmed');
+    linksOpen(s, ownView);
+    const { db, sql } = watchDb();
+    // The chain read is slow: the rows are read meanwhile, then the record is taken out of service before the chain answers.
+    s.near.onView = async (method) => {
+      if (method !== 'get_identity') return;
+      await until(() => rowsReads(sql) > 0);
+      await new Promise((r) => setTimeout(r, 50));
+      await env.DB.prepare("UPDATE wallet_fingerprints SET state = 'withdrawn', withdrawn_at = ?2 WHERE user_id = ?1").bind(s.userId, Date.now()).run();
+      await new Promise((r) => setTimeout(r, EARLY_ROWS_MAX_AGE_MS + 100));
+    };
+    const out = vi.spyOn(console, 'log');
+    expect(await json(await ask(s, await lookupBody(s), db))).toEqual({ known: false });
+    expect(codeOf(out)).toBe('lookup_no_record');
+    expect(rowsReads(sql)).toBe(2);
+  });
+
+  it('an env without directory keys reads no rows at all and answers `{known: false}` as before', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    linksOpen(s, ownView);
+    const { db, sql } = watchDb();
+    const out = vi.spyOn(console, 'log');
+    const res = await call('/v1/wallets/lookup', { headers: vaultHeaders(s.app), body: await lookupBody(s), env: { DB: db, USER_ID_KEY: undefined } });
+    expect(await json(res)).toEqual({ known: false });
+    expect(codeOf(out)).toBe('lookup_no_directory');
+    expect(rowsReads(sql)).toBe(0);
   });
 });
 
@@ -1534,7 +2347,7 @@ describe('POST /v1/wallets/early-addresses/discarded', () => {
     const s = await setup();
     for (let i = 0; i < DISCARD_ALERTS_PER_HOUR; i++) await limiter(env, `instant-signin:alerts:${s.app.id}`).hit([{ name: 'discarded:hour', windowMs: HOUR, max: DISCARD_ALERTS_PER_HOUR }]);
     await discard(s, discardBody(s, await looked(s), ['evm'], 'timeout'));
-    await discard(s, discardBody(s, await looked(s), ['evm'], 'mismatch'));
+    await discard(s, discardBody(s, await looked(s), ['evm'], 'other'));
     const alerts = await events('early_addresses_discarded', s.scope);
     expect(alerts).toHaveLength(1);
     expect(JSON.parse(alerts[0]!.detail_json as string)).toMatchObject({ burst: true, max: DISCARD_ALERTS_PER_HOUR });
@@ -1567,6 +2380,104 @@ describe('POST /v1/wallets/early-addresses/discarded', () => {
     expect(await events('early_addresses_discarded', s.scope)).toEqual([]);
   });
 
+  it('D997, an address the card offered for copying (`copy_` + reason): taken from an app that has not opted in too; the alert says `sentToPage: false, offeredForCopy: true` and the plain reason; no address, no sub', async () => {
+    for (const optedIn of [false, true]) {
+      const s = await setup();
+      const spk = await looked(s, 'stellar,evm', 'stellar,evm', optedIn);
+      const res = await discard(s, discardBody(s, spk, ['stellar', 'evm'], 'copy_path_moved'));
+      expect(res.status).toBe(200);
+      expect(await json(res)).toEqual({ reported: true });
+      const alerts = await events('early_addresses_discarded', s.scope);
+      expect(alerts.map((e) => JSON.parse(e.detail_json as string))).toEqual([{ chains: ['stellar', 'evm'], sentToPage: false, offeredForCopy: true, reason: 'path_moved', supportId: null, requestId: expect.any(String) }]);
+      expect(alerts.map((e) => e.detail_json).join()).not.toContain(G_SUB);
+      // One row per wallet, reason and day: the same report again adds none; another reason adds one.
+      await discard(s, discardBody(s, spk, ['evm'], 'copy_path_moved'));
+      await discard(s, discardBody(s, spk, ['evm'], 'copy_mismatch'));
+      expect((await events('early_addresses_discarded', s.scope)).map((e) => JSON.parse(e.detail_json as string).reason).sort()).toEqual(['mismatch', 'path_moved']);
+    }
+  });
+
+  it('D997: a copy report and a page’s report of the same wallet, reason and day are two rows; each says which it is', async () => {
+    const s = await setup();
+    const spk = await looked(s);
+    await discard(s, discardBody(s, spk, ['evm'], 'timeout'));
+    await discard(s, discardBody(s, spk, ['evm'], 'copy_timeout'));
+    const details = (await events('early_addresses_discarded', s.scope)).map((e) => JSON.parse(e.detail_json as string));
+    expect(details.map((d) => [d.reason, d.sentToPage, d.offeredForCopy ?? false]).sort()).toEqual([
+      ['timeout', false, true],
+      ['timeout', true, false],
+    ]);
+  });
+
+  it(`\`mismatch\` and \`path_moved\` (a page’s or a copy’s) have an hourly budget of their own: a burst of the other reasons never costs one its row, and they never spend the others’ budget; past ${DISCARD_STOP_ALERTS_PER_HOUR} of them, one burst row of their own`, async () => {
+    expect(DISCARD_STOP_REASONS).toEqual(['mismatch', 'path_moved']);
+    const s = await setup();
+    // One after another: the hour's count is what matters here, not the order of arrival.
+    const hits = async (name: string, n: number): Promise<void> => {
+      for (let i = 0; i < n; i++) await limiter(env, `instant-signin:alerts:${s.app.id}`).hit([{ name, windowMs: HOUR, max: 1_000 }]);
+    };
+    const rows = async () => (await events('early_addresses_discarded', s.scope)).map((e) => JSON.parse(e.detail_json as string));
+    // The hour's ordinary budget is spent (failing sign-ins of any app can do that: a copy's report needs no opt-in).
+    await hits('discarded:hour', DISCARD_ALERTS_PER_HOUR);
+    await discard(s, discardBody(s, await looked(s), ['evm'], 'copy_other'));
+    expect(await rows()).toEqual([expect.objectContaining({ burst: true, reason: 'other' })]);
+    // Each of the four still gets its own row, with the wallet's Support ID.
+    for (const reason of ['mismatch', 'copy_mismatch', 'path_moved', 'copy_path_moved']) await discard(s, discardBody(s, await looked(s), ['evm'], reason));
+    const own = (await rows()).filter((d) => !d.burst);
+    expect(own.map((d) => [d.reason, d.sentToPage, d.offeredForCopy ?? false])).toEqual([
+      ['mismatch', true, false],
+      ['mismatch', false, true],
+      ['path_moved', true, false],
+      ['path_moved', false, true],
+    ]);
+    for (const d of own) expect(d).toHaveProperty('supportId');
+    // And they spent nothing of the ordinary budget: in a fresh app, 4 of them leave all of it to the others.
+    const t = await setup();
+    for (const reason of ['mismatch', 'copy_mismatch', 'path_moved', 'copy_path_moved']) await discard(t, discardBody(t, await looked(t), ['evm'], reason));
+    for (let i = 0; i < DISCARD_ALERTS_PER_HOUR - 1; i++) await limiter(env, `instant-signin:alerts:${t.app.id}`).hit([{ name: 'discarded:hour', windowMs: HOUR, max: DISCARD_ALERTS_PER_HOUR }]);
+    await discard(t, discardBody(t, await looked(t), ['evm'], 'timeout'));
+    const theirs = (await events('early_addresses_discarded', t.scope)).map((e) => JSON.parse(e.detail_json as string));
+    expect(theirs.filter((d) => d.burst)).toEqual([]);
+    expect(theirs.map((d) => d.reason).sort()).toEqual(['mismatch', 'mismatch', 'path_moved', 'path_moved', 'timeout']);
+    // Past their own budget: one burst row of their own for the app and hour, beside the ordinary one.
+    await hits('discarded_stop:hour', DISCARD_STOP_ALERTS_PER_HOUR);
+    await discard(s, discardBody(s, await looked(s), ['evm'], 'copy_mismatch'));
+    await discard(s, discardBody(s, await looked(s), ['evm'], 'path_moved'));
+    const bursts = (await rows()).filter((d) => d.burst);
+    expect(bursts).toEqual([
+      expect.objectContaining({ burst: true, reason: 'other', max: DISCARD_ALERTS_PER_HOUR }),
+      { burst: true, windowStart: expect.any(Number), max: DISCARD_STOP_ALERTS_PER_HOUR, reason: 'mismatch', offeredForCopy: true, requestId: expect.any(String) },
+    ]);
+    expect((await rows()).filter((d) => !d.burst)).toHaveLength(4);
+  });
+
+  it('D997: the same checks as a page’s report: the session key of a lookup of this app, only chains that lookup answered `confirmed`, the same hourly budget; `copy_page_closed` is only counted', async () => {
+    const s = await setup();
+    // No lookup by this key; another app's lookup.
+    const stranger = (await import('./helpers.ts')).newSessionKey();
+    expect(await json(await discard(s, discardBody(s, stranger, ['evm'], 'copy_timeout')))).toEqual({ reported: true });
+    const t = await setup();
+    expect(await json(await discard(s, discardBody(s, await looked(t), ['evm'], 'copy_timeout')))).toEqual({ reported: true });
+    // A chain the lookup had only `on_chain` (the card never offers it); a lookup that found nothing.
+    expect(await json(await discard(s, discardBody(s, await looked(s, 'stellar,evm', 'stellar', false), ['stellar', 'evm'], 'copy_timeout')))).toEqual({ reported: true });
+    expect(await json(await discard(s, discardBody(s, await looked(s, '', '', false), ['evm'], 'copy_timeout')))).toEqual({ reported: true });
+    // A closed tab alone never alerts.
+    expect(await json(await discard(s, discardBody(s, await looked(s, 'stellar,evm', 'stellar,evm', false), ['evm'], 'copy_page_closed')))).toEqual({ reported: true });
+    expect(await events('early_addresses_discarded', s.scope)).toEqual([]);
+    expect(await events('early_addresses_discarded', t.scope)).toEqual([]);
+    // Past the hour's budget (shared with the page's reports): one burst row, which says it was a copy.
+    for (let i = 0; i < DISCARD_ALERTS_PER_HOUR; i++) await limiter(env, `instant-signin:alerts:${s.app.id}`).hit([{ name: 'discarded:hour', windowMs: HOUR, max: DISCARD_ALERTS_PER_HOUR }]);
+    await discard(s, discardBody(s, await looked(s, 'stellar,evm', 'stellar,evm', false), ['evm'], 'copy_timeout'));
+    await discard(s, discardBody(s, await looked(s, 'stellar,evm', 'stellar,evm', false), ['evm'], 'copy_other'));
+    const alerts = (await events('early_addresses_discarded', s.scope)).map((e) => JSON.parse(e.detail_json as string));
+    expect(alerts).toEqual([{ burst: true, windowStart: expect.any(Number), max: DISCARD_ALERTS_PER_HOUR, reason: 'timeout', offeredForCopy: true, requestId: expect.any(String) }]);
+    // The closed-tab budget is the page's too: past it, one burst row with that reason.
+    for (let i = 1; i < DISCARD_ALERTS_PER_HOUR; i++) await limiter(env, `instant-signin:alerts:${s.app.id}`).hit([{ name: 'discarded_page_closed:hour', windowMs: HOUR, max: DISCARD_ALERTS_PER_HOUR }]);
+    await discard(s, discardBody(s, await looked(s, 'stellar,evm', 'stellar,evm', false), ['evm'], 'copy_page_closed'));
+    const closed = (await events('early_addresses_discarded', s.scope)).map((e) => JSON.parse(e.detail_json as string)).filter((d) => d.reason === 'page_closed');
+    expect(closed).toEqual([expect.objectContaining({ burst: true, reason: 'page_closed', offeredForCopy: true })]);
+  });
+
   it('only chains the lookup answered `confirmed` can be reported (the only ones a page was sent); a lookup that found nothing backs no report', async () => {
     const s = await setup();
     // The lookup had evm only `on_chain`: never sent to a page, so a report of it is dropped quietly.
@@ -1588,6 +2499,10 @@ describe('POST /v1/wallets/early-addresses/discarded', () => {
       ['no chains', discardBody(s, spk, [], 'timeout'), 400, 'bad_request'],
       ['an upper-case reason', discardBody(s, spk, ['evm'], 'Timeout'), 400, 'bad_request'],
       ['a reason outside the list', discardBody(s, spk, ['evm'], 'please_call_me'), 400, 'bad_request'],
+      ['D997: a copy reason outside the list', discardBody(s, spk, ['evm'], 'copy_please_call_me'), 400, 'bad_request'],
+      ['D997: the prefix twice', discardBody(s, spk, ['evm'], 'copy_copy_timeout'), 400, 'bad_request'],
+      ['D997: the prefix alone', discardBody(s, spk, ['evm'], 'copy_'), 400, 'bad_request'],
+      ['D997: a copy reason changed to the page’s after signing', discardBody(s, spk, ['evm'], 'copy_timeout', { mutate: (b) => (b.reason = 'timeout') }), 401, 'invalid_signature'],
       ['stale', discardBody(s, spk, ['evm'], 'timeout', { issuedAtMs: Date.now() - 6 * 60_000 }), 400, 'stale_report'],
       ['the reason changed after signing', discardBody(s, spk, ['evm'], 'timeout', { mutate: (b) => (b.reason = 'mismatch') }), 401, 'invalid_signature'],
     ];

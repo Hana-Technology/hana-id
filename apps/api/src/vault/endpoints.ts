@@ -7,12 +7,13 @@ import { getAppByKeyCached } from '../app-cache.ts';
 import { type App, PUBLISHABLE_KEY_RE, appSuspended } from '../apps.ts';
 import { hex, sha256 } from '../bytes.ts';
 import type { Env } from '../env.ts';
-import { type Ctx, done, lap, limiter, newCtx, reject } from '../handlers.ts';
+import { type Ctx, done, lap, limiter, newCtx, reject, settle, timed } from '../handlers.ts';
 import { type Headers_, corsHeaders, readJson } from '../http.ts';
 import { log } from '../log.ts';
 import { ipSubject } from '../ip.ts';
 import { nearRpc } from '../near/rpc.ts';
 import type { Limit } from '../rate-limiter.ts';
+import { SESSION_TOO_LONG_ERROR, sessionTooLong } from '../validate.ts';
 import { type SessionView, isSessionView } from '../views.ts';
 import { type Keks, SHARE_KEY_BYTES, kekFor, loadKeks, unwrapShareKey, wrapShareKey } from './kek.ts';
 import { SHARE_PER_MINUTE, VAULT_LIMIT_PERIOD_S, VAULT_PER_IP_MINUTE, fingerprintIpKey, vaultIpKey, vaultShareKey } from './limits.ts';
@@ -20,7 +21,8 @@ import { NO_SHARE_ID, SHARE_ID_BYTES, type ShareAction, actionPayload, createSha
 import { isTestApp } from '../origins.ts';
 import { beginUsage, finishUsageOnThrow } from '../usage/event.ts';
 import { parentOriginAllowed } from './origins.ts';
-import { effectiveSettings, getSettingsRow } from './settings.ts';
+import { revokedShareSessionPk, revokedShareValues } from './revoked-shares.ts';
+import { type SettingsRow, effectiveSettings, getSettingsRow } from './settings.ts';
 import { type ShareRow, type ShareUpdate, advanceShare, capExpiry, getShare, insertShare, markRevoked, revokeAllFrom } from './shares.ts';
 
 export const VAULT_ENDPOINTS = ['/v1/vault/shares', '/v1/vault/unlock', '/v1/vault/touch', '/v1/vault/revoke', '/v1/vault/revoke-all'] as const;
@@ -120,7 +122,7 @@ export async function vaultIpLimit(request: Request, env: Env, ctx: Ctx, app: Ap
   try {
     const subject = ipSubject(request.headers.get('cf-connecting-ip'));
     const key = bucket === 'vault' ? vaultIpKey(env.ENV_NAME, app.id, subject) : fingerprintIpKey(env.ENV_NAME, app.id, subject);
-    const ip = await env.VAULT_IP_LIMIT.limit({ key });
+    const ip = await timed(ctx, 'ipLimit', (async () => await env.VAULT_IP_LIMIT.limit({ key }))());
     return ip.success ? null : bindingRefusal(ctx, 'per IP');
   } catch {
     return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
@@ -132,13 +134,20 @@ export async function vaultIpLimit(request: Request, env: Env, ctx: Ctx, app: Ap
  * location with no network hop, D95), then the app's vault quota (RateLimiter object `app:<id>`, exact and global)
  * only once the IP accepted, so a request the IP limit refuses never uses up the app's shared quota (one client could
  * otherwise lock out every user). Null when both accept. A limiter that fails refuses (503), never lets through.
+ *
+ * Each limit's own time is a phase of the request log (`ipLimit`, `appLimit`; the share's is `shareLimit`), inside
+ * `limits` (parts of it, not added up). They stay one after the other (2026-12-09, D78's dated line): the two
+ * bindings answer from a local count with no network hop (D95), so there is no wait to overlap, and asking the app's
+ * object beside the IP limit would let a client the IP limit refuses hold the app's shared quota while its requests
+ * are in flight (D78 rejected it for that). The share's rows are not read beside the app's quota either: a request
+ * the quota refuses would then reach D1.
  */
 export async function vaultLimits(request: Request, env: Env, ctx: Ctx, app: App): Promise<Response | null> {
   try {
-    const ip = await env.VAULT_IP_LIMIT.limit({ key: vaultIpKey(env.ENV_NAME, app.id, ipSubject(request.headers.get('cf-connecting-ip'))) });
+    const ip = await timed(ctx, 'ipLimit', (async () => await env.VAULT_IP_LIMIT.limit({ key: vaultIpKey(env.ENV_NAME, app.id, ipSubject(request.headers.get('cf-connecting-ip'))) }))());
     if (!ip.success) return bindingRefusal(ctx, 'per IP');
     const appLimits: Limit[] = [{ name: 'vault:minute', windowMs: MINUTE, max: VAULT_APP_MINUTE_FACTOR * app.per_minute }];
-    const appHit = await limiter(env, `app:${app.id}`).hit(appLimits);
+    const appHit = await timed(ctx, 'appLimit', (async () => await limiter(env, `app:${app.id}`).hit(appLimits))());
     if (!appHit.ok) return reject(ctx, 429, 'rate_limited', 'Rate limit exceeded (app per minute)', { 'retry-after': String(appHit.retryAfterS) });
   } catch {
     return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
@@ -152,7 +161,7 @@ export async function vaultLimits(request: Request, env: Env, ctx: Ctx, app: App
  */
 export async function shareLimit(env: Env, ctx: Ctx, app: App, shareId: Uint8Array): Promise<Response | null> {
   try {
-    const hit = await env.VAULT_SHARE_LIMIT.limit({ key: vaultShareKey(env.ENV_NAME, app.id, hex(shareId)) });
+    const hit = await timed(ctx, 'shareLimit', (async () => await env.VAULT_SHARE_LIMIT.limit({ key: vaultShareKey(env.ENV_NAME, app.id, hex(shareId)) }))());
     return hit.success ? null : bindingRefusal(ctx, 'share');
   } catch {
     return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
@@ -221,14 +230,14 @@ export async function handleVaultEndpoint(request: Request, env: Env, endpoint: 
   // An unlock past the vault gate (app, origins, limits) is one usage event, whatever its outcome (usage/event.ts).
   if (endpoint === '/v1/vault/unlock') beginUsage(ctx, { orgId: gate.app.org_id, appId: gate.app.id, scopeId: gate.app.scope_id, exec });
   try {
-    return await vaultRequest(request, env, endpoint, ctx, gate);
+    return await vaultRequest(request, env, endpoint, ctx, gate, exec);
   } catch (err) {
     finishUsageOnThrow(ctx);
     throw err;
   }
 }
 
-async function vaultRequest(request: Request, env: Env, endpoint: VaultEndpoint, ctx: Ctx, gate: Extract<VaultGate, { ok: true }>): Promise<Response> {
+async function vaultRequest(request: Request, env: Env, endpoint: VaultEndpoint, ctx: Ctx, gate: Extract<VaultGate, { ok: true }>, exec?: ExecutionContext): Promise<Response> {
   // pk_test_ apps: share creation and unlock answer with the request's own timings (apps/smoke's breakdowns).
   ctx.exposeTimings = (endpoint === '/v1/vault/shares' || endpoint === '/v1/vault/unlock') && isTestApp(gate.app);
   const parsed = await readJson(request, MAX_VAULT_BODY);
@@ -245,7 +254,7 @@ async function vaultRequest(request: Request, env: Env, endpoint: VaultEndpoint,
   const shareLimited = await shareLimit(env, ctx, gate.app, shareReq.shareId);
   if (shareLimited) return shareLimited;
   lap(ctx, 'limits');
-  return shareAction(env, ctx, gate.app, shareReq.wake ? 'wake' : ACTIONS[endpoint], shareReq);
+  return shareAction(env, ctx, gate.app, shareReq.wake ? 'wake' : ACTIONS[endpoint], shareReq, exec);
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -254,7 +263,8 @@ type SpentSession = { ok: true; session: SessionView } | { ok: false; status: nu
 
 /**
  * The session for `sessionPk`, read fresh from chain (never the cache), if it is live, in `scopeId` and used up
- * (`used === max_uses`): then the share is the only way back to the key. A missing or not-yet-spent session is
+ * (`used === max_uses`): then the share is the only way back to the key. A session that ends further ahead than this
+ * API accepts is refused (`session_too_long`). A missing or not-yet-spent session is
  * re-read for a while, since the node that answers may be a block behind the login that created it.
  */
 async function spentSession(env: Env, sessionPk: Uint8Array, scopeId: string): Promise<SpentSession> {
@@ -274,6 +284,9 @@ async function spentSession(env: Env, sessionPk: Uint8Array, scopeId: string): P
       if (session.scope_id !== scopeId) return { ok: false, status: 403, code: 'scope_mismatch', error: 'The session is for another scope' };
       // get_session still returns an expired session until it is pruned; it can't come back to life.
       if (session.expires_at_ms <= Date.now()) return { ok: false, status: 404, code: 'unknown_session', error: 'No live session for this key' };
+      // A share's row is kept SHARE_TOMBSTONE_MS from its creation, and "one share per session key" holds only
+      // while the row exists: so no share for a session that could outlive it (validate.ts sessionTooLong, D1004).
+      if (sessionTooLong(session.expires_at_ms, Date.now())) return { ok: false, status: 403, code: 'session_too_long', error: SESSION_TOO_LONG_ERROR };
       if (session.used === session.max_uses) return { ok: true, session };
     }
     if (Date.now() + SESSION_RETRY_INTERVAL_MS > deadline) break;
@@ -339,6 +352,8 @@ async function createShare(env: Env, ctx: Ctx, app: App, parentOrigin: string, b
       idleUntil,
       absExpiresAt,
       deviceLabel: req.deviceLabel,
+      // D996: what an explicit revoke of this share will leave behind once its row is pruned.
+      revoked: await revokedShareValues(env, app.id, shareId, req.sessionPk),
     });
     lap(ctx, 'insert');
     if (!created) return reject(ctx, 409, 'share_exists', 'This session key already has a share');
@@ -360,9 +375,9 @@ function vaultKeyUnavailable(ctx: Ctx): Response {
  * share was made: an app that no longer keeps logins (`persistence = 'none'`) gets its share revoked, and the share
  * never outlives created_at + the current session TTL (a lowered TTL shortens it; the stored limit is lowered too).
  * Null when the share may go on. advanceShare applies the same rules in its statement, against a change made since.
+ * `settings` is the app's settings row as just read (`getSettingsRow`; null when the app has none).
  */
-async function settingsRefusal(env: Env, ctx: Ctx, app: App, row: ShareRow, now: number): Promise<Response | null> {
-  const settings = await getSettingsRow(env.DB, app.id);
+async function settingsRefusal(env: Env, ctx: Ctx, app: App, row: ShareRow, now: number, settings: SettingsRow | null): Promise<Response | null> {
   if (!settings) return reject(ctx, 401, 'unknown_app', 'Unknown publishable key');
   if (settings.persistence !== 'session') {
     await markRevoked(env.DB, app.id, row.share_id, now);
@@ -374,40 +389,99 @@ async function settingsRefusal(env: Env, ctx: Ctx, app: App, row: ShareRow, now:
   return null;
 }
 
-/** Why an advance changed nothing: re-read the share (and, for unlock and touch, the settings) and name the first reason. */
-export async function refusal(env: Env, ctx: Ctx, app: App, shareId: Uint8Array, now: number, checkSettings = false): Promise<Response> {
+/**
+ * Why an advance changed nothing: re-read the share (and, for unlock and touch, the settings) and name the first
+ * reason. `gone`: what to answer when the share has no row any more (D996: the cron may have pruned it between the
+ * action's first read and this one; the share actions pass `goneShare`, so a revoked, recorded share is still
+ * answered `410 share_revoked` and never a bare, final-looking 404).
+ */
+export async function refusal(env: Env, ctx: Ctx, app: App, shareId: Uint8Array, now: number, checkSettings = false, gone?: () => Promise<Response>): Promise<Response> {
   const row = await getShare(env.DB, app.id, shareId);
-  if (!row) return reject(ctx, 404, 'unknown_share', 'Unknown share');
+  if (!row) return gone ? await gone() : reject(ctx, 404, 'unknown_share', 'Unknown share');
   if (row.revoked_at !== null) return reject(ctx, 410, 'share_revoked', 'This share was revoked');
   if (now >= row.abs_expires_at || now >= row.idle_until) return reject(ctx, 410, 'share_expired', 'This share has expired');
-  const refused = checkSettings ? await settingsRefusal(env, ctx, app, row, now) : null;
+  const refused = checkSettings ? await settingsRefusal(env, ctx, app, row, now, await timed(ctx, 'settingsRow', getSettingsRow(env.DB, app.id))) : null;
   if (refused) return refused;
   return done(ctx, 409, { error: 'Wrong counter (replayed or out of order)', code: 'bad_counter', expected: row.counter + 1 });
+}
+
+let unheld: Promise<Uint8Array> | null = null;
+/**
+ * An Ed25519 public key that nobody holds the private half of: of a key pair generated once per isolate, whose
+ * private key is not extractable and is dropped at once. `goneShare` spends a signature check on it when there is no
+ * record, and nothing can be signed under it, so that check can never pass.
+ */
+export function unheldKey(): Promise<Uint8Array> {
+  unheld ??= (async () => {
+    const pair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])) as CryptoKeyPair;
+    return new Uint8Array((await crypto.subtle.exportKey('raw', pair.publicKey)) as ArrayBuffer);
+  })();
+  return unheld;
+}
+
+/**
+ * A share action whose share has no row (D996): never made, another app's, or pruned (cron.ts: revoked or past its
+ * end, and a day old). If the share was explicitly revoked before its row went, the record of revoked shares
+ * (revoked-shares.ts, migration 0044) still has its session public key, masked, under a keyed hash of its id: when
+ * the request's signature verifies under THAT key, over the same message a live share's action signs, the answer is
+ * the one the row would have given, `410 share_revoked`. With no record, no secret to look one up with, or a
+ * signature that is not the share's own, it is `404 unknown_share`, as with no record at all: without the share's
+ * key pair nobody learns that a record exists. A record that cannot be READ (the database or the HMAC failed) is not
+ * "unknown": the vault takes `unknown_share` as final and stops asking, so that is `503 config_unavailable`, as a
+ * failed read of the share's own row is, and the vault asks again later. Nothing is written.
+ */
+async function goneShare(env: Env, ctx: Ctx, app: App, action: ShareAction, req: ShareRequest): Promise<Response> {
+  let sessionPk: Uint8Array | null = null;
+  try {
+    sessionPk = await timed(ctx, 'revokedRecord', revokedShareSessionPk(env, app.id, req.shareId));
+  } catch {
+    log({ event: 'revoked_record_unavailable', requestId: ctx.requestId, appId: app.id, endpoint: ctx.endpoint }, 'warn');
+    return reject(ctx, 503, 'config_unavailable', 'Vault storage is unavailable, try again');
+  }
+  // One signature check whether or not there is a record, so the time the answer takes says as little as its words
+  // do (with no record the check is against a key nobody can sign under, and its result is not used).
+  const signed = await verifyVaultSignature(sessionPk ?? (await unheldKey()), req.signature, { signer: env.SIGNER_ACCOUNT, appId: app.id, shareId: req.shareId, counter: req.counter, payload: actionPayload(action) });
+  return sessionPk !== null && signed ? reject(ctx, 410, 'share_revoked', 'This share was revoked') : reject(ctx, 404, 'unknown_share', 'Unknown share');
 }
 
 /**
  * POST /v1/vault/unlock (a page load's, or a `wake`), /touch, /revoke, /revoke-all: one signed, in-order use of a
  * share (its body and the share's rate limit already checked, in handleVaultEndpoint).
  */
-async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, req: ShareRequest): Promise<Response> {
+async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, req: ShareRequest, exec?: ExecutionContext): Promise<Response> {
   // A wake is an unlock in everything but what it leaves behind (D971): the same checks, the same answer.
   const unlocks = action === 'unlock' || action === 'wake';
   const keks = unlocks ? await loadKeks(env) : null;
   if (unlocks && !keks) return vaultKeyUnavailable(ctx);
+  const keepsAlive = unlocks || action === 'touch';
 
+  // The share row and, for unlock and touch, the app's settings row are read side by side (2026-12-09, D78's dated
+  // line): the settings statement takes only the app's id, which the gate already has, so it doesn't wait for the
+  // share. Both start here, after every limit (IP, app quota, share) accepted the request. They are judged in the
+  // order they were read in before: the share first (unknown, or made for an origin since removed), then the
+  // settings; a settings read that fails counts only where it was read before (a share that exists, for an allowed
+  // origin). Settled, and handed to `waitUntil`, so an answer that doesn't need it leaves no unhandled rejection and
+  // no read cut off. Started inside an async call, as the limiter calls are: a statement that throws as it is made
+  // (not as a rejection) is then a failed read like any other, never a 500 and never ahead of the share's "no".
+  const settingsRead = keepsAlive ? settle(timed(ctx, 'settingsRow', (async () => await getSettingsRow(env.DB, app.id))())) : null;
+  if (settingsRead) exec?.waitUntil(settingsRead);
   try {
     // Another app's share (same scope or not) is unknown here.
-    const row = await getShare(env.DB, app.id, req.shareId);
-    if (!row) return reject(ctx, 404, 'unknown_share', 'Unknown share');
+    const row = await timed(ctx, 'shareRow', getShare(env.DB, app.id, req.shareId));
+    // D996: the answer when the share has no row, now or at a later re-read (`refusal`).
+    const gone = (): Promise<Response> => goneShare(env, ctx, app, action, req);
+    if (!row) return await gone();
     const now = Date.now();
     // Removing an origin from the app kills the shares made for it, for good.
     if (!parentOriginAllowed(env.ENV_NAME, app, row.partner_origin)) {
       await markRevoked(env.DB, app.id, req.shareId, now);
       return reject(ctx, 410, 'share_revoked', 'This share was revoked');
     }
-    const keepsAlive = unlocks || action === 'touch';
-    if (keepsAlive) {
-      const refused = await settingsRefusal(env, ctx, app, row, now);
+    if (settingsRead) {
+      const settings = await settingsRead;
+      // As when it was read here: a failed read is the catch's 503.
+      if (!settings.ok) throw settings.error;
+      const refused = await settingsRefusal(env, ctx, app, row, now, settings.value);
       if (refused) return refused;
     }
     lap(ctx, 'share');
@@ -420,19 +494,19 @@ async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, re
     });
     if (!signed) return reject(ctx, 401, 'invalid_signature', 'Invalid session signature');
 
-    if (unlocks) return await unlock(env, ctx, app, row, req.counter, now, keks!, action === 'wake');
+    if (unlocks) return await unlock(env, ctx, app, row, req.counter, now, keks!, action === 'wake', gone);
     if (action === 'revoke-all') {
       if (now - row.created_at >= REVOKE_ALL_FRESH_MS) {
         return reject(ctx, 403, 'share_not_fresh', 'Revoking other devices needs a share from a login in the last 5 minutes');
       }
       const result = await revokeAllFrom(env.DB, app.id, req.shareId, row.path_hash, req.counter, now);
-      if (!result) return await refusal(env, ctx, app, req.shareId, now);
+      if (!result) return await refusal(env, ctx, app, req.shareId, now, false, gone);
       return done(ctx, 200, { revoked: result.revoked });
     }
     // A touch follows a signature a person approved in Journear's window: the one thing here that proves a person.
     const update: ShareUpdate = action === 'touch' ? { kind: 'slide', use: 'approved' } : { kind: 'revoke' };
     const advanced = await advanceShare(env.DB, app.id, req.shareId, req.counter, now, update);
-    if (!advanced) return await refusal(env, ctx, app, req.shareId, now, keepsAlive);
+    if (!advanced) return await refusal(env, ctx, app, req.shareId, now, keepsAlive, gone);
     if (action === 'touch') return done(ctx, 200, { counter: advanced.counter, idleUntilMs: advanced.idleUntil });
     return done(ctx, 200, { revoked: true });
   } catch {
@@ -452,7 +526,7 @@ async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, re
  * reload, a new frame), which is why `last_opened_at` decides nothing and the auto-approve check reads
  * `last_approved_at` alone (consent-store.ts).
  */
-async function unlock(env: Env, ctx: Ctx, app: App, row: ShareRow, counter: number, now: number, keks: Keks, wake: boolean): Promise<Response> {
+async function unlock(env: Env, ctx: Ctx, app: App, row: ShareRow, counter: number, now: number, keks: Keks, wake: boolean, gone: () => Promise<Response>): Promise<Response> {
   const kek = kekFor(keks, row.kek_id);
   if (!kek) return vaultKeyUnavailable(ctx);
   const binding = { shareId: row.share_id, appId: app.id, sessionPk: row.session_pk };
@@ -465,7 +539,7 @@ async function unlock(env: Env, ctx: Ctx, app: App, row: ShareRow, counter: numb
     const rewrap = kek === keks.current ? undefined : { shareEnc: await wrapShareKey(keks.current, binding, ks), kekId: keks.current.id };
     const advanced = await advanceShare(env.DB, app.id, row.share_id, counter, now, wake ? { kind: 'wake', rewrap } : { kind: 'slide', use: 'opened', rewrap });
     lap(ctx, 'advance');
-    if (!advanced) return await refusal(env, ctx, app, row.share_id, now, true);
+    if (!advanced) return await refusal(env, ctx, app, row.share_id, now, true, gone);
     return done(ctx, 200, { ks: arr(ks), counter: advanced.counter, idleUntilMs: advanced.idleUntil, absExpiresAtMs: advanced.absExpiresAt });
   } finally {
     ks.fill(0);

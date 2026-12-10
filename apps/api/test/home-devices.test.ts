@@ -13,6 +13,7 @@ import { HOME_CONSENTS_PER_SCOPE, HOME_DEVICES_ENDPOINT, HOME_DEVICES_PAGE, HOME
 import { HOME_REVOKE_ENDPOINTS, HOME_REVOKE_PER_KEY_MINUTE } from '../src/home/revoke.ts';
 import { clearKekCache } from '../src/vault/kek.ts';
 import { NO_SHARE_ID } from '../src/vault/message.ts';
+import { revokedShareKey, revokedShareSessionPk } from '../src/vault/revoked-shares.ts';
 import { clearViewCaches } from '../src/views.ts';
 import { SHARE_STATUS_ENDPOINT } from '../src/vault/share-status.ts';
 import { forgetCachedApps } from '../src/app-cache.ts';
@@ -458,6 +459,20 @@ describe('POST /v1/home/shares/revoke ("Sign out this device")', () => {
     await expectCode(await act(app, { spk: d.spk, shareId: d.shareId }, 'touch', 2), 410, 'share_revoked');
     expect((await ofScope(me, app.scope)).devices).toEqual([]);
     expect(await (await stop(me, 'share', { shareId: b64(d.shareId) })).json()).toMatchObject({ revoked: false });
+    // D996: the sign-out left the share's record (keyed hash, app, masked session public key, time), written by the
+    // same statement. So after the cron has pruned the row, the device's own signed question is still told it was signed out.
+    const record = await env.DB.prepare('SELECT app_id, masked_pk, revoked_at FROM revoked_shares WHERE share_key = ?1')
+      .bind(await revokedShareKey(env, app.id, Uint8Array.from(d.shareId)))
+      .first<{ app_id: string; masked_pk: ArrayBuffer; revoked_at: number }>();
+    expect(record).toMatchObject({ app_id: app.id, revoked_at: (await storedShare(d.shareId))!.revoked_at });
+    // The key is stored under its mask, never in the clear; with the share's id the API gets it back.
+    expect([...new Uint8Array(record!.masked_pk)]).not.toEqual(d.spk);
+    expect([...(await revokedShareSessionPk(env, app.id, Uint8Array.from(d.shareId)))!]).toEqual(d.spk);
+    await env.DB.prepare('DELETE FROM vault_shares WHERE share_id = ?1').bind(Uint8Array.from(d.shareId)).run();
+    await expectCode(await act(app, { spk: d.spk, shareId: d.shareId }, 'revoke', Number.MAX_SAFE_INTEGER), 410, 'share_revoked');
+    // Not to anyone else: another device's key gets what an unknown share gets.
+    const other = await device(app, me.sub);
+    await expectCode(await act(app, { spk: other.spk, shareId: d.shareId }, 'revoke', Number.MAX_SAFE_INTEGER), 404, 'unknown_share');
   });
 
   it('another user’s share id is 404 and changes nothing; the other device keeps signing', async () => {
@@ -729,8 +744,10 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
       statements.push(sql.replace(/\s+/gu, ' ').slice(0, 60));
       rows += meta?.rows_read ?? 0;
     };
-    const wrap = (st: D1PreparedStatement, sql: string): D1PreparedStatement =>
-      ({
+    // The real statement behind each wrapped one: a batch is sent as the real statements, each counted with its rows.
+    const real = new WeakMap<object, { st: D1PreparedStatement; sql: string }>();
+    const wrap = (st: D1PreparedStatement, sql: string): D1PreparedStatement => {
+      const wrapped = {
         bind: (...v: unknown[]) => wrap(st.bind(...v), sql),
         first: async (col?: string) => {
           const r = await st.all();
@@ -748,8 +765,17 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
           note(sql, r.meta);
           return r;
         },
-      }) as unknown as D1PreparedStatement;
-    const wrapped = { prepare: (sql: string) => wrap(db.prepare(sql), sql), batch: (s: D1PreparedStatement[]) => db.batch(s) } as unknown as D1Database;
+      } as unknown as D1PreparedStatement;
+      real.set(wrapped, { st, sql });
+      return wrapped;
+    };
+    const batch = async (stmts: D1PreparedStatement[]) => {
+      const sent = stmts.map((s) => real.get(s)!);
+      const results = await db.batch(sent.map((s) => s.st));
+      results.forEach((r, i) => note(sent[i]!.sql, r.meta));
+      return results;
+    };
+    const wrapped = { prepare: (sql: string) => wrap(db.prepare(sql), sql), batch } as unknown as D1Database;
     return { db: wrapped, statements, rowsRead: () => rows };
   }
 
@@ -778,7 +804,9 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
     expect(counted.statements).toHaveLength(withConsent ? 9 : 8);
     // D912's statement reads the app's own row through the scope index (3 rows alone; about 2 more per other app); D915's
     // settings read joins the app's scope (one row more), so a shared-wallet app is never served a policy.
-    expect(counted.rowsRead()).toBeLessThanOrEqual(withConsent ? 18 : 15);
+    // The gate's two statements as one batch (2026-12-09, D982's dated line): the origins statement finds the app by
+    // the key, through the key's row and the app's, so it reads 2 rows more than it did by the row's id.
+    expect(counted.rowsRead()).toBeLessThanOrEqual(withConsent ? 20 : 17);
   });
 
   it('an idle share still reads live: time-based ends stay the vault’s own (D55), and the read moves nothing', async () => {

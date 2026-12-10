@@ -12,6 +12,10 @@ import {
   type InstantSigninDeps,
   type RelayerKeyEntry,
   contractHasFingerprintViews,
+  EARLY_CLOSE_REACH,
+  LATE_MATCH_REACH,
+  earlyCloseSet,
+  lateMatchSet,
   instantSigninRelease,
   instantSigninReplay,
   instantSigninResolveDisputed,
@@ -760,5 +764,136 @@ describe('instant-signin:check-record (read only; the playbook fingerprint-recor
   it('takes one positional', () => {
     expect(() => assertCommandPositionals('instant-signin:check-record', [])).toThrow();
     expect(() => assertCommandPositionals('instant-signin:check-record', ['HANA-ABCD-EFGH'])).not.toThrow();
+  });
+});
+
+// D990 (the Tech Lead's option A): the early-close switch, on by default, off by staff with an audit line.
+describe('early-close:on|off', () => {
+  const O = { where: 'local D1' };
+  it('on by default: off is a dry run without --yes, then one audit line and the row; again changes nothing', async () => {
+    expect(value('early_close')).toBeUndefined();
+    expect(await earlyCloseSet(M, false, { ...O, reason: 'window problem on a phone', yes: false }, deps())).toBe(false);
+    expect(out).toEqual(['Dry run: early close in sandbox-test (local D1): on → off, reason: window problem on a phone', 'Run again with --yes to write it.']);
+    expect(value('early_close')).toBeUndefined();
+    expect(audit()).toEqual([]);
+    out = [];
+    expect(await earlyCloseSet(M, false, { ...O, reason: 'window problem on a phone', yes: true }, deps())).toBe(true);
+    expect(value('early_close')).toBe(0);
+    expect(audit()).toEqual([{ name: 'early_close', value: 0, actor: 'cli:tester', reason: 'window problem on a phone' }]);
+    expect(out[0]).toBe(`${new Date(NOW).toISOString()} early close in sandbox-test (local D1): on → off, reason: window problem on a phone`);
+    // What it reaches, exactly (the vault's re-read at a sign-in's start, the chain step's newest answer).
+    expect(out[1]).toBe(`${EARLY_CLOSE_REACH} The window stays to the last word, as before D990. Instant sign-in’s own switch is unchanged.`);
+    expect(EARLY_CLOSE_REACH).toContain('already past its chain step is unaffected');
+    out = [];
+    expect(await earlyCloseSet(M, false, { ...O, reason: 'again', yes: true }, deps())).toBe(false);
+    expect(out).toEqual(['early close in sandbox-test: already off, nothing written']);
+    expect(await earlyCloseSet(M, true, { ...O, reason: 'fixed', yes: true }, deps())).toBe(true);
+    expect(value('early_close')).toBe(1);
+    expect(audit()).toHaveLength(2);
+  });
+
+  it('on when never set: nothing written', async () => {
+    expect(await earlyCloseSet(M, true, { ...O, reason: 'r', yes: true }, deps())).toBe(false);
+    expect(out).toEqual(['early close in sandbox-test: already on, nothing written']);
+    expect(audit()).toEqual([]);
+  });
+
+  it('instant sign-in’s switches are untouched', async () => {
+    await instantSigninSet(M, 'instant_signin', true, { ...O, reason: 'on', yes: true }, deps());
+    await earlyCloseSet(M, false, { ...O, reason: 'off', yes: true }, deps());
+    expect(value('instant_signin')).toBe(1);
+    expect(value('member_pin_rule')).toBeUndefined();
+  });
+
+  it('before migration 0043: refused with what to do, nothing written', async () => {
+    db = newHotDb({ before: '0043' });
+    await expect(earlyCloseSet(M, false, { ...O, reason: 'r', yes: true }, deps())).rejects.toThrow(/apply migration 0043 first/u);
+    expect(audit()).toEqual([]);
+  });
+
+  it('status shows it: on by default, then off with who and when', async () => {
+    await instantSigninStatus(M, 'local D1', deps());
+    expect(out).toContain('  early close of the sign-in window (D990): on (never set: on by default)');
+    await earlyCloseSet(M, false, { ...O, reason: 'r', yes: true }, deps());
+    out = [];
+    await instantSigninStatus(M, 'local D1', deps());
+    expect(out).toContain(`  early close of the sign-in window (D990): off (since ${new Date(NOW).toISOString()}, by cli:tester)`);
+    expect(out.some((l) => l.includes('early_close → off by cli:tester: r'))).toBe(true);
+  });
+
+  it('the setting SQL writes the audit line and the row in one command, with the value read back', () => {
+    const q = setSwitchSql('early_close', false, { now: 1, actor: 'cli:a', reason: "it's off", requestId: 'cli_x' });
+    expect(q.split(';\n')).toHaveLength(3);
+    expect(q).toContain("'early_close'");
+    expect(q).toContain("'it''s off'");
+  });
+});
+
+// D995 (the Tech Lead's "Staff switch for 3"): sign-in step 4's switch, on by default, off by staff with an audit line.
+describe('late-match:on|off', () => {
+  const O = { where: 'local D1' };
+  it('on by default: off is a dry run without --yes, then one audit line and the row; again changes nothing', async () => {
+    expect(value('late_match')).toBeUndefined();
+    expect(await lateMatchSet(M, false, { ...O, reason: 'the issuer disagrees too often', yes: false }, deps())).toBe(false);
+    expect(out).toEqual(['Dry run: sign-in without waiting for the email match in sandbox-test (local D1): on → off, reason: the issuer disagrees too often', 'Run again with --yes to write it.']);
+    expect(value('late_match')).toBeUndefined();
+    expect(audit()).toEqual([]);
+    out = [];
+    expect(await lateMatchSet(M, false, { ...O, reason: 'the issuer disagrees too often', yes: true }, deps())).toBe(true);
+    expect(value('late_match')).toBe(0);
+    expect(audit()).toEqual([{ name: 'late_match', value: 0, actor: 'cli:tester', reason: 'the issuer disagrees too often' }]);
+    expect(out[0]).toBe(`${new Date(NOW).toISOString()} sign-in without waiting for the email match in sandbox-test (local D1): on → off, reason: the issuer disagrees too often`);
+    // What it reaches, exactly (the vault's re-read at a sign-in's start, the newest answer when Google's token arrives).
+    expect(out[1]).toBe(`${LATE_MATCH_REACH} Every Google sign-in of an app with email login waits for the email match, as before D995. Instant sign-in’s and the early close’s switches are unchanged.`);
+    expect(LATE_MATCH_REACH).toContain('one that has already decided is unaffected');
+    out = [];
+    expect(await lateMatchSet(M, false, { ...O, reason: 'again', yes: true }, deps())).toBe(false);
+    expect(out).toEqual(['sign-in without waiting for the email match in sandbox-test: already off, nothing written']);
+    out = [];
+    expect(await lateMatchSet(M, true, { ...O, reason: 'fixed', yes: true }, deps())).toBe(true);
+    expect(value('late_match')).toBe(1);
+    expect(audit()).toHaveLength(2);
+    expect(out[1]).toBe(`${LATE_MATCH_REACH} A returning Google user whose own wallet both NEAR providers confirm signs in without waiting for the email match again (it runs in the background).`);
+  });
+
+  it('on when never set: nothing written', async () => {
+    expect(await lateMatchSet(M, true, { ...O, reason: 'r', yes: true }, deps())).toBe(false);
+    expect(out).toEqual(['sign-in without waiting for the email match in sandbox-test: already on, nothing written']);
+    expect(audit()).toEqual([]);
+  });
+
+  it('the other switches are untouched, and theirs leave this one alone', async () => {
+    await instantSigninSet(M, 'instant_signin', true, { ...O, reason: 'on', yes: true }, deps());
+    await earlyCloseSet(M, false, { ...O, reason: 'off', yes: true }, deps());
+    expect(value('late_match')).toBeUndefined();
+    await lateMatchSet(M, false, { ...O, reason: 'off', yes: true }, deps());
+    expect(value('instant_signin')).toBe(1);
+    expect(value('early_close')).toBe(0);
+    expect(value('member_pin_rule')).toBeUndefined();
+    expect(value('late_match')).toBe(0);
+  });
+
+  it('before migration 0045: refused with what to do, nothing written (the early close still works there)', async () => {
+    db = newHotDb({ before: '0045' });
+    await expect(lateMatchSet(M, false, { ...O, reason: 'r', yes: true }, deps())).rejects.toThrow(/apply migration 0045 first/u);
+    expect(audit()).toEqual([]);
+    expect(await earlyCloseSet(M, false, { ...O, reason: 'r', yes: true }, deps())).toBe(true);
+  });
+
+  it('status shows it: on by default, then off with who and when', async () => {
+    await instantSigninStatus(M, 'local D1', deps());
+    expect(out).toContain('  sign-in without waiting for the email match (D995): on (never set: on by default)');
+    await lateMatchSet(M, false, { ...O, reason: 'r', yes: true }, deps());
+    out = [];
+    await instantSigninStatus(M, 'local D1', deps());
+    expect(out).toContain(`  sign-in without waiting for the email match (D995): off (since ${new Date(NOW).toISOString()}, by cli:tester)`);
+    expect(out.some((l) => l.includes('late_match → off by cli:tester: r'))).toBe(true);
+  });
+
+  it('the setting SQL writes the audit line and the row in one command, with the value read back', () => {
+    const q = setSwitchSql('late_match', false, { now: 1, actor: 'cli:a', reason: "it's off", requestId: 'cli_x' });
+    expect(q.split(';\n')).toHaveLength(3);
+    expect(q).toContain("'late_match'");
+    expect(q).toContain("'it''s off'");
   });
 });

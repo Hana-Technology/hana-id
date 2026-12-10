@@ -390,7 +390,7 @@ const vaultKekLeaked: Playbook = {
     {
       title: 'Revoke every share (skip for a routine rotation)',
       who: 'the Tech Lead',
-      detail: 'Every live share is revoked at once.',
+      detail: 'Every live share is revoked at once. Each share revoked this way leaves its record of the sign-out (`revoked_shares`, D996), as any explicit revoke does: a browser that comes back after its row is pruned is still told it was signed out, and forgets its saved copy.',
       commands: [c.revokeAllShares],
     },
     {
@@ -410,6 +410,36 @@ const vaultKekLeaked: Playbook = {
   followUps: ['If the KEK leaked with the Worker or the account: api-or-cloudflare-compromised.'],
   refs: ['docs/operations.md#vault_kek', 'docs/security.md#key-and-secret-inventory', 'D54'],
   related: ['api-or-cloudflare-compromised', 'd1-data-loss'],
+};
+
+/**
+ * D994, after a party other than us served the Hana pages. The one hour (`packages/web/scripts/build-auth-pages.ts`
+ * KEPT_SECONDS) bounds only files our own Worker served with our own headers; whoever else served the origin chose
+ * their files' lifetime. Two steps, the same in each playbook where that may have happened: rename every script and
+ * stylesheet (the asset epoch; since 2026-12-09 it renames the vault's script too, `build-vault.ts`), then what no
+ * redeploy reaches.
+ */
+const renamePageFiles = {
+  title: 'Rename every script and stylesheet: raise the asset epoch, build and deploy the pages again',
+  who: 'the Tech Lead' as const,
+  detail:
+    'Whoever served the pages chose how long browsers keep their files; our one hour does not apply to them. A browser that loaded their copy of a sign-in script, the stylesheet or the vault’s script may hold it, under the very name the clean source builds to, for as long as their header said (a year is possible). ' +
+    'The clean pages name each file with a checksum, so such a browser refuses their copy: the sign-in page stays empty (a script) or shows unstyled (the stylesheet), and the vault does not start (its script is one file, refused in every browser: no sign-in or wallet in that browser), for that long. In Firefox and Safari the checksum does not reach every sign-in script, and a shared script of theirs keeps running. ' +
+    'To end all of it: in a reviewed commit raise `ASSET_EPOCH` by one in `packages/web/scripts/build-auth-pages.ts` (never lower it), then build and deploy the pages again; if that commit is ready, make it the clean redeploy itself. Every script and stylesheet, the vault’s script included, then has a new name that no browser holds. ' +
+    'The check line, run against a script named in the new `/login`, prints `public, max-age=3600, must-revalidate`: our Worker, our header. The rename does not fix what the next step lists.',
+  commands: [c.webBuild, c.pagesDeploy, "curl -sI https://<auth origin>/assets/<a script named in /login's HTML> | grep -i cache-control"],
+};
+
+const pageFilesNotBounded = {
+  title: 'What may still run in browsers after the clean pages are up: there is no end time',
+  who: 'the Tech Lead' as const,
+  detail:
+    'Two things neither the clean deploy nor the rename reaches, because the browser does not ask our origin for a fresh page: (1) a page they served with a long lifetime (ours are never kept; theirs may be), the vault page included: the browser shows their page again without asking, and it loads whatever script it names; ' +
+    '(2) a service worker they left on either origin: it answers for that origin until the browser replaces or drops it. (The vault’s script is no longer a third: a clean vault page names it by a checksum and a renamed file, so their copy of it is refused, then never asked for.) ' +
+    'Two things would bring their scripts back, so never do either after a compromise: lowering `ASSET_EPOCH`, and rolling the vault Worker back to a build from before 2026-12-09 (such a build serves the tag `src="/vault.js"` with no checksum, so a copy they left at that name runs again in every browser that kept it). ' +
+    'So the hour is a minimum here, never an end: do not give partners an end time for the window. Say when the origin was taken back and when the clean pages went up, and that a browser which opened a Journear page in the window may run their code until its site data for both origins is cleared (a person can clear it in the browser’s settings). ' +
+    'What unpausing risks: after the unpause, anyone who signs in on a browser still running their page or their service worker hands them the new key. What the council weighs before it: how long the window was (how many browsers loaded a page in it), that the vault shares are revoked, and that partners have been told to have their users clear site data. ' +
+    'Decide the unpause knowing this (contract-paused). Bounding it is an open issue: docs/security.md "Known open issues", the page-serving trust root.',
 };
 
 /**
@@ -458,7 +488,7 @@ const apiCompromised: Playbook = {
     {
       title: 'Pause if keys may be stolen right now',
       who: 'council (2 of 3)',
-      detail: 'A malicious vault or auth bundle is live: pausing stops new logins and derivation everywhere (a DoS, but it ends new key extraction through logins). Unpause after the clean redeploy (contract-paused).',
+      detail: 'A malicious vault or auth bundle is live: pausing stops new logins and derivation everywhere (a DoS, but it ends new key extraction through logins). Unpause after the clean redeploy and the rename that follows it, and after partners are told. What unpausing risks: anyone who then signs in on a browser still running the other party’s page or service worker hands them the new key. The council weighs how long the window was (how many browsers loaded a page in it), that the shares are revoked, and that partners have been told to have their users clear site data (the two steps after the redeploy; contract-paused).',
       commands: [c.ownerCall('pause')],
     },
     {
@@ -467,6 +497,8 @@ const apiCompromised: Playbook = {
       detail: 'From a reviewed commit: the API, then a fresh page build and both page Workers.',
       commands: [c.apiGen, c.apiDeploy, c.webBuild, c.pagesDeploy],
     },
+    renamePageFiles,
+    pageFilesNotBounded,
     {
       title: 'Rotate every API secret',
       who: 'the Tech Lead',
@@ -484,12 +516,12 @@ const apiCompromised: Playbook = {
     {
       title: 'Tell partners',
       who: 'the Tech Lead',
-      detail: "Their security contacts: the window, and that users who opened their app in it should move funds to a new key. Not built yet: batch C's partner notice email (D86's notice channel).",
+      detail: "Before the unpause. Their security contacts: when the window began and when the clean pages went up, with no end time (the step on what may still run in browsers says why), that users who opened their app in it should move funds to a new key, and that every user should clear the site data of the two Journear origins in their browser before signing in again. Not built yet: batch C's partner notice email (D86's notice channel).",
     },
   ],
   verify: ['Deployed versions match the reviewed commit; `GET /v1/health` answers for the env.', '`admin <env> governance:status`: no findings; the watchdog quiet.', 'Every app\'s origins and settings checked.'],
   followUps: ['Post-mortem; any rule change goes in `docs/decisions.md`. Bounding the page-serving trust root is an open issue (`docs/security.md`).'],
-  refs: ['docs/security.md#what-a-compromise-gives', 'docs/governance-spec.md#what-each-party-can-do-after-this-batch', 'D83'],
+  refs: ['docs/security.md#what-a-compromise-gives', 'docs/governance-spec.md#what-each-party-can-do-after-this-batch', 'D83', 'D994'],
   related: ['updater-key-stolen', 'relayer-key-stolen', 'vault-kek-leaked', 'hana-origin-compromised', 'contract-paused', 'user-key-leaked'],
 };
 
@@ -510,19 +542,27 @@ const originCompromised: Playbook = {
     {
       title: 'Stop key extraction',
       who: 'council (2 of 3)',
-      detail: 'Pause (stops new logins and derivation), and the Tech Lead revokes every vault share so persisted logins can\'t be unlocked by the hijacked page (users log in again).',
+      detail: 'Pause (stops new logins and derivation), and the Tech Lead revokes every vault share so persisted logins can\'t be unlocked by the hijacked page (users log in again). Each share revoked this way leaves its record of the sign-out (`revoked_shares`, D996), as any explicit revoke does: a browser that comes back after its row is pruned is still told it was signed out, and forgets its saved copy.',
       commands: [c.ownerCall('pause'), c.revokeAllShares],
     },
     { title: 'Redeploy the page Workers', who: 'the Tech Lead', detail: 'Once the origins are back.', commands: [c.webBuild, c.pagesDeploy] },
+    renamePageFiles,
+    pageFilesNotBounded,
     instantSigninAfterCompromise(
       'A hijacked vault page holds each signed-in person’s session key: it could withdraw their records, write wrong entries on chain for wallets that had none yet, and show anything early.',
     ),
-    { title: 'Unpause', who: 'council (2 of 3)', detail: 'After the pages are verified (contract-paused).', commands: [c.ownerCall('unpause')] },
-    { title: 'Tell partners', who: 'the Tech Lead', detail: 'The window; affected users move funds (user-key-leaked).' },
+    { title: 'Tell partners', who: 'the Tech Lead', detail: 'Before the unpause. When the window began and when the clean pages went up, with no end time (the step on what may still run in browsers says why); affected users move funds (user-key-leaked); and every user should clear the site data of the two Journear origins in their browser before signing in again.' },
+    {
+      title: 'Unpause',
+      who: 'council (2 of 3)',
+      detail:
+        'After the pages are verified and renamed and partners are told. What unpausing risks: anyone who then signs in on a browser still running the other party’s page or service worker hands them the new key. The council weighs how long the window was (how many browsers loaded a page in it), that the shares are revoked (the step above), and that partners have been told to have their users clear site data (contract-paused).',
+      commands: [c.ownerCall('unpause')],
+    },
   ],
   verify: ['Both origins serve the current build with their CSP; a smoke login works.'],
   followUps: ['Changing an origin breaks every own-client partner\'s Google redirect registration (not addresses).'],
-  refs: ['docs/security.md#what-a-compromise-gives', 'D38', 'D66'],
+  refs: ['docs/security.md#what-a-compromise-gives', 'D38', 'D66', 'D994'],
   related: ['api-or-cloudflare-compromised', 'user-key-leaked', 'contract-paused'],
 };
 
@@ -557,7 +597,7 @@ const watchdogDown: Playbook = {
     {
       title: 'Redeploy',
       who: 'the Tech Lead',
-      detail: "From `apps/watchdog`, logged in to the watchdog's account (never from CI); secrets again from the file if they were lost.",
+      detail: "From `apps/watchdog`, logged in to the watchdog's account (never from CI); secrets again from the file if they were lost. Secrets before the deploy: a run without them has no alert channels and no key, and a first run (a new D1) would record its state with its alerts lost. If the Worker itself is gone, the checked upload stops at `Worker … not found`: leave out its `secret list … &&` part (the upload then creates the Worker), then deploy.",
       commands: [c.watchdogGen, c.watchdogSecretBulk, c.watchdogDeploy],
     },
     {
@@ -1419,24 +1459,24 @@ const passkeyVerifierMismatch: Playbook = {
   severity: 'critical',
   status: 'live',
   summary:
-    "A `passkey_verifier_mismatch` security event: the API checked a passkey sign-in, found it good, paid to relay it, and the contract refused it. The two checks are held to the same test vectors, so this should not happen: either they have drifted apart (a bug, or a contract upgrade the API does not match), or someone has found an input they read differently and is using it to spend the relayer's NEAR. For now this is an alert only: nothing is stopped automatically until the contract's passkey check is built and its refusals are listed in the API (the Tech Lead, 2026-12-07, D972). Written only where passkey sign-in is on (the API's `PASSKEYS` switch, off in every env today).",
+    "A `passkey_verifier_mismatch` security event: the API checked a passkey sign-in, found it good, paid to relay it, and the contract refused it. The two checks are held to the same test vectors, so this should not happen: either they have drifted apart (a bug, or a contract upgrade the API does not match), or someone has found an input they read differently and is using it to spend the relayer's NEAR. Five for one app in a clock hour stop the app's passkey sign-in for an hour (the Tech Lead, 2026-12-07, D972; on since the contract's passkey refusals are listed in the API, D1003). Written only where passkey sign-in is on (the API's `PASSKEYS` switch, off in every env today).",
   signals: [
     "A `passkey_verifier_mismatch` row in the admin's security events, emailed by the feed: the app, its scope and org, `nearTx` (the refused transaction, public on chain), `overThreshold` (true from the fifth for the app in a clock hour), `threshold` (5) and `stopped`. One per refused transaction. Nothing of the passkey or its proof.",
     'Three from one network address in a clock hour: that address’s passkey sign-ins answer 429 for an hour.',
-    '`overThreshold: true`: five or more for one app in a clock hour. Passkey sign-in for the app goes on; a person decides whether to stop it (the steps below).',
-    "`stopped: true` is not written yet. Once the contract's passkey refusals are listed in the API (`PASSKEY_VERIFIER_PANICS`), five of those for one app in a clock hour stop its passkey sign-in (503 `passkey_relays_stopped`) for one hour, after which the stop lifts by itself. The app's other sign-in methods go on.",
+    '`overThreshold: true`: five or more for one app in a clock hour.',
+    "`stopped: true`: this event wrote an automatic stop. The fifth in a clock hour for one app stops its passkey sign-in (503 `passkey_relays_stopped`) for one hour, after which the stop lifts by itself. The app's other sign-in methods go on. Only the contract's own passkey refusals count (`PASSKEY_VERIFIER_PANICS`, generated from the contract's source), and its two refusals about a sign-in's time never do.",
   ],
   impact: [
-    'Each one cost the relayer the gas of a failed transaction. Each network address is held to three an hour, but nothing stops the app by itself today: left alone, a script with many addresses that has found such an input keeps spending the relayer’s NEAR, within the app’s relay quota.',
-    'If a person stops the app, its people cannot sign in with a passkey until the stop is cleared. Nobody loses a wallet: the stop only refuses new sign-ins.',
+    'Each one cost the relayer the gas of a failed transaction. Each network address is held to three an hour, and the app stops for an hour at the fifth in a clock hour; after the hour it starts again, so a script with many addresses that has found such an input can spend the relayer’s NEAR again each hour, five failed transactions at a time, until a person writes a stop with no end.',
+    'While the app is stopped (automatically for an hour, or by a person until cleared), its people cannot sign in with a passkey. Nobody loses a wallet: the stop only refuses new sign-ins.',
     'No wallet is at risk from the mismatch itself: the contract’s check is the one that counts, and it refused.',
     'How urgent: now when `overThreshold` or `stopped` is true, today otherwise.',
   ],
   steps: [
-    { title: 'Read the refusal', who: 'the Tech Lead', detail: "Open `nearTx` in a NEAR explorer and read the contract's panic text in the failed receipt. It names the check that refused (the signature, the time, the web address, the record). If the text is not about the passkey at all (the session's times, the app's registration, a sign-in method's link, a pause), this is not a difference between the two checks: the API should not have counted it. That list is generated from the contract's source (`apps/api/src/passkey/signer-panics.ts`, written by `apps/api/scripts/signer-panics.ts`), so the fix is in the generator: report the text and where the contract raises it, so the generator learns that form and the list is regenerated." },
-    { title: 'Find which side is wrong', who: 'the Tech Lead', detail: "A time refusal a few seconds from the edge is the clocks (the API keeps a minute's margin: `PASSKEY_RELAY_MARGIN_MS`). A web address or record refusal just after an owner action is the API's cached read of the passkey settings (it reads them again after every mismatch). Anything about the signature or the proof's bytes is a real difference between the two checks: add the case to the shared vectors (`packages/core/test/vectors/passkey-proof-v1.json`), fix the side that is wrong, and treat repeats from one network as an attack until shown otherwise." },
-    { title: 'Stop the app by hand if it goes on', who: 'the Tech Lead', detail: "If the refusals are about the passkey, keep coming, and the cause is not yet known, stop passkey sign-in for the app with the statement in docs/operations.md “Passkey brakes” (one row in `passkey_relay_stops` with no end time). Tell the partner: their people cannot sign in with a passkey until it is cleared; the app's other sign-in methods go on." },
-    { title: 'Clear a stop, only once the cause is known', who: 'the Tech Lead', detail: "A stop a person wrote holds until it is deleted. After the cause is fixed or shown harmless: `corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command \"DELETE FROM passkey_relay_stops WHERE app_id = '<app id>'\"`. An automatic stop (later) ends by itself after an hour and can be cleared the same way sooner." },
+    { title: 'Read the refusal', who: 'the Tech Lead', detail: "Open `nearTx` in a NEAR explorer and read the contract's panic text in the failed receipt. It names the check that refused (the signature, the time, the web address, the record). Only the texts of the contract's passkey check are counted (`apps/api/src/passkey/verifier-panics.ts`, written by `apps/api/scripts/passkey-verifier-panics.ts` from the contract's source, less the two about time; the two about the contract's address list count only after a second look at that list), so the text is always about the passkey. An event whose detail says `counted: false` is an address refusal that was not counted: its `reason` says why, and it blocked and stopped nothing (only the first of an app with a given reason in an hour is emailed, to the security alias; the rest are in the list). If the contract was upgraded and its texts changed, that list is stale: regenerate it and deploy the API." },
+    { title: 'Find which side is wrong', who: 'the Tech Lead', detail: "A refusal about the web address or the passkey domain is counted only when two RPC providers, read after the refusal, both still hold that address in force: then the API's address check and the contract's disagree about an address both list, which is a real difference (compare `packages/core` and the contract's `webauthn.rs` on that address, and add it to the shared vectors). Uncounted ones (`counted: false`) are expected for about a minute after the owner removes an address (`address_not_in_force`); any uncounted reason that keeps coming with no owner change behind it needs the same look: read `get_passkey_config` and one of the `nearTx`. Anything about the signature or the proof's bytes is a real difference between the two checks: add the case to the shared vectors (`packages/core/test/vectors/passkey-proof-v1.json`), fix the side that is wrong, and treat repeats from one network as an attack until shown otherwise." },
+    { title: 'Stop the app by hand if it goes on', who: 'the Tech Lead', detail: "If the refusals keep coming after the automatic stop lifts and the cause is not yet known, stop passkey sign-in for the app: `corepack pnpm --filter @hana-id/scripts run admin <env> passkey:stop:set --app <app id> --remote` shows what it would do, and the same with `--yes` writes it (one row in `passkey_relay_stops` with no end time; docs/operations.md “Passkey brakes”). `passkey:stop:list --remote` shows every stop. Tell the partner: their people cannot sign in with a passkey until it is cleared; the app's other sign-in methods go on." },
+    { title: 'Clear a stop, only once the cause is known', who: 'the Tech Lead', detail: "A stop a person wrote holds until it is deleted. After the cause is fixed or shown harmless: `corepack pnpm --filter @hana-id/scripts run admin <env> passkey:stop:clear --app <app id> --remote`, then the same with `--yes`. An automatic stop ends by itself after an hour and can be cleared the same way sooner." },
   ],
   verify: ['A passkey sign-in to the app succeeds, and no further `passkey_verifier_mismatch` row follows it.'],
   followUps: ['Record the cause in the decision log; a real difference between the two checks becomes a shared vector before the fix merges.'],
@@ -1567,34 +1607,37 @@ const lookupBudgetExhausted: Playbook = {
 
 const earlyAddressesDiscarded: Playbook = {
   id: 'early-addresses-discarded',
-  title: 'Instant sign-in: a partner page was told to discard early addresses',
+  title: 'Instant sign-in: early addresses were shown or offered and then not confirmed',
   kind: 'incident',
   severity: 'warning',
   status: 'live',
   summary:
-    "An `early_addresses_discarded` security event: a partner page was sent a wallet's early addresses, and the sign-in then ended some other way than with the key confirming them (a mismatch, a moved path, a failed key check, a timeout or another error). The page was told to discard them.",
+    "An `early_addresses_discarded` security event: a partner page was sent a wallet's early addresses, and the sign-in then ended some other way than with the key confirming them (a mismatch, a moved path, a failed key check, a timeout or another error). The page was told to discard them. Since D997 also, with `offeredForCopy: true`: Journear's own sign-in card had offered a wallet's whole address for copying before the key (this browser's saved copy and the on-chain check agreed on it), and the sign-in then ended without the key confirming it. Nothing was sent to the partner page in that case; the card told the person not to use a copied address.",
   signals: [
-    "An `early_addresses_discarded` row in the admin's security events: the app, the scope, the chains, `sentToPage: true` and `reason` (`mismatch`, `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout` or `other`), and the wallet's Support ID. At most one per wallet, reason and day; past 20 an hour for one app, one `burst` row for that app and hour instead. A closed tab (`page_closed`) never makes a row alone: only past 20 in an hour for one app, one `burst` row with that reason (many people leaving mid sign-in, worth a look at the app). Only chains the vault's lookup had answered `confirmed` (the only ones ever sent to a page) are taken.",
+    "An `early_addresses_discarded` row in the admin's security events: the app, the scope, the chains, `sentToPage: true` and `reason` (`mismatch`, `path_moved`, `pairing_failed`, `identity_unchecked`, `timeout` or `other`), and the wallet's Support ID. At most one per wallet, reason and day; past 20 an hour for one app, one `burst` row for that app and hour instead. `mismatch` and `path_moved` rows have 20 an hour of their own per app, so a burst of the other reasons never hides one; past that, a `burst` row of their own (its `reason` is `mismatch` or `path_moved`). A closed tab (`page_closed`) never makes a row alone: only past 20 in an hour for one app, one `burst` row with that reason (many people leaving mid sign-in, worth a look at the app). Only chains the vault's lookup had answered `confirmed` (the only ones ever sent to a page) are taken.",
+    "D997, a row with `sentToPage: false` and `offeredForCopy: true`: the same reasons and limits, from any app (the card is Journear's own, so the app's early-addresses setting does not matter). `chains` are the ones whose copy control the card drew. It says a copy was OFFERED, never that one was made: the vault does not report taps. A wallet and day can have both kinds of row.",
   ],
   impact: [
     '`mismatch` or `path_moved`: the addresses the page had may have been wrong. A partner that follows the rules only showed them as not yet confirmed and has dropped them; a partner that acted on them early may have used a wrong address.',
     'Timeouts and errors: usually a slow network; the addresses were most likely right, but were never confirmed.',
-    'A `burst` row: many at once, most likely a faulty release or an outage.',
+    'A `burst` row: many at once, most likely a faulty release or an outage. A `burst` row whose `reason` is `mismatch` or `path_moved`: more than 20 wallets of one app in an hour were shown or offered an address their key did not confirm; treat it as the mismatch playbook’s many-wallets case.',
+    'With `offeredForCopy`: the person may have a whole address on their clipboard that the key never confirmed. For `mismatch` it was a wrong address (the key disagreed, the sign-in was stopped); for `path_moved` it was the address of another wallet of the same person (their sign-in methods changed during the sign-in; stopped too); for the rest it was most likely right but never confirmed. In every case the card said, in plain words, not to use an address copied just now. Money is at risk only if they paste it somewhere as a deposit address anyway.',
     'How urgent: now for `mismatch` and `path_moved`; today otherwise.',
   ],
   steps: [
+    { title: 'A row with `offeredForCopy`', who: 'the Tech Lead', detail: 'For `mismatch` and `path_moved` follow the next two steps as for a page’s row (the record was wrong, or the wallet changed). There is no partner to tell: the page was sent nothing. If the wallet’s owner writes in (the row has the Support ID), tell them not to use any address copied during that sign-in and to copy it again from the app after signing in. The card’s copy has no switch of its own: the env’s instant sign-in switch stops it with everything else shown early (playbook `instant-signin-stop-sending`); otherwise it is a release (`EARLY_COPY_WHEN_AGREE` in the vault).' },
     { title: 'Mismatch or moved path', who: 'the Tech Lead', detail: 'Follow the playbook `fingerprint-mismatch` for the same wallet (a `fingerprint_mismatch` row usually comes with it). A moved path with no mismatch means the identity’s links changed during the sign-in, or two providers disagreed: check the identity on chain.' },
     { title: 'A mismatch with no `fingerprint_mismatch` row', who: 'the Tech Lead', detail: 'The vault’s own withdrawal report was lost (a closed tab, a network failure), so the record the person’s key disagreed with may still be in service. Use `instant-signin:check-record` with the row’s Support ID and the chain only to read the record’s state and that both providers agree. It will most likely print `matches`: that is expected here and is NOT a reason to stop. The record was written the same way in Journear’s database and on NEAR; what disagreed is the person’s key, which the check can’t see. Do not use the `fingerprint-record-unverified` reading of the outcomes for this. If the chain named in the `mismatch` discard is still `on_chain` or `confirmed`, replay the withdrawal as the lost report would have done: a dry run first, then with `--yes` (one audit line). It costs only that wallet its early display for that chain. Already `withdrawn` (or gone): nothing to do.', commands: [
       "corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:check-record <HANA-XXXX-XXXX> --chain <chain> --remote",
       "corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:replay <scope id> --support-id <HANA-XXXX-XXXX> --chain <chain> --reason \"<why>\" --remote",
       "corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:replay <scope id> --support-id <HANA-XXXX-XXXX> --chain <chain> --reason \"<why>\" --remote --yes",
     ] },
-    { title: 'Tell the partner', who: 'the Tech Lead', detail: 'Send the app’s contact the time, the chains and the reason, and ask them to confirm their page dropped the addresses.' },
+    { title: 'Tell the partner', who: 'the Tech Lead', detail: 'For a row with `sentToPage: true` only. Send the app’s contact the time, the chains and the reason, and ask them to confirm their page dropped the addresses.' },
     { title: 'A burst', who: 'the Tech Lead', detail: 'Turn the app’s early addresses off (or the env’s switch), find the release or outage, then turn them on again.', commands: ["corepack pnpm --filter @hana-id/scripts run admin <env> app:settings <app id> --early-addresses off --reason \"<why>\" --remote", "corepack pnpm --filter @hana-id/scripts run admin <env> app:settings <app id> --early-addresses off --reason \"<why>\" --remote --yes"] },
   ],
   verify: ['No further rows from the app after the cause is fixed.'],
   followUps: ['Note repeated causes in the decision log.'],
-  refs: ['docs/operations.md#instant-sign-in-hot-db-migration-0040-d982', 'docs/instant-signin-spec.md', 'D982'],
+  refs: ['docs/operations.md#instant-sign-in-hot-db-migration-0040-d982', 'docs/instant-signin-spec.md', 'D982', 'D997'],
   related: ['fingerprint-mismatch', 'instant-signin-stop-sending'],
 };
 
@@ -1724,12 +1767,14 @@ const fingerprintSaltKeyLeaked: Playbook = {
     'Privacy: whoever has it can tie addresses they already know or guess to Journear wallets, and prove it. No key, no funds and no signing are at risk.',
     'What is on chain stays: every entry written with the leaked key can be tested with it for good, whatever is done now. Replacing the key at once protects every record made afterwards. Each record keeps its own salt in D1, so the records already made keep working unchanged.',
     'A record rebuilt later (after a loss of the API’s D1) gets a salt from the new key, no longer matches its entry on chain and ends `refused`: that wallet loses its early display until a new generation.',
+    'The same key also keys the record of signed-out devices (`revoked_shares`, D996). Replacing it has two effects there. Every record written under the old key can no longer be found. And every sign-in that was live at the replacement still carries the old key’s values, so signing it out afterwards leaves a record nobody can find either. No sign-out fails and no one is signed in who should not be; the cost is that such a device, if it comes back after its sign-in’s row is gone (a day), is told "unknown", stops asking, and keeps this browser’s saved copy of its short addresses until that copy’s own 90 days. Sign-ins made after the replacement are recorded under the new key.',
+    'With the leaked key and a copy of the database, the masked session keys in `revoked_shares` still cannot be read without each device’s share id, which is in no table once its row is pruned.',
     'How urgent: now.',
   ],
   steps: [
     { title: 'Stop new records', who: 'the Tech Lead', detail: 'Turn the env’s switch off: no new record or salt is written or served.', commands: ["corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason \"<why>\" --remote", "corepack pnpm --filter @hana-id/scripts run admin <env> instant-signin:off --reason \"<why>\" --remote --yes"] },
     { title: 'Find out how it leaked', who: 'the Tech Lead', detail: 'If the API or the Cloudflare account was compromised, follow the playbook `api-or-cloudflare-compromised`: the salt key is one of many secrets then.' },
-    { title: 'Replace the key now', who: 'the Tech Lead', detail: 'Keep the old file aside (0600, offline backup as before), make a new key and upload it. `env-secrets` refuses to replace a key the API already has unless `--replace-salt-key` is given; a dry run first. The new key is used only for records made afterwards.', commands: [
+    { title: 'Replace the key now', who: 'the Tech Lead', detail: 'Keep the old file aside (0600, offline backup as before), make a new key and upload it. `env-secrets` refuses to replace a key the API already has unless `--replace-salt-key` is given; a dry run first. The new key is used only for records made afterwards. It also orphans the records of signed-out devices made so far and those of every sign-in live now (the impact above): accepted, there is nothing to run for it.', commands: [
       'mv .secrets/<env>/fingerprint-salt-key .secrets/<env>/fingerprint-salt-key.leaked-<yyyymmdd>',
       'umask 077 && openssl rand -base64 32 > .secrets/<env>/fingerprint-salt-key',
       'corepack pnpm --filter @hana-id/scripts run env-secrets <env> --worker api --secret FINGERPRINT_SALT_KEY',

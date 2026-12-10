@@ -526,7 +526,8 @@ describe('window messages', () => {
     expect(parseWindowMessage({ ...AUTH_PARAMS, ...change }, ['hana:auth-params'])).toBeNull();
   });
 
-  it('auth-progress carries only the google, email_code, relayed and back stages', () => {
+  it('auth-progress carries only the google, email_code, relayed, back and left (D990) stages', () => {
+    expect(parseWindowMessage({ v: 1, t: 'hana:auth-progress', stage: 'left' }, ['hana:auth-progress'])).not.toBeNull();
     expect(parseWindowMessage({ v: 1, t: 'hana:auth-progress', stage: 'email_code' }, ['hana:auth-progress'])).not.toBeNull();
     expect(parseWindowMessage({ v: 1, t: 'hana:auth-progress', stage: 'google' }, ['hana:auth-progress'])).not.toBeNull();
     expect(parseWindowMessage({ v: 1, t: 'hana:auth-progress', stage: 'relayed' }, ['hana:auth-progress'])).not.toBeNull();
@@ -535,8 +536,8 @@ describe('window messages', () => {
     expect(parseWindowMessage({ v: 1, t: 'hana:auth-progress', stage: 'email_code', code: '123456' }, ['hana:auth-progress'])).toBeNull();
   });
 
-  it('auth-progress-ack (D400) carries only a stage, the same four, and is no auth-progress', () => {
-    for (const stage of ['google', 'email_code', 'relayed', 'back']) expect(parseWindowMessage({ v: 1, t: 'hana:auth-progress-ack', stage }, ['hana:auth-progress-ack'])).toEqual({ v: 1, t: 'hana:auth-progress-ack', stage });
+  it('auth-progress-ack (D400) carries only a stage, the same five, and is no auth-progress', () => {
+    for (const stage of ['google', 'email_code', 'relayed', 'back', 'left']) expect(parseWindowMessage({ v: 1, t: 'hana:auth-progress-ack', stage }, ['hana:auth-progress-ack'])).toEqual({ v: 1, t: 'hana:auth-progress-ack', stage });
     expect(parseWindowMessage({ v: 1, t: 'hana:auth-progress-ack', stage: 'done' }, ['hana:auth-progress-ack'])).toBeNull();
     expect(parseWindowMessage({ v: 1, t: 'hana:auth-progress-ack' }, ['hana:auth-progress-ack'])).toBeNull();
     expect(parseWindowMessage({ v: 1, t: 'hana:auth-progress-ack', stage: 'google', extra: 1 }, ['hana:auth-progress-ack'])).toBeNull();

@@ -157,6 +157,25 @@ export class NearRpc {
     }
   }
 
+  /** The size in bytes of the account's contract code (`view_code`), or null when it has none. */
+  async codeSize(accountId: string): Promise<number | null> {
+    try {
+      const r = await this.call<{ code_base64: string }>('query', { request_type: 'view_code', finality: 'final', account_id: accountId });
+      return Buffer.from(r.code_base64, 'base64').length;
+    } catch (err) {
+      if (/NO_CONTRACT_CODE|NoContractCode|CodeDoesNotExist/u.test((err as Error).message)) return null;
+      throw err;
+    }
+  }
+
+  /** The latest final block's time in ms: the clock the contract measures its delays by (`env::block_timestamp_ms`). */
+  async blockTimeMs(): Promise<number> {
+    const b = await this.call<{ header: { timestamp_nanosec?: string; timestamp?: number } }>('block', { finality: 'final' });
+    const ns = b.header.timestamp_nanosec ?? (b.header.timestamp === undefined ? undefined : String(b.header.timestamp));
+    if (ns === undefined || !/^\d+$/u.test(ns)) throw new Error('NEAR RPC block answer has no timestamp');
+    return Number(BigInt(ns) / 1_000_000n);
+  }
+
   async accessKeys(accountId: string): Promise<AccessKeyListEntry[]> {
     const res = await this.call<{ keys: AccessKeyListEntry[] }>('query', { request_type: 'view_access_key_list', finality: 'final', account_id: accountId });
     return res.keys;
@@ -204,7 +223,7 @@ export class NearRpc {
       try {
         outcome = await this.call<FinalOutcome>('tx', { tx_hash: hash, sender_account_id: signer.accountId, wait_until: 'FINAL' });
       } catch (err) {
-        if (!isTimeout(err)) throw err;
+        if (!isTimeout(err)) throw new Error(`While waiting for transaction ${hash}: ${(err as Error).message}`);
       }
     }
     const failure = failureText(outcome);

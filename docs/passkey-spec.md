@@ -6,7 +6,34 @@ review of the first piece built (PR 202). Two pieces are built: piece 4, the Typ
 (`packages/core/src/passkey/`), and the first part of piece 5, the API's check of a passkey proof at `POST /v1/login`
 with its limits and alarm, a stop that for now only a person can set, and the first signature check made at Worker
 startup (`apps/api/src/passkey/`, D972, with the Tech Lead's decisions of 2026-12-07), behind a switch that is off in every env. No sign-in
-flow uses either yet: the contract pieces (2 and 3) and the pages (6) are not built.** Last verified against code:
+flow uses either yet: the contract pieces (2 and 3) and the pages (6) are not built.**
+*(2026-12-09: **piece 2 is built**, the contract's verifier `contracts/hana-signer/src/webauthn.rs`, on branch
+`feat/passkey-contract-p2`, not merged, not deployed. It is a pure module that no method of the contract calls, so
+the deployed contract does the same with or without it; piece 3 wires it in. What was found while building is under
+[Notes from the build of piece 2](#notes-from-the-build-of-piece-2). The same day the Tech Lead decided two things
+recorded below: the passkey change's layout is **v6** (D998) and the contract's longest session becomes **7 days**
+in the same upgrade (D999).)*
+*(2026-12-09, later: **piece 3 is built in part**, on branch `feat/passkey-contract-p3`, not merged, not deployed:
+the contract accepts a passkey proof where a session is opened, records the passkey, holds the address list, and
+moves to layout v6 with the 7-day cap. **Not built, and waiting for the Tech Lead:** links with a passkey party, the
+sign-up backup and removing a passkey ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)).)*
+Last verified against code:
+2026-12-09 (branch `feat/passkey-contract-p3`, after the re-check of PR 292, not merged, not deployed: an address refusal is settled by a second look at the contract's list; `set_passkey_origins` takes `expected`);
+2026-12-09 (branch `feat/passkey-contract-p3`, after the security review of PR 292, not merged, not deployed: the six questions with the builder's and the reviewer's view; a direct caller pays for the session's bytes; the stop list is 33 texts; the staff command for the address list; "Removing a lost or copied passkey" notes that open sessions of a removed passkey can last up to 7 days for a direct caller);
+2026-12-09 (branch `feat/passkey-contract-p3`, merged with `next` @ `188bd677`, not merged, not deployed: "Notes
+from the build of piece 3" with the checklist's thirteen points answered and what is left; the measured gas, storage
+and size of whole calls; "To confirm" 3, 26 and 29 answered, 22 still open; the automatic stop is on in the API's
+code, D1003);
+2026-12-09 (branch `feat/passkey-p5-next`, from `feat/passkey-contract-p2` @ `d1959b00`, not merged, not deployed:
+the second part of piece 5, the two things left of it that need nothing from piece 3. "To confirm" 27 is done: the
+TypeScript verifier counts the text limit in UTF-8 bytes, so the third difference under "Notes from the build of piece
+2" is gone. The staff commands that see, write and clear a stop are built ("Before the switch goes on" line 4, with
+one open question). "Piece 5 is built in parts" says what is left and what each item waits for);
+2026-12-09 (the same branch after the security review of PR 287: a fourth difference between the two verifiers in
+"Notes from the build of piece 2", "What piece 3 must do that the module cannot", "To confirm" 27 to 30 recorded as
+recommended by both, the longer differential run in `pnpm verify --full`);
+2026-12-09 (branch `feat/passkey-contract-p2`, from `next` @ `e8e075f7`, not merged, not deployed: piece 2; "To
+confirm" 1 and 2 answered from the sandbox, 3 and 26 in part, 27 to 30 opened; the measured gas of a verification);
 2026-12-08 (branch `docs/instant-signin-b-design`, from `next` @ `bd5c7796`, docs only, not merged: a dated note under
 "One thing may join state v5": instant sign-in's direction B is chosen (D982), and whether the fingerprint joins this
 change's v5 or goes in an upgrade of its own first is that spec's decision 10; checked that no passkey contract code
@@ -27,6 +54,14 @@ piece 3. The places it would touch are marked below.
 file says the fingerprint is "parked, decided before piece 3", read: the fingerprint will be built if the design is
 approved, and whether it joins this change's v5 (route i) or goes first in a governed upgrade of its own (route ii,
 recommended there), which would make this change's layout v6, is `instant-signin-spec.md` decision 10.)*
+*(2026-12-09, D998: route ii happened. The fingerprint is layout v5 and runs on sandbox-dev; **this change is layout
+v6**, by the Tech Lead's word the same day ("also ok on ver 6 going to passkeys."). Wherever this file says "state
+v5", "New state (v5)", "`migrate` v5" or "v4 → v5", read **v6**: a `migrate` from v5 that keeps the whole v5 state,
+the fingerprint map included, and appends the passkey fields. The parked second-signer change takes v7. The decided
+sections below are left as they were written.)*
+*(2026-12-09, D999: **the contract's longest session becomes 7 days** (24 hours today), in this same contract
+upgrade ("yes to 7 days, going into  same contract upgrade as passkeys."). It is not designed in this file; it is
+on piece 3's list in the [build plan](#build-plan-and-timeline), and D999 lists what must follow it in the API.)*
 
 This file becomes the source of truth for the build once approved. If code and this spec disagree, fix the code or
 raise the problem. Reference docs (`architecture.md`, `security.md`, `contract-interface.md`, `api.md`,
@@ -741,7 +776,10 @@ reader or by hand, the shared vectors decide; a derived reader alone can't apply
 - **A registering proof's key is checked as soon as it is read** (check 2's key rules), before `cred`.
 - **The text** is `passkey:` ‖ base64url without padding. The whole argument, prefix included, is at most 4,096
   bytes, all ASCII, and must re-encode to itself (so no padding, no character outside the alphabet, no unused bit
-  set, no impossible length).
+  set, no impossible length). **The limit is counted in bytes of UTF-8 on both sides, and comes before every other
+  check** (2026-12-09, [To confirm](#to-confirm) 27): a text over it is `text_too_long` whatever else is wrong with
+  it. For a text that can be accepted the count is its number of characters; it differs only for a text that is not
+  ASCII (2,049 `é` are 4,098 bytes).
 - **Refusal codes are normative for single-fault inputs only.** An input with several faults is refused by both
   sides, but each may name a different one. The TypeScript verifier uses this on purpose: for an ordinary proof it
   runs checks 3 to 6 before it reads the record of check 2, so that a proof that is expired or made for another
@@ -907,6 +945,183 @@ Short notes on what the first built piece showed that this spec had left unsaid 
   [Removing a lost or copied passkey](#removing-a-lost-or-copied-passkey-from-its-wallet)), with the way that nonce
   names a passkey as a party. Each needs its exact bytes and a vector ([To confirm](#to-confirm) 22).
 
+### Notes from the build of piece 2
+
+What building the contract's verifier showed (2026-12-09, branch `feat/passkey-contract-p2`). The module is
+`contracts/hana-signer/src/webauthn.rs`; `architecture.md` "Passkey proofs: the contract's verifier" describes it
+and `security.md` "Passkey proofs in the contract" says what it checks and what it leaves to piece 3.
+
+- **It matched the shared vectors unchanged.** Every accepted proof of `passkey-proof-v1.json` is accepted with the
+  same fields and every refused one is refused with the same code; the identity rule and both challenge forms give
+  the bytes of `passkey-v1.json`. No vector was edited.
+- **`record_mismatch` and `text_prefix` exist in the contract's module after all**, as refusals its own callers can
+  never reach. The module is pure: it is handed the record by a reader, exactly as the TypeScript verifier is. It
+  refuses a record that does not hash to the `key_id` the proof named, and one that is not a key of the identity
+  rule's byte form (every rule but "on the curve", which a record's signature check covers: the host function
+  answers `false` for an X with no point). Piece 3's reader is the contract's own storage, which can give neither.
+  The notes above ("`record_mismatch` is TypeScript-only", "`text_prefix` is TypeScript-only") stay true of what a
+  caller of the contract can ever see.
+- **One refusal text changed on both sides:** `aud_invalid` reads "The passkey proof has an invalid aud" (it was
+  "Invalid aud in the passkey proof"). The old text contained `Invalid aud`, a refusal the contract already has
+  (`assert_aud`), and the API tells refusals apart by looking for one text inside another
+  ([Before the switch goes on](#before-the-switch-goes-on): the contract "must not reuse a refusal text it already
+  has"). A contract test now fails if any passkey refusal text is, contains or is contained in any other text in
+  the contract's source.
+- **The contract's passkey refusal texts are the TypeScript messages, word for word** (`Refusal::message` in
+  `webauthn.rs`, `MESSAGES` in `packages/core/src/passkey/errors.ts`; a contract test reads the TypeScript file and
+  compares). They are the list [To confirm](#to-confirm) 26 asks for. Nothing panics with them yet: the module
+  answers a result, and piece 3's funnel panics with the text.
+- **Where the two verifiers name a different fault** (both refuse; items 1 to 3 only for inputs with more than one
+  fault, item 4 for one fault the contract's own storage cannot produce):
+  1. the contract reads an ordinary proof's record at check 2, the TypeScript verifier after checks 3 to 6 (as the
+     section above says);
+  2. the TypeScript verifier refuses an `expires_at_ms` above 2^53 − 1 while it reads the proof (JavaScript numbers),
+     the contract at check 3, so a second fault read later in the proof is named by the contract and not by
+     TypeScript;
+  3. *(No longer a difference, 2026-12-09, piece 5's second part; the number is kept so that "the fourth" below
+     and in the code still names the same thing.)* It was the text limit: the contract counts 4,096 **bytes**, as
+     this spec says, and the TypeScript verifier counted 4,096 UTF-16 units, so a text that is not ASCII and is over
+     the limit in bytes only was "too long" to the contract and "not base64url" to TypeScript. The TypeScript
+     verifier now counts UTF-8 bytes ([To confirm](#to-confirm) 27) and both say "too long". The corpus holds such
+     texts (4 of the 1,200) and its test requires each to be `text_too_long`. The line of the contract's
+     differential test that let the old difference pass (`differential.rs`, the `TextTooLong` arm) was deleted with
+     piece 3 (2026-12-09).
+  4. *(added 2026-12-09, from the security review of PR 287)* an ordinary proof whose **record is an ES256 key with
+     every byte of the rule right and an X on no point of the curve**, filed under its own fingerprint. The
+     TypeScript verifier checks a record against the whole key rule and answers `record_mismatch`
+     (`packages/core/src/passkey/verify.ts`, the record branch). The contract checks the record's bytes
+     (`record_key_in_form` in `webauthn.rs`) and leaves "on the curve" to the signature check: the curve check costs
+     3.2 TGas, twice an ES256 verification, and would be paid on every sign-in. No signature verifies under such a
+     key (the host function answers `false`), so the contract answers `signature_invalid`, or the signature's own
+     fault of form if it has one. A record is written only from a registering proof's key, which is checked to be on
+     the curve, so only a reader other than the contract's storage can hand one in. The corpus holds one such
+     record and proofs under it (6 of the 1,200; 175 of the longer run's 40,000).
+  The differential test lists exactly these and fails on any other difference. *(Since 2026-12-09 there are three:
+  1, 2 and 4.)*
+- **An ordinary proof's signature does not cover `cred`.** `cred` only names the record's place. The module verifies
+  under the key the reader returns and reports that key's own `sub`; it cannot tell under which `cred` the key was
+  recorded. That a record under `(cred, key_id)` was written by a registering proof that signed that `cred` is
+  piece 3's rule (check 9), and the module's tests state it as the caller's duty.
+- **The host function, as measured** ([To confirm](#to-confirm) 1): it accepts both twins of a signature (so the
+  lower-half rule must be, and is, the contract's own); answers `false` for a wrong digest, `r` or `s` of 0 or the
+  order, a key with no point, **and for an X at or above the field prime** (it does not reduce it); and stops the
+  call for a signature that is not 64 bytes or a key that is not 33. **A digest of another length does not stop the
+  call:** a shorter one answers `false`, and of a longer one only the first 32 bytes are read. The SDK's wrapper
+  takes fixed-size arrays, so the contract can pass none of these.
+- **How it is tested and measured before piece 3 wires it:** hana-signer has no method that reaches the module, so
+  the sandbox tests reach it through a test-only crate, `contracts/webauthn-probe`, which compiles the same source
+  file (`#[path]`, not a copy) with hana-signer's toolchain, SDK and release profile. It is never deployed outside
+  a sandbox. Piece 3 can delete it once the funnel's own sandbox tests cover the same ground, or keep it for the
+  host-function test.
+- **The fuzzing harness is the differential form the [Tests](#tests) section names**, not cargo-fuzz (which would
+  add a toolchain and dependencies to an audited crate for the same inputs): a seeded generator in
+  `packages/core/test/passkey-diff.ts` writes inputs with the TypeScript verifier's verdict, a fixed corpus of 1,200
+  is committed (`vectors/passkey-diff-v1.json`, held current by a test) and the contract's tests give each input to
+  `webauthn.rs` built natively and compare; a sandbox test gives the same corpus to the wasm. Seeded properties in
+  the crate cover every prefix, extension and single-bit change of a proof, and the JSON scanner against a
+  generator that knows each document's verdict and against `serde_json`. A longer run is two commands
+  (`architecture.md`). *(2026-12-09, after the review of PR 287: `pnpm verify --full` now runs it, 40,000 inputs
+  under a fixed seed, about 70 seconds: its step `passkey-diff`.)*
+
+### Notes from the build of piece 3
+
+What building the contract's side of sign-in showed (2026-12-09, branch `feat/passkey-contract-p3`, D1001 to
+D1004). The code is `contracts/hana-signer/src/passkeys.rs` (the state around the verifier) and the changes to
+`sessions.rs`, `issuers.rs`, `registry.rs`, `exit.rs`, `lib.rs` and `migrate.rs`; `contract-interface.md` "Passkeys
+(v6)" is the reference.
+
+**Built:** a passkey proof as the `jwt` of `create_session` and `create_session_and_derive`; the passkey session
+payloads; the record and the RSA list; the address list with its shape rules and timelock; the registry and exit
+rules; the reserved provider name; who pays; layout v6 and `migrate`; the 7-day session cap (D999); events `1.5.0`;
+the views; the gas, storage and size figures.
+
+**The checklist ("What piece 3 must do that the module cannot"), point by point.** Each has unit tests in
+`contracts/hana-signer/src/tests/email/passkeys.rs` and, where a real node matters, in
+`contracts/integration-tests/tests/passkeys.rs`.
+
+| # | Point | How it is met |
+|---|---|---|
+| 1 | The time | `verify_passkey` passes `env::block_timestamp_ms()`; no argument of any method reaches it |
+| 2 | The pairs | `passkey_origins_at(now)`: `(rp_id, origin)` in that order, the list in force plus the additions whose time has come |
+| 3 | The reader | A closure over the `passkeys` map; no method takes a record or a key as an argument |
+| 4 | The record's write | `record_passkey`: only when `Verified.registering`, under `(Verified.cred, Verified.key_id)` with `Verified.key`, only if nothing is there. No code path overwrites or removes an entry |
+| 5 | The nonce | The verified proof becomes a token's four fields (`passkey`, `aud`, `sub`, the nonce), and `open_session` compares the nonce with the session's preimage exactly as for a token (`Token nonce doesn't commit to this session`). The two session methods are the only ones that accept a proof |
+| 6 | The app | `session_scope` (the registry: `("passkey", aud)` must be a client of the scope the preimage names) or `exit_scope` |
+| 7 | The session key's signature | Counter 1: `"hana-id-ckd-passkey-v1:" ‖ sha256(proof text) ‖ link byte ‖ pk1 ‖ ":" ‖ pk2`. Counter 0: `"hana-id-create-passkey-v1:" ‖ sha256(nonce preimage) ‖ sha256(proof text)`. Equal to the `payloads` of `passkey-proof-v1.json` byte for byte |
+| 8 | Uses that are not session-bound | There are none: every other method that takes a token refuses a passkey proof (`A passkey proof is not accepted here`). See "Not built" below |
+| 9 | Replay | The same call again: `Session key already in use`. The same proof for another session key: the nonce does not match. The same proof with a signature over another text: `Invalid session signature` |
+| 10 | The provider name | `set_issuer("passkey")` refused; the token check asserts the provider is not `passkey`; `set_self_issued` takes only `email`; `migrate` refuses a state that uses the name (an issuer, a self-issued issuer, a console audience, a shared client, and from an older layout an exit client) |
+| 11 | The address list | `origin_shape_problem` (the rules below, plus: `rp_id` a lowercase domain name of two labels or `localhost`, a port in its one written form and never the scheme's own); additions wait `governance_delay_ms`, removals are immediate; at most 4 pairs |
+| 12 | Abuse limits | Measured: the most a caller can make one call burn in the signer is 21.7 TGas (the largest RS256 registering proof), about a Google login. A direct caller pays for every record and RSA list entry it writes; a sponsored caller is behind the API's first-time limits |
+| 13 | The wiring | `env::panic_str(refusal.message())`, so the receipt's failure is the text and nothing else; `assert_not_paused`; refusals elsewhere; the module's `#[allow(dead_code)]` and the test `nothing_in_the_contract_reaches_the_module_yet` are gone (in its place: one funnel reaches the verifier, and the module holds no state) |
+
+**Decided while building** (each in `decisions.md`, for review in the PR):
+
+- **A passkey login can't carry a link** (`A passkey login can't carry a link`), and **the passkey exit client is
+  only `hana-home`** (D1001). Both are the narrowest reading; the first is forced by "Not built" below.
+- **Who pays, exactly** (D1002): the caller of a passkey proof is charged the bytes the record added, while the
+  path's wallet mark is missing the 73 bytes that mark will take, and *(after the security review of PR 292)* the
+  bytes of the session itself, at every session; sponsors pay nothing, and a token session is charged nothing, as
+  before.
+- **`pending_origins` are additions**, never a replacement list ([To confirm](#to-confirm) 26's open point): the
+  API's reading is right.
+- **The RSA list** is a count per `cred` and one entry per index (`get_rsa_passkeys(cred, from, limit)`, at most
+  100 a call), so no value grows without bound.
+- **`migrate` on a v6 state** skips the exit lists in its name check, because v6's own `set_exit_clients` lets
+  `("passkey", "hana-home")` in. A unit test found the first version refusing its own state.
+- **The API's lists** (D1003): `PASSKEY_VERIFIER_PANICS` is generated from `Refusal::message`, less the two
+  refusals about a proof's time (the choice [Before the switch goes on](#before-the-switch-goes-on) 2 left open:
+  those texts stay out), and a mismatch is now exactly a listed text. *(After the security review of PR 292: the
+  two refusals that depend on the contract's address list, "The client data names a web address that is not
+  allowed" and "The authenticator data names another passkey domain", stay out too, since the API's read of that
+  list is cached for up to 60 s and an owner's removal of an address must not block or stop anyone. 33 texts. Such
+  a refusal still makes the API read the list again. After the re-check of PR 292: that second look decides. The
+  pair still in force on two providers, read at or after the refusal's block, is a mismatch and counted; any doubt
+  is an uncounted `passkey_verifier_mismatch` event with a reason. D1003 has the rule.)*
+- **The address list is changed through a staff command**, `admin <env> passkey:origins` (after the security
+  review of PR 292): `set_passkey_origins` replaces the whole list, a pair left out stops at once and adding it
+  back waits the governance delay, so the command reads the list on chain and drops nothing that a `--remove` does
+  not name. The contract method stays one replacing call (D1001 records separate add and remove methods as the
+  alternative considered); after the re-check of PR 292 it also takes `expected`, the list its caller read, and
+  refuses if the list on chain is another one when it runs (D1001 item 14).
+
+**Not built, and why: questions for the Tech Lead.** The task for piece 3 said to stop and ask wherever this spec
+is silent or contradicts itself on something that affects security or the stored layout. It does here:
+
+1. **Links with a passkey party** (`link_identity`, `cancel_link`, `unlink_identity` taking a proof). The table
+   under [Contract changes](#contract-changes-contractshana-signer) says the three link methods accept a proof for
+   either party; checklist point 8 requires, for an ordinary proof that is not bound to a session, a nonce that
+   commits to the identity key; and [To confirm](#to-confirm) 22 says the exact bytes are still to be defined, with
+   a shared vector, "before piece 3". They are not defined. Building them would mean choosing byte layouts that
+   decide who can change a wallet's sign-ins. **Today every link method refuses a passkey proof**, so a passkey
+   wallet can have no backup and can't be added to an existing wallet. Recommended: define the bytes and vectors in
+   this spec first (a small docs change with the TypeScript vectors), then build them as a piece of their own.
+2. **The sign-up backup** (`signup_link`): the same gap (the bytes of "the passkey's identity key" in its nonce).
+3. **Removing a passkey** (`retire_root`, `cancel_retire_root`, `retired`, `retire_delay_ms`, "a removed root is
+   refused"): not built. It needs the link bytes above and adds state.
+4. **Whether that state must be in v6.** The table lists `retired` and `retire_delay_ms` under the same layout.
+   They are not in the v6 built here. A layout is fixed once deployed, so either v6 waits for them, or they come as
+   v7 in an upgrade of their own. Recommended: **do not deploy this v6 anywhere until the Tech Lead has decided**;
+   until then adding the fields to v6 costs nothing.
+5. **The two refusals about a proof's time** are kept out of the API's stop list (above). Confirm, or lengthen the
+   proof's margin instead.
+
+So with this piece alone a passkey wallet has **no recovery at all**: one passkey, no backup, no removal. That is
+acceptable only while `PASSKEYS` is off everywhere, which it is.
+
+**The six questions, with the security reviewer's view** (the review of PR 292, 2026-12-09; "open" means the
+Tech Lead decides):
+
+| # | Question | Builder | Reviewer | State |
+|---|---|---|---|---|
+| 1 | Links with a passkey party | A piece of its own; the bytes and shared vectors defined in the spec first | The same | Agreed |
+| 2 | The sign-up backup (`signup_link`) | The same gap, the same order | The same; **the backup must exist before `PASSKEYS` goes on for anyone but staff** | Agreed |
+| 3 | Removing a passkey (`retire_root`) | Not built; needs the link bytes | After links | Agreed |
+| 4 | Must `retired` and `retire_delay_ms` be in v6 before any deploy? | Yes: decide first; adding fields to an undeployed v6 costs nothing, afterwards it is a v7 | Not needed: a v7 `migrate` appends them, and adding fields nobody has designed risks freezing a wrong shape. v6 may go to sandbox-dev **on condition that no real user's passkey wallet exists before v7** | **Open: the Tech Lead decides** |
+| 5 | The two refusals about a proof's time stay out of the API's stop list | Yes | Yes; and the two about the contract's address list go out with them (done, D1003: 33 texts) | Agreed |
+| 6 | Does the cap on auto-approve consents (`maxConsentMs`) follow the session cap to 7 days? (D999's open point) | Asked, no view | No by default: keep auto-approve consents at 24 hours or less, and decide with the simpler-approvals work | **Open: the Tech Lead decides** |
+
+
 ### Allowed passkey domains and web addresses
 
 New owner-set configuration: a short list of pairs `(rp_id, origin)`, at most 4.
@@ -918,7 +1133,8 @@ New owner-set configuration: a short list of pairs `(rp_id, origin)`, at most 4.
 | staging (testnet) | `passport-staging.hanawallet.io` | `https://passport-staging.hanawallet.io` |
 | production | a domain of its own, its name not yet chosen (D964 item 7; decision 14, D966) | the production auth origin |
 
-- **Who changes it:** the owner (the council) only, `set_passkey_origins(pairs)`. No upgrade is needed, which is what
+- **Who changes it:** the owner (the council) only, `set_passkey_origins(pairs, expected)` (`expected`: the list
+  as the caller read it; a call that runs after the list changed is refused, D1001 item 14). No upgrade is needed, which is what
   lets production's domain stay undecided while the code is audited.
 - **An addition waits `governance_delay_ms`** (72 hours planned on mainnet), public, with an event, as an exit client
   does (D482). A new address for an existing domain widens who can ask existing passkeys to sign, which is close to
@@ -971,6 +1187,20 @@ the shape email already uses (`email:<scope_id>`). The contract forces that shap
 No new crate is needed in the wasm: borsh, JSON and base64 are already linked, and neither signature check adds code
 beyond a host call and the existing RSA function.
 
+*(2026-12-09: the first row is built, piece 2. It added no crate: the proof is read by hand (no borsh derive), the
+browser's statement by its own scanner (no JSON library), base64 and the big-number arithmetic of the "on the curve"
+check are the crates already linked. The other rows are piece 3; "New state (v5)" and "v4 → v5" there mean v6 and
+v5 → v6 (D998), and `sessions.rs` also takes the 7-day cap (D999).)*
+
+*(2026-12-09, piece 3: built from this table: `issuers.rs`, `sessions.rs` (all but "a removed root is refused"),
+`registry.rs`, `exit.rs`, `lib.rs`, the state (the two lists, the record map and the RSA list as a count and an
+indexed map), `set_passkey_origins` and the three views, the events `passkey_origins_set` and `passkey_recorded`,
+and `migrate` v5 → v6. **Not built:** the `links.rs` row, `retired`, `retire_delay_ms`, `retire_root`,
+`cancel_retire_root`, the removal's events and what `get_account` and `get_identity` show of a removal
+([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)). `verify_token` does not dispatch: a second
+function, `verify_session_proof`, is called only where a session is opened, and `verify_token` itself refuses a
+passkey proof, so no caller can accept one by accident.)*
+
 ## Gas, storage and size
 
 | Item | Figure | Status |
@@ -988,6 +1218,28 @@ beyond a host call and the existing RSA function.
 | The passkey record | ES256 ≈ 150 bytes ≈ 0.0015 NEAR; RS256 ≈ 450 bytes ≈ 0.0045 NEAR with its list entry; once per passkey, never deleted | estimate, at the measured 10^19 yocto per byte |
 | Contract size | 624 KB at v4 (`contract-interface.md`); +15–35 KB for the changes | the first measured, the second an estimate |
 | Contract size limit | 4 MiB (`max_contract_size`), both networks | measured |
+
+**Measured 2026-12-09 (piece 2, sandbox, near-sandbox 2.13.4, the verifier alone: a call that verifies less the same
+call doing nothing with the same arguments).** An ES256 ordinary proof (a later sign-in): **1.62 TGas** (1.71 with
+512 bytes of authenticator data), of which the host's `p256_verify` with its hash is 1.36. An ES256 registering
+proof (a sign-up): **4.77 TGas**, of which 3.20 is the check that the key is on the curve (big-number arithmetic in
+wasm; [To confirm](#to-confirm) 28). RS256, either form: **17.1 TGas** (the RSA check is 16.8). The most a caller
+can make one verification cost: **17.5 TGas**, the largest proof there is (RS256 registering, every field at its
+limit), accepted or refused at its last check; refused early (expired) it costs 0.40. Each has a budget about a
+quarter above it that a sandbox test holds (`contracts/integration-tests/tests/webauthn.rs`). So the table's "≈ 5–9
+TGas" for an ES256 login's receipt and "about a Google login" for RS256 look right; the whole call's figures, with
+the record's read or write and the sign-up backup, are piece 3's to measure. The wasm is unchanged in size by piece
+2 (nothing reaches the module, so the build leaves it out); what it adds once wired is piece 3's to measure.
+
+**Measured 2026-12-09 (piece 3, sandbox, near-sandbox 2.13.4, whole calls with the mock MPC; the signer's own
+receipts).** `create_session_and_derive`: ES256 **8.7 TGas** for a sign-up and **5.2** for a later sign-in; RS256
+**21.3** and **20.6**; a Google token on the same contract 20.4. The most a caller can make one call cost: **21.7
+TGas** (the largest RS256 registering proof; 19.4 refused at the signature). So the table's estimates hold, and the
+API's 150 TGas is ample. **Storage:** an ES256 record 143 bytes, an RS256 record 563 with its list entry and count
+(the table estimated 150 and 450). **Size:** 689,846 bytes as deployed, +63,247 over v5 (the table estimated +15 to
+35 KB: the verifier, which v5's build left out, is most of it), 16.4% of the limit. Each has a budget a sandbox test
+holds (`contracts/integration-tests/tests/passkeys.rs`; `contract-interface.md` "Gas, storage and size of the
+passkey calls"). The sign-up backup is not built, so its cost is not measured.
 
 **Who pays.** Gas: the relayer, as for every sign-in today. Someone calling the contract directly pays their own.
 Storage of the passkey record and of `opened`: the contract for a sponsored caller (the relayer); a direct caller
@@ -1242,7 +1494,14 @@ path keeps the removed passkey's `sub` for good; what changes is who may open it
     (`This sign-in was removed from its wallet`), for good. It can't be given a wallet of its own as an unlinked
     member is, because its own path **is** this wallet;
   - sessions it had already opened keep working until they end, 24 hours at most, as for an unlinked member today
-    [code: `links.rs` `unlink_identity`];
+    [code: `links.rs` `unlink_identity`]; *(2026-12-09, from the security review of PR 292, **to carry into this
+    design before it is built**: under layout v6 the contract's cap is 7 days (D999). A session opened through the
+    API still ends within 24 hours, but one opened by a direct call to the contract can last 7 days, so "24 hours
+    at most" becomes "up to 7 days for a direct caller". The removal design must say whether that is accepted, or
+    whether a removed root is also refused at `derive_key` for its open sessions (the session stores the path, not
+    who opened it, so that needs the session to record its opener or a per-root "sessions valid from" time), or
+    whether removal sets `set_sessions_valid_from_ms`-like state for the one wallet. The same holds for an
+    unlinked member's sessions today.)*
   - it no longer counts for "one per kind", so a new passkey can be added with `link_identity` (its usual wait);
   - the root's powers (removing a member, cancelling a waiting link) pass to the **oldest active member**, chosen by
     rule and not by any caller, so two members can't race for them.
@@ -1321,9 +1580,9 @@ the per-app figures are to be confirmed with each partner at onboarding. All mov
 | Brake | As built [code: `apps/api/src/passkey/limits.ts`] |
 |---|---|
 | First-time passkey identities | 30 an hour per IP address (across apps; the Tech Lead, 2026-12-07, was 10: an office or a mobile network shares one address); 100 an hour and 500 a day per app (to be confirmed at partner onboarding). Counted just before the relay; taken back only when the app's own quota then refuses the request. A `passkey_first_time_high` security event once an app passes 80% of its hour. "Seen" is a row in `passkey_seen` (migration 0039): a hash of the app and the key's fingerprint, nothing else |
-| Verifier mismatch | One `passkey_verifier_mismatch` security event per refused transaction. 3 from one IP address in a clock hour: that address's passkey sign-ins are refused for an hour. **For the app it only alerts** (the Tech Lead, 2026-12-07): from the 5th in a clock hour the event says `overThreshold`, and nothing is stopped |
-| The stop | A row in `passkey_relay_stops` stops an app's passkey relays while its `expires_at` is empty or ahead. **A person's stop** has no end and holds until deleted (`operations.md` "Passkey brakes"). **The automatic stop is built and off:** it is written only for refusals in `PASSKEY_VERIFIER_PANICS` (the contract's own passkey refusal texts), which is empty until piece 3 fills it. Filling that list is the whole switch-over: from then 5 listed refusals for one app in a clock hour write a stop that lifts by itself after an hour and never replaces a person's. The stop and the block are checked before anything is read from the chain |
-| What counts as a mismatch | **Provisional** until the contract's passkey refusals exist ([To confirm](#to-confirm) 26): a refusal in the signer's own receipt that is **none of the refusals the contract has today** (a list generated from its source and held current by a test). So the session's times, a session key in use, the registry and login-method refusals, every link state and a pause never count: a request built to make the contract refuse for a reason of its own cannot block an address (or, later, stop an app) |
+| Verifier mismatch | One `passkey_verifier_mismatch` security event per refused transaction. 3 from one IP address in a clock hour: that address's passkey sign-ins are refused for an hour. For the app: from the 5th in a clock hour the event says `overThreshold` and the stop below is written (until piece 3 it only alerted; the Tech Lead, 2026-12-07) |
+| The stop | A row in `passkey_relay_stops` stops an app's passkey relays while its `expires_at` is empty or ahead. **A person's stop** has no end and holds until deleted (`operations.md` "Passkey brakes"). **The automatic stop is on in the code since piece 3** (2026-12-09, D1003; like everything here, only where `PASSKEYS` is on): it is written only for refusals in `PASSKEY_VERIFIER_PANICS`, the contract's own passkey refusal texts, generated from the contract's source, less the two about a proof's time. 5 listed refusals for one app in a clock hour write a stop that lifts by itself after an hour and never replaces a person's. The stop and the block are checked before anything is read from the chain |
+| What counts as a mismatch | A refusal in the signer's own receipt whose text is **one of the passkey check's own** (`PASSKEY_VERIFIER_PANICS`; since piece 3, D1003. Until then it was "none of the refusals the contract has today"). So the session's times, a session key in use, the registry and login-method refusals, every link state, a pause and the proof's own time never count: a request built to make the contract refuse for a reason of its own cannot block an address or stop an app. A test holds that the contract reuses no text between the two lists |
 | Open relays | Every passkey relay, first-time or not, takes a slot before it is sent: 3 per IP address, 20 per app. The slot is given back when the relay ends; a mismatch keeps the address's for an hour, never the app's (20 mismatches must not amount to a stop). A slot is a **lease**: it ends by itself 180 s after it was taken (counted from the reserve, not the request's start). A passkey login's relay has an overall deadline of 150 s from the reserve (`notAfterMs`: the relayer starts no send, retry or failover after it and cuts every wait to fit; the caller has its answer 5 s after it at the latest, `504 timeout`), so the lease always outlasts the relay it covers. A request that never settles (cancelled by its caller, its Worker evicted) holds its slots for 180 s at most, never the hour; the settle runs on every path, in a chain `waitUntil` holds (about 30 s after a hang-up; beyond that the lease's end frees the slot). So requests sent side by side cannot outrun the counts above: one address causes at most 3 recorded mismatches an hour however it times them (a mismatch that goes unrecorded is the hang-up gap in `security.md` "Slots nobody settles"), and an app has at most 20 passkey relays open at once (`429`, "try again shortly") |
 | The margins | A proof must have 60 seconds left, and end 60 seconds before the hour's edge; a passkey session must end at least 60 seconds from now and at most 24 hours less 60 seconds; a waiting passkey address counts 60 seconds after its time. Each is refused by the API without a relay: the contract judges the same fields by the block's time a few seconds later |
 | What a success stores | The `passkey_seen` row, the usage event (as every login), and for a key export the `key_exported` row (an internal id, no `sub`). **No wallet directory row and no Support ID:** the directory keeps a `sub` in clear, and its passkey part is not built |
@@ -1332,15 +1591,16 @@ the per-app figures are to be confirmed with each partner at onboarding. All mov
 **What an outsider can still do** (all of it only with the switch on). Use an app's first-time limit up, so new
 passkey sign-ups to it are refused for the rest of the hour (the bot check is the answer, not built). Make the relayer
 pay for failed transactions that are no mismatch, such as a session key already in use, within the app's relay quota
-and the address's per-minute limit, as with a token today. Stop an app: not at all today (the brake only alerts); after piece 3 only by finding five proofs in an hour that the
+and the address's per-minute limit, as with a token today. Stop an app: only by finding five proofs in an hour that the
 API accepts and the contract's passkey check refuses with one of its listed texts, from at least two addresses: a real
 difference between the two verifiers, which is what the stop is for, and it lifts after an hour. Cause two record reads on the RPC providers per request with an ordinary
 proof whose claims and statements are right for the session and whose signature is not, held by the address's
 per-minute limit only.
 
 Not built yet: the bot check, the usage ledger's `first_time` mark (`passkey_seen.returned_at` is stored for it), the
-wallet directory's passkey part, the limits in the manifest, and a staff command to clear a stop (today a D1
-statement).
+wallet directory's passkey part, and the limits in the manifest. *(2026-12-09: the staff commands to see, write and
+clear a stop are built: `passkey:stop:list`, `passkey:stop:set`, `passkey:stop:clear`, `operations.md` "Passkey
+brakes".)*
 
 ### Before the switch goes on
 
@@ -1349,7 +1609,8 @@ statement).
 1. **The contract pieces (2 and 3)** deployed to that env, with the view shapes and panic texts fixed
    ([To confirm](#to-confirm) 26); `apps/api/src/passkey/chain.ts` follows them, and `PASSKEY_VERIFIER_PANICS` is
    filled with the passkey check's refusal texts, which turns the automatic one-hour stop on (the test that holds
-   the list empty is changed in the same branch).
+   the list empty is changed in the same branch). *(2026-12-09: piece 3's code is built with the views and texts
+   fixed and the list filled; **not deployed**, and links, the sign-up backup and removal are not built.)*
 2. **Two reliable NEAR RPC providers** as the API's first two endpoints (the manifest's `rpc`, then the first of
    `apiRpcFallbacks`). The Tech Lead kept the rule that two providers must agree on a passkey's record (2026-12-07),
    so a sign-in fails whenever either is down or throttled. sandbox-dev's second is the public testnet RPC, which is
@@ -1358,15 +1619,28 @@ statement).
    proof needs only 60 s left when the API takes it. Once the contract has refusals about a proof's time (for
    example "proof expired"), a slow relay could be refused on time alone. That refusal must never count as a
    mismatch against a network or an app: either such texts stay out of `PASSKEY_VERIFIER_PANICS`, or the proof's
-   margin becomes longer than the relay's deadline.
+   margin becomes longer than the relay's deadline. *(2026-12-09, piece 3, D1003: the texts stay out. "The passkey
+   proof has expired" and "The passkey proof expires too far ahead" are never a mismatch; a test holds both in the
+   generated list and out of the counted one. For the Tech Lead to confirm.)*
 3. **The CPU confirmation on a deployed free-plan Worker** ([To confirm](#to-confirm) 25): the startup check is
    built; a deployed run confirms the startup and the first request both fit.
+   *(Done 2026-12-09 in `apps/api/test/passkey-login.test.ts`, and a test holds the two lists apart.)*
    The piece-3 branch must also **test `login.ts` end to end with a non-empty `PASSKEY_VERIFIER_PANICS`** (a relay
    refused with a listed text, five times, through the handler: the stop row, its `expires_at`, the 503, the lift),
    which today's tests reach only through `recordPasskeyMismatch`; and the contract **must not reuse a refusal text
    it already has** for a passkey refusal (the API tells the two apart by text: a reused text would be in both
    lists, and the generated list of today's refusals wins, so it would never count).
 4. **A staff command** to see, write and clear a stop (today a D1 statement), before an env used by partners.
+   **Built 2026-12-09** (piece 5's second part): `passkey:stop:list`, `passkey:stop:set --app <app> [--yes]` and
+   `passkey:stop:clear --app <app> [--yes]` in the admin CLI (`operations.md` "Passkey brakes"). They do what the
+   three statements did, with the app looked up first, a dry run until `--yes`, and a clear that deletes only the
+   row it showed (also the stop of an app deleted since; against the local database they say nothing deployed is
+   affected). **Open, for the Tech Lead:** the commands write no row in `app_changes`, the ledger the partner's
+   console shows as the app's history, and so ask for no reason. The other staff writes to an app leave one
+   (`app:suspend`, the settings). A row there is something the partner reads, in words that would be new, and this
+   spec does not say whether a partner should see a staff stop in its history or only be told by hand (the
+   playbook's step 3). Recommended: yes, a row for a stop and one for a clear, with a `--reason` the row keeps,
+   before the switch goes on in an env partners use; the words go to the Tech Lead first.
 5. **The manifest's own switch and limits** (piece 7), the app's `login_methods` carrying `passkey`, and the
    per-app first-time figures confirmed with the partner at onboarding.
 6. **The pages** (piece 6), and for mainnet the bot check (decision 11).
@@ -1494,6 +1768,16 @@ not address inputs: they can change by upgrade without moving an address.
   check the addresses never changed. Then the same without a backup, to see the dead end and its wording. Written
   up as a playbook.
 
+*(2026-12-09, piece 2 built these of the list above: the shared vectors read by the contract's tests unchanged; the
+key-swap and id-swap cases that need no state (the signature's other key, a changed `cred` or `key_id`, an ordinary
+proof with no record, another key recorded under the same place); Wycheproof in the contract's unit tests and in
+the sandbox on the real host function; the differential test with its fixed corpus; the contract unit tests of
+every check with a failing case; the sandbox's host call and the gas of a verification with budgets. Each rule of
+the module was also taken out by hand, one at a time, to see a test fail: 123 changes, 112 fail a test, the other 11
+are rules held twice whose double removal fails (D1000 lists them). Left for piece
+3, because they need state or the funnel: a token claiming provider `passkey`, `set_issuer("passkey")`, the record's
+rules, replay of a whole call, the links, the gas of each call, storage, a full login, the upgrade rehearsal.)*
+
 ## Audit scope
 
 Passkeys are not in the first audit: they get a follow-up review of the change after it, before the address freeze
@@ -1522,14 +1806,56 @@ Each is a reviewable PR (or a few), in dependency order. Days are working days o
 |---|---|---|---|
 | 0 | This spec approved; DNS hand-over started (the decisions were answered on 2026-12-04, D966) | nothing | calendar, the Tech Lead |
 | 1 | **Toolchain:** near-sdk at least 5.29.1 and Rust with it; every contract test and gas figure re-run; a sandbox test that calls `p256_verify` with Wycheproof vectors; deployed to sandbox-dev by the governed upgrade and the end-to-end suite re-run. **Does not wait for piece 0 and comes before any audit freeze** | nothing | 3–4 |
-| 2 | Contract: `webauthn.rs`, the identity rule, the two challenge forms, the proof's byte form, vectors, the fuzzing harness | 1 | 6–8 |
-| 3 | Contract: the funnel, the session payloads, the record, registry, the exit rule, the RSA list, links, the sign-up backup, removing a passkey with its own wait, the address list and its governance, `migrate` v5, events, gas tests | 2 | 10–13 |
+| 2 | Contract: `webauthn.rs`, the identity rule, the two challenge forms, the proof's byte form, vectors, the fuzzing harness. **Built 2026-12-09** (branch `feat/passkey-contract-p2`; with the sandbox test of `p256_verify` that piece 1 left) | 1 | 6–8 |
+| 3 | Contract: the funnel, the session payloads, the record, registry, the exit rule, the RSA list, links, the sign-up backup, removing a passkey with its own wait, the address list and its governance, `migrate` v5 (**v6** since 2026-12-09, D998), events, gas tests. **Added 2026-12-09 (D999): the longest session becomes 7 days** (`MAX_SESSION_MS` and its refusal text in `sessions.rs`), with what D999 lists as following it. **Built in part 2026-12-09** (branch `feat/passkey-contract-p3`): everything but links, the sign-up backup and removing a passkey, which wait for the Tech Lead ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)); D999's API followers are the next piece's | 2 | 10–13 |
 | 4 | `packages/core`: builders, verifier, shared vectors, the TypeScript side of the fuzzing | 0 (beside 2 and 3) | 4–5 |
 | 5 | API: verification, routes, the migration, limits, the alarm, the ledger mark | 3, 4 | 5–7 |
 | 6 | Web: sign-in window, vault, SDK, Home, notices | 4 (beside 5) | 10–13 |
 | 7 | Console, admin, watchdog, manifest, scripts, the email issuer's new purpose | 3 (beside 5 and 6) | 4–5 |
 | 8 | End-to-end tests, the device round, in-app browsers and the recovery drill by hand, two internal security reviews with fixes, reference docs | 5, 6, 7 | 12–15 |
 | 9 | Testnet: the governed upgrade, the staging domain live, partners trying it, fixes | 8, DNS, testnet on company accounts (D404; decision 10) | 10–15 elapsed |
+
+**What piece 3 takes over from piece 2** (2026-12-09). The verifier is `webauthn::verify(text, now_ms, origins,
+record)`: piece 3 calls it from the funnel with the block time, the pairs in force and a reader of the `passkeys`
+map, panics with `Refusal::message` on a refusal, and uses the result's `aud`, `sub` and `nonce_text()` as a
+verified token's fields with the provider `passkey`. Piece 3 owns: "not paused"; that a text starting `passkey:` is
+never read as a token and a token never as a proof; the record's write, **only from a result whose `registering` is
+true**, under `(cred, key_id)` with the result's key; the storage reader; what `get_passkey` and
+`get_passkey_config` answer ([To confirm](#to-confirm) 26); removing the unit test that holds the module unreachable
+(`nothing_in_the_contract_reaches_the_module_yet`) and the `#[allow(dead_code)]` on the module; measuring the wasm's
+size and each call's gas; and the 7-day session cap (D999) under layout v6 (D998).
+
+**What piece 3 must do that the module cannot** *(2026-12-09, from the security review of PR 287 at `b2e5f70f`; a
+checklist piece 3 must satisfy, each line with a test. The module verifies one proof's bytes against what it is
+handed; everything below is outside what it can see.)*
+
+1. **The time.** Pass the block time in milliseconds as `now_ms`. Never a value a caller supplied.
+2. **The pairs.** Pass `origins` as `(rp_id, origin)`, in that order.
+3. **The reader.** Only the contract's own storage is the record reader.
+4. **The record's write.** Write a record only from a result whose `Verified.registering` is `true`, under
+   `(cred, key_id)` taken from `Verified`, insert-if-absent, never overwritten and never deleted.
+5. **The nonce.** Check the nonce against the purpose's preimage in every method that accepts a proof. The challenge
+   holds no signer account, scope or session key: all binding to the deployment, the app and the session comes from
+   the nonce plus `aud`.
+6. **The app.** Check `aud` in the registry, and that its scope is the preimage's scope.
+7. **The session key's signature.** The session key signs `sha256(proof text)`.
+8. **Uses that are not session-bound.** Every use of an ordinary proof that is not bound to a session needs a nonce
+   that commits to the identity key.
+9. **Replay.** A proof verifies again for up to an hour. Single-use session keys and account epochs are what stop a
+   replay; the module does not.
+10. **The provider name.** Reserve `passkey`: refuse `set_issuer("passkey")` and any token claiming it; `migrate`
+    refuses if such an issuer exists.
+11. **The address list.** Its shape rules (https, the host is the `rp_id` or under it, no path) and the timelock on
+    additions.
+12. **Abuse limits.** Anyone can force about 17.5 TGas with a self-made RS256 proof. Any key holder can write
+    unlimited `(cred, key_id)` records and RSA list entries under any `cred`.
+13. **The wiring.** Panic with exactly `Refusal::message`; add "not paused"; refuse proofs where they are not
+    accepted; then drop `#[allow(dead_code)]` and the test `nothing_in_the_contract_reaches_the_module_yet`.
+
+Two things the module's result must not be read as saying (the field `Verified.cred` says so itself): for an
+ordinary proof `cred` is chosen by whoever wrote the proof and is authenticated by nothing, so it must never drive a
+decision (the identity is `key_id` / `sub` only); for a registering proof `cred` is signed, but never checked
+against the authenticator's real credential id.
 
 **Piece 5 is built in parts** (D972, 2026-12-07). The first part came before pieces 2 and 3, so it reads the
 contract's two passkey views in shapes the build assumed ([To confirm](#to-confirm) 26) and stays behind a switch
@@ -1539,6 +1865,34 @@ piece 3 or 7: `POST /v1/sessions`, `/v1/link*`, removing a passkey, Home's gate 
 `login_methods` (a rebuild of `apps`) and in `GET /v1/app`, the sign-up backup's `linkJwt`
 ([To confirm](#to-confirm) 22), the usage ledger's `first_time` mark, the gas table, the limits in the manifest and
 the staff command that clears a stop.
+
+**The second part** (2026-12-09, branch `feat/passkey-p5-next`, built while piece 3 was being built) is what was
+left of piece 5 that needs nothing from piece 3 and that this spec fully says:
+
+- **The text limit in bytes** ([To confirm](#to-confirm) 27): `packages/core/src/passkey/proof.ts`.
+- **The staff commands for a stop** ([Before the switch goes on](#before-the-switch-goes-on) line 4):
+  `passkey:stop:list`, `passkey:stop:set` and `passkey:stop:clear` in the admin CLI (`scripts/lib/admin-passkey.ts`;
+  `operations.md` "Passkey brakes").
+
+**What is still left of piece 5, and what each waits for:**
+
+| Left | Waits for |
+|---|---|
+| `PASSKEY_VERIFIER_PANICS` filled from the contract's `Refusal::message`, which turns the automatic one-hour stop on; `login.ts` tested end to end with the list not empty; which of the texts about a proof's time stay out of it (the 150 s relay deadline) | Piece 3 (the funnel panics with the texts) |
+| `apps/api/src/passkey/chain.ts` reading the real `get_passkey_config` and `get_passkey`; whether a waiting change of the address list is an addition or a replacement | Piece 3 ([To confirm](#to-confirm) 26) |
+| `POST /v1/sessions` with a passkey proof | Piece 3 (`create_session` accepting a proof and the bare session's payload). It could be built behind the switch on the assumed views as `/v1/login` was; with piece 3 days away it is better built against the real ones |
+| `/v1/link*` with a passkey as either party; a route for removing a passkey and for cancelling a removal | Piece 3 (the link methods, `retire_root`), and the exact bytes of [To confirm](#to-confirm) 22 |
+| The sign-up backup's `linkJwt` | Piece 3 (`signup_link`) and [To confirm](#to-confirm) 22 |
+| Home's identity gate and Home's login | Piece 3 (the exit rule for `passkey`, "Nothing to open here") |
+| The gas table | Piece 3 (it measures each call) |
+| The longer session's follow-ups in the API (D999: the bound on a session's end, the share's tombstone, `session_ttl_ms`) | Piece 3 (the 7-day cap), and D999's question about auto-approve consents |
+| The usage ledger's `first_time` mark | Piece 3 for "or has a backup" (a link to a passkey wallet does not exist before it). Also not fully said here: where the API learns that a backup exists, and how statements show the marked events (piece 7). `passkey_seen.returned_at` already records the second day |
+| The wallet directory's passkey part; `passkey` among the identity token's account kinds | Piece 3 (accounts with a passkey), and a design for a directory row that does not keep a passkey's `sub` in clear (D972 choice 18) |
+| `passkey` in `login_methods` (a rebuild of `apps` that keeps `passkey_seen` and `passkey_relay_stops`, D972) and in `GET /v1/app` | Pieces 6 and 7: nothing can set it before the console's and the admin CLI's switch exists (7), and an app that lists a method the sign-in window cannot show is undefined before the pages (6). It needs nothing from piece 3 |
+| The limits and the switch in the manifest | Piece 7 |
+| A ledger row for a staff stop, if the Tech Lead wants one ([Before the switch goes on](#before-the-switch-goes-on) line 4) | The Tech Lead's answer and wording |
+| The generator of the contract's refusal list ([To confirm](#to-confirm) 29) | Nothing: fixed on its own branch, `fix/signer-panics-scan`, which is in `next` (D972's dated line of 2026-12-09). What is left of 29 is piece 3's half, the positive list |
+| The bot check; late relay outcomes recorded; the CPU run on a deployed Worker ([To confirm](#to-confirm) 25) | Before mainnet (the first two); a deployed env with the switch on (the third) |
 
 The longest chain is 1 → 2 → 3 → 6 → 8 → 9: **51 to 68 working days, about 10 to 14 weeks.** The first draft said 7
 to 10; the review said 10 to 14 was more realistic, and it is right, for two reasons. The fixes and additions in
@@ -1717,9 +2071,9 @@ Each is checked before or during the piece named; none changes the design's shap
 
 | # | What | When |
 |---|---|---|
-| 1 | `p256_verify` behaves in a sandbox as documented: 64-byte `r‖s`, a 32-byte prehash it doesn't hash, a 33-byte compressed key, false for a bad point, an abort on a wrong length; what it does with an X at or above the field prime (the contract refuses it first either way) | Piece 1 |
-| 2 | Whether the unit-test VM of the chosen near-sdk implements `p256_verify`, and what the SDK and Rust upgrade changes in the wasm's size and every measured gas figure | Piece 1 |
-| 3 | Gas of each passkey call, the worst case included; storage per record; wasm size | Piece 3, sandbox |
+| 1 | `p256_verify` behaves in a sandbox as documented: 64-byte `r‖s`, a 32-byte prehash it doesn't hash, a 33-byte compressed key, false for a bad point, an abort on a wrong length; what it does with an X at or above the field prime (the contract refuses it first either way). **Answered 2026-12-09 (piece 2; near-sandbox 2.13.4; `contracts/integration-tests/tests/webauthn.rs`, which prints each case):** as documented for the signature, the key and the prehash; `false` for a key with no point and **`false` for an X equal to or above the field prime** (not reduced, no abort); both twins of a signature accepted; an abort ("invalid signature length", "invalid public key length") for a signature that is not 64 bytes or a key that is not 33, an uncompressed 65-byte key included. **One thing is not as written: a digest of another length is no abort.** A shorter one, the empty one included, answers `false`; of a longer one the host reads the first 32 bytes (a valid digest followed by one more byte verified). The contract always passes exactly 32 bytes through the SDK's fixed-size argument, so nothing depends on it; it is recorded because the documentation says otherwise. Piece 1 had not built this test | Piece 1; done in piece 2 |
+| 2 | Whether the unit-test VM of the chosen near-sdk implements `p256_verify`, and what the SDK and Rust upgrade changes in the wasm's size and every measured gas figure. **Answered:** the second half by the toolchain step (`contract-interface.md` "Gas and size after the toolchain step"); the first on 2026-12-09: near-sdk 5.30.2's unit-test VM implements `p256_verify` and charges its gas (about 1.4 TGas a check, the same as the sandbox), so the contract's unit tests verify real signatures, Wycheproof included. A unit test that verifies thousands of proofs has to start a new mocked chain now and then, because the mock stops at 300 TGas | Piece 1; done |
+| 3 | Gas of each passkey call, the worst case included; storage per record; wasm size. *(2026-12-09: the verification alone is measured, with budgets held by a sandbox test: [Gas, storage and size](#gas-storage-and-size). The calls, the storage and the size are still piece 3's.)* *(2026-12-09, piece 3: **answered**, measured in the sandbox with budgets: [Gas, storage and size](#gas-storage-and-size). The sign-up backup's cost waits for it to be built.)* | Piece 3, sandbox |
 | 4 | The browser's statement as real browsers and password-manager extensions write it (field order, `crossOrigin` present), and whether all of them use the standard's one fixed form | Pieces 2 and 8, real devices |
 | 5 | Whether Safari allows a second passkey prompt without a new click (only to know whether **Continue** could ever be dropped; the design doesn't depend on it) | Piece 8 |
 | 6 | Cross-origin frame support per browser (it only matters as a thing to keep switched off) | Piece 6 |
@@ -1738,11 +2092,15 @@ Each is checked before or during the piece named; none changes the design's shap
 | 19 | The later use of the `reserved` field (the instant sign-in study), designed and reviewed before the zero check is ever relaxed | Its own design |
 | 20 | When testnet moves to company accounts: the rounds by hand on the staging domain, the recovery drill and piece 9 need the staging domain, which decision 10 ties to that move. The build and all other testing run on sandbox-dev's current address; passkeys made there stop working after the move | Before the rounds by hand (piece 8) |
 | 21 | Whether `add_updater_key`, `delete_updater_key` and `new` should accept only ed25519 keys. Since the toolchain step (near-sdk 5.30.2, D966 item 1) near-sdk's `PublicKey` also parses `ml-dsa-65:` keys (1,952 bytes); these three owner-only methods are the only way one reaches the contract. A stored one would also stop a rollback to a pre-step build, which can't read it (the rollback fails and changes nothing). Not changed in the toolchain step, which changes no source | Piece 1, with the passkey contract change |
-| 22 | The exact bytes of two things this spec names only in words: "the passkey's identity key" in the sign-up backup's nonce, and the action string of a removal's `link_change` nonce with the way it names a passkey party. Each defined byte for byte, with a shared vector, and the purposes of an ordinary proof checked against [Why two forms](#why-two-forms) (session-bound, or a nonce that commits to the identity key) | Before piece 3 |
+| 22 | The exact bytes of two things this spec names only in words: "the passkey's identity key" in the sign-up backup's nonce, and the action string of a removal's `link_change` nonce with the way it names a passkey party. Each defined byte for byte, with a shared vector, and the purposes of an ordinary proof checked against [Why two forms](#why-two-forms) (session-bound, or a nonce that commits to the identity key) *(2026-12-09, piece 3: **still open, and it now blocks**: piece 3 built no link with a passkey party, no sign-up backup and no removal because these bytes are not defined; every link method refuses a passkey proof. [Notes from the build of piece 3](#notes-from-the-build-of-piece-3).)* | Before the links piece |
 | 23 | Whether every browser answers `getPublicKey()` with SPKI for the keys it makes (Firefox; Windows Hello's RSA keys). The core module has no COSE path; if one is needed it is added then, with vectors | Piece 8, the device round |
 | 24 | Whether any real authenticator returns an ES256 signature the page's strict DER conversion refuses. Each refusal is recorded; the rule is widened only for a form seen on a device | Piece 8, the device round |
 | 25 | **Whether an ES256 check fits the Workers free plan's 10 ms of CPU a request.** Measured 2026-12-07 inside workerd (the API's own test runtime, on a laptop; its clock has 1 ms steps; fresh isolates): the **first** ES256 check an isolate makes took 10 to 25 ms (noble builds its tables then), the second 0 to 6 ms, and after that about 0.5 to 1 ms a check and about 0.7 to 1.4 ms for a whole proof. RS256: at most 1 ms first, about 0.1 ms after. Warm, both fit with a wide margin; the first ES256 check does not fit 10 ms on its own. **Decided by the Tech Lead, 2026-12-07, and built: one known-answer check at Worker startup** (`apps/api/src/passkey/warm.ts`), which has its own 1 second budget and is no request's. It runs only where `PASSKEYS` is on (read from the runtime's module-level `env`), so an env with the switch off pays nothing; a failure never stops the Worker (logged once, the first real check then builds the tables). **Re-measured the same day with the real startup check** (4 fresh isolates, the machine under heavy load): the startup check 14 to 28 ms (it makes two checks: the right answer and a wrong one), then a request's first ES256 check 0 to 2 ms in three runs and 15 ms in one (the times are wall clock on a loaded laptop, an upper bound on CPU); without it the first check took 11 and 21 ms. **Still to confirm: a run on a deployed free-plan Worker** (Cloudflare's machines differ from the laptop, and local workerd enforces no limit): the startup inside its budget, and the first request inside 10 ms. A paid plan is not needed either way; it would be the Tech Lead's decision if it ever were. The measurement is `apps/api/test/passkey-cpu.test.ts` (run on request only; `VITE_PASSKEY_CPU=startup` runs the Worker's own startup check first) | Before the `PASSKEYS` switch goes on in sandbox-dev (piece 9 at the latest) |
-| 26 | **The contract's side of what the API's first part assumed** (D972): the JSON of `get_passkey_config` (`{origins: [[rp_id, origin]], pending_origins: [{rp_id, origin, effective_at_ms}]}`) and of `get_passkey({cred, key_id})` (hex in; `{alg, key}` with the key in hex, or `null`), and the panic texts of the proof checks, which become `PASSKEY_VERIFIER_PANICS`: the positive list that alone can stop an app automatically (the Tech Lead, 2026-12-07; empty until then, so the brake only alerts). Piece 3 fixes them; `apps/api/src/passkey/chain.ts` and `isPasskeyVerifierMismatch` follow (the generated list of today's refusals, `signer-panics.ts`, must not simply take the new passkey refusals in: they are what is to be counted). **Open point:** the API reads `pending_origins` as additions to the list in force. If piece 3 makes a waiting change a **replacement** list instead, the API's reading is wrong in the unsafe direction (it would keep accepting an address the contract has dropped, each such proof a paid refusal); piece 3 states which, and `passkeyOrigins` follows | Piece 3 |
+| 26 | **The contract's side of what the API's first part assumed** (D972): the JSON of `get_passkey_config` (`{origins: [[rp_id, origin]], pending_origins: [{rp_id, origin, effective_at_ms}]}`) and of `get_passkey({cred, key_id})` (hex in; `{alg, key}` with the key in hex, or `null`), and the panic texts of the proof checks, which become `PASSKEY_VERIFIER_PANICS`: the positive list that alone can stop an app automatically (the Tech Lead, 2026-12-07; empty until then, so the brake only alerts). Piece 3 fixes them; `apps/api/src/passkey/chain.ts` and `isPasskeyVerifierMismatch` follow (the generated list of today's refusals, `signer-panics.ts`, must not simply take the new passkey refusals in: they are what is to be counted). **Open point:** the API reads `pending_origins` as additions to the list in force. If piece 3 makes a waiting change a **replacement** list instead, the API's reading is wrong in the unsafe direction (it would keep accepting an address the contract has dropped, each such proof a paid refusal); piece 3 states which, and `passkeyOrigins` follows. *(2026-12-09: the refusal texts of the proof checks now exist, `Refusal::message` in `webauthn.rs`, equal to the TypeScript messages; they become panic texts, and `PASSKEY_VERIFIER_PANICS`, when piece 3 wires the module. The views are still piece 3's.)* *(2026-12-09, piece 3: **answered.** The views answer in exactly the shapes the API assumed; `pending_origins` are additions, so `passkeyOrigins` is right as it is. The contract panics with exactly `Refusal::message`; `PASSKEY_VERIFIER_PANICS` is generated from it (`apps/api/scripts/passkey-verifier-panics.ts`), less the two refusals about time, and `isPasskeyVerifierMismatch` is now "a listed text" (D1003).)* | Piece 3 |
+| 27 | **The text limit is counted differently on the two sides** (found in piece 2): the contract counts 4,096 bytes, as this spec says; `packages/core/src/passkey/proof.ts` counts 4,096 UTF-16 units. Every proof text that can be accepted is ASCII, where the two are the same, and a text that is not ASCII is refused by both, so no accepted proof differs; only the refusal's name can. Recommended: make the TypeScript side count bytes, in the next change to that module, so the differential test needs one exception fewer *(2026-12-09: recommended by both the builder and the security reviewer of PR 287; proceeding unless the Tech Lead objects (told 2026-12-09): the TypeScript side counts UTF-8 bytes, in piece 5's next part.)* **Done 2026-12-09 (piece 5's second part, branch `feat/passkey-p5-next`):** `passkeyProofBytes` refuses a text of more than 4,096 UTF-8 bytes as `text_too_long`, before every other check, as `proof_bytes` in `webauthn.rs` does. A text over the limit in UTF-16 units is over it in bytes and is refused without being encoded, so at most 4,096 units are ever encoded. The shared vectors are unchanged (they hold no text that is not ASCII, and the contract's tests pin their count). The corpus was written again under the same seed (the generator did not change): 4 verdicts moved from `text_base64` to `text_too_long`, and nothing else. The contract's differential test needed no change to pass; its arm for the old difference is now dead and is piece 3's to delete *(deleted 2026-12-09, branch `feat/passkey-contract-p3`: the differential test lists three differences)* | Done, piece 5's second part |
+| 28 | **Keep the contract's "on the curve" check of a registering ES256 key, at 3.2 TGas a sign-up?** (measured in piece 2: big-number arithmetic in wasm, about twice the rest of an ES256 verification). It is required by the identity rule and the shared vectors as they stand (`key_not_on_curve`), and it is what makes the refusal exact. Without it nothing unsafe is accepted: the host function answers `false` for an X with no point, so such a proof is refused as an invalid signature and no record is written. Recommended: keep it (a sign-up happens once per passkey per device, and the exact rule is what the vectors and the audit read); revisit only if sign-up gas matters *(2026-12-09: recommended by both the builder and the security reviewer of PR 287; proceeding unless the Tech Lead objects (told 2026-12-09): the on-curve check is kept.)* | Before piece 3 freezes the gas table |
+| 29 | **The API's generated list of the contract's refusals misses some** (found in piece 2; not changed there): `apps/api/scripts/signer-panics.ts` stops reading each source file at its first `#[cfg(test)]`, which in `lib.rs` is the line that declares the test module near the top, so the refusals written in `lib.rs` after it (`Invalid aud`, `Only the owner can do this`, `Too many sponsors` and the rest) are not in `SIGNER_PANICS_BEFORE_PASSKEYS`. The effect today is on the alarm only: such a refusal of a passkey login would be counted as a verifier mismatch. Recommended: cut only at a `#[cfg(test)]` that opens an inline `mod … {`, regenerate the list, and add a test that a text from `lib.rs`'s body is in it *(2026-12-09: recommended by both the builder and the security reviewer of PR 287; proceeding unless the Tech Lead objects (told 2026-12-09): the generator is fixed now, in a branch of its own (`fix/signer-panics-scan`), AND piece 3 writes the positive list `PASSKEY_VERIFIER_PANICS` from `Refusal::message`; both before the `PASSKEYS` switch goes on.)* *(2026-12-09: **both done.** The generator fix is merged (PR 288); piece 3 wrote the positive list.)* | Piece 5's next part, before the switch goes on |
+| 30 | **`cargo-fuzz` or not** (piece 2 chose not): the fuzzing built is the differential corpus and seeded properties, which run in the ordinary test suites. A coverage-guided fuzzer would find deeper inputs than a seeded generator; it needs a nightly toolchain and its own crate. Recommended: add it as a separate, non-shipping crate (like `webauthn-probe`) before the audit freeze if time allows, and wire the longer differential run into `pnpm verify --full` either way *(2026-12-09: recommended by both the builder and the security reviewer of PR 287; proceeding unless the Tech Lead objects (told 2026-12-09): cargo-fuzz as a separate, non-shipping crate before the audit freeze; the longer differential run is wired into `pnpm verify --full` now, in piece 2's branch: its step `passkey-diff` writes 40,000 inputs under a fixed seed with the TypeScript verifier's verdicts and gives them to the contract's verifier built natively, about 70 seconds (30 to write, 40 to compare, on a busy machine).)* | Before the audit freeze |
 
 ## Docs to update when built
 

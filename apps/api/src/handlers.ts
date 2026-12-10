@@ -1,5 +1,5 @@
 // Request handlers: app endpoints (publishable key + origin), owner actions (OIDC proof in args), health.
-import { earlyAddressesOn, instantSigninOn } from './fingerprints/settings.ts';
+import { earlyAddressesOn, earlyCloseOff, instantSigninOn, lateMatchOff } from './fingerprints/settings.ts';
 import { type DeliveredLabel, deliveredLabels } from './labels/deliver.ts';
 import { type OtherApps, readOtherApps } from './other-apps.ts';
 import { type Settled, earlyRead, settle, useEarly } from './settle.ts';
@@ -154,6 +154,21 @@ export function lap(ctx: Ctx, name: string): void {
   const now = Date.now();
   if (ctx.phases) ctx.phases[name] = now - (ctx.lapAt ?? ctx.started);
   ctx.lapAt = now;
+}
+
+/**
+ * Records `p`'s own round trip as phase `name`, from this call to its settling (either way), without moving the laps:
+ * a part of a lap, or a read that runs beside others. Such phases are not added up with the laps: they say which part
+ * of a lap was slow. A name timed twice in one request is summed. Durations only, as every phase. Returns `p` itself;
+ * the timing never rejects and never holds the request.
+ */
+export function timed<T>(ctx: Ctx, name: string, p: Promise<T>): Promise<T> {
+  const from = Date.now();
+  const stop = (): void => {
+    if (ctx.phases) ctx.phases[name] = (ctx.phases[name] ?? 0) + (Date.now() - from);
+  };
+  p.then(stop, stop);
+  return p;
 }
 
 /**
@@ -367,12 +382,16 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
   // D982: on the vault's read the settings statement also reads instant sign-in's two switches (no statement more).
   let earlyAddresses: true | undefined;
   let instantSignin: true | undefined;
+  let earlyClose: false | undefined;
+  let lateMatch: false | undefined;
   const settingsRead = timed(
     'settings',
     Promise.all([
       getSettingsRow(env.DB, app.id, { earlyAddresses: vaultRead }).then((row) => {
         earlyAddresses = earlyAddressesOn(row);
         instantSignin = instantSigninOn(row);
+        earlyClose = earlyCloseOff(row);
+        lateMatch = lateMatchOff(row);
         return row ? effectiveSettings(row, app.id, Date.now()) : null;
       }),
       appLoginMethods(env.DB, app.id),
@@ -507,6 +526,11 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
       // D988 point 1: the env's switch alone, so the sign-in window checks and shows early addresses for every app;
       // `earlyAddresses` above says whether the partner's page gets them too.
       ...(instantSignin ? { instantSignin } : {}),
+      // D990: the env's early-close switch, only on the vault's read and only when staff turned it off (absent: on).
+      ...(earlyClose === false ? { earlyClose } : {}),
+      // D995: the env's switch for sign-in step 4 (the email match in the background), only on the vault's read and
+      // only when staff turned it off (absent: on).
+      ...(lateMatch === false ? { lateMatch } : {}),
     });
   } catch {
     return reject(ctx, 502, 'near_unavailable', 'Could not read the app registry');
@@ -742,7 +766,7 @@ export async function firstLogin(env: Env, app: App, ctx: { requestId: string; e
   else await write;
 }
 
-type ScopeRejection = { status: number; code: string; error: string };
+export type ScopeRejection = { status: number; code: string; error: string };
 
 /** A 503 the client may retry after `retryAfterS` (also sent as Retry-After). */
 export type ChainGateRejection = ScopeRejection & { retryAfterS: number };

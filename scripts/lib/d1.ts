@@ -10,11 +10,16 @@
 //   operator's own wrangler credentials (`wrangler auth token --json`, read over a pipe, never printed). Not
 //   `wrangler d1 execute --remote --file`: in wrangler 4.151.1 that is D1's import (the file uploaded to Cloudflare's
 //   import bucket, the database unavailable to queries while it runs), and it answers with counts, never the rows.
+//
+// Remote, both act on the manifest's `cloudflare.accountId` when it names one (wrangler's CLOUDFLARE_ACCOUNT_ID, the
+// REST path's account), so a login that sees several accounts still reaches the env's own (2026-12-09); a shell
+// CLOUDFLARE_ACCOUNT_ID naming another account is refused. Without it: CLOUDFLARE_ACCOUNT_ID or the login's only one.
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { type Manifest, repoRoot } from '@hana-id/env';
+import { mainAccountEnv } from './cloudflare-account.ts';
 import { FILE_MODE, ensureSecretDir } from './secrets.ts';
 
 export const apiDir = join(repoRoot, 'apps', 'api');
@@ -74,10 +79,18 @@ function runPnpm(dir: string, argv: string[], env: Readonly<Record<string, strin
 export const redactQuoted = (text: string): string => text.replace(/'[^'\n]*'|"[^"\n]*"|`[^`\n]*`/gu, "'…'");
 
 /** Executes the statement(s) on the API's D1; returns the rows of every statement's result, concatenated. */
-export function d1Execute<Row = Record<string, unknown>>(m: Manifest, statement: string, opts: D1Options): Row[] {
-  requireWranglerConfig(apiDir, `pnpm --filter @hana-id/api gen ${m.name}`);
+export function d1Execute<Row = Record<string, unknown>>(
+  m: Manifest,
+  statement: string,
+  opts: D1Options,
+  io: { run?: (dir: string, argv: string[], env: Readonly<Record<string, string>> | undefined) => string; env?: Readonly<Record<string, string | undefined>>; requireConfig?: () => void } = {},
+): Row[] {
+  (io.requireConfig ?? (() => requireWranglerConfig(apiDir, `pnpm --filter @hana-id/api gen ${m.name}`)))();
+  // Remote: on the manifest's account when it names one (checked against the shell first).
+  const account = opts.remote ? mainAccountEnv(m, io.env ?? process.env) : {};
+  const run = io.run ?? ((dir: string, argv: string[], env: Readonly<Record<string, string>> | undefined) => runPnpm(dir, argv, env, false));
   // argv array, no shell: the SQL is passed as one argument (the API's D1 holds no personal data).
-  return parseD1Json<Row>(runPnpm(apiDir, d1Argv(m, statement, opts), undefined, false));
+  return parseD1Json<Row>(run(apiDir, d1Argv(m, statement, opts), Object.keys(account).length ? account : undefined));
 }
 
 /** Where the issuer's local statements are written for `--file`: `<repo>/.secrets/tmp` (0700). */
@@ -251,9 +264,11 @@ async function privateD1Execute<Row>(m: Manifest, name: string, localArgv: (file
     deps.requireLocalConfig(m.name);
     return withPrivateSqlFile(statement, (file) => parseD1Json<Row>(deps.wrangler(localArgv(file)), true), deps.sqlDir);
   }
+  // The manifest's account when it names one (a shell naming another is refused before any call); else as before.
+  const named = mainAccountEnv(m, deps.env).CLOUDFLARE_ACCOUNT_ID;
   const base = cloudflareApiBase(deps.env);
   const headers = cloudflareAuthHeaders(deps);
-  const account = await accountId(deps, base, headers);
+  const account = named ?? (await accountId(deps, base, headers));
   const db = (await cfCall(deps, `${base}/accounts/${account}/d1/database/${encodeURIComponent(name)}`, { method: 'GET', headers }, `D1 lookup of ${name}`)) as {
     uuid?: unknown;
     name?: unknown;

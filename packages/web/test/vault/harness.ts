@@ -37,7 +37,7 @@ import {
 import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import type { VaultConfig } from '../../src/vault/config.ts';
-import type { LauncherView } from '../../src/vault/launcher.ts';
+import type { LauncherCard, LauncherView } from '../../src/vault/launcher.ts';
 import { type RecordStore, openRecordStore } from '../../src/vault/record.ts';
 import { type Channel, type Locks, type Timers, type WindowMessageEvent, type WindowRef, localLocks } from '../../src/vault/runtime.ts';
 import { type NavigationMarks, Vault, type VaultOptions } from '../../src/vault/vault.ts';
@@ -280,6 +280,14 @@ export function corsView(res: Response): Response {
 export class FakeBackend {
   readonly sessions = new Map<string, ChainSession>();
   readonly shares = new Map<string, FakeShare>();
+  /** D996: the API's record of explicit revokes, for shares whose row is pruned: share id hex → session public key. */
+  readonly revokedRecords = new Map<string, Uint8Array>();
+  /** The cron's pruning of a share's row (D996): a revoked share leaves its record, any other leaves nothing. */
+  pruneShare(share: FakeShare): void {
+    const id = toHex(share.shareId);
+    if (!this.shares.delete(id)) return;
+    if (share.revoked) this.revokedRecords.set(id, Uint8Array.from(share.sessionPk));
+  }
   readonly txs = new Map<string, unknown>();
   /** NEAR block hashes (base58) the fake RPC knows (`block`); any other is UNKNOWN_BLOCK. */
   readonly nearBlocks = new Set<string>();
@@ -299,7 +307,19 @@ export class FakeBackend {
   jwksHold: Promise<void> | null = null;
   readonly jwksFetches: number[] = [];
   readonly rpcCalls: { method: string; params: Record<string, unknown>; endpoint: string }[] = [];
+  /**
+   * Called for every RPC call before it is answered: a promise returned holds the answer (a rejection fails it).
+   * `endpoint`: the origin asked (ENV.rpc or RPC_FALLBACK), for a test that holds one provider's read.
+   */
+  rpcGate: ((body: { method: string; params: Record<string, unknown> }, endpoint: string) => Promise<unknown> | undefined) | null = null;
   readonly overrides = new Map<string, Handler>();
+  /**
+   * The fake relay's long-poll: a GET on an empty slot waits up to two rounds of this many ms (real time) before its 204,
+   * and wakes at once on any write. Short by default to keep tests fast; a test that compares request counts sets it
+   * long, so a read never ends empty before the window's answer lands (under load the answer can come after 30 ms,
+   * which adds one empty GET and makes the count depend on the machine).
+   */
+  relayPollMs = 15;
   /** The on-chain registry the RPC answers views from: `get_scope` by id, `scope_for_client` by `<provider>|<aud>`. */
   readonly scopes = new Map<string, { id: string; allow_shared: boolean }>([[SCOPE, { id: SCOPE, allow_shared: true }]]);
   readonly clientScopes = new Map<string, string>();
@@ -384,6 +404,10 @@ export class FakeBackend {
   /** D980: may answer later (a Promise), so a test can hold google-match and see what runs beside it. */
   googleMatch: ((body: Record<string, unknown>) => Record<string, unknown> | Response | Promise<Record<string, unknown> | Response>) | null = null;
   readonly matchCalls: Record<string, unknown>[] = [];
+  /** D994 (cut 9): every OPTIONS the vault sent the issuer (the warm-up), with how many google-match calls came before. */
+  readonly issuerWarms: { path: string; headers: Record<string, string>; hasBody: boolean; credentials: RequestCredentials | undefined; at: number }[] = [];
+  /** The warm-up fails as a network error. */
+  issuerWarmDown = false;
   /**
    * The email issuer's google-record (token_first, D270): the test's answer (default `{accepted: true}`), a Response, or
    * a promise that never settles (a hung issuer). Each request is recorded.
@@ -555,6 +579,9 @@ export class FakeBackend {
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
     if (url.origin === ENV.rpc || url.origin === RPC_FALLBACK) {
       if (this.rpcDown.has(url.origin)) throw new TypeError('Failed to fetch');
+      // A test's hold or failure of one view call (the answer waits for the returned promise; a rejection is a network failure).
+      const gate = this.rpcGate?.(body as { method: string; params: Record<string, unknown> }, url.origin);
+      if (gate) await gate;
       if (this.rpcHang.has(url.origin)) {
         const signal = init?.signal;
         return new Promise<Response>((_, reject) => signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
@@ -565,6 +592,12 @@ export class FakeBackend {
       this.jwksFetches.push(this.calls.length);
       if (this.jwksHold) await this.jwksHold;
       return json(this.jwksStatus, { keys: this.googleJwks });
+    }
+    // D994 (cut 9): the vault's warm-up, google-match's own preflight sent by hand: no body, answered before any handler.
+    if (url.origin === 'https://issuer.test' && init?.method === 'OPTIONS') {
+      this.issuerWarms.push({ path: url.pathname, headers, hasBody: init.body !== undefined && init.body !== null, credentials: init.credentials, at: this.matchCalls.length });
+      if (this.issuerWarmDown) throw new TypeError('Failed to fetch');
+      return new Response(null, { status: 204 });
     }
     if (url.origin === 'https://issuer.test' && url.pathname === '/v1/email/google-match') {
       const b = body as Record<string, unknown>;
@@ -668,7 +701,7 @@ export class FakeBackend {
       if (!key || base64UrlEncode(new Uint8Array(await crypto.subtle.digest('SHA-256', base64UrlDecode(key)))) !== relayId) return apiError(403, 'relay_forbidden');
       for (let i = 0; i < 2 && !this.relay.has(relayId); i++) {
         await new Promise<void>((resolve) => {
-          const t = setTimeout(done, 15);
+          const t = setTimeout(done, this.relayPollMs);
           function done() {
             clearTimeout(t);
             waiters.delete(done);
@@ -854,9 +887,14 @@ export class FakeBackend {
     const wake = 'wake' in b;
     if (wake && (action !== 'unlock' || b.wake !== true)) return apiError(400, 'bad_request');
     const share = this.shares.get(toHex(Uint8Array.from(b.shareId)));
-    if (!share || share.appId !== APP_ID) return apiError(404, 'unknown_share');
     const payload =
       action === 'unlock' ? (wake ? vaultPayload.wake() : vaultPayload.unlock()) : action === 'touch' ? vaultPayload.touch() : action === 'revoke' ? vaultPayload.revoke() : vaultPayload.revokeAll();
+    if (!share || share.appId !== APP_ID) {
+      // D996, as the API's `goneShare`: a pruned share that was revoked is still called revoked, to its own key only.
+      const recorded = this.revokedRecords.get(toHex(Uint8Array.from(b.shareId)));
+      const signed = recorded && (await verifyEd25519(recorded, Uint8Array.from(b.signature), vaultMessage({ signer: ENV.signer, appId: APP_ID, shareId: Uint8Array.from(b.shareId), counter: b.counter, payload })));
+      return signed ? apiError(410, 'share_revoked') : apiError(404, 'unknown_share');
+    }
     const msg = vaultMessage({ signer: ENV.signer, appId: APP_ID, shareId: share.shareId, counter: b.counter, payload });
     if (!(await verifyEd25519(share.sessionPk, Uint8Array.from(b.signature), msg))) return apiError(401, 'invalid_signature');
     if (share.revoked) return apiError(410, 'share_revoked');
@@ -991,17 +1029,28 @@ export class FakeWindow implements WindowRef {
 
 export class FakeLauncherView implements LauncherView {
   label: string | null = null;
+  /** D990: the card drawn with the label, if any (the frame's own drawing: never sent to the page). */
+  card: LauncherCard | null = null;
   private onClick: (() => void) | null = null;
   readonly history: string[] = [];
+  readonly cards: LauncherCard[] = [];
 
-  show(label: string, onClick: (() => void) | null): void {
+  show(label: string, onClick: (() => void) | null, card?: LauncherCard): void {
     this.label = label;
     this.onClick = onClick;
+    this.card = card ?? null;
     this.history.push(label);
+    if (card) this.cards.push(card);
+  }
+
+  /** Whether what is shown has a click action. */
+  get clickable(): boolean {
+    return this.onClick !== null;
   }
 
   hide(): void {
     this.label = null;
+    this.card = null;
     this.onClick = null;
   }
 
@@ -1051,6 +1100,40 @@ export class Browser {
   }
 
   openStore = (): Promise<RecordStore> => (this.storeFails ? Promise.reject(new Error('blocked')) : openRecordStore(this.idb));
+}
+
+/**
+ * One tab's side of the browser's locks: what the tab holds, or waits for, is let go when the tab closes, as a real
+ * document's Web Locks are when it goes away (the lock's own callback may go on in the closed tab: nothing waits on it).
+ */
+function tabLocks(shared: Locks, gone: Promise<void>, isGone: () => boolean): Locks {
+  const settled = (run: Promise<unknown>): Promise<void> =>
+    Promise.race([
+      run.then(
+        () => undefined,
+        () => undefined,
+      ),
+      gone,
+    ]);
+  return {
+    request: <T>(name: string, callback: () => Promise<T>): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        void shared.request(name, () => {
+          if (isGone()) return Promise.resolve();
+          const run = callback();
+          run.then(resolve, reject);
+          return settled(run);
+        });
+      }),
+    requestIfAvailable: <T>(name: string, callback: (held: boolean) => Promise<T>): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        void shared.requestIfAvailable(name, (held) => {
+          const run = callback(held);
+          run.then(resolve, reject);
+          return held ? settled(run) : Promise.resolve();
+        });
+      }),
+  };
 }
 
 // ---- one vault (a tab's iframe) ----
@@ -1128,6 +1211,9 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
   const visibilityListeners: (() => void)[] = [];
   const restoreListeners: (() => void)[] = [];
   const pageHideListeners: ((e: { persisted: boolean }) => void)[] = [];
+  let tabGone = false;
+  let goneNow: () => void = () => undefined;
+  const gone = new Promise<void>((resolve) => (goneNow = resolve));
   const config = o.config ?? makeConfig();
   // The page a tab loads inlines what the API serves at that moment.
   browser.backend.autoApprovePolicy = config.settings.autoApprovePolicy;
@@ -1156,7 +1242,7 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
       onPageHide: (l: (e: { persisted: boolean }) => void) => pageHideListeners.push(l),
     },
     openStore: browser.openStore,
-    locks: browser.locks,
+    locks: tabLocks(browser.locks, gone, () => tabGone),
     channel: (name) => browser.bus.channel(name),
     launcherView: launcher,
     fetch: browser.backend.fetch,
@@ -1166,6 +1252,13 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
     jwks: async (kid) => (o.googleJwk && o.googleJwk.kid === kid ? o.googleJwk : null),
     ...(o.loginFlow ? { loginFlow: o.loginFlow } : {}),
     ...o.options,
+    // D995: the grace a Google sign-in gives the two providers' standing answer stays on the test's clock (TestTimers
+    // runs a 300 ms timer on the next real tick, which would race the fake chain's answers and make "went ahead" or
+    // "waited" depend on the machine). A sign-in here decides on the providers' answers alone; a test of the grace
+    // itself advances the clock by this much (or sets its own `standingGraceMs`).
+    // The hold for a background match still unanswered at the key likewise (ADDRESS_HOLD_MS is under TestTimers'
+    // warp, so it would end on the next tick): a test ends it by advancing the clock, or by letting the match answer.
+    popupWatch: { standingGraceMs: TEST_STANDING_GRACE_MS, addressHoldMs: TEST_ADDRESS_HOLD_MS, checkAheadAfterMs: TEST_CHECK_AHEAD_AFTER_MS, ...o.options?.popupWatch },
   });
   const { port1, port2 } = new MessageChannel();
   const events: { event: string; data: unknown }[] = [];
@@ -1242,6 +1335,8 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
     },
     close: () => {
       closed = true;
+      tabGone = true;
+      goneNow();
       port1.close();
       port2.close();
       for (const w of waiters.splice(0)) w();
@@ -1251,6 +1346,21 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
 }
 
 // ---- the login popup and callback, as the auth pages would run them ----
+
+/** D995: the standing grace every test tab runs with (`openTab`), on the test's clock: over TestTimers' 5 s warp. */
+export const TEST_STANDING_GRACE_MS = 60_000;
+/**
+ * D995: the hold for a late address, on the test's clock (see readyTab); production's value is ADDRESS_HOLD_MS. Longer
+ * than TestTimers' warp and shorter than the background match's own 30 s bound, so a test of the bound meets it first.
+ */
+export const TEST_ADDRESS_HOLD_MS = 12_000;
+
+/**
+ * D994 cut B: when a test tab computes the pairing check's left-hand side during the chain step (`openTab`), on the
+ * test's clock: over TestTimers' 5 s warp, so it happens only when a test moves the clock there (production's value is
+ * CHECK_AHEAD_AFTER_MS, 2 s; on the next real tick it would block the thread some 10 ms just as the fake key arrives).
+ */
+export const TEST_CHECK_AHEAD_AFTER_MS = 60_000;
 
 export interface LoginRun {
   popup: FakeWindow;

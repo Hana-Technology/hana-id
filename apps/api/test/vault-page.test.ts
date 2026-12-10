@@ -3,9 +3,9 @@ import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index.ts';
 import { MAX_APP_ORIGINS } from '../src/vault/origins.ts';
-import { jsonForHtml } from '../src/vault/page.ts';
+import { VAULT_SCRIPT_TAG, jsonForHtml, renderVaultHtml } from '../src/vault/page.ts';
 import { ORIGIN, call, chain, forgeKeyEnvironment, newKey, seedApp, uid } from './helpers.ts';
-import { HOUR, VAULT, autoApprovePolicy, setSettings } from './vault-helpers.ts';
+import { HOUR, VAULT, autoApprovePolicy, setSettings, until, watchedD1 } from './vault-helpers.ts';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -63,6 +63,25 @@ describe('GET {vaultOrigin}/vault', () => {
     expect(html).toContain('<script type="module" src="/vault.js"></script>');
     expect(near.rpcMethods).toEqual([]);
     expect(near.viewCalls).toEqual([]);
+  });
+
+  it('names its script by exactly one tag, the one the vault origin’s Worker replaces: no app’s name or origin can add a second (D994’s vault change)', () => {
+    expect(VAULT_SCRIPT_TAG).toBe('<script type="module" src="/vault.js"></script>');
+    const hostile = `x${VAULT_SCRIPT_TAG}</script>${VAULT_SCRIPT_TAG}`;
+    const html = renderVaultHtml({
+      v: 1,
+      appId: 'app_1',
+      appName: hostile,
+      scopeId: 'scope_1',
+      origins: [hostile],
+      settings: { persistence: 'session', sessionTtlMs: 1, idleTtlMs: 1, rawSign: 'off', autoApprovePolicy: null },
+      publishableKey: 'pk_test_1111111111111111',
+      serverTimeMs: 1,
+    });
+    expect(html.split(VAULT_SCRIPT_TAG)).toHaveLength(2);
+    expect(html.match(/<script/gu)).toHaveLength(2);
+    // The name is still there, as JSON the page can't run.
+    expect(JSON.parse(/<script type="application\/json" id="hana-config">(.*)<\/script>/u.exec(html)![1]!).appName).toBe(hostile);
   });
 
   it('adds rpcFallback to connect-src when the env sets it (the vault reads from it when rpc fails)', async () => {
@@ -339,5 +358,66 @@ describe('delayed settings on the vault page', () => {
     const app = await seedApp();
     await setSettings(app.id, { persistence: 'none', session_ttl_ms: HOUR, idle_ttl_ms: 15 * 60_000 });
     expect(inlinedConfig(await (await vaultPage(app.key)).text())!.settings).toMatchObject({ persistence: 'none', sessionTtlMs: HOUR, idleTtlMs: 15 * 60_000 });
+  });
+});
+
+// ---- the page's reads (2026-12-09, D78's dated line: cut 12 of the sign-in speed work) ----
+
+// Never retried: each test is a rule about what a refused page load may read, or an order of judgement.
+describe('the vault page reads the app’s origins and settings side by side, once the app’s row is known and not suspended', { retry: 0 }, () => {
+  const APP = 'FROM app_keys k JOIN apps a';
+  const ORIGINS = 'FROM app_origins WHERE app_id';
+  const SETTINGS = 'SELECT a.persistence';
+  const count = (sql: readonly string[], part: string) => sql.filter((q) => q.includes(part)).length;
+  const reads = (sql: readonly string[]) => [count(sql, APP), count(sql, ORIGINS), count(sql, SETTINGS)];
+  const d1Down = () => {
+    throw new Error('D1_ERROR: Network connection lost.');
+  };
+
+  it('the settings are asked for while the origins are still out, and the page is the same', async () => {
+    const app = await seedApp({ origins: [ORIGIN, 'https://b.example.com'] });
+    const plain = await vaultPage(app.key);
+    let settingsFirst = false;
+    const { db, sql } = watchedD1(async (q, sent) => {
+      // Held until the settings statement has been sent (or 3 s): one after the other, it never would be.
+      if (q.includes(ORIGINS)) settingsFirst = await until(() => count(sent, SETTINGS) > 0);
+    });
+    const res = await vaultPage(app.key, { env: { DB: db } });
+    expect([res.status, settingsFirst]).toEqual([200, true]);
+    expect(reads(sql)).toEqual([1, 1, 1]);
+    // The app's row is read alone, first.
+    expect(sql[0]).toContain(APP);
+    const strip = (c: Record<string, unknown> | null) => ({ ...c, serverTimeMs: 0 });
+    expect(strip(inlinedConfig(await res.text()))).toEqual(strip(inlinedConfig(await plain.text())));
+    expect(csp(res)).toBe(csp(plain));
+  });
+
+  it('an unknown key reads the app’s row and nothing else; a suspended app its row and origins, never its settings: both 403 as before', async () => {
+    const unknown = watchedD1();
+    expect((await vaultPage(newKey(), { env: { DB: unknown.db } })).status).toBe(403);
+    expect(reads(unknown.sql)).toEqual([1, 0, 0]);
+    const app = await seedApp({ status: 'suspended' });
+    const suspended = watchedD1();
+    const res = await vaultPage(app.key, { env: { DB: suspended.db } });
+    expect(res.status).toBe(403);
+    expect(inlinedConfig(await res.text())).toBeNull();
+    expect(reads(suspended.sql)).toEqual([1, 1, 0]);
+  });
+
+  it('503 without a config script when any one of the reads fails, the others answering or not', async () => {
+    const app = await seedApp();
+    for (const part of [APP, ORIGINS, SETTINGS]) {
+      const { db } = watchedD1((q) => {
+        if (q.includes(part)) d1Down();
+      });
+      const res = await vaultPage(app.key, { env: { DB: db } });
+      expect([part, res.status]).toEqual([part, 503]);
+      expect(inlinedConfig(await res.text())).toBeNull();
+    }
+    // Both fail at once: still one 503, nothing unhandled.
+    const both = watchedD1((q) => {
+      if (q.includes(ORIGINS) || q.includes(SETTINGS)) d1Down();
+    });
+    expect((await vaultPage(app.key, { env: { DB: both.db } })).status).toBe(503);
   });
 });

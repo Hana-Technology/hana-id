@@ -2,8 +2,12 @@
 // hidden iframe that holds the keys. The HTML is rendered per request so it can inline the app's D1 config (no chain
 // RPC, so a reload unlocks with one API call) and set `frame-ancestors` to the app's origins (frame-only ones included:
 // they are ancestors by definition; the vault itself refuses one at the top, D934). Its script is a static
-// asset from @hana-id/web, loaded with `'self'`; until that bundle is built the script path simply 404s.
-import { type App, PUBLISHABLE_KEY_RE, appSuspended, getAppByKey } from '../apps.ts';
+// asset from @hana-id/web, loaded with `'self'`. This Worker does not hold the build's files, so it names the script
+// by its fixed address (VAULT_SCRIPT_TAG); the vault origin's Worker, which does, replaces that tag with the build's
+// content-hashed module and its integrity value before the page leaves (src/pages/host.ts `vaultPage`, D994's vault
+// change, 2026-12-09), or refuses the page when it can't.
+import { type App, PUBLISHABLE_KEY_RE, appRowByKey, appSuspended, appWithOrigins } from '../apps.ts';
+import { settle } from '../settle.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
 import { MAX_APP_ORIGINS, servedFrameOnly, servedOrigins } from './origins.ts';
@@ -11,8 +15,17 @@ import { mainnetDemoOn } from '../mainnet-demo-setting.ts';
 import { type AppSettings, effectiveSettings, getSettingsRow } from './settings.ts';
 
 export const VAULT_PAGE_PATH = '/vault';
-/** The vault bundle @hana-id/web serves from the static-assets binding. */
+/**
+ * The vault script's fixed address. Since D994's vault change the file there is the build's pointer to its
+ * content-hashed module (@hana-id/env/build-id `vaultPointer`: comments only, it runs nothing); no served page loads it.
+ */
 export const VAULT_SCRIPT_PATH = '/vault.js';
+/**
+ * The script tag as this Worker renders it. The vault origin's Worker replaces exactly this text, once, with the
+ * tag of the build's module (src/pages/host.ts): the two Workers are deployed apart, so the text is a contract
+ * between them and must not change without both (a page without it is refused there, 503).
+ */
+export const VAULT_SCRIPT_TAG = `<script type="module" src="${VAULT_SCRIPT_PATH}"></script>`;
 export const GOOGLE_CERTS_ORIGIN = 'https://www.googleapis.com';
 
 /** Every Hana page's base policy. */
@@ -93,7 +106,7 @@ export function renderVaultHtml(config: VaultConfig): string {
     '<meta charset="utf-8">',
     '<title>Journear Passport</title>',
     `<script type="application/json" id="hana-config">${jsonForHtml(config)}</script>`,
-    `<script type="module" src="${VAULT_SCRIPT_PATH}"></script>`,
+    VAULT_SCRIPT_TAG,
     '</head>',
     '<body></body>',
     '</html>',
@@ -145,19 +158,35 @@ export async function handleVaultPage(request: Request, env: Env, requestId: str
   const sponsorOrigins = sponsorRpcOrigins(env.EVM_SPONSOR).filter((o) => o !== apiOrigin && o !== rpcOrigin && o !== fallbackOrigin && o !== issuerOrigin);
   const extraOrigins = `${issuerOrigin && issuerOrigin !== apiOrigin ? ` ${issuerOrigin}` : ''}${sponsorOrigins.map((o) => ` ${o}`).join('')}`;
 
-  let app: App | null;
+  // The app is read from D1 on every page load, never from the vault endpoints' cache (a suspended app gets no page).
+  // Its reads (2026-12-09, D78's dated line): the app's row first; then, for an app that isn't suspended, its
+  // origins, its settings row and (dev envs) its mainnet-demo switch side by side: each takes only the row's id, so
+  // none waits for another. Before, they ran one after another (the row and origins as `getAppByKey`, then the
+  // settings, then the switch). They are judged in that same order, so every answer is as before; an unknown key
+  // reads the row alone and a suspended app the row and its origins, exactly as before. The one read the old code
+  // skipped: the switch (dev envs, test apps) for an app with no settings row, answered 403 as before.
+  let app: App;
   let settings: AppSettings;
   let mainnetDemo = false;
   try {
-    app = await getAppByKey(env.DB, key);
-    if (!app) return errorPage(403, requestId, undefined, 'unknown_app', head);
-    if (appSuspended(app)) return errorPage(403, requestId, app.id, 'app_suspended', head);
-    const row = await getSettingsRow(env.DB, app.id);
+    const now = Date.now();
+    const appRow = await appRowByKey(env.DB, key, now);
+    if (!appRow) return errorPage(403, requestId, undefined, 'unknown_app', head);
+    if (appSuspended(appRow)) {
+      // As before: the origins are still read (a failure there is the 503 below), then the refusal.
+      await appWithOrigins(env.DB, appRow, now);
+      return errorPage(403, requestId, appRow.id, 'app_suspended', head);
+    }
+    // The mainnet demo (D428): the vault tells the SDK early; only when on (a vault bundle older than the field
+    // would refuse an unknown key, and only demo apps in dev envs ever get it). Off on any read failure (never rejects).
+    const [origins, settingsRow, demo] = await Promise.all([settle(appWithOrigins(env.DB, appRow, now)), settle(getSettingsRow(env.DB, appRow.id)), mainnetDemoOn(env, appRow)]);
+    if (!origins.ok) throw origins.error;
+    app = origins.value;
+    if (!settingsRow.ok) throw settingsRow.error;
+    const row = settingsRow.value;
     if (!row) return errorPage(403, requestId, app.id, 'unknown_app', head);
     settings = await effectiveSettings(row, app.id, Date.now());
-    // The mainnet demo (D428): the vault tells the SDK early; only when on (a vault bundle older than the field
-    // would refuse an unknown key, and only demo apps in dev envs ever get it). Off on any read failure.
-    mainnetDemo = await mainnetDemoOn(env, app);
+    mainnetDemo = demo;
   } catch {
     return errorPage(503, requestId, undefined, 'config_unavailable', head);
   }

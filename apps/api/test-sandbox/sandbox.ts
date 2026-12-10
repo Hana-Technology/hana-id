@@ -92,7 +92,16 @@ export async function startSandbox(bin: string): Promise<Sandbox> {
 async function startOnce(bin: string): Promise<Sandbox> {
   const home = mkdtempSync(join(tmpdir(), 'hana-meta-sandbox-'));
   const init = spawn(bin, ['--home', home, 'init'], { stdio: 'ignore' });
-  await new Promise<void>((res, rej) => init.on('exit', (code) => (code === 0 ? res() : rej(new Error(`near-sandbox init exited ${code}`)))));
+  try {
+    await new Promise<void>((res, rej) => {
+      init.on('error', rej);
+      init.on('exit', (code) => (code === 0 ? res() : rej(new Error(`near-sandbox init exited ${code}`))));
+    });
+  } catch (e) {
+    // No node to stop: the home is removed here (it was left in the temp folder before).
+    rmSync(home, { recursive: true, force: true });
+    throw e;
+  }
   const rpcPort = await freePort();
   const netPort = await freePort();
   const node: ChildProcess = spawn(bin, ['--home', home, 'run', '--rpc-addr', `127.0.0.1:${rpcPort}`, '--network-addr', `127.0.0.1:${netPort}`], { stdio: 'ignore' });
@@ -241,9 +250,19 @@ export async function relayTx(sb: Sandbox, relayer: Signer, receiverId: string, 
   const pk = relayer.keyPair.getPublicKey();
   const [nonce, block] = await Promise.all([accessKeyNonce(sb.rpc, relayer.accountId, pk.toString()), finalBlock(sb.rpc)]);
   const tx = encodeRelayTransaction({ signerId: relayer.accountId, publicKey: pk.data, nonce: nonce + 1n, receiverId, blockHash: block.hash, action });
-  const bytes = encodeSignedTransaction(tx, relayer.keyPair.sign(new Uint8Array(sha256(tx))).signature);
+  const hash = sha256(tx);
+  const bytes = encodeSignedTransaction(tx, relayer.keyPair.sign(new Uint8Array(hash)).signature);
   const out = await sb.rpc.sendTx(bytes, 'EXECUTED');
-  return out as FinalOutcome & { hash: string };
+  return { ...(out as FinalOutcome), hash: baseEncode(hash) };
+}
+
+/**
+ * A relayed transaction once every receipt has run, its gas refunds included, in final blocks (`FINAL`: settlement's
+ * own read). `EXECUTED` answers once the user's receipts have run, with whichever refunds have run by then: a delegate
+ * has two (its own receipt's and its call's), and a busy machine's slower answer saw both (2026-12-09).
+ */
+export async function settled(sb: Sandbox, relayer: Signer, sent: { hash: string }): Promise<FinalOutcome> {
+  return sb.rpc.txStatus(sent.hash, relayer.accountId, 'FINAL');
 }
 
 // ---- a tiny test contract, assembled by hand (no toolchain needed) ----

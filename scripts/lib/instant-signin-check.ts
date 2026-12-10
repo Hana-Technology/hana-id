@@ -19,7 +19,8 @@
 //      and the `wallet_lookups` row. Never sent with the switch on: there it would reach the token check.
 //
 // NEAR, on BOTH of the manifest's providers (`rpc` and `rpcFallback`; one missing is a failure), read-only views:
-//   4. `get_governance().state_version` is 5 (the fingerprint upgrade), the same on both.
+//   4. `get_governance().state_version` is 5 (the fingerprint upgrade) or later (6 is the passkey upgrade, which
+//      keeps the map), the same on both.
 //   5. `get_wallet_fingerprints` for a canary path no wallet can have (its scope can't exist) answers the current
 //      generation and no entry, the same on both.
 //   6. The relayer account's access keys (`view_access_key_list`): every session-pool key (a function-call key for the
@@ -28,7 +29,8 @@
 //
 // With `--d1` (the operator's wrangler login, logged in to the env's Cloudflare account; read-only):
 //   7. The env's switch as `instant-signin:status` reads it (`env_settings`) agrees with GET /v1/app.
-//   8. `wrangler d1 migrations list` for the API's D1: 0040, 0041 and 0042 are applied.
+//   8. `wrangler d1 migrations list` for the API's D1: 0040 to 0045 are applied (0043: the early close's switch,
+//      D990; 0044: the record of revoked shares, D996; 0045: sign-in step 4's switch, D995).
 // Without `--d1` those two are not read (this check has no D1 access of its own), and it says so.
 //
 // It prints only public values: URLs, account ids, statuses, error codes and counts. Never the key list's keys, a
@@ -38,6 +40,7 @@ import { FINGERPRINT_GENERATION } from '@hana-id/core/wallet-fingerprint';
 import { type Manifest, loadEnv } from '@hana-id/env';
 import { type RelayerKeyEntry, STATUS_SQL, sessionKeysMissingWrite } from './admin-instant-signin.ts';
 import { CliError, parseCli } from './cli.ts';
+import { mainAccountEnv } from './cloudflare-account.ts';
 import { apiDir, d1Execute } from './d1.ts';
 import { migrationsListArgv, pendingMigrations } from './deploy-check.ts';
 import { endpointLabel } from './reviewed-near-check.ts';
@@ -46,12 +49,16 @@ export const CHECK_TIMEOUT_MS = 10_000;
 /** The most read of an answer (the vault's GET /v1/app and a key list are well under it). */
 export const BODY_LIMIT = 262_144;
 
-/** The contract's state version with the fingerprint map (contracts/hana-signer governance.rs STATE_VERSION). */
+/** The contract's first state version with the fingerprint map; every later one keeps it (6: passkeys, D998). */
 export const V5_STATE_VERSION = 5;
 /** A path no wallet can have: the contract's path form, a scope id the registry never issues (`#` and `-` included). */
 export const CANARY_PATH = 'journear-check-canary#google#instant-signin-check#0';
-/** The migrations that must be applied (apps/api/migrations). */
-export const REQUIRED_MIGRATIONS = ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql'] as const;
+/**
+ * The migrations that must be applied (apps/api/migrations). 0044 (D996) is here because the saved copy's promise
+ * depends on it: without the record of revoked shares, a browser that comes back after its share's row is pruned is
+ * never told its device was signed out. 0045 (D995) is sign-in step 4's staff switch.
+ */
+export const REQUIRED_MIGRATIONS = ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql', '0042_instant_signin_spike_age.sql', '0043_early_close_switch.sql', '0044_revoked_shares.sql', '0045_late_match_switch.sql'] as const;
 /** What the smoke pages register their test apps with (apps/smoke/README.md): the default parent origin. */
 export const SMOKE_ORIGIN = 'http://localhost:5173';
 
@@ -224,6 +231,10 @@ export async function checkInstantSignin(
 
   // 1. GET /v1/app, the vault's read.
   let seenOn: boolean | null = null;
+  /** D990: what GET /v1/app said of the early close (null: not read). */
+  let seenEarlyClose: boolean | null = null;
+  /** D995: what GET /v1/app said of sign-in step 4, the email match in the background (null: not read). */
+  let seenLateMatch: boolean | null = null;
   if (!m.vaultOrigin || !m.authOrigin) {
     fail(`envs/${m.name}.json has no vaultOrigin or authOrigin: no vault to check instant sign-in for`);
   } else {
@@ -242,6 +253,20 @@ export async function checkInstantSignin(
         out.lines.push(`  api  GET /v1/app (the vault's read): instantSignin ${seenOn ? 'true' : 'left out (off)'}, earlyAddresses ${early === true ? 'true (this app opted in)' : 'left out'}`);
         if (o.expect === 'off' && (instant !== undefined || early !== undefined)) fail('GET /v1/app: the env’s switch is expected off (--expect off), but the vault’s read carries early fields');
         if (o.expect === 'on' && instant !== true) fail('GET /v1/app: the env’s switch is expected on (--expect on), but the vault’s read has no instantSignin');
+        // D990: the early close, its own switch (on unless staff turned it off); only `false` or left out is well formed.
+        const close = (r.body as Record<string, unknown>).earlyClose;
+        if (has('earlyClose') && close !== false) fail(`GET /v1/app: earlyClose is ${JSON.stringify(close)}, not false or left out`);
+        else {
+          seenEarlyClose = close !== false;
+          out.lines.push(`  api  GET /v1/app (the vault's read): earlyClose ${close === false ? 'false (staff turned the early close off: the window stays to the last word)' : 'left out (on: the window closes at the chain step)'}`);
+        }
+        // D995: sign-in step 4, its own switch (on unless staff turned it off); only `false` or left out is well formed.
+        const late = (r.body as Record<string, unknown>).lateMatch;
+        if (has('lateMatch') && late !== false) fail(`GET /v1/app: lateMatch is ${JSON.stringify(late)}, not false or left out`);
+        else {
+          seenLateMatch = late !== false;
+          out.lines.push(`  api  GET /v1/app (the vault's read): lateMatch ${late === false ? 'false (staff turned it off: every Google sign-in waits for the email match)' : 'left out (on: a returning Google user’s sign-in doesn’t wait for the email match)'}`);
+        }
       }
     } catch (e) {
       fail(`GET /v1/app: ${(e as Error).name === 'TimeoutError' ? 'timed out' : 'unreachable'}`);
@@ -308,7 +333,7 @@ export async function checkInstantSignin(
     out.lines.push(
       `  near ${host}: state_version ${r.stateVersion ?? '(none)'}; canary fingerprints ${r.fingerprints ? `generation ${r.fingerprints.generation}, ${r.fingerprints.entries} entr${r.fingerprints.entries === 1 ? 'y' : 'ies'}` : '(none)'}; session-pool keys ${r.missing === null ? `all may call record_wallet_fingerprints` : `${r.missing.length} can't call record_wallet_fingerprints`}; relayer ${r.sponsor ? 'is' : 'is not'} a sponsor`,
     );
-    if (r.stateVersion !== V5_STATE_VERSION) fail(`near ${host}: state_version ${r.stateVersion ?? '(none)'}, not ${V5_STATE_VERSION} (the fingerprint upgrade)`);
+    if (r.stateVersion === null || r.stateVersion < V5_STATE_VERSION) fail(`near ${host}: state_version ${r.stateVersion ?? '(none)'}, not ${V5_STATE_VERSION} or later (the fingerprint upgrade)`);
     if (r.fingerprints && r.fingerprints.generation !== FINGERPRINT_GENERATION) fail(`near ${host}: get_wallet_fingerprints is at generation ${r.fingerprints.generation}, this build's is ${FINGERPRINT_GENERATION}`);
     if (r.fingerprints && r.fingerprints.entries !== 0) fail(`near ${host}: the canary path has ${r.fingerprints.entries} entries: nothing should be able to write it`);
     if (r.missing !== null) fail(`near ${host}: ${r.missing.length} session-pool key(s) of ${m.relayer} can't call record_wallet_fingerprints (deploy-contract ${m.name} --yes swaps them)`);
@@ -339,6 +364,16 @@ export async function checkInstantSignin(
       out.lines.push(`  d1   env_settings instant_signin: ${row === undefined ? 'off (never set: no row)' : on ? 'on' : 'off'} (as instant-signin:status reads it)`);
       if (seenOn !== null && on !== seenOn) fail(`d1: the env's switch is ${on ? 'on' : 'off'} but GET /v1/app says ${seenOn ? 'on' : 'off'} (the API reads it on every vault read: a stale deploy or another database?)`);
       if ((o.expect === 'on') !== on) fail(`d1: the env's switch is ${on ? 'on' : 'off'}, not ${o.expect} as --expect says`);
+      // D990: the early close: on unless its row says 0 (`early-close:off`).
+      const ec = rows.find((r) => r.name === 'early_close');
+      const ecOn = !(ec !== undefined && (ec.value === 0 || ec.value === '0'));
+      out.lines.push(`  d1   env_settings early_close: ${ec === undefined ? 'on (never set: no row)' : ecOn ? 'on' : 'off'} (as instant-signin:status reads it)`);
+      if (seenEarlyClose !== null && ecOn !== seenEarlyClose) fail(`d1: the early close is ${ecOn ? 'on' : 'off'} but GET /v1/app says ${seenEarlyClose ? 'on' : 'off'} (a stale deploy or another database?)`);
+      // D995: sign-in step 4: on unless its row says 0 (`late-match:off`).
+      const lm = rows.find((r) => r.name === 'late_match');
+      const lmOn = !(lm !== undefined && (lm.value === 0 || lm.value === '0'));
+      out.lines.push(`  d1   env_settings late_match: ${lm === undefined ? 'on (never set: no row)' : lmOn ? 'on' : 'off'} (as instant-signin:status reads it)`);
+      if (seenLateMatch !== null && lmOn !== seenLateMatch) fail(`d1: the late match is ${lmOn ? 'on' : 'off'} but GET /v1/app says ${seenLateMatch ? 'on' : 'off'} (a stale deploy or another database?)`);
     }
   }
   if (deps.pendingMigrations) {
@@ -354,7 +389,7 @@ export async function checkInstantSignin(
     }
   }
   if (!deps.statusRows && !deps.pendingMigrations) {
-    out.notes.push(`not read without --d1: the switch's own row (instant-signin:status) and migrations 0040, 0041 and 0042 (this check has no D1 access of its own; --d1 uses your wrangler login, read only)`);
+    out.notes.push(`not read without --d1: the switch's own row (instant-signin:status) and migrations 0040 to 0045 (this check has no D1 access of its own; --d1 uses your wrangler login, read only)`);
   }
   return out;
 }
@@ -367,7 +402,7 @@ export const CHECK_INSTANT_SIGNIN_USAGE = `Usage: check-instant-signin.ts <env> 
   --key     an app's publishable key (public; a smoke app's pk_test_… key does: apps/smoke/README.md)
   --origin  one of that app's origins in force (default ${SMOKE_ORIGIN}, the smoke pages' own)
   --expect  what \`admin <env> instant-signin:status --remote\` says the env's switch is (default off)
-  --d1      also read the switch's row and the API D1's migrations 0040, 0041 and 0042 with wrangler (your login; read
+  --d1      also read the switch's row and the API D1's migrations 0040 to 0045 with wrangler (your login; read
             only). Needs apps/api/wrangler.jsonc generated for <env>.`;
 
 /** `--expect`'s value. */
@@ -387,9 +422,9 @@ export interface InstantSigninMainDeps {
   pendingMigrations?: (m: Manifest) => string[] | null;
 }
 
-/** `wrangler d1 migrations list <db> --remote` in apps/api (read only), as deploy-check --d1 runs it. */
-function defaultPending(m: Manifest): string[] | null {
-  const res = spawnSync('pnpm', migrationsListArgv(m.cloudflare.d1Name), { cwd: apiDir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' } });
+/** `wrangler d1 migrations list <db> --remote` in apps/api (read only), as deploy-check --d1 runs it, on the manifest's account when it names one. */
+export function defaultPending(m: Manifest): string[] | null {
+  const res = spawnSync('pnpm', migrationsListArgv(m.cloudflare.d1Name), { cwd: apiDir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', ...mainAccountEnv(m) } });
   if (res.error || res.status !== 0) return null;
   return pendingMigrations(`${res.stdout ?? ''}\n${res.stderr ?? ''}`);
 }

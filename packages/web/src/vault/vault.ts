@@ -131,10 +131,13 @@ import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } f
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
 import { VaultError, apiErrorToVault, consentNotRecorded, disconnected, isConsentNotRecorded, notLoggedIn, toProtocolError, userRejected } from './errors.ts';
 import { Launcher, type LauncherHandle, type LauncherView } from './launcher.ts';
+import { CARD_TEXT, SigninCard } from './signin-card.ts';
+import { CopyWarnings } from './copy-warning.ts';
 import { EarlyPage, type EarlyObserver } from './early-signin.ts';
+import { SAVED_COPY_FORGET_ON_SIGN_OUT, SavedCopies } from './saved-lines.ts';
 import { type EarlyWriteDeps, EarlyWriter } from './early-write.ts';
 import type { EarlyPagePort } from './early-addresses.ts';
-import { earlySwitches } from './early-wire.ts';
+import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { EARLY_LOGIN_STAGES, type LoginContext, type LoginMode, type LoginRequest, type LoginStage, type LoginSuccess, PendingLink, PendingLogin, type PopupWatch, type RootPins, isOwnLoginPath, pathOwner, serverDetail } from './login.ts';
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
@@ -148,7 +151,12 @@ import {
   type RecordStore,
   earlyMismatchKey,
   isEarlyMismatchMark,
+  type AskAgainRecord,
+  ASK_AGAIN_KEY_PREFIX,
+  ASK_AGAIN_MAX_AGE_MS,
   type RecordV1,
+  askAgainKey,
+  parseAskAgain,
   openConsent,
   NEAR_RECORD_CONFLICT_DEFER_MS,
   NEAR_RECORD_DEFER_MS,
@@ -191,6 +199,14 @@ import {
 import { type MainnetDemoPriceBook, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoState, parseMainnetDemoPrices } from '@hana-id/core/mainnet-demo';
 
 /** performance.now where there is one (browsers, workers), else Date.now. */
+/** D990: the card's mark (`hana-early:card-lines`) on the page's own User Timing, as the early part's marks. */
+const defaultEarlyMark = (name: string): void => {
+  try {
+    globalThis.performance?.mark?.(name);
+  } catch {
+    // No User Timing API: no mark.
+  }
+};
 const defaultPerfNow = (): number => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
 
 /**
@@ -425,6 +441,13 @@ interface Session {
   signedOut?: true;
   /** D982 piece 4c: the full sign-in's record write (early-write.ts); never on a session an unlock opened. */
   earlyWriter?: EarlyWriter | null;
+  /**
+   * D995 (sign-in step 4): this session's sign-in went ahead without waiting for google-match and the match hadn't
+   * answered when the key arrived: settles (never rejects) once its sealed address is attached or it gave up (within
+   * login.ts RECORD_TIMEOUT_MS of the sign-in), then null. The readers of the session's address wait for it (the
+   * identity token mint, the email-sharing sheet), as they would have had it at once after an awaited match.
+   */
+  emailArriving?: Promise<void> | null;
 }
 
 /** The background persist of one login (D79). */
@@ -520,6 +543,20 @@ type ShareHolder = { kind: 'live'; s: Session; share: Share } | { kind: 'dormant
  */
 function shareRevokedRefusal(e: unknown): boolean {
   return e instanceof ApiError && e.status === 410 && (e.code === 'share_revoked' || (e.code === 'session_ended' && e.details.reason === 'share_revoked'));
+}
+
+/**
+ * Whether an API refusal says it knows nothing of the share (D996): `404 unknown_share`. Its row is gone and there is
+ * no record of a revoke, and a share without a row can never be revoked later: the answer is final.
+ */
+function unknownShareRefusal(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 404 && e.code === 'unknown_share';
+}
+
+/** What the "was this device signed out?" question is signed with (D992): a session's own key pair and its share id. */
+interface Asker {
+  keyPair: CryptoKeyPair;
+  shareId: Uint8Array;
 }
 
 /** What an unlock for a wake reports back: whether the API gave no answer (so the dormant session must stay). */
@@ -637,6 +674,19 @@ export const STATUS_IDLE_READ_MS = 5 * 60_000;
  * can't hold the one check in flight, and with it every later check and the background timer, for good.
  */
 export const STATUS_READ_TIMEOUT_MS = 15_000;
+/**
+ * D992: a tab that finds its stay-signed-in record gone this close to the session's own end takes it for another
+ * tab's expiry (which keeps the saved copies), not a missed sign-out (which forgets them): `checkRecordKept`.
+ */
+export const RECORD_GONE_EXPIRY_MARGIN_MS = 60_000;
+/**
+ * D992: the counter of the vault's "was this device signed out?" question (`signedOutAsk`). A share's counter
+ * starts at 0 and moves by one per use, and a request takes effect only with the counter one above the share's, so a
+ * request with this one never does: the API only names the share's state in its refusal.
+ */
+export const SIGNED_OUT_ASK_COUNTER = Number.MAX_SAFE_INTEGER;
+/** D996: an "ask again" entry dated further ahead of the vault's clock than this was not written by this vault: deleted. */
+export const ASK_AGAIN_CLOCK_LEEWAY_MS = 10 * 60_000;
 /**
  * POST /v1/vault/unlock is given up (aborted) after this long, on a page load and on a wake alike (D967): it runs under
  * the per-app lock, so a connection that stalls must not hold that lock, and a wake with it, for good. A call given
@@ -775,6 +825,10 @@ export class Vault {
   private shareSheet: ShareSheet | null = null;
   private port: MessagePort | null = null;
   private api: VaultApi | null = null;
+  /** D992: how many copies this tab has started saving (a late "was it signed out?" answer never forgets a newer one). */
+  private copySaves = 0;
+  /** D996: the shares (hex ids) this page load has already put the "was this device signed out?" question about. */
+  private readonly asked = new Set<string>();
   private near: NearView | null = null;
   private approvals: Approvals | null = null;
   private channel: Channel | null = null;
@@ -811,9 +865,28 @@ export class Vault {
    * browser's mismatch marks, in this app's record store (none: this page's memory only).
    */
   private readonly earlyPage: EarlyPage;
+  /**
+   * Instant sign-in step 2 (D992): this browser's saved copies of this app's wallets' shortened addresses, in the
+   * record store beside the pins (saved-lines.ts). Only for an app that keeps the wallet across reloads, while storage
+   * works; read at a full sign-in's token, written when it is done, forgotten at a sign-out.
+   */
+  private readonly savedCopies: SavedCopies;
+  /** D997: the copy warnings this browser owes for this app, kept across reloads (copy-warning.ts). */
+  private readonly copyWarnings: CopyWarnings;
   private continueIntent: LauncherHandle | null = null;
+  /** D990: each sign-in's card in the partner's page (shown once its window has left); the newest sign-in's only. */
+  private readonly signinCards = new WeakMap<PendingLogin, SigninCard>();
+  private signinCard: SigninCard | null = null;
   private exportJob: ExportJob | null = null;
   private appConfigPromise: Promise<AppConfig> | null = null;
+  /** The newest-sent GET /v1/app answer that settled: its promise, and when it was sent (D990's re-read, `newPending`). */
+  private appSettled: { p: Promise<AppConfig>; at: number; sent: number } | null = null;
+  /** D990: the early close as the newest-sent GET /v1/app answer says it (`earlyCloseOn`); null before any answer. */
+  private earlyCloseRead: { on: boolean; sent: number } | null = null;
+  /** D995: sign-in step 4's switch as the newest-sent GET /v1/app answer says it (`lateMatchOn`); null before any answer. */
+  private lateMatchRead: { on: boolean; sent: number } | null = null;
+  /** D990: the one re-read a sign-in's start may run (`reReadForSignin`), while it runs; never the saved answer. */
+  private signinReRead: Promise<AppConfig> | null = null;
   /**
    * Batch C11: the app's logo from the latest GET /v1/app, when it is this app's on the build's files origin (core
    * logoUrlOn), for the approval and export windows; null until an answer, or without a logo.
@@ -903,6 +976,26 @@ export class Vault {
     this.identityLockName = `hana-identity:${o.config.appId}`;
     this.recordId = recordKey(o.env.signer, o.config.appId, o.config.scopeId, 0);
     this.bundleCkdKeyHash = ckdKeyHash(o.env.ckdNetworkKey);
+    this.savedCopies = new SavedCopies({
+      store: () => this.store,
+      enabled: () => this.persistence === 'session',
+      signer: o.env.signer,
+      appId: o.config.appId,
+      scopeId: o.config.scopeId,
+      parentOrigin: () => this.parentOrigin,
+      derivationVersion: DERIVATION_VERSION,
+      ckdKeyHash: () => this.bundleCkdKeyHash,
+      now: () => this.clock.now(),
+    });
+    this.copyWarnings = new CopyWarnings({
+      store: () => this.store,
+      locks: o.locks,
+      signer: o.env.signer,
+      appId: o.config.appId,
+      scopeId: o.config.scopeId,
+      now: () => this.clock.now(),
+      ...(o.earlyTrack ? { track: o.earlyTrack } : {}),
+    });
     o.host.onMessage((e) => this.onWindowMessage(e));
     o.host.onVisibilityChange?.(() => this.onVisibilityChange());
     // A back/forward-cache restore: its timers were frozen, so it is checked as a tab shown again (D681).
@@ -1054,18 +1147,34 @@ export class Vault {
         warning = 'storage_unavailable';
       }
     }
+    // D992: saved copies past their 90 days are deleted now, in the background (never awaited, whatever the instant
+    // sign-in switch says): the limit is a deletion limit, not only when an entry stops being shown.
+    if (this.store) {
+      const swept = this.savedCopies.sweep().catch(() => undefined);
+      try {
+        this.o.earlyTrack?.(swept);
+      } catch {
+        // Tests only.
+      }
+    }
     t.mark('store');
     try {
       await this.unlock(undefined, t);
     } catch {
       // An unlock that fails for any unexpected reason leaves the vault logged out.
     }
+    // D996: an earlier session's "was this device signed out?" question that got no final answer, put again (in the
+    // background; after the unlock, so a record that ran out just now has asked already and is not asked twice).
+    this.askStored();
     if (this.storageBroken) warning = 'storage_unavailable';
     const status = this.statusResult();
     // An unlock that got as far as PRK ends with the addresses; any other path ends where the record was read.
     t.mark(t.has('unwrap') ? 'addresses' : 'record');
     const timings = this.testApp ? { ...this.bootTimings(), ...t.timings, ...t.detail, vault: t.at - this.helloAt } : null;
     this.emit('ready', { ...status, ...(warning ? { warning } : {}), ...(timings ? { timings } : {}) });
+    // D997: a copy warning an earlier vault here still owes (a reload after a stopped sign-in, a tab closed mid
+    // sign-in), in the background and after `ready`, so every SDK hears the launcher as it always has.
+    this.showOwedCopyWarnings();
     // The Google client (read from chain by the API) and the policy in force, in the background: never on the unlock
     // path.
     void this.appConfig()
@@ -1090,6 +1199,34 @@ export class Vault {
       vaultConfig: Math.max(0, this.constructedAt - boot.scriptStart),
       vaultLoad: Math.max(0, loadEnd - this.constructedAt),
     };
+  }
+
+  /**
+   * D997: the notice "If you copied an address just now, don’t use it." for each copy warning this browser still owes
+   * for this app (copy-warning.ts): one notice whatever their number, until the user taps it; the tap settles them.
+   * Whatever the instant sign-in switches say now, signed in or not: the warning is about the clipboard.
+   */
+  private showOwedCopyWarnings(): void {
+    const owed = new Set<string>();
+    let notice: LauncherHandle | null = null;
+    const tap = () => {
+      notice?.remove();
+      notice = null;
+      const keys = [...owed];
+      owed.clear();
+      void this.copyWarnings.forget(keys);
+    };
+    const work = this.copyWarnings
+      .atStart((key) => {
+        owed.add(key);
+        notice ??= this.launcher.push(CARD_TEXT.stoppedCopyLine, tap, { state: 'copy-warning', heading: CARD_TEXT.stoppedCopyLine });
+      })
+      .catch(() => undefined);
+    try {
+      this.o.earlyTrack?.(work);
+    } catch {
+      // Tests only.
+    }
   }
 
   /** The persistence in force: the app's, unless storage is unavailable. */
@@ -1153,43 +1290,58 @@ export class Vault {
   /** GET /v1/app, cached on success. Every fresh answer also re-checks the policy and raw signing in force. */
   private appConfig(): Promise<AppConfig> {
     if (!this.appConfigPromise) {
-      const at = this.clock.now();
-      const sent = this.perfNow();
-      // The consent this read reports on: the session's, as last read. The answer applies to that consent alone.
-      const consentId = this.session?.consent?.consentId ?? null;
-      this.consentAsked = consentId;
-      // The session's share, likewise: a 'revoked' answer ends that session alone (Hana Home's "Sign out this device").
-      const asked = this.session;
-      const shareId = asked?.share?.shareId ?? null;
-      const p = this.withTimeout(STATUS_READ_TIMEOUT_MS, (signal) => this.api!.app(consentId ? base64UrlEncode(fromHex(consentId)) : undefined, shareId ? base64UrlEncode(shareId) : undefined, signal)).then((app) => {
-        this.appRtts.set(app, this.perfNow() - sent);
-        // Any answer does the background read's job (and ends its backoff).
-        this.noteStatusMark(at, sent);
-        this.statusFailures = 0;
-        this.logoUrl = logoUrlOn(this.env.filesOrigin, app.logoUrl, this.config.appId);
-        this.applyServedLabels(app, at, sent);
-        this.applyServedOtherApps(app, at, sent);
-        this.applyServedPolicy(app, at, sent);
-        this.applyServedRawSign(app, at);
-        this.applyServedConsent(app, consentId, at, sent);
-        if (asked && shareId) this.applyServedShare(app, asked, shareId, at, sent);
-        this.mainnetDemo = app.mainnetDemo === true;
-        this.mainnetDemoCheckedAt = Math.max(this.mainnetDemoCheckedAt, at);
-        // Instant sign-in: only `true` counts; a newer answer that says anything else switches it off at once.
-        // The page's switch is the env's and the app's together (earlySwitches: `instantSignin: true` and `earlyAddresses: true`).
-        if (this.earlyRead === null || sent >= this.earlyRead.sent) this.earlyRead = { on: earlySwitches(app).page, at, sent };
-        // The vault's own check, whatever the API sent: anything it refuses (or a missing value) means the fixed table.
-        this.mainnetDemoPrices = parseMainnetDemoPrices(app.mainnetDemoPrices, this.clock.now()) ?? fixedMainnetDemoPrices();
-        this.announceMainnetDemo();
-        this.scheduleDemoPriceRefresh();
-        return app;
-      });
+      const p = this.readApp();
       this.appConfigPromise = p;
       p.catch(() => {
         if (this.appConfigPromise === p) this.appConfigPromise = null;
       });
     }
     return this.appConfigPromise;
+  }
+
+  /**
+   * One GET /v1/app, its answer applied to the vault's state (policy, labels, consent, share, the instant sign-in and
+   * early-close reads, `appSettled`) as it lands. Not cached here: `appConfig` saves it; D990's re-read for a sign-in
+   * saves it only once it succeeds (`reReadForSignin`).
+   */
+  private readApp(): Promise<AppConfig> {
+    const at = this.clock.now();
+    const sent = this.perfNow();
+    // The consent this read reports on: the session's, as last read. The answer applies to that consent alone.
+    const consentId = this.session?.consent?.consentId ?? null;
+    this.consentAsked = consentId;
+    // The session's share, likewise: a 'revoked' answer ends that session alone (Hana Home's "Sign out this device").
+    const asked = this.session;
+    const shareId = asked?.share?.shareId ?? null;
+    const p = this.withTimeout(STATUS_READ_TIMEOUT_MS, (signal) => this.api!.app(consentId ? base64UrlEncode(fromHex(consentId)) : undefined, shareId ? base64UrlEncode(shareId) : undefined, signal)).then((app) => {
+      this.appRtts.set(app, this.perfNow() - sent);
+      // Any answer does the background read's job (and ends its backoff).
+      this.noteStatusMark(at, sent);
+      this.statusFailures = 0;
+      this.logoUrl = logoUrlOn(this.env.filesOrigin, app.logoUrl, this.config.appId);
+      this.applyServedLabels(app, at, sent);
+      this.applyServedOtherApps(app, at, sent);
+      this.applyServedPolicy(app, at, sent);
+      this.applyServedRawSign(app, at);
+      this.applyServedConsent(app, consentId, at, sent);
+      if (asked && shareId) this.applyServedShare(app, asked, shareId, at, sent);
+      this.mainnetDemo = app.mainnetDemo === true;
+      this.mainnetDemoCheckedAt = Math.max(this.mainnetDemoCheckedAt, at);
+      // Instant sign-in: only `true` counts; a newer answer that says anything else switches it off at once.
+      // The page's switch is the env's and the app's together (earlySwitches: `instantSignin: true` and `earlyAddresses: true`).
+      if (this.earlyRead === null || sent >= this.earlyRead.sent) this.earlyRead = { on: earlySwitches(app).page, at, sent };
+      // D990: the early close, from the newest answer (a sign-in reads it at its chain step, `earlyCloseNow`).
+      if (this.earlyCloseRead === null || sent >= this.earlyCloseRead.sent) this.earlyCloseRead = { on: earlyCloseOn(app), sent };
+      // D995: sign-in step 4's switch, likewise (a sign-in reads it when Google's token arrives, `lateMatchNow`).
+      if (this.lateMatchRead === null || sent >= this.lateMatchRead.sent) this.lateMatchRead = { on: lateMatchOn(app), sent };
+      if (this.appSettled === null || sent >= this.appSettled.sent) this.appSettled = { p, at, sent };
+      // The vault's own check, whatever the API sent: anything it refuses (or a missing value) means the fixed table.
+      this.mainnetDemoPrices = parseMainnetDemoPrices(app.mainnetDemoPrices, this.clock.now()) ?? fixedMainnetDemoPrices();
+      this.announceMainnetDemo();
+      this.scheduleDemoPriceRefresh();
+      return app;
+    });
+    return p;
   }
 
   // ---- the other apps that use this wallet (D912) ----
@@ -1411,6 +1563,7 @@ export class Vault {
    */
   private endHolder(h: ShareHolder): void {
     if (!this.holderCurrent(h)) return;
+    this.signedOutByApi();
     const shareId = Uint8Array.from(this.holderShareId(h));
     if (h.kind === 'live') {
       void this.deleteRecordIf(h.s).catch(() => undefined);
@@ -1421,6 +1574,180 @@ export class Vault {
     void this.deleteRecordIf({ sessionPk: h.d.sessionPk, share: { shareId, counter: 0, createdAt: null } }).catch(() => undefined);
     this.broadcastRevoked(shareId, true);
     this.dropDormant(true, 'signed_out');
+  }
+
+  /**
+   * D695 with D992: whether an API refusal says the share was revoked (`shareRevokedRefusal`). When it does, this
+   * device was signed out (Passport Home's "Sign out this device", a sign-out elsewhere): this browser's saved copies
+   * are forgotten too.
+   */
+  private shareRevoked(e: unknown): boolean {
+    const revoked = shareRevokedRefusal(e);
+    if (revoked) this.signedOutByApi();
+    return revoked;
+  }
+
+  /** D992: the API said this device's share was revoked: as a sign-out here, the saved copies go (decision 4). */
+  private signedOutByApi(): void {
+    if (SAVED_COPY_FORGET_ON_SIGN_OUT) void this.forgetSavedCopies();
+  }
+
+  /**
+   * D992 (decision 4; PR 277's review, 2026-12-09) with D996: a session that ran out on this device before the vault
+   * next spoke to the API never heard a "Sign out this device" from Passport Home, so its saved copies would stay.
+   * Before such a session's record is discarded, the API is asked, in the background (nothing the user waits on
+   * depends on the answer), whether the share was revoked, and the copies are forgotten only on that exact answer.
+   *
+   * The question is a signed read with no endpoint of its own: POST /v1/vault/revoke, signed by the session key, with
+   * a counter the share can never be at (`SIGNED_OUT_ASK_COUNTER`), so it changes nothing whatever the share's state,
+   * and the API's refusal names that state:
+   *   - `410 share_revoked`: forget. The API says so while the share's row has a revoke time, and after the row is
+   *     pruned too, from its record of explicit revokes (D996, kept 91 days). Final.
+   *   - `404 unknown_share`: keep. No row and no record of a revoke; a share without a row can never be revoked
+   *     later. Final.
+   *   - `410 share_expired` (ran out, never revoked) and `409 bad_counter` (still live for the API): keep. Not final:
+   *     the row is still there and can still be revoked (a change of the account's sign-in methods ends every share
+   *     of the account; Passport Home can sign a listed device out).
+   *   - any other answer, a timeout, or none: keep. Not final.
+   * The unsigned status read cannot be used: it answers `revoked` for an unknown share too, which would turn every
+   * plain expiry into a forget.
+   *
+   * D996, asking again: the record that is about to be discarded alone held the session key that signs the question,
+   * so a question without a final answer could never be put again. Before the record goes, exactly what the question
+   * needs is written to the "ask again" entry (record.ts `AskAgainRecord`: the non-extractable key pair, the share
+   * id, this page, the time; nothing of the wallet). `askStored` puts the question again at each later page load
+   * until the answer is final, this browser holds no copy of this app any more, or the entry is 90 days old.
+   *
+   * Resolves once the entry is written (or there is nothing to ask); the question itself is never awaited. Never
+   * rejects. Not sent, and nothing kept, when this browser holds no copy of this app.
+   */
+  private signedOutAsk(t: Asker): Promise<void> {
+    if (!SAVED_COPY_FORGET_ON_SIGN_OUT || !this.api) return Promise.resolve();
+    const saves = this.copySaves;
+    // The moment the session is given up: the answer "revoked" forgets only copies saved up to it.
+    const sinceMs = Math.floor(this.clock.now());
+    const kept = (async () => {
+      if (!(await this.savedCopies.any())) return false;
+      await this.keepAsk(t, sinceMs).catch(() => undefined);
+      return true;
+    })().catch(() => false);
+    this.trackEarly(kept.then((go) => (go ? this.ask(t, saves, sinceMs) : undefined)).catch(() => undefined));
+    return kept.then(() => undefined);
+  }
+
+  /** D996: writes the "ask again" entry of a session that ran out (over an older session's, if one is still there). */
+  private async keepAsk(t: Asker, sinceMs: number): Promise<void> {
+    const store = this.store;
+    const parentOrigin = this.parentOrigin;
+    if (!store || !parentOrigin) return;
+    const entry: AskAgainRecord = { v: 1, t: 'ask-again', sinceMs, shareId: Uint8Array.from(t.shareId), sessionKeyPair: t.keyPair, parentOrigin };
+    await store.put(askAgainKey(this.recordId), entry);
+  }
+
+  /** D996: deletes the "ask again" entry if it is still the one about `shareId` (a newer session's stays). */
+  private async dropAsk(shareId: Uint8Array): Promise<void> {
+    const store = this.store;
+    if (!store) return;
+    await store.deleteIf(askAgainKey(this.recordId), (v) => bytesEqual(parseAskAgain(v)?.shareId ?? new Uint8Array(), shareId)).catch(() => undefined);
+  }
+
+  /**
+   * D992/D996: the question, once per share in one page load. The answer "revoked" is about the session that ran out
+   * at `sinceMs` (the entry's time): it forgets the copies saved up to then, never one a later sign-in saved (in
+   * any tab, at any later page load: that sign-in is not the device that was signed out, and it may itself be what
+   * revoked the older share). `saves`: how many copies this tab had saved when the question was decided on (the same
+   * rule for this tab, whatever the device's clock did meanwhile).
+   */
+  private async ask(t: Asker, saves: number, sinceMs: number): Promise<void> {
+    const api = this.api;
+    if (!api) return;
+    const id = toHex(t.shareId);
+    if (this.asked.has(id)) return;
+    this.asked.add(id);
+    try {
+      const body = await this.shareBody(t.keyPair, t.shareId, SIGNED_OUT_ASK_COUNTER, 'revoke');
+      await this.withTimeout(STATUS_READ_TIMEOUT_MS, (signal) => api.revoke(body, { signal }));
+    } catch (e) {
+      if (shareRevokedRefusal(e)) {
+        // Only the exact answer; and never a copy saved since the session ran out (here or in any tab).
+        if (this.copySaves === saves) await this.savedCopies.forgetUpTo(sinceMs).catch(() => this.savedCopies.forgetUpTo(sinceMs).catch(() => undefined));
+        await this.dropAsk(t.shareId);
+      } else if (unknownShareRefusal(e)) {
+        await this.dropAsk(t.shareId);
+      }
+      // Anything else is not final: the entry stays, and a later page load asks again.
+    }
+  }
+
+  /**
+   * D996: at a page load, in the background: the question of a session that ran out here earlier and got no final
+   * answer is put again (`signedOutAsk`). First the housekeeping: an entry that is not one, or is 90 days old or
+   * dated ahead of the clock, is deleted, whichever app's it is (the limit is a deletion limit, as the saved
+   * copies'). Then this app's entry: dropped when this browser holds no copy of the app any more (there is nothing
+   * left to forget); left alone when it was written on another partner page; otherwise asked, once.
+   */
+  private askStored(): void {
+    const store = this.store;
+    if (!SAVED_COPY_FORGET_ON_SIGN_OUT || !store || !this.api) return;
+    const saves = this.copySaves;
+    const work = (async () => {
+      const now = this.clock.now();
+      const stale = (v: unknown): boolean => {
+        const e = parseAskAgain(v);
+        return !e || now - e.sinceMs >= ASK_AGAIN_MAX_AGE_MS || e.sinceMs - now > ASK_AGAIN_CLOCK_LEEWAY_MS;
+      };
+      const mine = askAgainKey(this.recordId);
+      let entry: AskAgainRecord | null = null;
+      for (const { key, value } of await store.list(ASK_AGAIN_KEY_PREFIX)) {
+        // Only that very value goes (one another tab wrote meanwhile stays).
+        if (stale(value)) await store.deleteIf(key, stale).catch(() => undefined);
+        else if (key === mine) entry = parseAskAgain(value);
+      }
+      if (!entry) return;
+      if (entry.parentOrigin !== this.parentOrigin || !parentAllowed(this.config, entry.parentOrigin, this.env.devEnv)) return;
+      if (!(await this.savedCopies.any())) {
+        await this.dropAsk(entry.shareId);
+        return;
+      }
+      await this.ask({ keyPair: entry.sessionKeyPair, shareId: entry.shareId }, saves, entry.sinceMs);
+    })().catch(() => undefined);
+    this.trackEarly(work);
+  }
+
+  /** Background work of instant sign-in's that tests wait for (`earlyTrack`); nothing in the vault awaits it. */
+  private trackEarly(work: Promise<unknown>): void {
+    try {
+      this.o.earlyTrack?.(work);
+    } catch {
+      // Tests only.
+    }
+  }
+
+  /**
+   * D992: forgets every saved copy of this app in this browser on this site. One more try on a storage failure; then
+   * it is left (an entry that stays is sealed, shows nothing before its identity signs in again, and ends at its age
+   * limit or at the next sign-out). With them goes the "ask again" entry (D996): there is nothing left for its
+   * answer to forget. Never rejects.
+   */
+  private async forgetSavedCopies(): Promise<void> {
+    await this.savedCopies.forgetAll().catch(() => this.savedCopies.forgetAll().catch(() => undefined));
+    await this.store?.delete(askAgainKey(this.recordId)).catch(() => undefined);
+  }
+
+  /**
+   * D992: saves this browser's copy for the identity that just finished a full sign-in, from the session's own
+   * addresses (the key's, after its pairing check). In the background, never awaited: a failure only means the next
+   * sign-in shows no saved line. Nothing is written once the session has ended or a sign-out began meanwhile.
+   */
+  private saveCopy(s: Session, who: { provider: string; sub: string }): void {
+    const epoch = this.logoutEpoch;
+    this.copySaves += 1;
+    const work = this.savedCopies.write({ provider: who.provider, sub: who.sub }, s.path, s.addresses, () => this.session === s && this.logoutEpoch === epoch).catch(() => false);
+    try {
+      this.o.earlyTrack?.(work);
+    } catch {
+      // Tests only.
+    }
   }
 
   /**
@@ -2016,21 +2343,83 @@ export class Vault {
     this.continueIntent?.remove();
     this.continueIntent = null;
     this.pendingLink?.abort(new VaultError('login_cancelled', 'A sign-in replaced this one'));
+    // D990: the replaced sign-in's card (its loading state, or a failure's "Tap to try again") goes.
+    this.signinCard?.dispose();
+    const card = new SigninCard(this.launcher, this.timers, {
+      retry: () => this.retrySignIn(),
+      drawn: () => pending.display?.cardDrawn(),
+      // D997: the card drew a line's copy control: the early part counts that address as offered.
+      copyDrawn: (chains) => pending.display?.cardCopyDrawn(chains),
+      // D997: and the warning is owed from that moment, across reloads, until the key confirms or the user taps it.
+      copyOwed: () => this.copyWarnings.open(),
+      mark: this.o.earlyMark ?? defaultEarlyMark,
+      // A failure card's time counts only while the tab is on show; a warning about a copy has no time at all (D997).
+      visible: () => this.visible(),
+    });
+    this.signinCard = card;
     const pending = new PendingLogin(
-      this.loginContext((stage: LoginStage) => {
-        // D982: instant sign-in's two stages only to an SDK that knows them (an older one would drop the message).
-        if (this.pending === pending && (!EARLY_LOGIN_STAGES.includes(stage) || this.sdkTakesUnconfirmed)) this.emit('loginProgress', { stage });
-      }),
+      this.loginContext(
+        (stage: LoginStage) => {
+          // D982: instant sign-in's two stages only to an SDK that knows them (an older one would drop the message).
+          if (this.pending === pending && (!EARLY_LOGIN_STAGES.includes(stage) || this.sdkTakesUnconfirmed)) this.emit('loginProgress', { stage });
+        },
+        {
+          // D990: the window left after the `leave` notice: the card shows the loading wallet. The card itself knows
+          // whether the sign-in is still going (an ended or replaced sign-in's card ignores it).
+          windowLeft: () => card.left(pending.walletKind),
+          // D990: the vault wrote `leave`: a failure from now on shows in the card, even before the window says it left.
+          windowReleased: () => card.released(),
+          earlyCard: card.port(),
+        },
+      ),
       mode,
       popupBlocked,
       request,
     );
+    this.signinCards.set(pending, card);
     this.pending = pending;
+    // After the PendingLogin: it has already taken the answer it runs on (its step 2 reads `appConfig()` before its
+    // first await), so the re-read below is never what it waits for.
+    this.reReadForSignin();
     return pending;
   }
 
-  private loginContext(progress: (stage: LoginStage) => void): LoginContext {
+  /**
+   * D990: staff's early-close switch reaches a page already open. A sign-in that starts from a settled GET /v1/app
+   * answer POLICY_FRESH_MS old or more (on the larger of two clocks) re-reads it now, in the background: one request,
+   * never awaited, a failure ignored (the saved answer stays, and is what any sign-in meanwhile runs on). The sign-in keeps its step-2 answer for everything; only `leaveAtChain` (and its
+   * banners read) takes the newest answer at the chain step (`earlyCloseNow`), the earlier one if this read failed or
+   * hasn't answered; and D995's sign-in step 4 takes it the same way when Google's token arrives and again when it
+   * decides (`lateMatchNow`), so staff's `late-match:off` reaches an open page too. The answer updates the vault's own state as the background read does. No re-read while a read is
+   * in flight, or when none settled (the sign-in's own read is then the fresh one).
+   */
+  private reReadForSignin(): void {
+    const s = this.appSettled;
+    if (!s || this.appConfigPromise !== s.p || this.policyCheck || this.signinReRead) return;
+    if (Math.max(this.clock.now() - s.at, this.perfNow() - s.sent) < POLICY_FRESH_MS) return;
+    // A read of its own, not `refreshPolicy()`: the saved answer stays what `appConfig()` gives while it runs, so a
+    // sign-in started meanwhile (a cancel and a click again, "Try signing in again") runs at once on the saved answer,
+    // never on this read (which could hang for STATUS_READ_TIMEOUT_MS or end in a 429, final at a sign-in's step 2).
+    // Its answer is applied as it lands (the newest early close for `earlyCloseAt`); it becomes the saved answer only
+    // if it succeeded, the saved answer is still the one it started from (no other read began) and no newer answer
+    // settled. A failure changes nothing.
+    const p = this.readApp();
+    this.signinReRead = p;
+    void p
+      .then(
+        () => {
+          if (this.appConfigPromise === s.p && this.appSettled?.p === p) this.appConfigPromise = p;
+        },
+        () => undefined,
+      )
+      .finally(() => {
+        if (this.signinReRead === p) this.signinReRead = null;
+      });
+  }
+
+  private loginContext(progress: (stage: LoginStage) => void, card: Pick<LoginContext, 'windowLeft' | 'windowReleased' | 'earlyCard'> = {}): LoginContext {
     return {
+      ...card,
       env: this.env,
       config: this.config,
       parentOrigin: this.parentOrigin!,
@@ -2045,6 +2434,8 @@ export class Vault {
       prefetchJwks: () => this.prefetchJwks(),
       appConfig: () => this.appConfig(),
       appRtt: (app) => this.appRtts.get(app),
+      earlyCloseNow: () => this.earlyCloseRead?.on ?? null,
+      lateMatchNow: () => this.lateMatchRead?.on ?? null,
       otherApps: () => this.otherAppsForWindow(),
       parentWindow: this.host.parent,
       progress,
@@ -2061,11 +2452,18 @@ export class Vault {
       },
       flow: this.o.loginFlow ?? 'combined',
       perfNow: this.perfNow,
+      // D990: the sign-in's own marks (`hana-early:leave-timed-out`).
+      mark: this.o.earlyMark ?? defaultEarlyMark,
       pins: this.rootPins(),
       ...(this.o.googleEmailFlow ? { googleEmailFlow: this.o.googleEmailFlow } : {}),
       ...(this.o.popupWatch ? { popupWatch: this.o.popupWatch } : {}),
       early: { page: this.earlyPage, ...(this.o.earlyObserver ? { observer: this.o.earlyObserver } : {}), ...(this.o.earlyMark ? { mark: this.o.earlyMark } : {}), ...(this.o.earlyTrack ? { track: this.o.earlyTrack } : {}) },
       earlyPort: this.earlyPort(),
+      // D992: this browser's saved copy, read only for the identity a sign-in's own token check named.
+      savedCopy: {
+        read: (who) => this.savedCopies.read(who),
+        drop: (who) => void this.savedCopies.drop(who).catch(() => undefined),
+      },
     };
   }
 
@@ -2273,6 +2671,27 @@ export class Vault {
     }
   }
 
+  /**
+   * D990: the card's "Tap to try again" or "Sign in again", in the frame's trusted click: a fresh sign-in in vault mode,
+   * its window opened in that click (as "Continue signing in"). A blocked window offers "Continue signing in".
+   */
+  private retrySignIn(): void {
+    const pending = this.newPending('vault', false);
+    if (!this.openLoginPopup(pending)) {
+      pending.abort(new VaultError('login_cancelled', 'The sign-in window was blocked'));
+      if (this.pending === pending) this.pending = null;
+      this.offerContinue();
+      return;
+    }
+    void this.finishLogin(pending)
+      .catch((e: unknown) => {
+        if (e instanceof VaultError && e.code === 'session_consumed') this.offerContinue();
+      })
+      .finally(() => {
+        if (this.pending === pending) this.pending = null;
+      });
+  }
+
   /** session_consumed: a "Continue signing in" launcher, whose click starts a fresh login in vault mode. */
   private offerContinue(): void {
     this.continueIntent?.remove();
@@ -2308,6 +2727,8 @@ export class Vault {
       pending.earlyFailed(e);
       // Instant sign-in: a page that had unconfirmed addresses hears `discard` before the sign-in's error.
       pending.display?.close('failure');
+      // D990: a window that has left can't say it: the card does ("Sign-in didn't finish", "Sign-in stopped").
+      this.signinCards.get(pending)?.failed(e instanceof VaultError ? String(e.code) : 'api_unavailable');
       throw e;
     }
   }
@@ -2367,7 +2788,20 @@ export class Vault {
     this.recordWallets(s);
     // D438: token_first's google-record answers the sealed address after the login: the session (and its record) get
     // it when it comes. An `at_login` app waits for it below, before the sheet.
-    if (!s.sealedEmail && success.sealedEmailLater) void success.sealedEmailLater.then((blob) => this.attachSealedEmail(s, blob));
+    // D995: likewise the background google-match of a sign-in that went ahead without waiting for it (`lateMatch`);
+    // the readers of the session's address wait for that one (`emailArriving`).
+    if (!s.sealedEmail && success.sealedEmailLater) {
+      const arriving = success.sealedEmailLater.then(
+        (blob) => this.attachSealedEmail(s, blob),
+        () => undefined,
+      );
+      if (success.lateMatch) {
+        s.emailArriving = arriving;
+        void arriving.then(() => {
+          if (s.emailArriving === arriving) s.emailArriving = null;
+        });
+      }
+    }
     // D411: an `at_login` app asks once per user and app, before the wallet opens. Never fails the login.
     if (success.emailShare) await this.loginEmailShare(s, success);
     if (this.session !== s) throw new VaultError('login_cancelled', 'The sign-in ended');
@@ -2380,6 +2814,11 @@ export class Vault {
     pending.display?.close('success', s.addresses);
     if (this.pending === pending) this.emit('loginProgress', { stage: 'done' });
     this.emit('accountsChanged', { addresses: this.portAddresses(s.addresses) });
+    // D990: the card, if the window had left: "Your wallet is ready", then it hides.
+    this.signinCards.get(pending)?.succeeded();
+    // D992: this browser's saved copy for the next full sign-in, only now that nothing can fail this one any more, and
+    // only when the env's instant sign-in switch was on for it. In the background.
+    if (success.saveCopy) this.saveCopy(s, success.identity);
     // The link this login made (spec "Notices"); the first read of the wallet's methods then reports pending ones.
     if (success.linked) this.emit('linkChanged', { provider: success.linked.provider, status: success.linked.status, effectiveAtMs: success.linked.effectiveAtMs });
     this.methodsSeen = null;
@@ -2655,9 +3094,11 @@ export class Vault {
   /** A dormant session reached its absolute end: as expire() (record deleted if still its own, sessionExpired). */
   private expireDormant(d: Dormant): void {
     if (this.dormant !== d) return;
+    // D996: the "ask again" entry is written before the record (which alone holds the question's key) is deleted.
+    const kept = this.signedOutAsk({ keyPair: d.keyPair, shareId: Uint8Array.from(d.shareId) });
     this.clearDormant();
     this.dropIdentity();
-    void this.deleteRecordIf({ sessionPk: d.sessionPk, share: { shareId: d.shareId, counter: 0, createdAt: null } }).catch(() => undefined);
+    void kept.then(() => this.deleteRecordIf({ sessionPk: d.sessionPk, share: { shareId: d.shareId, counter: 0, createdAt: null } })).catch(() => undefined);
     this.emit('sessionExpired', null);
     this.emit('accountsChanged', { addresses: null });
   }
@@ -2847,6 +3288,8 @@ export class Vault {
 
   private adopt(s: Session): void {
     this.session = s;
+    // D990: a session started: an earlier sign-in's "Sign-in didn't finish" card has nothing left to say.
+    this.signinCard?.clearFailure();
     this.clearDormant();
     const delay = Math.max(0, s.expiresAtMs - this.clock.now());
     s.expiryTimer = this.timers.setTimeout(() => void this.expire(s), Math.min(delay, 0x7fffffff));
@@ -2880,7 +3323,10 @@ export class Vault {
 
   private async expire(s: Session): Promise<void> {
     if (this.session !== s) return;
+    const ranOut = s.persistence === 'session' && s.share && !s.persist ? { keyPair: s.keyPair, shareId: Uint8Array.from(s.share.shareId) } : null;
     this.endSession(false);
+    // D996: the "ask again" entry is written before the record (which alone holds the question's key) is deleted.
+    if (ranOut) await this.signedOutAsk(ranOut);
     await this.deleteRecordIf(s).catch(() => undefined);
     this.emit('sessionExpired', null);
     this.emit('accountsChanged', { addresses: null });
@@ -2924,6 +3370,11 @@ export class Vault {
 
   /** Checks that don't need the API (docs/batch-b-spec.md "Record", "Unlock" step 1). False means delete it. */
   private recordUsable(r: RecordV1): boolean {
+    return this.recordOurs(r) && this.clock.now() < r.expiresAtMs;
+  }
+
+  /** Everything `recordUsable` asks but the time: a record of this app, scope, signer and derivation. */
+  private recordOurs(r: RecordV1): boolean {
     return (
       r.signer === this.env.signer &&
       r.appId === this.config.appId &&
@@ -2931,8 +3382,7 @@ export class Vault {
       r.keyIndex === 0 &&
       r.derivationVersion === DERIVATION_VERSION &&
       bytesEqual(r.ckdKeyHash, this.bundleCkdKeyHash) &&
-      isOwnLoginPath(r.path, this.config.scopeId) &&
-      this.clock.now() < r.expiresAtMs
+      isOwnLoginPath(r.path, this.config.scopeId)
     );
   }
 
@@ -2960,6 +3410,12 @@ export class Vault {
     if (read === 'invalid' || !this.recordUsable(read)) {
       // Still this record (a new sign-in's is left): an unreadable one while it stays unreadable, else the same session.
       const bad = read;
+      // D992: a record of this app and this page that only ran out: was its device signed out meanwhile (asked in the
+      // background, never awaited)? The record goes either way; what the question needs is kept first (D996: the
+      // "ask again" entry, two small store operations, only on this path), so no answer now is not no answer ever.
+      if (bad !== 'invalid' && this.recordOurs(bad) && bad.parentOrigin === this.parentOrigin && parentAllowed(this.config, bad.parentOrigin, this.env.devEnv)) {
+        await this.signedOutAsk({ keyPair: bad.sessionKeyPair, shareId: Uint8Array.from(bad.shareId) });
+      }
       await this.deleteRecordWhile((v) => (bad === 'invalid' ? parseRecord(v) === null : sameStoredSession(v, bad))).catch(() => undefined);
       return;
     }
@@ -2997,8 +3453,16 @@ export class Vault {
             continue;
           }
           if (e.status === 404 || e.status === 410 || e.status === 401 || e.code === 'bad_counter') {
+            // D996: NO "ask again" entry on this route, whatever the refusal: the record and its key go, as before
+            // D996. Here the session on chain is still live (had the record's own end passed, `stored` would have
+            // taken the "ran out" route), so a kept key would still be good for something: with `bad_counter` the
+            // share is live too (a touch, a revoke, an unlock, an identity token's mint); with `share_expired` the
+            // share is dead, but the key could still end the chain session, withdraw the wallet's early-address
+            // record and file reports until that session's own end. The price: a revoke that comes between such an
+            // expiry and the row's pruning is not heard by this browser (its saved copy stays until its 90 days or
+            // the next sign-out). The coordinator's choice, 2026-12-09 (PR 281's re-check).
             await this.dropRecordAt(store);
-            if (e.status === 410) this.broadcastRevoked(r.shareId, shareRevokedRefusal(e));
+            if (e.status === 410) this.broadcastRevoked(r.shareId, this.shareRevoked(e));
           }
           return null;
         }
@@ -3242,6 +3706,9 @@ export class Vault {
     // logout: the user logged out of this app on this device. An unlock in flight here is discarded (D949), and a
     // sign-in or link still running in this tab ends, as it would in the tab that logged out.
     this.logoutEpoch++;
+    // D992: a copy this tab wrote just before the other tab's sign-out reached it goes too (the store is shared: the
+    // tab that signed out has already cleared it; a write still in flight here is stopped by the epoch).
+    if (SAVED_COPY_FORGET_ON_SIGN_OUT) void this.forgetSavedCopies();
     this.pending?.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
     if (s) this.endSession(true);
@@ -3277,6 +3744,16 @@ export class Vault {
     // Only if this tab is still on that session (no sign-in of its own finished while the record was read).
     if (s ? this.session !== s : this.dormant !== d) return;
     const reason: DisconnectReason | undefined = gone ? undefined : 'signed_out';
+    // D992 (decision 4): a record that is gone before its time is taken as a sign-out in another tab whose broadcast
+    // this tab missed, and the saved copies are forgotten here too, in case that tab's own forgetting failed. This is
+    // broader than a sign-out: another tab's unlock also drops the record when the API refuses it for an idle expiry,
+    // an unknown share or a wrong counter (`unlock`), and this tab cannot tell which it was. The cost of forgetting
+    // then is one sign-in without saved lines. Not when another session's record replaced it (that sign-out forgot
+    // them already, and the copy there now is the newer sign-in's), and not at the session's own end: within
+    // RECORD_GONE_EXPIRY_MARGIN_MS of it another tab's expiry timer has deleted the record (tabs' clocks and timers
+    // differ a little), and a plain expiry keeps the copies.
+    const expiresAtMs = s ? s.expiresAtMs : d!.expiresAtMs;
+    if (gone && this.clock.now() < expiresAtMs - RECORD_GONE_EXPIRY_MARGIN_MS && SAVED_COPY_FORGET_ON_SIGN_OUT) void this.forgetSavedCopies();
     void this.startLogoutRevoke({ keyPair: mine.keyPair, share: { shareId: mine.shareId, counter: mine.counter } }).catch(() => undefined);
     if (s) this.endSession(true, reason ? { reason } : {});
     else this.dropDormant(true, reason);
@@ -3312,6 +3789,8 @@ export class Vault {
     if (s?.persist) s.persist.cancelled = true;
     this.pending?.abort(new VaultError('login_cancelled', 'Logged out'));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out'));
+    // D990: a sign-out takes the sign-in card away (its loading words, a failure's "Tap to try again").
+    this.signinCard?.dispose();
     this.shareSheet?.cancel();
     this.methodsSeen = null;
     // This tab's copy is cleared first: in 'none' mode that is the consent itself, which is then stopped on the API. In
@@ -3368,6 +3847,9 @@ export class Vault {
         );
       }
     }
+    // D992 (decision 4): a sign-out forgets this browser's saved copies of this app, whoever they are of (a session
+    // doesn't record who signed in). Before the reply; a storage failure never fails the sign-out.
+    if (SAVED_COPY_FORGET_ON_SIGN_OUT) await this.forgetSavedCopies();
     this.channel?.postMessage({ v: 1, t: 'logout' });
     if (s || wasDormant) this.emit('accountsChanged', { addresses: null });
 
@@ -3410,7 +3892,7 @@ export class Vault {
       if (e instanceof ApiError && e.code === 'share_not_fresh') throw new VaultError(ErrorCode.unauthorized, 'Only within 5 minutes of a fresh sign-in', { reason: 'share_not_fresh' }).fromRequest(e);
       if (e instanceof ApiError && (e.status === 404 || e.status === 410)) {
         // Signed out only when the API says revoked (D695); an expired or unknown share ends without a reason.
-        const signedOut = shareRevokedRefusal(e);
+        const signedOut = this.shareRevoked(e);
         await this.deleteRecordIf(s).catch(() => undefined);
         this.broadcastRevoked(share.shareId, signedOut);
         if (this.session === s) this.endSession(true, signedOut ? { reason: 'signed_out' } : {});
@@ -3499,7 +3981,7 @@ export class Vault {
       if (this.session !== s) return;
       if (e instanceof ApiError && (e.status === 404 || e.status === 410)) {
         // Signed out only when the API says revoked (D695); an expired or unknown share ends without a reason.
-        const signedOut = shareRevokedRefusal(e);
+        const signedOut = this.shareRevoked(e);
         void this.deleteRecordIf(s).catch(() => undefined);
         this.broadcastRevoked(share.shareId, signedOut);
         this.endSession(true, signedOut ? { reason: 'signed_out' } : {});
@@ -3749,6 +4231,21 @@ export class Vault {
       .catch(() => undefined);
   }
 
+  /**
+   * D995: an address saved in the session's own record after this tab took the session up. A second tab that unlocks
+   * while the tab that signed in still waits for its email match gets a record with no address; the address is written
+   * into the record moments later (attachSealedEmail), and this tab takes it from there before it next needs one (an
+   * identity token's mint, the sharing sheet). Only this very session's record (`sessionPk`), only when the session has
+   * none; a read that fails changes nothing.
+   */
+  private async takeRecordedEmail(held: { sealedEmail: string | null }, sessionPk: Uint8Array): Promise<void> {
+    if (held.sealedEmail || !this.store) return;
+    const r = await this.readRecord().catch(() => null);
+    if (r === null || r === 'invalid' || !r.sealedEmail || !bytesEqual(r.sessionPk, sessionPk)) return;
+    if (held.sealedEmail || (this.session ?? this.dormant) !== held) return;
+    held.sealedEmail = r.sealedEmail;
+  }
+
   private shareRequest(blob: string, state: 'not_asked' | 'declined' | 'granted', signer: ConsentSigner, ownGoogleClient: boolean) {
     return {
       pk: this.config.publishableKey,
@@ -3812,6 +4309,9 @@ export class Vault {
     let intent: LauncherHandle | null = null;
     try {
       if (t.held === this.session) await this.persisted(this.session);
+      // D995: a sign-in that went ahead of its email match: the address is on its way (bounded; never rejects).
+      if (t.held === this.session) await this.session.emailArriving;
+      await this.takeRecordedEmail(t.held, t.sessionPk);
       const blob = t.held.sealedEmail;
       let st;
       try {
@@ -3888,6 +4388,9 @@ export class Vault {
   private adoptBroadcastIdentity(m: Extract<VaultBroadcast, { t: 'identity' }>): void {
     const s = this.session ?? this.dormant;
     if (!s || !bytesEqual(s.sessionPk, m.sessionPk)) return;
+    // D995: this tab's address is still on its way, so a token another tab minted meanwhile (it unlocked from the
+    // record, which has no address yet) cannot carry it: not cached here, so this tab's own first token waits and does.
+    if (this.session?.emailArriving) return;
     const c = this.identity;
     if (c && bytesEqual(c.sessionPk, m.sessionPk) && c.iatMs >= m.iatMs) return;
     this.identity = { sessionPk: Uint8Array.from(m.sessionPk), token: m.identityToken, iatMs: m.iatMs, expiresAtMs: m.expiresAtMs };
@@ -3907,12 +4410,17 @@ export class Vault {
     if (hit) return hit;
     // Right after a login the share may still be in the making (D79): the API needs it in 'session' mode.
     if (first.live) await this.persisted(first.live);
+    // D995: a sign-in that went ahead of its email match: the token waits for the address on its way (bounded; never
+    // rejects), so the first token after a sign-in carries the shared email exactly as it did after an awaited match.
+    if (first.live) await first.live.emailArriving;
     return this.o.locks.request(this.identityLockName, async () => {
       const t = this.identityTarget();
       if (!t) return none;
       const cached = await this.checkedCachedIdentity(t, maxAgeMs);
       if (cached === 'ended') return none;
       if (cached) return cached;
+      const held = t.live ?? t.dormant;
+      if (held) await this.takeRecordedEmail(held, t.sessionPk);
       return this.mintIdentity(t);
     });
   }
@@ -3975,7 +4483,7 @@ export class Vault {
   private identityRefusal(e: ApiError, t: IdentityTarget): VaultError {
     if (e.code === 'session_ended') {
       // The share revoked (D695): `data.reason` says signed out; the event stays `sessionExpired`, as before.
-      const signedOut = shareRevokedRefusal(e);
+      const signedOut = this.shareRevoked(e);
       this.endIdentitySession(t, signedOut);
       return new VaultError('session_ended', 'The Journear Passport session has ended', signedOut ? { reason: 'signed_out' satisfies DisconnectReason } : undefined);
     }
@@ -4666,7 +5174,7 @@ export class Vault {
         // A session with no share is told `unknown_share` when the app keeps logins and it has none (its share was never
         // made, or the app switched to 'session' after this tab loaded). That session is fine in memory: it fails closed.
         // Signed out only when the API says revoked (D695).
-        const signedOut = shareRevokedRefusal(e);
+        const signedOut = this.shareRevoked(e);
         void this.deleteRecordIf(s).catch(() => undefined);
         if (s.share) this.broadcastRevoked(s.share.shareId, signedOut);
         this.endSession(true, signedOut ? { reason: 'signed_out' } : {});

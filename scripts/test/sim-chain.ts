@@ -18,6 +18,10 @@ interface SimAccount {
   amount: bigint;
   codeHash: string;
   keys: AccessKeyListEntry[];
+  /** view_account's storage_usage (default 1000). */
+  storageUsage?: number;
+  /** view_code's size in bytes (absent: the account has no readable code). */
+  codeBytes?: number;
 }
 
 const EMPTY = '11111111111111111111111111111111';
@@ -35,6 +39,8 @@ export class SimChain {
   issuer: { iss_values: string[]; kids: string[] } | null = null;
   /** Issuers by provider, when a test seeds them: get_issuer and set_issuer use these first (else `issuer`). */
   issuersByProvider: Record<string, { iss_values: string[]; kids: string[] }> = {};
+  /** The passkey address list (layout v6), or null for a contract without it: pairs in force, and waiting with their time. */
+  passkeyConfig: { origins: [string, string][]; pending: [string, string, number][] } | null = null;
   globalScope: unknown = null;
   /** Other scopes by id (the console sink, D238); admin_register_scope adds `s<next>`. */
   scopes: Record<string, { id: string; owners: unknown[]; clients: [string, string][]; allow_shared: boolean }> = {};
@@ -45,6 +51,10 @@ export class SimChain {
   readonly daos = new Map<string, { policy: SputnikPolicy; proposals: DaoProposal[] }>();
   /** When set, the next `migrate` after execute_upgrade panics (the deploy rolls back). */
   failMigrate = false;
+  /** The layout version the new code's `migrate` leaves (absent: unchanged). */
+  stateVersionAfterUpgrade: number | null = null;
+  /** The latest final block's time, when it trails `now` (absent: `now`). */
+  blockTime: number | null = null;
   /** The factory's default code hash. */
   factoryCodeHash: string;
 
@@ -82,8 +92,10 @@ export class SimChain {
       chainId: async () => 'testnet',
       account: async (id: string): Promise<AccountView | null> => {
         const a = this.accounts.get(id);
-        return a ? { amount: a.amount.toString(), locked: '0', code_hash: a.codeHash, storage_usage: 1000 } : null;
+        return a ? { amount: a.amount.toString(), locked: '0', code_hash: a.codeHash, storage_usage: a.storageUsage ?? 1000 } : null;
       },
+      codeSize: async (id: string): Promise<number | null> => this.accounts.get(id)?.codeBytes ?? null,
+      blockTimeMs: async (): Promise<number> => this.blockTime ?? this.now,
       accessKeys: async (id: string) => this.keysOf(id).map((k) => structuredClone(k)),
       view: (async (account: string, method: string, args: Record<string, unknown> = {}) => this.view(account, method, args)) as <T>(account: string, method: string, args?: unknown) => Promise<T>,
       sendTx: async (signer: TxSigner, receiver: string, actions: Action[]) => this.send(signer, receiver, actions),
@@ -119,6 +131,9 @@ export class SimChain {
         return structuredClone(this.keyChanges);
       case 'get_issuer':
         return structuredClone(this.issuersByProvider[String(args.provider)] ?? this.issuer);
+      case 'get_passkey_config':
+        if (!this.passkeyConfig) throw new Error('MethodNotFound');
+        return { origins: structuredClone(this.passkeyConfig.origins), pending_origins: this.passkeyConfig.pending.map(([rp_id, origin, effective_at_ms]) => ({ rp_id, origin, effective_at_ms })) };
       case 'get_scope':
         return structuredClone(args.scope_id === 'global' ? this.globalScope : (this.scopes[String(args.scope_id)] ?? null));
       case 'scope_for_client': {
@@ -341,7 +356,12 @@ export class SimChain {
         if (codeHashOf(raw) !== pending.code_hash) throw new Error("Smart contract panicked: Code doesn't match the proposed hash");
         g().pending_upgrade = null;
         // Deploy + migrate are one receipt: a failing migrate keeps the old code (the execute receipt still commits).
-        if (!this.failMigrate) this.accounts.get(this.signer)!.codeHash = pending.code_hash;
+        if (!this.failMigrate) {
+          const acct = this.accounts.get(this.signer)!;
+          acct.codeHash = pending.code_hash;
+          acct.codeBytes = raw.length;
+          if (this.stateVersionAfterUpgrade !== null) g().state_version = this.stateVersionAfterUpgrade;
+        }
         return null;
       }
       case 'propose_owner':
@@ -361,6 +381,22 @@ export class SimChain {
       case 'execute_issuer_key_change':
       case 'remove_issuer_key':
         return method === 'remove_issuer_key' ? true : 7;
+      case 'set_passkey_origins': {
+        // As passkeys.rs: the list is replaced; a pair left out goes at once; a new pair waits the governance delay.
+        this.assertOwner(predecessor);
+        if (!this.passkeyConfig) throw new Error('MethodNotFound');
+        const pairs = args.pairs as [string, string][];
+        if (pairs.length > 4) throw new Error('Smart contract panicked: Too many passkey addresses');
+        const has = (list: readonly (readonly [string, string, ...unknown[]])[], p: [string, string]) => list.some((q) => q[0] === p[0] && q[1] === p[1]);
+        const cfg = this.passkeyConfig;
+        // `expected`: the whole list, in force and waiting, sorted by bytes; anything else is refused.
+        const sorted = [...cfg.origins, ...cfg.pending.map((p): [string, string] => [p[0], p[1]])].sort((a, b) => Buffer.compare(Buffer.from(a[0]), Buffer.from(b[0])) || Buffer.compare(Buffer.from(a[1]), Buffer.from(b[1])));
+        if (JSON.stringify(args.expected) !== JSON.stringify(sorted)) throw new Error('Smart contract panicked: The passkey addresses changed since they were read');
+        cfg.origins = cfg.origins.filter((p) => has(pairs, p));
+        cfg.pending = cfg.pending.filter((p) => has(pairs, [p[0], p[1]]));
+        for (const p of pairs) if (!has(cfg.origins, p) && !has(cfg.pending, p)) cfg.pending.push([p[0], p[1], this.now + G()]);
+        return null;
+      }
       case 'set_issuer': {
         this.assertOwner(predecessor);
         const seeded = this.issuersByProvider[String(args.provider)];

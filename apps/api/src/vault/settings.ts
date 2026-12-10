@@ -35,6 +35,10 @@ export interface SettingsRow {
   /** Migration 0040 (D982), read only with `{ earlyAddresses: true }`: the app's switch and the env's (NULL: absent). */
   early_addresses?: number;
   instant_signin?: number | null;
+  /** D990, migration 0043: the env's early-close switch (NULL: absent, which is on). */
+  early_close?: number | null;
+  /** D995, migration 0045: the env's switch for sign-in step 4 (NULL: absent, which is on). */
+  late_match?: number | null;
 }
 
 /** Settings in force at a given time, as the vault page inlines them. */
@@ -61,7 +65,7 @@ export async function getSettingsRow(db: D1Database, appId: string, opts: { earl
   if (!opts.earlyAddresses) return plain();
   try {
     return await db
-      .prepare(`SELECT ${SETTINGS_SELECT}, a.early_addresses, (SELECT e.value FROM env_settings e WHERE e.name = 'instant_signin') AS instant_signin FROM apps a LEFT JOIN scopes s ON s.scope_id = a.scope_id WHERE a.id = ?1`)
+      .prepare(`SELECT ${SETTINGS_SELECT}, a.early_addresses, (SELECT e.value FROM env_settings e WHERE e.name = 'instant_signin') AS instant_signin, (SELECT c.value FROM env_settings c WHERE c.name = 'early_close') AS early_close, (SELECT m.value FROM env_settings m WHERE m.name = 'late_match') AS late_match FROM apps a LEFT JOIN scopes s ON s.scope_id = a.scope_id WHERE a.id = ?1`)
       .bind(appId)
       .first<SettingsRow>();
   } catch (e) {

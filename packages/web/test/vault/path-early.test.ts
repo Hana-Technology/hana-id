@@ -134,6 +134,9 @@ describe('D980: the path reads start beside google-match', () => {
   it('an own wallet: only get_identity runs early, and it is the one the path is read from', async () => {
     const b = new Browser();
     enableEmail(b.backend, issuer);
+    // D995's standing read (sign-in step 4) is off here, so the count below is D980's own read alone; with it on, the
+    // two providers are each asked once more (match-not-awaited.test.ts "the reads it makes").
+    b.backend.app.lateMatch = false;
     const release = holdMatch(b);
     const t = await tab(b);
     const { pending } = await startLogin(t);
@@ -172,8 +175,9 @@ describe('D980: the path reads start beside google-match', () => {
     const reply = await pending;
     expect((reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(E)));
     // Nothing read again for the path between google-match and /v1/login: those reads were the path's (the pin's own
-    // check reads nothing: the pin names the root the path opens).
-    expect(atLogin).toEqual(during);
+    // check reads nothing: the pin names the root the path opens). The one more `get_account` is D990's: the wallet's
+    // banners for the window's `leave` notice, read beside the sign-in once the path is known.
+    expect(atLogin).toEqual({ ...during, a: during.a + 1 });
     expect(b.backend.count('/v1/login')).toBe(2);
   });
 
@@ -240,7 +244,8 @@ describe('D980: the path reads start beside google-match', () => {
     b.backend.googleMatch = () => ({ decision: 'case_a', googleHosted: true, linkable: true, emailToken, linkImmediate: true });
     const release = holdMatch(b);
     await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await g.token(tokenClaims(run.params, {}, t.browser.timers.now)), accessToken: 'ya29.test' } as RelayPayload);
-    await until(() => b.backend.matchCalls.length === 1 && reads(b, 'get_identity', G) === 1, 'the early get_identity');
+    // (One early read of the path, and D995's two standing reads, one per provider: G has no wallet, so it waits.)
+    await until(() => b.backend.matchCalls.length === 1 && reads(b, 'get_identity', G) >= 1, 'the early get_identity');
     release();
     const reply = await pending;
     expect(reply.error).toBeUndefined();

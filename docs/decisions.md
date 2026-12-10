@@ -1,7 +1,7 @@
 # Decision log
 
 One entry per decision: what was decided, when, why, what was rejected, its status, and where it is written down.
-Last verified against code: 2026-12-09 (branch `feat/deploy-prepare-migrate`, after PR 264's re-check: D989 decided (2) and (5), the snapshot before the bookmarks and wrangler's "No migrations to apply!"); 2026-12-09 (branch `feat/evm-preview-window`: a dated line under D976 after PR 265's re-check); 2026-12-09 (branch `fix/instant-signin-confirm-real-network`, not merged, not deployed: a dated line under D982, the confirm on a real network's order (step 0)); 2026-12-09 (branch `fix/instant-signin-check-real-api`: a dated line under D982, the check's first real run); 2026-12-09 (branch `feat/deploy-prepare-migrate`, after PR 264's review: a dated line under D989); 2026-12-09 (branch `feat/deploy-prepare-migrate`: D989, `deploy:prepare` and `deploy:migrate`); 2026-12-09 (branch `docs/d986-confirmed`: a dated line under D986, the Tech Lead's confirmation after the correction); 2026-12-09 (branch `feat/instant-signin-spike-age`: dated lines under D986, the spike rule's record age as decided (what it buys corrected after review: a one-time day of preparation), and under D982, decision 13's stages kept); 2026-12-09 (branch `feat/instant-signin-smoke`: a dated line under D982, the deployed-env check and the timing); 2026-12-09 (branch `fix/instant-signin-review-api`, after PR 258's second re-check: a dated line under D982, the lost mismatch report's replay); 2026-12-09 (branch `fix/instant-signin-review-api`, after PR 258's re-check: a dated line under D982); 2026-12-09 (branch `fix/instant-signin-review-api`, not merged: dated lines under D982 and D986 for the whole-feature review's API side, and the spike rule's open finding); 2026-12-09 (branch `fix/instant-signin-review-browser`: a dated line under D982, the browser-side review's fixes); 2026-12-09 (branch `test/instant-signin-e2e-gaps`, after PR 256's review: a dated line under D982); 2026-12-09 (branch `test/instant-signin-e2e-gaps`, tests only: a dated line under D982, piece 7); 2026-12-09 (branch `fix/instant-signin-flaky-tests`, from `next` @ `af967308`, tests only: a dated line under D985, three flaky tests fixed at their cause); 2026-12-09 (branch `feat/instant-signin-alerts`, after check-record's review: a dated line under D982, only a difference on a served record is real); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's re-check: a dated line under D982, `instant-signin:check-record`); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: a dated line under D982); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: a dated line under D982, the alerts piece built on the API side); 2026-12-09 (branch `feat/instant-signin-write`, after PR 253's review: a dated line under D982); 2026-12-09 (branch `feat/instant-signin-write`, not merged: a dated line under D982, piece 4c built); 2026-12-09 (branch `feat/instant-signin-home`, after PR 252's review: a dated line under D982, the narrow reading); 2026-12-09 (branch `feat/instant-signin-home`, not merged: a dated line under D982, Home's withdrawal and the pin clearing); 2026-12-09 (branch `feat/instant-signin-join`, after PR 251's re-check: a dated line under D982, the refusal's `early_discard` kept); 2026-12-09 (branch `feat/instant-signin-join`, not merged: dated lines under D982 after PR 251's review and for the Tech Lead's approval of the three small wordings); 2026-12-09 (branch `feat/instant-signin-join`, not merged: dated lines under D982, the join of pieces 4a and 4b and the Tech Lead's approval of the window's wording); 2026-12-09 (branch `feat/instant-signin-window`, not merged: a second dated line under D982, piece 4b after the review of PR 250); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: a dated line under D982, piece 4b built and the choices made in it); 2026-12-09 (branch `feat/instant-signin-vault`, PR 249: dated lines under D982 after its review and re-review); 2026-12-08 (branch `feat/instant-signin-vault`, PR 249, not merged, not deployed, off: a dated line under D982 for piece 4a's readings, the env/app switches and every exit); 2026-12-08 (branch `feat/instant-signin-api`, after PR 246's review, not merged, not deployed, off: D986 added (the spike rule, the Tech Lead's yes, and the review's other fixes), a dated correction under D982); 2026-12-08 (branch `feat/instant-signin-api`, from `next` @ `d8460357`, not merged, not deployed, off: a dated line under D982, piece 3's first part and its readings); 2026-12-08 (branch `chore/verify-retry-resume`, from `next` @ `10dc1494`, not merged: D985); 2026-12-08 (branch `perf/signin-small-savings`, from `next` @ `41f3749a`, not merged, not deployed: after the security review of PR 243 and its re-review: D984's `InvalidChain` wording, invocation logs off for good, the block's own time, and a dated block of the five changes; D21's line and the Superseded row say the block's own time; D984 added (three sign-in speed-ups, the Tech Lead's yes), a dated line under D21, a row of "Superseded or amended"); 2026-12-08 (branch `perf/signin-scope-overlap`, from `next` @ `41f3749a`, not merged, not deployed; after the security review of PR 241: a failing early read is read again only if it had failed before the old code would have started it, so never slower to fail than before; the API's early reads under `waitUntil`; D983 states its amendment of D979's rule; after the re-review: "the slowest failure never takes more reads", the tests made deterministic: D983 added (two more side-by-side reads in sign-in, timing only)); 2026-12-08 (branch `docs/instant-signin-b-design`, fourth version, docs only, not merged: a fourth dated block under D982, the Tech Lead's approval and answers of the evening); 2026-12-08 (branch `docs/instant-signin-b-design`, third version, docs only, not merged: a third dated block under D982, the re-review of `271153a5`); 2026-12-08 (branch `docs/instant-signin-b-design`, second version, docs only, not merged: two dated blocks under D982, the Tech Lead's answers to decisions 1, 8, 10, 11 and 12 and the security review of PR 240); 2026-12-08 (branch `docs/instant-signin-b-design`, from `next` @ `bd5c7796`, docs only, not merged: D982 added (instant sign-in: direction B chosen by the Tech Lead, design awaiting approval), a dated line under D967, a row of "Superseded or amended"); 2026-12-08 (branch `feat/test-app-badge`, from `next` @ `1cd702c0`, merged with `next` @ `56e9aed2`, `1a962b6f` and `934eb5a4`, not merged, not deployed: dated blocks under D573 and D974, the test-app badge, its word "Sandbox" the Tech Lead's choice; Passport Home's row badge says it too; the fixes after the security review of PR 232, the badge's words in app names, the re-review's N1 fix (the ordinary words only as written), N2's deploy check and N3's residual; the Tech Lead's four answers of 2026-12-08 (the rule yes, the right edge built, Home's "Sandbox" yes, the demo-on sentence ok); the final review's F1 and F2 (only the ordinary space in a name; × and † read as letters) and its layout notes; no decision number added); 2026-12-08 (branch `fix/serde-json-advisory-0659`, from `next` @ `931fed7d`, not merged, nothing deployed: D981 added (RUSTSEC-2026-0659 triaged until 2026-12-15, the Tech Lead's choice), a dated line under D975; 2026-12-08 (branch `feat/evm-preview-engine`, from `next` @ `1cd702c0`, not merged, not deployed: D976 added, with its dated blocks after the security review of PR 230 and its re-review: decision 4 corrected, the phase-2 wording note, the known gaps and the phase-3 follow-ups); 2026-12-08 (branch `fix/sandbox-dev-drpc-fallback`, from `next` @ `56e9aed2`, not merged, not deployed: D977 added, sandbox-dev's second NEAR provider becomes dRPC, the Tech Lead's choice; dated lines under D65, D263, D435, D900, D903 and D941; a row of "Superseded or amended"); 2026-12-08 (branch `docs/deploy-record-20261208`, from `next` @ `1cd702c0`, docs only, not merged: dated lines of 2026-12-08 under D958, D961, D962, D966, D967, D969, D970, D971, D972, D973, D974 and D975: the sandbox-dev deploy of `develop` @ `11f0c8208473`, the governed upgrade to `2Vv9ihza…`, `deploy:env`'s second real run; no decision number added); 2026-12-08 (branch `fix/serde-json-advisories`, from `next` @ `93ec6fc8`, merged with `next` @ `94238660`, not merged, nothing deployed: D975 added, two serde_json advisories triaged until 2026-12-15, the Tech Lead's choice); 2026-12-08 (branch `docs/instant-signin-a-closed`, from `next` @ `93ec6fc8`, docs only, not merged: a dated line under D967, the Tech Lead closed option A of instant sign-in, B or nothing (C) stays open; no decision number added); 2026-12-08 (branch `feat/instant-signin-contract`, after PR 244's re-review of `a7f72190`, not merged, not deployed: D987 says why the full list and that a scan that can't run doesn't block the upgrade); 2026-12-08 (branch `feat/instant-signin-contract`, from `feat/instant-signin-core` @ `8422f596`, merged with `next` @ `2833caf6`, not merged, not deployed: D987); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not merged: D988, checked against `next`, the vectors file and the API branch's environment switch); 2026-12-07 (branch `fix/frozen-org-note`, from `next` @ `5c3e28bb`, not merged, not deployed: a dated line under D970, the Branding note's wording in a frozen organisation (the Tech Lead's shorter one, PR 223) and app names that wrap at phone width; a dated line under D126, the 7-year deletion review is a founder's; no decision number added); 2026-12-07 (branch `fix/chance-failures-1207b`, from `next` @ `8c8d20c3`, merged with `next` @ `5c3e28bb`, test-only, not merged: D956's fifth dated line); 2026-12-07 (branch `chore/verify-lock`, from `next` @ `bbd862da`, not merged: a dated line under D413, the Tech Lead's decision of 2026-12-07 that one verify runs at a time on the machine, built as `scripts/verify-lock.mjs`; no decision number added); 2026-12-07 (branch `fix/session-expiry-margins`, from `next` @ `08b211ac`, merged with `next` @ `8c8d20c3`, not merged, not deployed: D973 added; D972's two notes on it updated; D972 T8, the unrecorded-mismatch gap accepted for testnet); 2026-12-07 (branch `fix/reserve-sweep-alarm`, from `fix/chance-failures-1207` @ `b2fe3b60`, merged with `next` @ `08b211ac`, not merged, not deployed: D956's fourth dated line, D475's note, after #219's review); 2026-12-07 (branch `fix/chance-failures-1207`, from `fix/near-logout-flake` @ `847eb004`, test-only, not merged: a third dated line under D956, one product fault found); 2026-12-07 (branch `fix/near-logout-flake`, from `next` @ `5701a4cb`, merged with `next` @ `bbd862da`, test-only, not merged: a second dated line under D956, requests a test leaves unsettled); 2026-12-07 (branch `feat/passkey-server`, from `next` @ `9abc0486`, merged with `next` @ `bbd862da`, not merged, not deployed: D972 added, with the Tech Lead's decisions T1 to T6; D971 item 6's skew wording); 2026-12-07 (branch `feat/auto-approve-paused-line`, from `next` @ `2065da18`, the Tech Lead's wording decision of 2026-12-07, not merged, not deployed: a dated line under D971, the approval window's "Auto-approve is paused" line, built; its "not built" note removed; no decision number added); 2026-12-07 (branch `docs/actor-tech-lead`, from `next` @ `5701a4cb`, docs only, not merged: a dated line under D126, the playbooks' actor "the Tech Lead"); 2026-12-07 (branch `fix/slow-rule-test`, from `next` @ `576b2984`, test-only, not merged: a dated line under D956, the timing tests' measure); 2026-12-07 (branch `docs/roadmap-clean-approvals`, from `next` @ `9abc0486`, docs only, not merged: a dated line under D808, the Tech Lead's direction for cleaner approval windows; no decision added or changed); 2026-12-07 (branch `feat/share-last-use`, not merged, not deployed: D971 gains a dated block for the Tech Lead's two decisions of 2026-12-07 (ask in the approval window, nobody signed out; the same rule for a sign-in that isn't saved), its title and status changed to match, choices 3, 8, 9 and 11 marked as replaced; dated lines under D539 and D967 item 3; no other decision changed); 2026-12-04 (branch `feat/share-last-use`, after PR 210's review and re-check, not merged, not deployed: the touch's hard bound and which failed touches are retried; D971's title and choice 8 say `'none'` mode has no person check, with its session at 23 h 50 min since 0036; a dated block on the touch as changed after the review; D971 at the end (the stored last-use time as built: two times on the share, a quiet tab's wake as nobody's use, the auto-approve person check, SDK 0.5.3; the design choices are the build's own, put to the Tech Lead), with dated lines under D539, D610 and D967 item 3; no other decision changed); 2026-12-04 (branch `fix/budget-window-at-midnight`, from `next` @ `afaff4a7`, not merged, not deployed: D956's dated line of 2026-12-04, the budget edge it reported now fixed; no decision added or changed); 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, merged with `next` @ `1781edae`, not merged, not deployed: D969, the contract's refusal of the identity app key, approved by the Tech Lead, placed between D968 and D970, checked against MPC contract 3.19.0); 2026-12-04 (branch `docs/d968-ckd-domain`, merged with `next` @ `199046e0`, docs only, not merged: D970 at the end (Passport Home's "Show my addresses" accepted for testnet under the move's limits; the address-shape rule to reach the app's own name in the sign-in, approval and export windows, not policy labels; the mismatch warning keeps sending users to the app's support team for now); in D968, the identity-point app key check now points to D969 (approved later the same day, in an open branch); no other decision changed); 2026-12-04 (branch `docs/d968-ckd-domain`, from `next` @ `afaff4a7`, docs only, not merged: D968 at the end (mainnet launches on CKD domain 6, to be confirmed at the address freeze; sandbox-dev stays on domain 2 for now; a checklist item for a CKD domain retired after launch), with the research behind it, the repo-side reasons not to move sandbox-dev now, checked against the code, and the questions for NEAR; no other decision changed); 2026-12-04 (branch `fix/midnight-sensitive-tests`, on `next` @ `2e20825c`, test-only, not merged: a dated line under D956, the tests that failed by time of day; no new decision); 2026-12-04 (branch `feat/passkey-core`, merged with `next` @ `91aa4536`, not merged, not deployed: a dated line under D966 item 3 (the identity rule's test cases written in PR 202 and independently reviewed; final once the spec's corrections are merged with them); no decision added or changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, merged with `next` @ `39678870` and `ef42ca42`, not merged, not deployed: a dated line under D966 item 1 (near-sdk 5.30.2 and Rust 1.95.0, why not 5.31.0, the other contracts, cargo-near and the Cargo version unchanged); no decision added or changed); 2026-12-04 (branch `docs/instant-signin-spec`, merged with `next` @ `31fcf377`, docs only, not merged: D967 at the end (instant sign-in: an on-chain fingerprint designed and parked, the direction C for now; the stay-unlocked window lengthened inside the on-chain session, with a stored last-use time (and, as the build's own addition, a 2-hour limit on the key in memory); Passport Home shows no recorded address until the wallet is opened; the design in `instant-signin-spec.md`, a draft, parked, revised after an independent review), with a dated line under D610 (reopened) and a row of "Superseded or amended" for it; no other decision changed); 2026-12-04 (branch `docs/d966-passkey-decisions`, from `next` @ `eeff1265`, docs only, not merged: D966 at the end (the Tech Lead's answers to the passkey spec's 14 decisions), with a dated line in D964 and one in D965 and a row of "Superseded or amended" for D964 item 11 and its open audit point; no other decision changed); 2026-12-04 (branch `docs/passkey-spec`, merged with `next` @ `28c47789`, docs only, not merged: a dated line under D964 pointing to `passkey-spec.md`; no decision added or changed); 2026-12-04 (branch `docs/catchup-1204`, from `next` @ `437a6ecf`, not merged: D963 (gas sponsorship's switch-on parked by the Tech Lead) D964 (the Tech Lead's passkey answers, staging's passkey domain, the identity rule and the contract check included) and D965 (the audit before the address freeze) at the end, with a dated line in D960 and one in D956 (the tests that failed by date, PR 194, and those still to move off fixed dates); dated lines in D958 (its first real run, 2026-12-03) and D962 (the new test of its item 3); no other decision changed); 2026-12-03 (branch `feat/link-notice-wording`, from `next` @ `06ad22b0`, not merged: D961 at the end, decided (the words approved by the Tech Lead from the screenshots; (a)-(c) settled, (d) open), and D962 after it (the notice reads the confirmed view; a disagreement, or a path that moved to a root's wallet after the read, refuses the sign-in; a member's `effective_at_ms` compared on both providers), with rows of "Superseded or amended" for D865 (two) and D263; no other decision changed); 2026-12-03 (branch `fix/two-tab-sign-out`, from `next` @ `ce6473e6`, merged with `next` @ `91c9d61c`, not merged: D959 between D958 and D960, after PR 190's review and the Tech Lead's three answers; no other decision changed); 2026-12-03 (branch `feat/deploy-env-script`, from `next` @ `f93c085c`, merged with `next` @ `ce6473e6` and `01ad348a`, after PR 188's review fixes and its second review (1c: a deploy counts only with wrangler's `Current Version ID:`), not merged: D958 before D960, the one-command deploy `pnpm deploy:env` (the deploys on the terminal, the checkout checked before each deploy and check, a partly deployed step named), the verify record and the manifest's stamps key; D951 (then on an open branch) merged in from `next`; no other decision changed); 2026-12-03 (branch `docs/audit-decisions`, from `next` @ `ce6473e6`, docs only, not merged: D960 at the end, the external audit's window, scope and code freeze; D958 and D959 are reserved by other open work; no other decision changed); 2026-12-03 (branch `feat/staff-directory-rate-limit`, merged with `next` @ `f93c085c`, not merged: D951's arithmetic names the two assumptions behind a list page's 132 rows and the later index; D951 in its place before D952, D956 and D957 at the end); 2026-12-03 (branch `feat/staff-directory-rate-limit`, after the review of 8959e05b, not merged: D951's narrow searches each read through an index pinned in the SQL, the re-measured table, the threshold per staff member (300 for two, about 100 for three; build the search index before adding a third), the wording); 2026-12-03 (branch `feat/staff-directory-rate-limit`, not merged: D951 amended with the Tech Lead's answers of 2026-12-03, 30 look-ups kept and option a for D1 rows read, the broad-search limit of 5 in any 5 minutes, the measured cost per kind of search, and the directory size, about 300, at which the search index must be built; no other decision changed); 2026-12-03 (branch `docs/roadmap`, from `next` @ `86d29403`, docs only, merged with `next` @ `ee2f1f2f` (D956, PR 187), not merged: D957 at the end, D942's "To confirm" 7 marked closed by D956, a roadmap doc and its two new items at the Tech Lead's request; D951 is taken by an open branch; no other decision changed); 2026-12-03 (branch `fix/flaky-tests-1203`, from `next` @ `86d29403`, not merged: D956 at the end, the remaining chance test failures of 2026-12-02 and two of 2026-12-03's pre-deploy run fixed at their cause, one left as a candidate; D953's "Neighbours" given a clause from PR 181's review); 2026-12-02 (branch `feat/staff-directory-rate-limit`, after PR 183's review, not merged: D951 amended: the reviewer's findings, the Tech Lead's look-up limit (30 calls in any 5 minutes), the measured cost per call and one session's worst day, the open question of D1 rows read, the alert's delivery wording corrected, its "still trying" state, the rollback notes; no other decision changed); 2026-12-02 (branch `feat/staff-directory-rate-limit`, from `next`, not merged, not deployed: D951 at the end, the staff portal's user-directory limit, with a row of "Superseded or amended", then the security review's two findings: the arithmetic stated plainly, the alert sent by the issuer's limiter object from its alarm); 2026-12-02 (branch `feat/console-scope-page-wording`, from `next` @ `b5be89ed`, merged with `next` @ `ebaff575`, after PR 184's review fixes, not merged: D955 at the end, the partner console's scope page named the Wallet settings page everywhere and its jargon tidied; D954's follow-ups done there; no other decision changed); 2026-12-02 (branch `feat/evm-disconnect-signs-out`, after PR 177's second and third reviews: D949's unlock epoch, lockless delete, record check (gone or another session's), conditional unlock deletes, late logout answer, residuals); 2026-12-02 (branch `feat/evm-disconnect-signs-out`, after the Tech Lead's decisions on PR 177: D949's local-first logout and SDK 0.5.1); 2026-12-02 (branch `feat/evm-disconnect-signs-out`, from `next`, not merged: D949, an EVM disconnect signs the user out); 2026-12-02 (branch `feat/console-on-chain-owner-wording`, merged with `next` @ `eeaa7d25`, not merged: D954 at the end, the partner console's note for an owner who isn't an on-chain owner; no other decision changed); 2026-12-02 (branch `fix/flaky-tests-1202`, from `next` @ `519bafc7`, not merged: D953 at the end, four chance test failures and their neighbours fixed at their cause; D942's 120 s limit for "an org: 1000" removed; no other decision changed); 2026-12-02 (branch `chore/deploy-record-1202`, from `next` @ `a6ce7257`, docs only, not merged: D950 at the end, the 2026-12-02 deploy of sandbox-dev recorded; D941, D943, D946, D947 and D948 marked deployed to sandbox-dev 2026-12-02 in their status lines; no other decision changed); 2026-12-02 (branch `fix/console-react-router-advisories`, merged with `next` @ `29e19ec5` (PR 178), not merged, not deployed: D948 at the end, the partner console's router moved to React Router 7.18.5 for two new advisories; no other decision changed); 2026-12-02 (branch `feat/console-legibility-users-list`, not merged, not deployed: D946, D947); 2026-12-02 (branch `fix/flaky-tests-1201`, merged with `next` after PRs 168 and 169: D945 after D944, the network's guide says the platform API is on sandbox-dev and not switched on; D944 unchanged); 2026-12-02 (branch `fix/near-first-send`, merged with `next` after PRs 168, 170 and 171: D941 given a section heading of its own, between D940 and D942; D940's note that 5.3's NEAR relay check was done on 2026-12-02); 2026-12-01 (branch `fix/flaky-tests-1201`, from `next`, not merged: D944 at the end, four chance test failures and the who line's 20 px lines; no other decision changed); 2026-12-01 (branch `chore/verify-speed`, from `next`, not merged: D942, before D943 (merged from `next`, given a section heading of its own here), `pnpm verify`'s lanes, stacks and port check; no other decision changed); 2026-12-01 (branch `chore/post-deploy-1201`, from `next` with `develop`'s go-live merge, not merged: D940 at the end, the 2026-12-01 deploy of sandbox-dev recorded and four small fixes; D934's Firefox point answered (Firefox 161.0 has `ancestorOrigins`); D885's last on-chain check of 2026-12-01); 2026-11-26 (branch `docs/platform-guide`, after PRs 158 and 159 merged: the Tech Lead's "ok all" settled under D918, D923, D924, D925, D926, D927, D928, D929, D930 and D932); 2026-11-26 (branch `feat/owner-confirmation`, merged with `next` after PR 158: D931 settled by the Tech Lead on 2026-11-26 (D704 kept, a staffer's reason visible to partners, the rest accepted as built) and P10's screens naming the tab "Web addresses (origins)"); 2026-11-26 (branch `feat/owner-confirmation`, after PR 159's third review: the confirmation notice retried until 7 days after the confirmation with `notice_not_sent`, a scope's id fixed and no delete with apps, the deploy wrapper's environment and config checks, the migration file's presence, D931); 2026-11-26 (branch `feat/owner-confirmation`, after PR 159's second review: the deploy wrapper's one resolved config and argument allowlist with the migration check inside it, the replacing-insert scope backstop, every notice failure counted and `notice_stuck` from the stored count, the queue's notice state, the staff-id wording, deleted apps skipped, D931); 2026-11-26 (branch `feat/owner-confirmation`, after PR 159's review: the scope mark refused while a staff web address waits, the pre-deploy migration check, the deploy wrapper's command-line vars, staff limits, the removal links armed before the first send and the notice's bounded retry, "Journear staff" in partner emails, D931); 2026-11-26 (branch `feat/owner-confirmation`, from `feat/platform-screens`, not merged, not deployed: D931 at the end, the owner's confirmation of web addresses, four eyes on staff ones on a shared wallet, the `local*` guard (piece P10); no other decision changed); 2026-11-26 (branch `docs/confirmations-1126`, from `next`, not merged, docs only: D928 at the end, the Tech Lead's confirmations for PRs 143, 145, 148, 149, 150 and 153, no fresh sign-in for a look-up, the Sodax fork's three follow-ups, and the list of what stays open from D915 to D926; a dated note and the status line of D915, D916, D918, D919, D922, D925 and D926, a dated note under D914; no other decision changed); 2026-11-25 (branch `chore/tidy-1125`, after PR 150's review: D922's "After PR 150's review" list and its corrections, D910's note; no other decision changed); 2026-11-25 (branch `chore/tidy-1125`, from `next`, not merged, not deployed: D922 at the end, four tidy-ups, and a dated note under D910; no other decision changed); 2026-11-25 (branch `docs/deploy-after-neon-reset`, from `next`, docs only: D921 at the end, the next deploy waits for Neon's allowance to reset, amending D920's deploy timing; no other decision changed); 2026-11-25 (branch `docs/readiness-owner-confirmed`, from `next`, docs only: D920 at the end, the Tech Lead confirms the readiness page's Owner split and the deploy timing; no other decision changed); 2026-11-25 (branch `feat/shared-scope-rules`, after PR 145's review: D915's dated list "After PR 145's review" and its points 3, 4 and 6 marked; with `next` merged in, D915 placed between D914 and D917); 2026-11-25 (branch `feat/shared-scope-rules`, from `next`, not merged, not deployed: D915 at the end, the shared-scope rules (spec piece P0); no other decision changed); 2026-11-25 (branch `feat/shared-wallet-line`: D912's five points confirmed by the Tech Lead, "ok for A to E", and the quotation marks inside each name's box); 2026-11-25 (branch `docs/confirmations-1125`, from `next`, not merged, not deployed, docs only: D917 at the end, the Tech Lead's confirmations of groups A to E and four eyes for staff proposals on a shared scope; a dated note under D906, D907, D908, its "After PR 135's review" list, D910 and D914; a row of "Superseded or amended" for D914's proposal 5; no other decision changed); 2026-11-25 (branch `docs/platform-answers`, from `next`, not merged, not deployed, docs only: D914 at the end, the Tech Lead's answers to the partner platform spec's N1 to N9, question 8, the rule on platform keys and the fresh sign-in, with PR 142's review; a dated note under D913 and two rows of "Superseded or amended" for D913; no other decision changed); 2026-11-24 (branch `feat/shared-wallet-line`, after PR 141's security review: D912's count, kept answer, "may" line, per-IP window and quoted names); 2026-11-24 (branch `feat/shared-wallet-line`, from `next`, not merged, not deployed: D912 at the end, the shared-wallet line in the sign-in and approval windows); 2026-11-24 (branch `feat/name-sodax-evm-chains`, from `next`, not merged, not deployed: D910 at the end, the approval window names all 14 of Sodax's EVM chains with their own coins; no other decision changed); 2026-11-24 (branch `docs/readiness-owner-column`, from `next`, not merged, not deployed, docs only: one sentence added to the note "The Tech Lead", not "the founder", on the readiness page's Owner column); 2026-11-24 (branch `docs/tech-lead-wording`, from `next`, not merged, not deployed, docs only: the note at the end, entries that named "the founder" as the one who decided now say "the Tech Lead"; no decision changed); 2026-11-24 (branch `feat/payment-account-name`, from `next`, not merged, not deployed: D907 and D908 at the end (D908: the console's "See an example", the memo label's hint, the waiting card's email line), a matching payment's sentence ends with the destination's address book name, with a row of "Superseded or amended" for D896); 2026-11-24 (branch `docs/sodax-sdk-integration`, after PR 136's review: D909's decided, direction and parked items split, two standing decisions written down, the address-freeze wording, tested/read/inferred marks); 2026-11-24 (branch `docs/sodax-sdk-integration`, from `next`, not merged, not deployed, docs only: D909 at the end, the Tech Lead's shared wallet for Sodax partners and the Sodax SDK findings); 2026-11-24 (branch `chore/confirmations-pulse`, after PR 134's review: D906's pulse low point 0.6 and wording); 2026-11-24 (branch `chore/confirmations-pulse`, from `next`, not merged, not deployed: D906 at the end, the Tech Lead's "confirm all" for eight points of D901 to D905 with a dated note under each, the loading spinners' pulse under reduced motion, a row of "Superseded or amended" for D905's still spinner); 2026-11-24 (branch `feat/key-source-operators-text-safety`, from `next`, not merged, not deployed, after PR 133's review: D904's points for the Tech Lead, the two checks built after review, the proof list corrected); 2026-11-24 (branch `feat/key-source-operators-text-safety`, from `next`, not merged, not deployed: D904, after D905 at the end, a row of "Superseded or amended" for D100's count of the CKD key's sources); 2026-11-24 (branch `feat/dev-wording-reduced-motion`, from `next`, not merged, not deployed: D905 at the end: developer-side "gas sponsorship" and the brand's reduced-motion rule, with PR 132's review fixes); 2026-11-24 (branch `feat/home-cancel-waiting-sign-in`, from `next`, not merged, not deployed: D902 at the end, after D903, with its review amendments); 2026-11-24 (branch `feat/labels-line-names-provider-rule`, from `next`, not merged, not deployed: D903, with notes in D891 and D900 and three rows of "Superseded or amended"); 2026-11-23 (branch `feat/partner-labels-window`, from `next`, not merged, not deployed, after PR 123's review: D896 rewritten with the review's 12 fixes and the commit review's two findings, a piece-4 note on D894; before it: D896, partner labels piece 3: the vault's fresh labels to the approval window, the window's box after every warning, the amber and red lines, the `app.renamed` recommendation, the list to confirm); 2026-11-23 (branch `fix/app-name-passport-tiers`, from `next`, not merged, not deployed: a dated note on D891, the Tech Lead's "Refuse" for edition words beside "Passport" ("Passport Plus", "Passport Pro", "Passport One") and "narrow it" to 12 words, PR 117's review fixed, the positions to confirm); 2026-11-23 (branch `feat/unreadable-message-one-box`, from `next`, not merged, not deployed: a dated note on D886, the Tech Lead's one amber box for a message Journear can't read, and their "ok for two" for keeping the note about networks as its own box; PR 118's review: a row of "Superseded or amended" for D810's sentence, a correction of D886's colour list); 2026-11-23 (branch `docs/batch-confirmed-2026-11-23`, from `next`, not merged, not deployed, docs only: the Tech Lead's "confirm the batch" and "confirm 1 to 8", recorded in "Confirmed in one batch, 2026-11-23" with the list "Open for the Tech Lead as of 2026-11-23"; dated notes splitting what was confirmed from what stays open on D843, D864, D865, D873 to D881, D884 to D886, D888, D890 and D891; D892's verb list and review step decided by the Tech Lead; no behaviour changed); 2026-11-23 (branch `feat/partner-labels-core`, from `next`, not merged, not deployed: D892, the Tech Lead's adoption of the partner-labels proposal's 12 recommendations, and piece 1, the label format, text rules and matcher in core, wired to nothing; the schema, rules, limits and codes to confirm, the verb list and the single meaning of "checked by Journear" for the Tech Lead to confirm; amended after PR 114's review: precedence for Journear's own reading, every true value returned, deny-lists, network and code-hash inputs, the open review-step decision); 2026-11-23 (branch `fix/console-auth-token-test-clock`, from `next`, not merged, not deployed: a dated note on D712, tests only); 2026-11-23 (branch `fix/app-name-passport`, from `next`, not merged, not deployed: D891, "Passport" alone refused as an app name, decided by the Tech Lead; after PR 112's review the wallet-like forms on both sides, imitation letters, check marks, claim words after punctuation and vouching words last, to confirm; amends D686/D765 with a row of "Superseded or amended" and a note on D884); 2026-11-23 (branch `feat/home-shell-step1`, from `next`, not merged, not deployed: D888, Passport Home's structure A and the Tech Lead's two related decisions, decided 2026-11-23; step 1's shell, amended after PR 109's review, to confirm; notes on D553 and D878); 2026-11-23 (branch `feat/evm-relayer-auto-resume`, from `next`, not merged, not deployed: D890, decided by the Tech Lead, its details to confirm, amending D851 and answering D882's open question, with a row of "Superseded or amended"); 2026-11-23 (branch `feat/demo-plain-wording-2`, from `next`, not merged, not deployed: D889, the hosted demo's NEAR card in plain words, to confirm; dated notes of the Tech Lead's 2026-11-23 decisions on D884 ("Sponsored by {App}" stays; "Passport" alone refused, not built), D879 (the partner side says "gas sponsorship", built in the partner docs), D793 (the NEAR relay put-back rides with the December deploy), D874 (Home's Cancel and Remove, decided, not built) and D885 (item 11 left for now; item 12's chain facts confirmed by the on-chain check of 2026-11-23, recorded)); 2026-11-23 (branch `feat/remove-findable`, from `next`, not merged, not deployed: D887, decided by the Tech Lead (the button, then "Don’t recognise it?" after PR 108's review), the labels, names, outline and the other two banners to confirm; amends D875 and D881, with notes on both and a row of "Superseded or amended"); 2026-11-19 (branch `feat/free-fee-in-details`, from `next`, not merged, not deployed: D884 and D886, decided by the Tech Lead, the details to confirm, D886 with notes on D35 and D813; amends D858 and D877, with notes on D850, D853, D858 and D877 and a row of "Superseded or amended"); 2026-11-19 (branch `fix/e2e-local-alarm-cadence`, from `next`, not merged, not deployed: D882, the local stack's alarm decided while building, to confirm, and the open question on backing off while paused); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: D879, decided by the Tech Lead, the reworded sentences to confirm, with notes on D843 and D853 and a row of "Superseded or amended"; amended after its review: the scoped "affects" line, "the relayer wallet", "gas price limit", "a little ETH for gas", "NEAR relay: a billing record is late"); 2026-11-19 (branch `feat/unbroken-address-copy`, from `next`, not merged, not deployed: D876, D877 and D878, decided or asked for by the Tech Lead, the details to confirm, amended after PR 101's review (counterparty rows' layout, decided by the Tech Lead to stay in one piece, and the groups switch, the hint's words and order, the mono values, the kept spaces); amends D859, D850 and D858, with two rows of "Superseded or amended"); 2026-11-19 (branch `test/e2e-hand-browser`, from `next`, not merged, not deployed: D880, test tooling, the Tech Lead's request, its details to confirm); 2026-11-19 (branch `feat/remove-added-sign-in-any-age`, from `next`, not merged, not deployed: D875, decided by the Tech Lead, its details to confirm, amended after PR 100's review, with a row of "Superseded or amended" and amendments to D259 and D874); 2026-11-19 (branch `feat/home-sign-in-list`, from `next`, not merged, not deployed, after its independent review: D874 amended, to confirm); 2026-11-19 (branch `feat/home-sign-in-list`, from `next`, not merged, not deployed: D874, Passport Home's "Ways to sign in", read-only, to confirm); 2026-11-19 (branch `fix/neon-compute-wakeups`, from `next`, not merged, not deployed: D872, the direction confirmed by the user, the details decided while building, to confirm; amends D280/D380 and D425; amended after review (items 8–11, to confirm) and item 12, the deploy after Neon's reset, confirmed by the user 2026-11-19); 2026-11-18 (branch `fix/evm-sponsor-gas-limit-not-users-fault`, not merged, not deployed: D847 amended, a refusal over the gas Journear set is not the user's failure, to confirm); 2026-11-18 (branch `test/evm-sponsor-anvil-lane`, not merged, not deployed: D868 new, the anvil lane, to confirm); 2026-11-18 (branch `feat/admin-evm-sponsor`, from `next`, not merged, not deployed: after its re-check: D843 items 19–22 (the leak mark, the tick, the token, a fresh view) and D851’s note; D843 new, amended after its independent review (items 11–18), D851's note that the staff methods are reached through AdminRpc only); 2026-11-18 (branch `fix/deploy-check-sponsor-rpc`, not merged, not deployed: D851 amended, the read endpoint `EVM_SPONSOR_RPC_<chainId>` enforced outside `local*` envs by the API and `deploy-check`, to confirm); 2026-11-18 (branch `feat/near-relay-billing`: D863's amendment after the independent review of PR 77 confirmed by the user; the re-check's amendment still to confirm); 2026-11-18 (branch `feat/near-relay-billing`, with `feat/evm-sponsor-api` and `next` @ 0a636344 merged: D863 amended after the re-check of 2e5b8dc0, to confirm: the last included transaction per key must have a record, a refused parked row is a miss, what billing can rely on); 2026-11-18 (branch `feat/near-relay-billing`, after its independent review: D863 amended (the cron's own client and budget, records final at once, the nonce check, parked writes, the plain wording), to confirm); 2026-11-18 (branch `feat/near-relay-billing`, with `feat/evm-sponsor-api` merged: D863 confirmed by the user 2026-11-18); 2026-11-18 (branch `feat/near-relay-billing`, not merged, not deployed: D863 new); 2026-11-18 (branch `feat/evm-sponsor-api`: the amendments of D847 (up to the re-review of a0a83e25), D848, D851 (items up to 18) and D852 confirmed by the user; D847's final-check amendment still to confirm); 2026-11-18 (branch `feat/evm-sponsor-api`, with `next` @ 0a636344 merged: D847 amended after the final check of 811a0c1e, to confirm: no billing correction for a relayer replay, no nonce floor rise from a head read, two known items); 2026-11-18 (branch `feat/evm-sponsor-api`, with `next` @ af938240 merged: D847 and D848 amended while integrating the relayer (D851) and the vault (D856), to confirm: the session proof checked, M2 closed, rejected batches by cause, the relayer's funds and the per-app slot, the authorization rule, gas from the relayer's intrinsic gas, success at head as an accepted risk, the e2e on the real routes); 2026-11-18 (branch `feat/evm-sponsor-api`: D832, D840, D847, D848 confirmed by the user 2026-11-18; D847 and D848 amended for the simplified relayer (D851); D852 new, the billing records); 2026-11-18 (branch `feat/link-member-banner`: D865 confirmed by the user 2026-11-18, its later amendments to confirm; the re-check's fixes (the `link_remove` message, D158's residual noted)); 2026-11-18 (branch `feat/link-member-banner`, `next` @ its latest merged in: D865 amended by the review's three recommendations, decided by the user 2026-11-18 (Not now and Don't ask again, no notice for case A's silent hosted link, D864's corrected texts with Remove from its late screen), and its `link_remove` message; D864 amended); 2026-11-18 (branch `feat/link-member-banner`, from `feat/link-cancel-by-email` (PR 83), not merged, not deployed: D865 new, decided by the user 2026-11-18, details decided while building, to confirm, amending D259's banner rule and D864's "not done" (a), with a row of "Superseded or amended"); 2026-11-18 (branch `fix/evm-relayer-unaccepted-first`, from `next`, not merged, not deployed: D851 item 18 new (an untaken batch cancelled early only after two runs and with a later record waiting, two Base Sepolia measurements owed, the pools' 7702 texts, no backoff, `oldestUnacceptedMs`, refusals returned as values), D834 and D836 amended (tip cap, batch size, `deadlineMaxS` ≤ 300), to confirm); 2026-11-18 (branch `fix/evm-relayer-account-next`, from `next`, not merged, not deployed: D851 item 17 new, the account's earlier batch checked on demand at send, to confirm); 2026-11-18 (branch `feat/link-cancel-by-email`: D864 confirmed by the user 2026-11-18, its review amendments (the cancelled and late screens' words, `link_pending`'s `userMessage`) to confirm); 2026-11-18 (branch `feat/link-cancel-by-email`, from `next` @ 2b25fc75, not merged, not deployed: D864 new, the cancel-by-email path owed since D259 decided by the user 2026-11-18, details decided while building, to confirm; D259's and D862's "not built" and "open" notes amended; a row of "Superseded or amended"); 2026-11-18 (branch `feat/plain-wording-other`, with `next` @ af938240 merged (PRs 75, 76, 79): D861 and D862 confirmed by the user 2026-11-18, their review amendments to confirm; D861's sponsored reasons read from PR 76's `evm-sponsor.ts`, the signing-domain message reworded); 2026-11-18 (branch `feat/plain-wording-other`, from `next`, not merged, not deployed: D861 new, a plain sentence in SDK errors approved in principle by the Tech Lead 2026-11-18, its shape decided while building, to confirm; D862 new, decided while building, to confirm; two rows of "Superseded or amended" for D419's user-mail banner and D670's notice button); 2026-11-18 (branch `fix/evm-relayer-halt-narrowing`, from `next`, not merged, not deployed: D851 item 16 narrowed (halts on the trusted endpoint's own refusal only, a first version's replacement refusal confirmed by its pending count, `fee_cap_too_low` only when a version is required), to confirm); 2026-11-18 (branch `fix/evm-relayer-fee-refusals`, from `next`, not merged, not deployed: D851 item 16 new (fee refusals of a batch are cause `pricing`, `fees_too_low` before anything is stored; after its review: cancels priced from a fresh base fee, `fee_cap_too_low`, a first version's `replacement_underpriced` is the relayer's), to confirm; PR 75 confirmed by the user); 2026-11-18 (branch `feat/evm-sponsor-vault`, with `next` @ e3b6b761 merged: D838, D855 and D856 confirmed by the user 2026-11-18, their review amendments to confirm; D838 moved into number order); 2026-11-18 (branch `chore/ci-on-next`, from `next`, not merged, CI not switched on: D857 new, decided by the user 2026-11-18, details decided while building, to confirm, amending D387 and D383 with a row of "Superseded or amended"; D841's CI note done); 2026-11-18 (branch `feat/evm-relayer-simple`, after its re-review: D851 amended (each refusal's cause; `relayer_cannot_send` with the code replaces `rejected_unsent`; `rejection` in `send`'s answer)); 2026-11-18 (branch `feat/evm-relayer-simple`, after its independent review: D851 amended (no user-triggerable halt, the at-once cancel, intrinsic gas, `staffCancel` instead of `never_sent`, adopt only upwards, one batch per account, finality needs the confirmed count, hourly checks, hashes only after final, `evmOps`)); 2026-11-18 (branch `feat/evm-relayer-simple`, not merged, not deployed: D851 new, the simplified fail-stop relayer decided by the user 2026-11-18, details decided while building, to confirm; D837 (PR 70's self-repairing relayer, never merged) written down as superseded by D851, with a row of "Superseded or amended"); 2026-11-18 (branch `feat/evm-sponsor-vault`, re-check of PR 76: D855 amended (the setup needs both endpoints, `rpcFallback` required outside `local*` envs, the capped read, privacy)); 2026-11-18 (branch `chore/ci-on-next`, after its independent review: D857 confirmed by the user 2026-11-18, the review's changes under "Amended while building", to confirm (`develop`'s nightly until `next` merges, the existing $0 budget, the Tech Lead's settings, Foundry by checksum, no pnpm cache in the `evm` and publish builds, two residuals); D841's CI note); 2026-11-18 (branch `feat/evm-sponsor-vault`, after its independent review: D855 amended (the vault reads the account's setup itself, the setup's own failure text, the cross-tab slot, the floor and its open item), D856 with the API's five additions); 2026-11-18 (branch `feat/evm-sponsor-vault`, not merged, not deployed: D838 new (no transparent sponsoring decided by the user 2026-11-17, the rest to confirm), D855 and D856 new, decided while building, to confirm; D850's `SPONSORED_NOT_YET` replaced, D855); 2026-11-18 (branch `fix/evm-sponsor-consumed-elsewhere-not-charged`, from `next`, not merged, not deployed, after its review: D869's correction path, the closed-slot watch and the in-place schema edits; earlier: D869 new, confirmed by the user 2026-11-18; D852 and D847 amended by it); 2026-11-18 (branch `feat/demo-gas-free-card`: D867, the hosted demo's gas-free check-in card, amended after the review of PR 91, confirmed by the user 2026-11-18); 2026-11-18 (branch `fix/deploy-check-sponsor-rpc`, not merged, not deployed: D851 amended, the read endpoint `EVM_SPONSOR_RPC_<chainId>` enforced outside `local*` envs by the API and `deploy-check`, to confirm); 2026-11-18 (branch `feat/near-relay-billing`: D863's amendment after the independent review of PR 77 confirmed by the user; the re-check's amendment still to confirm); 2026-11-18 (branch `feat/near-relay-billing`, with `feat/evm-sponsor-api` and `next` @ 0a636344 merged: D863 amended after the re-check of 2e5b8dc0, to confirm: the last included transaction per key must have a record, a refused parked row is a miss, what billing can rely on); 2026-11-18 (branch `feat/near-relay-billing`, after its independent review: D863 amended (the cron's own client and budget, records final at once, the nonce check, parked writes, the plain wording), to confirm); 2026-11-18 (branch `feat/near-relay-billing`, with `feat/evm-sponsor-api` merged: D863 confirmed by the user 2026-11-18); 2026-11-18 (branch `feat/near-relay-billing`, not merged, not deployed: D863 new); 2026-11-18 (branch `feat/evm-sponsor-api`: the amendments of D847 (up to the re-review of a0a83e25), D848, D851 (items up to 18) and D852 confirmed by the user; D847's final-check amendment still to confirm); 2026-11-18 (branch `feat/evm-sponsor-api`, with `next` @ 0a636344 merged: D847 amended after the final check of 811a0c1e, to confirm: no billing correction for a relayer replay, no nonce floor rise from a head read, two known items); 2026-11-18 (branch `feat/evm-sponsor-api`, with `next` @ af938240 merged: D847 and D848 amended while integrating the relayer (D851) and the vault (D856), to confirm: the session proof checked, M2 closed, rejected batches by cause, the relayer's funds and the per-app slot, the authorization rule, gas from the relayer's intrinsic gas, success at head as an accepted risk, the e2e on the real routes); 2026-11-18 (branch `feat/evm-sponsor-api`: D832, D840, D847, D848 confirmed by the user 2026-11-18; D847 and D848 amended for the simplified relayer (D851); D852 new, the billing records); 2026-11-18 (branch `feat/link-member-banner`: D865 confirmed by the user 2026-11-18, its later amendments to confirm; the re-check's fixes (the `link_remove` message, D158's residual noted)); 2026-11-18 (branch `feat/link-member-banner`, `next` @ its latest merged in: D865 amended by the review's three recommendations, decided by the user 2026-11-18 (Not now and Don't ask again, no notice for case A's silent hosted link, D864's corrected texts with Remove from its late screen), and its `link_remove` message; D864 amended); 2026-11-18 (branch `feat/link-member-banner`, from `feat/link-cancel-by-email` (PR 83), not merged, not deployed: D865 new, decided by the user 2026-11-18, details decided while building, to confirm, amending D259's banner rule and D864's "not done" (a), with a row of "Superseded or amended"); 2026-11-18 (branch `fix/evm-relayer-unaccepted-first`, from `next`, not merged, not deployed: D851 item 18 new (an untaken batch cancelled early only after two runs and with a later record waiting, two Base Sepolia measurements owed, the pools' 7702 texts, no backoff, `oldestUnacceptedMs`, refusals returned as values), D834 and D836 amended (tip cap, batch size, `deadlineMaxS` ≤ 300), to confirm); 2026-11-18 (branch `fix/evm-relayer-account-next`, from `next`, not merged, not deployed: D851 item 17 new, the account's earlier batch checked on demand at send, to confirm); 2026-11-18 (branch `feat/link-cancel-by-email`: D864 confirmed by the user 2026-11-18, its review amendments (the cancelled and late screens' words, `link_pending`'s `userMessage`) to confirm); 2026-11-18 (branch `feat/link-cancel-by-email`, from `next` @ 2b25fc75, not merged, not deployed: D864 new, the cancel-by-email path owed since D259 decided by the user 2026-11-18, details decided while building, to confirm; D259's and D862's "not built" and "open" notes amended; a row of "Superseded or amended"); 2026-11-18 (branch `feat/plain-wording-other`, with `next` @ af938240 merged (PRs 75, 76, 79): D861 and D862 confirmed by the user 2026-11-18, their review amendments to confirm; D861's sponsored reasons read from PR 76's `evm-sponsor.ts`, the signing-domain message reworded); 2026-11-18 (branch `feat/plain-wording-other`, from `next`, not merged, not deployed: D861 new, a plain sentence in SDK errors approved in principle by the Tech Lead 2026-11-18, its shape decided while building, to confirm; D862 new, decided while building, to confirm; two rows of "Superseded or amended" for D419's user-mail banner and D670's notice button); 2026-11-18 (branch `fix/evm-relayer-halt-narrowing`, from `next`, not merged, not deployed: D851 item 16 narrowed (halts on the trusted endpoint's own refusal only, a first version's replacement refusal confirmed by its pending count, `fee_cap_too_low` only when a version is required), to confirm); 2026-11-18 (branch `fix/evm-relayer-fee-refusals`, from `next`, not merged, not deployed: D851 item 16 new (fee refusals of a batch are cause `pricing`, `fees_too_low` before anything is stored; after its review: cancels priced from a fresh base fee, `fee_cap_too_low`, a first version's `replacement_underpriced` is the relayer's), to confirm; PR 75 confirmed by the user); 2026-11-18 (branch `feat/evm-sponsor-vault`, with `next` @ e3b6b761 merged: D838, D855 and D856 confirmed by the user 2026-11-18, their review amendments to confirm; D838 moved into number order); 2026-11-18 (branch `chore/ci-on-next`, from `next`, not merged, CI not switched on: D857 new, decided by the user 2026-11-18, details decided while building, to confirm, amending D387 and D383 with a row of "Superseded or amended"; D841's CI note done); 2026-11-18 (branch `feat/evm-relayer-simple`, after its re-review: D851 amended (each refusal's cause; `relayer_cannot_send` with the code replaces `rejected_unsent`; `rejection` in `send`'s answer)); 2026-11-18 (branch `feat/evm-relayer-simple`, after its independent review: D851 amended (no user-triggerable halt, the at-once cancel, intrinsic gas, `staffCancel` instead of `never_sent`, adopt only upwards, one batch per account, finality needs the confirmed count, hourly checks, hashes only after final, `evmOps`)); 2026-11-18 (branch `feat/evm-relayer-simple`, not merged, not deployed: D851 new, the simplified fail-stop relayer decided by the user 2026-11-18, details decided while building, to confirm; D837 (PR 70's self-repairing relayer, never merged) written down as superseded by D851, with a row of "Superseded or amended"); 2026-11-18 (branch `feat/evm-sponsor-vault`, re-check of PR 76: D855 amended (the setup needs both endpoints, `rpcFallback` required outside `local*` envs, the capped read, privacy)); 2026-11-18 (branch `chore/ci-on-next`, after its independent review: D857 confirmed by the user 2026-11-18, the review's changes under "Amended while building", to confirm (`develop`'s nightly until `next` merges, the existing $0 budget, the Tech Lead's settings, Foundry by checksum, no pnpm cache in the `evm` and publish builds, two residuals); D841's CI note); 2026-11-18 (branch `feat/evm-sponsor-vault`, after its independent review: D855 amended (the vault reads the account's setup itself, the setup's own failure text, the cross-tab slot, the floor and its open item), D856 with the API's five additions); 2026-11-18 (branch `feat/evm-sponsor-vault`, not merged, not deployed: D838 new (no transparent sponsoring decided by the user 2026-11-17, the rest to confirm), D855 and D856 new, decided while building, to confirm; D850's `SPONSORED_NOT_YET` replaced, D855); 2026-11-17 (branch `feat/evm-sponsor-api`, after its independent review: D834, D836, D847 and D848 amended (M1–M3, L1–L5, the relayer's final interface), open items before mainnet recorded); 2026-11-17 (branch `feat/evm-sponsor-api`, not merged, not deployed: D832, D840, D847, D848 new and D836's addendum (the L1 fee in the reservation), decided while building, to confirm; the section heading and intro name them); 2026-11-17 (branch `feat/approval-plain-summary`: D814 amended by the Tech Lead (a control bullet whose step's line is in view is dropped)); 2026-11-17 (branch `feat/approval-plain-summary`, review of 5ef13452: D814 amended (whole control keys, spender markers, native sums, directions)); 2026-11-17 (branch `feat/approval-plain-summary`: D814 new, decided by the user, details to confirm, amending D809 and D813; D810's steps line); 2026-11-17 (branch `feat/approval-plain-summary`, final review: D810 and D811 notes on Soroban contract creation and NEAR key allowances); 2026-11-17 (branch `feat/approval-plain-summary`: D808–D813 confirmed by the user, D810 amended by the user (details always folded, risk lines in plain words, red or amber)); 2026-11-17 (branch `feat/approval-plain-summary`, after its third security review: D809, D810, D813 amended (muxed accounts, the red fallback and its test, the always-listed steps)); 2026-11-17 (branch `feat/approval-plain-summary`, after its second security review: D809, D810, D811, D813 amended (value steps always listed, the XLM leaving line, offer prices, a total summary, ERC-1155 batches, withdraw, the page's screen built before it switches)); 2026-11-17 (branch `feat/approval-plain-summary`, after its security review: D809–D813 amended (authorizations, offers, pools, claimants, caps, banners first, approve 0, thresholds, witness, NEP-413)); 2026-11-17 (branch `feat/approval-plain-summary`, from `next`, not merged, not deployed: D808–D811 decided by the user 2026-11-17, their details and D812–D813 decided while building, to confirm; three rows of "Superseded or amended" for D723, D110 and D765); 2026-11-17 (branch `feat/evm-deploy-scripts`, not merged, not deployed: D849, decided while building, to confirm); 2026-11-17 (branch `feat/evm-delegate-contract`, with `next` @ 8d2c435b merged: D834's placeholder sentence after core's 31337 entry became the real pin, its rule tested with a fixture table; the EVM entries in number order under one heading); 2026-11-17 (branch `feat/evm-delegate-contract`, with `next` @ d39d1d69 merged: D841 and D845 confirmed by the user 2026-11-17; D846 amended: the 31337 pin is the delegate's deterministic deployment, the placeholder mechanism tested on a fixture table; the EVM section's heading and intro cover D833, D841, D845, D846); 2026-11-17 (branch `feat/evm-delegate-contract`, after its independent audit: D841 and D845 amended (ERC-1271's compact form and the new address, no fallback's consequences, explorer verification, the duties checklist, the gas numbers, more tests), details decided while building, to confirm); 2026-11-17 (branch `feat/evm-delegate-contract`, not merged, not deployed: D841 and D845 new, the EVM delegate contract (WP0 of the EVM gas sponsorship builds); location, licence and a fresh self-hosted delegate decided by the user 2026-11-17, details decided while building, to confirm); 2026-11-17 (branch `feat/evm-sponsor-manifest`, after `next` @ d39d1d69 merged in: D833, D834, D835, D836 and D846 confirmed by the user 2026-11-17, open items kept; the entries in number order under one heading; D835 adds exact calldata and `maxDataBytes`; D834 wires core's pinned table and refuses its placeholder outside `local*` envs); 2026-11-17 (branch `feat/evm-sponsor-manifest`, not merged, not deployed: D834–D836 new, the Tech Lead's choices decided by the user 2026-11-17, the details decided while building, to confirm; the other numbers of D830–D846 are other packages'); 2026-11-17 (branch `feat/evm-sponsor-core`, not merged, not deployed: D833 and D846 new, details decided while building, to confirm; D846 after its independent review: the placeholder refused by default, read-once copies everywhere, call targets, deadline and minGas, key errors, the next layers' list); 2026-11-17 (branch `feat/evm-sponsor-api`, after its independent review: D834, D836, D847 and D848 amended (M1–M3, L1–L5, the relayer's final interface), open items before mainnet recorded); 2026-11-17 (branch `feat/evm-sponsor-api`, not merged, not deployed: D832, D840, D847, D848 new and D836's addendum (the L1 fee in the reservation), decided while building, to confirm; the section heading and intro name them); 2026-11-17 (branch `feat/approval-plain-summary`: D814 amended by the Tech Lead (a control bullet whose step's line is in view is dropped)); 2026-11-17 (branch `feat/approval-plain-summary`, review of 5ef13452: D814 amended (whole control keys, spender markers, native sums, directions)); 2026-11-17 (branch `feat/approval-plain-summary`: D814 new, decided by the user, details to confirm, amending D809 and D813; D810's steps line); 2026-11-17 (branch `feat/approval-plain-summary`, final review: D810 and D811 notes on Soroban contract creation and NEAR key allowances); 2026-11-17 (branch `feat/approval-plain-summary`: D808–D813 confirmed by the user, D810 amended by the user (details always folded, risk lines in plain words, red or amber)); 2026-11-17 (branch `feat/approval-plain-summary`, after its third security review: D809, D810, D813 amended (muxed accounts, the red fallback and its test, the always-listed steps)); 2026-11-17 (branch `feat/approval-plain-summary`, after its second security review: D809, D810, D811, D813 amended (value steps always listed, the XLM leaving line, offer prices, a total summary, ERC-1155 batches, withdraw, the page's screen built before it switches)); 2026-11-17 (branch `feat/approval-plain-summary`, after its security review: D809–D813 amended (authorizations, offers, pools, claimants, caps, banners first, approve 0, thresholds, witness, NEP-413)); 2026-11-17 (branch `feat/approval-plain-summary`, from `next`, not merged, not deployed: D808–D811 decided by the user 2026-11-17, their details and D812–D813 decided while building, to confirm; three rows of "Superseded or amended" for D723, D110 and D765); 2026-11-17 (branch `feat/evm-deploy-scripts`, not merged, not deployed: D849, decided while building, to confirm); 2026-11-17 (branch `feat/evm-delegate-contract`, with `next` @ 8d2c435b merged: D834's placeholder sentence after core's 31337 entry became the real pin, its rule tested with a fixture table; the EVM entries in number order under one heading); 2026-11-17 (branch `feat/evm-delegate-contract`, with `next` @ d39d1d69 merged: D841 and D845 confirmed by the user 2026-11-17; D846 amended: the 31337 pin is the delegate's deterministic deployment, the placeholder mechanism tested on a fixture table; the EVM section's heading and intro cover D833, D841, D845, D846); 2026-11-17 (branch `feat/evm-delegate-contract`, after its independent audit: D841 and D845 amended (ERC-1271's compact form and the new address, no fallback's consequences, explorer verification, the duties checklist, the gas numbers, more tests), details decided while building, to confirm); 2026-11-17 (branch `feat/evm-delegate-contract`, not merged, not deployed: D841 and D845 new, the EVM delegate contract (WP0 of the EVM gas sponsorship builds); location, licence and a fresh self-hosted delegate decided by the user 2026-11-17, details decided while building, to confirm); 2026-11-17 (branch `feat/evm-sponsor-manifest`, after `next` @ d39d1d69 merged in: D833, D834, D835, D836 and D846 confirmed by the user 2026-11-17, open items kept; the entries in number order under one heading; D835 adds exact calldata and `maxDataBytes`; D834 wires core's pinned table and refuses its placeholder outside `local*` envs); 2026-11-17 (branch `feat/evm-sponsor-manifest`, not merged, not deployed: D834–D836 new, the Tech Lead's choices decided by the user 2026-11-17, the details decided while building, to confirm; the other numbers of D830–D846 are other packages'); 2026-11-17 (branch `feat/evm-sponsor-core`, not merged, not deployed: D833 and D846 new, details decided while building, to confirm; D846 after its independent review: the placeholder refused by default, read-once copies everywhere, call targets, deadline and minGas, key errors, the next layers' list); 2026-11-13 (branch `chore/pre-public-wording`, not merged, not deployed: D31 and D765 reworded before the repository went public, the decisions unchanged); 2026-11-13 (branch `fix/stamps-signature-two-step`, not merged, not deployed: D807 new, found by the user's hand check 2026-11-13, details decided while building, to confirm); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: D793 new, asked for by the user, the SendGrid plan and its recent volume stated by the user (Essentials 50K, shared; sized to 30%, the user's choice), values and the two testnet overrides decided while building, confirmed by the user 2026-11-13, amended after its security review; D792 is another branch's); 2026-11-13 (branch `merge/stamps-all`, not merged, not deployed: D805 and D806 new, the app name chosen by the user 2026-11-13, the rest decided while integrating, to confirm; D794–D797 from `feat/stamps-contract`); 2026-11-13 (branch `feat/stamps-art`, not merged, not deployed: D803 and D804 new, decided while building the passport stamps demo's UI, to confirm); 2026-11-13 (branch `feat/stamps-site`, not merged, not deployed: D798–D802 new, asked for by the user 2026-11-13, details to confirm); 2026-11-13 (branch `chore/pre-public-tidy`, not merged, not deployed: D791 new, decided while building, confirmed by the user 2026-11-13; D120's Source names Wend's backend service, not a private repository's name; D708 reworded at the user's request, the decision unchanged; D792 new, asked for by the user: one email vector's input replaced, nothing else changed); 2026-11-13 (branch `docs/hackathon-submission`, second pass: D746 decided by the user (the baseline stated, both tags), D747 decided by the user (BUSL 1.1 and Apache-2.0, parameters and licensor confirmed; `@hana-id/core` open)); 2026-11-13 (branch `docs/hackathon-submission`, docs only: D745–D749 new on `develop` (first written on the unmerged `docs/near-hackathon`), rewritten with the Tech Lead's statements of 2026-11-13: D745, D747 and D748 decided while building, to confirm; D746 open, decided by the user at submission; D749 confirmed 2026-11-122026-11-13 (branch `chore/pre-public-tidy`, not merged, not deployed: D791 new, decided while building, confirmed by the user 2026-11-13; D120's Source names Wend's backend service, not a private repository's name; D708 reworded at the user's request, the decision unchanged; D792 new, asked for by the user: one email vector's input replaced, nothing else changed2026-11-13 (branch `chore/pre-public-tidy`, not merged, not deployed: D791 new, decided while building, confirmed by the user 2026-11-13; D120's Source names Wend's backend service, not a private repository's name; D708 reworded at the user's request, the decision unchanged; D792 new, asked for by the user: one email vector's input replaced, nothing else changed); 2026-11-13 (branch `docs/hackathon-submission`, second pass: D746 decided by the user (the baseline stated, both tags), D747 decided by the user (BUSL 1.1 and Apache-2.0, parameters and licensor confirmed; `@hana-id/core` open)); 2026-11-13 (branch `docs/hackathon-submission`, docs only: D745–D749 new on `develop` (first written on the unmerged `docs/near-hackathon`), rewritten with the Tech Lead's statements of 2026-11-13: D745, D747 and D748 decided while building, to confirm; D746 open, decided by the user at submission; D749 confirmed 2026-11-12); 2026-11-13 (branch `chore/pre-public-wording`, not merged, not deployed: D31 and D765 reworded before the repository went public, the decisions unchanged); 2026-11-13 (branch `fix/stamps-signature-two-step`, not merged, not deployed: D807 new, found by the user's hand check 2026-11-13, details decided while building, to confirm); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: D793 new, asked for by the user, the SendGrid plan and its recent volume stated by the user (Essentials 50K, shared; sized to 30%, the user's choice), values and the two testnet overrides decided while building, confirmed by the user 2026-11-13, amended after its security review; D792 is another branch's); 2026-11-13 (branch `merge/stamps-all`, not merged, not deployed: D805 and D806 new, the app name chosen by the user 2026-11-13, the rest decided while integrating, to confirm; D794–D797 from `feat/stamps-contract`); 2026-11-13 (branch `feat/stamps-art`, not merged, not deployed: D803 and D804 new, decided while building the passport stamps demo's UI, to confirm); 2026-11-13 (branch `feat/stamps-site`, not merged, not deployed: D798–D802 new, asked for by the user 2026-11-13, details to confirm); 2026-11-13 (branch `chore/pre-public-tidy`, not merged, not deployed: D791 new, decided while building, confirmed by the user 2026-11-13; D120's Source names Wend's backend service, not a private repository's name; D708 reworded at the user's request, the decision unchanged; D792 new, asked for by the user: one email vector's input replaced, nothing else changed); 2026-11-13 (branch `docs/hackathon-submission`, second pass: D746 decided by the user (the baseline stated, both tags), D747 decided by the user (BUSL 1.1 and Apache-2.0, parameters and licensor confirmed; `@hana-id/core` open)); 2026-11-13 (branch `docs/hackathon-submission`, docs only: D745–D749 new on `develop` (first written on the unmerged `docs/near-hackathon`), rewritten with the Tech Lead's statements of 2026-11-13: D745, D747 and D748 decided while building, to confirm; D746 open, decided by the user at submission; D749 confirmed 2026-11-122026-11-13 (branch `chore/pre-public-tidy`, not merged, not deployed: D791 new, decided while building, confirmed by the user 2026-11-13; D120's Source names Wend's backend service, not a private repository's name; D708 reworded at the user's request, the decision unchanged; D792 new, asked for by the user: one email vector's input replaced, nothing else changed2026-11-13 (branch `chore/pre-public-tidy`, not merged, not deployed: D791 new, decided while building, confirmed by the user 2026-11-13; D120's Source names Wend's backend service, not a private repository's name; D708 reworded at the user's request, the decision unchanged; D792 new, asked for by the user: one email vector's input replaced, nothing else changed); 2026-11-13 (branch `docs/hackathon-submission`, second pass: D746 decided by the user (the baseline stated, both tags), D747 decided by the user (BUSL 1.1 and Apache-2.0, parameters and licensor confirmed; `@hana-id/core` open)); 2026-11-13 (branch `docs/hackathon-submission`, docs only: D745–D749 new on `develop` (first written on the unmerged `docs/near-hackathon`), rewritten with the Tech Lead's statements of 2026-11-13: D745, D747 and D748 decided while building, to confirm; D746 open, decided by the user at submission; D749 confirmed 2026-11-12); 2026-11-12 (branch `fix/sdk-near-relay-error-details`, not merged, not deployed: D788 new, decided while building, to confirm; D784–D787 are another branch's); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed: D786's note after the security review); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed: D784–D787 new, decided while building, to confirm); 2026-11-12 (branch `feat/journear-new-mark`, not merged, not deployed: D789 new, asked for by the user, details decided while building, to confirm, amending D765, D770, D773 and D774, with a row of "Superseded or amended"); 2026-11-12 (branch `fix/sdk-near-relay-error-details`, not merged, not deployed: D788 new, decided while building, to confirm; D784–D787 are another branch's); 2026-11-12 (branch `docs/near-partner-guide`: D778 new, decided while building, to confirm; numbered after the rebrand's D765–D777); 2026-11-12 (branch `feat/near-move-wallet`, not merged, not deployed: D779–D783 new (first numbered D768–D774, renumbered after the rebrand took D765–D777); D781 corrected after the branch's security review, L1); 2026-11-12 (branch `fix/sdk-near-relay-error-details`, not merged, not deployed: D788 new, decided while building, to confirm; D784–D787 are another branch's); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed: D786's note after the security review); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed: D784–D787 new, decided while building, to confirm); 2026-11-12 (branch `feat/journear-new-mark`, not merged, not deployed: D789 new, asked for by the user, details decided while building, to confirm, amending D765, D770, D773 and D774, with a row of "Superseded or amended"); 2026-11-12 (branch `fix/sdk-near-relay-error-details`, not merged, not deployed: D788 new, decided while building, to confirm; D784–D787 are another branch's); 2026-11-12 (branch `docs/near-partner-guide`: D778 new, decided while building, to confirm; numbered after the rebrand's D765–D777); 2026-11-12 (branch `feat/near-move-wallet`, not merged, not deployed: D779–D783 new (first numbered D768–D774, renumbered after the rebrand took D765–D777); D781 corrected after the branch's security review, L1); 2026-11-11 (branch `feat/profile-names`, not deployed: D714 new, confirmed by the user 2026-11-12); 2026-11-11 (branch `feat/profile-names`, not deployed: D714 new, confirmed by the user 2026-11-12); 2026-11-11 (branch `feat/near-demo`, not merged, not deployed: D750–D754 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm); 2026-11-11 (branch `feat/near-relayer`, not merged, not deployed, on `feat/near-directory` 9cb4cc68, after three security reviews (in-flight cap, per-app caps and budgets, the per-sender nonce floor): D730–D739 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm); 2026-11-11 (branch `feat/near-directory`, after its security review, not merged, not deployed: D762 and D763 new, from the review, to confirm; D756 to D758 amended (the lookup never picks, "listed", the vault's SDK gate, the migration first); D764 reserved); 2026-11-11 (branch `feat/near-directory`, not merged, not deployed: D755–D761 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm; D762–D764 reserved); 2026-11-11 (branch `feat/near-core`, not merged, not deployed: D720–D728 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm; D726 after the branch's automated security review; D729 the full security review's fixes, amending D723 and D726); 2026-11-11 (branch `feat/near-guestbook`, not merged, not deployed: D740–D744 new, asked for by the user, details to confirm); 2026-11-11 (branch `merge/partner-start-and-email-flow`: D707, D711, D712 and D713 confirmed by the user 2026-11-11); 2026-11-11 (branch `fix/console-email-login-flow`, not merged, not deployed: D711 and D713 new, proposed; D712 taken by `test/flaky-pass-1111`, so the live state is D713; after review: the hostile-value tests attributed, Execute's line, "any owner"); 2026-11-11 (branch `docs/partner-start-here`, not merged, docs only: D707, the sign-in guidance decided by the user, the page asked for by the user, its wording to confirm); 2026-11-11 (branch `test/flaky-pass-1111`: D712 new, to confirm); 2026-11-11 (branch `docs/google-email-change-open-items`: D709 and D710 new, open items logged at the user's request: a changed Google address blocked from email sign-in by a full account, and a second wallet from an email login before the next Google login); 2026-11-11 (branch `merge/designed-digests`: D704 and D703's amendment (a null field reads "none") confirmed by the user 2026-11-11; D708 new, decided by the user: auto-approved Sodax swaps deferred, with what they would take); 2026-11-11 (branch `release/sdk-0.3.1`, not merged: D705 SDK 0.3.1 decided by the user, amending D695's "no SDK version bump", with a row of "Superseded or amended"; D706, the user's 2026-11-10 "keep sending files", written down); 2026-11-11 (branch `merge/designed-digests`: D704 and D703's amendment (a null field reads "none") confirmed by the user 2026-11-11); 2026-11-11 (branch `feat/designed-digests`, not merged, not deployed: D704 asked for by the user, details proposed, amending D700 with a row of "Superseded or amended"; after review: the HTML budget and row counts, well-formed cuts, the error-level log, the security digest's last line; the plain-word rows chosen and confirmed by the user, a second row of "Superseded or amended" for D697; after the re-review: D703 amended (null as "none", quoting, `…Start`/`asOf`, depth) with a row of "Superseded or amended", a title for every code, `APP_CHANGE_KINDS`); 2026-11-11 (branch `merge/dry-run-fixes`: D697, D699, D700, D701 and D703 confirmed by the user 2026-11-11; D700's digests to be designed, asked for by the user, on a later branch); 2026-11-11 (branch `fix/console-getting-started`, not merged, not deployed: D701 and D703 proposed, D702 confirmed by the user 2026-11-11, amending D357's setup; after review: D701's server clock and latest policy, D702's network refine and wording); 2026-11-11 (branch `feat/admin-pending-invites`, not merged, not deployed: D696 confirmed by the user; D697 proposed; D698 confirmed by the user, D242 amended for testnet only; D699 and D700 asked for by the user, D674 and D697 amended, two rows of "Superseded or amended"; after the branch's review D698 and D700 amended: the gate re-checked at acceptance, unlinked JSON, invalid times refused); 2026-11-11 (branch `fix/signed-out-reason`, not merged, not deployed: D695 new, confirmed by the user 2026-11-11); 2026-11-11 (branch `feat/profile-names`, not deployed: D714 new, confirmed by the user 2026-11-12); 2026-11-11 (branch `feat/profile-names`, not deployed: D714 new, confirmed by the user 2026-11-12); 2026-11-11 (branch `feat/near-demo`, not merged, not deployed: D750–D754 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm); 2026-11-11 (branch `feat/near-relayer`, not merged, not deployed, on `feat/near-directory` 9cb4cc68, after three security reviews (in-flight cap, per-app caps and budgets, the per-sender nonce floor): D730–D739 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm); 2026-11-11 (branch `feat/near-directory`, after its security review, not merged, not deployed: D762 and D763 new, from the review, to confirm; D756 to D758 amended (the lookup never picks, "listed", the vault's SDK gate, the migration first); D764 reserved); 2026-11-11 (branch `feat/near-directory`, not merged, not deployed: D755–D761 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm; D762–D764 reserved); 2026-11-11 (branch `feat/near-core`, not merged, not deployed: D720–D728 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm; D726 after the branch's automated security review; D729 the full security review's fixes, amending D723 and D726); 2026-11-11 (branch `feat/near-guestbook`, not merged, not deployed: D740–D744 new, asked for by the user, details to confirm); 2026-11-11 (branch `merge/partner-start-and-email-flow`: D707, D711, D712 and D713 confirmed by the user 2026-11-11); 2026-11-11 (branch `fix/console-email-login-flow`, not merged, not deployed: D711 and D713 new, proposed; D712 taken by `test/flaky-pass-1111`, so the live state is D713; after review: the hostile-value tests attributed, Execute's line, "any owner"); 2026-11-11 (branch `docs/partner-start-here`, not merged, docs only: D707, the sign-in guidance decided by the user, the page asked for by the user, its wording to confirm); 2026-11-11 (branch `test/flaky-pass-1111`: D712 new, to confirm); 2026-11-11 (branch `docs/google-email-change-open-items`: D709 and D710 new, open items logged at the user's request: a changed Google address blocked from email sign-in by a full account, and a second wallet from an email login before the next Google login); 2026-11-11 (branch `merge/designed-digests`: D704 and D703's amendment (a null field reads "none") confirmed by the user 2026-11-11; D708 new, decided by the user: auto-approved Sodax swaps deferred, with what they would take); 2026-11-11 (branch `release/sdk-0.3.1`, not merged: D705 SDK 0.3.1 decided by the user, amending D695's "no SDK version bump", with a row of "Superseded or amended"; D706, the user's 2026-11-10 "keep sending files", written down); 2026-11-11 (branch `merge/designed-digests`: D704 and D703's amendment (a null field reads "none") confirmed by the user 2026-11-11); 2026-11-11 (branch `feat/designed-digests`, not merged, not deployed: D704 asked for by the user, details proposed, amending D700 with a row of "Superseded or amended"; after review: the HTML budget and row counts, well-formed cuts, the error-level log, the security digest's last line; the plain-word rows chosen and confirmed by the user, a second row of "Superseded or amended" for D697; after the re-review: D703 amended (null as "none", quoting, `…Start`/`asOf`, depth) with a row of "Superseded or amended", a title for every code, `APP_CHANGE_KINDS`); 2026-11-11 (branch `merge/dry-run-fixes`: D697, D699, D700, D701 and D703 confirmed by the user 2026-11-11; D700's digests to be designed, asked for by the user, on a later branch); 2026-11-11 (branch `fix/console-getting-started`, not merged, not deployed: D701 and D703 proposed, D702 confirmed by the user 2026-11-11, amending D357's setup; after review: D701's server clock and latest policy, D702's network refine and wording); 2026-11-11 (branch `feat/admin-pending-invites`, not merged, not deployed: D696 confirmed by the user; D697 proposed; D698 confirmed by the user, D242 amended for testnet only; D699 and D700 asked for by the user, D674 and D697 amended, two rows of "Superseded or amended"; after the branch's review D698 and D700 amended: the gate re-checked at acceptance, unlinked JSON, invalid times refused); 2026-11-11 (branch `fix/signed-out-reason`, not merged, not deployed: D695 new, confirmed by the user 2026-11-11); 2026-11-10 (branch `feat/signout-reach`, not merged, not deployed: D680 confirmed by the user; after the security review D681, D683 confirmed, D682 amended (3-minute grace), D684 built (idle slow-down), D690–D694 new; after the re-review D681–D683, D690 and D693 amended; a row of "Superseded or amended" for D465 and D662); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: D670–D679 confirmed by the user, D673 superseded by D685 (decided by the user), D670 and D671 amended; D686–D689 from the security review, confirmed by the user 2026-11-10; two rows of "Superseded or amended"); 2026-11-10 (branch `feat/html-emails-ui`, not merged, not deployed: D689 from the security review, proposed, amending D678); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: D670–D675 (designed HTML emails: D670 and D672 asked for by the user, details proposed; D671, D673–D675 proposed), D419 amended with a row of "Superseded or amended"; D676–D678 asked for by the user, details proposed; D679 proposed, not built; D575 amended, D623 noted, a row of "Superseded or amended"); 2026-11-10 (branch `feat/partner-onboarding`, not merged, not deployed: D651–D652 confirmed by the user, D653–D655 declined for now, D656–D659 after the security review; D653–D659 confirmed by the user 2026-11-10); 2026-11-10 (branch `fix/testing-1110`, not merged, not deployed: D570–D573; a row of "Superseded or amended" for D85); 2026-11-10 (branch `feat/hana-home-h11`, not merged, not deployed: D585–D594 new; notes on D461 and D526; four rows of "Superseded or amended"; after the independent review: D595–D599 new; D587 and D591 corrected; four more rows of "Superseded or amended"; D585–D599 confirmed by the user 2026-11-10, D605 new and confirmed); 2026-11-10 (branch `feat/hana-home-h3`, not merged, not deployed: D544, D545; D527, D540, D541, D543 amended); 2026-11-10 (branch `docs/tidy-deployed-1110`: this header only, no entry changed: the separate "Last verified" lines left by merges folded into this one, exact duplicates dropped; the "not merged, not deployed" notes in the older clauses are history); 2026-11-10 (branch `feat/hana-home-h3`, not merged, not deployed: D544, D545; D527, D540, D541, D543 amended); 2026-11-10 (branch `feat/hana-home-h5`, not merged, not deployed: D537's exception worded for a session with no share, meaning unchanged); 2026-11-10 (branch `feat/signout-reach`, not merged, not deployed: D680 confirmed by the user; after the security review D681, D683 confirmed, D682 amended (3-minute grace), D684 built (idle slow-down), D690–D694 new; after the re-review D681–D683, D690 and D693 amended; a row of "Superseded or amended" for D465 and D662); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: D670–D679 confirmed by the user, D673 superseded by D685 (decided by the user), D670 and D671 amended; D686–D689 from the security review, confirmed by the user 2026-11-10; two rows of "Superseded or amended"); 2026-11-10 (branch `feat/html-emails-ui`, not merged, not deployed: D689 from the security review, proposed, amending D678); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: D670–D675 (designed HTML emails: D670 and D672 asked for by the user, details proposed; D671, D673–D675 proposed), D419 amended with a row of "Superseded or amended"; D676–D678 asked for by the user, details proposed; D679 proposed, not built; D575 amended, D623 noted, a row of "Superseded or amended"); 2026-11-10 (branch `feat/partner-onboarding`, not merged, not deployed: D651–D652 confirmed by the user, D653–D655 declined for now, D656–D659 after the security review; D653–D659 confirmed by the user 2026-11-10); 2026-11-10 (branch `fix/testing-1110`, not merged, not deployed: D570–D573; a row of "Superseded or amended" for D85); 2026-11-10 (branch `feat/hana-home-h11`, not merged, not deployed: D585–D594 new; notes on D461 and D526; four rows of "Superseded or amended"; after the independent review: D595–D599 new; D587 and D591 corrected; four more rows of "Superseded or amended"; D585–D599 confirmed by the user 2026-11-10, D605 new and confirmed); 2026-11-10 (branch `feat/hana-home-h3`, not merged, not deployed: D544, D545; D527, D540, D541, D543 amended); 2026-11-10 (branch `docs/tidy-deployed-1110`: this header only, no entry changed: the separate "Last verified" lines left by merges folded into this one, exact duplicates dropped; the "not merged, not deployed" notes in the older clauses are history); 2026-11-10 (branch `feat/hana-home-h3`, not merged, not deployed: D544, D545; D527, D540, D541, D543 amended); 2026-11-10 (branch `feat/hana-home-h5`, not merged, not deployed: D537's exception worded for a session with no share, meaning unchanged); 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: D530–D538 and the amendments confirmed by the user, D539 new and confirmed, D532 amended for the policy's check); 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: H5's security review: D536–D538 new, D532, D534, D535 amended); 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: D530–D535 new, with two rows of "Superseded or amended"); 2026-11-09 (branch `feat/hana-home-h3`, not merged, not deployed: D520–D529 confirmed, D540–D543 decided by the user; open item 4 closed by D520; H3's security review: D524 corrected); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: D462 amended (the per-app first-login marker, the exposure closed); D500–D503 and D510–D513 confirmed by the user); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: D462 (exposure), D500 (staleness, overlay), D502, D510, D513: H2's and H4's security reviews; no new number); 2026-11-09 (branch `test/flake-fixes`, not merged, not deployed: D495 new, D493 and D494 confirmed by the user); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: H6's security review: D493, D494 amended with the combined alarm, the alarm's known limits, unreadable pins, the email Home audience on the exit list; D474's note and a row of "Superseded or amended"); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: D493, D494 new (decided while building, to confirm); H6 built: the exit client, D468, D480–D491); 2026-11-09 (branch `fix/demo-swap-hub-wallet`, not merged, not deployed: every Sodax deposit's spoke `to` and a swap's intent bound to the user's own addresses, the popup's swap line, `mainnet_demo_wrong_destination`, D492, amending D429 point 3 and D476's note, with a row of "Superseded or amended"); 2026-11-09 (branch `feat/mainnet-demo-usdc-bridge-2`, not merged: D476 after its security review: the spoke `to` bound to the signing address's own hub wallet, the corrected popup and recovery claims, the `tokenInfo` read); 2026-11-09 (branch `feat/mainnet-demo-usdc-bridge`, not merged: D476, asked for by the user 2026-11-09, amending D429 point 3, with a row of "Superseded or amended"); 2026-11-09 (branch `docs/hana-home-h6-design`, not merged: D480–D489 new, the rows for D460, D464 and D468, statuses confirmed by the user for D436, D445, D446, D448–D457, D470, D471, D473–D475; no code changed); 2026-11-09 (branch `feat/hana-home-h1-2`, not merged: H1's security review, D475 new, D473 and D474 amended); 2026-11-09 (branch `feat/hana-home-h1`, not merged: D473, D474); 2026-11-09 (branch `fix/approval-waiting-screen`, not merged: D471, asked for by the user, the consent wording and the Close now guard to confirm); 2026-11-09 (branch `docs/hana-home-h0`, not merged: D460–D466, D411's status; no code changed); 2026-11-09 (branch `fix/batch-9-review`, not merged: D444 and D446 amended); 2026-11-09 (branch `feat/email-login-9`, not merged: D444–D448); 2026-11-09 (branch `chore/zod-4`, not merged: D470); D451–D457 (branch `fix/before-mainnet-sweep`, decided while building, to confirm, with a row of "Superseded or amended") on 2026-11-09; 2026-11-09: D438–D443 confirmed by the user, D442 amended; 2026-11-09: 184 readings settled in the user's bulk decision review (17 after reading the review's note, 163 in bulk on its recommendation, 4 retired as replaced), each status says which; D437, D431's confirmation and D435's System status note (branch `chore/status-access-followups`, with rows of "Superseded or amended") on 2026-11-09; D432 (branch `fix/watchdog-new-key-grace`, asked for by the user as D422's follow-up, the design to confirm, amending D153 and D422's watchdog rule, with a row of "Superseded or amended") on 2026-11-06; D433 (branch `feat/user-events-retention`, decided while building, to confirm) on 2026-11-06, amending D430 and D361, with a row of "Superseded or amended"; D434 (branch `feat/issuer-readonly-rpc`, readiness row 7.1d: the issuer's read-only `IssuerRpc`, decided while building, to confirm) on 2026-11-06, superseding D251, with a row of "Superseded or amended"; D435 (branch `feat/api-near-rpc-fallback`, asked for by the user, the mechanics to confirm) on 2026-11-06, amending D261, with a row of "Superseded or amended"; D425 (branch `feat/admin-system-status`, asked for by the user, the checks and thresholds to confirm with the screenshots, extending D420) on 2026-11-06; D424 (branch `fix/session-expiry-ux`, asked for by the user, design choices to confirm, extending D420 and D421) on 2026-11-06; D423 (branch `chore/verify-parallel`, asked for by the user, amending D413, with a row of "Superseded or amended") on 2026-11-06; D422 (branch `fix/google-key-hysteresis`, proposed by the assistant and approved by the user, amending D153 and the JWKS cron's removal grace, with a row of "Superseded or amended") on 2026-11-06; D421 (branch `feat/console-ux-redesign`, asked for by the user, design choices to confirm) on 2026-11-06; D420 (branch `feat/admin-ux-redesign`, asked for by the user, design choices to confirm) on 2026-11-06; D419 (branch `feat/env-alert-label`, asked for by the user, implementation choices to confirm) on 2026-11-06; D418 (branch `fix/hyperdrive-account-id-hint`, decided by the user, C16 after the pilot) on 2026-11-06; D417 (branch `docs/personal-account-free-tier`, decided by the user) on 2026-11-06; D416 (branch `feat/console-remove-audience`, decided while building, to confirm) on 2026-11-06, extending D238; D415 (branch `docs/auto-deploy-intent`, decided by the user, intent only, not built) on 2026-11-06; D414 (branch `feat/m4-personal-account`, decided by the user) on 2026-11-05, amending D404, with a row of "Superseded or amended"; D401 amended (branch `fix/sendgrid-suppression`: alerts and blocking notices bypass SendGrid's suppression lists, a security review fix) on 2026-11-05; D401 (branch `feat/sandbox-dev-dashboard-blocks`, asked for by the user: SendGrid for every Hana email; the isolate memo to confirm) and D402 (same branch, agreed by the user: sandbox-dev's 1-day statement lock) on 2026-11-05, amending D87, D279, D308 and settling D194's open point, with rows of "Superseded or amended"; D413 (branch `feat/local-verify`, asked for by the user, confirmed by the user) on 2026-11-05, amending D387, with a row of "Superseded or amended"; D410 and D412 (branch `fix/security-review-1105`: a security review's fixes, to confirm) on 2026-11-05, amending D224, D391, D392, D396, D399 and D403, with two rows of "Superseded or amended"; D411 (branch `docs/email-sharing-decisions`, decided by the user, not built) on 2026-11-05, amending D127's email questions, with a row of "Superseded or amended"; D404 (branch `feat/account-migration`: testnet's move to company accounts decided by the user, the custom-domain placements, `cloudflare.accountId`, `env-secrets`, `d1-move`, `issuer:iss` and the runbook to confirm) on 2026-11-05, amending D230, with a row of "Superseded or amended"; D406 (branch `feat/deploy-check-all-workers`, asked for by the user, implementation choices to confirm) on 2026-11-05, amending D384, with a row of "Superseded or amended"; D409 (branch `feat/access-setup`, decided by the user, implementation choices to confirm) on 2026-11-05, amending D88 for `sandbox*` and D284, with a row of "Superseded or amended"; D405 (branch `feat/sdk-error-request-id`, C15's follow-up, the API request ID in the SDK's errors: decided while building, to confirm) on 2026-11-05, extending D393; D408 (branch `docs/zero-trust-free-guard`, decided by the user) on 2026-11-05; D403 (branch `fix/usage-setup-neon-api-passwords`, decided by the user, implementation choices to confirm) on 2026-11-05, amending D224, with a row of "Superseded or amended"; D400 (branch `fix/popup-signal-before-navigate`, decided while fixing what D398 found, to confirm) on 2026-11-05, amending D347 and resolving D398's "Found while testing", with a row of "Superseded or amended"; D399 (branch `feat/batch-c-15-screen`, the Support ID lookup's screen: decided while building, to confirm) on 2026-11-05, amending D396 and D392, with rows of "Superseded or amended"; D398 (branch `fix/popup-early-close-deadline`, asked for by the user) on 2026-11-05, amending D347, with a row of "Superseded or amended"; D387 (branch `chore/ci-cost`, decided by the user) on 2026-11-05, amending D382 and D383, with a row of "Superseded or amended"; D411 and D438–D443 (brought up to date with `develop` @ a3de75e on `feat/email-sharing-2`, 2026-11-09: the branch's decisions renumbered D438–D443 from D420–D425, migration 0014; D411 point 9 amended again: the user approved merging it in the next batch; D438–D443 still to confirm) on 2026-11-09; D411 built and D438–D443 (branch `feat/email-sharing`, decided while building, to confirm; not merged) on 2026-11-06, with D411's row of "Superseded or amended" updated and a new row; D436 (branch `feat/mainnet-demo-live-prices`, asked for by the user 2026-11-09, the mechanics to confirm, amending D429's price table, with a row of "Superseded or amended") on 2026-11-09; D394–D397, D393 (branch `feat/batch-c-15`, the Support ID lookup and the SDK gate: decided while building, to confirm; D386 (branch `feat/coop-canary`, agreed by the user) on 2026-11-05, amending D347, with a row of "Superseded or amended"; D385 (branch `fix/webcrypto-linux-webkit`, decided while following up D381, to confirm) on 2026-11-05, with D381's addendum and a row of "Superseded or amended"; D384 (branch `feat/deploy-build-check`, asked for by the; 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: D530–D538 and the amendments confirmed by the user, D539 new and confirmed, D532 amended for the policy's check); 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: H5's security review: D536–D538 new, D532, D534, D535 amended); 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: D530–D535 new, with two rows of "Superseded or amended"); 2026-11-09 (branch `feat/hana-home-h3`, not merged, not deployed: D520–D529 confirmed, D540–D543 decided by the user; open item 4 closed by D520; H3's security review: D524 corrected); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: D462 amended (the per-app first-login marker, the exposure closed); D500–D503 and D510–D513 confirmed by the user); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: D462 (exposure), D500 (staleness, overlay), D502, D510, D513: H2's and H4's security reviews; no new number); 2026-11-09 (branch `test/flake-fixes`, not merged, not deployed: D495 new, D493 and D494 confirmed by the user); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: H6's security review: D493, D494 amended with the combined alarm, the alarm's known limits, unreadable pins, the email Home audience on the exit list; D474's note and a row of "Superseded or amended"); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: D493, D494 new (decided while building, to confirm); H6 built: the exit client, D468, D480–D491); 2026-11-09 (branch `fix/demo-swap-hub-wallet`, not merged, not deployed: every Sodax deposit's spoke `to` and a swap's intent bound to the user's own addresses, the popup's swap line, `mainnet_demo_wrong_destination`, D492, amending D429 point 3 and D476's note, with a row of "Superseded or amended"); 2026-11-09 (branch `feat/mainnet-demo-usdc-bridge-2`, not merged: D476 after its security review: the spoke `to` bound to the signing address's own hub wallet, the corrected popup and recovery claims, the `tokenInfo` read); 2026-11-09 (branch `feat/mainnet-demo-usdc-bridge`, not merged: D476, asked for by the user 2026-11-09, amending D429 point 3, with a row of "Superseded or amended"); 2026-11-09 (branch `docs/hana-home-h6-design`, not merged: D480–D489 new, the rows for D460, D464 and D468, statuses confirmed by the user for D436, D445, D446, D448–D457, D470, D471, D473–D475; no code changed); 2026-11-09 (branch `feat/hana-home-h1-2`, not merged: H1's security review, D475 new, D473 and D474 amended); 2026-11-09 (branch `feat/hana-home-h1`, not merged: D473, D474); 2026-11-09 (branch `fix/approval-waiting-screen`, not merged: D471, asked for by the user, the consent wording and the Close now guard to confirm); 2026-11-09 (branch `docs/hana-home-h0`, not merged: D460–D466, D411's status; no code changed); 2026-11-09 (branch `fix/batch-9-review`, not merged: D444 and D446 amended); 2026-11-09 (branch `feat/email-login-9`, not merged: D444–D448); 2026-11-09 (branch `chore/zod-4`, not merged: D470); D451–D457 (branch `fix/before-mainnet-sweep`, decided while building, to confirm, with a row of "Superseded or amended") on 2026-11-09; 2026-11-09: D438–D443 confirmed by the user, D442 amended; 2026-11-09: 184 readings settled in the user's bulk decision review (17 after reading the review's note, 163 in bulk on its recommendation, 4 retired as replaced), each status says which; D437, D431's confirmation and D435's System status note (branch `chore/status-access-followups`, with rows of "Superseded or amended") on 2026-11-09; D432 (branch `fix/watchdog-new-key-grace`, asked for by the user as D422's follow-up, the design to confirm, amending D153 and D422's watchdog rule, with a row of "Superseded or amended") on 2026-11-06; D433 (branch `feat/user-events-retention`, decided while building, to confirm) on 2026-11-06, amending D430 and D361, with a row of "Superseded or amended"; D434 (branch `feat/issuer-readonly-rpc`, readiness row 7.1d: the issuer's read-only `IssuerRpc`, decided while building, to confirm) on 2026-11-06, superseding D251, with a row of "Superseded or amended"; D435 (branch `feat/api-near-rpc-fallback`, asked for by the user, the mechanics to confirm) on 2026-11-06, amending D261, with a row of "Superseded or amended"; D425 (branch `feat/admin-system-status`, asked for by the user, the checks and thresholds to confirm with the screenshots, extending D420) on 2026-11-06; D424 (branch `fix/session-expiry-ux`, asked for by the user, design choices to confirm, extending D420 and D421) on 2026-11-06; D423 (branch `chore/verify-parallel`, asked for by the user, amending D413, with a row of "Superseded or amended") on 2026-11-06; D422 (branch `fix/google-key-hysteresis`, proposed by the assistant and approved by the user, amending D153 and the JWKS cron's removal grace, with a row of "Superseded or amended") on 2026-11-06; D421 (branch `feat/console-ux-redesign`, asked for by the user, design choices to confirm) on 2026-11-06; D420 (branch `feat/admin-ux-redesign`, asked for by the user, design choices to confirm) on 2026-11-06; D419 (branch `feat/env-alert-label`, asked for by the user, implementation choices to confirm) on 2026-11-06; D418 (branch `fix/hyperdrive-account-id-hint`, decided by the user, C16 after the pilot) on 2026-11-06; D417 (branch `docs/personal-account-free-tier`, decided by the user) on 2026-11-06; D416 (branch `feat/console-remove-audience`, decided while building, to confirm) on 2026-11-06, extending D238; D415 (branch `docs/auto-deploy-intent`, decided by the user, intent only, not built) on 2026-11-06; D414 (branch `feat/m4-personal-account`, decided by the user) on 2026-11-05, amending D404, with a row of "Superseded or amended"; D401 amended (branch `fix/sendgrid-suppression`: alerts and blocking notices bypass SendGrid's suppression lists, a security review fix) on 2026-11-05; D401 (branch `feat/sandbox-dev-dashboard-blocks`, asked for by the user: SendGrid for every Hana email; the isolate memo to confirm) and D402 (same branch, agreed by the user: sandbox-dev's 1-day statement lock) on 2026-11-05, amending D87, D279, D308 and settling D194's open point, with rows of "Superseded or amended"; D413 (branch `feat/local-verify`, asked for by the user, confirmed by the user) on 2026-11-05, amending D387, with a row of "Superseded or amended"; D410 and D412 (branch `fix/security-review-1105`: a security review's fixes, to confirm) on 2026-11-05, amending D224, D391, D392, D396, D399 and D403, with two rows of "Superseded or amended"; D411 (branch `docs/email-sharing-decisions`, decided by the user, not built) on 2026-11-05, amending D127's email questions, with a row of "Superseded or amended"; D404 (branch `feat/account-migration`: testnet's move to company accounts decided by the user, the custom-domain placements, `cloudflare.accountId`, `env-secrets`, `d1-move`, `issuer:iss` and the runbook to confirm) on 2026-11-05, amending D230, with a row of "Superseded or amended"; D406 (branch `feat/deploy-check-all-workers`, asked for by the user, implementation choices to confirm) on 2026-11-05, amending D384, with a row of "Superseded or amended"; D409 (branch `feat/access-setup`, decided by the user, implementation choices to confirm) on 2026-11-05, amending D88 for `sandbox*` and D284, with a row of "Superseded or amended"; D405 (branch `feat/sdk-error-request-id`, C15's follow-up, the API request ID in the SDK's errors: decided while building, to confirm) on 2026-11-05, extending D393; D408 (branch `docs/zero-trust-free-guard`, decided by the user) on 2026-11-05; D403 (branch `fix/usage-setup-neon-api-passwords`, decided by the user, implementation choices to confirm) on 2026-11-05, amending D224, with a row of "Superseded or amended"; D400 (branch `fix/popup-signal-before-navigate`, decided while fixing what D398 found, to confirm) on 2026-11-05, amending D347 and resolving D398's "Found while testing", with a row of "Superseded or amended"; D399 (branch `feat/batch-c-15-screen`, the Support ID lookup's screen: decided while building, to confirm) on 2026-11-05, amending D396 and D392, with rows of "Superseded or amended"; D398 (branch `fix/popup-early-close-deadline`, asked for by the user) on 2026-11-05, amending D347, with a row of "Superseded or amended"; D387 (branch `chore/ci-cost`, decided by the user) on 2026-11-05, amending D382 and D383, with a row of "Superseded or amended"; D411 and D438–D443 (brought up to date with `develop` @ a3de75e on `feat/email-sharing-2`, 2026-11-09: the branch's decisions renumbered D438–D443 from D420–D425, migration 0014; D411 point 9 amended again: the user approved merging it in the next batch; D438–D443 still to confirm) on 2026-11-09; D411 built and D438–D443 (branch `feat/email-sharing`, decided while building, to confirm; not merged) on 2026-11-06, with D411's row of "Superseded or amended" updated and a new row; D436 (branch `feat/mainnet-demo-live-prices`, asked for by the user 2026-11-09, the mechanics to confirm, amending D429's price table, with a row of "Superseded or amended") on 2026-11-09; D394–D397, D393 (branch `feat/batch-c-15`, the Support ID lookup and the SDK gate: decided while building, to confirm; D386 (branch `feat/coop-canary`, agreed by the user) on 2026-11-05, amending D347, with a row of "Superseded or amended"; D385 (branch `fix/webcrypto-linux-webkit`, decided while following up D381, to confirm) on 2026-11-05, with D381's addendum and a row of "Superseded or amended"; D384 (branch `feat/deploy-build-check`, asked for by the; 2026-10-28 (commit 58edee9); D449 and D450 (branch `feat/test-page-command`, decided while building, to confirm) on 2026-11-09; 2026-10-28 (commit 58edee9); D449 and D450 (branch `feat/test-page-command`, decided while building, to confirm) on 2026-11-09
+Last verified against code: 2026-12-09 (branch `feat/passkey-address-verdict-retry`, after the review of PR 295, not merged, not deployed: D1003, the uncounted event's alert is per app and reason); 2026-12-09 (branch `feat/passkey-address-verdict-retry`, stacked on `feat/passkey-contract-p3`, not merged, not deployed: D1003, the second look's retry, the uncounted event's alerts, a late settle, the receipt's block hash); 2026-12-09 (branch `feat/passkey-contract-p3`, after the re-check of PR 292, not merged, not deployed: D1001 item 14, `set_passkey_origins` takes the list its caller read; D1003, an address refusal is settled by a second look at the list); 2026-12-09 (branch `feat/passkey-contract-p3`, after the security review of PR 292, not merged, not deployed: D1001 to D1004 after the review: the session-length guard in the API, the session's bytes charged to a passkey proof's direct caller, the staff command for the address list with the alternative considered, the stop list at 33 texts, and the six questions with the builder's and the reviewer's view); 2026-12-09 (branch `feat/passkey-contract-p3`, merged with `next` @ `188bd677`, not merged, not deployed: D1001 to D1004, passkeys piece 3 in part: the contract's sign-in with a passkey, who pays, the API's generated list of passkey refusals, the 7-day cap and its followers); 2026-12-10 (branch `feat/instant-signin-full-when-agree`, docs only: D997, the two screen-reader labels approved as written by the Tech Lead on 2026-12-10); 2026-12-10 (branch `feat/instant-signin-full-when-agree`, docs only: D997, the Tech Lead's decision of 2026-12-10: ship on testnet, decide again before mainnet; the five wordings and "copied, not shown" approved as built); 2026-12-09 (branch `feat/instant-signin-full-when-agree`, after PR 286's re-check: D997 "the warning is owed across reloads": a time-only entry in the vault's store, 24 h, shown at the next vault start for the app; the table's "tab is closed" row); 2026-12-09 (branch `feat/instant-signin-full-when-agree`, after PR 286's security review: D997 "Changed after PR 286's security review": a copy warning has no clock, confirmation by the whole address, an own budget for `mismatch` and `path_moved`, "Copied" not verifiable); 2026-12-09 (branch `feat/instant-signin-full-when-agree`, not merged, not deployed: D997, the card's copy where this browser's saved copy and the on-chain check agree; the words and the control wait for the Tech Lead); 2026-12-10 (branch `feat/signin-cuts-4-6`, not merged, not deployed: D1006 added: sign-in cuts 4 and 6; D995 item 15 gains a dated line); 2026-12-09 (branch `perf/signin-cuts-3`, not merged, not deployed: D995 item 17 gains the line after PR 293's re-check: no second banners read once its answer could not be used); 2026-12-09 (branch `perf/signin-cuts-2`, not merged, not deployed: D994 gains item 11 (the pairing check's left-hand side computed during the NEAR wait, and the follow page's mark; the early app key built, reviewed and removed) and D995 gains items 16 (the banners read begun beside the path read for every sign-in) and 17 (one retry of a failed banners read for every sign-in), with item 11 of D995 corrected); 2026-12-09 (branch `feat/passkey-contract-p2`, not merged, not deployed: D1000 gains "After the security review of PR 287"; D998 (layout v6 to passkeys, v7 to the second signer), D999 (the 7-day session cap in the passkey upgrade, not built), D1000 (passkeys piece 2, the contract's verifier)); 2026-12-09 (branch `feat/signin-no-email-wait`, merged with `next` @ `5794349c`: D995's note on the migration's number, with D996's 0044 now in); 2026-12-09 (branch `feat/signin-no-email-wait`, not merged, not deployed: sign-in step 4's migration renumbered 0044 to 0045, since D996's record of revoked shares takes 0044); 2026-12-09 (branch `feat/signin-no-email-wait`, PR 279's re-check, not merged, not deployed: D995's item 13 restated, item 14 (the bounded hold, its hard condition) and item 15 (the open point for apps without email login)); 2026-12-09 (branch `feat/signin-no-email-wait`, PR 279's review, not merged, not deployed: D995's item 11 corrected (one `get_account` more for a sign-in that waits), item 13 (the address in other tabs and after a reload), the `loginProgress` gap, and the tests and mutation checks added); 2026-12-09 (branch `feat/signin-no-email-wait`, not merged, not deployed: D995, the Tech Lead's sign-in speed decisions of 2026-12-09 and sign-in step 4 as built, with what differs from the design, its tests and mutation checks; a row of "Superseded or amended" for D967's 7-day point); 2026-12-09 (branch `perf/vault-js-kept`, after PR 283's review: D994's vault line gains the three points of PR 283's review); 2026-12-09 (branch `perf/vault-js-kept`, not merged, not deployed: a dated line under D994, the vault's script content-hashed, kept for the hour and named with an integrity value; the choices made while building, for the Tech Lead to confirm); 2026-12-09 (branch `perf/app-read-batch`, after the second review round: under D982, the batch's origins statement finds the app through `app_keys` and `apps` only, 2 rows more than before the batch, with what the left-out tables decide); 2026-12-09 (branch `perf/app-read-batch`, after PR 285's review, not merged, not deployed: a dated line under D982, the gate's app read as one D1 batch, no fallback, and the one accepted difference); 2026-12-09 (branch `feat/revoked-share-record`, after PR 281's security review: D996 changed before its merge: choice 2 confirmed by the Tech Lead ("yes OK on this": the key kept 91 days, masked, as personal data), migration 0044, the review's eight changes); 2026-12-09 (branch `feat/revoked-share-record`, not merged, not deployed: D996, a record of explicitly revoked shares kept 91 days and the vault's "ask again" entry, so a sign-out reaches a browser that comes back after the share's row is gone; migration 0044); 2026-12-09 (branch `fix/signer-panics-scan`, not merged, not deployed: a dated line under D972, the generated list of the contract's refusals made complete, nine texts added); 2026-12-09 (branch `test/load-sensitive-3`: a dated line under D985, the failed try's error named; the two tests of PR 282's verify); 2026-12-09 (branch `feat/revoked-share-record`, after PR 281's re-check: D996 item 4: no entry for an unlock the API refuses (the coordinator's choice, the safer side), with the price; "signed in before" the migration); 2026-12-09 (branch `test/load-sensitive-2`: under D985, the unit workers never above vitest's own number, after PR 280's review); 2026-12-09 (branch `test/load-sensitive`, PR 280: a dated line under D985, the unit tests' vitest workers follow the machine's load); 2026-12-09 (branch `perf/signin-web-cuts`, after PR 278's final re-check: D994's number note, D993 is unused on `next`); 2026-12-09 (branch `feat/instant-signin-saved-copy`, not merged, not deployed: D992, instant sign-in step 2, this browser's saved copy; its detailed choices built as recommended and confirmed by the Tech Lead the same day; "full and copyable when both sources agree" queued as the next small step); 2026-12-09 (branch `perf/signin-web-cuts`, after PR 278's re-check: a dated correction under D994, the hour bounds only files served with our own headers, the Tech Lead's "keep B", the asset epoch built, the build's and `deploy-check`'s new checks); 2026-12-09 (branch `perf/signin-web-cuts`, after PR 278's security review: two dated lines under D994, the Tech Lead's choice of a one-hour cache lifetime ("go with B"), integrity values, and the review's other changes); 2026-12-09 (branch `perf/signin-web-cuts`, not merged, not deployed: D994, sign-in speed in the browser); 2026-12-09 (branch `feat/evm-preview-p3`: a dated line under D976 after PR 270's security review); 2026-12-09 (branch `perf/signin-api-cuts`: dated lines under D982 (the lookup's rows read beside `get_identity`; the two parts of the design's cut 5 not built), D979 (the request log's parts of a lap; `/v1/login`'s tail; the RPC order not changed) and D78 (the unlock's and the vault page's reads side by side; the limits not); 2026-12-09 (branch `feat/evm-preview-p3`: a dated line under D976 after PR 270's security review); after PR 276's security review, the Tech Lead's "no" on the two refused trade-offs under D982 and D78, and the Tech Lead's acceptance of the member's root budget case under D982); 2026-12-09 (branch `feat/manifest-cloudflare-account`, after PR 273's re-check: its four changes under D989's 2026-12-09 line); 2026-12-09 (branch `perf/wallet-lookup-warm-reads`: a dated line under D982, the lookup's warm reads and why `path` can't start earlier); 2026-12-09 (branch `feat/manifest-cloudflare-account`, after PR 273's review: the review's five changes under D989's 2026-12-09 line); 2026-12-09 (branch `feat/manifest-cloudflare-account`, not merged: a dated line under D989, the manifest names sandbox-dev's main Cloudflare account, `watchdog.cloudflare.sameAccountAsApi`, the parked Slack webhook not a blocker); 2026-12-09 (branch `feat/instant-signin-window-leaves`, not merged, not deployed: D990, the window closes at the chain step and Journear's card, steps 1a and 1b); 2026-12-09 (branch `feat/contract-upgrade-helper`, after PR 269's security review: D991's four eyes corrected, the review's changes and two open items); 2026-12-09 (branch `fix/verify-test-timeout`, docs only, not merged: a dated line under D982, layout v5 is the wallet-fingerprint layout and the second-signer layout becomes v6 with events 1.5.0); 2026-12-09 (branch `feat/contract-upgrade-helper`: D991, the guided contract upgrade, `contract:prepare` to `contract:verify`); 2026-12-09 (branch `feat/evm-preview-p3`: a dated line under D976, phase 3 built and switched off, its departures and wording); 2026-12-09 (branch `feat/deploy-prepare-migrate`, after PR 264's re-check: D989 decided (2) and (5), the snapshot before the bookmarks and wrangler's "No migrations to apply!"); 2026-12-09 (branch `feat/evm-preview-window`: a dated line under D976 after PR 265's re-check); 2026-12-09 (branch `fix/instant-signin-confirm-real-network`, not merged, not deployed: a dated line under D982, the confirm on a real network's order (step 0)); 2026-12-09 (branch `feat/evm-preview-window`: a dated line under D976, phase 2 built and switched off, its wording and departures from the design); 2026-12-09 (branch `fix/instant-signin-check-real-api`: a dated line under D982, the check's first real run); 2026-12-09 (branch `feat/deploy-prepare-migrate`, after PR 264's review: a dated line under D989); 2026-12-09 (branch `feat/deploy-prepare-migrate`: D989, `deploy:prepare` and `deploy:migrate`); 2026-12-09 (branch `docs/d986-confirmed`: a dated line under D986, the Tech Lead's confirmation after the correction); 2026-12-09 (branch `feat/instant-signin-spike-age`: dated lines under D986, the spike rule's record age as decided (what it buys corrected after review: a one-time day of preparation), and under D982, decision 13's stages kept); 2026-12-09 (branch `feat/instant-signin-smoke`: a dated line under D982, the deployed-env check and the timing); 2026-12-09 (branch `fix/instant-signin-review-api`, after PR 258's second re-check: a dated line under D982, the lost mismatch report's replay); 2026-12-09 (branch `fix/instant-signin-review-api`, after PR 258's re-check: a dated line under D982); 2026-12-09 (branch `fix/instant-signin-review-api`, not merged: dated lines under D982 and D986 for the whole-feature review's API side, and the spike rule's open finding); 2026-12-09 (branch `fix/instant-signin-review-browser`: a dated line under D982, the browser-side review's fixes); 2026-12-09 (branch `test/instant-signin-e2e-gaps`, after PR 256's review: a dated line under D982); 2026-12-09 (branch `test/instant-signin-e2e-gaps`, tests only: a dated line under D982, piece 7); 2026-12-09 (branch `fix/instant-signin-flaky-tests`, from `next` @ `af967308`, tests only: a dated line under D985, three flaky tests fixed at their cause); 2026-12-09 (branch `feat/instant-signin-alerts`, after check-record's review: a dated line under D982, only a difference on a served record is real); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's re-check: a dated line under D982, `instant-signin:check-record`); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: a dated line under D982); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: a dated line under D982, the alerts piece built on the API side); 2026-12-09 (branch `feat/instant-signin-write`, after PR 253's review: a dated line under D982); 2026-12-09 (branch `feat/instant-signin-write`, not merged: a dated line under D982, piece 4c built); 2026-12-09 (branch `feat/instant-signin-home`, after PR 252's review: a dated line under D982, the narrow reading); 2026-12-09 (branch `feat/instant-signin-home`, not merged: a dated line under D982, Home's withdrawal and the pin clearing); 2026-12-09 (branch `feat/instant-signin-join`, after PR 251's re-check: a dated line under D982, the refusal's `early_discard` kept); 2026-12-09 (branch `feat/instant-signin-join`, not merged: dated lines under D982 after PR 251's review and for the Tech Lead's approval of the three small wordings); 2026-12-09 (branch `feat/instant-signin-join`, not merged: dated lines under D982, the join of pieces 4a and 4b and the Tech Lead's approval of the window's wording); 2026-12-09 (branch `feat/instant-signin-window`, not merged: a second dated line under D982, piece 4b after the review of PR 250); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: a dated line under D982, piece 4b built and the choices made in it); 2026-12-09 (branch `feat/instant-signin-vault`, PR 249: dated lines under D982 after its review and re-review); 2026-12-08 (branch `feat/instant-signin-vault`, PR 249, not merged, not deployed, off: a dated line under D982 for piece 4a's readings, the env/app switches and every exit); 2026-12-08 (branch `feat/instant-signin-api`, after PR 246's review, not merged, not deployed, off: D986 added (the spike rule, the Tech Lead's yes, and the review's other fixes), a dated correction under D982); 2026-12-08 (branch `feat/instant-signin-api`, from `next` @ `d8460357`, not merged, not deployed, off: a dated line under D982, piece 3's first part and its readings); 2026-12-08 (branch `chore/verify-retry-resume`, from `next` @ `10dc1494`, not merged: D985); 2026-12-08 (branch `perf/signin-small-savings`, from `next` @ `41f3749a`, not merged, not deployed: after the security review of PR 243 and its re-review: D984's `InvalidChain` wording, invocation logs off for good, the block's own time, and a dated block of the five changes; D21's line and the Superseded row say the block's own time; D984 added (three sign-in speed-ups, the Tech Lead's yes), a dated line under D21, a row of "Superseded or amended"); 2026-12-08 (branch `perf/signin-scope-overlap`, from `next` @ `41f3749a`, not merged, not deployed; after the security review of PR 241: a failing early read is read again only if it had failed before the old code would have started it, so never slower to fail than before; the API's early reads under `waitUntil`; D983 states its amendment of D979's rule; after the re-review: "the slowest failure never takes more reads", the tests made deterministic: D983 added (two more side-by-side reads in sign-in, timing only)); 2026-12-08 (branch `docs/instant-signin-b-design`, fourth version, docs only, not merged: a fourth dated block under D982, the Tech Lead's approval and answers of the evening); 2026-12-08 (branch `docs/instant-signin-b-design`, third version, docs only, not merged: a third dated block under D982, the re-review of `271153a5`); 2026-12-08 (branch `docs/instant-signin-b-design`, second version, docs only, not merged: two dated blocks under D982, the Tech Lead's answers to decisions 1, 8, 10, 11 and 12 and the security review of PR 240); 2026-12-08 (branch `docs/instant-signin-b-design`, from `next` @ `bd5c7796`, docs only, not merged: D982 added (instant sign-in: direction B chosen by the Tech Lead, design awaiting approval), a dated line under D967, a row of "Superseded or amended"); 2026-12-08 (branch `feat/test-app-badge`, from `next` @ `1cd702c0`, merged with `next` @ `56e9aed2`, `1a962b6f` and `934eb5a4`, not merged, not deployed: dated blocks under D573 and D974, the test-app badge, its word "Sandbox" the Tech Lead's choice; Passport Home's row badge says it too; the fixes after the security review of PR 232, the badge's words in app names, the re-review's N1 fix (the ordinary words only as written), N2's deploy check and N3's residual; the Tech Lead's four answers of 2026-12-08 (the rule yes, the right edge built, Home's "Sandbox" yes, the demo-on sentence ok); the final review's F1 and F2 (only the ordinary space in a name; × and † read as letters) and its layout notes; no decision number added); 2026-12-08 (branch `fix/serde-json-advisory-0659`, from `next` @ `931fed7d`, not merged, nothing deployed: D981 added (RUSTSEC-2026-0659 triaged until 2026-12-15, the Tech Lead's choice), a dated line under D975; 2026-12-08 (branch `feat/evm-preview-engine`, from `next` @ `1cd702c0`, not merged, not deployed: D976 added, with its dated blocks after the security review of PR 230 and its re-review: decision 4 corrected, the phase-2 wording note, the known gaps and the phase-3 follow-ups); 2026-12-08 (branch `fix/sandbox-dev-drpc-fallback`, from `next` @ `56e9aed2`, not merged, not deployed: D977 added, sandbox-dev's second NEAR provider becomes dRPC, the Tech Lead's choice; dated lines under D65, D263, D435, D900, D903 and D941; a row of "Superseded or amended"); 2026-12-08 (branch `docs/deploy-record-20261208`, from `next` @ `1cd702c0`, docs only, not merged: dated lines of 2026-12-08 under D958, D961, D962, D966, D967, D969, D970, D971, D972, D973, D974 and D975: the sandbox-dev deploy of `develop` @ `11f0c8208473`, the governed upgrade to `2Vv9ihza…`, `deploy:env`'s second real run; no decision number added); 2026-12-08 (branch `fix/serde-json-advisories`, from `next` @ `93ec6fc8`, merged with `next` @ `94238660`, not merged, nothing deployed: D975 added, two serde_json advisories triaged until 2026-12-15, the Tech Lead's choice); 2026-12-08 (branch `docs/instant-signin-a-closed`, from `next` @ `93ec6fc8`, docs only, not merged: a dated line under D967, the Tech Lead closed option A of instant sign-in, B or nothing (C) stays open; no decision number added); 2026-12-08 (branch `feat/instant-signin-contract`, after PR 244's re-review of `a7f72190`, not merged, not deployed: D987 says why the full list and that a scan that can't run doesn't block the upgrade); 2026-12-08 (branch `feat/instant-signin-contract`, from `feat/instant-signin-core` @ `8422f596`, merged with `next` @ `2833caf6`, not merged, not deployed: D987); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not merged: D988, checked against `next`, the vectors file and the API branch's environment switch); 2026-12-07 (branch `fix/frozen-org-note`, from `next` @ `5c3e28bb`, not merged, not deployed: a dated line under D970, the Branding note's wording in a frozen organisation (the Tech Lead's shorter one, PR 223) and app names that wrap at phone width; a dated line under D126, the 7-year deletion review is a founder's; no decision number added); 2026-12-07 (branch `fix/chance-failures-1207b`, from `next` @ `8c8d20c3`, merged with `next` @ `5c3e28bb`, test-only, not merged: D956's fifth dated line); 2026-12-07 (branch `chore/verify-lock`, from `next` @ `bbd862da`, not merged: a dated line under D413, the Tech Lead's decision of 2026-12-07 that one verify runs at a time on the machine, built as `scripts/verify-lock.mjs`; no decision number added); 2026-12-07 (branch `fix/session-expiry-margins`, from `next` @ `08b211ac`, merged with `next` @ `8c8d20c3`, not merged, not deployed: D973 added; D972's two notes on it updated; D972 T8, the unrecorded-mismatch gap accepted for testnet); 2026-12-07 (branch `fix/reserve-sweep-alarm`, from `fix/chance-failures-1207` @ `b2fe3b60`, merged with `next` @ `08b211ac`, not merged, not deployed: D956's fourth dated line, D475's note, after #219's review); 2026-12-07 (branch `fix/chance-failures-1207`, from `fix/near-logout-flake` @ `847eb004`, test-only, not merged: a third dated line under D956, one product fault found); 2026-12-07 (branch `fix/near-logout-flake`, from `next` @ `5701a4cb`, merged with `next` @ `bbd862da`, test-only, not merged: a second dated line under D956, requests a test leaves unsettled); 2026-12-07 (branch `feat/passkey-server`, from `next` @ `9abc0486`, merged with `next` @ `bbd862da`, not merged, not deployed: D972 added, with the Tech Lead's decisions T1 to T6; D971 item 6's skew wording); 2026-12-07 (branch `feat/auto-approve-paused-line`, from `next` @ `2065da18`, the Tech Lead's wording decision of 2026-12-07, not merged, not deployed: a dated line under D971, the approval window's "Auto-approve is paused" line, built; its "not built" note removed; no decision number added); 2026-12-07 (branch `docs/actor-tech-lead`, from `next` @ `5701a4cb`, docs only, not merged: a dated line under D126, the playbooks' actor "the Tech Lead"); 2026-12-07 (branch `fix/slow-rule-test`, from `next` @ `576b2984`, test-only, not merged: a dated line under D956, the timing tests' measure); 2026-12-07 (branch `docs/roadmap-clean-approvals`, from `next` @ `9abc0486`, docs only, not merged: a dated line under D808, the Tech Lead's direction for cleaner approval windows; no decision added or changed); 2026-12-07 (branch `feat/share-last-use`, not merged, not deployed: D971 gains a dated block for the Tech Lead's two decisions of 2026-12-07 (ask in the approval window, nobody signed out; the same rule for a sign-in that isn't saved), its title and status changed to match, choices 3, 8, 9 and 11 marked as replaced; dated lines under D539 and D967 item 3; no other decision changed); 2026-12-04 (branch `feat/share-last-use`, after PR 210's review and re-check, not merged, not deployed: the touch's hard bound and which failed touches are retried; D971's title and choice 8 say `'none'` mode has no person check, with its session at 23 h 50 min since 0036; a dated block on the touch as changed after the review; D971 at the end (the stored last-use time as built: two times on the share, a quiet tab's wake as nobody's use, the auto-approve person check, SDK 0.5.3; the design choices are the build's own, put to the Tech Lead), with dated lines under D539, D610 and D967 item 3; no other decision changed); 2026-12-04 (branch `fix/budget-window-at-midnight`, from `next` @ `afaff4a7`, not merged, not deployed: D956's dated line of 2026-12-04, the budget edge it reported now fixed; no decision added or changed); 2026-12-04 (branch `fix/refuse-identity-app-key`, from `next` @ `afaff4a7`, merged with `next` @ `1781edae`, not merged, not deployed: D969, the contract's refusal of the identity app key, approved by the Tech Lead, placed between D968 and D970, checked against MPC contract 3.19.0); 2026-12-04 (branch `docs/d968-ckd-domain`, merged with `next` @ `199046e0`, docs only, not merged: D970 at the end (Passport Home's "Show my addresses" accepted for testnet under the move's limits; the address-shape rule to reach the app's own name in the sign-in, approval and export windows, not policy labels; the mismatch warning keeps sending users to the app's support team for now); in D968, the identity-point app key check now points to D969 (approved later the same day, in an open branch); no other decision changed); 2026-12-04 (branch `docs/d968-ckd-domain`, from `next` @ `afaff4a7`, docs only, not merged: D968 at the end (mainnet launches on CKD domain 6, to be confirmed at the address freeze; sandbox-dev stays on domain 2 for now; a checklist item for a CKD domain retired after launch), with the research behind it, the repo-side reasons not to move sandbox-dev now, checked against the code, and the questions for NEAR; no other decision changed); 2026-12-04 (branch `fix/midnight-sensitive-tests`, on `next` @ `2e20825c`, test-only, not merged: a dated line under D956, the tests that failed by time of day; no new decision); 2026-12-04 (branch `feat/passkey-core`, merged with `next` @ `91aa4536`, not merged, not deployed: a dated line under D966 item 3 (the identity rule's test cases written in PR 202 and independently reviewed; final once the spec's corrections are merged with them); no decision added or changed); 2026-12-04 (branch `chore/contract-toolchain-upgrade`, merged with `next` @ `39678870` and `ef42ca42`, not merged, not deployed: a dated line under D966 item 1 (near-sdk 5.30.2 and Rust 1.95.0, why not 5.31.0, the other contracts, cargo-near and the Cargo version unchanged); no decision added or changed); 2026-12-04 (branch `docs/instant-signin-spec`, merged with `next` @ `31fcf377`, docs only, not merged: D967 at the end (instant sign-in: an on-chain fingerprint designed and parked, the direction C for now; the stay-unlocked window lengthened inside the on-chain session, with a stored last-use time (and, as the build's own addition, a 2-hour limit on the key in memory); Passport Home shows no recorded address until the wallet is opened; the design in `instant-signin-spec.md`, a draft, parked, revised after an independent review), with a dated line under D610 (reopened) and a row of "Superseded or amended" for it; no other decision changed); 2026-12-04 (branch `docs/d966-passkey-decisions`, from `next` @ `eeff1265`, docs only, not merged: D966 at the end (the Tech Lead's answers to the passkey spec's 14 decisions), with a dated line in D964 and one in D965 and a row of "Superseded or amended" for D964 item 11 and its open audit point; no other decision changed); 2026-12-04 (branch `docs/passkey-spec`, merged with `next` @ `28c47789`, docs only, not merged: a dated line under D964 pointing to `passkey-spec.md`; no decision added or changed); 2026-12-04 (branch `docs/catchup-1204`, from `next` @ `437a6ecf`, not merged: D963 (gas sponsorship's switch-on parked by the Tech Lead) D964 (the Tech Lead's passkey answers, staging's passkey domain, the identity rule and the contract check included) and D965 (the audit before the address freeze) at the end, with a dated line in D960 and one in D956 (the tests that failed by date, PR 194, and those still to move off fixed dates); dated lines in D958 (its first real run, 2026-12-03) and D962 (the new test of its item 3); no other decision changed); 2026-12-03 (branch `feat/link-notice-wording`, from `next` @ `06ad22b0`, not merged: D961 at the end, decided (the words approved by the Tech Lead from the screenshots; (a)-(c) settled, (d) open), and D962 after it (the notice reads the confirmed view; a disagreement, or a path that moved to a root's wallet after the read, refuses the sign-in; a member's `effective_at_ms` compared on both providers), with rows of "Superseded or amended" for D865 (two) and D263; no other decision changed); 2026-12-03 (branch `fix/two-tab-sign-out`, from `next` @ `ce6473e6`, merged with `next` @ `91c9d61c`, not merged: D959 between D958 and D960, after PR 190's review and the Tech Lead's three answers; no other decision changed); 2026-12-03 (branch `feat/deploy-env-script`, from `next` @ `f93c085c`, merged with `next` @ `ce6473e6` and `01ad348a`, after PR 188's review fixes and its second review (1c: a deploy counts only with wrangler's `Current Version ID:`), not merged: D958 before D960, the one-command deploy `pnpm deploy:env` (the deploys on the terminal, the checkout checked before each deploy and check, a partly deployed step named), the verify record and the manifest's stamps key; D951 (then on an open branch) merged in from `next`; no other decision changed); 2026-12-03 (branch `docs/audit-decisions`, from `next` @ `ce6473e6`, docs only, not merged: D960 at the end, the external audit's window, scope and code freeze; D958 and D959 are reserved by other open work; no other decision changed); 2026-12-03 (branch `feat/staff-directory-rate-limit`, merged with `next` @ `f93c085c`, not merged: D951's arithmetic names the two assumptions behind a list page's 132 rows and the later index; D951 in its place before D952, D956 and D957 at the end); 2026-12-03 (branch `feat/staff-directory-rate-limit`, after the review of 8959e05b, not merged: D951's narrow searches each read through an index pinned in the SQL, the re-measured table, the threshold per staff member (300 for two, about 100 for three; build the search index before adding a third), the wording); 2026-12-03 (branch `feat/staff-directory-rate-limit`, not merged: D951 amended with the Tech Lead's answers of 2026-12-03, 30 look-ups kept and option a for D1 rows read, the broad-search limit of 5 in any 5 minutes, the measured cost per kind of search, and the directory size, about 300, at which the search index must be built; no other decision changed); 2026-12-03 (branch `docs/roadmap`, from `next` @ `86d29403`, docs only, merged with `next` @ `ee2f1f2f` (D956, PR 187), not merged: D957 at the end, D942's "To confirm" 7 marked closed by D956, a roadmap doc and its two new items at the Tech Lead's request; D951 is taken by an open branch; no other decision changed); 2026-12-03 (branch `fix/flaky-tests-1203`, from `next` @ `86d29403`, not merged: D956 at the end, the remaining chance test failures of 2026-12-02 and two of 2026-12-03's pre-deploy run fixed at their cause, one left as a candidate; D953's "Neighbours" given a clause from PR 181's review); 2026-12-02 (branch `feat/staff-directory-rate-limit`, after PR 183's review, not merged: D951 amended: the reviewer's findings, the Tech Lead's look-up limit (30 calls in any 5 minutes), the measured cost per call and one session's worst day, the open question of D1 rows read, the alert's delivery wording corrected, its "still trying" state, the rollback notes; no other decision changed); 2026-12-02 (branch `feat/staff-directory-rate-limit`, from `next`, not merged, not deployed: D951 at the end, the staff portal's user-directory limit, with a row of "Superseded or amended", then the security review's two findings: the arithmetic stated plainly, the alert sent by the issuer's limiter object from its alarm); 2026-12-02 (branch `feat/console-scope-page-wording`, from `next` @ `b5be89ed`, merged with `next` @ `ebaff575`, after PR 184's review fixes, not merged: D955 at the end, the partner console's scope page named the Wallet settings page everywhere and its jargon tidied; D954's follow-ups done there; no other decision changed); 2026-12-02 (branch `feat/evm-disconnect-signs-out`, after PR 177's second and third reviews: D949's unlock epoch, lockless delete, record check (gone or another session's), conditional unlock deletes, late logout answer, residuals); 2026-12-02 (branch `feat/evm-disconnect-signs-out`, after the Tech Lead's decisions on PR 177: D949's local-first logout and SDK 0.5.1); 2026-12-02 (branch `feat/evm-disconnect-signs-out`, from `next`, not merged: D949, an EVM disconnect signs the user out); 2026-12-02 (branch `feat/console-on-chain-owner-wording`, merged with `next` @ `eeaa7d25`, not merged: D954 at the end, the partner console's note for an owner who isn't an on-chain owner; no other decision changed); 2026-12-02 (branch `fix/flaky-tests-1202`, from `next` @ `519bafc7`, not merged: D953 at the end, four chance test failures and their neighbours fixed at their cause; D942's 120 s limit for "an org: 1000" removed; no other decision changed); 2026-12-02 (branch `chore/deploy-record-1202`, from `next` @ `a6ce7257`, docs only, not merged: D950 at the end, the 2026-12-02 deploy of sandbox-dev recorded; D941, D943, D946, D947 and D948 marked deployed to sandbox-dev 2026-12-02 in their status lines; no other decision changed); 2026-12-02 (branch `fix/console-react-router-advisories`, merged with `next` @ `29e19ec5` (PR 178), not merged, not deployed: D948 at the end, the partner console's router moved to React Router 7.18.5 for two new advisories; no other decision changed); 2026-12-02 (branch `feat/console-legibility-users-list`, not merged, not deployed: D946, D947); 2026-12-02 (branch `fix/flaky-tests-1201`, merged with `next` after PRs 168 and 169: D945 after D944, the network's guide says the platform API is on sandbox-dev and not switched on; D944 unchanged); 2026-12-02 (branch `fix/near-first-send`, merged with `next` after PRs 168, 170 and 171: D941 given a section heading of its own, between D940 and D942; D940's note that 5.3's NEAR relay check was done on 2026-12-02); 2026-12-01 (branch `fix/flaky-tests-1201`, from `next`, not merged: D944 at the end, four chance test failures and the who line's 20 px lines; no other decision changed); 2026-12-01 (branch `chore/verify-speed`, from `next`, not merged: D942, before D943 (merged from `next`, given a section heading of its own here), `pnpm verify`'s lanes, stacks and port check; no other decision changed); 2026-12-01 (branch `chore/post-deploy-1201`, from `next` with `develop`'s go-live merge, not merged: D940 at the end, the 2026-12-01 deploy of sandbox-dev recorded and four small fixes; D934's Firefox point answered (Firefox 161.0 has `ancestorOrigins`); D885's last on-chain check of 2026-12-01); 2026-11-26 (branch `docs/platform-guide`, after PRs 158 and 159 merged: the Tech Lead's "ok all" settled under D918, D923, D924, D925, D926, D927, D928, D929, D930 and D932); 2026-11-26 (branch `feat/owner-confirmation`, merged with `next` after PR 158: D931 settled by the Tech Lead on 2026-11-26 (D704 kept, a staffer's reason visible to partners, the rest accepted as built) and P10's screens naming the tab "Web addresses (origins)"); 2026-11-26 (branch `feat/owner-confirmation`, after PR 159's third review: the confirmation notice retried until 7 days after the confirmation with `notice_not_sent`, a scope's id fixed and no delete with apps, the deploy wrapper's environment and config checks, the migration file's presence, D931); 2026-11-26 (branch `feat/owner-confirmation`, after PR 159's second review: the deploy wrapper's one resolved config and argument allowlist with the migration check inside it, the replacing-insert scope backstop, every notice failure counted and `notice_stuck` from the stored count, the queue's notice state, the staff-id wording, deleted apps skipped, D931); 2026-11-26 (branch `feat/owner-confirmation`, after PR 159's review: the scope mark refused while a staff web address waits, the pre-deploy migration check, the deploy wrapper's command-line vars, staff limits, the removal links armed before the first send and the notice's bounded retry, "Journear staff" in partner emails, D931); 2026-11-26 (branch `feat/owner-confirmation`, from `feat/platform-screens`, not merged, not deployed: D931 at the end, the owner's confirmation of web addresses, four eyes on staff ones on a shared wallet, the `local*` guard (piece P10); no other decision changed); 2026-11-26 (branch `docs/confirmations-1126`, from `next`, not merged, docs only: D928 at the end, the Tech Lead's confirmations for PRs 143, 145, 148, 149, 150 and 153, no fresh sign-in for a look-up, the Sodax fork's three follow-ups, and the list of what stays open from D915 to D926; a dated note and the status line of D915, D916, D918, D919, D922, D925 and D926, a dated note under D914; no other decision changed); 2026-11-25 (branch `chore/tidy-1125`, after PR 150's review: D922's "After PR 150's review" list and its corrections, D910's note; no other decision changed); 2026-11-25 (branch `chore/tidy-1125`, from `next`, not merged, not deployed: D922 at the end, four tidy-ups, and a dated note under D910; no other decision changed); 2026-11-25 (branch `docs/deploy-after-neon-reset`, from `next`, docs only: D921 at the end, the next deploy waits for Neon's allowance to reset, amending D920's deploy timing; no other decision changed); 2026-11-25 (branch `docs/readiness-owner-confirmed`, from `next`, docs only: D920 at the end, the Tech Lead confirms the readiness page's Owner split and the deploy timing; no other decision changed); 2026-11-25 (branch `feat/shared-scope-rules`, after PR 145's review: D915's dated list "After PR 145's review" and its points 3, 4 and 6 marked; with `next` merged in, D915 placed between D914 and D917); 2026-11-25 (branch `feat/shared-scope-rules`, from `next`, not merged, not deployed: D915 at the end, the shared-scope rules (spec piece P0); no other decision changed); 2026-11-25 (branch `feat/shared-wallet-line`: D912's five points confirmed by the Tech Lead, "ok for A to E", and the quotation marks inside each name's box); 2026-11-25 (branch `docs/confirmations-1125`, from `next`, not merged, not deployed, docs only: D917 at the end, the Tech Lead's confirmations of groups A to E and four eyes for staff proposals on a shared scope; a dated note under D906, D907, D908, its "After PR 135's review" list, D910 and D914; a row of "Superseded or amended" for D914's proposal 5; no other decision changed); 2026-11-25 (branch `docs/platform-answers`, from `next`, not merged, not deployed, docs only: D914 at the end, the Tech Lead's answers to the partner platform spec's N1 to N9, question 8, the rule on platform keys and the fresh sign-in, with PR 142's review; a dated note under D913 and two rows of "Superseded or amended" for D913; no other decision changed); 2026-11-24 (branch `feat/shared-wallet-line`, after PR 141's security review: D912's count, kept answer, "may" line, per-IP window and quoted names); 2026-11-24 (branch `feat/shared-wallet-line`, from `next`, not merged, not deployed: D912 at the end, the shared-wallet line in the sign-in and approval windows); 2026-11-24 (branch `feat/name-sodax-evm-chains`, from `next`, not merged, not deployed: D910 at the end, the approval window names all 14 of Sodax's EVM chains with their own coins; no other decision changed); 2026-11-24 (branch `docs/readiness-owner-column`, from `next`, not merged, not deployed, docs only: one sentence added to the note "The Tech Lead", not "the founder", on the readiness page's Owner column); 2026-11-24 (branch `docs/tech-lead-wording`, from `next`, not merged, not deployed, docs only: the note at the end, entries that named "the founder" as the one who decided now say "the Tech Lead"; no decision changed); 2026-11-24 (branch `feat/payment-account-name`, from `next`, not merged, not deployed: D907 and D908 at the end (D908: the console's "See an example", the memo label's hint, the waiting card's email line), a matching payment's sentence ends with the destination's address book name, with a row of "Superseded or amended" for D896); 2026-11-24 (branch `docs/sodax-sdk-integration`, after PR 136's review: D909's decided, direction and parked items split, two standing decisions written down, the address-freeze wording, tested/read/inferred marks); 2026-11-24 (branch `docs/sodax-sdk-integration`, from `next`, not merged, not deployed, docs only: D909 at the end, the Tech Lead's shared wallet for Sodax partners and the Sodax SDK findings); 2026-11-24 (branch `chore/confirmations-pulse`, after PR 134's review: D906's pulse low point 0.6 and wording); 2026-11-24 (branch `chore/confirmations-pulse`, from `next`, not merged, not deployed: D906 at the end, the Tech Lead's "confirm all" for eight points of D901 to D905 with a dated note under each, the loading spinners' pulse under reduced motion, a row of "Superseded or amended" for D905's still spinner); 2026-11-24 (branch `feat/key-source-operators-text-safety`, from `next`, not merged, not deployed, after PR 133's review: D904's points for the Tech Lead, the two checks built after review, the proof list corrected); 2026-11-24 (branch `feat/key-source-operators-text-safety`, from `next`, not merged, not deployed: D904, after D905 at the end, a row of "Superseded or amended" for D100's count of the CKD key's sources); 2026-11-24 (branch `feat/dev-wording-reduced-motion`, from `next`, not merged, not deployed: D905 at the end: developer-side "gas sponsorship" and the brand's reduced-motion rule, with PR 132's review fixes); 2026-11-24 (branch `feat/home-cancel-waiting-sign-in`, from `next`, not merged, not deployed: D902 at the end, after D903, with its review amendments); 2026-11-24 (branch `feat/labels-line-names-provider-rule`, from `next`, not merged, not deployed: D903, with notes in D891 and D900 and three rows of "Superseded or amended"); 2026-11-23 (branch `feat/partner-labels-window`, from `next`, not merged, not deployed, after PR 123's review: D896 rewritten with the review's 12 fixes and the commit review's two findings, a piece-4 note on D894; before it: D896, partner labels piece 3: the vault's fresh labels to the approval window, the window's box after every warning, the amber and red lines, the `app.renamed` recommendation, the list to confirm); 2026-11-23 (branch `fix/app-name-passport-tiers`, from `next`, not merged, not deployed: a dated note on D891, the Tech Lead's "Refuse" for edition words beside "Passport" ("Passport Plus", "Passport Pro", "Passport One") and "narrow it" to 12 words, PR 117's review fixed, the positions to confirm); 2026-11-23 (branch `feat/unreadable-message-one-box`, from `next`, not merged, not deployed: a dated note on D886, the Tech Lead's one amber box for a message Journear can't read, and their "ok for two" for keeping the note about networks as its own box; PR 118's review: a row of "Superseded or amended" for D810's sentence, a correction of D886's colour list); 2026-11-23 (branch `docs/batch-confirmed-2026-11-23`, from `next`, not merged, not deployed, docs only: the Tech Lead's "confirm the batch" and "confirm 1 to 8", recorded in "Confirmed in one batch, 2026-11-23" with the list "Open for the Tech Lead as of 2026-11-23"; dated notes splitting what was confirmed from what stays open on D843, D864, D865, D873 to D881, D884 to D886, D888, D890 and D891; D892's verb list and review step decided by the Tech Lead; no behaviour changed); 2026-11-23 (branch `feat/partner-labels-core`, from `next`, not merged, not deployed: D892, the Tech Lead's adoption of the partner-labels proposal's 12 recommendations, and piece 1, the label format, text rules and matcher in core, wired to nothing; the schema, rules, limits and codes to confirm, the verb list and the single meaning of "checked by Journear" for the Tech Lead to confirm; amended after PR 114's review: precedence for Journear's own reading, every true value returned, deny-lists, network and code-hash inputs, the open review-step decision); 2026-11-23 (branch `fix/console-auth-token-test-clock`, from `next`, not merged, not deployed: a dated note on D712, tests only); 2026-11-23 (branch `fix/app-name-passport`, from `next`, not merged, not deployed: D891, "Passport" alone refused as an app name, decided by the Tech Lead; after PR 112's review the wallet-like forms on both sides, imitation letters, check marks, claim words after punctuation and vouching words last, to confirm; amends D686/D765 with a row of "Superseded or amended" and a note on D884); 2026-11-23 (branch `feat/home-shell-step1`, from `next`, not merged, not deployed: D888, Passport Home's structure A and the Tech Lead's two related decisions, decided 2026-11-23; step 1's shell, amended after PR 109's review, to confirm; notes on D553 and D878); 2026-11-23 (branch `feat/evm-relayer-auto-resume`, from `next`, not merged, not deployed: D890, decided by the Tech Lead, its details to confirm, amending D851 and answering D882's open question, with a row of "Superseded or amended"); 2026-11-23 (branch `feat/demo-plain-wording-2`, from `next`, not merged, not deployed: D889, the hosted demo's NEAR card in plain words, to confirm; dated notes of the Tech Lead's 2026-11-23 decisions on D884 ("Sponsored by {App}" stays; "Passport" alone refused, not built), D879 (the partner side says "gas sponsorship", built in the partner docs), D793 (the NEAR relay put-back rides with the December deploy), D874 (Home's Cancel and Remove, decided, not built) and D885 (item 11 left for now; item 12's chain facts confirmed by the on-chain check of 2026-11-23, recorded)); 2026-11-23 (branch `feat/remove-findable`, from `next`, not merged, not deployed: D887, decided by the Tech Lead (the button, then "Don’t recognise it?" after PR 108's review), the labels, names, outline and the other two banners to confirm; amends D875 and D881, with notes on both and a row of "Superseded or amended"); 2026-11-19 (branch `feat/free-fee-in-details`, from `next`, not merged, not deployed: D884 and D886, decided by the Tech Lead, the details to confirm, D886 with notes on D35 and D813; amends D858 and D877, with notes on D850, D853, D858 and D877 and a row of "Superseded or amended"); 2026-11-19 (branch `fix/e2e-local-alarm-cadence`, from `next`, not merged, not deployed: D882, the local stack's alarm decided while building, to confirm, and the open question on backing off while paused); 2026-11-19 (branch `feat/admin-gas-sponsorship-wording`, from `next`, not merged, not deployed: D879, decided by the Tech Lead, the reworded sentences to confirm, with notes on D843 and D853 and a row of "Superseded or amended"; amended after its review: the scoped "affects" line, "the relayer wallet", "gas price limit", "a little ETH for gas", "NEAR relay: a billing record is late"); 2026-11-19 (branch `feat/unbroken-address-copy`, from `next`, not merged, not deployed: D876, D877 and D878, decided or asked for by the Tech Lead, the details to confirm, amended after PR 101's review (counterparty rows' layout, decided by the Tech Lead to stay in one piece, and the groups switch, the hint's words and order, the mono values, the kept spaces); amends D859, D850 and D858, with two rows of "Superseded or amended"); 2026-11-19 (branch `test/e2e-hand-browser`, from `next`, not merged, not deployed: D880, test tooling, the Tech Lead's request, its details to confirm); 2026-11-19 (branch `feat/remove-added-sign-in-any-age`, from `next`, not merged, not deployed: D875, decided by the Tech Lead, its details to confirm, amended after PR 100's review, with a row of "Superseded or amended" and amendments to D259 and D874); 2026-11-19 (branch `feat/home-sign-in-list`, from `next`, not merged, not deployed, after its independent review: D874 amended, to confirm); 2026-11-19 (branch `feat/home-sign-in-list`, from `next`, not merged, not deployed: D874, Passport Home's "Ways to sign in", read-only, to confirm); 2026-11-19 (branch `fix/neon-compute-wakeups`, from `next`, not merged, not deployed: D872, the direction confirmed by the user, the details decided while building, to confirm; amends D280/D380 and D425; amended after review (items 8–11, to confirm) and item 12, the deploy after Neon's reset, confirmed by the user 2026-11-19); 2026-11-18 (branch `fix/evm-sponsor-gas-limit-not-users-fault`, not merged, not deployed: D847 amended, a refusal over the gas Journear set is not the user's failure, to confirm); 2026-11-18 (branch `test/evm-sponsor-anvil-lane`, not merged, not deployed: D868 new, the anvil lane, to confirm); 2026-11-18 (branch `feat/admin-evm-sponsor`, from `next`, not merged, not deployed: after its re-check: D843 items 19–22 (the leak mark, the tick, the token, a fresh view) and D851’s note; D843 new, amended after its independent review (items 11–18), D851's note that the staff methods are reached through AdminRpc only); 2026-11-18 (branch `fix/deploy-check-sponsor-rpc`, not merged, not deployed: D851 amended, the read endpoint `EVM_SPONSOR_RPC_<chainId>` enforced outside `local*` envs by the API and `deploy-check`, to confirm); 2026-11-18 (branch `feat/near-relay-billing`: D863's amendment after the independent review of PR 77 confirmed by the user; the re-check's amendment still to confirm); 2026-11-18 (branch `feat/near-relay-billing`, with `feat/evm-sponsor-api` and `next` @ 0a636344 merged: D863 amended after the re-check of 2e5b8dc0, to confirm: the last included transaction per key must have a record, a refused parked row is a miss, what billing can rely on); 2026-11-18 (branch `feat/near-relay-billing`, after its independent review: D863 amended (the cron's own client and budget, records final at once, the nonce check, parked writes, the plain wording), to confirm); 2026-11-18 (branch `feat/near-relay-billing`, with `feat/evm-sponsor-api` merged: D863 confirmed by the user 2026-11-18); 2026-11-18 (branch `feat/near-relay-billing`, not merged, not deployed: D863 new); 2026-11-18 (branch `feat/evm-sponsor-api`: the amendments of D847 (up to the re-review of a0a83e25), D848, D851 (items up to 18) and D852 confirmed by the user; D847's final-check amendment still to confirm); 2026-11-18 (branch `feat/evm-sponsor-api`, with `next` @ 0a636344 merged: D847 amended after the final check of 811a0c1e, to confirm: no billing correction for a relayer replay, no nonce floor rise from a head read, two known items); 2026-11-18 (branch `feat/evm-sponsor-api`, with `next` @ af938240 merged: D847 and D848 amended while integrating the relayer (D851) and the vault (D856), to confirm: the session proof checked, M2 closed, rejected batches by cause, the relayer's funds and the per-app slot, the authorization rule, gas from the relayer's intrinsic gas, success at head as an accepted risk, the e2e on the real routes); 2026-11-18 (branch `feat/evm-sponsor-api`: D832, D840, D847, D848 confirmed by the user 2026-11-18; D847 and D848 amended for the simplified relayer (D851); D852 new, the billing records); 2026-11-18 (branch `feat/link-member-banner`: D865 confirmed by the user 2026-11-18, its later amendments to confirm; the re-check's fixes (the `link_remove` message, D158's residual noted)); 2026-11-18 (branch `feat/link-member-banner`, `next` @ its latest merged in: D865 amended by the review's three recommendations, decided by the user 2026-11-18 (Not now and Don't ask again, no notice for case A's silent hosted link, D864's corrected texts with Remove from its late screen), and its `link_remove` message; D864 amended); 2026-11-18 (branch `feat/link-member-banner`, from `feat/link-cancel-by-email` (PR 83), not merged, not deployed: D865 new, decided by the user 2026-11-18, details decided while building, to confirm, amending D259's banner rule and D864's "not done" (a), with a row of "Superseded or amended"); 2026-11-18 (branch `fix/evm-relayer-unaccepted-first`, from `next`, not merged, not deployed: D851 item 18 new (an untaken batch cancelled early only after two runs and with a later record waiting, two Base Sepolia measurements owed, the pools' 7702 texts, no backoff, `oldestUnacceptedMs`, refusals returned as values), D834 and D836 amended (tip cap, batch size, `deadlineMaxS` ≤ 300), to confirm); 2026-11-18 (branch `fix/evm-relayer-account-next`, from `next`, not merged, not deployed: D851 item 17 new, the account's earlier batch checked on demand at send, to confirm); 2026-11-18 (branch `feat/link-cancel-by-email`: D864 confirmed by the user 2026-11-18, its review amendments (the cancelled and late screens' words, `link_pending`'s `userMessage`) to confirm); 2026-11-18 (branch `feat/link-cancel-by-email`, from `next` @ 2b25fc75, not merged, not deployed: D864 new, the cancel-by-email path owed since D259 decided by the user 2026-11-18, details decided while building, to confirm; D259's and D862's "not built" and "open" notes amended; a row of "Superseded or amended"); 2026-11-18 (branch `feat/plain-wording-other`, with `next` @ af938240 merged (PRs 75, 76, 79): D861 and D862 confirmed by the user 2026-11-18, their review amendments to confirm; D861's sponsored reasons read from PR 76's `evm-sponsor.ts`, the signing-domain message reworded); 2026-11-18 (branch `feat/plain-wording-other`, from `next`, not merged, not deployed: D861 new, a plain sentence in SDK errors approved in principle by the Tech Lead 2026-11-18, its shape decided while building, to confirm; D862 new, decided while building, to confirm; two rows of "Superseded or amended" for D419's user-mail banner and D670's notice button); 2026-11-18 (branch `fix/evm-relayer-halt-narrowing`, from `next`, not merged, not deployed: D851 item 16 narrowed (halts on the trusted endpoint's own refusal only, a first version's replacement refusal confirmed by its pending count, `fee_cap_too_low` only when a version is required), to confirm); 2026-11-18 (branch `fix/evm-relayer-fee-refusals`, from `next`, not merged, not deployed: D851 item 16 new (fee refusals of a batch are cause `pricing`, `fees_too_low` before anything is stored; after its review: cancels priced from a fresh base fee, `fee_cap_too_low`, a first version's `replacement_underpriced` is the relayer's), to confirm; PR 75 confirmed by the user); 2026-11-18 (branch `feat/evm-sponsor-vault`, with `next` @ e3b6b761 merged: D838, D855 and D856 confirmed by the user 2026-11-18, their review amendments to confirm; D838 moved into number order); 2026-11-18 (branch `chore/ci-on-next`, from `next`, not merged, CI not switched on: D857 new, decided by the user 2026-11-18, details decided while building, to confirm, amending D387 and D383 with a row of "Superseded or amended"; D841's CI note done); 2026-11-18 (branch `feat/evm-relayer-simple`, after its re-review: D851 amended (each refusal's cause; `relayer_cannot_send` with the code replaces `rejected_unsent`; `rejection` in `send`'s answer)); 2026-11-18 (branch `feat/evm-relayer-simple`, after its independent review: D851 amended (no user-triggerable halt, the at-once cancel, intrinsic gas, `staffCancel` instead of `never_sent`, adopt only upwards, one batch per account, finality needs the confirmed count, hourly checks, hashes only after final, `evmOps`)); 2026-11-18 (branch `feat/evm-relayer-simple`, not merged, not deployed: D851 new, the simplified fail-stop relayer decided by the user 2026-11-18, details decided while building, to confirm; D837 (PR 70's self-repairing relayer, never merged) written down as superseded by D851, with a row of "Superseded or amended"); 2026-11-18 (branch `feat/evm-sponsor-vault`, re-check of PR 76: D855 amended (the setup needs both endpoints, `rpcFallback` required outside `local*` envs, the capped read, privacy)); 2026-11-18 (branch `chore/ci-on-next`, after its independent review: D857 confirmed by the user 2026-11-18, the review's changes under "Amended while building", to confirm (`develop`'s nightly until `next` merges, the existing $0 budget, the Tech Lead's settings, Foundry by checksum, no pnpm cache in the `evm` and publish builds, two residuals); D841's CI note); 2026-11-18 (branch `feat/evm-sponsor-vault`, after its independent review: D855 amended (the vault reads the account's setup itself, the setup's own failure text, the cross-tab slot, the floor and its open item), D856 with the API's five additions); 2026-11-18 (branch `feat/evm-sponsor-vault`, not merged, not deployed: D838 new (no transparent sponsoring decided by the user 2026-11-17, the rest to confirm), D855 and D856 new, decided while building, to confirm; D850's `SPONSORED_NOT_YET` replaced, D855); 2026-11-18 (branch `fix/evm-sponsor-consumed-elsewhere-not-charged`, from `next`, not merged, not deployed, after its review: D869's correction path, the closed-slot watch and the in-place schema edits; earlier: D869 new, confirmed by the user 2026-11-18; D852 and D847 amended by it); 2026-11-18 (branch `feat/demo-gas-free-card`: D867, the hosted demo's gas-free check-in card, amended after the review of PR 91, confirmed by the user 2026-11-18); 2026-11-18 (branch `fix/deploy-check-sponsor-rpc`, not merged, not deployed: D851 amended, the read endpoint `EVM_SPONSOR_RPC_<chainId>` enforced outside `local*` envs by the API and `deploy-check`, to confirm); 2026-11-18 (branch `feat/near-relay-billing`: D863's amendment after the independent review of PR 77 confirmed by the user; the re-check's amendment still to confirm); 2026-11-18 (branch `feat/near-relay-billing`, with `feat/evm-sponsor-api` and `next` @ 0a636344 merged: D863 amended after the re-check of 2e5b8dc0, to confirm: the last included transaction per key must have a record, a refused parked row is a miss, what billing can rely on); 2026-11-18 (branch `feat/near-relay-billing`, after its independent review: D863 amended (the cron's own client and budget, records final at once, the nonce check, parked writes, the plain wording), to confirm); 2026-11-18 (branch `feat/near-relay-billing`, with `feat/evm-sponsor-api` merged: D863 confirmed by the user 2026-11-18); 2026-11-18 (branch `feat/near-relay-billing`, not merged, not deployed: D863 new); 2026-11-18 (branch `feat/evm-sponsor-api`: the amendments of D847 (up to the re-review of a0a83e25), D848, D851 (items up to 18) and D852 confirmed by the user; D847's final-check amendment still to confirm); 2026-11-18 (branch `feat/evm-sponsor-api`, with `next` @ 0a636344 merged: D847 amended after the final check of 811a0c1e, to confirm: no billing correction for a relayer replay, no nonce floor rise from a head read, two known items); 2026-11-18 (branch `feat/evm-sponsor-api`, with `next` @ af938240 merged: D847 and D848 amended while integrating the relayer (D851) and the vault (D856), to confirm: the session proof checked, M2 closed, rejected batches by cause, the relayer's funds and the per-app slot, the authorization rule, gas from the relayer's intrinsic gas, success at head as an accepted risk, the e2e on the real routes); 2026-11-18 (branch `feat/evm-sponsor-api`: D832, D840, D847, D848 confirmed by the user 2026-11-18; D847 and D848 amended for the simplified relayer (D851); D852 new, the billing records); 2026-11-18 (branch `feat/link-member-banner`: D865 confirmed by the user 2026-11-18, its later amendments to confirm; the re-check's fixes (the `link_remove` message, D158's residual noted)); 2026-11-18 (branch `feat/link-member-banner`, `next` @ its latest merged in: D865 amended by the review's three recommendations, decided by the user 2026-11-18 (Not now and Don't ask again, no notice for case A's silent hosted link, D864's corrected texts with Remove from its late screen), and its `link_remove` message; D864 amended); 2026-11-18 (branch `feat/link-member-banner`, from `feat/link-cancel-by-email` (PR 83), not merged, not deployed: D865 new, decided by the user 2026-11-18, details decided while building, to confirm, amending D259's banner rule and D864's "not done" (a), with a row of "Superseded or amended"); 2026-11-18 (branch `fix/evm-relayer-unaccepted-first`, from `next`, not merged, not deployed: D851 item 18 new (an untaken batch cancelled early only after two runs and with a later record waiting, two Base Sepolia measurements owed, the pools' 7702 texts, no backoff, `oldestUnacceptedMs`, refusals returned as values), D834 and D836 amended (tip cap, batch size, `deadlineMaxS` ≤ 300), to confirm); 2026-11-18 (branch `fix/evm-relayer-account-next`, from `next`, not merged, not deployed: D851 item 17 new, the account's earlier batch checked on demand at send, to confirm); 2026-11-18 (branch `feat/link-cancel-by-email`: D864 confirmed by the user 2026-11-18, its review amendments (the cancelled and late screens' words, `link_pending`'s `userMessage`) to confirm); 2026-11-18 (branch `feat/link-cancel-by-email`, from `next` @ 2b25fc75, not merged, not deployed: D864 new, the cancel-by-email path owed since D259 decided by the user 2026-11-18, details decided while building, to confirm; D259's and D862's "not built" and "open" notes amended; a row of "Superseded or amended"); 2026-11-18 (branch `feat/plain-wording-other`, with `next` @ af938240 merged (PRs 75, 76, 79): D861 and D862 confirmed by the user 2026-11-18, their review amendments to confirm; D861's sponsored reasons read from PR 76's `evm-sponsor.ts`, the signing-domain message reworded); 2026-11-18 (branch `feat/plain-wording-other`, from `next`, not merged, not deployed: D861 new, a plain sentence in SDK errors approved in principle by the Tech Lead 2026-11-18, its shape decided while building, to confirm; D862 new, decided while building, to confirm; two rows of "Superseded or amended" for D419's user-mail banner and D670's notice button); 2026-11-18 (branch `fix/evm-relayer-halt-narrowing`, from `next`, not merged, not deployed: D851 item 16 narrowed (halts on the trusted endpoint's own refusal only, a first version's replacement refusal confirmed by its pending count, `fee_cap_too_low` only when a version is required), to confirm); 2026-11-18 (branch `fix/evm-relayer-fee-refusals`, from `next`, not merged, not deployed: D851 item 16 new (fee refusals of a batch are cause `pricing`, `fees_too_low` before anything is stored; after its review: cancels priced from a fresh base fee, `fee_cap_too_low`, a first version's `replacement_underpriced` is the relayer's), to confirm; PR 75 confirmed by the user); 2026-11-18 (branch `feat/evm-sponsor-vault`, with `next` @ e3b6b761 merged: D838, D855 and D856 confirmed by the user 2026-11-18, their review amendments to confirm; D838 moved into number order); 2026-11-18 (branch `chore/ci-on-next`, from `next`, not merged, CI not switched on: D857 new, decided by the user 2026-11-18, details decided while building, to confirm, amending D387 and D383 with a row of "Superseded or amended"; D841's CI note done); 2026-11-18 (branch `feat/evm-relayer-simple`, after its re-review: D851 amended (each refusal's cause; `relayer_cannot_send` with the code replaces `rejected_unsent`; `rejection` in `send`'s answer)); 2026-11-18 (branch `feat/evm-relayer-simple`, after its independent review: D851 amended (no user-triggerable halt, the at-once cancel, intrinsic gas, `staffCancel` instead of `never_sent`, adopt only upwards, one batch per account, finality needs the confirmed count, hourly checks, hashes only after final, `evmOps`)); 2026-11-18 (branch `feat/evm-relayer-simple`, not merged, not deployed: D851 new, the simplified fail-stop relayer decided by the user 2026-11-18, details decided while building, to confirm; D837 (PR 70's self-repairing relayer, never merged) written down as superseded by D851, with a row of "Superseded or amended"); 2026-11-18 (branch `feat/evm-sponsor-vault`, re-check of PR 76: D855 amended (the setup needs both endpoints, `rpcFallback` required outside `local*` envs, the capped read, privacy)); 2026-11-18 (branch `chore/ci-on-next`, after its independent review: D857 confirmed by the user 2026-11-18, the review's changes under "Amended while building", to confirm (`develop`'s nightly until `next` merges, the existing $0 budget, the Tech Lead's settings, Foundry by checksum, no pnpm cache in the `evm` and publish builds, two residuals); D841's CI note); 2026-11-18 (branch `feat/evm-sponsor-vault`, after its independent review: D855 amended (the vault reads the account's setup itself, the setup's own failure text, the cross-tab slot, the floor and its open item), D856 with the API's five additions); 2026-11-18 (branch `feat/evm-sponsor-vault`, not merged, not deployed: D838 new (no transparent sponsoring decided by the user 2026-11-17, the rest to confirm), D855 and D856 new, decided while building, to confirm; D850's `SPONSORED_NOT_YET` replaced, D855); 2026-11-17 (branch `feat/evm-sponsor-api`, after its independent review: D834, D836, D847 and D848 amended (M1–M3, L1–L5, the relayer's final interface), open items before mainnet recorded); 2026-11-17 (branch `feat/evm-sponsor-api`, not merged, not deployed: D832, D840, D847, D848 new and D836's addendum (the L1 fee in the reservation), decided while building, to confirm; the section heading and intro name them); 2026-11-17 (branch `feat/approval-plain-summary`: D814 amended by the Tech Lead (a control bullet whose step's line is in view is dropped)); 2026-11-17 (branch `feat/approval-plain-summary`, review of 5ef13452: D814 amended (whole control keys, spender markers, native sums, directions)); 2026-11-17 (branch `feat/approval-plain-summary`: D814 new, decided by the user, details to confirm, amending D809 and D813; D810's steps line); 2026-11-17 (branch `feat/approval-plain-summary`, final review: D810 and D811 notes on Soroban contract creation and NEAR key allowances); 2026-11-17 (branch `feat/approval-plain-summary`: D808–D813 confirmed by the user, D810 amended by the user (details always folded, risk lines in plain words, red or amber)); 2026-11-17 (branch `feat/approval-plain-summary`, after its third security review: D809, D810, D813 amended (muxed accounts, the red fallback and its test, the always-listed steps)); 2026-11-17 (branch `feat/approval-plain-summary`, after its second security review: D809, D810, D811, D813 amended (value steps always listed, the XLM leaving line, offer prices, a total summary, ERC-1155 batches, withdraw, the page's screen built before it switches)); 2026-11-17 (branch `feat/approval-plain-summary`, after its security review: D809–D813 amended (authorizations, offers, pools, claimants, caps, banners first, approve 0, thresholds, witness, NEP-413)); 2026-11-17 (branch `feat/approval-plain-summary`, from `next`, not merged, not deployed: D808–D811 decided by the user 2026-11-17, their details and D812–D813 decided while building, to confirm; three rows of "Superseded or amended" for D723, D110 and D765); 2026-11-17 (branch `feat/evm-deploy-scripts`, not merged, not deployed: D849, decided while building, to confirm); 2026-11-17 (branch `feat/evm-delegate-contract`, with `next` @ 8d2c435b merged: D834's placeholder sentence after core's 31337 entry became the real pin, its rule tested with a fixture table; the EVM entries in number order under one heading); 2026-11-17 (branch `feat/evm-delegate-contract`, with `next` @ d39d1d69 merged: D841 and D845 confirmed by the user 2026-11-17; D846 amended: the 31337 pin is the delegate's deterministic deployment, the placeholder mechanism tested on a fixture table; the EVM section's heading and intro cover D833, D841, D845, D846); 2026-11-17 (branch `feat/evm-delegate-contract`, after its independent audit: D841 and D845 amended (ERC-1271's compact form and the new address, no fallback's consequences, explorer verification, the duties checklist, the gas numbers, more tests), details decided while building, to confirm); 2026-11-17 (branch `feat/evm-delegate-contract`, not merged, not deployed: D841 and D845 new, the EVM delegate contract (WP0 of the EVM gas sponsorship builds); location, licence and a fresh self-hosted delegate decided by the user 2026-11-17, details decided while building, to confirm); 2026-11-17 (branch `feat/evm-sponsor-manifest`, after `next` @ d39d1d69 merged in: D833, D834, D835, D836 and D846 confirmed by the user 2026-11-17, open items kept; the entries in number order under one heading; D835 adds exact calldata and `maxDataBytes`; D834 wires core's pinned table and refuses its placeholder outside `local*` envs); 2026-11-17 (branch `feat/evm-sponsor-manifest`, not merged, not deployed: D834–D836 new, the Tech Lead's choices decided by the user 2026-11-17, the details decided while building, to confirm; the other numbers of D830–D846 are other packages'); 2026-11-17 (branch `feat/evm-sponsor-core`, not merged, not deployed: D833 and D846 new, details decided while building, to confirm; D846 after its independent review: the placeholder refused by default, read-once copies everywhere, call targets, deadline and minGas, key errors, the next layers' list); 2026-11-17 (branch `feat/evm-sponsor-api`, after its independent review: D834, D836, D847 and D848 amended (M1–M3, L1–L5, the relayer's final interface), open items before mainnet recorded); 2026-11-17 (branch `feat/evm-sponsor-api`, not merged, not deployed: D832, D840, D847, D848 new and D836's addendum (the L1 fee in the reservation), decided while building, to confirm; the section heading and intro name them); 2026-11-17 (branch `feat/approval-plain-summary`: D814 amended by the Tech Lead (a control bullet whose step's line is in view is dropped)); 2026-11-17 (branch `feat/approval-plain-summary`, review of 5ef13452: D814 amended (whole control keys, spender markers, native sums, directions)); 2026-11-17 (branch `feat/approval-plain-summary`: D814 new, decided by the user, details to confirm, amending D809 and D813; D810's steps line); 2026-11-17 (branch `feat/approval-plain-summary`, final review: D810 and D811 notes on Soroban contract creation and NEAR key allowances); 2026-11-17 (branch `feat/approval-plain-summary`: D808–D813 confirmed by the user, D810 amended by the user (details always folded, risk lines in plain words, red or amber)); 2026-11-17 (branch `feat/approval-plain-summary`, after its third security review: D809, D810, D813 amended (muxed accounts, the red fallback and its test, the always-listed steps)); 2026-11-17 (branch `feat/approval-plain-summary`, after its second security review: D809, D810, D811, D813 amended (value steps always listed, the XLM leaving line, offer prices, a total summary, ERC-1155 batches, withdraw, the page's screen built before it switches)); 2026-11-17 (branch `feat/approval-plain-summary`, after its security review: D809–D813 amended (authorizations, offers, pools, claimants, caps, banners first, approve 0, thresholds, witness, NEP-413)); 2026-11-17 (branch `feat/approval-plain-summary`, from `next`, not merged, not deployed: D808–D811 decided by the user 2026-11-17, their details and D812–D813 decided while building, to confirm; three rows of "Superseded or amended" for D723, D110 and D765); 2026-11-17 (branch `feat/evm-deploy-scripts`, not merged, not deployed: D849, decided while building, to confirm); 2026-11-17 (branch `feat/evm-delegate-contract`, with `next` @ 8d2c435b merged: D834's placeholder sentence after core's 31337 entry became the real pin, its rule tested with a fixture table; the EVM entries in number order under one heading); 2026-11-17 (branch `feat/evm-delegate-contract`, with `next` @ d39d1d69 merged: D841 and D845 confirmed by the user 2026-11-17; D846 amended: the 31337 pin is the delegate's deterministic deployment, the placeholder mechanism tested on a fixture table; the EVM section's heading and intro cover D833, D841, D845, D846); 2026-11-17 (branch `feat/evm-delegate-contract`, after its independent audit: D841 and D845 amended (ERC-1271's compact form and the new address, no fallback's consequences, explorer verification, the duties checklist, the gas numbers, more tests), details decided while building, to confirm); 2026-11-17 (branch `feat/evm-delegate-contract`, not merged, not deployed: D841 and D845 new, the EVM delegate contract (WP0 of the EVM gas sponsorship builds); location, licence and a fresh self-hosted delegate decided by the user 2026-11-17, details decided while building, to confirm); 2026-11-17 (branch `feat/evm-sponsor-manifest`, after `next` @ d39d1d69 merged in: D833, D834, D835, D836 and D846 confirmed by the user 2026-11-17, open items kept; the entries in number order under one heading; D835 adds exact calldata and `maxDataBytes`; D834 wires core's pinned table and refuses its placeholder outside `local*` envs); 2026-11-17 (branch `feat/evm-sponsor-manifest`, not merged, not deployed: D834–D836 new, the Tech Lead's choices decided by the user 2026-11-17, the details decided while building, to confirm; the other numbers of D830–D846 are other packages'); 2026-11-17 (branch `feat/evm-sponsor-core`, not merged, not deployed: D833 and D846 new, details decided while building, to confirm; D846 after its independent review: the placeholder refused by default, read-once copies everywhere, call targets, deadline and minGas, key errors, the next layers' list); 2026-11-13 (branch `chore/pre-public-wording`, not merged, not deployed: D31 and D765 reworded before the repository went public, the decisions unchanged); 2026-11-13 (branch `fix/stamps-signature-two-step`, not merged, not deployed: D807 new, found by the user's hand check 2026-11-13, details decided while building, to confirm); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: D793 new, asked for by the user, the SendGrid plan and its recent volume stated by the user (Essentials 50K, shared; sized to 30%, the user's choice), values and the two testnet overrides decided while building, confirmed by the user 2026-11-13, amended after its security review; D792 is another branch's); 2026-11-13 (branch `merge/stamps-all`, not merged, not deployed: D805 and D806 new, the app name chosen by the user 2026-11-13, the rest decided while integrating, to confirm; D794–D797 from `feat/stamps-contract`); 2026-11-13 (branch `feat/stamps-art`, not merged, not deployed: D803 and D804 new, decided while building the passport stamps demo's UI, to confirm); 2026-11-13 (branch `feat/stamps-site`, not merged, not deployed: D798–D802 new, asked for by the user 2026-11-13, details to confirm); 2026-11-13 (branch `chore/pre-public-tidy`, not merged, not deployed: D791 new, decided while building, confirmed by the user 2026-11-13; D120's Source names Wend's backend service, not a private repository's name; D708 reworded at the user's request, the decision unchanged; D792 new, asked for by the user: one email vector's input replaced, nothing else changed); 2026-11-13 (branch `docs/hackathon-submission`, second pass: D746 decided by the user (the baseline stated, both tags), D747 decided by the user (BUSL 1.1 and Apache-2.0, parameters and licensor confirmed; `@hana-id/core` open)); 2026-11-13 (branch `docs/hackathon-submission`, docs only: D745–D749 new on `develop` (first written on the unmerged `docs/near-hackathon`), rewritten with the Tech Lead's statements of 2026-11-13: D745, D747 and D748 decided while building, to confirm; D746 open, decided by the user at submission; D749 confirmed 2026-11-122026-11-13 (branch `chore/pre-public-tidy`, not merged, not deployed: D791 new, decided while building, confirmed by the user 2026-11-13; D120's Source names Wend's backend service, not a private repository's name; D708 reworded at the user's request, the decision unchanged; D792 new, asked for by the user: one email vector's input replaced, nothing else changed2026-11-13 (branch `chore/pre-public-tidy`, not merged, not deployed: D791 new, decided while building, confirmed by the user 2026-11-13; D120's Source names Wend's backend service, not a private repository's name; D708 reworded at the user's request, the decision unchanged; D792 new, asked for by the user: one email vector's input replaced, nothing else changed); 2026-11-13 (branch `docs/hackathon-submission`, second pass: D746 decided by the user (the baseline stated, both tags), D747 decided by the user (BUSL 1.1 and Apache-2.0, parameters and licensor confirmed; `@hana-id/core` open)); 2026-11-13 (branch `docs/hackathon-submission`, docs only: D745–D749 new on `develop` (first written on the unmerged `docs/near-hackathon`), rewritten with the Tech Lead's statements of 2026-11-13: D745, D747 and D748 decided while building, to confirm; D746 open, decided by the user at submission; D749 confirmed 2026-11-12); 2026-11-13 (branch `chore/pre-public-wording`, not merged, not deployed: D31 and D765 reworded before the repository went public, the decisions unchanged); 2026-11-13 (branch `fix/stamps-signature-two-step`, not merged, not deployed: D807 new, found by the user's hand check 2026-11-13, details decided while building, to confirm); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: D793 new, asked for by the user, the SendGrid plan and its recent volume stated by the user (Essentials 50K, shared; sized to 30%, the user's choice), values and the two testnet overrides decided while building, confirmed by the user 2026-11-13, amended after its security review; D792 is another branch's); 2026-11-13 (branch `merge/stamps-all`, not merged, not deployed: D805 and D806 new, the app name chosen by the user 2026-11-13, the rest decided while integrating, to confirm; D794–D797 from `feat/stamps-contract`); 2026-11-13 (branch `feat/stamps-art`, not merged, not deployed: D803 and D804 new, decided while building the passport stamps demo's UI, to confirm); 2026-11-13 (branch `feat/stamps-site`, not merged, not deployed: D798–D802 new, asked for by the user 2026-11-13, details to confirm); 2026-11-13 (branch `chore/pre-public-tidy`, not merged, not deployed: D791 new, decided while building, confirmed by the user 2026-11-13; D120's Source names Wend's backend service, not a private repository's name; D708 reworded at the user's request, the decision unchanged; D792 new, asked for by the user: one email vector's input replaced, nothing else changed); 2026-11-13 (branch `docs/hackathon-submission`, second pass: D746 decided by the user (the baseline stated, both tags), D747 decided by the user (BUSL 1.1 and Apache-2.0, parameters and licensor confirmed; `@hana-id/core` open)); 2026-11-13 (branch `docs/hackathon-submission`, docs only: D745–D749 new on `develop` (first written on the unmerged `docs/near-hackathon`), rewritten with the Tech Lead's statements of 2026-11-13: D745, D747 and D748 decided while building, to confirm; D746 open, decided by the user at submission; D749 confirmed 2026-11-122026-11-13 (branch `chore/pre-public-tidy`, not merged, not deployed: D791 new, decided while building, confirmed by the user 2026-11-13; D120's Source names Wend's backend service, not a private repository's name; D708 reworded at the user's request, the decision unchanged; D792 new, asked for by the user: one email vector's input replaced, nothing else changed2026-11-13 (branch `chore/pre-public-tidy`, not merged, not deployed: D791 new, decided while building, confirmed by the user 2026-11-13; D120's Source names Wend's backend service, not a private repository's name; D708 reworded at the user's request, the decision unchanged; D792 new, asked for by the user: one email vector's input replaced, nothing else changed); 2026-11-13 (branch `docs/hackathon-submission`, second pass: D746 decided by the user (the baseline stated, both tags), D747 decided by the user (BUSL 1.1 and Apache-2.0, parameters and licensor confirmed; `@hana-id/core` open)); 2026-11-13 (branch `docs/hackathon-submission`, docs only: D745–D749 new on `develop` (first written on the unmerged `docs/near-hackathon`), rewritten with the Tech Lead's statements of 2026-11-13: D745, D747 and D748 decided while building, to confirm; D746 open, decided by the user at submission; D749 confirmed 2026-11-12); 2026-11-12 (branch `fix/sdk-near-relay-error-details`, not merged, not deployed: D788 new, decided while building, to confirm; D784–D787 are another branch's); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed: D786's note after the security review); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed: D784–D787 new, decided while building, to confirm); 2026-11-12 (branch `feat/journear-new-mark`, not merged, not deployed: D789 new, asked for by the user, details decided while building, to confirm, amending D765, D770, D773 and D774, with a row of "Superseded or amended"); 2026-11-12 (branch `fix/sdk-near-relay-error-details`, not merged, not deployed: D788 new, decided while building, to confirm; D784–D787 are another branch's); 2026-11-12 (branch `docs/near-partner-guide`: D778 new, decided while building, to confirm; numbered after the rebrand's D765–D777); 2026-11-12 (branch `feat/near-move-wallet`, not merged, not deployed: D779–D783 new (first numbered D768–D774, renumbered after the rebrand took D765–D777); D781 corrected after the branch's security review, L1); 2026-11-12 (branch `fix/sdk-near-relay-error-details`, not merged, not deployed: D788 new, decided while building, to confirm; D784–D787 are another branch's); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed: D786's note after the security review); 2026-11-12 (branch `feat/admin-near-relay-tile`, not merged, not deployed: D784–D787 new, decided while building, to confirm); 2026-11-12 (branch `feat/journear-new-mark`, not merged, not deployed: D789 new, asked for by the user, details decided while building, to confirm, amending D765, D770, D773 and D774, with a row of "Superseded or amended"); 2026-11-12 (branch `fix/sdk-near-relay-error-details`, not merged, not deployed: D788 new, decided while building, to confirm; D784–D787 are another branch's); 2026-11-12 (branch `docs/near-partner-guide`: D778 new, decided while building, to confirm; numbered after the rebrand's D765–D777); 2026-11-12 (branch `feat/near-move-wallet`, not merged, not deployed: D779–D783 new (first numbered D768–D774, renumbered after the rebrand took D765–D777); D781 corrected after the branch's security review, L1); 2026-11-11 (branch `feat/profile-names`, not deployed: D714 new, confirmed by the user 2026-11-12); 2026-11-11 (branch `feat/profile-names`, not deployed: D714 new, confirmed by the user 2026-11-12); 2026-11-11 (branch `feat/near-demo`, not merged, not deployed: D750–D754 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm); 2026-11-11 (branch `feat/near-relayer`, not merged, not deployed, on `feat/near-directory` 9cb4cc68, after three security reviews (in-flight cap, per-app caps and budgets, the per-sender nonce floor): D730–D739 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm); 2026-11-11 (branch `feat/near-directory`, after its security review, not merged, not deployed: D762 and D763 new, from the review, to confirm; D756 to D758 amended (the lookup never picks, "listed", the vault's SDK gate, the migration first); D764 reserved); 2026-11-11 (branch `feat/near-directory`, not merged, not deployed: D755–D761 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm; D762–D764 reserved); 2026-11-11 (branch `feat/near-core`, not merged, not deployed: D720–D728 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm; D726 after the branch's automated security review; D729 the full security review's fixes, amending D723 and D726); 2026-11-11 (branch `feat/near-guestbook`, not merged, not deployed: D740–D744 new, asked for by the user, details to confirm); 2026-11-11 (branch `merge/partner-start-and-email-flow`: D707, D711, D712 and D713 confirmed by the user 2026-11-11); 2026-11-11 (branch `fix/console-email-login-flow`, not merged, not deployed: D711 and D713 new, proposed; D712 taken by `test/flaky-pass-1111`, so the live state is D713; after review: the hostile-value tests attributed, Execute's line, "any owner"); 2026-11-11 (branch `docs/partner-start-here`, not merged, docs only: D707, the sign-in guidance decided by the user, the page asked for by the user, its wording to confirm); 2026-11-11 (branch `test/flaky-pass-1111`: D712 new, to confirm); 2026-11-11 (branch `docs/google-email-change-open-items`: D709 and D710 new, open items logged at the user's request: a changed Google address blocked from email sign-in by a full account, and a second wallet from an email login before the next Google login); 2026-11-11 (branch `merge/designed-digests`: D704 and D703's amendment (a null field reads "none") confirmed by the user 2026-11-11; D708 new, decided by the user: auto-approved Sodax swaps deferred, with what they would take); 2026-11-11 (branch `release/sdk-0.3.1`, not merged: D705 SDK 0.3.1 decided by the user, amending D695's "no SDK version bump", with a row of "Superseded or amended"; D706, the user's 2026-11-10 "keep sending files", written down); 2026-11-11 (branch `merge/designed-digests`: D704 and D703's amendment (a null field reads "none") confirmed by the user 2026-11-11); 2026-11-11 (branch `feat/designed-digests`, not merged, not deployed: D704 asked for by the user, details proposed, amending D700 with a row of "Superseded or amended"; after review: the HTML budget and row counts, well-formed cuts, the error-level log, the security digest's last line; the plain-word rows chosen and confirmed by the user, a second row of "Superseded or amended" for D697; after the re-review: D703 amended (null as "none", quoting, `…Start`/`asOf`, depth) with a row of "Superseded or amended", a title for every code, `APP_CHANGE_KINDS`); 2026-11-11 (branch `merge/dry-run-fixes`: D697, D699, D700, D701 and D703 confirmed by the user 2026-11-11; D700's digests to be designed, asked for by the user, on a later branch); 2026-11-11 (branch `fix/console-getting-started`, not merged, not deployed: D701 and D703 proposed, D702 confirmed by the user 2026-11-11, amending D357's setup; after review: D701's server clock and latest policy, D702's network refine and wording); 2026-11-11 (branch `feat/admin-pending-invites`, not merged, not deployed: D696 confirmed by the user; D697 proposed; D698 confirmed by the user, D242 amended for testnet only; D699 and D700 asked for by the user, D674 and D697 amended, two rows of "Superseded or amended"; after the branch's review D698 and D700 amended: the gate re-checked at acceptance, unlinked JSON, invalid times refused); 2026-11-11 (branch `fix/signed-out-reason`, not merged, not deployed: D695 new, confirmed by the user 2026-11-11); 2026-11-11 (branch `feat/profile-names`, not deployed: D714 new, confirmed by the user 2026-11-12); 2026-11-11 (branch `feat/profile-names`, not deployed: D714 new, confirmed by the user 2026-11-12); 2026-11-11 (branch `feat/near-demo`, not merged, not deployed: D750–D754 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm); 2026-11-11 (branch `feat/near-relayer`, not merged, not deployed, on `feat/near-directory` 9cb4cc68, after three security reviews (in-flight cap, per-app caps and budgets, the per-sender nonce floor): D730–D739 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm); 2026-11-11 (branch `feat/near-directory`, after its security review, not merged, not deployed: D762 and D763 new, from the review, to confirm; D756 to D758 amended (the lookup never picks, "listed", the vault's SDK gate, the migration first); D764 reserved); 2026-11-11 (branch `feat/near-directory`, not merged, not deployed: D755–D761 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm; D762–D764 reserved); 2026-11-11 (branch `feat/near-core`, not merged, not deployed: D720–D728 new, asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon), details decided while building, to confirm; D726 after the branch's automated security review; D729 the full security review's fixes, amending D723 and D726); 2026-11-11 (branch `feat/near-guestbook`, not merged, not deployed: D740–D744 new, asked for by the user, details to confirm); 2026-11-11 (branch `merge/partner-start-and-email-flow`: D707, D711, D712 and D713 confirmed by the user 2026-11-11); 2026-11-11 (branch `fix/console-email-login-flow`, not merged, not deployed: D711 and D713 new, proposed; D712 taken by `test/flaky-pass-1111`, so the live state is D713; after review: the hostile-value tests attributed, Execute's line, "any owner"); 2026-11-11 (branch `docs/partner-start-here`, not merged, docs only: D707, the sign-in guidance decided by the user, the page asked for by the user, its wording to confirm); 2026-11-11 (branch `test/flaky-pass-1111`: D712 new, to confirm); 2026-11-11 (branch `docs/google-email-change-open-items`: D709 and D710 new, open items logged at the user's request: a changed Google address blocked from email sign-in by a full account, and a second wallet from an email login before the next Google login); 2026-11-11 (branch `merge/designed-digests`: D704 and D703's amendment (a null field reads "none") confirmed by the user 2026-11-11; D708 new, decided by the user: auto-approved Sodax swaps deferred, with what they would take); 2026-11-11 (branch `release/sdk-0.3.1`, not merged: D705 SDK 0.3.1 decided by the user, amending D695's "no SDK version bump", with a row of "Superseded or amended"; D706, the user's 2026-11-10 "keep sending files", written down); 2026-11-11 (branch `merge/designed-digests`: D704 and D703's amendment (a null field reads "none") confirmed by the user 2026-11-11); 2026-11-11 (branch `feat/designed-digests`, not merged, not deployed: D704 asked for by the user, details proposed, amending D700 with a row of "Superseded or amended"; after review: the HTML budget and row counts, well-formed cuts, the error-level log, the security digest's last line; the plain-word rows chosen and confirmed by the user, a second row of "Superseded or amended" for D697; after the re-review: D703 amended (null as "none", quoting, `…Start`/`asOf`, depth) with a row of "Superseded or amended", a title for every code, `APP_CHANGE_KINDS`); 2026-11-11 (branch `merge/dry-run-fixes`: D697, D699, D700, D701 and D703 confirmed by the user 2026-11-11; D700's digests to be designed, asked for by the user, on a later branch); 2026-11-11 (branch `fix/console-getting-started`, not merged, not deployed: D701 and D703 proposed, D702 confirmed by the user 2026-11-11, amending D357's setup; after review: D701's server clock and latest policy, D702's network refine and wording); 2026-11-11 (branch `feat/admin-pending-invites`, not merged, not deployed: D696 confirmed by the user; D697 proposed; D698 confirmed by the user, D242 amended for testnet only; D699 and D700 asked for by the user, D674 and D697 amended, two rows of "Superseded or amended"; after the branch's review D698 and D700 amended: the gate re-checked at acceptance, unlinked JSON, invalid times refused); 2026-11-11 (branch `fix/signed-out-reason`, not merged, not deployed: D695 new, confirmed by the user 2026-11-11); 2026-11-10 (branch `feat/signout-reach`, not merged, not deployed: D680 confirmed by the user; after the security review D681, D683 confirmed, D682 amended (3-minute grace), D684 built (idle slow-down), D690–D694 new; after the re-review D681–D683, D690 and D693 amended; a row of "Superseded or amended" for D465 and D662); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: D670–D679 confirmed by the user, D673 superseded by D685 (decided by the user), D670 and D671 amended; D686–D689 from the security review, confirmed by the user 2026-11-10; two rows of "Superseded or amended"); 2026-11-10 (branch `feat/html-emails-ui`, not merged, not deployed: D689 from the security review, proposed, amending D678); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: D670–D675 (designed HTML emails: D670 and D672 asked for by the user, details proposed; D671, D673–D675 proposed), D419 amended with a row of "Superseded or amended"; D676–D678 asked for by the user, details proposed; D679 proposed, not built; D575 amended, D623 noted, a row of "Superseded or amended"); 2026-11-10 (branch `feat/partner-onboarding`, not merged, not deployed: D651–D652 confirmed by the user, D653–D655 declined for now, D656–D659 after the security review; D653–D659 confirmed by the user 2026-11-10); 2026-11-10 (branch `fix/testing-1110`, not merged, not deployed: D570–D573; a row of "Superseded or amended" for D85); 2026-11-10 (branch `feat/hana-home-h11`, not merged, not deployed: D585–D594 new; notes on D461 and D526; four rows of "Superseded or amended"; after the independent review: D595–D599 new; D587 and D591 corrected; four more rows of "Superseded or amended"; D585–D599 confirmed by the user 2026-11-10, D605 new and confirmed); 2026-11-10 (branch `feat/hana-home-h3`, not merged, not deployed: D544, D545; D527, D540, D541, D543 amended); 2026-11-10 (branch `docs/tidy-deployed-1110`: this header only, no entry changed: the separate "Last verified" lines left by merges folded into this one, exact duplicates dropped; the "not merged, not deployed" notes in the older clauses are history); 2026-11-10 (branch `feat/hana-home-h3`, not merged, not deployed: D544, D545; D527, D540, D541, D543 amended); 2026-11-10 (branch `feat/hana-home-h5`, not merged, not deployed: D537's exception worded for a session with no share, meaning unchanged); 2026-11-10 (branch `feat/signout-reach`, not merged, not deployed: D680 confirmed by the user; after the security review D681, D683 confirmed, D682 amended (3-minute grace), D684 built (idle slow-down), D690–D694 new; after the re-review D681–D683, D690 and D693 amended; a row of "Superseded or amended" for D465 and D662); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: D670–D679 confirmed by the user, D673 superseded by D685 (decided by the user), D670 and D671 amended; D686–D689 from the security review, confirmed by the user 2026-11-10; two rows of "Superseded or amended"); 2026-11-10 (branch `feat/html-emails-ui`, not merged, not deployed: D689 from the security review, proposed, amending D678); 2026-11-10 (branch `feat/html-emails`, not merged, not deployed: D670–D675 (designed HTML emails: D670 and D672 asked for by the user, details proposed; D671, D673–D675 proposed), D419 amended with a row of "Superseded or amended"; D676–D678 asked for by the user, details proposed; D679 proposed, not built; D575 amended, D623 noted, a row of "Superseded or amended"); 2026-11-10 (branch `feat/partner-onboarding`, not merged, not deployed: D651–D652 confirmed by the user, D653–D655 declined for now, D656–D659 after the security review; D653–D659 confirmed by the user 2026-11-10); 2026-11-10 (branch `fix/testing-1110`, not merged, not deployed: D570–D573; a row of "Superseded or amended" for D85); 2026-11-10 (branch `feat/hana-home-h11`, not merged, not deployed: D585–D594 new; notes on D461 and D526; four rows of "Superseded or amended"; after the independent review: D595–D599 new; D587 and D591 corrected; four more rows of "Superseded or amended"; D585–D599 confirmed by the user 2026-11-10, D605 new and confirmed); 2026-11-10 (branch `feat/hana-home-h3`, not merged, not deployed: D544, D545; D527, D540, D541, D543 amended); 2026-11-10 (branch `docs/tidy-deployed-1110`: this header only, no entry changed: the separate "Last verified" lines left by merges folded into this one, exact duplicates dropped; the "not merged, not deployed" notes in the older clauses are history); 2026-11-10 (branch `feat/hana-home-h3`, not merged, not deployed: D544, D545; D527, D540, D541, D543 amended); 2026-11-10 (branch `feat/hana-home-h5`, not merged, not deployed: D537's exception worded for a session with no share, meaning unchanged); 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: D530–D538 and the amendments confirmed by the user, D539 new and confirmed, D532 amended for the policy's check); 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: H5's security review: D536–D538 new, D532, D534, D535 amended); 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: D530–D535 new, with two rows of "Superseded or amended"); 2026-11-09 (branch `feat/hana-home-h3`, not merged, not deployed: D520–D529 confirmed, D540–D543 decided by the user; open item 4 closed by D520; H3's security review: D524 corrected); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: D462 amended (the per-app first-login marker, the exposure closed); D500–D503 and D510–D513 confirmed by the user); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: D462 (exposure), D500 (staleness, overlay), D502, D510, D513: H2's and H4's security reviews; no new number); 2026-11-09 (branch `test/flake-fixes`, not merged, not deployed: D495 new, D493 and D494 confirmed by the user); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: H6's security review: D493, D494 amended with the combined alarm, the alarm's known limits, unreadable pins, the email Home audience on the exit list; D474's note and a row of "Superseded or amended"); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: D493, D494 new (decided while building, to confirm); H6 built: the exit client, D468, D480–D491); 2026-11-09 (branch `fix/demo-swap-hub-wallet`, not merged, not deployed: every Sodax deposit's spoke `to` and a swap's intent bound to the user's own addresses, the popup's swap line, `mainnet_demo_wrong_destination`, D492, amending D429 point 3 and D476's note, with a row of "Superseded or amended"); 2026-11-09 (branch `feat/mainnet-demo-usdc-bridge-2`, not merged: D476 after its security review: the spoke `to` bound to the signing address's own hub wallet, the corrected popup and recovery claims, the `tokenInfo` read); 2026-11-09 (branch `feat/mainnet-demo-usdc-bridge`, not merged: D476, asked for by the user 2026-11-09, amending D429 point 3, with a row of "Superseded or amended"); 2026-11-09 (branch `docs/hana-home-h6-design`, not merged: D480–D489 new, the rows for D460, D464 and D468, statuses confirmed by the user for D436, D445, D446, D448–D457, D470, D471, D473–D475; no code changed); 2026-11-09 (branch `feat/hana-home-h1-2`, not merged: H1's security review, D475 new, D473 and D474 amended); 2026-11-09 (branch `feat/hana-home-h1`, not merged: D473, D474); 2026-11-09 (branch `fix/approval-waiting-screen`, not merged: D471, asked for by the user, the consent wording and the Close now guard to confirm); 2026-11-09 (branch `docs/hana-home-h0`, not merged: D460–D466, D411's status; no code changed); 2026-11-09 (branch `fix/batch-9-review`, not merged: D444 and D446 amended); 2026-11-09 (branch `feat/email-login-9`, not merged: D444–D448); 2026-11-09 (branch `chore/zod-4`, not merged: D470); D451–D457 (branch `fix/before-mainnet-sweep`, decided while building, to confirm, with a row of "Superseded or amended") on 2026-11-09; 2026-11-09: D438–D443 confirmed by the user, D442 amended; 2026-11-09: 184 readings settled in the user's bulk decision review (17 after reading the review's note, 163 in bulk on its recommendation, 4 retired as replaced), each status says which; D437, D431's confirmation and D435's System status note (branch `chore/status-access-followups`, with rows of "Superseded or amended") on 2026-11-09; D432 (branch `fix/watchdog-new-key-grace`, asked for by the user as D422's follow-up, the design to confirm, amending D153 and D422's watchdog rule, with a row of "Superseded or amended") on 2026-11-06; D433 (branch `feat/user-events-retention`, decided while building, to confirm) on 2026-11-06, amending D430 and D361, with a row of "Superseded or amended"; D434 (branch `feat/issuer-readonly-rpc`, readiness row 7.1d: the issuer's read-only `IssuerRpc`, decided while building, to confirm) on 2026-11-06, superseding D251, with a row of "Superseded or amended"; D435 (branch `feat/api-near-rpc-fallback`, asked for by the user, the mechanics to confirm) on 2026-11-06, amending D261, with a row of "Superseded or amended"; D425 (branch `feat/admin-system-status`, asked for by the user, the checks and thresholds to confirm with the screenshots, extending D420) on 2026-11-06; D424 (branch `fix/session-expiry-ux`, asked for by the user, design choices to confirm, extending D420 and D421) on 2026-11-06; D423 (branch `chore/verify-parallel`, asked for by the user, amending D413, with a row of "Superseded or amended") on 2026-11-06; D422 (branch `fix/google-key-hysteresis`, proposed by the assistant and approved by the user, amending D153 and the JWKS cron's removal grace, with a row of "Superseded or amended") on 2026-11-06; D421 (branch `feat/console-ux-redesign`, asked for by the user, design choices to confirm) on 2026-11-06; D420 (branch `feat/admin-ux-redesign`, asked for by the user, design choices to confirm) on 2026-11-06; D419 (branch `feat/env-alert-label`, asked for by the user, implementation choices to confirm) on 2026-11-06; D418 (branch `fix/hyperdrive-account-id-hint`, decided by the user, C16 after the pilot) on 2026-11-06; D417 (branch `docs/personal-account-free-tier`, decided by the user) on 2026-11-06; D416 (branch `feat/console-remove-audience`, decided while building, to confirm) on 2026-11-06, extending D238; D415 (branch `docs/auto-deploy-intent`, decided by the user, intent only, not built) on 2026-11-06; D414 (branch `feat/m4-personal-account`, decided by the user) on 2026-11-05, amending D404, with a row of "Superseded or amended"; D401 amended (branch `fix/sendgrid-suppression`: alerts and blocking notices bypass SendGrid's suppression lists, a security review fix) on 2026-11-05; D401 (branch `feat/sandbox-dev-dashboard-blocks`, asked for by the user: SendGrid for every Hana email; the isolate memo to confirm) and D402 (same branch, agreed by the user: sandbox-dev's 1-day statement lock) on 2026-11-05, amending D87, D279, D308 and settling D194's open point, with rows of "Superseded or amended"; D413 (branch `feat/local-verify`, asked for by the user, confirmed by the user) on 2026-11-05, amending D387, with a row of "Superseded or amended"; D410 and D412 (branch `fix/security-review-1105`: a security review's fixes, to confirm) on 2026-11-05, amending D224, D391, D392, D396, D399 and D403, with two rows of "Superseded or amended"; D411 (branch `docs/email-sharing-decisions`, decided by the user, not built) on 2026-11-05, amending D127's email questions, with a row of "Superseded or amended"; D404 (branch `feat/account-migration`: testnet's move to company accounts decided by the user, the custom-domain placements, `cloudflare.accountId`, `env-secrets`, `d1-move`, `issuer:iss` and the runbook to confirm) on 2026-11-05, amending D230, with a row of "Superseded or amended"; D406 (branch `feat/deploy-check-all-workers`, asked for by the user, implementation choices to confirm) on 2026-11-05, amending D384, with a row of "Superseded or amended"; D409 (branch `feat/access-setup`, decided by the user, implementation choices to confirm) on 2026-11-05, amending D88 for `sandbox*` and D284, with a row of "Superseded or amended"; D405 (branch `feat/sdk-error-request-id`, C15's follow-up, the API request ID in the SDK's errors: decided while building, to confirm) on 2026-11-05, extending D393; D408 (branch `docs/zero-trust-free-guard`, decided by the user) on 2026-11-05; D403 (branch `fix/usage-setup-neon-api-passwords`, decided by the user, implementation choices to confirm) on 2026-11-05, amending D224, with a row of "Superseded or amended"; D400 (branch `fix/popup-signal-before-navigate`, decided while fixing what D398 found, to confirm) on 2026-11-05, amending D347 and resolving D398's "Found while testing", with a row of "Superseded or amended"; D399 (branch `feat/batch-c-15-screen`, the Support ID lookup's screen: decided while building, to confirm) on 2026-11-05, amending D396 and D392, with rows of "Superseded or amended"; D398 (branch `fix/popup-early-close-deadline`, asked for by the user) on 2026-11-05, amending D347, with a row of "Superseded or amended"; D387 (branch `chore/ci-cost`, decided by the user) on 2026-11-05, amending D382 and D383, with a row of "Superseded or amended"; D411 and D438–D443 (brought up to date with `develop` @ a3de75e on `feat/email-sharing-2`, 2026-11-09: the branch's decisions renumbered D438–D443 from D420–D425, migration 0014; D411 point 9 amended again: the user approved merging it in the next batch; D438–D443 still to confirm) on 2026-11-09; D411 built and D438–D443 (branch `feat/email-sharing`, decided while building, to confirm; not merged) on 2026-11-06, with D411's row of "Superseded or amended" updated and a new row; D436 (branch `feat/mainnet-demo-live-prices`, asked for by the user 2026-11-09, the mechanics to confirm, amending D429's price table, with a row of "Superseded or amended") on 2026-11-09; D394–D397, D393 (branch `feat/batch-c-15`, the Support ID lookup and the SDK gate: decided while building, to confirm; D386 (branch `feat/coop-canary`, agreed by the user) on 2026-11-05, amending D347, with a row of "Superseded or amended"; D385 (branch `fix/webcrypto-linux-webkit`, decided while following up D381, to confirm) on 2026-11-05, with D381's addendum and a row of "Superseded or amended"; D384 (branch `feat/deploy-build-check`, asked for by the; 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: D530–D538 and the amendments confirmed by the user, D539 new and confirmed, D532 amended for the policy's check); 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: H5's security review: D536–D538 new, D532, D534, D535 amended); 2026-11-09 (branch `feat/hana-home-h5`, not merged, not deployed: D530–D535 new, with two rows of "Superseded or amended"); 2026-11-09 (branch `feat/hana-home-h3`, not merged, not deployed: D520–D529 confirmed, D540–D543 decided by the user; open item 4 closed by D520; H3's security review: D524 corrected); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: D462 amended (the per-app first-login marker, the exposure closed); D500–D503 and D510–D513 confirmed by the user); 2026-11-09 (branch `feat/hana-home-h2-h4`, not merged, not deployed: D462 (exposure), D500 (staleness, overlay), D502, D510, D513: H2's and H4's security reviews; no new number); 2026-11-09 (branch `test/flake-fixes`, not merged, not deployed: D495 new, D493 and D494 confirmed by the user); 2026-11-09 (branch `feat/hana-home-h6-2`, not merged, not deployed: H6's security review: D493, D494 amended with the combined alarm, the alarm's known limits, unreadable pins, the email Home audience on the exit list; D474's note and a row of "Superseded or amended"); 2026-11-09 (branch `feat/hana-home-h6`, not merged, not deployed: D493, D494 new (decided while building, to confirm); H6 built: the exit client, D468, D480–D491); 2026-11-09 (branch `fix/demo-swap-hub-wallet`, not merged, not deployed: every Sodax deposit's spoke `to` and a swap's intent bound to the user's own addresses, the popup's swap line, `mainnet_demo_wrong_destination`, D492, amending D429 point 3 and D476's note, with a row of "Superseded or amended"); 2026-11-09 (branch `feat/mainnet-demo-usdc-bridge-2`, not merged: D476 after its security review: the spoke `to` bound to the signing address's own hub wallet, the corrected popup and recovery claims, the `tokenInfo` read); 2026-11-09 (branch `feat/mainnet-demo-usdc-bridge`, not merged: D476, asked for by the user 2026-11-09, amending D429 point 3, with a row of "Superseded or amended"); 2026-11-09 (branch `docs/hana-home-h6-design`, not merged: D480–D489 new, the rows for D460, D464 and D468, statuses confirmed by the user for D436, D445, D446, D448–D457, D470, D471, D473–D475; no code changed); 2026-11-09 (branch `feat/hana-home-h1-2`, not merged: H1's security review, D475 new, D473 and D474 amended); 2026-11-09 (branch `feat/hana-home-h1`, not merged: D473, D474); 2026-11-09 (branch `fix/approval-waiting-screen`, not merged: D471, asked for by the user, the consent wording and the Close now guard to confirm); 2026-11-09 (branch `docs/hana-home-h0`, not merged: D460–D466, D411's status; no code changed); 2026-11-09 (branch `fix/batch-9-review`, not merged: D444 and D446 amended); 2026-11-09 (branch `feat/email-login-9`, not merged: D444–D448); 2026-11-09 (branch `chore/zod-4`, not merged: D470); D451–D457 (branch `fix/before-mainnet-sweep`, decided while building, to confirm, with a row of "Superseded or amended") on 2026-11-09; 2026-11-09: D438–D443 confirmed by the user, D442 amended; 2026-11-09: 184 readings settled in the user's bulk decision review (17 after reading the review's note, 163 in bulk on its recommendation, 4 retired as replaced), each status says which; D437, D431's confirmation and D435's System status note (branch `chore/status-access-followups`, with rows of "Superseded or amended") on 2026-11-09; D432 (branch `fix/watchdog-new-key-grace`, asked for by the user as D422's follow-up, the design to confirm, amending D153 and D422's watchdog rule, with a row of "Superseded or amended") on 2026-11-06; D433 (branch `feat/user-events-retention`, decided while building, to confirm) on 2026-11-06, amending D430 and D361, with a row of "Superseded or amended"; D434 (branch `feat/issuer-readonly-rpc`, readiness row 7.1d: the issuer's read-only `IssuerRpc`, decided while building, to confirm) on 2026-11-06, superseding D251, with a row of "Superseded or amended"; D435 (branch `feat/api-near-rpc-fallback`, asked for by the user, the mechanics to confirm) on 2026-11-06, amending D261, with a row of "Superseded or amended"; D425 (branch `feat/admin-system-status`, asked for by the user, the checks and thresholds to confirm with the screenshots, extending D420) on 2026-11-06; D424 (branch `fix/session-expiry-ux`, asked for by the user, design choices to confirm, extending D420 and D421) on 2026-11-06; D423 (branch `chore/verify-parallel`, asked for by the user, amending D413, with a row of "Superseded or amended") on 2026-11-06; D422 (branch `fix/google-key-hysteresis`, proposed by the assistant and approved by the user, amending D153 and the JWKS cron's removal grace, with a row of "Superseded or amended") on 2026-11-06; D421 (branch `feat/console-ux-redesign`, asked for by the user, design choices to confirm) on 2026-11-06; D420 (branch `feat/admin-ux-redesign`, asked for by the user, design choices to confirm) on 2026-11-06; D419 (branch `feat/env-alert-label`, asked for by the user, implementation choices to confirm) on 2026-11-06; D418 (branch `fix/hyperdrive-account-id-hint`, decided by the user, C16 after the pilot) on 2026-11-06; D417 (branch `docs/personal-account-free-tier`, decided by the user) on 2026-11-06; D416 (branch `feat/console-remove-audience`, decided while building, to confirm) on 2026-11-06, extending D238; D415 (branch `docs/auto-deploy-intent`, decided by the user, intent only, not built) on 2026-11-06; D414 (branch `feat/m4-personal-account`, decided by the user) on 2026-11-05, amending D404, with a row of "Superseded or amended"; D401 amended (branch `fix/sendgrid-suppression`: alerts and blocking notices bypass SendGrid's suppression lists, a security review fix) on 2026-11-05; D401 (branch `feat/sandbox-dev-dashboard-blocks`, asked for by the user: SendGrid for every Hana email; the isolate memo to confirm) and D402 (same branch, agreed by the user: sandbox-dev's 1-day statement lock) on 2026-11-05, amending D87, D279, D308 and settling D194's open point, with rows of "Superseded or amended"; D413 (branch `feat/local-verify`, asked for by the user, confirmed by the user) on 2026-11-05, amending D387, with a row of "Superseded or amended"; D410 and D412 (branch `fix/security-review-1105`: a security review's fixes, to confirm) on 2026-11-05, amending D224, D391, D392, D396, D399 and D403, with two rows of "Superseded or amended"; D411 (branch `docs/email-sharing-decisions`, decided by the user, not built) on 2026-11-05, amending D127's email questions, with a row of "Superseded or amended"; D404 (branch `feat/account-migration`: testnet's move to company accounts decided by the user, the custom-domain placements, `cloudflare.accountId`, `env-secrets`, `d1-move`, `issuer:iss` and the runbook to confirm) on 2026-11-05, amending D230, with a row of "Superseded or amended"; D406 (branch `feat/deploy-check-all-workers`, asked for by the user, implementation choices to confirm) on 2026-11-05, amending D384, with a row of "Superseded or amended"; D409 (branch `feat/access-setup`, decided by the user, implementation choices to confirm) on 2026-11-05, amending D88 for `sandbox*` and D284, with a row of "Superseded or amended"; D405 (branch `feat/sdk-error-request-id`, C15's follow-up, the API request ID in the SDK's errors: decided while building, to confirm) on 2026-11-05, extending D393; D408 (branch `docs/zero-trust-free-guard`, decided by the user) on 2026-11-05; D403 (branch `fix/usage-setup-neon-api-passwords`, decided by the user, implementation choices to confirm) on 2026-11-05, amending D224, with a row of "Superseded or amended"; D400 (branch `fix/popup-signal-before-navigate`, decided while fixing what D398 found, to confirm) on 2026-11-05, amending D347 and resolving D398's "Found while testing", with a row of "Superseded or amended"; D399 (branch `feat/batch-c-15-screen`, the Support ID lookup's screen: decided while building, to confirm) on 2026-11-05, amending D396 and D392, with rows of "Superseded or amended"; D398 (branch `fix/popup-early-close-deadline`, asked for by the user) on 2026-11-05, amending D347, with a row of "Superseded or amended"; D387 (branch `chore/ci-cost`, decided by the user) on 2026-11-05, amending D382 and D383, with a row of "Superseded or amended"; D411 and D438–D443 (brought up to date with `develop` @ a3de75e on `feat/email-sharing-2`, 2026-11-09: the branch's decisions renumbered D438–D443 from D420–D425, migration 0014; D411 point 9 amended again: the user approved merging it in the next batch; D438–D443 still to confirm) on 2026-11-09; D411 built and D438–D443 (branch `feat/email-sharing`, decided while building, to confirm; not merged) on 2026-11-06, with D411's row of "Superseded or amended" updated and a new row; D436 (branch `feat/mainnet-demo-live-prices`, asked for by the user 2026-11-09, the mechanics to confirm, amending D429's price table, with a row of "Superseded or amended") on 2026-11-09; D394–D397, D393 (branch `feat/batch-c-15`, the Support ID lookup and the SDK gate: decided while building, to confirm; D386 (branch `feat/coop-canary`, agreed by the user) on 2026-11-05, amending D347, with a row of "Superseded or amended"; D385 (branch `fix/webcrypto-linux-webkit`, decided while following up D381, to confirm) on 2026-11-05, with D381's addendum and a row of "Superseded or amended"; D384 (branch `feat/deploy-build-check`, asked for by the; 2026-10-28 (commit 58edee9); D449 and D450 (branch `feat/test-page-command`, decided while building, to confirm) on 2026-11-09; 2026-10-28 (commit 58edee9); D449 and D450 (branch `feat/test-page-command`, decided while building, to confirm) on 2026-11-09
 user, implementation choices to confirm) on 2026-11-05; D383 (branch `chore/ci-cost`, asked for by the user) on 2026-11-05, amending D382, with a row of "Superseded or amended"; D382 (branch `chore/identity-probe-hourly`, confirmed by the user) on 2026-11-05, amending D210, with a row of "Superseded or amended"; D381 (branch `fix/e2e-flakes`, decided while fixing CI's Playwright
 flakes, to confirm) on 2026-11-05; D380 (branch `fix/admin-cron-budget`, decided while
 building, to confirm) on 2026-11-04, amending D280, D322 and D360, with a row of "Superseded or amended"; D347 and D348 (branch `fix/google-cancel-back-to-chooser`,
@@ -801,6 +801,54 @@ The matching question in `docs/batch-b-spec.md` "Open questions" points here.
   quota while its requests are in flight, so one client with many requests open could lock out every user); caching
   for the relay endpoints (a suspension must stop spending at once); an invalidation signal (no Worker code changes
   apps today; revisit with batch C's console).
+- **2026-12-09: the unlock's and the vault page's reads side by side; the limits stay one after another** (cut 12 of
+  the "tighten every second" design, D979's dated line of this day; branch `perf/signin-api-cuts`, not merged, not
+  deployed). The design asked for three things; one is not built.
+  - **Not built: the three limits side by side (the design's U1).** Its premise was three waits in a row. Two of the
+    three are Rate Limiting bindings that answer from a local count with no network hop (D95), so the only wait is
+    the app's quota object, and there is nothing to overlap it with. Asking the app's object beside the IP limit is
+    the shape this decision already rejected (a client the IP limit refuses would count against the app's shared
+    quota, so one client with many requests open could lock out every user): "stricter" for the attacker is weaker
+    for everyone else, and the saving would be about 0 ms. The order IP, app, share is unchanged
+    (`test/vault.test.ts` "the app window is asked only once the IP window accepted").
+  - **Not built, decided by the Tech Lead 2026-12-09: the share's rows read beside the app's quota.** It would take
+    the quota's round trip (about 20 to 40 ms warm, more when the object is cold) off every unlock. The cost: a
+    request the app's quota or the share's limit refuses would reach D1 (two reads), which it never does today; the
+    per-IP limit (60 a minute) would still bound it. Asked "Are you fine with 'no' on both refused trade-offs?" (this
+    one, and `get_identity` beside the lookup's budgets, D982's dated line of this day), the Tech Lead answered:
+    "also no on the two refused API trade-offs." Don't re-propose it.
+  - **Built: the share row beside the settings row** (`shareAction`, for unlock, a wake and touch; revoke and
+    revoke-all read no settings, as before). The settings statement takes only the app's id, which the gate has. Both
+    start after the IP limit, the app's quota and the share's limit accepted the request. Judged in the old order:
+    404 `unknown_share`, then a share made for an origin since removed (revoked, 410), then the settings (`persistence
+    = 'none'` revokes, the session-length cap), then the signature and the counter; a settings read that fails is 503
+    `config_unavailable` only where it was read before (a share that exists, for an allowed origin). The re-read after
+    a refused counter update is unchanged (fresh). **A call the old code skipped: the settings read (one D1 statement)
+    for a request answered 404 `unknown_share` or 410 for a removed origin**, which passed all three limits first. It
+    is settled and under `waitUntil`, so it is never cut off or left unhandled. Expected saving: one D1 round trip on
+    every unlock and touch, about 20 to 50 ms where the database's primary is near the Worker and more where it is
+    not (unmeasured; the new `shareRow` and `settingsRow` parts against the `share` lap will say).
+  - **Built: the vault page's reads** (`vault/page.ts`). Before: the app's row, its origins, its settings, and (dev
+    envs, test apps) the mainnet-demo switch, one after another. Now: the row alone first (`appRowByKey`), then, for
+    an app that isn't suspended, the origins (`appWithOrigins`), the settings and the switch side by side; each takes
+    only the row's id. Still D1 on every page load, never the endpoints' cache. An unknown key reads the row alone and
+    a suspended app the row and its origins, exactly as before, so no refused page load reads more than it did; every
+    answer (403s, 503 `config_unavailable` when any read fails, the 20-origin cap) is as before. One call the old
+    code skipped, in dev envs and for test apps only: the switch is read for an app that has no settings row (answered
+    403 as before; an app without that row is a broken record, not something a caller can make). `getAppByKey` is
+    those two functions in turn and every other caller is unchanged. Not one query, as the design put it: the row and
+    its origins are two tables with different filters, and one statement would change the gate's read for every
+    endpoint. Expected saving: two D1 round trips off the page load (one in production envs' terms: origins and
+    settings overlap; the switch is dev only), about 40 to 100 ms, on every vault page load, cold or warm.
+  - **Found, not built (out of this brief's scope): `getAppByKey`'s two statements could be one D1 batch**, saving
+    about one round trip on every gated request, `/v1/login`'s `app` lap included. It changes the gate every endpoint
+    shares, so it deserves its own change and review.
+  - Tests: `test/vault.test.ts` "share actions: the share row and the settings row are read side by side…" and
+    `test/vault-page.test.ts` "the vault page reads the app's origins and settings side by side…" (`{ retry: 0 }`:
+    the overlap proven by holding one statement until the other was sent; every refusal with its code; what a refused
+    request reads; failing reads with nothing unhandled). After PR 276's security review (same day): the settings
+    read is started inside an async call, so a statement that throws as it is made is a failed read like any other
+    (never a 500, never ahead of the share's 404), with a test. Address impact: **none.**
 
 ### D79. Login success is reported before the share is made
 - Date 2026-10-29 · Status: in force (`packages/web/src/vault/vault.ts` `finishLogin`, `persistLogin`) · Source:
@@ -9610,6 +9658,7 @@ suspended app's Home logins (D586's `suspended` line, built as "Hana pays"), to 
 | Was | Now | Source |
 |---|---|---|
 | D982, decision 19 as refined: a scope held past max(5, 1%) wallets stops its lookups, confirms and reports; the env held past max(10, 1%) wallets summed over scopes, or 3 scopes held | A held report disputes only its own record (lookups and confirms go on); the env switches itself off only when 3 scopes each have ≥ 50 wallets looked up and ≥ 10% (and ≥ 2) of them reporting (the Tech Lead, 2026-12-08) | D986 |
+| D967 item 3: the stay-unlocked window stays inside the on-chain session's 24 hours; 7 days looked at and not chosen | 7 days, by raising the contract's own ceiling on a session's length (never a share outliving its session, which stays refused), shipped with the passkey contract upgrade (layout version 6); decided by the Tech Lead on 2026-12-09, not built | D995 |
 | D967 item 2: the fingerprint, if built, in the passkey upgrade (v5), in the same migration | In a governed upgrade of its own before the passkey change (its layout v5; the passkey change becomes v6): the Tech Lead's answer to the spec's decision 10, 2026-12-08 | D982 |
 | D967 (the direction): C for now, parked; A, B or C decided before the passkey contract work reaches its piece 3 (A closed 2026-12-08) | Direction B chosen by the Tech Lead on 2026-12-08; the design awaits their approval, with the open decisions put to them (`instant-signin-spec.md`); item 5's display-only rule stands until they approve the design (decision 0); item 2 amended (row above) | D982 |
 | D21: a cold start reuses the stored block hash while under 5 min old; a warm object refreshes it at 5 min | 60 min, counted from the block's own timestamp (`BLOCK_HASH_MAX_AGE_MS`; a transaction is valid for 86,400 blocks, about 14 h), and a block refused as `InvalidChain` is re-read and retried once like an `Expired` one (D984, the Tech Lead 2026-12-08) | `apps/api/src/relayer-key.ts`, `apps/api/src/near/rpc.ts` `isExpired` |
@@ -28857,6 +28906,49 @@ From `next` @ `9abc0486`; not merged, not deployed.
 - 2026-12-08: migration 0039 and this API are **on sandbox-dev** (`develop` @ `11f0c820`), with the switch still off
   (`PASSKEYS` set nowhere): `passkey_seen` and `passkey_relay_stops` exist and are empty, and `security_events`' CHECK
   lists `passkey_first_time_high` and `passkey_verifier_mismatch` (`operations.md` "What sandbox-dev runs").
+- 2026-12-09 (branch `feat/passkey-p5-next`, not merged, not deployed; piece 5's second part): **the staff commands
+  for a stop are built**, the scope's "a staff command that clears a stop": `passkey:stop:list`, `passkey:stop:set
+  --app <app> [--yes]` and `passkey:stop:clear --app <app> [--yes]` in the admin CLI (`scripts/lib/admin-passkey.ts`,
+  `scripts/test/admin-passkey.test.ts`; `operations.md` "Passkey brakes"; the playbook `passkey-verifier-mismatch`
+  steps 3 and 4 name them). They do what the three statements `operations.md` gave did, and no other write; the
+  hand statements are the unguarded equivalents, not the same text (the commands' clear is a guarded `DELETE`, both
+  writes end in `RETURNING`, and `stopped_at` is the operator's clock where the hand statement used the
+  database's). The build's
+  choices, each the conservative one: the app is looked up first and a deleted app refused; a write is a dry run
+  until `--yes`; a person's stop already in force is not written again (its first time stays); `set` puts a
+  person's stop in place of an automatic one, live or ended (the reverse of the API's rule, which never lets an
+  automatic stop replace a person's); `clear` deletes only the row it read (the app, its time and its end in the
+  statement), so a stop written in between stays and the command says nothing was cleared; "in force" is the API's
+  own test, and a test reads the API's statement from `limits.ts` to hold the two equal. **Not chosen here, asked
+  of the Tech Lead:** whether a staff stop and its clear write a row in `app_changes` (which the partner's console
+  shows, in words that would be new) with a `--reason`. They write none today, as the hand-typed statement wrote
+  none; recommended: yes, before the switch goes on in an env partners use (`passkey-spec.md` "Before the switch
+  goes on" line 4). What is still left of piece 5, and what each item waits for, is in the spec's build plan.
+  *After the review of PR 291 (2026-12-09, at `6fd047dd`: ready to merge, three lows, all taken):* `clear` accepts
+  an app deleted since its stop was written (deletion is soft, the row stays; `set` still refuses, `list` marks the
+  row "(deleted app)" and does not count it in force); against the local database each command says the deployed
+  API is not affected and to run again with `--remote`, in place of "from the next request"; the wording above
+  about the three statements. Checked the same day through the real CLI on a local D1 (never `--remote`): wrangler
+  returns the `RETURNING` rows of the insert and of the delete, so set, list and clear work as the tests say. The
+  `app_changes` row with a required `--reason` stays **open**: builder, reviewer and coordinator recommend it; it
+  waits for the Tech Lead's word on what the partner reads, and is not built.
+- 2026-12-09 (branch `fix/signer-panics-scan`; found in the contract's passkey piece 2, `passkey-spec.md` "To
+  confirm" 29 on that branch): **14's generated list was short.** `scripts/signer-panics.ts` stopped reading each
+  file at its first `#[cfg(test)]`, which in `lib.rs` is the `mod test_rsa;` declaration near the top, so the
+  refusals written in `lib.rs`'s body were missing. It now reads the contract's module tree from `lib.rs` and cuts
+  each `#[cfg(test)]` item on its own (a `mod tests;` declaration, whose file is then not read, an inline
+  `mod unit { … }`, a test `fn`); any other `cfg`, a `#[path]` module, a module with no file, or a `#[cfg(test)]`
+  on a match arm or a field makes it throw. `assert!` / `require!` messages are now taken with its lexer: the old
+  pattern refused a `;` in the condition, so `assert!(e.entry != [0u8; 32], "An entry can't be all zeros")` in
+  `fingerprints.rs` was missed too (found in this branch's review). Nine texts joined the list: `Invalid aud`,
+  `Only the owner can do this`, `Too many sponsors`, `Too many shared clients`, `Duplicate shared client`,
+  `Too many console audiences`, `Duplicate console audience`, `Attached deposit doesn't cover storage: need` (all in
+  `lib.rs`'s body) and `An entry can't be all zeros`; none left it. No behaviour changes where anything runs
+  (`PASSKEYS` is set nowhere and the contract has no passkey check); with the switch on, these nine would no longer
+  count as mismatches, which is what 14 meant. Not a new decision: the fix of 14's list. A test now reads the
+  contract a second way, line by line, with its own way of finding texts (every string literal on a line naming a
+  refusal, outside test code, must be listed or on its short list of non-refusals with a reason), and fails if one
+  is missing from the list or a test-only text is in it.
 - Address impact: **none.** The identity rule, the challenge forms and the proof's bytes are the core module's,
   unchanged (the vectors file's hash is as it was); nothing here derives a path or a key.
 
@@ -29622,9 +29714,173 @@ From `next` @ `9abc0486`; not merged, not deployed.
   `d7bd0e84` ("1. approved"), so PR 265 merged into `next` (`c3d8ebae`), switched off in every env manifest. Still
   owed before any switch-on: a person runs the probe against the real providers (operations.md). Address impact:
   none.
+- 2026-12-09, **phase 3 built: permissions, still switched off** (branch `feat/evm-preview-p3`, from `next` @
+  `c3d8ebae`; not merged, not deployed). The design's phase 3 ("ERC-20 allowances, Permit2 allowances,
+  `setApprovalForAll`, as “You allow” estimate rows with the spender read from state") and the two follow-ups
+  assigned to it above. **No manifest has `evm.preview`: the preview stays off in every env.** No real provider was
+  contacted (the probe still waits for a person). What it does:
+  1. **Permissions read, never taken from logs.** An `Approval` (3 topics) or `ApprovalForAll` naming the user
+     nominates the emitting contract's `allowance(user, spender)` or `isApprovedForAll(user, operator)`; Permit2's
+     `Approval` or `Permit` naming the user, only when Permit2 itself (`0x000000000022D473030F116dDEE9F6B43aC78BA3`)
+     emitted it, nominates its `allowance(user, token, spender)` (amount, expiry, nonce). Round 2 reads each before
+     and after the user's call, in the same simulated block as the balances; the reader is now one general query loop
+     (new pinned code). A permission read makes its log measured, so follow-up (a) is closed: a swap through a token
+     that logs its allowance going down (OpenZeppelin v4) or through a Permit2 permit is complete again, not amber. A
+     permission that can't be read, or answers out of shape, is left out and keeps the run partial. Both providers
+     must read the same values (else "didn't agree"); more than 20 permissions is "too many" on the tokens' rule.
+  2. **"You allow" rows**: an ERC-20 allowance that grew, a Permit2 allowance that is non-zero and grew or lasts
+     longer, an operator newly given; "No limit" on the exact card's rule for "practically unlimited". In the window,
+     under "You send" / "You get", every permission in view (like outflows), each with the unlisted token's or the
+     collection's contract and who may take it, each address written out whole once (D859). Beside an exact card
+     that says "and maybe more", any permission adds a red line first (`more_allowed`). At Approve's re-check a
+     permission given that wasn't, or a larger one (no limit the largest), is worse. A run with a permission row is
+     never "nothing found".
+  3. **Follow-up (b), "short of funds" without a named account**: when a provider's round 1 says "insufficient
+     funds" but names nobody (anvil's and the spec's texts), and neither provider is unavailable, the engine reads the
+     account's coin at the base block from that provider (`eth_getBalance`, still within 4 calls) and says "would
+     fail, short of funds" only when it is below the value plus gas limit × fee cap (the node's own check before it
+     runs anything); otherwise the quiet unavailable line, as before.
+  Where it departs from the design, and why:
+  1. **The forced partial for permission calls stays**: a call whose selector is `approve`, `setApprovalForAll`,
+     Permit2's `approve` or a `permit` still shows "may not show everything" even when the run read the permission
+     (an exact card covers listed tokens; the conservative choice; an open question for the Tech Lead).
+  2. **Only logs nominate permissions**, never the calldata: a contract can give a permission with no standard log,
+     which isn't read (as for balances; the window's red line for an unknown call stays). A contract whose own
+     `allowance` lies (or keeps the grant elsewhere) shows no row: an anvil fixture documents it.
+  3. **Permit2's expiry isn't shown** (a row's amount says enough; "lasts longer" still makes a row and a worse
+     re-check is by amount only). A collectible's single-token `Approval` (4 topics) stays unmeasured: phase 4.
+  4. **Permissions aren't bounded on screen** like inflows: they are what can take things later, so every one is in
+     view; many can push the window's facts below the first screen (as many outflows can).
+  Wording, new or changed (awaiting the Tech Lead's ok with phase 2's; screenshots `p3-*` from the e2e spec): the
+  group "You allow", "No limit" · "all of it, now or later" / "all of them, now or later", "All your collectibles",
+  "Who can spend it", "Who can take them" (all the exact card's own words); new: **"Through Permit2"**, the
+  collection's row **"Collection"**, "up to" / "less than" before an amount, the red line **"The test run shows this
+  also lets someone take your tokens or collectibles, which this request doesn’t say. If you’re not sure, reject
+  it."**, and screen readers' "Estimate: You allow no limit on USDC through Permit2" (and "(written out above)" for an
+  address repeated in the card). Not changed: the approval digest, the vault, auto-approve, the decoders, the API, any
+  manifest. Address impact: none: no path, key or derivation changes.
+- 2026-12-09, **after the security review of PR 270** (at `b37a160f`: "ready after changes"; fixed on the same branch
+  after merging `next`, each with tests; the preview still off in every env):
+  1. **M1: a permission log stopped counting once its query answered, whatever the answer**: a contract logging
+     `Approval(user, X, MAX)` whose `allowance` says 0 gave a complete run, no row and "none of your coins or tokens
+     moved" (phase 2 gave amber). Now the log is used only to distrust the read: it counts as measured only when the
+     read after the call equals what the last log for that permission says was set (an ERC-20 `Approval`: its value,
+     exactly one word; `ApprovalForAll`: its flag; Permit2's `Approval`/`Permit`: its expiry, 0 standing for the
+     block's time as Permit2 stores it). Anything else keeps the run partial; OpenZeppelin v4's decreases stay
+     complete. **One departure from the review's rule**: for Permit2 the amount read may be lower than logged (not
+     only equal), because Permit2's own `transferFrom` spends from the allowance without a log (a router's permit,
+     then the pull); the logs and reads are Permit2's own code's (the probe now checks it), so a lower read is the
+     truth, and the row shows the read. The anvil lane's `HidingApprover` is now "partial, amber".
+  2. **L2**: the re-check ignored a longer Permit2 expiry. Views now carry it (not shown); a later expiry at the
+     same or a larger amount is worse.
+  3. **L1**: "would fail, short of funds" read as harmless and is now more common; an app holding the signed
+     transaction can send it once the account has funds. Now: **"This would fail if sent now. Your account doesn’t
+     have enough ETH for it and its fee. It could still go through later, so approve only if you expected this from
+     {App}."** (as the other "would fail" line ends).
+  4. **L3**: twenty permissions on worthless tokens pushed the window's facts off the first screen. Every permission
+     on a listed token, through Permit2, for a collection or on a token the user holds (or whose balance wasn't read)
+     stays in view; allowances on unlisted tokens whose balance was read as 0 before and after are folded past 2:
+     **"And N more for tokens you don’t have, under “More details”."**, the 2 in view then without address rows (a
+     screen-reader pointer: **"Its token and who can spend it are under “More details”."**), and all of them, with
+     their addresses, in a folded card **"Test run: allowed on tokens you don’t have"**. With 18 such allowances the
+     facts stay on the first screen of a 420 × 680 popup (the e2e spec measures it). Departure: the review asked for
+     the 2 in view to keep their rows; with them the fee row ended about 175 px below the first screen, so they lose
+     their address rows, as arriving tokens do. "You allow" now comes before "You get".
+  5. **Nit**: an arriving unlisted token also in "You allow" pointed to the folded details while its address was
+     above; the pointer now says "above", and no folded card repeats it.
+  6. **The probe** checks Permit2's code (`eth_getCode` at its address): the same from both endpoints and the chain's
+     pinned keccak-256 in `PERMIT2_CODE_HASHES`; no code passes (no Permit2 row can show). **None is pinned**: no one
+     has read it from a real network, so the probe fails on each chain until a person compares the code with the
+     verified Permit2 on a block explorer and pins it (operations.md). Permission calls stay amber; Permit2's expiry
+     stays off the screen.
+  7. **Wording** (awaiting the Tech Lead's ok; phase 2's was approved): "Through Permit2" was jargon; now **"Through
+     a shared permission service (Permit2)"** (screen readers: "…through a shared permission service (Permit2)").
+     Alternatives: "Through Permit2, a service many apps use to move tokens"; "Using Permit2 (a shared service apps
+     use for token permissions)"; "Through a shared approval service". The exact card still says "through Permit2"
+     in its warning (`packages/core/src/decode/summary.ts`): worth changing with this one if the Tech Lead picks a
+     plainer line. Address impact: none.
+- 2026-12-09, **the exact card's Permit2 words, to match** (a separate commit on `feat/evm-preview-p3`, pending the
+  Tech Lead's ok; dropped if they say no): `packages/core/src/decode/summary.ts` now says "…spend your tokens through
+  a shared permission service (Permit2)" in its headlines and "…through a shared permission service (Permit2)" /
+  "…, once" in its warnings, where it said "through Permit2". Words only: the checks, codes and levels are unchanged.
+  Address impact: none.
 ## sandbox-dev's second NEAR provider: dRPC instead of NEAR's public endpoint (branch `fix/sandbox-dev-drpc-fallback`), 2026-12-08
 
 From `next` @ `56e9aed2`; not merged, not deployed.
+- 2026-12-09, **the Tech Lead approved phase 3's wording and screens** ("you allow preview: OK") as built at
+  `9ac8231e`, and, asked separately, the change of the live exact card from "through Permit2" to "through a shared
+  permission service (Permit2)" ("yes"). PR 270 merges into `next` with the preview still switched off in every env
+  manifest. Still owed before any switch-on: a person runs the probe against the real providers and pins Permit2's
+  code hash per chain (operations.md). Address impact: none.
+- 2026-12-09, **after PR 270's standard verify failed** (at `80d13c57`: the preview spec's first-screen check for
+  allowances sprayed on 18 worthless tokens; "Network fee" half below the 420 × 680 popup). Cause, not chance: with 2
+  such allowances in view the count line ("And 16 more for tokens you don’t have, under “More details”.") was exactly
+  the card's width (362 px at 13 px), so whether it wrapped (subpixel text layout) decided whether the fee row was
+  on the first screen: 9 px to spare on one line, 10 px short on two. It passed on the branch by chance and failed
+  in verify and in 3 of 4 runs by hand. Fixed in the layout: **1** such allowance in view, not the review's 2 (the
+  rest counted and all of them in the folded details, as before); the fee row now ends at 646 px with the count line
+  wrapped, 34 px to spare, and the e2e spec also checks at 403 px wide (a classic 17 px scrollbar, as on Windows),
+  after the fonts load. The screen `p3-6` changes (one row fewer; the count says 17): it was in the set approved at
+  `9ac8231e`, so it goes back to the Tech Lead. Address impact: none.
+- 2026-12-09, **the Tech Lead on screen `p3-6` (1 row, then "And 17 more …")**, verbatim: "I feel that the text 'And 17
+  more ...' etc doesn't clearly communicate that the user will be approving for more than 1 token, the user may glance
+  pass and think it's just for 1 token, I'm thinking the token / graphical / layout itself should also indicate more
+  visually rather than just text". Asked for (main session's brief): the group's title carries the whole group's count
+  as a small pill whenever "You allow" holds more than one permission; the folded allowances become one summary row
+  that looks like many (overlapping discs, "N unlisted tokens", the strongest permission among them) and is a real
+  button that opens "More details" at their card; the same idea for "You get" when arrivals are folded. Two variants
+  for the Tech Lead to choose from: V1 (count pill and summary row only) and V2 (one sample row before the summary
+  row); V1 built as the default behind one constant. Rules that stand: the window's facts on the first screen (420 and
+  403 px wide), each address written out once (D859), the count in screen-reader names, no reassuring words, the
+  re-check untouched. Address impact: none.
+- 2026-12-09, **built on `feat/evm-preview-p3`** (pending the Tech Lead's choice of variant and ok of the words):
+  `FOLD_VARIANT` in `render-preview.ts`, V1 shipped. Two or more allowances on unlisted tokens the user doesn't have
+  fold (no longer "past 1"); past 2 arrivals, the coin and listed tokens among the first 2 stay rows and the rest
+  fold. The summary row's right side says "No limit" "on all of them" (not a row's "all of it, now or later": with it
+  the name wrapped and the window's fee fell 5 px short of the margin at 403 px; each row in the folded details still
+  says it). Up to 4 discs show each; past that three and "+N". Measured (room under the fee, 420 / 403 px): V1 45 /
+  45 px with 18 allowances, 63 / 63 px with 15 arrivals; V2 1 / −22 px and 19 / 19 px: **V2 breaks the first-screen
+  rule** for the 18 allowances. Recommendation: V1 (the count reads at a glance in the pill and the row; a sample row
+  repeats what the row says and costs the room). Found: with a listed token's and a Permit2 permission in view besides
+  the sprayed ones (p3-7), the fee is off the first screen in either variant, because those rows and their addresses
+  always stay in view: a rule conflict for the Tech Lead, not caused by the fold. Address impact: none.
+- 2026-12-09, **the Tech Lead approved V1, its words and the trade-off**, at `9cad24bf`: asked (1) is V1 with this
+  wording ok, (2) is it ok for the network fee to fall below the first screen when several serious permissions are
+  shown in full (p3-7), (3) does it now read as "many"; answered, verbatim: "for the three questions: ok for all".
+  So: V1 stays the shipped variant; the first-screen rule for "Network fee" holds for the folded cases the spec
+  measures and yields when rows that must stay in view (a listed token's, a Permit2, a collection's or a held
+  token's permission, with their addresses) take the room. (Corrected later the same day: this line first said
+  "'Your account' and 'Network' are unchanged"; in fact they sat in the facts with the fee and were below the first
+  screen with it in p3-7, at 803–850 px of 680; fixed by the Tech Lead's decision below, option 2.) Not asked
+  separately and left as built: "You get" shows its count pill only when arrivals fold. Address impact: none.
+- 2026-12-09, **PR 270's review of the summary row** (at `9cad24bf`): pressing "See all" moved the page without
+  restarting the Approve guard (L1): it now restarts it (`PreviewSlotContext.onJump`), with a unit test and an e2e.
+  security.md's bounded-on-screen bullet now names the measured scenes and the accepted exception (L2). Measured for
+  the Tech Lead: in p3-7 (no limit on USDC, one Permit2 permission, 6 folded) not only the fee but all three facts
+  are below the first screen of 680 px: "Your account" at 803–822 px, "Network" 830–850, "Network fee" 858–877 at
+  420 px wide (821–895 at 403 px). Address impact: none.
+- 2026-12-09, **the Tech Lead chose option 2 for the account and the network** ("go with option 2"), asked to
+  choose between (1) accepting "Your account" and "Network" below the first screen in mixed scenes and (2) moving
+  them above the preview so they are always on the first screen and only the fee can fall below. Built on
+  `feat/evm-preview-p3`: one compact block (`dl.jp-kv.facts.account-facts`) first in every approval window's
+  `.request`, right under the app's header and before the title, every box, the card and the test run; the same words,
+  values and row names; rows 2 px apart, no rule above it (the header's box is its edge), its rule below with 8 px on
+  each side (an operation's rule spacing, not the window's 12). The fee stays in the facts after the request's lines; the full account stays in the details' "Your account" row with Copy (D859, D876).
+  One block for every kind (`renderApproval`: EVM transactions, messages, typed data, NEAR, Stellar); a request naming
+  no network shows the account alone. Measured (e2e, 420 × 680 and 403 px): the account at 101–121 px and the network
+  at 123–142 px in every preview scene, 140–201 px in the worst padded case (a long app name and origin, the red box,
+  19 permissions: the engine's cap is 20 tokens with the coin), and asserted fully in view in every window the
+  approval-glance, approval-summary, approval-window-ui and approval-plain-shots specs open; the fee's room in the
+  folded scenes 64 px (arrivals) and 46 px (18 allowances), 1 px more than before (63 and 45), and 45 and 27 px at
+  403 px with the fallback font (the brand's font files blocked: `font-display: optional` skips them when they are
+  late, as on a busy machine, and the red box then wraps one more line; with the first spacing, 12 px each side of
+  the rule, that case fell to 18.9 px in a busy e2e run); in p3-7 the fee at 857–876 px, accepted. Screen-reader
+  order follows: the account and network are read before the title. Pending the Tech Lead's look at the before/after screens before merge. Address impact: none.
+- 2026-12-09, **the Tech Lead approved the new layout** (the account and network block under the app's header), shown
+  the before/after screens of `9394fc29` (plain send, swap with preview, p3-6, p3-7, a message, a NEAR approval, the
+  worst padded case) and told that screen readers now read the account and network before the title; answered,
+  verbatim: "if the new layout you're referring is from the screenshots then yes ok to merge." No new words.
+  Address impact: none.
 
 ### D977. sandbox-dev's `rpcFallback` is dRPC (`near-testnet.drpc.org`), and the API's fallbacks are dRPC then `rpc.testnet.near.org`: every two-provider read waited 3.2 to 3.7 s on the old one; a member's sign-in paid it every time
 - Date 2026-12-08 · Status: **the Tech Lead chose this, 2026-12-08** ("yes if you recommend this", to "Swap
@@ -29960,6 +30216,47 @@ From `next` @ `56e9aed2`; not merged, not deployed.
 - Timing stages keep their meaning (`timings.ts`): the vault's `verify` is still the token check and google-match (the
   part of the early JWKS fetch not done by then falls in it); the API's phases are unchanged.
 - Address impact: **none.** No path, key, derivation input or contract changes.
+- **2026-12-09: the API side of the "tighten every second" design's cuts that need no decision** (the Tech Lead that
+  day: "my goal is to make the sign in as fast as possible regardless on new/existing devices/browsers, and if it's
+  possible to make it faster even just on either one of these, make it happen as well, tighten everything"; branch
+  `perf/signin-api-cuts`, from `next` @ `654edb1e`, not merged, not deployed; the design is a working document, not
+  in the repository, written against `401944c3`, so each cut was checked against the code as it is now). Same rule as
+  D979: independent work side by side or earlier; every check, limit, order of judgement and code unchanged; calls
+  the old code skipped are said. Four cuts, one commit each, and one not built:
+  - **Cut 16, the API half: the request log says which wait was slow.** `handlers.ts` `timed` records one wait's own
+    time as a part of a lap, without moving the laps (so `checks`, `relay`, `limits`, `share`, `path` and `rows` keep
+    their spans and the vault's `loginServer*` and `unlockServer*` groups add up as before). `/v1/login`:
+    `tokenCheck`, `standing`, `counter`, `scope`, `sessionKey`, `chainGate`, `link` inside `checks`; `quota` inside
+    `relay`; a new last lap `tail`, from the relay's answer to the response. Vault endpoints: `ipLimit`, `appLimit`,
+    `shareLimit` inside `limits`; `shareRow`, `settingsRow` inside `share`. The lookup: `switch`, `tokenCheck`,
+    `standing`, `pathBudget`, `rowsRead`, `record`. Durations under names only. The token check's part is
+    `tokenCheck`, not `token`: `log()` drops any field of that name (D473), found by the test. A `pk_test_` app's
+    `timings.phases` carries the same names (the same map of name to ms; the vault and the smoke page read the names
+    they know and at most 48 entries, checked by `test/timings.test.ts`).
+  - **Cut 13, the login's bookkeeping "while NEAR works": there was almost nothing to move.** Read from the code: with
+    an execution context (every deployed request has one) nothing after the relay's answer waits on I/O. The
+    first-login mark is a write, not a read, made only after a success and after the response (`waitUntil`, D462);
+    the email and link counts likewise (D233, D445: "counted after the response"); the directory sync and the passkey
+    mark too. The design's "keep the counts awaited before the response" describes code that does not exist: they
+    have run under `waitUntil` since they were built, which keeps the Worker alive until the write lands and logs a
+    failure. That is left as it is (awaiting them would slow every sign-in by a D1 round trip; whether a lost count
+    matters more than that is the Tech Lead's call, not made here). **Built:** the Support ID (HMACs in memory, no
+    read, no write) is started beside the relay, after the quota, and used only after a successful relay, where it
+    was computed before; without an execution context (tests) the three count writes are awaited side by side.
+    **Expected saving: under 1 ms** (CPU moved into the wait), certain. The new `tail` lap is the proof either way:
+    it should read 0 on the Workers clock. A call the old code skipped: the Support ID's HMACs for a relay that then
+    fails (no upstream call).
+  - **Cut 5** (the lookup): D982's dated line of this day. **Cut 12** (the unlock and the vault page): D78's.
+  - **Cut 14, the API's RPC provider order: not built, for want of evidence.** The design says to swap the order in
+    `envs/<env>.json` "only on evidence", and its only numbers (D977) were taken from a laptop in Malaysia, not from
+    where the Worker runs. The order is one line of the manifest (`rpc`, then `apiRpcFallbacks`, D435), so nothing
+    needs building; what is missing is the measurement. After the deploy, from the request log of real sign-ins:
+    `relayOutcome` (the provider's wait for execution) and the lookup's and the login's chain reads (`audience`,
+    `standing`, `chainGate`, `path`). A request line doesn't name the endpoint that answered (the first, unless a
+    `near_rpc_failover` line says otherwise), so comparing providers needs a day or two with each one first, which
+    is a manifest change and a deploy by a person; not done from here (nothing is run against a deployed service
+    from a build branch).
+  Address impact: **none.**
 
 ### D980. The vault's path reads start beside google-match (timing only; D263's and D962's checks unchanged)
 - Date 2026-12-08 · Status: **approved by the Tech Lead, 2026-12-08** (through the main session, with seven
@@ -30899,6 +31196,171 @@ From `next` @ `bd5c7796`; docs only, not merged.
   where a real derivation's seconds are needed); its three tests fail on the old code and pass on the new. **Still
   unmeasured:** the lookup's real round trip on sandbox-dev (the new mark shows it at the Tech Lead's next timed
   sign-in). Address impact: **none.**
+- **2026-12-09: contract layout v5 means the wallet-fingerprint layout, for good.** sandbox-dev runs it since that
+  day (`state_version` 5, code hash `7VG1jN2v…`; `operations.md` "What sandbox-dev runs"). The parked second-signer
+  work (the governed signer-policy change, on the local, unpushed branch `feat/second-signer-s1`, its decisions there
+  only) also called its layout v5 with events `1.4.0`. Before it merges it becomes **v6**: its field appended after
+  `wallet_fingerprints`, a `migrate` from this v5 that keeps the v4 → v5 step, events **`1.5.0`**, and its tests,
+  fixtures and docs renumbered with it (`contract-interface.md`, "Layout numbers: one number, one layout"). Nothing
+  of that branch is changed here. Address impact: **none** (the second-signer change touches no path or derivation;
+  it changes who can sign email login tokens, through the council).
+- **2026-12-09: the lookup's `budgets` phase, partly side by side** (branch `perf/wallet-lookup-budgets`, not merged,
+  not deployed). Measured on sandbox-dev (one real request at `f8589993`, entering at SIN): `POST /v1/wallets/lookup`
+  200 `lookup_known` in 1867 ms, phases `app` 86, `checks` 72, `budgets` 1244, `path` 364, `rows` 101 (for comparison,
+  a `/v1/wallets/fingerprints/confirm` in 1547 ms: `app` 96, `checks` 507, `session` 513, `d1` 431). **From the code:**
+  `budgets` was five waits, one after another: step 5b's chain reads (`scope_for_client`; for a shared client
+  `get_config` then `get_scope`; `get_config` and `get_issuer` for the chain gate; each cached 60 s per Worker
+  instance only), the identity budget's hit on its own `lookup-id:<identity key>` limiter object (one object per
+  identity, created in the env's `durableObjectLocation`), the app's budget on `app:<id>`, then the session-key count in
+  D1. **Inferred, not measured:** most of the 1244 ms is cold NEAR reads (`path`, a single `get_identity` read, took
+  364 ms) and the identity's object, used about once per sign-in and so likely asleep or new (the confirm's `checks`,
+  one hit on a brand-new per-session-key object, took about 500 ms). **The change:** the identity budget's hit runs
+  beside 5b's reads, then the app's budget beside the session-key count. The answers are judged in the documented
+  order and every budget is charged as before: an identity hit that counted is given back when 5b refuses (only then,
+  only in its own window; a failed give-back leaves the count), and the app's budget is never asked for a request 5b or
+  the identity budget refuses. Four new phases (`audience`, `identityBudget`, `appBudget`, `sessionCount`, each its own
+  round trip, overlapping) show after the next deploy which part is slow; `budgets` keeps its span, so it compares
+  with the 1244 ms. **Expected:** `budgets` shrinks by the smaller of (5b's reads, the identity hit) plus the smaller of
+  (the app hit, the D1 count): a few hundred ms when 5b's reads and the identity's object are both cold, little when
+  5b's reads come from the cache. **Not changed:** `get_identity` (the `path` phase) stays after every budget (the
+  budgets are what keeps a flood from reaching the NEAR RPC, which sign-ins share); the app's budget stays after the
+  identity budget (one object for the whole app, which `/v1/login`'s limits share too); the identity budget stays one
+  object per identity (moving the counters elsewhere would reset them once). Address impact: **none.**
+- **2026-12-09: PR 272's security review (Medium), fixed** (same branch). The token's audience is checked only by
+  step 5b (`verifyLoginToken` doesn't look at `aud`), and Google's `sub` is the same across OAuth clients: anyone
+  running a "Sign in with Google" site holds validly signed tokens of its users with its own `aud` and any nonce.
+  With the identity hit beside 5b, such a request touched the victim's `lookup-id:` object: a dropped connection
+  before the give-back left a count (about 30 such requests an hour per victim and scope would keep the victim's
+  lookups refused all hour and raise the env-wide alert), about 30 in flight refused the victim's real lookups
+  meanwhile, and a 5b refusal's timing showed whether the victim's object was warm (recently signed in at this
+  partner) and whether its budget was used up. **Fixed:** the identity hit goes beside 5b only when the audience is
+  known good without a chain read: a Google token for the app's own web client (`google_web_client_id`), or an
+  unexpired `scope_for_client` answer this instance cached naming the app's scope. Otherwise 5b runs first and a
+  refused request never touches the identity's object, as before the change. Such a token is the signer-in's own
+  (only that client's own sign-in mints one with a chosen nonce), so 5b's refusals that can still follow (paused, a
+  key not yet on chain, a failed read, an app row whose client the chain no longer lists) are nobody else's to cause;
+  the refusal is answered without waiting on the hit, and its give-back is registered with `waitUntil` before the
+  first wait. **Expected saving, revised:** the app hit and the D1 count always overlap (tens of ms); the identity
+  hit overlaps 5b's reads only for an app with its own web client or a warm instance, which is where the few hundred
+  ms can come from; an app signing in through a shared client on a cold instance gets only the tens of ms. The next
+  deploy's phases tell which.
+- **2026-12-09: the lookup warms its two request-independent views, as `/v1/login` does (D979)** (branch
+  `perf/wallet-lookup-warm-reads`, stacked on `perf/wallet-lookup-budgets`, not merged, not deployed). `get_config` and
+  `get_issuer("google")` start once the switch is read on, beside the token, nonce and signature checks, through the
+  same `warmLoginViews` (`jwtShape` moved to `apps/api/src/jwt-shape.ts`, shared). A request must first pass what
+  `/v1/login` asks before it warms (the gate with the app's key, the per-IP limit, the body's shape) and more (a fresh
+  `issuedAtMs`, the switch on), and a token that looks like a JWT naming a key; each read only with no unexpired answer
+  (60 s) and none in flight, so the reads are bounded per instance as for `/v1/login`. No limit moved; answers judged
+  in 5b as before; `audience` now counts what is left of them after `checks`. **Expected saving: small** (from 0 to a
+  few tens of ms on a cold instance): the reads overlap only what comes after the switch read, the token check (no
+  time on the Workers clock unless Google's keys are fetched), the nonce and the signature (CPU, no clock time);
+  starting them earlier would mean before the switch (a chain read with the env switched off, against decision 17)
+  or before the body (looser than `/v1/login`). **`path` can't start earlier:** `get_identity` takes the verified `sub`
+  and is cached nowhere, so started before the identity budget it would be one NEAR read for every signed request the
+  budget refuses (an account past its 30 an hour replaying its request for 5 minutes, each past the per-IP limit), and
+  before the app's budget one for every account's request in a flood that budget stops: exactly what the budgets keep
+  off the NEAR RPC that sign-ins share. Address impact: **none.**
+- **2026-12-09: the lookup's rows are read beside `get_identity`; the design's "path read beside the budgets" is not
+  built** (branch `perf/signin-api-cuts`, from `next` @ `654edb1e`, not merged, not deployed; cut 5 of the sign-in
+  speed design of that day, written against the code before PRs 272 and 274). **What the design asked:** the identity
+  budget, the app's budget, the session-key count and the path's `get_identity` all at once, judged in today's order.
+  **What was already built or refused:** PR 272 put the identity budget beside 5b's reads (only for a known-good
+  audience, after its review) and the app's budget beside the session-key count; it left the app's budget after the
+  identity budget, and `get_identity` after every budget (the two lines above). **Not built here, because it
+  conflicts with that ruling:** `get_identity` beside the budgets. It would save about one budget round's time on the
+  short addresses (the app's limiter object and the D1 count, which already overlap: tens of ms when warm, more when
+  the object is cold), and its cost is exactly the one the review named: every signed request a budget then refuses
+  (an account past its 30 an hour replaying for 5 minutes; every account's request in a flood the app's budget
+  stops) would make one uncached NEAR read on the RPC that sign-ins share, bounded only by the per-IP limit. **Not
+  built either:** the app's budget beside the identity budget (a request the identity budget refuses would count, or
+  hold for a moment, in the budget every user of the app shares; D78 rejected the same shape for the vault).
+  **Decided by the Tech Lead, 2026-12-09: `get_identity` beside the budgets is not built.** Asked "Are you fine with
+  'no' on both refused trade-offs?" (this one, and the share's rows beside the app's quota, D78's dated line of this
+  day), the Tech Lead answered: "also no on the two refused API trade-offs." Don't re-propose it. **Built, the part
+  that keeps the ruling:** once 5b and step 6's three budgets (the identity's, the app's, the session-key count) have
+  admitted the request, the D1 read of the wallet's rows starts beside `get_identity` instead
+  of after it, for the wallet the token's own identity roots (the user id from the verified token and the directory's
+  key, as `pathWallet` works it out from a path; never from a directory row). The rows are used only when the chain
+  then names that same wallet (the chain's path gives the same user id) and the read started no more than 1 s before
+  the chain answered (`EARLY_ROWS_MAX_AGE_MS`); otherwise (a member, whose rows are its root's; a failed read; a slow
+  or failed-over chain read) they are dropped and the path's wallet's rows are read as before, so a failed early read
+  gets one more try. The path answered, the record written and every "no" and its code are as before.
+  **Calls the old code skipped** (D979's convention): one D1 read of the token's own wallet's rows for a request that
+  is refused after the budgets (an unread path, a pending member, a member whose root's budget is used up), and for
+  every member's lookup (its own wallet's rows, read and dropped). An env without directory keys reads nothing. No
+  request that 5b, the identity budget, the app's budget or the session-key cap refuses reaches it. **Accepted by
+  the Tech Lead, 2026-12-09 (after PR 276's security review):** "after every budget" is not true of the fourth one.
+  A member's root's budget (step 7, `pathBudget`) needs the path, so it is judged after the early rows read has
+  started: a member whose root's budget is used up costs one D1 read it did not cost before, behind the token
+  identity's own 30 an hour, the app's budget and the session-key count; the gain is about 0.05 s per lookup. Asked
+  "Accept this one small case, or drop the cut?", the Tech Lead answered: "just accept the one small lookup case".
+  The cut stays as built. **Freshness:** an answer's rows may be up to 1 s older
+  than before (before: read after the chain answered). **Expected saving:** one D1 round trip on the short addresses,
+  about 50 ms (the two statements of `rows` took 101 ms in the one measured lookup); `rowsRead` and `standing` in the
+  request log show it. Also in this branch: the lookup's parts of a lap (`switch`, `tokenCheck`, `standing`,
+  `pathBudget`, `rowsRead`, `record`; D979's dated line of this day). Address impact: **none.**
+
+- **2026-12-09: the gate's app read is one D1 round trip** (branch `perf/app-read-batch`, not merged, not deployed).
+  `getAppByKey` (`apps/api/src/apps.ts`), the read behind the relay gate (`appGate`, uncached, every `/v1/app`,
+  `/v1/sessions`, `/v1/login`, `/v1/derive`, `/v1/link*` request) and behind the vault and preview gates' 30 s cache
+  (`getAppByKeyCached`), sent two statements one after the other: the app's row by its key, then, for a key that had
+  a row, its origins in force. They now go as **one batch**. **What is read is the same:** the first statement is
+  unchanged, text and values; the second finds the app by the key through the first one's key and app tables and all of
+  its conditions (a subquery in place of the row's id); origins are used only when the first answers a row, and then
+  they are that app's. The order of the checks, every limit, every response and every code are untouched (the gates were not
+  edited). The vault page keeps its own two reads (`appRowByKey`, `appWithOrigins`; D78's dated line of this day).
+  **Three things differ, none in an answer:** a key without a row now has the origins statement run in the same
+  round trip (before: not sent; it reads no rows for an unknown key); a batch is one transaction, so the row and the
+  origins are of one moment (before, the origins could be a moment newer than the row); and **a read for a key that
+  has a row reads 2 more D1 rows** (see the next paragraph).
+  **The origins statement finds the app through `app_keys` and `apps` only (asked for by the coordinating session,
+  2026-12-09, because D1 bills rows read and sandbox-dev is on the free tier, D417).** As first built it went
+  through all four of the row statement's tables and read 4 rows more than the by-id statement; seen only once the
+  fallback was gone (`home-devices.test.ts`'s counting database could not send a batch, so the fallback had quietly
+  answered it with the two statements: the reviewer's first reason, in practice). Now: the key's row and the app's,
+  with **every condition of the row statement, as the same text and the same bound key and `now`** (`k.key = ?1`,
+  `k.revoked_at IS NULL OR k.revoked_at > ?2`, `a.deleted_at IS NULL`; all three are on those two tables, and
+  `active_from <= ?2` stays on the origins). Measured rows read for a key with a row: the row statement 4 (as
+  before), the origins statement 2 plus what the by-id statement reads (one per origin row of the app, at times one
+  more where the index scan stops); so a gate read of an app with one origin is 7 rows where the two statements
+  were 5 and the four-table form 9. An unknown key reads 0, a revoked one at most its own key row per statement.
+  Both statements go by unique indexes (the plan: `app_keys` by `key`, `apps` by `id`, `app_origins` by `app_id`),
+  so the count does not grow with the number of apps. The minute read's pinned budget is 17/20 (was 15/18).
+  *What the two tables left out decide:* `scopes` and `plans` are inner joins with no condition of their own, so
+  they decide one thing only: no row at all when the app's scope or plan row is missing. Can that happen? Not
+  through SQL the schema accepts: `apps.plan` is a foreign key to `plans` (D1 enforces them; changing an app's plan
+  to a missing one, deleting or renaming a plan in use are refused), and for the scope, which has no foreign key,
+  triggers refuse an app inserted or moved to a scope with no row (`apps_scope_insert`, `apps_scope_update`), a
+  scope's id changed (`scopes_id_fixed`) and a scope with apps deleted (`scopes_no_delete_with_apps`, 0034). All
+  six are tried in `app-read-batch.test.ts`. Only a database edited around the schema could hold such an app.
+  *In that state:* the row statement answers no row and the origins statement answers the app's origins; the code
+  drops them (`row ? … : null`), so the answer is null, `401 unknown_app`, exactly as the two statements (where
+  the second was not sent). **So "no origins leave D1 for a key without a row" is now "no origins are used for a
+  key without a row":** they can leave D1 only in that one schema-refused state, and then go nowhere but the
+  Worker's memory for that request (not cached: the cache keeps apps, and there is none; not logged; not in any
+  response). The key states where the two forms could differ were checked one by one: unknown key (no key row:
+  both nothing), revoked or past its grace (same condition, same `now`: both nothing), in its grace (both the
+  app), deleted app (same condition: both nothing), suspended app or a key of the other environment (the row is
+  there in both; the gate refuses after the read), an origin not yet in force or never announced (the condition is
+  on `app_origins`, unchanged). No case changes an answer.
+  **A batch that fails is the gate's failure: `503 config_unavailable`, as any failed read, with no second try
+  (decided 2026-12-09 by the coordinating session on the recommendation of PR 285's reviewer; the Tech Lead will be
+  told).** As first built, a failed batch was followed by the two statements one after the other, so that every
+  failure stayed the old code's own. Dropped after the review: the bare catch hid programming errors (a broken
+  origins statement, or a database object without `batch`, would have made three round trips with correct answers
+  and nobody would have seen it), it doubled the attempts and the time to a `503` exactly when D1 is failing, and
+  the cached path has no single flight. **The one accepted difference in an answer:** a batch fails as a whole, so a
+  key without a row while the origins statement cannot run answered `401 unknown_app` (the second statement was not
+  sent) and now answers `503 config_unavailable`. That state needs a database behind the code's schema, which the
+  deploy already refuses (`--require-migrations`) and in which every key that has a row is `503` anyway. Every
+  other failure answers as before: the gates turn any thrown read into the same `503`.
+  **Expected saving:** one D1 round trip on every relay-gate request and on each vault-gate cache miss; not measured
+  on a deployed env. From the measurements of this day's cuts (two statements of the lookup's `rows` took 101 ms),
+  about 50 ms where D1 is that far away, less where it is near; the `app` phase of the request log shows it.
+  Tests: `apps/api/test/app-read-batch.test.ts` (the count: one batch of the two statements for a known key, an
+  unknown, revoked or deleted one and a suspended app; the answer equal to the two statements' at every `now`; the
+  gates' 200, 401, 403 and 503; each failure, the accepted difference pinned as `503`; the rows read; the schema's six refusals; origins
+  answered without a row discarded), `app-cache.test.ts`, `home-devices.test.ts` (the row budget). Address impact: **none.**
 
 ### D985. `pnpm verify` gives a failing test one retry and names it loudly; a failed `--full` can be resumed; Playwright's workers follow the machine's load; six load-sensitive tests fixed at their cause; two working rules for merges
 - Date 2026-12-08 · Status: **the Tech Lead said yes to both changes, 2026-12-08** (the one retry, and resuming a
@@ -31068,6 +31530,23 @@ From `next` @ `bd5c7796`; docs only, not merged.
   clock: it sees the reader waiting before the write, and the write waking it. Twenty runs found a third in the same
   file: the per-IP rate limit test, run once per route, drew a random IP each time and failed when the two matched
   (1 in 250); each run now has its own.
+- **2026-12-09, the unit tests' vitest workers follow the machine's load too** (branch `test/load-sensitive`, PR 280):
+  eight tests failed or passed only on a retry at load averages of 30 to 180 on 16 cores, among them tests of 2 ms
+  whose processes simply didn't run for 5 s. The unit stage runs 4 packages side by side, each with vitest's own
+  number of workers (the cores less one: 60 processes on 16 cores). Now, as for Playwright: up to half the cores busy
+  nothing changes; from there to every core busy each package's workers fall in step, to 2 (`unitWorkers`); the header
+  says what it chose, and `HANA_TEST_WORKERS=<n>` sets it outright. The number reaches vitest through
+  `scripts/vitest-retry.mjs` (its `maxWorkers`), on the unit steps only, and only under verify; it is no part of a
+  step's fingerprint, so a pass carries across loads. What runs is unchanged: the same packages, commands and tests,
+  fewer at a time. The packages side by side stay at 4. After PR 280's review (same day): never more than vitest's
+  own number either, so a 1- or 2-core machine keeps its 1 rather than the floor of 2.
+- **2026-12-09, a test that passed only on its retry is named with its failed try's error** (branch
+  `test/load-sensitive-3`): two such tests in PR 282's verify left nothing to go on but their names. vitest keeps a
+  retried test's errors, so the reporter now prints and keeps the first line (`(the failed try: …)`, `error` in the
+  file). The two: the console's label cancel counted one audit row, but the API's shared budget (30 statements a
+  second across orgs) had refused the cancel once, `postAs` tried again, and the refusal is audited too (reproduced by
+  spending the budget first); verify's stop test waited out a real 1.5 s grace beside two child processes, and now
+  fires the grace itself (`after`, a stand-in for the timer: what verify does is unchanged).
 - Address impact: **none.** Nothing here changes a path, a key or a contract's code.
 
 ### D986. Instant sign-in's spike rule (refines decision 19 of D982): a held report stops only that one record; the environment switches itself off only on a signal that grows with traffic
@@ -31444,3 +31923,1848 @@ From `next` @ `2833caf6`; docs only, not merged.
 - 2026-12-09, **the Tech Lead kept the two additions of `ce1823bf`** ("2. OK"): the names-only report of missing
   secrets (it warns, never blocks, and reads no value) and `deploy:env` refusing up front when it has no terminal and
   no `--yes`.
+- 2026-12-09, **the manifest names sandbox-dev's main Cloudflare account** (the Tech Lead: "yes"; branch
+  `feat/manifest-cloudflare-account`). The day's second deploy (`develop` @ `f858999307e5`) passed every deploy but
+  its final check failed on the admin Worker: the Tech Lead's wrangler login now sees two Cloudflare accounts, and
+  `wrangler deployments status` stopped with "Available accounts are…". It passed after `--from check` with the account
+  named by hand. Decided: `envs/sandbox-dev.json` records `cloudflare.accountId` (the main account's id, not a secret),
+  and every script that runs wrangler for the API's account gives it `CLOUDFLARE_ACCOUNT_ID` from the manifest:
+  `deploy:prepare`, `deploy:migrate`, `deploy:env` (each step on that account), `deploy-check` (the admin read, the
+  `--d1` lists, the API's secret names, `--usage-binding`), `env-secrets`, the admin CLI's `--remote` reads,
+  `check-instant-signin --d1` and the key commands (`identity-key`, `identity-kms`, `vault-kek`, `email-issuer`,
+  `usage-setup user-id-key`). The watchdog's commands keep the watchdog's own account (D86). A shell
+  `CLOUDFLARE_ACCOUNT_ID` naming another account is refused with a plain message that names only the manifest's
+  account, never silently overridden either way. A manifest without the id behaves as before. The generated configs
+  already wrote the id as `account_id` (D404); with it in the manifest they now do for sandbox-dev (re-run the gens).
+  - **The watchdog's shared account said out loud**: sandbox-dev's watchdog runs on the same account (D125), which D86's
+    rule (the two ids must differ) would now refuse. A new optional `watchdog.cloudflare.sameAccountAsApi: true` allows
+    equal ids. The schema refuses it off testnet and when the ids differ; `watchdog gen` refuses it outside
+    `local*`/`sandbox*` envs; a test keeps it to `sandbox-dev.json`. D86 is unchanged for every other env. Rejected: an
+    exception by env name in the schema (tests rename the manifest), dropping D86's check.
+  - **The parked Slack channel is not a blocker**: the watchdog's `SLACK_WEBHOOK_URL` is optional in `env-secrets` and
+    in `deploy:prepare`'s names-only list. When it is missing, `deploy:prepare` shows `not set: the Slack alert channel
+    is off (watchdog SLACK_WEBHOOK_URL; not needed to deploy)` instead of a `MISSING` warning; `env-secrets` uploads the
+    rest. The watchdog's other secrets stay required (it pages, emails and pings its heartbeat with them).
+  - **After PR 273's review** (at `592fc573`, "ready after changes"; each with tests): (1) the watchdog's commands
+    name `watchdog.cloudflare.accountId` too (its gen, D1 list, bookmark, apply, deploy, check and secret uploads):
+    `wrangler d1 migrations list --remote` asks the login which account before it reads the config's `account_id`, so
+    the config alone failed on a login that sees two accounts. Decided: each command checks the shell's
+    `CLOUDFLARE_ACCOUNT_ID` against its own account, so a run on both accounts (when they differ) needs it unset, and a
+    watchdog-only run (`deploy-check --only watchdog`, `env-secrets --worker watchdog`) accepts the watchdog's account
+    and refuses any other. (2) Before the first secret upload to a Worker on a named account, the secret commands list
+    its secret names there (names only) and refuse "no Worker <name> on account <id>: wrong … cloudflare.accountId?":
+    `wrangler secret put` without a terminal would make a draft Worker on a wrong account and report success.
+    `--new-worker` allows a Worker not deployed there yet (a new env, an account move), given on purpose. (3) The account and that check come before any key
+    file or manifest edit in `vault-kek`, `identity-key`, `email-issuer` and `usage-setup`. (4) `secrets <env> check`
+    shows a missing Slack webhook as optional, as `env-secrets` and `deploy:prepare` do. (5) `watchdog gen` needs
+    `cloudflare.accountId` outside `local*`/`sandbox*` envs, so D86 can always be checked; no committed manifest is
+    affected (sandbox-dev names it).
+  - **After PR 273's re-check** (2026-12-09, at `f9ea2cea`; each with tests): (1) the Worker check says "no Worker on
+    this account" only when wrangler says `Worker "<name>" not found` (its words in wrangler 4.151.1, matched in colour
+    or plain), and then says to check the id first (`wrangler whoami`) and to use `--new-worker` only for a Worker
+    really not deployed there yet. Any other failure says "couldn't check (login or network?)", refuses, and doesn't
+    mention `--new-worker`. Both show wrangler's last lines with colour codes, credential-looking lines (a header, a
+    token, a key) and long opaque strings taken out. (2) `vault-kek`, `identity-key`, `email-issuer put` and
+    `usage-setup user-id-key` first check the Worker's generated `wrangler.jsonc` pins the manifest's account (the
+    `env-secrets` rule, now shared), even with `--new-worker`: wrangler prefers the config's `account_id` to
+    `CLOUDFLARE_ACCOUNT_ID`, so a config generated before the id changed would check and upload on the old account.
+    (3) The hand commands the playbooks and `near-relay-keys` print that pipe a secret to an already-deployed Worker
+    start with `wrangler secret list --name <worker> >/dev/null &&`, run in the same app folder (so on the account its
+    config names); first uploads before a Worker's first deploy keep the plain form. (4) With no API account in the
+    manifest and the watchdog on its own, `deploy:env` and `deploy:prepare` refuse a shell `CLOUDFLARE_ACCOUNT_ID` and
+    say to name `cloudflare.accountId` in `envs/<env>.json`; the runbook no longer says to set the shell's value for a
+    login with several accounts.
+  - Address impact: **none.** Nothing here changes a path, a key, the derivation or a contract.
+
+### D990. Instant sign-in steps 1a and 1b together: the sign-in window closes at the chain step by default, and Journear's card in the partner's page shows the loading wallet, with every checked chain's shortened address
+- Date 2026-12-09 · Status: **decided by the Tech Lead, 2026-12-09**; built on branch
+  `feat/instant-signin-window-leaves` (not merged, not deployed); every added or changed phrase pending the Tech
+  Lead's ok · Relates to D982 (option B, its one rule, decisions 2, 15 and 17), D988 (the window's calls, which this
+  moves to the card when the window has left), D347 and D400 (the popup's close watch and its signals), D961 (the
+  member's notice) · Docs: `architecture.md` "Instant sign-in step 1", `security.md` "The sign-in window leaves at the
+  chain step; Journear's card", `instant-signin-spec.md` (the D990 section), `operations.md` "The sign-in window closes
+  early", `integration.md` section 4 "The window closes before `login()` resolves" and section 5 · Number note: D989
+  is `deploy:prepare`'s; D991 is taken on `feat/contract-upgrade-helper`, which left D990 for this branch.
+- **The calls, in the Tech Lead's words (2026-12-09):**
+  - "May the popup close before the wallet is ready? <-- yes, make it default behaviour, we're in the businesss of
+    making the best possible User Experience."
+  - "checked source sounds good assuming it's only quarter to half a second. let's go with this approach. also can we
+    do 1b together? no need to divide into 1a and 1b, do both 1a and 1b together?"
+  - "just confirming, the shortened address is for all supported chains, and not just one chain i.e. NEAR?" (yes:
+    every chain that passed, Stellar, EVM and NEAR).
+  - On whether a checked source still needs shortening and no copy (after the reasons: two public providers plus
+    Journear's record are still trusted; only the key proves the address; early copy saves 5 to 7 seconds against
+    funds sent to a wrong address): "ok let's do that for now." So this build keeps the card's addresses shortened and
+    not copyable. Early copy will be looked at again for the browser's own saved copy (step 2), with its own security
+    review.
+- **What was built.** At the sign-in's chain step, with no link attached, no `at_login` email-sharing sheet and a
+  follow-up channel, the vault sends the window a `leave` notice with the wallet's banners (no actions). The window
+  closes itself unless a banner is worth showing (then it stays and the last word comes as before); a window that
+  can't close itself says "Signed in" / "You can close this window. Your wallet is loading in the app.". From the
+  notice on, a closed window is never a cancel; before it, closing cancels as before. The vault frame's button,
+  Journear's card (320×72), shows "Loading your wallet…" ("Creating your wallet…" for a first sign-in, in the frame
+  only), "Still loading your wallet. This is taking longer than usual." after 20 s, "Your wallet is ready" for 3 s,
+  or on a failure "Sign-in didn’t finish. Tap to try again." or "Sign-in stopped" with "Sign in again" (the full words,
+  "Sign-in stopped. We stopped it to keep your wallet safe. No money was moved.", are `login()`'s error message: a
+  released SDK can't grow the frame). Only the card's own click opens a new window. `login()` still resolves only
+  when the wallet is ready. Step 1b: once the existing early check passes (both providers, a confirmed record, never
+  the database alone), the card adds each passing chain's shortened address with "Still loading", in the window's
+  order with plain names (Stellar, Ethereum-style, NEAR; all three fit at 12-13 px), drawn as elements inside the
+  frame, never in the label the page is told; new users and unconfirmed records get words only; a line only the card
+  showed that the key disagrees with is decision 15's case (replaced, the sign-in carries on, staff alerted, the
+  record withdrawn). The added time, `hana-early:looked-up` to the new mark `hana-early:card-lines`: 23 to 27 ms on the
+  local stack (sandbox-dev to be read by hand with the marks, `operations.md`).
+- **Unchanged:** the one rule, the two-provider check, the mismatch handling, step 0's confirm, the stages (still
+  only from the early check), the page's three layers. No contract, API or SDK change; no SDK release.
+- **No staff switch for the early close.** The Tech Lead asked for one per environment only if it needs no migration.
+  It does: `env_settings` (migration 0040) allows only named settings through a CHECK constraint. What it would take:
+  a migration rebuilding `env_settings` and `env_setting_changes` with the new name, GET /v1/app sending the field,
+  an `admin <env>` command with its audit line, and the vault reading the field before it writes `leave`. Built
+  without it; until then undoing the early close is a deploy.
+- **Departures from the design (option 2), and why:** (1) the `leave` notice goes through the relay only, not also
+  posted straight to the window: one path keeps it in order with the other notices, and the window already
+  long-polls its next slot; (2) the stages still come only from the early check, not from the sign-in's own path
+  reading (the card's "Creating" uses that reading, in the frame only): nothing new is sent to the page; (3) the label
+  the page receives is "Loading your wallet…" for new users too, so the page learns nothing it didn't before from the
+  label; (4) no environment switch (above).
+- **Residual risks** (`security.md`): a partner's page can cover the card; leaving the page in the loading seconds
+  loses the sign-in; closing the window after the notice no longer cancels.
+- 2026-12-09, **after PR 271's review** (no security blocker; ready after changes), **decided while building**, for
+  the Tech Lead's review in the PR:
+  - The `leave` slot is settled once. `leave` is written only when the wallet's banners read answered within 1.5 s
+    and the sign-in is still going without its key. A failed or slower read, a failure, a cancel, a newer sign-in or
+    the key arriving first fills the slot with `early_discard`, and the window stays as before D990 (a failure fills
+    it before the stop, so the window shows the stop at once). The window is let go when `leave` is written, not when
+    the slot is reserved; a close the watch saw before that (after the token) counts as the window having left then.
+  - A failure once `leave` was written shows the failure card even before the window says it left.
+  - "Your wallet is ready" is the card's status with its own 3 s timer (below intents), so an approval's "Review in …"
+    asked right after `login()` resolves shows and takes taps at once.
+  - The failure card goes after 30 s, at a sign-out and when a session starts; the page is told "Try signing in
+    again" (the frame keeps "Sign-in didn’t finish. Tap to try again.").
+  - With address lines, the slow card keeps them under "This is taking longer than usual."; three lines fit 72 px.
+  - A polite live status in the vault document says the card's heading (never a line).
+  - The window that can't close itself says "Almost done" instead of "Signed in".
+  - The off switch is not tied to the instant sign-in switch (that would make the early close not the default); the
+    real options are in `operations.md`. "An off switch needs a migration" was true only of a new `env_settings`
+    name. For this release the sign-in pages are deployed before the vault.
+  - Accepted disclosure: the card's first show after `chain` (or its absence) tells the page one bit before
+    completion: whether the window stayed (pending or recent links, an undismissed member in this browser).
+- 2026-12-09, **the Tech Lead approved the wording and screens as built at `125f78ab`** ("yes early closing popup
+  wording is OK"): "Almost done" in the window that can't close itself; "Try signing in again" as the label the page is
+  told for the failure card; "This is taking longer than usual." over the address lines; the chain names (Stellar,
+  Ethereum-style, NEAR); and the rest of the card's words as listed in `operations.md`.
+- 2026-12-09, **after the review's re-checks** (all findings closed), decided while building: a window the watch has
+  already seen closed has left even when the banners read failed or was too slow (the slot still gets `early_discard`;
+  the card shows); the live status says a card's first heading 200 ms after the frame shows from hidden (the SDK shows
+  the iframe on the same event, and screen readers skip a region filled while hidden).
+- 2026-12-09, **the Tech Lead chose the off switch** ("off-switch: option A"): the early close gets its own switch
+  per environment, ON by default in every env, that staff turn off without a deploy. Built on
+  `feat/instant-signin-leave-switch` (after PR 271): migration 0043 rebuilds `env_settings` and `env_setting_changes`
+  to allow `early_close` (no row is on; only 0 is off); GET /v1/app sends `earlyClose: false` on the vault's read only
+  when it is off; the vault reads it before it reserves the `leave` slot (and then makes no banners read for it), and a
+  missing field (an older API) is on; `admin <env> early-close:on|off --reason "<why>" [--yes]` with one audit line
+  each; `instant-signin:status` and `check-instant-signin` show it. Not tied to the instant sign-in switch. Deploy
+  order: migration 0043 first (the API's deploy requires it; `deploy:prepare` lists it).
+- 2026-12-09, PR 275's security review (one Low): the switch didn't reach a partner tab already open (the vault keeps
+  its page-load GET /v1/app answer, and a signed-out tab never re-reads it), while the admin output said it did. Fixed
+  in code: a sign-in whose vault's newest answer is 10 s old or more (POLICY_FRESH_MS) re-reads GET /v1/app in the
+  background as it starts (one request, never awaited, a failure ignored: at most 6 a minute per page against the
+  per-IP limit for Journear's own reads), and the chain step takes the newest answer the vault has (the earlier one
+  if the re-read failed or is late). Chosen: everything else the sign-in reads (its configuration, policy, origins,
+  Google client) stays on its step-2 answer; only the early close takes the newest: it is read at the chain step, and
+  switching the vault's configuration mid-sign-in would need its own review. The re-read updates the vault's own state as its background
+  read already does while signed in. The admin output and operations.md now say exactly which sign-ins follow a
+  change (a sign-in already past its chain step is unaffected). Also on the branch: two flaky "not one extra request"
+  tests pinned (an empty relay read under load; the leave slot settling as `early_discard`).
+- 2026-12-09, PR 275's re-check (one Low): the re-read went through `refreshPolicy()`, which drops the saved answer
+  before reading, so a failed re-read (a 429 on a shared IP, the 15 s timeout, a dropped connection) left a signed-out
+  page with none: its next sign-in read GET /v1/app at step 2, where a second 429 is final. Fixed: a failed or
+  timed-out re-read puts the saved answer back if nothing newer replaced it; only a re-read that succeeds replaces it.
+  Every other `refreshPolicy()` caller behaves as before. Also pinned: two early-login tests whose `/v1/login` hold
+  let the key through after `checked` but before `released` (the release still reads the page's marks), when only a
+  released result's outcome is told; they now wait for `released`.
+- 2026-12-09, PR 275's second re-check (one Low): through `refreshPolicy()`, the re-read was the saved answer while it
+  ran, so a sign-in started meanwhile (a cancel and a click again) joined it at step 2: up to 15 s on a hang, or a
+  failure on a 429. Fixed: the re-read is a read of its own (`readApp`, the same apply path as `appConfig`); the saved
+  answer stays in place while it runs and is replaced only by a re-read that succeeded with nothing newer begun or
+  settled, so nothing needs putting back (the restore is gone). At most one re-read runs; the 10 s rule, the chain
+  step's newest answer and every other `refreshPolicy()` caller are unchanged.
+- Address impact: **none.** Nothing here changes a path, a key, the derivation or a contract's code.
+
+### D991. `pnpm contract:prepare <env>` and four guided steps (`contract:propose`, `contract:approve`, `contract:execute`, `contract:verify`): a council upgrade of `hana-signer` on a sandbox env as commands people run; each step that signs sends one transaction after the env name is typed, and one run casts at most one approval
+- Date 2026-12-09 · Status: **asked for by the Tech Lead on 2026-12-09** (fewer hand-run deploy commands; the contract
+  upgrade was the part D989 left open in `roadmap.md`'s "A shorter deploy"); the details below **decided while
+  building**, for the Tech Lead's review in the PR (the command summary is shown before merge) · Built:
+  `scripts/contract-upgrade.ts`, `scripts/lib/contract-upgrade.ts`; root `contract:prepare`, `contract:propose`,
+  `contract:approve`, `contract:execute`, `contract:verify`; `NearRpc.codeSize` and `blockTimeMs`
+  (`scripts/lib/near.ts`); `executeUpgradeAction` shared by `deploy-contract` and `contract:execute`
+  (`scripts/lib/deploy-run.ts`); `deploy:env`'s contract warning names `contract:prepare`; tests
+  `scripts/test/contract-upgrade.test.ts` (against `scripts/test/sim-chain.ts`, which gained the code size, the block
+  time and the layout version after an upgrade) · Docs: `operations.md` ("Upgrading the contract", the governance table,
+  "Upgrading the governance contract" as the fallback, the v5 runbook's steps 3 to 5, "Simpler deploy", "One-command
+  deploy"), `security.md` ("Owner (D81)"), `roadmap.md`, `README.md`, `CLAUDE.md` (Commands) · Relates to D80 and D81
+  (the delays and the council), D86 and D457 (published builds outside dev envs), D415 (keys never chosen by a tool),
+  D966 (cargo-near builds only), D989 (`deploy:prepare`'s style and checks), D987 (v5) · Number note: D989 was the
+  highest on every `refs/remotes/origin` ref on 2026-12-09 (`next` @ `c3d8ebae` has D988); D990 is left for the
+  instant sign-in branch `feat/instant-signin-window-leaves`, which takes a number the same day.
+- Context: on 2026-12-09 the Tech Lead upgraded sandbox-dev's contract to v5 by hand: the wasm build (`cargo near build
+  non-reproducible-wasm --no-abi`; without `--no-abi` the hash differs), the council's proposal, approvals by two
+  members, the 60-second governance delay (two tries before it was over did nothing), `execute_upgrade`, reading the
+  code hash and `state_version`, then replacing the session-pool relay keys so they could call the new method. Many
+  hand-run commands, easy to mistime. D989 made the database part two commands; this does the same for the contract.
+- **What `contract:prepare` does**: `deploy:env`'s own checks (testnet, a clean tree, a deployable commit, a recorded
+  `verify --full` pass), the build exactly as `deploy-contract` runs it, its size and code hash, `STATE_VERSION` of this
+  checkout, then public RPC views only: the live code hash and size, `state_version`, the pending upgrade, the waiting
+  time (`governance_delay_ms`), the council DAO (pinned code, the manifest's 2-of-3 policy, open proposals), the free
+  balance against what the new code locks, the migration flag (`unrecorded_wallets`), paused, and the relay keys whose
+  methods match no pool of this build. One summary, a record (`.secrets/<env>/contract-upgrade.json`, 0600, no secret)
+  and the next command for where the upgrade stands. It sends nothing.
+- **The steps that sign**: `contract:propose --member <m>` (the DAO's proposal of `propose_upgrade(<hash>)`, exactly as
+  `deploy-contract` and `admin owner:call` make it), `contract:approve --proposal <id> --member <m>` (one
+  `act_proposal(VoteApprove)`), `contract:execute` (`execute_upgrade` with the wasm, signed by the relayer's keychain
+  key, as `deploy-contract` does). Each shows what it sends and the key file it signs with by its path only, asks for
+  the env name, reads the chain again after the answer, sends one transaction and reads the result back. Each refuses,
+  sending nothing, unless the chain is what it expects: the record's commit checked out clean, the wasm on disk the
+  recorded build, the RPC on testnet, the signer owned by the council DAO with the pinned code and the manifest's 2-of-3
+  policy; for propose, nothing pending and no open upgrade proposal; for approve, the named proposal exactly this build's
+  `propose_upgrade` (gas, deposit and description as `contract:propose` makes them), open, and not yet voted on by that
+  member; for execute, this build pending, the wait over by the chain's clock (else it prints the time to run it), the
+  free balance enough, the wasm small enough for one transaction. `contract:verify` reads only: the code hash, the
+  layout version, nothing pending, the migration flag as before, the balance; exit 0 only when all pass.
+- **Four eyes (D81)**: a run casts at most one vote, as the member it is told; `--member` is required (no default), there
+  is no `--approve-with`, and a flag given twice is refused. On sandbox-dev every council key is on one machine
+  (`.secrets/sandbox-dev/council/`), so the tool can't tell two people apart there: that two different people approve
+  is a rule the people keep. **The hash match is not an independent check of the code** (corrected after PR 269's
+  security review): the approval compares the proposal's hash with this checkout's record, which on sandbox-dev is the
+  proposer's own record and wasm; on another machine the non-reproducible build gives another hash, the approval is
+  refused, and that approver could vote with `admin owner:vote`, which checks no code. Residual risks, kept: (a) one RPC
+  (the env's `rpc`) is trusted for the proposal's content, and the vote isn't tied on chain to it: the pinned Sputnik's
+  `act_proposal(id, action, memo)` (3.31, `7764926c`, `sputnikdao2/src/proposals.rs`) takes no proposal kind, checked on
+  2026-12-09 (a proposal can't change after it is added and ids aren't reused, so the risk is a lying RPC); (b) the
+  terminal check is `process.stdin.isTTY`: it stops accidents (a script, an assistant's shell), not someone running it
+  under a pseudo-terminal wrapper.
+- **After PR 269's security review** (2026-12-09): `contract:approve` refuses while another upgrade proposal is open, as
+  `contract:propose` does (`execute` doesn't: it acts only on the pending upgrade, which must be this build, and another
+  proposal passing first would make it refuse); the shared build (`cargoBuildWasm`, used by `deploy-contract` too)
+  deletes the wasm an earlier build left before building and refuses `CARGO_TARGET_DIR`/`CARGO_BUILD_TARGET_DIR`, so an
+  old file can't be recorded as this commit's build; a send that fails after the answer says a transaction may have
+  been sent and points at `contract:prepare`, and execute's "no answer" case says it may still land.
+- **Open, for the Tech Lead to decide** (no code): (1) refuse `deploy-contract --upgrade --approve-with` (two members'
+  votes in one run) once these commands have done one clean real run: the reviewer and the builder both recommend it;
+  (2) never relax the approval's hash match to let an approver on another machine through: real cross-machine four
+  eyes needs `cargo near build reproducible-wasm`, and both recommend that instead.
+- **Decided while building**: (1) **Sandbox envs owned by their council only**: elsewhere new code is a published
+  reproducible build (D86, D457), which `deploy-contract --upgrade --wasm` takes; any non-testnet manifest is refused
+  first. (2) **No `--yes`** on the steps that sign, unlike `deploy:migrate`: a signature on the contract's governance is
+  always a person at a terminal; without one a step refuses before reading anything; `--dry-run` shows the plan. (3)
+  **`--member` and `--proposal` are required**: the tool never picks a key or a proposal (D415). (4) **Refuse rather than
+  replace** another pending upgrade or another open upgrade proposal (`deploy-contract` replaces a different pending
+  hash with a warning): an approval would otherwise cancel someone's upgrade without anyone deciding to, and two open
+  upgrade proposals race. (5) **No age limit on the record**, unlike D989's 30 minutes: it holds no chain state a step
+  relies on (each step reads the chain again), only the commit, the build and the values `contract:verify` compares
+  with; approvals by different people can take hours. A record dated in the future is refused. (6) **The wait is judged
+  by the latest final block's time plus 5 s** (`EXECUTE_MARGIN_MS`), not the local clock: the contract measures it by
+  block time. (7) **The balance**: free = `amount` − `storage_usage` × 10¹⁹ against (new code bytes − live code bytes +
+  2,000) × 10¹⁹; the live size from `view_code` (the whole new code when it can't be read). `deploy-contract`'s own check
+  compares the total balance only (operations.md's v5 step 1). (8) **The migration flag** is
+  `get_config().unrecorded_wallets`, the contract's only one: it must read as before. (9) **The relay keys** are listed
+  from the chain alone (no key file is read) and replaced afterwards by `deploy-contract <env>`, which already swaps each
+  key in one transaction per pool from the pool files: no new code path loads a key. (10) **Signing steps don't repeat
+  the `verify --full` and deployable-commit checks** (prepare made them); they hold the checkout to the record's commit,
+  clean, so a later `git fetch` moving `origin/develop` doesn't stop an approval.
+- Rejected: one command for the whole upgrade (each signature is a different person's, D81); waiting inside `execute`
+  until the delay passes and then sending (the person runs it at the printed time; nothing is sent unattended); the
+  relay key swap inside `execute` (a new path that loads pool keys; `deploy-contract` does it); changing
+  `deploy-contract --upgrade --approve-with` (kept as the fallback; an open question in the PR).
+- Address impact: **none.** Nothing here changes a path, a key, the derivation or the contract's code; it sends the
+  same transactions the hand path sends.
+
+### D992. Instant sign-in step 2: this browser's saved copy. After a full sign-in finishes, the vault keeps the short forms of the wallet's addresses in its own storage, and the next full sign-in of the same identity from this browser shows them with Journear's card, "Still loading", until the key replaces them
+- Date 2026-12-09 · Status: **direction decided by the Tech Lead, 2026-12-09** ("make it happen as well, tighten
+  everything"); the detailed choices below were built as the design recommended and then **confirmed by the Tech
+  Lead, 2026-12-09** (see "Confirmed" below); built on branch `feat/instant-signin-saved-copy` (from
+  `next` @ `401944c3`; not merged, not deployed) · Relates to D982 (the one rule, decisions 2, 11, 15 and 17), D990
+  (step 1: the card, and its line "Early copy will be looked at again for the browser's own saved copy (step 2)"),
+  D263 (the root pins the entries sit beside), D695 (what counts as signed out), D949 (the logout epoch) · Docs:
+  `architecture.md` "Instant sign-in step 2", `security.md` "This browser's saved copy", `instant-signin-spec.md` (the
+  D992 section), `operations.md` "Instant sign-in step 2", `integration.md` section 4 · No new words on screen: the
+  card's existing "Loading your wallet…", "Still loading" and "Your wallet is ready" are all it uses.
+- **Why.** The on-chain source (D982) may show a returning wallet's addresses only once another sign-in's key has
+  confirmed its records, and only after Journear's lookup and both NEAR providers answered. This browser already knew
+  the addresses the last time the same person signed in here. Keeping a copy lets the card show them at the sign-in's
+  `chain` step, with no network round trip, for the 5 to 7 seconds the key takes.
+- **What is kept** (`packages/web/src/vault/saved-lines.ts`, `record.ts` `SavedLinesRecord`): one entry per signed-in
+  identity, in the vault's existing IndexedDB store `hana-vault` / `records`, beside the root pins, under
+  `own|<signer>|<app id>|<scope id>|<identity key>`. In the clear: the format version, the kind, the date written, a
+  salt and a nonce. Sealed (AES-256-GCM): for each chain the **short form** the card draws (core's
+  `shortWalletAddress`) and a salted SHA-256 of the full address; and a salted SHA-256 of the wallet path. **No full
+  address, no path, no `sub`, no token, no key material** is stored, and nothing is derived from the wallet key. The
+  seal's key is HKDF-SHA-256 of the identity's `sub` (the entry's own salt); its additional data binds the signer, the
+  app, the scope, the identity key, the partner page's origin, the derivation version, the pinned network key's hash
+  and the date.
+- **Confirmed (the Tech Lead, 2026-12-09).** Asked "Let the saved copy merge as built: short, not copyable" and
+  "Build 'full and copyable when both agree' as the next small step, with its own review. Shall I add step 2 to the
+  queue?", the Tech Lead answered "yes". So the choices stand: short forms plus a salted hash only; forgotten on
+  sign-out; 90 days; 5 identities per app per browser; not copyable from the saved copy alone; a quiet replace when
+  the key disagrees (**to be looked at again before mainnet**). The question that led there, verbatim: "for the
+  saved copy, thoughts on showing full address? what's the risk here?". The answer given: someone who used the same
+  browser profile earlier can plant an entry (developer tools plus the victim's Google `sub`, which is not secret),
+  so a full, copyable address from the copy alone risks an irreversible loss (funds sent to an address that is not
+  the user's) for a gain of 7 to 10 seconds. **Next, queued, its own branch and review:** the card shows full,
+  copyable addresses before the key only where two independent sources agree exactly: this browser's saved copy and
+  the on-chain check (branch `feat/instant-signin-full-when-agree`; not part of this decision's build).
+- **The choices, each built as recommended (confirmed as above):**
+
+  | # | Question | Built | Where to change it |
+  |---|---|---|---|
+  | 1 | What is kept | The short forms plus a salted hash of each full address; never a full address | `sealSavedCopy` (the format; `SAVED_COPY_VERSION` drops older entries when it changes) |
+  | 2 | Where, and for whom | The vault's own store, per partner site (the browser's partition) and per app, only for apps that keep the wallet on the device (`persistence: 'session'`) | `vault.ts` `savedCopies` (`enabled`) |
+  | 3 | What opens it | Found by the signing identity's key; sealed under a key made from the verified Google or email `sub`; read only after the vault's own token check (`login.ts` `startEarly`, after `verify.first`) | `saved-lines.ts` `sealKey`, `login.ts` |
+  | 4 | When it is forgotten | At a sign-out: here; in another tab of the app (also when this tab missed the broadcast and finds its record gone, `checkRecordKept`); when a signed request is refused `share_revoked`, or a running session's status read says `revoked` (Passport Home's "Sign out this device"); and, for a session that had already **run out** in this browser, when the vault's one background question before it discards the record is answered `share_revoked` (`forgetIfSignedOut`), which the API can do only while it still has the share's row: 24 hours from the sign-in. **Kept** when the session merely ran out, and when the API no longer knows the share (see "Review, 2026-12-09" below) | `SAVED_COPY_FORGET_ON_SIGN_OUT`, `vault.ts` `forgetIfSignedOut`, `SIGNED_OUT_ASK_COUNTER` |
+  | 5 | How long, how many | 90 days since the last full sign-in that wrote it: not shown after that, and deleted the next time the vault runs on that site in that browser (a sweep at every page load, switch on or off, as well as at each write); at most 5 identities per app per browser per site (the oldest goes) | `SAVED_COPY_MAX_AGE_MS`, `SAVED_COPY_MAX_IDENTITIES`, `SavedCopies.sweep` |
+  | 6 | Copy and the page | Shown shortened, "Still loading", not selectable or copyable; never sent to the partner's page, never fed to `unconfirmedAddresses`, no `loginProgress` stage of its own | structural (`EarlySignin`: the copy has no address to give; `EarlyDisplay`: no page send from it) |
+  | 7 | The key disagrees with the copy | The entry is deleted and rewritten from the key; the sign-in carries on; no staff alert, no withdrawal, no mismatch mark, this page's early checks go on | `early-signin.ts` `settleSaved` |
+  | — | Switch | The existing env switch for instant sign-in (GET /v1/app `instantSignin`): off, nothing is read or written. No new switch | `login.ts` `saveCopy`, `startEarly` |
+  | — | Chains | All the wallet has: Stellar, Ethereum-style, NEAR | `SAVED_COPY_CHAINS` |
+
+  Choices 2, 3 and 6 are how the code is shaped rather than a constant: changing one is a small code change, not a
+  one-line edit.
+- **The rules it is shown under** (the one rule of D982, unchanged, plus what a second source needs):
+  - Read at the token (after the vault's own check of it). Nothing waits for the read before the `chain` step;
+    from that step it may take 1 s more (`EARLY_SAVED_READ_MS`) before it counts as "no copy", because the on-chain
+    check's result waits for it. Shown from the
+    sign-in's `chain` step only, with no link attached, for the token's own identity, on exactly the path the entry
+    was written for, and never for a wallet the sign-in itself read as never opened (that entry is deleted: the vault
+    writes one only after a sign-in that opened the wallet).
+  - When the on-chain check answers before the key it must agree: the same path, a wallet that exists, and for each
+    chain both providers verified exactly the copy's address. Otherwise the copy's lines come down, the entry is
+    deleted, and the chains that differ are neither shown nor sent to the page from the check either. The key then
+    says which was wrong; a wrong on-chain record is handled as before (D982 decision 15).
+  - At the key, on the same path, every line is compared exactly (the salted hash and the short form both). Equal or
+    not, the card's lines become the key's own. A moved path hides them uncompared. A refused sign-in takes them down.
+  - Written only after `loginProgress: done` (so after the pairing check and everything that can fail a sign-in), from
+    the session's own addresses, in the background; not at all once the session ended or a sign-out began meanwhile.
+- **What a wrong entry costs.** The entry cannot be authenticated before the key exists: anything that can write the
+  vault origin's storage in this browser profile, and knows the victim's account id, can plant one. It then shows a
+  wrong short address, marked "Still loading" and not copyable, in Journear's card for the seconds until the key, or
+  until the on-chain check contradicts it. It never reaches the partner's page, and the key replaces it. No funds move
+  because of it. The remaining harm is the one already named for any short form: it could seem to confirm an address
+  the user was sent by a scammer.
+- **Residual, kept.** (1) A storage delete that fails at a sign-out leaves the sealed entry until its 90 days or the
+  next sign-out; it is tried twice, and it shows nothing unless the same identity signs in again here. (2) The seal's
+  key is not a secret (a Google `sub` is not): it keeps the entry out of plain sight and makes "only after that
+  identity's token was checked" structural; it is not protection against someone who knows the `sub` and reads the
+  profile. That person learns the short forms and salted hashes, and **for a wallet that has appeared on a chain
+  recovers its full address with certainty**: the short forms carry 32 bits (EVM, NEAR) or about 40 (Stellar), and
+  the salted hash confirms a candidate, so scanning the chain's public addresses finds it. The link from the Google
+  or email account to the wallet is therefore recoverable from that browser for up to 90 days after the last
+  sign-in. This is the accepted privacy cost of the saved copy (`security.md` "Privacy"); a wallet never seen on a
+  chain cannot be found this way. They can also seal an entry with any date (the date binding only stops someone
+  without the `sub`). (3) The stay-unlocked
+  record beside it already holds the full addresses in the clear while the user is signed in; this entry outlives the
+  session and so holds less. (4) A stale tab told `share_revoked` after a newer sign-in in another tab also forgets:
+  the cost is one sign-in without saved lines.
+- **Review, 2026-12-09 (PR 277's security review; changes made on the same branch).**
+  (a) *A sign-out from Passport Home that a browser never heard.* A session that ran out before the browser next
+  talked to the API was discarded locally with no API call, so the revoke was never heard and the copy stayed. Now
+  the vault asks once before discarding such a record, in the background: a signed POST /v1/vault/revoke with a
+  counter no share can be at (`SIGNED_OUT_ASK_COUNTER`, the largest safe integer), which changes nothing in any
+  state and whose refusal names the share's state; no API change (an API test pins the answers:
+  `apps/api/test/vault.test.ts`). It forgets only on `410 share_revoked`, which the API gives only for a row with a
+  revoke time; `share_expired`, `bad_counter`, `unknown_share`, anything else or no answer keep. The unsigned status
+  read was not usable: it says `revoked` for an unknown share too, which would turn nearly every plain expiry into a
+  forget. **Limit, stated plainly:** the API deletes a share's row 24 hours after the share was made and a session
+  lasts at most 23 h 50 min, so this closes the case only for a browser that comes back within about a day of the
+  sign-in; later, the answer is `unknown_share` and the copy stays until its 90 days. **Asked (the Tech Lead,
+  2026-12-09):** A, accept that; B, keep a small record of explicitly revoked share ids for 90 days so the signed
+  question still answers `share_revoked` after the row is pruned (one migration, nothing new about the person),
+  built as its own small change right after this one (recommended); C, forget on unknown too (rejected: it forgets
+  on nearly every plain expiry). **Answered, verbatim: "B".** It is not in this change; its own decision records it
+  when built. The running-session status read (`endHolder`) keeps forgetting on any `revoked`, unknown included: it
+  ends that session as signed out anyway, and a running session's row has not been pruned.
+  (b) *90 days is now a deletion limit:* a background sweep whenever the vault opens its store, switch on or off.
+  (c) The clear part of an entry must have exactly its six fields. (d) A tab that finds its record gone before the
+  session's end (a missed sign-out) forgets too. After the re-check: "before" means more than a minute before
+  (`RECORD_GONE_EXPIRY_MARGIN_MS`: a tab slightly behind the one whose expiry timer deleted the record must not
+  forget on a plain expiry), and the rule is known to be broader than a sign-out (another tab's refused unlock also
+  drops the record: idle expiry, unknown share, wrong counter); the cost there is one sign-in without saved lines. (e) Docs corrected: the date binding only stops someone without
+  the `sub`; the privacy cost above; what "revoked" means on each path; Safari and other browsers' storage survival
+  is not measured (worst case: no copy); the measuring recipe keeps `early|` marks. (f) The reviewer's advice, kept:
+  forget at a sign-out stays for now; after the deploy, count how many full sign-ins follow a sign-out
+  (`operations.md` "Measuring the gain") and revisit choice 4 if that is most of them.
+  (g) *D990, the banners wait on a busy page* (the reviewer's answer to the Firefox-under-load finding in (7)
+  below): when the 1.5 s timer fires more than 100 ms late (`LEAVE_TIMER_LATE_MS`) the sign-in yields one more task
+  before settling, so an answer already queued wins; a wait that really ran out sets the mark
+  `hana-early:leave-timed-out`, to count on sandbox-dev how often the window stays. The window still never leaves
+  without the banners' answer; the saved copy is never evidence for leaving. After the re-check the extra task is
+  a `MessageChannel` message, not a 0 ms timer (a background page holds a timer for a second or more).
+  (h) *Re-check, same day (five lows):* an end-to-end case joins the real vault's signed question to the real API
+  handler (revoked forgets, not revoked keeps, no counter moves); the expiry margin in (d); `docs/api.md` says where
+  "changes nothing" and "signed" hold only with a condition (a share whose site was removed from the app is marked
+  revoked by any share action before the signature check; the vault's own question cannot reach that, the gate
+  refuses the site first); an entry's byte fields must each be their whole buffer; the message instead of the
+  timer in (g).
+- **Where the build differs from the design, and why:** (1) the path is kept as a salted hash, not sealed text: the
+  vault only ever asks "is it the same path", and a path names a `sub`; (2) no separate index entry: the store's own
+  key listing under the app's prefix is the index (`RecordStore.list`); (3) one added rule, "a wallet read as never
+  opened shows no saved line"; (4) a disagreement with the on-chain check takes **all** of the copy's lines down (the
+  entry is sealed as a whole: one wrong line means it is not this wallet's), while only the chains that differ are
+  withheld from the check's own result; (5) the date is bound into the seal, and an entry dated ahead of the clock
+  (10 minutes' leeway) is dropped; (6) two performance marks, not one: `hana-early:saved-read` and
+  `hana-early:saved-lines`; (7) the end-to-end tests run in Chromium, as the other instant sign-in specs do. Tried
+  on WebKit and Firefox on 2026-12-09: WebKit passed every run; Firefox passed alone and failed 3 of 10 runs of one
+  test when the spec was repeated on all three browsers at once, each time because a real-time limit ran out on the
+  busy machine and the sign-in fell back to its usual look (twice D990's 1.5 s read of the banners, so the window
+  stayed and no card showed; once this step's read limit, which then counted from the read's start and now counts
+  from the `chain` step).
+- Rejected: keeping full addresses (a profile read would then give addresses for every identity that ever signed in,
+  after the session ended); copy before the key (a planted entry would then be a direct loss); sending the copy to an
+  opted-in page (the page must only ever get what two providers and the API agree on); a staff alert when the key
+  disagrees (the copy is this browser's own, cheap to plant and cheap to be wrong after a derivation change before the
+  address freeze: it would be noise); a new switch (one more thing to deploy and to forget).
+- Address impact: **none.** Nothing here derives a key or a path, reads the wallet key, or changes what a sign-in
+  sends to the contract, the API or the page. No contract, API or SDK change; every released SDK works with it.
+
+### D994. Sign-in speed, the browser's side: marks for the first Google leg and the issuer, the callback page's two calls side by side, a warm-up while the user is at Google, and content-hashed files kept by the browser for one hour, named with integrity values; `vault.js`'s hashed name and the window reading `leave` in the callback page are not built
+- Date 2026-12-09 · Status: **asked for by the Tech Lead on 2026-12-09** ("make the sign in as fast as possible
+  regardless on new/existing devices/browsers ... tighten everything"); these are the design's cuts that need no
+  decision (16's browser half, 10, 9, 8, 7), the details below **decided while building**, for review in the PR ·
+  Built (branch `perf/signin-web-cuts`, not merged, not deployed): `packages/core/src/timings.ts` (`firstLoad`,
+  `firstPrep`, `accessRead`, `matchRtt`); `packages/web/src/auth/callback-page.ts` (`CALLBACK_MARKS`,
+  `firstLegTimings`, tokeninfo beside slot 1's write) and `login-storage.ts` (`fitRelayTimings`, `withoutFirstLeg`);
+  `packages/web/src/vault/login.ts` (`SIGNIN_MARKS`, `warmForToken`), `near.ts` (`warmSecond`, `WARM_VIEW`) and
+  `issuer.ts` (`warm`); `packages/web/scripts/build-auth-pages.ts` (`_headers`, `KEPT_SECONDS`, `KEPT_CACHE`,
+  `keptProblem`, `integrityOf`) and `src/auth/pages.ts` (`authPagePreconnect`); the e2e stack's assets stand-in
+  honours `_headers` (`apps/e2e/src/server/hosts.ts`) · Tests: `packages/web/test/auth/callback-marks.test.ts`,
+  `callback-side-by-side.test.ts`, `pages.test.ts`; `test/vault/signin-marks.test.ts`, `slot1-never-read.test.ts`,
+  `warm.test.ts`; e2e `signin-marks.spec.ts`, `callback-side-by-side.spec.ts`, `signin-warm.spec.ts`,
+  `static-cache.spec.ts`; `apps/e2e/test/assets-headers.test.ts` · Docs: architecture.md ("Sign-in speed in the
+  browser"), security.md (same title), operations.md ("Measuring a sign-in in the browser"), `apps/smoke/README.md`,
+  integration.md · Relates to D270 and D273 (token_first), D979 (the JWKS prefetch and the modulepreload hints), D984
+  (the issuer's preflight lifetime), D263 and Q9 (the two providers), D384 (the build id), D990 (`leave`) · Number
+  note: D991 was the highest on `origin/next` (`df70f57b`) and on PR 270's and 275's branches on 2026-12-09; D992 is
+  in use on `feat/instant-signin-saved-copy` (pushed, not merged, on 2026-12-09); D993 was left for
+  `perf/signin-api-cuts`, which merged (PR 276) with dated lines and no new number, so D993 is unused on `next`.
+- What was built, what each is expected to save (the design's estimates; none measured on a deployed env yet), and how
+  sure:
+  1. **Marks (cut 16, browser half): saves nothing, measures.** `hana-signin:*` on User Timing in the callback page
+     and the vault frame, and four pk_test_ timing names. Fixed names only.
+  2. **tokeninfo beside slot 1's write (cut 10): 0.2 to 0.3 s on every Google sign-in under token_first, new and
+     known browsers alike. Confidence: medium** (one round trip to the API or to Google no longer waits for the
+     other).
+  3. **Warm-up at Google (cut 9): 0.15 to 0.4 s, more on a new browser. Confidence: low to medium** (it saves a
+     connection's set-up only where the connection was cold; the issuer's part also saves the preflight where the
+     browser keeps its answer, which is not relied on).
+  4. **Kept files (cut 8), for one hour: 0.3 to 0.6 s over a sign-in's page loads, within a visit and on a return
+     within the hour. Confidence: low to medium** (today each hashed script, the stylesheet and the fonts cost a
+     conditional request per page load; how much of that is on the critical path depends on the connection). Within
+     one sign-in that helps a new browser too: `/login` loads the files once and the two callback loads ask for none
+     of them again. A return after more than an hour pays the conditional requests as before, once, then has another
+     hour. So most of the saving is kept and the part given up is the first page of a return after an hour. The
+     callback's preconnect hints: 0.05 to 0.2 s on a new browser's first callback load, low confidence.
+- Decided while building:
+  1. **The relay's timing limit stays at eight keys** (`RELAY_TIMINGS_MAX_KEYS`): a partner tab opened before a deploy
+     runs the old `vault.js`, which refuses a payload with more, and that would fail a pk_test_ sign-in. So the first
+     leg reports two names, and the window drops measurements before it would drop a sign-in. tokeninfo and the
+     slot-1 write apart are in the marks only. (As first built this was true of the callback page only: see the
+     2026-12-09 review line below.)
+  2. **Cut 10's one new request** (slot 1 written for an access token tokeninfo then refuses) is taken as the design
+     has it: encrypted, write-once, never read, gone in 120 s. security.md has the reasoning and the tests.
+  3. **Cut 9 warms every Google sign-in**, not only those known to read the second provider: which sign-ins read it
+     (instant sign-in's check, a member's path, the saved copy's standing read to come) is not known before the token.
+     Q9's rule ("the fallback only when the primary fails") gets this one named exception. **The issuer is warmed
+     with google-match's own preflight** rather than its health line: the same address, so the connection and, where
+     kept, the preflight answer are both ready; it is answered before any handler and counts against no limit.
+  4. **Cut 8 is done with a `_headers` file the auth build writes**, because the Worker that serves the files
+     (`apps/api`, another branch's) passes the assets binding's headers on. Checked locally against wrangler 4.151.1's
+     asset server with a Worker that runs first: the rule is applied to `env.ASSETS.fetch`, the file is never served.
+     Three rules by file type, so the fonts' licence texts (plain names) are not reached; the build refuses to write
+     the file if a script, stylesheet or font has no content hash in its name.
+- Not built, and why:
+  1. **A hashed name for `vault.js`** (the rest of cut 8). The vault page's HTML names `/vault.js`
+     (`apps/api/src/vault/page.ts`, another branch's area), and `deploy-check` reads the build id from that address.
+     Released SDKs load the vault page, not the script, so they would not notice; but both of those must change
+     together, with the check finding the script's name from the page. A loader at `/vault.js` that imports a hashed
+     file saves nothing (the loader is still asked for on every load) and costs a new browser one more request.
+     Keeping an unhashed `vault.js` for any length of time would let a browser run an older build than the page's,
+     which the deploy's "every piece runs build X" check exists to rule out. Saving left: one conditional request per
+     vault load on a known browser (about 0.05 to 0.15 s, an estimate).
+  2. **The window reading `leave` in the callback page** (cut 7). Left out on doubt, as asked. (a) With instant
+     sign-in on, the first notice after the relay is usually `early_found` or `early_new`, not `leave`: the callback
+     would have to hand a notice it already consumed to the follow-up page (a new stored value), and those sign-ins
+     would get their early lines later than today, by the page load that now happens while the notice is on its way.
+     (b) "A link banner is never skipped" needs the follow-up page's banner filter (which links this browser has
+     already dismissed) and its wait screen in the token-handling page. (c) "The switch off is exactly the old
+     behaviour" needs the window to know the switch before it reads, a new field from the vault while PR 275 is
+     changing that switch. A better route to the same saving: keep the follow-up page's load but start it earlier or
+     make it cheaper (cut 8 already removes its script requests on a known browser).
+- Rejected: raising the relay's timing limit (breaks tabs on the old `vault.js` during a deploy); a preconnect hint
+  for the warm-up (a partner page's hint does not reach the vault frame's connections, and the vault page's HTML is
+  `apps/api`'s); warming with the vault's API (cut 11, a decision); `Cache-Control` on `vault.js` or on the pages.
+- Address impact: **none.** No path, key, derivation input or contract call changes; no CSP directive changes; no
+  word on any screen changes; nothing a partner's page can read changes.
+- **2026-12-09, the cache lifetime: decided by the Tech Lead, one hour.** PR 278's security review found that a year
+  with `immutable` changes what a bad deploy costs: a wrong file served once under a hashed name (a stolen deploy
+  token, a hand-edited `dist`) would stay in browsers for up to a year after a clean redeploy of the same source
+  (same names), where `max-age=0, must-revalidate` had made a clean redeploy a full recovery. The Tech Lead was shown
+  three options (A: a year with mitigations; B: a short time such as an hour, self-healing within the hour if deploy
+  access is stolen; C: drop the cut), with B at one hour recommended, and answered: **"go with B"**. Built:
+  1. The header is `public, max-age=3600, must-revalidate`, from the one constant `KEPT_SECONDS`
+     (`build-auth-pages.ts`). No `immutable`. `must-revalidate` and no `stale-while-revalidate` / `stale-if-error`,
+     because the rule is that nothing is used past the hour without asking the origin again; with either of those a
+     browser could go on using a wrong file after the hour.
+  2. **Integrity values** (`sha384`) on every page's stylesheet, module and `modulepreload` links, the links moved
+     before the module's tag. Measured in the three browsers (`static-cache.spec.ts`): the module and the stylesheet
+     are refused everywhere when their bytes differ; a chunk is refused in Chromium only (Firefox and WebKit don't
+     apply the link's value to the module's import). Not covered: fonts, `vault.js`. One file per page would cover
+     every browser but makes each page download the shared code (19 chunks, about 240 kB) again: rejected, it gives
+     back what the cut saves. Import maps' `integrity` would cover chunks but needs an inline script, which the
+     pages' CSP rules out.
+  3. **No asset-epoch lever** (a build value that renames every hashed file). At a year it was the recovery; at one
+     hour it would save at most that hour and adds a build input that must never be forgotten. The recovery is a
+     clean redeploy plus one hour, and the two page-compromise playbooks (`hana-origin-compromised`,
+     `api-or-cloudflare-compromised`) say to wait it out before unpausing.
+  4. The residual, in docs/security.md: up to one hour of a wrong kept file after a clean redeploy; in Firefox and
+     WebKit a wrong chunk is bounded by that hour only.
+- **2026-12-09, a correction to the line above (PR 278's re-check at `f536e9f9`), and the Tech Lead's answer: "keep
+  B".** The description of option B given to the Tech Lead, "self-healing within the hour if deploy access is
+  stolen", was wrong for a party that serves its own headers. The hour is a header our own Worker sends: it bounds a
+  wrong file that went out through our own deploy (a `dist` edited by hand, a build fault). Whoever else serves the
+  origin (a taken domain or DNS record, the Cloudflare account, a deploy token, which also writes `_headers` and the
+  Worker) chooses the lifetime of what they serve, for example `max-age=31536000, immutable` on
+  `/assets/login-<the real name>.js`, and `KEPT_SECONDS` never applies to it. That exposure is older than this
+  decision: the same source built to the same hashed names before D994, and a browser honoured such a header then
+  too. The Tech Lead was told this the same day, told that the exposure predates this PR, and asked "Keep B (one
+  hour) with the rename switch added, or change it?", and answered: **"keep B"**. So the lifetime stays one hour, and
+  what the line above says is corrected as follows (the line itself is left as it was written):
+  1. **Item 3 is reversed: the asset epoch is built.** `ASSET_EPOCH` (`build-auth-pages.ts`, 1) is written first in
+     every script and stylesheet (esbuild's `banner`), so it is in each one's content, name and integrity value;
+     raising it by one renames every script, chunk and stylesheet with no source change (`pages.test.ts` builds at
+     two epochs: no name and no integrity value survives; the same epoch builds to the same names). The fonts keep
+     their names (data, not script). Why it is needed after all: once someone else served a file under a name our
+     source builds to, the clean page's integrity value makes the browser refuse that copy, so the user's sign-in
+     page stays empty (a script) or unstyled (the stylesheet) for as long as the other party's header says, and in
+     Firefox and WebKit a chunk of theirs is not refused and keeps running. New names end both.
+  2. **Items 1 and 4, scoped:** "up to one hour after a clean redeploy" holds for files served with our own headers
+     only. For the two compromise playbooks the hour is a minimum, not an end. What the integrity values did to the
+     older exposure: before, the other party's kept copy ran silently in every browser; now it is refused (module and
+     stylesheet everywhere, a chunk in Chromium), at the price of an empty or unstyled page until the rename.
+  3. **Not bounded by the epoch or anything else here:** a page of theirs a browser kept (it never asks us for the
+     new names), `vault.js` (one name, no integrity value), a service worker they left on either origin. Written down
+     as an open issue in docs/security.md ("What a party that served a Hana origin can leave in browsers"), with the
+     two things not designed: a hashed, integrity-checked `vault.js`, and a `Clear-Site-Data` answer.
+  4. **Playbooks** (`hana-origin-compromised`, `api-or-cloudflare-compromised`): the "count one hour" step is
+     replaced by "raise the asset epoch, build and deploy the pages again" after the clean redeploy, and a step
+     naming what may still run in browsers; partners get no end time for the window.
+  5. **Also from the re-check.** A refused stylesheet leaves the page unstyled with its scripts running, not empty
+     (wording corrected in the docs, the build's comments and the playbooks). The warm-up's second provider gets "no
+     parse work", not "no work": the browser may buffer what arrives until the 5 s cut. The build's refusal of a later
+     `import()` read only esbuild's metafile, which does not list `import(someVariable)` (and esbuild 0.28.2 raises
+     no warning for it, checked): the build now also searches every emitted script's text for `import(`
+     (`lateImportProblem`), and stops on any esbuild warning (`warningProblem`), both tested. `deploy-check`'s
+     `pages` group now reads every auth page, fetches each script and stylesheet it names (about 40 GETs) and compares
+     the served bytes' sha384 with the page's value (`scripts/lib/deploy-check-integrity.ts`, tests with a fake
+     origin): a file rewritten in transit fails the check instead of leaving sign-in pages empty with every build id
+     agreeing; with `--skip-head` over a build from before D994 it is a note.
+- **2026-12-09, PR 278's security review, the other changes.**
+  1. **A regression fixed before any deploy.** In a pk_test_ app, an email sign-in after a cancelled Google retry
+     (D273's interactive retry, then Cancel, then email from the chooser) failed: the parked login entry carried the
+     first leg's two new names, the email page added five, nine names is one over the relay's limit, the payload was
+     refused, and the user saw "couldn't be reached" with the code spent (before this branch: seven). `fitRelayTimings`
+     moved to `login-storage.ts` and is applied in both places a window builds a relay payload's timings (the
+     callback page, the email page); `goBack` drops the cancelled leg's names from the parked entry
+     (`withoutFirstLeg`). Tests: `auth/google-cancel.test.ts` (fails without the fix), e2e `google-cancel.spec.ts`
+     (the Google stub can now cancel the retry: `retryCancelled`).
+  2. **The second provider's warm-up is no longer a read.** It went through the reads' code, which read and parsed
+     the answer (up to 8 s of a hostile provider's body in the vault frame) before dropping it. It is now one bare
+     request (`near.ts` `warmSecond`) whose body is never read, parsed or cancelled, cut off after 5 s. Cancelling the
+     body was tried for the issuer's `OPTIONS` earlier and made WebKit end the request as failed, so both are left
+     untouched.
+  3. **The issuer's `OPTIONS`, said precisely:** on a cold preflight cache the issuer sees two requests (the
+     browser's own preflight, then the vault's), and filling the browser's preflight cache for google-match is the
+     purpose, not a side effect. A safelisted GET (the health line) needs no preflight but would not fill it.
+  4. Docs corrected: when the vault starts slot 1's read (beside the ID token's check, used only after it passed);
+     the pk_test_ login entry's `t` gains the two names; architecture.md's "Vault → NEAR RPC" row and the headers of
+     `near-call.ts` and `vault/near.ts` point at the warm-up exception. Tests marked never retried
+     (`slot1-never-read.test.ts`, `warm.test.ts`), and a case added where the second provider answers the warm-up
+     with a different config and the sign-in's scope and links decisions stay the primary's.
+- **2026-12-09, the vault's script: content-hashed, kept for the hour, named with an integrity value (branch
+  `perf/vault-js-kept`, not merged, not deployed).** "Not built" item 1 above is built; the line itself is left as it
+  was written. No new decision number: the lifetime is the Tech Lead's one hour (`KEPT_SECONDS`, the same constant,
+  not lengthened) and the lever is the same `ASSET_EPOCH`. The choices below were made while building, for the Tech
+  Lead to confirm in the PR.
+  1. **What was built.** The vault build (`packages/web/scripts/build-vault.ts`) writes one module,
+     `assets/vault-<hash>.js` (line 1 the build id, line 2 the asset epoch, so both are in its bytes, its name and its
+     integrity value), a `_headers` with the one rule `/assets/*.js` → `public, max-age=3600, must-revalidate`, and at
+     `vault.js` a **pointer**: two comment lines, the build id and the module's path and `sha384-` value, no code.
+     The vault page a browser gets names the module with `integrity`; the page is still `no-store`.
+  2. **Chosen: the vault origin's Worker writes the tag, the API's page does not change.** The API Worker renders the
+     page but does not hold the build's files; the vault Worker does, and deploys with them as one version. So the
+     API still renders `<script type="module" src="/vault.js"></script>` (byte for byte what it rendered) and the
+     vault Worker replaces that one tag from the pointer in its own assets (`apps/api/src/pages/host.ts` `vaultPage`),
+     refusing with a `503` page when there is no pointer or the page does not hold the tag exactly once. Why not the
+     other ways: a name given to the API at deploy (a var, or a header from the vault Worker that the API renders)
+     makes the page wrong whenever the two Workers are from different deploys (the page would name a file the
+     assets do not have, or fall back to an unchecked tag); with the rewrite the two can be deployed in either
+     order and the page always names a file of the build that serves it. The cost: the thin Worker now reads and
+     rewrites the body of the most sensitive page (one exact text, once, values of two fixed shapes), and one read
+     of its own assets per vault page, made beside the API call.
+  3. **Chosen: `/vault.js` stays, as the never-kept pointer; the build id does not move.** The static-assets binding
+     serves it with the assets' default `max-age=0, must-revalidate`. Its first line is the build-id line the bundle
+     had, so every reader of the build id there (`deploy-check`'s `vault bundle` row, the admin's System status,
+     including the builds of them already deployed) reads what it read. A loader there was rejected above and is
+     still not what this is: no page loads the pointer, and it runs nothing. Rejected: moving the build id to a new
+     address (every reader, deployed ones too, would change for no gain); keeping a second, unchecked copy of the
+     whole bundle at `/vault.js` (a megabyte nobody loads).
+  4. **Chosen: the build id stays in the module's bytes.** So each commit's vault has its own name, and a clean
+     redeploy from any other commit reaches every browser at once; only a redeploy of the same commit at the same
+     epoch keeps the name. A browser's copy does not survive a deploy of a new commit (it did not before either: the
+     ETag changed).
+  5. **`deploy-check`.** A new `vault integrity` read in the `pages` group (`checkVaultIntegrity`): the pointer, the
+     module it names (bytes against the value, first line against the build id), and, when the manifest has a public
+     test app key (`near.demoStampsPublishableKey`; sandbox-dev's Stamp Trail key), that app's vault page, whose one
+     script tag must be the pointer's. **Chosen while building:** using that manifest field for the page read, since
+     the vault page cannot be rendered without an app's key and no other public key is in a manifest; an env without
+     one gets a note and the pointer-and-module check alone. With `--skip-head` over a deployment from before this
+     change, a note (the rollback point read before the first deploy of it).
+  6. **Released SDKs** load the vault page in an iframe (`{vaultOrigin}/vault?pk=…`), never the script: checked in
+     `packages/web/src/client/vault-connection.ts` and in the released `@hana-id/web` 0.5.2 tarball, which names
+     `vault.js` nowhere. No partner build changes.
+  7. **Security** (docs/security.md, "The vault's script"): no CSP directive changed; the vault is one file, so the
+     value covers all of its script in Chromium, Firefox and WebKit (measured in e2e); a kept copy that is not the
+     build's, ours within the hour or anyone's with any lifetime, is refused, never run; the residual our hour adds
+     is up to an hour without a vault in a browser that loaded a wrong module, after a clean redeploy of the same
+     commit and epoch; the open issue "What a party that served a Hana origin can leave in browsers" loses
+     `vault.js` (a kept page of theirs and a service worker remain). Both compromise playbooks' texts follow.
+     Anything that rewrites script bodies in front of the vault origin now stops every vault; `deploy-check` catches
+     it.
+  8. **Expected saving, honestly:** one conditional request (a `304`) no longer made per vault load, for a browser
+     that loaded the vault within the last hour: one round trip on the vault frame's critical path, the estimate
+     above (about 0.05 to 0.15 s on a real connection), not measured on a deployed env. A first visit, and the first
+     vault load after more than an hour, cost what they cost before. Measured in the e2e stack (loopback, so it shows
+     the request is gone, not the time): the second load's module has `transferSize` 0 in Chromium, Firefox and
+     WebKit; its load went from 2 to 4 ms to 0 to 3 ms, which says nothing about a real network.
+  9. **Address impact: none.** No path, key, derivation input or contract call changes; the vault's code is the same
+     source; no word on any screen changes.
+  10. **After PR 283's review (2026-12-09, three low findings, one additive commit).** (a) "The page never names a
+     file of another build" overclaimed: the page and the module are two requests, and while a vault Worker deploy
+     spreads across Cloudflare the second can reach the other version, which has no file of that name: a `404`
+     (`no-store`), the vault does not start for that one load, the SDK reports `vault_unavailable`, a reload fixes
+     it. New with this change (before, `/vault.js` existed in every version), fail-closed, seconds long: now said in
+     security.md's residuals, architecture.md, the comment in `host.ts` and the deploy step in operations.md.
+     (b) After a compromise, never roll the vault Worker back to a build from before 2026-12-09 (it serves the tag
+     `src="/vault.js"` with no checksum, so a copy another party left at that name runs again): beside "never lower
+     the epoch" in both page-compromise playbooks, the open issue and operations.md. (c) `deploy-check --skip-head`
+     over files from before the change still reads a vault page when the manifest names a test app key, and fails
+     on a `503` (a new vault Worker over old files refuses every page); a `403` or any other unreadable page is a
+     note. Address impact: none.
+  11. **2026-12-09, branch `perf/signin-cuts-2` (asked for by the Tech Lead as "do the fixed crypto during the
+     waits"; not merged, not deployed).** Two things are built.
+     (a) **The left-hand side of the key's pairing check is computed during the NEAR wait.** `decryptCkd` gains an
+     optional fifth argument, an opaque handle from the new `ckdCheckAhead(appId, networkKey)`; it uses the handle
+     only for exactly that app id and key text and computes the side itself for anything else (a moved path, another
+     key, a handle it did not make, none). **Chosen while building:** the handle is opaque (the value stays in core,
+     keyed by the handle object) rather than a value the caller passes, so no caller can hand the check a side of its
+     own making; and the vault computes it some time into the chain step, not at once. The first build computed it
+     as soon as the request had left: that blocked the frame's thread for about 10 ms exactly when the `leave`
+     notice and the card's early lines are written, and twelve timing tests of the early display said so.
+     (b) **The follow page's own mark**, `hana-signin:follow-page` (`EMAIL_PAGE_MARKS`): set once when a load of
+     `/login/email` after a Google leg starts reading the vault's notices. The audit of the sign-in's time found
+     that page's load was the one stretch of the window with no mark. No timing name was added: the record is full
+     (`TIMINGS_MAX_KEYS` = 48, D995 item 14).
+     **After PR 293's review (2026-12-09, the Tech Lead's decisions).** (i) **The early app key and the early derive
+     signature were built, reviewed and removed.** The first commit made this sign-in's app key and signed the
+     counter-1 derive message at the key step. It saved about 1 ms, and it kept the ephemeral secret `a` in the
+     vault's memory for the user's whole time at Google (minutes) instead of the chain step's seconds, with extra
+     state to take once and drop at every end. Not worth it: both are made at the chain step again, exactly as
+     before, and `keygen` and `chainPrep` mean what they meant. A test keeps it so (no app key is drawn before the
+     token arrives). (ii) **The delay is 2 s** (`CHECK_AHEAD_AFTER_MS`; the first commit had 1 s): past the longest
+     wait for the banners (1.5 s), so on a slow phone the block cannot land inside that wait. NEAR and the MPC take
+     seconds more; a key that arrives within the 2 s is checked as before.
+     **Expected saving, honestly:** small. Measured in Node on the development laptop (not in a browser, not on a
+     deployed env): about 9 to 11 ms (hash to the curve about 1.6 ms, one pairing about 7.6 ms), off the time
+     between the key's answer and the addresses. A slow phone is several times slower at this arithmetic (estimated,
+     not measured): tens of milliseconds there.
+     **Tests:** `packages/core/test/ckd.test.ts` "decryptCkd with the check's left-hand side made ahead" (the frozen
+     vectors byte for byte with one pairing fewer, every refusal the same, another app id, an attacker's path, the
+     first and the last byte, another key, a forged, a copied and a mislabelled handle);
+     `packages/web/test/vault/signin-cuts.test.ts` (the side computed only after the delay, on the test's clock; the
+     key first; a cancel; a failed chain step; an answer for another path; a moved path; no app key before the
+     token), every race-looking one with `{ retry: 0 }`; `auth/email-follow.test.ts` "the follow page's own mark" and
+     e2e `signin-marks.spec.ts`. **Mutation checks, by hand:** 17 single changes that still apply after the review
+     (handing the side to the check, clearing the timer, the ended sign-in's guard, the delay and its value, the
+     path it is computed for, every comparison in core's handle lookup, the copy of the app id, the mark's four,
+     drawing an app key at the key step again): all 17 failed a test, one of them only after a test was added for it
+     (a look-alike handle carrying another path's true left-hand side labelled with the victim's app id).
+     **Address impact: none.** `decryptCkd` returns the same bytes with and without the handle (the vectors); no
+     path, app id, derivation input or contract call changes.
+
+### D995. Sign-in step 4: a returning Google user's sign-in no longer waits for the email match when both NEAR providers say the account already has its own opened wallet; the match still runs, in the background; a staff switch turns it off. Also recorded: a 7-day stay-unlocked ceiling with the passkey contract upgrade, and three parked items
+- Date 2026-12-09 · Status: **decided by the Tech Lead, 2026-12-09** (questions 1 to 3 below); built on branch
+  `feat/signin-no-email-wait` (from `next` @ `df70f57b`; not merged, not deployed). The 7-day stay-unlocked ceiling is
+  **decided, not built** (no code on this branch). Three items are **parked or deferred** (below) · Relates to D122
+  (two wallets are never joined), D255 (a known identity signs in when the issuer can't answer), D263 (the two
+  providers, the device's pin), D269 and D438 (the user directory row, the sealed address), D980 (the path reads
+  beside google-match), D982 and D986 (instant sign-in's early check, whose two reads this shares), D990 (the window
+  leaves at the chain step; its staff switch, which this one mirrors), D967 (a share never outlives its session),
+  D964 and D966 (the passkey contract upgrade) · Docs: `architecture.md` "Sign-in step 4: the email match is not
+  waited for", `security.md` "Sign-in step 4: the email match is not waited for", `instant-signin-spec.md` (the D995
+  section, the 2026-12-09 line of "The stay-unlocked limits", Appendix B), `api.md` (GET /v1/app `lateMatch`; the
+  issuer's google-match step 5, `link: false`), `operations.md` "Sign-in step 4: the email match in the background",
+  `integration.md` and `apps/smoke/README.md` (timings), `apps/email-issuer/README.md`, `apps/e2e/README.md`,
+  `roadmap.md`, `mainnet-readiness.md` 1.24 (e). `email-login-spec.md` is not changed: it is a batch spec (history);
+  the issuer's current behaviour is `api.md`'s ·
+  Number note: D991 was the highest on `origin/next` on 2026-12-09; D992 is taken on `feat/instant-signin-saved-copy`
+  (not pushed), D993 is left for `perf/signin-api-cuts` and D994 is taken on `perf/signin-web-cuts`; PR 270
+  (`feat/evm-preview-p3`) adds none.
+- **The Tech Lead's goal, in their words (2026-12-09):** "make the sign in as fast as possible regardless on
+  new/existing devices/browsers … tighten everything."
+- **The three questions put to the Tech Lead, and the answer (2026-12-09), verbatim:**
+  1. "Stop waiting on the email check for returning Google users whose own wallet two NEAR providers confirm? … The
+     check still runs in the background"
+  2. "If the background email check then disagrees, carry on to the user's own wallet and alert staff?"
+  3. "Its off-switch: staff switch, or code constant?"
+  - Answer: "for sign in speed decisions: OK on 1,2. Staff switch for 3."
+- **From the same message, recorded here; no code for any of them on this branch:**
+  - **The Cloudflare routing test is parked** until the move to company Cloudflare accounts (D404, D414, D417: the
+    personal account stays on the free tier).
+  - **"Sign-in first, email permission second"** (on a browser that has signed in here before, ask Google for the
+    sign-in first and the email permission second) **is decided after measurements**: the Google legs are measured
+    first; no decision yet.
+  - **The questions for NEAR's MPC team wait**: no access to the team now. In the Tech Lead's words: "we don't have
+    access to NEAR team at the moment but can try later" and "note this down for now, I will recall these questions
+    when the opportune time comes". The seven speed questions are written down in `instant-signin-spec.md`
+    "Appendix B: seven speed questions for NEAR's MPC team" (beside Appendix A's three). Status: **noted, not sent.**
+- **Stay unlocked for 7 days: decided by the Tech Lead on 2026-12-09, not built.** Asked whether a 7-day
+  stay-unlocked time is acceptable (today about 1 day, 23 h 50 min; a custody trade: a stolen, unlocked browser
+  profile opens the wallet for up to 7 days instead of 1; done by raising the contract's session cap, not by a share
+  outliving its session, which D967 refused; the unlock also checks the owner's "end every session" time; no address
+  change), after being shown that Privy's default session is 30 days per app with an opt-in second factor re-asked on
+  key use. The answer, verbatim: "ok for 4, go with your recommendation and yes to 7 days, going into same contract
+  upgrade as passkeys." The recommendation accepted: 7 days as the contract's ceiling, shipped with the passkey
+  contract upgrade (layout version 6); later, a per-partner setting under that ceiling, and a passkey confirmation for
+  exports and large approvals. Address impact of it: none (a session cap, not a path or a key). `roadmap.md` has its
+  row.
+- **What step 4 does.** On an app with email login, a Google sign-in used to wait for the email issuer's
+  `google-match` before anything else (2.4 s median on sandbox-dev, 2026-12-08). Now the vault, as soon as it has
+  checked the Google token itself, asks each of the env's two NEAR providers alone for `get_identity` of that Google
+  identity (the same two reads instant sign-in's early check makes: shared when it is on, so no request more; made by
+  the sign-in itself when it is off: two view calls more). The sign-in **goes ahead without waiting for the match only
+  when all of these hold**: (1) it is a plain Google sign-in (a Google ID token the vault checked, no `caseB` proof,
+  no `as`, not an email token; a link task or a proof never runs this code); (2) both providers answered, each answer
+  is this identity's (its key recomputed here), and each says `status: "own"` and `opened: true`; (3) both answered in
+  time: before the access token's slot was read plus at most 300 ms (`STANDING_GRACE_MS`); (4) this device's pin was
+  read and names no other root (no pin, or the identity itself; a pin that can't be read does not qualify); (5) the
+  env has two independent providers; (6) the staff switch is on. **Everyone else waits exactly as before**:
+  first-ever users, members, pending members, `caseB` sign-ins, wallets opened before the contract recorded `opened`
+  and not yet accepted (they read `opened: false`), a disagreement, one provider failed or late, an env with one
+  provider. A sign-in never changes its mind: once the awaited match has started it is waited for, whatever the
+  providers say later.
+- **The match is not skipped.** For a sign-in that went ahead, the same `google-match` request runs in the background
+  with `link: false` (so the issuer can mint no link token and send no "linked" mail for it), with its own abort
+  controller and its own copy of the relay keys, bounded at 30 s from its start, retried after a 429 or 503 inside
+  that bound. So the user directory row, the `email_hints` refresh and the sealed address still happen. The sealed
+  address reaches the session by the late-attach path record-only sign-ins already use; `at_login`'s sheet already
+  waited for a late address, and the two readers that did not (the on-request sharing sheet and the identity token's
+  mint) now wait for a match still in flight (only for this late match: a record-only app's `google-record` is
+  unchanged). The background task has no access to the follow-up channel's writer: it can write no notice, open no
+  window and show no screen, and nothing it answers changes the path or fails a sign-in that has its key.
+- **When the background match disagrees** (question 2): the issuer says "join this account to an email wallet"
+  (`case_a`), which two providers have just contradicted. The sign-in carries on to the user's own wallet; a token or
+  a code challenge in the answer, if there were one, is dropped unused; nothing is shown. Staff are alerted by the
+  issuer's own log: a warn-level line `late_match_disagrees` (request id, app, the decision; never the `sub`, the
+  address or a token), which is the alert path the design names (`operations.md` says how to read it). No API change
+  and no migration were needed for the alert.
+- **One small issuer change.** `google-match` with `link: false` now prepares no code challenge for a non-hosted
+  case A (it used to prepare one whatever `link` said): it answers the decision and the sealed address only. Checked
+  first: no caller sends `link: false` except this background match and the issuer's own tests (the vault's awaited
+  match always sends `true`; the sign-in pages, the SDK, the smoke pages and the e2e stack never call google-match).
+- **`at_login` apps** get the wallet-ready speed-up; their window stays for the sharing sheet as before.
+- **The staff switch** (question 3), built as D990's: `env_settings` name `late_match`, ON by default (no row is on;
+  only a row with 0 is off); migration 0045 rebuilds `env_settings` and `env_setting_changes` to allow the name (rows
+  kept, each copy checked before its DROP, the append-only triggers recreated); GET /v1/app sends `lateMatch: false`
+  on the vault's read only when it is off; the vault takes only an exact `false` as off (a missing field, from this
+  API or an older one, is on) and reads it from its newest answer when the Google token arrives and again when the
+  providers have answered (the sign-in's background re-read of GET /v1/app, D990's, never awaited and never joined;
+  so staff's off landing while the providers answer still counts); `admin <env> late-match:off --reason
+  "<why>" [--yes]` and `late-match:on`, one audit line each; `instant-signin:status` and `check-instant-signin` show
+  it; the API's deploy requires migration 0045 (written as 0044 at first; renumbered 2026-12-09 because D996's
+  record of revoked shares, PR 281, landed first and takes 0044; the two touch different tables; with both in, the
+  deploy pin names 0045 and so refuses while 0044 is pending, and `instant-signin:check --d1` requires 0040 to 0045). Off: the sign-in
+  is exactly as before this decision (no standing
+  read, the match awaited with `link: true`, the banners read after it).
+- **Also sooner, for a sign-in that went ahead:** the wallet's banners read for the `leave` notice starts when the
+  Google token arrives, on the identity's own path (it used to start after the match), when the device's pin names no
+  other root and the early close is on; it is used only by a sign-in that went ahead, only if the path it then
+  resolves is that same path, and only under 5 s old (`EARLY_PATH_MAX_AGE_MS`); otherwise, and after a failed early
+  read, it is read at the chain step as before. `leave` is still written only with an answered read.
+- **Measuring it.** A test app's `login()` timings gain `standing` (how long the two providers' answer took, on a
+  sign-in that asked) and, on a sign-in that went ahead, `matchLate` (how long the background match took) when it
+  has answered by the time the wallet is ready; `verify` no longer contains the match on such a sign-in. The vault
+  frame sets performance marks `hana-match:asked`, then `hana-match:ahead` or `hana-match:waited`, then
+  `hana-match:late` when the background match answers, and `hana-match:disagreed` beside it for a `case_a` answer
+  (`LATE_MATCH_MARKS`; names only). **Expected saving** (to be measured on sandbox-dev after the deploy): about 2 s
+  off both the window's close and "wallet ready" for a returning Google user on an app with email login (`verify`
+  from about 2.4 s to about 0.3 s); nothing for first-time users, who lose nothing either (their wait ends on the
+  providers' first answer, at worst 300 ms after slot 1's read).
+- **What the partner's page can newly infer** (accepted with question 1; `security.md` lists it as a residual risk):
+  on an app with email login, how soon Journear's card appears now tells the page, a few seconds before `login()`
+  resolves, that this Google account already had its own opened wallet. The page learns the same from the address
+  once signed in. The same bit reaches the page more directly as the gap between the `loginProgress` stages `token`
+  and `chain` (about 0.3 s or about 2 s), with the early close off and for every released SDK too (PR 279's review).
+- **Unchanged:** every token, signature and nonce check; the two-provider rule; the linking rules (an identity with a
+  wallet never becomes a joiner; `both_wallets` never links); every limit. No contract change, no SDK change (released
+  SDKs keep working: no new event, field or word), no new words on any screen.
+- **As built: what differs from the design, and why** (the design is Part A of the internal "tighten" design of
+  2026-12-09; each point is tested):
+  1. **A sign-in that went ahead no longer fails when the access token's slot can't be read** (before: the awaited
+     match threw `token_invalid`). The token is only for the background match now; failing a sign-in whose wallet two
+     providers confirmed, for the directory's sake, would be a regression. `storage_unavailable` in that slot still
+     ends a sign-in that has no key yet, as the design's V4 says.
+  2. **A pin that can't be read does not qualify** (the design says "does not name another root"): unreadable is not
+     "none"; D263 treats it the same way.
+  3. **A hostile or wrong issuer token is dropped, not refused.** Before, a `case_a` token for a wallet holder ended
+     the sign-in with `token_invalid`; a sign-in that went ahead never reads it (question 2: carry on to the user's own
+     wallet). The issuer's warn line is the signal.
+  4. **The issuer returns early for every `link: false`**, case B included (it could mint nothing there anyway), and
+     warns on `case_a` whatever `linkable` says. No `late: true` field was needed: nothing else sends `link: false`.
+  5. **`matchLate` is a duration only.** A disagreement is the mark `hana-match:disagreed` and the issuer's line,
+     never a timing value.
+  6. **The readers wait only for this late match** (`Session.emailArriving`): the identity token's mint and the
+     on-request sharing sheet. The design asked to verify that every reader of the sealed address awaits a late one:
+     `at_login`'s sheet did; those two did not, and now do (bounded by the match's 30 s; never a rejection). A
+     record-only app's `google-record` is unchanged.
+  7. **The switch is read twice** (the token's arrival and the decision), so an off that lands in between counts.
+  8. **The banners read begins at the token's arrival, not at the qualifying answer** (it runs beside the providers'
+     reads, so it has answered sooner); a failed early read is read once more at the chain step.
+  9. **The background task settles at its stop even if its request ignores the abort signal**, so no reader can wait
+     past the 30 s bound.
+  10. **Two names join `LOGIN_TIMING_DETAILS`** in `packages/core` (`standing`, `matchLate`): additive; the SDK passes
+      timings through by name and released SDKs are unaffected.
+  11. **With instant sign-in off, the sign-in makes the two reads itself:** one `get_identity` more on each provider
+      per Google sign-in of an app with email login; with it on, not one `get_identity` more. **Corrected after PR
+      279's review** (this item said "nothing else" and "not one request more"): a sign-in that asks the providers
+      and then waits also makes one `get_account` more, with either setting, because the banners read begun at the
+      token is used only by a sign-in that goes ahead. Kept as it is (beginning the read later would cost every
+      sign-in that goes ahead a round trip before the window is let go); counted by test and tabled in `security.md`.
+      **No longer so since item 16 (2026-12-09):** the sign-in that waits now uses that read, so it makes no
+      `get_account` more.
+  12. **The test harness keeps the 300 ms grace on the test clock** (`TEST_STANDING_GRACE_MS`): its timers fire short
+      waits on the next tick, which raced the grace; production's value is `STANDING_GRACE_MS`.
+  13. **The address in other tabs and after a reload (PR 279's review, 2026-12-09; restated after the re-check the
+      same day, which found this item's first wording wrong on how often and on what is lost).** The background match
+      starts at the token and takes about 2 s; `login()` resolves at the key, about 7 s after the token: the match
+      has normally answered seconds before the sign-in is reported, and its address rides in the result and the
+      first saved record. The address is missing then only when the match outlasts the whole chain step (429 or 503
+      retries, a slow Google userinfo, slot 1 late in the fallback flow). For that tail, only the tab that signed in
+      knows an address is on its way. Two small changes in the vault, no new cross-tab message: (a) that tab does not
+      cache a token another tab minted while its own address is arriving (`adoptBroadcastIdentity`); (b) a session
+      with no address takes the one in its own saved record before a mint and before the sharing sheet
+      (`takeRecordedEmail`), so a second tab that took the session up too early catches up without a reload. The
+      first review's suggestion, broadcasting the late address, was not taken: it adds a message to the cross-tab
+      protocol in `@hana-id/core` that older vault builds must ignore safely, and it cannot help a reload. **What a
+      session without a sealed address loses** (checked in `apps/api/src/identity/email.ts`): not the email of a
+      user who already shares it (the API falls back to the account's latest shared address, D441); it loses the
+      sharing sheet (`requestEmailSharing()` answers `no_address` until the next sign-in, so a user never asked
+      cannot be asked) and `emailStatus` reads `missing` instead of `not_asked` or `declined`.
+  14. **The bounded hold (2026-12-09, built at the re-check's recommendation to close the tail).** In an app whose
+      `identityEmail` is `on_request`, a sign-in whose background match has not answered when the wallet is ready
+      holds its result for it, `ADDRESS_HOLD_MS` = 2.5 s at most, then resolves either way. 2.5 s is one more match
+      round trip (2.4 s median, 2026-12-08): enough for the first retry after a busy answer, or a match that started
+      late, to finish; the tail stays shorter than before D995, when the whole match came before the chain step. No
+      cost in the usual sign-in. Placed after the window's last word, so the early close (D990) and the window are
+      unaffected; a cancel, a sign-out, a newer sign-in and the sign-in's deadline end it at once, as any wait past
+      the key; it never stops the match, whose late answer is still attached. Not held: the setting off or absent
+      (no reader needs the address), `at_login` (the vault already waits up to the match's 30 s before its sheet),
+      a sign-in that waited for the match, `late_match` off. **Differs from the request in two points:** `at_login`
+      is left out for the reason given (holding there would only delay saving the session); and the hold is
+      measured by two marks, `hana-match:held` and `hana-match:released`, not by a timing detail, because the
+      port's timings record has no room for another name (`TIMINGS_MAX_KEYS` = 48, which released SDKs enforce;
+      after D994's two names the list is exactly full). **Hard condition, recorded:** before any change that
+      resolves `login()` before the key, or cuts the chain step to under about 3 s, this hold (or the issuer keeping
+      its answer for the session) is what protects the address and must be re-examined first; today the chain
+      step's length is what makes the gap rare. **Left open:** a match that outlasts the chain step and the hold,
+      on a page that then leaves (item 13's loss, for that session).
+  15. **An existing open point, recorded here because the re-check found it unrecorded: apps without email login.**
+      There the address comes from `google-record` (D269, D438), which starts only after `/v1/login` succeeded, and
+      only the `at_login` sheet waits for it: a token or `requestEmailSharing()` asked in the roughly 2 s after
+      `login()` finds no sealed address, and a page that leaves in that time has none for the session. Older and
+      wider than step 4, not changed by it. The same hold, or the readers' wait (`Session.emailArriving`), would
+      close most of it: for the Tech Lead to decide; not built here.
+      **2026-12-10 (D1006, branch `feat/signin-cuts-4-6`, not merged):** the Tech Lead asked for `google-record`
+      earlier. Built: its address is readied while the user is at Google (one empty `OPTIONS`), so the record's
+      request is shorter by a connection and a preflight. Not built: sending the record before `/v1/login`
+      succeeded, which D269 rules out; D1006 puts that choice to the Tech Lead. The gap is shorter, not closed.
+  16. **2026-12-09, branch `perf/signin-cuts-2` (asked for by the Tech Lead as "read the wallet's banners when the
+      token arrives, for every sign-in"; not merged, not deployed).** The banners read for `leave` was begun early
+      only for a sign-in that went ahead; every other sign-in read the path, waited, then read the banners. Now:
+      (a) a sign-in that waited for the match keeps the read the token's arrival began (the code dropped it) and
+      uses it under the rule of this decision, unchanged: the very path and identity it resolved, at most 5 s after
+      the read began (`EARLY_PATH_MAX_AGE_MS`); (b) a sign-in with no such read (an app without email login, an
+      email-code sign-in, step 4 off, one provider, or a kept read that is another identity's or too old) begins one
+      beside its path read (`bannersBeside`), under `startAhead`'s conditions exactly: the window can be let go (the
+      follow-up channel, the early close on, no `at_login` sheet) and the device's pin, read there, names no other
+      root; used under the same rule. **No condition was widened and no check moved:** the path, the identity, the
+      pin check and a member's confirmation are decided by the same reads as before; a link made now still reads
+      nothing early; a banner is at most as old as this decision already accepted. **A failed read** was at first kept as it
+      was (retried only by a sign-in that went ahead); the Tech Lead then decided the retry for everyone: item 17.
+      **The cost:** one `get_account` that is not used when the path turns
+      out to be another root's (a member on a device with no pin) or the sign-in fails at its path read; one
+      `get_account` fewer for a sign-in that asked the providers and then waited (item 11). **Expected saving:** the
+      window is let go one provider read sooner for the sign-ins of (b), and for (a) the banners are already there
+      when the path is: about 0.2 to 0.25 s each, the speed audit's estimate from sandbox-dev's read times, **not
+      measured** on a deployed env. Nothing changes for a sign-in that went ahead. **Tests:**
+      `vault/signin-cuts.test.ts` (the read is on the wire while the path read is still unanswered; 5,000 ms used and
+      5,001 ms read again, on the test's clock; an awaited match at, under and over the bound; a link; another
+      identity; a pin naming another root; an unreadable pin; the early close off; `at_login`; no follow-up channel;
+      the user switching to an email that is an active member of the Google identity's wallet), every race-looking one with `{ retry: 0 }`; `match-not-awaited.test.ts` "every
+      read counted" (a sign-in that asked and then waited now makes no `get_account` more than with step 4 off); `window-leaves.test.ts`
+      unchanged and passing. **Mutation checks, by hand:** 15 single changes to the conditions (each age check, the bound by one
+      millisecond, the path and identity comparisons, the pin rule, the three conditions for beginning a read,
+      dropping the kept read again): 14 failed a test; 1 changed nothing observable: the identity comparison at the
+      point of use, which stands behind the same comparison made when the kept read is chosen. **Corrected after PR
+      293's review:** the first text gave the wrong reason ("the path contains the identity"). It does not always:
+      a read kept for the Google identity G, then an awaited match after which the user signs in with an email E
+      that is an active member of G's wallet, is G's path with another identity, and the banners depend on who asks.
+      One of the two comparisons must stay; both are kept. A test was added for exactly that sign-in, and removing
+      both comparisons fails it (removing the first alone fails it too).
+      **Address impact: none** (a view read begun sooner; no path, key or derivation input).
+  17. **2026-12-09, branch `perf/signin-cuts-2`, after PR 293's review (the Tech Lead's decision): a failed banners
+      read is made once more, for every sign-in.** Until now only a sign-in that went ahead read once more (the
+      first text of this decision); every other sign-in kept its window after one failed read. Now any sign-in's
+      failed read, whether begun at the token, beside the path read or at the chain step, is followed by one more
+      `get_account` for the same path and identity, under the same conditions, and no third. It is inside the
+      existing wait for `leave` (`LEAVE_BANNERS_WAIT_MS`, 1.5 s from the chain step): a second read that fails, or
+      has not answered by then, keeps the window as before, and `leave` is still written only with an answered
+      read. No word on any screen changes; what changes is that one provider hiccup no longer keeps a window open
+      until the key. **Tests:** `vault/signin-cuts.test.ts` "a failed banners read is made once more" (once failed,
+      twice failed with no third read, a read first made at the chain step once and twice failed, a second read
+      still unanswered when the wait ends, on the test's clock), `window-leaves.test.ts` (one failure now leaves; two
+      keep the window) and `match-not-awaited.test.ts` (unchanged). **Mutation checks, by hand:** 4 single changes
+      (no retry and two retries, for a begun read and for a chain-step read): all 4 failed a test, one only after a
+      test was added for it. **Address impact: none.**
+      **After the re-check of PR 293 (2026-12-09, branch `perf/signin-cuts-3`, one low finding).** "Inside the
+      existing wait" was true of the second read's use, not of its sending: the retry fired from the first read's
+      failure with no look at the sign-in, so a first read that failed late (after a cancel or a failure, after the
+      key arrived, or after the 1.5 s ran out) still sent a second `get_account` whose answer nothing could use. Now
+      the second read is not made once the sign-in has ended (`aborted`), the wallet is ready (`leaveClosed`) or the
+      `leave` slot is settled (`leaveSettled`, set by `settleLeave`). Tests in `vault/signin-cuts.test.ts` "the first
+      read fails late" (held then failed while still waiting: retried; after a cancel at the chain step; after a
+      cancel before it; after the wait ended; after the key arrived: no second read). By hand: removing the whole
+      guard fails three tests, removing the settled-slot check fails one, refusing always fails six; removing the
+      ended-sign-in check or the wallet-ready check alone changes nothing observable, because a cancel and the key's
+      arrival both settle a reserved slot (they are kept for a sign-in that never reserved one). Address impact:
+      none.
+- **Tests.** Vault: `standing.test.ts` (the rule) and `match-not-awaited.test.ts` (who goes ahead, every excluded
+  case, the late answer, R1 to R10 and N1 to N6, the fallback flow, `at_login`, the switch, instant sign-in on), each
+  race-looking test with `{ retry: 0 }`. Issuer: `google-match.test.ts` "link: false" (7 tests). API:
+  `migration-0045.test.ts`, `instant-signin.test.ts` (`lateMatch`). Scripts: `admin-instant-signin.test.ts`,
+  `instant-signin-check.test.ts`. End to end: `apps/e2e/tests/signin-no-email-wait.spec.ts` (three browsers; a fixed
+  delay on google-match, never a hold). **Mutation checks, by hand** (2026-12-09): 39 single changes to the rule
+  (`standing.ts`), its call sites in `login.ts`, the readers in `vault.ts` and the switch in `early-wire.ts`: 36
+  failed a test; 3 changed nothing observable, each a second check behind the agreement check (with the two answers
+  equal in every field, "own on the first provider only" and "opened on either" decide the same), and the two
+  combined changes that remove the agreement check as well failed a test. Two of the 36 failed only after a test was
+  added for them (a late `storage_unavailable` must not mark a finished sign-in ended; no banners read begins when
+  the pin names another root). **After PR 279's review:** four tests in `linking.test.ts` whose subject is the
+  awaited match (D255's known identity with the issuer unreachable and with the email permission declined, G-L2's
+  `storage_unavailable`, case B without a token) had moved to the went-ahead path because that file's tabs have two
+  providers; they run with step 4 off again, and the two changes they exist for (dropping `g.opened` from D255's
+  "known"; dropping the awaited `storage_unavailable` throw) each fail a test again. The other sign-ins that go
+  ahead in `linking.test.ts` and `early-display.test.ts` are setups whose subject is not the match. Eight tests
+  added to `match-not-awaited.test.ts`: the late answer after a sign-out, after another identity signed in and with
+  another session's record in place; the two second-tab cases and `takeRecordedEmail`'s guards; every read counted
+  for both kinds of sign-in, with instant sign-in off and on. A ninth after merging D994: its `accessRead` and
+  `matchRtt` are reported only by a sign-in that waited. Ten more single changes by hand: nine failed a test;
+  one changed nothing observable (`takeRecordedEmail`'s first check only saves a read; the check after the read
+  decides). **The bounded hold** (item 14): thirteen tests in `match-not-awaited.test.ts` (held until the answer,
+  with the address in the session, its record and after a reload; the bound to the millisecond; nothing held in the
+  usual sign-in, with the setting off or absent, for `at_login`, or with `late_match` off; the window's notices
+  written before it; a cancel, a sign-out, a newer sign-in, the sign-in's deadline and the match's own end during
+  it), each race-looking one with `{ retry: 0 }`. Ten single changes by hand: nine failed a test; one changed
+  nothing observable (the hold's own abort listener: an abort also stops the match, whose end ends the hold a
+  moment later).
+- Address impact: **none.** Nothing here changes a path, a key, the derivation or a contract's code.
+
+### D996. A record of explicitly revoked shares, kept 91 days, and the vault's "ask again" entry: a sign-out still reaches a browser that comes back after the share's row is gone
+- Date 2026-12-09 · Status: **decided by the Tech Lead, 2026-12-09** (answered "B" to the question raised by PR 277's
+  security review: keep a record of revoked shares, rather than accept the one-day limit or lengthen the row's
+  life); built on branch `feat/revoked-share-record` (from `feat/instant-signin-saved-copy` @ `659b8bcc`; merges
+  after PR 277; not merged, not deployed) · Relates to D992 (decision 4: what forgets the saved copy; its residual
+  (2), which this closes), D178 (the share row as a tombstone, and its pruning), D695 (what counts as signed out),
+  D982 (`FINGERPRINT_SALT_KEY`) · Docs: `api.md` "After the row is pruned", `architecture.md` "The sign-out still
+  reaches a browser that comes back late", `security.md` "The record of revoked shares and the ask-again entry",
+  `operations.md` "The record of signed-out devices" · Migration: **0044** (`0044_revoked_shares.sql`; first numbered
+  0045, renumbered on 2026-12-09 because `feat/signin-no-email-wait`, which was to use 0044, had not merged: that
+  branch takes 0045) · No new words on screen · Changed after PR 281's security review, 2026-12-09 (the last
+  paragraph).
+- **The problem.** D992's vault asks the API, when a session ran out, whether its device had been signed out, and
+  forgets the saved copy on "revoked". Two things stopped that question from being answered. (1) The API deletes a
+  share's row once it is revoked or past its end and a day old, and then knew nothing: a browser coming back later
+  was told "unknown". (2) The question is signed by the session's key, which lived only in the record the vault was
+  discarding, so a question that got no answer could never be asked again.
+- **Decided, on the API.** Every explicit revoke leaves one row in a new table `revoked_shares`: a keyed hash of the
+  share id, the app, the share's session public key under a mask (choice 2), the time. It is written by a trigger on
+  `vault_shares`, in the statement that sets the revoke time, so the six revoke paths (this device's sign-out, "sign
+  out my other devices", Passport Home's "Sign out this device", a change of the account's sign-in methods, an app
+  that stops keeping logins or loses the share's site, and staff's incident command that revokes every live share
+  with one `UPDATE`, `packages/playbooks` `revokeAllShares`) cannot differ and a future one cannot forget. Plain expiry and
+  the cron's pruning record nothing. The cron deletes a record 91 days after the revoke: the saved copy's 90 days
+  and a day, one constant (`REVOKED_SHARE_KEEP_MS`).
+- **Decided, the question.** No new endpoint. A share action whose share has no row is answered `410 share_revoked`
+  when the record exists **and** the request's signature verifies under the record's session key; `404
+  unknown_share` otherwise, with one signature check done either way. So the answer stays signed after the row is
+  gone (the record keeps the public key for exactly this), nobody without the share's own key pair learns that a
+  record exists, and the vault's question and its reading of the answers are unchanged. The dedicated signed read
+  that was first built for this (`POST /v1/vault/share-revoked`) was dropped after the review's note: it added an
+  endpoint, a body format and limit keys to do what the existing answer already says.
+- **Decided, in the vault.** Before a session's record is discarded, an "ask again" entry is written beside it: the
+  non-extractable session key pair, the share id, the partner page, the time; nothing of the wallet. The question
+  is put again at each later page load until its answer is final. **Final** is `share_revoked` (forget the copies)
+  and `unknown_share` (keep them): a share without a row can never be revoked later. `share_expired` and
+  `bad_counter` are **not** final, a point where this goes further than the review's note ("until some state is
+  named"): while the row is there the share can still be revoked (a change of the account's sign-in methods ends
+  expired shares too), so the entry stays until the row is pruned, about an hour after the share's end once it is a
+  day old. The entry also ends when the browser holds no copy of the app, at a sign-out, and at 90 days.
+- **Choices to confirm.**
+  1. *The API secret is reused.* The keyed hash uses `FINGERPRINT_SALT_KEY` under its own label
+     (`hana-id/revoked-share/v1`), not a new secret. Why: no new secret to make, store and never lose in every env;
+     the label keeps it unrelated to the fingerprint salts. Cost: an env without that secret records nothing (it
+     behaves as before this change), and replacing the secret (done only after a leak) now also orphans these
+     records: every record made so far, and that of every share live at the replacement, can no longer be found,
+     so those browsers are told the final "unknown" and keep their saved copy until its 90 days. The replace
+     procedure, the playbook `fingerprint-salt-key-leaked`, `env-secrets`' refusal and `security.md` all say so.
+  2. *The session public key is kept for 91 days, masked, as personal data.* **Confirmed by the Tech Lead on
+     2026-12-09.** It is what lets the answer stay signed. What was first written here and in `security.md` was
+     wrong: the key is not "just a public key that links nothing". The contract call that opened the session
+     (`create_session(jwt, scope_id, session_public_key, …)`, or `login`) is a public, permanent transaction that
+     carries the key next to the sign-in token, so anyone holding the key finds the account in chain history, and a
+     table of keys would say, per signed-out device, who, which app and when (PR 281's security review). So: (a) the
+     key is stored **masked**: XORed with a second HMAC under the same secret (label
+     `hana-id/revoked-share-mask/v1`) over the app id and the share id, computed when the share is made into a
+     column the trigger copies. The database alone gives no key, and neither does the database with the secret,
+     because the mask needs the share id, which is in no table once the row is pruned. It does not protect against
+     someone with the secret and a share id (a database copy from while the row existed has both, as `vault_shares`
+     always had; D1's 30 days of time travel are such a copy), and it hides neither the app nor the time. (b) The
+     docs call the table personal data and say plainly that **an erasure request does not reach it today** (the
+     rows are not keyed by person); it ends by itself at 91 days; `mainnet-readiness.md` 7.18 states the problem
+     for whoever picks it up. The Tech Lead, told this and asked "Are you OK with keeping the list for 91 days,
+     scrambled, and documented as personal data?", answered: **"yes OK on this"**. The alternative (keep only a hash
+     and have the vault send the key) needs a new request body, so a vault change; rejected with the dedicated
+     endpoint.
+  3. *A hash of the share id, not the id.* The id is the handle of the unsigned status read and of Passport Home's
+     device list; a three-month table of ids would be a list of handles.
+  4. *A trigger, not five statements.* One place, atomic with the revoke, and nothing for a new revoke path to
+     remember. Cost found while building: D1 counts the trigger's insert in the revoking statement's
+     `meta.changes`, so the three statements that count the shares they ended now count their own rows with
+     `RETURNING` (`revokeAllFrom`, Home's `revokeShareRow`, `revokeAccountShares`); the tests of each would have
+     caught the old way (Home's "Sign out this device" would have answered `revoked: false`).
+- **With 7-day sessions** (decided by the Tech Lead on 2026-12-09: "yes to 7 days, going into  same contract upgrade
+  as passkeys."; the passkey branch records its decision number): nothing here assumes a session
+  shorter than a day. A revoked share's row is then pruned at the next hourly run once the share is a day old, so a
+  browser **still signed in** can meet a pruned row; it is told `410 share_revoked` from the record (it was told
+  `404 unknown_share`), which is the right answer and forgets the copies. One thing outside this change to check
+  at that upgrade: `SHARE_TOMBSTONE_MS` (24 hours) is documented as "no session outlives its share row by more",
+  which the identity token's mint relies on; with 7-day sessions that constant has to follow the session length.
+  Since the review: a test fails if `SHARE_TOMBSTONE_MS` is shorter than the API's `MAX_SESSION_MS`
+  (`session-expiry-margins.test.ts`), both constants point at each other, and `roadmap.md` ("Stay unlocked for 7
+  days") lists everything that must change with the cap, the API deployed before the contract accepts longer
+  sessions.
+- **What it still does not do.** The browser hears of the sign-out the next time the partner's page is opened in it,
+  not before. Devices **signed in** before this build and migration 0044 (whenever they are signed out: their
+  shares carry neither `revoked_key` nor `revoked_pk`; about a day's window after the deploy), and shares made
+  without the secret, have no record.
+- **Rejected.** Keeping the share's row for 90 days (it holds the wrapped key, the path hash, the site and the
+  device label, and the identity token's mint and Passport Home read it: a larger change with more kept); an
+  unsigned "was it revoked" read (an oracle for anyone holding a share id); answering from the status read (it
+  cannot tell a sign-out from an expiry); dropping the entry at the first named state (misses a revoke that comes
+  after the expiry and before the pruning).
+- Address impact: **none.** Nothing here derives a key or a path, or changes what a sign-in sends to the contract.
+  No contract or SDK change; every released SDK works with it (the vault is ours and changes with the deploy).
+- **Changed after PR 281's security review (2026-12-09), before the merge.**
+  1. *A record that cannot be read is not "unknown".* The first build answered `404 unknown_share` when the read
+     of `revoked_shares` or the HMAC failed; the vault takes that as final and deletes its entry, so one D1 hiccup
+     lost the sign-out for good. Now `503 config_unavailable` (the vault asks again at its next load); `404` only
+     when there is no record or no secret. The same class: a share action re-reads the row to name why a counter
+     did not move, and the cron could prune the row between the two reads; that case now goes through the record
+     too, never a bare `404`.
+  2. *The mask, and the corrected privacy statement* (choice 2 above).
+  3. *Replacing the secret* (choice 1 above): both effects are stated wherever the replacement is described.
+  4. *A page load's unlock that the API refuses* drops the record and its key with **no** entry, as before D996,
+     whatever the refusal. The review first asked for an entry on this route for `share_expired` and for a counter
+     that stays wrong, and the first fix wrote both. The re-check took the counter case out (that share is still
+     live: a kept key could sign a touch, a revoke, an unlock or an identity token's mint), and the builder then
+     found that `share_expired` is not clean either: on this route the session on chain is always still live (a
+     record past its own end takes the "ran out" route), and until its own end, at most 24 hours after the sign-in,
+     a kept key is still accepted by what asks only for the key and a live chain session (`revoke_session`, the
+     write-once fingerprint write, the API's instant sign-in record routes for that wallet: the worst is a
+     withdrawal of the wallet's early-address record). Nothing of that opens, moves or signs with the wallet, but
+     it is more than nothing. **Chosen by the coordinator, 2026-12-09: the safer side.** The entry is written only
+     on the "ran out" routes, where the chain session and the share are both over. The price: a revoke that comes
+     between such an idle expiry and the row's pruning is not heard by that browser, so its copy stays until its 90
+     days or the next sign-out. The Tech Lead is told. `security.md` "What the key can still do" has both cases.
+  5. *The key used when there is no record* is the public half of a key pair generated in the Worker, its private
+     half dropped; no longer random bytes tested for being a point (which workerd may not test), and no fixed
+     fallback.
+  6. *The sixth revoke path* (staff's incident command) is listed and tested.
+  7. *A late "revoked" forgets only the copies saved up to the moment the session was given up* (the entry's time).
+     A later sign-in's copy stays: that sign-in is not the device that was signed out, and it can itself be what
+     revoked the older share. Before, the answer forgot every copy of the app.
+  8. *The check.* `instant-signin:check --d1` requires migration 0044.
+
+### D997. Instant sign-in step 3: the card offers the wallet's whole address for copying before the key, only where this browser's saved copy and the on-chain check agree exactly; an address offered and not confirmed is warned about, and staff are told
+- Date 2026-12-09 · Status: **asked for by the coordinator, 2026-12-09** (with the Tech Lead's confirmation of the
+  saved copy, D992: "the card shows full, copyable addresses before the key exists only when two independent sources
+  agree exactly"); built on branch `feat/instant-signin-full-when-agree` (stacked on D992 and D996; not merged, not
+  deployed). **Decided by the Tech Lead on 2026-12-10: option A, ship on testnet and decide again before mainnet;
+  the five wordings and "copied, not shown" approved as built** (the last paragraph of this entry has it in full);
+  the wording table, with a screenshot of each state, is in the pull request · Relates to D992 (the saved copy; its choice 5, "not
+  copyable from the saved copy alone", stands), D990 (the card), D982 decision 15 (a mismatch after display),
+  D988 (the opt-in for a page), D962 (which path a sign-in can open), D985 (never retried) · Docs: `security.md`
+  "The card's copy", `architecture.md` "Instant sign-in step 3", `operations.md` "Instant sign-in step 3",
+  `api.md` (the discard report), `instant-signin-spec.md` "2026-12-09: the card's copy" · Migration: none · Playbook
+  `early-addresses-discarded`.
+- **The rule, per chain.** The card's line for a chain offers the copy only while all of this holds: the environment's
+  instant sign-in switch is on; this browser's saved copy is up for the identity whose token was just checked (D992's
+  one rule) and has a line for the chain; the on-chain check ended `found` for the same path, with the chain
+  verified on both NEAR providers, its record `confirmed` by a key earlier, and displayable (`windowAddresses`);
+  and the saved copy's salted hash of the whole address is exactly the check's address (`copy.matches`). No copy, a
+  record only `on_chain`, a provider that failed or differed, a check that did not end, a copy that came down, the
+  switch off: the line is as before D997 (shortened, "Still loading", not copyable). `EarlySignIn.tellAgreed`
+  (`packages/web/src/vault/early-signin.ts`) names the agreeing chains; `EarlyDisplay` checks each address again
+  (canonical form, the short form on show equal to the address's own) and fails closed.
+- **What an attacker now needs.** To put a wrong whole address on a user's clipboard: write this browser profile's
+  vault storage (a planted copy, which needs the victim's account id) **and** make Journear's lookup and both NEAR
+  providers agree on the same wrong address for a record a key had confirmed (a wrong record on chain, or the
+  database and both providers controlled together). Either alone changes nothing: a planted copy alone is D992's
+  case (short, "Still loading"), a wrong record alone is decision 15's (short, and it disagrees with the copy, which
+  takes the copy's lines down).
+- **Different from what was asked: the whole address is not drawn.** The line keeps its shortened form and gains the
+  word "Copy"; a tap puts the whole address on the clipboard. Why: the vault frame is 320 × 72 px in every released
+  SDK (the SDK sets the size, the vault cannot), and a Stellar address is 56 characters, a NEAR one 64: three whole
+  addresses do not fit, and a wrapped or scrolled address is harder to check than its two ends. The whole address
+  is in the frame's document only for the moment of the copy (an off-screen, read-only field, removed at once):
+  never drawn, never in a label, an attribute or a message to the page.
+- **The control.** While a card has a line that offers the copy, a transparent zone lies over the frame; a trusted
+  tap is given to the line under it, found from where the lines are at that moment (nothing is positioned ahead of
+  time, so a hidden or resized frame cannot make a tap copy another line's address); a tap anywhere else is the
+  launcher's own. Each such line also has its own real button, visually hidden, named "Copy your <chain> address",
+  for a keyboard and a screen reader; the line is outlined while it has the focus. Only a trusted click copies
+  (`isTrusted`): the partner's page cannot script the frame, and a script in the frame is not a tap. After a copy
+  the line says "Copied" for 2 s (`CARD_COPIED_MS`) and a screen reader hears "<chain> address copied".
+- **Clipboard: found by test, in a cross-site frame as the SDKs make it** (Chromium, Firefox, WebKit; the frame has
+  no `allow` attribute in any released SDK). `navigator.clipboard.writeText` is refused in Chromium there
+  (`NotAllowedError`: the Clipboard API is blocked by permissions policy) and works in Firefox and WebKit;
+  `document.execCommand('copy')` inside a trusted click works in all three. So `copyText` (`launcher.ts`) uses
+  `execCommand` and falls back to the async clipboard only where `execCommand` says no. **No SDK change is needed.**
+  Where neither works, nothing is claimed (the line does not say "Copied").
+- **"Offered and not confirmed": one rule for every end.** From the moment the card draws a line's copy control the
+  user may have that address on the clipboard. The key confirms it only if the sign-in ends on the same path with
+  exactly that address. Every other end is told to the user, and all but the user's own act to staff:
+
+  | How the sign-in ends | The sign-in | The card | Staff |
+  |---|---|---|---|
+  | The key, the same path, every offered address equal | carries on | "Your wallet is ready", the key's own lines | nothing |
+  | The key, the same path, an offered address differs | **stopped** (`wallet_check_failed`), signed out; `login()`'s error ends with the notice's sentence | "Sign-in stopped. Don’t use an address you copied just now." and "Sign in again" | the record is withdrawn (the mismatch alert) and `copy_mismatch`; both waited for, at most 3 s |
+  | The key, on another path than the one shown | **stopped**, the same way | the same card | `copy_path_moved`; nothing is compared or withdrawn |
+  | A failure before the key (a refusal, the pairing, an unchecked identity, any error) | fails as it would | "Sign-in didn’t finish. Don’t use an address you copied just now." and "Sign in again" | `copy_pairing_failed`, `copy_identity_unchecked` or `copy_other` |
+  | The sign-in times out | fails as it would | the same failure card | `copy_timeout` |
+  | The user's own act: a cancel, the window closed, a blocked window dismissed, a newer sign-in, a sign-out here or in another tab | ends as it would | the notice "If you copied an address just now, don’t use it." until it is tapped (a tap only dismisses it; nothing else takes it away, no clock either) | nothing |
+  | The tab is closed, the page reloaded or the frame destroyed while the copy is on offer | ends with its document | **at the next vault start in this browser for the app (within 24 h): the notice, until it is tapped** (see "the warning is owed across reloads" below; before 2026-12-09's re-check: nothing) | `copy_page_closed`: counted, never alerted alone |
+  | Any of the warning rows above, and the page is reloaded (or the tab closed) before the user taps the warning | | at the next vault start for the app (within 24 h): the notice, until it is tapped | nothing more |
+  | The key was equal, and something fails afterwards | fails as it would | the ordinary failure card | nothing: the address was confirmed |
+
+  The stop on another path is new: before D997 a moved path only hid the lines. A path can move only to another
+  path of the same identity (D962), so the wallet that opens is still the user's; but the address on the clipboard
+  is then not the address of the wallet this sign-in opened, and nothing later would say so.
+- **The reviewer's alternative, "offer the copy only once the path can no longer change": looked at, not built.** In
+  the default flow the path is fixed inside the one `POST /v1/login`, the same answer that brings the key: there is
+  no earlier point to wait for. An earlier point exists only by reading the session on chain while the MPC is
+  still working, which costs a poll and would take away only the moved-path row of the table. The rule above covers
+  every row instead.
+- **Staff are told, and what that needs.** Yes: an address offered for copying and contradicted means both sources
+  were wrong at once, which is the two-sided attack above or a serious fault. The vault sends the existing discard
+  report with `copy_` before the reason (core `EARLY_COPY_DISCARD_PREFIX`; the same signed message, limits and
+  rating). The API takes it from **any** app (the card is Journear's, shown for every app; a page's report still
+  needs the app's opt-in, D988) and writes the same `early_addresses_discarded` alert with `sentToPage: false,
+  offeredForCopy: true` and the plain reason. Where the page was also sent the addresses (an opted-in app), the one
+  report is the page's (`sentToPage: true`). It needs: **the API deployed with or before the vault** (an older API
+  answers `400` to a `copy_` reason; the vault drops that, the user is still warned and the sign-in still stopped,
+  but staff hear nothing), and playbook `early-addresses-discarded`, which now starts with "a row with
+  `offeredForCopy`". No migration, no new secret, no new alert kind.
+- **What the partner's page can learn.** Nothing of the address, in any form, before the key: no early event, no
+  `loginProgress` stage, no change of the frame's size, and the `ui` words are the same with and without the copy
+  (tested against SDKs 0.0.0, 0.3.1, 0.5.3 and 0.6.0). It can learn that a warning was shown: the notice's label is
+  its fixed sentence, and the stop's error message ends with it. A page that covers or moves the frame to win a tap
+  gets the user's own agreed address onto the user's clipboard and is told nothing; reading the clipboard needs the
+  browser's own permission, and what it would read is what the key gives that page seconds later.
+- **No switch of its own.** The environment's instant sign-in switch stops it with everything early; a release with
+  `EARLY_COPY_WHEN_AGREE` false stops only this.
+- **Marks.** `hana-early:agreed` (both sources named at least one chain) and `hana-early:card-copy` (the card first
+  drew a copy control), beside the others in the vault frame.
+- **Tests.** Unit: `early-saved.test.ts` and `early-saved-copy.test.ts` (the rule's every part, each end of the
+  table, the SDK comparison), `signin-card.test.ts` (the card's states), `dom.test.ts` "D997" (the zone, the
+  buttons, the trusted click, the clipboard's two ways), `apps/api/test/instant-signin.test.ts` (the `copy_`
+  reports). End to end, never retried, Chromium: `instant-signin-saved-copy.spec.ts` "D997" (a real tap and a real
+  paste give the wallet's whole address; the keyboard; a failure; a sign-out; a planted copy with a wrong record on
+  chain is offered, stopped at the key and reported). Mutation checks are listed in the pull request.
+- **Changed after PR 286's security review, 2026-12-09** (ready after changes; the agreement rule, the copied address
+  and the stop logic held up):
+  1. *A warning about a copied address has no clock.* The stop card, the failure card and the notice ran on a 30 s
+     wall clock, in a hidden tab too. Someone who taps "Copy" usually goes elsewhere to paste, so the warning could
+     show and go unseen with the unconfirmed address still on the clipboard. Now each of the three stays until the
+     user taps it. The price, accepted: until then it holds the launcher, so a later sign-in's card or an approval's
+     button waits under it (one tap). A failure card with **no** copy warning keeps its 30 s, counted only while
+     the document is on show (1 s steps; a step counts only if the document was on show at its start and its end;
+     one step per timer at most, so a frozen page's late timers cannot use it up). The table above says "until it
+     is tapped".
+  2. *The key confirms by the whole address, not the shortened line.* The card took the key's own line as the
+     confirmation when its shortened form equalled the one drawn. The early part's own comparison already stopped
+     the sign-in on any difference, so this was the second check only, but a second check that two addresses with
+     the same ends would pass. Now `EarlyDisplay` holds the whole address of each chain whose control the card drew
+     and, at the key, tells the card which chains the key's whole address confirms.
+  3. *`mismatch` and `path_moved` reports have an hourly budget of their own* (20 per app, `DISCARD_STOP_ALERTS_PER_HOUR`;
+     past it a `burst` row of their own). Since `copy_` reports come from any app, the shared 20 an hour could be
+     spent by ordinary failures and leave a real one counted in the burst row.
+  4. *"Copied" cannot be verified, and is not checked on real phones.* `execCommand('copy')` can answer true
+     without copying on some mobile browsers; the frame cannot read the clipboard back. Stated in `security.md`
+     (residual 5) and `mainnet-readiness.md` 7.19: real-device checks on iOS Safari, Android Chrome and in-app
+     webviews before mainnet, and with them a fresh look at whether "Copy" should wait for the key. The end-to-end
+     tests now also assert that each warning card's heading and button fit unclipped in the 72 px frame.
+- **Changed after PR 286's re-check, 2026-12-09: the warning is owed across reloads.** The re-check found one Low
+  left: the warning lived only in the vault document's memory, so a reload (common after a `login()` that was
+  refused), a closed tab or a destroyed frame lost it, while the docs said "nothing else takes it away". The
+  coordinator asked for the stronger of the reviewer's two options. Built (`packages/web/src/vault/copy-warning.ts`,
+  record.ts `CopyWarningRecord`):
+  - **What is kept.** One entry in the vault's own record store per sign-in whose card drew a copy control:
+    `{ v, t: 'copy-warning', sinceMs }` under `copy|<signer>|<appId>|<scopeId>|<random id>`. A time, and nothing
+    else: no address (whole or short), no chain, no path, no identity, no session, no page.
+  - **Written** when the card is about to draw its first copy control (the store is asked before the control is
+    drawn). **Deleted** when the key confirms every offered address, or when the user taps the warning: the stop
+    or failure card that carries it (its "Sign in again"), or the notice. Nothing else deletes it but its age.
+  - **Shown** at the next vault start in this browser for the same app (signer, app, scope), after `ready`: the
+    existing notice, "If you copied an address just now, don’t use it.", until tapped. No new words.
+  - **Age limit, decided: 24 hours** (the coordinator's suggestion, taken). Why: the words say "just now", and
+    past a day they are no longer true and the clipboard has almost always been written over; shorter (an hour)
+    would miss a laptop closed overnight, which is the case the entry is for. Older entries are deleted unseen at
+    the next vault start (of any app: the limit is a deletion limit); so is one dated more than 10 minutes ahead of
+    the vault's server-corrected clock.
+  - **A second tab, decided.** While the sign-in that wrote the entry is still running in a live tab, that tab
+    holds a Web Lock named after the entry (the key may still confirm it). A vault that starts meanwhile waits
+    behind the lock and shows nothing; when the sign-in ends, or its document goes away, it reads the entry again
+    and shows the notice if it is still there. So: confirmed in the first tab, the second shows nothing; failed
+    or stopped there, both warn; the first tab closed, the second warns. A start while another tab shows its
+    warning untapped shows the notice too (the clipboard is the device's, not the tab's). A tap deletes the entry
+    for later starts; a notice already on show in another tab stays until tapped there. A tab that was open before
+    the entry existed shows nothing until its next start. Without Web Locks, a start during another tab's sign-in
+    shows the notice at once (towards the warning).
+  - **Storage unavailable, decided: today's behaviour.** No store, a write that fails, a store that cannot be read
+    at the start: nothing is written or shown, nothing throws, and the warning is the card's alone (a reload loses
+    it; a closed tab is only counted). A delete that fails twice leaves the entry: one warning too many.
+  - **The partner's page** cannot read or write the entry (the vault origin's IndexedDB, partitioned by site), and
+    cannot make one except by a sign-in whose card really offers a copy. It learns what it learns from the notice
+    today: the launcher's label is the notice's fixed sentence.
+  - **Another app** never sees it: the key names the signer, the app and the scope, and a vault lists only its own.
+  - **A sign-out does not clear it, decided** (the coordinator's view, taken): the warning is about the clipboard,
+    not the session. The saved copies are forgotten at a sign-out as before; the debt is not.
+  - **Cost.** A returning user who reloads without tapping sees the notice again at every start for up to 24 h,
+    over whatever the launcher would show (one tap). In a browser that clears site storage, the entry goes with it.
+  - **Tests.** `copy-warning.test.ts` (the entry, the limit, another app, values that are not entries, the second
+    tab, storage failures), `signin-card.test.ts` "owed across reloads" (what the card tells the store, and when),
+    `early-saved-copy.test.ts` (through the whole vault: a reload after a stop and after a failure, a tab closed
+    mid sign-in, confirmed then reload, tapped then reload, the age limit, another app, a sign-out, second tabs, a
+    refusing store), e2e `instant-signin-saved-copy.spec.ts` "D997" (a real reload after a stop and in the middle
+    of a sign-in shows the notice; after a confirmed sign-in, and after the tap, nothing).
+- **Decided by the Tech Lead, 2026-12-10** (PR 286, "Copy before the key arrives"; relayed by the coordinator):
+  - **Option A: ship on testnet, decide again before mainnet.** The feature is no longer waiting for an approval to
+    merge. It is not approved for mainnet: whether a card may offer "Copy" before the key at all is decided again
+    before mainnet, with the real-device clipboard results (`mainnet-readiness.md` 7.19).
+  - **All five wordings approved as built:** "Copy"; "Copied"; "Sign-in stopped. Don’t use an address you copied
+    just now."; "Sign-in didn’t finish. Don’t use an address you copied just now."; "If you copied an address just
+    now, don’t use it."
+  - **The two screen-reader labels approved as written** (the Tech Lead, 2026-12-10): "Copy your <chain> address"
+    and "<chain> address copied".
+  - **"Copied, not shown" approved:** the line keeps the shortened address and the tap copies the whole one; the
+    whole address is never drawn ("Different from what was asked" above).
+  - Nothing in the code changed with this decision.
+- **Address impact: none.** Nothing derives a key or a path. No contract change, no SDK change, no migration.
+
+## Passkeys, the contract's verifier (piece 2; branch `feat/passkey-contract-p2`), 2026-12-09
+
+From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and what was decided while building.
+
+### D998. Contract layout version 6 goes to the passkey change; the parked second-signer change becomes version 7
+- Date 2026-12-09 · Status: **decided by the Tech Lead, 2026-12-09** ("also ok on ver 6 going to passkeys.") ·
+  Built: nothing (no layout changes on this branch; the passkey change's `migrate` is piece 3 of `passkey-spec.md`'s
+  build plan) · Docs: `contract-interface.md` ("Layout numbers: one number, one layout"), `passkey-spec.md` (a dated
+  note under the status, in "Contract changes" and in the build plan) · Relates to D966, D967 item 2, D982 (the
+  fingerprint took v5), the 2026-12-09 line "contract layout v5 means the wallet-fingerprint layout, for good",
+  D565 and D630–D639 (the second signer, on its own branch only) · Number note: D996 was the highest on any remote
+  branch on 2026-12-09 (`feat/revoked-share-record`; D995 on `feat/signin-no-email-wait`); D997 is left free.
+- **The numbers, one layout each:** v3 email login, v4 the exit client, v5 wallet fingerprints (on sandbox-dev since
+  2026-12-09), **v6 passkeys** (not built), **v7 the second signer** (`feat/second-signer-s1`, local, not pushed).
+- **What this supersedes.**
+  - `passkey-spec.md` was written when the passkey change was to be v5: its "`migrate` v5", "New state (v5)" and
+    "v4 → v5" wording is from before D982. Read each as v6, a step from v5 that keeps the v5 state (the fingerprint
+    map included) and adds the passkey fields after it. The spec's decided sections are left as written; a dated
+    note at each place says so.
+  - The 2026-12-09 line above said the second-signer change "becomes v6" before it merges. It becomes **v7**: its
+    field appended after the passkey change's, a `migrate` from v6 that keeps the earlier steps, and its events,
+    tests, fixtures and docs renumbered with it. If the second signer were ever to ship before passkeys, the two
+    numbers would be swapped by a new decision, not silently.
+- **Why it matters:** `migrate` tells layouts apart by their number, so two layouts under one number leave only the
+  byte length to tell them apart. Fixing the order now means the passkey change's piece 3 can be written against v5
+  as it stands on sandbox-dev.
+- Address impact: **none** (a number; no code, path or derivation changes here).
+
+### D999. The contract's longest session becomes 7 days, in the same contract upgrade as passkeys (layout v6)
+- Date 2026-12-09 · Status: **decided by the Tech Lead, 2026-12-09** ("yes to 7 days, going into  same contract
+  upgrade as passkeys.") · Built: **nothing on this branch.** This branch changes no method of the contract; the cap
+  is a change to `create_session` and `create_session_and_derive`, and goes with piece 3, which carries the layout
+  change and the governed upgrade · Docs: `passkey-spec.md` (piece 3's list in the build plan, with a dated note) ·
+  Relates to D967 item 3 and its reasons (the stay-unlocked window was lengthened to 23 h 50 min inside the on-chain
+  session, and "the 7-day window (a share outliving the chain session) was looked at and not chosen"), D178 (share
+  tombstones), D610, D971, D973 (the session's end at the API), D998.
+- **What changes in the contract (piece 3):** `MAX_SESSION_MS` in `contracts/hana-signer/src/sessions.rs` (24 hours
+  today) becomes 7 days, and the refusal text `Session expiry must be within 24 hours` changes with it.
+- **What must follow it, or the longer session is unsafe or simply unused.** Listed here so piece 3 and the API's
+  piece carry each one; none is done:
+  1. **The share's tombstone.** `SHARE_TOMBSTONE_MS` (`apps/api/src/vault/cron.ts`, 24 hours) is "the contract's
+     longest session: no session outlives its share row by more". A revoked or expired share's row must stay for as
+     long as its on-chain session can live, because the identity token's mint refuses a dead share only while the
+     row exists. It becomes 7 days with the cap, in the same deploy or before it, never after. The record of
+     revoked shares (D996, merged into `next` the same day) begins where the row is pruned: the "24 hours old" in
+     `apps/api/src/vault/revoked-shares.ts` and migration `0044_revoked_shares.sql` follows the tombstone, and D996's
+     reasoning about a kept session key ("what the key can still do" in `security.md`) is to be re-read with a
+     session that can live 7 days.
+  2. **The API's own bound on a session's end** (`MAX_SESSION_MS` and the 60-second margins in
+     `apps/api/src/validate.ts`, D973), which mirrors the contract's.
+  3. **The app setting `session_ttl_ms`**: capped at 23 h 50 min by a `CHECK` in the database
+     (`migrations/0003_vault.sql`), by `MAX_SESSION_TTL_MS` in `packages/core/src/policy/validate.ts`, and it is at
+     once the on-chain session's length, the server share's absolute life, the saved record's end and the cap on
+     auto-approve consents (`maxConsentMs`). Whether all four follow to 7 days or only the first three is a
+     question for the Tech Lead before it is built (a 7-day auto-approve consent is a different thing from a 7-day
+     sign-in).
+  4. **D967's two reasons against 7 days no longer apply as written**, because the chain session itself is then 7
+     days: a share no longer outlives it. What does change: a stolen session key (with its share) is useful for up
+     to 7 days instead of 1, bounded as today by `max_uses`, by revocation and by the owner's lever that ends every
+     session at once (`set_sessions_valid_from_ms`). `security.md`'s account of a stolen session is rewritten with
+     the change.
+  5. **Sessions opened before the open time was stored** fall back to "opened no earlier than expiry less
+     `MAX_SESSION_MS`" (`opened_no_earlier_than`, `sessions.rs`). That fallback must keep the old 24 hours for those
+     sessions, or `set_sessions_valid_from_ms` would judge them by a bound they were never opened under.
+  6. **The 2-hour limit on the key in memory** (D967) and Passport Home's 20-minute sessions
+     (`HOME_SESSION_MAX_MS`) are not session-length settings and do not move.
+  7. The texts that say "24 hours" to people and partners (`api.md`, `integration.md`, `contract-interface.md`, the
+     console's setting), the API's generated list of the contract's refusals (`apps/api/src/passkey/signer-panics.ts`
+     holds `Session expiry must be within 24 hours`), and the contract's and the API's tests of the bound.
+- **Why in the passkey upgrade:** one governed upgrade and one rehearsal instead of two; the passkey change already
+  touches the two session methods.
+- Address impact: **none** (a session's length is in no path and no derivation).
+
+### D1000. Passkeys piece 2: the contract's verifier is a pure module that nothing calls; what was decided while building it
+- Date 2026-12-09 · Status: **built as `passkey-spec.md` piece 2 describes; the points below decided while
+  building, for review in the PR** (the first is a change to a text the TypeScript side already had) · Built (branch
+  `feat/passkey-contract-p2`, not merged, not deployed): `contracts/hana-signer/src/webauthn.rs`; its tests
+  `src/tests/webauthn/` (61); the differential generator and corpus `packages/core/test/passkey-diff.ts`,
+  `passkey-diff.test.ts`, `vectors/passkey-diff-v1.json`; the test-only crate `contracts/webauthn-probe` and the
+  sandbox tests `contracts/integration-tests/tests/webauthn.rs`; `packages/core/src/passkey/errors.ts` (one text);
+  `scripts/ci-changes.mjs` (the Rust tests' new inputs), `scripts/dep-audit.mjs` and `dep-audit-allow.json` (the
+  probe's lockfile), `.github/workflows/ci.yml` (the cache list) · Docs: `passkey-spec.md` ("Notes from the build of
+  piece 2", the gas figures, "To confirm" 1, 2, 3, 26 and the new 27 to 30), `architecture.md` ("Passkey proofs: the
+  contract's verifier"), `security.md` ("Passkey proofs in the contract"), `contract-interface.md` ("Passkey proofs:
+  a module nothing calls yet", "Gas of a passkey verification"), `operations.md`, `README.md` · Relates to D964,
+  D966 (the spec's decisions), D972 (the API's check and its lists of refusal texts), D998, D999.
+- **Scope.** Piece 2 only: the proof's byte form, the identity rule, the two challenge forms, checks 1 to 8, the
+  shared vectors, Wycheproof, the differential test. Not built: the funnel, the record, the address list, any
+  state, `migrate` (piece 3).
+- **Decided while building:**
+  1. **`aud_invalid`'s text is "The passkey proof has an invalid aud"** on both sides (it was "Invalid aud in the
+     passkey proof" in `errors.ts`). The old text contained `Invalid aud`, a refusal the contract already gives, and
+     the API tells the contract's refusals apart by finding one text inside another; the spec says a passkey refusal
+     must not reuse a text the contract has. No other file used the old words. A contract test now fails on any
+     such clash, in either direction.
+  2. **The module keeps two refusals the spec called TypeScript-only**, `record_mismatch` and `text_prefix`, because
+     it is pure and is handed its record by a reader, as the TypeScript verifier is. It also refuses a record that
+     is not a key of the identity rule's byte form (an RSA record with exponent 1 or 3 could be forged against),
+     leaving only "on the curve" to the signature check. The contract's own storage can reach none of these.
+  3. **The contract's refusal texts are the TypeScript messages, word for word**, held equal by a contract test that
+     reads `errors.ts`. They are not panics yet: the module answers a result and piece 3 panics with the text.
+  4. **The fuzzing harness is the spec's differential form**, a seeded generator on the TypeScript side with a
+     committed corpus the Rust tests read, plus seeded properties in the crate. Not cargo-fuzz: it needs a nightly
+     toolchain and new dependencies, and would test the same parser. The longer run is two commands, not yet a step
+     of `pnpm verify --full` ("To confirm" 30). *(Later the same day it became one: see "After the security review"
+     below.)*
+  5. **The sandbox reaches the module through a test-only crate**, `contracts/webauthn-probe`, that compiles the
+     same source file. The alternative, a test method on hana-signer, would have put code in the audited contract
+     and made the module reachable. The probe's `Cargo.lock` holds no package or version that hana-signer's does
+     not, so it brings no new crate; it joins the advisory check with the three serde_json entries hana-signer has.
+  6. **No new dependency anywhere.** P-256 is the host function; the curve check uses `num-bigint`, already linked
+     for RSA; the proof and the JSON are read by hand.
+- **Measured** (sandbox): an ES256 sign-in's verification 1.62 Tgas, an ES256 sign-up's 4.77 (3.20 of it the curve
+  check), RS256 17.1, the costliest proof 17.5, each under a budget a test holds.
+- **Checked by hand** (mutation: one rule of `webauthn.rs` taken out or changed at a time, then `cargo test --locked
+  webauthn`): 123 changes, 112 of them fail at least one test. The other 11 are each a rule held twice, and the
+  change that takes out both holds fails a test: the proof text's base64 (the strict decoder and the comparison with
+  the re-encoded text: 5 changes pass alone, the 2 that leave neither hold fail); an unknown algorithm in a proof
+  (the decoder and the key rule); the RSA exponent's length (the decoder and the key rule); an unknown algorithm in a
+  record (the form check and the fingerprint); the RS256 signature's length (the module and the RSA verifier it
+  calls, `oidc.rs`, which this branch does not change); an RS256 record with a 64-byte signature (refused as
+  `signature_invalid` by either verifier); and one change that was too weak to be a removal (a high surrogate
+  followed by another escape), whose two real removals fail. One change found a missing test (a key that is not a
+  string inside a nested object), which was added.
+- **Found and not changed here** (each a "To confirm" item with a recommendation): the TypeScript verifier counts
+  the 4,096 limit in UTF-16 units, not bytes (27); the curve check's cost (28); the API's generated list of the
+  contract's refusals stops at `lib.rs`'s first `#[cfg(test)]` and so misses the refusals written after it (29).
+- **After the security review of PR 287** (2026-12-09, at `b2e5f70f`: ready to merge, three lows; the changes are
+  additive, tests, comments and docs, and no rule of the module changed):
+  1. *A test gap closed on both sides:* a surrogate escape next to the raw character whose half it would be
+     (`"\uD83D😀"`, `"😀\uDE00"`, in a value and in a key) is refused by both scanners and is now in the contract's
+     table and in the generator.
+  2. *A fourth place where the two verifiers name a different fault,* now listed and in the corpus: an ordinary
+     proof whose record is an ES256 key on no point of the curve, filed under its own fingerprint. TypeScript:
+     `record_mismatch`; the contract: `signature_invalid` (it checks a record's bytes and leaves the curve to the
+     signature check, which costs nothing more; the curve check would cost 3.2 TGas on every sign-in). The
+     contract's own storage cannot hold such a record. The differential test lets exactly this pass and requires the
+     corpus to hold it. The corpus was regenerated (the generator's lists changed), under the next seed whose corpus
+     meets the corpus test's bars (0x0d200).
+  3. *`Verified.cred` says on the field itself* that it is never evidence of which passkey signed.
+  4. *The list of what piece 3 must do that the module cannot* is in `passkey-spec.md` under that name (thirteen
+     points, from the review).
+  5. *"To confirm" 27 to 30:* the builder and the reviewer recommend the same; recorded as proceeding unless the
+     Tech Lead objects (told 2026-12-09): the TypeScript side counts UTF-8 bytes in piece 5's next part (27); the
+     on-curve check is kept (28); the generator of the contract's refusal list is fixed now in a branch of its own
+     (`fix/signer-panics-scan`) and piece 3 writes `PASSKEY_VERIFIER_PANICS` from `Refusal::message`, both before
+     the `PASSKEYS` switch goes on (29); cargo-fuzz as a separate non-shipping crate before the audit freeze (30).
+  6. *The longer differential run is a step of `pnpm verify --full`* (`passkey-diff`, in the contract's lane after
+     its builds; `PASSKEY_DIFF` in `scripts/verify.mjs`): the TypeScript generator writes 40,000 inputs under seed 1
+     into hana-signer's `target/`, and the contract's differential test, named in full with `--exact`, reads them.
+     About 70 seconds on a busy machine (30 to write, 40 to compare). A test in `scripts/test/verify.test.ts` fails
+     if the Rust test is renamed, since `cargo test <name> -- --exact` passes having run nothing.
+- 2026-12-09 (branch `feat/passkey-p5-next`, not merged; piece 5's second part): **"To confirm" 27 is done.** The
+  TypeScript verifier counts the proof text's 4,096 limit in UTF-8 bytes (`passkeyProofBytes` in
+  `packages/core/src/passkey/proof.ts`), as the contract's `proof_bytes` does, and before every other check. The
+  third place where the two verifiers named a different fault is gone. The constant is renamed
+  `PASSKEY_PROOF_MAX_BYTES` (was `…_MAX_CHARS`; only a test used it). A text over the limit in UTF-16 units is over
+  it in bytes, so it is refused without being encoded; a lone surrogate counts as the 3 bytes it would be sent as.
+  The shared vectors are unchanged. The corpus was written again **under the same seed**: the rule beside
+  `DIFF_SEED` moves the seed when the generator changes, and here only the verifier did, so the inputs are byte for
+  byte the same and 4 verdicts changed (`text_base64` → `text_too_long`); the rule's text now says so. The API's
+  outer check of a proof's shape (`isPasskeyProofShape` in `apps/api/src/validate.ts`) needed no change: its
+  pattern admits only ASCII, where characters are bytes. **Left for piece 3**, because this part did not touch the
+  contract's tree: `differential.rs` still has the arm that let the old difference pass (`TextTooLong` against
+  `text_base64`); no input reaches it now, and it should be deleted so that a return of the difference fails the
+  contract's test as well as the TypeScript corpus test, which already fails on it. **Address impact: none** (a
+  refusal's name for a text that both sides refuse; no accepted proof, path or key changes).
+- **ADDRESS IMPACT: NONE.** No existing function of the contract is changed (the only edits to existing contract
+  files are one `mod` line in `lib.rs` and one in `tests.rs`); nothing calls the new module (a unit test fails if
+  any file names it); the built wasm holds nothing of the module (three builds at one path with `cargo near build
+  non-reproducible-wasm --no-abi`, 626,599 bytes each: this branch's wasm is byte for byte the wasm of `e8e075f7`,
+  the commit it started from, with four comment lines put where `lib.rs` now declares the module, sha256
+  `d04e2a9df9a17aea5ba91741938f0a27629bc578bd0d32c95b938c32f71177d0`; against `e8e075f7` unedited, sha256
+  `60635be7c334d153be222c66e5917a16d74819606b3a1a8c3fa10de95cf23a99`, 23 bytes differ, each the line number of a
+  panic location in `lib.rs`, 4 higher); no state, layout, path or derivation is touched. The identity rule in the module becomes an
+  address input for passkey users only when piece 3 lets the contract accept a passkey proof, and it is the rule
+  D966 decision 3 fixed, pinned by the same vector file and hash as the TypeScript side.
+
+### D1001. Passkeys piece 3, in part: the contract accepts a passkey proof where a session is opened (layout v6); links, the sign-up backup and removal are not built and wait for the Tech Lead
+- Date 2026-12-09 · Status: **built in part as `passkey-spec.md` piece 3 describes; the choices below made while
+  building, for review in the PR; five questions open for the Tech Lead** · Built (branch
+  `feat/passkey-contract-p3`, not merged, not deployed): `contracts/hana-signer/src/passkeys.rs` (new) and changes
+  to `sessions.rs`, `issuers.rs`, `registry.rs`, `exit.rs`, `links.rs` (one visibility), `lib.rs`, `init.rs`,
+  `events.rs`, `governance.rs`, `migrate.rs`, `webauthn.rs` (the module-wide `allow` removed); unit tests
+  `src/tests/email/passkeys.rs` (41) and the address pin in `src/tests.rs`; sandbox tests
+  `contracts/integration-tests/tests/passkeys.rs` (5) with `tests/common/passkey.rs` · Docs: `passkey-spec.md`
+  ("Notes from the build of piece 3"), `contract-interface.md` ("Passkeys (v6)", "Changed in the passkey upgrade",
+  "Gas, storage and size of the passkey calls"), `architecture.md` ("Passkeys in the contract"), `security.md`
+  ("Passkeys in the contract's sign-in"), `operations.md` ("Upgrading the signer to v6 (passkeys)"),
+  `mainnet-readiness.md` (row 4.25), `README.md` · Relates to D964, D966, D972, D998, D999, D1000, D1002, D1003,
+  D1004.
+- **Scope built.** A passkey proof as the `jwt` of `create_session` and `create_session_and_derive`; the passkey
+  session payloads; the record (written only from a verified registering proof, only if absent, never changed) and
+  the RSA list; `set_passkey_origins` with its shape rules and the governance delay on additions; the registry and
+  exit rules for `passkey`; the reserved provider name; layout v6 and `migrate` v5 → v6; the 7-day cap (D1004);
+  events `1.5.0`; views `get_passkey_config`, `get_passkey`, `get_rsa_passkeys`. The thirteen points of the spec's
+  checklist are answered one by one in the spec's "Notes from the build of piece 3".
+- **Not built, because the spec is silent or contradicts itself on something that decides who can change a wallet's
+  sign-ins or what is stored. Questions for the Tech Lead:**
+  1. **Links with a passkey party.** The spec's table says the three link methods accept a proof for either party;
+     its checklist (point 8) requires a nonce that commits to the identity key for an ordinary proof outside a
+     session; its "To confirm" 22 says the exact bytes and a shared vector are still to be defined "before piece 3".
+     They are not defined. Recommended: define the bytes and vectors in the spec first, then build links as a piece
+     of their own. Until then every link method refuses a passkey proof.
+  2. **The sign-up backup** (`signup_link`): the same gap.
+  3. **Removing a passkey** (`retire_root`, `cancel_retire_root`, "a removed root is refused"): not built.
+  4. **Must its state (`retired`, `retire_delay_ms`) be in v6?** The spec's table lists it with this layout; the v6
+     built here does not have it. Recommended: decide before v6 is deployed anywhere; until then adding fields to v6
+     costs nothing, afterwards it is a v7.
+  5. **The two refusals about a proof's time** stay out of the API's stop list (D1003). Confirm.
+  So a passkey wallet on this contract has one way in and no recovery: acceptable only while `PASSKEYS` is off
+  everywhere, which it is.
+- **The questions after the security review of PR 292 (2026-12-09): builder / reviewer / state.**
+  1. Links: both say a piece of its own, bytes and vectors first. **Agreed.**
+  2. The sign-up backup: the same; the reviewer adds that **the backup must exist before `PASSKEYS` goes on for
+     anyone but staff**. **Agreed.**
+  3. Removal: after links. **Agreed.** To carry into its design: under v6 a removed passkey's open sessions can
+     last up to 7 days for a direct caller (24 hours through the API), so the design must say whether a removed
+     root is also refused at `derive_key` (`passkey-spec.md` "Removing a lost or copied passkey").
+  4. `retired` and `retire_delay_ms` in v6 before any deploy? Builder: decide first (adding to an undeployed v6
+     costs nothing). Reviewer: not needed; a v7 `migrate` appends them, and adding fields nobody has designed risks
+     freezing a wrong shape; v6 may go to sandbox-dev on condition that no real user's passkey wallet exists
+     before v7. **Open: the Tech Lead decides.**
+  5. The time refusals out of the stop list: **agreed**, and the two address-list refusals went out with them
+     (D1003).
+  6. (D999's open point) Does `maxConsentMs` follow to 7 days? Reviewer: no by default, keep auto-approve consents
+     at 24 hours or less, decide with the simpler-approvals work. **Open: the Tech Lead decides.**
+- **Decided while building:**
+  1. **A passkey login can't carry a link** (`A passkey login can't carry a link`). It follows from question 1; the
+     payload's link byte is defined (always 0 today) so the later piece changes no existing byte.
+  2. **`verify_token` does not dispatch.** A second function, `verify_session_proof`, is called only by
+     `open_session`; `verify_token` refuses a text that starts `passkey:` (`A passkey proof is not accepted here`).
+     So a method can't come to accept a proof without a change someone has to write.
+  3. **The passkey exit client is `hana-home` and nothing else**, and through it a passkey opens only a scope where
+     it already reaches a wallet (`Nothing to open here`).
+  4. **`pending_origins` are additions**, never a replacement list (the open point of "To confirm" 26); a pair left
+     out of `set_passkey_origins` stops at once, in force or waiting.
+  5. **The address shape is stricter than the spec's three rules**, each addition refusing only what no browser
+     would report: `rp_id` a lowercase domain name of two labels or more (or `localhost`), no IPv4 address, a port
+     only in its one written form and never the scheme's own port.
+  6. **The RSA list** is a count per `cred` and one stored entry per index, read 100 at a time, so no stored value
+     grows without bound.
+  7. **`migrate` on a v6 state skips the exit lists** in its name check: v6's own `set_exit_clients` lets
+     `("passkey", "hana-home")` in. A unit test found the first version refusing its own state.
+  8. **A failed `migrate` uses the proposal up** (existing behaviour of `execute_upgrade`, now documented): the old
+     code and state stay, the owner proposes again. And **a v5 state with an issuer named `passkey` can never take
+     this upgrade**, because v5 has no method that removes an issuer; `operations.md` checks before proposing.
+  9. **Events `1.5.0`**, additive: `passkey_origins_set`, `passkey_recorded {cred, alg}` (never the `sub`).
+  10. **`p256` as a dev-dependency** of the contract crate and of the sandbox tests (`=0.13.2`, no default
+      features): the tests make real ES256 passkeys. It is not linked into the wasm.
+  11. **The staff command `instant-signin:check` accepts `state_version` 5 or later** (it required exactly 5, and
+      would have failed on every env after this upgrade): `scripts/lib/instant-signin-check.ts`, with a test. The
+      upgrade tool reads the version from `governance.rs` and needed no change.
+  13. **The address list is changed through `admin <env> passkey:origins`** (after the security review of PR 292;
+      `scripts/lib/admin-owner.ts`, tests in `scripts/test/admin-owner.test.ts`, `operations.md` "Passkey
+      addresses"). `set_passkey_origins` replaces the whole list, a pair left out stops at once, and adding it back
+      waits the governance delay: one mistyped list would lock every passkey user of an address out for the delay.
+      The command reads the list on chain, shows the difference, drops nothing a `--remove` does not name, is a dry
+      run until `--yes`, refuses to send if the list changed since it was read, and refuses a `localhost` pair on
+      any network but testnet. A removal is confirmed by a second person. **Considered and not done: separate
+      `add` and `remove` methods on the contract**, which would make the mistake impossible at the source. Kept as
+      one replacing method because it is the form of `set_shared_clients`, `set_exit_clients` and
+      `set_console_audiences`, the empty list is the one-call emergency stop, and the method's shape is what the
+      spec, the API's reading and the security review were written against; it can be added in a later layout
+      without changing state.
+  14. **`set_passkey_origins` takes the list its caller read, and refuses if the list on chain is another one**
+      (2026-12-09, the coordinator's decision after the re-check of PR 292; cheap while v6 is deployed nowhere).
+      The race: the method replaces the whole list, and through a council the list is frozen in a proposal and
+      runs only after the votes. Two proposals written from one reading, each adding a pair: the one that runs
+      second drops the pair the first added, with no `--remove` naming it; the command's own re-read happens at
+      proposal time and can't see it. The choice: a second argument, `expected`, the whole list as read (in force
+      and waiting, sorted by `rp_id` then `origin`), compared on chain when the call runs; a difference is refused
+      with `The passkey addresses changed since they were read` and nothing changes. In force against waiting is
+      not compared, so a pair maturing in between refuses nothing. The check is "as many pairs, each in the list,
+      strictly rising", which is the same as equality with the sorted list and needs no sort on chain (a sort cost
+      5.5 KB of wasm; this costs 0.9 KB: 690,931 bytes). The staff command passes what it read
+      (`passkeyExpectedList`); a refused proposal ends as Failed in the council, and the owner runs the command
+      again for a new proposal (`operations.md` "Passkey addresses"; the failed one is not finalized). The
+      emergency stop by `owner:call` now needs the list too. The text is an owner refusal, not a passkey verifier
+      refusal: it is in the generated `signer-panics.ts`, not in `verifier-panics.ts`, and can never count as a
+      mismatch. Tests: unit `set_passkey_origins_is_refused_when_the_list_is_not_the_one_its_caller_read`; sandbox,
+      at the end of `a_proof_for_another_address_time_or_place_is_refused_and_leaves_nothing` (state byte for byte
+      after the refusals); `scripts/test/admin-owner.test.ts` (two proposals through the simulated council).
+      Considered: an order-free comparison (as cheap, but two spellings of one reading); a counter of changes
+      (`expected_version`: smaller arguments, but a new stored field and view, and the voter could no longer read
+      in the proposal what list it was written against). Address impact: none.
+  12. **`set_passkey_origins` is in the staff tool's list of owner calls** (`OWNER_METHODS` in
+      `scripts/lib/contract.ts`, and the contract's own `owner_only_calls()` test list that it is checked
+      against), so `admin owner:call` can send it; and `pnpm verify` runs the new sandbox tests (`--test passkeys`)
+      with the other short ones.
+- **ADDRESS IMPACT: NONE for any existing wallet.** The path of a token identity is built by the same line from
+  the same four values (`{scope_id}#{provider}#{sub}#{key_index}`); the test
+  `existing_token_logins_ask_the_mpc_for_exactly_the_paths_they_always_did` was written and committed before any
+  other change of this branch and passes unchanged after it, and the sandbox upgrade test shows a session opened by
+  the v5 code deriving the same key after the upgrade and a fresh login getting the same path. A passkey identity
+  derives under `{scope_id}#passkey#{sub}#{key_index}` with `sub` = hex(SHA-256(`"hana-id/passkey-sub/v1"` ‖ alg ‖
+  key)), the rule D966 decision 3 fixed, pinned by the shared vectors. It cannot collide with a token identity:
+  the provider segment `passkey` can come only from a verified passkey proof (`set_issuer` refuses the name, the
+  token check asserts against it, only `email` can be self-issued, `migrate` refuses a state that has it), and a
+  provider name can't contain `#`. **This is the first code under which that rule derives an address: from the first
+  deployment that takes a passkey sign-up, the rule is frozen for those users.**
+- **Measured** (sandbox, near-sandbox 2.13.4; `contract-interface.md` has the table): the signer's receipts of a
+  whole login: ES256 8.7 TGas (sign-up) and 5.2 (sign-in), RS256 21.3 and 20.6, the largest proof 21.7, a Google
+  token 20.4. A record: ES256 143 bytes, RS256 563. The wasm: 689,846 bytes, +63,247 over v5, 16.4% of the limit.
+  `execute_upgrade` v5 → v6: 112.9 TGas in all of 300 attached.
+- **Mutation pass by hand** over the new contract code (2026-12-09; each change made alone, the unit suite run):
+  73 changes: `passkeys.rs` 39 (the address list's limits, owner check, shape rules, timelock, immediate removal,
+  folding and view; the verifier's inputs and refusal text; the record's write rules, the RSA list, the charge's
+  bytes, the event; the views' hex rule), `sessions.rs` 14 (the link refusal, the exit rule, the charge, the 7-day
+  cap and the v1 bound, both payloads and the branch that chooses them), `issuers.rs` 3, `registry.rs` 3,
+  `exit.rs` 1, `lib.rs` 3, `migrate.rs` 10 (each clause of the name check, the v6 → v6 exception both ways, the
+  version check). **70 were killed by the tests as first written. 3 survived**, each a guard its only caller
+  already covers, so removing it changed nothing observable: `verify_passkey`'s own "not paused" (`open_session`
+  asserts it first), `record_passkey`'s "only a registering result" (an ordinary proof verifies only where the
+  record exists, and an existing record returns before any write), and the 100-entry cap of `get_rsa_passkeys` (no
+  test had more than 4 entries). A test was added that holds each directly
+  (`the_funnels_own_guards_hold_without_their_callers`); **all 73 are now killed.** Not mutated: `webauthn.rs`
+  (piece 2's own tests and differential corpus), the struct copies in `migrate.rs` (held by the byte-exact tests).
+- **Tests are race-free by construction**: no retries; the sandbox tests take their times from the chain and use
+  two-minute margins at the 7-day edge (the unit tests try the exact millisecond).
+
+### D1002. Who pays for a passkey's storage: the caller, for the record and the wallet mark; sponsors nothing
+- Date 2026-12-09 · Status: **built; the exact rule chosen while building, for review in the PR** · Built:
+  `charge_bytes` in `contracts/hana-signer/src/lib.rs`, `open_session` in `sessions.rs`, `OPENED_RECORD_BYTES` in
+  `passkeys.rs` · Docs: `contract-interface.md` "Passkeys (v6)", `security.md` · Relates to D1001, the spec's "Who
+  pays".
+- The spec: "Storage of the passkey record and of `opened`: the contract for a sponsored caller; a direct caller
+  attaches the deposit." Built as: `create_session` and `create_session_and_derive` are payable. For a passkey
+  proof the caller is charged `storage_byte_cost` × (the bytes the record really added, measured + 73 bytes when
+  the path's wallet mark `opened` is not there yet). A sponsor is charged nothing and gets any deposit back. A token
+  session is charged 0 bytes, so any deposit comes back whole and callers that attach nothing are unaffected.
+- **Why the 73 bytes are charged at the session and not at `derive_key`:** the mark is written by the first
+  `derive_key`, which is not payable and may be relayed by someone else; charging there would change a method every
+  existing caller uses. The cost: a direct caller who opens bare sessions and never derives pays the 73 bytes each
+  time. They pay more than they cause, never less.
+- The charge is made last in `open_session`, so nothing is refunded by a call that then panics.
+- **Changed after the security review of PR 292 (2026-12-09): a passkey proof's direct caller also pays for the
+  session itself.** As first built, a later session cost nothing once the wallet mark existed, and a proof costs
+  nothing to make: a stranger could store a session record and a queue entry (about 285 bytes, for up to 7 days) per
+  call for gas alone. Now `open_session` measures the bytes the session's record and queue entry add (before the
+  prune, which only frees what earlier callers left) and adds them to the charge: 278 bytes and the scope's id
+  twice. A first ES256 sign-up in a two-character scope is 143 + 73 + 282 bytes, every later session 282. **New
+  code path only:** the measurement runs only for a passkey proof; a token session is not measured and is charged 0
+  as before, and a sponsor is charged nothing as before. Tests:
+  `a_direct_caller_pays_for_the_record_and_the_wallet_mark_and_a_sponsor_pays_nothing` (now also: every byte the call added is a byte charged),
+  `every_session_of_a_direct_caller_is_charged_its_own_bytes_and_the_wallet_mark_only_while_it_is_missing`,
+  `a_token_sign_in_is_charged_nothing_and_gets_its_deposit_back` (unchanged, and passing unchanged: direct and
+  sponsored, bare and combined), and the sandbox test with real balances. Three changes made by hand (the charge
+  dropped; the measurement made for tokens too; the flush dropped) each fail tests. The bytes are not paid back
+  when the session is pruned: a price, not a rent. "More than the storage they cause, never less" is now true.
+- **The queue.** Expired sessions leave from the head of one queue, three per new session. A live session at the
+  head keeps ended ones behind it stored: at most 24 hours under v5, up to 7 days under v6. A token session opened
+  by a direct caller has the same effect and is free, but needs a real token from a registered sign-in method per
+  session; sessions through the API end within 24 hours. Not changed (it would change how every session is
+  stored); `mainnet-readiness.md` rows 4.25 and 4.27 size the signer's balance for it and ask for an alert.
+- Address impact: none.
+
+### D1003. The API's list of the contract's passkey refusals is generated from the contract; a mismatch is exactly a listed text; the two refusals about time are left out; the automatic stop is on
+- Date 2026-12-09 · Status: **built as D972 and the spec's "To confirm" 26 and 29 set out; one choice (the time
+  refusals) made from the two the spec offered, for the Tech Lead to confirm** · Built:
+  `apps/api/scripts/passkey-verifier-panics.ts` (new generator), `apps/api/src/passkey/verifier-panics.ts`
+  (generated), `apps/api/src/passkey/limits.ts`, `apps/api/src/passkey/signer-panics.ts` (regenerated: the
+  contract's new texts), tests `apps/api/scripts/test/passkey-verifier-panics.test.ts`,
+  `scripts/test/signer-panics.test.ts`, `test/passkey-login.test.ts`; `packages/playbooks/src/incidents.ts` · Docs:
+  `api.md`, `security.md` "Passkey proofs at the API", `operations.md` "Passkey brakes", `playbooks.md`,
+  `passkey-spec.md` · Relates to D972, D1001.
+- `PASSKEY_VERIFIER_PANICS` was empty "until the contract piece writes them", and filling it "is the whole change
+  that turns the automatic stop on" (the Tech Lead, 2026-12-07). It is now the 37 texts of `Refusal::message`
+  (38 refusals, two share a text), read from `webauthn.rs` by a generator that throws on any arm it cannot read,
+  **less two**: "The passkey proof has expired" and "The passkey proof expires too far ahead".
+- **Why those two are out.** The spec ("Before the switch goes on" 2) left it to piece 3: a passkey relay may run
+  150 s while a proof needs only 60 s left when the API takes it, so a slow relay alone can land a good proof after
+  its end, and "that refusal must never count as a mismatch": either the texts stay out, or the proof's margin
+  becomes longer than the relay's deadline. Keeping them out changes nothing a user sees; the other way would refuse
+  sign-ins with under 150 s left. To confirm.
+- **`isPasskeyVerifierMismatch` is now "the text is listed"** (it was "none of the contract's other refusals").
+  A text the API does not know counts as nothing. The cost: after a contract change to a passkey refusal, an API
+  with the old list misses real mismatches until it is regenerated; the tests fail on the branch that changes the
+  contract, and the deploy order is API first.
+- **The generated list of every other refusal stays** (`signer-panics.ts`, PR 288's generator): a test shows the
+  two lists share no text and that no text of one sits inside a text of the other.
+- **The stop was tested through the login handler** as the spec asked: five listed refusals, the row and its end,
+  503 for everyone, another app unaffected, the lift at the hour.
+- Nothing of this runs anywhere: `PASSKEYS` is off in every env.
+- **2026-12-09, after the security review of PR 292: two more texts are left out, 33 count.** "The client data
+  names a web address that is not allowed" and "The authenticator data names another passkey domain" depend on the
+  contract's address list, which the API reads through a cache of up to 60 s (`PASSKEY_CONFIG_TTL_MS`): for a minute
+  after the owner removes an address, an isolate accepts a proof for it that the contract refuses. Counted, an
+  owner's own removal could block addresses and stop the app. They are `PASSKEY_STATE_REFUSALS` in `limits.ts`;
+  such a refusal still drops the cached read (`login.ts`), so the next proof is judged on the list in force. The
+  generator still writes all 37; the filter and its tests are in `limits.ts` and `passkey-login.test.ts`.
+- **2026-12-09, after the re-check of PR 292: an address refusal is settled by a second look, not dropped.** Left
+  out silently, a real difference between the TypeScript and Rust checks of the web address or the passkey domain
+  would produce exactly these two texts and look like ordinary failed sign-ins. So after such a refusal the API
+  looks at the contract's list again (`passkeyAddressVerdict`, `chain.ts`). **Counted as a mismatch** (the same
+  event, block and stop as the 33) only when there is no doubt: the API had accepted the pair from the list in
+  force (not as a waiting addition just past its margin); the first two RPC providers are each asked on their own;
+  each answers from a block at or after the block the refused receipt ran in (the outcome's receipt `block_hash`,
+  now carried on the relay result as `failedBlock`; blocks compared by their header times); the two lists are the
+  same; and the pair is in force in both. **Everything else is uncounted but written**: a
+  `passkey_verifier_mismatch` event with `counted: false` and a `reason`, and an error log line
+  `passkey_address_refusal`. Reasons: `address_not_in_force`, `address_newly_in_force`,
+  `address_list_unreadable`, `address_list_one_provider`, `address_list_disagrees`,
+  `address_read_before_refusal`, `address_refusal_block_unknown`.
+  - *Why "at or after the refusal's block" and two providers* (the automated security review of the first
+    version, which read once from one provider): a read from a node that is behind, or one that raced the owner's
+    removal, shows the list as it was before the refusal, and an honest removal would have been counted and could
+    have stopped the app. A list at or after the refusal's block that still holds the pair in force means the
+    contract refused an address its own list held; the owner can't have dropped and restored it in between,
+    because an addition waits the governance delay (on an env whose delay is zero, a developer's, a drop and a
+    restore inside two blocks could be read as a mismatch).
+  - *The verdict is reached before the slot is settled* (same review): `settledPasskeyRelay` now awaits the
+    verdict and only then settles the address's open-relay slot, so a confirmed address mismatch keeps the slot as
+    every other mismatch does, and side-by-side refused proofs from one address can't outrun the 3-an-hour rule
+    through this path. A doubt gives the slot back.
+  - *"Accepted from the list in force" is said by the verifier of its own read* (same review, third point):
+    `verifyPasskeyLogin` returns `pairInForce` from the one read it judged the proof against
+    (`passkeyOriginsRead`, both lists copied from one cached answer at one moment). The first version asked the
+    shared cache again after the verification; another request, or a refusal dropping the cache, could change
+    what that saw, and a mismatch could be missed or a matter of time counted. The shared cache is never asked
+    for this.
+  - *An env with one RPC provider never counts an address refusal* (`address_list_one_provider`): one node's word
+    is not taken. sandbox-dev has fallbacks; a mainnet env must (mainnet-readiness 4.28).
+  - *No new event kind*: `security_events.kind` has a CHECK constraint, so a new kind is a table-rebuild
+    migration with its ledger check, console words and admin mapping. The uncounted form of the same alarm, told
+    apart by `counted: false`, needs none. The coordinator suggested a kind named `passkey_address_refusal`; that
+    name is the log line's.
+  - **2026-12-09, follow-up to the final re-check of PR 292 (branch `feat/passkey-address-verdict-retry`).**
+    1. *One retry when a provider is behind.* With one read, a fallback provider that habitually trails by a block
+       would make every real address difference `address_read_before_refusal`, uncounted. On that doubt alone the
+       API waits about a second (`addressVerdictTiming.retryWaitMs`, one NEAR block) and reads both providers once
+       more; still behind, the doubt stands. Never a third read. The whole look, retry included, ends at 20 s
+       (`deadlineMs`) as `address_list_unreadable`, because the address's slot is held meanwhile and its lease
+       leaves 25 s for the settle.
+    2. *Does a failed receipt carry `block_hash`?* Nothing in the repo relied on it before (only
+       `transaction_outcome.block_hash` was read, in `relay-billing.ts`). Established on a real node:
+       `apps/api/test-sandbox/stamps.test.ts` now asserts that a failed receipt's outcome has it, in the
+       broadcast's answer and in a `tx` read at the relay's wait level, and that the block reads back (nearcore
+       2.13.4). Not established, and not possible without a live call: that each hosted provider passes it
+       through. Marked to check in `operations.md` ("Upgrading the signer to v6", before `PASSKEYS` goes on) and
+       mainnet-readiness 4.29. Without it every address refusal is `address_refusal_block_unknown`.
+    3. *Alerts.* The admin feed emails every security event not yet notified, to the security alias and the org's
+       contacts, so each uncounted row would have been a mail to the partner for a minute after an owner removal.
+       Chosen: every uncounted row stays in the list; the first of an app in a clock hour is left for the feed
+       and the rest of the hour are written with `notified_at` set (one alert per app per hour; if the count can't
+       be read the row is left for the feed); and the feed sends an uncounted row to the security alias only
+       (`apps/admin/src/feed.ts`, as `label_blocked`). *After the review of PR 295:* the hour's one alert is per
+       app AND per reason (`uncountedAlertLimit`), so a harmless first row (`address_not_in_force` after an owner
+       removal) does not silence a more telling one (`address_list_disagrees`, `address_read_before_refusal`) for
+       the rest of the hour: at most seven such mails per app per hour. Not chosen: no alert at all, which would leave a real
+       difference that ends in a doubt to be found only by someone reading the list.
+    4. *A settle after the lease ended.* The slot's lease is 180 s from the take. A settle that lands later: "no
+       verdict" does nothing (`unlease` of an ended lease); a mismatch still takes the address's slot for an hour
+       from that moment (`holdLease` writes it held or not) and is recorded and counted as usual. In between the
+       address had its slot back, so more relays from it could start: the cost of a lease that frees itself, and
+       bounded by the 20 s above in the ordinary case. Tested.
+  - Tests (`passkey-login.test.ts`): counted when in force on both; the owner's removal; waiting again; newly in
+    force; each doubt, four times from one address without a block or a stop; a read at exactly the refusal's
+    block; the cache dropped or replaced while the relay is in flight (both ways round); six at once from one address; the slots held while the second look is still being read; a doubt giving
+    the slots back.
+- Address impact: none.
+
+### D1004. The 7-day session cap (D999) is built in the contract; what the API must do before any sign-in asks for more than 24 hours, and the order
+- Date 2026-12-09 · Status: **the contract's part built; the API's followers not built, listed here for the next
+  piece** · Built: `MAX_SESSION_MS` (7 days) and `V1_MAX_SESSION_MS` (24 hours) in
+  `contracts/hana-signer/src/sessions.rs`, the refusal text `Session expiry must be within 7 days`; the API's
+  generated list and its tests of that text · Docs: `contract-interface.md`, `security.md`, `operations.md`,
+  `mainnet-readiness.md` · Relates to D999 (the decision and its seven followers), D967, D973, D996.
+- **In the contract:** a session may end up to 7 days after the block's time. A session opened by v1 code (no open
+  time stored) is still counted as opened no earlier than its end less **24 hours**, the bound it was opened under
+  (D999 item 5), so `set_sessions_valid_from_ms` judges it as before.
+- **Order: the API before the contract accepts longer sessions.** The release that carries this branch's API
+  changes is deployed first, then the contract upgrade. And before any sign-in **asks** for more than 24 hours, the
+  followers below are deployed; until then the API's own bound stays at 24 hours and the longer cap is unused by
+  Journear's flows. A direct caller of the contract can open a 7-day session from the upgrade on.
+- **Corrected after the security review of PR 292 (2026-12-09): that order alone was not safe, and the API now is
+  whichever order things deploy in.** The share's row is the API's only "one share per session key" check, and a
+  dead share's row is deleted 24 hours after the share was made. From the first v6 block a directly opened 7-day
+  session could create a share, have it revoked or expire, see its row pruned, and create a share again for up to
+  six more days (a sign-out and the partner's session length defeated; identity tokens, not funds). **Built in this
+  branch:** `sessionTooLong` in `apps/api/src/validate.ts`; `checkChainSession` (`identity/token.ts`: every route
+  that takes an on-chain session) and `spentSession` (`vault/endpoints.ts`: share creation) refuse a session that
+  ends more than `MAX_SESSION_MS` ahead, `403 session_too_long`. `MAX_SESSION_MS` is now "the longest session the
+  API accepts", and `session-expiry-margins.test.ts` states the rule: the tombstone is never shorter than that.
+  No session the API opened is affected (it ends at most 24 hours less a minute after the API's own clock). Not
+  guarded: `/v1/derive` and `/v1/sessions/revoke`, which relay the contract's own calls and keep no API state.
+  **So in the list below, items 1 and 3 are one change: raising the guard (`MAX_SESSION_MS`) and the tombstone go
+  together**, and a test fails if only the first moves.
+- **The exact list for the next piece** (none built here; no contract test needed any of them):
+  1. `SHARE_TOMBSTONE_MS` in `apps/api/src/vault/cron.ts` (24 hours → 7 days): **first, and never after item 3.**
+     A share's row must outlive its on-chain session. `apps/api/test/session-expiry-margins.test.ts` holds it at or
+     above the API's `MAX_SESSION_MS`.
+  2. The record of revoked shares: the "24 hours old" in `apps/api/src/vault/revoked-shares.ts` and migration
+     `0044_revoked_shares.sql` follows the tombstone; D996's "what the key can still do" in `security.md` re-read
+     for a 7-day session.
+  3. `MAX_SESSION_MS`, `SESSION_EDGE_MARGIN_MS` and `SESSION_EXPIRY_ERROR` ("at most 23 hours 59 minutes") in
+     `apps/api/src/validate.ts`, with the tests that state the bound (`session-expiry-margins.test.ts`,
+     `passkey-login.test.ts`, `email-login.test.ts`).
+  4. The email issuer's copy: `MAX_SESSION_MS` and its message in `apps/email-issuer/src/commitment.ts`.
+  5. The app setting `session_ttl_ms`: the `CHECK (… BETWEEN 3600000 AND 85800000)` in
+     `apps/api/migrations/0003_vault.sql` (a new migration that rebuilds the check), `MAX_SESSION_TTL_MS` in
+     `packages/core/src/policy/validate.ts`, the vault's `min(session_ttl_ms, 23 h 50 min)` in
+     `packages/web/src/vault/login.ts`, the console's setting. **Open question from D999 for the Tech Lead:** does
+     the cap on auto-approve consents (`maxConsentMs`) follow to 7 days, or only the sign-in's length.
+  6. Texts: `security.md`'s account of a stolen session and the vault's "10 minutes of headroom under the contract's
+     24 h cap"; the playbooks that say sessions "derive again … for up to 24 h (`MAX_SESSION_MS`)" (the forged-key
+     playbooks in `packages/playbooks/src/incidents.ts`); `api.md` (the share prune's "24 h (the contract's
+     `MAX_SESSION_MS`)"), `integration.md`, `roadmap.md`'s row, `passkey-spec.md` "The margins".
+  7. `mainnet-readiness.md` row 4.25: the signer's minimum balance sized for sessions that live 7 days.
+  Not moving (D999 item 6): the 2-hour limit on the key in memory, Passport Home's 20-minute sessions, the exit
+  client's 30 minutes.
+- Address impact: none (a session's length is in no path and no derivation).
+
+### D1006. Sign-in cuts 4 and 6: Google's keys and the relayer key object warmed beside the checks; google-record's address readied, the record itself not sent earlier
+- Date 2026-12-10 · Status: **cut 4 built; cut 6 built in part, the rest declined and put to the Tech Lead** ·
+  Built (branch `feat/signin-cuts-4-6`, not merged, not deployed). Asked for by the Tech Lead on 2026-12-10 as two
+  cuts from the sign-in audit: "warm the relayer object and Google's keys beside the checks, not after them" and
+  "`google-record` earlier in apps without email login" (D995 item 15). The audit's own detail for the two was not
+  at hand when this was built: both were derived again from the code and D995, and the assumptions are listed.
+- **Limits given:** nothing a user sees changes; no path or key derivation changes; no secret lives longer or
+  travels further than today (a cut that needs that is reported, not built); a warm-up is harmless when the
+  sign-in is abandoned (no state, no counted limit, no cost an outsider can drive up); tests with marks or phases
+  for what each saves.
+- **Cut 4a, Google's keys (`apps/api/src/login-token.ts` `warmGoogleKeys`, `packages/oidc` `warmKeys`,
+  `JwksCache.warm`).** `POST /v1/login` fetched Google's keys inside the token check, which starts after the gate
+  (the app's D1 read and the per-IP limiter). Now the fetch starts beside the gate when the isolate holds no fresh
+  set, and the same request's check waits for it (the promise is handed to that check as `keysAhead`). It starts only for a request whose `x-hana-key` is shaped like a publishable key, and only
+  with an execution context. *Saves:* on a request that has to fetch (a cold isolate, or a set past its 5 min to
+  6 h lifetime), about the smaller of the fetch and the gate (`app` + `limits`); nothing otherwise. The vault's
+  prefetch (D979) already keeps most isolates warm, so this is for the ones it misses. *Harmless because:* no
+  request input; at most one fetch per cache lifetime per isolate and none for 10 s after a failure, which is what
+  a JWT-shaped token to a known app could already cause; the only write is the key-set observation any fetch made.
+- **Cut 4b, the relayer key object (`relayer-pool.ts` `warmRelay`, `RelayerKey.warm`).** The object that will send
+  the session's transaction is known from the session key (`claimKeyIndex`), but was first contacted after every
+  check. Now `/v1/login` tells it beside the step-5 chain reads, once the token, its claims and its nonce passed.
+  The call does a relay's first steps and no more: load the key, take the nonce as a cold start does (the stored
+  reservation; the chain for a new key), read a final block when the kept one is missing or over 60 min old.
+  *Saves:* the object's start-up, and the block read (one RPC round trip) on the first sign-in after 60 quiet
+  minutes on that key, and both reads for a new key; they now run during the chain reads instead of after them. A
+  busy key saves nothing. *Harmless because:* nothing is signed, sent, counted or stored and no nonce is used; it
+  runs in the object's critical section; only a genuine token for this session reaches it, behind the per-IP
+  limit; never for a passkey proof (D972's slots and deadline are untouched); never for the split flow. One more
+  object request per verified sign-in is its whole cost.
+  **Assumption:** "beside the checks" was read as "beside the chain reads, after the token check", not beside the
+  gate: before the token check anyone with an app's public key could make the objects run, which the limits forbid.
+- **Measuring cut 4.** Server work is invisible to the browser's `hana-signin:*` marks, so it has request-log
+  phases instead: `keysWarm`, `relayWarm`, and `relayInstance.warmed` (`api.md` "Logs", `operations.md`). They also
+  reach a `pk_test_` app's `timings.phases`; the vault's timings record is full (D995 item 14), so no new timing
+  name was added there (the existing `loginServer*` details show the effect).
+- **Cut 6, what was built (`packages/web` `vault/issuer.ts` `warm`, `vault/login.ts` `warmForToken`).** In an app
+  without email login the vault now sends the issuer the same empty `OPTIONS` that email apps send for
+  google-match (D994 cut 9), to google-record's address, while the user is at Google. The record's POST then needs
+  no new connection and no preflight. Marks `hana-signin:record` and `hana-signin:recorded` measure the record's
+  round trip. *Saves:* a DNS + TLS + preflight (typically 100 to 300 ms) off the roughly 2 s gap of D995 item 15.
+  This replaces D994's line that a record-only app's issuer gets nothing early.
+- **Cut 6, what was declined, and why.** The larger saving is to send `google-record` (or at least read slot 1)
+  beside `POST /v1/login`, about 4 to 5 s earlier. Not built: (1) the record carries the Google access token and
+  the ID token to the issuer; sent before `/v1/login` succeeded they would travel for sign-ins that are then
+  refused, where today they never leave the browser ("a refused or cancelled login is never recorded", D269); (2)
+  the access token would be held in the frame during the NEAR wait for those sign-ins. Both break "no secret
+  travels further or lives longer than today". **For the Tech Lead:** an app with email login already sends both
+  tokens to the issuer before `/v1/login` (google-match), so accepting the same for record-only apps is a
+  defensible change of D269's rule; it needs that decision, the issuer's record written only for a sign-in that
+  went on to succeed (or the acceptance that a refused sign-in's address is recorded), and `security.md` rewritten.
+  Until then the remaining gap is best closed on the reading side, as D995 item 15 says (`Session.emailArriving`).
+- **2026-12-10, PR 298's review (same branch).** (1) The first build kept the warm fetch's promise in the isolate's
+  cache, so a check in any request would wait for it. A request the runtime cancels mid-fetch leaves a promise
+  that never settles in Workers; once the key set expired, every Google sign-in on that isolate would have waited
+  on it until eviction. Changed to the simpler rule: the promise goes **only to the check of the request that
+  began it** and is kept nowhere; other requests fetch for themselves as on `next` (two requests on a cold isolate
+  may each fetch, as before). The request's own check is bounded by the fetch's 8 s timeout. So that requests
+  refused at the gate cannot each start a fetch while Google is slow, a warm-up starts none within 8 s of the last
+  warm-up's (a kept time, not a promise). Tested with a fetch
+  that never settles (`jwks-cache.test.ts`, `login-warm.test.ts`). (2) **The Tech Lead decided on 2026-12-10 to
+  leave the declined half of cut 6 unbuilt until the sandbox-dev deploy is measured.**
+- **Tests.** `packages/oidc/test/jwks-cache.test.ts`, `id-token.test.ts`; `apps/api/test/login-warm.test.ts`
+  (order pinned by held reads, never by time); `packages/web/test/vault/warm.test.ts`, `signin-marks.test.ts`;
+  `apps/e2e/tests/signin-marks.spec.ts`.
+- Address impact: **none** (no path, key, derivation input, token check or contract call changes).

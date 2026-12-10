@@ -4,7 +4,7 @@
 // page, which shows the screen the Google step came from: Hana's method chooser ("Google sign-in was cancelled.") or
 // case B's choices. Google again is a fresh attempt under a new OAuth state whose entry names the slot; email is the
 // email step; closing the window there relays `google_cancelled`. Every other Google error is still relayed.
-import { type RelayCiphertext, decryptRelayPayload, followSlot, relayIdFor, sessionNonce } from '@hana-id/core';
+import { RELAY_TIMINGS_MAX_KEYS, type RelayCiphertext, decryptRelayPayload, followSlot, isRelayPayload, relayIdFor, sessionNonce } from '@hana-id/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthApi } from '../../src/auth/api.ts';
 import { type CallbackOutcome, runCallbackPage } from '../../src/auth/callback-page.ts';
@@ -13,7 +13,7 @@ import { GOOGLE_CANCELLED_TEXT, startEmailPage } from '../../src/auth/email-page
 import { EMAIL_ENTRY_PREFIX, EMAIL_STEP_LIMIT_MS, storeEmailContext } from '../../src/auth/email-storage.ts';
 import { type AccessTokenSub, GOOGLE_AUTH_URL, GOOGLE_CANCELLED_RELAY_ERROR } from '../../src/auth/google.ts';
 import { EMAIL_PATH } from '../../src/auth/login-page.ts';
-import { type FollowEntry, LOGIN_ENTRY_PREFIX, storeLoginEntry } from '../../src/auth/login-storage.ts';
+import { FIRST_LEG_TIMINGS, type FollowEntry, LOGIN_ENTRY_PREFIX, fitRelayTimings, storeLoginEntry, withoutFirstLeg } from '../../src/auth/login-storage.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { CLIENT_ID, ENV, FakeWindow, PARTNER, PK, flush, pageText, resetDom } from './helpers.ts';
 
@@ -115,8 +115,8 @@ function login(o: { methods?: ('google' | 'email')[]; context?: boolean; method?
     );
   }
   /** An entry for a Google attempt of this login under `state` (the login's own slot unless named otherwise). */
-  const entry = (state: string, extra: FollowEntry = {}) =>
-    storeLoginEntry(window.sessionStorage, state, Uint8Array.from(relayKey), NOW, undefined, { followKey: Uint8Array.from(followKey), clientId: CLIENT_ID, tokenFirst: true, nonce, ...extra });
+  const entry = (state: string, extra: FollowEntry = {}, timings?: Record<string, number>) =>
+    storeLoginEntry(window.sessionStorage, state, Uint8Array.from(relayKey), NOW, timings, { followKey: Uint8Array.from(followKey), clientId: CLIENT_ID, tokenFirst: true, nonce, ...extra });
   return { relayId, relayKey, followKey, nonce, entry };
 }
 
@@ -280,8 +280,9 @@ describe('a fresh attempt after a cancel: its own OAuth state, the login’s slo
     l.entry(attempt, { slot: l.relayId, back: 'chooser' });
     const c = callback(`#access_token=${ACCESS}&state=${attempt}`, api(), tokenInfo({ ok: false, reason: 'unavailable' }));
     expect(await c.out).toBe('stopped');
-    expect(c.a.writeRelay.mock.calls.map((x) => x[0])).toEqual([l.relayId]);
-    expect(await decrypt(l, l.relayId, c.a)).toEqual({ error: 'tokeninfo_unavailable' });
+    // Slot 1's encrypted copy left beside tokeninfo (D994; never read), then the stop, to the login's slot.
+    expect(c.a.writeRelay.mock.calls.map((x) => x[0])).toEqual([followSlot(l.followKey, 1).id, l.relayId]);
+    expect(await decrypt(l, l.relayId, c.a, 1)).toEqual({ error: 'tokeninfo_unavailable' });
     resetDom();
     const m = login();
     const a2 = relayIdFor(crypto.getRandomValues(new Uint8Array(32)));
@@ -479,5 +480,82 @@ describe('/login/email after a cancel: the screen the Google step came from (D34
     await vi.waitFor(() => expect(again.page.stage).toBe('error'));
     expect(again.page.notice).toBe('login_timeout');
     expect(again.a.writeRelay).not.toHaveBeenCalled();
+  });
+});
+
+// D994 (PR 278's review): a pk_test_ app's login carries timings, and the first Google leg adds two (`firstLoad`,
+// `firstPrep`). After a cancel the email step adds five of its own: with /login's two that was nine, one more than the
+// relay format takes, and the email sign-in ended on "couldn't be reached" with the code already spent.
+describe('a pk_test_ app: an email sign-in after a cancelled Google retry still relays, with at most eight timings', () => {
+  const LOGIN_T = { authCheck: 0.03, choose: 1.2 };
+  const FIRST_LEG = { firstLoad: 0.25, firstPrep: 0.31 };
+  const EMAIL_STAGES = ['emailLoad', 'emailEntry', 'emailStart', 'emailCode', 'emailVerify'];
+
+  /** The email step from the chooser to its token's relay. */
+  async function emailSignIn(l: Login) {
+    const p = emailPage(l);
+    await vi.waitFor(() => expect(p.page.stage).toBe('choosing'));
+    click('continue-email');
+    typeInto('email-address', 'ada@example.com');
+    submit('email-send');
+    await vi.waitFor(() => expect(p.page.stage).toBe('code'));
+    typeInto('email-code', '123456');
+    submit('email-verify');
+    await vi.waitFor(() => expect(p.a.writeRelay).toHaveBeenCalled());
+    return p;
+  }
+
+  it('the helpers: over the limit the first leg’s two go first; a parked record never holds them', () => {
+    expect(FIRST_LEG_TIMINGS).toEqual(['firstLoad', 'firstPrep']);
+    expect(RELAY_TIMINGS_MAX_KEYS).toBe(8);
+    const nine = { ...LOGIN_T, ...FIRST_LEG, emailLoad: 1, emailEntry: 2, emailStart: 3, emailCode: 4, emailVerify: 5 };
+    expect(Object.keys(nine)).toHaveLength(9);
+    expect(fitRelayTimings(nine)).toEqual({ ...LOGIN_T, emailLoad: 1, emailEntry: 2, emailStart: 3, emailCode: 4, emailVerify: 5 });
+    expect(withoutFirstLeg({ ...LOGIN_T, ...FIRST_LEG })).toEqual(LOGIN_T);
+    expect(withoutFirstLeg(LOGIN_T)).toEqual(LOGIN_T);
+    expect(withoutFirstLeg(undefined)).toBeUndefined();
+    expect(withoutFirstLeg(null)).toBeUndefined();
+  });
+
+  it('D273’s retry cancelled after a measured first leg: the parked entry keeps /login’s timings only; then email relays its token with seven', async () => {
+    const l = login();
+    // As the callback's first run left it for the retry: /login's two and the first leg's two.
+    l.entry(l.relayId, { leg: 'id', loginHint: SUBJECT, interactive: true }, { ...LOGIN_T, ...FIRST_LEG });
+    const c = callback(`#error=access_denied&state=${l.relayId}`);
+    expect(await c.out).toBe('cancelled');
+    expect(c.a.writeRelay).not.toHaveBeenCalled();
+    expect(entryOf(l.relayId)).toMatchObject({ x: 1, h: SUBJECT, t: LOGIN_T });
+    expect(Object.keys(entryOf(l.relayId).t)).toEqual(['authCheck', 'choose']);
+
+    const p = await emailSignIn(l);
+    expect(p.a.writeRelay).toHaveBeenCalledTimes(1);
+    expect(p.a.writeRelay.mock.calls[0]![0]).toBe(l.relayId);
+    const relayed = await decrypt(l, l.relayId, p.a);
+    expect(isRelayPayload(relayed)).toBe(true);
+    expect(relayed).toMatchObject({ idToken: EMAIL_TOKEN });
+    const timings = (relayed as { timings: Record<string, number> }).timings;
+    expect(Object.keys(timings).sort()).toEqual(['authCheck', 'choose', ...EMAIL_STAGES].sort());
+    expect(Object.keys(timings).length).toBeLessThanOrEqual(RELAY_TIMINGS_MAX_KEYS);
+    expect(p.page.stage).not.toBe('error');
+  });
+
+  it('an entry parked with the first leg’s two still in it (a callback page of the build before this fix): the email step drops them, not the sign-in', async () => {
+    const l = login();
+    l.entry(l.relayId, { back: 'chooser', cancelled: true, loginHint: SUBJECT }, { ...LOGIN_T, ...FIRST_LEG });
+    const p = await emailSignIn(l);
+    expect(p.a.writeRelay).toHaveBeenCalledTimes(1);
+    const relayed = await decrypt(l, l.relayId, p.a);
+    expect(isRelayPayload(relayed)).toBe(true);
+    expect(relayed).toMatchObject({ idToken: EMAIL_TOKEN });
+    expect(Object.keys((relayed as { timings: Record<string, number> }).timings).sort()).toEqual(['authCheck', 'choose', ...EMAIL_STAGES].sort());
+  });
+
+  it('a pk_live_ app’s login (no timings) parks none and relays none', async () => {
+    const l = login();
+    l.entry(l.relayId, { leg: 'id', loginHint: SUBJECT, interactive: true });
+    expect(await callback(`#error=access_denied&state=${l.relayId}`).out).toBe('cancelled');
+    expect(entryOf(l.relayId).t).toBeUndefined();
+    const p = await emailSignIn(l);
+    expect(await decrypt(l, l.relayId, p.a)).toEqual({ idToken: EMAIL_TOKEN });
   });
 });

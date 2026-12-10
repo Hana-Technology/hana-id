@@ -1149,9 +1149,21 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
   const sessionHash = sha256(sessionPreimage(deps.env.SIGNER_ACCOUNT, sc));
   const sessionIk = identityKey(app.scopeId, 'google', googleSub);
 
+  // D995 (sign-in step 4): `link: false` is the vault's background match of a sign-in that already went ahead to the
+  // Google identity's own wallet (both NEAR providers said it has one). It gets the decision and the sealed address
+  // and nothing else: no link token, no notice mail, and no code challenge (no mailbox slot is taken for a link that
+  // will not be made). Everything above still ran: the directory row, the hint, the judgement.
+  if (!b.link) {
+    // `case_a` here means the issuer's chain reads say this Google identity has NO wallet while the vault's two
+    // providers said it has: staff's signal that the two views of the chain disagree (docs/operations.md "Sign-in
+    // step 4: the email match in the background"). Anyone who sends `link: false` for an identity in case A can cause
+    // the line, so it is a signal to look, never a proof. Ids and the decision only.
+    if (j.decision === 'case_a') log({ event: 'late_match_disagrees', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: 'ok', appId: app.id, decision: j.decision }, 'warn');
+    return ok(ctx, 200, base, { appId: app.id, decision: j.decision });
+  }
+
   if (j.decision === 'case_a' && linkable && j.join) {
     if (googleHosted) {
-      if (!b.link) return ok(ctx, 200, base, { appId: app.id, decision: j.decision });
       const nonce = nonceOf(autoLinkPreimage(deps.env.SIGNER_ACCOUNT, app.scopeId, sessionHash, sessionIk, { ...j.join, mode: 1 }));
       const { token: emailToken } = await mint(ctx, app, scopeAudience(app.scopeId), sub, nonce, 'auto_link');
       deps.waitUntil(notify(ctx, r.email, app.name, false, app.id, shareOf(ctx, app)));
@@ -1194,7 +1206,7 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
     return ok(ctx, 200, { ...base, challenge: { challengeId: cid.id, expiresAtMs: rec.expiresAtMs, to: maskEmail(r.email) } }, { appId: app.id, decision: j.decision });
   }
 
-  if (j.decision === 'case_b' && linkable && j.join && b.link && ticketValid) {
+  if (j.decision === 'case_b' && linkable && j.join && ticketValid) {
     const mode = googleHosted ? 1 : 0;
     const nonce = nonceOf(autoLinkPreimage(deps.env.SIGNER_ACCOUNT, app.scopeId, sessionHash, sessionIk, { ...j.join, mode }));
     const { token: emailToken } = await mint(ctx, app, scopeAudience(app.scopeId), sub, nonce, 'auto_link');

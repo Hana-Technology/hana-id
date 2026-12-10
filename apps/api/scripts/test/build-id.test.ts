@@ -2,9 +2,10 @@
 // reads (@hana-id/env/build-id), and the page Workers are deployed only after the pages are built.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import * as envBuild from '@hana-id/env/build-id';
 import { BUILD_ID_RE as ENV_BUILD_ID_RE, BUILD_PATH as ENV_BUILD_PATH, BUILD_VAR } from '@hana-id/env/build-id';
 import { describe, expect, it } from 'vitest';
-import { BUILD_ID_RE, BUILD_PATH, deployedBuild } from '../../src/build.ts';
+import { BUILD_ID_RE, BUILD_PATH, SHA384_INTEGRITY_RE, VAULT_POINTER_LIMIT, VAULT_SCRIPT_RE, deployedBuild, parseVaultPointer } from '../../src/build.ts';
 import { TEST_MANIFEST, wranglerConfig } from '../gen-wrangler.ts';
 import { pagesWranglerConfig } from '../pages-wrangler.ts';
 
@@ -17,6 +18,33 @@ describe('build id (D384)', () => {
     expect(BUILD_PATH).toBe(ENV_BUILD_PATH);
   });
 
+  it('D994’s vault change: the Worker reads the pointer at /vault.js exactly as @hana-id/env writes and reads it', () => {
+    expect(VAULT_SCRIPT_RE.source).toBe(envBuild.VAULT_SCRIPT_RE.source);
+    expect(SHA384_INTEGRITY_RE.source).toBe(envBuild.SHA384_INTEGRITY_RE.source);
+    expect(VAULT_POINTER_LIMIT).toBe(envBuild.VAULT_POINTER_LIMIT);
+    const ref = { path: '/assets/vault-ABCD2345.js', integrity: `sha384-${'Ab0+/'.repeat(12)}AAAA` };
+    const good = envBuild.vaultPointer('0485faa1c2d3', ref);
+    expect(parseVaultPointer(good)).toEqual(ref);
+    const texts = [
+      good,
+      good.trimEnd(),
+      envBuild.vaultPointer('0485faa1c2d3-dirty', ref),
+      `${good}export{};`,
+      `${good}\n`,
+      ` ${good}`,
+      good.replace('0485faa1c2d3', 'nope'),
+      good.replace('/assets/vault-', '/assets/x-'),
+      good.replace('/assets/', 'https://evil.example/assets/'),
+      good.replace('sha384-', 'sha256-'),
+      good.replace(' */\n/* hana-vault-script', ' */\n\n/* hana-vault-script'),
+      '/* hana-build 0485faa1c2d3 */\nvar a=1;',
+      'export {}',
+      '',
+    ];
+    for (const text of texts) expect(parseVaultPointer(text), text).toEqual(envBuild.parseVaultPointer(text));
+    expect(texts.filter((t) => parseVaultPointer(t) !== null)).toHaveLength(3);
+  });
+
   it('reports only a well-formed id', () => {
     expect(deployedBuild('0485faa1c2d3')).toBe('0485faa1c2d3');
     expect(deployedBuild('0485faa1c2d3-dirty')).toBe('0485faa1c2d3-dirty');
@@ -25,7 +53,7 @@ describe('build id (D384)', () => {
 
   it('deploy and deploy:pages stamp every Worker; deploy:pages builds the pages first', () => {
     // D931 (after PR 159's review, L2): the migration check first.
-    expect(scripts.deploy).toBe('tsx ../../packages/env/src/stamped-deploy.ts --require-migrations DB:0042_instant_signin_spike_age.sql');
+    expect(scripts.deploy).toBe('tsx ../../packages/env/src/stamped-deploy.ts --require-migrations DB:0045_late_match_switch.sql');
     const steps = scripts['deploy:pages']!.split(' && ');
     expect(steps).toEqual(['pnpm --filter @hana-id/web build', 'tsx ../../packages/env/src/stamped-deploy.ts -c wrangler.vault.jsonc', 'tsx ../../packages/env/src/stamped-deploy.ts -c wrangler.auth.jsonc']);
     expect(Object.values(scripts).join('\n')).not.toMatch(/(^|&& )wrangler deploy/mu);

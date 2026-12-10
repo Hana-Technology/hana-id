@@ -3,7 +3,11 @@
 // they ship. The rules (each one a test):
 //
 //   - Rows only from a successful run that two providers agreed on, and every coin and ERC-20 balance it read and
-//     changed (apart from the network fee) is a row: never a silent drop. The engine reads only those balances, so:
+//     changed (apart from the network fee) is a row: never a silent drop. The engine reads only those balances and
+//     the permissions the run's logs named (phase 3), so:
+//   - Every permission the run read that it gives or enlarges (an allowance or a Permit2 allowance now above what it
+//     was, or lasting longer; a collection operator switched on) is a "You allow" row naming who may take it; one
+//     made smaller, ended or unchanged is none (it gives nothing new).
 //   - A call whose effect may not be only a balance (an allowance, an operator, a permit, Permit2, a transfer of a
 //     collectible or of a token Journear can't tell from one: by its selector) is previewed like any other, and its
 //     view is always partial: "nothing found" there could be false. Skipping it instead would let any contract opt out
@@ -18,16 +22,17 @@
 //   - Would fail: a warning and no rows. Disagree: a warning and no rows. Too many: a warning and no rows.
 //     Unavailable: a quiet line and no rows.
 //   - More leaving than the exact card says (a "maybe more" card: coin sent with a call Journear can't read): a
-//     danger line, first. Fewer outflows or more inflows add nothing.
+//     danger line, first. A permission given beside such a card, which names none: a danger line too (phase 3; the
+//     design's rule R7). Fewer outflows or more inflows add nothing.
 //   - Lines in order: danger, warning, quiet.
 //
 // Token names: only from Journear's list for that chain and contract; any other token is "unlisted" by its contract.
 import type { DecodedApproval } from '../decode/request.ts';
-import type { ApprovalSummary } from '../decode/summary.ts';
+import { PINNED_UNLIMITED_WHOLE, PRACTICALLY_UNLIMITED, type ApprovalSummary } from '../decode/summary.ts';
 import { KNOWN_TOKENS, type KnownTokenList, knownToken } from '../known-tokens.ts';
 import { evmChainInfo } from '../networks.ts';
 import { isPreviewChain } from './limits.ts';
-import type { PreviewFailWhy, PreviewRun } from './types.ts';
+import type { AssetDelta, PermissionChange, PreviewFailWhy, PreviewRun } from './types.ts';
 
 /** The coin's decimals on every EVM chain. */
 const NATIVE_DECIMALS = 18;
@@ -47,7 +52,50 @@ export interface EstimatedMovement {
   readonly units: bigint;
 }
 
-/** A line the window will word in phase 2. */
+/**
+ * One estimated permission the run gives or enlarges (D976 phase 3): "You allow". Never an exact row. `spender` is who
+ * may take (the spender, or the collection's operator): the address the log named, whose permission was then read from
+ * the contract's own state.
+ */
+export interface EstimatedPermission {
+  readonly complete: boolean;
+  readonly basis: 'estimate';
+  readonly direction: 'allow';
+  readonly chain: 'evm';
+  /** The token's own allowance, an allowance through Permit2, or every item of a collection. */
+  readonly via: 'token' | 'permit2' | 'collection';
+  readonly token:
+    | { readonly kind: 'listed'; readonly symbol: string; readonly id: string; readonly decimals: number }
+    | { readonly kind: 'unlisted'; readonly id: string }
+    | { readonly kind: 'collection'; readonly id: string };
+  /** EIP-55. */
+  readonly spender: string;
+  /** Up to how much, in the token's smallest units (above zero); null: no practical limit, and always for a collection. */
+  readonly units: bigint | null;
+  /**
+   * Permit2's: until when it can be used, seconds since 1970 (not shown; Approve's re-check compares it: review L2 of
+   * PR 270). null for the others.
+   */
+  readonly expiration: bigint | null;
+  /**
+   * A token's own allowance on a token the user held none of, before or after (its balance read and 0 both times): the
+   * kind an attacker can spray on worthless tokens, which the window may fold away past a few (review L3 of PR 270).
+   * False when the balance wasn't read, and for Permit2 and collections.
+   */
+  readonly emptyBalance: boolean;
+}
+
+/** A permission of a complete run. */
+export interface CompleteEstimatedPermission extends EstimatedPermission {
+  readonly complete: true;
+}
+
+/** A permission of anything else. */
+export interface PartialEstimatedPermission extends EstimatedPermission {
+  readonly complete: false;
+}
+
+/** A line the window words (render-preview.ts PREVIEW_TEXT). */
 export type PreviewLineCode =
   | 'loading'
   | 'unavailable'
@@ -57,7 +105,8 @@ export type PreviewLineCode =
   | 'disagree'
   | 'too_many'
   | 'not_measured'
-  | 'more_leaving';
+  | 'more_leaving'
+  | 'more_allowed';
 
 export interface PreviewLine {
   readonly level: 'danger' | 'warning' | 'muted';
@@ -81,22 +130,24 @@ interface ViewBase {
   readonly reason?: string;
 }
 
-/** The view of a complete successful run: every coin and token balance change found is a row. */
+/** The view of a complete successful run: every coin and token balance change found is a row, every permission given too. */
 export interface CompletePreviewView extends ViewBase {
   readonly complete: true;
   readonly rows: readonly CompleteEstimatedMovement[];
+  readonly permissions: readonly CompleteEstimatedPermission[];
 }
 
 /** Any other view: a partial run (rows, and not every change measured), a failure, a wait, or no preview. */
 export interface PartialPreviewView extends ViewBase {
   readonly complete: false;
   readonly rows: readonly PartialEstimatedMovement[];
+  readonly permissions: readonly PartialEstimatedPermission[];
 }
 
 export type PreviewView = CompletePreviewView | PartialPreviewView;
 
 /** Nothing to show: the preview doesn't apply to this request. */
-export const NO_PREVIEW: PreviewView = Object.freeze({ basis: 'estimate', complete: false, rows: Object.freeze([]), lines: Object.freeze([]) });
+export const NO_PREVIEW: PreviewView = Object.freeze({ basis: 'estimate', complete: false, rows: Object.freeze([]), permissions: Object.freeze([]), lines: Object.freeze([]) });
 
 const LEVEL_ORDER = { danger: 0, warning: 1, muted: 2 } as const;
 
@@ -158,7 +209,32 @@ function notOnlyABalance(decoded: Extract<DecodedApproval, { kind: 'evm_tx' }>):
   return selector !== null && NOT_ONLY_A_BALANCE.has(selector);
 }
 
-const one = (level: PreviewLine['level'], code: PreviewLineCode): PreviewView => ({ basis: 'estimate', complete: false, rows: [], lines: [{ level, code }] });
+const one = (level: PreviewLine['level'], code: PreviewLineCode): PreviewView => ({ basis: 'estimate', complete: false, rows: [], permissions: [], lines: [{ level, code }] });
+
+/** Whether an allowance of `units` has no practical limit, as the exact card judges it (summary.ts `unlimited`). */
+const noLimit = (units: bigint, decimals: number | null): boolean => units >= PRACTICALLY_UNLIMITED || (decimals !== null && units > PINNED_UNLIMITED_WHOLE * 10n ** BigInt(decimals));
+
+/**
+ * The permission as a "You allow" row when the run gives or enlarges it, else null: an allowance now above what it
+ * was; a Permit2 allowance now above what it was or lasting longer (and above zero); a collection operator switched
+ * on. One made smaller, ended or unchanged gives nothing new.
+ */
+function permissionRow(p: PermissionChange, chainId: number, complete: boolean, list: KnownTokenList, deltas: readonly AssetDelta[]): EstimatedPermission | null {
+  const base = { basis: 'estimate', complete, direction: 'allow', chain: 'evm', expiration: null, emptyBalance: false } as const;
+  if (p.kind === 'operator') {
+    return !p.before && p.after ? { ...base, via: 'collection', token: { kind: 'collection', id: p.collection }, spender: p.operator, units: null } : null;
+  }
+  const entry = knownToken({ kind: 'evm', chainId }, p.token, list);
+  const token: EstimatedPermission['token'] = entry && entry.kind === 'token' ? { kind: 'listed', symbol: entry.symbol, id: p.token, decimals: entry.decimals } : { kind: 'unlisted', id: p.token };
+  const decimals = token.kind === 'listed' ? token.decimals : null;
+  if (p.kind === 'erc20_allowance') {
+    const held = deltas.find((d) => d.asset.kind === 'erc20' && d.asset.token.toLowerCase() === p.token.toLowerCase());
+    const emptyBalance = held !== undefined && held.before === 0n && held.after === 0n;
+    return p.after > p.before ? { ...base, emptyBalance, via: 'token', token, spender: p.spender, units: noLimit(p.after, decimals) ? null : p.after } : null;
+  }
+  const more = p.after.amount > p.before.amount || p.after.expiration > p.before.expiration;
+  return p.after.amount > 0n && more ? { ...base, expiration: p.after.expiration, via: 'permit2', token, spender: p.spender, units: noLimit(p.after.amount, decimals) ? null : p.after.amount } : null;
+}
 
 const failCode = (why: PreviewFailWhy): PreviewLineCode => (why === 'insufficient_funds' ? 'would_fail_funds' : 'would_fail');
 
@@ -195,6 +271,11 @@ export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, 
   const row = (change: bigint, token: EstimatedMovement['token']) => {
     if (change !== 0n) rows.push({ basis: 'estimate', complete, direction: change < 0n ? 'out' : 'in', chain: 'evm', token, units: change < 0n ? -change : change });
   };
+  const permissions = run.permissions.map((p) => permissionRow(p, chainId, complete, list, run.deltas)).filter((p): p is EstimatedPermission => p !== null);
+  // Tokens (listed, then unlisted), then collections; by contract, then by who may take it.
+  const pRank = (p: EstimatedPermission) => (p.token.kind === 'listed' ? 0 : p.token.kind === 'unlisted' ? 1 : 2);
+  const pKey = (p: EstimatedPermission) => `${p.token.id.toLowerCase()}:${p.via}:${p.spender.toLowerCase()}`;
+  permissions.sort((a, b) => pRank(a) - pRank(b) || (pKey(a) < pKey(b) ? -1 : pKey(a) > pKey(b) ? 1 : 0));
   for (const d of run.deltas) {
     if (d.asset.kind === 'native') {
       // The fee isn't a row (the window's fee row is the decoder's): what else left or arrived.
@@ -215,10 +296,14 @@ export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, 
     const value = decoded.tx.value;
     const more = rows.some((r) => r.direction === 'out' && (r.token.kind !== 'native' || r.units > value));
     if (more) lines.push({ level: 'danger', code: 'more_leaving' });
+    // The card names no permission at all: any the run gives is more than it says (the design's R7).
+    if (permissions.length > 0) lines.push({ level: 'danger', code: 'more_allowed' });
   }
   if (!complete) lines.push({ level: 'warning', code: 'not_measured' });
-  else if (rows.length === 0) lines.push({ level: 'muted', code: 'nothing_found' });
+  else if (rows.length === 0 && permissions.length === 0) lines.push({ level: 'muted', code: 'nothing_found' });
   lines.sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level]);
   // Every row was made with `complete`, so the casts only restate it for the types.
-  return complete ? { basis: 'estimate', complete: true, rows: rows as CompleteEstimatedMovement[], lines } : { basis: 'estimate', complete: false, rows: rows as PartialEstimatedMovement[], lines };
+  return complete
+    ? { basis: 'estimate', complete: true, rows: rows as CompleteEstimatedMovement[], permissions: permissions as CompleteEstimatedPermission[], lines }
+    : { basis: 'estimate', complete: false, rows: rows as PartialEstimatedMovement[], permissions: permissions as PartialEstimatedPermission[], lines };
 }

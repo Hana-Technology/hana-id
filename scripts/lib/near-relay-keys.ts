@@ -47,7 +47,9 @@ export async function nearRelayKeys(argv: readonly string[], deps: NearRelayKeys
   for (const pk of publicKeys) {
     log(`  near account add-key ${relay.account} grant-full-access use-manually-provided-public-key ${pk} network-config testnet sign-with-legacy-keychain send`);
   }
-  log('Then upload the secret (from the repo root, after `corepack pnpm --filter @hana-id/api gen <env>`):');
-  log(`  node -e 'process.stdout.write(JSON.stringify(require("./.secrets/${m.name}/${SECRET_FILES.nearRelayKeys}")))' | corepack pnpm --dir apps/api exec wrangler secret put NEAR_RELAY_KEYS`);
+  log('Then upload the secret (from the repo root, after `corepack pnpm --filter @hana-id/api gen <env>`; the first part stops it unless the API Worker is on the account its config names):');
+  log(
+    `  corepack pnpm --dir apps/api exec wrangler secret list --name ${m.cloudflare.workerName} >/dev/null && node -e 'process.stdout.write(JSON.stringify(require("./.secrets/${m.name}/${SECRET_FILES.nearRelayKeys}")))' | corepack pnpm --dir apps/api exec wrangler secret put NEAR_RELAY_KEYS`,
+  );
   return publicKeys;
 }

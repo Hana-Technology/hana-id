@@ -6,11 +6,10 @@ import { appKeyPairs, appKeyProblem } from './bls.ts';
 import { isJsonForm } from './email-token.ts';
 import { countEmailUsage } from './email-usage.ts';
 import { countLinkUsage } from './link-usage.ts';
-import { providerForIssuer } from '@hana-id/oidc';
 import { isPasskeyProofText, passkeyCkdPayload, type VerifiedPasskeyProof } from '@hana-id/core/passkey';
 import type { Env } from './env.ts';
-import { base64UrlDecode, hex, sha256 } from './bytes.ts';
-import { type Ctx, appGate, appQuota, chainGate, chainGateResponse, checkClientScope, done, firstLogin, firstSession, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, settle } from './handlers.ts';
+import { hex, sha256 } from './bytes.ts';
+import { type Ctx, appGate, appQuota, chainGate, chainGateResponse, checkClientScope, done, firstLogin, firstSession, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, settle, timed } from './handlers.ts';
 import { readJson } from './http.ts';
 import { type LinkRefusal, autoLinkRoot, checkKey, precheckAutoLink } from './link-precheck.ts';
 import { sessionSupportId } from './directory/store.ts';
@@ -18,22 +17,24 @@ import { GOOGLE_PROVIDER } from './issuer-keys.ts';
 import { inBackground, syncAfterLogin } from './directory/sync.ts';
 import { recordKeyExport } from './mainnet-demo.ts';
 import { getAccount, getIdentity } from './link-views.ts';
-import { type LoginToken, verifyLoginToken } from './login-token.ts';
+import { type LoginToken, verifyLoginToken, warmGoogleKeys } from './login-token.ts';
 import { log } from './log.ts';
 import { signerPanic } from './panics.ts';
-import { type FirstTimeHit, type RelaySlot, hitPasskeyFirstTime, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
-import { forgetPasskeyConfig } from './passkey/chain.ts';
+import { type FirstTimeHit, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS, recordPasskeyAddressRefusal, type RelaySlot, hitPasskeyFirstTime, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
+import { type AddressVerdict, forgetPasskeyConfig, passkeyAddressVerdict } from './passkey/chain.ts';
 import { passkeyRequestKey, passkeysOn, verifyPasskeyLogin } from './passkey/verify.ts';
 import { recalledPanic, rememberPanic, requestKey } from './panic-cache.ts';
 import { sessionStanding } from './session-standing.ts';
 import { isTestApp } from './origins.ts';
+import { PUBLISHABLE_KEY_RE } from './apps.ts';
 import type { RelayResult } from './relayer-key.ts';
 import { ALREADY_RELAYED } from './relayer-config.ts';
-import { relay } from './relayer-pool.ts';
+import { relay, warmRelay } from './relayer-pool.ts';
 import { ckdPayload, linkedCkdPayload, sessionNonce, sessionNoncePreimage, verifySessionSignature } from './session-crypto.ts';
 import { claimCounter } from './session-use.ts';
 import { beginUsage, finishUsageOnThrow, notePath } from './usage/event.ts';
 import { type Checked, type CreateSessionRequest, MAX_BODY, isError, isToken, toCreateSession, toDeriveKey } from './validate.ts';
+import { jwtShape } from './jwt-shape.ts';
 import { forgetSession, getConfig, sessionKeyInUse, warmLoginViews } from './views.ts';
 
 export const LOGIN_ENDPOINT = '/v1/login';
@@ -142,6 +143,13 @@ export async function handleLogin(request: Request, env: Env, requestId: string,
 async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionContext): Promise<Response> {
   const { requestId } = ctx;
   const now = Date.now();
+  // D1006: Google's published keys are fetched beside the gate when this isolate holds none that are fresh, so the
+  // token check below does not start that fetch only after the gate's reads (login-token.ts warmGoogleKeys). It takes
+  // nothing from the request (only whether the key header is shaped like a publishable key, so a stray request to
+  // this route starts nothing) and decides nothing; the gate and every check are what they were.
+  // The promise stays in this request: it is handed to this request's token check below and kept nowhere else.
+  const keysAhead = PUBLISHABLE_KEY_RE.test(request.headers.get('x-hana-key') ?? '') ? warmGoogleKeys(env, exec, now) : null;
+  if (keysAhead) void timed(ctx, 'keysWarm', keysAhead);
   // 1. App, caller (the vault or the export window, for an allowed parent origin), the per-IP limit.
   const gate = await appGate(request, env, ctx, 'relay');
   if (!gate.ok) return gate.response;
@@ -176,6 +184,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   //    this app's passkey audience and this session's nonce; its `sub` is computed from the key it verified under.
   const session = { signer: env.SIGNER_ACCOUNT, scopeId: app.scope_id, ...req };
   let passkey: VerifiedPasskeyProof | null = null;
+  let pairWasInForce = false;
   let token: LoginToken;
   if (isPasskeyProofText(req.jwt)) {
     // The app's stop and this address's block come first, before anything is read from the chain (with the switch
@@ -192,12 +201,16 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
         return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
       }
     }
-    const proved = await verifyPasskeyLogin(env, req.jwt, now, { scopeId: app.scope_id, nonce: await sha256(sessionNoncePreimage(session)) });
+    const proved = await timed(ctx, 'tokenCheck', verifyPasskeyLogin(env, req.jwt, now, { scopeId: app.scope_id, nonce: await sha256(sessionNoncePreimage(session)) }));
     if (!proved.ok) return loginTokenRefusal(ctx, proved);
     passkey = proved.proof;
+    // Whether the pair was accepted from the list in force (not as an addition whose time had just come), as the
+    // verifier says of the one read it judged the proof against. Never asked of the shared cache here: other
+    // requests replace and drop that while this one waits (an address refusal is settled on this below).
+    pairWasInForce = proved.pairInForce;
     token = proved.token;
   } else {
-    const verified = await verifyLoginToken(env, req.jwt, now, { appId: app.id, exec });
+    const verified = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { appId: app.id, exec, keysAhead }));
     if (!verified.ok) return loginTokenRefusal(ctx, verified);
     token = verified.token;
   }
@@ -210,7 +223,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   if (req.linkJwt !== null) {
     // An export window never links (it opens an existing path), and a link comes only from the email issuer.
     if (gate.caller.page === 'auth') return reject(ctx, 400, 'bad_request', 'An export does not carry a link');
-    const linked = await verifyLoginToken(env, req.linkJwt, now, { appId: app.id, exec });
+    const linked = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.linkJwt, now, { appId: app.id, exec }));
     if (!linked.ok) return loginTokenRefusal(ctx, linked);
     if (!linked.token.email) return reject(ctx, 400, 'bad_request', 'linkJwt must be an email token');
     link = linked.token;
@@ -234,7 +247,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   // Where the session identity stands (session-standing.ts): a pending member is refused, and a member's login derives
   // its account root's path, the uid's and the export limit's input (kept in memory, never sent or logged). Started
   // now, awaited beside the other chain reads (or here for an export, which needs the path first).
-  const standingRead = sessionStanding(env, app.scope_id, token.provider, token.sub, req.keyIndex);
+  const standingRead = timed(ctx, 'standing', sessionStanding(env, app.scope_id, token.provider, token.sub, req.keyIndex));
 
   // An export (the auth origin's window): at most EXPORTS_PER_PATH_HOUR per derived path per app (a member's root's).
   if (gate.caller.page === 'auth') {
@@ -251,14 +264,20 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
 
   // A login uses counter 1: a copy of this request in this isolate waits for this one rather than being relayed
   // beside it (at most one can succeed), and is then refused by session_key_in_use.
-  const release = await claimCounter(req.sessionPublicKey, 1);
+  const release = await timed(ctx, 'counter', claimCounter(req.sessionPublicKey, 1));
   try {
+    // D1006: the token and its nonce passed: the relayer key object this session's relay will go to is told now, so
+    // its cold start and block read run beside the chain reads below instead of after them (relayer-pool.ts
+    // warmRelay; RelayerKey `warm`: nothing signed, sent, counted or stored). Never before the token check, so only
+    // a genuine token for this very session reaches the object. Not for a passkey proof (its relay has its own slots
+    // and deadline, D972). A request refused below leaves the object as it was, only awake.
+    if (!passkey && exec) exec.waitUntil(timed(ctx, 'relayWarm', warmRelay(env, 'session', { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 })));
     // 5. Scope, session key, and governance (not paused; the token's kid active on chain, not still in its
     //    issuer-key delay), side by side (all read the chain).
     const [scope, inUse, gov, linkScope, standing] = await Promise.all([
-      settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec)),
-      settle(sessionKeyInUse(env, req.sessionPublicKey, now)),
-      chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, requestId),
+      settle(timed(ctx, 'scope', checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec))),
+      settle(timed(ctx, 'sessionKey', sessionKeyInUse(env, req.sessionPublicKey, now))),
+      timed(ctx, 'chainGate', chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, requestId)),
       link ? settle(checkClientScope(env, link.provider, link.aud, app.scope_id, now, exec)) : Promise.resolve(null),
       standingRead,
     ]);
@@ -285,7 +304,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     //     says whose account root's path the session opens once linked (the Support ID's input below).
     let linkedRoot: { provider: string; sub: string } | null = null;
     if (link) {
-      const judged = await precheckLoginLink(env, app.scope_id, session, token, link, req.linkImmediate);
+      const judged = await timed(ctx, 'link', precheckLoginLink(env, app.scope_id, session, token, link, req.linkImmediate));
       if ('refusal' in judged) {
         const refusal = judged.refusal;
         return done(ctx, refusal.status, { error: refusal.error, code: refusal.code, ...(refusal.reason ? { reason: refusal.reason } : {}) });
@@ -296,6 +315,12 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     const keyProblem = appKeyProblem(req.pk1, req.pk2);
     if (keyProblem) return reject(ctx, 400, 'invalid_app_key', keyProblem);
     if (env.BLS_PRECHECK === '1' && !(await appKeyPairs(req.pk1, req.pk2))) return reject(ctx, 400, 'invalid_app_key', 'pk1 and pk2 are not the same key');
+    // `checks` is everything since the gate. Inside it (D979, 2026-12-09; handlers.ts `timed`, each read's own round
+    // trip, overlapping, not added up): `tokenCheck` (the token check: a JWKS fetch when the keys aren't cached; a link
+    // token's is added to it; never named `token`, a field name the log drops, D473), `standing` (`get_identity`),
+    // `counter` (a copy of this request in flight in this isolate), `scope`, `sessionKey`, `chainGate` (the chain reads
+    // of step 5) and `link` (the link precheck's reads). The nonce and the signatures are CPU only: 0 on the Workers
+    // clock. `quota` (the app's limiter object) is inside `relay`, which runs from here to the relay's answer.
     lap(ctx, 'checks');
     // 8b. A first-time passkey proof counts against its own limits, per IP address and per app, now that a relay is
     //     about to be attempted (not when it succeeds: a proof the contract then refuses has still used the limit).
@@ -334,7 +359,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // 9. The app's quota (plan per_minute / per_day), counted only now that the request passed every check (D100).
     let quota: Response | null;
     try {
-      quota = await appQuota(env, ctx, app);
+      quota = await timed(ctx, 'quota', appQuota(env, ctx, app));
     } catch (err) {
       // Nothing relayed: the slot goes back whatever was thrown.
       if (slot) await slot.settle(false);
@@ -350,20 +375,50 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // A passkey relay carries its slot's deadline (the slot's lease outlasts it); every other login's relay is as before.
     const relayed = relay(env, 'session', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 }, slot ? { notAfterMs: slot.notAfterMs } : {});
     const noted = firstSession(env, app, ctx, relayed, exec);
+    // The user's Support ID (C15, D276 as amended by D346), from the account root whose path the session opens: the
+    // link's judged root, else the standing's (a member's root, or the identity itself). Left out when the standing is
+    // only the fail-open guess (a member's root unknown) or the env can't write the directory.
+    // Worked out while NEAR works (D979, 2026-12-09): it takes only what the checks above already settled (the root)
+    // and the env's keys, reads nothing and writes nothing (HMACs in memory), so it is started beside the relay and
+    // used only after a successful one, exactly where it was computed before. Started only here, after the quota: a
+    // request refused before the relay computes nothing. Settled, so a relay that fails leaves no unhandled rejection;
+    // if it threw, it throws where it did before (after the relay's success).
+    const root = linkedRoot ?? (standing.confirmed ? (standing.member?.root ?? { provider: token.provider, sub: token.sub }) : null);
+    const supportIdRead = root && !passkey ? settle(sessionSupportId(env, app, root)) : null;
     // A passkey relay's slot is settled on every path, and whether or not the caller is still there: the chain
     // "relay, settle, record a mismatch" is handed to waitUntil before it is awaited (settledPasskeyRelay), a relay
     // that throws settles as no verdict, and a slot nothing settles ends with its lease (PASSKEY_OPEN_LEASE_MS).
     // A proof this API verified and the contract refused (passkey/limits.ts): an alarm, a count against this IP
     // address and the app, and a fresh read of the passkey settings for the next proof.
     let result: RelayResult;
+    let addressVerdict: AddressVerdict | null = null;
     if (slot) {
       const settled = await settledPasskeyRelay(
         slot,
         exec,
         relayed,
-        (r) => !r.ok && isPasskeyVerifierMismatch(env, r),
+        async (r) => {
+          if (r.ok) return false;
+          // Refused for the proof's web address or passkey domain. The text alone is no verdict: this isolate's
+          // read of the contract's list may be up to a minute old, and the owner may have just dropped the pair.
+          // chain.ts `passkeyAddressVerdict` looks again (both providers, at or after the refusal's block): only
+          // "still in force, no doubt" is a mismatch. It is decided HERE, before the slot is settled, so a
+          // confirmed address mismatch keeps the address's slot as every other mismatch does (side-by-side
+          // refused proofs from one address can't outrun the 3-an-hour rule through this path).
+          if (isPasskeyStateRefusal(env, r) && passkey) {
+            addressVerdict = await passkeyAddressVerdict(env, { rpId: passkey.rpId, origin: passkey.origin }, r.failedBlock, pairWasInForce).catch((): AddressVerdict => 'address_list_unreadable');
+            return addressVerdict === 'in_force';
+          }
+          return isPasskeyVerifierMismatch(env, r);
+        },
         async (r, wasMismatch) => {
-          if (!wasMismatch || r.ok) return;
+          if (r.ok) return;
+          if (addressVerdict) {
+            if (addressVerdict === 'in_force') await recordPasskeyMismatch(env, request, app, r.nearTx, r.error, Date.now(), requestId, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS);
+            else await recordPasskeyAddressRefusal(env, app, r.nearTx, addressVerdict, Date.now(), requestId);
+            return;
+          }
+          if (!wasMismatch) return;
           forgetPasskeyConfig();
           await recordPasskeyMismatch(env, request, app, r.nearTx, r.error, Date.now(), requestId);
         },
@@ -391,27 +446,35 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
       await inBackground(exec, () => recordPasskeySuccess(env, app.id, key, Date.now(), requestId));
     }
     // Email logins and new links per app and day (D1 `email_usage`, copied hourly to the ledger, D233).
-    if (token.email) await countEmailUsage(env, app.id, 'email_sessions', ctx, exec);
-    if (link) await countEmailUsage(env, app.id, 'links', ctx, exec);
     // What the transaction did to links (the links view, D445): from the contract's own events, counts only.
-    await countLinkUsage(env, app.id, result.linkTally, ctx, exec);
+    // Written only now, after a successful relay. With an execution context each write runs after the response
+    // (`waitUntil`, which keeps the Worker alive until it lands; email-usage.ts, link-usage.ts), as before; without
+    // one they are awaited here, side by side (2026-12-09) rather than one after another: they are independent upserts.
+    await Promise.all([
+      token.email ? countEmailUsage(env, app.id, 'email_sessions', ctx, exec) : null,
+      link ? countEmailUsage(env, app.id, 'links', ctx, exec) : null,
+      countLinkUsage(env, app.id, result.linkTally, ctx, exec),
+    ]);
     // The wallet directory (D314): the user seen now, and a member's or a new link's identity rows.
     const linkRef = link ? { provider: link.provider, sub: link.sub } : null;
     // Not for a passkey (D972): the directory keeps an identity's `sub` in clear, and a passkey's `sub` is the hash
     // of its public key. The directory's passkey part is a later piece of the spec; until then a passkey sign-in
     // writes no directory row, and so has no Support ID (below).
     if (!passkey) await inBackground(exec, () => syncAfterLogin(env, app.scope_id, { provider: token.provider, sub: token.sub }, linkRef, standing, { requestId, endpoint: ctx.endpoint, appId: app.id }));
-    // The user's Support ID (C15, D276 as amended by D346), from the account root whose path the session opens: the
-    // link's judged root, else the standing's (a member's root, or the identity itself). Left out when the standing is
-    // only the fail-open guess (a member's root unknown) or the env can't write the directory.
-    const root = linkedRoot ?? (standing.confirmed ? (standing.member?.root ?? { provider: token.provider, sub: token.sub }) : null);
-    const supportId = root && !passkey ? await sessionSupportId(env, app, root) : undefined;
+    // The Support ID, worked out beside the relay (above).
+    const supportIdDone = supportIdRead ? await supportIdRead : null;
+    if (supportIdDone && !supportIdDone.ok) throw supportIdDone.error;
+    const supportId = supportIdDone?.value;
     // An export (D430): the key can now reach the export window, so staff see a key_exported event for the account's
     // user (the root whose path the session opened; a member's root when it isn't confirmed yet). No key, token or path.
     if (gate.caller.page === 'auth') {
       const exportRoot = root ?? standing.member?.root ?? { provider: token.provider, sub: token.sub };
       await inBackground(exec, () => recordKeyExport(env, { appId: app.id, scopeId: app.scope_id, root: exportRoot, chain: req.exportChain, requestId }));
     }
+    // `tail` (D979, 2026-12-09): from the relay's answer to this one. With an execution context every write above
+    // runs after the response (`waitUntil`), so on the Workers clock (which moves only on I/O) this stays 0; a `tail`
+    // that isn't 0 means something here started waiting.
+    lap(ctx, 'tail');
     return done(ctx, 200, {
       result: { big_y: r.big_y, big_c: r.big_c },
       // Informational: what the session must look like now. The vault reads the chain, never this.
@@ -458,25 +521,3 @@ async function precheckLoginLink(
   }
 }
 
-/**
- * D979: whether `jwt` looks like a JWT whose header names a key (`kid`), and whether its unverified `iss` is Google's.
- * Nothing here is trusted: it only decides whether login() warms the request-independent views early. Null for
- * anything else (no request reads anything early).
- */
-function jwtShape(jwt: string): { google: boolean } | null {
-  const parts = jwt.split('.');
-  if (parts.length !== 3) return null;
-  try {
-    const header = JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[0]!))) as unknown;
-    if (!header || typeof header !== 'object' || typeof (header as { kid?: unknown }).kid !== 'string' || (header as { kid: string }).kid === '') return null;
-    let iss: unknown = null;
-    try {
-      iss = (JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[1]!))) as { iss?: unknown } | null)?.iss;
-    } catch {
-      iss = null;
-    }
-    return { google: typeof iss === 'string' && providerForIssuer(iss) === GOOGLE_PROVIDER };
-  } catch {
-    return null;
-  }
-}

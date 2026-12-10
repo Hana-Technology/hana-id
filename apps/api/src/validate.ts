@@ -4,7 +4,28 @@ import type { ContractCall } from './near/tx.ts';
 
 export const MAX_JWT = 7168;
 export const MAX_BODY = 16 * 1024;
+/**
+ * The longest session this API ACCEPTS: opens (a new session ends at most this far ahead, less the margin below) and
+ * serves (`sessionTooLong`: a session on chain that ends further ahead than this is refused by every route that
+ * takes one). It was the contract's own cap until layout v6, whose cap is 7 days (sessions.rs `MAX_SESSION_MS`,
+ * D999): a caller of the contract itself can open a longer session there, and this API refuses it until its last
+ * 24 hours. Raising this figure and `SHARE_TOMBSTONE_MS` (vault/cron.ts: a share's row must outlive the longest
+ * session the API accepts; test/session-expiry-margins.test.ts fails otherwise) go together, with the rest of D1004's
+ * list (the email issuer's copy in apps/email-issuer/src/commitment.ts, the "24 hours" wording).
+ */
 export const MAX_SESSION_MS = 24 * 60 * 60 * 1000;
+/** The refusal of a session on chain that ends further ahead than this API accepts (`403 session_too_long`). */
+export const SESSION_TOO_LONG_ERROR = 'This session lasts longer than Journear accepts';
+/**
+ * Whether a session on chain ends further ahead than this API accepts (D1004). No session this API opened can: it
+ * ends at most MAX_SESSION_MS less SESSION_EDGE_MARGIN_MS after the API's own clock at the time. One opened by a
+ * direct call to the contract (v6: up to 7 days) can, and is refused until it has MAX_SESSION_MS or less to run, so
+ * that a share's tombstone (SHARE_TOMBSTONE_MS, counted from the share's creation) always outlives the session the
+ * share was made for.
+ */
+export function sessionTooLong(expiresAtMs: number, now: number): boolean {
+  return expiresAtMs > now + MAX_SESSION_MS;
+}
 /**
  * How far a new session's end is kept from each of the contract's two edges (the Tech Lead, 2026-12-07, D973). The
  * contract takes a session that ends later than the block's time and at most MAX_SESSION_MS after it (sessions.rs),

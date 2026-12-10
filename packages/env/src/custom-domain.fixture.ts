@@ -26,7 +26,8 @@ export function customDomainRaw(): Record<string, unknown> {
     vaultOrigin: c.vaultOrigin,
     authOrigin: c.authOrigin,
     cloudflare: { ...m.cloudflare, accountId: c.accountId },
-    watchdog: { ...m.watchdog, url: c.watchdogUrl, cloudflare: { ...m.watchdog.cloudflare, accountId: c.watchdogAccountId } },
+    // Its watchdog on an account of its own (D86): sandbox-dev's sharing flag (D125) is not carried over.
+    watchdog: { ...m.watchdog, url: c.watchdogUrl, cloudflare: { ...m.watchdog.cloudflare, accountId: c.watchdogAccountId, sameAccountAsApi: undefined } },
     emailIssuer: { ...m.emailIssuer, url: c.emailIssuerUrl, iss: `${c.emailIssuerUrl}/v1/email` },
     identityToken: { ...m.identityToken, iss: `${c.apiUrl}/v1/identity` },
   };

@@ -21,7 +21,7 @@ export interface LogFields {
   /** Cloudflare data center that ran the request (e.g. SIN). */
   colo?: string;
   /** The relayer key object instance that served a relay (see relayer-key.ts RelayInstance). */
-  relayInstance?: { cold: boolean; coldChainRead: boolean; blockRefresh: boolean; served: number; ageMs: number };
+  relayInstance?: { cold: boolean; coldChainRead: boolean; blockRefresh: boolean; served: number; ageMs: number; warmed?: boolean };
   nearTx?: string;
   pool?: string;
   keyIndex?: number;
@@ -39,6 +39,8 @@ export interface LogFields {
   records?: number;
   /** Consents deleted by the same run (vault/consent-store.ts `pruneConsents`). */
   prunedConsents?: number;
+  /** vault_maintenance: records of explicit revokes deleted (D996). */
+  prunedRevoked?: number;
   rewrapped?: number;
   unreadable?: number;
   unknownKek?: number;

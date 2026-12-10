@@ -152,12 +152,14 @@ Login stages, in order:
 | `emailVerify` | `/login/email` | email login only: the issuer's `verify` round trip and encrypting the token, until the relay POST is sent |
 | `emailRelay` | vault | email login only, instead of `google`: what is left of hello → token, the relay's network legs (the page's POST upstream, the vault's read downstream) and any gap between the measured parts |
 | `google` | vault | Google login only: what is left of hello → token: the user at Google and Google's pages, **plus the relay's network legs** no single clock sees (the callback's CORS preflight and POST upstream, the vault's read response downstream, ≈ 1.5 API round trips) |
-| `callbackRedirect` | `/login/callback` | Google's redirect hops before the callback page was fetched (its navigation `fetchStart`) |
+| `firstLoad` | `/login/callback` | only when the sign-in asks Google twice (the access token first, D270): the load that brought Google's first answer, from its navigation's start to the page's script running (Google's redirect hops, the page's fetch, the script's load); carried to the next load in the sign-in's stored entry (D994) |
+| `firstPrep` | `/login/callback` | the same load: from the script running until the next request's entry is stored (Google's tokeninfo and the write to follow-up slot 1) |
+| `callbackRedirect` | `/login/callback` | Google's redirect hops before the callback page was fetched (its navigation `fetchStart`); when the sign-in asked Google twice, this is the second, silent request's whole trip |
 | `callbackFetch` | `/login/callback` | DNS, TLS, the auth page Worker and the HTML (`fetchStart` → `responseEnd`) |
 | `callbackBoot` | `/login/callback` | parsing and loading the callback script (`responseEnd` → script start) |
 | `callbackPrep` | `/login/callback` | taking the relay key and encrypting, until the relay POST is sent |
 | `relayHeld` | API (relay object) | how long the token sat in the slot before the vault's read answered (≈ 0 while it long-polls) |
-| `verify` | vault | RS256 and claims (and Google's JWKS fetch on a cold vault); for a Google sign-in in an app with email login, also google-match at the email issuer and any screen it leads to |
+| `verify` | vault | RS256 and claims (and Google's JWKS fetch on a cold vault); for a Google sign-in in an app with email login, also google-match at the email issuer and any screen it leads to, unless the sign-in went ahead without waiting for it (D995: a returning user whose own opened wallet both NEAR providers confirm; then `verify` holds `standing` instead, and the match runs in the background) |
 | `scopeWait` | vault | the wait for the registry scope check (0 when it finished while the user was at Google) |
 | `chain` | vault | the reads that choose the path first (`get_identity` on `rpc`; for a member, a changed or unreadable pin, or a link made at this sign-in, the path confirmed on both NEAR providers side by side, D263, so the slower one sets the pace), a member's notice and its answer, the pin read, then the BLS key, the counter-1 signature and `POST /v1/login` with any recovery. `chain − loginRtt` is the part before the call (D977). The ship gate's number (2026-10-29) predates the reads before the call |
 | `decrypt` | vault | CKD decryption, pairing check, derivation v1 |
@@ -167,7 +169,12 @@ Login stages, in order:
 Login breakdown: `appRtt` / `appServer` (inside `app`: the `GET /v1/app` request it waited for, on the vault's clock,
 which may have started before the login / the API's own total) with `appServerGate` (D1 app + IP limiter),
 `appServerSettings` (the settings and login-methods rows) and `appServerChain` (`get_scope`, and `get_config` for a
-shared client, read side by side with the settings; D261), `scopeCheck` (the registry view itself, overlapped), `chainPrep` (BLS key + signature, inside
+shared client, read side by side with the settings; D261), `scopeCheck` (the registry view itself, overlapped), `accessRead` / `matchRtt` (inside
+`verify`, a Google sign-in in an app with email login that waited for google-match, D994: what was left of follow-up slot 1's read once the token
+was checked / the email issuer's google-match as the browser saw it, every attempt added up), `standing` and `matchLate` (D995, a Google
+sign-in of an app with email login: `standing`, inside `verify`, from asking both NEAR providers where the identity
+stands to the decision to go ahead or wait for google-match; `matchLate`, the background google-match of a sign-in that
+went ahead, start to answer, absent when it hadn't answered when the sign-in was reported), `chainPrep` (BLS key + signature, inside
 `chain`), `loginRtt` / `loginServer` (`POST /v1/login` on the vault's clock / the API's own total, so `loginRtt −
 loginServer` is network, CORS preflight and Worker routing) with `loginServerGate` (D1 app + limiter objects),
 `loginServerChecks` (token, chain reads, signature), `loginServerRelay` (relayer key object round trip),
@@ -185,7 +192,7 @@ Unlock stages, in order:
 | `retry` | partner page | only when the first frame loaded but didn't answer in time: the first iframe → the second one (D262) |
 | `frameStart` | partner page | the iframe's load as the page sees it, minus the four `vault*` stages: its navigation start |
 | `vaultFetch` | vault document | navigation start → the vault page's last byte (DNS, TLS, the page Worker, the API Worker's D1 reads, the HTML) |
-| `vaultScript` | vault document | parsing and loading `/vault.js` until it runs |
+| `vaultScript` | vault document | parsing and loading the vault's script (`/assets/vault-<hash>.js`) until it runs |
 | `vaultConfig` | vault document | reading the inlined config and constructing the vault |
 | `vaultLoad` | vault document | the rest of the document load (when the partner sends its hello) |
 | `store` | vault | opening IndexedDB |

@@ -498,6 +498,18 @@ doesn't ask; after a user's cancel (`discard`) the sweep runs again with no allo
 A canary on each recorded channel proves the recorder (`test/surfaces.test.ts` unit-tests the scan).
 `HANA_SWEEP_DEBUG=1` prints every hit before the rule. The wrong-record spec scans the same way. These Node-stack
 routes are the test stack's own; the Worker has none of them.
+
+`tests/signin-no-email-wait.spec.ts` (D995, sign-in step 4; all three browsers, never retried): google-match is
+delayed by a fixed time (3 s, or 10 s where the test says something happened before it answered), never held. (1) A
+returning Google user (the wallet opened in a Google-only app of the scope, so no hint exists yet) signs in to an app
+with email login: the window closes and `login()` resolves with google-match unanswered, the request carried `link:
+false`, the timings have `standing`; then the issuer's directory has that app's row and an email sign-in of the same
+address is offered the Google wallet (the hint was written). (2) A first-ever user waits for the match (`link: true`,
+POST /v1/login only after its answer); their next sign-in does not; with `lateMatch: false` in the vault's GET
+/v1/app (patched in the page's route, as staff's switch sends it) it waits again. (3) Case A: a first-time Google
+user whose Gmail address has an email wallet is still joined to it. Which of google-match and POST /v1/login leaves
+first is not fixed for a sign-in that goes ahead (the match waits for the access token's slot), so the tests read
+"POST /v1/login before the match's answer", not an order of the two requests.
 `tests/instant-signin-timing.spec.ts` (the spec's "each run records the time from the token to the display",
 Chromium) makes a wallet's records the product's way (`writeAndConfirm`), then times three sign-ins: the partner
 page's `loginProgress` `token` to its `unconfirmedAddresses` event, on the page's own clock (`window.e2e.timeline`:
@@ -506,6 +518,30 @@ names and `performance.now()` only), and the vault's `hana-early:start` to `:loo
 annotation, and never compares them with a limit (the local chain answers at once, so they are the vault's own cost;
 sandbox-dev's are taken by hand, `docs/operations.md` "Instant sign-in: timing the early display"). It fails only if
 the early display never comes.
+
+`tests/instant-signin-saved-copy.spec.ts` (D992, instant sign-in step 2; never retried) runs this browser's saved
+copy end to end. Nothing is held: the order comes from state. At a wallet's second sign-in its on-chain records are
+only `on_chain`, so the on-chain check may show nothing and any line the card draws before the key is the saved
+copy's; POST /v1/login is delayed by a fixed 5 s. A session is ended "as when it ran out" by deleting its
+stay-unlocked record from the vault frame's IndexedDB and loading the page again (a sign-out would forget the copy).
+It checks: a first sign-in shows words only and stores one `own|…` entry with no address, whole or short, readable
+in it; the second shows the three shortened lines with "Still loading" while `login()` is still pending, then the
+key's own, with nothing of it in any event the page got and the marks `hana-early:saved-read`, `:saved-lines` and
+`:card-lines` in order; another browser profile and another Google account see nothing of it; a sign-out and the
+API's "revoked" (`/__e2e/apps/<pk>/revoke`, then a reload) forget it; a session that ran out unseen (its record's
+`expiresAtMs` set into the past in the frame, the record left in place, then a reload) asks the real API once with
+the vault's signed question: revoked meanwhile forgets the copy (`410 share_revoked`), not revoked keeps it (`409
+bad_counter`), nothing is unlocked and no share's counter moves; the same after the share's row is pruned
+(`/__e2e/apps/<pk>/prune` deletes the app's share rows, as the API's cron does a day on; D996): signed out first, the
+API's record still answers `410 share_revoked` and the copy and the `ask|…` entry go; never signed out, `404
+unknown_share`, the copy stays and no entry is left; the question aborted in the page (no answer) leaves one `ask|…`
+entry, and the next load asks again and acts on the answer; an entry made older than 90 days or garbled
+shows nothing and is replaced; a sixth account pushes out the first; an entry planted from inside the frame (sealed
+in the test with the vault's own `sealSavedCopy`) is shown shortened and not selectable until the key replaces it
+(Journear's lookup made unreachable for that page with a route, set before the sign-in), or comes down as soon as
+the on-chain check contradicts it, and the stored entry opens to the true wallet afterwards; and with IndexedDB
+refusing to open in the vault frame every sign-in is as before. `vaultSavedCopyKeys` (fixtures) lists the entries;
+`vaultRecordKeys` leaves them out.
 
 Google is never contacted. In the browser, each test's context routes `accounts.google.com/o/oauth2/v2/auth`,
 `www.googleapis.com/oauth2/v3/certs` and `oauth2.googleapis.com/tokeninfo` to an OIDC stub (`src/google-stub.ts`)
@@ -530,7 +566,18 @@ token's account and claim names. `tests/token-first.spec.ts` covers the flow its
 retry, tokeninfo unreadable (an app with email login ends `tokeninfo_unavailable`; a Google-only app falls back to the
 chooser and records nothing), the address in the issuer's directory (google-record for a Google-only app, google-match
 for one with email login, read through `GET {ISSUER}/__e2e/directory?sub=`: no CORS, refused with an `Origin`) and
-that every token on the mocked chain is openid only. `tests/google-cancel.spec.ts` covers a cancel on Google's
+that every token on the mocked chain is openid only. D994's sign-in speed cuts: `tests/signin-marks.spec.ts` (the
+`hana-signin:*` marks in the window and the vault frame, fixed names only, the follow page's own mark once per sign-in, and the pk_test_ timings),
+`tests/callback-side-by-side.spec.ts` (slot 1's value for a token tokeninfo couldn't check is never asked for; never
+retried), `tests/signin-warm.spec.ts` (the vault frame's two warm-up requests leave while the Google page is open,
+under the vault page's real policy) and `tests/static-cache.spec.ts` (the content-hashed files are kept by a browser
+for one hour, the vault's one module too, named by the vault page with an integrity value; the pages and the pointer
+at `/vault.js` are not; a changed vault module is refused in the three browsers; the stack's stand-in for the assets binding honours the build's
+`_headers` as Cloudflare does, `test/assets-headers.test.ts`; and the pages' integrity values: a module, a stylesheet
+or a chunk whose bytes the test changes for its own page is refused, the chunk in Chromium only, which the test
+records for Firefox and WebKit). The Google stub can cancel D273's interactive retry (an account's `retryCancelled`):
+`tests/google-cancel.spec.ts` uses it for an email sign-in after that cancel in a pk_test_ app (the timings fit the
+relay's limit, D994). `tests/google-cancel.spec.ts` covers a cancel on Google's
 screen (the stub's `#deny`, Google's `access_denied`; D341): back to the chooser (an app with email login, a
 Google-only app) or to case B's choices, Google again signs in under a fresh OAuth state, email from the chooser
 signs in, and closing the popup there (or case B's Cancel) gives `login_cancelled`. `tests/popup-close.spec.ts` covers

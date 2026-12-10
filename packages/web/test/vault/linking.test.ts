@@ -279,8 +279,9 @@ describe('google-match and the four cases (batch 8b)', () => {
     expect(m).toMatchObject({ pk: 'pk_test_1111111111111111111111', accessToken: 'ya29.test', googleIdToken: token, link: true });
     expect(m.commitment).toMatchObject({ scopeId: SCOPE, keyIndex: 0, maxUses: run.params.maxUses });
     expect(m).not.toHaveProperty('linkTicket');
-    // The vault's last word to the popup: done, no banner.
-    expect(await notice(t, run, 2)).toEqual({ t: 'done', banners: [] });
+    // D990: the window may leave at the chain step (no banner), then the vault's last word: done, no banner.
+    expect(await notice(t, run, 2)).toEqual({ t: 'leave', banners: [] });
+    expect(await notice(t, run, 4)).toEqual({ t: 'done', banners: [] });
   });
 
   it('case A, Google-hosted: links silently; the session key signs the linked payload; the login opens the email wallet', async () => {
@@ -301,6 +302,7 @@ describe('google-match and the four cases (batch 8b)', () => {
     expect(await signedLinked(body)).toBe(true);
     expect(linkEvents(t)).toContainEqual({ provider: 'google', status: 'active', effectiveAtMs: expect.any(Number) });
     expect(t.events.map((e) => e.event === 'loginProgress' && (e.data as { stage: string }).stage)).toContain('linking');
+    // D990: a link attached: no `leave` notice, the window stays for this banner (slot 2 is the last word).
     const done = await notice(t, run, 2);
     expect(done).toMatchObject({ t: 'done', banners: [{ provider: 'google', status: 'active', fresh: true }] });
   });
@@ -407,6 +409,10 @@ describe('google-match and the four cases (batch 8b)', () => {
     for (const caseB of [undefined, { linkTicket: 'T'.repeat(43), emailSub: `e1.${'Z'.repeat(43)}` }]) {
       const b = emailBrowser();
       b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
+      // Without a `caseB` proof this is a plain sign-in of a wallet holder: since D995 it goes ahead without waiting
+      // for google-match and never reads such a token at all (match-not-awaited.test.ts "a token in the late answer
+      // is never used"). With sign-in step 4 off it waits for the match, and the token is refused as before.
+      if (!caseB) b.backend.app.lateMatch = false;
       const t = await tab(b);
       const pending = t.request('hana_login');
       const run = await popupHello(t);
@@ -415,21 +421,32 @@ describe('google-match and the four cases (batch 8b)', () => {
       await googleAnswer(t, run, caseB ? { caseB } : {});
       expect((await pending).error).toMatchObject({ code: 'token_invalid', data: { reason: 'link_mismatch' } });
       expect(b.backend.count('/v1/login')).toBe(0);
+      // Awaited both times: the match was asked with `link: true`.
+      expect(b.backend.matchCalls.map((c) => c.link)).toEqual([true]);
     }
   });
 
   it('case B without a token (a plain Google login): the Google wallet, no link', async () => {
     const b = emailBrowser();
     b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
+    // On the awaited path (sign-in step 4 off): since D995 a plain sign-in of a wallet holder that both providers
+    // confirm goes ahead without waiting for google-match, which is tested in match-not-awaited.test.ts; this test
+    // keeps the awaited match's own branch covered.
+    b.backend.app.lateMatch = false;
     b.backend.googleMatch = () => ({ decision: 'case_b', googleHosted: true, linkable: true });
     const t = await tab(b);
     const { reply } = await login(t, g);
     expect(reply.error).toBeUndefined();
     expect(loginBody(t)).not.toHaveProperty('linkJwt');
+    expect(b.backend.matchCalls.map((c) => c.link)).toEqual([true]);
   });
 
   it('google-match unreachable: a Google identity without a wallet is refused (it might be case A); one with a wallet logs in', async () => {
     const b = emailBrowser();
+    // On the awaited path (sign-in step 4 off): since D995 a plain sign-in of a wallet holder that both providers
+    // confirm goes ahead without waiting for google-match, which is tested in match-not-awaited.test.ts; this test
+    // keeps D255's branch of the awaited match covered (a known identity signs in when the issuer can't answer).
+    b.backend.app.lateMatch = false;
     b.backend.googleMatch = () => {
       throw new TypeError('Failed to fetch');
     };
@@ -439,6 +456,9 @@ describe('google-match and the four cases (batch 8b)', () => {
     b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
     const u = await tab(b);
     expect((await login(u, g)).reply.error).toBeUndefined();
+    // Awaited both times: asked with `link: true`, never in the background.
+    expect(b.backend.matchCalls.length).toBeGreaterThanOrEqual(2);
+    expect(b.backend.matchCalls.every((c) => c.link === true)).toBe(true);
   });
 
   it('D137: a linked login answered “session key in use” revokes the session and never derives plainly', async () => {
@@ -1234,7 +1254,8 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
 
   it('item 2: an automatic link of the same person’s Google-hosted address (google-match: linked, hosted) asks nothing', async () => {
     const { n, pending } = await googleMember({ auto: true, match: { decision: 'linked', googleHosted: true, linkable: false } });
-    expect(n.t).toBe('done');
+    // No member notice: the window's next word is D990's leave (no banner worth showing).
+    expect(n.t).toBe('leave');
     expect((await pending).error).toBeUndefined();
   });
 
@@ -1273,8 +1294,9 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
     expect(await notice(t, run, 2)).toMatchObject({ t: 'member_link', method: 'google', how: 'automatic' });
     await answer(t, run, 2, { choice: 'keep' });
     expect((await pending).error).toBeUndefined();
-    // And its last word, so the popup that waited for it closes.
-    expect((await notice(t, run, 4)).t).toBe('done');
+    // D990's leave, then its last word, so a popup that stayed closes.
+    expect((await notice(t, run, 4)).t).toBe('leave');
+    expect((await notice(t, run, 6)).t).toBe('done');
   });
 
   it('a popup cancel on the notice ends the login (login_cancelled), nothing opened', async () => {
@@ -1445,7 +1467,10 @@ describe('D875: the wallet’s own sign-in is offered Remove for an added sign-i
     const run = await popupHello(t);
     await googleAnswer(t, run);
     const reply = await pending;
-    const done = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'done' }>;
+    // D990: the leave notice first, with the same banner and no action (the window stays for it), then the last word.
+    const leave = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'leave' }>;
+    expect(leave).toEqual({ t: 'leave', banners: [{ provider: 'email', status: 'active', effectiveAtMs: since, fresh: false }] });
+    const done = (await notice(t, run, 4)) as Extract<FollowNotice, { t: 'done' }>;
     return { b, t, run, reply, done };
   }
 
@@ -1461,8 +1486,8 @@ describe('D875: the wallet’s own sign-in is offered Remove for an added sign-i
       expect(reply.error, `${age}`).toBeUndefined();
       expect(done, `${age}`).toEqual(removeOffer(since));
       const prove = done.banners[0]!.action!.prove as { nonce: string };
-      await answer(t, run, 2, { idToken: await g.token(tokenClaims({ nonce: prove.nonce }, {}, t.browser.timers.now)), as: 'proof' });
-      expect(await notice(t, run, 4), `${age}`).toEqual({ t: 'done', banners: [] });
+      await answer(t, run, 4, { idToken: await g.token(tokenClaims({ nonce: prove.nonce }, {}, t.browser.timers.now)), as: 'proof' });
+      expect(await notice(t, run, 6), `${age}`).toEqual({ t: 'done', banners: [] });
       expect(b.backend.calls.filter((c) => c.path === '/v1/link/unlink').map((c) => c.body), `${age}`).toEqual([expect.objectContaining({ memberKey: hex(ik(E)), epoch: 1 })]);
       expect(b.backend.accounts.get(hex(ik(G)))!.members, `${age}`).toEqual([]);
       await t.waitUntil(() => linkEvents(t).some((e) => (e as { status: string }).status === 'removed'), 'linkChanged removed');
@@ -1471,8 +1496,8 @@ describe('D875: the wallet’s own sign-in is offered Remove for an added sign-i
 
   it('the proof is the same as within the 7 days: another nonce, or a cancel nonce for that member, removes nothing', async () => {
     const { b, t, run } = await rootLogin(START_MS - 30 * DAY);
-    await answer(t, run, 2, { idToken: await g.token(tokenClaims({ nonce: 'x'.repeat(43) }, {}, t.browser.timers.now)), as: 'proof' });
-    expect(await notice(t, run, 4)).toEqual({ t: 'stop', code: 'token_invalid' });
+    await answer(t, run, 4, { idToken: await g.token(tokenClaims({ nonce: 'x'.repeat(43) }, {}, t.browser.timers.now)), as: 'proof' });
+    expect(await notice(t, run, 6)).toEqual({ t: 'stop', code: 'token_invalid' });
     expect(b.backend.count('/v1/link/unlink')).toBe(0);
     expect(b.backend.accounts.get(hex(ik(G)))!.members).toHaveLength(1);
   });
@@ -1486,7 +1511,8 @@ describe('D875: the wallet’s own sign-in is offered Remove for an added sign-i
     const run = await popupHello(t);
     await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
     expect((await pending).error).toBeUndefined();
-    const done = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'done' }>;
+    expect((await notice(t, run, 2)).t).toBe('leave');
+    const done = (await notice(t, run, 4)) as Extract<FollowNotice, { t: 'done' }>;
     expect(done.banners).toMatchObject([{ provider: 'google', status: 'active', fresh: false, action: { kind: 'unlink', prove: { method: 'email', purpose: 'link_change', commitment: { scopeId: SCOPE, action: 'unlink', rootIk: hex(ik(E)), memberIk: hex(ik(G)), epoch: 1 } } } }]);
   });
 
@@ -1514,7 +1540,8 @@ describe('D875: the wallet’s own sign-in is offered Remove for an added sign-i
       expect((await notice(t, run, 2)).t).toBe('member_link');
       await answer(t, run, 2, { choice: 'keep' });
       expect((await pending).error).toBeUndefined();
-      const done = (await notice(t, run, 4)) as Extract<FollowNotice, { t: 'done' }>;
+      expect((await notice(t, run, 4)).t).toBe('leave');
+      const done = (await notice(t, run, 6)) as Extract<FollowNotice, { t: 'done' }>;
       expect(done.banners, `${age}`).toEqual(sent ? [{ provider: 'email', status: 'active', effectiveAtMs: START_MS - age, fresh: false }] : []);
     }
   });
@@ -1530,7 +1557,8 @@ describe('D875: the wallet’s own sign-in is offered Remove for an added sign-i
     const run = await popupHello(t);
     await googleAnswer(t, run);
     expect((await pending).error).toBeUndefined();
-    const done = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'done' }>;
+    expect((await notice(t, run, 2)).t).toBe('leave');
+    const done = (await notice(t, run, 4)) as Extract<FollowNotice, { t: 'done' }>;
     expect(done.banners.map((x) => [x.status, x.action?.kind])).toEqual([
       ['pending', 'cancel'],
       ['pending', 'cancel'],
@@ -1541,36 +1569,36 @@ describe('D875: the wallet’s own sign-in is offered Remove for an added sign-i
 
   it('no added login delay: the app has its answer before the popup says anything; the popup’s keep ends the vault’s wait at once', async () => {
     const { b, t, run, reply, done } = await rootLogin(START_MS - 30 * DAY);
-    // The reply came before any answer in slot 3 (the vault's wait for it runs beside the login, never in front of it).
+    // The reply came before any answer in slot 5 (the vault's wait for it runs beside the login, never in front of it).
     expect(reply.error).toBeUndefined();
     expect(done.banners[0]?.action?.kind).toBe('unlink');
-    await t.waitUntil(() => relayReads(t, run, 3) > 0, 'the vault waits for slot 3');
+    await t.waitUntil(() => relayReads(t, run, 5) > 0, 'the vault waits for slot 5');
     // The popup has nothing more to show (Done, or a line this browser dismissed before): it answers keep, and the
     // vault stops reading.
-    await answer(t, run, 2, { choice: 'keep' });
-    const { id } = followSlot(run.params.followKey as Uint8Array, 3);
+    await answer(t, run, 4, { choice: 'keep' });
+    const { id } = followSlot(run.params.followKey as Uint8Array, 5);
     await t.waitUntil(() => b.backend.relay.get(id) === 'consumed', 'the keep read');
     await new Promise((r) => setTimeout(r, 100));
-    const after = relayReads(t, run, 3);
+    const after = relayReads(t, run, 5);
     await new Promise((r) => setTimeout(r, 200));
-    expect(relayReads(t, run, 3)).toBe(after);
-    expect(relayReads(t, run, 5)).toBe(0);
+    expect(relayReads(t, run, 5)).toBe(after);
+    expect(relayReads(t, run, 7)).toBe(0);
     expect(b.backend.count('/v1/link/unlink')).toBe(0);
     expect(b.backend.abortedRelayReads).toBe(0);
   });
 
   it('no answer at all (the window closed): the wait ends at AFTERWORD_MS as before, nothing relayed, no runaway read', async () => {
     const { b, t, run } = await rootLogin(START_MS - 30 * DAY);
-    await t.waitUntil(() => relayReads(t, run, 3) > 0, 'the vault waits for slot 3');
+    await t.waitUntil(() => relayReads(t, run, 5) > 0, 'the vault waits for slot 5');
     // Still reading before the limit.
-    const early = relayReads(t, run, 3);
-    await t.waitUntil(() => relayReads(t, run, 3) > early, 'another read of slot 3');
+    const early = relayReads(t, run, 5);
+    await t.waitUntil(() => relayReads(t, run, 5) > early, 'another read of slot 5');
     t.browser.timers.advance(AFTERWORD_MS);
     await new Promise((r) => setTimeout(r, 100));
     // At the limit the reads stop: none more after it.
-    const after = relayReads(t, run, 3);
+    const after = relayReads(t, run, 5);
     await new Promise((r) => setTimeout(r, 200));
-    expect(relayReads(t, run, 3)).toBe(after);
+    expect(relayReads(t, run, 5)).toBe(after);
     expect(b.backend.abortedRelayReads).toBe(0);
     expect(b.backend.count('/v1/link/unlink')).toBe(0);
   });
@@ -1646,10 +1674,16 @@ describe('Google’s email permission and google-match’s availability (D264, G
   it('declined by an identity that already has a wallet: a plain login, no screen', async () => {
     const b = emailBrowser();
     b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
+    // On the awaited path (sign-in step 4 off): since D995 a plain sign-in of a wallet holder that both providers
+    // confirm goes ahead without waiting for google-match, which is tested in match-not-awaited.test.ts; this test
+    // keeps D255's branch of the awaited match covered (twin: "the email permission declined at Google" there).
+    b.backend.app.lateMatch = false;
     const { t, run, pending } = await followLogin(b);
     await answer(t, run, 0, { error: 'access_denied' });
     expect((await pending).error).toBeUndefined();
-    expect((await notice(t, run, 2)).t).toBe('done');
+    expect((await notice(t, run, 2)).t).toBe('leave');
+    expect((await notice(t, run, 4)).t).toBe('done');
+    expect(b.backend.matchCalls).toEqual([]);
   });
 
   it('another Google account on Google’s screen (google_account_mismatch): the screen says so', async () => {
@@ -1665,6 +1699,10 @@ describe('Google’s email permission and google-match’s availability (D264, G
   it('G-L2: the popup couldn’t store its next leg (storage_unavailable in slot 1): the login ends with storage_unavailable', async () => {
     const b = emailBrowser();
     b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
+    // On the awaited path (sign-in step 4 off): since D995 a plain sign-in of a wallet holder that both providers
+    // confirm goes ahead without waiting for google-match, which is tested in match-not-awaited.test.ts; this test
+    // keeps the awaited match's own throw covered (twin: "`storage_unavailable` in slot 1 before the key" there).
+    b.backend.app.lateMatch = false;
     const { t, run, pending } = await followLogin(b);
     await answer(t, run, 0, { error: 'storage_unavailable' });
     expect((await pending).error?.code).toBe('storage_unavailable');

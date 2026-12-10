@@ -1,6 +1,6 @@
 # Instant sign-in spec (direction B: design approved by the Tech Lead on 2026-12-08; built piece by piece)
 
-Last verified: 2026-12-09 (branch `fix/instant-signin-confirm-real-network`, not merged, not deployed: step 0: the early check's limits, the confirm's trigger and what it means, a late check compared); 2026-12-09 (branch `fix/instant-signin-review-api`: the status line only, pointing to the current-state docs and the generation raise's runbook); 2026-12-09 (branch `test/instant-signin-e2e-gaps`: the status line, piece 7's tests); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: the status line's alert wording); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: the status line, piece 6 built on the API side, the contract counter left for later); 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
+Last verified: 2026-12-10 (branch `feat/instant-signin-full-when-agree`, docs only: step 3's words and control approved for testnet (D997, 2026-12-10)); 2026-12-09 (branch `feat/instant-signin-full-when-agree`, after PR 286's re-check: the copy warning is kept across a reload or a closed tab); 2026-12-09 (branch `feat/instant-signin-full-when-agree`, not merged, not deployed: D997, step 3, the card's copy where both sources agree); 2026-12-09 (branch `perf/signin-cuts-2`, not merged, not deployed: the section on sign-in step 4 gains "The banners read for every sign-in" and the request count follows; a pointer to the pairing check's precompute, D994 item 11, and the retry of a failed banners read, D995 item 17); 2026-12-09 (branch `feat/signin-no-email-wait`, not merged, not deployed: sign-in step 4's migration renumbered 0044 to 0045, since D996's record of revoked shares takes 0044); 2026-12-09 (branch `feat/signin-no-email-wait`, PR 279's review, not merged, not deployed: the request count in the section on sign-in step 4); 2026-12-09 (branch `feat/signin-no-email-wait`, not merged, not deployed: the new section on sign-in step 4 (D995: the email match is not waited for; its two reads are the early check's) and Appendix B, seven speed questions for NEAR's MPC team, noted and not sent; a 2026-12-09 line in "The stay-unlocked limits": 7 days decided by raising the contract's ceiling, with the passkey upgrade, not built); 2026-12-09 (branch `feat/revoked-share-record`, not merged, not deployed: D996, the saved copy's sign-out line: the API's record and the vault's "ask again" entry); 2026-12-09 (branch `feat/instant-signin-saved-copy`, after PR 277's security review, not merged, not deployed: 90 days as a deletion limit, what a sign-out from Passport Home reaches); 2026-12-09 (branch `feat/instant-signin-saved-copy`, not merged, not deployed: the D992 section, this browser's saved copy, and the non-goal it replaces); 2026-12-09 (branch `perf/signin-api-cuts`, not merged, not deployed: "The read", a dated note after step 8 on how the lookup's steps overlap in the code); 2026-12-09 (branch `feat/instant-signin-leave-switch`, after PR 275's review: the switch reaches a page already open, a sign-in's background re-read of GET /v1/app, the chain step's newest answer); 2026-12-09 (branch `feat/instant-signin-leave-switch`, not merged, not deployed: the early close's own off switch, on by default, migration 0043); 2026-12-09 (branch `feat/instant-signin-window-leaves`, after PR 271's review: the D990 section's `leave` settling and the off-switch options); 2026-12-09 (branch `feat/instant-signin-window-leaves`, not merged, not deployed: the D990 section, the window leaving at the chain step and the card's lines; dated notes in "What the sign-in window shows meanwhile" and "Off switches"); 2026-12-09 (branch `fix/instant-signin-confirm-real-network`, not merged, not deployed: step 0: the early check's limits, the confirm's trigger and what it means, a late check compared); 2026-12-09 (branch `fix/instant-signin-review-api`: the status line only, pointing to the current-state docs and the generation raise's runbook); 2026-12-09 (branch `test/instant-signin-e2e-gaps`: the status line, piece 7's tests); 2026-12-09 (branch `feat/instant-signin-alerts`, after PR 254's review: the status line's alert wording); 2026-12-09 (branch `feat/instant-signin-alerts`, not merged: the status line, piece 6 built on the API side, the contract counter left for later); 2026-12-09 (branch `feat/instant-signin-write`, not merged: the status line, piece 4c); 2026-12-09 (branch `feat/instant-signin-home`, not merged: the status line, Home's withdrawal and the pin clearing built); 2026-12-09 (branch `feat/instant-signin-join`, not merged: the status line, pieces 4a and 4b joined); 2026-12-08 (branch `feat/instant-signin-window`, from `next` @ `cc4dbc58`, not merged: the build plan's dated status line for piece 4b); 2026-12-08 (branch `feat/instant-signin-vault`, after PR 249's review: the status line names the refusal and `page_closed`); 2026-12-08 (branch `feat/instant-signin-vault`, not merged: the status line and the build plan's piece
 4 row: piece 4a, the vault's early check with no display, built); 2026-12-08 (branch `docs/instant-signin-decisions-1208`, from `next` @ `2833caf6`, docs only, not
 merged: three design calls confirmed by the Tech Lead (D988: the window's shortened address for every app, kept
 shortened after the key confirms, early addresses only from records a later sign-in confirmed); the confirm route's
@@ -233,6 +233,9 @@ kept under B).
 - [What the review of PR 240 changed](#what-the-review-of-pr-240-changed)
 - [What the re-review changed](#what-the-re-review-changed)
 - [The Tech Lead's answers of 2026-12-08 (evening), and what they change](#the-tech-leads-answers-of-2026-12-08-evening-and-what-they-change)
+- [2026-12-09: the window leaves at the chain step, and Journear's card (D990, steps 1a and 1b)](#2026-12-09-the-window-leaves-at-the-chain-step-and-journears-card-d990-steps-1a-and-1b)
+- [2026-12-09: this browser's saved copy (D992, step 2)](#2026-12-09-this-browsers-saved-copy-d992-step-2)
+- [2026-12-09: sign-in step 4, the email match is not waited for (D995)](#2026-12-09-sign-in-step-4-the-email-match-is-not-waited-for-d995)
 - [How to read the claims](#how-to-read-the-claims)
 - [What D967 decided, and what the design found](#what-d967-decided-and-what-the-design-found)
 - [Goals and non-goals](#goals-and-non-goals)
@@ -262,6 +265,7 @@ kept under B).
 - [Docs to update when built](#docs-to-update-when-built)
 - [Sources](#sources)
 - [Appendix A: three questions for NEAR's MPC team](#appendix-a-three-questions-for-nears-mpc-team)
+- [Appendix B: seven speed questions for NEAR's MPC team](#appendix-b-seven-speed-questions-for-nears-mpc-team)
 
 ## Summary
 
@@ -421,6 +425,155 @@ gains a **0x00 terminator**; every string must be well formed (lone surrogates r
 
 The build grew by about 3 to 4 working days ([Build plan](#build-plan)).
 
+## 2026-12-09: the window leaves at the chain step, and Journear's card (D990, steps 1a and 1b)
+
+Built on branch `feat/instant-signin-window-leaves` (not merged, not deployed), from the redesign "let the window
+go, keep the proof" (option 2), on the Tech Lead's calls of 2026-12-09 (all quoted in D990): the popup may close
+before the wallet is ready, by default; 1a and 1b together; the card's addresses from checked sources only, for
+every supported chain; shortened and not copyable for now. What it changes in this spec, and what it doesn't:
+
+- **The window's lifetime.** At the chain step, with no link attached, no `at_login` email sheet and a follow-up
+  channel, the vault sends the window a `leave` notice carrying the wallet's banners (no actions). The window closes
+  itself unless a banner is worth showing; then it stays and everything below about the window holds as written.
+  After `leave`, closing the window no longer cancels the sign-in. Before the chain step nothing changes. (After PR
+  271's review: `leave` is written only when the banners read answered within 1.5 s and the sign-in is still going
+  without its key; otherwise the slot gets `early_discard` and the window stays to the last word or the stop. A
+  failure once `leave` was written shows in the card even before the window says it left.)
+- **Where the shortened lines are drawn.** When the window has left, the lines this spec gives the window
+  ([What each surface shows](#what-each-surface-shows-and-when), decision 2) are drawn instead in Journear's card,
+  the vault frame's 320×72 button in the partner's page, under the same one rule, from the same result, only between
+  the check passing and the key arriving: one line per chain that passed, in the window's order, with its plain name
+  and "· Still loading". They are DOM children of the vault frame (a cross-origin frame the page can't read), never in
+  the label the page is told, and can't be selected or copied. This replaces "Where the window has already closed,
+  the vault's element in the partner's page shows fixed words only" (the section on the window, below): the label the
+  page receives is still fixed words; the frame draws more.
+- **Decision 15's split** applies to a line only the card showed exactly as to one only the window showed
+  (`shownInWindow: true`): the key's own lines replace it, the sign-in carries on, staff are alerted and the record is
+  withdrawn. A line the page was sent still refuses the sign-in (`wallet_check_failed`); the card then says "Sign-in
+  stopped" with "Sign in again", and `login()`'s error has the full words.
+- **Unchanged:** the one rule, the two-provider check, the records (only those a later sign-in confirmed), the
+  stages (`wallet_found`, `wallet_new` still come from the early check), the page's three layers, the mismatch
+  handling, step 0's confirm. No contract, API or SDK change. Address impact: none.
+- **Its own off switch** (the Tech Lead's option A, 2026-12-09): `early_close` per environment, on by default,
+  turned off by staff without a deploy (`early-close:off`, migration 0043); off, the window stays to the last word.
+  A page already open follows it from its next sign-in (a re-read of GET /v1/app as the sign-in starts, when the
+  page's answer is 10 s old or more).
+  The environment switch of decision 17 still stops the card's lines (the lookup answers `{known: false}`); the two
+  switches are separate (`operations.md` "The sign-in window closes early").
+
+## 2026-12-09: this browser's saved copy (D992, step 2)
+
+Built on branch `feat/instant-signin-saved-copy` (not merged, not deployed), on the Tech Lead's call of 2026-12-09
+("make it happen as well, tighten everything"). The detailed choices are built as the design recommended and were
+confirmed by the Tech Lead the same day; D992 lists each with the constant that changes it. What it changes in this
+spec, and what it doesn't:
+
+- **A second source for the card's lines.** After a full sign-in finishes, the vault keeps the short forms of the
+  wallet's addresses (and a salted hash of each full address, never the address) in its own storage, per identity,
+  sealed. At the next full sign-in of the same identity from this browser it shows them with Journear's card from the
+  `chain` step, "Still loading", with no network round trip. This is the non-goal "Reusing this browser's own saved
+  record for an early display", now built, under the same one rule.
+- **The one rule is unchanged, and the copy gets less than the on-chain source.** No link attached, the token's own
+  identity, the path the entry was written for. The copy is shown in Journear's own drawing only (the card, and the
+  window while it stays): it never reaches the partner's page, never feeds `unconfirmedAddresses`, sends no
+  `loginProgress` stage and is never copyable on its own (D997, below: only where the on-chain check also names
+  exactly the same address). Decisions 11 and 12 (what an opted-in page may get) are untouched: the
+  page still gets only what two providers and Journear's record agree on, after a key has confirmed it.
+- **The two sources must agree.** When the on-chain check answers before the key, a chain where it and the copy
+  differ is withheld from both, the copy's lines come down and the entry is deleted. The key then decides, and a
+  wrong on-chain record is handled as decision 15 says.
+- **A copy the key contradicts** is decision 15's "nothing sent" case with nothing to report: only Journear's own
+  drawing showed it. The entry is deleted and rewritten from the key; the sign-in carries on; no withdrawal, no staff
+  alert, no mismatch mark.
+- **Forgotten at a sign-out**, kept when the session merely ran out; 90 days (deleted the next time the vault runs on
+  that site after 90 days); 5 identities per app per browser. A sign-out from Passport Home reaches a browser whose
+  session had already run out the next time the site is opened in it, for 91 days after the sign-out (D996: the
+  API's record of explicit revokes and the vault's "ask again" entry; `architecture.md` "What forgets it").
+- **The off switch** is the environment's existing one ([Off switches](#off-switches)): off, nothing is read or
+  written. Entries already stored stay, unread, until a sign-out; one past 90 days is deleted the next time the vault
+  runs on that site (switch on or off).
+- **Second by second**, a returning user on a browser that has a copy (times from the measurements above, the key at
+  about 7 s): the window closes at the chain step as in step 1; the card shows "Loading your wallet…" with the three
+  short addresses, each "Still loading", as soon as the window has left, where step 1 alone shows them only after
+  Journear's lookup and both providers answered, and only for records a key has already confirmed; at the key the
+  lines lose "Still loading" and the card says "Your wallet is ready".
+- **Address impact: none.** Nothing derives a key or a path. No contract, API or SDK change.
+
+Security and privacy: `security.md` "This browser's saved copy". How it is built: `architecture.md` "Instant sign-in
+step 2". Measuring it: `operations.md` "Instant sign-in step 2".
+
+## 2026-12-09: sign-in step 4, the email match is not waited for (D995)
+
+Built on branch `feat/signin-no-email-wait` (not merged, not deployed), on the Tech Lead's answers of 2026-12-09
+("for sign in speed decisions: OK on 1,2. Staff switch for 3.", quoted in full in D995). It is not part of instant
+sign-in (it shows nothing early and needs neither of its switches), but it shares its reads, so it is recorded here:
+
+- **What it does.** On an app with email login, a returning Google user's sign-in no longer waits for the email
+  issuer's `google-match` (2.4 s median on sandbox-dev, 2026-12-08) when both NEAR providers, each asked alone, say
+  the Google identity has its own opened wallet and this device's pin names no other root. The match still runs, in
+  the background, with `link: false`. Everyone else waits as before. The rule, the late answer and the tests:
+  `architecture.md` "Sign-in step 4" and `security.md` "Sign-in step 4: the email match is not waited for".
+- **The reads are the early check's.** The two `get_identity` reads are the ones [the early
+  check](#the-early-check) makes (`viaP`, `viaS`), shared through the same memo D980's path reads use
+  ([The early check reuses reads already in flight](#the-early-check-reuses-reads-already-in-flight-d979-d980)): with
+  instant sign-in on, step 4 sends no `get_identity` more. With it off, the sign-in makes the two reads itself. (Until
+  2026-12-09 a sign-in that asked and then waited also read the banners once more; it now uses the read the token's
+  arrival began: next bullet, and `security.md` "Sign-in step 4" has the table.) Shared
+  answers are judged separately: the early check's verdict and step 4's are independent, and an early check that
+  stops takes nothing from the sign-in.
+- **With D990**, the window now leaves about 2 seconds sooner for these users, and the wallet's banners for the
+  `leave` notice are read from the moment the token arrives. D990's rules are unchanged: `leave` only with an answered
+  read, a banner worth showing keeps the window, a closed window after `leave` is never a cancel.
+- **The banners read for every sign-in (2026-12-09, branch `perf/signin-cuts-2`, D995 item 16).** The read for the
+  `leave` notice is now begun before the path read answers for every sign-in whose window can be let go, not only for
+  the one that goes ahead: a sign-in that waited for the match keeps the read the token began, and every other
+  sign-in begins one beside its path read. The conditions are the ones above, unchanged: the pin names no other root,
+  and the answer is used only for the very path and identity the sign-in resolved, at most 5 s after the read began;
+  anything else reads at the chain step as before. What decides the path and the identity is untouched. Expected: the
+  window is let go one provider read sooner (about 0.2 s, estimated, not measured on a deployed env).
+- **Also 2026-12-09:** a failed banners read is made once more for every sign-in, inside the same 1.5 s wait (D995
+  item 17); and the left-hand side of the key's pairing check is computed during the NEAR wait (D994 item 11;
+  `architecture.md` "Sign-in speed in the browser": about 10 ms on a laptop, more on a slow phone). Neither changes
+  anything this spec decides.
+- **Its own off switch**, built as D990's: `late_match` per environment, on by default, turned off by staff without
+  a deploy (`late-match:off`, migration 0045); off, every sign-in waits for the match exactly as before
+  (`operations.md` "Sign-in step 4: the email match in the background").
+- **Unchanged in this spec:** the one rule for showing anything, the two-provider check, the records, the stages,
+  the mismatch handling. No contract or SDK change. Address impact: none.
+- **What is left of the sign-in's time** after this step is mostly NEAR and the MPC (about 5.6 s of about 7): the
+  questions for its team are in [Appendix B](#appendix-b-seven-speed-questions-for-nears-mpc-team).
+
+## 2026-12-09: the card's copy, where both sources agree (D997, step 3)
+
+Built on branch `feat/instant-signin-full-when-agree` (stacked on steps 1 and 2; not merged, not deployed). Asked
+for by the coordinator with the Tech Lead's confirmation of step 2. **Decided by the Tech Lead on 2026-12-10: ship
+on testnet and decide again before mainnet; its five wordings and "copied, not shown" (the line stays shortened, the
+tap copies the whole address) approved as built** (D997; `mainnet-readiness.md` 7.19). What it changes in this spec,
+and what it doesn't:
+
+- **Two sources, exactly equal, per chain.** A line of Journear's card offers the wallet's whole address for copying
+  before the key only where this browser's saved copy (step 2) and the on-chain check (decision 11: both providers,
+  a record a key has confirmed) name exactly the same address. Any other state of either source is the behaviour of
+  steps 1 and 2: shortened, "Still loading", not copyable.
+- **Decision 2 stands as amended, not reversed.** The line still shows the shortened address; "Copy" replaces "Still
+  loading" on it. The whole address is never drawn (the frame is 320 × 72 px in every released SDK) and reaches only
+  the clipboard, on the user's own tap.
+- **Decision 12 is untouched.** Nothing of this reaches the partner's page: no event, no stage, no changed word. It
+  needs no opt-in, because the page gets nothing.
+- **Decision 15 gains a case: "offered for copying" counts as "sent".** A key that contradicts an address the card
+  offered for copying refuses the sign-in, withdraws the record and alerts staff, as for an address a page was
+  sent. A key on another path than the one shown also refuses it (before, a moved path only hid the lines). Every
+  other end that leaves an offered address unconfirmed warns the user in the card; D997's table has each. The
+  warning is kept across a reload or a closed tab (a time-only entry in the vault's store, 24 h): the next start
+  for the app shows the notice until tapped.
+- **The staff alert** is the existing `early_addresses_discarded`, with `offeredForCopy: true` and `sentToPage:
+  false` ([The event](#the-event) is otherwise unchanged).
+- **The off switch** is the environment's existing one. No switch of its own.
+- **Address impact: none.** Nothing derives a key or a path. No contract, SDK or database change.
+
+Security: `security.md` "The card's copy". How it is built: `architecture.md` "Instant sign-in step 3". Running it:
+`operations.md` "Instant sign-in step 3".
+
 ## How to read the claims
 
 - **[code]**: read in the code on `origin/next` @ `39678870` (file given).
@@ -513,6 +666,8 @@ Non-goals (not in this design):
   [Option B: the design](#option-b-the-design).)*
 - **Reusing this browser's own saved record for an early display** after its stay-unlocked window has ended. One
   mechanism, one set of rules; it can be looked at later.
+  *(2026-12-09, D992: built as step 2, for Journear's own card only, never for the partner's page:
+  [this browser's saved copy](#2026-12-09-this-browsers-saved-copy-d992-step-2).)*
 - **Early display in the export window's own sign-in.** It asks for a fresh sign-in on purpose.
 - **Making the derivation itself faster.**
 - **An MPC-signed proof** ([a later option](#a-later-option-a-proof-signed-by-the-mpc)).
@@ -1118,6 +1273,18 @@ The API, in order, cheapest first:
    `on_chain` or `confirmed`, each answered with its state ([Record states](#record-states)). In an environment whose
    switch is off (the default until staff switch it on), every lookup answers `{known: false}` ([Off
    switches](#off-switches)).
+
+*(2026-12-09, D982's dated lines: how these steps run in the code. The order of judgement, every "no" and every
+count are as listed; some waits now overlap. Between steps 5 and 6 the API reads the chain for the token's audience
+and the chain gate (the code's step 5b: after the signature, so a forged request costs no chain read). Step 6's
+identity budget may be asked beside those reads, only for an audience already known good without a chain read; the
+app's budget is asked beside the session-key count, only after the audience and the identity budget passed. Step
+7's `get_identity` starts only after 5b and step 6's three budgets (identity, app, session key) admitted the request,
+and step 8's database read of the rows of the token's own wallet starts beside it, at that same point. Those rows
+are used only when the chain then names that same wallet and the read is no more than 1 s old; otherwise the path's
+wallet's rows are read after the path, as before. One budget is judged after that early rows read has started: a
+member's lookup also counts against its account root's identity budget, which needs the path from step 7. The exact
+rules: `docs/api.md`, "POST /v1/wallets/lookup"; `apps/api/src/fingerprints/lookup.ts`.)*
 
 Answer: `{known: true, path, generation, entries: [{chain, address, salt, state}], memberPinRule}` or
 `{known: false}`. `memberPinRule` is the environment's decision-16 switch (a boolean, off by default), read by the
@@ -1756,7 +1923,9 @@ shows, as designed](#what-each-surface-shows-and-when). The window is sent the s
 
 Passport Home is unchanged (D967 item 6; confirmed by the Tech Lead on 2026-12-08): the two follow different rules on
 purpose. Where the window has already closed, the vault's element in the partner's page shows fixed words only. The
-words are approved by the Tech Lead from screenshots (D961).
+words are approved by the Tech Lead from screenshots (D961). *(2026-12-09, D990: the window now usually closes at the chain step, and
+the vault's element, Journear's card, draws the same shortened lines inside its own frame; the label the page receives
+is still fixed words. [The D990 section](#2026-12-09-the-window-leaves-at-the-chain-step-and-journears-card-d990-steps-1a-and-1b).)*
 
 **A mismatch after the window showed shortened addresses**, with nothing sent to a page, counts as "nothing was sent"
 under decision 15 (confirmed by the Tech Lead on 2026-12-08): the sign-in finishes with the key's addresses, which
@@ -1831,6 +2000,10 @@ Added after the security review of PR 240 (finding 6). Three levers, from narrow
    `confirmed` row back to `on_chain` in one statement, so no record is sent to a page again until a later sign-in
    confirms it afresh (for example after a bug in the confirm route). The window then shows words with no shortened
    lines, since those come only from `confirmed` rows.
+
+*(2026-12-09, D990.)* None of these undoes the window's early close: each removes the shortened lines (window and
+card) and leaves the words. A switch for the early close itself would need a migration; until one exists, undoing it
+is a deploy of the previous vault.
 
 **And one protection switch** (decision 16, as the Tech Lead decided on 2026-12-08): the **member pin rule**, one
 setting per environment that staff set and clear with a command and an audit line, **off by default on sandbox and
@@ -2171,6 +2344,13 @@ independent review. This spec only describes them.** *(2026-12-08: deployed to s
   record, sponsorship) [code: `apps/api/src/identity/token.ts:174` `checkChainSession`], and would weaken the
   owner's lever that ends every session at once, because an unlock doesn't read the chain [documented:
   `architecture.md` "Key persistence across reloads": "No chain RPC"]. That option was looked at and not chosen.
+- **2026-12-09: 7 days decided, another way (D995); not built.** The Tech Lead accepted a 7-day stay-unlocked time
+  ("yes to 7 days, going into same contract upgrade as passkeys"), done by raising the contract's own ceiling on a
+  session's length to 7 days, so the share still never outlives its chain session (the option refused above stays
+  refused), with the unlock also checking the owner's "end every session" time. It ships with the passkey contract
+  upgrade (layout version 6). Later: a per-partner setting under that ceiling, and a passkey confirmation for exports
+  and large approvals. The trade-off below then reads "up to 7 days". No address moves. Nothing of it is built on any
+  branch yet; `roadmap.md` has its row.
 - **The trade-off:** a device left signed in can open the wallet for up to about a day without the user signing in
   again, where today two idle hours end it. Signing out, "sign out this device" in Home, revoking other devices and
   the app's own setting still end it at once, and every request still goes through its approval. For a shared or
@@ -2753,3 +2933,57 @@ Thank you. A short answer to each is enough for us to decide whether to take the
 Notes for us, not part of the message: question 3's second half matters far beyond this idea, since every
 wallet's key is a CKD secret under that network key; if the answer is anything but "it never changes", it goes to
 the Tech Lead at once and into `mainnet-readiness.md`.
+
+## Appendix B: seven speed questions for NEAR's MPC team
+
+**Status: noted, not sent** (2026-12-09, D995). The Tech Lead's words: "we don't have access to NEAR team at the
+moment but can try later" and "note this down for now, I will recall these questions when the opportune time comes".
+Nobody chases this; the Tech Lead raises it when there is a contact. Appendix A's three questions wait with them.
+
+Why they matter: of a sign-in's time the largest piece, about 5.6 s, is NEAR and the MPC, and about 4.5 s of that is
+between our contract's call to the MPC and the MPC's answer landing (measured on testnet, October 2026). By block
+arithmetic (about 0.58 s a block): one block for our transaction, one for our contract's receipt, one for the MPC
+contract's receipt, then the nodes' own time, then one or two blocks for their answer and one for the resumed call.
+That accounts for about 3 s of blocks; the rest, 1.5 to 2.5 s, is the nodes' own time. The usual reason for that much
+is waiting for final blocks before acting: that is our inference, not a fact, and the first two questions ask it.
+
+To send as written:
+
+---
+
+**Subject: seven questions about the speed of Confidential Key Derivation (CKD) requests**
+
+We call `request_app_private_key` from a contract of ours on testnet for every sign-in, and the wait for the answer is
+the largest part of our users' sign-in time. We would like to understand where it goes and whether any of it can be
+shortened.
+
+1. **What the nodes wait for.** After the block in which `request_app_private_key` runs, what do the nodes wait for
+   before they start: a final block, or the newest? How many blocks is that in practice?
+
+2. **Optimistic finality.** Could key-derivation requests be acted on at optimistic finality? The answer is fixed by
+   the app, the path and the requester's public key, and is encrypted to the requester, so a dropped block cannot
+   leak or change anything.
+
+3. **Typical and slow-case times.** What are the typical and the slow-case times from request to `respond`, on
+   `v1.signer-prod.testnet` and on mainnet? Is there a target? Do signature requests share a queue with
+   key-derivation requests?
+
+4. **Reading the answer from `respond`.** Is the answer readable from the `respond` transaction itself, in a stable
+   format, so that a client could check it (it proves itself) one block before the resumed call returns?
+
+5. **Blocks after `respond`.** How many blocks pass between the nodes' `respond` and the resumed call, and can that
+   be fewer?
+
+6. **What is planned.** Is anything planned that would shorten this: a faster path for key derivation, an endpoint
+   outside the chain, a change in how nodes follow the chain? When?
+
+7. **Our side.** Does anything on our side affect their speed: the gas attached, the deposit, the RPC provider we
+   send through?
+
+Thank you. A short answer to each is enough for us to decide what to change on our side.
+
+---
+
+Notes for us, not part of the message: questions 2 and 4 are the two that could take whole seconds off (acting a
+block or two sooner; reading the answer one block sooner). Anything built on an answer to 4 would change how the
+vault reads its key and needs its own design and security review first. None of these changes an address.

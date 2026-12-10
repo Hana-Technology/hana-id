@@ -12,7 +12,7 @@ import { Account, Asset, Keypair, Networks, Operation, TransactionBuilder } from
 import { type EvmSponsorSubject, SPONSOR_DELEGATES, encodeSponsorSubject } from '@hana-id/core/evm-sponsor';
 import { e2eRelayer } from '../src/relayer-key.ts';
 import { E2E_STAMPS, EVM_CHAIN_ID, NEAR_RPC, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
-import { approve, clickLauncher, expect, fontsLoaded, login, newApp, newLiveApp, okValue, openPartner, reject, runAction, test } from './fixtures.ts';
+import { approve, clickLauncher, expect, fontsLoaded, login, newApp, newLiveApp, okValue, openPartner, reject, runAction, test, whoWhereOnFirstScreen } from './fixtures.ts';
 import { dividerProblems, expectEvenDividers } from './divider-checks.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
@@ -44,6 +44,7 @@ async function popupFor(page: Page, name: string, action: string, ...args: unkno
   const popup = await clickLauncher(page, 'Review in Journear Passport');
   await expect(popup.locator('h2.summary-headline')).toBeVisible();
   await expect(popup.locator('.summary-failed')).toHaveCount(0);
+  await whoWhereOnFirstScreen(popup);
   return popup;
 }
 

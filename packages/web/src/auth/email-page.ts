@@ -117,7 +117,7 @@ import type { EmailApi, LinkPurpose, SessionCommitment, Verified } from './email
 import { issuerDetail } from './email-api.ts';
 import { type BannerAction, EMAIL_STEP_LIMIT_MS, type EmailContext, deviceTicketFor, dropEmailContext, dropUnlockTokenFor, liveUnlockToken, readEmailContext, saveDeviceTicket, storeEmailContext } from './email-storage.ts';
 import { GOOGLE_CANCELLED_RELAY_ERROR, GOOGLE_EMAIL_FLOW, type GoogleEmailFlow, googleAccessUrl, googleAuthUrl, googleTokenFirstUrl, loginGoogleRequest } from './google.ts';
-import { type TakenLogin, peekLogin, storeLoginEntry, takeLogin, zeroTaken } from './login-storage.ts';
+import { type TakenLogin, fitRelayTimings, peekLogin, storeLoginEntry, takeLogin, zeroTaken } from './login-storage.ts';
 import { type PageWindow, childFrame, isFramed } from './page-window.ts';
 import { closeOrShare } from './share-handoff.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
@@ -139,6 +139,29 @@ export interface EmailPageDeps {
   clearTimeout?: (t: unknown) => void;
   /** How a Google request asks for the email scope (auth/google.ts GOOGLE_EMAIL_FLOW; tests set the other mode). */
   googleEmailFlow?: GoogleEmailFlow;
+  /** D994: sets a User Timing mark (default `performance.mark`); only ever given one of EMAIL_PAGE_MARKS. Tests record them. */
+  mark?: (name: EmailPageMark) => void;
+}
+
+/**
+ * D994 (2026-12-09): this page's User Timing mark, beside the callback page's and the vault's (`hana-signin:*`,
+ * auth/callback-page.ts CALLBACK_MARKS, vault/login.ts SIGNIN_MARKS): `follow`, set once when a load of this page
+ * after a Google leg starts its follow-up mode, just before its first read of the vault's notices. Its time on this
+ * page's own clock is how long the page took to load and start (the window can't read `leave`, and so can't close,
+ * before it). Not set by a load that shows the address screen, nor when an email sign-in goes on to the follow-up mode
+ * in the same page (no load). A fixed name only: never a token, a key, a slot's id or an address.
+ */
+export const EMAIL_PAGE_MARKS = Object.freeze({ follow: 'hana-signin:follow-page' });
+export type EmailPageMark = (typeof EMAIL_PAGE_MARKS)[keyof typeof EMAIL_PAGE_MARKS];
+
+/** Sets `name`; a browser without User Timing, or a mark that throws, changes nothing about the sign-in. */
+function setMark(deps: Pick<EmailPageDeps, 'mark'>, name: EmailPageMark): void {
+  try {
+    if (deps.mark) deps.mark(name);
+    else globalThis.performance?.mark?.(name);
+  } catch {
+    // A mark never touches the sign-in.
+  }
 }
 
 export type EmailStage =
@@ -240,6 +263,16 @@ export const EARLY_TEXT = Object.freeze({
   loading: 'Still loading',
   /** The list's name, for screen readers. */
   list: 'Your wallet addresses',
+});
+
+/**
+ * D990: what the window says as it leaves at the sign-in's `chain` step. Seen only where the browser won't let the
+ * window close itself (pending the Tech Lead's ok).
+ */
+export const LEAVE_TEXT = Object.freeze({
+  // Not "Signed in": the sign-in hasn't finished yet (the wallet is still loading in the app).
+  heading: 'Almost done',
+  text: 'You can close this window. Your wallet is loading in the app.',
 });
 
 /** Instant sign-in: the long-poll of each read in the early wait, in seconds (the plain wait's is 25). */
@@ -634,7 +667,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * D400: `google` or `relayed`, then the navigation or the close once the vault acked (or after SIGNAL_ACK_WAIT_MS):
    * Chromium drops a signal's source when the page navigates in the same task.
    */
-  const tellVaultThen = (progress: 'google' | 'relayed', go: () => void): void => void signals.postThenLeave(progress, go);
+  const tellVaultThen = (progress: 'google' | 'relayed' | 'left', go: () => void): void => void signals.postThenLeave(progress, go);
 
   // ---- screens ----
 
@@ -1179,7 +1212,9 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       return;
     }
     const { relayKey } = taken;
-    let body: RelayPayload | null = taken.timings && 'idToken' in payload ? { ...payload, timings: { ...taken.timings, ...spent } } : payload;
+    // D994: never more timings than the relay format takes (an entry parked by a callback page of this or an earlier
+    // build may hold the first Google leg's two): a measurement is dropped, never the sign-in.
+    let body: RelayPayload | null = taken.timings && 'idToken' in payload ? { ...payload, timings: fitRelayTimings({ ...taken.timings, ...spent }) } : payload;
     try {
       const value = await encryptRelayPayload(relayKey, rid, body);
       body = null;
@@ -1387,6 +1422,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return showEmailConsent(n, slot);
       case 'prove':
         return prove(n.prove, slot, n.why === 'link_account' ? `Sign in with the ${providerName(n.provider)} that opens this wallet` : null);
+      case 'leave':
+        return showLeave(n.banners, slot, serverTimeMs);
       case 'done':
         return showDone(n.banners, slot, serverTimeMs);
       case 'stop':
@@ -1603,6 +1640,25 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     startAs = p.purpose === 'session' ? { kind: 'session' } : { kind: 'link', purpose: p.purpose, commitment: p.commitment };
     sink = { kind: 'answer', slot, as: 'proof' };
     showAddress(title);
+  }
+
+  /**
+   * D990: the vault let the window go at the sign-in's `chain` step (the wallet loads in the app, where Journear's card
+   * shows it). With a banner worth showing in this browser (the same filter as `done`'s: an older link already
+   * dismissed here is not), the window stays and reads on exactly as before: the last word brings the banners and
+   * their actions. Otherwise it says it is leaving (`left`: from here on its close is no cancel) and closes itself;
+   * a browser that won't let it close leaves these words on screen.
+   */
+  function showLeave(banners: LinkBanner[], slot: number, serverTimeMs: number): void {
+    const worth = banners.filter((b) => !olderLink(b, serverTimeMs) || !olderSeenHere(b));
+    if (worth.length > 0) {
+      void readNotice(slot + 2);
+      return;
+    }
+    endFollow();
+    d.show(d.h('section', { class: 'panel', attrs: { id: 'signin-left' } }, d.h('h1', {}, LEAVE_TEXT.heading), d.h('p', { class: 'muted' }, LEAVE_TEXT.text)));
+    settle('done');
+    tellVaultThen('left', () => win.close());
   }
 
   /** The vault's last word: "Signed in", or the link banners first. */
@@ -2330,6 +2386,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       return page;
     }
     follow = { relayKey: taken.relayKey, followKey: taken.followKey };
+    setMark(deps, EMAIL_PAGE_MARKS.follow);
     void readNotice(taken.next ?? 2);
     return page;
   }

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EMAIL_ISSUER_SECRET_FILES, type Manifest, loadEnv, manifestPath, manifestSchema, rsaJwkThumbprint } from '@hana-id/env';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { wranglerConfigRoot } from './wrangler-config-fixture.ts';
 import { CliError } from '../lib/cli.ts';
 import { type EmailIssuerDeps, type IssuerSecret, emailIssuer, newRsa, pinBlock, wranglerSecretArgv } from '../lib/email-issuer.ts';
 import { DRY_RUN_LINE } from '../lib/vault-kek.ts';
@@ -26,12 +27,17 @@ let text: string;
 let name: string;
 
 const manifest = (): Manifest => manifestSchema.parse(JSON.parse(text));
+// Real keys from newRsa, made once for the file and handed out in turn (an init takes two, and never gets the same key
+// twice). A 2048-bit RSA key takes 10 to 280 ms on an idle machine (its search for primes varies), and two in every
+// test put "show prints public values only" past vitest's 5 s at load averages of 30 to 180 (2026-12-09).
+const RSA_KEYS = Array.from({ length: 4 }, () => newRsa());
+let rsaTurn = 0;
 const deps = (): EmailIssuerDeps => ({
   putSecret: (m, n, value) => {
     expect(m.name).toBe(name);
     puts.push({ name: n, value });
   },
-  newRsa,
+  newRsa: () => RSA_KEYS[rsaTurn++ % RSA_KEYS.length]!,
   randomBytes: (n) => new Uint8Array(Buffer.from(Array.from({ length: n }, () => Math.floor(Math.random() * 256)))),
   log: (line) => out.push(line),
   secretsRoot: root,
@@ -120,6 +126,82 @@ describe('email-issuer init', () => {
     const m = manifest();
     expect(() => emailIssuer([name, 'init', '--from', FROM, '--budget', '1000'], { ...deps(), loadManifest: () => ({ ...m, network: 'mainnet' }) as unknown as Manifest })).toThrow('AWS KMS');
     expect(() => run('put', '--from', FROM)).toThrow(CliError);
+  });
+});
+
+describe("email-issuer put: the manifest's Cloudflare account, checked before anything changes (PR 273's review)", () => {
+  const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';
+  let listed: { worker: string; env: Readonly<Record<string, string>> }[];
+  let accounts: Readonly<Record<string, string>>[];
+  // apps/email-issuer/wrangler.jsonc as its gen writes it (setUp): pinning the manifest's account.
+  let configRoot: string;
+  const named = (listStatus: number, env: Record<string, string> = {}): EmailIssuerDeps => ({
+    ...deps(),
+    configRoot,
+    putSecret: (_m, n, value, account) => {
+      puts.push({ name: n, value });
+      accounts.push(account);
+    },
+    env,
+    listSecrets: (worker, _cwd, e) => {
+      listed.push({ worker, env: e });
+      // wrangler 4.151.1's own words (in colour) when the Worker isn't on that account.
+      return listStatus === 0 ? { status: 0, output: '' } : { status: 1, output: `\u001b[31m✘ \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mWorker "${worker}" not found.\u001b[0m\n\n  If this is a new Worker, run \`wrangler deploy\` first to create it.\n` };
+    },
+  });
+  const setUp = () => {
+    run('init', '--from', FROM, '--budget', '1000', '--yes');
+    const raw = JSON.parse(text) as { cloudflare: Record<string, unknown> };
+    raw.cloudflare.accountId = ACCOUNT;
+    text = `${JSON.stringify(raw, null, 2)}\n`;
+    listed = [];
+    accounts = [];
+    configRoot = wranglerConfigRoot({ 'apps/email-issuer': issuerWorker() }, ACCOUNT);
+  };
+  const issuerWorker = () => manifest().emailIssuer!.cloudflare.workerName;
+
+  it("a stale apps/email-issuer/wrangler.jsonc (another account): refused before the check, the edit or any upload, even with --new-worker", () => {
+    setUp();
+    const old = 'e'.repeat(32);
+    configRoot = wranglerConfigRoot({ 'apps/email-issuer': issuerWorker() }, old);
+    const before = text;
+    expect(() => emailIssuer([name, 'put', '--standby', '--yes', '--new-worker'], named(0))).toThrow(`apps/email-issuer/wrangler.jsonc deploys to ${old}, not cloudflare.accountId ${ACCOUNT}: run its gen again. Nothing was written or uploaded.`);
+    expect(listed).toEqual([]);
+    expect(puts).toEqual([]);
+    expect(text).toBe(before);
+  });
+
+  it('uploads on the named account once the issuer Worker is found there', () => {
+    setUp();
+    emailIssuer([name, 'put', '--yes'], named(0));
+    expect(listed).toEqual([{ worker: issuerWorker(), env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } }]);
+    expect(accounts).toHaveLength(4);
+    for (const a of accounts) expect(a).toEqual({ CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
+  });
+
+  it('no issuer Worker on that account: refused, nothing uploaded and the manifest not edited (--standby)', () => {
+    setUp();
+    const before = text;
+    expect(() => emailIssuer([name, 'put', '--standby', '--yes'], named(1))).toThrow(`no Worker ${issuerWorker()} on account ${ACCOUNT}: wrong envs/${name}.json cloudflare.accountId?`);
+    expect(puts).toEqual([]);
+    expect(text).toBe(before);
+  });
+
+  it('--new-worker uploads without the check (a new env, an account move); it goes with put only', () => {
+    setUp();
+    emailIssuer([name, 'put', '--yes', '--new-worker'], named(1));
+    expect(listed).toEqual([]);
+    expect(accounts).toHaveLength(4);
+    expect(() => emailIssuer([name, 'show', '--new-worker'], named(0))).toThrow(CliError);
+  });
+
+  it('a shell CLOUDFLARE_ACCOUNT_ID naming another account: refused before the check, the edit or any upload', () => {
+    setUp();
+    const before = text;
+    expect(() => emailIssuer([name, 'put', '--standby', '--yes'], named(0, { CLOUDFLARE_ACCOUNT_ID: 'f'.repeat(32) }))).toThrow(/names another Cloudflare account/u);
+    expect(listed).toEqual([]);
+    expect(puts).toEqual([]);
+    expect(text).toBe(before);
   });
 });
 

@@ -1,8 +1,11 @@
 import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS } from '@hana-id/console-core';
+import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { forgetCachedApps } from '../src/app-cache.ts';
 import { hex } from '../src/bytes.ts';
+import { MAX_SESSION_MS, SESSION_TOO_LONG_ERROR } from '../src/validate.ts';
+import { SHARE_TOMBSTONE_MS, pruneShares } from '../src/vault/cron.ts';
 import { REVOKE_ALL_FRESH_MS, SHARE_PER_MINUTE, VAULT_APP_MINUTE_FACTOR, VAULT_PER_IP_MINUTE } from '../src/vault/endpoints.ts';
 import { VAULT_LIMIT_PERIOD_S, vaultIpKey, vaultShareKey } from '../src/vault/limits.ts';
 import { clearKekCache } from '../src/vault/kek.ts';
@@ -26,8 +29,10 @@ import {
   signVault,
   spentSession,
   storedShare,
+  until,
   vaultHeaders,
   vaultSetup,
+  watchedD1,
 } from './vault-helpers.ts';
 
 afterEach(() => {
@@ -188,6 +193,63 @@ describe('POST /v1/vault/shares', () => {
     expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]);
     const conflict = results.find((r) => r.status === 409)!;
     expect(await conflict.json()).toMatchObject({ code: 'share_exists' });
+  });
+
+  it('403 session_too_long: no share for a session that ends further ahead than the API accepts, and a share at the edge', async () => {
+    const { app, near } = await vaultSetup();
+    // (A minute of slack each side for the test's own running time; validate's sessionTooLong is tried to the
+    // millisecond in session-expiry-margins.test.ts.)
+    for (const ahead of [MAX_SESSION_MS + MIN, 2 * MAX_SESSION_MS, 7 * MAX_SESSION_MS - MIN, 7 * MAX_SESSION_MS]) {
+      const spk = spentSession(near, app.scope, { expiresAtMs: Date.now() + ahead });
+      const res = await call('/v1/vault/shares', { headers: vaultHeaders(app), body: await createShareBody(spk, app.id) });
+      expect(res.status, String(ahead)).toBe(403);
+      expect(await res.json(), String(ahead)).toMatchObject({ code: 'session_too_long', error: SESSION_TOO_LONG_ERROR });
+      expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM vault_shares WHERE session_pk = ?1').bind(new Uint8Array(spk)).first<{ n: number }>())?.n).toBe(0);
+    }
+    expect((await createShare(app, near, { expiresAtMs: Date.now() + MAX_SESSION_MS - MIN })).ks).toHaveLength(32);
+    // Another scope's session is told so, however long it is.
+    const other = spentSession(near, 'someotherscope', { expiresAtMs: Date.now() + 7 * MAX_SESSION_MS });
+    expect(await (await call('/v1/vault/shares', { headers: vaultHeaders(app), body: await createShareBody(other, app.id) })).json()).toMatchObject({ code: 'scope_mismatch' });
+  });
+
+  it('a 7-day session opened by a direct call to the contract can never have a second share: refused until its last 24 hours, and then its row outlives it (D1004)', { retry: 0 }, async () => {
+    // The security review of PR 292: under layout v6 a caller of the contract itself can open a 7-day session. If
+    // the API made a share for it at once, the share could be revoked (a sign-out), its row pruned 24 hours after
+    // its creation, and the same session key could then create a share AGAIN for six more days.
+    const { app, near } = await vaultSetup();
+    const opened = Date.now();
+    const expiresAtMs = opened + 7 * MAX_SESSION_MS;
+    const spk = spentSession(near, app.scope, { expiresAtMs });
+    const body = await createShareBody(spk, app.id);
+    const create = () => call('/v1/vault/shares', { headers: vaultHeaders(app), body });
+    const real = Date.now.bind(Date);
+    let shift = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => real() + shift);
+    for (const day of [0, 1, 3, 5]) {
+      shift = day * MAX_SESSION_MS;
+      const res = await create();
+      expect({ day, status: res.status, code: ((await res.json()) as { code?: string }).code }).toEqual({ day, status: 403, code: 'session_too_long' });
+    }
+    // Inside its last 24 hours the API takes it, once.
+    shift = 6 * MAX_SESSION_MS + MIN;
+    const made = await create();
+    expect(made.status).toBe(201);
+    const { shareId } = (await made.json()) as { shareId: number[] };
+    const row = (await storedShare(shareId))!;
+    expect(row.created_at + SHARE_TOMBSTONE_MS).toBeGreaterThanOrEqual(expiresAtMs);
+    // Signed out; the row stays for as long as the session can be live, and it is what refuses a second share.
+    await setShare(shareId, { revoked_at: Date.now() });
+    for (const at of [Date.now(), expiresAtMs - 1, expiresAtMs]) {
+      await pruneShares(env.DB, at);
+      expect(await storedShare(shareId), String(at - opened)).not.toBeNull();
+    }
+    expect(await (await create()).json()).toMatchObject({ code: 'share_exists' });
+    // The row goes only after the session is dead on chain, when nothing can be made for the key any more.
+    await pruneShares(env.DB, row.created_at + SHARE_TOMBSTONE_MS + 1);
+    expect(await storedShare(shareId)).toBeNull();
+    shift = row.created_at + SHARE_TOMBSTONE_MS + 1 - real();
+    expect(Date.now()).toBeGreaterThan(expiresAtMs);
+    expect(await (await create()).json()).toMatchObject({ code: 'unknown_session' });
   });
 
   it('the parent origin must be allowed for the app, wildcard localhost included only for pk_test_ in dev envs', async () => {
@@ -551,6 +613,66 @@ describe('POST /v1/vault/unlock', () => {
     // The same share in a non-dev env: its origin is not allowed there.
     const res = await act(app, share, 'unlock', 2, { parent: ORIGIN });
     expect(res.status).toBe(403);
+  });
+
+  // D992 (PR 277's review): the vault's "was this device signed out?" question is a signed revoke with a counter no
+  // share can be at (packages/web vault.ts `SIGNED_OUT_ASK_COUNTER`). It relies on exactly these answers, and on the
+  // request changing nothing: a revoke time is named before an expiry, and a pruned or unknown share is neither.
+  it('a signed revoke with a counter the share can never be at changes nothing and names the share’s state', async () => {
+    const ASK = Number.MAX_SAFE_INTEGER;
+    const { app, near } = await vaultSetup();
+    const answer = async (share: Parameters<typeof act>[1]) => {
+      const res = await act(app, share, 'revoke', ASK);
+      return [res.status, ((await res.json()) as { code?: string }).code];
+    };
+    // Live: refused as a wrong counter; not revoked, the counter unmoved.
+    const live = await createShare(app, near);
+    expect(await answer(live)).toEqual([409, 'bad_counter']);
+    expect(await storedShare(live.shareId)).toMatchObject({ counter: 0, revoked_at: null });
+    expect((await act(app, live, 'unlock', 1)).status).toBe(200);
+    // Ran out (idle or absolute), never revoked.
+    const idle = await createShare(app, near);
+    await setShare(idle.shareId, { idle_until: Date.now() - 1 });
+    const abs = await createShare(app, near);
+    await setShare(abs.shareId, { abs_expires_at: Date.now() - 1 });
+    for (const share of [idle, abs]) {
+      expect(await answer(share)).toEqual([410, 'share_expired']);
+      expect(await storedShare(share.shareId)).toMatchObject({ counter: 0, revoked_at: null });
+    }
+    // Revoked, then ran out: the revoke is what it says; and revoked while still in time.
+    const revokedAt = Date.now() - 5 * MIN;
+    const both = await createShare(app, near);
+    await setShare(both.shareId, { revoked_at: revokedAt, idle_until: Date.now() - 1, abs_expires_at: Date.now() - 1 });
+    const revoked = await createShare(app, near);
+    await setShare(revoked.shareId, { revoked_at: revokedAt });
+    for (const share of [both, revoked]) {
+      expect(await answer(share)).toEqual([410, 'share_revoked']);
+      expect(await storedShare(share.shareId)).toMatchObject({ counter: 0, revoked_at: revokedAt });
+    }
+    // Pruned (the row is gone) without ever being revoked, or never there.
+    const pruned = await createShare(app, near);
+    await env.DB.prepare('DELETE FROM vault_shares WHERE share_id = ?1').bind(Uint8Array.from(pruned.shareId)).run();
+    expect(await answer(pruned)).toEqual([404, 'unknown_share']);
+    expect(await answer({ spk: pruned.spk, shareId: [...crypto.getRandomValues(new Uint8Array(16))] })).toEqual([404, 'unknown_share']);
+    // Signed by the session key: another key's signature is refused before any state is named.
+    const other = await createShare(app, near);
+    const res = await act(app, { spk: other.spk, shareId: revoked.shareId }, 'revoke', ASK);
+    expect(res.status).toBe(401);
+    // D996: revoked, then pruned. The record of the revoke outlives the row, so the answer is still exactly
+    // `410 share_revoked`, and still only to the share's own key (anyone else is told what an unknown share is told).
+    // The vault needs no change for it. test/revoked-shares.test.ts has every path and refusal.
+    const records = async () => (await env.DB.prepare('SELECT COUNT(*) AS n FROM revoked_shares WHERE app_id = ?1').bind(app.id).first<{ n: number }>())!.n;
+    const signedOut = await createShare(app, near);
+    expect((await act(app, signedOut, 'revoke', 1)).status).toBe(200);
+    const kept = await records();
+    for (const share of [both, revoked, signedOut]) await env.DB.prepare('DELETE FROM vault_shares WHERE share_id = ?1').bind(Uint8Array.from(share.shareId)).run();
+    expect(await answer(signedOut)).toEqual([410, 'share_revoked']);
+    expect(await answer(signedOut)).toEqual([410, 'share_revoked']);
+    expect(await answer({ spk: other.spk, shareId: signedOut.shareId })).toEqual([404, 'unknown_share']);
+    // (`both` and `revoked` were revoked by the test writing the column, as any revoke does: recorded too.)
+    for (const share of [both, revoked]) expect(await answer(share)).toEqual([410, 'share_revoked']);
+    expect(await records()).toBe(kept);
+    expect(await storedShare(signedOut.shareId)).toBeNull();
   });
 
   it('410 share_expired past the idle or the absolute limit', async () => {
@@ -1089,5 +1211,162 @@ describe('vault message signatures', () => {
     const createSig = await signVault(share.spk, app.id, NO_SHARE_ID, 0, createSharePayload(ORIGIN));
     const res = await call('/v1/vault/unlock', { headers: vaultHeaders(app), body: { shareId: share.shareId, counter: 1, signature: createSig } });
     expect(res.status).toBe(401);
+  });
+});
+
+// ---- the unlock's reads (2026-12-09, D78's dated line: cut 12 of the sign-in speed work) ----
+
+// Never retried: each test is a rule about what a refused request may reach, or an order of judgement.
+describe('share actions: the share row and the settings row are read side by side, after every limit, and judged in the old order', { retry: 0 }, () => {
+  const SHARE = 'FROM vault_shares WHERE share_id';
+  const SETTINGS = 'SELECT a.persistence';
+  const count = (sql: readonly string[], part: string) => sql.filter((q) => q.includes(part)).length;
+  const d1Down = () => {
+    throw new Error('D1_ERROR: Network connection lost.');
+  };
+  const code = async (res: Response) => [res.status, ((await res.json()) as { code?: string }).code];
+
+  it('unlock, a wake and touch ask for the settings row while the share row is still out; the answers are as before', async () => {
+    const { app, near } = await vaultSetup();
+    const share = await createShare(app, near);
+    let counter = 0;
+    for (const action of ['unlock', 'wake', 'touch'] as const) {
+      let settingsFirst = false;
+      // The share statement is held until the settings statement has been sent (or 3 s): one after the other, it never would be.
+      const { db, sql } = watchedD1(async (q, sent) => {
+        if (q.includes(SHARE)) settingsFirst = await until(() => count(sent, SETTINGS) > 0);
+      });
+      const res = await act(app, share, action, ++counter, { env: { DB: db } });
+      expect([action, res.status, settingsFirst]).toEqual([action, 200, true]);
+      expect([count(sql, SHARE), count(sql, SETTINGS)]).toEqual([1, 1]);
+      const json = (await res.json()) as Record<string, unknown>;
+      if (action === 'touch') expect(json).toMatchObject({ counter, idleUntilMs: expect.any(Number) });
+      else expect(json).toMatchObject({ ks: share.ks, counter });
+    }
+    expect((await storedShare(share.shareId))!.counter).toBe(3);
+  });
+
+  it('revoke and revoke-all read no settings row, as before', async () => {
+    const { app, near } = await vaultSetup();
+    const share = await createShare(app, near);
+    const all = watchedD1();
+    expect((await act(app, share, 'revoke-all', 1, { env: { DB: all.db } })).status).toBe(200);
+    const one = watchedD1();
+    expect((await act(app, share, 'revoke', 2, { env: { DB: one.db } })).status).toBe(200);
+    expect([count(all.sql, SETTINGS), count(one.sql, SETTINGS)]).toEqual([0, 0]);
+  });
+
+  it('a request a limit refuses reads neither row: the IP limit, the app’s quota, the share’s limit, each 429 as before', async () => {
+    await minuteHeadroom();
+    const plan = `p${uid()}`;
+    await seedPlan(plan, 1, 1000, 1000);
+    const { app, near } = await vaultSetup({ plan });
+    const share = await createShare(app, near);
+    const no: RateLimit = { limit: async () => ({ success: false }) };
+    const refused = async (bindings: Partial<typeof env>, error: string) => {
+      const { db, sql } = watchedD1();
+      const res = await act(app, share, 'unlock', 1, { env: { ...bindings, DB: db } });
+      expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([429, error]);
+      expect([count(sql, SHARE), count(sql, SETTINGS)]).toEqual([0, 0]);
+    };
+    await refused({ VAULT_IP_LIMIT: no }, 'Rate limit exceeded (per IP per minute)');
+    await refused({ VAULT_SHARE_LIMIT: no }, 'Rate limit exceeded (share per minute)');
+    // The app's vault quota (10 × the plan's 1 a minute): the share's creation used one and the request the share's
+    // limit refused another (that limit is asked after the app's), so 8 are left.
+    for (let i = 0; i < VAULT_APP_MINUTE_FACTOR - 2; i++) expect((await call('/v1/vault/touch', { headers: vaultHeaders(app), body: {} })).status).toBe(400);
+    await refused({}, 'Rate limit exceeded (app per minute)');
+    expect((await storedShare(share.shareId))!).toMatchObject({ counter: 0, revoked_at: null });
+  });
+
+  it('an unknown share is 404 unknown_share whatever the settings read does (it was never read for one before); another app’s share the same', async () => {
+    const { app, near } = await vaultSetup();
+    const other = await seedApp({ scope: app.scope });
+    const share = await createShare(other, near);
+    // The settings statement fails: the share's "no" still comes first, and nothing is left unhandled.
+    const { db, sql } = watchedD1((q) => {
+      if (q.includes(SETTINGS)) d1Down();
+    });
+    expect(await code(await act(app, share, 'unlock', 1, { env: { DB: db } }))).toEqual([404, 'unknown_share']);
+    expect(count(sql, SHARE)).toBe(1);
+    // The settings statement slow: the 404 doesn't wait for it.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    const slow = watchedD1(async (q) => {
+      if (q.includes(SETTINGS)) await gate;
+    });
+    const exec = createExecutionContext();
+    const res = await Promise.race([
+      call('/v1/vault/unlock', { headers: vaultHeaders(app), body: await actionBody(share, app.id, 'unlock', 1), env: { DB: slow.db }, exec }),
+      new Promise<null>((r) => setTimeout(() => r(null), 3000)),
+    ]);
+    expect(res && (await code(res))).toEqual([404, 'unknown_share']);
+    release();
+    await waitOnExecutionContext(exec);
+    expect((await storedShare(share.shareId))!).toMatchObject({ counter: 0, revoked_at: null });
+  });
+
+  it('a share made for an origin since removed is revoked and answered 410 before the settings count, even when their read fails', async () => {
+    const extra = `https://${uid()}.example.com`;
+    const { app, near } = await vaultSetup({ origins: [ORIGIN, extra] });
+    const share = await createShare(app, near, { parent: extra });
+    await env.DB.prepare('DELETE FROM app_origins WHERE app_id = ?1 AND origin = ?2').bind(app.id, extra).run();
+    forgetCachedApps();
+    const { db } = watchedD1((q) => {
+      if (q.includes(SETTINGS)) d1Down();
+    });
+    expect(await code(await act(app, share, 'unlock', 1, { env: { DB: db } }))).toEqual([410, 'share_revoked']);
+    expect((await storedShare(share.shareId))!.revoked_at).not.toBeNull();
+  });
+
+  it('a share that exists: a settings read that fails is 503 config_unavailable and moves nothing; so is a share read that fails; persistence "none" still revokes', async () => {
+    const { app, near } = await vaultSetup();
+    const share = await createShare(app, near);
+    for (const part of [SETTINGS, SHARE]) {
+      const { db } = watchedD1((q) => {
+        if (q.includes(part)) d1Down();
+      });
+      expect(await code(await act(app, share, 'unlock', 1, { env: { DB: db } }))).toEqual([503, 'config_unavailable']);
+    }
+    expect((await storedShare(share.shareId))!).toMatchObject({ counter: 0, revoked_at: null });
+    await setSettings(app.id, { persistence: 'none' });
+    expect(await code(await act(app, share, 'unlock', 1))).toEqual([410, 'share_revoked']);
+    expect((await storedShare(share.shareId))!.revoked_at).not.toBeNull();
+  });
+
+  it('a settings statement that throws as it is made (not as a rejection) is a failed read like any other: 404 for an unknown share, 503 for one that exists, never a 500', async () => {
+    const { app, near } = await vaultSetup();
+    const other = await seedApp({ scope: app.scope });
+    const theirs = await createShare(other, near);
+    const share = await createShare(app, near);
+    let thrown = 0;
+    const db = new Proxy(env.DB, {
+      get(t, k) {
+        if (k === 'prepare')
+          return (q: string) => {
+            if (q.includes(SETTINGS)) {
+              thrown += 1;
+              throw new TypeError('prepare failed');
+            }
+            return t.prepare(q);
+          };
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? (v as (...x: unknown[]) => unknown).bind(t) : v;
+      },
+    }) as D1Database;
+    expect(await code(await act(app, theirs, 'unlock', 1, { env: { DB: db } }))).toEqual([404, 'unknown_share']);
+    expect(await code(await act(app, share, 'unlock', 1, { env: { DB: db } }))).toEqual([503, 'config_unavailable']);
+    expect(await code(await act(app, share, 'touch', 1, { env: { DB: db } }))).toEqual([503, 'config_unavailable']);
+    expect(thrown).toBe(3);
+    expect((await storedShare(share.shareId))!).toMatchObject({ counter: 0, revoked_at: null });
+    expect((await act(app, share, 'unlock', 1)).status).toBe(200);
+  });
+
+  it('the request log times each limit and each row; the laps `app`, `limits`, `share`, `advance` are still there', async () => {
+    const { app, near } = await vaultSetup();
+    const share = await createShare(app, near);
+    const out = vi.spyOn(console, 'log');
+    expect((await act(app, share, 'unlock', 1)).status).toBe(200);
+    const line = out.mock.calls.map((c) => JSON.parse(String(c[0])) as Record<string, unknown>).find((l) => l.event === 'request' && l.endpoint === '/v1/vault/unlock');
+    expect(Object.keys(line!.phases as object)).toEqual(expect.arrayContaining(['app', 'limits', 'ipLimit', 'appLimit', 'shareLimit', 'share', 'shareRow', 'settingsRow', 'advance']));
   });
 });

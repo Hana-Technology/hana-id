@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { CliError } from '../lib/cli.ts';
 import {
   BANNER_LIMIT,
+  apiSecretNames,
   checkUsageBinding,
   hyperdriveGetArgv,
   hyperdriveNameOf,
@@ -88,9 +89,12 @@ function server(id: string, over: Partial<Record<keyof typeof URLS, Answer>> = {
   return { fetchFn, seen };
 }
 
+/** The integrity reads (D994: the auth pages', the vault's) have their own tests (deploy-check-integrity.test.ts): here they find nothing, unless a test passes its own. */
+const noIntegrityRead = async () => ({ lines: [], failures: [], notes: [] });
+
 const run = async (argv: string[], fetchFn: typeof fetch, extra: Parameters<typeof deployCheck>[1] = {}) => {
   const lines: string[] = [];
-  const code = await deployCheck(argv, { fetch: fetchFn, localBuild: () => head(), loadManifest: () => withIssuer, log: (l) => lines.push(l), ...extra });
+  const code = await deployCheck(argv, { fetch: fetchFn, localBuild: () => head(), loadManifest: () => withIssuer, log: (l) => lines.push(l), env: {}, pageIntegrity: noIntegrityRead, vaultIntegrity: noIntegrityRead, ...extra });
   return { code, out: lines.join('\n') };
 };
 
@@ -329,6 +333,13 @@ const full = {
   admin: { workerName: 'hana-id-admin-x', origin: 'https://admin.example.test', accessTeamDomain: 'team.cloudflareaccess.com', accessAud: 'UNSET', staffEmails: ['staff@example.com'] },
 } as Manifest;
 const WATCHDOG = full.watchdog!.cloudflare;
+/** sandbox-dev's main Cloudflare account (cloudflare.accountId, 2026-12-09). */
+const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';
+/** `full` as a manifest that names no main account: every read as before. */
+const fullNoAccount = (() => {
+  const { accountId: _a, ...cloudflare } = full.cloudflare;
+  return { ...full, cloudflare } as Manifest;
+})();
 
 const DASH_URLS = {
   consoleWorker: 'https://console.example.test/.well-known/hana-build',
@@ -383,7 +394,7 @@ function fakeWrangler(id: string | null, over: { status?: WranglerResult; view?:
 
 const runFull = async (argv: string[], fetchFn: typeof fetch, extra: Parameters<typeof deployCheck>[1] = {}) => {
   const lines: string[] = [];
-  const code = await deployCheck(argv, { fetch: fetchFn, localBuild: () => head(), loadManifest: () => full, log: (l) => lines.push(l), wrangler: fakeWrangler(ID).run, ...extra });
+  const code = await deployCheck(argv, { fetch: fetchFn, localBuild: () => head(), loadManifest: () => full, log: (l) => lines.push(l), wrangler: fakeWrangler(ID).run, env: {}, pageIntegrity: noIntegrityRead, vaultIntegrity: noIntegrityRead, ...extra });
   return { code, out: lines.join('\n') };
 };
 
@@ -404,8 +415,8 @@ describe('checkTargets: the dashboard Workers and the watchdog (D406)', () => {
       ['admin', 'admin worker', 'wrangler: hana-id-admin-x', 'wrangler'],
       ['watchdog', 'watchdog worker', `wrangler: ${WATCHDOG.workerName}`, 'wrangler'],
     ]);
-    // The admin on the login's own account (the API's); the watchdog on its own.
-    expect(t.find((x) => x.group === 'admin')!.wrangler).toMatchObject({ worker: 'hana-id-admin-x', app: 'admin', accountId: null });
+    // The admin on the API's account, named by the manifest (2026-12-09); the watchdog on its own.
+    expect(t.find((x) => x.group === 'admin')!.wrangler).toMatchObject({ worker: 'hana-id-admin-x', app: 'admin', accountId: ACCOUNT });
     expect(t.find((x) => x.group === 'watchdog')!.wrangler).toMatchObject({ worker: WATCHDOG.workerName, app: 'watchdog', accountId: WATCHDOG.accountId });
     // Nothing on the admin's origin is fetched: it is behind Cloudflare Access.
     expect(t.some((x) => x.url.startsWith('https://admin.example.test'))).toBe(false);
@@ -481,8 +492,8 @@ describe('observeWrangler: the admin’s and the watchdog’s deployed version',
     const o = observeWrangler(admin, run);
     expect(o).toEqual({ name: 'admin worker', url: 'wrangler: hana-id-admin-x', build: { id: `${ID}-dirty`, commit: ID, dirty: true }, problem: null });
     expect(calls).toEqual([
-      { app: 'admin', argv: deploymentStatusArgv('hana-id-admin-x'), env: {} },
-      { app: 'admin', argv: versionViewArgv(VID, 'hana-id-admin-x'), env: {} },
+      { app: 'admin', argv: deploymentStatusArgv('hana-id-admin-x'), env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } },
+      { app: 'admin', argv: versionViewArgv(VID, 'hana-id-admin-x'), env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } },
     ]);
     for (const c of calls) expect(c.argv.join(' ')).not.toMatch(/deploy\b(?!ments)|rollback|secret|delete|put/u);
   });
@@ -878,5 +889,94 @@ describe('deploy-check --usage-binding (D924)', () => {
     expect(lines.at(-1)).toBe(`OK: sandbox-dev's API config binds USAGE_DB to ${m.usage!.writerHyperdrive}`);
     expect(await deployCheck(['sandbox-dev', '--usage-binding'], { ...base, pnpm: () => got(m.usage!.adminHyperdrive)() })).toBe(1);
     expect(lines.at(-1)).toMatch(/^FAIL: USAGE_DB is bound to the admin's/u);
+  });
+
+  it("reads the Hyperdrive config on the manifest's account (2026-12-09); a shell naming another is refused first", async () => {
+    const account = 'f0b1e2c42c3e5bd63992958a19d4abca';
+    const withAccount = { ...m, cloudflare: { ...m.cloudflare, accountId: account } } as Manifest;
+    const envs: (Readonly<Record<string, string>> | undefined)[] = [];
+    const base = { loadManifest: () => withAccount, log: () => undefined, readText: () => config(), fetch: (() => Promise.reject(new Error('no HTTP'))) as typeof fetch };
+    expect(await deployCheck(['sandbox-dev', '--usage-binding'], { ...base, env: {}, pnpm: (_d, _a, env) => (envs.push(env), got(m.usage!.writerHyperdrive)()) })).toBe(0);
+    expect(envs).toEqual([{ CLOUDFLARE_ACCOUNT_ID: account }]);
+    await expect(deployCheck(['sandbox-dev', '--usage-binding'], { ...base, env: { CLOUDFLARE_ACCOUNT_ID: 'ffffffffffffffffffffffffffffffff' }, pnpm: (_d, _a, env) => (envs.push(env), got(m.usage!.writerHyperdrive)()) })).rejects.toThrow(/names another Cloudflare account/u);
+    expect(envs).toHaveLength(1);
+  });
+});
+
+describe("the manifest's Cloudflare account on every wrangler read of the API's account (2026-12-09)", () => {
+  const OTHER = 'ffffffffffffffffffffffffffffffff';
+  const pnpmCalls = () => {
+    const calls: { dir: string; argv: string[]; env: Readonly<Record<string, string>> | undefined }[] = [];
+    const pnpm = (dir: string, argv: string[], env?: Readonly<Record<string, string>>) => {
+      calls.push({ dir, argv, env });
+      return { status: 0, output: '✅ No migrations to apply!' };
+    };
+    return { calls, pnpm };
+  };
+
+  it('the admin read (which failed on 2026-12-09: "Available accounts are…") names the account; without one in the manifest, as before', () => {
+    expect(checkTargets(full).find((x) => x.group === 'admin')!.wrangler!.accountId).toBe(ACCOUNT);
+    const named = fakeWrangler(ID);
+    observeWrangler(checkTargets(full).find((x) => x.group === 'admin')!, named.run);
+    expect(named.calls.map((c) => c.env)).toEqual([{ CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, { CLOUDFLARE_ACCOUNT_ID: ACCOUNT }]);
+    const admin = checkTargets(fullNoAccount).find((x) => x.group === 'admin')!;
+    expect(admin.wrangler!.accountId).toBeNull();
+    const before = fakeWrangler(ID);
+    observeWrangler(admin, before.run);
+    expect(before.calls.map((c) => c.env)).toEqual([{}, {}]);
+    // The watchdog keeps its own account either way (on sandbox-dev the same one, D125).
+    expect(checkTargets(fullNoAccount).find((x) => x.group === 'watchdog')!.wrangler!.accountId).toBe(WATCHDOG.accountId);
+  });
+
+  it("--d1 lists the API's, the issuer's and the console's D1 on the manifest's account; the watchdog's on its own (PR 273's review)", async () => {
+    const main = pnpmCalls();
+    expect((await runFull(['sandbox-dev', '--d1'], fullServer(ID).fetchFn, { pnpm: main.pnpm, hasWranglerConfig: () => true })).code).toBe(0);
+    const lists = main.calls.filter((c) => c.argv.includes('migrations'));
+    expect(lists.map((c) => c.argv[5])).toEqual([full.cloudflare.d1Name, full.emailIssuer!.cloudflare.d1Name, full.console!.d1Name]);
+    for (const c of lists) expect(c.env).toEqual({ CLOUDFLARE_ACCOUNT_ID: ACCOUNT });
+    const wd = pnpmCalls();
+    expect((await runFull(['sandbox-dev', '--only', 'watchdog', '--d1'], fullServer(ID).fetchFn, { pnpm: wd.pnpm, hasWranglerConfig: () => true })).code).toBe(0);
+    // wrangler's `d1 migrations list --remote` asks the login before it reads the config's account_id: named here.
+    expect(wd.calls.map((c) => [c.argv[5], c.env])).toEqual([[WATCHDOG.d1Name, { CLOUDFLARE_ACCOUNT_ID: WATCHDOG.accountId }]]);
+    // No account in the manifest: nothing added, as before.
+    const before = pnpmCalls();
+    expect((await runFull(['sandbox-dev', '--d1'], fullServer(ID).fetchFn, { loadManifest: () => fullNoAccount, pnpm: before.pnpm, hasWranglerConfig: () => true })).code).toBe(0);
+    for (const c of before.calls) expect(c.env).toEqual({});
+  });
+
+  it("refuses a shell CLOUDFLARE_ACCOUNT_ID naming another account before reading anything on the API's account", async () => {
+    const seen: string[] = [];
+    const fetchFn = (async (u: string | URL | Request) => (seen.push(String(u)), fullServer(ID).fetchFn(u))) as typeof fetch;
+    const wr = fakeWrangler(ID);
+    await expect(runFull(['sandbox-dev'], fetchFn, { env: { CLOUDFLARE_ACCOUNT_ID: OTHER }, wrangler: wr.run })).rejects.toThrow(
+      `CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than envs/sandbox-dev.json cloudflare.accountId (${ACCOUNT})`,
+    );
+    expect(seen).toEqual([]);
+    expect(wr.calls).toEqual([]);
+    // The manifest's own account in the shell is fine; so is any shell value when the manifest names none (as before).
+    expect((await runFull(['sandbox-dev'], fullServer(ID).fetchFn, { env: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT } })).code).toBe(0);
+    expect((await runFull(['sandbox-dev'], fullServer(ID).fetchFn, { env: { CLOUDFLARE_ACCOUNT_ID: OTHER }, loadManifest: () => fullNoAccount })).code).toBe(0);
+    // A watchdog-only run is checked against the watchdog's own account only: its account in the shell is fine,
+    // another refused (as the API's are), before anything is read.
+    const wd = fakeWrangler(ID);
+    expect((await runFull(['sandbox-dev', '--only', 'watchdog'], fullServer(ID).fetchFn, { env: { CLOUDFLARE_ACCOUNT_ID: WATCHDOG.accountId }, wrangler: wd.run })).code).toBe(0);
+    expect(wd.calls.map((c) => c.env)).toEqual([{ CLOUDFLARE_ACCOUNT_ID: WATCHDOG.accountId }, { CLOUDFLARE_ACCOUNT_ID: WATCHDOG.accountId }]);
+    const refused = fakeWrangler(ID);
+    await expect(runFull(['sandbox-dev', '--only', 'watchdog'], fullServer(ID).fetchFn, { env: { CLOUDFLARE_ACCOUNT_ID: OTHER }, wrangler: refused.run })).rejects.toThrow(
+      `CLOUDFLARE_ACCOUNT_ID in your shell names another Cloudflare account than envs/sandbox-dev.json watchdog.cloudflare.accountId (${WATCHDOG.accountId})`,
+    );
+    expect(refused.calls).toEqual([]);
+  });
+
+  it("the API's secret names (the evm check, the admin CLI's instant sign-in status) name the account too", () => {
+    const withAccount = { ...m, cloudflare: { ...m.cloudflare, accountId: ACCOUNT } } as Manifest;
+    const names = pnpmCalls();
+    const run = (dir: string, argv: string[], env?: Readonly<Record<string, string>>) => (names.pnpm(dir, argv, env), { status: 0, output: '[{"name":"FINGERPRINT_SALT_KEY","type":"secret_text"}]' });
+    expect(apiSecretNames(withAccount, run, {}, () => true)).toEqual(['FINGERPRINT_SALT_KEY']);
+    const { accountId: _a, ...noAccount } = withAccount.cloudflare;
+    expect(apiSecretNames({ ...withAccount, cloudflare: noAccount }, run, {}, () => true)).toEqual(['FINGERPRINT_SALT_KEY']);
+    expect(names.calls.map((c) => c.env)).toEqual([{ CLOUDFLARE_ACCOUNT_ID: ACCOUNT }, {}]);
+    expect(() => apiSecretNames(withAccount, run, { CLOUDFLARE_ACCOUNT_ID: OTHER }, () => true)).toThrow(/names another Cloudflare account/u);
+    expect(names.calls).toHaveLength(2);
   });
 });

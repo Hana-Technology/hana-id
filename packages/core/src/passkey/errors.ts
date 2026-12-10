@@ -4,7 +4,7 @@
 
 export type PasskeyRefusal =
   // ---- the proof's text and byte form (check 1) ----
-  /** Not a string, or more than 4096 characters. */
+  /** Not a string, or more than 4096 bytes as UTF-8 (the contract's count). */
   | 'text_too_long'
   /** Does not start with `passkey:`. */
   | 'text_prefix'
@@ -89,7 +89,7 @@ const MESSAGES: Record<PasskeyRefusal, string> = {
   proof_version: 'Unsupported passkey proof version',
   proof_form: 'Unknown passkey proof form',
   proof_alg: 'Unsupported passkey algorithm',
-  aud_invalid: 'Invalid aud in the passkey proof',
+  aud_invalid: 'The passkey proof has an invalid aud',
   auth_data_size: 'The authenticator data has the wrong size',
   client_data_size: 'The client data is too large',
   key_length: 'The passkey public key has the wrong length',

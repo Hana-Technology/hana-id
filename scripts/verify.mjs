@@ -79,7 +79,7 @@ import { fileURLToPath } from 'node:url';
 import { CI_FILES, EVM_DIR, classify, evmChanged, isDocOnly } from './ci-changes.mjs';
 import { SKIP_ENV, STALE_ENV, WAIT_ENV, WAIT_EXIT_CODE, acquireLock, lockDir, lockLimits, skipRequested } from './verify-lock.mjs';
 import { assembled, carryOver, checkoutState, failureLines, failuresRefusal, gitIn, newParts, readParts, stampRefusal, writeParts, writeStamp } from './verify-stamp.mjs';
-import { RETRY_ENV, TEST_LOG_ENV } from './vitest-retry.mjs';
+import { RETRY_ENV, TEST_LOG_ENV, TEST_WORKERS_ENV, parseTestWorkers } from './vitest-retry.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -318,6 +318,20 @@ export const BROWSERS = ['chromium', 'firefox', 'webkit'];
 export const CONTRACT_CRATES = ['contracts/hana-signer', 'contracts/hana-guestbook', 'contracts/hana-stamps'];
 
 /** Whether Foundry's `forge` runs here (the EVM delegate's step skips without it, D841). */
+/** The passkey verifier's longer differential run (docs/passkey-spec.md "Tests"; D1000): this many seeded proofs,
+ * written with the TypeScript verifier's verdict by packages/core/test/passkey-diff.test.ts into a file under
+ * hana-signer's gitignored target/, then given to the contract's verifier built natively by the Rust test named
+ * here (it reads PASSKEY_DIFF_CORPUS). A fixed seed: the same inputs every run, so a failure can be run again. About
+ * 70 s on a busy machine (27 s to write, 40 s to compare, measured 2026-12-09). The fixed corpus of 1,200 runs in
+ * the ordinary suites; this is for before a deploy. */
+export const PASSKEY_DIFF = Object.freeze({
+  cases: 40_000,
+  seed: 1,
+  file: resolve(ROOT, 'contracts/hana-signer/target/passkey-diff-long.json'),
+  crate: 'contracts/hana-signer',
+  rustTest: 'tests::webauthn::differential::the_contract_and_the_typescript_verifier_agree_on_every_input_of_the_corpus',
+});
+
 export function hasForge() {
   return spawnSync('forge', ['--version'], { stdio: 'ignore' }).status === 0;
 }
@@ -535,6 +549,24 @@ export function loadShare(cpus, load) {
   return Math.max(0, Math.min(1, (cpus - load) / (cpus / 2)));
 }
 
+/**
+ * vitest workers per unit-test package: null keeps vitest's own number (the cores less one) on a machine with up to half
+ * its cores busy, as before. Load-aware (D985, as e2eWorkers): from there to every core busy each package's workers fall
+ * in step, to UNIT_MIN_WORKERS (or vitest's own number, if fewer): the unit tests run UNIT_CONCURRENCY packages side by side, each with a worker per core,
+ * and at load averages of 30 to 180 on 16 cores (2026-12-09) tests of 2 ms went past vitest's 5 s, their processes not
+ * running. Fewer workers run the same tests, fewer at a time. `override` (HANA_TEST_WORKERS, parseTestWorkers in
+ * scripts/vitest-retry.mjs) sets the number outright.
+ */
+export const UNIT_MIN_WORKERS = 2;
+export function unitWorkers(cpus, load = 0, override = null) {
+  if (override !== null) return override;
+  const share = loadShare(cpus, load);
+  if (share >= 1) return null;
+  // Never more than vitest's own number: on a 1- or 2-core machine that is 1, under UNIT_MIN_WORKERS.
+  const own = Math.max(cpus - 1, 1);
+  return Math.min(own, Math.max(UNIT_MIN_WORKERS, Math.floor(own * share)));
+}
+
 /** The environment variable that sets Playwright's workers per stack (D985). */
 export const WORKERS_ENV = 'HANA_E2E_WORKERS';
 /** HANA_E2E_WORKERS: unset or empty = null (load-aware); else a whole number 1 … 64. Throws on anything else. */
@@ -613,7 +645,7 @@ async function stackHealth(apiPort) {
  *   reads: Map<string, { code: Set<string>, test: Set<string> }>, dirty?: boolean, cpus?: number,
  *   forge?: boolean, evmDeps?: boolean, anvil?: boolean, load?: number, workers?: number | null }} o forge, evmDeps,
  *   anvil: whether Foundry's forge, the delegate's dependencies and anvil (with cast) are there; load, workers: for
- *   e2eWorkers (the machine's load average, HANA_E2E_WORKERS)
+ *   e2eWorkers (the machine's load average, HANA_E2E_WORKERS); load, testWorkers: for unitWorkers (HANA_TEST_WORKERS)
  *
  * A command's `retry` (D985) says how a failing test in it gets its one retry: 'vitest' (HANA_TEST_RETRY=1, read by
  * scripts/vitest-retry.mjs), 'playwright' (--retries=1) or 'cargo' (verify reruns the failed tests once, cargoRetry).
@@ -634,6 +666,7 @@ export function plan({
   sandboxTests = sandboxBinaries(),
   load = 0,
   workers = null,
+  testWorkers = null,
 }) {
   const scope = mode === 'full' ? null : files;
   const sel = selectPackages(scope, pkgs, reads);
@@ -652,6 +685,9 @@ export function plan({
   const sandboxBeforeApi = sandboxTests.includes(SANDBOX_BEFORE_API) ? [SANDBOX_BEFORE_API] : [];
   const sandboxRest = sandboxTests.filter((b) => !sandboxSolo.includes(b) && !sandboxBeforeApi.includes(b));
   const perStack = e2eWorkers(cpus, stacks.length, load, workers);
+  const perPackage = unitWorkers(cpus, load, testWorkers);
+  // The unit tests' vitest workers per package, on a loaded machine only (unitWorkers): the same tests, fewer at a time.
+  const unitEnv = { CI: 'true', ...(perPackage === null ? {} : { [TEST_WORKERS_ENV]: String(perPackage) }) };
   const unitLead = unit.all || unit.names.includes(UNIT_LEAD);
   const unitRest = unit.all ? unit : { ...unit, names: unit.names.filter((n) => n !== UNIT_LEAD) };
 
@@ -685,6 +721,14 @@ export function plan({
     // tests, D140), into its own target directory. Before a deploy, not each merge. Skips (passing) without cargo-near
     // or Rust at the recorded versions, and says so in its log.
     step('reviewed-near', 'reviewed NEAR rebuild (code hashes)', 1, [cmd('pnpm', ['--filter', '@hana-id/scripts', 'run', 'reviewed-near-rebuild'])], mode === 'full' ? null : 'only in --full', 'contract'),
+    // The passkey verifier against the TypeScript verifier on PASSKEY_DIFF.cases seeded proofs (D1000): in the
+    // contract lane after its builds (the comparison is one test of hana-signer's test binary, built there).
+    // `--exact`: one test, by its full name; verify.test.ts fails if the source no longer has it.
+    step('passkey-diff', `passkey differential run (${PASSKEY_DIFF.cases} proofs: TypeScript verifier against the contract's)`, 1, [
+      cmd('pnpm', ['--filter', '@hana-id/core', 'exec', 'vitest', 'run', 'test/passkey-diff.test.ts'], '.',
+        { PASSKEY_DIFF_OUT: PASSKEY_DIFF.file, PASSKEY_DIFF_CASES: String(PASSKEY_DIFF.cases), PASSKEY_DIFF_SEED: String(PASSKEY_DIFF.seed) }),
+      cmd('cargo', ['test', '--locked', PASSKEY_DIFF.rustTest, '--', '--exact'], PASSKEY_DIFF.crate, { PASSKEY_DIFF_CORPUS: PASSKEY_DIFF.file }),
+    ], mode === 'full' ? null : 'only in --full', 'contract'),
     // The sandbox suite's test binaries, compiled here beside the other builds (from cold every core for a minute or
     // two), so its lanes later only run them.
     step('sandbox-build', 'sandbox e2e build (cargo test --no-run)', 1, [cmd('cargo', ['test', '--locked', '--no-run'], SANDBOX_CRATE)], sandboxSkip),
@@ -704,10 +748,10 @@ export function plan({
     // once in a lane of its own (D942: pnpm's dependency order started it last, after core, env and console-core), and
     // the rest share the other 3.
     ...(unitLead
-      ? [step('unit-api', `unit tests (${UNIT_LEAD})`, 2, [vitest(cmd('pnpm', ['--filter', UNIT_LEAD, '--reporter=append-only', 'test'], '.', { CI: 'true' }))])]
+      ? [step('unit-api', `unit tests (${UNIT_LEAD})`, 2, [vitest(cmd('pnpm', ['--filter', UNIT_LEAD, '--reporter=append-only', 'test'], '.', unitEnv))])]
       : []),
     step('unit', `unit tests (${unitLead ? `${unitRest.all ? 'all packages' : `${unitRest.names.length} package${unitRest.names.length === 1 ? '' : 's'}`} but ${UNIT_LEAD}` : count(unit)})`, 2,
-      [vitest(unitLead && unitRest.all ? cmd('pnpm', ['-r', '--filter', `!${UNIT_LEAD}`, `--workspace-concurrency=${UNIT_CONCURRENCY - 1}`, '--reporter=append-only', 'test'], '.', { CI: 'true' }) : recursive('test', unitRest, UNIT_CONCURRENCY - (unitLead ? 1 : 0), { CI: 'true' }))],
+      [vitest(unitLead && unitRest.all ? cmd('pnpm', ['-r', '--filter', `!${UNIT_LEAD}`, `--workspace-concurrency=${UNIT_CONCURRENCY - 1}`, '--reporter=append-only', 'test'], '.', unitEnv) : recursive('test', unitRest, UNIT_CONCURRENCY - (unitLead ? 1 : 0), unitEnv))],
       empty(unitRest)),
     step('docs', 'docs checks (playbooks, integration guide)', 2, [
       cmd('pnpm', [...DOCS_PACKAGES.flatMap((n) => ['--filter', n]), '--reporter=append-only', 'test'], '.', { CI: 'true' }),
@@ -753,7 +797,7 @@ export function plan({
       ),
     ),
   ];
-  return { mode, selection: sel, jobs, steps, workers: perStack };
+  return { mode, selection: sel, jobs, steps, workers: perStack, testWorkers: perPackage };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -963,8 +1007,9 @@ export function cargoRerunPassed(output, n) {
   return passed === n;
 }
 
-/** The retry's own settings, which a command gets only from verify, for that command (retryEnv, the `vitest` steps). */
-export const RETRY_OWN_ENV = Object.freeze([RETRY_ENV, TEST_LOG_ENV, 'PLAYWRIGHT_JSON_OUTPUT_FILE']);
+/** The retry's own settings, which a command gets only from verify, for that command (retryEnv, the `vitest` steps),
+ * and the unit tests' workers (unitWorkers: the unit steps only). */
+export const RETRY_OWN_ENV = Object.freeze([RETRY_ENV, TEST_LOG_ENV, 'PLAYWRIGHT_JSON_OUTPUT_FILE', TEST_WORKERS_ENV]);
 
 /**
  * The environment a step's command starts from: verify's own, without the retry's settings. Set in the shell, or by an
@@ -1001,9 +1046,10 @@ const readText = (path) => {
  * `neverRetried` (a race test or a timing-dependent security check that failed: --resume refuses to go on from that),
  * and `unread` when a Playwright run's results could not be read at all (stopped before it wrote any). evidence: the
  * folder beside the log the failed Playwright attempts' traces were copied to, or null. `stop()` asks the command to end
- * (SIGINT: Playwright then writes its report) and ends it after `grace` ms (SIGTERM).
+ * (SIGINT: Playwright then writes its report) and ends it after `grace` ms (SIGTERM); `after` is stopTree's, for the
+ * tests.
  */
-export function runStep(s, logPath, { grace = STOP_GRACE_MS } = {}) {
+export function runStep(s, logPath, { grace = STOP_GRACE_MS, after } = {}) {
   const fd = openSync(logPath, 'a');
   let child = null;
   let stopped = false;
@@ -1107,7 +1153,7 @@ export function runStep(s, logPath, { grace = STOP_GRACE_MS } = {}) {
   })();
   const stop = ({ now = false } = {}) => {
     stopped = true;
-    if (child?.pid) stopping = stopTree(child.pid, { grace: now ? 0 : grace });
+    if (child?.pid) stopping = stopTree(child.pid, { grace: now ? 0 : grace, ...(after ? { after } : {}) });
   };
   return { done, stop };
 }
@@ -1136,9 +1182,10 @@ export const STOP_GRACE_MS = 15_000;
  * gone), failing the next run's tests (D942). SIGINT first: Playwright handles only SIGINT, and on it ends its run
  * and writes its report (on SIGTERM it dies without); then, after `grace` ms, SIGTERM to the group and every descendant
  * seen then or before, or as soon as the command itself has ended (`finish()`, so nothing it started outlives verify).
- * `kill` and `list` are stand-ins for the tests.
+ * `kill`, `list` and `after` (runs a function after `ms`, answering how to cancel it: by default an unref'd timer) are
+ * stand-ins for the tests.
  */
-export function stopTree(pid, { grace = STOP_GRACE_MS, kill = process.kill.bind(process), list = descendants } = {}) {
+export function stopTree(pid, { grace = STOP_GRACE_MS, kill = process.kill.bind(process), list = descendants, after = graceTimer } = {}) {
   const seen = new Set(list(pid));
   const send = (signal) => {
     for (const target of [-pid, ...seen]) {
@@ -1149,10 +1196,10 @@ export function stopTree(pid, { grace = STOP_GRACE_MS, kill = process.kill.bind(
       }
     }
   };
-  let timer = null;
+  let cancel = null;
   const finish = () => {
-    if (timer) clearTimeout(timer);
-    timer = null;
+    cancel?.();
+    cancel = null;
     for (const d of list(pid)) seen.add(d);
     send('SIGTERM');
   };
@@ -1161,9 +1208,15 @@ export function stopTree(pid, { grace = STOP_GRACE_MS, kill = process.kill.bind(
     return { finish: () => {} };
   }
   send('SIGINT');
-  timer = setTimeout(finish, grace);
-  timer.unref();
+  cancel = after(finish, grace);
   return { finish };
+}
+
+/** stopTree's grace by default: a timer that doesn't keep verify alive by itself. */
+function graceTimer(fn, ms) {
+  const timer = setTimeout(fn, ms);
+  timer.unref();
+  return () => clearTimeout(timer);
 }
 
 /** A phase's lanes, of its steps that run (not skipped), in plan order: [lane, steps][]. */
@@ -1409,7 +1462,7 @@ const sha256 = (data) => createHash('sha256').update(data).digest('hex');
  * scripts/verify.mjs`, and pnpm's version is counted.
  */
 export const FINGERPRINT_ENV_IGNORED = Object.freeze([
-  'HANA_E2E_PORT_BASE', WORKERS_ENV, SKIP_ENV, STALE_ENV, WAIT_ENV, RETRY_ENV, TEST_LOG_ENV,
+  'HANA_E2E_PORT_BASE', WORKERS_ENV, TEST_WORKERS_ENV, SKIP_ENV, STALE_ENV, WAIT_ENV, RETRY_ENV, TEST_LOG_ENV,
   'PATH', 'PWD', 'OLDPWD', 'SHLVL', '_', 'TERM', 'TERM_PROGRAM', 'TERM_PROGRAM_VERSION', 'TERM_SESSION_ID', 'COLORTERM', 'COLUMNS', 'LINES',
   'SSH_AUTH_SOCK', 'SSH_AGENT_PID', 'SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY', 'SSH_SOCKET_DIR', 'DISPLAY', 'WINDOWID', 'TMUX', 'TMUX_PANE', 'STY',
   'XPC_FLAGS', 'XPC_SERVICE_NAME', '__CFBundleIdentifier', '__CF_USER_TEXT_ENCODING', 'SECURITYSESSIONID', 'LaunchInstanceID', 'Apple_PubSub_Socket_Render', 'OSLogRateLimit',
@@ -1799,7 +1852,7 @@ async function main() {
   const dirty = !o.files && git(['status', '--porcelain']).stdout.trim() !== '';
   let p;
   try {
-    p = plan({ mode: o.mode, files: change.files, pkgs, reads, dirty, load: loadavg()[0], workers: parseWorkers(process.env[WORKERS_ENV]) });
+    p = plan({ mode: o.mode, files: change.files, pkgs, reads, dirty, load: loadavg()[0], workers: parseWorkers(process.env[WORKERS_ENV]), testWorkers: parseTestWorkers(process.env[TEST_WORKERS_ENV]) });
   } catch (e) {
     console.error(`verify: ${e.message}`);
     process.exit(2);
@@ -1813,6 +1866,10 @@ async function main() {
   console.log(`  change:   ${change.reason}`);
   console.log(`  packages: ${p.selection.all ? 'all' : p.selection.names.join(', ') || 'none'} (${p.selection.reason})`);
   console.log(`  jobs:     Rust ${p.jobs.rust ? 'affected' : 'not affected'}, web ${p.jobs.web ? 'affected' : 'not affected'}, EVM ${p.jobs.evm ? 'affected' : 'not affected'}`);
+  if (p.steps.some((s) => (s.id === 'unit' || s.id === 'unit-api') && !s.skip)) {
+    const how = process.env[TEST_WORKERS_ENV] ? TEST_WORKERS_ENV : `load ${loadavg()[0].toFixed(1)} on ${availableParallelism()} cores; ${TEST_WORKERS_ENV} sets it`;
+    console.log(`  unit:     ${p.testWorkers === null ? 'vitest\'s own workers' : `${p.testWorkers} vitest workers`} per package, ${UNIT_CONCURRENCY} packages at a time (${how})`);
+  }
   const stacks = p.steps.filter((s) => s.stack && !s.skip).map((s) => s.stack);
   if (stacks.length) {
     const load = loadavg()[0];

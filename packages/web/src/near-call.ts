@@ -9,6 +9,9 @@
 // provider alone. Those reads use `independentEndpoints` and `nearCallAt`, which ask each provider separately
 // (../path-check.ts, D263). Every CKD result still passes the pairing check against the pinned network key, and a
 // re-synced session must carry the vault's own scope and path.
+//
+// One request goes to `rpcFallback` while the primary works, and is not a read: the vault's warm-up (D994,
+// vault/near.ts `warmSecond`), once per Google sign-in, to open the connection; its answer is never read.
 
 type Fetch = typeof fetch;
 

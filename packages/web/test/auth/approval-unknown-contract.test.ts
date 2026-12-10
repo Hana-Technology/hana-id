@@ -47,8 +47,9 @@ beforeEach(() => document.body.replaceChildren());
 describe('D978: the window for a recognised function on a contract Journear doesn’t know', () => {
   it('the reported case, transferFrom(you, attacker, 1): the title, then the red box Journear gives a call it can’t read, no card', () => {
     const el = render(evm(UNKNOWN, call('transferFrom(address,address,uint256)', ME, ATTACKER, 1n)), ME);
-    expect(shownText(el.children[0]!)).toBe(`Move 1 unit of an unlisted token from your account to ${shortId(ATTACKER)}`);
-    const red = el.children[1]!;
+    // After the account and network's block (D976, 2026-12-09).
+    expect(shownText(el.children[1]!)).toBe(`Move 1 unit of an unlisted token from your account to ${shortId(ATTACKER)}`);
+    const red = el.children[2]!;
     expect(red.matches('.danger-box')).toBe(true);
     expect(red.querySelector('.risk-lead.cannot-explain')?.textContent?.trim()).toBe(CLAIM_LEAD);
     // Its first sentence in bold (D974), and read aloud as shown.
@@ -60,7 +61,7 @@ describe('D978: the window for a recognised function on a contract Journear does
     expect(idProblems(el)).toEqual([]);
     // The same contract through a function Journear doesn't know: the same red box, with its own words.
     const raw = render(evm(UNKNOWN, '0xdeadbeef'), ME);
-    expect(raw.children[1]?.className).toBe(red.className);
+    expect(raw.children[2]?.className).toBe(red.className);
     expect(raw.querySelector('.danger-box .risk-lead.cannot-explain')?.textContent?.trim()).toBe(RED_LEAD);
   });
 
@@ -70,7 +71,7 @@ describe('D978: the window for a recognised function on a contract Journear does
       [call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n), 'unlimited-spend', `No limit. ${shortId(SPENDER)} (not checked by Journear) could take all your tokens from ${shortId(UNKNOWN)} (an unlisted token), now or later. Approve only if you trust them completely.`],
     ] as const) {
       const el = render(evm(UNKNOWN, data), ME);
-      const red = el.children[1]!;
+      const red = el.children[2]!;
       expect(red.matches('.danger-box')).toBe(true);
       expect(red.querySelector('.risk-lead')?.classList.contains(cls)).toBe(true);
       expect(shownText(red.querySelector('.risk-lead'))).toContain(lead);
@@ -124,7 +125,7 @@ describe('D978: the window for a recognised function on a contract Journear does
   it('the listed token is unchanged: no red box, its card', () => {
     const el = render(evm(USDC, call('transfer(address,uint256)', ATTACKER, 1_000_000n)), ME);
     expect(el.querySelector('.danger-box')).toBeNull();
-    expect(el.children[1]?.matches('section.moves')).toBe(true);
+    expect(el.children[2]?.matches('section.moves')).toBe(true);
   });
 
   it('a NEAR ft_transfer on a contract not on Journear’s list: the amber "may move tokens" box, no card', () => {

@@ -23,6 +23,8 @@ describe('near-relay-keys', () => {
     for (const s of secrets) expect(out).not.toContain(s.slice('ed25519:'.length));
     expect(lines.filter((l) => l.includes(`near account add-key ${sandbox.near!.relay!.account} grant-full-access`)).length).toBe(3);
     expect(out).toContain('wrangler secret put NEAR_RELAY_KEYS');
+    // The upload stops unless the API Worker is on the account its config names (PR 273's review).
+    expect(out).toContain(`corepack pnpm --dir apps/api exec wrangler secret list --name ${sandbox.cloudflare.workerName} >/dev/null && node -e`);
     expect(await nearRelayKeys(['sandbox-dev'], { root, log: () => undefined })).toEqual(pks);
   });
 

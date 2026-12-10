@@ -7,7 +7,7 @@ import { shortWalletAddress } from '@hana-id/core';
 import { routeStubs } from '../src/browser-routes.ts';
 import { GoogleStub, stackGoogleKey } from '../src/google-stub.ts';
 import { API_URL } from '../src/stack.ts';
-import { type App, LOGIN_ENDPOINT, clickAction, closeOf, expect, okValue, runAction, waitPersisted, walletDirectory } from './fixtures.ts';
+import { type App, LOGIN_ENDPOINT, clickAction, closeOf, expect, launcher, okValue, runAction, vaultFrame, waitPersisted, walletDirectory } from './fixtures.ts';
 
 export type Chain = 'stellar' | 'evm' | 'near';
 export type Wallet = { stellar: string; evm: string; near: string };
@@ -68,7 +68,10 @@ export async function holdLogin(page: Page): Promise<{ held: Promise<void>; rele
   };
 }
 
-/** The Google sign-in of an app with email: the window stays open, following the sign-in, until its last word. */
+/**
+ * The Google sign-in of an app with email: the window follows the sign-in until the chain step, then closes itself
+ * (D990) unless it has something to show; with something to show, until its last word.
+ */
 export async function googleStart(page: Page, name: string): Promise<Page> {
   const popupP = page.waitForEvent('popup');
   await clickAction(page, name, 'login');
@@ -98,15 +101,11 @@ export async function otherDevice(context: BrowserContext, google: GoogleStub): 
 /**
  * The product's way to a wallet with confirmed records: a first sign-in (it writes them: `on_chain`, its session the
  * writer), the confirm's margin, a second, different sign-in (it confirms them; the writer never does). Both signed
- * out at the end. On `page`, an app with the env's switch on.
+ * out at the end. On `page`, an app with the env's switch on. Nothing held (D990: the window leaves at the chain step;
+ * the records confirm on any order, instant-signin-real-network.spec.ts).
  */
 export async function writeAndConfirm(page: Page, prefix: string): Promise<Wallet> {
-  // Each held until the window says what the early check found, as a real derivation's seconds would let it.
-  let hold = await holdLogin(page);
   const popup1 = await googleStart(page, `${prefix}-1`);
-  await hold.held;
-  await expect(popup1.getByRole('heading', { name: 'Creating your wallet' })).toBeVisible({ timeout: 15_000 });
-  await hold.release();
   await closeOf(popup1);
   const w = await okValue<{ stellar: string; evm: string }>(page, `${prefix}-1`);
   await waitPersisted(page, w.evm);
@@ -116,11 +115,7 @@ export async function writeAndConfirm(page: Page, prefix: string): Promise<Walle
   await runAction(page, `${prefix}-out1`, 'logout');
   await okValue(page, `${prefix}-out1`);
   await page.waitForTimeout(CONFIRM_MARGIN_MS);
-  hold = await holdLogin(page);
   const popup2 = await googleStart(page, `${prefix}-2`);
-  await hold.held;
-  await expect(popup2.getByRole('heading', { name: 'Loading your wallet' })).toBeVisible({ timeout: 15_000 });
-  await hold.release();
   await closeOf(popup2);
   expect(await okValue(page, `${prefix}-2`)).toMatchObject({ stellar: w.stellar, evm: w.evm });
   await expect.poll(() => statesOf(w.evm), { timeout: 15_000 }).toEqual(['stellar:confirmed', 'evm:confirmed', 'near:confirmed']);
@@ -128,6 +123,62 @@ export async function writeAndConfirm(page: Page, prefix: string): Promise<Walle
   await runAction(page, `${prefix}-out2`, 'logout');
   await okValue(page, `${prefix}-out2`);
   return { stellar: w.stellar, evm: w.evm, near };
+}
+
+/** Delays every request to `url` on `page` by `ms`: a fixed time, as a real derivation takes, never waiting on anything. */
+export async function delay(page: Page, url: RegExp, ms: number, answer?: { status: number; body: unknown }): Promise<() => Promise<void>> {
+  const handler = async (route: Route) => {
+    await new Promise<void>((r) => setTimeout(r, ms));
+    if (answer) await route.fulfill({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) });
+    else await route.fallback().catch(() => undefined);
+  };
+  await page.route(url, handler);
+  return () => page.unroute(url, handler);
+}
+
+// ---- D990: the card in the vault frame ----
+
+/** One drawing of the vault frame's button: `<card state or "label">|<heading>[|<chain> <name short · mark>…]`, or `hidden`. */
+export type CardShot = string;
+
+/**
+ * Starts recording every drawing of the vault frame's button, in order (a MutationObserver in the frame): the card's
+ * state, its heading and each line as the eye reads it. `cardShots` reads them.
+ */
+export async function watchCard(page: Page): Promise<void> {
+  await vaultFrame(page).evaluate(() => {
+    const w = window as unknown as { __cardShots?: string[] };
+    if (w.__cardShots) return;
+    const shots: string[] = [];
+    w.__cardShots = shots;
+    const shot = (): string => {
+      const b = document.querySelector<HTMLButtonElement>('button.jp-launcher');
+      if (!b || b.style.display === 'none') return 'hidden';
+      const state = b.dataset.card;
+      if (!state) return `label|${b.textContent ?? ''}`;
+      const box = b.firstElementChild;
+      const heading = box?.firstElementChild?.textContent ?? '';
+      const lines = [...b.querySelectorAll<HTMLElement>('.jp-card-line')].map((r) => `${r.dataset.chain} ${r.querySelector('[aria-hidden="true"]')?.textContent ?? ''}`);
+      return [state, heading, ...lines].join('|');
+    };
+    const note = () => {
+      const s = shot();
+      if (shots.at(-1) !== s) shots.push(s);
+    };
+    note();
+    new MutationObserver(note).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+}
+export const cardShots = (page: Page): Promise<CardShot[]> => vaultFrame(page).evaluate(() => [...((window as unknown as { __cardShots?: string[] }).__cardShots ?? [])]);
+/** The card's drawings with their lines dropped (state and heading only), consecutive repeats folded. */
+export const cardWords = async (page: Page): Promise<string[]> => (await cardShots(page)).map((s) => s.split('|').slice(0, 2).join('|')).filter((s, i, a) => i === 0 || a[i - 1] !== s);
+/** The vault frame's button, as the eye and a click reach it. */
+/** (D997: the launcher's own button; a line's copy control is another button, `button.jp-card-copy`.) */
+export const card = (page: Page) => launcher(page).locator('button.jp-launcher');
+
+/** The vault's latest mark of each name (its own clock). */
+export async function vaultMarks(page: Page, names: readonly string[]): Promise<Record<string, number | null>> {
+  return vaultFrame(page).evaluate((ns) => Object.fromEntries(ns.map((n) => [n, performance.getEntriesByName(n, 'mark').at(-1)?.startTime ?? null])), [...names]);
 }
 
 export type { App };

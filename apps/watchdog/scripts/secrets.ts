@@ -63,10 +63,18 @@ export function readWatchdogSecrets(envName: string, root: string = repoRoot): R
   return secrets as Record<string, string>;
 }
 
-/** Which secrets the env still needs (names only). */
+/** Which secrets the env still needs (names only). The Slack webhook is optional: see `optionalNotSet`. */
 export function missingSecrets(m: Manifest, secrets: Record<string, string>): string[] {
   const pager = m.watchdog ? (PAGER_SECRETS[m.watchdog.pager] ?? []) : [];
-  return ['WATCHDOG_KEY', 'WATCHDOG_STATUS_TOKEN', 'SENDGRID_API_KEY', 'SLACK_WEBHOOK_URL', ...pager, 'HEARTBEAT_URL'].filter((k) => !secrets[k]);
+  return ['WATCHDOG_KEY', 'WATCHDOG_STATUS_TOKEN', 'SENDGRID_API_KEY', ...pager, 'HEARTBEAT_URL'].filter((k) => !secrets[k]);
+}
+
+/**
+ * Optional secrets not in the file, as what that means (names only): without SLACK_WEBHOOK_URL the watchdog runs
+ * with its Slack channel off (reported as not configured, D570), as `env-secrets` and `deploy:prepare` say it.
+ */
+export function optionalNotSet(secrets: Record<string, string>): string[] {
+  return secrets.SLACK_WEBHOOK_URL ? [] : ['SLACK_WEBHOOK_URL (optional: the Slack alert channel is off)'];
 }
 
 /** The near CLI (near-cli-rs) command that installs the watchdog key with exactly the watchdog methods. */
@@ -117,6 +125,7 @@ export function main(argv: string[], opts: { root?: string; loadManifest?: (name
   console.log(`set: ${Object.keys(secrets).sort().join(', ') || '(none)'}`);
   const missing = missingSecrets(m, secrets);
   console.log(missing.length ? `missing: ${missing.join(', ')}` : 'missing: none');
+  for (const x of optionalNotSet(secrets)) console.log(`not set: ${x}`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main(process.argv.slice(2));

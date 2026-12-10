@@ -14,7 +14,7 @@
   "watchdog": {
     "pinnedExitClients": [["google", "875896396522-n0ekvvusgt889or6gi6og211qvjii0pc.apps.googleusercontent.com"], ["email", "hana-home"]],
     "account": "hana-id-watchdog-dev1.testnet",
-    "cloudflare": { "accountId": "f0b1e2c42c3e5bd63992958a19d4abca", "workerName": "hana-id-watchdog-sandbox-dev", "d1Name": "hana-id-watchdog-sandbox-dev" },
+    "cloudflare": { "accountId": "f0b1e2c42c3e5bd63992958a19d4abca", "sameAccountAsApi": true, "workerName": "hana-id-watchdog-sandbox-dev", "d1Name": "hana-id-watchdog-sandbox-dev" },
     "url": "https://hana-id-watchdog-sandbox-dev.tingtc.workers.dev",
     "alertEmails": ["hello@ting.rocks"],
     "alertFrom": "team@hanawallet.io",
@@ -107,7 +107,7 @@
   "googleClientIds": ["875896396522-g5q9419kksfvn7gdshlgae7t3buab12a.apps.googleusercontent.com"],
   "sharedGoogleClientIds": ["875896396522-f86rqsi6hbfr6nluld75nc03ugehbhit.apps.googleusercontent.com"],
   "consoleAudiences": [["google", "875896396522-rs47huh97fq46l19gvl991d1kkua76op.apps.googleusercontent.com"]],
-  "cloudflare": { "workerName": "hana-id-api-sandbox-dev", "d1Name": "hana-id-sandbox-dev", "durableObjectLocation": "apac" },
+  "cloudflare": { "accountId": "f0b1e2c42c3e5bd63992958a19d4abca", "workerName": "hana-id-api-sandbox-dev", "d1Name": "hana-id-sandbox-dev", "durableObjectLocation": "apac" },
   "console": {
     "workerName": "hana-id-console-sandbox-dev",
     "d1Name": "hana-id-console-sandbox-dev",

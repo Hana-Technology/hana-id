@@ -144,6 +144,15 @@ export async function revokeShares(app: App): Promise<number> {
   return ((await res.json()) as { revoked: number }).revoked;
 }
 
+/**
+ * Deletes the app's share rows on the API, as its cron does to a share that is revoked or past its end once it is a
+ * day old (D996: an explicitly revoked share leaves its record, so its own key is still told `410 share_revoked`).
+ */
+export async function pruneShares(app: App): Promise<number> {
+  const res = await fetch(`${API_URL}/__e2e/apps/${app.pk}/prune`, { method: 'POST' });
+  return ((await res.json()) as { pruned: number }).pruned;
+}
+
 /** The app's share rows on the API; the two times are the stored last use (D971), null for a row from before them. */
 export interface ShareView {
   counter: number;
@@ -315,10 +324,21 @@ export async function clickLauncher(page: Page, label: string | RegExp): Promise
 
 /**
  * The record keys in the vault frame's IndexedDB (as this top-level site's partition sees them). The root pins
- * beside them (`pin|…`, D263: they outlive a logout on purpose) are listed by vaultPinKeys.
+ * beside them (`pin|…`, D263: they outlive a logout on purpose) are listed by vaultPinKeys; instant sign-in's saved
+ * copies (`own|…`, D992: they outlive a session that ran out, never a sign-out) by vaultSavedCopyKeys.
  */
 export async function vaultRecordKeys(page: Page): Promise<string[]> {
-  return (await vaultStoreKeys(page)).filter((k) => !k.startsWith('pin|') && !k.startsWith('near|'));
+  return (await vaultStoreKeys(page)).filter((k) => !['pin|', 'near|', 'own|', 'ask|'].some((p) => k.startsWith(p)));
+}
+
+/** The "ask again" entries' keys in the vault frame's IndexedDB (D996): `ask|<record key>`, left by a session that ran out without a final answer. */
+export async function vaultAskKeys(page: Page): Promise<string[]> {
+  return (await vaultStoreKeys(page)).filter((k) => k.startsWith('ask|'));
+}
+
+/** Instant sign-in's saved copies' keys in the vault frame's IndexedDB (D992): `own|<signer>|<app>|<scope>|<identity key>`. */
+export async function vaultSavedCopyKeys(page: Page): Promise<string[]> {
+  return (await vaultStoreKeys(page)).filter((k) => k.startsWith('own|')).sort();
 }
 
 /** The NEAR record marks' keys (D756): `near|<record key>`, beside a record whose session's NEAR account the API recorded. */
@@ -329,6 +349,11 @@ export async function vaultNearMarkKeys(page: Page): Promise<string[]> {
 /** The root pins' keys in the vault frame's IndexedDB (D263). */
 export async function vaultPinKeys(page: Page): Promise<string[]> {
   return (await vaultStoreKeys(page)).filter((k) => k.startsWith('pin|'));
+}
+
+/** D997: the copy warnings this browser owes (`copy|<signer>|<app>|<scope>|<id>`; packages/web vault/copy-warning.ts). */
+export async function vaultCopyWarningKeys(page: Page): Promise<string[]> {
+  return (await vaultStoreKeys(page)).filter((k) => k.startsWith('copy|')).sort();
 }
 
 async function vaultStoreKeys(page: Page): Promise<string[]> {
@@ -615,4 +640,30 @@ export async function fontsLoaded(page: Page): Promise<void> {
   await page.evaluate(async () => {
     await document.fonts.ready;
   });
+}
+
+/**
+ * D976, the Tech Lead's decision of 2026-12-09 ("go with option 2"): an approval window's "Your account" and "Network"
+ * (the block right under the app's header) wholly on the first screen of the 420×680 popup, scrolled to the top, after
+ * the fonts load, and 17 px narrower (a classic scrollbar), whatever the request below them holds. Gives each value's
+ * top and bottom (px) per width; leaves the popup at 420×680.
+ */
+export async function whoWhereOnFirstScreen(popup: Page): Promise<Record<number, Record<string, [number, number]>>> {
+  const out: Record<number, Record<string, [number, number]>> = {};
+  await fontsLoaded(popup);
+  const labels = await popup.locator('div.request > dl.account-facts dt').allTextContents();
+  expect(labels[0], 'the account first, in the block under the header').toBe('Your account');
+  for (const width of [420, 403]) {
+    await popup.setViewportSize({ width, height: 680 });
+    await popup.evaluate(() => window.scrollTo(0, 0));
+    out[width] = {};
+    for (const label of labels) {
+      const value = popup.locator('div.request > dl.account-facts dt', { hasText: new RegExp(`^${label}$`, 'u') }).locator('xpath=following-sibling::dd[1]');
+      await expect(value, `${label} at ${width} px`).toBeInViewport({ ratio: 1 });
+      const box = await value.boundingBox();
+      (out[width] as Record<string, [number, number]>)[label] = [Math.round(box?.y ?? -1), Math.round((box?.y ?? -1) + (box?.height ?? 0))];
+    }
+  }
+  await popup.setViewportSize({ width: 420, height: 680 });
+  return out;
 }

@@ -59,6 +59,11 @@ export interface Env {
   AUTH_ORIGIN: string;
   /** The vault's origin: CORS for google-match (the vault sends it). */
   VAULT_ORIGIN: string;
+  /**
+   * D1008 (manifest `longSessions.enabled`): `"on"` lets a `session` commitment ask for a session of up to 7 days
+   * (commitment.ts `maxSessionMs`); anything else keeps 24 hours. The same switch as the API's var of this name.
+   */
+  LONG_SESSIONS?: string;
   /** The env's daily user-mail budget (the breaker). */
   DAILY_SEND_BUDGET?: string;
   /** Testnet only (D793): `{appId: mails a day}`, named apps' shares in place of their plan's (limits.ts parseAppShares). */

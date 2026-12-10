@@ -356,6 +356,12 @@ export function partnerLabelsProblem(m: { network: string; partnerLabels?: { ena
   return `partnerLabels.enabled is for testnet only (D894): turning partner labels on for ${m.network} needs its own decision first`;
 }
 
+/** D1008: longer sessions on is for testnet only until a go-live decision (the same rule as partner labels'). */
+export function longSessionsProblem(m: { network: string; longSessions?: { enabled: boolean } | undefined }): string | null {
+  if (m.longSessions?.enabled !== true || m.network === 'testnet') return null;
+  return `longSessions.enabled is for testnet only (D1008): turning sessions of up to 7 days on for ${m.network} needs its own decision first`;
+}
+
 /** The longest operator name (`rpcOperator`, `rpcFallbackOperator`, `apiRpcFallbackOperators`). */
 export const MAX_OPERATOR_NAME = 64;
 /**
@@ -607,6 +613,16 @@ export const manifestSchema = z
      * Refused on any network but testnet until that decision (`partnerLabelsProblem`).
      */
     partnerLabels: z.object({ enabled: z.boolean() }).strict().optional(),
+    /**
+     * D1008: sessions of up to 7 days (D999's "stay unlocked for 7 days"). `enabled: true` writes the var
+     * `LONG_SESSIONS = "on"` for the API and the email issuer: the API then opens and serves sessions that end up to
+     * 7 days ahead, and an app's session length may be set up to 7 days less 10 minutes. Absent or false (every env
+     * until its contract is layout v6): 24 hours and 23 h 50 min, as before. Turn it on only AFTER the env's API of
+     * that build is deployed and the contract there is upgraded to layout v6 (docs/operations.md "Longer sessions":
+     * an older contract refuses a session over 24 hours, at the relayer's cost). An auto-approve consent stays at
+     * 23 h 50 min at most either way. Refused on any network but testnet until that decision (`longSessionsProblem`).
+     */
+    longSessions: z.object({ enabled: z.boolean() }).strict().optional(),
     /** Hana Home derives per UTC day across the env; 0 turns them off. Absent: the API's default (500). */
     homeDerivesPerDay: z.number().int().min(0).max(9_999_999).optional(),
     /**
@@ -747,6 +763,8 @@ export const manifestSchema = z
     dashboardRules(m, ctx);
     const labels = partnerLabelsProblem(m);
     if (labels) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['partnerLabels', 'enabled'], message: labels });
+    const long = longSessionsProblem(m);
+    if (long) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['longSessions', 'enabled'], message: long });
     if (m.rpcFallback !== undefined && m.rpcFallback === m.rpc) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rpcFallback'], message: 'rpcFallback must be a different endpoint from rpc' });
     } else if (m.rpcFallback !== undefined && !isLocalEnv(m.name) && safeSite(m.rpcFallback) !== null && safeSite(m.rpcFallback) === safeSite(m.rpc)) {

@@ -18,6 +18,7 @@ the contract accepts a passkey proof where a session is opened, records the pass
 moves to layout v6 with the 7-day cap. **Not built, and waiting for the Tech Lead:** links with a passkey party, the
 sign-up backup and removing a passkey ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)).)*
 Last verified against code:
+2026-12-10 (branch `feat/session-7d-api`, not merged, not deployed: the longer session's follow-ups in the API are built behind a switch, D1008; one row of the pieces table);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the shorter "move your money" line S2 chosen, it replaces wording A, D1005);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: shorter options for every user-visible line of the removal design, none chosen, D1005);
 2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the last four points decided, nothing in the removal design left open, D1005);
@@ -2447,7 +2448,7 @@ left of piece 5 that needs nothing from piece 3 and that this spec fully says:
 | The sign-up backup's `linkJwt` | Piece 3 (`signup_link`) and [To confirm](#to-confirm) 22 |
 | Home's identity gate and Home's login | Piece 3 (the exit rule for `passkey`, "Nothing to open here") |
 | The gas table | Piece 3 (it measures each call) |
-| The longer session's follow-ups in the API (D999: the bound on a session's end, the share's tombstone, `session_ttl_ms`) | Piece 3 (the 7-day cap), and D999's question about auto-approve consents |
+| The longer session's follow-ups in the API (D999: the bound on a session's end, the share's tombstone, `session_ttl_ms`) | **Built 2026-12-10 (D1008, branch `feat/session-7d-api`), behind a per-env switch that is off everywhere.** Auto-approve consents stay at 24 hours (the Tech Lead, 2026-12-10). A passkey session's end follows the same per-env bound as every other sign-in's |
 | The usage ledger's `first_time` mark | Piece 3 for "or has a backup" (a link to a passkey wallet does not exist before it). Also not fully said here: where the API learns that a backup exists, and how statements show the marked events (piece 7). `passkey_seen.returned_at` already records the second day |
 | The wallet directory's passkey part; `passkey` among the identity token's account kinds | Piece 3 (accounts with a passkey), and a design for a directory row that does not keep a passkey's `sub` in clear (D972 choice 18) |
 | `passkey` in `login_methods` (a rebuild of `apps` that keeps `passkey_seen` and `passkey_relay_stops`, D972) and in `GET /v1/app` | Pieces 6 and 7: nothing can set it before the console's and the admin CLI's switch exists (7), and an app that lists a method the sign-in window cannot show is undefined before the pages (6). It needs nothing from piece 3 |

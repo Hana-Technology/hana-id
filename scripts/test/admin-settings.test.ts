@@ -42,7 +42,9 @@ import {
   RAW_SIGN_WARNING,
   rawSignInForce,
   readPolicyFile,
+  LONG_SESSION_TTL_MAX_MS,
   SESSION_TTL_MAX_MS,
+  sessionTtlMaxOf,
   SESSION_TTL_MIN_MS,
   settingsSql,
   type SettingsRow,
@@ -205,12 +207,34 @@ describe('app:settings ranges', () => {
     expect(row(h.db).session_ttl_ms).toBe(SESSION_TTL_MAX_MS);
   });
 
-  it('refuses --session-ttl outside 1h..23h50m, and so does the migration', async () => {
-    for (const v of ['59m59s', '3599999ms', '23h50m1s', '24h']) {
+  it('refuses --session-ttl outside 1h..23h50m in an env without longer sessions; the database’s own range is 1h..167h50m (migration 0046)', async () => {
+    for (const v of ['59m59s', '3599999ms', '23h50m1s', '24h', '167h50m']) {
       await expect(h.run(['--session-ttl', v, '--idle-ttl', '15m'])).rejects.toThrow('--session-ttl must be between 1h and 23h50m');
     }
     expect(row(h.db).session_ttl_ms).toBe(12 * HOUR);
-    for (const v of [SESSION_TTL_MIN_MS - 1, SESSION_TTL_MAX_MS + 1]) expect(() => set({ session_ttl_ms: v, idle_ttl_ms: IDLE_TTL_MIN_MS })).toThrow(/CHECK/u);
+    for (const v of [SESSION_TTL_MIN_MS - 1, LONG_SESSION_TTL_MAX_MS + 1]) expect(() => set({ session_ttl_ms: v, idle_ttl_ms: IDLE_TTL_MIN_MS })).toThrow(/CHECK/u);
+  });
+
+  it('D1008: with the manifest’s longSessions on, --session-ttl goes up to 167h50m (7 days less 10 minutes), and no further; off or absent, 23h50m', async () => {
+    expect([sessionTtlMaxOf({}), sessionTtlMaxOf({ longSessions: { enabled: false } }), sessionTtlMaxOf({ longSessions: { enabled: true } })]).toEqual([SESSION_TTL_MAX_MS, SESSION_TTL_MAX_MS, LONG_SESSION_TTL_MAX_MS]);
+    expect(LONG_SESSION_TTL_MAX_MS).toBe(7 * 24 * HOUR - 10 * 60_000);
+    expect(formatDuration(LONG_SESSION_TTL_MAX_MS)).toBe('167h50m');
+    expect(parseDuration('167h50m', 'x')).toBe(LONG_SESSION_TTL_MAX_MS);
+    const on = { ...sandbox, longSessions: { enabled: true } };
+    for (const v of ['59m59s', '167h50m1s', '168h', '720h']) {
+      await expect(h.run(['--session-ttl', v, '--idle-ttl', '15m'], on)).rejects.toThrow('--session-ttl must be between 1h and 167h50m');
+    }
+    expect(row(h.db).session_ttl_ms).toBe(12 * HOUR);
+    await h.run(['--session-ttl', '24h'], on);
+    expect(row(h.db).session_ttl_ms).toBe(24 * HOUR);
+    await h.run(['--session-ttl', '167h50m', '--idle-ttl', '167h50m'], on);
+    expect(row(h.db)).toMatchObject({ session_ttl_ms: LONG_SESSION_TTL_MAX_MS, idle_ttl_ms: LONG_SESSION_TTL_MAX_MS });
+    // The switch off again: the stored length stays; other settings still change; a new length must be in range.
+    await h.run(['--persistence', 'none'], { ...sandbox, longSessions: { enabled: false } });
+    expect(row(h.db)).toMatchObject({ persistence: 'none', session_ttl_ms: LONG_SESSION_TTL_MAX_MS });
+    await expect(h.run(['--session-ttl', '100h'])).rejects.toThrow('--session-ttl must be between 1h and 23h50m');
+    await h.run(['--session-ttl', '23h50m', '--idle-ttl', '23h50m']);
+    expect(row(h.db)).toMatchObject({ session_ttl_ms: SESSION_TTL_MAX_MS, idle_ttl_ms: SESSION_TTL_MAX_MS });
   });
 
   it('accepts --idle-ttl from 15m up to the session TTL, and refuses outside (as the migration does)', async () => {

@@ -98,7 +98,7 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
   app:origins:park [--yes]     before running an API from before batch C3 on this database (a rollback): deletes the
                origin rows not yet in force, which such an API would treat as in force (dry run without --yes)
   app:origins:unpark [--yes]   after redeploying batch C3 or later: rebuilds them from their guarded changes
-  app:settings <app id | publishable key> [--persistence session|none] [--session-ttl <1h..23h50m>]
+  app:settings <app id | publishable key> [--persistence session|none] [--session-ttl <1h..23h50m; ..167h50m with the env's longSessions on>]
                [--idle-ttl <15m..session TTL>] [--raw-sign off|approval] [--google-web-client <client id>|default]
                [--auto-approve <policy.json>|off] [--identity-email off|on_request|at_login]
                (no setting flags: show the settings)

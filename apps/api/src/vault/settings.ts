@@ -12,10 +12,19 @@ import { log } from '../log.ts';
 export type Persistence = 'session' | 'none';
 export type RawSign = 'off' | 'approval';
 
-/** Ranges the migration's CHECKs enforce (the admin CLI validates the same). */
+/**
+ * The ranges of an app's session length and idle limit (the admin CLI and the console validate the same). The
+ * database's CHECKs (migration 0046) allow a session length up to LONG_SESSION_TTL_MAX_MS in every env; what an env
+ * accepts and serves is `sessionTtlMaxMs(env)`: 23 h 50 min, or 7 days less 10 minutes where longer sessions are on
+ * (manifest `longSessions.enabled` → var `LONG_SESSIONS = "on"`, D1008). Each is 10 minutes under the longest session
+ * the API accepts there (validate.ts `maxSessionMs`), so the vault's request stays inside the API's own margins.
+ */
 export const SESSION_TTL_MIN_MS = 60 * 60 * 1000;
 export const SESSION_TTL_MAX_MS = 23 * 60 * 60 * 1000 + 50 * 60 * 1000;
+export const LONG_SESSION_TTL_MAX_MS = 7 * 24 * 60 * 60 * 1000 - 10 * 60 * 1000;
 export const IDLE_TTL_MIN_MS = 15 * 60 * 1000;
+/** The longest session length an app may hold, and be served, in this env (D1008). */
+export const sessionTtlMaxMs = (env: { LONG_SESSIONS?: string }): number => (env.LONG_SESSIONS === 'on' ? LONG_SESSION_TTL_MAX_MS : SESSION_TTL_MAX_MS);
 
 export interface SettingsRow {
   persistence: string;
@@ -102,8 +111,14 @@ const matured = (pending: unknown, effectiveAt: number | null, now: number): boo
 /**
  * The settings in force at `now`. Values outside the migration's CHECKs can't be stored, but a row is still read
  * defensively: anything unexpected falls back to the most restrictive value ('none', 'off', no policy).
+ *
+ * `ttlMaxMs` is the env's longest session length (`sessionTtlMaxMs(env)`; 23 h 50 min when not given). A stored
+ * length over it (set while the env's longer sessions were on, then the switch turned off) is served as that
+ * maximum, and the idle limit with it, so the vault never asks for a session the API would refuse (D1008). The
+ * policy is validated against the served length; a consent's own cap does not depend on it (core's MAX_CONSENT_MS).
  */
-export async function effectiveSettings(row: SettingsRow, appId: string, now: number): Promise<AppSettings> {
+export async function effectiveSettings(row: SettingsRow, appId: string, now: number, ttlMaxMs: number = SESSION_TTL_MAX_MS): Promise<AppSettings> {
+  const sessionTtlMs = Math.min(row.session_ttl_ms, ttlMaxMs);
   const rawSign: RawSign = matured(row.raw_sign_pending, row.raw_sign_effective_at, now) && row.raw_sign_pending === 'approval' ? 'approval' : row.raw_sign === 'approval' ? 'approval' : 'off';
   let policyText = matured(row.auto_approve_pending, row.auto_approve_effective_at, now) ? row.auto_approve_pending : row.auto_approve_policy;
   if (policyText !== null && sharesWallet(row)) {
@@ -113,9 +128,9 @@ export async function effectiveSettings(row: SettingsRow, appId: string, now: nu
   }
   return {
     persistence: row.persistence === 'session' ? 'session' : 'none',
-    sessionTtlMs: row.session_ttl_ms,
-    idleTtlMs: row.idle_ttl_ms,
+    sessionTtlMs,
+    idleTtlMs: Math.min(row.idle_ttl_ms, sessionTtlMs),
     rawSign,
-    autoApprovePolicy: await parsePolicy(policyText, appId, row.session_ttl_ms),
+    autoApprovePolicy: await parsePolicy(policyText, appId, sessionTtlMs),
   };
 }

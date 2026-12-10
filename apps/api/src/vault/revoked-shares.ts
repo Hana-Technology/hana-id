@@ -1,6 +1,7 @@
 // The record of explicitly revoked vault shares (migration 0044, D996).
 //
-// Why. A share's row is pruned once it is revoked or past its end and 24 hours old (cron.ts `pruneShares`). After that
+// Why. A share's row is pruned once it is revoked or past its end and 7 days old (cron.ts `pruneShares` and
+// `SHARE_TOMBSTONE_MS`: 24 hours until D1008). After that
 // every share action got `404 unknown_share`, whatever had happened to the share, so a browser that came back later
 // could no longer learn that its device had been signed out (Passport Home's "Sign out this device", a sign-out
 // elsewhere): this browser's saved copy of the wallet's short addresses (D992) then stayed until its 90 days. The

@@ -5,39 +5,55 @@ import type { ContractCall } from './near/tx.ts';
 export const MAX_JWT = 7168;
 export const MAX_BODY = 16 * 1024;
 /**
- * The longest session this API ACCEPTS: opens (a new session ends at most this far ahead, less the margin below) and
- * serves (`sessionTooLong`: a session on chain that ends further ahead than this is refused by every route that
- * takes one). It was the contract's own cap until layout v6, whose cap is 7 days (sessions.rs `MAX_SESSION_MS`,
- * D999): a caller of the contract itself can open a longer session there, and this API refuses it until its last
- * 24 hours. Raising this figure and `SHARE_TOMBSTONE_MS` (vault/cron.ts: a share's row must outlive the longest
- * session the API accepts; test/session-expiry-margins.test.ts fails otherwise) go together, with the rest of D1004's
- * list (the email issuer's copy in apps/email-issuer/src/commitment.ts, the "24 hours" wording).
+ * The longest session this API ACCEPTS when the env has not turned longer sessions on (the default): opens (a new
+ * session ends at most this far ahead, less the margin below) and serves (`sessionTooLong`: a session on chain that
+ * ends further ahead than the env's figure is refused by every route that takes one). It was the contract's own cap
+ * until layout v6, whose cap is 7 days (sessions.rs `MAX_SESSION_MS`, D999): a caller of the contract itself can open
+ * a longer session there, and this API refuses it until it has no more than the env's figure left to run.
  */
 export const MAX_SESSION_MS = 24 * 60 * 60 * 1000;
+/**
+ * The longest session this API accepts in an env that turned longer sessions on (manifest `longSessions.enabled` →
+ * var `LONG_SESSIONS = "on"`, D1008): the contract's own cap from layout v6. A share's tombstone
+ * (`SHARE_TOMBSTONE_MS`, vault/cron.ts) is this long in EVERY env, switch on or off, so the rule "a share's row
+ * outlives the longest session the API accepts" holds whichever way the switch stands and whenever it is flipped
+ * (test/session-expiry-margins.test.ts fails if the tombstone is ever shorter than this).
+ */
+export const LONG_MAX_SESSION_MS = 7 * 24 * 60 * 60 * 1000;
+/** Whether the env turned longer sessions on (D1008). Anything but the exact value `"on"` is off. */
+export const longSessionsOn = (env: { LONG_SESSIONS?: string }): boolean => env.LONG_SESSIONS === 'on';
+/** The longest session this API accepts in this env: 24 hours, or 7 days with longer sessions on (D1008). */
+export const maxSessionMs = (env: { LONG_SESSIONS?: string }): number => (longSessionsOn(env) ? LONG_MAX_SESSION_MS : MAX_SESSION_MS);
 /** The refusal of a session on chain that ends further ahead than this API accepts (`403 session_too_long`). */
 export const SESSION_TOO_LONG_ERROR = 'This session lasts longer than Journear accepts';
 /**
- * Whether a session on chain ends further ahead than this API accepts (D1004). No session this API opened can: it
- * ends at most MAX_SESSION_MS less SESSION_EDGE_MARGIN_MS after the API's own clock at the time. One opened by a
- * direct call to the contract (v6: up to 7 days) can, and is refused until it has MAX_SESSION_MS or less to run, so
- * that a share's tombstone (SHARE_TOMBSTONE_MS, counted from the share's creation) always outlives the session the
+ * Whether a session on chain ends further ahead than this API accepts (D1004), `maxMs` being the env's figure
+ * (`maxSessionMs(env)`; 24 hours when not given). No session this API opened under that figure can: it ends at most
+ * `maxMs` less SESSION_EDGE_MARGIN_MS after the API's own clock at the time. One opened by a direct call to the
+ * contract (v6: up to 7 days) can, and so can one this API opened while longer sessions were on, after they were
+ * turned off again: each is refused until it has `maxMs` or less to run. A share's tombstone (SHARE_TOMBSTONE_MS,
+ * counted from the share's creation, LONG_MAX_SESSION_MS in every env) therefore always outlives the session the
  * share was made for.
  */
-export function sessionTooLong(expiresAtMs: number, now: number): boolean {
-  return expiresAtMs > now + MAX_SESSION_MS;
+export function sessionTooLong(expiresAtMs: number, now: number, maxMs: number = MAX_SESSION_MS): boolean {
+  return expiresAtMs > now + maxMs;
 }
 /**
  * How far a new session's end is kept from each of the contract's two edges (the Tech Lead, 2026-12-07, D973). The
- * contract takes a session that ends later than the block's time and at most MAX_SESSION_MS after it (sessions.rs),
- * and judges by the block's clock, a few seconds after this Worker's check: a session ending a second from now, or
- * 24 hours from now to the second, passes here and is refused there at the relayer's cost. So every sign-in method's
- * session must end at least this long from now and at most MAX_SESSION_MS less this. Journear's own pages are far
- * inside both (the vault asks for 23 h 50 min at most and an hour at least, the export pages and Home for 15 minutes,
- * all on the API's clock).
+ * contract takes a session that ends later than the block's time and at most its cap after it (sessions.rs), and
+ * judges by the block's clock, a few seconds after this Worker's check: a session ending a second from now, or
+ * exactly the cap from now to the second, passes here and is refused there at the relayer's cost. So every sign-in
+ * method's session must end at least this long from now and at most the env's figure less this. Journear's own pages
+ * are far inside both (the vault asks for the app's session length, at most 10 minutes under the env's figure, and an
+ * hour at least, the export pages and Home for 15 minutes, all on the API's clock).
  */
 export const SESSION_EDGE_MARGIN_MS = 60_000;
-/** The refusal's sentence (developer-facing, `400 bad_request`). */
+/** The refusal's sentence (developer-facing, `400 bad_request`) with the default 24 hours. */
 export const SESSION_EXPIRY_ERROR = 'expiresAtMs must be at least 1 minute and at most 23 hours 59 minutes from now';
+/** The same sentence in an env with longer sessions on (7 days less the margin). */
+export const LONG_SESSION_EXPIRY_ERROR = 'expiresAtMs must be at least 1 minute and at most 6 days 23 hours 59 minutes from now';
+/** The refusal's sentence for the env's figure. */
+export const sessionExpiryError = (maxMs: number): string => (maxMs === LONG_MAX_SESSION_MS ? LONG_SESSION_EXPIRY_ERROR : SESSION_EXPIRY_ERROR);
 export const MAX_USES = 500;
 /** Largest usable `key_index`: values ≥ 2^31 are reserved (the contract, the API and the SDK refuse them). */
 export const KEY_INDEX_LIMIT = 0x7fffffff;
@@ -108,7 +124,7 @@ export function toCreateSession(
   body: unknown,
   scopeId: string,
   now = Date.now(),
-  opts: { proof?: boolean; passkey?: boolean } = {},
+  opts: { proof?: boolean; passkey?: boolean; maxSessionMs?: number } = {},
 ): Checked<ContractCall & { request: CreateSessionRequest & { signature?: number[] } }> {
   if (!isObj(body)) return { error: 'Body must be a JSON object' };
   if ('scopeId' in body || 'scope_id' in body) return { error: 'scopeId is not accepted: the app’s scope is used' };
@@ -117,7 +133,8 @@ export function toCreateSession(
   if (!isBytes(sessionPublicKey, 32, 32)) return { error: 'sessionPublicKey must be 32 bytes' };
   if (!isBytes(salt, 16, 64)) return { error: 'salt must be 16 to 64 bytes' };
   if (!isCount(expiresAtMs)) return { error: 'expiresAtMs must be a timestamp in ms' };
-  if (expiresAtMs < now + SESSION_EDGE_MARGIN_MS || expiresAtMs > now + MAX_SESSION_MS - SESSION_EDGE_MARGIN_MS) return { error: SESSION_EXPIRY_ERROR };
+  const maxMs = opts.maxSessionMs ?? MAX_SESSION_MS;
+  if (expiresAtMs < now + SESSION_EDGE_MARGIN_MS || expiresAtMs > now + maxMs - SESSION_EDGE_MARGIN_MS) return { error: sessionExpiryError(maxMs) };
   if (!isKeyIndex(keyIndex)) return { error: 'keyIndex must be 0 to 2^31 - 1 (2^31 and above are reserved)' };
   if (!isCount(maxUses) || maxUses > MAX_USES) return { error: `maxUses must be 1 to ${MAX_USES}` };
   const args = { jwt, scope_id: scopeId, session_public_key: sessionPublicKey, expires_at_ms: expiresAtMs, salt, key_index: keyIndex, max_uses: maxUses };

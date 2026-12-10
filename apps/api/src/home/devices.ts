@@ -114,14 +114,28 @@ interface EmailRow {
   email: string;
 }
 
-/** The share's own condition of life in SQL (its origin is checked after, against the app's origins in force). */
+/**
+ * How long after a sign-in an app is still listed for a share that has ended (revoked or past its end): 24 hours, as
+ * it was while a dead share's row was deleted that soon. The row is now kept 7 days as the tombstone (D1008,
+ * vault/cron.ts `SHARE_TOMBSTONE_MS`); the listing does not follow it. "Listed" is the set of apps the first
+ * statement reads (at most HOME_DEVICE_APPS_PER_SCOPE a scope, in id order): the answer names only apps with a live
+ * device, a consent or a shared address, so a week of ended sign-ins must not crowd those out of the read.
+ */
+export const HOME_ENDED_APP_LISTED_MS = 24 * 60 * 60_000;
+
+/**
+ * The share's own condition of life in SQL, with the app's stored session length, exactly as the share actions
+ * enforce it (vault/shares.ts `CAPPED_ABS`): not held to the env's served limit (vault/settings.ts `effectiveSettings`),
+ * or a share opened while the env's longer sessions were on, still live after they are turned off, would be hidden
+ * here and could not be signed out from Home (D1008). Its origin is checked after, against the app's origins in force.
+ */
 const LIVE_SHARE = `s.revoked_at IS NULL AND ?2 < s.idle_until AND ?2 < s.abs_expires_at AND ?2 < s.created_at + a.session_ttl_ms AND a.persistence = 'session'`;
 
 /**
  * The statements of one scope, in one batch with the other scopes'. `withEmail` false: an env before migration 0014, or a
  * root not confirmed on chain (D661), whose shared addresses are not read at all.
  */
-function scopeStatements(db: D1Database, r: HomeRoot, now: number, withEmail: boolean): D1PreparedStatement[] {
+export function scopeStatements(db: D1Database, r: HomeRoot, now: number, withEmail: boolean): D1PreparedStatement[] {
   const emailApps = withEmail ? 'OR EXISTS (SELECT 1 FROM email_consents e WHERE e.app_id = a.id AND e.user_sub = ?4)' : '';
   const statements = [
     // The apps the rows name (names, statuses and origins in force): a device is never dropped because its app wasn't read.
@@ -131,7 +145,8 @@ function scopeStatements(db: D1Database, r: HomeRoot, now: number, withEmail: bo
                 (SELECT json_group_array(o.origin) FROM app_origins o WHERE o.app_id = a.id AND o.active_from <= ?2) AS origins_json
            FROM apps a JOIN scopes sc ON sc.scope_id = a.scope_id
           WHERE a.scope_id = ?1 AND (
-                EXISTS (SELECT 1 FROM vault_shares s WHERE s.app_id = a.id AND s.path_hash = ?3)
+                EXISTS (SELECT 1 FROM vault_shares s WHERE s.app_id = a.id AND s.path_hash = ?3
+                           AND NOT ((s.abs_expires_at < ?2 OR s.revoked_at IS NOT NULL) AND s.created_at < ?2 - ${HOME_ENDED_APP_LISTED_MS}))
              OR EXISTS (SELECT 1 FROM vault_consents c WHERE c.app_id = a.id AND c.path_hash = ?3) ${emailApps})
           ORDER BY a.id LIMIT ?5`,
       )

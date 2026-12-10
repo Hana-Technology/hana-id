@@ -12,7 +12,7 @@ import type { Env } from '../env.ts';
 import { log } from '../log.ts';
 import { MAX_APP_ORIGINS, servedFrameOnly, servedOrigins } from './origins.ts';
 import { mainnetDemoOn } from '../mainnet-demo-setting.ts';
-import { type AppSettings, effectiveSettings, getSettingsRow } from './settings.ts';
+import { type AppSettings, effectiveSettings, getSettingsRow, sessionTtlMaxMs } from './settings.ts';
 
 export const VAULT_PAGE_PATH = '/vault';
 /**
@@ -185,7 +185,7 @@ export async function handleVaultPage(request: Request, env: Env, requestId: str
     if (!settingsRow.ok) throw settingsRow.error;
     const row = settingsRow.value;
     if (!row) return errorPage(403, requestId, app.id, 'unknown_app', head);
-    settings = await effectiveSettings(row, app.id, Date.now());
+    settings = await effectiveSettings(row, app.id, Date.now(), sessionTtlMaxMs(env));
     mainnetDemo = demo;
   } catch {
     return errorPage(503, requestId, undefined, 'config_unavailable', head);

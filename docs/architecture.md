@@ -2068,6 +2068,22 @@ first active app has a plain `https://host[:port]` web address on Journear's rec
 cancel it** opens that address in a new tab (`noopener noreferrer`, nothing added), says where it goes and what to do
 there; otherwise the line is as before. No path, key or derivation changes.
 
+**Ways to sign in against a layout v7 contract (D1013; branch `feat/passkey-removal-contract`, not deployed).** The
+table's rules are copied from `links.rs` and `retire.rs` (a test pins the lines). Against the deployed v5 or v6 contract
+nothing changes: `get_account` has no `retirement`, and no wallet there has both a passkey and another sign-in. From
+v7, `parseAccountView` (`packages/core/src/links.ts`) keeps `retirement` when the contract sends one. While a removal
+only waits, the rules are the old ones (the passkey still holds the root's power) and Home shows nothing about it yet.
+Once it is in force the passkey has no row and isn't counted, the oldest added sign-in that opens the wallet holds
+the root's power (`rootPower`), and the only sign-in left can't be removed (`keep`). Where an existing sentence would
+be untrue in a wallet made with a passkey, the row has no line rather than a new one: "The wallet was made with this
+sign-in, so it can't be removed" (a passkey can be), "Only the sign-in this wallet was made with, or this sign-in
+itself, can remove it" (once the passkey was removed), "Only the email this wallet was made with can cancel this"
+(a waiting Google account, which keeps the warning that follows it, "If you didn't set this up, don't add money to
+that wallet.", alone in the amber box), and the banner's "Remove it" (offered to the wallet's own sign-in only). The
+words for these cases belong to the removal's pages, which are not built; so do three follow-ups: the oldest sign-in
+can remove another once the passkey is removed but no window offers it, a waiting removal shows nothing in Home, and
+a removed passkey as the viewer reads as a disputed read (unreachable while Home has no passkey sign-in).
+
 **Cancel this link inside Home (D902, D898 option B; `home-link-cancel.ts`, `apps/api/src/home/link-cancel.ts`; PR 131,
 live on sandbox-dev since 2026-12-01).** On a waiting email or Google account that the viewer may cancel (an active sign-in of the wallet, not
 the waiting one), when Home is signed in with Google and the wallet is on Journear's shared Google client (`coverage`
@@ -2392,6 +2408,60 @@ RS256, replay, each refusal leaving no state, who pays, Home, the 7-day cap, the
 use and its refusal, gas, storage and size against budgets). A by-hand mutation pass over the new code is recorded
 in D1001. The API's side: `apps/api/src/passkey/verifier-panics.ts` is generated from the contract's
 `Refusal::message` and a test fails when it is stale (D1003).
+
+### Removing a passkey in the contract (layout v7, D1013; built, not deployed)
+
+The contract part of the removal piece (`passkey-spec.md` "Removing a passkey: the design of its own piece", D1005),
+built 2026-12-10 on branch `feat/passkey-removal-contract`, with the smallest change that lets a passkey wallet have
+a backup (option A, the Tech Lead, 2026-12-10). Nothing uses it: no env has the contract, there is no API route or
+page for it, and `PASSKEYS` is off everywhere. The reference is `contract-interface.md` "Removing a passkey (v7)".
+**No path and no key derivation changes.**
+
+**How a passkey wallet gets a backup.** `link_identity`, `cancel_link` and `unlink_identity` take, as the proof of
+the sign-in that acts on its own account, a token or an ordinary passkey proof (`passkeys.rs`
+`verify_account_proof`, which `retire.rs` uses too). The nonce is the same `link_account` or `link_change` nonce a
+token carries; a passkey carries its 32 bytes. The new identity of a link is still a token (email or Google), so a
+passkey wallet's backup is added after sign-up. A passkey as the new identity and the sign-up backup are the links
+piece.
+
+**The flow of a removal** (`src/retire.rs`):
+
+1. `retire_root(scope_id, jwt, epoch, salt)`: the root passkey or an active member proves the `link_change` nonce
+   with the action `retire-root`, the root's key and its own key. The contract checks the root is a passkey, the
+   actor is the root or an active member, the epoch, that no removal waits or is in force and that the account has
+   an active member, then stores `{requested_by, requested_at_ms, effective_at_ms, in_force_at_ms: 0}` under the
+   root's key (`retired`), bumps the epoch and emits `root_retiring`.
+2. While it waits, either side cancels with `cancel_retire_root` (action `cancel-retire-root`), and the passkey
+   signs in as before. Leaving the account without an active member (`unlink_identity`, `cancel_link`) voids it.
+3. At `max(effective_at_ms, changes_unlock_floor_ms)`, with an active member in the account, it is in force. This
+   is a function of the block time that every reader computes the same way (`removal_at`); no call is needed and no
+   epoch moves. The first successful call that touches the account afterwards stores the moment
+   (`note_removal`, event `root_retired`) and marks every member active at that moment active for good
+   (`settle_backups`; a member's leaving under a removal in force does the same), so a later unpause cannot send
+   the wallet's only sign-ins back to waiting.
+4. From then on `open_session` refuses the passkey (through the app's client and through Passport Home), the link
+   methods refuse it as an actor, `use_session` and `record_wallet_fingerprints` refuse a session on the wallet's
+   path opened before that moment (`session_cut_off`), and the oldest active member holds the root's power to
+   unlink (`acting_root`). The backups open the same path as before: the path is built from the account's stored
+   root, which never changes.
+
+**The second cutoff.** `unlink_identity` writes the block time under the root's key (`wallet_sessions_from`), and
+`session_cut_off` refuses a session on that path opened before it. Until v7 an unlinked member's open sessions kept
+deriving until they ended. The contract can't tell whose sign-in opened a session, so the cutoff ends every session
+on the wallet's path opened before the unlink; the others sign in again.
+
+**State and migration.** Two maps and one setting with its waiting value, appended to the root struct (19 bytes);
+`migrate` reads v6, or v5, v4, v3 through the v6 step. Nothing stored before is read, moved or rewritten.
+
+**What is not built:** the API's routes and its handling of the two new refusals a signed-in user can meet (`This
+sign-in was removed from its wallet`, `This session was opened before a sign-in was removed, sign in again`), the
+relayer's method list for the two new calls, the notices, the pages and their wording (D1005 sections 4 to 9).
+`apps/api/src/passkey/signer-panics.ts` (generated) lists the new texts, so none of them is ever counted as a
+passkey verifier mismatch.
+
+**Tests:** `src/tests/email/passkeys/retire.rs` and `retire/more.rs` (25 unit tests), three sandbox tests in
+`contracts/integration-tests/tests/passkeys.rs`, the shared vectors
+`packages/core/test/vectors/passkey-removal-v1.json` (D1013 lists what each covers).
 
 ### EVM transaction preview: core engine (D976 phases 1 and 3; built, called only by the approval window behind its switch)
 

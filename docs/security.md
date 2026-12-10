@@ -436,7 +436,8 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
   sign in again and see the change. It never protects a wallet: a share at `key_index` ≥ 64, or one left by a direct
   contract call that skips the API, keeps working until its absolute limit (≤ 23 h 50 min by default since D967; ≤ 12 h before), and a device that
   already holds the derived key keeps it (D41: export is the user's). What protects a wallet is the contract (a pending
-  link's delay, a cancel, an unlink stops future sessions) and, after a compromise, a `key_index` move.
+  link's delay, a cancel, an unlink stops future sessions and, from contract layout v7, the sessions on the wallet's
+  path opened before it, D1013) and, after a compromise, a `key_index` move.
 - **Requests bound to fail aren't relayed twice** (D250): a pending member's session is refused before relaying (once
   links exist), and a request the chain refused for `link_pending` or `identity_linked` is answered from the isolate
   for 60 s, so a replayed doomed request can't drain the session pool.
@@ -2066,6 +2067,79 @@ a token's payload or the reverse; (4) `verify_token`'s refusal of a proof, for e
 and the timelock folding (`passkey_origins_at`, `fold_matured_passkey_origins`); (6) `migrate`'s name check and the
 v5 struct copy; (7) the charge: a refund on a call that later panics, or a caller made to pay for nothing.
 
+### Removing a passkey in the contract (layout v7, D1013; built, not deployed)
+
+What the contract holds since the removal's contract part (`contracts/hana-signer/src/retire.rs`, and the changes
+to `links.rs`, `sessions.rs`, `fingerprints.rs`, `passkeys.rs`, `migrate.rs`). The reference is
+`contract-interface.md` "Removing a passkey (v7)"; the design and its review are `passkey-spec.md` "Removing a
+passkey: the design of its own piece" (D1005). **It gets its own security review before merge.** Unit tests are in
+`src/tests/email/passkeys/retire.rs` and `retire/more.rs`, sandbox tests in
+`contracts/integration-tests/tests/passkeys.rs`.
+
+| Invariant | Enforced by; tests |
+|---|---|
+| No path and no key derivation changes: a wallet's path is its root's before and after a removal, and a backup of a removed passkey derives the key the passkey did | the path is built from the account's stored root, which nothing here writes; the sandbox tests compare the MPC's request path and answer before and after; the upgrade tests derive with sessions opened before each step |
+| Only the root passkey or an active member of its account can ask for or cancel a removal, each proof works once, and a proof for one action or one actor can't serve another | `removal_actor`: the `link_change` nonce binds the signer account, the scope, the action, the root, **the actor's own key**, the epoch and a salt; every request, cancel and voiding bumps the epoch; unit tests of each cross-use (the cancel bytes for a request, the root's bytes under a member's token, a stale epoch, a waiting member, a stranger) |
+| A passkey proof acts on an account only as an ordinary proof made for that scope's client: a registering proof, a proof for Passport Home and a session's proof are refused | `verify_account_proof` (`A registering proof is not accepted here`); the scope comes from `session_scope`, never the exit list; the nonce is a `link_*` preimage whose domain string no session nonce has; `guards.rs` counts the callers of `verify_account_proof` and `verify_passkey` per file |
+| A passkey can never be the NEW identity of a link or a `link_jwt` | `verify_token` still refuses a proof (`A passkey proof is not accepted here`); unit and sandbox tests |
+| A removal needs an active backup when it is asked and when it takes force; no stored removal is or comes due without one; a wallet is never left with no sign-in; a recorded removal always has a backup that no unlock floor sends back to waiting | `retire_root` (`A wallet must keep one sign-in`); `removal_at` (not in force without an active member); `after_member_left` (a waiting removal is voided, the last member under a removal in force or due can't leave); `settle_backups` at the two moments; the invariants under random sequences, after every call: some sign-in can open the wallet's path, no stored removal is or comes due without an active backup, a recorded removal has a backup active for good; the unit test of the route that was found |
+| "In force" is the same answer for every reader at a given time, and no refusal depends on whether a call recorded it | one pure function, `removal_at`; `note_removal` only stores what it returns; unit tests compare every view and refusal before and after the recording, and after a refused call |
+| A recorded removal is final; one not yet recorded can only go back to waiting through a pause and unpause (the unlock floor), never forward | `removal_at` reads `in_force_at_ms` first; the pause tests |
+| Once in force the passkey opens no session anywhere and acts on no link | `open_session` after `settle` (`assert_not_removed`, for the app's client and the exit client alike); the three link methods and the two removal methods; unit tests per method; sandbox through the app and through Home |
+| Sessions opened before a removal took force, or before an unlink on the wallet or in its millisecond, can't derive or write fingerprints | `session_cut_off` in `use_session` and `record_wallet_fingerprints`; a path of an unexpected shape is refused (`Corrupt session path`), never skipped; unit and sandbox tests, a session of each kind |
+| The removal wait is never shorter than the link wait | both setters (`set_retire_delay_ms`, `set_change_delay_ms`) compare against the other's value in force and its waiting value; a decrease of the removal wait waits the governance delay; unit tests |
+| The upgrade reads and rewrites nothing stored before it | `migrate` appends 19 bytes to the root struct; unit tests of the bytes (v6 → v7, v5 → v7 equal to v5 → v6 → v7); sandbox upgrades of a deployment in use, every other storage entry compared byte for byte |
+
+**Residuals and limits (each known and written down):**
+
+- **A removal does not take the wallet's key back.** Whoever opened the wallet was sent its key. The removal stops
+  new sessions by the passkey and the sessions opened before it; a thief who already derived the key keeps it. The
+  user-facing line for this is decided in the design (S2) and is not built.
+- **A removal does not evict a thief who holds the passkey.** While the removal waits the passkey is still the
+  root: whoever holds it (a stolen unlocked device, a copied synced passkey) can cancel the removal at once
+  (`cancel_retire_root`) or unlink the backup at once (`unlink_identity`, which also voids the removal), as often
+  as it is asked again, and can open the wallet and move the money the whole time. This is D1005's design, on
+  purpose: the same power is what lets the real holder stop a removal asked by a stolen backup. A removal helps
+  only against a passkey that is lost, or copied by someone who is not watching; against one who is, the answer is
+  moving the money to a new wallet.
+- **A self-unlink by any member ends every session on the wallet once.** `unlink_identity` by a member for itself
+  is allowed (as before v7) and writes the same cutoff as an unlink by the root: every session on the wallet's
+  path opened before it, or in its block, is refused, the root's and the other members' too. Nothing is lost and
+  each signs in again; a member can do it once (it is then out of the account). A holder of any one sign-in can
+  therefore sign the wallet's other devices out one time.
+- **Someone who holds a backup can remove the passkey after the wait** (7 days in production). The wait, the
+  cancel by either side and the notices are the defence; the notices are not built, and a request sent straight to
+  the contract with a Google backup notifies nobody (`mainnet-readiness.md` 4.30, blocks mainnet).
+- **The two cutoffs differ at their boundary** (decided by the Tech Lead, 2026-12-10, D1013). The unlink cutoff
+  refuses a session opened before the unlink **or in its millisecond** (its block): the unlinked member could
+  otherwise open one in the block of its own unlink and keep it. So another sign-in to that wallet in the same
+  block is refused once and works from the next block. The removal cutoff refuses only sessions opened strictly
+  before it took force: the passkey can open none at that moment, so such a session is a backup's.
+- **An unlink ends every session on the wallet's path**, the remaining sign-ins' too. Through the API nothing
+  looks different: it already revokes the wallet's shares after an unlink, so those devices sign in again. A
+  session used without its share meets the contract's refusal, which the API has no error code for yet.
+- **A waiting removal can be voided by a `cancel_link` just after an unpause** (left as built by the Tech Lead's
+  decision of 2026-12-10, D1013), while members that never signed in
+  since their wait are waiting again under the unlock floor. It fails safe: the removal has to be asked again.
+- **Under a removal in force a backup that never signed in is active for good, so it does not wait again after an
+  unpause** (decided by the Tech Lead, 2026-12-10, D1013 "Found after the review"). Found after the review of PR
+  322: with the passkey removed, the backup that signed in gone and the only backup left one that never signed in,
+  a pause and unpause sent that backup back to waiting, and nobody could open the wallet for one link wait. Fixed:
+  when a removal's taking force is recorded, and when a member leaves under a removal in force, every member
+  active at that moment is marked active for good. The accepted cost is that the unlock floor's second wait no
+  longer applies to such a backup. A link still waiting at that moment is not marked and waits as before; the
+  mark gives its holder nothing a sign-in of its own would not.
+- **The sign-up backup is not built**, so a passkey wallet has no backup until its holder adds one; a passkey lost
+  before that still loses the wallet (the condition on real users' passkey wallets in `passkey-spec.md` stands).
+
+**Where a reviewer should attack first:** (1) `removal_at` and every reader of it: a path where two readers of the
+same block disagree; (2) `verify_account_proof` and the five methods that reach it: a proof accepted for an action, scope or
+actor it was not made for, or a registering proof reaching a link; (3) `after_member_left` and `has_active_backup`:
+any sequence that leaves a wallet with no sign-in, or that voids a removal an attacker wants voided at no cost; (4)
+`session_cut_off`: a session that escapes a cutoff, the path parsing, and the strict "before"; (5) `acting_root`:
+who gains the power to unlink, and whether a waiting member can; (6) `open_session`'s order (settle, record, the
+refusal) for a removed root through the exit client; (7) `migrate`'s v6 struct copy and the chain from v5.
+
 ### Passkey proofs at the API (D972; `POST /v1/login`, `apps/api/src/passkey/`, migration 0039; on sandbox-dev since 2026-12-08, switched off)
 
 The API checks a passkey proof before it relays it, so the relayer does not pay for a proof the contract would
@@ -2231,7 +2305,7 @@ D902's cancel of a waiting link (next section), which needs the same fresh proof
 | Invariant | Enforced by |
 |---|---|
 | No way to remove a sign-in, and no cancel without a fresh `link_change` proof of the acting sign-in (a new code, or a new Google sign-in): the sign-in window's banners, D864, D865, and D902's cancel (below), whose one request carries such a proof. A stolen Home session (its key and token) can read this list, which is public chain data, and cancel nothing | `home-sign-ins.ts`, `home-link-cancel.ts`; `home-sign-ins.test.ts` "nothing to press but Show again", `home-link-cancel.test.ts`, `home-sign-ins.spec.ts` (three browsers) |
-| A line points to a change only where the contract would allow that viewer (links.rs `cancel_link`, `unlink_identity`): cancel by the waiting sign-in itself or an active one; remove by the wallet's own sign-in or the member itself; never the wallet's own sign-in, so the last way in can't be pointed at | `mayCancel`, `mayRemove`, `pointerFor`; `home-sign-ins.test.ts` "who may cancel or remove whom" (cases from `contracts/hana-signer/src/tests/email.rs`) |
+| A line points to a change only where the contract would allow that viewer (links.rs `cancel_link`, `unlink_identity`): cancel by the waiting sign-in itself or an active one; remove by the wallet's own sign-in or the member itself; never the wallet's own sign-in, so the last way in can't be pointed at. From contract layout v7 (D1013; no change against a v5 or v6 contract, which never sends `retirement` and has no passkey wallet with a second sign-in): in a wallet whose passkey was removed (`retirement.in_force`) the passkey has no row, the root's power is the oldest added sign-in's (retire.rs `acting_root`), the only sign-in left gets no line saying it can be removed (the contract refuses: "A wallet must keep one sign-in"), and no sentence names "the sign-in this wallet was made with"; a removal in force of a sign-in that isn't a passkey, or with nothing left that opens the wallet, or a malformed `retirement`, is a failed read; a provider that hides a removal is a disputed read. A waiting Google account in a wallet made with a passkey keeps the warning "If you didn't set this up, don't add money to that wallet." in the amber box, alone (`cancel_own_warn`; the sentence before it names an email the wallet wasn't made with); no other dropped line was a warning (a test compares). Follow-ups for the removal's pages: (1) once the passkey is removed the oldest sign-in can remove another, but no window offers it; (2) a waiting removal shows nothing in Home; (3) a removed passkey as the viewer reads as a disputed read, unreachable while Home has no passkey sign-in: give it its own state when Home gains one. A passkey's row says only "Another way to sign in" | `mayCancel`, `mayRemove`, `pointerFor`, `signInModel`; `home-sign-ins.test.ts` "who may cancel or remove whom" (cases from `contracts/hana-signer/src/tests/email.rs`), "the contract's own rules" (verbatim lines of `links.rs` and `retire.rs`: the test fails when one changes) and "a wallet made with a passkey" (every viewer and row against the contract's rules, four deliberate faults caught) |
 | No one else's address: the only address shown is the one this Home sign-in typed (memory only, masked once the sign-in ends); others are named by kind. Nothing is looked up: the chain holds hashed keys and pseudonymous `sub`s, and no key or `sub` reaches the page's text | `rowName`; `home-sign-ins.test.ts` "named by its kind only", `home-sign-ins.spec.ts` (no `@` in the section) |
 | Read only on a press, for the signed-in identity only: two views on each of the two providers alone (`independent()`, D263), 20 s at most; a list only when both answer and agree, else a failed read (never a partial list, never one provider's word, nothing kept); a confirmed list kept in memory for the sign-in; nothing in storage or the address; nothing read once the sign-in has ended | `startHomeSignIns` (`readViews`); `home-sign-ins.test.ts` "reading" and "both providers", `home-page.test.ts` "Ways to sign in", `home-sign-ins.spec.ts` "a failed read" (one provider down) |
 | An answer about another identity, or views that disagree (root, member state, keys), or a date past the year 9999 (which the page couldn't write), is a failed read, never a list; texts are text nodes | `signInModel` (`SIGN_IN_MAX_MS`); `home-sign-ins.test.ts` "an answer about another identity", "a date the page can’t write" and "text only" |

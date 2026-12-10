@@ -92,6 +92,10 @@ impl HanaSigner {
             passkeys: LookupMap::new(StorageKey::Passkeys),
             rsa_passkey_counts: LookupMap::new(StorageKey::RsaPasskeyCounts),
             rsa_passkey_list: LookupMap::new(StorageKey::RsaPasskeyList),
+            retired: LookupMap::new(StorageKey::Retired),
+            wallet_sessions_from: LookupMap::new(StorageKey::WalletSessionsFrom),
+            retire_delay_ms: crate::retire::DEFAULT_RETIRE_DELAY_MS,
+            pending_retire_delay: None,
         };
         for public_key in updater_keys {
             this.install_updater_key(public_key).detach();

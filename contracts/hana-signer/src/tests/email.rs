@@ -271,7 +271,7 @@ fn p_tok(p: &str, sub: &str, nonce: &str) -> String {
 }
 
 fn ev14(event: &str, data: Value) -> Value {
-    json!({"standard":"hana-id","version":"1.5.0","event":event,"data":[data]})
+    json!({"standard":"hana-id","version":"1.6.0","event":event,"data":[data]})
 }
 
 fn events_named(name: &str) -> Vec<Value> {
@@ -864,7 +864,8 @@ fn case_a_google_joins_the_email_wallet_at_once() {
             opened: false,
             root: Some(IdentityRef { provider: EMAIL.into(), sub: e.clone() }),
             effective_at_ms: Some(NOW_MS),
-            account_epoch: 1
+            account_epoch: 1,
+            retirement: None,
         }
     );
     let account = c.get_account("s1".into(), EMAIL.into(), e.clone()).unwrap();
@@ -875,7 +876,8 @@ fn case_a_google_joins_the_email_wallet_at_once() {
             root: IdentityRef { provider: EMAIL.into(), sub: e.clone() },
             members: vec![MemberView { key: h(&gik(G)), provider: "google".into(), effective_at_ms: NOW_MS, active: true, auto: true }],
             epoch: 1,
-            unlinked: vec![]
+            unlinked: vec![],
+            retirement: None,
         }
     );
     // Every later Google login opens E's wallet with no link token; G never gets one of its own.
@@ -1470,7 +1472,7 @@ fn identity_and_account_views() {
     let mut c = email_setup();
     let e = esub("work@corp.example");
     let own = c.get_identity("s1".into(), "google".into(), G.into());
-    assert_eq!(own, IdentityView { key: h(&gik(G)), status: "own".into(), opened: false, root: None, effective_at_ms: None, account_epoch: 0 });
+    assert_eq!(own, IdentityView { key: h(&gik(G)), status: "own".into(), opened: false, root: None, effective_at_ms: None, account_epoch: 0, retirement: None });
     assert_eq!(c.get_account("s1".into(), "google".into(), G.into()), None);
     google_wallet(&mut c, G, 7);
     link_email_to_google(&mut c, G, &e, 0, RELAYER);
@@ -1483,7 +1485,8 @@ fn identity_and_account_views() {
             opened: false,
             root: Some(IdentityRef { provider: "google".into(), sub: G.into() }),
             effective_at_ms: Some(NOW_MS + DELAY_MS),
-            account_epoch: 1
+            account_epoch: 1,
+            retirement: None,
         }
     );
     assert_eq!(c.get_identity("s1".into(), "google".into(), G.into()).account_epoch, 1);
@@ -1534,13 +1537,26 @@ fn the_v3_layout_copy_round_trips_the_v3_state_fixture() {
     let v3_part = crate::migrate::HanaSignerV3::deserialize(&mut v6.as_slice()).unwrap();
     let prefix = near_sdk::borsh::to_vec(&v3_part).unwrap();
     assert_eq!(prefix, v6[..prefix.len()].to_vec());
-    assert_eq!(v6.len() - prefix.len(), 4 + 4 + 16 + 5 + 4 + 4 + 15);
-    assert_eq!(v6[v6.len() - 28..], [1, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 14, 1, 0, 0, 0, 15, 1, 0, 0, 0, 16]);
+    // Then the v7 fields: two map prefixes (17, 18), the removal wait (7 days, a u64) and no scheduled change of it.
+    assert_eq!(v6.len() - prefix.len(), 4 + 4 + 16 + 5 + 4 + 4 + 15 + 5 + 5 + 8 + 1);
+    assert_eq!(v6[v6.len() - 47..], [1, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 14, 1, 0, 0, 0, 15, 1, 0, 0, 0, 16, 1, 0, 0, 0, 17, 1, 0, 0, 0, 18, 0, 132, 12, 36, 0, 0, 0, 0, 0]);
 }
 
 /// The views of `get_*` the v3 fixture recorded, for a migrated contract at NOW_MS (a member's `identity_key` and paths
 /// included).
 fn views_of(c: &HanaSigner, e: &str) -> Value {
+    let mut views = views_now(c, e);
+    // The fixtures were recorded before layout v7: `retirement` (always null here: no removal was asked) is taken
+    // out of the account and identity views after checking it.
+    for name in ["account", "identity_email", "identity_g", "identity_g2"] {
+        if let Some(view) = views[name].as_object_mut() {
+            assert_eq!(view.remove("retirement"), Some(Value::Null), "{name}");
+        }
+    }
+    views
+}
+
+fn views_now(c: &HanaSigner, e: &str) -> Value {
     json!({
         "governance": c.get_governance(),
         "key_changes": c.get_key_changes(),
@@ -1577,24 +1593,27 @@ fn strip_identity_keys(v: &mut Value) {
 }
 
 #[test]
-fn migrate_v3_to_v6_keeps_every_field_and_every_path() {
+fn migrate_v3_to_v7_keeps_every_field_and_every_path() {
     let f = v3_fixture();
     let e = f["email_sub"].as_str().unwrap().to_string();
     ctx_with_storage(ME, NOW_MS, v3_storage());
     let mut c = HanaSigner::migrate();
-    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":3,"to_version":6}))]);
-    assert_eq!(c.state_version, 6);
+    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":3,"to_version":7}))]);
+    assert_eq!(c.state_version, 7);
     // get_config: the same fields, plus the empty v4 ones.
     let mut config = serde_json::to_value(c.get_config()).unwrap();
     let new_fields = config.as_object_mut().unwrap();
     assert_eq!(new_fields.remove("exit_clients"), Some(json!([])));
     assert_eq!(new_fields.remove("pending_exit_clients"), Some(json!([])));
     assert_eq!(new_fields.remove("exit_window"), Some(json!({"window_start_ms": NOW_MS, "current": 0, "previous": 0})));
+    // And the v7 ones: the removal wait at its default, no change of it scheduled.
+    assert_eq!(new_fields.remove("retire_delay_ms"), Some(json!(7 * 24 * HOUR_MS)));
+    assert_eq!(new_fields.remove("pending_retire_delay"), Some(Value::Null));
     assert_eq!(config, f["views"]["config"]);
     // Every other view the fixture recorded, byte for byte (only `state_version` differs). The fixture omits identity
     // keys (see its "about"): they are computed from public inputs, checked here against what the views answer.
     let mut views = views_of(&c, &e);
-    assert_eq!(views["governance"]["state_version"], json!(6));
+    assert_eq!(views["governance"]["state_version"], json!(7));
     views["governance"]["state_version"] = json!(3);
     assert_eq!(views["identity_email"]["key"], json!(h(&eik(&e))));
     assert_eq!(views["identity_g"]["key"], json!(h(&gik(G))));
@@ -1608,7 +1627,7 @@ fn migrate_v3_to_v6_keeps_every_field_and_every_path() {
     // The state round-trips as v6, with no fingerprint.
     env::state_write(&c);
     let stored: HanaSigner = env::state_read().unwrap();
-    assert_eq!((stored.state_version, stored.exit_clients.clone(), stored.exit_window.clone()), (6, vec![], ExitWindow::default()));
+    assert_eq!((stored.state_version, stored.exit_clients.clone(), stored.exit_window.clone()), (7, vec![], ExitWindow::default()));
     assert_eq!(stored.get_wallet_fingerprints(format!("s1#email#{e}#0"), 1).entries, vec![]);
     drop(stored);
 
@@ -1676,7 +1695,7 @@ fn migrate_refuses_every_state_it_does_not_migrate_from() {
 }
 
 #[test]
-fn migrate_on_a_v6_state_keeps_accounts_policies_and_the_exit_list() {
+fn migrate_on_a_v7_state_keeps_accounts_policies_and_the_exit_list() {
     let mut c = exit_setup();
     let e = esub("alice@gmail.com");
     email_wallet(&mut c, &e, 7);
@@ -1686,7 +1705,7 @@ fn migrate_on_a_v6_state_keeps_accounts_policies_and_the_exit_list() {
     drop(c);
     ctx(ME, NOW_MS);
     let c = HanaSigner::migrate();
-    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":6,"to_version":6}))]);
+    assert_eq!(events(), vec![ev14("state_migrated", json!({"from_version":7,"to_version":7}))]);
     assert_eq!((c.get_self_issued(EMAIL.into()), c.get_account("s1".into(), EMAIL.into(), e), c.get_config()), (policy, account, config));
     assert_eq!(c.get_config().pending_exit_clients.len(), 2);
 }
@@ -1785,9 +1804,11 @@ fn review_medium_1_a_case_a_token_cannot_execute_as_case_b() {
     // G: no wallet, the root of an empty account at epoch 2 (a p1 identity linked, then unlinked).
     let (g, p) = (gik(G), ik("s1", "p1", "u1"));
     let (a, n) = (nonce_of(&link_account_preimage(ME, "s1", &g, &p, 0, &SALT)), nonce_of(&link_new_preimage(ME, "s1", &g, "p1", 0, &SALT)));
-    ctx(RELAYER, NOW_MS);
+    // (Linked a change delay ago and unlinked a millisecond ago: since layout v7 an unlink refuses the wallet's
+    // sessions opened before it or in its own millisecond, and the logins below are at NOW_MS.)
+    ctx(RELAYER, NOW_MS - 1 - DELAY_MS);
     c.link_identity("s1".into(), google_tok(A, G, &a), p_tok("p1", "u1", &n), 0, SALT.to_vec());
-    ctx(RELAYER, NOW_MS + DELAY_MS);
+    ctx(RELAYER, NOW_MS - 1);
     c.unlink_identity("s1".into(), change_tok_google(G, "unlink", &g, &p, 1), h(&p), 1, SALT.to_vec());
     assert_eq!(c.get_identity("s1".into(), "google".into(), G.into()).account_epoch, 2);
     // A case-A token at epoch 2 while E has no wallet: the chain sees case B at epoch 2; refused.

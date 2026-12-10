@@ -497,7 +497,8 @@ describe('the order forced without holding /v1/login', () => {
   });
 
   for (const how of ['fails', 'is slower than the limit'] as const) {
-    it(`the window closed before the chain step and the banners read ${how}: early_discard, yet the card shows (the window has left)`, async () => {
+    // An ordering test (it holds the API's answer until slot 2 was tried): no retry, which would hide a real failure (D985).
+    it(`the window closed before the chain step and the banners read ${how}: early_discard, yet the card shows (the window has left)`, { retry: 0 }, async () => {
       const b = browser();
       const t = await tab(b, EMAIL_ENV, { leaveBannersWaitMs: 60_000 });
       let run!: LoginRun;

@@ -701,6 +701,10 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     const other = await setup([known]);
     const target = { id: other.app.id, org_id: null, scope_id: other.app.scope };
     const hourOf = (t: number): number => Math.floor(t / 3_600_000);
+    // Each row a time of its own, later than the one before: the list is read in time order, and two rows written in
+    // the same millisecond (1 or 2 ms apart is usual) would come back in their ids' order, which is random.
+    let last = 0;
+    const at = (): number => (last = Math.max(Date.now(), last + 1));
     const startedIn = hourOf(Date.now());
     const rows: [string, Parameters<typeof recordPasskeyAddressRefusal>[3]][] = [
       ['a', 'address_not_in_force'],
@@ -710,15 +714,15 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
       ['e', 'address_list_disagrees'],
       ['f', 'address_not_in_force'],
     ];
-    for (const [tx, reason] of rows) await recordPasskeyAddressRefusal(env, target, `tx_other_${tx}`, reason, Date.now(), `req_${tx}`);
-    expect(hourOf(Date.now())).toBe(startedIn);
+    for (const [tx, reason] of rows) await recordPasskeyAddressRefusal(env, target, `tx_other_${tx}`, reason, at(), `req_${tx}`);
+    expect(hourOf(last)).toBe(startedIn);
     expect(await notified(other.app.id)).toEqual([false, true, false, false, true, true]);
     const clock = (Date.now as unknown as { getMockImplementation(): () => number }).getMockImplementation();
     vi.spyOn(Date, 'now').mockImplementation(() => clock() + 3_600_000);
     expect(hourOf(Date.now())).toBe(startedIn + 1);
-    await recordPasskeyAddressRefusal(env, target, 'tx_other_g', 'address_not_in_force', Date.now(), 'req_g');
-    await recordPasskeyAddressRefusal(env, target, 'tx_other_h', 'address_not_in_force', Date.now(), 'req_h');
-    await recordPasskeyAddressRefusal(env, target, 'tx_other_i', 'address_list_disagrees', Date.now(), 'req_i');
+    await recordPasskeyAddressRefusal(env, target, 'tx_other_g', 'address_not_in_force', at(), 'req_g');
+    await recordPasskeyAddressRefusal(env, target, 'tx_other_h', 'address_not_in_force', at(), 'req_h');
+    await recordPasskeyAddressRefusal(env, target, 'tx_other_i', 'address_list_disagrees', at(), 'req_i');
     vi.spyOn(Date, 'now').mockImplementation(clock);
     expect(await notified(other.app.id)).toEqual([false, true, false, false, true, true, false, true, false]);
     // The same address, more than three times over: not blocked.

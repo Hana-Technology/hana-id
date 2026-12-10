@@ -10541,8 +10541,8 @@ proof is accepted anywhere, and no removal can be asked.
 
 **What v7 adds to the v6 section's steps:**
 
-- **Step 3, the balance.** The v7 code built here is 721,732 bytes, 30,801 more than the v6 code and about 94,000
-  more than the v5 code on sandbox-dev: about **0.94 NEAR** more locked than today. `contract:prepare` shows the free
+- **Step 3, the balance.** The v7 code built here is 721,548 bytes, 30,617 more than the v6 code and 94,949
+  more than the v5 code on sandbox-dev (626,599): about **0.95 NEAR** more locked than today. `contract:prepare` shows the free
   balance against what the new code needs.
 - **Step 5.** `contract:prepare` should show layout version 5 now and **7** after, and no relay key to replace: v7
   adds no method to the relayer's pools. (`retire_root` and `cancel_retire_root` join a pool with the removal's API

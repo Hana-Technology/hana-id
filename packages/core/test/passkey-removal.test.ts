@@ -76,7 +76,7 @@ describe('passkey removal vectors', () => {
     expect([account!.by, fresh!.by, cancel!.by, unlink!.by]).toEqual(['passkey', 'token', 'passkey', 'passkey']);
   });
 
-  it('the views of a v7 contract still parse: the new `retirement` field is not read here yet', () => {
+  it('the views of a v7 contract parse: the identity view ignores `retirement`, the account view keeps it', () => {
     const retirement = { requested_by: i.backup.ik_hex, requested_at_ms: 1, effective_at_ms: 2, in_force: false, in_force_at_ms: null, recorded: false };
     for (const r of [null, retirement]) {
       expect(parseIdentityView({ key: i.root.ik_hex, status: 'own', opened: true, root: null, effective_at_ms: null, account_epoch: 3, retirement: r })).toEqual({
@@ -88,7 +88,15 @@ describe('passkey removal vectors', () => {
         accountEpoch: 3,
       });
       const account = parseAccountView({ root: { provider: 'passkey', sub: i.root.sub }, members: [], epoch: 3, unlinked: [], retirement: r });
-      expect(account).toEqual({ root: { provider: 'passkey', sub: i.root.sub }, members: [], epoch: 3, unlinked: [] });
+      // The account view keeps the removal (Passport Home's table reads it); none, or a contract before v7, has no field.
+      expect(account).toEqual({
+        root: { provider: 'passkey', sub: i.root.sub },
+        members: [],
+        epoch: 3,
+        unlinked: [],
+        ...(r ? { retirement: { requestedBy: i.backup.ik_hex, requestedAtMs: 1, effectiveAtMs: 2, inForce: false, inForceAtMs: null, recorded: false } } : {}),
+      });
+      expect(account && 'retirement' in account).toBe(r !== null);
     }
   });
 });

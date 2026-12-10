@@ -3,7 +3,7 @@
 // the sign-in, every state (one sign-in, several, waiting and started links, how each was added, a failed or slow
 // read, an answer about someone else), the contract's own rules for who may cancel or remove whom (derived from
 // contracts/hana-signer/src/tests/email.rs "Cancel and unlink"), the last sign-in's guard, and the words.
-import { RECENT_LINK_MS, identityKeyHex } from '@hana-id/core';
+import { RECENT_LINK_MS, ViewShapeError, identityKeyHex, parseAccountView, parseIdentityView } from '@hana-id/core';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +17,7 @@ import {
   SIGN_INS_READ_LIMIT_MS,
   SIGN_IN_MAX_MS,
   SIGN_IN_TEXT,
+  type SignInModel,
   type SignInRow,
   type SignInViewer,
   mayCancel,
@@ -55,7 +56,8 @@ interface Member {
 }
 interface Chain {
   opened: Set<string>;
-  accounts: { root: { provider: string; sub: string }; members: Member[]; epoch: number }[];
+  /** `retirement`: as get_account sends it from layout v7 (absent: a contract before v7; null: no removal). */
+  accounts: { root: { provider: string; sub: string }; members: Member[]; epoch: number; retirement?: unknown }[];
 }
 
 /** `get_identity` and `get_account` as links.rs answers them (views count a member past its time as active). */
@@ -66,7 +68,7 @@ function views(chain: Chain, scopeId: string, who: { provider: string; sub: stri
   const identity = m
     ? { key: k, status: m.active ? 'member' : 'pending', opened: chain.opened.has(k), root: a!.root, effective_at_ms: m.effectiveAtMs, account_epoch: a!.epoch }
     : { key: k, status: 'own', opened: chain.opened.has(k), root: null, effective_at_ms: null, account_epoch: a?.epoch ?? 0 };
-  const account = a ? { root: a.root, members: a.members.map((x) => ({ key: key(x.who), provider: x.who.provider, effective_at_ms: x.effectiveAtMs, active: x.active, auto: x.auto })), epoch: a.epoch, unlinked: [] } : null;
+  const account = a ? { root: a.root, members: a.members.map((x) => ({ key: key(x.who), provider: x.who.provider, effective_at_ms: x.effectiveAtMs, active: x.active, auto: x.auto })), epoch: a.epoch, unlinked: [], ...('retirement' in a ? { retirement: a.retirement } : {}) } : null;
   return { identity, account };
 }
 
@@ -387,7 +389,7 @@ describe('what it shows', () => {
   });
 
   it('a link made by hand says so', () => {
-    expect(rowFacts({ key: 'k', kind: 'email', role: 'member', you: false, sinceMs: T0, auto: false })).toContain(SIGN_IN_TEXT.byHand);
+    expect(rowFacts({ key: 'k', kind: 'email', role: 'member', you: false, sinceMs: T0, auto: false, keep: false })).toContain(SIGN_IN_TEXT.byHand);
   });
 
   it('D875: after the banner’s 7 days the wallet’s own sign-in is told where Remove still is (plain, no amber), and what to do if it isn’t offered', async () => {
@@ -449,8 +451,8 @@ describe('what it shows', () => {
 
 // ---- the contract's rules ----
 
-const viewer = (role: SignInViewer['role'], k = 'v', kind: SignInViewer['kind'] = 'google'): SignInViewer => ({ key: k, role, kind });
-const row = (role: SignInRow['role'], k: string, o: Partial<SignInRow> = {}): SignInRow => ({ key: k, kind: 'email', role, you: false, sinceMs: T0, auto: true, ...o });
+const viewer = (role: SignInViewer['role'], k = 'v', kind: SignInViewer['kind'] = 'google', o: Partial<SignInViewer> = {}): SignInViewer => ({ key: k, role, kind, rootPower: role === 'first', rootKind: 'google', rootRemoved: false, ...o });
+const row = (role: SignInRow['role'], k: string, o: Partial<SignInRow> = {}): SignInRow => ({ key: k, kind: 'email', role, you: false, sinceMs: T0, auto: true, keep: false, ...o });
 
 describe('who may cancel or remove whom (links.rs; tests/email.rs “Cancel and unlink”)', () => {
   it('cancel_link: the root and the waiting identity itself; an active member too; never an outsider or another waiting one; never once started', () => {
@@ -624,14 +626,37 @@ describe('the contract’s own rules, copied from links.rs (not from the page’
     // assert_active_in: the root (Own and j == root), an active member of the same root; a pending one refused
     'Standing::Own => assert!(j == root, "Sign-in method is not in this account"),',
     'env::panic_str("Sign-in method link is pending");',
-    // unlink_identity
-    'if j != root && j != member {',
+    // unlink_identity (layout v7: the root's power is `acting_root`'s, the root itself unless its removal is in force)
+    'let holder = self.acting_root(&root, now);\n        if j != holder && j != member {',
     'env::panic_str("Only the root or the member itself can unlink");',
     'assert!(member != root, "Cannot unlink the root");',
     'assert!(matches!(self.standing(&member, now), Standing::Member { .. }), "No such member");',
   ];
   it('the lines the table is copied from are still in links.rs', () => {
     for (const l of LINES) expect(LINKS_RS, l).toContain(l);
+  });
+
+  // retire.rs (layout v7, D1013), verbatim: who holds the root's power, and the last sign-in that must stay.
+  const RETIRE_RS = readFileSync(resolve(process.cwd(), '../../contracts/hana-signer/src/retire.rs'), 'utf8');
+  const RETIRE_LINES = [
+    // acting_root
+    'if !self.removal_in_force(root, now) {\n            return *root;\n        }',
+    '.and_then(|a| a.members.iter().filter(|m| self.member_active(m, now)).min_by_key(|m| (m.effective_at_ms, m.key)).map(|m| m.key))',
+    // assert_not_removed (cancel_link and unlink_identity call it for `j`)
+    'if self.removal_in_force(key, now) {\n            refuse_removed();\n        }',
+    // after_member_left (both call it once the member is gone)
+    'if self.has_active_backup(root, now) {',
+    'if stored.in_force_at_ms != 0 || now >= stored.effective_at_ms.max(self.changes_unlock_floor_ms) {\n            refuse_last_sign_in();\n        }',
+    // Only a passkey is ever removed.
+    '"Only a passkey can be removed from its wallet"',
+  ];
+  it('the lines the v7 rules are copied from are still in retire.rs, and links.rs still calls them', () => {
+    for (const l of RETIRE_LINES) expect(RETIRE_RS, l).toContain(l);
+    for (const method of ['cancel_link', 'unlink_identity']) {
+      const body = LINKS_RS.slice(LINKS_RS.indexOf(`pub fn ${method}(`)).split('\n    }\n')[0]!;
+      expect(body, method).toContain('self.assert_not_removed(&j, now);');
+      expect(body, method).toContain('self.after_member_left(&scope_id, &root, &j, now);');
+    }
   });
 
   type Standing = 'root' | 'active' | 'pending';
@@ -658,13 +683,193 @@ describe('the contract’s own rules, copied from links.rs (not from the page’
           if (!same && vs === 'root' && ts === 'root') continue; // one root per account
           const j = { key: 'j', standing: vs };
           const m = { key: same ? 'j' : 'm', standing: ts };
-          const v: SignInViewer = { key: 'j', role: role(vs), kind: 'email' };
+          const v: SignInViewer = { key: 'j', role: role(vs), kind: 'email', rootPower: vs === 'root', rootKind: 'email', rootRemoved: false };
           const r = row(role(ts), m.key, { you: same });
           expect(mayCancel(v, r), `cancel ${vs}→${ts} same=${same}`).toBe(contractCancel(j, m));
           expect(mayRemove(v, r), `remove ${vs}→${ts} same=${same}`).toBe(contractUnlink(j, m));
         }
       }
     }
+  });
+});
+
+describe('a wallet made with a passkey (layout v7, D1013): the table follows retire.rs', () => {
+  const K = { provider: 'passkey', sub: 'k1' };
+  const waiting = { requested_by: key(E), requested_at_ms: T0 - DAY, effective_at_ms: T0 + DAY, in_force: false, in_force_at_ms: null, recorded: false };
+  const inForce = (recorded: boolean): unknown => ({ requested_by: key(E), requested_at_ms: T0 - 3 * DAY, effective_at_ms: T0 - DAY, in_force: true, in_force_at_ms: T0 - DAY, recorded });
+  const who = (i: { provider: string; sub: string }): HomeSignInsWho => ({ provider: i.provider as 'google' | 'email', sub: i.sub, address: null });
+  const model = (chain: Chain, me: { provider: string; sub: string }): Extract<SignInModel, { state: 'list' }> => {
+    const v = views(chain, S, me);
+    const m = signInModel(S, me, parseIdentityView(v.identity), parseAccountView(v.account));
+    if (m.state !== 'list') throw new Error('no list');
+    return m;
+  };
+  const passkeyWallet = (members: Member[], retirement?: unknown): Chain => ({ opened: new Set([key(K)]), accounts: [{ root: K, members, epoch: 4, ...(retirement === undefined ? {} : { retirement }) }] });
+
+  /** The contract's own answer for one account, written from the pinned lines (not from the page's model). */
+  const contract = (chain: Chain) => {
+    const a = chain.accounts[0]!;
+    const removed = (a.retirement as { in_force?: boolean } | null | undefined)?.in_force === true;
+    const active = a.members.filter((m) => m.active);
+    // acting_root: the root, or the oldest active member once the removal is in force (the lower key breaks a tie).
+    const holder = !removed ? key(a.root) : [...active].sort((x, y) => x.effectiveAtMs - y.effectiveAtMs || (key(x.who) < key(y.who) ? -1 : 1))[0]!.who;
+    const holderKey = typeof holder === 'string' ? holder : key(holder);
+    const standing = (k: string): 'root' | 'active' | 'pending' => (k === key(a.root) ? 'root' : a.members.find((m) => key(m.who) === k)!.active ? 'active' : 'pending');
+    return {
+      cancel: (j: string, member: string): boolean => {
+        if (removed && j === key(a.root)) return false; // assert_not_removed
+        if (standing(member) !== 'pending') return false;
+        return j === member || standing(j) !== 'pending';
+      },
+      unlink: (j: string, member: string): boolean => {
+        if (removed && j === key(a.root)) return false; // assert_not_removed
+        if (j !== holderKey && j !== member) return false;
+        if (standing(member) !== 'active') return false;
+        // after_member_left: under a removal in force, an active backup must be left.
+        return !(removed && active.length === 1);
+      },
+    };
+  };
+
+  const two: Member[] = [
+    { who: E, effectiveAtMs: T0 - 5 * DAY, active: true, auto: false },
+    { who: G, effectiveAtMs: T0 - 4 * DAY, active: true, auto: false },
+  ];
+  const tie: Member[] = [
+    { who: E, effectiveAtMs: T0 - 5 * DAY, active: true, auto: false },
+    { who: G, effectiveAtMs: T0 - 5 * DAY, active: true, auto: false },
+  ];
+  const oneAndWaiting: Member[] = [
+    { who: E, effectiveAtMs: T0 - 5 * DAY, active: true, auto: false },
+    { who: G, effectiveAtMs: T0 + DAY, active: false, auto: false },
+  ];
+  const one: Member[] = [{ who: E, effectiveAtMs: T0 - 5 * DAY, active: true, auto: false }];
+
+  it('mayCancel and mayRemove agree with the contract for every viewer and row: no removal (and a contract before v7), one waiting, one in force (recorded or not)', () => {
+    let checked = 0;
+    for (const members of [two, [...two].reverse(), tie, [...tie].reverse(), oneAndWaiting, one]) {
+      for (const retirement of [undefined, null, waiting, inForce(false), inForce(true)]) {
+        const chain = passkeyWallet(members, retirement);
+        const rules = contract(chain);
+        for (const me of members.map((m) => m.who)) {
+          const m = model(chain, me);
+          const removed = retirement !== undefined && retirement !== null && retirement !== waiting;
+          expect(m.rootKey).toBe(key(K));
+          expect(m.viewer.rootRemoved).toBe(removed);
+          expect(m.rows.some((r) => r.key === key(K))).toBe(!removed);
+          for (const r of m.rows) {
+            expect(mayCancel(m.viewer, r), `cancel ${me.provider}→${r.kind}`).toBe(rules.cancel(key(me), r.key));
+            expect(mayRemove(m.viewer, r), `remove ${me.provider}→${r.kind}`).toBe(rules.unlink(key(me), r.key));
+            const p = pointerFor(m.viewer, r, T0);
+            // A line never points to a change the contract would refuse.
+            if (p && p.kind.startsWith('cancel')) expect(rules.cancel(key(me), r.key)).toBe(true);
+            if (p && p.kind.startsWith('remove')) expect(rules.unlink(key(me), r.key)).toBe(true);
+            // No sentence names "the sign-in this wallet was made with" once it was removed, or "the email" it wasn't made with.
+            if (removed) expect(p?.kind).not.toBe('not_yours');
+            expect(p?.kind).not.toBe('cancel_own_none');
+            // The banner's "Remove it" is offered to the wallet's own sign-in only, which Home never is here.
+            expect(['remove_at_sign_in', 'remove_at_sign_in_once']).not.toContain(p?.kind);
+            checked += 1;
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(100);
+  });
+
+  it('the oldest added sign-in holds the root’s power once the passkey is removed; a tie goes to the lower key', () => {
+    for (const members of [two, [...two].reverse()]) {
+      expect(model(passkeyWallet(members, inForce(true)), E).viewer.rootPower).toBe(true);
+      expect(model(passkeyWallet(members, inForce(true)), G).viewer.rootPower).toBe(false);
+      // Before it is in force the power is the passkey's.
+      for (const r of [undefined, null, waiting]) for (const me of [E, G]) expect(model(passkeyWallet(members, r), me).viewer.rootPower).toBe(false);
+    }
+    const low = key(E) < key(G) ? E : G;
+    for (const members of [tie, [...tie].reverse()]) for (const me of [E, G]) expect(model(passkeyWallet(members, inForce(false)), me).viewer.rootPower).toBe(me === low);
+    // A waiting one never holds it, however early its date.
+    const early: Member[] = [{ who: G, effectiveAtMs: T0 - 9 * DAY, active: false, auto: false }, ...one];
+    expect(model(passkeyWallet(early, inForce(true)), E).viewer.rootPower).toBe(true);
+  });
+
+  it('the last sign-in of a wallet whose passkey was removed can’t be removed, not even by itself, and gets no line saying it can', () => {
+    for (const members of [one, oneAndWaiting]) {
+      const m = model(passkeyWallet(members, inForce(true)), E);
+      const mine = m.rows[0]!;
+      expect([mine.you, mine.role, mine.keep]).toEqual([true, 'member', true]);
+      expect(mayRemove(m.viewer, mine)).toBe(false);
+      expect(pointerFor(m.viewer, mine, T0)).toBeNull();
+    }
+    // While the removal only waits it may still leave (the contract then voids the removal): the usual line.
+    const before = model(passkeyWallet(one, waiting), E);
+    expect(before.rows[0]!.keep).toBe(false);
+    expect(pointerFor(before.viewer, before.rows[0]!, T0)).toEqual({ kind: 'remove_own' });
+    // With two left, each may still remove itself.
+    const both = model(passkeyWallet(two, inForce(true)), G);
+    expect(both.rows.map((r) => r.keep)).toEqual([false, false]);
+    expect(pointerFor(both.viewer, both.rows[0]!, T0)).toEqual({ kind: 'remove_own' });
+    // The other one's row: the holder may remove it but no window offers that; the non-holder may not. Neither gets a line.
+    expect(pointerFor(both.viewer, both.rows[1]!, T0)).toBeNull();
+    const holder = model(passkeyWallet(two, inForce(true)), E);
+    expect(mayRemove(holder.viewer, holder.rows[1]!)).toBe(true);
+    expect(pointerFor(holder.viewer, holder.rows[1]!, T0)).toBeNull();
+  });
+
+  it('a waiting sign-in is still cancelled by any sign-in that opens the wallet, removed passkey or not', () => {
+    for (const r of [undefined, null, waiting, inForce(false), inForce(true)]) {
+      const m = model(passkeyWallet(oneAndWaiting, r), E);
+      const row = m.rows.find((x) => x.role === 'waiting')!;
+      expect(pointerFor(m.viewer, row, T0)).toEqual({ kind: 'cancel_at_sign_in' });
+      // The waiting Google account itself: the contract lets it cancel, no window offers it, and the old sentence names an email the wallet wasn't made with.
+      const own = model(passkeyWallet(oneAndWaiting, r), G);
+      expect(mayCancel(own.viewer, own.rows[0]!)).toBe(true);
+      expect(pointerFor(own.viewer, own.rows[0]!, T0)).toBeNull();
+    }
+  });
+
+  it('answers that don’t hold together are a failed read: a removal in force of a sign-in that isn’t a passkey, or with nothing left that opens the wallet; a malformed removal', () => {
+    const v = views({ opened: new Set([key(G)]), accounts: [{ root: G, members: one, epoch: 2, retirement: inForce(true) }] }, S, E);
+    expect(() => signInModel(S, E, parseIdentityView(v.identity), parseAccountView(v.account))).toThrow(ViewShapeError);
+    const none = views(passkeyWallet([{ who: E, effectiveAtMs: T0 + DAY, active: false, auto: false }], inForce(true)), S, E);
+    expect(() => signInModel(S, E, parseIdentityView(none.identity), parseAccountView(none.account))).toThrow(ViewShapeError);
+    for (const bad of [{}, 'x', 1, { ...(inForce(true) as object), in_force_at_ms: null }, { ...waiting, in_force_at_ms: 5 }, { ...waiting, recorded: true }, { ...waiting, requested_by: 'x' }, { ...waiting, effective_at_ms: -1 }]) {
+      expect(() => parseAccountView(views(passkeyWallet(one, bad), S, E).account), JSON.stringify(bad)).toThrow(ViewShapeError);
+    }
+  });
+
+  it('on the page: the passkey has a row with no “can’t be removed” sentence; once removed it has none and isn’t counted; a provider hiding the removal is a disputed read', async () => {
+    const h = start(passkeyWallet(two), who(E));
+    await shown(h);
+    expect(rows().map((r) => [r.kind, r.role, r.you])).toEqual([
+      ['email', 'member', true],
+      ['other', 'first', false],
+      ['google', 'member', false],
+    ]);
+    expect(rows()[1]!.text).toContain(SIGN_IN_TEXT.otherKind);
+    expect(rows()[1]!.text).not.toContain(SIGN_IN_TEXT.first);
+    expect(rows()[2]!.text).toContain(SIGN_IN_TEXT.notYours);
+    resetDom();
+    const gone = start(passkeyWallet(two, inForce(true)), who(E));
+    await shown(gone);
+    expect(rows().map((r) => [r.kind, r.role, r.you])).toEqual([
+      ['email', 'member', true],
+      ['google', 'member', false],
+    ]);
+    expect(pageText()).not.toContain(SIGN_IN_TEXT.first);
+    expect(pageText()).not.toContain(SIGN_IN_TEXT.notYours);
+    expect(pageText()).not.toContain(SIGN_IN_TEXT.otherKind);
+    resetDom();
+    const lied = start(passkeyWallet(two, inForce(true)), who(E));
+    lied.chain2 = passkeyWallet(two, null);
+    await shown(lied);
+    expect(lied.section.state).toBe('failed');
+    expect(lied.section.errorCode).toBe('sign_ins_disputed');
+    resetDom();
+    // A contract before v7 (no `retirement` at all) and v7 with none (`null`) read as the same list.
+    const mixed = start(passkeyWallet(two), who(E));
+    mixed.chain2 = passkeyWallet(two, null);
+    await shown(mixed);
+    expect(mixed.section.state).toBe('ready');
+    expect(rows()).toHaveLength(3);
   });
 });
 

@@ -35,7 +35,7 @@ import { type AccountView, type IdentityView, ViewShapeError, identityKeyHex, is
 import { type Child, type Dom, addressText, maskedAddress, originText, supportCode } from './dom.ts';
 import { plainProblem } from './home-problems.ts';
 import type { HomeApp, HomeScope } from './home-api.ts';
-import { type CancelRead, type HomeLinkCancel, type HomeLinkCancelDeps, cancelOffer, startHomeLinkCancel } from './home-link-cancel.ts';
+import { type HomeLinkCancel, type HomeLinkCancelDeps, cancelOffer, startHomeLinkCancel } from './home-link-cancel.ts';
 import type { NearReader } from './near-rpc.ts';
 import type { GestureCheck, PageWindow } from './page-window.ts';
 import { BTN, alert, icon } from './ui.ts';
@@ -66,6 +66,11 @@ export interface SignInRow {
   readonly sinceMs: number | null;
   /** Members and waiting ones: made at a sign-in (`Member.auto`) or by hand (`linkAccount`); `first`: null. */
   readonly auto: boolean | null;
+  /**
+   * Layout v7 (D1013): the contract refuses to remove it (`A wallet must keep one sign-in`): the only sign-in left
+   * that opens a wallet whose passkey was removed.
+   */
+  readonly keep: boolean;
 }
 
 /** Who is looking: their key and where they stand in this wallet. */
@@ -73,10 +78,22 @@ export interface SignInViewer {
   readonly key: string;
   readonly role: SignInRole;
   readonly kind: SignInKind;
+  /**
+   * Holds the root's power in `unlink_identity`: the wallet's own sign-in, or, once that (a passkey) was removed, the
+   * oldest sign-in added that opens the wallet (retire.rs `acting_root`; layout v7).
+   */
+  readonly rootPower: boolean;
+  /** The kind of the sign-in the wallet was made with (`other`: a passkey, which Home never signs in with). */
+  readonly rootKind: SignInKind;
+  /** That sign-in's removal is in force (layout v7): it is not in the rows, as it no longer opens the wallet. */
+  readonly rootRemoved: boolean;
 }
 
 /** `epoch`: the account's (0 with no account yet), which a cancel's nonce commits to (D902). */
-export type SignInModel = { readonly state: 'no_wallet' } | { readonly state: 'list'; readonly viewer: SignInViewer; readonly rows: readonly SignInRow[]; readonly epoch: number };
+/** `rootKey`: the account's root (hex), which a cancel's nonce commits to too; it has no row once its removal is in force. */
+export type SignInModel =
+  | { readonly state: 'no_wallet' }
+  | { readonly state: 'list'; readonly viewer: SignInViewer; readonly rows: readonly SignInRow[]; readonly epoch: number; readonly rootKey: string };
 
 const kindOf = (provider: string): SignInKind => (provider === 'google' || provider === 'email' ? provider : 'other');
 
@@ -84,12 +101,17 @@ const kindOf = (provider: string): SignInKind => (provider === 'google' || provi
  * The rows for `me` in `scopeId`, from its own `get_identity` and `get_account`. Throws ViewShapeError when the two
  * views don't describe one account with `me` in it (another identity's answer, a half-made account): the page then
  * says the read failed. The signed-in sign-in comes first, then the wallet's own, then the others by date.
+ *
+ * Layout v7 (D1013): `get_account` may carry `retirement`, the removal of the passkey a wallet was made with. A
+ * contract before v7 never sends it, and no wallet there has both a passkey and another sign-in, so nothing here
+ * changes before the upgrade. While a removal waits the rules are the old ones. Once it is in force the passkey has no
+ * row, the oldest added sign-in that opens the wallet holds the root's power, and the last one can't be removed.
  */
 export function signInModel(scopeId: string, me: { provider: string; sub: string }, identity: IdentityView, account: AccountView | null): SignInModel {
   const myKey = identityKeyHex(scopeId, me.provider, me.sub);
   if (identity.key !== myKey) throw new ViewShapeError('get_identity key');
   if (identity.status === 'own') {
-    if (account === null) return identity.opened ? { state: 'list', viewer: { key: myKey, role: 'first', kind: kindOf(me.provider) }, rows: [{ key: myKey, kind: kindOf(me.provider), role: 'first', you: true, sinceMs: null, auto: null }], epoch: 0 } : { state: 'no_wallet' };
+    if (account === null) return identity.opened ? { state: 'list', viewer: { key: myKey, role: 'first', kind: kindOf(me.provider), rootPower: true, rootKind: kindOf(me.provider), rootRemoved: false }, rows: [{ key: myKey, kind: kindOf(me.provider), role: 'first', you: true, sinceMs: null, auto: null, keep: false }], epoch: 0, rootKey: myKey } : { state: 'no_wallet' };
     if (account.root.provider !== me.provider || account.root.sub !== me.sub) throw new ViewShapeError('get_account root');
   } else {
     const root = identity.root;
@@ -101,13 +123,22 @@ export function signInModel(scopeId: string, me: { provider: string; sub: string
   const rootKey = identityKeyHex(scopeId, account.root.provider, account.root.sub);
   const keys = new Set([rootKey, ...account.members.map((m) => m.key)]);
   if (keys.size !== account.members.length + 1) throw new ViewShapeError('get_account keys');
-  const rootRow: SignInRow = { key: rootKey, kind: kindOf(account.root.provider), role: 'first', you: rootKey === myKey, sinceMs: null, auto: null };
+  const rootKind = kindOf(account.root.provider);
+  // Only a passkey is ever removed from its wallet (retire.rs), and Home never signs in with one.
+  const rootRemoved = account.retirement?.inForce === true;
+  if (rootRemoved && (rootKind !== 'other' || rootKey === myKey)) throw new ViewShapeError('get_account retirement');
+  const active = account.members.filter((m) => m.active);
+  // A removal is in force only with a sign-in left that opens the wallet.
+  if (rootRemoved && active.length === 0) throw new ViewShapeError('get_account retirement');
+  // retire.rs `acting_root`: the lowest `effective_at_ms`, then the lower identity key (hex sorts as the bytes do).
+  const holder = rootRemoved ? active.reduce((a, b) => (b.effectiveAtMs < a.effectiveAtMs || (b.effectiveAtMs === a.effectiveAtMs && b.key < a.key) ? b : a)).key : rootKey;
+  const rootRow: SignInRow = { key: rootKey, kind: rootKind, role: 'first', you: rootKey === myKey, sinceMs: null, auto: null, keep: false };
   const members: SignInRow[] = account.members
-    .map((m) => ({ key: m.key, kind: kindOf(m.provider), role: (m.active ? 'member' : 'waiting') as SignInRole, you: m.key === myKey, sinceMs: m.effectiveAtMs, auto: m.auto }))
+    .map((m) => ({ key: m.key, kind: kindOf(m.provider), role: (m.active ? 'member' : 'waiting') as SignInRole, you: m.key === myKey, sinceMs: m.effectiveAtMs, auto: m.auto, keep: rootRemoved && m.active && active.length === 1 }))
     .sort((a, b) => (a.sinceMs ?? 0) - (b.sinceMs ?? 0));
-  const all = [rootRow, ...members];
+  const all = rootRemoved ? members : [rootRow, ...members];
   const you = all.find((r) => r.you) as SignInRow;
-  return { state: 'list', viewer: { key: myKey, role: you.role, kind: you.kind }, rows: [you, ...all.filter((r) => !r.you)], epoch: account.epoch };
+  return { state: 'list', viewer: { key: myKey, role: you.role, kind: you.kind, rootPower: myKey === holder, rootKind, rootRemoved }, rows: [you, ...all.filter((r) => !r.you)], epoch: account.epoch, rootKey };
 }
 
 // ---- the contract's rules (links.rs; contracts/hana-signer/src/tests/email.rs "Cancel and unlink") ----
@@ -126,10 +157,13 @@ export function mayCancel(viewer: SignInViewer, row: SignInRow): boolean {
  * `unlink_identity`: a sign-in that opens the wallet can be removed by the wallet's own sign-in, or by itself. Never
  * by another added sign-in, never a waiting one (that is a cancel), and never the wallet's own sign-in (its path is
  * the wallet), so a wallet always keeps at least one way in.
+ *
+ * Layout v7 (D1013), in a wallet whose passkey was removed: the root's power is the oldest added sign-in's
+ * (`rootPower`), and the last sign-in that opens the wallet can't be removed, not even by itself (`keep`).
  */
 export function mayRemove(viewer: SignInViewer, row: SignInRow): boolean {
-  if (row.role !== 'member') return false;
-  return row.key === viewer.key || viewer.role === 'first';
+  if (row.role !== 'member' || row.keep) return false;
+  return row.key === viewer.key || viewer.rootPower;
 }
 
 /** Where a change the contract allows can be made today (none of them in Passport Home), or why there is none. */
@@ -149,17 +183,24 @@ export type SignInPointer =
   /** The contract refuses this viewer (another added sign-in). */
   | { readonly kind: 'not_yours' };
 
-/** The pointer for one row, or null (the wallet's own sign-in, which can't be removed; or a viewer still waiting). */
+/**
+ * The pointer for one row, or null (the wallet's own sign-in, which can't be removed; a viewer still waiting; or,
+ * layout v7, a case in a wallet made with a passkey that no sentence here describes truthfully yet).
+ */
 export function pointerFor(viewer: SignInViewer, row: SignInRow, nowMs: number): SignInPointer | null {
   if (row.role === 'first') return null;
   if (row.role === 'waiting') {
     if (!mayCancel(viewer, row)) return null;
-    if (row.key === viewer.key) return { kind: row.kind === 'email' ? 'cancel_own_email' : 'cancel_own_none' };
+    // `cancel_own_none` names "the email this wallet was made with": no line in a wallet made with a passkey.
+    if (row.key === viewer.key) return row.kind === 'email' ? { kind: 'cancel_own_email' } : viewer.rootKind === 'other' ? null : { kind: 'cancel_own_none' };
     return { kind: 'cancel_at_sign_in' };
   }
   if (viewer.role === 'waiting') return null;
-  if (!mayRemove(viewer, row)) return { kind: 'not_yours' };
+  // `not_yours` names "the sign-in this wallet was made with": no line once that was removed (or for the last one, `keep`).
+  if (!mayRemove(viewer, row)) return viewer.rootRemoved ? null : { kind: 'not_yours' };
   if (row.key === viewer.key) return { kind: 'remove_own' };
+  // The oldest added sign-in of a wallet whose passkey was removed: the contract allows it, no window offers it.
+  if (viewer.role !== 'first') return null;
   // The same 7 days, on the same rule, as the sign-in window's (core relay.ts).
   return isRecentLink(row.sinceMs ?? 0, nowMs) ? { kind: 'remove_at_sign_in' } : { kind: 'remove_at_sign_in_once' };
 }
@@ -246,7 +287,8 @@ export function rowName(row: SignInRow, address: string | null): string {
 
 /** The facts of a row: since when, or from when; how it was added. */
 export function rowFacts(row: SignInRow): string[] {
-  if (row.role === 'first') return [SIGN_IN_TEXT.first];
+  // A passkey (`other`) can be removed from its wallet since layout v7, so the sentence isn't said of it.
+  if (row.role === 'first') return row.kind === 'other' ? [] : [SIGN_IN_TEXT.first];
   const when = row.sinceMs === null ? null : signInDate(row.sinceMs);
   const out = [row.role === 'member' ? `Opens this wallet since ${when}.` : `Starts opening this wallet on ${when}. Until then, it can’t be used to sign in to this app.`];
   out.push(row.auto === false ? SIGN_IN_TEXT.byHand : row.kind === 'google' ? SIGN_IN_TEXT.autoGoogle : row.kind === 'email' ? SIGN_IN_TEXT.autoEmail : SIGN_IN_TEXT.byHand);
@@ -400,10 +442,7 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
           const answer = await readViews(scopeId, who).catch(() => SIGN_INS_UNREADABLE);
           if (typeof answer === 'string') return { ok: false, code: answer };
           if (answer.state !== 'list') return { ok: false, code: 'sign_ins_changed' };
-          const first = answer.rows.find((r) => r.role === 'first');
-          return first
-            ? { ok: true, rootKey: first.key, epoch: answer.epoch, viewerKey: answer.viewer.key, viewerActive: answer.viewer.role !== 'waiting', waiting: answer.rows.filter((r) => r.role === 'waiting').map((r) => r.key) }
-            : ({ ok: false, code: 'sign_ins_changed' } satisfies CancelRead);
+          return { ok: true, rootKey: answer.rootKey, epoch: answer.epoch, viewerKey: answer.viewer.key, viewerActive: answer.viewer.role !== 'waiting', waiting: answer.rows.filter((r) => r.role === 'waiting').map((r) => r.key) };
         },
         cancelled: (scopeId, key) => {
           cache.get(scopeId)?.gone.add(key);

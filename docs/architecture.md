@@ -2068,6 +2068,19 @@ first active app has a plain `https://host[:port]` web address on Journear's rec
 cancel it** opens that address in a new tab (`noopener noreferrer`, nothing added), says where it goes and what to do
 there; otherwise the line is as before. No path, key or derivation changes.
 
+**Ways to sign in against a layout v7 contract (D1013; branch `feat/passkey-removal-contract`, not deployed).** The
+table's rules are copied from `links.rs` and `retire.rs` (a test pins the lines). Against the deployed v5 or v6 contract
+nothing changes: `get_account` has no `retirement`, and no wallet there has both a passkey and another sign-in. From
+v7, `parseAccountView` (`packages/core/src/links.ts`) keeps `retirement` when the contract sends one. While a removal
+only waits, the rules are the old ones (the passkey still holds the root's power) and Home shows nothing about it yet.
+Once it is in force the passkey has no row and isn't counted, the oldest added sign-in that opens the wallet holds
+the root's power (`rootPower`), and the only sign-in left can't be removed (`keep`). Where an existing sentence would
+be untrue in a wallet made with a passkey, the row has no line rather than a new one: "The wallet was made with this
+sign-in, so it can't be removed" (a passkey can be), "Only the sign-in this wallet was made with, or this sign-in
+itself, can remove it" (once the passkey was removed), "Only the email this wallet was made with can cancel this"
+(a waiting Google account), and the banner's "Remove it" (offered to the wallet's own sign-in only). The words for
+these cases belong to the removal's pages, which are not built.
+
 **Cancel this link inside Home (D902, D898 option B; `home-link-cancel.ts`, `apps/api/src/home/link-cancel.ts`; PR 131,
 live on sandbox-dev since 2026-12-01).** On a waiting email or Google account that the viewer may cancel (an active sign-in of the wallet, not
 the waiting one), when Home is signed in with Google and the wallet is on Journear's shared Google client (`coverage`

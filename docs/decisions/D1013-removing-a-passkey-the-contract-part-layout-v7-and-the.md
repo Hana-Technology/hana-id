@@ -117,6 +117,16 @@
     unpause; no mark without a removal in force; the random-sequence test asserts after every call that a recorded
     removal has a backup active for good and now runs the sequence that found the route (eleven sequences).
     Removing either half of the fix fails the unit test; removing both also fails the random-sequence test.
+- **Passport Home's table of sign-ins follows the v7 rules (2026-12-10).** `packages/web`'s
+  `home-sign-ins.test.ts` pins the lines of `links.rs` its table is copied from; v7 changed one
+  (`if j != root && j != member {` became `let holder = self.acting_root(&root, now); if j != holder && j != member {`),
+  and the rule with it: once a passkey's removal is in force the root's power is the oldest active member's, and the
+  last active member can't be unlinked. So the table changed, not just the pinned line: `get_account`'s `retirement`
+  is parsed (`packages/core` `parseAccountView`), a removed passkey has no row, `mayRemove` follows `acting_root` and
+  the keep-one rule, and the test now also pins the lines of `retire.rs`. Against a v5 or v6 contract the table is
+  unchanged (no `retirement`, and no passkey wallet has a second sign-in there). No new wording was added: where an
+  existing sentence would be untrue in a wallet made with a passkey, the row has no line. The words for a passkey's
+  row, a waiting removal and a removed passkey are owed to the Tech Lead with the removal's pages.
 - **Tests.** Unit (`contracts/hana-signer/src/tests/email/passkeys/retire.rs` and `retire/more.rs`, 25 tests): every
   refusal with its exact text, by the passkey and by a backup; the wait, the unlock floor, a pause; recording and
   the views before and after; voiding; the cutoffs; the acting root; the delays; storage and payment; the v7 layout

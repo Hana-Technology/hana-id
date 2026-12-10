@@ -149,6 +149,22 @@ export interface AccountView {
   epoch: number;
   /** Identity keys (hex) unlinked from it: automatic linking never re-adds them. */
   unlinked: string[];
+  /** The removal of the passkey this account was made with, when one waits or is in force. Absent: none, or a contract before layout v7. */
+  retirement?: RetirementView;
+}
+
+/** A removal as `get_account` shows it (contract layout v7, `RetirementView`; D1013). */
+export interface RetirementView {
+  /** Identity key (hex) of who asked. */
+  requestedBy: string;
+  requestedAtMs: number;
+  /** When it takes force (while it waits); when it took force (once in force). */
+  effectiveAtMs: number;
+  /** In force at the view's block time: the passkey no longer opens the wallet. */
+  inForce: boolean;
+  inForceAtMs: number | null;
+  /** Whether a call has stored that moment (only then is it final). */
+  recorded: boolean;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -185,7 +201,20 @@ export function parseAccountView(raw: unknown): AccountView | null {
     return { key: m.key, provider: m.provider, effectiveAtMs: m.effective_at_ms, active: m.active, auto: m.auto };
   });
   if (raw.unlinked.length > 8 || !raw.unlinked.every(isHex32)) throw new ViewShapeError('get_account unlinked');
-  return { root: { provider: raw.root.provider, sub: raw.root.sub }, members, epoch: raw.epoch, unlinked: raw.unlinked as string[] };
+  const retirement = parseRetirement(raw.retirement);
+  return { root: { provider: raw.root.provider, sub: raw.root.sub }, members, epoch: raw.epoch, unlinked: raw.unlinked as string[], ...(retirement ? { retirement } : {}) };
+}
+
+/** `retirement` of `get_account`: absent or null (none, or a contract before v7) reads as none; anything else must have the v7 shape. */
+function parseRetirement(raw: unknown): RetirementView | null {
+  if (raw === undefined || raw === null) return null;
+  const at = isObj(raw) ? raw.in_force_at_ms : undefined;
+  if (!isObj(raw) || !isHex32(raw.requested_by) || !isU64(raw.requested_at_ms) || !isU64(raw.effective_at_ms) || typeof raw.in_force !== 'boolean' || typeof raw.recorded !== 'boolean' || (at !== null && !isU64(at))) {
+    throw new ViewShapeError('get_account retirement');
+  }
+  // In force and its moment go together; only one in force can be recorded.
+  if (raw.in_force !== (at !== null) || (raw.recorded && !raw.in_force)) throw new ViewShapeError('get_account retirement');
+  return { requestedBy: raw.requested_by, requestedAtMs: raw.requested_at_ms, effectiveAtMs: raw.effective_at_ms, inForce: raw.in_force, inForceAtMs: at, recorded: raw.recorded };
 }
 
 // ---- judgements ----

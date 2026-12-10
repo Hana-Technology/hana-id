@@ -81,6 +81,8 @@ export const CARD_MARKS = Object.freeze({ windowLeft: 'hana-early:window-left', 
 export interface SigninCardDeps {
   /** In the frame's trusted click: a fresh sign-in window from the vault. */
   retry(): void;
+  /** Quiet sign-in (D1009): the slow threshold just passed (a waiting approval window is told). */
+  slowed?(): void;
   /**
    * D1009: whether the page's SDK joins and waits (its hello named QUIET_SIGNIN_SDK_MIN or later): nothing is drawn
    * while the wallet loads. Absent or false: the one-line card.
@@ -117,6 +119,11 @@ export class SigninCard {
     return this.phase === 'loading';
   }
 
+  /** Quiet sign-in (D1009): the slow threshold has passed while this sign-in loads. */
+  get isSlow(): boolean {
+    return this.slow && this.phase === 'loading';
+  }
+
   /**
    * D1009: whether this card's sign-in is past its sign-in window and still going: the vault let the window go
    * (`released`) or the window has left. What `hana_signinNudge` answers as `loading`.
@@ -150,6 +157,7 @@ export class SigninCard {
     this.slowTimer = this.timers.setTimeout(() => {
       this.slowTimer = null;
       this.slow = true;
+      this.deps.slowed?.();
       this.render();
     }, CARD_SLOW_MS);
     this.render();

@@ -96,6 +96,7 @@ import {
   API_REQUEST_ID_SDK_MIN,
   EMAIL_SHARING_SDK_MIN,
   NEAR_SDK_MIN,
+  APPROVAL_WAIT_SDK_MIN,
   EVM_SPONSOR_SDK_MIN,
   UNCONFIRMED_SDK_MIN,
   QUIET_SIGNIN_SDK_MIN,
@@ -781,6 +782,12 @@ export class Vault {
   private sdkQuietSignin = false;
   /** Instant sign-in: whether the SDK on the port knows the unconfirmed-address events (UNCONFIRMED_SDK_MIN or later). */
   private sdkTakesUnconfirmed = false;
+  /** Quiet sign-in (D1009): whether the SDK on the port knows `approvalWaiting` (APPROVAL_WAIT_SDK_MIN or later). */
+  private sdkTakesWait = false;
+  /** Quiet sign-in (D1009): the sign-ins whose `chain` step began (the SDK counts them as loading from that event). */
+  private readonly loadingLogins = new WeakSet<PendingLogin>();
+  /** Quiet sign-in (D1009): the sign-in an approval window is waiting for (approvals.ts `waiting`), else null. */
+  private windowWaitsFor: PendingLogin | null = null;
   /** Instant sign-in: the page asked for unconfirmed addresses on this port (`hana_unconfirmedAddresses`, read-only). */
   private unconfirmedAsked = false;
   /**
@@ -1044,6 +1051,7 @@ export class Vault {
     this.sdkTakesSponsor = sdkAtLeast(hello.sdk, EVM_SPONSOR_SDK_MIN);
     this.sdkTakesUnconfirmed = sdkAtLeast(hello.sdk, UNCONFIRMED_SDK_MIN);
     this.sdkQuietSignin = sdkAtLeast(hello.sdk, QUIET_SIGNIN_SDK_MIN);
+    this.sdkTakesWait = sdkAtLeast(hello.sdk, APPROVAL_WAIT_SDK_MIN);
     this.port = port;
     const fetchFn = this.o.fetch;
     this.api = new VaultApi({
@@ -1080,6 +1088,10 @@ export class Vault {
       otherApps: {
         current: () => this.otherAppsForWindow(),
         refresh: () => this.refreshOtherApps(),
+      },
+      signinWait: () => this.signinWaitFor(),
+      onWaiting: () => {
+        if (this.sdkTakesWait) this.emit('approvalWaiting', null);
       },
     });
     port.onmessage = (m) => void this.onPortMessage(m.data);
@@ -2076,7 +2088,7 @@ export class Vault {
           ...(r.params?.emailHint ? { emailHint: r.params.emailHint } : {}),
         });
       case 'hana_cancelLogin':
-        this.pending?.abort(this.pending.popupBlocked ? new VaultError('popup_blocked', 'The sign-in window was blocked') : new VaultError('login_cancelled', 'The sign-in was cancelled'));
+        if (this.pending) this.abortPending(this.pending.popupBlocked ? new VaultError('popup_blocked', 'The sign-in window was blocked') : new VaultError('login_cancelled', 'The sign-in was cancelled'));
         return null;
       case 'hana_signinNudge':
         return this.signinNudge();
@@ -2132,7 +2144,7 @@ export class Vault {
   private newPending(mode: LoginMode, popupBlocked: boolean, request: LoginRequest = {}): PendingLogin {
     // Instant sign-in: the replaced sign-in's unconfirmed addresses are void before anything of the new one is said.
     this.pending?.display?.close('failure');
-    this.pending?.abort(new VaultError('login_cancelled', 'A newer sign-in replaced this one'));
+    this.abortPending(new VaultError('login_cancelled', 'A newer sign-in replaced this one'));
     this.shareSheet?.cancel();
     this.continueIntent?.remove();
     this.continueIntent = null;
@@ -2143,6 +2155,8 @@ export class Vault {
       retry: () => this.retrySignIn(),
       // D1009: nothing while the wallet loads for a page whose SDK joins and waits; the one line for any other.
       quiet: this.sdkQuietSignin,
+      // Piece 2: an approval window waiting for this sign-in is told when the slow threshold passes.
+      slowed: () => this.signinEnded(pending, 'slow'),
       mark: this.o.earlyMark ?? defaultEarlyMark,
       // A failure card's time counts only while the tab is on show.
       visible: () => this.visible(),
@@ -2151,6 +2165,7 @@ export class Vault {
     const pending = new PendingLogin(
       this.loginContext(
         (stage: LoginStage) => {
+          if (stage === 'chain') this.loadingLogins.add(pending);
           // D982: instant sign-in's two stages only to an SDK that knows them (an older one would drop the message).
           if (this.pending === pending && (!EARLY_LOGIN_STAGES.includes(stage) || this.sdkTakesUnconfirmed)) this.emit('loginProgress', { stage });
         },
@@ -2431,6 +2446,40 @@ export class Vault {
   }
 
   /**
+   * Quiet sign-in piece 2 (D1009): what a partner-opened approval window with nothing to show is told at its hello.
+   * While the pending sign-in is loading the wallet (its `chain` step began, which is what the SDK counts) the window
+   * waits for that sign-in and no other: `signinEnded` moves it on only for the same one.
+   */
+  private signinWaitFor(): 'loading' | 'slow' | null {
+    const pending = this.pending;
+    if (!pending || pending.aborted || !this.loadingLogins.has(pending)) return null;
+    // Only where there is no wallet yet. A sign-in started over a live session (a page speaking the port itself can
+    // do that; the SDK's login() resolves at once when signed in) changes nothing for approval windows: that session
+    // still signs, its requests are drawn with its own account as before, and no window waits for the newer sign-in.
+    if (this.live()) return null;
+    this.windowWaitsFor = pending;
+    return this.signinCards.get(pending)?.isSlow ? 'slow' : 'loading';
+  }
+
+  /**
+   * Aborts the pending sign-in (a cancel, a newer sign-in, a sign-out). Quiet sign-in (D1009): an approval window that
+   * waited for it closes now, not when the aborted sign-in's last request comes back.
+   */
+  private abortPending(err: VaultError): void {
+    const pending = this.pending;
+    if (!pending) return;
+    pending.abort(err);
+    this.signinEnded(pending, 'failed');
+  }
+
+  /** The sign-in `pending` got slow, finished or failed: the approval window waiting for it (if any) hears it. */
+  private signinEnded(pending: PendingLogin, to: 'slow' | 'done' | 'failed'): void {
+    if (this.windowWaitsFor !== pending) return;
+    if (to !== 'slow') this.windowWaitsFor = null;
+    this.approvals?.signinChanged(to);
+  }
+
+  /**
    * Quiet sign-in piece 1 (D1009): the page asked to sign in again while a sign-in may be running (the SDK joins it
    * instead of replacing it), or (piece 2) a signing call waits with no window. Answers whether this vault's sign-in
    * is past its window; while the wallet loads the card says "Almost ready…" from now (piece 3: for a new SDK's page
@@ -2537,6 +2586,8 @@ export class Vault {
       pending.display?.close('failure');
       // D990: a window that has left can't say it: the card does ("Sign-in didn't finish", "Sign-in stopped").
       this.signinCards.get(pending)?.failed(e instanceof VaultError ? String(e.code) : 'api_unavailable');
+      // Quiet sign-in (D1009): an approval window that waited for this sign-in closes; the card above says why.
+      this.signinEnded(pending, 'failed');
       throw e;
     }
   }
@@ -2624,6 +2675,8 @@ export class Vault {
     this.emit('accountsChanged', { addresses: this.portAddresses(s.addresses) });
     // D1009: the card, if it shows anything, hides (no "ready" words).
     this.signinCards.get(pending)?.succeeded();
+    // Quiet sign-in (D1009): an approval window that waited for this sign-in is told the wallet is ready.
+    this.signinEnded(pending, 'done');
     // The link this login made (spec "Notices"); the first read of the wallet's methods then reports pending ones.
     if (success.linked) this.emit('linkChanged', { provider: success.linked.provider, status: success.linked.status, effectiveAtMs: success.linked.effectiveAtMs });
     this.methodsSeen = null;
@@ -3497,7 +3550,7 @@ export class Vault {
     // logout: the user logged out of this app on this device. An unlock in flight here is discarded (D949), and a
     // sign-in or link still running in this tab ends, as it would in the tab that logged out.
     this.logoutEpoch++;
-    this.pending?.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
+    this.abortPending(new VaultError('login_cancelled', 'Logged out in another tab'));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
     if (s) this.endSession(true);
     this.dropDormant(true);
@@ -3565,7 +3618,7 @@ export class Vault {
     // A share still being made for this login is revoked by its own job once it exists, and no record is written for
     // it (D79): logout doesn't wait for it.
     if (s?.persist) s.persist.cancelled = true;
-    this.pending?.abort(new VaultError('login_cancelled', 'Logged out'));
+    this.abortPending(new VaultError('login_cancelled', 'Logged out'));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out'));
     // D990: a sign-out takes the sign-in card away (its loading words, a failure's "Try again").
     this.signinCard?.dispose();

@@ -5,7 +5,7 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
 Status: a spec. Sections 1 and 2 are a snapshot of `next` @ `80081048` (2026-12-10), read from the code. Section 3 on
 is the design: the Tech Lead decided the direction and the build order, and on the same day the wording and all
 eight questions of section 12 as recommended (D1009). Nothing is left open. All four pieces are merged (PRs 313, 317,
-318 and 319) and live on sandbox-dev since the second deploy of 2026-12-10 (`develop` @ `dc30cb6a32b9`, tag
+318 and 319, the last three through PR 321) and live on sandbox-dev since the second deploy of 2026-12-10 (`develop` @ `dc30cb6a32b9`, tag
 `sandbox-dev-2026-12-10b`); the hosted demo is on SDK 0.6.0, so it shows the one-line card, and the fully quiet
 sign-in waits for SDK 0.7.0, not released. Where a reference doc
 (`architecture.md`, `security.md`, `integration.md`) and

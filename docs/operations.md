@@ -254,7 +254,8 @@ partner's redirect registration (not addresses).
 and site runs it. Tagged `sandbox-dev-2026-12-10b` on this commit (`sandbox-dev-2026-12-10` stays on `9ac745177016`).
 The Tech Lead deployed it.
 
-- **What it adds** to `9ac745177016` (below), PRs 300 to 321:
+- **What it adds** to `9ac745177016` (below), PRs 300 to 302, 306 to 316, 320 and 321 (quiet sign-in pieces 2 to 4,
+  PRs 317 to 319, through PR 321):
   - **Users notice:** quiet sign-in, all four pieces (D1009, PRs 313, 317, 318 and 319: a repeat sign-in call joins
     the running one, signing during the load waits for the wallet, the quiet card, `walletLoading` / `walletReady()`
     and the spoken status). The hosted demo is on SDK 0.6.0, so it shows the one-line card "Loading your wallet…";
@@ -262,10 +263,11 @@ The Tech Lead deployed it.
     and titles without the program's own words, Stellar included (D1011, PRs 312 and 314).
   - **Under the hood:** the `hana-match:why-*` marks naming why a sign-in waited (D1010, PR 311); the record of
     signed-out devices retired and its rows deleted (D1014, PR 321, migration 0047); `deploy-check --skip-head`'s
-    integrity reads (D1012, PR 315); a longer session limit read in days and hours (PRs 307 and 310). The API's
+    integrity reads (D1012, PR 315); a longer session limit read in days and hours (PR 307), and a length that isn't whole minutes read as about the
+    nearest minute, exact on the review page (PR 310). The API's
     sessions of up to 7 days are in the code behind the manifest's `longSessions` switch, which is off (D1008,
     PR 302, migration 0046: "Longer sessions (up to 7 days)").
-  - The rest is tests and docs (PRs 306, 308, 309, 316 and 320).
+  - The rest is tests and docs (PRs 301, 306, 308, 309, 316 and 320).
 - **Databases:** the API's D1 migrations 0046 (`0046_session_ttl_week.sql`, D1008) and 0047
   (`0047_empty_revoked_shares.sql`, D1014); 45 migrations recorded. No console, ledger, issuer or watchdog migration.
 - **Contract:** not upgraded; still v5. Passkeys and the 7-day session cap (layout v6) are not live.
@@ -3316,7 +3318,7 @@ for both.
 With staff's switch off there is no `hana-match:` mark at all.
 
 **Why a sign-in waited: measured after the second deploy of 2026-12-10** (`dc30cb6a32b9`; a returning Google user,
-two sign-ins, ms). Total 15,500 / 13,400. `verify` 2,423 / 1,032, of which `matchRtt` 1,931 / 582.
+two sign-ins, Chrome 158 on macOS, ms). Total 15,500 / 13,400. `verify` 2,423 / 1,032, of which `matchRtt` 1,931 / 582.
 `loginServerWait` (NEAR and the MPC) 5,582 / 5,985. `loading` (the window closed to the wallet ready) 6,217 / 6,072.
 Both sign-ins marked `hana-match:why-pin-other-root`: this browser last opened a linked wallet, so D995's skip did
 not apply, and `why-slow` is ruled out. What to do for linked accounts is not decided. The numbers before it, on

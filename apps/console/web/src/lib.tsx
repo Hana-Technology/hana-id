@@ -88,6 +88,19 @@ export function duration(ms: number): string {
   return `${Math.round(ms / 1000)} s`;
 }
 
+/**
+ * A session length or idle timeout as the console shows it: under a day as `duration` does ("23 h 50 min"); a day or
+ * more in days, hours and minutes ("6 d 23 h 50 min", "2 d"), never as a count of hours (the Tech Lead, 2026-12-10,
+ * D1008). Exact: this is what a change's review page and the app's pages show.
+ */
+export function sessionSpan(ms: number): string {
+  if (ms < 86_400_000 || ms % 60_000 !== 0) return duration(ms);
+  const d = Math.floor(ms / 86_400_000);
+  const h = Math.floor((ms % 86_400_000) / 3_600_000);
+  const min = (ms % 3_600_000) / 60_000;
+  return [`${d} d`, h ? `${h} h` : '', min ? `${min} min` : ''].filter(Boolean).join(' ');
+}
+
 /** The reader's clock, re-read every `everyMs` (countdowns; nothing is fetched again). */
 export function useNow(everyMs: number): number {
   const [now, setNow] = useState(() => Date.now());

@@ -4,18 +4,24 @@
 import { NEON_SUSPEND_MS, addWake, awakeMsAt, type NeonMonthRow } from '@hana-id/console-core';
 import { createExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eventId } from '../src/changes/guard.ts';
 import { AdminRpc } from '../src/rpc/admin.ts';
 import { syncIdentityUsage } from '../src/usage/identity-sync.ts';
 import { noteNeonWake } from '../src/usage/neon-compute.ts';
 import { ensureUsagePartitions } from '../src/usage/partitions.ts';
 import { orgStatements, reportTransport } from '../src/usage/reports.ts';
-import { call, chain, seedApp, uid } from './helpers.ts';
+import { call, chain, seedApp, startOfMinuteClock, uid } from './helpers.ts';
 import { hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
 import { governanceViews, hana, member, ownerChain, system } from './rpc-helpers.ts';
 import { ledger } from './usage-ledger.ts';
 
+// The month a wake-up is noted under is the Worker's clock's (`Date.now`): each test starts a second into a minute,
+// never an hour's last (so at least 59 s before any month's turn), and reads the month by `Date.now()`, never
+// `new Date()`, which that clock doesn't move (apps/api/test/helpers.ts; a test running across a month's turn would read one month
+// and find the note in the next).
+beforeEach(() => startOfMinuteClock());
+const thisMonth = (): string => new Date(Date.now()).toISOString().slice(0, 7);
 afterEach(() => vi.restoreAllMocks());
 
 const MIN = 60_000;
@@ -123,7 +129,7 @@ describe('the API’s own ledger connections are noted (D872)', () => {
     const app = await seedApp();
     const aud = `${uid()}.apps.googleusercontent.com`;
     withCombinedCall(chain({ [aud]: app.scope }), { ckd: 'ok' });
-    const month = new Date().toISOString().slice(0, 7);
+    const month = thisMonth();
     const before = await row(month);
     const res = await call('/v1/login', { headers: hanaHeaders(app), body: await loginBody(app.scope, aud) });
     expect(res.status).toBe(200);
@@ -137,7 +143,7 @@ describe('the API’s own ledger connections are noted (D872)', () => {
   });
 
   it('the hourly partitions call is a wake-up; a copy with nothing to copy opens no connection and notes nothing', async () => {
-    const month = new Date().toISOString().slice(0, 7);
+    const month = thisMonth();
     await env.DB.prepare('DELETE FROM neon_compute WHERE month = ?1').bind(month).run();
     await env.DB.prepare('DELETE FROM identity_usage').run();
     const calls = ledger.calls.length;
@@ -152,7 +158,7 @@ describe('the API’s own ledger connections are noted (D872)', () => {
 
 describe('a console report’s wake-up is noted after its answer (D872 after review)', () => {
   it('the answer doesn’t wait for the note; the note lands with the RPC’s waitUntil', async () => {
-    const month = new Date().toISOString().slice(0, 7);
+    const month = thisMonth();
     await env.DB.prepare('DELETE FROM neon_compute WHERE month = ?1').bind(month).run();
     vi.spyOn(reportTransport, 'rows').mockResolvedValue([]);
     const pending: Promise<unknown>[] = [];
@@ -194,7 +200,7 @@ describe('AdminRpc.neonWake (D872)', () => {
     expect(s.neon?.state).toBe('on');
     if (s.neon?.state !== 'on') return;
     expect(s.neon.plan).toEqual({ computeHoursPerMonth: 100, computeUnits: 0.25 });
-    expect(s.neon.month).toBe(new Date().toISOString().slice(0, 7));
+    expect(s.neon.month).toBe(thisMonth());
     expect(s.neon.row).toMatchObject({ windows: expect.any(Number) as number });
     expect(s.neon.row!.winEnd).toBeGreaterThanOrEqual(now + NEON_SUSPEND_MS);
     expect(JSON.parse(s.neon.runs['ledger.health']!.value)).toEqual({ at: 2, ok: false });

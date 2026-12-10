@@ -528,15 +528,19 @@ describe('never retried (D985): a mismatch, a failure, a newer sign-in', { retry
     return { b, t, run, pending, outcomes, release };
   }
 
+  // Each `end` gives back the request it started (or nothing): the test settles it before it ends. A cancel or a
+  // sign-out answers only after its own work, which a loaded machine can leave unfinished at the test's last line; the
+  // harness then fails the run with "The tab closed (its test ended) still waiting for reply to …" (as early-login's).
+  type Stuck = Awaited<ReturnType<typeof stuckAfterSend>>;
   for (const [name, end, code] of [
-    ['the user cancels', (s: Awaited<ReturnType<typeof stuckAfterSend>>) => void s.t.request('hana_cancelLogin'), 'login_cancelled'],
-    ['a logout', (s: Awaited<ReturnType<typeof stuckAfterSend>>) => void s.t.request('hana_logout'), 'login_cancelled'],
-    ['the time limit', (s: Awaited<ReturnType<typeof stuckAfterSend>>) => s.b.timers.advance(LOGIN_PENDING_MS), 'login_timeout'],
-    ['the vault’s page going away (pagehide)', (s: Awaited<ReturnType<typeof stuckAfterSend>>) => s.t.pageHide(), null],
+    ['the user cancels', (s: Stuck): Promise<unknown> | void => s.t.request('hana_cancelLogin'), 'login_cancelled'],
+    ['a logout', (s: Stuck): Promise<unknown> | void => s.t.request('hana_logout'), 'login_cancelled'],
+    ['the time limit', (s: Stuck): Promise<unknown> | void => s.b.timers.advance(LOGIN_PENDING_MS), 'login_timeout'],
+    ['the vault’s page going away (pagehide)', (s: Stuck): Promise<unknown> | void => s.t.pageHide(), null],
   ] as const) {
     it(`${name} after the page had them: exactly one discard; the window back to the plain wait`, async () => {
       const s = await stuckAfterSend();
-      end(s);
+      const started = end(s);
       await s.t.waitUntil(() => ends(s.t).length > 0, 'the end');
       expect(ends(s.t)).toEqual(['discard']);
       expect(s.outcomes.map((o) => o.kind)).toEqual(['void']);
@@ -550,6 +554,8 @@ describe('never retried (D985): a mismatch, a failure, a newer sign-in', { retry
       // Nothing more after it, whatever else ends.
       s.t.pageHide();
       await s.t.request('hana_cancelLogin');
+      // The request that ended it has its answer before the test ends (see above).
+      await started;
       await sleepReal(30);
       expect(ends(s.t)).toEqual(['discard']);
       const ns = await notices(s.t, s.run);

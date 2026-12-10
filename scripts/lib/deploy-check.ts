@@ -92,7 +92,8 @@ export const DEPLOY_CHECK_USAGE = `Usage: deploy-check.ts <env> [--only <groups>
   --d1         also list the D1 migrations of this checkout that the env's databases lack (the API's, the issuer's,
                the console's, the watchdog's, for the groups read), with \`wrangler d1 migrations list <db> --remote\`
                (read-only); any is a failure. Needs each app's wrangler.jsonc generated for <env>.
-  --skip-head  compare the pieces with each other only, not with this checkout
+  --skip-head  compare the pieces with each other only, not with this checkout (the pages group's integrity reads
+               still fail a build from before D994: check one from a checkout at its commit, D1012)
   --strict     a piece deployed from a tree with uncommitted changes (…-dirty) fails instead of warning
   --usage-binding  only this: the USAGE_DB Hyperdrive id in apps/api/wrangler.jsonc (generated for <env>) names the
                manifest's usage.writerHyperdrive config, read with \`wrangler hyperdrive get <id>\` (read-only; D924,
@@ -473,9 +474,9 @@ export interface DeployCheckDeps {
   /** The repository root whose contracts/evm-delegate artifacts the `evm` group compares with (default this checkout). */
   evmRoot?: string;
   /** The `pages` group's integrity read of the auth origin (default lib/deploy-check-integrity.ts, through `fetch`). */
-  pageIntegrity?: (authOrigin: string, fetchFn: typeof fetch, opts: { skipHead: boolean }) => Promise<IntegrityResult>;
+  pageIntegrity?: (authOrigin: string, fetchFn: typeof fetch) => Promise<IntegrityResult>;
   /** The `pages` group's integrity read of the vault origin (default lib/deploy-check-integrity.ts, through `fetch`). */
-  vaultIntegrity?: (vaultOrigin: string, fetchFn: typeof fetch, opts: { skipHead: boolean; pagePk?: string }) => Promise<IntegrityResult>;
+  vaultIntegrity?: (vaultOrigin: string, fetchFn: typeof fetch, opts: { pagePk?: string }) => Promise<IntegrityResult>;
 }
 
 function defaultPnpm(dir: string, argv: string[], env: Readonly<Record<string, string>> = {}): RunResult {
@@ -700,12 +701,11 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
   const { failures, warnings } = judge(observed, args.flag('skip-head') ? null : head, { strict: args.flag('strict') });
 
   // D994: the vault's module, then the auth pages' scripts and stylesheet, against the integrity values their pages
-  // name them with.
+  // name them with. `--skip-head` too: every env runs a D994 build (D1012).
   if (selection.groups.includes('pages') && m.vaultOrigin && m.authOrigin) {
-    const skipHead = args.flag('skip-head');
     const pagePk = m.near?.demoStampsPublishableKey;
-    const vault = await (deps.vaultIntegrity ?? checkVaultIntegrity)(m.vaultOrigin, deps.fetch ?? fetch, { skipHead, ...(pagePk ? { pagePk } : {}) });
-    const integrity = await (deps.pageIntegrity ?? checkPageIntegrity)(m.authOrigin, deps.fetch ?? fetch, { skipHead });
+    const vault = await (deps.vaultIntegrity ?? checkVaultIntegrity)(m.vaultOrigin, deps.fetch ?? fetch, pagePk ? { pagePk } : {});
+    const integrity = await (deps.pageIntegrity ?? checkPageIntegrity)(m.authOrigin, deps.fetch ?? fetch);
     for (const r of [vault, integrity]) {
       for (const l of r.lines) log(l);
       for (const n of r.notes) log(`note: ${n}`);

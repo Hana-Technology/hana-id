@@ -72,6 +72,9 @@ describe('@hana-id/core', () => {
       // Workspace only (D982 piece 1): instant sign-in's fingerprint builders. Not in publishConfig.exports
       // (wallet-fingerprint.test.ts).
       './wallet-fingerprint': './src/wallet-fingerprint/index.ts',
+      // Workspace only (D1023): a passkey removal's date and wait lines, one rule for the notice mail and Passport Home.
+      // Not in publishConfig.exports.
+      './removal-text': './src/removal-text.ts',
     });
     for (const path of Object.values(pkg.exports)) expect(existsSync(new URL(`../${path}`, import.meta.url))).toBe(true);
   });

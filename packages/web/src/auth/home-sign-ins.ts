@@ -33,6 +33,7 @@
 // dates past the year 9999 too (a date the page can't write would break it). Both providers must agree on the list.
 import { type AccountView, type IdentityView, ViewShapeError, identityKeyHex, isRecentLink, parseAccountView, parseIdentityView } from '@hana-id/core';
 import { PASSKEY_PROVIDER } from '@hana-id/core/passkey';
+import { removalDateText } from '@hana-id/core/removal-text';
 import { type Child, type Dom, addressText, maskedAddress, originText, supportCode } from './dom.ts';
 import { plainProblem } from './home-problems.ts';
 import type { HomeApp, HomeScope } from './home-api.ts';
@@ -97,6 +98,8 @@ export interface SignInViewer {
   readonly rootRemoved: boolean;
   /** The wallet was made with a passkey. Absent otherwise. */
   readonly rootPasskey?: true;
+  /** An added sign-in already opens the wallet (`cancel_link` lets it cancel a waiting one too). Absent otherwise. */
+  readonly memberOpens?: true;
 }
 
 /** `epoch`: the account's (0 with no account yet), which a cancel's nonce commits to (D902). */
@@ -109,8 +112,11 @@ export type SignInModel =
       readonly rows: readonly SignInRow[];
       readonly epoch: number;
       readonly rootKey: string;
-      /** Layout v7: the wallet's passkey was removed and that is recorded on chain (final): when. Absent otherwise. */
-      readonly passkeyRemovedAtMs?: number;
+      /**
+       * Layout v7: the removal of the wallet's passkey is in force (recorded on chain or not: the Tech Lead, 2026-12-11,
+       * D1023): when it took force, and how long it waited from when it was asked (for the date's form). Absent otherwise.
+       */
+      readonly passkeyRemoved?: { readonly atMs: number; readonly waitMs: number };
     };
 
 const kindOf = (provider: string): SignInKind => (provider === 'google' || provider === 'email' ? provider : 'other');
@@ -165,8 +171,9 @@ export function signInModel(scopeId: string, me: { provider: string; sub: string
     ...(rootPasskey ? { passkey: true as const } : {}),
     ...(waiting ? { stops: { atMs: waiting.effectiveAtMs, waitMs: Math.max(0, waiting.effectiveAtMs - waiting.requestedAtMs) } } : {}),
   };
-  // Said only of a removal that is recorded (final), with the moment it took force.
-  const removedAt = rootPasskey && account.retirement?.inForce && account.retirement.recorded ? account.retirement.inForceAtMs : null;
+  // Said of a removal in force, recorded or not (the Tech Lead, 2026-12-11, D1023), with the moment it took force: the
+  // view gives that moment either way (retire.rs `removal_at`, the same for every reader).
+  const removedAt = rootPasskey && account.retirement?.inForce ? account.retirement.inForceAtMs : null;
   if (removedAt !== null && removedAt !== undefined && removedAt > SIGN_IN_MAX_MS) throw new ViewShapeError('get_account retirement');
   const members: SignInRow[] = account.members
     .map((m) => ({ key: m.key, kind: kindOf(m.provider), role: (m.active ? 'member' : 'waiting') as SignInRole, you: m.key === myKey, sinceMs: m.effectiveAtMs, auto: m.auto, keep: rootRemoved && m.active && active.length === 1 }))
@@ -175,11 +182,20 @@ export function signInModel(scopeId: string, me: { provider: string; sub: string
   const you = all.find((r) => r.you) as SignInRow;
   return {
     state: 'list',
-    viewer: { key: myKey, role: you.role, kind: you.kind, rootPower: myKey === holder, rootKind, rootRemoved, ...(rootPasskey ? { rootPasskey: true as const } : {}) },
+    viewer: {
+      key: myKey,
+      role: you.role,
+      kind: you.kind,
+      rootPower: myKey === holder,
+      rootKind,
+      rootRemoved,
+      ...(rootPasskey ? { rootPasskey: true as const } : {}),
+      ...(active.length > 0 ? { memberOpens: true as const } : {}),
+    },
     rows: [you, ...all.filter((r) => !r.you)],
     epoch: account.epoch,
     rootKey,
-    ...(typeof removedAt === 'number' ? { passkeyRemovedAtMs: removedAt } : {}),
+    ...(typeof removedAt === 'number' && account.retirement ? { passkeyRemoved: { atMs: removedAt, waitMs: Math.max(0, removedAt - account.retirement.requestedAtMs) } } : {}),
   };
 }
 
@@ -208,13 +224,19 @@ export function mayRemove(viewer: SignInViewer, row: SignInRow): boolean {
   return row.key === viewer.key || viewer.rootPower;
 }
 
+/** `cancel_link`, for a waiting sign-in of a wallet made with a passkey: besides itself, only that passkey can cancel it. */
+const onlyPasskeyCancels = (viewer: SignInViewer): boolean => viewer.rootPasskey === true && !viewer.rootRemoved && viewer.memberOpens !== true;
+
 /** Where a change the contract allows can be made today (none of them in Passport Home), or why there is none. */
 export type SignInPointer =
   /** D864: the waiting email's own sign-in offers "Cancel this link". */
   | { readonly kind: 'cancel_own_email' }
   /** The contract allows a waiting Google account to cancel itself, but no window offers it. */
   | { readonly kind: 'cancel_own_none' }
-  /** The same in a wallet made with a passkey (layout v7): only the warning not to add money, as no email made the wallet. */
+  /**
+   * The same in a wallet made with a passkey (layout v7): only the warning not to add money, as no email made the wallet
+   * (and, where the passkey isn't the only one that can cancel it, D1017's line would be untrue).
+   */
   | { readonly kind: 'cancel_own_warn' }
   /** D259: the sign-in window's banner offers "Cancel this link" to every sign-in that opens the wallet. */
   | { readonly kind: 'cancel_at_sign_in' }
@@ -230,7 +252,7 @@ export type SignInPointer =
   | { readonly kind: 'not_yours_oldest' }
   /** Layout v7 (D1017): the only sign-in left that opens a wallet whose passkey was removed: nobody can remove it. */
   | { readonly kind: 'keep_one' }
-  /** Layout v7 (D1017): a waiting Google account's own row in a wallet made with a passkey. */
+  /** Layout v7 (D1017): a waiting Google account's own row in a wallet made with a passkey, where only that passkey can cancel it. */
   | { readonly kind: 'cancel_own_passkey' };
 
 /**
@@ -241,8 +263,10 @@ export function pointerFor(viewer: SignInViewer, row: SignInRow, nowMs: number):
   if (row.role === 'first') return null;
   if (row.role === 'waiting') {
     if (!mayCancel(viewer, row)) return null;
-    // `cancel_own_none` names "the email this wallet was made with": in a wallet made with a passkey, its warning alone.
-    if (row.key === viewer.key) return { kind: row.kind === 'email' ? 'cancel_own_email' : viewer.rootPasskey ? 'cancel_own_passkey' : viewer.rootKind === 'other' ? 'cancel_own_warn' : 'cancel_own_none' };
+    // `cancel_own_none` names "the email this wallet was made with": in a wallet made with a passkey, its warning alone,
+    // or, where only that passkey can cancel it (`cancel_link`: not once its removal is in force, `assert_not_removed`;
+    // not where an added sign-in already opens the wallet, as that one can too), D1017's line before it.
+    if (row.key === viewer.key) return { kind: row.kind === 'email' ? 'cancel_own_email' : viewer.rootPasskey ? (onlyPasskeyCancels(viewer) ? 'cancel_own_passkey' : 'cancel_own_warn') : viewer.rootKind === 'other' ? 'cancel_own_warn' : 'cancel_own_none' };
     return { kind: 'cancel_at_sign_in' };
   }
   if (viewer.role === 'waiting') return null;
@@ -309,6 +333,10 @@ export const SIGN_IN_TEXT = Object.freeze({
   passkeyStopsStart: 'This passkey stops working on ',
   passkeyStopsEnd: '.',
   passkeyRemovedStart: 'Passkey removed on ',
+  /** The decided "move your money" line (D1005, the Tech Lead's S2 of 2026-12-10), under "Passkey removed" (2026-12-11, D1023). */
+  passkeyRemovedMoney: 'Removing this passkey won’t make this wallet safe. If someone else may have it, move your money to a new wallet.',
+  /** The passkey's row (the Tech Lead, 2026-12-11, D1023), in place of `otherKind`. */
+  passkeyName: 'A passkey',
   keepOne: 'A wallet must keep one sign-in.',
   notYoursOldest: 'Only your oldest sign-in, or this sign-in itself, can remove it.',
   cancelOwnPasskey: 'Only the passkey this wallet was made with can cancel this.',
@@ -342,21 +370,14 @@ export function signInDate(ms: number): string {
 }
 
 /**
- * D1017's proposal, NOT yet approved for the pages (a question for the Tech Lead): where the wait is under a day, a
- * removal's date also gives the time ("17 December, 14:05"). Off: every date is the chosen form, the day and the month.
+ * A removal's date as the chosen lines write it ("17 December"); where the wait was under a day, with the time
+ * ("17 December, 14:05 UTC"), as D1017 and D1021 (point 12) decided. In UTC, by the notice mail's own rule
+ * (`@hana-id/core/removal-text`), so Home and the mail say the same date on every device (the Tech Lead, 2026-12-11,
+ * D1023). `waitMs`: how long the removal waited.
  */
-export const REMOVAL_DATE_WITH_TIME = false;
-const DAY_MS = 86_400_000;
-
-/**
- * A removal's date as the chosen lines write it ("17 December"), on the device's own clock. `waitMs`: how long the
- * removal waited, used only with `withTime` (see REMOVAL_DATE_WITH_TIME).
- */
-export function removalDate(ms: number, waitMs: number, withTime: boolean = REMOVAL_DATE_WITH_TIME): string {
+export function removalDate(ms: number, waitMs: number): string {
   try {
-    const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' }).format(ms);
-    if (!withTime || waitMs >= DAY_MS) return day;
-    return `${day}, ${new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ms)}`;
+    return removalDateText(ms, waitMs);
   } catch {
     return 'a date Passport Home can’t show';
   }
@@ -364,6 +385,7 @@ export function removalDate(ms: number, waitMs: number, withTime: boolean = REMO
 
 /** How a row is named: the signed-in one in full (Google: "Your Google account"), every other by its kind only. */
 export function rowName(row: SignInRow, address: string | null): string {
+  if (row.passkey) return SIGN_IN_TEXT.passkeyName;
   if (row.you) return row.kind === 'email' && address ? address : row.kind === 'google' ? SIGN_IN_TEXT.yourGoogle : row.kind === 'email' ? 'Your email address' : SIGN_IN_TEXT.otherKind;
   return row.kind === 'email' ? SIGN_IN_TEXT.otherEmail : row.kind === 'google' ? SIGN_IN_TEXT.otherGoogle : SIGN_IN_TEXT.otherKind;
 }
@@ -751,9 +773,13 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
       const live = rows.filter((r) => !entry.gone.has(r.key));
       if (live.length > 1) out.push(d.h('p', { attrs: { id: 'home-sign-ins-shared' } }, SIGN_IN_TEXT.shared));
       out.push(d.h('ul', { class: 'home-device-list home-sign-in-list', attrs: { id: 'home-sign-ins-list' } }, ...rows.map((r, i) => rowView(entry, r, viewer, i))));
-      // Layout v7 (D1017): the passkey this wallet was made with has no row once removed; one line says so, with the day.
-      const removedAt = entry.model.passkeyRemovedAtMs;
-      if (removedAt !== undefined) out.push(d.h('p', { class: 'home-sign-in-fact', attrs: { id: 'home-sign-ins-passkey-removed' } }, icon(d, 'key', 'home-sign-in-ic'), `${SIGN_IN_TEXT.passkeyRemovedStart}${removalDate(removedAt, DAY_MS)}`));
+      // Layout v7 (D1017): the passkey this wallet was made with has no row once removed; one line says so, with the day,
+      // and under it the decided "move your money" line as a warning (D1023).
+      const removed = entry.model.passkeyRemoved;
+      if (removed !== undefined) {
+        out.push(d.h('p', { class: 'home-sign-in-fact', attrs: { id: 'home-sign-ins-passkey-removed' } }, icon(d, 'key', 'home-sign-in-ic'), `${SIGN_IN_TEXT.passkeyRemovedStart}${removalDate(removed.atMs, removed.waitMs)}`));
+        out.push(alert(d, 'warning', { tag: 'p', class: 'home-sign-in-risk', attrs: { id: 'home-sign-ins-passkey-removed-money' } }, SIGN_IN_TEXT.passkeyRemovedMoney));
+      }
       // Said once, where any line sends the user to the app's sign-in: the app shows it only to someone signed out. A row
       // Home cancels itself (D902) sends nobody there.
       const here = (r: SignInRow): boolean => cancelHere(entry, viewer, r, pointerFor(viewer, r, deps.now()));

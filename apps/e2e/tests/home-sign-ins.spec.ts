@@ -746,8 +746,8 @@ test('D902: an answer nobody can read: It may not have been cancelled, and Show 
 // HANA_PASSKEY_REMOVAL_SHOTS_DIR (Chromium only): every state at 1280 and 390, light.
 const REMOVAL_SHOTS = process.env.HANA_PASSKEY_REMOVAL_SHOTS_DIR;
 const DAY_MS = 86_400_000;
-/** 17 December, at noon on the browser's own clock. */
-const DEC17 = new Date(2026, 11, 17, 12, 0).getTime();
+/** 17 December, at noon UTC (removal dates are written in UTC on every device: D1023). */
+const DEC17 = Date.UTC(2026, 11, 17, 12, 0);
 type Removal = { requested_by: string; requested_at_ms: number; effective_at_ms: number; in_force: boolean; in_force_at_ms: number | null; recorded: boolean };
 interface PasskeyWalletState {
   /** A second sign-in of the wallet, of the other kind (Google for an email viewer, an email for a Google one). */
@@ -757,6 +757,8 @@ interface PasskeyWalletState {
   /** The viewer's own sign-in is still waiting. */
   viewerWaiting?: boolean;
   removal?: 'waiting' | 'in_force' | 'recorded';
+  /** The removal waited 10 minutes (sandbox-dev's wait), not 7 days: its date then gives the time. */
+  shortWait?: boolean;
 }
 
 /** Rewrites `get_identity` and `get_account` for Home's signed-in sign-in on both providers. `set` changes the state. */
@@ -785,7 +787,7 @@ async function passkeyWalletViews(home: Page): Promise<{ set: (s: PasskeyWalletS
     const removal: Removal | null =
       s.removal === undefined
         ? null
-        : { requested_by: OTHER, requested_at_ms: DEC17 - 7 * DAY_MS, effective_at_ms: DEC17, in_force: removed, in_force_at_ms: removed ? DEC17 : null, recorded: s.removal === 'recorded' };
+        : { requested_by: OTHER, requested_at_ms: DEC17 - (s.shortWait ? 600_000 : 7 * DAY_MS), effective_at_ms: DEC17, in_force: removed, in_force_at_ms: removed ? DEC17 : null, recorded: s.removal === 'recorded' };
     const view =
       m[1] === 'get_identity'
         ? { key: mine, status: s.viewerWaiting ? 'pending' : 'member', opened: false, root, effective_at_ms: members[0]!.effective_at_ms, account_epoch: 4 }
@@ -800,6 +802,15 @@ async function passkeyWalletViews(home: Page): Promise<{ set: (s: PasskeyWalletS
     },
     done: () => home.unrouteAll({ behavior: 'wait' }),
   };
+}
+
+/** Every request any page of the context makes to a removal route (`/v1/link/retire`, `/v1/home/link/retire/cancel`, …). */
+function watchRemovalRoutes(context: import('@playwright/test').BrowserContext): () => string[] {
+  const seen: string[] = [];
+  context.on('request', (r) => {
+    if (new URL(r.url()).pathname.includes('/link/retire')) seen.push(`${r.method()} ${r.url()}`);
+  });
+  return () => seen;
 }
 
 async function removalShot(home: Page, name: string, browserName: string): Promise<void> {
@@ -817,6 +828,7 @@ async function removalShot(home: Page, name: string, browserName: string): Promi
 test('D1017: a wallet made with a passkey: Home’s six chosen lines, each in its state; nothing is offered; a wallet without a passkey shows none of them', async ({ page, context, browserName }, info) => {
   test.setTimeout(240_000);
   const problems = await watchAuthPages(context);
+  const removalCalls = watchRemovalRoutes(context);
   const scopeId = newScope(browserName);
   const name = 'Passkey lines';
   const app = await newApp({ name, scopeId, loginMethods: 'google,email' });
@@ -829,7 +841,8 @@ test('D1017: a wallet made with a passkey: Home’s six chosen lines, each in it
   await home.goto(`${AUTH_ORIGIN}/home`);
   await homeEmailSignIn(home, to);
   await openApp(home, scopeId, name);
-  const CHOSEN = ['This wallet was made with this passkey.', 'This passkey stops working on', 'Passkey removed on', 'A wallet must keep one sign-in.', 'Only your oldest sign-in, or this sign-in itself, can remove it.', 'Only the passkey this wallet was made with can cancel this.'];
+  const MONEY = 'Removing this passkey won’t make this wallet safe. If someone else may have it, move your money to a new wallet.';
+  const CHOSEN = ['This wallet was made with this passkey.', 'This passkey stops working on', 'Passkey removed on', MONEY, 'A wallet must keep one sign-in.', 'Only your oldest sign-in, or this sign-in itself, can remove it.', 'Only the passkey this wallet was made with can cancel this.'];
   const section = home.locator('#home-sign-ins');
   const see = async (s: PasskeyWalletState | null, first: boolean): Promise<void> => {
     stub.set(s);
@@ -844,8 +857,9 @@ test('D1017: a wallet made with a passkey: Home’s six chosen lines, each in it
   await see(null, true);
   for (const t of CHOSEN) await expect(section).not.toContainText(t);
 
-  // 1. The passkey's own row.
+  // 1. The passkey's own row, titled "A passkey" (D1023).
   await see({ other: 'active' }, false);
+  await expect(passkeyRow.locator('.home-device-name')).toHaveText('A passkey');
   expect(await facts(passkeyRow)).toEqual(['This wallet was made with this passkey.']);
   await expect(signInRows(home)).toHaveCount(3);
   await removalShot(home, '01-home-passkey-row', browserName);
@@ -856,15 +870,18 @@ test('D1017: a wallet made with a passkey: Home’s six chosen lines, each in it
   await expect(passkeyRow.locator('button, a')).toHaveCount(0);
   await removalShot(home, '02-home-removal-waiting', browserName);
 
-  // In force but not yet recorded: not final, so nothing is said of it (and the passkey has no row).
-  await see({ other: 'active', removal: 'in_force' }, false);
+  // In force but not yet recorded: the same line, with the day it took force, then the "move your money" warning
+  // (D1023); the passkey has no row. Here after a 10-minute wait (sandbox-dev's), so the date gives the time, in UTC.
+  await see({ other: 'active', removal: 'in_force', shortWait: true }, false);
   await expect(passkeyRow).toHaveCount(0);
-  await expect(home.locator('#home-sign-ins-passkey-removed')).toHaveCount(0);
+  await expect(home.locator('#home-sign-ins-passkey-removed')).toHaveText('Passkey removed on 17 December, 12:00 UTC');
+  await expect(home.locator('#home-sign-ins-passkey-removed-money')).toHaveText(MONEY);
   await removalShot(home, '03-home-removal-in-force-not-recorded', browserName);
 
   // 3 and 5. Removed, recorded; the other sign-in's row, seen by the one that is not the oldest.
   await see({ other: 'active', viewerOldest: false, removal: 'recorded' }, false);
   await expect(home.locator('#home-sign-ins-passkey-removed')).toHaveText('Passkey removed on 17 December');
+  await expect(home.locator('#home-sign-ins-passkey-removed-money')).toHaveText(MONEY);
   await expect(home.locator('#home-sign-ins-list > li[data-you="false"] .home-sign-in-how')).toHaveText('Only your oldest sign-in, or this sign-in itself, can remove it.');
   await removalShot(home, '04-home-passkey-removed-other-row', browserName);
 
@@ -877,12 +894,14 @@ test('D1017: a wallet made with a passkey: Home’s six chosen lines, each in it
   // No route of Home's was called for any of it, and nothing was asked of the API about a removal.
   expect(await sectionButtons(home)).toEqual(['Show again']);
   await stub.done();
+  expect(removalCalls()).toEqual([]);
   expect(problems()).toEqual([]);
 });
 
-test('D1017: a waiting Google account in a wallet made with a passkey: “Only the passkey this wallet was made with can cancel this.”, then the warning, in the amber box', async ({ page, context, google, browserName }, info) => {
+test('D1017: a waiting Google account in a wallet only a passkey opens: “Only the passkey this wallet was made with can cancel this.”, then the warning, in the amber box; with another sign-in that opens it, the warning alone', async ({ page, context, google, browserName }, info) => {
   test.setTimeout(240_000);
   const problems = await watchAuthPages(context);
+  const removalCalls = watchRemovalRoutes(context);
   const sub = newSub();
   google.accounts = [{ sub, label: 'PKW', email: outside(info, 'pkw'), emailVerified: true }];
   const scopeId = newScope(browserName);
@@ -899,12 +918,21 @@ test('D1017: a waiting Google account in a wallet made with a passkey: “Only t
   await home.goto(`${AUTH_ORIGIN}/home`);
   await signIn(home);
   await openApp(home, scopeId, name);
-  stub.set({ other: 'active', viewerWaiting: true });
+  // Only the passkey opens the wallet: the line is true (`cancel_link`: besides itself, only the passkey may cancel it).
+  stub.set({ other: 'none', viewerWaiting: true });
   await home.locator('#home-sign-ins-show').click();
   const box = home.locator('#home-sign-ins-list > li[data-you="true"] .home-sign-in-risk');
   await expect(box.locator('p')).toHaveText(['Only the passkey this wallet was made with can cancel this.', 'If you didn’t set this up, don’t add money to that wallet.']);
   await expect(home.locator('#home-sign-ins')).not.toContainText('Only the email this wallet was made with');
   await removalShot(home, '06-home-waiting-google-own-row', browserName);
+  // An email already opens it and may cancel it too: the line would be untrue, so the warning alone.
+  stub.set({ other: 'active', viewerWaiting: true });
+  await home.locator('#home-sign-ins-again').click();
+  await expect(signInRows(home)).toHaveCount(3);
+  await expect(box.locator('p')).toHaveText(['If you didn’t set this up, don’t add money to that wallet.']);
+  await expect(home.locator('#home-sign-ins')).not.toContainText('Only the passkey this wallet was made with can cancel this.');
+  await removalShot(home, '07-home-waiting-google-own-row-email-opens', browserName);
   await stub.done();
+  expect(removalCalls()).toEqual([]);
   expect(problems()).toEqual([]);
 });

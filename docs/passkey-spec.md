@@ -2004,8 +2004,11 @@ The screens are still shown to the Tech Lead before any merge of the build, as f
 **The wait and the dates follow the contract (D1017).** Dates above are examples, and "7 days" is the contract's
 wait, never a fixed text: the number comes from the env's `retire_delay_ms`, written in the largest whole unit ("7
 days", "1 day", "2 hours", "10 minutes" on sandbox-dev's 10-minute wait). Where the wait is under a day, every date
-line also gives the time ("on 17 December, 14:05"), as the day alone would not tell the user when. These variants go
-to the Tech Lead with the screens.
+line also gives the time, as the day alone would not tell the user when: "17 December, 14:05 UTC" (the form approved
+by the Tech Lead, 2026-12-10, D1021). **Every removal date is in UTC, on every screen and in every mail, and a time
+says "UTC"** (chosen by the Tech Lead, 2026-12-11, D1023): the mail can't know its reader's time zone, and a page must
+not say another day than the mail. One rule writes them all, `@hana-id/core/removal-text`. The list's other dates
+(when a link started, when one starts) keep their existing form.
 
 **Passport Home's ways-to-sign-in list: six more lines, chosen 2026-12-10 (D1017), built with the removal's pages,
 not in PR 322.** They fill the places where, from layout v7, an existing sentence would be untrue in a wallet made
@@ -2020,6 +2023,16 @@ contract").
 | The last sign-in left | "A wallet must keep one sign-in." |
 | Another sign-in's row after the passkey is removed | "Only your oldest sign-in, or this sign-in itself, can remove it." |
 | A waiting Google account viewing its own row in a wallet made with a passkey | "Only the passkey this wallet was made with can cancel this." then the existing warning "If you didn't set this up, don't add money to that wallet." (PR 322 already shows the warning alone) |
+
+**Chosen by the Tech Lead on 2026-12-11 (D1023), with the build:**
+
+| Where | Chosen 2026-12-11 |
+|---|---|
+| The passkey's row, its title | "A passkey" (in place of "Another way to sign in", for that row only) |
+| A removal in force but not yet recorded | The same line as a recorded one, "Passkey removed on 17 December", dated when it took force |
+| Under "Passkey removed" | The decided "move your money" line, exactly: "Removing this passkey won't make this wallet safe. If someone else may have it, move your money to a new wallet." |
+| The dates of these lines | UTC, by the mail's rule (above); "17 December", or "17 December, 14:05 UTC" where the removal waited under a day. The list's other dates keep their form |
+| "Only the passkey this wallet was made with can cancel this." | Said only where it is true (`cancel_link`): nothing else opens the wallet (an active added sign-in may cancel too) and the passkey's removal is not in force. Otherwise the warning alone. This makes the chosen line true; no new words |
 
 #### 7. Staff's part
 

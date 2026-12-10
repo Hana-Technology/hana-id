@@ -4,6 +4,7 @@
 // read, an answer about someone else), the contract's own rules for who may cancel or remove whom (derived from
 // contracts/hana-signer/src/tests/email.rs "Cancel and unlink"), the last sign-in's guard, and the words.
 import { RECENT_LINK_MS, ViewShapeError, identityKeyHex, parseAccountView, parseIdentityView } from '@hana-id/core';
+import { removalDateText } from '@hana-id/core/removal-text';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +17,6 @@ import {
   type HomeSignInsWho,
   SIGN_INS_READ_LIMIT_MS,
   SIGN_IN_MAX_MS,
-  REMOVAL_DATE_WITH_TIME,
   SIGN_IN_TEXT,
   removalDate,
   type SignInModel,
@@ -28,6 +28,7 @@ import {
   pointerSignsIn,
   pointerText,
   rowFacts,
+  rowName,
   signInDate,
   signInModel,
   cancelTarget,
@@ -746,11 +747,19 @@ describe('a wallet made with a passkey (layout v7, D1013): the table follows ret
     { who: G, effectiveAtMs: T0 + DAY, active: false, auto: false },
   ];
   const one: Member[] = [{ who: E, effectiveAtMs: T0 - 5 * DAY, active: true, auto: false }];
+  /** Nothing but the passkey opens the wallet: the waiting Google account alone, or with a waiting email. */
+  const waitingAlone: Member[] = [{ who: G, effectiveAtMs: T0 + DAY, active: false, auto: false }];
+  const bothWaiting: Member[] = [
+    { who: E, effectiveAtMs: T0 + DAY, active: false, auto: false },
+    { who: G, effectiveAtMs: T0 + 2 * DAY, active: false, auto: false },
+  ];
 
   it('mayCancel and mayRemove agree with the contract for every viewer and row: no removal (and a contract before v7), one waiting, one in force (recorded or not)', () => {
     let checked = 0;
-    for (const members of [two, [...two].reverse(), tie, [...tie].reverse(), oneAndWaiting, one]) {
+    for (const members of [two, [...two].reverse(), tie, [...tie].reverse(), oneAndWaiting, one, waitingAlone, bothWaiting]) {
       for (const retirement of [undefined, null, waiting, inForce(false), inForce(true)]) {
+        // A removal is in force only with a sign-in left that opens the wallet (the model refuses anything else).
+        if (!members.some((x) => x.active) && retirement !== undefined && retirement !== null && retirement !== waiting) continue;
         const chain = passkeyWallet(members, retirement);
         const rules = contract(chain);
         for (const me of members.map((m) => m.who)) {
@@ -769,6 +778,10 @@ describe('a wallet made with a passkey (layout v7, D1013): the table follows ret
             // No sentence names "the sign-in this wallet was made with" once it was removed, or "the email" it wasn't made with.
             if (removed) expect(p?.kind).not.toBe('not_yours');
             expect(p?.kind).not.toBe('cancel_own_none');
+            // "Only the passkey this wallet was made with can cancel this." (a waiting Google account's own row; an email's
+            // offers its own cancel, D864) only where, besides itself, the passkey alone may.
+            const cancellers = [key(K), ...members.map((x) => key(x.who))].filter((j) => j !== r.key && rules.cancel(j, r.key));
+            if (r.role === 'waiting' && r.key === key(me) && r.kind === 'google') expect(p?.kind === 'cancel_own_passkey', `${me.provider} own`).toBe(cancellers.length === 1 && cancellers[0] === key(K));
             // The banner's "Remove it" is offered to the wallet's own sign-in only, which Home never is here.
             expect(['remove_at_sign_in', 'remove_at_sign_in_once']).not.toContain(p?.kind);
             checked += 1;
@@ -828,14 +841,14 @@ describe('a wallet made with a passkey (layout v7, D1013): the table follows ret
       const m = model(passkeyWallet(oneAndWaiting, r), E);
       const row = m.rows.find((x) => x.role === 'waiting')!;
       expect(pointerFor(m.viewer, row, T0)).toEqual({ kind: 'cancel_at_sign_in' });
-      // The waiting Google account itself: the contract lets it cancel, no window offers it, and the old sentence names an email the wallet wasn't made with.
+      // The waiting Google account itself: the contract lets it cancel, no window offers it. An added sign-in already
+      // opens the wallet and can cancel it too (`cancel_link`), so "Only the passkey … can cancel this." would be
+      // untrue: the warning alone, as a risk line (the review of 2026-12-11).
       const own = model(passkeyWallet(oneAndWaiting, r), G);
       expect(mayCancel(own.viewer, own.rows[0]!)).toBe(true);
-      // Its warning stays, alone, as a risk line (the security review of 2026-12-10).
       const p = pointerFor(own.viewer, own.rows[0]!, T0);
-      // D1017's chosen line, then the warning that was there alone before (the security review of 2026-12-10).
-      expect(p).toEqual({ kind: 'cancel_own_passkey' });
-      expect(pointerText(p!, own.rows[0]!)).toEqual({ lines: ['Only the passkey this wallet was made with can cancel this.', 'If you didn’t set this up, don’t add money to that wallet.'], risk: true });
+      expect(p).toEqual({ kind: 'cancel_own_warn' });
+      expect(pointerText(p!, own.rows[0]!)).toEqual({ lines: ['If you didn’t set this up, don’t add money to that wallet.'], risk: true });
       expect(pointerSignsIn(p)).toBe(false);
     }
     expect(SIGN_IN_TEXT.cancelOwnNone.endsWith(` ${SIGN_IN_TEXT.cancelOwnNoneMoney}`)).toBe(true);
@@ -851,12 +864,51 @@ describe('a wallet made with a passkey (layout v7, D1013): the table follows ret
     }
   });
 
-  it('on the page: a waiting Google account in a wallet made with a passkey sees the chosen line, then the warning, in the amber box', async () => {
-    const h = start(passkeyWallet(oneAndWaiting), who(G));
+  it('“Only the passkey this wallet was made with can cancel this.” is said only where it is true: nothing else that opens the wallet, the passkey not removed', () => {
+    // True: only the passkey opens the wallet (another waiting sign-in can't cancel, `assert_active_in`), its removal
+    // not in force (none, or one that waits).
+    for (const members of [waitingAlone, bothWaiting]) {
+      for (const r of [undefined, null, waiting]) {
+        const own = model(passkeyWallet(members, r), G);
+        const mine = own.rows[0]!;
+        expect([mine.you, mine.role]).toEqual([true, 'waiting']);
+        const p = pointerFor(own.viewer, mine, T0);
+        expect(p).toEqual({ kind: 'cancel_own_passkey' });
+        expect(pointerText(p!, mine)).toEqual({ lines: ['Only the passkey this wallet was made with can cancel this.', 'If you didn’t set this up, don’t add money to that wallet.'], risk: true });
+        // The contract's own answer: besides itself, only the passkey may cancel it.
+        const rules = contract(passkeyWallet(members, r));
+        const keys = [key(K), ...members.map((x) => key(x.who))];
+        expect(keys.filter((j) => j !== key(G) && rules.cancel(j, key(G)))).toEqual([key(K)]);
+      }
+    }
+    // (a) Once the passkey's removal is in force, `cancel_link` refuses it (`assert_not_removed`): the warning alone.
+    const removedOnly = viewer('waiting', 'g', 'google', { rootKind: 'other', rootPasskey: true, rootRemoved: true });
+    expect(pointerFor(removedOnly, row('waiting', 'g', { kind: 'google', you: true }), T0)).toEqual({ kind: 'cancel_own_warn' });
+    // (b) Another sign-in that opens the wallet can cancel it too: the warning alone, removal or not.
+    const memberToo = viewer('waiting', 'g', 'google', { rootKind: 'other', rootPasskey: true, memberOpens: true });
+    expect(pointerFor(memberToo, row('waiting', 'g', { kind: 'google', you: true }), T0)).toEqual({ kind: 'cancel_own_warn' });
+    for (const r of [undefined, null, waiting, inForce(false), inForce(true)]) {
+      const own = model(passkeyWallet(oneAndWaiting, r), G);
+      expect(own.viewer.memberOpens).toBe(true);
+      const rules = contract(passkeyWallet(oneAndWaiting, r));
+      expect(rules.cancel(key(E), key(G))).toBe(true);
+      expect(pointerFor(own.viewer, own.rows[0]!, T0)?.kind).toBe('cancel_own_warn');
+    }
+    // Nothing opens the wallet but the passkey: the model says so.
+    expect(model(passkeyWallet(waitingAlone), G).viewer.memberOpens).toBeUndefined();
+  });
+
+  it('on the page: a waiting Google account in a wallet only the passkey opens sees the chosen line, then the warning, in the amber box; with another sign-in that opens it, the warning alone', async () => {
+    const h = start(passkeyWallet(waitingAlone), who(G));
     await shown(h);
-    const box = document.querySelector('#home-sign-ins-list > li[data-you="true"] .home-sign-in-risk');
-    expect([...box!.querySelectorAll('p')].map((x) => x.textContent)).toEqual(['Only the passkey this wallet was made with can cancel this.', 'If you didn’t set this up, don’t add money to that wallet.']);
+    const box = (): Element => document.querySelector('#home-sign-ins-list > li[data-you="true"] .home-sign-in-risk')!;
+    expect([...box().querySelectorAll('p')].map((x) => x.textContent)).toEqual(['Only the passkey this wallet was made with can cancel this.', 'If you didn’t set this up, don’t add money to that wallet.']);
     expect(pageText()).not.toContain('Only the email this wallet was made with');
+    resetDom();
+    const member = start(passkeyWallet(oneAndWaiting), who(G));
+    await shown(member);
+    expect([...box().querySelectorAll('p')].map((x) => x.textContent)).toEqual(['If you didn’t set this up, don’t add money to that wallet.']);
+    expect(pageText()).not.toContain(SIGN_IN_TEXT.cancelOwnPasskey);
   });
 
   it('no dropped line was a warning: every risk line a viewer had before is still a risk line in a wallet made with a passkey', () => {
@@ -881,8 +933,8 @@ describe('a wallet made with a passkey (layout v7, D1013): the table follows ret
 
   const passkeyRow = (): Element => document.querySelector('#home-sign-ins-list > li[data-kind="other"][data-role="first"]')!;
   const factsOf = (li: Element): string[] => [...li.querySelectorAll('.home-sign-in-fact')].map((x) => x.textContent ?? '');
-  /** 17 December at noon on the device's clock, so the day is the same in every time zone the tests run in. */
-  const DEC17 = new Date(2026, 11, 17, 12, 0).getTime();
+  /** 17 December 2026 at noon, UTC (removal dates are written in UTC: the Tech Lead, 2026-12-11, D1023). */
+  const DEC17 = Date.UTC(2026, 11, 17, 12, 0);
 
   it('the six chosen lines are exactly the Tech Lead’s (D1017)', () => {
     expect(SIGN_IN_TEXT.passkeyFirst).toBe('This wallet was made with this passkey.');
@@ -893,14 +945,41 @@ describe('a wallet made with a passkey (layout v7, D1013): the table follows ret
     expect(SIGN_IN_TEXT.cancelOwnPasskey).toBe('Only the passkey this wallet was made with can cancel this.');
   });
 
-  it('a removal’s date is the day and the month; the time under a day is a proposal that is switched off', () => {
-    expect(REMOVAL_DATE_WITH_TIME).toBe(false);
-    const at = new Date(2026, 11, 17, 14, 5).getTime();
-    for (const wait of [7 * DAY, DAY, 600_000, 0]) expect(removalDate(at, wait)).toBe('17 December');
-    // The seam, were it approved: only where the wait is under a day.
-    expect(removalDate(at, 600_000, true)).toBe('17 December, 14:05');
-    expect(removalDate(at, DAY, true)).toBe('17 December');
+  it('a removal’s date is the day and the month, in UTC; where the wait was under a day, with the time and “UTC” (D1017, D1021 point 12, D1023)', () => {
+    const at = Date.UTC(2026, 11, 17, 14, 5);
+    for (const wait of [7 * DAY, DAY]) expect(removalDate(at, wait)).toBe('17 December');
+    for (const wait of [DAY - 1, 600_000, 0]) expect(removalDate(at, wait)).toBe('17 December, 14:05 UTC');
     expect(removalDate(Number.NaN, DAY)).toBe('a date Passport Home can’t show');
+    expect(removalDate(at, -1)).toBe('a date Passport Home can’t show');
+    // One rule with the notice mail (`@hana-id/core/removal-text`, which the email issuer re-exports).
+    for (const [ms, wait] of [[at, 7 * DAY], [at, 600_000], [Date.UTC(2027, 0, 1, 0, 3), 600_000], [Date.UTC(2027, 0, 1) - 1, DAY]] as const) expect(removalDate(ms, wait)).toBe(removalDateText(ms, wait));
+  });
+
+  it('a removal at 20:00 UTC on 17 December reads “17 December” on a device eight hours ahead of UTC, as in the mail', () => {
+    const zone = process.env.TZ;
+    process.env.TZ = 'Asia/Kuala_Lumpur';
+    try {
+      const at = Date.UTC(2026, 11, 17, 20, 0);
+      // The device's own clock is already on the 18th.
+      expect(new Date(at).getDate()).toBe(18);
+      expect(new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' }).format(at)).toBe('18 December');
+      expect(removalDate(at, 7 * DAY)).toBe('17 December');
+      expect(removalDate(at, 600_000)).toBe('17 December, 20:00 UTC');
+      expect(removalDate(at, 7 * DAY)).toBe(removalDateText(at, 7 * DAY));
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
+  it('the passkey’s row is titled “A passkey” (the Tech Lead, 2026-12-11, D1023); every other row keeps its name', () => {
+    expect(SIGN_IN_TEXT.passkeyName).toBe('A passkey');
+    const m = model(passkeyWallet(two), E);
+    const pk = m.rows.find((r) => r.passkey)!;
+    expect(rowName(pk, null)).toBe('A passkey');
+    const { passkey: _passkey, ...plain } = pk;
+    expect(rowName(plain, null)).toBe(SIGN_IN_TEXT.otherKind);
+    expect(rowName(row('member', 'x', { kind: 'other' }), null)).toBe('Another way to sign in');
   });
 
   it('on the page: the passkey’s own row says the wallet was made with it; with a removal waiting, when it stops working; nothing else changes', async () => {
@@ -917,30 +996,59 @@ describe('a wallet made with a passkey (layout v7, D1013): the table follows ret
     expect(document.getElementById('home-sign-ins-passkey-removed')).toBeNull();
   });
 
-  it('on the page: a removed passkey is one line with its day, only once the removal is recorded; the last sign-in and the others get their chosen lines', async () => {
-    const final = { ...(inForce(true) as object), effective_at_ms: DEC17, in_force_at_ms: DEC17 };
+  it('on the page: a removed passkey is one line with its day, then the “move your money” warning, once the removal is in force (recorded or not); the last sign-in and the others get their chosen lines', async () => {
+    const removedLine = (): string | null | undefined => document.getElementById('home-sign-ins-passkey-removed')?.textContent;
+    const moneyLine = (): Element | null => document.getElementById('home-sign-ins-passkey-removed-money');
+    const final = { ...(inForce(true) as object), requested_at_ms: DEC17 - 7 * DAY, effective_at_ms: DEC17, in_force_at_ms: DEC17 };
     const h = start(passkeyWallet(two, final), who(G));
     await shown(h);
-    expect(document.getElementById('home-sign-ins-passkey-removed')?.textContent).toBe('Passkey removed on 17 December');
+    expect(removedLine()).toBe('Passkey removed on 17 December');
+    // The decided "move your money" line, letter for letter, right under it, as a warning (the Tech Lead, 2026-12-11, D1023).
+    expect(SIGN_IN_TEXT.passkeyRemovedMoney).toBe('Removing this passkey won’t make this wallet safe. If someone else may have it, move your money to a new wallet.');
+    expect(moneyLine()?.textContent).toBe(SIGN_IN_TEXT.passkeyRemovedMoney);
+    expect(moneyLine()?.classList.contains('jp-alert-warning')).toBe(true);
+    expect(document.getElementById('home-sign-ins-passkey-removed')?.nextElementSibling).toBe(moneyLine());
     expect(document.querySelector('#home-sign-ins-list > li[data-kind="other"]')).toBeNull();
     // The other sign-in's row, seen by the one that isn't the oldest.
     const otherRow = document.querySelector('#home-sign-ins-list > li[data-you="false"] .home-sign-in-how');
     expect(otherRow?.textContent).toBe('Only your oldest sign-in, or this sign-in itself, can remove it.');
-    // In force but not recorded yet: not final, so the line is not said.
-    const notYet = start(passkeyWallet(two, { ...(inForce(false) as object), effective_at_ms: DEC17, in_force_at_ms: DEC17 }), who(G));
+    // In force but not recorded yet: the same line, with the day it took force (the Tech Lead, 2026-12-11, D1023).
+    resetDom();
+    const notYet = start(passkeyWallet(two, { ...(inForce(false) as object), requested_at_ms: DEC17 - 7 * DAY, effective_at_ms: DEC17, in_force_at_ms: DEC17 }), who(G));
     await shown(notYet);
+    expect(removedLine()).toBe('Passkey removed on 17 December');
+    expect(moneyLine()?.textContent).toBe(SIGN_IN_TEXT.passkeyRemovedMoney);
+    // A wait under a day (sandbox-dev's 10 minutes): the time too, in UTC, from the real wait, not a fixed day.
+    resetDom();
+    const short = start(passkeyWallet(two, { ...(inForce(true) as object), requested_at_ms: DEC17 - 600_000, effective_at_ms: DEC17, in_force_at_ms: DEC17 }), who(G));
+    await shown(short);
+    expect(removedLine()).toBe('Passkey removed on 17 December, 12:00 UTC');
+    // While it only waits: neither line.
+    resetDom();
+    const waits = start(passkeyWallet(two, waiting), who(G));
+    await shown(waits);
     expect(document.getElementById('home-sign-ins-passkey-removed')).toBeNull();
+    expect(moneyLine()).toBeNull();
+    resetDom();
     const last = start(passkeyWallet(one, final), who(E));
     await shown(last);
     expect(document.querySelector('#home-sign-ins-list > li[data-you="true"] .home-sign-in-how')?.textContent).toBe('A wallet must keep one sign-in.');
     expect(pageText()).not.toContain('can’t be removed');
   });
 
+  it('the model: a removal in force carries when it took force and how long it waited, recorded or not; none while it waits', () => {
+    const at = { ...(inForce(false) as object), requested_at_ms: DEC17 - 600_000, effective_at_ms: DEC17, in_force_at_ms: DEC17 };
+    expect(model(passkeyWallet(two, at), G).passkeyRemoved).toEqual({ atMs: DEC17, waitMs: 600_000 });
+    expect(model(passkeyWallet(two, { ...at, recorded: true }), G).passkeyRemoved).toEqual({ atMs: DEC17, waitMs: 600_000 });
+    expect(model(passkeyWallet(two, waiting), G).passkeyRemoved).toBeUndefined();
+    expect(model(passkeyWallet(two), G).passkeyRemoved).toBeUndefined();
+  });
+
   it('nothing of this shows without a passkey wallet: a wallet made with Google or an email, on a contract before v7, reads exactly as before', async () => {
     const h = start({ opened: new Set([key(E)]), accounts: [{ root: E, members: [{ who: G, effectiveAtMs: T0 - 4 * DAY, active: true, auto: false }], epoch: 2 }] }, who(G));
     await shown(h);
     const text = pageText();
-    for (const t of [SIGN_IN_TEXT.passkeyFirst, SIGN_IN_TEXT.passkeyStopsStart, SIGN_IN_TEXT.passkeyRemovedStart, SIGN_IN_TEXT.keepOne, SIGN_IN_TEXT.notYoursOldest, SIGN_IN_TEXT.cancelOwnPasskey]) expect(text).not.toContain(t);
+    for (const t of [SIGN_IN_TEXT.passkeyFirst, SIGN_IN_TEXT.passkeyStopsStart, SIGN_IN_TEXT.passkeyRemovedStart, SIGN_IN_TEXT.passkeyRemovedMoney, SIGN_IN_TEXT.passkeyName, SIGN_IN_TEXT.keepOne, SIGN_IN_TEXT.notYoursOldest, SIGN_IN_TEXT.cancelOwnPasskey]) expect(text).not.toContain(t);
     const m = model({ opened: new Set([key(E)]), accounts: [{ root: E, members: one.map((x) => ({ ...x, who: G })), epoch: 2 }] }, G);
     expect(JSON.stringify(m)).not.toMatch(/passkey|stops/u);
   });
@@ -970,7 +1078,9 @@ describe('a wallet made with a passkey (layout v7, D1013): the table follows ret
       ['other', 'first', false],
       ['google', 'member', false],
     ]);
-    expect(rows()[1]!.text).toContain(SIGN_IN_TEXT.otherKind);
+    // Its title is "A passkey" (the Tech Lead, 2026-12-11, D1023), not "Another way to sign in".
+    expect(rows()[1]!.text).toContain('A passkey');
+    expect(rows()[1]!.text).not.toContain(SIGN_IN_TEXT.otherKind);
     expect(rows()[1]!.text).not.toContain(SIGN_IN_TEXT.first);
     expect(rows()[2]!.text).toContain(SIGN_IN_TEXT.notYours);
     resetDom();
@@ -983,6 +1093,7 @@ describe('a wallet made with a passkey (layout v7, D1013): the table follows ret
     expect(pageText()).not.toContain(SIGN_IN_TEXT.first);
     expect(pageText()).not.toContain(SIGN_IN_TEXT.notYours);
     expect(pageText()).not.toContain(SIGN_IN_TEXT.otherKind);
+    expect(pageText()).not.toContain(SIGN_IN_TEXT.passkeyName);
     resetDom();
     const lied = start(passkeyWallet(two, inForce(true)), who(E));
     lied.chain2 = passkeyWallet(two, null);

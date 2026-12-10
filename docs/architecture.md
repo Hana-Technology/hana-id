@@ -2081,14 +2081,20 @@ itself, can remove it" (once the passkey was removed), "Only the email this wall
 (a waiting Google account, which keeps the warning that follows it, "If you didn't set this up, don't add money to
 that wallet.", alone in the amber box), and the banner's "Remove it" (offered to the wallet's own sign-in only). The
 words for these cases were chosen on 2026-12-10 (D1017) and **Home now says them (D1023, branch
-`feat/passkey-removal-pages`, not merged, not deployed):** the passkey's own row "This wallet was made with this
-passkey."; while its removal waits, a second line "This passkey stops working on 17 December." (the row keeps
-everything else; Home offers no button for it); once the removal is in force **and recorded**, one line under the list
-"Passkey removed on 17 December" (in force but not recorded: no line); the last sign-in "A wallet must keep one
-sign-in."; another sign-in's row seen by one that is not the oldest "Only your oldest sign-in, or this sign-in itself,
-can remove it."; a waiting Google account's own row "Only the passkey this wallet was made with can cancel this."
-before its warning. The date is the day and the month on the device's clock (`removalDate`; a time for waits under a
-day is built behind `REMOVAL_DATE_WITH_TIME`, off, a question for the Tech Lead). The banner's "Remove it" is still
+`feat/passkey-removal-pages`, not merged, not deployed):** the passkey's row is titled "A passkey" (the Tech Lead,
+2026-12-11) and says "This wallet was made with this passkey."; while its removal waits, a second line "This passkey
+stops working on 17 December." (the row keeps everything else; Home offers no button for it); once the removal is in
+force, recorded on chain or not (the Tech Lead, 2026-12-11), one line under the list "Passkey removed on 17 December"
+(the moment it took force, `in_force_at_ms`), then the decided "move your money" line as a warning, "Removing this
+passkey won't make this wallet safe. If someone else may have it, move your money to a new wallet."; the last sign-in
+"A wallet must keep one sign-in."; another sign-in's row seen by one that is not the oldest "Only your oldest sign-in,
+or this sign-in itself, can remove it."; a waiting Google account's own row "Only the passkey this wallet was made with
+can cancel this." before its warning, **only where that is true** (`cancel_link`): nothing else opens the wallet (an
+active added sign-in may cancel it too) and the passkey's removal is not in force (`assert_not_removed`); otherwise the
+warning alone. The date is the day and the month in UTC, and where the removal waited under a day the time too, "17
+December, 14:05 UTC" (`removalDate`, which is the notice mail's own rule, `@hana-id/core/removal-text`, so Home and the
+mail say the same date on every device; the wait is the removal's own, `effective_at_ms` or `in_force_at_ms` less
+`requested_at_ms`). The banner's "Remove it" is still
 offered to the wallet's own sign-in only. Still not built (D1023 says why each waits): Home's cancel of a removal and
 every screen of the passkey's holder (no page signs in with a passkey), a backup's flow in the sign-in window (words
 not chosen), and two of the three earlier follow-ups: the oldest sign-in
@@ -2480,7 +2486,7 @@ The second part of the removal (the first is the contract's, above). Code: `apps
 routes), `link-views.ts` (`retirement` in the two reads), `views.ts` (`retire_delay_ms`), `session-use.ts` (the
 cut-off flag), `panics.ts` (the new refusals), `relayer-config.ts` and `scripts/lib/contract.ts` (the two methods in
 the session pool); `apps/email-issuer/src/handlers.ts` (the notice route, the notices at issue, the identity-key
-index), `commitment.ts` and `layouts.ts` (the two actions), `mail.ts` and `removal-text.ts` (the texts), `chain.ts`
+index), `commitment.ts` and `layouts.ts` (the two actions), `mail.ts` and `removal-text.ts` (the texts; the date rule itself is `packages/core/src/removal-text.ts`, shared with Home's list, D1023), `chain.ts`
 (`retireDelayMs`, `accountOnBoth`), migration `0006_removal_notices.sql`; `scripts/lib/admin-passkey-removal.ts`.
 
 ```

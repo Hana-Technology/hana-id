@@ -131,6 +131,9 @@ describe('a sponsored action’s window', () => {
     const el = render(decodeSponsored({ calls: [sponsoredCall(UNKNOWN, CHECK_IN_DATA)] }));
     expect(el.dataset.explainable).toBe('false');
     expect(el.querySelector('.danger-box p.risk-lead.summary-warning.cannot-explain')?.textContent).toBe('Journear can’t check what this does. It could take your money or tokens. If you’re not sure, reject it.');
+    // D1011: the title names no address; the program is whole in its row.
+    expect(el.querySelector('h2.summary-headline')?.textContent).toBe('Use an unknown program');
+    expect([...el.querySelectorAll('dl.id-rows')].map((r) => r.textContent?.replace(/\s/gu, ''))).toEqual([`Program${UNKNOWN}`]);
     // D974: the reason in the fold.
     expect(details(el).querySelector('p.why-unchecked')?.textContent).toBe('Why Journear can’t check it: it asks for an action Journear doesn’t know');
     expect(details(el).textContent).toContain(`Unknown function ${CHECK_IN_DATA}. Its raw data:`);
@@ -343,7 +346,7 @@ describe('NEAR calls: a malformed standard call is red, a value-like name amber 
     const el = renderApproval(dom(document), decodeApprovalRequest({ kind: 'near_tx', chain: 'near', address: me, context: { nearNetwork: 'testnet' }, bytes }), APP, { envNetwork: 'testnet', testApp: false, address: me });
     document.body.replaceChildren(el);
     expect(el.querySelector('.danger-box p.risk-lead.cannot-explain')?.textContent).toContain('it uses ft_transfer on tok.testnet in a non-standard way');
-    expect(el.querySelector('.warning-box p.risk-lead.may-move-tokens')?.textContent).toBe(`This uses tok.testnet (storage_withdraw). It may move tokens or NEAR you keep with tok.testnet. Approve only if you expected this from ${APP}.`);
+    expect(el.querySelector('.warning-box p.risk-lead.may-move-tokens')?.textContent).toBe(`This may move tokens or NEAR you keep with tok.testnet. Approve only if you expected this from ${APP}.`);
     expect(details(el).open).toBe(false);
   });
 });

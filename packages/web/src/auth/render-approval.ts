@@ -1822,7 +1822,8 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   // anything else changes nothing.
   const label = windowLabel(decoded, ctx);
   // A control change's bullet repeats nothing: when its step's own line is in view (the headline of a single step, or a
-  // grouped line, which names the whole key, signer or address), the bullet is dropped. The banner always stays, and
+  // grouped line, which names the whole key, signer or address), the bullet is dropped. Only control changes carry a
+  // step (D1011: a function call never does, so plain NEAR calls merged into one line lose no red line by it). The banner always stays, and
   // steps left out of the lines keep their bullets (the summary's step_left_out).
   const shown = new Set(summary.shownSteps ?? []);
   const dangers = k.alerts.dangers.filter((it) => it.step === undefined || !shown.has(it.step));
@@ -1843,7 +1844,9 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   // D859: every long value the window names, numbered where two share a short form (or one shares the user's own).
   // D974: the title is the headline without "{App} wants to" (the header names the app); every value kept.
   const title = summaryTitle(summary.headline);
-  const book = new IdBook([title, ...summary.lines, ...[...red, ...amber].flatMap((it) => [it.full, it.short])], ctx.address ?? '');
+  // D1011: the program of "Use an unknown program" is one of them, though no sentence names it (its row is the title's).
+  const unnamed: SummaryText[] = summary.programRow === undefined ? [] : [[idp(summary.programRow, 'program')]];
+  const book = new IdBook([title, ...unnamed, ...summary.lines, ...[...red, ...amber].flatMap((it) => [it.full, it.short])], ctx.address ?? '');
   // D974: what the request moves, exactly, and who to: each counterparty whole in the card, so no box repeats it.
   const moves = summary.movements ?? [];
   for (const m of moves) book.reserve(m.counterparty);
@@ -1852,6 +1855,8 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   const headRefs: IdRef[] = [];
   // The headline is the window's heading: a name it doesn't show reads "Unnamed app" there (D970).
   const headlineEl = d.h('h2', { class: 'summary-headline' }, ...summaryNodes(d, title, appTitle(appName), book, headRefs));
+  // D1011: the program of "Use an unknown program" (no sentence names it): whole, in the row the title's values get.
+  if (summary.programRow !== undefined) headRefs.push({ role: 'program', full: summary.programRow });
   const headRows = book.rows(d, headRefs);
   const redBox = riskBox(d, 'danger', red, appName, book);
   // D974: the amber box right under the red one (both under the title, before anything a partner sizes).

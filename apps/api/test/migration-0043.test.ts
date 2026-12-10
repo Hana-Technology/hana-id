@@ -36,7 +36,7 @@ beforeAll(async () => {
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
   // 0044 (D996, the record of revoked shares), 0045 (D995, sign-in step 4's switch), 0046 (D1008) and 0047 (D1014,
-  // 0044's table dropped) follow it; the API's deploy requires the last one's name (package.json `deploy`).
+  // 0044's trigger dropped, its table emptied) follow it; the API's deploy requires the last one's name (package.json `deploy`).
   expect(at).toBe(migrations.length - 5);
   await applyD1Migrations(db, migrations.slice(0, at));
   // Before it, the name is refused (why this migration exists).

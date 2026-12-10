@@ -369,7 +369,7 @@ describe('check-instant-signin: --d1 (the switch’s row and the migrations, rea
       'd1: 0041_instant_signin_alerts.sql is not applied',
       'd1: 0042_instant_signin_spike_age.sql is not applied',
     ]);
-    // 0044 is still one of them: the list is 0040 to 0045 (its table is dropped again by 0047, D1014, not required here).
+    // 0044 is still one of them: the list is 0040 to 0045 (0047, D1014, empties its table; not required here).
     expect((await d1({}, [{ name: 'instant_signin', value: 0 }], ['0044_revoked_shares.sql'])).failures).toEqual(['d1: 0044_revoked_shares.sql is not applied']);
     // No row: the switch was never set, which is off (sandbox-dev after its first deploy, 2026-12-09).
     const never = await d1({}, [], []);

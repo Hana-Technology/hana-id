@@ -426,7 +426,7 @@ async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, re
   if (settingsRead) exec?.waitUntil(settingsRead);
   try {
     // Another app's share (same scope or not) is unknown here, as is one whose row the cron has pruned (D1014: the
-    // record of explicit revokes that used to answer for a pruned one, D996, is gone).
+    // record of explicit revokes that used to answer for a pruned one, D996, is retired).
     const row = await timed(ctx, 'shareRow', getShare(env.DB, app.id, req.shareId));
     if (!row) return reject(ctx, 404, 'unknown_share', 'Unknown share');
     const now = Date.now();

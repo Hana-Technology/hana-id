@@ -5,7 +5,7 @@
 // record with exactly its key, app, MASKED session public key (the row's `revoked_pk`, never its `session_pk`) and
 // time, in that same statement, whichever statement it is; one without both values leaves none; a share that only ran
 // out, a pruned row, a counter move or a second revoke leave none; an app's records go with the app.
-// Migration 0047 (D1014) drops the table, its indexes and the trigger again (migration-0047.test.ts); this file still
+// Migration 0047 (D1014) drops the trigger again and empties the table (migration-0047.test.ts); this file still
 // holds 0044 to what it did, on a database at 0044, since every deployed env applied it.
 import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -68,7 +68,7 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // 0045 (D995), 0046 (D1008) and 0047 (D1014, which drops this file's table and trigger) follow it; the API's deploy
+  // 0045 (D995), 0046 (D1008) and 0047 (D1014, which drops this file's trigger and empties its table) follow it; the API's deploy
   // requires the last one's name (package.json `deploy`).
   expect(at).toBe(migrations.length - 4);
   await applyD1Migrations(db, migrations.slice(0, at));

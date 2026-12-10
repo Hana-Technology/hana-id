@@ -1,13 +1,15 @@
 // D1014: what a share action is told about a revoked share, while its row is kept and after the cron has pruned it,
-// now that D996's record of revoked shares (migration 0044) is retired by migration 0047.
+// now that D996's record of revoked shares (migration 0044) is retired: no code of this build reads or writes it, and
+// migration 0047 drops its trigger and empties it.
 //
 // - While the row is kept (SHARE_TOMBSTONE_MS, 7 days from the share's creation) the row answers, exactly as before:
 //   a revoked share is `410 share_revoked` (or, for a row older than the app's session length, the refusal named
 //   first, as it always was). The cron keeps a revoked row until it is that old, and prunes it one moment later.
 // - Once the row is gone the answer is `404 unknown_share`, for every action, any counter and the share's own key:
-//   the same as for an id never issued. Only reads; no statement names the dropped table. A row pruned between an
+//   the same as for an id never issued. Only reads; no statement names the record's table. A row pruned between an
 //   action's two reads is 404 too.
-// - A new share's row leaves `revoked_key` and `revoked_pk` NULL; revoking still counts only the shares it ended; the
+// - The trigger is gone and the table is kept empty (for an API from before D1014): no revoke path writes a record. A
+//   new share's row leaves `revoked_key` and `revoked_pk` NULL; revoking still counts only the shares it ended; the
 //   cron no longer has a part for the record, and says nothing of it.
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -35,10 +37,11 @@ async function prune(...shares: Share[]): Promise<void> {
   for (const s of shares) expect(await storedShare(s.shareId)).toBeNull();
 }
 
-describe('the record of revoked shares is gone (D1014, migration 0047)', () => {
-  it('no table, index or trigger of it is left in the schema; `vault_shares` keeps its two columns', async () => {
-    const names = (await env.DB.prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'revoked_shares%' OR name = 'vault_shares_revoked_record'").all<{ name: string }>()).results.map((r) => r.name);
-    expect(names).toEqual([]);
+describe('the record of revoked shares is retired (D1014, migration 0047)', () => {
+  it('no trigger writes it; the empty table and its indexes stay for an older API; `vault_shares` keeps its two columns', async () => {
+    const names = (await env.DB.prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'revoked_shares%' OR name = 'vault_shares_revoked_record' ORDER BY name").all<{ name: string }>()).results.map((r) => r.name);
+    expect(names).toEqual(['revoked_shares', 'revoked_shares_app', 'revoked_shares_revoked_at']);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'vault_shares' AND sql LIKE '%revoked_shares%'").first<{ n: number }>())!.n).toBe(0);
     const columns = (await env.DB.prepare("SELECT name FROM pragma_table_info('vault_shares')").all<{ name: string }>()).results.map((r) => r.name);
     expect(columns).toEqual(expect.arrayContaining(['revoked_at', 'revoked_key', 'revoked_pk']));
   });
@@ -76,6 +79,8 @@ describe('the record of revoked shares is gone (D1014, migration 0047)', () => {
     await setSettings(app.id, { persistence: 'none' });
     expect(await answer(await act(app, asker, 'unlock', 2))).toEqual([410, 'share_revoked']);
     expect((await storedShare(asker.shareId))!.revoked_at).not.toBeNull();
+    // None of them left a record.
+    expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM revoked_shares WHERE app_id = ?1').bind(app.id).first<{ n: number }>())!.n).toBe(0);
   });
 });
 

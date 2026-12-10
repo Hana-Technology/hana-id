@@ -2044,6 +2044,10 @@ export class Vault {
     // The SDK opened an approval popup for this request in the user's click (D99): hold the launcher for its hello, and
     // close it if the request ends without an approval screen (auto-approved under the policy, or refused).
     const claim = request.popupOpened === true ? (this.approvals?.claim() ?? null) : null;
+    // D1019: a sign-out asked for while the vault is still starting (its start-up unlock can wait on the API for
+    // seconds) is marked now, in this task: if the page goes away before the start is over, the next load finishes it.
+    // If it stays, the logout below runs after the start and ends whatever the unlock brought back.
+    if (request.method === 'hana_logout' && this.config.settings.persistence === 'session') this.markSignedOut();
     try {
       await this.started;
       this.reply(request.id, await this.dispatch(request));
@@ -3647,7 +3651,8 @@ export class Vault {
   private async logout(): Promise<void> {
     this.logoutEpoch++;
     // D1019: first, and at once (localStorage is synchronous): the delete below is asynchronous, and a page may go away
-    // before the browser has run it.
+    // before the browser has run it. Without a store (this browser refused it at this load) nothing is deleted below,
+    // and a mark already set stays: the first load whose storage works finishes the sign-out.
     if (this.store) this.markSignedOut();
     const s = this.live();
     const d = s ? null : this.dormant;

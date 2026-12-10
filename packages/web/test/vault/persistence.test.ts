@@ -1312,7 +1312,8 @@ describe('a sign-out the page did not live to finish is finished by the next loa
     const { first } = await loggedInAt(browser, { options: { keptStore: marks } });
     expect((await first.request('hana_logout')).result).toBeNull();
     // Set during the sign-out (before the delete), gone by the reply: only the fixed key and "1".
-    expect(seen.filter((x) => x.startsWith(SIGNED_OUT_KEY_PREFIX))).toEqual([`${MARK}=1`]);
+    // (Twice: when the request arrived, and at the logout itself.)
+    expect(seen.filter((x) => x.startsWith(SIGNED_OUT_KEY_PREFIX))).toEqual([`${MARK}=1`, `${MARK}=1`]);
     expect(marks.map.has(MARK)).toBe(false);
     expect(await stored(browser)).toBeUndefined();
   });
@@ -1360,6 +1361,64 @@ describe('a sign-out the page did not live to finish is finished by the next loa
     const later = await tab(browser, { options: { keptStore: marks } });
     expect((await later.ready()).status).toBe('logged_out');
     expect(liveShares(browser)).toHaveLength(0);
+  });
+
+  it('a sign-out asked for while the vault is still starting (its unlock waits on the API), then the page goes away: the next load is signed out, the record deleted, the share revoked', { retry: 0 }, async () => {
+    const browser = new Browser();
+    const marks = new Marks();
+    await loggedInAt(browser, { options: { keptStore: marks } });
+    const held = holdUnlocks(browser);
+    const b = openTab(browser, { googleJwk: g.jwk, options: { keptStore: marks } });
+    tabs.push(b);
+    b.hello();
+    await until(() => held.calls() === 1, 'the start-up unlock sent');
+    b.port.postMessage({ v: 1, id: 'early-1', method: 'hana_logout' });
+    await until(() => marks.map.has(MARK), 'the mark');
+    // Marked in the task the request arrived in, with the start still waiting; then the page goes.
+    expect(marks.map.get(MARK)).toBe('1');
+    expect(await stored(browser)).toBeDefined();
+    b.close();
+    held.release();
+    const next = await tab(browser, { options: { keptStore: marks } });
+    expect((await next.ready()).status).toBe('logged_out');
+    expect(prkOf(next)).toBeUndefined();
+    expect(await stored(browser)).toBeUndefined();
+    await until(() => liveShares(browser).length === 0, 'the share revoked');
+    expect(marks.map.has(MARK)).toBe(false);
+  });
+
+  it('a sign-out asked for while the vault is still starting, and the page stays: the unlock in flight finishes, then the logout ends it; nothing stays stored, live or marked', { retry: 0 }, async () => {
+    const browser = new Browser();
+    const marks = new Marks();
+    await loggedInAt(browser, { options: { keptStore: marks } });
+    const held = holdUnlocks(browser);
+    const b = openTab(browser, { googleJwk: g.jwk, options: { keptStore: marks } });
+    tabs.push(b);
+    b.hello();
+    await until(() => held.calls() === 1, 'the start-up unlock sent');
+    const reply = b.request('hana_logout');
+    await until(() => marks.map.has(MARK), 'the mark');
+    held.release();
+    expect((await reply).result).toBeNull();
+    expect(await statusOf(b)).toBe('logged_out');
+    expect(prkOf(b)).toBeUndefined();
+    expect(await stored(browser)).toBeUndefined();
+    await until(() => liveShares(browser).length === 0, 'the share revoked');
+    expect(marks.map.has(MARK)).toBe(false);
+    expect((await (await tab(browser, { options: { keptStore: marks } })).ready()).status).toBe('logged_out');
+  });
+
+  it('a sign-out asked for while a vault with nothing stored is starting leaves no mark, and a later sign-in is kept', async () => {
+    const browser = new Browser();
+    const marks = new Marks();
+    const t = openTab(browser, { googleJwk: g.jwk, options: { keptStore: marks } });
+    tabs.push(t);
+    t.hello();
+    expect((await t.request('hana_logout')).result).toBeNull();
+    expect(marks.map.has(MARK)).toBe(false);
+    const { reply } = await login(t, g);
+    const addresses = (reply.result as { addresses: { evm: string } }).addresses;
+    expect(await (await tab(browser, { options: { keptStore: marks } })).ready()).toMatchObject({ status: 'logged_in', addresses });
   });
 
   it('a browser that refuses localStorage: sign-out and the next load work as before', async () => {

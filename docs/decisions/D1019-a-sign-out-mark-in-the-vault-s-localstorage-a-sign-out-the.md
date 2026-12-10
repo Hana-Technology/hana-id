@@ -6,7 +6,10 @@
   (the one-step read-and-delete, or the plain delete after it), and when a newer sign-in's record is written. A vault
   that starts and finds the mark runs the logout again before it unlocks anything: the record deleted, its share
   revoked, the app's other tabs told (`start`). While the mark stands (a record the browser will not delete and an API
-  that fails) nothing is unlocked on a load. Only in `'session'` mode with a working store; a browser that refuses
+  that fails) nothing is unlocked on a load. A `hana_logout` that reaches the vault while it is still starting (its
+  start-up unlock can wait on the API for up to 15 s) is marked in the task it arrives in (`onPortMessage`), before
+  the wait for the start: a page that goes away then leaves the mark; one that stays gets the logout after the start,
+  which ends whatever the unlock brought back and removes the mark (PR 330's security review). Only in `'session'` mode with a working store; a browser that refuses
   localStorage signs out as before. Nothing in the SDK changes, and no user-facing text.
 - **Why.** D949 made sign-out local first so that `await disconnect(config); location.reload()` stays signed
   out, but the delete of the stored session is asynchronous (IndexedDB), and wagmi waits only 100 ms for
@@ -23,6 +26,13 @@
   back signed in. (b) A mark kept by the SDK in the partner page's storage, sent with the hello: it would also cover a
   vault frame that never ran the logout at all inside wagmi's 100 ms (a frame in another process, starved), but it
   needs an SDK release and every partner's upgrade, and puts our state in the partner's origin; that case stays a
-  residual (`docs/security.md`), to be picked up only if it is ever seen. (c) Making `wallet_revokePermissions` hold
+  residual (`docs/security.md`), to be picked up only if it is ever seen. That residual, a frame that does not run the
+  logout's message task within wagmi's 100 ms, is to be closed in the next SDK release with a synchronous mark on the
+  page's side, replayed at the next connect. The same release closes a second one: every SDK up to 0.7.0 holds a
+  request on the page until the vault's `ready` (`VaultConnection.request` awaits `ready`), so a sign-out asked for
+  while the vault is starting is not posted at all before a reload, and the vault's early mark above is only reached
+  by a client that posts sooner (none today). Safari, from memory and not checked: a framed origin's partitioned
+  localStorage may be dropped when the browser quits while its IndexedDB stays, which would lose a pending mark.
+  (c) Making `wallet_revokePermissions` hold
   wagmi longer: wagmi's 100 ms is its own. (d) Retrying the e2e test: a never-retried safety check (D985).
 - Address impact: **none**.

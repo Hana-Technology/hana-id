@@ -1,0 +1,178 @@
+// The demo (apps/demo) as the best case of quiet sign-in (D1009; the Tech Lead's ask of 2026-12-11): from the moment
+// the sign-in window closes the page looks and works signed in, while the wallet loads in the background. In a real
+// browser, with the real vault, sign-in window, approval window and API Worker, and POST /v1/login held open by the
+// test (the wallet "loading") until the test lets it go.
+//
+// 1. Held: the page says "Signed in.", the header pill is there, no sign-in button, no progress line, nothing busy.
+//    The guestbook is read and its form takes text. The pill's list, and only it, says "Almost ready…". A click on a
+//    Sign button opens Journear's window in the click ("Almost ready…" there and on the button); nothing is signed.
+//    Let go: the same window shows the request, Approve signs it, and the page lists the wallet's addresses.
+// 2. A page naming SDK 0.7.0 (the release that makes Journear's card quiet; the packages here are 0.6.0, whose
+//    card says the one line "Loading your wallet…"): Journear's card draws nothing from start to end.
+// 3. The held sign-in fails: the signed-out look again, with the card's own words, "Sign-in didn’t finish.".
+//
+// With HANA_SHOTS_DIR set it also saves each state, desktop and narrow, for review:
+//   HANA_SHOTS_DIR=<dir> HANA_E2E_PORT_BASE=7000 corepack pnpm exec playwright test --project=chromium tests/demo-usable-while-loading.spec.ts
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Page, Route } from '@playwright/test';
+import { DEMO_ORIGIN } from '../src/stack.ts';
+import { DEMO_APP, LOGIN_ENDPOINT, VAULT_FRAME, approve, chooseAccount, expect, newApp, test } from './fixtures.ts';
+import { cardShots, nameSdk, namedSdk, watchCard } from './instant-signin-steps.ts';
+
+const SHOTS = process.env.HANA_SHOTS_DIR;
+const VIEWPORTS = { desktop: { width: 1280, height: 900 }, narrow: { width: 390, height: 844 } } as const;
+
+/** Saves the page as it is, at both sizes (only with HANA_SHOTS_DIR), from its top or with `show` in view. */
+async function shot(page: Page, name: string, show?: string): Promise<void> {
+  if (!SHOTS) return;
+  mkdirSync(SHOTS, { recursive: true });
+  for (const [size, viewport] of Object.entries(VIEWPORTS)) {
+    await page.setViewportSize(viewport);
+    if (show) await page.locator(show).evaluate((n) => n.scrollIntoView({ block: 'center' }));
+    else await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: join(SHOTS, `${name}-${size}.png`), animations: 'disabled' });
+  }
+  await page.setViewportSize(VIEWPORTS.desktop);
+}
+
+/** Holds POST /v1/login on `page` until `release` (the fake API then answers it), or answers it with `fail`. */
+async function holdLogin(page: Page): Promise<{ seen: Promise<void>; release(): void; fail(status: number, body: unknown): void }> {
+  let open!: (answer: { status: number; body: unknown } | null) => void;
+  const gate = new Promise<{ status: number; body: unknown } | null>((r) => (open = r));
+  let saw!: () => void;
+  const seen = new Promise<void>((r) => (saw = r));
+  await page.route(LOGIN_ENDPOINT, async (route: Route) => {
+    saw();
+    const answer = await gate;
+    if (answer) await route.fulfill({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) });
+    else await route.fallback().catch(() => undefined);
+  });
+  return { seen, release: () => open(null), fail: (status, body) => open({ status, body }) };
+}
+
+/** `sdk`: the page names that SDK version to the vault instead of its own (0.6.0 here; the card is quiet from 0.7.0). */
+async function openDemo(page: Page, sdk: string | null = null): Promise<void> {
+  await newApp(DEMO_APP);
+  if (sdk !== null) await nameSdk(page, sdk);
+  await page.setViewportSize(VIEWPORTS.desktop);
+  expect((await page.goto(`${DEMO_ORIGIN}/`))?.status()).toBe(200);
+  await expect(page.locator('#status')).toHaveText('Signed out.');
+  expect(await namedSdk(page)).toBe(sdk);
+}
+
+/** Signs in with Google up to the sign-in window closing; the wallet is then "loading" for as long as the hold lasts. */
+async function signInHeld(page: Page): Promise<Awaited<ReturnType<typeof holdLogin>>> {
+  const hold = await holdLogin(page);
+  const popup = page.waitForEvent('popup');
+  await page.getByRole('button', { name: 'Sign in with Google' }).click();
+  const window = await popup;
+  await chooseAccount(window);
+  await hold.seen;
+  if (!window.isClosed()) await window.waitForEvent('close');
+  return hold;
+}
+
+test.describe('the demo is usable while the wallet loads; never retried (D985)', () => {
+  test.describe.configure({ retries: 0 });
+  test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium: one browser is enough for the stack’s wiring');
+
+  test('held: the page looks signed in and works; only the addresses list says “Almost ready…”; a Sign click waits in its window, then signs', async ({ page }) => {
+    test.setTimeout(120_000);
+    await openDemo(page);
+    const hold = await signInHeld(page);
+
+    // Just after the window closed: signed in, to the eye.
+    await expect(page.locator('#status')).toHaveText('Signed in.');
+    const pill = page.locator('#wallet-pill');
+    await expect(pill).toBeVisible();
+    await expect(pill).toHaveText(/^\s*Signed in\s*$/u);
+    for (const name of ['Sign in with Google', 'Sign in with email', 'Cancel sign-in']) await expect(page.getByRole('button', { name })).toBeHidden();
+    await expect(page.locator('#progress')).toBeHidden();
+    // One status region speaks: the page's. The SDK's screen-reader status is off (`announce: false`).
+    await expect(page.locator('[data-hana-status]')).toHaveCount(0);
+    await expect(page.locator('#wallet')).toBeHidden();
+    await expect(page.locator('main [aria-busy], main .spin')).toHaveCount(0);
+    // The words on show (not what is hidden): nothing about loading.
+    expect(await page.locator('main').innerText()).not.toMatch(/loading|almost ready|signing in/iu);
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeEnabled();
+
+    // What needs no key works: the guestbook was read, and its form takes text.
+    await expect(page.locator('#near-book')).toBeVisible();
+    await expect(page.locator('#near-book-status')).not.toHaveText('Reading the guestbook…');
+    await page.locator('#near-text').fill('gm while the wallet loads');
+    await expect(page.locator('#near-count')).toHaveText('25 / 200');
+    for (const name of ['Sign a message (Stellar)', 'Sign a message (EVM personal_sign)', 'Write to the guestbook (no NEAR needed)']) await expect(page.getByRole('button', { name })).toBeEnabled();
+    await shot(page, '1-window-closed');
+
+    // Only on a click on the pill: the one line.
+    await pill.click();
+    await expect(page.locator('#wallet-menu')).toBeVisible();
+    await expect(page.locator('#wallet-menu')).toHaveText(/^\s*Almost ready…\s*$/u);
+    await shot(page, '2-addresses-list-loading');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#wallet-menu')).toBeHidden();
+
+    // A click on Sign: Journear's window opens in that click and waits; so does the button; nothing is signed.
+    const windowP = page.waitForEvent('popup');
+    await page.getByRole('button', { name: 'Sign a message (Stellar)' }).click();
+    const win = await windowP;
+    await expect(win.getByRole('heading', { name: 'Almost ready…' })).toBeVisible();
+    await expect(win.getByRole('button')).toHaveCount(0);
+    await expect(page.locator('#sign-stellar')).toHaveText('Almost ready…');
+    await expect(page.locator('#results li')).toHaveCount(0);
+    // Journear's own card stays out of the way: the window says the words.
+    await expect(page.frameLocator(VAULT_FRAME).getByRole('button', { name: 'Review in Journear Passport' })).toHaveCount(0);
+    await shot(page, '3-action-waiting', '#sign-stellar');
+    if (SHOTS) await win.screenshot({ path: join(SHOTS, '3-action-waiting-journear-window.png'), animations: 'disabled' });
+
+    // The wallet arrives: the same window shows the request; Approve signs it.
+    hold.release();
+    await expect(win.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+    expect(win.isClosed()).toBe(false);
+    await approve(win);
+    await expect(page.locator('#results li').first()).toContainText('Stellar message: signed');
+    await expect(page.locator('#sign-stellar')).toHaveText('Sign a message (Stellar)');
+    await expect(page.locator('#status')).toContainText('persistence: session');
+    await expect(page.locator('#stellar-address')).toHaveText(/^G[A-Z2-7]{55}$/u);
+    await expect(page.locator('#wallet-pill-address')).toHaveText(/^0x[0-9a-fA-F]{4}…[0-9a-fA-F]{4}$/u);
+    // What was typed while it loaded is still there.
+    await expect(page.locator('#near-text')).toHaveValue('gm while the wallet loads');
+    await pill.click();
+    await expect(page.locator('#wallet-menu-list li')).toHaveCount(3);
+    await expect(page.locator('#wallet-menu-loading')).toBeHidden();
+    await shot(page, '4-ready');
+  });
+
+  test('with the SDK release that makes Journear’s card quiet (a page naming 0.7.0): nothing at all says loading, from the window closing to the wallet', async ({ page }) => {
+    test.setTimeout(120_000);
+    await openDemo(page, '0.7.0');
+    await watchCard(page);
+    const hold = await signInHeld(page);
+    await expect(page.locator('#status')).toHaveText('Signed in.');
+    await expect(page.locator('#wallet-pill')).toBeVisible();
+    await page.locator('#near-text').fill('gm while the wallet loads');
+    await shot(page, '6-quiet-sdk-window-closed');
+    hold.release();
+    await expect(page.locator('#stellar-address')).toHaveText(/^G[A-Z2-7]{55}$/u);
+    // Journear's card drew nothing at any moment.
+    expect((await cardShots(page)).every((s) => s === 'hidden')).toBe(true);
+    await shot(page, '7-quiet-sdk-ready');
+  });
+
+  test('the held sign-in fails: the signed-out look again, with the card’s own words, “Sign-in didn’t finish.”', async ({ page }) => {
+    test.setTimeout(120_000);
+    await openDemo(page);
+    const hold = await signInHeld(page);
+    await expect(page.locator('#status')).toHaveText('Signed in.');
+    await expect(page.locator('#wallet-pill')).toBeVisible();
+    hold.fail(500, { error: 'internal' });
+    await expect(page.locator('#status')).toHaveText('Signed out.');
+    await expect(page.locator('#error-text')).toHaveText('Sign-in didn’t finish.');
+    await expect(page.locator('#wallet-pill')).toBeHidden();
+    await expect(page.locator('#signing')).toBeHidden();
+    await expect(page.locator('#near')).toBeHidden();
+    for (const name of ['Sign in with Google', 'Sign in with email']) await expect(page.getByRole('button', { name })).toBeEnabled();
+    await shot(page, '5-failed');
+  });
+});

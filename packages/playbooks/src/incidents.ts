@@ -520,7 +520,7 @@ const apiCompromised: Playbook = {
     },
   ],
   verify: ['Deployed versions match the reviewed commit; `GET /v1/health` answers for the env.', '`admin <env> governance:status`: no findings; the watchdog quiet.', 'Every app\'s origins and settings checked.'],
-  followUps: ['Post-mortem; any rule change goes in `docs/decisions.md`. Bounding the page-serving trust root is an open issue (`docs/security.md`).'],
+  followUps: ['Post-mortem; any rule change becomes a decision (`pnpm decision:new`). Bounding the page-serving trust root is an open issue (`docs/security.md`).'],
   refs: ['docs/security.md#what-a-compromise-gives', 'docs/governance-spec.md#what-each-party-can-do-after-this-batch', 'D83', 'D994'],
   related: ['updater-key-stolen', 'relayer-key-stolen', 'vault-kek-leaked', 'hana-origin-compromised', 'contract-paused', 'user-key-leaked'],
 };
@@ -765,7 +765,7 @@ const unexpectedOwnerAction: Playbook = {
     },
   ],
   verify: ['`get_governance()` has no pending upgrade, owner or withdrawal nobody made; `admin <env> governance:status`: no findings.'],
-  followUps: ['Record the incident in `docs/decisions.md`; review how the keys were reached.'],
+  followUps: ['Record the incident as a decision (`pnpm decision:new`); review how the keys were reached.'],
   refs: ['docs/governance-spec.md#what-each-party-can-do-after-this-batch', 'docs/operations.md#owner-actions-through-the-council', 'docs/contract-interface.md#upgrades', 'D81', 'D84', 'D86'],
   related: ['governance-change', 'council-member-key'],
 };

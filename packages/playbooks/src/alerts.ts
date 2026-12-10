@@ -79,7 +79,7 @@ const forgedKeyChange: Playbook = {
     "The watchdog's `/status` has no open `forged_key_change` for this change.",
   ],
   followUps: [
-    'Write down how the key leaked and what closed the hole; a decision in `docs/decisions.md` if a rule changed.',
+    'Write down how the key leaked and what closed the hole; a decision (`pnpm decision:new`) if a rule changed.',
     'Keep the old key file (`keys-updater.revoked-<date>.json`) only until its deletion on chain is confirmed, then delete it.',
   ],
   refs: ['docs/operations.md#watchdog-alerts-runbook', 'docs/operations.md#keys-updater-key', 'apps/watchdog/README.md#what-a-run-does-every-5-min', 'D82', 'D126'],
@@ -162,7 +162,7 @@ const forgedActiveKey: Playbook = {
   followUps: [
     "Tell partners (their security contacts) what happened and which window their users' sessions were exposed in.",
     'Users who derived during the window: treat their keys as exposed (user-key-leaked).',
-    'Post-mortem: how the forged key reached the active set; record any rule change in `docs/decisions.md`.',
+    'Post-mortem: how the forged key reached the active set; record any rule change as a decision (`pnpm decision:new`).',
   ],
   refs: ['docs/operations.md#watchdog-alerts-runbook', 'docs/operations.md#pause', 'docs/contract-interface.md#pause', 'docs/email-login-spec.md#watchdog-appswatchdog', 'D82', 'D126', 'D190'],
   related: ['contract-paused', 'updater-key-stolen', 'watchdog-down', 'unexpected-owner-action', 'user-key-leaked', 'email-issuer-key-compromised'],
@@ -877,7 +877,7 @@ const signerPolicyMismatch: Playbook = {
     },
   ],
   verify: ["The next run resolves the alert (`/status` `email.differences` empty) and doesn't pause again.", '`admin <env> governance:status`: no findings.'],
-  followUps: ['Record a planned policy change and its pin order in `docs/decisions.md`.'],
+  followUps: ['Record a planned policy change and its pin order as a decision (`pnpm decision:new`).'],
   refs: ['docs/email-login-spec.md#watchdog-appswatchdog', 'docs/email-login-spec.md#signing-key-staged', 'docs/operations.md#watchdog-alerts-runbook', 'D121', 'D191'],
   related: ['forged-active-key', 'unexpected-owner-action', 'email-issuer-key-compromised'],
 };
@@ -916,7 +916,7 @@ const unrecordedWallets: Playbook = {
     },
   ],
   verify: ['`get_config().unrecorded_wallets` is false; the watchdog resolves the alert at its next run.'],
-  followUps: ['Write down why the env was migrated rather than created with `new` (`docs/decisions.md`).'],
+  followUps: ['Write down why the env was migrated rather than created with `new` (a decision: `pnpm decision:new`).'],
   refs: ['docs/email-login-spec.md#migration', 'docs/contract-interface.md#accounts-and-links', 'D135', 'D139'],
   related: ['governance-change', 'unexpected-owner-action'],
 };

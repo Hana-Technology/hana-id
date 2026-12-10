@@ -1,0 +1,7 @@
+### D601. A wallet that differs from the record is not shown on a linked path, or when the answer was looked up on NEAR
+- Date 2026-11-10 · Status: built on `feat/hana-home-h8`; **confirmed by the user 2026-11-10** · Built: `home-export.ts` (`awaitToken`: `linked`, `answered`), `home-problems.ts` (`address_mismatch`) · From H8's independent security review (M2) · Amends D582
+- Problem: the pairing check proves a key is the MPC's for the path asked about. If both NEAR providers lie "member of root R", and the outcome is read back from the RPC by its transaction, R's owner can forge an answer that passes it; D582 only warned, so the user could import an attacker-held key. The export window stops there (`address_mismatch` against the vault's address).
+- Decision: when an address on record differs from the opened wallet's, the page refuses with `address_mismatch` and zeroes the secret if the path is an account root's (a linked member), or if the result did not come in the API's own answer (it was recovered from NEAR). On the identity's own path with the API's own answer, D582's warning stays: only the MPC could have made that key.
+- Limits: with no address on record there is nothing to compare (a purged scope). Against a compromised API the comparison has no value, since the API controls the record too; it is a check against a lying RPC, and a hint of a wrong directory row.
+- Address impact: none.
+

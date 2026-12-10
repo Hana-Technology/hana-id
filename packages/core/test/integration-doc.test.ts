@@ -8,6 +8,7 @@ import { supportIdFromSub } from '../src/support-id.ts';
 import { NEP413_TAG } from '../src/near/codec.ts';
 import { NEAR_DELEGATE_MAX_BLOCKS } from '../src/near/delegate.ts';
 import { readText } from './helpers.ts';
+import { PARTNER_POINTER, integrationPointer } from '../../../scripts/lib/docs-records.mjs';
 
 const guide = readText('../../../docs/integration.md');
 /** The partner's first page, sent with the SDK files beside the guide. */
@@ -127,15 +128,14 @@ describe('docs/integration.md', () => {
     expect(platformGuide).not.toMatch(/not deployed/u);
     expect(platformGuide).toContain("the API's address changes to a stable");
     expect(platformGuide.match(/[–—]/u)?.[0] ?? null).toBeNull();
-    const lines = platformGuide.split('\n').filter((l) => l.startsWith('Last verified'));
-    expect(lines).toHaveLength(1);
-    expect(lines[0]!.length).toBeLessThan(200);
+    // Fixed text since D1015: what each change checked is in Journear's own notes, not in the partner's copy.
+    expect(platformGuide.split('\n').filter((l) => l.startsWith('Last verified'))).toEqual([PARTNER_POINTER]);
   });
 
   it('starts with the content: one short Last verified line, not a changelog', () => {
-    const lines = guide.split('\n').filter((l) => l.startsWith('Last verified'));
-    expect(lines).toHaveLength(1);
-    expect(lines[0]!.length).toBeLessThan(200);
+    const version = (JSON.parse(readText('../package.json')) as { version: string }).version;
+    expect(guide.split('\n').filter((l) => l.startsWith('Last verified'))).toEqual([integrationPointer(version)]);
+    expect(integrationPointer(version).length).toBeLessThan(200);
     expect(guide.indexOf('Last verified')).toBeLessThan(guide.indexOf('## How it works'));
   });
 
@@ -152,9 +152,7 @@ describe('docs/integration.md', () => {
     expect(startHere).toContain('1 minute after the announcement');
     expect(startHere).toContain("environment: 'sandbox-dev'");
     expect(startHere.match(/[–—]/u)?.[0] ?? null).toBeNull();
-    const lines = startHere.split('\n').filter((l) => l.startsWith('Last verified'));
-    expect(lines).toHaveLength(1);
-    expect(lines[0]!.length).toBeLessThan(200);
+    expect(startHere.split('\n').filter((l) => l.startsWith('Last verified'))).toEqual([PARTNER_POINTER]);
   });
 
   it('names the current SDK release: the tarballs, the Last verified line and its release notes', () => {

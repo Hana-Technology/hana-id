@@ -1,0 +1,5 @@
+### D627. Wording of the sign-in for two methods
+- Date 2026-11-10 · Status: built; **confirmed by the user 2026-11-10** · Built: `home-page.ts`, `home-email.ts`
+- Decision: "Continue with Google" and "Continue with email"; "Sign in with the Google account or the email you use in those apps"; "Signed in with email"; sentences that named "this Google account" name "this email address" for an email account. The code screens reuse the login popup's sentences ("Check your email", "Too many attempts. Try again later.", "That code is wrong. N tries left.", …) with "Type it here, on this Hana page only".
+- Amended 2026-11-10 (the user, after reviewing H10's screens): the first screen no longer says "15 minutes", which was false for email (D629's note: an email sign-in ends with its 10-minute token). It says "You stay signed in for a short time, and not after you close or reload this page." The warning two minutes before and the end use the sign-in's real end, the token's expiry where it comes first (`endsAtMs`), for both methods.
+

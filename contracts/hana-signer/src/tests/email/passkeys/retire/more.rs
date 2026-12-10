@@ -600,6 +600,33 @@ fn a_backup_active_when_a_removal_is_recorded_or_when_another_leaves_is_active_f
     ok(c, floor, google_login(G, 34, floor));
 }
 
+#[test]
+fn a_waiting_member_cancelling_its_own_link_records_the_removal_and_the_backup_that_never_signed_in_survives_an_unpause() {
+    // A second route to the same closed wallet (the second security review of PR 322): the first call after the
+    // removal comes due is made by a member that is still waiting and cancels its own link. That actor is not
+    // active and is never marked; the call still records the removal, and with it marks the email backup, which is
+    // active by time and never signed in.
+    // `cancel_link` reaches both halves of the fix (the recording, then the member's leaving), so either half alone
+    // keeps this route closed; with both removed this test fails (tried 2026-12-10).
+    let (key, e) = (Passkey::es(1), bob());
+    let (root, member, g) = (rik(&key), eik(&e), gik(G));
+    let c = ok(retiring(&key, &e), T2 - 1, link_google(&key, G, 2, T2 - 1));
+    let flags = |c: &HanaSigner| c.accounts.get(&root).map(|a| a.members.iter().map(|m| (m.key, m.active)).collect::<Vec<_>>());
+    assert_eq!(flags(&c), Some(vec![(member, false), (g, false)]));
+    let c = ok(c, T2, cancel_link(gtok(G, &nonce_of(&change("cancel", &root, &g, 3)), T2), g, 3));
+    assert_eq!(events_named("root_retired"), vec![json!({"scope_id":"s1","root":h(&root),"in_force_at_ms":T2})]);
+    assert_eq!(events_named("identity_link_activated").into_iter().map(|d| d["member"].clone()).collect::<Vec<Value>>(), vec![json!(h(&member))]);
+    assert_eq!(flags(&c), Some(vec![(member, true)]));
+    assert_eq!(removal(&c, &key), in_force(&root, T1, T2, true));
+    // Pause, then unpause: the floor is ahead, the passkey is removed, and the email backup opens the wallet.
+    let c = owner(c, T2 + 1, |c| c.pause());
+    let c = owner(c, T2 + 2, |c| c.unpause());
+    assert!(c.changes_unlock_floor_ms > T2 + 3);
+    let c = no(c, T2 + 3, REMOVED, key_login(&key, 31, T2 + 3));
+    let c = ok(c, T2 + 3, email_login(&e, 32, T2 + 3));
+    assert_eq!(path_of(&c, 32), root_path(&key));
+}
+
 // ===================================================================================================================
 // The invariant, by random sequences
 // ===================================================================================================================

@@ -197,7 +197,7 @@ describe('vault-kek rotate', () => {
       { name: 'VAULT_KEK_PREVIOUS', value: first },
       { name: 'VAULT_KEK', value: second },
     ]);
-    expect(out.join('\n')).toContain('SELECT COUNT(*) AS n FROM vault_shares WHERE kek_id = 1');
+    expect(out.join('\n')).toContain('SELECT COUNT(*) AS n FROM vault_shares WHERE kek_id = 1 AND length(share_enc) > 0');
     expectNoSecretsPrinted();
   });
 

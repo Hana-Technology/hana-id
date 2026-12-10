@@ -23,7 +23,7 @@ import { beginUsage, finishUsageOnThrow } from '../usage/event.ts';
 import { parentOriginAllowed } from './origins.ts';
 import { revokedShareSessionPk, revokedShareValues } from './revoked-shares.ts';
 import { type SettingsRow, effectiveSettings, getSettingsRow, sessionTtlMaxMs } from './settings.ts';
-import { type ShareRow, type ShareUpdate, advanceShare, capExpiry, getShare, insertShare, markRevoked, revokeAllFrom } from './shares.ts';
+import { type ShareRow, type ShareUpdate, advanceShare, capExpiry, getShare, insertShare, markRevoked, revokeAllFrom, shareBlank } from './shares.ts';
 
 export const VAULT_ENDPOINTS = ['/v1/vault/shares', '/v1/vault/unlock', '/v1/vault/touch', '/v1/vault/revoke', '/v1/vault/revoke-all'] as const;
 export type VaultEndpoint = (typeof VAULT_ENDPOINTS)[number];
@@ -528,6 +528,10 @@ async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, re
  * `last_approved_at` alone (consent-store.ts).
  */
 async function unlock(env: Env, ctx: Ctx, app: App, row: ShareRow, counter: number, now: number, keks: Keks, wake: boolean, gone: () => Promise<Response>): Promise<Response> {
+  // D1008: a revoked or ended share's wrapped key is blanked (shares.ts `BLANK_SHARE`, cron.ts `blankEndedShares`).
+  // Such a row is answered as it always was, by the share's own state (`refusal`: 410 share_revoked or share_expired),
+  // before any key is looked for. A blank on a row that is neither falls through to "unreadable" below.
+  if (shareBlank(row) && (row.revoked_at !== null || now >= row.abs_expires_at || now >= row.idle_until)) return await refusal(env, ctx, app, row.share_id, now, true, gone);
   const kek = kekFor(keks, row.kek_id);
   if (!kek) return vaultKeyUnavailable(ctx);
   const binding = { shareId: row.share_id, appId: app.id, sessionPk: row.session_pk };

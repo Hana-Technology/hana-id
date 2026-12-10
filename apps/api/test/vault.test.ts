@@ -1195,8 +1195,11 @@ describe('vault logging', () => {
     const unlockBody = await actionBody(share, app.id, 'unlock', 1);
     await call('/v1/vault/unlock', { headers: vaultHeaders(app), body: unlockBody });
     await act(app, share, 'unlock', 1);
-    await act(app, share, 'revoke', 2);
+    // Read before the revoke: a revoked share's row holds no wrapped key any more (D1008).
     const enc = (await storedShare(share.shareId))!.share_enc;
+    expect(enc.length).toBeGreaterThan(0);
+    await act(app, share, 'revoke', 2);
+    expect((await storedShare(share.shareId))!.share_enc).toEqual([]);
     const text = lines.join('\n');
     expect(lines.length).toBeGreaterThan(0);
     const forms = (b: number[]) => [JSON.stringify(b).slice(1, -1), hex(Uint8Array.from(b)), btoa(String.fromCharCode(...b))];

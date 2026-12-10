@@ -101,6 +101,16 @@ export async function getShareBySessionPk(db: D1Database, sessionPk: Uint8Array)
 }
 
 /**
+ * D1008: what every statement that ends a share for good also sets. The row stays 7 days as the tombstone
+ * (cron.ts `SHARE_TOMBSTONE_MS`), and nothing reads a dead share's wrapped key, so it is not kept: the column
+ * becomes an empty blob in the revoking statement itself. Every `UPDATE vault_shares SET revoked_at` in the API
+ * carries it (a test reads the sources), and the hourly cron does the same for shares that ran out (`blankEndedShares`).
+ */
+export const BLANK_SHARE = "share_enc = x''";
+/** Whether a row's wrapped key was blanked (a revoked or ended share's; never a live one's). */
+export const shareBlank = (row: { share_enc: Uint8Array }): boolean => row.share_enc.length === 0;
+
+/**
  * Marks a share revoked (no-op if it already is).
  *
  * D996: every statement that gives a share its revoke time also fires the table's trigger, which writes the share's
@@ -109,7 +119,7 @@ export async function getShareBySessionPk(db: D1Database, sessionPk: Uint8Array)
  * `revokeAllFrom`, `home/revoke.ts` and `links.ts` do), never with `meta.changes`.
  */
 export async function markRevoked(db: D1Database, appId: string, shareId: Uint8Array, now: number): Promise<void> {
-  await db.prepare('UPDATE vault_shares SET revoked_at = ?3 WHERE share_id = ?1 AND app_id = ?2 AND revoked_at IS NULL').bind(shareId, appId, now).run();
+  await db.prepare(`UPDATE vault_shares SET revoked_at = ?3, ${BLANK_SHARE} WHERE share_id = ?1 AND app_id = ?2 AND revoked_at IS NULL`).bind(shareId, appId, now).run();
 }
 
 /** Lowers a share's absolute expiry to `capAt` (never raises it), so the hourly cron prunes it on time. */
@@ -170,7 +180,7 @@ export async function advanceShare(db: D1Database, appId: string, shareId: Uint8
       binds.push(update.rewrap.shareEnc, update.rewrap.kekId);
     }
   } else if (update.kind === 'revoke') {
-    sets.push('revoked_at = ?4');
+    sets.push('revoked_at = ?4', BLANK_SHARE);
   }
   const row = await db
     .prepare(`UPDATE vault_shares SET ${sets.join(', ')} WHERE ${where.join(' AND ')} RETURNING counter, idle_until, abs_expires_at`)
@@ -195,7 +205,7 @@ export async function revokeAllFrom(
   const [revoke, advance] = await db.batch<{ counter: number }>([
     db
       .prepare(
-        `UPDATE vault_shares SET revoked_at = ?3
+        `UPDATE vault_shares SET revoked_at = ?3, ${BLANK_SHARE}
           WHERE app_id = ?1 AND path_hash = ?2 AND share_id != ?4 AND revoked_at IS NULL AND ?3 < idle_until AND ?3 < abs_expires_at
             AND EXISTS (SELECT 1 FROM vault_shares k
                          WHERE k.share_id = ?4 AND k.app_id = ?1 AND k.counter = ?5 - 1 AND k.revoked_at IS NULL AND ?3 < k.idle_until AND ?3 < k.abs_expires_at)

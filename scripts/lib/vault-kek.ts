@@ -79,9 +79,13 @@ export function defaultVaultKekDeps(): VaultKekDeps {
   };
 }
 
-/** The command that counts the shares still under a key id (to know when a rotation is done). */
+/**
+ * The command that counts the shares still under a key id (to know when a rotation is done). A dead share's row holds
+ * no wrapped key (D1008: blanked at its revoke or after it ran out) and keeps its old key id until it is pruned, so
+ * blank rows are not counted: nothing is under a key that wraps nothing.
+ */
 export function leftUnderQuery(m: Manifest, id: number): string {
-  return `wrangler d1 execute ${m.cloudflare.d1Name} --remote --command "SELECT COUNT(*) AS n FROM vault_shares WHERE kek_id = ${id}"`;
+  return `wrangler d1 execute ${m.cloudflare.d1Name} --remote --command "SELECT COUNT(*) AS n FROM vault_shares WHERE kek_id = ${id} AND length(share_enc) > 0"`;
 }
 
 /** A new KEK secret value with this id. */

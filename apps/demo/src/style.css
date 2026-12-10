@@ -195,3 +195,10 @@ footer { margin-top: var(--jp-space-8); padding-top: var(--jp-space-4); border-t
 .unconfirmed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--jp-space-1); font-size: var(--jp-text-sm); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .unconfirmed .mono { font-family: var(--jp-font-mono); }
 .unconfirmed .mark { color: var(--jp-fg-muted); }
+
+/* Quiet sign-in (D1009): a sign-in button while the wallet loads (hana.walletLoading). A mark, no words; the same
+   ring and the same reduced-motion pulse as the progress line's (D906). */
+.jp-btn.is-loading::after { content: ''; display: inline-block; flex: none; width: 14px; height: 14px; margin-left: var(--jp-space-2); border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; vertical-align: -2px; animation: jp-spin 0.7s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  body .jp-btn.is-loading::after { animation: jp-spin-pulse 2s ease-in-out infinite !important; }
+}

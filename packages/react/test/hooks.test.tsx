@@ -86,6 +86,53 @@ describe('useHana', () => {
     expect(m.renders.last.hana).toMatchObject({ status: 'logged_out', addresses: null, persistence: 'session', error: null });
   });
 
+  it('walletLoading (quiet sign-in piece 4, D1009): false in the sign-in window, true from `chain`, false at the end; one render per change', async () => {
+    const m = mount();
+    await act(() => m.vault.connect(LOGGED_OUT));
+    m.vault.handle('hana_login', () => 'manual');
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await settle();
+    await act(async () => {
+      m.vault.emit('loginProgress', { stage: 'popup_connected' });
+    });
+    await settle();
+    expect(m.renders.last.hana).toMatchObject({ status: 'logging_in', walletLoading: false });
+    const before = m.renders.hana.length;
+    await act(async () => {
+      m.vault.emit('loginProgress', { stage: 'chain' });
+    });
+    await settle();
+    // One render: the step and the flag changed together.
+    expect(m.renders.hana.length).toBe(before + 1);
+    expect(m.renders.last.hana).toMatchObject({ status: 'logging_in', walletLoading: true, loginStage: 'chain' });
+    const loading = m.renders.hana.length;
+    await act(async () => {
+      m.vault.emit('accountsChanged', { addresses: LOGIN_RESULT.addresses });
+      m.vault.reply(m.vault.last('hana_login').id, LOGIN_RESULT);
+    });
+    await settle();
+    expect(m.renders.last.hana).toMatchObject({ status: 'logged_in', walletLoading: false, addresses: LOGIN_RESULT.addresses });
+    // Never a render that says signed in and still loading, or loading again after the end.
+    const after = m.renders.hana.slice(loading);
+    expect(after.filter((r) => r.status === 'logged_in' && r.walletLoading)).toEqual([]);
+    expect(m.renders.hana.map((r) => r.walletLoading).filter((v, i, all) => i === 0 || all[i - 1] !== v)).toEqual([false, true, false]);
+  });
+
+  it('walletReady (quiet sign-in piece 4): passes hana.walletReady() through; stable across renders; rejects 4100 when signed out', async () => {
+    const m = mount();
+    await act(() => m.vault.connect(LOGGED_OUT));
+    const first = m.renders.last.hana.walletReady;
+    const e = await first().then(
+      () => null,
+      (x: unknown) => x,
+    );
+    expect(e).toBeInstanceOf(HanaError);
+    expect((e as HanaError).code).toBe(4100);
+    await loginThroughButton(m);
+    expect(m.renders.last.hana.walletReady).toBe(first);
+    expect(await m.renders.last.hana.walletReady()).toEqual(LOGIN_RESULT.addresses);
+  });
+
   it('a reload that unlocks reports logged_in with the addresses at once', async () => {
     const m = mount();
     await act(() => m.vault.connect(LOGGED_IN));

@@ -72,7 +72,16 @@ export interface HanaConfig {
    * copy one, never send to or sign with one until it is confirmed. Off when left out.
    */
   unconfirmedAddresses?: 'read-only';
+  /**
+   * Quiet sign-in (D1009): the SDK says a sign-in's progress to screen readers from one visually hidden
+   * `role="status"` element it adds to the page: "Signing in…" when the wallet starts loading, "Signed in." when it is
+   * ready. On by default. `false`: the element is never added (for an app that announces sign-in itself).
+   */
+  announce?: boolean;
 }
+
+/** The words the SDK's status element says (approved by the Tech Lead on 2026-12-10, D1009). Fixed; nothing of the user's. */
+export const ANNOUNCE_TEXT = Object.freeze({ signingIn: 'Signing in…', signedIn: 'Signed in.' });
 
 /** How long a held `confirmed` waits after `loginProgress: done` for the sign-in's addresses before it ends anyway. */
 export const EARLY_CONFIRM_BACKSTOP_MS = 2_000;
@@ -102,6 +111,8 @@ export interface HanaAddresses {
 
 export interface HanaEvents {
   statusChanged: [HanaStatus];
+  /** `hana.walletLoading` changed (quiet sign-in, D1009). */
+  walletLoadingChanged: [boolean];
   accountsChanged: [HanaAddresses | null];
   sessionExpired: [];
   /**
@@ -327,6 +338,12 @@ export class HanaClient extends Emitter<HanaEvents> {
   #mainnetDemoPrices: MainnetDemoPrices | null = null;
   /** Whether the launcher the next `ui` show announces can be clicked (the vault's `launcherKind` event). */
   #launcherClickable = true;
+  /** Quiet sign-in (D1009): `walletLoading`, and what the status element needs. */
+  #walletLoading = false;
+  #launcherVisible = false;
+  readonly #announce: boolean;
+  readonly #container: HTMLElement | null;
+  #announcer: HTMLElement | null = null;
   /** The vault's `disconnectReason`, for the `disconnect` that comes right after it (and no other event). */
   #disconnectReason: DisconnectReason | null = null;
   /** Whether `ready` resolved: the vault has said whatever it was going to say about the demo. */
@@ -366,6 +383,9 @@ export class HanaClient extends Emitter<HanaEvents> {
     const stellar = config.stellar === undefined ? undefined : validateStellarConfig(config.stellar, live);
     if (config.unconfirmedAddresses !== undefined && config.unconfirmedAddresses !== 'read-only') throw new TypeError("unconfirmedAddresses must be 'read-only' or left out");
     this.#unconfirmedAsked = config.unconfirmedAddresses === 'read-only';
+    if (config.announce !== undefined && typeof config.announce !== 'boolean') throw new TypeError('announce must be true, false or left out');
+    this.#announce = config.announce !== false;
+    this.#container = config.container ?? null;
     this.#win = deps.win;
     this.#testApp = isTestPublishableKey(config.publishableKey);
     this.vaultOrigin = deps.origins.vaultOrigin;
@@ -442,6 +462,80 @@ export class HanaClient extends Emitter<HanaEvents> {
     );
     this.ready.catch(() => {});
     if (evm !== undefined) this.#eip6963 = announceEip6963(deps.win, this.ethereum, rdnsFor(this.authOrigin));
+    // In the page before it has anything to say: screen readers speak changes to a status region they already know.
+    this.#mountAnnouncer();
+  }
+
+  /**
+   * Quiet sign-in (D1009): true while a sign-in this page started is loading the wallet: from its `loginProgress`
+   * stage `chain` (the sign-in window has done its part) until that sign-in ends, either way. `status` is
+   * `logging_in` throughout. Worked out from what the page is already told. The `walletLoadingChanged` event says
+   * each change. For your own loading state; signing calls made meanwhile wait for the wallet by themselves.
+   */
+  get walletLoading(): boolean {
+    return this.#walletLoading;
+  }
+
+  /**
+   * Quiet sign-in (D1009): the wallet's addresses once there is a wallet. Signed in: resolves at once. While a
+   * sign-in runs: resolves with that sign-in's addresses, or rejects with its error. Before `ready`: waits for it.
+   * Signed out with no sign-in running: rejects 4100. It never opens a window and never starts a sign-in.
+   */
+  walletReady(): Promise<HanaAddresses> {
+    if (this.#destroyed) return Promise.reject(hanaError(ErrorCode.disconnected));
+    if (this.#vaultDown && this.#error) return Promise.reject(this.#error);
+    if (this.#status === 'logged_in' && this.#addresses) return Promise.resolve({ ...this.#addresses });
+    const running = this.#attempt;
+    const joined = this.#attemptPromise;
+    if (running && joined && !running.settled) return ownCopy(joined);
+    if (this.#status === 'unlocking') return this.ready.then(() => this.walletReady());
+    return Promise.reject(hanaError(ErrorCode.unauthorized));
+  }
+
+  /** Works `walletLoading` out again after anything that can change it; `signedIn`: the sign-in just ended with a wallet. */
+  #syncLoading(signedIn = false): void {
+    const a = this.#attempt;
+    const next = !this.#destroyed && a !== null && !a.settled && a.loading;
+    if (next === this.#walletLoading) return;
+    this.#walletLoading = next;
+    this.#say(next ? ANNOUNCE_TEXT.signingIn : signedIn ? ANNOUNCE_TEXT.signedIn : '');
+    this.emit('walletLoadingChanged', next);
+  }
+
+  /**
+   * The status element: one visually hidden `role="status"` element beside the vault frame. Text only through
+   * `textContent`, styles only through the CSSOM (a strict CSP allows both). Never added with `announce: false`.
+   */
+  #mountAnnouncer(): void {
+    if (!this.#announce || this.#announcer || this.#destroyed) return;
+    const doc = this.#win.document;
+    const parent = this.#container ?? doc.body;
+    if (!parent) return; // Before the body exists: mounted at the first words.
+    const el = doc.createElement('div');
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    el.setAttribute('aria-atomic', 'true');
+    el.setAttribute('data-hana-status', '');
+    const hidden: [string, string][] = [
+      ['position', 'absolute'],
+      ['width', '1px'],
+      ['height', '1px'],
+      ['margin', '-1px'],
+      ['padding', '0'],
+      ['border', '0'],
+      ['overflow', 'hidden'],
+      ['clip-path', 'inset(50%)'],
+      ['white-space', 'nowrap'],
+    ];
+    for (const [k, v] of hidden) el.style.setProperty(k, v);
+    parent.append(el);
+    this.#announcer = el;
+  }
+
+  /** Says `text` (or nothing). Silent while Journear's own card is on show: its frame speaks then. */
+  #say(text: string): void {
+    this.#mountAnnouncer();
+    if (this.#announcer) this.#announcer.textContent = this.#launcherVisible ? '' : text;
   }
 
   get status(): HanaStatus {
@@ -633,6 +727,8 @@ export class HanaClient extends Emitter<HanaEvents> {
       request,
     );
     this.#attempt = attempt;
+    // A loading sign-in that this one replaced is over.
+    this.#syncLoading();
     this.#setStatus('logging_in');
     const promise = attempt.promise.then(
       (outcome) => {
@@ -647,6 +743,8 @@ export class HanaClient extends Emitter<HanaEvents> {
         else if (this.#addresses) this.#setStatus('logged_in');
         // Still open (a held `confirmed` the addresses didn't release): void.
         if (current) this.#endUnconfirmed('discard');
+        // After the addresses and the status: a page that sees `walletLoading` go false finds the wallet there.
+        this.#syncLoading(this.#addresses !== null);
         if (!this.#addresses) throw hanaError(ErrorCode.unauthorized);
         return { ...this.#addresses };
       },
@@ -658,6 +756,7 @@ export class HanaClient extends Emitter<HanaEvents> {
           this.#endUnconfirmed('discard');
           this.#error = h;
           this.#setStatus(this.#vaultDown ? 'error' : this.#addresses ? 'logged_in' : 'logged_out');
+          this.#syncLoading();
         }
         throw h;
       },
@@ -974,6 +1073,9 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.#attempt?.abort(hanaError(ErrorCode.disconnected));
     this.#attempt = null;
     this.#attemptPromise = null;
+    this.#syncLoading();
+    this.#announcer?.remove();
+    this.#announcer = null;
     this.#endUnconfirmed('discard');
     // This client leaves the page's entry first: it moves at once to the next newest live client, else it stays for this
     // one's last events (so wagmi hears the wallet go). hana.ethereum refuses everything before it says them.
@@ -1132,7 +1234,10 @@ export class HanaClient extends Emitter<HanaEvents> {
       case 'loginProgress':
         if (e.data.stage === 'popup_connected') this.#attempt?.connected();
         // D1009: from the first `chain` the attempt is loading, whatever stage follows (a repeat login() joins it).
-        if (e.data.stage === 'chain') this.#attempt?.sawChain();
+        if (e.data.stage === 'chain') {
+          this.#attempt?.sawChain();
+          this.#syncLoading();
+        }
         // The vault's `accountsChanged` follows `done` at once; should it never come, a held `confirmed` still ends.
         if (e.data.stage === 'done' && this.#confirmHeld && this.#confirmBackstop === null) {
           this.#confirmBackstop = this.#timers.setTimeout(() => {
@@ -1147,6 +1252,9 @@ export class HanaClient extends Emitter<HanaEvents> {
         return;
       case 'ui': {
         const visible = e.data.launcher === 'show';
+        // Journear's card speaks for itself (its frame has a live region): the SDK's status element goes quiet.
+        this.#launcherVisible = visible;
+        if (visible && this.#announcer) this.#announcer.textContent = '';
         this.emit('launcher', { visible, label: e.data.label, clickable: visible && this.#launcherClickable });
         // The next show is a button unless the vault says otherwise first.
         this.#launcherClickable = true;
@@ -1244,10 +1352,12 @@ export class HanaClient extends Emitter<HanaEvents> {
     // disconnect that never came is defence in depth only: nothing reads it once the vault is down.
     this.#disconnectReason = null;
     // The connection hid the frame; tell a partner that mirrors the launcher (PART-1).
+    this.#launcherVisible = false;
     if (launcherWasVisible && !this.#destroyed) this.emit('launcher', { visible: false, label: '', clickable: false });
     this.#attempt?.abort(hanaError(ErrorCode.disconnected));
     this.#attempt = null;
     this.#attemptPromise = null;
+    this.#syncLoading();
     this.#endUnconfirmed('discard');
     this.#setIdentity(null);
     this.#setAddresses(null);

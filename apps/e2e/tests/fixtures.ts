@@ -238,6 +238,8 @@ export interface PartnerOptions {
   coop?: string;
   /** D982: the page asks for unconfirmed addresses (`createHana({unconfirmedAddresses: 'read-only'})`). */
   unconfirmed?: boolean;
+  /** Quiet sign-in piece 4 (D1009): false turns the SDK's screen-reader status off (`createHana({announce: false})`). */
+  announce?: boolean;
 }
 
 export function partnerUrl(app: App, o: PartnerOptions = {}): string {
@@ -245,6 +247,7 @@ export function partnerUrl(app: App, o: PartnerOptions = {}): string {
   if (o.blockPopups) q.set('blockPopups', o.blockPopups === 'approve' ? 'approve' : '1');
   if (o.coop) q.set('coop', o.coop);
   if (o.unconfirmed) q.set('unconfirmed', '1');
+  if (o.announce === false) q.set('announce', '0');
   if (o.live) q.set('env', LIVE_ENV_NAME);
   return `${o.origin ?? (o.live ? LIVE_PARTNER_ORIGIN : PARTNER_ORIGIN)}/?${q.toString()}`;
 }

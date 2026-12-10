@@ -1,6 +1,6 @@
 # Quiet sign-in spec (design of 2026-12-10; decided by the Tech Lead the same day, D1009; built piece by piece)
 
-Last verified: 2026-12-10 (branch `feat/quiet-signin-wait`, not merged, not deployed: "Piece 2 as built" added);
+Last verified: 2026-12-10 (branch `feat/quiet-signin-flag`, not merged, not deployed: "Piece 4 as built" added); 2026-12-10 (branch `feat/quiet-signin-wait`, not merged, not deployed: "Piece 2 as built" added);
 2026-12-10 (branch `feat/quiet-signin-join`, not merged, not deployed: "Piece 1 as built" added;
 the design itself, the Tech Lead's eight decisions and the five review changes are as merged with PR 308).
 
@@ -670,3 +670,55 @@ closes, 4100, the card says "Sign-in didn’t finish").
 
 **Not covered.** Real iOS Safari and Android Chrome are untried: whether
 the window opened in the click survives a long load in a background tab there.
+
+## Piece 4 as built: `walletLoading`, `walletReady()` and the spoken status
+
+Built 2026-12-10 on branch `feat/quiet-signin-flag` (on top of piece 2; not merged, not deployed; no SDK version
+bump). Section 6 is the design; this is what the code does.
+
+- **`hana.walletLoading`** and **`walletLoadingChanged`** (`packages/web/src/client/client.ts`, `#syncLoading`):
+  true from the running `login()`'s `chain` step until that sign-in settles. One event per change.
+- **`hana.walletReady()`**: signed in, the addresses at once; a sign-in running, its own copy of that sign-in's
+  result or its error; signed out, 4100. It opens nothing and sends the vault nothing.
+- **The status element**: one `div` with `role="status"`, `aria-live="polite"`, `aria-atomic="true"` and
+  `data-hana-status`, visually hidden through the CSSOM, in `config.container` or the body. Words only through
+  `textContent`: "Signing in…" and "Signed in." (`ANNOUNCE_TEXT`). `announce: false` adds no element.
+  `destroy()` removes it.
+- **React**: `useHana().walletLoading` and `useHana().walletReady`; the store listens to `walletLoadingChanged`.
+- **Demo** (`apps/demo/src/page.ts`): both sign-in buttons get a loading mark (`is-loading`) and `aria-busy` while
+  the flag is true. They keep their words and stay enabled.
+
+**Differs from the design.**
+
+1. **The flag follows the page's own `login()`**, not every sign-in the vault runs. It is worked out from the SDK's
+   running sign-in (the sticky mark piece 1 joins on). A sign-in the page did not start through this client has
+   no flag. Section 6 says "from what the page is already told (its status and the `chain` step)": the same
+   information, tied to the call.
+2. **`walletReady()` before `ready` waits for `ready`**, then answers as above (a reload that restores a session
+   resolves; one that does not rejects 4100). After `destroy()` it rejects 4900; with the vault down, with the
+   vault's error. The design named only three states.
+3. **The status is silent whenever Journear's card or button is on show**, whatever it shows (the SDK is told only
+   that it is shown, not which case). The design says "when the card is on show (the five cases)".
+4. **Before piece 3 lands, "Signed in." is not heard in a normal sign-in.** Today's card comes up a moment after
+   `chain` and is still up when the sign-in ends. So today: "Signing in…" is set at `chain`, emptied when the card
+   shows, and the card's own frame speaks from there. With piece 3 (no card in a normal sign-in) both are said.
+   The end-to-end test allows both orders of events and should be tightened to require both strings once piece 3
+   is merged.
+5. **A failed or cancelled sign-in empties the status.** No words for failure: only the two approved strings exist.
+6. **No SDK version bump**, and `docs/integration.md` names these under the 0.6.0 draft, as pieces 1 and 2 do
+   (section 9 says 0.7.0 in the release commit).
+7. **`ANNOUNCE_TEXT` is exported from the client module only**, not from the package's index: it is not public API.
+8. **The end-to-end check** finds the element by its role in the page's accessibility tree (Playwright's role
+   query) and records every text it ever holds; it is not a screen-reader run.
+9. **The sample partner repo is untouched** (read only). The demo is the sample for partners.
+10. **Section 10's "Sign a message" button live during the load** is not part of this piece.
+
+**Tests.** `packages/web/test/client/wallet-loading.test.ts` (the flag's every edge: success, failure, cancel,
+sign-out, replace, a joining call, destroy; `walletReady()` in each state; the element's words, silence over the
+card, `announce: false`, the container, removal on `destroy()`), `packages/react/test/store.test.ts` and
+`hooks.test.tsx` (one render per change, `walletReady` passed through), `apps/demo/test/page.test.ts` (the loading
+mark), `apps/e2e/tests/quiet-signin-flag.spec.ts` (a real browser: the flag and its events around a delayed
+sign-in, `walletReady()` meanwhile, the status element by role, only the approved strings and never over the card,
+`announce: false`).
+
+**Not covered.** A real screen reader (VoiceOver, NVDA, TalkBack) has not been run against it.

@@ -6,7 +6,7 @@
 // and collection warnings) stays, as what the call says it does. On a listed token or a verified contract nothing
 // changes. No contract is read on chain: the decoder can't tell a contract from an address with no code.
 import { encodeFunctionData, parseAbiItem, toFunctionSelector } from 'viem';
-import { xdr } from '@stellar/stellar-base';
+import { Operation, xdr } from '@stellar/stellar-base';
 import { describe, expect, it } from 'vitest';
 import { evmTxSigningPayload, parseEvmTxRequest } from '../src/index.ts';
 import { type ApprovalSummary, type DecodedApproval, decodeApprovalRequest, knownFunctions, summarizeApproval, summaryString } from '../src/decode/index.ts';
@@ -601,6 +601,63 @@ describe('D1011: no function name in a title or a line for a program Journear do
     expect(text(s.headline)).toBe(`App wants to use the program ${LISTED} (deposit)`);
     expect(s.programRow).toBeUndefined();
     expect(s.explainable).toBe(true);
+  });
+});
+
+// D1011, the Stellar follow-up (the Tech Lead's decision 3 of 2026-12-10): the same pattern for Stellar program calls.
+describe('D1011 (Stellar): no function name in a title or a line for a program Journear doesn’t know', () => {
+  const said = (s: ApprovalSummary) => JSON.stringify([s.headline, s.lines, s.warnings]);
+  const entry = (contract: string, fnName: string, subs: xdr.SorobanAuthorizedInvocation[] = []) =>
+    sum(decodeApprovalRequest({ kind: 'stellar_auth_entry', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: authPreimageBytes(invocation(contract, fnName, [addr(USER)], subs)) }), USER);
+
+  it('a lone call: "use an unknown program"; the program is carried for its row; the plain red line; not explained', () => {
+    const s = soroban(SOROBAN_UNKNOWN, 'claim_free_reward', [addr(USER)]);
+    expect(text(s.headline)).toBe(PLAIN_TITLE);
+    expect(s.programRow).toBe(SOROBAN_UNKNOWN);
+    expect(said(s)).not.toContain('claim_free_reward');
+    expect(s.warnings.map((w) => [w.level, w.code, text(w.text)])).toEqual([['danger', 'cannot_explain', UNKNOWN_LINE]]);
+    expect(s.explainable).toBe(false);
+    // A call made on another account still says so.
+    const onOther = sum(decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes([invokeOp(SOROBAN_UNKNOWN, 'claim_free_reward', [addr(USER)], [], OTHER)]) }), USER);
+    expect(text(onOther.headline)).toBe(`${PLAIN_TITLE} (on the account ${OTHER})`);
+    expect(onOther.programRow).toBe(SOROBAN_UNKNOWN);
+    // A token call there keeps its reading and the sentence about the title (D978): unchanged.
+    const t = soroban(SOROBAN_UNKNOWN, 'transfer', transferArgs());
+    expect(t.programRow).toBeUndefined();
+    expect(text(t.warnings[0]!.text)).toBe(CLAIM_LINE);
+  });
+
+  it('an authorization entry: "approve using an unknown program", the program carried for its row, the function nowhere', () => {
+    const s = entry(SOROBAN_UNKNOWN, 'claim_free_reward');
+    expect(text(s.headline)).toBe('App wants to approve using an unknown program');
+    expect(s.programRow).toBe(SOROBAN_UNKNOWN);
+    expect(said(s)).not.toContain('claim_free_reward');
+    expect(codes(s)[0]).toEqual(['danger', 'cannot_explain']);
+    expect(s.explainable).toBe(false);
+  });
+
+  it('a call approved under another: its line names the program, never the function', () => {
+    const s = entry(TEST_USDC_SAC, 'transfer_all', [invocation(SOROBAN_UNKNOWN, 'safe_refund_to_you', [addr(USER)])]);
+    expect(s.lines.map(text)).toContain(`It also approves using the program ${SOROBAN_UNKNOWN}.`);
+    expect(said(s)).not.toContain('safe_refund_to_you');
+  });
+
+  it('a program on Journear’s list keeps its function’s name, and is named in the title', () => {
+    const s = soroban(TEST_USDC_SAC, 'burn_all', [addr(USER)]);
+    expect(text(s.headline)).toBe(`App wants to use the program ${TEST_USDC_SAC} (burn_all)`);
+    expect(s.programRow).toBeUndefined();
+    const e = entry(TEST_USDC_SAC, 'burn_all');
+    expect(text(e.headline)).toBe(`App wants to approve using the program ${TEST_USDC_SAC} (burn_all)`);
+    expect(e.programRow).toBeUndefined();
+    const nested = entry(SOROBAN_UNKNOWN, 'x', [invocation(TEST_USDC_SAC, 'burn_all', [addr(USER)])]);
+    expect(nested.lines.map(text)).toContain(`It also approves using the program ${TEST_USDC_SAC} (burn_all).`);
+  });
+
+  it('several steps: each call’s line names its program by its address, without the function; no program is carried', () => {
+    const s = sum(decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes([invokeOp(SOROBAN_UNKNOWN, 'claim_free_reward', [addr(USER)]), Operation.bumpSequence({ bumpTo: '9' })]) }), USER);
+    expect(s.lines.map(text)).toContain(`Use the program ${SOROBAN_UNKNOWN}`);
+    expect(said(s)).not.toContain('claim_free_reward');
+    expect(s.programRow).toBeUndefined();
   });
 });
 

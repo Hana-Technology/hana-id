@@ -1,6 +1,7 @@
 # Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece)
 
-Last verified: 2026-12-10 (branch `feat/approvals-titles`, not merged, not deployed: piece 2, titles without the
+Last verified: 2026-12-10 (branch `feat/approvals-titles-stellar`, not merged, not deployed: the Stellar follow-up
+to piece 2, at the end of "Piece 2 as built"); 2026-12-10 (branch `feat/approvals-titles`, not merged, not deployed: piece 2, titles without the
 program's own words, D1011, in "Piece 2 as built", its wording and grouping decided by the Tech Lead the same day); 2026-12-10 (branch `feat/approvals-wording-pass`, not merged, not deployed: the design as written, the
 Tech Lead's eight decisions (D1007), their standing rule that user-facing text is as short as possible, and piece 1,
 the wording pass on request windows, with the wording they decided on PR 300, in "Piece 1 as built").
@@ -578,3 +579,19 @@ Left as built, not asked: the red line of row 8 still names the standard's metho
 while NEAR names the account.
 
 Screenshots: `apps/e2e/tests/approvals-titles-shots.spec.ts` saves the nine windows (`HANA_SHOTS_DIR`).
+
+### The Stellar follow-up (decision 3; branch `feat/approvals-titles-stellar`, 2026-12-10)
+
+The approved pattern applied to Stellar program calls; no new wording decision. No risk level changed, and (unlike
+NEAR's plain calls) no steps are merged: Journear can't read these calls, so each keeps its own line.
+
+| # | Where | Before | After (built) |
+|---|---|---|---|
+| 13 | Title: one Stellar call to a program Journear doesn't know | "Use the program CABQ…GCK3 (swap)" | "Use an unknown program" |
+| 14 | Title: an authorization for such a call | "Approve using the program CABQ…GCK3 (swap)" | "Approve using an unknown program" |
+| 15 | A line among several steps | "Use the program CABQ…GCK3 (swap)" | "Use the program CABQ…GCK3" |
+| 16 | A call approved under another | "It also approves using the program CABQ…GCK3 (swap)." | "It also approves using the program CABQ…GCK3." |
+
+Unchanged: the red line ("Journear can't check what this does. …"); the "Program" row with the whole address (rows
+13 and 14: where the title's row was); the function's name in the details; "(swap)" in all four for a program on
+Journear's list; token calls on a program Journear doesn't know (their reading, and the sentence about the title).

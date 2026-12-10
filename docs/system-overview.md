@@ -3,14 +3,14 @@
 A private briefing for the Tech Lead: how Hana ID works, what it protects, where it is weak, and how to answer hard
 questions honestly. It states every gap plainly. Decide later what to share outside the company.
 
-Last verified: 2026-12-07 (branch `feat/auto-approve-paused-line`, from `next` @ `2065da18`, the Tech Lead's wording decision of 2026-12-07, not merged, not deployed: 2.5 names the paused window's one line; nothing else re-checked); 2026-12-07 (branch `feat/share-last-use`, the Tech Lead's two decisions of 2026-12-07 on PR 210, not merged, not deployed: 2.5's person check asks in the approval window and ends nothing, and covers a sign-in that isn't saved too, D971; nothing else re-checked); 2026-12-04 (branch `feat/share-last-use`, from `next` @ `1781edae`, merged with `next` @ `9abc0486`, not merged, not deployed: 2.5's person check, with `'none'` mode's missing check after PR 210's review, and the API D1 row's last-use times, D971; nothing else re-checked); 2026-12-04 (branch `feat/longer-stay-unlocked`, from `next` @ `39678870`, not merged, not deployed: 2.3's limits and the key table's root secret row, with the 2 h in-memory limit, D967; nothing else re-checked); 2026-11-18 (branch `chore/ci-on-next`, not merged: the CI line, ready to switch on, D857); 2026-11-17 (branch `feat/approval-plain-summary`, not merged, not deployed: 2.4's plain summary, details always folded, D808–D813); 2026-11-13 (branch `chore/pre-public-wording`, not merged, not deployed: section 3's billing line (the usage ledger) reworded before the repository went public, no behaviour change); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: section 6's email budget, 333 a day within 30% of a shared SendGrid plan, D793); 2026-11-12 (branch `feat/near-move-wallet`, not merged, not deployed: section 4e, Passport Home's "Move this wallet" offers the NEAR key, D779); 2026-11-12 (branch `feat/journear-design`, not merged, not deployed: the product's names users read, the user's line in section 1, the export's three steps and checkbox in 2.6, D765); 2026-11-12 (branch `docs/near-deployed`, docs only: the login's step 8, NEAR's key merged and on sandbox-dev since 2026-11-12); 2026-11-11 (branch `feat/near-directory`, not merged, not deployed: the NEAR account beside Stellar and EVM where this briefing names a user's chains: derivation, the NEAR halt row, export, shutdown, Q18, PRK); 2026-11-10 against `origin/develop` @ 5bbd2a60 (branch `docs/system-overview`: new doc, written from the
+Last verified: 2026-12-10 (branch `docs/deployed-round2`, docs only: the Journear names (D765) and Home's H9 and H10 marked live on sandbox-dev from the deploy record and tags; nothing else re-checked); 2026-12-07 (branch `feat/auto-approve-paused-line`, from `next` @ `2065da18`, the Tech Lead's wording decision of 2026-12-07, not merged, not deployed: 2.5 names the paused window's one line; nothing else re-checked); 2026-12-07 (branch `feat/share-last-use`, the Tech Lead's two decisions of 2026-12-07 on PR 210, not merged, not deployed: 2.5's person check asks in the approval window and ends nothing, and covers a sign-in that isn't saved too, D971; nothing else re-checked); 2026-12-04 (branch `feat/share-last-use`, from `next` @ `1781edae`, merged with `next` @ `9abc0486`, not merged, not deployed: 2.5's person check, with `'none'` mode's missing check after PR 210's review, and the API D1 row's last-use times, D971; nothing else re-checked); 2026-12-04 (branch `feat/longer-stay-unlocked`, from `next` @ `39678870`, not merged, not deployed: 2.3's limits and the key table's root secret row, with the 2 h in-memory limit, D967; nothing else re-checked); 2026-11-18 (branch `chore/ci-on-next`, not merged: the CI line, ready to switch on, D857); 2026-11-17 (branch `feat/approval-plain-summary`, not merged, not deployed: 2.4's plain summary, details always folded, D808–D813); 2026-11-13 (branch `chore/pre-public-wording`, not merged, not deployed: section 3's billing line (the usage ledger) reworded before the repository went public, no behaviour change); 2026-11-13 (branch `chore/judging-week-limits`, not merged, not deployed: section 6's email budget, 333 a day within 30% of a shared SendGrid plan, D793); 2026-11-12 (branch `feat/near-move-wallet`, not merged, not deployed: section 4e, Passport Home's "Move this wallet" offers the NEAR key, D779); 2026-11-12 (branch `feat/journear-design`, not merged, not deployed: the product's names users read, the user's line in section 1, the export's three steps and checkbox in 2.6, D765); 2026-11-12 (branch `docs/near-deployed`, docs only: the login's step 8, NEAR's key merged and on sandbox-dev since 2026-11-12); 2026-11-11 (branch `feat/near-directory`, not merged, not deployed: the NEAR account beside Stellar and EVM where this briefing names a user's chains: derivation, the NEAR halt row, export, shutdown, Q18, PRK); 2026-11-10 against `origin/develop` @ 5bbd2a60 (branch `docs/system-overview`: new doc, written from the
 reference docs and checked against the code where they were vague; no code changed). Where the docs lag the code or git,
 this file says so. Sandbox-dev's live state is as `docs/operations.md` "What sandbox-dev runs" records it, corrected on
 2026-11-10 by the person who ran that day's deploy and tests (Hana Home, the email co-signer, alerting, the Google
 consent screen, partner onboarding, the demo site, priorities). Nothing else here was checked against the live system.
 
 Names: users, partners and staff now read the product as **Journear Passport**, the company or service as **Journear**,
-and Hana Home as **Passport Home** (D765, built on branch `feat/journear-design`, not merged, not deployed). This
+and Hana Home as **Passport Home** (D765, live on sandbox-dev since 2026-11-12). This
 briefing keeps the internal names, which the code, packages and env names still use.
 
 How to read it: section 1 is the one-page version. Sections 2 and 3 explain the moving parts. Section 4 is the security
@@ -235,8 +235,7 @@ key export from Home on testnet; the exported key matched the one the app's own 
 from a link was refused as designed. That is one account, through Google and Hana's shared login only: an email user's
 Home sign-in and the exit route have not been tried live. H9 (devices and stopping auto-approve, device sessions and
 email sharing from Home) and H10 (email users in Home, and Home through the exit client) are built and independently
-security-reviewed with fixes in; they are being merged, not yet deployed. Until H10 ships, Home export doesn't cover
-apps reachable only through the exit client or by email. H12 (linking Home from the consent and approval screens, and
+security-reviewed with fixes in; they are live on sandbox-dev since 2026-11-10. H10 has not been tried live yet. H12 (linking Home from the consent and approval screens, and
 real testnet runs of the remaining cases) is not started. Until then nothing links to Home: it is reachable only by
 typing its address.
 
@@ -561,9 +560,9 @@ anything. After a forged key, the runbook retires older sessions before unpausin
   Hana's shared login, through the exit client. It runs on sandbox-dev, but nothing links to it yet, so users can't
   find it, and the exit route hasn't been tried live (section 2.7).
 - **If a partner shuts down:** its users' wallets still exist on their chains. Through Home and the exit client, Hana
-  can still open them. A suspended or deleted app doesn't stop Home: Home works by scope. Exception: until Home's export
-  covers the exit and email routes (H10: built and reviewed, being merged, not deployed), some users of a partner that
-  removed every route could see their wallet but not move it from Home.
+  can still open them. A suspended or deleted app doesn't stop Home: Home works by scope. Home's export
+  covers the exit and email routes on sandbox-dev since 2026-11-10 (H10), but they are not yet proven: H10 has not been
+  tried live yet.
 - **If Hana shuts down:** funds stay on Stellar, EVM and NEAR chains, untouched. But logging in needs Hana's pages (Google
   only returns tokens to Hana's registered page), Hana's relayer (or someone paying NEAR gas directly), the contract
   (whose Google keys are kept current by Hana's cron or the council), and NEAR's MPC network. A standalone, open-source
@@ -741,7 +740,7 @@ while we run. A recovery tool that works without us is planned."
 *Say:* "Hana Home lets users reach their wallet from Hana's own page and move it, whatever the partner does."
 *Detail:* Home runs on sandbox-dev (testnet). One account has tried it live, through Google and the shared login,
 including one real key export. Nothing links to it until H12, so users reach it only by typing its address. Email
-users' Home sign-in and the exit route are built (H10, being merged) but not deployed or tried live.
+users' Home sign-in and the exit route are on sandbox-dev since 2026-11-10 (H10) but not tried live.
 *Don't claim:* it's live for users, or that it has been proven for email users or through the exit client.
 
 **18. Why NEAR, when users never touch NEAR?**
@@ -862,7 +861,7 @@ partner app, and did one real key export from Home on testnet. The exported key 
 reached from a link was refused as designed. That is one account, through Google and the shared login only. An email
 user's Home sign-in and the exit route have not been tried live.
 
-**Built and reviewed, being merged, not deployed:** Hana Home H9 (devices and stopping auto-approve, device sessions
+**Built and reviewed, live on sandbox-dev since 2026-11-10:** Hana Home H9 (devices and stopping auto-approve, device sessions
 and email sharing from Home) and H10 (email users in Home, and Home through the exit client), each independently
 security-reviewed with fixes in; the fixes that let partners self-onboard (built 10 November).
 

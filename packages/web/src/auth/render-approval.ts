@@ -1822,7 +1822,8 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   // anything else changes nothing.
   const label = windowLabel(decoded, ctx);
   // A control change's bullet repeats nothing: when its step's own line is in view (the headline of a single step, or a
-  // grouped line, which names the whole key, signer or address), the bullet is dropped. The banner always stays, and
+  // grouped line, which names the whole key, signer or address), the bullet is dropped. Only control changes carry a
+  // step (D1011: a function call never does, so plain NEAR calls merged into one line lose no red line by it). The banner always stays, and
   // steps left out of the lines keep their bullets (the summary's step_left_out).
   const shown = new Set(summary.shownSteps ?? []);
   const dangers = k.alerts.dangers.filter((it) => it.step === undefined || !shown.has(it.step));

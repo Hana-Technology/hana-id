@@ -669,6 +669,12 @@ describe('NEAR', () => {
     expect(free(many)).toEqual([true, fee]);
     // One of them with a name that may move value: amber, so never free.
     expect(free(delegate(['a', 'b', 'withdraw'].map((m) => call(m, '{}')), 'tok.testnet'))).toEqual([false, fee]);
+    // Steps left out of the lines: never free. Plain calls to one program can no longer overflow the lines (D1011),
+    // so the overflow here is calls Journear can't read as the standard's (each its own line: their arguments differ).
+    const over = delegate([call('a', '{}'), ...[1, 2, 3, 4, 5].map((n) => call('ft_transfer', `{"receiver_id":"bob.testnet","amount":${n}}`, 1n))], 'tok.testnet');
+    expect(over.lines.map(text).at(-1)).toMatch(/^…and \d more steps/u);
+    expect(codes(over)).toContain('steps_not_listed');
+    expect(free(over)).toEqual([false, fee]);
     // The user's own transaction pays its own fee.
     expect(near([call('collect', '{}')]).noNearLeaves).toBeUndefined();
   });

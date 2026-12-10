@@ -6,8 +6,8 @@ import { evmTxSigningPayload, parseEvmTxRequest } from '@hana-id/core';
 import { type DecodedApproval, decodeApprovalRequest, parseFunctionSignature, shortId } from '@hana-id/core/decode';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { dom } from '../../src/auth/dom.ts';
-import { renderApproval } from '../../src/auth/render-approval.ts';
-import { NEAR_USER, functionCall, nearTxBytes } from '../../../core/test/near-fixtures.ts';
+import { nearControlWarnings, renderApproval } from '../../src/auth/render-approval.ts';
+import { NEAR_USER, deployContract, functionCall, nearTxBytes } from '../../../core/test/near-fixtures.ts';
 import { OTHER, PASSPHRASE, TOKEN as SOROBAN_UNKNOWN, USER, addr, i128, invocation, invokeOp, sourceAuth, txBytes } from '../../../core/test/stellar-fixtures.ts';
 import { xdr } from '@stellar/stellar-base';
 import { idProblems, jargonWatch, shownText } from './plain-words.ts';
@@ -225,6 +225,26 @@ describe('D1011: titles without the program’s own words', () => {
     const odd = nearTx([['ft_transfer', { receiver_id: 'carol.testnet', amount: 5 }, 1n]]);
     expect(title(odd)).toBe('Use evil.testnet in a non-standard way');
     expect(odd.querySelector('.danger-box .risk-lead.cannot-explain')).not.toBeNull();
+  });
+
+  it('merged plain calls lose no red line: a function call never has a per-step red bullet, and the red lines it does have stay', () => {
+    // The page drops a red per-step bullet when its step's line is in view. Only control changes have one.
+    for (const receiver of ['evil.testnet', NEAR_USER]) {
+      for (const method of ['a', 'withdraw', 'ft_transfer']) expect(nearControlWarnings({ type: 'functionCall', methodName: method, args: new TextEncoder().encode('{}'), gas: 30_000_000_000_000n, deposit: 1n }, receiver, NEAR_USER), `${method} on ${receiver}`).toEqual([]);
+    }
+    // Calls to a program on the user's own account: merged into one line, all shown, and the red line is still there.
+    const own = nearTx([['a', {}], ['b', {}], ['c', {}]], NEAR_USER);
+    expect([...own.querySelectorAll('p.summary-line')].map(shownText)).toEqual(['Use your account, 3 times']);
+    expect(own.querySelector('.danger-box')?.textContent).toContain('Uses a program on your own account (3 times)');
+    // With a control change beside them: the banner stays, and the change is said in its own line (its bullet would
+    // only repeat that line, which is why the page drops it); the calls' red bullet stays.
+    const withKey = render(decodeApprovalRequest({ kind: 'near_tx', chain: 'near', address: NEAR_USER, context: { nearNetwork: 'testnet' }, bytes: nearTxBytes([functionCall('a', {}, 30_000_000_000_000n, 0n), functionCall('b', {}, 30_000_000_000_000n, 0n), deployContract(Uint8Array.of(0, 1, 2))], { receiver: NEAR_USER }) }), NEAR_USER);
+    expect(withKey.querySelector('p.takeover.banner')).not.toBeNull();
+    const lines = [...withKey.querySelectorAll('p.summary-line')].map(shownText);
+    expect(lines).toHaveLength(2);
+    expect(lines).toContain('Use your account, 2 times');
+    expect(lines.find((l) => l !== 'Use your account, 2 times')).toMatch(/program/u);
+    expect(withKey.querySelector('.danger-box')?.textContent).toContain('Uses a program on your own account');
   });
 
   it('several NEAR calls to one program: one line with their count, whatever their names; each name in the details', () => {

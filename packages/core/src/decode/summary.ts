@@ -1456,7 +1456,11 @@ export function groupSteps(items: readonly Step[]): { lines: SummaryText[]; hidd
   }
   const line = (g: StepGroup): SummaryText => capitalised(g.count === 1 ? g.first.text : g.first.many ? g.first.many(g.count, g.sum) : [`${g.count} times: `, ...g.first.text]);
   const lines = visible.map(line);
-  // A grouped line names its steps whole (the group's key holds everything the line says), so they count as shown.
+  // A grouped line says of its steps everything their own lines would, so they count as shown. For most steps the
+  // group's key is exactly what the line says. D1011: plain NEAR calls group by their program alone (`call|receiver`):
+  // the line names the program and the count, not each method (the details do). The page drops a red per-step
+  // bullet when its step is shown (renderApproval); only control changes have one (keys, delete, programs put on an
+  // account), never a function call, so no red line is lost by this grouping (tested in the web package, "D1011").
   const shown = visible.flatMap((g) => g.members);
   if (hidden.length === 0) return { lines, hidden: 0, hiddenRisk: null, leftOut: [], shown };
   const n = hidden.reduce((t, g) => t + g.count, 0);

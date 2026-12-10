@@ -1,7 +1,7 @@
 # Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece)
 
 Last verified: 2026-12-10 (branch `feat/approvals-titles`, not merged, not deployed: piece 2, titles without the
-program's own words, D1011, in "Piece 2 as built": a proposal until the Tech Lead approves the wording); 2026-12-10 (branch `feat/approvals-wording-pass`, not merged, not deployed: the design as written, the
+program's own words, D1011, in "Piece 2 as built", its wording and grouping decided by the Tech Lead the same day); 2026-12-10 (branch `feat/approvals-wording-pass`, not merged, not deployed: the design as written, the
 Tech Lead's eight decisions (D1007), their standing rule that user-facing text is as short as possible, and piece 1,
 the wording pass on request windows, with the wording they decided on PR 300, in "Piece 1 as built").
 
@@ -542,12 +542,13 @@ above the fold and the fact present in the fold; no "(Ethereum-style)" beside a 
 `HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/approvals-wording-shots.spec.ts`
 in `apps/e2e`.
 
-## Piece 2 as built: titles without the program's own words (a proposal until the Tech Lead approves the wording)
+## Piece 2 as built: titles without the program's own words (wording approved by the Tech Lead, 2026-12-10)
 
 Branch `feat/approvals-titles` (2026-12-10), D1011. No risk level, colour, fold rule or button changed; nothing about
 what is decoded, signed or bound by the approval digest. One behaviour change beyond words: plain calls to one NEAR
 program are one line (row 9), with the effects D1011 lists. For each title the built wording is the shortest; the
-alternative is the next choice.
+alternative was the next choice. **Decided by the Tech Lead on 2026-12-10: every "After (built)" row is approved and
+no alternative is taken; row 9's grouping is accepted, its three weaker signals known (D1011).**
 
 | # | Where | Before | After (built) | Alternative |
 |---|---|---|---|---|
@@ -570,8 +571,10 @@ check it: …" and "Calls collect on stamps.testnet"; "Use the program … (depo
 titles that are the program's claim on a program Journear doesn't know ("Send 5 units of an unlisted token to …"),
 with "The title is only what the program says it does." in their red box.
 
-Not built, left for a decision: section 3.3 (h)'s row "NEAR sent with this" and its line "It can also use tokens you
-keep with stamps.testnet." (they add a line to every NEAR call, against the shortness rule); Stellar program calls
-("Use the program C… (swap)": outside decision 3); the red line of row 8, which still names the standard's method.
+Decided with it (2026-12-10): section 3.3 (h)'s row "NEAR sent with this" and its line "It can also use tokens you
+keep with stamps.testnet." are dropped (they add a line to every NEAR call); Stellar program calls ("Use the program
+C… (swap)") get the same treatment in a follow-up piece; a program on Journear's list keeps its function's name.
+Left as built, not asked: the red line of row 8 still names the standard's method; EVM says "Use an unknown program"
+while NEAR names the account.
 
 Screenshots: `apps/e2e/tests/approvals-titles-shots.spec.ts` saves the nine windows (`HANA_SHOTS_DIR`).

@@ -1135,7 +1135,7 @@ doesn't know the program {0x1111…1111}. It could take your money or tokens.", 
 this program. …" from the warning's `spoken`: `withClaimLine`, the page's `RED_RANK`
 ranking the two alike; a batch of several calls keeps its one plain line), and get no card rows (coin sent with the call stays "and maybe more"); a NEAR standard method on a
 contract not on the list carries the amber "may move tokens" line (D810's) and gets no card.
-**Since D1011 (2026-12-10, built, not merged; the wording is a proposal until the Tech Lead approves it)** no title
+**Since D1011 (2026-12-10, built, not merged; wording approved by the Tech Lead the same day)** no title
 and no line carries a word the program's author chose. A lone EVM call to a program Journear doesn't know, when
 Journear can say no more than "use the program" (a function it doesn't know, a multicall, or one it reads only by its
 name, such as `deposit()`), is titled "Use an unknown program" (", sending it 0.01 ETH" with coin): `aloneCall` in

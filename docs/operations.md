@@ -10460,6 +10460,10 @@ contract of layout v7 (sandbox-dev runs v5). Testnet only.
    `removal_notice_asked` with `no_issuer_binding` on every request): keep the flag on every `gen` of that env.
 4. `PASSKEYS` on, as for passkey sign-in ("Passkey brakes").
 
+**A notice is tried once.** A failed send, an empty budget or a request not final on both providers within about
+4.5 s is only the log line below: nothing sends it later (`mainnet-readiness.md` 4.31). On testnet, staff who see
+the line can tell the user themselves; there is no command that re-sends it.
+
 **Watching it.** API Worker logs: `removal_notice_asked` (`ok`, or `no_issuer_binding`, `issuer_<status>`,
 `issuer_unreachable`: the removal went through, the notice was not asked for) and `passkey_removals_high` (one app
 past 20 requests an hour or 100 a day). Issuer logs: `removal_notice` with `count` (mails sent) and, when any was not

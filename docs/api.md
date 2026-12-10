@@ -835,7 +835,8 @@ Checks, in order; each refusal relays nothing:
 2. The body, exactly its fields: `jwt` an ID token or a passkey proof's text, `epoch` a u64, `salt` 16 to 64 bytes
    (`400 bad_request`).
 3. The proof. A token: `login-token.ts`, as a link removal, then its client admitted for the scope. A passkey proof:
-   the app's passkey stop (`503 passkey_relays_stopped`) and the address's block (`429`), then `passkey/verify.ts`
+   the app's passkey stop (`503 passkey_relays_stopped`; a request only, never a cancel) and the address's block
+   (`429`), then `passkey/verify.ts`
    with every check of a sign-in except the nonce, which is compared in step 5 (it commits to the proof's own
    identity key, known only once the proof is verified). On Home's route a refused proof is `403`, never `401`.
 4. The contract not paused, the token's key active (`chainGate`).
@@ -844,10 +845,29 @@ Checks, in order; each refusal relays nothing:
    a waiting member `409 link_pending`), the epoch (`stale_epoch`), no removal in force (`409 sign_in_removed`); for
    a request: none waiting (`removal_waiting`) and an active backup (`last_sign_in`); for a cancel: one waiting
    (`no_removal`).
-6. One relay per proof across routes (`409 link_in_flight`), then the limits: the account's link-change window (10 a
-   minute, 100 a day, shared with cancels and unlinks) and, for a request only, 3 an hour and 6 a day for one wallet
-   (`429 rate_limited`). Requests across one app are only counted (a log line `passkey_removals_high` past 20 an hour
-   or 100 a day). A passkey proof also takes an open-relay slot (`429` `reason: passkey_busy`), settled as a sign-in's.
+6. One relay per proof across routes (`409 link_in_flight`), then the limits (`429 rate_limited`). A **request**:
+   the account's link-change window (10 a minute, 100 a day, shared with link cancels and unlinks) and 3 an hour and
+   6 a day for one wallet; requests across one app are only counted (a log line `passkey_removals_high` past 20 an
+   hour or 100 a day). A **cancel**: only its own window for the wallet, 20 a minute and 200 a day. A passkey proof
+   also takes an open-relay slot (`429` `reason: passkey_busy`), settled as a sign-in's: a request's from the app's
+   pool, a cancel's from the wallet's own.
+
+**What can refuse a cancel, all of it** (security review of PR 332, finding 6; whoever keeps asking for removals
+must not be able to hold a cancel shut):
+
+| What | Answer | Whose doing it can be | Why it stays |
+|---|---|---|---|
+| The gate: the app's key, origin and the address's link-change window (10 a minute); on Home's route the Home sign-in, 10 a minute per address, 5 a minute per Home key | `401`/`403`/`429` | the caller's own address or Home key | every route has it |
+| The body and the proof (step 2, 3) | `400`/`401`/`403`/`422` | the caller | a cancel is only ever the wallet's own sign-in's |
+| A passkey proof only: the address's block after refused passkey proofs, and the address's open-relay slots | `429` (`passkey_busy` for the slots, retry in 5 s) | the caller's own address | they keep one address from making the relayer pay for proofs the contract refuses; another address, or a backup's token, is not held |
+| The contract paused; NEAR, the limiter or the app registry unreachable | `503`/`502` | nobody's (an outage, or governance) | nothing could be relayed |
+| The contract's rules (step 5): `no_removal`, `stale_epoch`, `link_mismatch`, `not_in_account`, `sign_in_removed` | `422`/`409` | the chain's state | the contract would refuse it |
+| The same proof sent twice | `409 link_in_flight` | the caller | one relay per proof |
+| The wallet's own cancel window: 20 a minute, 200 a day | `429` | only good cancels for this wallet while a removal waits, and the first of those relayed ends the removal | the relayer's bound |
+
+**Not applied to a cancel:** the account's shared link-change window (requests, unlinks and link cancels fill it),
+the wallet's and the app's request windows, the app's staff stop of passkey relays, and the app's (or Home's) pool
+of open passkey relays: a cancel by passkey takes its slot from a pool of the wallet's own.
 
 After a relay that succeeded: the account's vault shares end in every app of the scope (its devices sign in again),
 the wallet directory is synced, and, for a request, the email issuer is told in the background through the
@@ -4667,18 +4687,25 @@ else `502 near_unavailable` after 4 tries 1.5 s apart, as when the removal is no
   which identity key an email `sub` is in a scope, written after the answer whenever that address verifies a code for
   the scope; the address is then `user_emails`' row. A row whose `sub` does not hash to the key is not believed. An
   email member with no row (it has not signed in since the migration) gets nothing, logged as `unknown_address`.
-- **Once per request.** `removal_notices` (scope, root key, member key, epoch): written before the send, deleted when
-  the provider refuses it (the budget is refunded), so a retry sends. The same request is never mailed twice, at the
-  same epoch or with the same `requested_at_ms`. A suppressed address (a bounce or a spam report) is sent nothing.
+- **Once per request.** `removal_notices` (scope, root key, member key, epoch, `requested_at_ms`): written before the
+  send, deleted when the provider refuses it (the budget is refunded), so a later call sends. A request on chain is
+  the same request only by its own `requested_at_ms`: it is mailed once, however often it is reported and whatever
+  the epoch is by then. A suppressed address (a bounce or a spam report) is sent nothing.
+- **One try.** A notice that fails (the provider refuses it, the budget is empty, the two providers do not show the
+  request within about 4.5 s) is a log line and is not tried again unless the route is called again; nothing calls
+  it again today (`mainnet-readiness.md` 4.31).
 - **Budget.** The mailbox owners' own pool (as a ticketed owner's code), not the general one.
 - Logs: one `removal_notice` line with a count and an outcome word; never an address, a `sub` or an identity key.
 
 **The same notices when a `retire-root` token is issued.** `POST /v1/email/verify` for a `link_change` challenge whose
 declared action is `retire-root` sends the notices to the other active email members of the asker's own account
 before the token leaves the issuer, with the date `now + retire_delay_ms`, when the commitment's root and epoch are
-that account's. The API's later call for the same request then sends nothing. (The contract allows one sign-in of a
-kind, so today no wallet has two email sign-ins and this path has nobody to tell; it is built and tested for when
-that changes.)
+that account's (once per account and epoch). **A notice at issue never stands in for the notice of the request
+itself** (security review of PR 332, finding 2): when the token is used and the request is on chain, the members
+are mailed again, with the chain's date. Otherwise whoever holds an email sign-in could ask for a code, let the
+others find nothing to stop, and remove the passkey later at the same epoch in silence. (The contract allows one
+sign-in of a kind, so today no wallet has two email sign-ins and this path has nobody to tell; it is built and
+tested for when that changes.)
 
 **The two removal actions of `POST /v1/email/start`.** A `link_change` commitment's `action` may also be
 `retire-root` or `cancel-retire-root` (`memberIk` is then the actor's own identity key). Only on a v7 contract:

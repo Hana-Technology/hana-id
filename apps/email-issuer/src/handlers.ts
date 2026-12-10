@@ -468,7 +468,7 @@ async function sendRemovalNotice(ctx: Ctx, t: NoticeTarget, retireDelayMs: numbe
   let claimed = false;
   const unclaim = async (): Promise<void> => {
     if (!claimed) return;
-    await db.prepare('DELETE FROM removal_notices WHERE scope_id = ?1 AND root_key = ?2 AND member_key = ?3 AND epoch = ?4').bind(t.scopeId, t.rootKey, t.memberKey, t.epoch).run().catch(() => undefined);
+    await db.prepare('DELETE FROM removal_notices WHERE scope_id = ?1 AND root_key = ?2 AND member_key = ?3 AND epoch = ?4 AND requested_at_ms = ?5').bind(t.scopeId, t.rootKey, t.memberKey, t.epoch, t.requestedAtMs).run().catch(() => undefined);
   };
   try {
     const known = await db.prepare('SELECT sub FROM email_identity_keys WHERE scope_id = ?1 AND identity_key = ?2').bind(t.scopeId, t.memberKey).first<{ sub: string }>();
@@ -477,14 +477,17 @@ async function sendRemovalNotice(ctx: Ctx, t: NoticeTarget, retireDelayMs: numbe
     const row = await db.prepare("SELECT email FROM user_emails WHERE provider = 'email' AND sub = ?1").bind(known.sub).first<{ email: string }>();
     if (!row) return 'unknown_address';
     if (await isSuppressed(deps, await suppressionKey(await deps.keys(), row.email))) return 'suppressed';
-    // One notice per wallet, sign-in and request: the same epoch (the request's own), or the same request on chain.
+    // One notice per wallet, sign-in and request. A request on chain is the same request only by its own
+    // `requested_at_ms`; a notice sent at issue (0: nothing on chain yet) is the same only as another at issue at that
+    // epoch. So a notice at issue NEVER stands in for the notice of a real request: whoever asks for a code, lets the
+    // others find nothing to stop, and then removes the passkey at the same epoch does not do it in silence.
     const seen = await db
-      .prepare('SELECT 1 AS x FROM removal_notices WHERE scope_id = ?1 AND root_key = ?2 AND member_key = ?3 AND (epoch = ?4 OR (?5 > 0 AND requested_at_ms = ?5)) LIMIT 1')
+      .prepare('SELECT 1 AS x FROM removal_notices WHERE scope_id = ?1 AND root_key = ?2 AND member_key = ?3 AND requested_at_ms = ?5 AND (?5 > 0 OR epoch = ?4) LIMIT 1')
       .bind(t.scopeId, t.rootKey, t.memberKey, t.epoch, t.requestedAtMs)
       .first();
     if (seen) return 'duplicate';
     const taken = await db
-      .prepare('INSERT INTO removal_notices (scope_id, root_key, member_key, epoch, requested_at_ms, sent_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (scope_id, root_key, member_key, epoch) DO NOTHING RETURNING 1 AS x')
+      .prepare('INSERT INTO removal_notices (scope_id, root_key, member_key, epoch, requested_at_ms, sent_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (scope_id, root_key, member_key, epoch, requested_at_ms) DO NOTHING RETURNING 1 AS x')
       .bind(t.scopeId, t.rootKey, t.memberKey, t.epoch, t.requestedAtMs, deps.now())
       .all();
     if (taken.results.length === 0) return 'duplicate';

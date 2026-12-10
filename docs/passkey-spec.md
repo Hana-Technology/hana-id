@@ -1533,6 +1533,13 @@ removal code mail and the notice mail, the limits, and the cut-off session flag.
 part is unreachable until an env's contract is v7 and `PASSKEYS` is on. **Not built:** the pages (the window's and
 Passport Home's), the vault and SDK parts, the chain watcher. D1021 lists what the build chose where this text was
 silent, and the words it needs from the Tech Lead (the notice's subject and button, the cancel code mail's line).
+**Recorded by the security review of that build (PR 332), each a mainnet blocker (`mainnet-readiness.md` 4.30 to
+4.33):** a removal sent straight to the contract notifies nobody until a chain watcher exists; a notice is tried
+once; Google sign-ins, the passkey itself and email sign-ins not seen since the issuer's migration 0006 get no mail;
+and the mail's button opens Passport Home, where a reader with only the email sign-in can't cancel (an open choice
+for the Tech Lead). Two things differ from section 6's text as built: a notice sent when a code is issued never
+replaces the notice of the request itself, and a cancel has its own limit and is not held by the shared link-change
+window, the app's staff stop or the app's open passkey relays.
 
 **Status: design only, its ten questions decided by the Tech Lead on 2026-12-10 (all as recommended; the table at
 the end). The design's security review is done (2026-12-10): it recomputed the bytes and the vectors (all match),

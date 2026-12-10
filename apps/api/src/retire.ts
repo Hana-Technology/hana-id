@@ -71,26 +71,37 @@ export const CANCEL_RETIRE_ROOT_ACTION = 'cancel-retire-root';
 export type RemovalAction = typeof RETIRE_ROOT_ACTION | typeof CANCEL_RETIRE_ROOT_ACTION;
 
 /**
- * Limits. A request and a cancel are link changes: they count in the gate's per-address window for removals
- * (`LINK_CHANGES_PER_IP_MINUTE`) and in the account's own link-change window (`linkRootWindow`, shared with cancels
- * and unlinks, 10 a minute and 100 a day), as the design says. On top, because each request costs a notice mail and
- * moves a 7-day clock:
- * - requests for one wallet: 3 an hour and 6 a day (`retire-root:<scope>:<root ik>`). A cancel is never counted or
- *   refused here: stopping a removal must not wait on the one who keeps asking for it;
+ * Limits. A request and a cancel count in the gate's per-address window for link changes
+ * (`LINK_CHANGES_PER_IP_MINUTE`). A REQUEST also counts in the account's own link-change window (`linkRootWindow`,
+ * shared with link cancels and unlinks, 10 a minute and 100 a day), as the design says, and, because each request
+ * costs a notice mail and moves a 7-day clock:
+ * - requests for one wallet: 3 an hour and 6 a day (`retire-root:<scope>:<root ik>`);
  * - requests across one app: counted only (`passkey_removals_high`, an alarm line), never refused.
+ *
+ * A CANCEL must not be something the one who keeps asking can hold shut (security review of PR 332, finding 6), so
+ * it shares nothing with what they can fill:
+ * - its own window for one wallet, 20 a minute and 200 a day (`retire-cancel:<scope>:<root ik>`), not the shared
+ *   link-change window. It is hit only by a cancel whose proof is good while a removal is waiting, and such a cancel,
+ *   relayed, ends the removal: the window can't be used up while there is still something to cancel;
+ * - the app's staff stop of passkey relays does not apply to it;
+ * - a passkey proof's open-relay slot is taken from the wallet's own pool, not the app's (or Home's): other wallets'
+ *   sign-ins can't fill it.
+ * What still applies to a cancel by passkey, each of the caller's own address only: the address's block after refused
+ * passkey proofs and the address's open-relay slots (both keep one address from making the relayer pay for proofs the
+ * contract refuses).
  * Home's cancel counts 10 a minute per address and 5 a minute per Home key (homeGate), as Home's link cancel.
  */
 export const REMOVALS_PER_ROOT_HOUR = 3;
 export const REMOVALS_PER_ROOT_DAY = 6;
 export const REMOVALS_PER_APP_HOUR = 20;
 export const REMOVALS_PER_APP_DAY = 100;
+export const REMOVAL_CANCELS_PER_ROOT_MINUTE = 20;
+export const REMOVAL_CANCELS_PER_ROOT_DAY = 200;
 export const HOME_RETIRE_CANCEL_PER_IP_MINUTE = 10;
 export const HOME_RETIRE_CANCEL_PER_KEY_MINUTE = 5;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-/** The limiter's name for Home's open-relay slots: Home has no app (passkey/limits.ts `reservePasskeyRelay`). */
-const HOME_SLOT_APP = { id: 'home' } as const;
 const SCOPE_RE = /^[a-z0-9]{1,64}$/u;
 
 /**
@@ -169,17 +180,30 @@ export function toRemovalBody(body: unknown, home: boolean): (RemovalBody & { sc
 
 /** The wallet's own request window and the app's counting window (see the limits above). Null when it may be relayed. */
 async function removalLimits(env: Env, ctx: Ctx, scopeId: string, rootIk: string, action: RemovalAction, appId: string | null, now: number): Promise<Response | null> {
-  const windows: OwnerActionWindow[] = [linkRootWindow(scopeId, rootIk, false)];
-  if (action === RETIRE_ROOT_ACTION) {
-    windows.push({
-      subject: `retire-root:${scopeId}:${rootIk}`,
-      label: 'removal requests per wallet',
-      limits: [
-        { name: 'hour', windowMs: HOUR, max: REMOVALS_PER_ROOT_HOUR },
-        { name: 'day', windowMs: DAY, max: REMOVALS_PER_ROOT_DAY },
-      ],
-    });
-  }
+  const windows: OwnerActionWindow[] =
+    action === RETIRE_ROOT_ACTION
+      ? [
+          linkRootWindow(scopeId, rootIk, false),
+          {
+            subject: `retire-root:${scopeId}:${rootIk}`,
+            label: 'removal requests per wallet',
+            limits: [
+              { name: 'hour', windowMs: HOUR, max: REMOVALS_PER_ROOT_HOUR },
+              { name: 'day', windowMs: DAY, max: REMOVALS_PER_ROOT_DAY },
+            ],
+          },
+        ]
+      : [
+          // A cancel's own window: nothing the one who asks for removals can fill (see the limits above).
+          {
+            subject: `retire-cancel:${scopeId}:${rootIk}`,
+            label: 'removal cancels per wallet',
+            limits: [
+              { name: 'minute', windowMs: 60_000, max: REMOVAL_CANCELS_PER_ROOT_MINUTE },
+              { name: 'day', windowMs: DAY, max: REMOVAL_CANCELS_PER_ROOT_DAY },
+            ],
+          },
+        ];
   try {
     const hit = await hitAll(env, windows, ctx.requestId, ctx.endpoint, now);
     if (hit) return reject(ctx, 429, 'rate_limited', `Rate limit exceeded (${hit.window.label} per ${hit.limit.replace(/^change:/u, '')})`, { 'retry-after': String(hit.retryAfterS) });
@@ -237,7 +261,6 @@ interface RemovalRequest {
 async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionContext | undefined, now: number, r: RemovalRequest): Promise<Response> {
   const { requestId } = ctx;
   const { action, scopeId, body, app } = r;
-  const slotApp = app ?? HOME_SLOT_APP;
   const salt = Uint8Array.from(body.salt);
 
   // The proof.
@@ -246,7 +269,8 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
   let pairWasInForce = false;
   if (isPasskeyProofText(body.jwt)) {
     // The app's stop and this address's block first, before anything is read from the chain (as a passkey sign-in).
-    if (app) {
+    // A cancel is not held by the app's stop: stopping a removal must not wait on a brake set for sign-ins.
+    if (app && action === RETIRE_ROOT_ACTION) {
       try {
         if (await passkeyStopped(env.DB, app.id, now)) return reject(ctx, 503, 'passkey_relays_stopped', 'Passkey sign-in is paused for this app, try again later or use another way to sign in');
       } catch {
@@ -328,7 +352,9 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
   if (passkey) {
     let taken: RelaySlot;
     try {
-      taken = await reservePasskeyRelay(env, request, slotApp, requestId);
+      // A request: the app's pool, as a sign-in. A cancel: the wallet's own pool, which no other wallet's relays fill.
+      const pool = app && action === RETIRE_ROOT_ACTION ? app : { id: `retire-cancel:${scopeId}:${rootIk}` };
+      taken = await reservePasskeyRelay(env, request, pool, requestId);
     } catch {
       await unclaim();
       return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');

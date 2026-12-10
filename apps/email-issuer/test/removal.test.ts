@@ -434,7 +434,7 @@ describe('the notice route', () => {
 });
 
 describe('notices when a retire-root token is issued', () => {
-  it('every other active email sign-in is told before the token leaves; the asker is not; the API’s later notice for the same request sends nothing', async () => {
+  it('every other active email sign-in is told before the token leaves; the asker is not; the real request is told again, once (a notice at issue never silences it)', async () => {
     const h = await harness();
     const app = await seedApp(h);
     h.chain.retireDelay = WEEK;
@@ -456,10 +456,17 @@ describe('notices when a retire-root token is issued', () => {
     expect(notices(h).map((m) => m.to)).toEqual([other]);
     // The date is now + the wait: nothing is on chain yet.
     expect(notices(h)[0]!.text).toContain(`on ${removalDateText(h.clock.now + WEEK, WEEK)}.`);
-    // The token is used: the request is on chain at that epoch, and the API reports its relay.
+    // The request reaches the chain at that same epoch (now, or days later with the others having found nothing to
+    // stop in between): the request itself is told, whatever was mailed at issue. Asking for a code and waiting must
+    // never make the real removal silent (security review of PR 332, finding 2).
     h.chain.retire(app.scope, [PASSKEY_PROVIDER, ROOT_SUB], key(askerSub), { requestedAtMs: h.clock.now, effectiveAtMs: h.clock.now + WEEK });
+    expect(await (await notice(h, app)).json()).toEqual({ sent: 1 });
+    expect(notices(h).map((m) => m.to)).toEqual([other, other]);
+    // The same removal reported twice: one notice.
     expect(await (await notice(h, app)).json()).toEqual({ sent: 0 });
-    expect(notices(h)).toHaveLength(1);
+    expect(notices(h)).toHaveLength(2);
+    const rows = await env.DB.prepare('SELECT epoch, requested_at_ms FROM removal_notices ORDER BY requested_at_ms').all<{ epoch: number; requested_at_ms: number }>();
+    expect(rows.results).toEqual([{ epoch: 2, requested_at_ms: 0 }, { epoch: 2, requested_at_ms: h.clock.now }]);
   });
 
   it('nobody is told for a token the contract will refuse (another root, a stale epoch), or by a cancel', async () => {

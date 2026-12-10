@@ -11,6 +11,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import vectors from '../../../packages/core/test/vectors/passkey-removal-v1.json';
 import { fromHex, hex } from '../src/bytes.ts';
 import { DEFAULT_GAS_TGAS } from '../src/gas.ts';
+import { ipKey, limiter } from '../src/handlers.ts';
+import { LINK_CHANGES_PER_ROOT_MINUTE, linkRootWindow } from '../src/links.ts';
+import { PASSKEY_OPEN, PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN_LEASE_MS, passkeyOpenLimiterKey } from '../src/passkey/limits.ts';
 import { clearLinkViewCaches, parseAccount, parseIdentity, parseRetirement, ViewShapeError } from '../src/link-views.ts';
 import { clearPanicCache } from '../src/panic-cache.ts';
 import { signerPanic } from '../src/panics.ts';
@@ -22,6 +25,7 @@ import {
   LINK_RETIRE_CANCEL_ENDPOINT,
   LINK_RETIRE_ENDPOINT,
   REMOVALS_PER_ROOT_HOUR,
+  REMOVAL_CANCELS_PER_ROOT_MINUTE,
   RETIRE_ROOT_ACTION,
   type RemovalAction,
   removalOn,
@@ -411,6 +415,65 @@ describe('POST /v1/link/retire', () => {
     fresh();
     expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey')).status).toBe(200);
     expect(sentOf('cancel_retire_root')).toHaveLength(1);
+  });
+
+  // Security review of PR 332, finding 6: whoever keeps asking for removals (or anyone else) must not be able to hold
+  // a cancel shut. Each case fills something a cancel used to pass through, and the cancel still goes.
+  it('a cancel is not held by the shared link-change window, the app’s staff stop, or the app’s open relays; a request is by each', async () => {
+    // The account's shared link-change window, full (link cancels, unlinks and removal requests fill it).
+    const shared = linkRootWindow(scope, rootIk(), false);
+    for (let i = 0; i < LINK_CHANGES_PER_ROOT_MINUTE; i++) expect((await limiter(env, shared.subject).hit(shared.limits, Date.now())).ok).toBe(true);
+    const held = await send(LINK_RETIRE_ENDPOINT, 'google');
+    expect([held.status, (await json(held)).error]).toEqual([429, 'Rate limit exceeded (link changes per account per minute)']);
+    retirement = waiting();
+    fresh();
+    for (const who of ['google', 'email', 'passkey'] as const) expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, who)).status, who).toBe(200);
+    expect(sentOf('cancel_retire_root')).toHaveLength(3);
+    for (let i = 0; i < LINK_CHANGES_PER_ROOT_MINUTE; i++) await limiter(env, shared.subject).unhit(shared.limits, Date.now());
+
+    // The app's staff stop of passkey relays: a passkey's request is refused, its cancel is not.
+    await env.DB.prepare('INSERT INTO passkey_relay_stops (app_id, stopped_at, mismatches) VALUES (?1, ?2, 5)').bind(app.id, Date.now()).run();
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey')).status).toBe(200);
+    retirement = null;
+    fresh();
+    expect((await refusal(await send(LINK_RETIRE_ENDPOINT, 'passkey'))).slice(0, 2)).toEqual([503, 'passkey_relays_stopped']);
+    await env.DB.prepare('DELETE FROM passkey_relay_stops WHERE app_id = ?1').bind(app.id).run();
+
+    // Every open-relay slot of the app taken (other wallets' sign-ins): a passkey's request waits, its cancel does not.
+    for (let i = 0; i < PASSKEY_OPEN.perApp; i++) expect(await limiter(env, passkeyOpenLimiterKey(app.id)).lease(PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN.perApp, `held_${i}`, Date.now() + PASSKEY_OPEN_LEASE_MS, Date.now())).toBe(true);
+    const busy = await send(LINK_RETIRE_ENDPOINT, 'passkey');
+    expect([busy.status, (await json(busy)).reason]).toEqual([429, 'passkey_busy']);
+    retirement = waiting();
+    fresh();
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey')).status).toBe(200);
+    expect(sentOf('cancel_retire_root')).toHaveLength(5);
+    expect(sentOf('retire_root')).toHaveLength(0);
+  });
+
+  it('a cancel has its own window for one wallet, and counts nowhere a request counts', async () => {
+    retirement = waiting();
+    fresh();
+    for (let i = 0; i < REMOVAL_CANCELS_PER_ROOT_MINUTE; i++) expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, i % 2 ? 'email' : 'google')).status).toBe(200);
+    const over = await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google');
+    expect([over.status, (await json(over)).error]).toEqual([429, 'Rate limit exceeded (removal cancels per wallet per minute)']);
+    expect(over.headers.get('retry-after')).toMatch(/^\d+$/u);
+    expect(sentOf('cancel_retire_root')).toHaveLength(REMOVAL_CANCELS_PER_ROOT_MINUTE);
+    // Twenty cancels took nothing from the shared window or the requests' own: a request still goes.
+    retirement = null;
+    fresh();
+    expect((await send(LINK_RETIRE_ENDPOINT, 'google')).status).toBe(200);
+  });
+
+  it('what still refuses a cancel by passkey is the caller’s own address: its block after refused proofs; a backup’s token is not held by it', async () => {
+    retirement = waiting();
+    fresh();
+    const ip = '203.0.113.77';
+    await limiter(env, ipKey(new Request('https://api.test/', { headers: { 'cf-connecting-ip': ip } }))).reserve('passkey-mismatch-block', Date.now() + 60_000, Date.now());
+    expect((await refusal(await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey', { ip }))).slice(0, 2)).toEqual([429, 'rate_limited']);
+    expect(sentOf('cancel_retire_root')).toHaveLength(0);
+    // The same passkey from another address, and a backup from the blocked one, both stop the removal.
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google', { ip })).status).toBe(200);
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey')).status).toBe(200);
   });
 
   it('the contract’s refusals come back as answers; nothing is asked of the issuer for a request that failed', async () => {

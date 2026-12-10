@@ -24,9 +24,18 @@
      that address verifies a code for the scope. An email sign-in that has not signed in since the migration gets no
      notice (logged as `unknown_address`).
   6. **One notice per wallet, sign-in and request** (`removal_notices`), claimed before the send and given back when
-     the provider refuses it. A notice counts against the mailbox owners' own budget pool, not the general one.
-  7. **Limits beyond the design's "existing link limits":** requests for one wallet 3 an hour and 6 a day; cancels
-     never counted there. Requests across one app only raise a log alarm (`passkey_removals_high`).
+     the provider refuses it. A request on chain is told apart by its own `requested_at_ms`, never by the epoch: a
+     notice sent when a `retire-root` code is issued does not stand in for the notice of the request itself
+     (security review of PR 332, finding 2: otherwise an email sign-in's holder asks for a code, the others find
+     nothing to stop, and the removal made later at the same epoch is silent). A notice counts against the mailbox
+     owners' own budget pool, not the general one.
+  7. **Limits beyond the design's "existing link limits":** requests for one wallet 3 an hour and 6 a day. Requests
+     across one app only raise a log alarm (`passkey_removals_high`). **A cancel shares nothing a request or another
+     wallet can fill** (the review's finding 6): its own window per wallet (20 a minute, 200 a day) in place of the
+     account's shared link-change window; not held by the app's staff stop of passkey relays; a passkey proof's
+     open-relay slot from the wallet's own pool, not the app's. Kept for a cancel by passkey, because they protect
+     the relayer and are the caller's own address's only: the address's block after refused passkey proofs and the
+     address's open-relay slots. `docs/api.md` lists everything that can still refuse a cancel.
   8. **The ledger.** A request is recorded as `link_unlink`, a cancel as `link_cancel`, Home's cancel as
      `home_link_cancel`: no new ledger kind, so no ledger migration.
   9. **After a relay** the account's vault shares are ended in every app of the scope, as after every link change.
@@ -39,6 +48,18 @@
       heading "A passkey is being removed from your wallet"; the button's label "Keep this passkey" (D1017 line 4)
       and its target, Passport Home; "UTC" after a time; the code mail for cancelling a removal keeps today's
       `link_change` wording, because no line was chosen for it.
+- **Recorded by the security review of PR 332 (2026-12-10), not fixed here; each blocks mainnet
+  (`docs/mainnet-readiness.md`):**
+  - **The notice can be skipped entirely (4.30; high for mainnet).** A stolen Google account, or a passkey's own
+    proof, can call `retire_root` on the contract directly: the API never sees it and nobody is mailed. Needed: a
+    watcher of the chain's `root_retiring` events that calls the issuer's notice route.
+  - **One try, no retry (4.31).** A failed send, an empty budget, or a request not final on both providers within
+    about 4.5 s leaves only a log line. Needed: a queue or a scheduled retry until the removal is no longer waiting.
+  - **Who gets nothing (4.32).** Google sign-ins, the passkey itself, and email sign-ins not seen since the issuer's
+    migration 0006. Needed: every sign-in surface shows a waiting removal, and Google members get a mail.
+  - **The mail's button leads where an email-only reader can't act (4.33).** It opens Passport Home, whose cancel
+    takes the passkey's proof only. **Open choice for the Tech Lead:** let Home's cancel accept the email member's
+    token, or point the button at the app's window. Not changed here.
 - **Why.** The safest reading where the design was silent: nothing reachable until the contract can do it; the
   notice decided by the chain and not by a caller; no address or `sub` leaving the issuer; no user-facing sentence
   invented where one was not chosen.

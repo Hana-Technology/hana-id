@@ -2172,9 +2172,23 @@ do not:
   could only send the true notice of a real waiting removal, once.
 - **The mail names nobody.** No address of another sign-in, no `sub`, no identity key, no app. One link: Passport
   Home on the auth origin.
-- **Limits.** A wallet's removal requests: 3 an hour, 6 a day, on top of the link-change windows. A cancel is never
-  refused by that window: whoever keeps asking can't use it to hold off the one who stops it. Each request costs at
-  most one mail per email sign-in, from the mailbox owners' own budget pool.
+- **Limits.** A wallet's removal requests: 3 an hour, 6 a day, on top of the link-change windows. Each request costs
+  at most one mail per email sign-in (two when an email sign-in asked: one when its code is issued, one when the
+  request is on chain), from the mailbox owners' own budget pool.
+- **A cancel can't be held shut by someone else** (review of PR 332, finding 6). A cancel counts in no window that
+  requests, unlinks or other wallets fill: it has its own window per wallet (20 a minute, 200 a day), which only good
+  cancels for that wallet reach while a removal waits, and the first of those relayed ends the removal. The app's
+  staff stop of passkey relays does not apply to it, and its open-relay slot comes from the wallet's own pool, not
+  the app's. What is left is the caller's own: the address's link-change window, and for a passkey proof the
+  address's block after refused proofs and the address's open-relay slots, which protect the relayer and which a
+  backup's token or another network is not held by. `api.md` has the full table.
+- **A notice at issue never silences the real one** (review of PR 332, finding 2). Notices are told apart by the
+  request's own time on chain, not by the epoch: a code asked for and left unused sends its notice, and the removal
+  made later at the same epoch sends another.
+- **Known gaps of the notices, all recorded as mainnet blockers** (`mainnet-readiness.md` 4.30 to 4.33): a removal
+  sent straight to the contract is seen by nobody (no chain watcher); a notice is tried once; Google sign-ins, the
+  passkey itself and email sign-ins not seen since migration 0006 get no mail; and the mail's button opens Passport
+  Home, where a reader who has only the email sign-in can't cancel (Home's cancel takes the passkey's proof only).
 - **A cut-off session's key is not reused.** `unknown_session` with `sessionKeyInUse: true` tells the device to make
   a new session key (`api.md`).
 - **Staff read, never write.** `admin <env> passkey:removal:show` makes view calls only; the playbook

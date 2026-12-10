@@ -148,7 +148,7 @@ import { type NearView, ckdResultOf } from './near.ts';
 import { readServedOtherApps, windowOtherApps } from './other-apps.ts';
 import { type IndependentViews, PathCheckError, type ViewRead, confirmPath } from '../path-check.ts';
 import { sharedViews } from './early-check.ts';
-import { type EarlyObserver, type EarlyOutcome, type EarlySavedCopy, type EarlyWritePlan, type EarlyPage, type EarlySignin, startEarlySignin } from './early-signin.ts';
+import { type EarlyObserver, type EarlyOutcome, type EarlySavedCopy, type EarlyWritePlan, type EarlyPage, type EarlySignin, earlyStop, startEarlySignin } from './early-signin.ts';
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { type StandingRead, isPlainGoogleAnswer, judgeStanding } from './standing.ts';
 import { CARD_TEXT } from './signin-card.ts';
@@ -1962,10 +1962,12 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           earlyEnd = null;
         }
         this.display?.settled(earlyEnd);
-        if (earlyEnd?.kind === 'mismatch' && earlyEnd.refuse) {
+        // D997: or the key came on another path than the one whose address Journear's card had offered for copying.
+        const stop = earlyStop(earlyEnd);
+        if (stop) {
           // The key is never used again: zeroed before the waits, not kept for them. The outcome holds no key material.
           prk.fill(0);
-          await earlyEnd.reported;
+          await stop.reported;
           // Revoked: one try awaited for at most EARLY_REVOKE_WAIT_MS (then its request is aborted); a try that failed or
           // ran out of time is made once more in the background, EARLY_REVOKE_RETRY_MS later, with the same bound. If
           // that fails too, the session is left to expire (never derived on again: the key is gone). The background try
@@ -1974,7 +1976,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           const revoke = chain.revoker(this.ctx.timers);
           if (!(await revoke(EARLY_REVOKE_WAIT_MS))) this.ctx.timers.setTimeout(() => void revoke(EARLY_REVOKE_WAIT_MS), EARLY_REVOKE_RETRY_MS);
           // D990: the card in the page can show only its heading and button with a released SDK: the full words are here.
-          throw fail('wallet_check_failed', `${CARD_TEXT.stopped}. ${CARD_TEXT.stoppedLine}`);
+          // D997: when Journear's card had offered for copying an address the key did not confirm, the error says not to use it.
+          throw fail('wallet_check_failed', `${CARD_TEXT.stopped}. ${CARD_TEXT.stoppedLine}${stop.copyOffered ? ` ${CARD_TEXT.stoppedCopyLine}` : ''}`);
         }
         const linked = linkedRef ? await this.madeLink(linkedRef, link as LinkPlan) : null;
         // In the background (memory at once, storage after): the login never waits on IndexedDB for it.
@@ -2072,6 +2075,11 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       onSavedEnd: (how) => {
         each(() => display?.onSavedEnd?.(how));
         each(() => extra?.onSavedEnd?.(how));
+      },
+      // D997: the test observer hears the chains only through the same frozen objects (no address in their JSON).
+      onAgreed: (addresses, control) => {
+        each(() => display?.onAgreed?.(addresses, control));
+        each(() => extra?.onAgreed?.(addresses, control));
       },
     };
   }

@@ -99,6 +99,7 @@ describe('POST /v1/login with a passkey proof: the switch', () => {
 
 describe('POST /v1/login with a passkey proof: verified, then relayed', () => {
   it('a registering ES256 proof: relays create_session_and_derive with the proof text as `jwt`, exactly as sent, and answers as any login', async () => {
+    await startOfMinuteClock(); // the success's UTC day (`first_ok_day`), read back after it: never a day's last minute
     const { app, near } = await setup();
     const passkey = es256Passkey();
     const body = await passkeyLoginBody(passkey, app.scope);
@@ -118,7 +119,7 @@ describe('POST /v1/login with a passkey proof: verified, then relayed', () => {
     expect(usage(app.id)).toEqual(['login ok relayed']);
     // The passkey is known in the app from now on, under a hash: no fingerprint, `sub` or credential id is stored.
     const rows = await seenRows(app.id);
-    expect(rows).toEqual([{ key_hash: await passkeySeenKey(app.id, passkey.keyId), first_ok_day: new Date().toISOString().slice(0, 10), returned_at: null }]);
+    expect(rows).toEqual([{ key_hash: await passkeySeenKey(app.id, passkey.keyId), first_ok_day: new Date(Date.now()).toISOString().slice(0, 10), returned_at: null }]);
     expect(rows[0]!.key_hash).not.toBe(passkey.sub);
     expect(rows[0]!.key_hash).not.toBe(hex(passkey.cred));
   });

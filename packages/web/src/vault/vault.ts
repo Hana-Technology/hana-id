@@ -131,7 +131,8 @@ import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } f
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
 import { VaultError, apiErrorToVault, consentNotRecorded, disconnected, isConsentNotRecorded, notLoggedIn, toProtocolError, userRejected } from './errors.ts';
 import { Launcher, type LauncherHandle, type LauncherView } from './launcher.ts';
-import { SigninCard } from './signin-card.ts';
+import { CARD_TEXT, SigninCard } from './signin-card.ts';
+import { CopyWarnings } from './copy-warning.ts';
 import { EarlyPage, type EarlyObserver } from './early-signin.ts';
 import { SAVED_COPY_FORGET_ON_SIGN_OUT, SavedCopies } from './saved-lines.ts';
 import { type EarlyWriteDeps, EarlyWriter } from './early-write.ts';
@@ -870,6 +871,8 @@ export class Vault {
    * works; read at a full sign-in's token, written when it is done, forgotten at a sign-out.
    */
   private readonly savedCopies: SavedCopies;
+  /** D997: the copy warnings this browser owes for this app, kept across reloads (copy-warning.ts). */
+  private readonly copyWarnings: CopyWarnings;
   private continueIntent: LauncherHandle | null = null;
   /** D990: each sign-in's card in the partner's page (shown once its window has left); the newest sign-in's only. */
   private readonly signinCards = new WeakMap<PendingLogin, SigninCard>();
@@ -983,6 +986,15 @@ export class Vault {
       derivationVersion: DERIVATION_VERSION,
       ckdKeyHash: () => this.bundleCkdKeyHash,
       now: () => this.clock.now(),
+    });
+    this.copyWarnings = new CopyWarnings({
+      store: () => this.store,
+      locks: o.locks,
+      signer: o.env.signer,
+      appId: o.config.appId,
+      scopeId: o.config.scopeId,
+      now: () => this.clock.now(),
+      ...(o.earlyTrack ? { track: o.earlyTrack } : {}),
     });
     o.host.onMessage((e) => this.onWindowMessage(e));
     o.host.onVisibilityChange?.(() => this.onVisibilityChange());
@@ -1160,6 +1172,9 @@ export class Vault {
     t.mark(t.has('unwrap') ? 'addresses' : 'record');
     const timings = this.testApp ? { ...this.bootTimings(), ...t.timings, ...t.detail, vault: t.at - this.helloAt } : null;
     this.emit('ready', { ...status, ...(warning ? { warning } : {}), ...(timings ? { timings } : {}) });
+    // D997: a copy warning an earlier vault here still owes (a reload after a stopped sign-in, a tab closed mid
+    // sign-in), in the background and after `ready`, so every SDK hears the launcher as it always has.
+    this.showOwedCopyWarnings();
     // The Google client (read from chain by the API) and the policy in force, in the background: never on the unlock
     // path.
     void this.appConfig()
@@ -1184,6 +1199,34 @@ export class Vault {
       vaultConfig: Math.max(0, this.constructedAt - boot.scriptStart),
       vaultLoad: Math.max(0, loadEnd - this.constructedAt),
     };
+  }
+
+  /**
+   * D997: the notice "If you copied an address just now, don’t use it." for each copy warning this browser still owes
+   * for this app (copy-warning.ts): one notice whatever their number, until the user taps it; the tap settles them.
+   * Whatever the instant sign-in switches say now, signed in or not: the warning is about the clipboard.
+   */
+  private showOwedCopyWarnings(): void {
+    const owed = new Set<string>();
+    let notice: LauncherHandle | null = null;
+    const tap = () => {
+      notice?.remove();
+      notice = null;
+      const keys = [...owed];
+      owed.clear();
+      void this.copyWarnings.forget(keys);
+    };
+    const work = this.copyWarnings
+      .atStart((key) => {
+        owed.add(key);
+        notice ??= this.launcher.push(CARD_TEXT.stoppedCopyLine, tap, { state: 'copy-warning', heading: CARD_TEXT.stoppedCopyLine });
+      })
+      .catch(() => undefined);
+    try {
+      this.o.earlyTrack?.(work);
+    } catch {
+      // Tests only.
+    }
   }
 
   /** The persistence in force: the app's, unless storage is unavailable. */
@@ -2305,7 +2348,13 @@ export class Vault {
     const card = new SigninCard(this.launcher, this.timers, {
       retry: () => this.retrySignIn(),
       drawn: () => pending.display?.cardDrawn(),
+      // D997: the card drew a line's copy control: the early part counts that address as offered.
+      copyDrawn: (chains) => pending.display?.cardCopyDrawn(chains),
+      // D997: and the warning is owed from that moment, across reloads, until the key confirms or the user taps it.
+      copyOwed: () => this.copyWarnings.open(),
       mark: this.o.earlyMark ?? defaultEarlyMark,
+      // A failure card's time counts only while the tab is on show; a warning about a copy has no time at all (D997).
+      visible: () => this.visible(),
     });
     this.signinCard = card;
     const pending = new PendingLogin(

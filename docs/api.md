@@ -848,7 +848,8 @@ Checks, in order; each refusal relays nothing:
 6. One relay per proof across routes (`409 link_in_flight`), then the limits (`429 rate_limited`). A **request**:
    the account's link-change window (10 a minute, 100 a day, shared with link cancels and unlinks) and 3 an hour and
    6 a day for one wallet; requests across one app are only counted (a log line `passkey_removals_high` past 20 an
-   hour or 100 a day). A **cancel**: only its own window for the wallet, 20 a minute and 200 a day. A passkey proof
+   hour or 100 a day). A **cancel**: only its own count, 5 a day for one waiting removal at one epoch (D1022); a cancel that was
+   certainly not executed is taken back. A passkey proof
    also takes an open-relay slot (`429` `reason: passkey_busy`), settled as a sign-in's: a request's from the app's
    pool, a cancel's from the wallet's own.
 
@@ -863,7 +864,7 @@ must not be able to hold a cancel shut):
 | The contract paused; NEAR, the limiter or the app registry unreachable | `503`/`502` | nobody's (an outage, or governance) | nothing could be relayed |
 | The contract's rules (step 5): `no_removal`, `stale_epoch`, `link_mismatch`, `not_in_account`, `sign_in_removed` | `422`/`409` | the chain's state | the contract would refuse it |
 | The same proof sent twice | `409 link_in_flight` | the caller | one relay per proof |
-| The wallet's own cancel window: 20 a minute, 200 a day | `429` | only good cancels for this wallet while a removal waits, and the first of those relayed ends the removal | the relayer's bound |
+| The removal's own cancel count: 5 a day for one waiting removal (its `requested_at_ms`) at one epoch (D1022) | `429` | only good cancels of that very removal at that epoch, and the first of those executed ends it. A new removal, or the same one after the epoch moved, starts at zero, so bursts of cancels of earlier removals (sent straight to the contract and cancelled through the API) can't use it up. A refused hit is never counted | the relayer's bound: 5 relays per removal and epoch |
 
 **Not applied to a cancel:** the account's shared link-change window (requests, unlinks and link cancels fill it),
 the wallet's and the app's request windows, the app's staff stop of passkey relays, and the app's (or Home's) pool

@@ -78,11 +78,15 @@ export type RemovalAction = typeof RETIRE_ROOT_ACTION | typeof CANCEL_RETIRE_ROO
  * - requests for one wallet: 3 an hour and 6 a day (`retire-root:<scope>:<root ik>`);
  * - requests across one app: counted only (`passkey_removals_high`, an alarm line), never refused.
  *
- * A CANCEL must not be something the one who keeps asking can hold shut (security review of PR 332, finding 6), so
- * it shares nothing with what they can fill:
- * - its own window for one wallet, 20 a minute and 200 a day (`retire-cancel:<scope>:<root ik>`), not the shared
- *   link-change window. It is hit only by a cancel whose proof is good while a removal is waiting, and such a cancel,
- *   relayed, ends the removal: the window can't be used up while there is still something to cancel;
+ * A CANCEL must not be something the one who keeps asking can hold shut (security review of PR 332, finding 6, and
+ * its re-review), so it shares nothing with what they can fill:
+ * - it is counted per waiting removal and epoch, 5 a day (`retire-cancel:<scope>:<root ik>:<requested_at_ms>:<epoch>`),
+ *   not per wallet and not in the shared link-change window. A wallet-wide window could be used up by whoever sends
+ *   removals straight to the contract (no API limit) and bursts good cancels through here each time; then one more
+ *   removal would leave the owner's cancel refused. Per removal that can't happen: the count is reached only by good
+ *   cancels of that very removal at that very epoch, the first of which, executed, ends it; a new removal, or the same
+ *   one after the epoch moved, starts at zero. A cancel that was certainly not executed is taken back. (A refused hit
+ *   is never counted: rate-limiter.ts `hit` counts only when every window has room.)
  * - the app's staff stop of passkey relays does not apply to it;
  * - a passkey proof's open-relay slot is taken from the wallet's own pool, not the app's (or Home's): other wallets'
  *   sign-ins can't fill it.
@@ -95,8 +99,7 @@ export const REMOVALS_PER_ROOT_HOUR = 3;
 export const REMOVALS_PER_ROOT_DAY = 6;
 export const REMOVALS_PER_APP_HOUR = 20;
 export const REMOVALS_PER_APP_DAY = 100;
-export const REMOVAL_CANCELS_PER_ROOT_MINUTE = 20;
-export const REMOVAL_CANCELS_PER_ROOT_DAY = 200;
+export const CANCELS_PER_REMOVAL = 5;
 export const HOME_RETIRE_CANCEL_PER_IP_MINUTE = 10;
 export const HOME_RETIRE_CANCEL_PER_KEY_MINUTE = 5;
 const HOUR = 3_600_000;
@@ -178,10 +181,14 @@ export function toRemovalBody(body: unknown, home: boolean): (RemovalBody & { sc
   return { jwt: jwt as string, epoch, salt, ...(home ? { scopeId: scopeId as string } : {}) };
 }
 
-/** The wallet's own request window and the app's counting window (see the limits above). Null when it may be relayed. */
-async function removalLimits(env: Env, ctx: Ctx, scopeId: string, rootIk: string, action: RemovalAction, appId: string | null, now: number): Promise<Response | null> {
+/**
+ * The limits (see above). `waiting`: for a cancel, the removal it cancels and the epoch it was read at. A refusal is
+ * the answer; else `undo` takes the cancel's count back (for a relay that certainly did not execute; nothing for a
+ * request, as for every link change).
+ */
+async function removalLimits(env: Env, ctx: Ctx, scopeId: string, rootIk: string, action: RemovalAction, waiting: { requestedAtMs: number; epoch: number } | null, appId: string | null, now: number): Promise<Response | { undo: () => Promise<void> }> {
   const windows: OwnerActionWindow[] =
-    action === RETIRE_ROOT_ACTION
+    action === RETIRE_ROOT_ACTION || !waiting
       ? [
           linkRootWindow(scopeId, rootIk, false),
           {
@@ -194,16 +201,15 @@ async function removalLimits(env: Env, ctx: Ctx, scopeId: string, rootIk: string
           },
         ]
       : [
-          // A cancel's own window: nothing the one who asks for removals can fill (see the limits above).
+          // A cancel's own count, per waiting removal and epoch: nothing anyone can use up while there is still
+          // something to cancel (see the limits above).
           {
-            subject: `retire-cancel:${scopeId}:${rootIk}`,
-            label: 'removal cancels per wallet',
-            limits: [
-              { name: 'minute', windowMs: 60_000, max: REMOVAL_CANCELS_PER_ROOT_MINUTE },
-              { name: 'day', windowMs: DAY, max: REMOVAL_CANCELS_PER_ROOT_DAY },
-            ],
+            subject: `retire-cancel:${scopeId}:${rootIk}:${waiting.requestedAtMs}:${waiting.epoch}`,
+            label: 'cancels of this removal',
+            limits: [{ name: 'day', windowMs: DAY, max: CANCELS_PER_REMOVAL }],
           },
         ];
+  const cancel = action === CANCEL_RETIRE_ROOT_ACTION;
   try {
     const hit = await hitAll(env, windows, ctx.requestId, ctx.endpoint, now);
     if (hit) return reject(ctx, 429, 'rate_limited', `Rate limit exceeded (${hit.window.label} per ${hit.limit.replace(/^change:/u, '')})`, { 'retry-after': String(hit.retryAfterS) });
@@ -225,7 +231,18 @@ async function removalLimits(env: Env, ctx: Ctx, scopeId: string, rootIk: string
       // A limiter failure never refuses here.
     }
   }
-  return null;
+  return {
+    undo: async () => {
+      if (!cancel) return;
+      for (const w of windows) {
+        try {
+          await limiter(env, w.subject).unhit(w.limits, now);
+        } catch {
+          log({ event: 'rate_limit_unhit_failed', requestId: ctx.requestId, endpoint: ctx.endpoint }, 'warn');
+        }
+      }
+    },
+  };
 }
 
 /**
@@ -316,7 +333,7 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
     checked = unavailable;
   }
   if ('status' in checked) return done(ctx, checked.status, { error: checked.error, code: checked.code, ...(checked.reason ? { reason: checked.reason } : {}) });
-  const { root, rootIk } = checked;
+  const { root, rootIk, account } = checked;
   lap(ctx, 'checks');
 
   const call = { method: action === RETIRE_ROOT_ACTION ? 'retire_root' : 'cancel_retire_root', args: { scope_id: scopeId, jwt: body.jwt, epoch: body.epoch, salt: body.salt } };
@@ -340,8 +357,9 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
       log({ event: 'link_claim_release_failed', requestId, endpoint: ctx.endpoint }, 'warn');
     }
   };
-  const limited = await removalLimits(env, ctx, scopeId, rootIk, action, app?.id ?? null, now);
-  if (limited) {
+  const waiting = action === CANCEL_RETIRE_ROOT_ACTION && account.retirement ? { requestedAtMs: account.retirement.requestedAtMs, epoch: account.epoch } : null;
+  const limited = await removalLimits(env, ctx, scopeId, rootIk, action, waiting, app?.id ?? null, now);
+  if (limited instanceof Response) {
     await unclaim();
     return limited;
   }
@@ -357,10 +375,12 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
       taken = await reservePasskeyRelay(env, request, pool, requestId);
     } catch {
       await unclaim();
+      await limited.undo();
       return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
     }
     if (!taken.ok) {
       await unclaim();
+      await limited.undo();
       const error = taken.limit === 'ip' ? 'Too many passkey sign-ins from this network at once, try again shortly' : 'Too many passkey sign-ins for this app at once, try again shortly';
       return done(ctx, 429, { error, code: 'rate_limited', reason: 'passkey_busy' }, { 'retry-after': '5' });
     }
@@ -411,7 +431,10 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
     result = await relayed;
   }
   lapRelay(ctx, result);
-  if (!result.ok && NOT_EXECUTED.has(result.code)) await unclaim();
+  if (!result.ok && NOT_EXECUTED.has(result.code)) {
+    await unclaim();
+    await limited.undo();
+  }
   if (!result.ok) return relayFailure(ctx, env, result, panicKey);
 
   // As every link change: the account's vault shares end in every app of the scope, so its devices sign in again

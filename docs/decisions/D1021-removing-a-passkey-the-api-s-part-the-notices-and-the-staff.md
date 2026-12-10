@@ -32,7 +32,7 @@
      owners' own budget pool, not the general one.
   7. **Limits beyond the design's "existing link limits":** requests for one wallet 3 an hour and 6 a day. Requests
      across one app only raise a log alarm (`passkey_removals_high`). **A cancel shares nothing a request or another
-     wallet can fill** (the review's finding 6): its own window per wallet (20 a minute, 200 a day) in place of the
+     wallet can fill** (the review's finding 6): its own window per wallet (20 a minute, 200 a day; since D1022 a count per waiting removal and epoch) in place of the
      account's shared link-change window; not held by the app's staff stop of passkey relays; a passkey proof's
      open-relay slot from the wallet's own pool, not the app's. Kept for a cancel by passkey, because they protect
      the relayer and are the caller's own address's only: the address's block after refused passkey proofs and the

@@ -1539,7 +1539,7 @@ later text and says so. The points that were open are collected at the end with 
 
 **Built so far (2026-12-10, D1013; branch `feat/passkey-removal-contract`, not merged, not deployed): the contract
 part, sections 1 to 3, as layout v7.** Not built: sections 4 to 9 (the API, the notices, the pages, the wording, the
-staff side) and none of the eleven unchosen wording options is chosen. The code follows this text; where the build
+staff side). The eleven wording options were chosen on 2026-12-10 (D1017, section 6) and are not built. The code follows this text; where the build
 had to settle a detail the text leaves to the builder, or found something, it is listed here and in D1013:
 
 - **How a passkey wallet gets its backup: option A, decided by the Tech Lead on 2026-12-10.** "Which layout" below
@@ -1958,30 +1958,50 @@ chosen first and then replaced the same day, under the rule that user-facing tex
 **The line is shown on every removal screen** and not behind a "why are you removing it?" question (a user in a
 hurry should not have to pick the right answer to be told). The same line, with "sign-in" for "passkey", goes on the
 screen that removes a backup (question 4): "Removing this sign-in does not make this wallet safe. If someone else
-may have used it, move your money to a new wallet now." (That backup line is not yet shortened: its own S2 is in
-the table below, unchosen.) The mail and the Home screen repeat the line.
+may have used it, move your money to a new wallet now." (That backup line's own S2 was chosen on 2026-12-10, D1017, in
+the table below.) The mail and the Home screen repeat the line.
 
 **Shorter options for every line a user sees (the Tech Lead's rule of 2026-12-10: user-facing text is as short as
 possible, because users skip long text).** Shortest first in each row. **One is chosen: S2 of the first row, on 2026-12-10, which is now the decided
-"move your money" text. The other eleven rows are unchosen** until this piece is built; until then the text in
-their first column stands. No option drops a safety fact: each keeps what the line must tell (in the last column).
+"move your money" text. The other eleven rows were chosen by the Tech Lead on 2026-12-10 ("go all recommended", D1017): the text
+marked chosen in each row.** They are built with the removal's pages. No option drops a safety fact: each keeps what the line must tell (in the last column).
 
-| The line today | Shorter options, shortest first (not yet chosen) | Must still tell |
+| The line today | Shorter options, shortest first (the one marked chosen: the Tech Lead, 2026-12-10, D1017) | Must still tell |
 |---|---|---|
 | Wording A, replaced: "Removing this passkey does not make this wallet safe. If someone else may have it, move your money to a new wallet now." (22 words) | S1: "Someone else may have this passkey? Move your money to a new wallet. Removing it won't make this one safe." (20 words, the action first) · **S2, chosen by the Tech Lead 2026-12-10, the decided text:** "Removing this passkey won't make this wallet safe. If someone else may have it, move your money to a new wallet." (21 words) | Removing is not enough; the act is to move the money; it applies when someone else may have the passkey |
-| For a backup: "Removing this sign-in does not make this wallet safe. If someone else may have used it, move your money to a new wallet now." | S1: "Someone else used this sign-in? Move your money to a new wallet. Removing it won't make this one safe." · S2: "Removing this sign-in won't make this wallet safe. If someone else may have used it, move your money to a new wallet." | The same three facts |
-| Title: "Remove this passkey from your wallet" | "Remove this passkey" | Which sign-in is removed |
-| "This takes 7 days. You can stop it any time before then." | "Takes 7 days. You can stop it until then." | The wait; that it can be stopped |
-| Button: "Keep this passkey" | (already three words; keep) | That the removal is stopped |
-| Button: "Remove the sign-in that asked" | "Remove that sign-in" (beside the line that names which sign-in asked) | Which sign-in goes |
-| Waiting, shown before the wallet opens: "This passkey will stop working on 17 December" | "This passkey stops working on 17 December" · with the cause, where there is room: "Another sign-in asked to remove this passkey. It stops working on 17 December." | The date; on the passkey holder's screen, that someone asked for it |
-| In force but not yet recorded: "This passkey has stopped working here" | "This passkey no longer works here" | Not "for good" (section 2: final only once recorded) |
-| Removed, recorded: "This passkey was removed from this wallet on 17 December" | "Passkey removed on 17 December" | That it is final; the date |
-| After the removal, a session opened before it: "Sign in again" with the reason | "Sign in again" (the reason, "a sign-in was removed", one line under it) | That nothing is lost; what to do |
-| Notice mail, first line: "Someone asked to remove a passkey from your wallet. It stops working on 17 December unless you stop it." | "A passkey is being removed from your wallet on 17 December. Not you? Stop it:" then the button | That it was asked; the date; that it can be stopped and where |
-| Code mail for a removal, first line: "This code removes a passkey from your wallet." | "This code removes a passkey from your wallet. Not you? Don't use it." | What the code does (never an ordinary sign-in line) |
+| For a backup: "Removing this sign-in does not make this wallet safe. If someone else may have used it, move your money to a new wallet now." | S1: "Someone else used this sign-in? Move your money to a new wallet. Removing it won't make this one safe." · **S2, chosen 2026-12-10:** "Removing this sign-in won't make this wallet safe. If someone else may have used it, move your money to a new wallet." | The same three facts |
+| Title: "Remove this passkey from your wallet" | **Chosen 2026-12-10:** "Remove this passkey" | Which sign-in is removed |
+| "This takes 7 days. You can stop it any time before then." | **Chosen 2026-12-10:** "Takes 7 days. You can stop it until then." | The wait; that it can be stopped |
+| Button: "Keep this passkey" | **Chosen 2026-12-10:** "Keep this passkey" (already three words) | That the removal is stopped |
+| Button: "Remove the sign-in that asked" | **Chosen 2026-12-10:** "Remove that sign-in" (beside the line that names which sign-in asked) | Which sign-in goes |
+| Waiting, shown before the wallet opens: "This passkey will stop working on 17 December" | "This passkey stops working on 17 December" · **chosen 2026-12-10, the passkey holder's waiting notice:** "Another sign-in asked to remove this passkey. It stops working on 17 December." | The date; on the passkey holder's screen, that someone asked for it |
+| In force but not yet recorded: "This passkey has stopped working here" | **Chosen 2026-12-10:** "This passkey no longer works here" | Not "for good" (section 2: final only once recorded) |
+| Removed, recorded: "This passkey was removed from this wallet on 17 December" | **Chosen 2026-12-10:** "Passkey removed on 17 December" | That it is final; the date |
+| After the removal, a session opened before it: "Sign in again" with the reason | **Chosen 2026-12-10:** "Sign in again", with one line under it: "A sign-in was removed." | That nothing is lost; what to do |
+| Notice mail, first line: "Someone asked to remove a passkey from your wallet. It stops working on 17 December unless you stop it." | **Chosen 2026-12-10:** "A passkey is being removed from your wallet on 17 December. Not you? Stop it:" then the button | That it was asked; the date; that it can be stopped and where |
+| Code mail for a removal, first line: "This code removes a passkey from your wallet." | **Chosen 2026-12-10:** "This code removes a passkey from your wallet. Not you? Don't use it." | What the code does (never an ordinary sign-in line) |
 
-The Tech Lead picks from screenshots, as for every screen; a line not picked stays as in the first column.
+The screens are still shown to the Tech Lead before any merge of the build, as for every screen.
+
+**The wait and the dates follow the contract (D1017).** Dates above are examples, and "7 days" is the contract's
+wait, never a fixed text: the number comes from the env's `retire_delay_ms`, written in the largest whole unit ("7
+days", "1 day", "2 hours", "10 minutes" on sandbox-dev's 10-minute wait). Where the wait is under a day, every date
+line also gives the time ("on 17 December, 14:05"), as the day alone would not tell the user when. These variants go
+to the Tech Lead with the screens.
+
+**Passport Home's ways-to-sign-in list: six more lines, chosen 2026-12-10 (D1017), built with the removal's pages,
+not in PR 322.** They fill the places where, from layout v7, an existing sentence would be untrue in a wallet made
+with a passkey and the row today shows no line (`docs/architecture.md` "Ways to sign in against a layout v7
+contract").
+
+| Where | Chosen 2026-12-10 |
+|---|---|
+| A passkey's own row | "This wallet was made with this passkey." |
+| A removal waiting | "This passkey stops working on 17 December." |
+| A passkey removed | "Passkey removed on 17 December" |
+| The last sign-in left | "A wallet must keep one sign-in." |
+| Another sign-in's row after the passkey is removed | "Only your oldest sign-in, or this sign-in itself, can remove it." |
+| A waiting Google account viewing its own row in a wallet made with a passkey | "Only the passkey this wallet was made with can cancel this." then the existing warning "If you didn't set this up, don't add money to that wallet." (PR 322 already shows the warning alone) |
 
 #### 7. Staff's part
 
@@ -2104,8 +2124,8 @@ therefore the decision. Where the text above says "question N", read "decided, b
 
 **What still waits, and for whom.** Nothing in this design is open. Before any of it is switched on for users the
 Tech Lead approves every user-facing sentence from screenshots, as for every screen ([To confirm](#to-confirm));
-the line for removing a backup ("Removing this sign-in does not make this wallet safe…") is seen then, with the
-other ten unchosen shorter options (section 6, "Shorter options"), which wait until this piece is built. The "move
+the line for removing a backup and the other ten shorter lines were chosen on 2026-12-10 (D1017; section 6,
+"Shorter options") and are seen then on the screens, as are Passport Home's six. The "move
 your money" line is decided (S2). Before mainnet: row 4.30.
 
 ### A second passkey later

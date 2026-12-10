@@ -1449,7 +1449,7 @@ applies to passkey links without a new rule:
 | The passkey is gone, a backup is active | The backup opens the same wallet. The lost passkey can be removed from the wallet and a new one added ([below](#removing-a-lost-or-copied-passkey-from-its-wallet)) |
 | The passkey is gone, a backup is still waiting | The backup starts working when its wait ends; nothing else is needed |
 | The passkey is gone, no backup | **The wallet can't be opened again by anyone**: not Journear, not the partner, not the MPC network. Only a key the user exported earlier still works |
-| The passkey was copied or stolen (someone else can pass its Face ID or PIN) | That person can open the wallet and move the money at once. First, move the money to another wallet. Then remove the passkey from the wallet so the copy stops working; a thief who is watching can stop that ([below](#removing-a-lost-or-copied-passkey-from-its-wallet)) |
+| The passkey was copied or stolen (someone else can pass its Face ID or PIN) | That person can open the wallet and move the money at once. **Move the money to a new wallet: that is the remedy.** Removing the passkey afterwards stops new sign-ins with the copy, but anyone who already opened the wallet holds its key for good, so a removal does not make this wallet safe (corrected 2026-12-10, D1005); a thief who is watching can also stop the removal ([below](#removing-a-lost-or-copied-passkey-from-its-wallet)) |
 
 **Device-bound and synced passkeys.** The authenticator's flags say whether a passkey can be synced (BE) and is
 (BS). A device-bound one (a security key; Windows Hello, which keeps its passkeys on the device [documented]) is
@@ -1487,9 +1487,9 @@ path keeps the removed passkey's `sub` for good; what changes is who may open it
   waiting member doesn't count.
 - **It voids itself if the last active backup goes during the wait.** The call that removes that backup (by the
   root, or by the backup itself) deletes the waiting removal in the same step, with the `root_retire_cancelled`
-  event. The contract settles a removal that has come due at the start of every call that touches the account, as it
-  settles waiting links today [code: `links.rs` `settle`], so when two things fall at the same moment their order is
-  fixed.
+  event. Whether a removal that has come due is in force is a function of the time, the same for every reader
+  (changed 2026-12-10 after the design's review: there is no settling step and no epoch bump when it takes force;
+  the design's section 2), so when two things fall at the same moment their order is fixed.
 - **Once it is in force, the account's last active sign-in can't be removed and can't remove itself**
   (`A wallet must keep one sign-in`). Together with the two rules above: **no sequence of calls leaves a wallet with
   no sign-in.** A test tries random sequences to break this ([Tests](#tests)).
@@ -1540,9 +1540,9 @@ What it does and doesn't do:
 | Case | Outcome |
 |---|---|
 | The passkey is lost; a backup is active | Removed after 7 days; a new passkey added a day after that. Same wallet, same addresses |
-| The passkey was copied; the thief isn't watching | The same; the copy stops working when the removal takes force (and its open sessions end within 24 hours) |
+| The passkey was copied; the thief isn't watching | The same, and the copy can open no new session once the removal is in force (sessions opened before it are refused from then). **If the copy was ever used to open the wallet, its holder has the wallet's key and the removal does not take it back**: move the money to a new wallet (corrected 2026-12-10, D1005) |
 | The passkey was copied; the thief is watching | The thief can cancel the removal, remove the backup, and in any case move the money at once. No rule fixes a thief who holds the wallet's first sign-in while it is still that. Moving the money stays the remedy |
-| Someone took over the **backup** (read the mailbox once, or keeps reading it) | They can already open the wallet and move everything in it. New: they can ask for a removal. The passkey's holder has 7 days to see it (at any sign-in, in Home, or in the backup's own mailbox), keep the passkey and remove the backup. If they don't, the passkey is refused for good and the wallet is the attacker's |
+| Someone took over the **backup** (read the mailbox once, or keeps reading it) | They can already open the wallet and move everything in it. New: they can ask for a removal. The passkey's holder has 7 days to see it (at their next sign-in or in Home; Journear can't mail a passkey's holder, the design's "Who is told"), keep the passkey and remove the backup. If they don't, the passkey is refused for good and the wallet is the attacker's |
 | The last backup is removed while a removal waits | The removal is void; the passkey stays the wallet's sign-in |
 | The user wants a new passkey for any reason | Needs an active backup first; then remove, wait, add, wait |
 
@@ -1796,7 +1796,9 @@ methods, these two, sign-ins and the passage of time, every account that has eve
 sign-in that the contract accepts, and a removal in force always has an active member.
 
 **Views and events.** `get_account` and `get_identity` gain `retirement: { requested_by, requested_at_ms,
-effective_at_ms, in_force } | null`. Events `root_retiring`, `root_retire_cancelled`, `root_retired`, with identity
+effective_at_ms, in_force, in_force_at_ms } | null`, where `in_force` is the rule above computed at the view's block
+time and `in_force_at_ms` the moment it took force (the recorded one, else the computed one; null while waiting). Both
+say the same whether or not a call has recorded it. Events `root_retiring`, `root_retire_cancelled`, `root_retired`, with identity
 keys only and never a `sub`; the events version goes up by a minor.
 
 **Storage and who pays.** `retire_root` adds one `Retirement` (about 100 bytes with its key; measured in the

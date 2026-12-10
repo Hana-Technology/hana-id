@@ -13,10 +13,13 @@
 //      addresses still come, then `confirmed`.
 // In 2 and 3, /v1/login is delayed by a fixed time (a real derivation takes about 5.6 s on sandbox-dev), never held
 // until something of the early check happened. Every sign-in that makes the records here is unheld too.
+//
+// Every partner page here names SDK 0.6.0 (`openOldSdk`): the last SDK with the one-line card "Loading your wallet…".
+// From SDK 0.7.0 the card shows nothing in a normal sign-in (quiet-signin-card.spec.ts covers that, with the stack's own SDK).
 import type { Page, Route } from '@playwright/test';
 import { API_URL, NEAR_RPC_FALLBACK } from '../src/stack.ts';
-import { type App, LOGIN_ENDPOINT, closeOf, expect, newApp, okValue, openPartner, runAction, test, waitPersisted } from './fixtures.ts';
-import { CONFIRM_MARGIN_MS, card, control, earlyEvents, googleStart, newSub, rows, statesOf } from './instant-signin-steps.ts';
+import { type App, LOGIN_ENDPOINT, closeOf, expect, newApp, okValue, runAction, test, waitPersisted } from './fixtures.ts';
+import { card, CONFIRM_MARGIN_MS, control, earlyEvents, googleStart, newSub, openOldSdk, rows, statesOf } from './instant-signin-steps.ts';
 
 const LOOKUP_ENDPOINT = new RegExp(`^${API_URL.replace(/[.]/gu, '\\.')}/v1/wallets/lookup$`, 'u');
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -64,7 +67,7 @@ test.describe('step 0: records confirm, and show, on a real network’s order (n
     google.accounts = [{ sub, label: 'S0', email: `e2e-s0-${sub.slice(0, 8)}@mail-e2e.example.com`, emailVerified: true }];
     await control('/__e2e/instant-signin', { on: true });
     app = await newApp({ loginMethods: 'google,email', earlyAddresses: true });
-    await openPartner(page, app, { unconfirmed: true });
+    await openOldSdk(page, app, { unconfirmed: true });
   });
   test.afterEach(async () => {
     await control('/__e2e/instant-signin', { on: false });

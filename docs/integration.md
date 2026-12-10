@@ -339,7 +339,7 @@ Coming from 0.5.2 or earlier, follow those steps first, then these.
   `@hana-id/react`); `HanaConfig.unconfirmedAddresses`; two entries in `HanaEvents`.
 - Journear Passport's sign-in window may now show a returning wallet's shortened addresses while it finishes
   ("Loading your wallet", "Still loading"), and "Creating your wallet" for a first sign-in. Your page needs nothing
-  for that, and gets nothing from it. Once deployed (Journear Passport's side, every SDK release), the window
+  for that, and gets nothing from it. On sandbox-dev since 2026-12-10 (Journear Passport's side, every SDK release), the window
   usually closes before the wallet is ready and Journear's card shows this instead
   ([section 4](#the-window-closes-before-login-resolves)): draw your loading state at `loginProgress: chain`.
 - Added: two `loginProgress` steps, `wallet_found` and `wallet_new` ([section 3](#3-create-the-client), its events), and
@@ -1131,7 +1131,7 @@ untested: the vault frame sends no COEP header, so such a page may refuse to emb
 
 The vault's button (sign-in fallback, "Review in Journear Passport", export) is a fixed 320×72 px Journear Passport frame at the bottom right
 of the viewport, dark in both colour schemes. Don't cover it: whenever the popup couldn't open in the click (and for every export), users can't
-continue without it. Once deployed, it is also Journear's card while a sign-in finishes after its window
+continue without it. On sandbox-dev since 2026-12-10, it is also Journear's card while a sign-in finishes after its window
 closed: "Loading your wallet…" (and, in the frame only, the wallet's shortened addresses), "Still loading your wallet.
 This is taking longer than usual." after 20 seconds, "Your wallet is ready" (all `clickable: false`; a button that
 needs a click, such as "Review in Journear Passport" for a signature you ask for right after `login()` resolves, shows
@@ -2657,7 +2657,7 @@ them.
   for it can ignore it. The pages tell the user to "ask the app's support to send a new email" when a link was used or
   expired, or when the user still can't sign in: that is you, so ask Journear again. The unlock needs private
   browsing off. Journear can send each at most once a day and 3 times in 30 days for one address. These pages
-  are new and not on sandbox-dev yet; until they are, a lock ends at 00:00 UTC by itself.
+  are on sandbox-dev since 2026-12-01.
 
 ## 14. Security notes for integrators
 

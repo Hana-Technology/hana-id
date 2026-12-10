@@ -9,6 +9,9 @@
 //                     "Copy" in place of "Still loading": a tap on that line (a trusted click in the frame) copies
 //                     the WHOLE address, and the line says "Copied" for a moment. The line still shows the shortened
 //                     form: three whole addresses don't fit the 320×72 px frame released SDKs show
+//   asked again    → quiet sign-in piece 1 (D1009): the page asked to sign in again while this card shows the loading
+//                     wallet (`nudge`, the SDK's `hana_signinNudge`): the heading and the label become "Almost
+//                     ready…" (any lines stay under it) until the sign-in ends or the slow words replace it
 //   20 s later     → "Still loading your wallet. This is taking longer than usual." (with lines: "This is taking
 //                     longer than usual." over the same lines)
 //   success        → "Your wallet is ready" for a few seconds (with the key's own shortened lines when lines showed),
@@ -66,6 +69,8 @@ export const CARD_TEXT = Object.freeze({
   loading: 'Loading your wallet…',
   creating: 'Creating your wallet…',
   stillLoading: 'Still loading',
+  /** Quiet sign-in (D1009; approved by the Tech Lead on 2026-12-10): the person asked again while the wallet loads. */
+  almostReady: 'Almost ready…',
   slow: 'Still loading your wallet. This is taking longer than usual.',
   /** The slow heading over the shortened lines (the whole sentence and three lines don't fit in 72 px). */
   slowWithLines: 'This is taking longer than usual.',
@@ -181,6 +186,8 @@ export class SigninCard {
   private failureWarns = false;
   private notice: LauncherHandle | null = null;
   private noticed = false;
+  /** D1009: the page asked to sign in again while this card was loading. */
+  private nudged = false;
   private slow = false;
   private slowTimer: unknown = null;
   private statusSet = false;
@@ -219,6 +226,24 @@ export class SigninCard {
   /** Whether the card is showing the loading wallet (the window has left and the sign-in is still going). */
   get loading(): boolean {
     return this.phase === 'loading';
+  }
+
+  /**
+   * D1009: whether this card's sign-in is past its sign-in window and still going: the vault let the window go
+   * (`released`) or the window has left. What `hana_signinNudge` answers as `loading`.
+   */
+  get pastWindow(): boolean {
+    return this.phase === 'loading' || (this.phase === 'waiting' && this.windowReleased);
+  }
+
+  /**
+   * D1009: the page asked to sign in again (the SDK joined the running sign-in). A card showing the loading wallet
+   * says "Almost ready…" from now; any other card (the window still open, an ended sign-in) is unchanged.
+   */
+  nudge(): void {
+    if (this.phase !== 'loading' || this.nudged) return;
+    this.nudged = true;
+    this.render();
   }
 
   /** The vault wrote the `leave` notice: the window may close itself at any moment from now. */
@@ -437,6 +462,9 @@ export class SigninCard {
     if (this.slow) {
       // The page is told the whole sentence; the frame keeps the lines under a shorter heading.
       this.launcher.status(CARD_TEXT.slow, { state: 'slow', heading: lines.length > 0 ? CARD_TEXT.slowWithLines : CARD_TEXT.slow, ...withLines });
+    } else if (this.nudged) {
+      // D1009: the same fixed words for the frame and the page.
+      this.launcher.status(CARD_TEXT.almostReady, { state: 'almost-ready', heading: CARD_TEXT.almostReady, ...withLines });
     } else {
       const heading = this.kind === 'new' ? CARD_TEXT.creating : CARD_TEXT.loading;
       // The page is told the same fixed words for a first and a returning wallet; the frame draws the rest.

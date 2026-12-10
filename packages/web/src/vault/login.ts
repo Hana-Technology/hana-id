@@ -1231,6 +1231,11 @@ abstract class PopupTask<T> {
     if (this.popupGone) this.markGone();
   }
 
+  /** Whether the window said it relayed its answer and closes itself (`relayed`, or `left` after the release). */
+  protected get windowClosesItself(): boolean {
+    return this.selfClosing;
+  }
+
   /** D990: whether the watch has taken the window as closed (a close it saw, or a COOP deadline that passed). */
   protected get windowSeenClosed(): boolean {
     return this.popupGone;
@@ -1420,6 +1425,17 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   /** D990: the reserved `leave` slot until it is settled (the notice, or `early_discard`), then null. */
   private leaveSlot: { send(n: FollowNotice): void } | null = null;
   private leaveTimer: unknown = null;
+  /** D1009: the token was read from the relay (the sign-in's step 7 is behind it). */
+  private tokenRead = false;
+
+  /**
+   * D1009 (quiet sign-in piece 1): a sign-in with no follow-up channel (an env without an email issuer) never writes
+   * `leave`: its window closes itself right after it relayed the token. Whether that has happened and the sign-in
+   * goes on: the window is no longer in use, so a repeat click on Sign in must join this sign-in, not replace it.
+   */
+  get windowClosedItselfAfterToken(): boolean {
+    return !this.aborted && this.tokenRead && this.follow === null && this.windowClosesItself;
+  }
 
   protected override beforeStop(): void {
     this.settleLeave(null);
@@ -1795,6 +1811,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
 
       // Step 7: the token, through the relay.
       const relayed = await this.popupWait(() => this.readRelay(relayId, relayReadKey, relayKey));
+      this.tokenRead = true;
       ctx.progress('token');
       mark('google');
       signinMark(SIGNIN_MARKS.token);

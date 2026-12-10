@@ -262,6 +262,9 @@ const GLOBAL_TIMERS: ClientTimers = {
   clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
 
+/** D1009: a call that joined a running sign-in gets that sign-in's outcome, with its own copy of the addresses. */
+const ownCopy = (joined: Promise<HanaAddresses>): Promise<HanaAddresses> => joined.then((a) => ({ ...a }));
+
 /** The vault's own parts of the iframe's load (unlock timings), taken out of the frame load the partner sees. */
 const VAULT_LOAD_STAGES: readonly string[] = UNLOCK_TIMING_STAGES.filter((s) => s.startsWith('vault'));
 
@@ -295,6 +298,8 @@ export class HanaClient extends Emitter<HanaEvents> {
   readonly #createdAt: number;
   readonly #testApp: boolean;
   #attempt: LoginAttempt | null = null;
+  /** D1009: the running attempt's own login() promise, which a repeat login() that joins it is given. */
+  #attemptPromise: Promise<HanaAddresses> | null = null;
   #destroyed = false;
   /** The handshake failed or the port died: status stays 'error'. */
   #vaultDown = false;
@@ -537,7 +542,11 @@ export class HanaClient extends Emitter<HanaEvents> {
    * Logs in and resolves with the addresses. Call it synchronously in a click handler: the popup is opened before
    * anything else, so the browser's user activation still holds. Already logged in: resolves at once, no popup. A
    * blocked popup falls back to the vault's "Sign in with Hana" launcher, and the call resolves after that login.
-   * A second call while one is pending supersedes it (the first rejects with `login_cancelled`).
+   * A repeat call while a sign-in runs JOINS it (quiet sign-in, D1009): it opens no window and resolves or rejects as
+   * the first call does (each call its own copy of the addresses). While the sign-in window is open it is brought to the front; while the wallet is loading
+   * (`loginProgress: chain` seen) the vault's card may say "Almost ready…". A repeat call REPLACES the running
+   * sign-in (the first rejects with `login_cancelled`) only when it asks for another method or email hint, when the
+   * running one still waits on a blocked window, or when its window is closed and the vault says it is not past it.
    *
    * `options.method` ('google' | 'email') opens that method directly; without it, an app with email on shows the
    * popup's chooser ("Continue with Google", "Continue with email"). `options.emailHint` prefills the email field.
@@ -546,6 +555,46 @@ export class HanaClient extends Emitter<HanaEvents> {
     if (this.#destroyed) return Promise.reject(hanaError(ErrorCode.disconnected));
     const request = loginRequest(options);
     if (request instanceof HanaError) return Promise.reject(request);
+    if (this.#vaultDown && this.#error) return Promise.reject(this.#error);
+    if (this.#status === 'logged_in' && this.#addresses) return Promise.resolve({ ...this.#addresses });
+    const running = this.#attempt;
+    const joined = this.#attemptPromise;
+    // Rules 1 and 2 (docs/quiet-signin-spec.md section 3): another method, or a blocked window this click can open.
+    if (!running || !joined || running.settled || running.asksOther(request) || running.waitingOnBlockedWindow) return this.#startLogin(request);
+    // Rule 3: the wallet is loading. The same sign-in carries on; the card may say so.
+    if (running.loading) {
+      // A window that stayed (a linked method to show, the email-sharing sheet, a slow read) comes to the front: the
+      // card draws nothing while its window is open.
+      if (running.windowOpen) running.focusWindow();
+      this.#conn.request('hana_signinNudge').catch(() => {});
+      return ownCopy(joined);
+    }
+    // Rule 4: its window is open. The same sign-in, and its window to the front.
+    if (running.windowOpen) {
+      running.focusWindow();
+      return ownCopy(joined);
+    }
+    // Rule 5: no open window of this page's and no `chain` yet. The user closed it (the vault's cancel is a moment
+    // behind), or it closed itself and `chain` hasn't reached this page: the vault says which, before anything is
+    // replaced. No answer, a refusal, or the attempt ending first: replace, as before.
+    const ended = joined.then(
+      () => false,
+      () => false,
+    );
+    const asked = this.#conn.request('hana_signinNudge').then(
+      (r) => r.loading === true,
+      () => false,
+    );
+    return Promise.race([asked, ended]).then((loading) => {
+      if (this.#attempt === running && !running.settled) return loading ? ownCopy(joined) : this.#startLogin(request);
+      // Something newer began meanwhile (another repeat call replaced it): this call is judged against that one.
+      return this.#attempt && !this.#attempt.settled ? this.login(options) : this.#startLogin(request);
+    });
+  }
+
+  /** Starts a sign-in (replacing a running one): the popup first, synchronously, so a click's user activation holds. */
+  #startLogin(request: { method?: LoginMethod; emailHint?: string }): Promise<HanaAddresses> {
+    if (this.#destroyed) return Promise.reject(hanaError(ErrorCode.disconnected));
     if (this.#vaultDown && this.#error) return Promise.reject(this.#error);
     if (this.#status === 'logged_in' && this.#addresses) return Promise.resolve({ ...this.#addresses });
     const calledAt = this.#now();
@@ -563,11 +612,12 @@ export class HanaClient extends Emitter<HanaEvents> {
     );
     this.#attempt = attempt;
     this.#setStatus('logging_in');
-    return attempt.promise.then(
+    const promise = attempt.promise.then(
       (outcome) => {
         const current = this.#attempt === attempt;
         if (current) {
           this.#attempt = null;
+          this.#attemptPromise = null;
           // The vault ends them before it answers; if it didn't, they are void now (a held `confirmed` goes out below).
           if (!this.#confirmHeld) this.#endUnconfirmed('discard');
         }
@@ -582,6 +632,7 @@ export class HanaClient extends Emitter<HanaEvents> {
         const h = asHanaError(e);
         if (this.#attempt === attempt) {
           this.#attempt = null;
+          this.#attemptPromise = null;
           this.#endUnconfirmed('discard');
           this.#error = h;
           this.#setStatus(this.#vaultDown ? 'error' : this.#addresses ? 'logged_in' : 'logged_out');
@@ -589,6 +640,8 @@ export class HanaClient extends Emitter<HanaEvents> {
         throw h;
       },
     );
+    this.#attemptPromise = promise;
+    return promise;
   }
 
   /**
@@ -792,6 +845,7 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.#destroyed = true;
     this.#attempt?.abort(hanaError(ErrorCode.disconnected));
     this.#attempt = null;
+    this.#attemptPromise = null;
     this.#endUnconfirmed('discard');
     // This client leaves the page's entry first: it moves at once to the next newest live client, else it stays for this
     // one's last events (so wagmi hears the wallet go). hana.ethereum refuses everything before it says them.
@@ -932,6 +986,8 @@ export class HanaClient extends Emitter<HanaEvents> {
         return;
       case 'loginProgress':
         if (e.data.stage === 'popup_connected') this.#attempt?.connected();
+        // D1009: from the first `chain` the attempt is loading, whatever stage follows (a repeat login() joins it).
+        if (e.data.stage === 'chain') this.#attempt?.sawChain();
         // The vault's `accountsChanged` follows `done` at once; should it never come, a held `confirmed` still ends.
         if (e.data.stage === 'done' && this.#confirmHeld && this.#confirmBackstop === null) {
           this.#confirmBackstop = this.#timers.setTimeout(() => {
@@ -1043,6 +1099,7 @@ export class HanaClient extends Emitter<HanaEvents> {
     if (launcherWasVisible && !this.#destroyed) this.emit('launcher', { visible: false, label: '', clickable: false });
     this.#attempt?.abort(hanaError(ErrorCode.disconnected));
     this.#attempt = null;
+    this.#attemptPromise = null;
     this.#endUnconfirmed('discard');
     this.#setIdentity(null);
     this.#setAddresses(null);

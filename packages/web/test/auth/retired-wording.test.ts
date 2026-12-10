@@ -28,6 +28,18 @@ describe('the request window’s retired wordings (D1007 piece 1)', () => {
     expect(retiredWording(win(`<div class="message-agree">Read all of this. Sign only if you agree.</div>${fold}`))).toHaveLength(1);
     expect(retiredWording(win(`<div class="message-agree">Read all of this. Sign only if you agree. This is a test app, but your signature counts with real money too. Don’t keep real money here.</div>${fold}`))).toEqual([]);
   });
+  it('D1011: a method’s name in a NEAR title or line, the amber line’s old form, the title sentence under the plain title', () => {
+    expect(retiredWording(win('<h2 class="summary-headline">Use stamps.testnet (collect)</h2>'))).toHaveLength(1);
+    expect(retiredWording(win('<h2 class="summary-headline">Do 2 things at once</h2><p class="summary-line">Use c.testnet (a), 2 times</p>'))).toHaveLength(1);
+    expect(retiredWording(win('<h2 class="summary-headline">Use stamps.testnet</h2><details><p>Calls collect on stamps.testnet</p></details>'))).toEqual([]);
+    expect(retiredWording(win('<p class="summary-line">Use c.testnet, 3 times (attaching 1 NEAR in total)</p>'))).toEqual([]);
+    // A program on Journear's list keeps its function's name.
+    expect(retiredWording(win('<h2 class="summary-headline">Use the program 0x12ab…cdef (deposit), sending it 0.1 ETH</h2>'))).toEqual([]);
+    expect(retiredWording(win('<p>This uses tok.testnet (withdraw). It may move tokens or NEAR you keep with tok.testnet.</p>'))).toHaveLength(1);
+    expect(retiredWording(win('<p>This may move tokens or NEAR you keep with tok.testnet.</p>'))).toEqual([]);
+    expect(retiredWording(win('<h2 class="summary-headline">Use an unknown program</h2><p>Journear can’t check what this does. The title is only what the program says it does.</p>'))).toHaveLength(1);
+    expect(retiredWording(win('<h2 class="summary-headline">Send 1 unit of an unlisted token</h2><p>Journear can’t check what this does. The title is only what the program says it does.</p>'))).toEqual([]);
+  });
   it('"(Ethereum-style)" only where no Network row names the network', () => {
     expect(retiredWording(win('<dl class="account-facts"><dt>Your account</dt><dd>0x12…ab (Ethereum-style)</dd><dt>Network</dt><dd>Sepolia</dd></dl>'))).toHaveLength(1);
     expect(retiredWording(win('<dl class="account-facts"><dt>Your account</dt><dd>0x12…ab (Ethereum-style)</dd></dl>'))).toEqual([]);

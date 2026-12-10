@@ -1,0 +1,5 @@
+### D706. SDK distribution stays "Hana sends the tarballs" for now; revisit with the move to company accounts
+- Date 2026-11-10 (written down 2026-11-11) · Status: **decided by the user 2026-11-10** ("keep sending files") · Where: `docs/operations.md` "Releasing the SDK packages" ("Tarballs for a partner (today)"), `docs/integration.md` section 2 · Keeps D71, D72 and D452 as they are
+- Decision: partners keep getting the four tarballs and their SHA-256 from Hana; no npm (or other registry) publishing yet. The four packages stay `"private": true`, and `.github/workflows/publish-sdk.yml` stays inert. The registry, licence and token questions in "Publishing: what is left to enable it" are revisited when Hana's company accounts are set up (the account migration from personal accounts), not before.
+- Why: one or two testnet partners, each sent the files directly, and no company npm organisation to publish under; publishing from a personal account would have to be moved later.
+- Address impact: none.

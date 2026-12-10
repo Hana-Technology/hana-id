@@ -1,0 +1,5 @@
+### D759. `exportChain` takes `near`; the export window sends it only to an API that lists it
+- Date 2026-11-11 · Status: asked for by the user 2026-11-11 (NEAR support for the NEAR hackathon); details decided while building, confirmed by the user 2026-11-12 · Built: `apps/api/src/login.ts` (`EXPORT_CHAINS`), `apps/api/src/mainnet-demo.ts` (`recordKeyExport`'s fallback), `packages/web/src/auth/export-page.ts`, `apps/e2e/src/server/api.ts`; tests `apps/api/test/mainnet-demo.test.ts`, `packages/web/test/auth/export-page.test.ts`
+- Decision: D728 item 1. The API takes `exportChain: 'near'` and records `key_exported` with `chain = 'near'`; before 0019 the insert is retried with no chain (`key_export_chain_dropped`), so the export is still seen. An older API refuses the value with `400 bad_request`, which fails the export window's login: the window sends `near` only when its own `GET /v1/app` answer lists it in `walletChains` (else none, as before), so pages deployed before the API ("API deploys before the pages") never break an export.
+- Address impact: none.
+

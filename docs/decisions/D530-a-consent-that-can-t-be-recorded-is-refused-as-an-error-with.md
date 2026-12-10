@@ -1,0 +1,6 @@
+### D530. A consent that can't be recorded is refused as an error, with `data.granted: false`
+- Date 2026-11-09 · Status: confirmed by the user 2026-11-09 · Built on `feat/hana-home-h5` (`packages/web/src/vault/vault.ts` `askConsent`, `errors.ts` `consentNotRecorded`) · Carries out D98 item 13
+- Decision: on Allow the vault makes a random 128-bit `consentId`, registers the consent, and stores it only on the 201. A failure stores nothing. `hana_requestAutoApprove` then answers a port error `api_unavailable` with `data: {granted: false, reason: 'consent_not_recorded'}`; a covered request goes on to the approval popup, and the launcher says it couldn't be turned on.
+- Options: (a) this; (b) answer the result `{granted: false}` with no error, as the spec's sentence reads.
+- Why (a): the port carries a result or an error, not both, and the SDK's result validator takes only known keys, so `{granted: false}` plus a code can't be sent; a plain `{granted: false}` means the user said no, and a partner's fallback would treat an outage as a refusal (`D98` wants it refused, not retried silently). The error's `data` keeps the spec's `granted: false` for a caller that reads it. **Differs from the spec's wording; recommendation: (a).**
+

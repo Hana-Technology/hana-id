@@ -1,11 +1,6 @@
 # Quiet sign-in spec (design of 2026-12-10; decided by the Tech Lead the same day, D1009; built piece by piece)
 
-Last verified: 2026-12-10 (branch `feat/quiet-signin-flag`, not merged, not deployed: "Where there is no follow-up channel" added);
-2026-12-10 (branch `feat/quiet-signin-flag`, not merged, not deployed: "Piece 4 as built" added);
-2026-12-10 (branch `feat/quiet-signin-card`, not merged, not deployed: "Piece 3 as built" added);
-2026-12-10 (branch `feat/quiet-signin-wait`, not merged, not deployed: "Piece 2 as built" added);
-2026-12-10 (branch `feat/quiet-signin-join`, not merged, not deployed: "Piece 1 as built" added;
-the design itself, the Tech Lead's eight decisions and the five review changes are as merged with PR 308).
+Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
 Status: a spec. Sections 1 and 2 are a snapshot of `next` @ `80081048` (2026-12-10), read from the code. Section 3 on
 is the design: the Tech Lead decided the direction and the build order, and on the same day the wording and all

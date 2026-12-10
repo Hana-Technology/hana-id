@@ -1,0 +1,10 @@
+### D587. What a partner sees: a "Hana Home logins" line per scope, with a count, gas and cost, and nothing about who
+- Date 2026-11-10 · Status: confirmed by the user 2026-11-10 · Built on `feat/hana-home-h11` (Neon `0008_home_logins.sql` `usage.org_report`, `packages/console-core/src/reports.ts`, `types.ts`, `apps/admin/src/statement.ts`, the console's Usage page, the admin's reports table)
+- Decision: a scope's Home logins are a report row of their own (`kind: 'home'`, no app), apart from the scope's owner actions, carrying only the gas of those logins. `usage.org_report` gains `kind` (`app`, `scope`, `home`) and `home_logins` (the ok ones). The statement shows the row as **Hana Home logins, scope `<id>`** with its count, Tgas, NEAR and USD; the summary has a "Hana Home logins" total and a one-line note. The CSV gains two columns, appended after `as_of` so no existing column moves: `row_kind`, then `home_logins` (changed after the review; first built in the middle). The partner console's Usage page and the admin's reports table show the same row and a "Home logins" column.
+- What the partner doesn't see in the report or the statement: any user identifier, a per-user count, or which sign-in method was used. Failure codes of relayed attempts are listed, as for logins. Corrected after the review (D595): the partner's ledger CSV did name each Home event's transaction, whose public arguments carry the user's ID token; it no longer does. The chain itself still shows a scope's Home derives to anyone, so "nothing about who" is true of what Hana hands a partner, not of what a partner can find.
+- A statement without a Home line renders exactly as before (no column, no summary line, no note), and totals stored before this change still parse.
+- An app filter leaves Home rows out, as it leaves owner actions out: neither has an app.
+
+
+Amends: D324
+Superseded by: `0008_home_logins.sql` `usage.org_ledger`: True of the report and the statement; the partner's ledger rows no longer name a Home derive's transaction, request id or time (D595); the chain still shows it to anyone (was: D587: a partner sees nothing about who)

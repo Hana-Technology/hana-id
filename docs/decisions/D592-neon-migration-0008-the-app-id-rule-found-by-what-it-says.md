@@ -1,0 +1,5 @@
+### D592. Neon migration 0008: the `app_id` rule found by what it says, the report dropped and created again
+- Date 2026-11-10 · Status: confirmed by the user 2026-11-10 · Built: `apps/api/migrations-usage/0008_home_logins.sql`, `apps/api/test-usage/ledger.test.ts`, `reports.test.ts`
+- Decision: 0008 widens `events_endpoint_check` and `record_event` for `home_login`; replaces the `app_id` rule (null exactly for owner actions and Home derives) under the name `events_app_id_check`, finding 0001's unnamed constraint by its definition and failing unless there is exactly one; and drops and recreates `usage.org_report` with the two new columns and the same grants. No row changes.
+- Deploy order: 0008, then the API, then the admin Worker and the console. Before 0008 the ledger refuses a Home event (`usage_write_rejected`, the derive itself unaffected) and the API reads the old report without `kind` correctly. After 0008 an older API or admin Worker reads the new report correctly too, since no Home row exists until the new API writes one.
+

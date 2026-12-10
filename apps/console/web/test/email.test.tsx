@@ -77,6 +77,19 @@ function signedIn(answer: unknown, role = 'owner', status = 'active') {
 const base = { scopeId: 's1', available: true, otherAppsEmailOn: 0, deliverability: { days: [{ day: '2026-11-08', sent: 40, bounced: 2, complained: 1, refused: 3 }] } };
 const owner = { clientOnChain: false, pending: null, youAreOnChainOwner: true };
 const bodyOf = (url: string) => JSON.parse(String(calls.find((c) => c.url === url && c.init?.method === 'POST')!.init!.body)) as Record<string, unknown>;
+/**
+ * The real clock moved to local noon of the day it starts, still running: `clockTime` names the day unless it is
+ * today on the reader's (local) clock, so a page rendered just before local midnight and a test's expected text made
+ * just after it would name different days. From noon, a run of any length stays in one local day.
+ */
+const fromLocalNoon = (): (() => number) => {
+  // On top of a clock already moved (a spy's implementation), never the spy itself (that would recurse).
+  const now = Date.now;
+  const real = vi.isMockFunction(now) ? (now.getMockImplementation() ?? (() => new Date().getTime())) : now.bind(Date);
+  const start = real();
+  const noon = new Date(start).setHours(12, 0, 0, 0);
+  return () => noon + (real() - start);
+};
 
 describe('EmailLogin', () => {
   it('off: an owner turns it on through a fresh sign-in; the numbers show as a table', async () => {
@@ -118,6 +131,8 @@ describe('EmailLogin', () => {
   });
 
   it('a pending change says from when it can be executed; once executable an owner executes it', async () => {
+    const clock = fromLocalNoon();
+    vi.spyOn(Date, 'now').mockImplementation(clock);
     const unlockAt = Date.now() + 3 * 3_600_000;
     signedIn({ ...base, emailOn: true, scope: { ...owner, pending: { changeId: 12, unlockAt, executable: false } } });
     at(PAGE);
@@ -141,7 +156,7 @@ describe('EmailLogin', () => {
   });
 
   it('waiting: one re-read at the unlock time on the server’s clock (the reader’s 3 h slow), then Execute; no polling', async () => {
-    const real = Date.now.bind(Date);
+    const real = fromLocalNoon();
     const serverT = real();
     const unlockAt = serverT + 300;
     let reads = 0;

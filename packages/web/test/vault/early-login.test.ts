@@ -889,16 +889,19 @@ describe('every exit after addresses reached the page ends the early part once',
   for (const ignoresAbort of [false, true]) {
     // The user's own actions (a cancel, a newer sign-in, a logout) raise no staff alert (the spec's "The event");
     // the time limit does. The page is told (void) in every case.
+    // Each `end` gives back the request it started (or nothing): the test settles it before it ends. A sign-out
+    // answers only after its storage work, which a loaded machine can leave unfinished at the test's last line; the
+    // harness then fails the run with "The tab closed (its test ended) still waiting for reply to hana_logout".
     for (const [name, end, reason, code] of [
-      ['the user cancels', (s: Stuck) => void s.t.request('hana_cancelLogin'), null, 'login_cancelled'],
-      ['a newer sign-in replaces it', (s: Stuck) => void s.t.request('hana_login').catch(() => undefined), null, 'login_cancelled'],
-      ['a logout', (s: Stuck) => void s.t.request('hana_logout'), null, 'login_cancelled'],
-      ['the time limit', (s: Stuck) => s.b.timers.advance(LOGIN_PENDING_MS), 'timeout', 'login_timeout'],
+      ['the user cancels', (s: Stuck): Promise<unknown> | void => s.t.request('hana_cancelLogin'), null, 'login_cancelled'],
+      ['a newer sign-in replaces it', (s: Stuck): Promise<unknown> | void => void s.t.request('hana_login').catch(() => undefined), null, 'login_cancelled'],
+      ['a logout', (s: Stuck): Promise<unknown> | void => s.t.request('hana_logout'), null, 'login_cancelled'],
+      ['the time limit', (s: Stuck): Promise<unknown> | void => s.b.timers.advance(LOGIN_PENDING_MS), 'timeout', 'login_timeout'],
     ] as const) {
       it(`${name}${ignoresAbort ? ', the request ignoring the abort' : ''}: the page told once (void), ${reason ? `the API one report (${reason})` : 'no report to the API'}`, async () => {
         const s = await stuckAfterSend(ignoresAbort);
         expect(sendableAddresses(s.results[0]!).length).toBe(3);
-        end(s);
+        const started = end(s);
         await until(s.t, () => s.outcomes.length > 0, 'the outcome');
         s.release();
         if (!ignoresAbort) expect((await s.pending).error?.code).toBe(code);
@@ -909,6 +912,8 @@ describe('every exit after addresses reached the page ends the early part once',
         // Nothing more after it, whatever else ends.
         s.t.pageHide();
         await s.t.request('hana_cancelLogin');
+        // The request that ended it has its answer before the test ends (see above).
+        await started;
         await s.settleDown();
         expect(s.discards()).toEqual(reason ? [reason] : []);
         expect(s.outcomes).toHaveLength(1);

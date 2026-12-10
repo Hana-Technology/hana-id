@@ -150,7 +150,7 @@ import { type IndependentViews, PathCheckError, type ViewRead, confirmPath } fro
 import { sharedViews } from './early-check.ts';
 import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, earlyStop, startEarlySignin } from './early-signin.ts';
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
-import { type StandingRead, isPlainGoogleAnswer, judgeStanding } from './standing.ts';
+import { type StandingRead, type StandingWhy, isPlainGoogleAnswer, judgeStanding } from './standing.ts';
 import { CARD_TEXT } from './signin-card.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
 
@@ -258,6 +258,55 @@ export const LATE_MATCH_MARKS = Object.freeze({
   released: 'hana-match:released',
 });
 
+/**
+ * D1010: why a Google sign-in of an app with email login waited for google-match instead of going ahead (D995), as
+ * one more performance mark in the vault frame, set beside `hana-match:waited` (and alone when nothing was asked at
+ * all). Fixed names only: no identity, key, address or provider address is in any of them; nothing is logged or
+ * sent, and no decision reads them. It is a diagnostic: a sign-in that waits when it was expected to go ahead says
+ * which rule stopped it. (A mark, not a timing: the port's timings record has no room for another name.)
+ *
+ *  - `notPlain`: the relayed answer is not a plain Google sign-in's (a `caseB` proof, an `as`); `oneProvider`: the
+ *    env has no second NEAR provider. Nothing was asked. (With staff's switch off there is no mark at all: off is
+ *    exactly as before D995.)
+ *  - `unreadPrimary` / `unreadSecond`: that provider's `get_identity` failed (unreachable, refused by the browser,
+ *    an error answer). `malformed`, `otherIdentity`, `disagree`, `notOwn`, `notOpened`: standing.ts's rules, in its
+ *    order. `pinUnknown`: the device's pin could not be read (or not within PIN_READ_TIMEOUT_MS); `pinOtherRoot`: it
+ *    names another root (the identity signed in here as a member of another wallet).
+ *  - `slow`: no answer by slot 1's read plus STANDING_GRACE_MS; `aborted`: the sign-in ended meanwhile;
+ *    `switchedOff`: the rule said go ahead, and staff's switch went off while the providers answered.
+ */
+export const LATE_MATCH_WHY_MARKS = Object.freeze({
+  notPlain: 'hana-match:why-not-plain',
+  oneProvider: 'hana-match:why-one-provider',
+  unreadPrimary: 'hana-match:why-unread-primary',
+  unreadSecond: 'hana-match:why-unread-second',
+  malformed: 'hana-match:why-malformed',
+  otherIdentity: 'hana-match:why-other-identity',
+  disagree: 'hana-match:why-disagree',
+  notOwn: 'hana-match:why-not-own',
+  notOpened: 'hana-match:why-not-opened',
+  pinUnknown: 'hana-match:why-pin-unknown',
+  pinOtherRoot: 'hana-match:why-pin-other-root',
+  slow: 'hana-match:why-slow',
+  aborted: 'hana-match:why-aborted',
+  switchedOff: 'hana-match:why-switched-off',
+});
+/** A reason a sign-in waits for the match (a key of LATE_MATCH_WHY_MARKS), or that it may go ahead. */
+export type WaitWhy = keyof typeof LATE_MATCH_WHY_MARKS;
+type Standing = 'ahead' | WaitWhy;
+
+/** standing.ts's reasons as LATE_MATCH_WHY_MARKS names them (`unread` is split by provider where it is known). */
+const WHY_OF: Readonly<Record<Exclude<StandingWhy, 'ahead'>, WaitWhy>> = Object.freeze({
+  unread: 'unreadPrimary',
+  malformed: 'malformed',
+  other_identity: 'otherIdentity',
+  disagree: 'disagree',
+  not_own: 'notOwn',
+  not_opened: 'notOpened',
+  pin_unknown: 'pinUnknown',
+  pin_other_root: 'pinOtherRoot',
+});
+
 /** D347: how the vault watches the login popup's window for a close. */
 export interface PopupWatch {
   /** How often `closed` is read. */
@@ -359,8 +408,11 @@ interface Ahead {
   who: Who;
   /** perfNow when it began. */
   at: number;
-  /** True only when the sign-in may go ahead without waiting for google-match (standing.ts `judgeStanding`). */
-  standing: Promise<boolean>;
+  /**
+   * `'ahead'` only when the sign-in may go ahead without waiting for google-match (standing.ts `judgeStanding`);
+   * anything else is why it must wait (D1010: for the diagnostic mark only; every reason means the same wait).
+   */
+  standing: Promise<Standing>;
   /** The identity's own path, which `banners` was read for. */
   path: string;
   /** The wallet's banners on `path`; null inside when the pin named another root (no read made), `'failed'` when the read failed; null when not begun. */
@@ -1796,10 +1848,17 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         ahead = this.startAhead(app, google, relayed.payload);
         const started = this.startEarlyPath(google.ref);
         const noticesBefore = this.follow.noticesSent;
-        const goAhead = ahead !== null && (await this.standingInTime(ahead.standing, accessRead?.read ?? null));
+        const stood: Standing | null = ahead !== null ? await this.standingInTime(ahead.standing, accessRead?.read ?? null) : null;
         if (ahead) timings.standing = Math.max(0, ctx.perfNow() - ahead.at);
         // The switch once more, at the decision: staff's off that landed while the providers answered counts.
-        if (ahead && goAhead && !this.aborted && this.lateMatchAt(app)) {
+        const goAhead = ahead !== null && stood === 'ahead' && !this.aborted && this.lateMatchAt(app);
+        // D1010: why this sign-in waits, as a mark (names only; decides nothing: `goAhead` above is the decision).
+        const why: WaitWhy | null = goAhead ? null : stood === null ? this.notAskedWhy(app, relayed.payload) : stood !== 'ahead' ? stood : this.aborted ? 'aborted' : 'switchedOff';
+        if (why) this.markLate(LATE_MATCH_WHY_MARKS[why]);
+        // D1010: a sign-in cancelled during the wait ends here, with the cancel's own error. Before, the code went
+        // on to google-match with an aborted signal and relied on `fetch` refusing to send it.
+        this.check();
+        if (ahead && goAhead) {
           // Both providers say this Google identity has its own opened wallet and the device's pin names no other
           // root: google-match can change nothing for it (it attaches a link only for an identity without a wallet),
           // so the sign-in goes on now and the match runs beside it, with `link: false` (no link token, no mail, no
@@ -2220,6 +2279,16 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * used only on that very path and identity and under EARLY_PATH_MAX_AGE_MS old, by a sign-in that went ahead or,
    * since cut A, one that waited for the match, `runLogin`); null when not begun.
    */
+  /**
+   * D1010: why `startAhead` asked nothing (its own conditions, in its order), for the diagnostic mark only; null with
+   * staff's switch off (no mark then: off is exactly as before D995).
+   */
+  private notAskedWhy(app: AppConfig, payload: RelayTokenPayload): WaitWhy | null {
+    if (!this.lateMatchAt(app)) return null;
+    if (!isPlainGoogleAnswer(payload)) return 'notPlain';
+    return 'oneProvider';
+  }
+
   private startAhead(app: AppConfig, google: Who, payload: RelayTokenPayload): Ahead | null {
     const { ctx } = this;
     if (!this.lateMatchAt(app) || !isPlainGoogleAnswer(payload) || google.ref.provider !== 'google') return null;
@@ -2247,21 +2316,31 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const pin: Promise<string | null | 'unknown'> = ctx.pins ? readPin(ctx.pins, selfKey) : Promise.resolve(null);
     // Each answer alone must already allow it (judged as if the other agreed), so the first answer that rules it out
     // ends the wait at once; then all three together, by the one rule.
-    const NO = new Error('wait');
-    const alone = (x: StandingRead): StandingRead => {
-      if (!judgeStanding({ scopeId, self, primary: x, second: x, pin: null }).ahead) throw NO;
-      return x;
-    };
-    const standing = Promise.all([
-      read(views.primary).then(alone),
-      read(views.second).then(alone),
+    // The first one to rule it out also says why (D1010's mark; the reason changes nothing: every one is a wait).
+    class No extends Error {
+      constructor(readonly why: WaitWhy) {
+        super('wait');
+      }
+    }
+    const named = (why: StandingWhy): Standing => (why === 'ahead' ? 'ahead' : WHY_OF[why]);
+    const alone =
+      (unread: WaitWhy) =>
+      (x: StandingRead): StandingRead => {
+        const judged = judgeStanding({ scopeId, self, primary: x, second: x, pin: null });
+        if (!judged.ahead) throw new No(judged.why === 'unread' ? unread : (named(judged.why) as WaitWhy));
+        return x;
+      };
+    const standing: Promise<Standing> = Promise.all([
+      read(views.primary).then(alone('unreadPrimary')),
+      read(views.second).then(alone('unreadSecond')),
       pin.then((p) => {
-        if (p === 'unknown' || (p !== null && p !== selfKey)) throw NO;
+        if (p === 'unknown') throw new No('pinUnknown');
+        if (p !== null && p !== selfKey) throw new No('pinOtherRoot');
         return p;
       }),
     ]).then(
-      ([primary, second, p]) => judgeStanding({ scopeId, self, primary, second, pin: p }).ahead,
-      () => false,
+      ([primary, second, p]) => named(judgeStanding({ scopeId, self, primary, second, pin: p }).why),
+      (e: unknown) => (e instanceof No ? e.why : 'malformed'),
     );
     const path = loginPath(scopeId, 'google', self.sub, KEY_INDEX);
     const banners =
@@ -2294,30 +2373,30 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   }
 
   /**
-   * D995: `standing`'s answer if it comes in time, else false: in time is before slot 1 (the access token) was read
-   * plus `standingGraceMs` (at once plus the grace when the token came beside the ID token), so a slow provider costs
-   * a sign-in that must wait for google-match at most the grace. False at once when the sign-in is aborted. Never
-   * rejects.
+   * D995: `standing`'s answer if it comes in time, else a wait (`slow`): in time is before slot 1 (the access token)
+   * was read plus `standingGraceMs` (at once plus the grace when the token came beside the ID token), so a slow
+   * provider costs a sign-in that must wait for google-match at most the grace. A wait (`aborted`) at once when the
+   * sign-in is aborted. Never rejects. Only `'ahead'` lets a sign-in go ahead; the other values name the wait (D1010).
    */
-  private standingInTime(standing: Promise<boolean>, slot1: Promise<unknown> | null): Promise<boolean> {
+  private standingInTime(standing: Promise<Standing>, slot1: Promise<unknown> | null): Promise<Standing> {
     const { timers } = this.ctx;
     const signal = this.abortCtl.signal;
-    return new Promise<boolean>((resolve) => {
+    return new Promise<Standing>((resolve) => {
       let done = false;
       let timer: unknown = null;
-      const onAbort = () => finish(false);
-      const finish = (v: boolean) => {
+      const onAbort = () => finish('aborted');
+      const finish = (v: Standing) => {
         if (done) return;
         done = true;
         if (timer !== null) timers.clearTimeout(timer);
         signal.removeEventListener('abort', onAbort);
         resolve(v);
       };
-      if (signal.aborted) return finish(false);
+      if (signal.aborted) return finish('aborted');
       signal.addEventListener('abort', onAbort, { once: true });
-      standing.then(finish, () => finish(false));
+      standing.then(finish, () => finish('malformed'));
       const arm = () => {
-        if (!done) timer = timers.setTimeout(() => finish(false), this.watch.standingGraceMs);
+        if (!done) timer = timers.setTimeout(() => finish('slow'), this.watch.standingGraceMs);
       };
       if (slot1) slot1.then(arm, arm);
       else arm();

@@ -138,12 +138,13 @@ export async function delay(page: Page, url: RegExp, ms: number, answer?: { stat
 
 // ---- D990: the card in the vault frame ----
 
-/** One drawing of the vault frame's button: `<card state or "label">|<heading>[|<chain> <name short · mark>…]`, or `hidden`. */
+/** One drawing of the vault frame's button: `<card state or "label">|<heading>[|<button>]`, or `hidden` (D1009: the card has no address lines). */
 export type CardShot = string;
 
 /**
  * Starts recording every drawing of the vault frame's button, in order (a MutationObserver in the frame): the card's
- * state, its heading and each line as the eye reads it. `cardShots` reads them.
+ * state, its heading and its button's words, and the whole text if anything else were ever drawn in it. `cardShots`
+ * reads them.
  */
 export async function watchCard(page: Page): Promise<void> {
   await vaultFrame(page).evaluate(() => {
@@ -158,8 +159,8 @@ export async function watchCard(page: Page): Promise<void> {
       if (!state) return `label|${b.textContent ?? ''}`;
       const box = b.firstElementChild;
       const heading = box?.firstElementChild?.textContent ?? '';
-      const lines = [...b.querySelectorAll<HTMLElement>('.jp-card-line')].map((r) => `${r.dataset.chain} ${r.querySelector('[aria-hidden="true"]')?.textContent ?? ''}`);
-      return [state, heading, ...lines].join('|');
+      const rest = [...(box?.children ?? [])].slice(1).map((k) => k.textContent ?? '');
+      return [state, heading, ...rest].join('|');
     };
     const note = () => {
       const s = shot();
@@ -170,15 +171,42 @@ export async function watchCard(page: Page): Promise<void> {
   });
 }
 export const cardShots = (page: Page): Promise<CardShot[]> => vaultFrame(page).evaluate(() => [...((window as unknown as { __cardShots?: string[] }).__cardShots ?? [])]);
-/** The card's drawings with their lines dropped (state and heading only), consecutive repeats folded. */
+/** The card's drawings as state and heading only, consecutive repeats folded. */
 export const cardWords = async (page: Page): Promise<string[]> => (await cardShots(page)).map((s) => s.split('|').slice(0, 2).join('|')).filter((s, i, a) => i === 0 || a[i - 1] !== s);
 /** The vault frame's button, as the eye and a click reach it. */
-/** (D997: the launcher's own button; a line's copy control is another button, `button.jp-card-copy`.) */
 export const card = (page: Page) => launcher(page).locator('button.jp-launcher');
 
 /** The vault's latest mark of each name (its own clock). */
 export async function vaultMarks(page: Page, names: readonly string[]): Promise<Record<string, number | null>> {
   return vaultFrame(page).evaluate((ns) => Object.fromEntries(ns.map((n) => [n, performance.getEntriesByName(n, 'mark').at(-1)?.startTime ?? null])), [...names]);
 }
+
+// ---- quiet sign-in (D1009): a page that names another SDK version ----
+
+/**
+ * The page names `sdk` in its hello to the vault instead of its SDK's own version (before the page loads). Nothing
+ * else of the page or its SDK changes.
+ */
+export async function nameSdk(page: Page, sdk: string): Promise<void> {
+  await page.addInitScript((v) => {
+    if (window.top !== window) return;
+    const real = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow')!.get!;
+    Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+      configurable: true,
+      get(this: HTMLIFrameElement) {
+        const w = real.call(this) as Window | null;
+        if (!w) return w;
+        return {
+          postMessage: (m: { t?: string } | null, origin: string, transfer?: Transferable[]) => {
+            const hello = m !== null && typeof m === 'object' && m.t === 'hana:hello';
+            if (hello) (window as unknown as { __namedSdk?: string }).__namedSdk = v;
+            w.postMessage(hello ? { ...m, sdk: v } : m, origin, transfer);
+          },
+        };
+      },
+    });
+  }, sdk);
+}
+export const namedSdk = (page: Page) => page.evaluate(() => (window as unknown as { __namedSdk?: string }).__namedSdk ?? null);
 
 export type { App };

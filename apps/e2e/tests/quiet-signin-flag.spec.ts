@@ -4,23 +4,30 @@
 // 1. `hana.walletLoading` is false in the sign-in window, true once that window has closed and the wallet is on its
 //    way, false when the sign-in ends; `walletLoadingChanged` says each change once; `walletReady()` asked meanwhile
 //    resolves with the sign-in's own addresses and opens nothing.
-// 2. The SDK's status element is in the partner page's accessibility tree as a status, never shows anything but the
-//    two approved strings, and is silent whenever Journear's own card is on show (the card's frame speaks then).
+// 2. The SDK's status element is in the partner page's accessibility tree as a status. With the quiet card (a page
+//    naming SDK 0.7.0: nothing is drawn in a normal sign-in) it says "Signing in…" and then "Signed in.", both, in
+//    that order, and "Signed in." is emptied a few seconds later. With an older SDK's one-line card it is silent
+//    whenever that card is on show (the card's frame speaks then).
 // 3. `announce: false`: no status element at all; the flag and the event work the same.
 //
 // POST /v1/login is delayed by a fixed time (as a real derivation takes), never held on the test's own steps.
 import type { Page } from '@playwright/test';
 import { type App, LOGIN_ENDPOINT, type PartnerOptions, closeOf, expect, newApp, okValue, openPartner, peek, test } from './fixtures.ts';
-import { card, delay, googleStart, newSub, stages, watchCard } from './instant-signin-steps.ts';
+import { card, cardShots, delay, googleStart, nameSdk, namedSdk, newSub, stages, watchCard } from './instant-signin-steps.ts';
 
 const DERIVE_MS = 4_000;
 const APPROVED = ['Signing in…', 'Signed in.'];
 
-async function partner({ page, google, label }: { page: Page; google: { accounts: unknown[] }; label: string }, o: PartnerOptions = {}): Promise<App> {
+/** The first SDK the card is quiet for (`QUIET_SIGNIN_SDK_MIN`); the packages here are still 0.6.0, so a page names it. */
+const QUIET = '0.7.0';
+
+async function partner({ page, google, label }: { page: Page; google: { accounts: unknown[] }; label: string }, o: PartnerOptions = {}, sdk: string | null = null): Promise<App> {
+  if (sdk !== null) await nameSdk(page, sdk);
   const sub = newSub();
   google.accounts = [{ sub, label, email: `e2e-${label.toLowerCase()}-${sub.slice(0, 8)}@mail-e2e.example.com`, emailVerified: true }];
   const app: App = await newApp({ loginMethods: 'google,email' });
   await openPartner(page, app, o);
+  expect(await namedSdk(page)).toBe(sdk);
   await watchCard(page);
   return app;
 }
@@ -84,7 +91,34 @@ test.describe('what the page is told while the wallet loads; never retried (D985
     expect(await okValue(page, 'readyAgain')).toEqual(wallet);
   });
 
-  test('the status element: a status in the page’s accessibility tree, only the two approved strings, silent while Journear’s card is on show', async ({ page, google }) => {
+  test('the quiet card (SDK 0.7.0): the status says “Signing in…” and then “Signed in.”, both, with no card drawn at any moment; “Signed in.” is emptied a few seconds later', async ({ page, google }) => {
+    test.setTimeout(90_000);
+    await partner({ page, google: google as never, label: 'QQ' }, {}, QUIET);
+    const status = page.locator('[data-hana-status]');
+    await expect(page.getByRole('status').and(status)).toHaveCount(1);
+    await expect(status).toHaveText('');
+    await watchStatus(page);
+
+    const undelay = await delay(page, LOGIN_ENDPOINT, DERIVE_MS);
+    const signin = await googleStart(page, 'login');
+    await closeOf(signin);
+    await expect.poll(() => loading(page)).toBe(true);
+    await expect(status).toHaveText('Signing in…');
+    await okValue(page, 'login');
+    await undelay();
+    await expect(status).toHaveText('Signed in.');
+    expect(await loading(page)).toBe(false);
+    // Said once: gone again a few seconds later (5 s in the SDK).
+    await expect(status).toHaveText('', { timeout: 10_000 });
+
+    const all = await said(page);
+    expect(all.map((s) => s.text)).toEqual(['Signing in…', 'Signed in.', '']);
+    expect(all.every((s) => !s.card)).toBe(true);
+    // Nothing was drawn in the frame from the window closing to the wallet.
+    expect((await cardShots(page)).every((shot) => shot === 'hidden')).toBe(true);
+  });
+
+  test('an older SDK’s one-line card (this stack’s own 0.6.0): a status in the page’s accessibility tree, only the approved strings, silent while Journear’s card is on show', async ({ page, google }) => {
     test.setTimeout(90_000);
     await partner({ page, google: google as never, label: 'QG' });
     const status = page.locator('[data-hana-status]');

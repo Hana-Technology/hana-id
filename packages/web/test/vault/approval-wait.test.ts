@@ -85,6 +85,20 @@ async function until(done: () => boolean, ms = 3000): Promise<void> {
 const sayWaiting = (t: Tab, w: unknown) => t.dispatch({ data: { v: 1, t: 'hana:approve-waiting' }, origin: ENV.authOrigin, source: w });
 
 /** A sign-in whose window has left and whose wallet is loading (POST /v1/login held). */
+/** The same for a page whose SDK is quiet (piece 3: 0.7.0 or later): the wallet loads with no card at all. */
+async function loadingQuiet() {
+  const b = browser();
+  const hold = holdLogin(b);
+  const t = await tab(b, '0.7.0');
+  const { run, pending } = await start(t);
+  await hold.seen;
+  expect((await notice(t, run, 2)).t).toBe('leave');
+  signal(t, run, 'left');
+  await sleepReal(20);
+  expect(t.launcher.label).toBeNull();
+  return { b, t, run, pending, hold };
+}
+
 async function loading(sdk = '0.6.0') {
   const b = browser();
   const hold = holdLogin(b);
@@ -213,6 +227,48 @@ describe('an approval window opened while the wallet loads waits for the sign-in
     expect(requests(w)).toHaveLength(0);
     await waitLauncher(t, CARD_TEXT.failedLabel);
     expect(t.launcher.card).toMatchObject({ state: 'failed', heading: CARD_TEXT.failed });
+  });
+
+  describe('with the quiet card (piece 3: an SDK 0.7.0 or later), pieces 2 and 3 together', () => {
+    it('a waiting window says the words and the card stays hidden; at the slow threshold both say it; the wallet arriving ends both', async () => {
+      const { t, pending, hold } = await loadingQuiet();
+      const w = partnerApproval(t);
+      expect(waits(w)).toEqual(['loading']);
+      // The window alone speaks: a waiting window is no nudge to the card.
+      await sleepReal(20);
+      expect(t.launcher.label).toBeNull();
+      t.browser.timers.advance(CARD_SLOW_MS);
+      await waitLauncher(t, CARD_TEXT.slow);
+      expect(waits(w)).toEqual(['loading', 'slow']);
+      hold.release();
+      expect((await pending).error).toBeUndefined();
+      expect(waits(w)).toEqual(['loading', 'slow', 'done']);
+      await waitLauncher(t, null);
+    });
+
+    it('a call waiting with no window nudges the card: "Almost ready…" is the first thing the quiet card shows; a window opened after it still waits', async () => {
+      const { t, pending, hold } = await loadingQuiet();
+      expect((await t.request('hana_signinNudge')).result).toEqual({ loading: true });
+      await waitLauncher(t, CARD_TEXT.almostReady);
+      const w = partnerApproval(t);
+      expect(waits(w)).toEqual(['loading']);
+      expect(t.launcher.label).toBe(CARD_TEXT.almostReady);
+      hold.release();
+      expect((await pending).error).toBeUndefined();
+      expect(waits(w)).toEqual(['loading', 'done']);
+      await waitLauncher(t, null);
+    });
+
+    it('the sign-in fails: the window closes and the quiet card comes up with "Sign-in didn’t finish." and its button', async () => {
+      const { t, pending, hold } = await loadingQuiet();
+      const w = partnerApproval(t);
+      hold.release(apiError(500, 'internal'));
+      expect((await pending).error).toBeDefined();
+      expect(w.closed).toBe(true);
+      expect(waits(w)).toEqual(['loading']);
+      await waitLauncher(t, CARD_TEXT.failedLabel);
+      expect(t.launcher.card).toMatchObject({ state: 'failed', heading: CARD_TEXT.failed });
+    });
   });
 
   it('cancelled (hana_cancelLogin): the window closes', async () => {

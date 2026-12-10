@@ -28,6 +28,7 @@ import {
   type EarlySentControl,
   type EarlyStartInput,
   discardReasonOf,
+  earlyStop,
   sendableAddresses,
   startEarlySignin,
   windowAddresses,
@@ -453,6 +454,52 @@ describe('when the key arrives', { retry: 0 }, () => {
     expect(t.calls.filter((c) => c.route === 'withdraw').map((c) => c.body)).toMatchObject([{ chain: 'near', address: ADDR.near, sentToPage: false, shownInWindow: true }]);
     expect(t.calls.some((c) => c.route === 'discarded' || c.route === 'confirm')).toBe(false);
     expect(t.page.stopped).toBe(true);
+  });
+
+  // Quiet sign-in piece 3 (D1009; docs/quiet-signin-spec.md 5.4): with the copy before the key gone (D997), what stops
+  // a sign-in at the key is the `sentChains` test alone.
+  it('D1009: `earlyStop` stops a sign-in only for a refusing mismatch: a key that contradicts an address the page was sent', async () => {
+    const sent = await released({}, { page: ['evm'], window: true });
+    const refusing = sent.e.settle({ path: sent.path, pathMoved: false, addresses: derived({ ...ADDR, evm: OTHER.evm }) });
+    expect(refusing).toMatchObject({ kind: 'mismatch', refuse: true, pageEnd: 'discard' });
+    expect(refusing).not.toHaveProperty('copyOffered');
+    const stop = earlyStop(refusing);
+    expect(Object.keys(stop ?? {})).toEqual(['reported']);
+    await stop!.reported;
+    // The window showed the lines and the page was never sent this chain: no stop, and the withdrawal still fires.
+    const shown = await released({}, { window: true });
+    const quiet = shown.e.settle({ path: shown.path, pathMoved: false, addresses: derived({ ...ADDR, evm: OTHER.evm }) });
+    expect(quiet).toMatchObject({ kind: 'mismatch', refuse: false, pageEnd: null });
+    expect(earlyStop(quiet)).toBeNull();
+    await soon(() => shown.calls.some((c) => c.route === 'withdraw'));
+    expect(shown.calls.filter((c) => c.route === 'withdraw').map((c) => c.body)).toMatchObject([{ chain: 'evm', sentToPage: false, shownInWindow: true }]);
+    expect(shown.calls.some((c) => c.route === 'discarded')).toBe(false);
+    // Nothing else stops one: a confirmation, a moved path (sent or not), nothing at all.
+    const ok = await released({}, { page: ['evm'] });
+    expect(earlyStop(ok.e.settle({ path: ok.path, pathMoved: false, addresses: derived(ADDR) }))).toBeNull();
+    for (const page of [['evm'], []] as const) {
+      const moved = await released({}, { page: [...page], window: true });
+      const out = moved.e.settle({ path: moved.path, pathMoved: true, addresses: derived(ADDR) });
+      expect(out).toEqual({ kind: 'void', attempt: moved.e.attempt, pageEnd: page.length > 0 ? 'discard' : null });
+      expect(earlyStop(out)).toBeNull();
+      await moved.idle();
+      // A moved path is reported only when the page had addresses; never under a `copy_` reason.
+      expect(moved.calls.filter((c) => c.route === 'discarded').map((c) => c.body.reason)).toEqual(page.length > 0 ? ['path_moved'] : []);
+    }
+    expect(earlyStop(null)).toBeNull();
+  });
+
+  it('D1009: the early part has no saved copy and no copy control left: its observer hears a result and an outcome, nothing else', async () => {
+    const heard: string[] = [];
+    const observer = new Proxy({} as EarlyObserver, { get: (_t, name) => (typeof name === 'string' ? (...args: unknown[]) => void heard.push(`${name}:${args.length}`) : undefined) });
+    const t = await world({ observer });
+    await t.e.check;
+    t.e.atChain({ path: t.path, linked: false, sameIdentity: true });
+    await t.idle();
+    t.e.settle({ path: t.path, pathMoved: false, addresses: derived(ADDR) });
+    t.e.done();
+    expect(heard).toEqual(['onResult:2', 'onOutcome:1']);
+    expect(Object.values(EARLY_MARKS).sort()).toEqual(['hana-early:checked', 'hana-early:looked-up', 'hana-early:released', 'hana-early:settled', 'hana-early:start']);
   });
 
   it('a moved path after addresses were sent: `void` (discard) told at once, not held for `done` (N1)', async () => {

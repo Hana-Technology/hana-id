@@ -127,6 +127,13 @@ export const LOGIN_TIMING_DETAILS = [
   'loginServerRelay',
   'loginServerBroadcast',
   'loginServerWait',
+  /**
+   * Quiet sign-in (D1009, decision 6): from the sign-in window leaving to the vault's reply, on the vault's clock: how
+   * long the person waited with no window in front of them (what the card's slow notice is set from). Overlapped with
+   * the stages from `chain` on; absent when the window stayed until the end. The port's record was full before it
+   * (TIMINGS_MAX_KEYS), so it is one of LOGIN_TIMING_IF_ROOM: added with `timingIfRoom`, never past the limit.
+   */
+  'loading',
   /** The vault's own time, hana_login received → reply sent (the partner client takes it from its round trip). */
   'vault',
 ] as const;
@@ -175,6 +182,17 @@ export const UNLOCK_TIMING_DETAILS = [
 
 /** At most this many entries in one timings record (the port's limit). */
 export const TIMINGS_MAX_KEYS = 48;
+/**
+ * The login details that are added only while the record has room. Every other stage and detail fits one port record
+ * together (test/timings.test.ts); these come on top, so they are left out of a record that is already full rather
+ * than make it one a released SDK refuses (its `isTimings` has the same limit, and a refused record fails the reply).
+ */
+export const LOGIN_TIMING_IF_ROOM: readonly (typeof LOGIN_TIMING_DETAILS)[number][] = ['loading'];
+/** `record` with `name: ms` added if it has room for one more entry (or has the entry already); else `record` as it is. */
+export function timingIfRoom(record: Record<string, number>, name: (typeof LOGIN_TIMING_IF_ROOM)[number], ms: number): Record<string, number> {
+  if (!(name in record) && Object.keys(record).length >= TIMINGS_MAX_KEYS) return record;
+  return { ...record, [name]: ms };
+}
 const KEY = /^[a-zA-Z]{1,32}$/u;
 
 /** A timings record: at most TIMINGS_MAX_KEYS entries of a letters-only name and a finite ms ≥ 0. */

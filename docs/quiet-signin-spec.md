@@ -1,6 +1,7 @@
 # Quiet sign-in spec (design of 2026-12-10; decided by the Tech Lead the same day, D1009; built piece by piece)
 
-Last verified: 2026-12-10 (branch `feat/quiet-signin-flag`, not merged, not deployed: "Piece 4 as built" added);
+Last verified: 2026-12-10 (branch `feat/quiet-signin-flag`, not merged, not deployed: "Where there is no follow-up channel" added);
+2026-12-10 (branch `feat/quiet-signin-flag`, not merged, not deployed: "Piece 4 as built" added);
 2026-12-10 (branch `feat/quiet-signin-card`, not merged, not deployed: "Piece 3 as built" added);
 2026-12-10 (branch `feat/quiet-signin-wait`, not merged, not deployed: "Piece 2 as built" added);
 2026-12-10 (branch `feat/quiet-signin-join`, not merged, not deployed: "Piece 1 as built" added;
@@ -799,6 +800,25 @@ Piece 2 (`feat/quiet-signin-wait`) and piece 3 (`feat/quiet-signin-card`) were b
   (0.6.0) waits and shows the one-line card.
 
 Tests: `packages/web/test/vault/approval-wait.test.ts` "with the quiet card" (three cases).
+
+## Where there is no follow-up channel (fixed after the merge's security review, 2026-12-10)
+
+On an env with no email issuer the vault never writes `leave`: the sign-in window closes itself after it relayed
+the token, and the card stayed waiting for a window that was gone. A nudge was answered `loading: true` but drew
+nothing, the slow threshold never started, a waiting approval window never heard "slow", and a failure drew no
+card (silent, not stuck). Fixed on `feat/quiet-signin-flag` (`Vault.cardWindowGone`): once something waits on such
+a sign-in, a nudge or a waiting approval window, the card is told its window left.
+
+- A nudge: "Almost ready…" in one drawing (never the loading line first), for a quiet SDK and an older one.
+- A waiting approval window with no nudge: the card is as in the usual case (nothing for a quiet SDK, the one
+  line for an older one).
+- The slow threshold counts from that moment, and reaches the card and the waiting window together.
+- A failure after it draws "Sign-in didn’t finish." with "Try again".
+- With no nudge and no waiting window nothing changes: nothing is drawn, and a failure draws no card. The SDK's
+  status then says "Sign-in didn’t finish." (piece 4), which it never does while a card is on show.
+- The `hana-card:window-left` timing mark is written at that moment there, not when the window really closed.
+
+Tests: `packages/web/test/vault/window-leaves.test.ts`, "an env without an email issuer".
 
 ## Piece 4 as built: `walletLoading`, `walletReady()` and the spoken status
 

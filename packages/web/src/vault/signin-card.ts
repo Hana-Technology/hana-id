@@ -148,11 +148,15 @@ export class SigninCard {
     if (this.phase === 'waiting') this.windowReleased = true;
   }
 
-  /** The window left (after the vault's `leave` notice) while the sign-in goes on. */
-  left(): void {
+  /**
+   * The window left (after the vault's `leave` notice) while the sign-in goes on. `nudged`: the vault learned it from
+   * a nudge (a window that closed itself where there is no `leave`): the first words are "Almost ready…", in one drawing.
+   */
+  left(nudged = false): void {
     if (this.phase !== 'waiting') return;
     this.phase = 'loading';
     this.windowReleased = true;
+    if (nudged) this.nudged = true;
     this.mark(CARD_MARKS.windowLeft);
     this.slowTimer = this.timers.setTimeout(() => {
       this.slowTimer = null;

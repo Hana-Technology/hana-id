@@ -2457,6 +2457,7 @@ export class Vault {
     // do that; the SDK's login() resolves at once when signed in) changes nothing for approval windows: that session
     // still signs, its requests are drawn with its own account as before, and no window waits for the newer sign-in.
     if (this.live()) return null;
+    this.cardWindowGone(pending);
     this.windowWaitsFor = pending;
     return this.signinCards.get(pending)?.isSlow ? 'slow' : 'loading';
   }
@@ -2493,8 +2494,20 @@ export class Vault {
     // Past the window: the vault let it go (`leave`) or it has left; or, where there is no follow-up channel and so
     // never a `leave`, the window closed itself after it relayed the token (the card draws nothing for that one).
     if (!card.pastWindow && !pending.windowClosedItselfAfterToken) return { loading: false };
+    this.cardWindowGone(pending, true);
     card.nudge();
     return { loading: true };
+  }
+
+  /**
+   * Where there is no follow-up channel the vault never writes `leave` and the window never says it left: it closes
+   * itself after it relayed the token, and the card would stay waiting for a window that is gone (a nudge would draw
+   * nothing, the slow threshold would never start, a failure would draw no card). Once something waits on this
+   * sign-in (a nudge, an approval window) the card is told the window left, as `left` tells it elsewhere.
+   */
+  private cardWindowGone(pending: PendingLogin, nudged = false): void {
+    const card = this.signinCards.get(pending);
+    if (card && !card.pastWindow && pending.windowClosedItselfAfterToken) card.left(nudged);
   }
 
   /** Opens `/login?from=vault` inside a launcher click and hands the window to the pending login. */

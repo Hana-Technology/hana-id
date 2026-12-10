@@ -1,0 +1,7 @@
+### D540. Identities with no directory row share 20% of the daily ceiling
+- Date 2026-11-09 · Status: **decided by the user 2026-11-09** · Built on `feat/hana-home-h3` (`home_usage.unrecorded`, `countHomeDerive`, `homeUnrecordedCeiling`) · From H3's security review (M2)
+- Decision: a derive by an identity with no `active` directory row and no confirmed link counts in a separate counter, in the same atomic statement as the day's total, and stops at 20% of the ceiling (rounded down, at least 1, always leaving one for people with records; a ceiling of 1 gives them none). A ceiling of 0 stops everything.
+- Why: about 25 accounts could otherwise burn the whole day's ceiling and lock out the rescue route; now throwaway accounts only spend their own share.
+- Trade-off (accepted): a real owner with no row, which includes the purged-scope shutdown case Home exists for, falls in the smaller share and can be crowded out there until the next UTC day.
+- Amended 2026-11-10 (D544): the chain's `opened` also counts as known, which is safe only because D544 refuses an unopened identity (otherwise one derive would promote a stranger), so a purged-scope owner gets the larger share. What's left in the 20%: with links open, every derive that reaches the count is a member, has a row or is `opened`, so the share is empty. It applies only where links aren't open (a contract before v3, or before `accept_unrecorded_wallets`), where `opened` isn't read.
+

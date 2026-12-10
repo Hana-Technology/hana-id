@@ -96,8 +96,12 @@ export const PLAYWRIGHT_REPORTERS = 'list,json,../../scripts/playwright-tests.mj
 /** Packages whose whole suites are docs checks (docs/playbooks.md generated from the package, and the commands and
  * decisions the playbooks cite; docs/integration.md's quoted example): they run in every tier, in the docs step. */
 export const DOCS_PACKAGES = ['@hana-id/playbooks', '@hana-id/example-identity-verify'];
-/** Docs-check files inside larger suites, also run in the docs step. */
-export const DOCS_FILES = [{ pkg: '@hana-id/core', file: 'test/integration-doc.test.ts' }];
+/** Docs-check files inside larger suites, also run in the docs step (D1015: the docs' records, the notes in
+ * docs/verified/, the fixed "Last verified" lines and the decision files). */
+export const DOCS_FILES = [
+  { pkg: '@hana-id/core', file: 'test/integration-doc.test.ts' },
+  { pkg: '@hana-id/scripts', file: 'test/docs-records.test.ts' },
+];
 
 // ---------------------------------------------------------------------------------------------------------------
 // The workspace: its packages, their declared workspace dependencies and the paths their files name.
@@ -760,7 +764,7 @@ export function plan({
     step('unit', `unit tests (${unitLead ? `${unitRest.all ? 'all packages' : `${unitRest.names.length} package${unitRest.names.length === 1 ? '' : 's'}`} but ${UNIT_LEAD}` : count(unit)})`, 2,
       [vitest(unitLead && unitRest.all ? cmd('pnpm', ['-r', '--filter', `!${UNIT_LEAD}`, `--workspace-concurrency=${UNIT_CONCURRENCY - 1}`, '--reporter=append-only', 'test'], '.', unitEnv) : recursive('test', unitRest, UNIT_CONCURRENCY - (unitLead ? 1 : 0), unitEnv))],
       empty(unitRest)),
-    step('docs', 'docs checks (playbooks, integration guide)', 2, [
+    step('docs', 'docs checks (playbooks, integration guide, docs records)', 2, [
       cmd('pnpm', [...DOCS_PACKAGES.flatMap((n) => ['--filter', n]), '--reporter=append-only', 'test'], '.', { CI: 'true' }),
       ...DOCS_FILES.map((d) => cmd('pnpm', ['--filter', d.pkg, 'exec', 'vitest', 'run', d.file], '.', { CI: 'true' })),
     ]),

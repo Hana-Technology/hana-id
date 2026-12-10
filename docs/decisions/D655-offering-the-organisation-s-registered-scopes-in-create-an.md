@@ -1,0 +1,6 @@
+### D655. Offering the organisation's registered scopes in "Create an app" waits for an index of scopes
+- Date 2026-11-10 · Status: **declined for now, confirmed by the user 2026-11-10** · Not built
+- The security review's condition, if it is ever built: offer only a scope with at least one Google owner (and every Google owner an owner of the organisation), never a NEAR-only scope, which would otherwise move into any organisation that asks.
+- The contract has no view listing scopes or their owners (`get_scope` by id only; ids are a counter), and the API's `scopes` table holds a scope only once it has an app. So "scopes of this organisation on chain without an app" is not one cached view call. Options: (a) probe `get_scope` upward from the highest id the API knows until `null` and keep those whose Google owners are all organisation owners (a few uncached views per open; a scope registered for another organisation in between is skipped); (b) record `scope_registered` events (the watchdog already reads the chain) into a table the admin reads; (c) a contract view (excluded: no contract change).
+- Recommendation: none for now. Staff copy the id the command prints (D651); revisit (a) if typing it causes mistakes.
+

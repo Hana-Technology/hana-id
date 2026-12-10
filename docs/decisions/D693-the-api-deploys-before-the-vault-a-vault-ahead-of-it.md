@@ -1,0 +1,5 @@
+### D693. The API deploys before the vault; a vault ahead of it degrades to the old read
+- Date 2026-11-10 · Status: built from the review's Low 4 (asked for by the user 2026-11-10) · Built: `checkShare` (`shareStatusMissing`), `docs/operations.md`
+- Decision: deploy the API (the endpoint and its bindings) before the vault. A vault ahead of it gets a 404 `not_found` (or, in a browser, a failed preflight): never `revoked`; it falls back to `GET /v1/app` for the share, which every deployed API answers since H9, and after a readable 404 uses only that.
+- Amended 2026-11-10 after the re-review (Low 5): a real older API answers the unknown route without CORS headers, so a browser sees a failed preflight, not the 404. When the light read fails as a network error and `GET /v1/app` then answers, or the 404 is readable, the vault uses `GET /v1/app` alone for 30 minutes (`SHARE_STATUS_REPROBE_MS`), then tries the light read again; a network error with `GET /v1/app` failing too (offline) isn't remembered. The fake API in the vault tests fails the preflight the same way.
+

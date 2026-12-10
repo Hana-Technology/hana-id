@@ -1,0 +1,5 @@
+### D604. The per-app step is described as choosing the Google account again, not as proof that it's you
+- Date 2026-11-10 · Status: built on `feat/hana-home-h8`; **confirmed by the user 2026-11-10** · Built: `home-export.ts`, `login-page.ts` (`checkHomeDerive`) · From H8's review (L4) · Amends D584; the mechanism is unchanged
+- Decision: the page no longer says "To be sure it's you" or "Confirm it's you". It says "First you choose your Google account again; it must be the account you used for Hana Home. Google may not ask for your password again.", and the step's heading is "Choose your Google account again".
+- Why: Google sends no `auth_time` even with `max_age=0`, and with `prompt=select_account` the step can be one click. Whoever can use the user's Google session on the device can open every app's wallet from Home, where the export window reached one app's. `docs/security.md` states it. A real re-authentication is not available from Google's implicit flow today; whether Home needs another factor before mainnet is for the production-readiness check.
+

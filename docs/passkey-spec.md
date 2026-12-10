@@ -17,40 +17,13 @@ in the same upgrade (D999).)*
 the contract accepts a passkey proof where a session is opened, records the passkey, holds the address list, and
 moves to layout v6 with the 7-day cap. **Not built, and waiting for the Tech Lead:** links with a passkey party, the
 sign-up backup and removing a passkey ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)).)*
-Last verified against code:
-2026-12-10 (branch `feat/session-7d-api`, not merged, not deployed: the longer session's follow-ups in the API are built behind a switch, D1008; one row of the pieces table);
-2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the shorter "move your money" line S2 chosen, it replaces wording A, D1005);
-2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: shorter options for every user-visible line of the removal design, none chosen, D1005);
-2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the last four points decided, nothing in the removal design left open, D1005);
-2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the revised design's review: "in force" is final only once recorded, the issuer sends the notices for a `retire-root` token, D1005);
-2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the removal design after its security review: six changes to the text, three more decisions, D1005);
-2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: the removal design's ten questions decided, all as recommended, D1005);
-2026-12-10 (branch `feat/passkey-removal-design`, docs only, not merged: D1005: the removal's state stays out of v6; the design of the removal piece added, with its bytes and worked vectors, under "Removing a lost or copied passkey"; the auto-approve consent cap and the staff stop's reason decided);
-2026-12-09 (branch `feat/passkey-contract-p3`, after the re-check of PR 292, not merged, not deployed: an address refusal is settled by a second look at the contract's list; `set_passkey_origins` takes `expected`);
-2026-12-09 (branch `feat/passkey-contract-p3`, after the security review of PR 292, not merged, not deployed: the six questions with the builder's and the reviewer's view; a direct caller pays for the session's bytes; the stop list is 33 texts; the staff command for the address list; "Removing a lost or copied passkey" notes that open sessions of a removed passkey can last up to 7 days for a direct caller);
-2026-12-09 (branch `feat/passkey-contract-p3`, merged with `next` @ `188bd677`, not merged, not deployed: "Notes
-from the build of piece 3" with the checklist's thirteen points answered and what is left; the measured gas, storage
-and size of whole calls; "To confirm" 3, 26 and 29 answered, 22 still open; the automatic stop is on in the API's
-code, D1003);
-2026-12-09 (branch `feat/passkey-p5-next`, from `feat/passkey-contract-p2` @ `d1959b00`, not merged, not deployed:
-the second part of piece 5, the two things left of it that need nothing from piece 3. "To confirm" 27 is done: the
-TypeScript verifier counts the text limit in UTF-8 bytes, so the third difference under "Notes from the build of piece
-2" is gone. The staff commands that see, write and clear a stop are built ("Before the switch goes on" line 4, with
-one open question). "Piece 5 is built in parts" says what is left and what each item waits for);
-2026-12-09 (the same branch after the security review of PR 287: a fourth difference between the two verifiers in
-"Notes from the build of piece 2", "What piece 3 must do that the module cannot", "To confirm" 27 to 30 recorded as
-recommended by both, the longer differential run in `pnpm verify --full`);
-2026-12-09 (branch `feat/passkey-contract-p2`, from `next` @ `e8e075f7`, not merged, not deployed: piece 2; "To
-confirm" 1 and 2 answered from the sandbox, 3 and 26 in part, 27 to 30 opened; the measured gas of a verification);
-2026-12-08 (branch `docs/instant-signin-b-design`, from `next` @ `bd5c7796`, docs only, not merged: a dated note under
-"One thing may join state v5": instant sign-in's direction B is chosen (D982), and whether the fingerprint joins this
-change's v5 or goes in an upgrade of its own first is that spec's decision 10; checked that no passkey contract code
-exists yet); 2026-12-07 (branch `fix/session-expiry-margins`, merged with `next` @ `08b211ac`, not merged, not deployed: "Before the switch goes on", the relay deadline against a proof's time, and line 7, late relay outcomes recorded before mainnet (D972 T8); piece 5's first part is merged, PR 213). The corrections from that
-review are marked "(review of piece 4)" where they stand: the proof's byte form, the grammar of the browser's
-statement, the RSA rules, and what is still to be defined before piece 3. Designs `docs/decisions.md` D964 (passkey
-sign-in, shown to users as part of "Journear Passport"). The code was read on `origin/next` @ `437a6ecf`; the branch
-is merged with `next` @ `28c47789`, which changed no contract, API or page source. An earlier feasibility study
-(2026-12-03, kept outside the repository) compared the options; this spec designs the one D964 chose.
+
+Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
+
+Designs `docs/decisions.md` D964 (passkey sign-in, shown to users as part of "Journear Passport"). The code was read on
+`origin/next` @ `437a6ecf`; the branch is merged with `next` @ `28c47789`, which changed no contract, API or page
+source. An earlier feasibility study (2026-12-03, kept outside the repository) compared the options; this spec designs
+the one D964 chose.
 
 **Its 14 decisions are answered.** On 2026-12-04 the Tech Lead accepted the recommendation on every one ("agree to
 all", D966). The spec as a whole is still a draft: it is not approved, and its "To confirm" items are still open.

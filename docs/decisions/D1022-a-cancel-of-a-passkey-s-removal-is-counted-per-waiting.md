@@ -1,10 +1,11 @@
-### D1022. A cancel of a passkey's removal is counted per waiting removal and epoch, not per wallet
+### D1022. A cancel of a passkey's removal is counted per waiting removal, epoch and sign-in, not per wallet
 - Date 2026-12-10 · Status: **built, not merged, not deployed, unreachable in every env** (a follow-up of the
   re-review of PR 332; changes D1021's point 7) · Branch: `fix/passkey-cancel-window` (stacked on
   `feat/passkey-removal-api`, PR 332)
 - **Decision.** A cancel of a removal (`POST /v1/link/retire/cancel`, `POST /v1/home/link/retire/cancel`) is counted
-  5 a day per waiting removal and epoch (the limiter subject names the wallet, the removal's `requested_at_ms` on
-  chain and the account's epoch). D1021's per-wallet window (20 a minute, 200 a day) is gone. A cancel whose relay
+  5 a day per waiting removal, epoch and sign-in that cancels (the limiter subject names the wallet, the removal's
+  `requested_at_ms` on chain, the account's epoch and the actor's identity key). Past 20 cancels an hour for one
+  wallet a log line (`passkey_removal_cancels_high`) says so and refuses nothing. D1021's per-wallet window (20 a minute, 200 a day) is gone. A cancel whose relay
   certainly did not execute is taken back from the count.
 - **Why.** The re-review's low finding: whoever holds a backup can send removals straight to the contract, where no
   API limit applies, and burst 20 good cancels through the API each time. Ten rounds used the wallet's 200 a day up;
@@ -14,6 +15,16 @@
   epoch moved, starts at zero. So nobody can use the count up while there is still something to cancel. The relayer
   stays bounded: at most 5 relayed cancels for each removal and epoch, and each new removal or epoch costs whoever
   causes it a transaction of their own.
+- **Per sign-in (security review of PR 334, medium, fixed here).** With one count for the removal, whoever holds one
+  sign-in could send five cancels that the API accepts and the contract refuses, the removal still waiting and the
+  epoch unmoved, and every other sign-in's cancel was then refused for a day, again and again for the whole wait.
+  That is easy, not a race: `verifyLoginToken` accepts a token up to 60 s past its `exp` (`TOKEN_EXP_SKEW_MS`, for
+  clock skew), and the contract checks `exp` against the block's time with no margin, so a token in its last minute
+  is accepted here and refused there; any other difference between the two checks does the same. With the actor's
+  identity key in the subject they use up only their own five. The relayer's bound is 5 relays per sign-in, removal
+  and epoch. `NOT_EXECUTED` (`method_not_allowed`, `relayer_unconfigured`, `near_unavailable`, `near_rejected`,
+  `relayer_busy`) holds only failures where no transaction executed; those are taken back. A relay that executed
+  and was refused by the contract is not in it and stays counted, for that sign-in only.
 - **Checked, as the re-review asked: a refused hit is not counted.** `rate-limiter.ts` `hit` counts only when every
   window has room, and `hitAll` takes back the windows that did accept when a later one refuses. So neither the old
   window nor the new count can be held shut by requests that are being refused; the finding stays low. A test holds

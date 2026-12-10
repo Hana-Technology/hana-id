@@ -453,9 +453,9 @@ describe('POST /v1/link/retire', () => {
   it('a cancel is counted per waiting removal and epoch, and counts nowhere a request counts', async () => {
     retirement = waiting();
     fresh();
-    for (let i = 0; i < CANCELS_PER_REMOVAL; i++) expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, i % 2 ? 'email' : 'google')).status).toBe(200);
+    for (let i = 0; i < CANCELS_PER_REMOVAL; i++) expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(200);
     const over = await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google');
-    expect([over.status, (await json(over)).error]).toEqual([429, 'Rate limit exceeded (cancels of this removal per day)']);
+    expect([over.status, (await json(over)).error]).toEqual([429, 'Rate limit exceeded (cancels of this removal by this sign-in per day)']);
     expect(over.headers.get('retry-after')).toMatch(/^\d+$/u);
     expect(sentOf('cancel_retire_root')).toHaveLength(CANCELS_PER_REMOVAL);
     // The same removal after the account's epoch moved: counted from zero (a cancel made for the old epoch can only
@@ -489,6 +489,30 @@ describe('POST /v1/link/retire', () => {
     expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'email')).status).toBe(200);
   });
 
+  // Security review of PR 334: a cancel the API accepts can be refused by the contract with the removal left waiting
+  // (a token just past its `exp`, inside the API's tolerated clock skew; any difference between the two checks). With
+  // one count for the removal, five of those by whoever holds one sign-in left every other sign-in's cancel refused.
+  it('five cancels by one sign-in that the contract refuses leave the other sign-ins’ cancels free', async () => {
+    retirement = waiting();
+    fresh();
+    near.contract.cancel_retire_root = () => {
+      throw new Error('Token expired');
+    };
+    for (let i = 0; i < CANCELS_PER_REMOVAL; i++) {
+      const r = await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google');
+      expect(r.status, `refused on chain ${i}`).toBeGreaterThanOrEqual(400);
+      expect(r.status).not.toBe(429);
+    }
+    expect(sentOf('cancel_retire_root')).toHaveLength(CANCELS_PER_REMOVAL);
+    // Executed and refused: counted, for that sign-in only.
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(429);
+    near.contract.cancel_retire_root = () => null;
+    // The removal still waits at the same epoch: the passkey's cancel, and the other backup's, are relayed.
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey')).status).toBe(200);
+    expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'email')).status).toBe(200);
+    expect(sentOf('cancel_retire_root')).toHaveLength(CANCELS_PER_REMOVAL + 2);
+  });
+
   it('a cancel that was certainly not executed is not counted; a refused one is not counted either', async () => {
     retirement = waiting();
     fresh();
@@ -501,7 +525,7 @@ describe('POST /v1/link/retire', () => {
     for (let i = 0; i < CANCELS_PER_REMOVAL; i++) expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(200);
     // Refused hits count nothing: after many of them the count is still exactly the limit.
     for (let i = 0; i < 3; i++) expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(429);
-    const subject = `retire-cancel:${scope}:${rootIk()}:${retirement.requested_at_ms}:${epoch}`;
+    const subject = `retire-cancel:${scope}:${rootIk()}:${retirement.requested_at_ms}:${epoch}:${ikOf('google')}`;
     const limits = [{ name: 'day', windowMs: 86_400_000, max: CANCELS_PER_REMOVAL }];
     await limiter(env, subject).unhit(limits, Date.now());
     expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(200);

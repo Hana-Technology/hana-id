@@ -2176,8 +2176,11 @@ do not:
   at most one mail per email sign-in (two when an email sign-in asked: one when its code is issued, one when the
   request is on chain), from the mailbox owners' own budget pool.
 - **A cancel can't be held shut by someone else** (review of PR 332, finding 6). A cancel counts in no window that
-  requests, unlinks or other wallets fill: it is counted per waiting removal and epoch (5 a day, D1022), which only good
-  cancels of that very removal reach, and the first of those executed ends the removal. It is not counted per
+  requests, unlinks or other wallets fill: it is counted per waiting removal, epoch and sign-in that cancels (5 a day,
+  D1022), which only that sign-in's own good cancels of that very removal reach. Per sign-in, because a cancel the
+  API accepts can still be refused by the contract with the removal left waiting (the API tolerates 60 s of clock
+  skew past a token's `exp`, the contract none): whoever holds one sign-in uses up only their own five, never the
+  passkey's or another backup's. It is not counted per
   wallet: a wallet-wide number could be used up by whoever sends removals straight to the contract and bursts good
   cancels through the API each time, leaving the owner's next cancel refused. A refused hit is never counted. The app's
   staff stop of passkey relays does not apply to it, and its open-relay slot comes from the wallet's own pool, not

@@ -80,8 +80,14 @@ export type RemovalAction = typeof RETIRE_ROOT_ACTION | typeof CANCEL_RETIRE_ROO
  *
  * A CANCEL must not be something the one who keeps asking can hold shut (security review of PR 332, finding 6, and
  * its re-review), so it shares nothing with what they can fill:
- * - it is counted per waiting removal and epoch, 5 a day (`retire-cancel:<scope>:<root ik>:<requested_at_ms>:<epoch>`),
- *   not per wallet and not in the shared link-change window. A wallet-wide window could be used up by whoever sends
+ * - it is counted per waiting removal, epoch and sign-in that cancels, 5 a day
+ *   (`retire-cancel:<scope>:<root ik>:<requested_at_ms>:<epoch>:<actor ik>`), not per wallet and not in the shared
+ *   link-change window. Per sign-in, because a cancel the API accepts can still be refused by the contract with the
+ *   removal left waiting (a token within the API's 60 s of tolerated clock skew past its `exp`, TOKEN_EXP_SKEW_MS, is
+ *   expired at the block's time; any other difference between this API's checks and the contract's does the same):
+ *   whoever holds one sign-in could send five of those and, with one count for the removal, leave every other
+ *   sign-in's cancel refused (security review of PR 334). Now they use up only their own five. Past 20 an hour for one
+ *   wallet a log line says so (`passkey_removal_cancels_high`); it refuses nothing. A wallet-wide window could be used up by whoever sends
  *   removals straight to the contract (no API limit) and bursts good cancels through here each time; then one more
  *   removal would leave the owner's cancel refused. Per removal that can't happen: the count is reached only by good
  *   cancels of that very removal at that very epoch, the first of which, executed, ends it; a new removal, or the same
@@ -100,6 +106,8 @@ export const REMOVALS_PER_ROOT_DAY = 6;
 export const REMOVALS_PER_APP_HOUR = 20;
 export const REMOVALS_PER_APP_DAY = 100;
 export const CANCELS_PER_REMOVAL = 5;
+/** Counting only (an alarm line, never a refusal): cancels relayed for one wallet in an hour. */
+export const CANCELS_PER_ROOT_HOUR_ALARM = 20;
 export const HOME_RETIRE_CANCEL_PER_IP_MINUTE = 10;
 export const HOME_RETIRE_CANCEL_PER_KEY_MINUTE = 5;
 const HOUR = 3_600_000;
@@ -123,6 +131,8 @@ export interface RemovalChecked {
   root: { provider: string; sub: string };
   /** The root's identity key, hex. */
   rootIk: string;
+  /** The actor's own identity key, hex. */
+  actorIk: string;
   account: AccountView;
 }
 
@@ -158,7 +168,7 @@ export async function precheckRemoval(env: Env, scopeId: string, action: Removal
   }
   // `account` is non-null on both paths above (a removal needs one; so does an active backup).
   if (!account) return refused('no_removal', 'No removal is waiting');
-  return { root: account.root, rootIk, account };
+  return { root: account.root, rootIk, actorIk: self, account };
 }
 
 export type RemovalBody = { jwt: string; epoch: number; salt: number[] };
@@ -186,7 +196,7 @@ export function toRemovalBody(body: unknown, home: boolean): (RemovalBody & { sc
  * the answer; else `undo` takes the cancel's count back (for a relay that certainly did not execute; nothing for a
  * request, as for every link change).
  */
-async function removalLimits(env: Env, ctx: Ctx, scopeId: string, rootIk: string, action: RemovalAction, waiting: { requestedAtMs: number; epoch: number } | null, appId: string | null, now: number): Promise<Response | { undo: () => Promise<void> }> {
+async function removalLimits(env: Env, ctx: Ctx, scopeId: string, rootIk: string, action: RemovalAction, waiting: { requestedAtMs: number; epoch: number; actorIk: string } | null, appId: string | null, now: number): Promise<Response | { undo: () => Promise<void> }> {
   const windows: OwnerActionWindow[] =
     action === RETIRE_ROOT_ACTION || !waiting
       ? [
@@ -204,8 +214,8 @@ async function removalLimits(env: Env, ctx: Ctx, scopeId: string, rootIk: string
           // A cancel's own count, per waiting removal and epoch: nothing anyone can use up while there is still
           // something to cancel (see the limits above).
           {
-            subject: `retire-cancel:${scopeId}:${rootIk}:${waiting.requestedAtMs}:${waiting.epoch}`,
-            label: 'cancels of this removal',
+            subject: `retire-cancel:${scopeId}:${rootIk}:${waiting.requestedAtMs}:${waiting.epoch}:${waiting.actorIk}`,
+            label: 'cancels of this removal by this sign-in',
             limits: [{ name: 'day', windowMs: DAY, max: CANCELS_PER_REMOVAL }],
           },
         ];
@@ -227,6 +237,16 @@ async function removalLimits(env: Env, ctx: Ctx, scopeId: string, rootIk: string
         now,
       );
       if (!hit.ok) log({ event: 'passkey_removals_high', requestId: ctx.requestId, appId, endpoint: ctx.endpoint, code: hit.limit }, 'error');
+    } catch {
+      // A limiter failure never refuses here.
+    }
+  }
+  if (cancel) {
+    // Counting only: many cancels for one wallet is someone fighting over it, or a difference between this API and the
+    // contract. Never a refusal: a wallet-wide number must not be something anyone can use up.
+    try {
+      const hit = await limiter(env, `retire-cancel-alarm:${scopeId}:${rootIk}`).hit([{ name: 'hour', windowMs: HOUR, max: CANCELS_PER_ROOT_HOUR_ALARM }], now);
+      if (!hit.ok) log({ event: 'passkey_removal_cancels_high', requestId: ctx.requestId, endpoint: ctx.endpoint, ...(appId ? { appId } : {}), code: hit.limit }, 'error');
     } catch {
       // A limiter failure never refuses here.
     }
@@ -333,7 +353,7 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
     checked = unavailable;
   }
   if ('status' in checked) return done(ctx, checked.status, { error: checked.error, code: checked.code, ...(checked.reason ? { reason: checked.reason } : {}) });
-  const { root, rootIk, account } = checked;
+  const { root, rootIk, actorIk, account } = checked;
   lap(ctx, 'checks');
 
   const call = { method: action === RETIRE_ROOT_ACTION ? 'retire_root' : 'cancel_retire_root', args: { scope_id: scopeId, jwt: body.jwt, epoch: body.epoch, salt: body.salt } };
@@ -357,7 +377,7 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
       log({ event: 'link_claim_release_failed', requestId, endpoint: ctx.endpoint }, 'warn');
     }
   };
-  const waiting = action === CANCEL_RETIRE_ROOT_ACTION && account.retirement ? { requestedAtMs: account.retirement.requestedAtMs, epoch: account.epoch } : null;
+  const waiting = action === CANCEL_RETIRE_ROOT_ACTION && account.retirement ? { requestedAtMs: account.retirement.requestedAtMs, epoch: account.epoch, actorIk } : null;
   const limited = await removalLimits(env, ctx, scopeId, rootIk, action, waiting, app?.id ?? null, now);
   if (limited instanceof Response) {
     await unclaim();

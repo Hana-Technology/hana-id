@@ -33,7 +33,7 @@ import { deriveWalletAddresses, extractPrk } from '@hana-id/core/derivation';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { lateMatchOn } from '../../src/vault/early-wire.ts';
-import { ADDRESS_HOLD_MS, LATE_MATCH_MARKS, LOGIN_PENDING_MS, POPUP_WATCH, type PopupWatch, RECORD_TIMEOUT_MS, STANDING_GRACE_MS } from '../../src/vault/login.ts';
+import { ADDRESS_HOLD_MS, LATE_MATCH_MARKS, LATE_MATCH_WHY_MARKS, LOGIN_PENDING_MS, POPUP_WATCH, type PopupWatch, RECORD_TIMEOUT_MS, STANDING_GRACE_MS } from '../../src/vault/login.ts';
 import { openRecordStore } from '../../src/vault/record.ts';
 import { POLICY_FRESH_MS } from '../../src/vault/vault.ts';
 import {
@@ -260,6 +260,8 @@ describe('who goes ahead', () => {
     expect(marks).toEqual(expect.arrayContaining([LATE_MATCH_MARKS.asked, LATE_MATCH_MARKS.ahead]));
     expect(marks).not.toContain(LATE_MATCH_MARKS.waited);
     expect(marks).not.toContain(LATE_MATCH_MARKS.late);
+    // D1010: a sign-in that goes ahead has no reason to mark.
+    expect(marks.filter((m) => m.startsWith('hana-match:why-'))).toEqual([]);
     // Still unanswered: the session has no address yet, and its readers know one is on its way.
     expect(session(t)?.sealedEmail).toBeNull();
     expect(session(t)?.emailArriving).toBeInstanceOf(Promise);
@@ -337,6 +339,22 @@ describe('who goes ahead', () => {
   });
 });
 
+/** D1010: the reasons marked for a wait, in order (each sign-in that waits has exactly one; one that goes ahead none). */
+const whyOf = (marks: string[]): string[] => marks.filter((m) => m.startsWith('hana-match:why-'));
+const WHY = LATE_MATCH_WHY_MARKS;
+
+describe('the reasons a wait is marked with (D1010)', () => {
+  it('are fixed names beside hana-match:*, one per reason, and say nothing else', () => {
+    expect(Object.isFrozen(LATE_MATCH_WHY_MARKS)).toBe(true);
+    const names = Object.values(LATE_MATCH_WHY_MARKS);
+    expect(new Set(names).size).toBe(names.length);
+    for (const name of names) expect(name).toMatch(/^hana-match:why-[a-z]+(-[a-z]+)*$/u);
+    expect(Object.keys(LATE_MATCH_WHY_MARKS).sort()).toEqual(
+      ['aborted', 'disagree', 'malformed', 'notOpened', 'notOwn', 'notPlain', 'oneProvider', 'otherIdentity', 'pinOtherRoot', 'pinUnknown', 'slow', 'switchedOff', 'unreadPrimary', 'unreadSecond'].sort(),
+    );
+  });
+});
+
 describe('everyone else waits for google-match exactly as before', () => {
   /** The sign-in up to its awaited match (held): nothing was sent to the API, and the request says `link: true`. */
   async function waits(b: Browser, o: { payload?: Record<string, unknown>; env?: HanaEnv; marks?: string[]; watch?: Partial<PopupWatch> } = {}) {
@@ -374,6 +392,7 @@ describe('everyone else waits for google-match exactly as before', () => {
     const b = browser({ fresh: true });
     const w = await waits(b);
     expect(w.marks).toEqual(expect.arrayContaining([LATE_MATCH_MARKS.asked, LATE_MATCH_MARKS.waited]));
+    expect(whyOf(w.marks)).toEqual([WHY.notOpened]);
     await finishes(b, w, pathOf(G));
   });
 
@@ -381,19 +400,25 @@ describe('everyone else waits for google-match exactly as before', () => {
     it(`an opened wallet that ${name} provider says is not opened`, { retry: 0 }, async () => {
       const b = browser();
       liar(b, endpoint, { opened: false });
-      await finishes(b, await waits(b), pathOf(G));
+      const w = await waits(b);
+      expect(whyOf(w.marks)).toEqual([WHY.notOpened]);
+      await finishes(b, w, pathOf(G));
     });
 
     it(`a wallet that only ${name} provider says is opened (one lying or stale provider is never enough)`, { retry: 0 }, async () => {
       const b = browser({ fresh: true });
       liar(b, endpoint, { opened: true });
-      await finishes(b, await waits(b), pathOf(G));
+      const w = await waits(b);
+      expect(whyOf(w.marks)).toEqual([WHY.notOpened]);
+      await finishes(b, w, pathOf(G));
     });
 
     it(`${name} provider answering with another account epoch (the two disagree)`, { retry: 0 }, async () => {
       const b = browser();
       liar(b, endpoint, { account_epoch: 7 });
-      await finishes(b, await waits(b), pathOf(G));
+      const w = await waits(b);
+      expect(whyOf(w.marks)).toEqual([WHY.disagree]);
+      await finishes(b, w, pathOf(G));
     });
   }
 
@@ -401,20 +426,57 @@ describe('everyone else waits for google-match exactly as before', () => {
     for (const malformed of [{ opened: true }, null, { key: hex(G), status: 'own', opened: 'yes', account_epoch: 0 }, { key: hex(G), status: 'own', opened: true, account_epoch: 0, root: E }]) {
       const b = browser();
       liar(b, RPC_FALLBACK, () => malformed);
-      await finishes(b, await waits(b), pathOf(G));
+      const w = await waits(b);
+      expect(whyOf(w.marks)).toEqual([WHY.malformed]);
+      await finishes(b, w, pathOf(G));
     }
   });
 
   it('the second provider answering for another identity', { retry: 0 }, async () => {
     const b = browser();
     liar(b, RPC_FALLBACK, { key: hex(E) });
-    await finishes(b, await waits(b), pathOf(G));
+    const w = await waits(b);
+      expect(whyOf(w.marks)).toEqual([WHY.otherIdentity]);
+      await finishes(b, w, pathOf(G));
   });
 
   it('the second provider down', { retry: 0 }, async () => {
     const b = browser();
     b.backend.rpcDown.add(RPC_FALLBACK);
-    await finishes(b, await waits(b), pathOf(G));
+    const w = await waits(b);
+      expect(whyOf(w.marks)).toEqual([WHY.unreadSecond]);
+      await finishes(b, w, pathOf(G));
+  });
+
+  it('the first provider failing the standing read (D1010 names the provider that could not be read)', { retry: 0 }, async () => {
+    const b = browser();
+    // Down for this identity's read until the match is asked (a retry of the read fails too); up again for the path's own read.
+    let down = true;
+    let failed = 0;
+    b.backend.rpcGate = (body, endpoint) => (down && endpoint !== RPC_FALLBACK && isIdentityRead(body, G) ? (failed++, Promise.reject(new TypeError('Failed to fetch'))) : undefined);
+    const w = await waits(b);
+    down = false;
+    expect(failed).toBeGreaterThan(0);
+    expect(whyOf(w.marks)).toEqual([WHY.unreadPrimary]);
+    await finishes(b, w, pathOf(G));
+  });
+
+  it('a sign-in cancelled while the providers are asked: marked `aborted`, it ends cancelled as before, and google-match is never reached (the fake issuer ignores the abort signal, so a request would be seen)', { retry: 0 }, async () => {
+    const b = browser();
+    const gate = new Promise<void>(() => undefined);
+    b.backend.rpcGate = (body) => (isIdentityRead(body, G) ? gate : undefined);
+    const marks: string[] = [];
+    const t = await tab(b, { marks, watch: { standingGraceMs: 60_000 } });
+    const { pending } = await start(t);
+    await until(() => marks.includes(LATE_MATCH_MARKS.asked), 'the standing read');
+    expect((await t.request('hana_cancelLogin')).error).toBeUndefined();
+    expect((await pending).error).toMatchObject({ code: 'login_cancelled' });
+    expect(whyOf(marks)).toEqual([WHY.aborted]);
+    await sleepReal(30);
+    // Not left to `fetch` honouring an aborted signal: the request is not made at all.
+    expect(b.backend.matchCalls).toEqual([]);
+    expect(marks).not.toContain(LATE_MATCH_MARKS.waited);
+    expect(b.backend.count('/v1/login')).toBe(0);
   });
 
   it('the second provider not answering: the wait ends 300 ms past slot 1’s read, never later', { retry: 0 }, async () => {
@@ -435,6 +497,7 @@ describe('everyone else waits for google-match exactly as before', () => {
     expect(b.backend.matchCalls.map((c) => c.link)).toEqual([true]);
     expect(b.backend.count('/v1/login')).toBe(0);
     expect(marks).toContain(LATE_MATCH_MARKS.waited);
+    expect(whyOf(marks)).toEqual([WHY.slow]);
     match.release();
     expect((await pending).error).toBeUndefined();
     expect(session(t)?.sealedEmail).toBe(SEALED);
@@ -446,7 +509,9 @@ describe('everyone else waits for google-match exactly as before', () => {
     b.backend.opened.add(hex(E));
     b.backend.link(E, G, { auto: true });
     b.backend.googleMatch = () => ({ decision: 'linked', googleHosted: true, linkable: false, sealedEmail: SEALED });
-    await finishes(b, await waits(b), pathOf(E));
+    const w = await waits(b);
+    expect(whyOf(w.marks)).toEqual([WHY.notOwn]);
+    await finishes(b, w, pathOf(E));
   });
 
   it('a pending member (the waiting-link screens)', { retry: 0 }, async () => {
@@ -456,6 +521,7 @@ describe('everyone else waits for google-match exactly as before', () => {
     b.backend.link(E, G, { active: false, effectiveAtMs: START_MS + 24 * 3_600_000 });
     b.backend.googleMatch = () => ({ decision: 'pending', googleHosted: true, linkable: false });
     const w = await waits(b);
+    expect(whyOf(w.marks)).toEqual([WHY.notOwn]);
     w.match.release();
     expect((await w.pending).error).toMatchObject({ code: 'link_pending' });
     expect(b.backend.matchCalls.map((c) => c.link)).toEqual([true]);
@@ -469,6 +535,7 @@ describe('everyone else waits for google-match exactly as before', () => {
     expect(b.backend.matchCalls[0]).toMatchObject({ link: true, linkTicket: ticket });
     // Nothing was even asked of the providers for it.
     expect(w.marks).not.toContain(LATE_MATCH_MARKS.asked);
+    expect(whyOf(w.marks)).toEqual([WHY.notPlain]);
     expect(identityReads(b, G, RPC_FALLBACK)).toBe(0);
     w.match.release();
     expect((await w.pending).error).toBeUndefined();
@@ -478,6 +545,7 @@ describe('everyone else waits for google-match exactly as before', () => {
     const b = browser();
     const w = await waits(b, { env: EMAIL_ENV });
     expect(w.marks).not.toContain(LATE_MATCH_MARKS.asked);
+    expect(whyOf(w.marks)).toEqual([WHY.oneProvider]);
     expect(identityReads(b, G, RPC_FALLBACK)).toBe(0);
     await finishes(b, w, pathOf(G));
   });
@@ -508,7 +576,9 @@ describe('everyone else waits for google-match exactly as before', () => {
     it(`a device pin that can’t be read (${how}): it can’t be told whether it names another root`, { retry: 0 }, async () => {
       const b = browser();
       stuckPins(b, how);
-      await finishes(b, await waits(b), pathOf(G));
+      const w = await waits(b);
+      expect(whyOf(w.marks)).toEqual([WHY.pinUnknown]);
+      await finishes(b, w, pathOf(G));
     });
   }
 
@@ -519,7 +589,8 @@ describe('everyone else waits for google-match exactly as before', () => {
     b.backend.opened.add(hex(E));
     b.backend.link(E, G, { auto: true });
     b.backend.googleMatch = () => ({ decision: 'linked', googleHosted: true, linkable: false, sealedEmail: SEALED });
-    const t = await tab(b);
+    const marks: string[] = [];
+    const t = await tab(b, { marks });
     const first = await start(t);
     expect(result(await first.pending).addresses).toEqual(addressesOf(pathOf(E)));
     await persisted(t);
@@ -531,6 +602,8 @@ describe('everyone else waits for google-match exactly as before', () => {
     await match.seen;
     expect(b.backend.matchCalls.at(-1)!.link).toBe(true);
     expect(b.backend.count('/v1/login')).toBe(1);
+    // The first sign-in waited as a member (`notOwn`); this one because of the pin, though both providers now say own and opened.
+    expect(whyOf(marks)).toEqual([WHY.notOwn, WHY.pinOtherRoot]);
     const fallbackBefore = identityReads(b, G, RPC_FALLBACK);
     match.release();
     // D263's own rule then decides, as before D995: the changed path is confirmed on each provider alone before it
@@ -629,6 +702,7 @@ describe('everyone else waits for google-match exactly as before', () => {
     await sleepReal(30);
     expect(b.backend.count('/v1/login')).toBe(0);
     expect(marks).not.toContain(LATE_MATCH_MARKS.ahead);
+    expect(whyOf(marks)).toEqual([WHY.slow]);
     match.release();
     expect((await pending).error).toBeUndefined();
     expect(b.backend.matchCalls.map((c) => c.link)).toEqual([true]);
@@ -1666,7 +1740,8 @@ describe('the staff switch (GET /v1/app `lateMatch: false`)', () => {
   it('staff’s off landing while the providers are still answering counts: the newest answer is read again at the decision', { retry: 0 }, async () => {
     const b = browser();
     // The grace stays on the test's clock (never advanced): only the provider's answer ends the wait.
-    const t = await tab(b, { watch: { standingGraceMs: 60_000 } });
+    const marks: string[] = [];
+    const t = await tab(b, { marks, watch: { standingGraceMs: 60_000 } });
     // The re-read is held; the second provider's standing read is held too.
     let answerApp!: () => void;
     const appGate = new Promise<undefined>((r) => (answerApp = () => r(undefined)));
@@ -1691,6 +1766,8 @@ describe('the staff switch (GET /v1/app `lateMatch: false`)', () => {
     await match.seen;
     expect(b.backend.matchCalls.map((c) => c.link)).toEqual([true]);
     expect(b.backend.count('/v1/login')).toBe(0);
+    // D1010: the rule said go ahead; the switch stopped it.
+    expect(marks.filter((m) => m.startsWith('hana-match:why-'))).toEqual([LATE_MATCH_WHY_MARKS.switchedOff]);
     match.release();
     expect((await pending).error).toBeUndefined();
   });

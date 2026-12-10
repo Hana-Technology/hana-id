@@ -1258,7 +1258,7 @@ export function openTab(browser: Browser, o: TabOptions = {}): Tab {
     // itself advances the clock by this much (or sets its own `standingGraceMs`).
     // The hold for a background match still unanswered at the key likewise (ADDRESS_HOLD_MS is under TestTimers'
     // warp, so it would end on the next tick): a test ends it by advancing the clock, or by letting the match answer.
-    popupWatch: { standingGraceMs: TEST_STANDING_GRACE_MS, addressHoldMs: TEST_ADDRESS_HOLD_MS, ...o.options?.popupWatch },
+    popupWatch: { standingGraceMs: TEST_STANDING_GRACE_MS, addressHoldMs: TEST_ADDRESS_HOLD_MS, checkAheadAfterMs: TEST_CHECK_AHEAD_AFTER_MS, ...o.options?.popupWatch },
   });
   const { port1, port2 } = new MessageChannel();
   const events: { event: string; data: unknown }[] = [];
@@ -1354,6 +1354,13 @@ export const TEST_STANDING_GRACE_MS = 60_000;
  * than TestTimers' warp and shorter than the background match's own 30 s bound, so a test of the bound meets it first.
  */
 export const TEST_ADDRESS_HOLD_MS = 12_000;
+
+/**
+ * D994 cut B: when a test tab computes the pairing check's left-hand side during the chain step (`openTab`), on the
+ * test's clock: over TestTimers' 5 s warp, so it happens only when a test moves the clock there (production's value is
+ * CHECK_AHEAD_AFTER_MS, 2 s; on the next real tick it would block the thread some 10 ms just as the fake key arrives).
+ */
+export const TEST_CHECK_AHEAD_AFTER_MS = 60_000;
 
 export interface LoginRun {
   popup: FakeWindow;

@@ -373,6 +373,9 @@ describe('AdminRpc.systemStatus evmRelay', () => {
   });
 
   it('today’s spend is the handlers’ own count on the env’s day budget (the budget alert’s), read only; its failure is said', async () => {
+    // A spend on the day window, then the status's read of it: start a second into a minute (helpers.ts
+    // startOfMinuteClock), or a UTC midnight between the two reads the next day's empty window.
+    await startOfMinuteClock();
     governanceViews(ownerChain());
     fakeChain();
     const chainId = CHAIN;

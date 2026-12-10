@@ -13,7 +13,7 @@ import { TGAS } from '../src/near/delegate.ts';
 import { rpcHealth } from '../src/near/rpc.ts';
 import { nearRelayStatus, relaySpendTiming } from '../src/near/relay-status.ts';
 import { defaultNearAccountLookup, forgetHead, nearDirectory, nearRelayKeys, nearRelayReady } from '../src/near/relay.ts';
-import { appHeaders, call, chain } from './helpers.ts';
+import { appHeaders, call, chain, startOfMinuteClock } from './helpers.ts';
 import { adminRpc, governanceViews, hana, ownerChain } from './rpc-helpers.ts';
 import { vaultSetup } from './vault-helpers.ts';
 
@@ -199,6 +199,9 @@ describe('after the security review (2026-11-12)', () => {
     // The route counts in the UTC day of its own time, the real one (D956); the tests above took the shared budget
     // object's clock decades ahead (`nextDay`), where that day has long ended and is refused. It starts empty here.
     await runInDurableObject(budget(), async (_i, state) => state.storage.deleteAll());
+    // The relay's count and the status's read of it in one UTC day: start a second into a minute (helpers.ts
+    // startOfMinuteClock), or a midnight between them reads the next day's empty window.
+    await startOfMinuteClock();
     const { app } = await vaultSetup();
     const keyPair = KeyPair.fromRandom('ed25519');
     const sender = hex(keyPair.getPublicKey().data);

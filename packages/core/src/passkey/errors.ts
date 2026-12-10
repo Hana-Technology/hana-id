@@ -4,7 +4,7 @@
 
 export type PasskeyRefusal =
   // ---- the proof's text and byte form (check 1) ----
-  /** Not a string, or more than 4096 characters. */
+  /** Not a string, or more than 4096 bytes as UTF-8 (the contract's count). */
   | 'text_too_long'
   /** Does not start with `passkey:`. */
   | 'text_prefix'

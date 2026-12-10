@@ -53,11 +53,17 @@ const G_SUB = '1234567890';
 const AUTH = env.AUTH_ORIGIN!;
 
 beforeEach(async () => {
+  // Every test on this isolate's clock moved a second into a minute, never into an hour's last (helpers.ts): the
+  // budgets, alert caps and alert keys here are fixed minute, hour and UTC-day windows (`hourOf`), which a test that
+  // straddled a boundary would count twice or find empty (2026-12-09: a run crossed 23:00 between two tests).
+  await startOfMinuteClock();
   clearFingerprintChainCache();
   clearLookupAlerts();
   clearInstantSigninCache();
-  // The env-wide rows (one D1 for the whole file): every test starts with the switches absent (off) and empty logs.
-  await env.DB.batch([env.DB.prepare('DELETE FROM env_settings'), env.DB.prepare('DELETE FROM wallet_lookups'), env.DB.prepare('DELETE FROM fingerprint_withdrawals'), env.DB.prepare('DELETE FROM fingerprint_holds'), env.DB.prepare('DELETE FROM fingerprint_hold_releases')]);
+  // The env-wide rows (one D1 for the whole file): every test starts with the switches absent (off) and empty logs. The
+  // env-wide alerts too (no scope on them, so no test's own): one an earlier test wrote in another clock hour is a second
+  // row beside this test's (2026-12-09: a run that crossed 23:00 counted two `identity` alerts where one was written).
+  await env.DB.batch([env.DB.prepare('DELETE FROM env_settings'), env.DB.prepare('DELETE FROM wallet_lookups'), env.DB.prepare('DELETE FROM fingerprint_withdrawals'), env.DB.prepare('DELETE FROM fingerprint_holds'), env.DB.prepare('DELETE FROM fingerprint_hold_releases'), env.DB.prepare('DELETE FROM security_events WHERE scope_id IS NULL')]);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -672,10 +678,11 @@ describe('POST /v1/wallets/lookup', () => {
 
   it(`the per-identity budget (${LOOKUP_IDENTITY_PER_HOUR} an hour) and the app’s (${LOOKUP_APP_FACTOR}× its sign-ins a minute): past either \`{known: false}\`, never a 429, and an alert naming the budget`, async () => {
     // Fixed windows on RateLimiter objects (an hour's, then a minute's filled by 120 hits one after another): the
-    // whole test a second into a minute of this isolate's clock, which the objects share (helpers.ts). The describe's
-    // `minuteHeadroom` (8 s on the real clock) was not enough on a loaded machine: the test took 8.3 s once
-    // (2026-12-09), the app's window turned over before the lookup and it answered `known: true`.
-    await startOfMinuteClock();
+    // whole test a second into a minute of this isolate's clock, which the objects share (the file's beforeEach). The
+    // describe's `minuteHeadroom` (8 s on the real clock) was not enough on a loaded machine: the test took 8.3 s once
+    // (2026-12-09), the app's window turned over before the lookup and it answered `known: true`. The env-wide alerts
+    // counted below are this test's own (the file's beforeEach deletes the earlier tests'): an earlier test's alert
+    // from the hour before was once a second row (2026-12-09, a run across 23:00).
     const s = await setup();
     await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
     const ik = hexOf(await identityKey(s.scope, 'google', G_SUB));

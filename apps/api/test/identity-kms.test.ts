@@ -11,7 +11,7 @@ import { KMS_MAX_RESPONSE_BYTES, KmsIdentitySigner, derToJose } from '../src/ide
 import { IdentitySignerError, clearIdentitySignerCache, identityConfig, verifyEs256 } from '../src/identity/signer.ts';
 import { identitySigner } from '../src/identity/signers.ts';
 import { FakeKms, derSignature } from './kms-fake.ts';
-import { call } from './helpers.ts';
+import { call, startOfMinuteClock } from './helpers.ts';
 import { mint, publishedKids, verifyToken } from './identity-helpers.ts';
 import { HOUR, createShare, vaultSetup } from './vault-helpers.ts';
 
@@ -336,6 +336,9 @@ describe('POST /v1/identity/token with the KMS signer', () => {
   }
 
   it('mints a token signed in KMS that verifies against the JWKS, counted under the KMS kid, with one Sign call', async () => {
+    // The hourly row read by the hour taken before the mint: start a second into a minute (helpers.ts
+    // startOfMinuteClock), or an hour boundary between the two counts the mint in the next hour's row.
+    await startOfMinuteClock();
     const { app, spk, kms, bindings } = await setup();
     const logs = captureLogs();
     const hour = Math.floor(Date.now() / HOUR) * HOUR;

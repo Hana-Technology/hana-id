@@ -99,11 +99,54 @@ export function newAppKey(): AppKey {
 export const ckdAppId = (account: string, path: string): Bytes => toBytes(sha3_256(utf8(`${APP_ID_PREFIX}${account},${path}`)));
 
 /**
+ * The left-hand side of decryptCkd's pairing check, e(H(pk ‖ app_id), pk), made ahead of the response (it depends on
+ * the app id and the pinned network key only: nothing secret, nothing of the response). The handle is opaque: what it
+ * stands for is kept here, keyed by the handle itself, so a caller can't hand decryptCkd a value this module didn't
+ * compute. One handle serves one (app id, network key) pair; decryptCkd uses it only for exactly that pair.
+ */
+export interface CkdCheckAhead {
+  readonly ckdCheckAhead: true;
+}
+type Fp12Value = ReturnType<typeof bls.pairing>;
+const AHEAD = new WeakMap<CkdCheckAhead, { appId: Bytes; networkPublicKey: string; lhs: Fp12Value }>();
+
+/** e(H(pk ‖ app_id), pk) for a validated network key: the one place the left-hand side is computed. */
+function checkSide(appId: Uint8Array, pk: InstanceType<typeof G2>, pkBytes: Bytes): Fp12Value {
+  const hashPoint = bls.G1.hashToCurve(concatBytes(pkBytes, appId), { DST: CKD_DST });
+  return bls.pairing(G1.fromAffine(hashPoint.toAffine()), pk);
+}
+
+/**
+ * Computes the left-hand side of decryptCkd's check for `appId` and the pinned key, before the response is there (the
+ * vault does it while NEAR works). Throws on what decryptCkd refuses too (an app id that isn't 32 bytes, an invalid
+ * key). The result holds copies: changing `appId` afterwards changes nothing.
+ */
+export function ckdCheckAhead(appId: Uint8Array, networkPublicKey: string): CkdCheckAhead {
+  if (appId.length !== 32) throw new Error('CKD app id must be 32 bytes');
+  const { point: pk, bytes: pkBytes } = parseNetworkKey(networkPublicKey);
+  const handle: CkdCheckAhead = Object.freeze({ ckdCheckAhead: true as const });
+  AHEAD.set(handle, { appId: Uint8Array.from(appId) as Bytes, networkPublicKey, lhs: checkSide(appId, pk, pkBytes) });
+  return handle;
+}
+
+/** `ahead`'s left-hand side, only when it was made by ckdCheckAhead for exactly this app id and this key text. */
+function aheadSide(ahead: CkdCheckAhead | null | undefined, appId: Uint8Array, networkPublicKey: string): Fp12Value | null {
+  const made = ahead ? AHEAD.get(ahead) : undefined;
+  if (!made || made.networkPublicKey !== networkPublicKey || made.appId.length !== appId.length) return null;
+  for (let i = 0; i < appId.length; i++) if (made.appId[i] !== appId[i]) return null;
+  return made.lhs;
+}
+
+/**
  * Decrypts the MPC response with the ephemeral key and checks it really is the network's BLS signature on
  * H(pk, app_id). Returns the 48-byte secret S. Throws if the check fails (wrong key, tampered response, wrong app id or
  * network key, identity point). The thrown messages never contain key material.
+ * `ahead` (optional, ckdCheckAhead): the check's left-hand side made before the response arrived. It is used only when
+ * it was made for exactly this `appId` and this `networkPublicKey`; for anything else (another path's app id, another
+ * key, a handle this module didn't make) it is ignored and the side is computed here, as without it. Every other step,
+ * the key's validation and the equality itself are the same either way, so the result is byte for byte the same.
  */
-export function decryptCkd(response: CkdResponse, a: bigint, appId: Uint8Array, networkPublicKey: string): Bytes {
+export function decryptCkd(response: CkdResponse, a: bigint, appId: Uint8Array, networkPublicKey: string, ahead?: CkdCheckAhead | null): Bytes {
   if (appId.length !== 32) throw new Error('CKD app id must be 32 bytes');
   const bigY = G1.fromHex(decodePoint(response.big_y, G1_PREFIX));
   const bigC = G1.fromHex(decodePoint(response.big_c, G1_PREFIX));
@@ -112,8 +155,7 @@ export function decryptCkd(response: CkdResponse, a: bigint, appId: Uint8Array, 
   const { point: pk, bytes: pkBytes } = parseNetworkKey(networkPublicKey);
   const sig = bigC.subtract(bigY.multiply(a));
   if (sig.equals(G1.ZERO)) throw new Error('CKD response decrypts to the identity point');
-  const hashPoint = bls.G1.hashToCurve(concatBytes(pkBytes, appId), { DST: CKD_DST });
-  const lhs = bls.pairing(G1.fromAffine(hashPoint.toAffine()), pk);
+  const lhs = aheadSide(ahead, appId, networkPublicKey) ?? checkSide(appId, pk, pkBytes);
   const rhs = bls.pairing(sig, G2.BASE);
   if (!bls.fields.Fp12.eql(lhs, rhs)) throw new Error('CKD response failed the pairing check');
   // Returned in place (no copy), so the caller's zeroing reaches the only buffer.

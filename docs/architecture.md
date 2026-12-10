@@ -2474,7 +2474,9 @@ piece.
 3. At `max(effective_at_ms, changes_unlock_floor_ms)`, with an active member in the account, it is in force. This
    is a function of the block time that every reader computes the same way (`removal_at`); no call is needed and no
    epoch moves. The first successful call that touches the account afterwards stores the moment
-   (`note_removal`, event `root_retired`).
+   (`note_removal`, event `root_retired`) and marks every member active at that moment active for good
+   (`settle_backups`; a member's leaving under a removal in force does the same), so a later unpause cannot send
+   the wallet's only sign-ins back to waiting.
 4. From then on `open_session` refuses the passkey (through the app's client and through Passport Home), the link
    methods refuse it as an actor, `use_session` and `record_wallet_fingerprints` refuse a session on the wallet's
    path opened before that moment (`session_cut_off`), and the oldest active member holds the root's power to
@@ -2495,7 +2497,7 @@ relayer's method list for the two new calls, the notices, the pages and their wo
 `apps/api/src/passkey/signer-panics.ts` (generated) lists the new texts, so none of them is ever counted as a
 passkey verifier mismatch.
 
-**Tests:** `src/tests/email/passkeys/retire.rs` and `retire/more.rs` (24 unit tests), three sandbox tests in
+**Tests:** `src/tests/email/passkeys/retire.rs` and `retire/more.rs` (25 unit tests), three sandbox tests in
 `contracts/integration-tests/tests/passkeys.rs`, the shared vectors
 `packages/core/test/vectors/passkey-removal-v1.json` (D1013 lists what each covers).
 

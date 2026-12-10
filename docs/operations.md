@@ -6861,6 +6861,14 @@ pause state with `get_config`, cached 60 s (10 s while paused), so logins resume
 pauses and unpauses, and what each watchdog alert means, is the watchdog runbook (`docs/governance-spec.md`
 "Alerts"); the API raises no alert.
 
+**What an unpause does to links and removals** (`changes_unlock_floor_ms` = the unpause + the link wait). A member
+that has not signed in since its link's wait waits again until the floor; one that has signed in does not. From
+contract layout v7 (D1013; not deployed): a passkey's removal that is waiting, or in force but not yet recorded by
+any call, waits until the floor too (the passkey signs in again meanwhile, and either side can cancel); a
+recorded removal stays as it is. Under a recorded removal the wallet's backups that were active when it was
+recorded, or when another member left, do **not** wait again, whether or not they ever signed in: otherwise a
+pause could close such a wallet to everyone until the floor. A backup that was still waiting then waits as usual.
+
 ### Link volume thresholds (D200)
 
 The contract counts new links (a combined login with a `link_jwt`, or `link_identity`) per UTC hour, per scope and in
@@ -10447,7 +10455,8 @@ proof is accepted anywhere, and no removal can be asked.
 
 **There is no way back to the v5 or the v6 code**: neither's `migrate` can read a v7 state. A fault found after the
 upgrade is fixed by a newer build. To stop removals and every link change without an upgrade: `pause` (a removal
-that is waiting then waits at least one link wait after the unpause).
+that is waiting then waits at least one link wait after the unpause; "Pause" above says what an unpause does to
+removals and backups).
 
 **Removals are not switched on by this upgrade.** A removal needs a passkey wallet with a backup, so it needs the
 passkey addresses, the passkey client and `PASSKEYS` (the end of the v6 section), and for users the removal's API

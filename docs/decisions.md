@@ -34505,10 +34505,9 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
      since its wait waits again (the unlock floor). A `cancel_link` in that window on an account whose only other
      member is in that state voids a waiting removal. This errs on the safe side (the removal has to be asked
      again); the holder of a backup can't use it to do more than a cancel already lets them do.
-  3. *A recorded removal has a backup that stays active only while the member that recorded it stays.* A call
-     that records it is made by an active member, which the same call marks active for good. **Corrected after the
-     security review of PR 322 (see "Found after the review" below): if that member later leaves, a backup that
-     never signed in can be the only one left, and an unpause sends it back to waiting.**
+  3. *A recorded removal always has a backup that stays active.* As first built this rested on the member whose
+     call recorded it, and was wrong once that member left. **Found after the security review of PR 322 and fixed
+     by the Tech Lead's decision of 2026-12-10 ("Found after the review" below).**
   4. *The relayer's function-call keys* need `retire_root` and `cancel_retire_root` on their method list when the
      API piece is built; until then only a full-access key or a user's own account can call them.
   5. *The removal wait after the upgrade is 7 days.* sandbox-dev's 10 minutes (design section 3) is a decrease, so it
@@ -34525,29 +34524,47 @@ From `next` @ `e8e075f7`. Two decisions of the Tech Lead recorded as given, and 
   2. **A waiting removal that a `cancel_link` voids just after an unpause (finding 2) is left as built.** It fails
      safe, and closing it would mean counting waiting members as backups, which the design refuses on purpose.
 - **Open questions:** none.
-- **Found after the review of PR 322 (2026-12-10), while adding the reviewer's check to the random-sequence test.
-  Not fixed; for the Tech Lead.**
+- **Found after the review of PR 322 (2026-12-10), while adding the reviewer's check to the random-sequence test;
+  the fix decided by the Tech Lead the same day and built.**
   - *The reviewer's point holds.* A stored removal that is due with no active backup would read as absent and, if
     a waiting member then became active before any call deleted it, take force dated in the past. The test now
     asserts after every call that no unrecorded removal is due, or will come due, with no active backup. It holds
-    over the test's ten sequences and over one run of eighty (3,600 calls). No route to that state was found.
-  - *A different state was found: nobody can open the wallet for one link wait.* The route: a removal is in force
-    and recorded; the wallet has two backups, one that signed in (settled) and one that became active by time but
-    never signed in; the settled one leaves (`unlink_identity`, allowed because the other is active); the owner
-    pauses and unpauses. The unlock floor then sends the remaining backup back to waiting until the floor (one
-    link wait, `change_delay_ms`: 10 minutes on sandbox-dev), and the passkey is removed, so no sign-in opens
-    the wallet until then. It ends by itself; no money or key is lost; it takes the owner's pause and unpause. The
-    same floor rule already makes such a member wait in a token wallet, where the root can still sign in.
-    **Recommended: fix it in this layout before any deploy, by marking every member that is active at that moment
-    as active for good when a removal's taking force is recorded and when a member leaves an account whose removal
-    is in force** (a few lines in `note_removal` and `after_member_left`, no new state). The cost: such a backup no
-    longer waits again after an unpause, which is the floor's protection against a link added just before an
-    incident; under a removal in force that protection already cannot apply to the last sign-in. The alternative
-    is to accept it and write it in the pause playbook. Not built: it changes a rule of the design.
-- **Tests.** Unit (`contracts/hana-signer/src/tests/email/passkeys/retire.rs` and `retire/more.rs`, 24 tests): every
+    over the test's sequences and over one run of eighty (3,600 calls). No route to that state was found.
+  - *A different state was found: nobody could open the wallet for one link wait.* The route: a removal is in
+    force and recorded; the wallet has two backups, one that signed in (marked active for good) and one that
+    became active by time but never signed in; the first leaves (`unlink_identity`, allowed because the other is
+    active); the owner pauses and unpauses. The unlock floor then sent the remaining backup back to waiting until
+    the floor (one link wait, `change_delay_ms`), and the passkey was removed, so no sign-in opened the wallet
+    until then. It ended by itself and lost nothing, and it took the owner's pause and unpause.
+  - **Decided by the Tech Lead, 2026-12-10: fix it in this layout.** Every member that is active at that moment
+    (past its own wait and the unlock floor) is marked active for good, as its own sign-in would mark it, at two
+    moments: when a removal's taking force is recorded (`note_removal`), and when a member leaves an account whose
+    removal is in force (`after_member_left`). No new state (the member's existing `active` flag; event
+    `identity_link_activated`). So a recorded removal always has a backup that no unlock floor sends back to
+    waiting. **Accepted cost:** such a backup no longer waits again after an unpause. That wait is the floor's
+    protection against a link added shortly before an incident; under a removal in force it could not apply to
+    the wallet's last sign-in anyway.
+  - *What else the mark changes (checked):*
+    - *A waiting link is never marked.* Only a member past its own wait and the floor at that moment is. An
+      attacker's link that is still waiting waits as before, and still waits again after an unpause.
+    - *The mark gives its holder nothing new.* A member that is active by time can mark itself by signing in once;
+      the mark only does that for a holder who has not signed in.
+    - *`cancel_link`* already refuses an active member (`No such member`: unlink it instead); unchanged.
+      *`unlink_identity`* is unchanged. *The unlock floor* no longer moves a marked member, which is the point.
+    - *A second removal* cannot happen: a recorded removal is final and `retire_root` refuses for that wallet. A
+      removal that was cancelled or voided marks nobody (nothing is marked while a removal only waits).
+    - *Nothing is marked without a removal in force* (tested): a token wallet, a passkey wallet with no removal
+      and one whose removal only waits behave as before.
+    - *Storage and migration:* the flag is a byte that already exists in the account record; `migrate` and the
+      layout are untouched (the v6 → v7 and v5 → v7 byte tests pass unchanged).
+  - *Tests:* the route itself, through both moments; a member not active at that moment still waits after an
+    unpause; no mark without a removal in force; the random-sequence test asserts after every call that a recorded
+    removal has a backup active for good and now runs the sequence that found the route (eleven sequences).
+    Removing either half of the fix fails the unit test; removing both also fails the random-sequence test.
+- **Tests.** Unit (`contracts/hana-signer/src/tests/email/passkeys/retire.rs` and `retire/more.rs`, 25 tests): every
   refusal with its exact text, by the passkey and by a backup; the wait, the unlock floor, a pause; recording and
   the views before and after; voiding; the cutoffs; the acting root; the delays; storage and payment; the v7 layout
-  byte by byte; v6 → v7; v5 → v7 equal to v5 → v6 → v7; the design's vectors; and the invariant under ten random
+  byte by byte; v6 → v7; v5 → v7 equal to v5 → v6 → v7; the design's vectors; and the invariants under eleven random
   sequences of 45 calls each. Ten deliberate faults put into the new rules were each caught by a test. Sandbox
   (`contracts/integration-tests/tests/passkeys.rs`): a removal by the passkey and one asked by a backup, end to end,
   with the backup opening the same path; the unlink cutoff; v5 → v7 directly and v5 → v6 → v7 on a deployment in

@@ -1689,7 +1689,12 @@ active member. Taking force bumps no epoch and needs no call. The first successf
 afterwards (a member's sign-in, a link method, the two methods above) stores the moment it took force (never its own
 time) and emits `root_retired`; nothing is refused or allowed because of that write. `recorded: false` in the view
 means the removal could still go back to waiting if the contract is paused and unpaused first (the unlock floor
-rises, as it does for a waiting member); a recorded one never does. A removal that comes due while the account has
+rises, as it does for a waiting member); a recorded one never does. **The call that records it also marks every
+member that is active at that moment (past its own wait and the unlock floor) active for good**, as that member's
+own sign-in would (`"active": true` in `get_account`, event `identity_link_activated`), and so does a member's
+leaving (`unlink_identity`, `cancel_link`) while a removal is in force: a recorded removal always has a backup
+that a later unpause does not send back to waiting, so the wallet is never closed to everyone (D1013, decided
+2026-12-10). A member still waiting at that moment is not marked. A removal that comes due while the account has
 no active member is not in force, reads as `null`, and the next successful call deletes it
 (`root_retire_cancelled`, `by: null`).
 

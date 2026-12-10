@@ -1587,6 +1587,12 @@ had to settle a detail the text leaves to the builder, or found something, it is
 - A waiting removal can be voided by a `cancel_link` made just after an unpause, while members that have not signed
   in since their wait are waiting again; it fails safe. **Left as built: decided by the Tech Lead on 2026-12-10
   (D1013).**
+- **Under a removal in force, backups active at that moment are active for good (decided by the Tech Lead on
+  2026-12-10, D1013 "Found after the review").** This text has "in force" recorded by a call of an active member,
+  which that call marks active. That was not enough: once that member left, a backup that never signed in could be
+  the only one, and an unpause sent it back to waiting with the passkey removed. Now the call that records the
+  removal, and a member's leaving under a removal in force, mark every member active at that moment. Cost,
+  accepted: such a backup does not wait again after an unpause.
 - The removal wait after the upgrade is 7 days everywhere; sandbox-dev's 10 minutes is an owner call after the
   upgrade (`operations.md` "Upgrading the signer to v7").
 - The relayer's keys can't call the two new methods until the API piece adds them to a pool.

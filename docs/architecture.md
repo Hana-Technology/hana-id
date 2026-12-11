@@ -2672,7 +2672,7 @@ W26 and the reused lines). **No user reaches it** while no manifest has the `pas
   the login's follow-up key and the notice slot under `hana-id/relay-switch/v1`). The window stores the login entry
   again under the leg's slot (the same relay key, the login's own nonce, the leg's follow-up key where the app has
   email or a record, the login entry's time), so Google's callback, token_first's slot 1 and the email step run
-  unchanged on it. The vault (`runLogin`) catches `PasskeyOther` from `passkeyLogin`, drops the attempt, closes its
+  unchanged on it. The vault (`runLogin`) catches `PasskeyOther` from `passkeyLogin` (thrown only for `other` after `not_ready`; after any other check it is `token_invalid`), drops the attempt, closes its
   follow-up channel and opens the leg's, reads the leg's first slot and checks the token as a first answer; a passkey
   answer there is refused. Timings: the attempt's passkey stages go into the chosen method's residual.
 - **Time**: each sheet's WebAuthn `timeout` is the time left before `passkeyExpiresAtMs` less 30 s, held to 30 s …

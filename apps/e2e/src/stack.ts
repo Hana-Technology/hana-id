@@ -199,6 +199,23 @@ export const PREVIEW_ENV: HanaEnv = Object.freeze({
   evmPreview: Object.freeze({ '84532': PREVIEW_RPCS[84532], '11155111': PREVIEW_RPCS[11155111] }),
 });
 
+// ---- passkeys switched on (piece 6-2) ----
+//
+// E2E_ENV has a passkey domain too (piece 6-3), but its auth origin is 127.0.0.1, and WebAuthn refuses an IP address
+// as its domain: its window shows the passkey screens, and the device's sheet can't open there. PASSKEY_ENV is E2E_ENV
+// with its auth pages built and served on their own origin (PORTS.passkeyAuth) at `localhost`, whose passkey domain is
+// exactly that host (the manifest's rule), so the browser's own WebAuthn runs. Its vault, API and chain are E2E_ENV's;
+// tests/passkey-window.spec.ts plays the vault's side of the window (D1033).
+
+export const PASSKEY_ENV_NAME = 'local-e2e-passkey';
+export const PASSKEY_AUTH_ORIGIN = `http://localhost:${PORTS.passkeyAuth}`;
+export const PASSKEY_ENV: HanaEnv = Object.freeze({
+  ...E2E_ENV,
+  name: PASSKEY_ENV_NAME,
+  authOrigin: PASSKEY_AUTH_ORIGIN,
+  passkey: Object.freeze({ rpId: 'localhost' }),
+});
+
 // ---- live mode: a pk_live_ app end to end ----
 //
 // Every env allows loopback partner origins only for pk_test_ keys (apps/api origins.ts, the vault's parentAllowed),

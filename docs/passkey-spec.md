@@ -3078,6 +3078,41 @@ differs from the text above, or settles what the text left open:*
 - *Left for 6-2 to design: how "Use another way" continues the same sign-in after a `passkey_check` (the token slot is
   spent by then); today the window can only end it (`{error}`) and the page signs in again.*
 
+*2026-12-11, 6-2 as built (D1035; branch `feat/passkey-6-2-window`; `architecture.md` "The sign-in window's passkey
+step", `security.md` "Passkey sign-in in the sign-in window"). No contract change; no path or derivation input
+changes. Where it differs from the text above, or settles what the text left open:*
+
+- *The step lives in `/login` (`passkey-page.ts`) and reads the vault's notices itself: `passkey_check` screens and
+  answers there; `leave` with no banner closes the window; any other notice is handed to `/login/email`'s follow-up
+  mode with the notice it already read (a slot is read once). `/login`'s CSP lists the API only with `PASSKEYS=on`.*
+- *Timings: 6-1's note is done. `passkeyPrompt` (the device's sheets, the window's) and `passkey` (hello → answer
+  residual) are their own stages; a record holds them or Google's and email's, never both, so the limit holds.*
+- *`passkey_check` `removed` gains `waitMs` and `recorded`, `removal_waiting` gains `waitMs`, so the window writes
+  D1017's dates as D1023 does ("Passkey removed on 17 December" only once recorded, else "This passkey no longer
+  works here").*
+- *"Use another way" after a `passkey_check` (the Tech Lead's decision, 2026-12-11, D1035 item 8): on W21's screen
+  the window answers `{choice: 'other'}` and shows the chooser with Google and email only; the vault drops the passkey
+  attempt and reads a Google or email token from a **switch leg** (core `passkeySwitchLeg`: a first slot and a
+  follow-up key of its own, derived from the login's follow-up key and the notice slot), checked as a first answer.
+  Google's callback and the email step run unchanged on the leg. The removed passkey's screen keeps no button (below).
+  Before anything is relayed, W5 goes back to the chooser as 6.3 C says.*
+- *`login({method: 'passkey'})` (D1035 item 9; the vault side is 6-3's): the window opens on "Signing in" with W2,
+  the W1 button and W5; without WebAuthn, the chooser with W23.*
+- *A removed passkey's screen has no button: the window ends the sign-in at once (`{error: 'passkey_removed'}`).
+  A waiting removal's screen has **Continue** only (`keep`); **Keep this passkey** and **Remove that sign-in** are
+  6-5's.*
+- *W8 and W25 are shown whole under "Signing in" (they are one line each); W22 under "Signing in" too.*
+- *Each sheet's WebAuthn `timeout` is the time left before `passkeyExpiresAtMs` less 30 s, held to 30 s … 300 s;
+  with none left the window stops instead of prompting. Device and check codes appear only on the support line.*
+- *The export window's passkey step is **not built**: the vault still refuses key export for a passkey wallet
+  (`isOwnLoginPath`), so no one meets it. It needs the export page's own check of the answer (the vault's
+  `checkPasskeyAnswer` on its two providers) and a passkey `/v1/login` body: a follow-up PR.*
+- *The e2e chain mock is the spec's own: `apps/e2e/tests/passkey-window.spec.ts` plays the vault (auth-params, the
+  relay, the notices) against PASSKEY_ENV's real `/login` at `localhost`, and checks each answer with the vault's
+  `checkPasskeyAnswer` over an in-test chain. After 6-3, `demo-passkey-button.spec.ts` joins `method: 'passkey'` end
+  to end (the SDK, the vault's auth-params, the window's passkey step); the whole stack through `/v1/login` with a
+  passkey needs a `localhost` vault and API, and is not in the e2e yet.*
+
 *2026-12-11, 6-3 as built (branch `feat/passkey-6-3-sdk`; `integration.md` "Release notes" 0.8.0, sections 3, 4, 10
 and 15; `architecture.md` "The vault's passkey sign-in"; `security.md`; the React and demo READMEs). The SDK side of
 0.8.0, without the version bump (the release commit moves the version, D1024): until then the SDK names 0.7.0 in its

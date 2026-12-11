@@ -112,6 +112,14 @@ describe('page Worker configs', () => {
     expect(pagesWranglerConfig(on, 'vault', COMPATIBILITY_DATE).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
   });
 
+  it('auth: PASSKEYS = "on", /login’s connect-src for the login relay, only with a `passkey` block (piece 6-2)', () => {
+    expect(pagesWranglerConfig(manifest, 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('PASSKEYS');
+    expect(pagesWranglerConfig(loadEnv('sandbox-dev'), 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('PASSKEYS');
+    const on = variant({ passkey: { rpId: new URL(manifest.authOrigin as string).hostname } });
+    expect((pagesWranglerConfig(on, 'auth', COMPATIBILITY_DATE).vars as Record<string, string>).PASSKEYS).toBe('on');
+    expect(pagesWranglerConfig(on, 'vault', COMPATIBILITY_DATE).vars).not.toHaveProperty('PASSKEYS');
+  });
+
   it('auth: EMAIL_ISSUER_URL, /login/email’s connect-src, with an emailIssuer block (batch 8a)', () => {
     const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048, publicExponent: 65537 });
     const jwk = publicKey.export({ format: 'jwk' }) as { n: string; e: string };

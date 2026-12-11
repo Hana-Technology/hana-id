@@ -846,6 +846,30 @@ One thing routing changes: Playwright answers the CORS preflight of a routed req
 mode the API's preflight answer isn't what the browser checks; the actual response's CORS headers, which are the
 API's, still are. The test-app pages reach the API unrouted, so the preflight rule stays browser-tested there.
 
+## Passkeys switched on: `local-e2e-passkey` (piece 6-2, D1035)
+
+The e2e env has a `passkey` block (piece 6-3), but its auth origin is `127.0.0.1`, which WebAuthn refuses as a
+domain: its window draws the passkey screens, and no device sheet opens there. A fourth env, `local-e2e-passkey`
+(`PASSKEY_ENV` in `src/stack.ts`), is the e2e env at `localhost`: only its auth pages
+are built (`pages/local-e2e-passkey/auth`) and served on a port of their own (`PORTS.passkeyAuth`, base + 23) at
+`http://localhost` (WebAuthn refuses an IP address as its domain; the passkey domain is `localhost`, exactly the auth
+origin's host), with `PASSKEYS=on` for `/login`'s CSP. Its vault, API and chain are the e2e env's.
+
+`tests/passkey-window.spec.ts` (Chromium only: its authenticator is CDP's virtual one, CTAP2, internal, discoverable,
+user-verified) plays the vault: a page on the vault's origin (routed by the spec) opens `/login?from=vault` and
+answers its hello with a passkey sign-in's auth-params; the login relay (`/v1/login-relay`) is answered in the spec's
+browser-context route; every answer the window relays is checked by the vault's own `checkPasskeyAnswer` over an
+in-test chain, and the spec writes the vault's notices (`passkey_check`, `leave`). It covers sign-up then sign-in,
+`excludeCredentials`, "not ready yet" with and without the saved key, the other checks, a device that can't make one,
+a `SecurityError`, a browser without WebAuthn, a passkey asked for by name (`method: 'passkey'`), and "Use another
+way" after a check (D1035): the Google stub (its redirect URIs include `local-e2e-passkey`'s callback) answers, and
+the spec checks that Google's real callback writes the ID token, with the login's nonce, to the switch leg's slot. With `HANA_SHOTS_DIR` set it saves every screen at desktop and
+narrow sizes:
+
+    HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/passkey-window.spec.ts
+
+The whole stack with a passkey (the vault page, the mocked `/v1/login`, the mocked contract) needs SDK 0.8.0 (6-3).
+
 ## The EVM transaction preview switched on: `local-e2e-preview` (D976 phase 2)
 
 The preview is off in every env, and the e2e env keeps it off, so every other spec sees today's approval window. A

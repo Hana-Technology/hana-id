@@ -27,7 +27,7 @@
 // Access tokens are self-describing test values the stack reads back (google-backend.ts `accessTokenFor`).
 import { base64UrlEncode, utf8 } from '@hana-id/core';
 import { accessTokenFor, readAccessToken, tokeninfoAnswer } from './server/google-backend.ts';
-import { AUTH_ORIGIN, EXIT_CLIENT_ID, LIVE_AUTH_ORIGIN } from './stack.ts';
+import { AUTH_ORIGIN, EXIT_CLIENT_ID, LIVE_AUTH_ORIGIN, PASSKEY_AUTH_ORIGIN } from './stack.ts';
 
 export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_CERTS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
@@ -36,8 +36,8 @@ export const GOOGLE_TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo';
 /** The origin tokeninfo allows when `tokeninfoCors` is off (not any Hana page's). */
 const TOKENINFO_OTHER_ORIGIN = 'https://www.google.com';
 export const CALLBACK_URL = `${AUTH_ORIGIN}/login/callback`;
-/** The registered redirect URIs: each env's authOrigin callback (E2E_ENV and live mode's LIVE_ENV). */
-export const CALLBACK_URLS: readonly string[] = Object.freeze([CALLBACK_URL, `${LIVE_AUTH_ORIGIN}/login/callback`]);
+/** The registered redirect URIs: each env's authOrigin callback (E2E_ENV, live mode's LIVE_ENV and PASSKEY_ENV's). */
+export const CALLBACK_URLS: readonly string[] = Object.freeze([CALLBACK_URL, `${LIVE_AUTH_ORIGIN}/login/callback`, `${PASSKEY_AUTH_ORIGIN}/login/callback`]);
 /** Hana Home's exit client's only redirect URI (D491), as the deploy checklist registers it: no other client may use it. */
 export const HOME_CALLBACK_URLS: readonly string[] = Object.freeze([`${AUTH_ORIGIN}/home/callback`, `${LIVE_AUTH_ORIGIN}/home/callback`]);
 

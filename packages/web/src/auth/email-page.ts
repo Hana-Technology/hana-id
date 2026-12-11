@@ -123,6 +123,7 @@ import { closeOrShare } from './share-handoff.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
 import { vaultSignals } from './vault-signal.ts';
 import { BTN, alert, icon } from './ui.ts';
+import { LEAVE_TEXT } from './leave-text.ts';
 
 export interface EmailPageDeps {
   win: PageWindow;
@@ -265,15 +266,8 @@ export const EARLY_TEXT = Object.freeze({
   list: 'Your wallet addresses',
 });
 
-/**
- * D990: what the window says as it leaves at the sign-in's `chain` step. Seen only where the browser won't let the
- * window close itself (pending the Tech Lead's ok).
- */
-export const LEAVE_TEXT = Object.freeze({
-  // Not "Signed in": the sign-in hasn't finished yet (the wallet is still loading in the app).
-  heading: 'Almost done',
-  text: 'You can close this window. Your wallet is loading in the app.',
-});
+/** D990: what the window says as it leaves at the sign-in's `chain` step (leave-text.ts, shared with /login's passkey step). */
+export { LEAVE_TEXT } from './leave-text.ts';
 
 /** Instant sign-in: the long-poll of each read in the early wait, in seconds (the plain wait's is 25). */
 const EARLY_READ_WAIT_S = 5;
@@ -2372,11 +2366,9 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
 
   // ---- start ----
 
-  if (!env.emailIssuerUrl) {
-    void abandon('email_unavailable', 'Sign-in stopped', 'Email sign-in isn’t set up here.', 'config_mismatch');
-    return page;
-  }
-  // Follow-up mode after a Google leg (/login/callback stored the vault's next notice slot).
+  // Follow-up mode after a Google leg (/login/callback stored the vault's next notice slot), or after a passkey's answer
+  // (piece 6-2: /login read that notice already and hands it over, `ahead`). It needs no email issuer: a passkey
+  // sign-in reaches it in an env without one too.
   const entry = peekLogin(win.sessionStorage, rid, now());
   if (entry?.next !== undefined) {
     const taken = takeLogin(win.sessionStorage, rid, now());
@@ -2386,8 +2378,14 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       return page;
     }
     follow = { relayKey: taken.relayKey, followKey: taken.followKey };
+    const next = taken.next ?? 2;
+    if (taken.ahead) readAhead.set(next, taken.ahead);
     setMark(deps, EMAIL_PAGE_MARKS.follow);
-    void readNotice(taken.next ?? 2);
+    void readNotice(next);
+    return page;
+  }
+  if (!env.emailIssuerUrl) {
+    void abandon('email_unavailable', 'Sign-in stopped', 'Email sign-in isn’t set up here.', 'config_mismatch');
     return page;
   }
   // D341: back after a cancel on Google's screen (/login/callback parked the login's keys for this screen).

@@ -101,7 +101,7 @@ export function autoLinkNonce(i: AutoLinkInput): string {
 }
 
 /**
- * The nonce of the backup chosen at sign-up (contract `signup_link`, D966 decision 6; test/vectors/passkey-signup-backup-v1.json):
+ * The nonce of the backup chosen at sign-up (contract `signup_link`; shared vectors `passkey-signup-backup-v1.json`):
  * signup_backup = "hana-id/signup-backup/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ sha256(session nonce preimage) ‖ passkey_ik,
  * where passkey_ik is the identity key of the passkey that signs up, `identityKey(scopeId, 'passkey', sub)`. The backup's
  * token (Google or email) carries it as its `nonce` claim and travels as the passkey login's `link_jwt`; the session key

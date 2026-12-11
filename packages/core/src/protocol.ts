@@ -249,8 +249,8 @@ const isRelayId = (v: unknown): v is string => typeof v === 'string' && RELAY_ID
 
 /**
  * The sign-in methods (`GET /v1/app` `loginMethods`, `apps.login_methods` of migrations 0010 and 0048), in their fixed
- * order, and the kinds a wallet's sign-ins have (`AccountMethod.provider`, `LinkChange.provider`). `passkey` is one
- * since passkey-spec.md piece 6's P5-a: accepted here before any vault or API sends it (the vault deploys first).
+ * order, and the kinds a wallet's sign-ins have (`AccountMethod.provider`, `LinkChange.provider`). `passkey` is
+ * accepted here before any vault or API sends it (the vault deploys first).
  */
 export const LOGIN_METHODS = ['google', 'email', 'passkey'] as const;
 export type LoginMethod = (typeof LOGIN_METHODS)[number];
@@ -258,7 +258,7 @@ export const isLoginMethod = (v: unknown): v is LoginMethod => v === 'google' ||
 /**
  * The methods that sign in with a token (Google's ID token, the email issuer's): the only ones a page may ask for by
  * name (`hana_login`'s `method`, `hana_linkAccount`) and the only ones the sign-in window is offered or given as a link
- * task. A passkey is none of these until the window can show one (piece 6), and it can never be linked as a new side.
+ * task. A passkey is none of these until the window can show one, and it can never be linked as a new side.
  */
 export const TOKEN_LOGIN_METHODS = ['google', 'email'] as const;
 export type TokenLoginMethod = (typeof TOKEN_LOGIN_METHODS)[number];
@@ -678,7 +678,7 @@ export interface AutoApproveStatus {
  * One sign-in method of the wallet's account (`hana.account()`; no `sub`, no address): the root (`root: true`, always
  * active) or a member, pending until `effectiveAtMs` or active since then. `provider: 'passkey'` is taken by an SDK
  * built from this code on; an older SDK (0.7.0 and earlier) refuses the whole answer, so a vault names a passkey here
- * and in `LinkChange` only to an SDK that takes it (passkey-spec.md piece 6, question 3: SDK 0.8.0 or later).
+ * and in `LinkChange` only to an SDK that takes it (SDK 0.8.0 or later).
  */
 export interface AccountMethod {
   provider: LoginMethod;

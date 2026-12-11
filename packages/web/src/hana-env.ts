@@ -63,9 +63,9 @@ export interface HanaEnv {
    */
   readonly evmPreview?: Readonly<Record<string, { readonly rpc: string; readonly rpcFallback: string }>>;
   /**
-   * Passkey sign-in (manifest `passkey`, passkey-spec.md piece 6, P5-a): the passkey domain, always `authOrigin`'s
-   * exact host. Absent: passkeys are off in this env, and no page reaches any passkey code. One of the window's two
-   * locks on its passkey button (the other: the app's methods); nothing reads it yet (piece 6 does).
+   * Passkey sign-in (the env manifest's `passkey` block): the passkey domain, always `authOrigin`'s exact host.
+   * Absent: passkeys are off in this env, and no page reaches any passkey code. One of the window's two locks on its
+   * passkey button (the other: the app's methods); nothing reads it yet.
    */
   readonly passkey?: Readonly<{ readonly rpId: string }>;
 }

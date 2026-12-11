@@ -58,8 +58,8 @@ export interface AppConfig {
    * Email login: the sign-in methods the app offers and its scope can serve, in the order google, email, passkey. Older
    * APIs omit it (Google only). An app with email but no Google (`google: null`) is refused by isAppConfig until the
    * vault supports it. `passkey` only where the API's `PASSKEYS` switch is on, the app lists it and its scope's
-   * passkey client (`passkey:<scopeId>`) is in force (passkey-spec.md piece 6, P5-a); nothing in the pages offers it
-   * yet, so a vault reads it and passes nothing about it on.
+   * passkey client (`passkey:<scopeId>`) is in force; nothing in the pages offers it yet, so a vault reads it and
+   * passes nothing about it on.
    */
   loginMethods?: ('google' | 'email' | 'passkey')[];
   /** Present when `loginMethods` has email: the scope's email client, `email:<scopeId>`. */
@@ -380,7 +380,7 @@ export function isAppConfig(v: unknown): v is AppConfig {
 
 /**
  * `loginMethods`: distinct, known, in the order google, email, passkey, and Google among them (isAppConfig needs
- * `google`; an app with a passkey and no Google is not offered yet, passkey-spec.md piece 6 question 7).
+ * `google`; an app with a passkey and no Google is not offered yet).
  */
 const LOGIN_METHOD_LISTS = new Set(['["google"]', '["google","email"]', '["google","passkey"]', '["google","email","passkey"]']);
 const isLoginMethodList = (v: unknown): v is ('google' | 'email' | 'passkey')[] => Array.isArray(v) && LOGIN_METHOD_LISTS.has(JSON.stringify(v));

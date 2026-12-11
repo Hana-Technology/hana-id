@@ -25,6 +25,7 @@ import {
   HOME_LINK_RETIRE_CANCEL_ENDPOINT,
   HOME_LINK_RETIRE_ENDPOINT,
   HOME_PROOF_ONLY,
+  HOME_PROOF_ONLY_IN_HOME,
   HOME_RETIRE_PER_IP_MINUTE,
   HOME_RETIRE_PER_KEY_MINUTE,
   LINK_RETIRE_CANCEL_ENDPOINT,
@@ -833,6 +834,19 @@ describe('POST /v1/home/link/retire', () => {
     expect(asked).toEqual([]);
     expect(ledger.events.filter((e) => e.scope_id === scope && e.app_id === null)).toEqual([]);
     // The app's own route still takes its own token, behind the app's gate (unchanged).
+    fresh();
+    expect((await send(LINK_RETIRE_ENDPOINT, 'email')).status).toBe(200);
+  });
+
+  it('a token the issuer’s Home route minted is Home’s own: the app’s routes refuse it before a relay, behind every app gate (review of PR 366)', async () => {
+    for (const endpoint of [LINK_RETIRE_ENDPOINT, LINK_RETIRE_CANCEL_ENDPOINT]) {
+      fresh();
+      // The app's own key, origin and gate, a genuine token of an active backup: only the mark differs.
+      expect(await refusal(await send(endpoint, 'email', { jti: homeJti() })), endpoint).toEqual([403, HOME_PROOF_ONLY_IN_HOME, undefined]);
+    }
+    expect(near.sent).toEqual([]);
+    expect(asked).toEqual([]);
+    // Unmarked, the app's route takes it as before.
     fresh();
     expect((await send(LINK_RETIRE_ENDPOINT, 'email')).status).toBe(200);
   });

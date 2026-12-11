@@ -908,7 +908,8 @@ may cancel, not ask").** For a backup sign-in only, and stricter than the app's 
 sign-in must be Google or email (a passkey is `403 backup_only`); an email proof must be one the email issuer's own
 Home route minted (`POST /v1/email/home/start` with `kind: 'retire'`, D1046: its signed `jti` is `home-retire.` and 22
 base64url characters, which no other issuer route mints), else `403 not_home_proof`, so no email proof made in an
-app's window passes here without that app's gate (the app's route still takes its own); `jwt` must
+app's window passes here without that app's gate (the app's route still takes its own, and refuses a Home-marked
+one: `403 home_proof_only_in_home` on `/v1/link/retire` and `/v1/link/retire/cancel`); `jwt` must
 be an ID token, never a passkey proof's text (`400
 bad_request`: a passkey never asks for its own removal here); the token's identity must be Home's own sign-in's,
 provider and `sub` (`403 home_account_mismatch`); a Google token must be for one of the contract's shared Google
@@ -4665,8 +4666,12 @@ address's own), else `401 home_identity_invalid` and nothing mailed (D629).
   email backup. `commitment = {scopeId, rootIk: 64 lowercase hex, epoch, salt: [32 bytes]}` and nothing else: no
   action, no actor, no nonce. The nonce is the `retire-root` `link_change` nonce of the signer, the scope, that root,
   **the address's own identity key as the actor** (computed here from the address's `sub`), the epoch and the salt.
-  After the requester's IP limits and the identity check (`401 home_identity_invalid`), the wallet is read from NEAR
-  on both providers and must stand exactly so: the scope lists its email client `email:{scope}`, the address's
+  Order: the requester's IP limits; the address (`400 invalid_email`) and the body's shape, with no chain read (a
+  malformed commitment or a missing `identity` is `400 bad_request` in the words of an unknown kind, on any
+  contract); the contract's settings (the kind exists or not); the identity check (`401 home_identity_invalid`). Then
+  the wallet is read from NEAR on both providers and must stand exactly so: Home's email sign-in is in force
+  (`("email", "hana-home")` on the exit list, so the emergency removal stops this code and its mail too), the scope
+  lists its email client `email:{scope}`, the address's
   identity is in an account whose own sign-in is a passkey with that `rootIk` and that `epoch`, no removal waits or is
   in force, and the address is an active backup of it. Every way it doesn't is one answer, `409 retire_refused`,
   with one sentence and nothing mailed (it says nothing a signed-in person can't read on NEAR for their own address;

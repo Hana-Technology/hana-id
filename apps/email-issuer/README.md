@@ -24,7 +24,8 @@ removal code, without an app's name, to an address signed in to Passport Home, f
 names the scope, the passkey's identity key, the epoch and a salt; the issuer computes the `retire-root` nonce with
 the address's own identity as the actor (`src/commitment.ts` `homeRetireNonce`) and reads the wallet from NEAR: only
 an active email backup of that passkey's wallet gets a code, and every other state is one `409 retire_refused`
-(`src/handlers.ts` `homeRetireGate`), again at `resend` and before `verify` compares. Limits are Home's (`derive`'s).
+(`src/handlers.ts` `homeRetireGate`; Home's email sign-in out of force on the exit list is one of them), again at
+`resend` and before `verify` compares. The address and the body's shape are checked before any chain read. Limits are Home's (`derive`'s).
 The token is for `email:{scope}` with a `jti` of `home-retire.` and 22 characters, which only this route mints: the
 API's `POST /v1/home/link/retire` takes an email proof only with it. Tests: `test/home-retire.test.ts`.
 

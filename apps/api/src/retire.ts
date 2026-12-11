@@ -132,6 +132,8 @@ export const HOME_RETIRE_CANCEL_PER_IP_MINUTE = 10;
 export const HOME_RETIRE_CANCEL_PER_KEY_MINUTE = 5;
 /** Home's request with an email proof that isn't the issuer's Home route's own (D1046). */
 export const HOME_PROOF_ONLY = 'not_home_proof';
+/** The reverse: a token the issuer's Home route minted, sent to an app's removal route. */
+export const HOME_PROOF_ONLY_IN_HOME = 'home_proof_only_in_home';
 export const HOME_RETIRE_PER_IP_MINUTE = 10;
 export const HOME_RETIRE_PER_KEY_MINUTE = 5;
 const HOUR = 3_600_000;
@@ -369,6 +371,9 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
     if (!verified.ok) return loginTokenRefusal(ctx, r.home && verified.status === 401 ? { ...verified, status: 403 } : verified);
     if (verified.token.nonce === null) return reject(ctx, 400, 'nonce_mismatch', 'The ID token has no nonce');
     actor = verified.token;
+    // A token the issuer's Home route minted is Home's own (D1046): the app's route never takes it, whatever app
+    // gate it came through (review of PR 366). Home's page sends it to Home's route only.
+    if (!r.home && actor.homeRetire === true) return reject(ctx, 403, HOME_PROOF_ONLY_IN_HOME, 'A code Passport Home sent removes a passkey only in Passport Home');
     if (r.asker) {
       // The same identity as the Home sign-in (`sub` is global): one Home user can never ask with another's proof.
       if (actor.provider !== r.asker.provider || actor.sub !== r.asker.sub) return reject(ctx, 403, 'home_account_mismatch', 'Sign in as the same account you used in Home');

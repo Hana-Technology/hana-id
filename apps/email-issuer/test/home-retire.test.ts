@@ -236,8 +236,10 @@ describe('Passport Home’s removal code: only for the address’s own Home sign
     const w = await wallet(h, email);
     const own = await idFor(h, email);
     const mails = h.sender.to(email).length;
-    const none = await retire(h, email, w.commitment, undefined);
-    expect(await answer(none)).toEqual({ status: 400, body: { error: 'identity is required for kind retire', code: 'bad_request' } });
+    // No identity: the unknown kind's own 400 (the words an issuer without removals has always used).
+    const none = await answer(await retire(h, email, w.commitment, undefined));
+    expect(none.status).toBe(400);
+    expect(none).toEqual(await answer(await h.call(HOME_START, { email, kind: 'nothing', commitment: w.commitment })));
     const refused = async (token: unknown) => {
       const r = await retire(h, email, w.commitment, token);
       expect(await answer(r)).toMatchObject({ status: 401, body: { code: 'home_identity_invalid' } });
@@ -393,6 +395,60 @@ describe('Passport Home’s removal code: only for an active backup of that pass
     const { challengeId } = (await s.json()) as { challengeId: string };
     h.chain.unlink(w.scope, [PASSKEY_PROVIDER, ROOT_SUB], ['email', w.sub]);
     expect(await answer(await h.call('/v1/email/verify', { challengeId, code: h.sender.codeFor(email) }))).toEqual(REFUSED);
+  });
+});
+
+describe('Passport Home’s removal code: Home’s email sign-in stopped (the exit list’s emergency removal)', () => {
+  const REFUSED = { status: 409, body: { error: 'Passport Home can’t send a code to remove that passkey', code: HOME_RETIRE_REFUSED } };
+
+  it('no code is mailed once ("email", "hana-home") is out of force, and one already mailed gives no token', async () => {
+    const h = await harness();
+    const email = addr('stop');
+    const w = await wallet(h, email);
+    const id = await idFor(h, email);
+    const s = await retire(h, email, w.commitment, id);
+    expect(s.status).toBe(202);
+    const { challengeId } = (await s.json()) as { challengeId: string };
+    const mails = h.sender.sent.length;
+    h.chain.homeExit = false;
+    expect(await answer(await retire(h, email, { ...w.commitment, salt: [...bytes(32)] }, id, { ip: '10.203.1.7' }))).toEqual(REFUSED);
+    h.clock.now += 31_000;
+    expect(await answer(await h.call('/v1/email/resend', { challengeId }))).toEqual(REFUSED);
+    expect(await answer(await h.call('/v1/email/verify', { challengeId, code: h.sender.codeFor(email) }))).toEqual(REFUSED);
+    expect(h.sender.sent.length).toBe(mails);
+    // Back in force: the same code still works (the refusal never spent it).
+    h.chain.homeExit = true;
+    expect((await h.call('/v1/email/verify', { challengeId, code: h.sender.codeFor(email) })).status).toBe(200);
+  });
+});
+
+describe('Passport Home’s removal code: the address and the shape are checked before the chain is read', () => {
+  it('a bad address, a malformed commitment and a missing identity are 400 with the chain down, in the words of an unknown kind, with no read', async () => {
+    const h = await harness();
+    const email = addr('order');
+    const w = await wallet(h, email);
+    const id = await idFor(h, email);
+    for (const delay of [WEEK, null]) {
+      h.chain.retireDelay = delay;
+      h.chain.failConfig = true;
+      const calls = h.chain.calls.length;
+      const reads = h.chain.bothReads;
+      const mails = h.sender.sent.length;
+      let n = 0;
+      const ip = () => ({ ip: `10.204.${delay === null ? 1 : 2}.${n++}` });
+      expect(await answer(await retire(h, 'not an address', w.commitment, id, ip()))).toEqual({ status: 400, body: { error: 'Not a valid email address', code: 'invalid_email' } });
+      const unknown = async (commitment: unknown, identity: unknown) => answer(await h.call(HOME_START, { email, kind: 'nothing', commitment, ...(identity === undefined ? {} : { identity }) }, ip()));
+      const malformed = { ...w.commitment, action: 'cancel' };
+      for (const [commitment, identity] of [[malformed, id], [malformed, undefined], [w.commitment, undefined], [null, undefined]] as const) {
+        const got = await answer(await retire(h, email, commitment, identity, ip()));
+        expect(got.status).toBe(400);
+        expect(got).toEqual(await unknown(commitment, identity));
+      }
+      expect(h.chain.calls.length).toBe(calls);
+      expect(h.chain.bothReads).toBe(reads);
+      expect(h.sender.sent.length).toBe(mails);
+      h.chain.failConfig = false;
+    }
   });
 });
 

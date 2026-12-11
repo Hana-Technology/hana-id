@@ -1142,6 +1142,9 @@ async function homeRetireGate(ctx: Ctx, scopeId: string, sub: string, removal: {
   const { chain } = ctx.deps;
   const refused = (): Response => fail(ctx, 409, HOME_RETIRE_REFUSED, `${BRAND.home} can’t send a code to remove that passkey`);
   if ((await chain.retireDelayMs()) === null) return refused();
+  // Home's email sign-in itself must still be in force (`("email", "hana-home")` on the exit list): the council's
+  // emergency removal of it (D483) stops this code and its mail as it stops every other Home code.
+  if (!(await chain.homeEmailExit())) return refused();
   const scope = await chain.scope(scopeId);
   if (!scope?.clients.some(([p, a]) => p === EMAIL_PROVIDER && a === emailClientAud(scopeId))) return refused();
   const account = await chain.accountOnBoth(scopeId, EMAIL_PROVIDER, sub);
@@ -1210,20 +1213,26 @@ export async function handleHomeStart(request: Request, ctx: Ctx): Promise<Respo
   // A removal code (D1046) exists only where the contract has removals (layout v7: `get_config` lists
   // `retire_delay_ms`, read from the 60 s cache, after the requester's own limits counted). On an older contract
   // `retire` is the unknown kind it has always been, answered in the same words; a chain that can't be read answers 502.
-  const retire = asksRetire && (await deps.chain.retireDelayMs()) !== null;
-  if (asksRetire && !retire && b.identity !== undefined) return fail(ctx, 400, 'bad_request', IDENTITY_RULE);
-  if (retire && b.identity === undefined) return fail(ctx, 400, 'bad_request', 'identity is required for kind retire');
+  // The address and the body's shape come first, with no chain read (review of PR 366): a malformed `retire` body is
+  // answered in the words an older contract's issuer has always used for it (an unknown kind; `identity` sent where
+  // none is taken), whichever contract is deployed, so those answers never depend on the chain being readable.
   if (typeof b.email !== 'string' || b.email.length > 1024) return fail(ctx, 400, 'invalid_email', 'Not a valid email address');
   const r = normalizeEmail(b.email);
   if (!r.ok) return fail(ctx, 400, 'invalid_email', 'Not a valid email address');
   const now = deps.now();
+  const parsedRetire = asksRetire ? parseHomeRetireCommitment(b.commitment) : null;
+  if (asksRetire && (!parsedRetire?.ok || b.identity === undefined)) {
+    if (b.identity !== undefined) return fail(ctx, 400, 'bad_request', IDENTITY_RULE);
+    const unknown = homeCommitmentNonce(deps.env.SIGNER_ACCOUNT, b.kind, b.commitment, now);
+    return fail(ctx, 400, 'bad_request', unknown.ok ? 'Malformed commitment' : unknown.message);
+  }
+  const retire = asksRetire && (await deps.chain.retireDelayMs()) !== null;
+  if (asksRetire && !retire) return fail(ctx, 400, 'bad_request', IDENTITY_RULE);
   let c: { purpose: Purpose; scopeId: string | null; nonce: string };
   let removal: { rootIk: string; epoch: number } | null = null;
   /** A removal code only: the address's own `sub` (the actor), never logged. */
   let actorSub = '';
-  if (retire) {
-    const parsedRetire = parseHomeRetireCommitment(b.commitment);
-    if (!parsedRetire.ok) return fail(ctx, 400, 'bad_request', parsedRetire.message);
+  if (retire && parsedRetire?.ok) {
     // Only someone signed in to Passport Home as this very address can have a removal code mailed to it.
     if (!(await homeIdentityHolds(ctx, b.identity, r.email))) return fail(ctx, 401, 'home_identity_invalid', `Sign in to ${BRAND.home} with this email first`);
     // The actor is this address's own email identity in that scope, computed here: never a key the page sent.

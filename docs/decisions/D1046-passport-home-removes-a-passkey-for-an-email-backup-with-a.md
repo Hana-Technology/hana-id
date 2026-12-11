@@ -16,7 +16,8 @@
      on an older one it is answered as the unknown kind, in today's words.
   2. **Who gets a code.** Only an address signed in to Home as itself (`401 home_identity_invalid` otherwise) that
      NEAR, on both providers, shows as an active backup of a wallet made with the named passkey at the named epoch,
-     with no removal waiting or in force, in a scope that lists `email:{scope}`. Every other state is one answer,
+     with no removal waiting or in force, in a scope that lists `email:{scope}`, while Home's email sign-in is in
+     force on the exit list (the emergency removal stops this code too; review of PR 366). Every other state is one answer,
      `409 retire_refused`, one sentence, nothing mailed. It comes after the identity check, so it says only what the
      signed-in person can read on NEAR for their own address. The wallet is read again at `resend` and at `verify`
      before the code is compared. A chain that can't be read is 502.
@@ -46,11 +47,14 @@
      claim, and the contract takes only `email:{scope}` for `retire_root`; a new claim would need both changed in
      step with every deployed reader, a new audience a contract change. The `jti` is signed, already allowed, and
      unused by the contract.
-  2. **A Home-marked token also passes the app's route**, behind that app's gate, as any `retire-root` token of the
-     scope does. Home's page sends it only to Home's route.
+  2. **The app's routes refuse a Home-marked token** (`403 home_proof_only_in_home`; review of PR 366): it removes a
+     passkey only through Home's route.
   3. **One refusal for every wallet state**, rather than reasons: the page reads the state itself and shows "may have
      changed".
-  4. **On a contract without removals** a `retire` request still counts in the requester's IP windows before its 400.
+  4. **The address and the body's shape are checked before the chain is read** (review of PR 366): a malformed
+     `retire` body is a 400 in the words of an unknown kind on any contract. A well-formed one on a contract without
+     removals is the 400 "identity … refused otherwise", after the requester's IP windows counted it (before them
+     until now).
   5. **Wallets under the email exit (`hana-home` audience) are not offered it**: the contract's `retire_root` takes
      the scope's own email client.
 - **Rejected.** Letting Home's page use an app's publishable key for the code (D902). Taking any `email:{scope}`

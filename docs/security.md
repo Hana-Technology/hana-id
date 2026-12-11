@@ -2333,7 +2333,7 @@ relayer's NEAR, the MPC's work and the contract's storage, never a wallet. The w
 | Requests sent side by side cannot outrun those counts: every passkey relay takes a slot per address (3) and per app (20) before it is sent; a mismatch keeps the address's for an hour and never the app's. A slot is a lease of 180 s from the reserve, longer than its relay can be waited for (a 150 s deadline passed to the relayer, plus 5 s), and settled on every path (a throw; a caller who hangs up: the settle runs in a chain held by `waitUntil`, about 30 s), so abandoned requests hold an address's or an app's slots for 180 s at most and never more than 3 and 20 are open | `reservePasskeyRelay`, `settledPasskeyRelay`, `RateLimiter.lease`, `relay`'s `notAfterMs`; "an open-relay slot is a lease" tests, `relayer.test.ts` "a relay with an overall deadline"; "six at once from one address" |
 | A stopped app and a blocked address are refused before anything is read from the chain | `passkeyStopped`, `passkeyIpBlocked` ahead of `verifyPasskeyLogin`; "refused before the chain is read" |
 | A new session's end is at least 60 s from now and at most 24 h less 60 s, **for every sign-in method** at `POST /v1/sessions`, `POST /v1/login` and `POST /v1/home/login` (D973; first built for passkeys only), and a waiting passkey address counts 60 s after its time: nothing the contract would refuse on the block's time is relayed | `toCreateSession`'s `SESSION_EDGE_MARGIN_MS`, `PASSKEY_ORIGIN_MARGIN_MS`; `session-expiry-margins.test.ts`, the email, Home and passkey edge tests |
-| Nothing of a proof is logged, stored or sent back: not its text, the key, the `sub`, the fingerprint or the credential id. What a passkey sign-in stores: its `passkey_seen` row (a hash); the usage event every login writes (the keyed user id, as for tokens); for a key export the `key_exported` row (an internal id); events hold the app, the public transaction hash and counts. **No wallet directory row** (`end_users`, `end_user_identities`, which keep a `sub` in clear) and so no Support ID, until the directory's passkey part is built | "nothing of a proof reaches the logs or an answer"; migration 0039's CHECK on `key_hash` |
+| Nothing of a proof is logged, stored or sent back: not its text, the key, the `sub`, the fingerprint or the credential id. What a passkey sign-in stores: its `passkey_seen` row (a hash); the usage event every login writes (the keyed user id, as for tokens); for a key export the `key_exported` row (an internal id); events hold the app, the public transaction hash and counts. **No wallet directory row from the login itself** (`end_users`, `end_user_identities`, which keep a `sub` in clear) and so no Support ID. The directory does get the wallet's user and the passkey as its root row, `sub` in clear, from a backup's sign-in (the Tech Lead's decision, D1047) and from the vault's wallet record after any sign-in on the path, the passkey's own included (found 2026-12-11, open in D1047) | "nothing of a proof reaches the logs or an answer"; migration 0039's CHECK on `key_hash` |
 | The limiters fail closed: D1 or a limiter that cannot be reached refuses the request, nothing is relayed | `503 config_unavailable` / `rate_limiter_unavailable` in `login()` |
 
 Known limits, all open while the switch is off:
@@ -2541,8 +2541,15 @@ Known limits, open while the switch is off (D1045's open points):
 - An automatic link into a passkey wallet at sign-in stays refused; a waiting backup of a passkey wallet has no
   "Cancel this link" in the sign-in window (its words are not chosen).
 - Passport Home's export refuses a passkey wallet's backup.
-- The wallet directory gets the wallet's user and a root row for the passkey (its `sub` is the key id) at a
-  backup's first sign-in, by the rule for any member; a passkey's own sign-in writes none.
+- **The wallet directory ties the backup to the passkey wallet (accepted, D1047).** A backup's sign-in writes the
+  wallet's user, the backup's row and the passkey as the root row (its `sub` in clear), and its answer carries the
+  wallet's Support ID. Staff, and a leaked database, can tie that email or Google account to the passkey wallet. A
+  passkey's own `/v1/login` writes no row and has no Support ID.
+- **The vault's wallet record writes the same root row for a passkey-only wallet** (`POST /v1/wallets/record` reads
+  the root from the session's path): so "a passkey has no directory row" holds only for `/v1/login`. Open in D1047.
+- **Passport Home** finds a backup as a member of the passkey root and, once the chain confirms it (`confirmMember`),
+  shows and stops that wallet's devices, as for any linked sign-in (`home-devices.test.ts` "a backup of a passkey's
+  wallet…"); a stale row reaches nothing. Home reads no row for a passkey itself.
 
 ### Key export of a passkey's wallet (passkey-spec.md piece 6 "Key export", D1041; `packages/web/src/auth/export-page.ts`, `vault.ts` `exportPasskeySub`; built, unreachable in every env)
 

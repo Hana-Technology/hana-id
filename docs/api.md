@@ -723,8 +723,11 @@ relayed arguments are the same, with the proof's text as `jwt`, unchanged.
   ends by itself an hour later (`expires_at`) and never replaces a stop a person wrote. Until 2026-12-09 the list
   was empty and the app's count only alerted.
 - **After a success** the passkey's `passkey_seen` row is written (or `returned_at` set on the first success of a
-  later UTC day). **The wallet directory is not written** for a passkey (`end_users`, `end_user_identities`: the
-  directory keeps a `sub` in clear, and its passkey part is a later piece), so the answer carries no `supportId`.
+  later UTC day). **The wallet directory is not written by a passkey's own login** (`end_users`,
+  `end_user_identities`), so its answer carries no `supportId`. A backup's login (a Google or email member of a
+  passkey's wallet) is a token's: it writes the wallet's user, the backup's row and the passkey as the root row, its
+  `sub` in clear, and carries that user's `supportId` (D1047). The vault's `POST /v1/wallets/record` writes the same
+  user and root row, with the wallets, for any session on a passkey's path, the passkey's own included.
   The usage event is written as for every login, and a key export's `key_exported` row (an internal id, no `sub`). The refused-request memory's key for a passkey request is made from the verified content (method,
   scope, `cred`, the key's fingerprint, the nonce), not from the request's text.
 
@@ -1310,7 +1313,8 @@ prepare windows; send's signature already bound the account, and now also the se
 
 ### `POST /v1/wallets/record` — the wallet directory · W
 
-`directory/record.ts` (D310, D313, D755–D757). The vault sends it once after each login, in the background (D317), and,
+`directory/record.ts` (D310, D313, D755–D757). The vault sends it once after each login, in the background (D317; whichever
+sign-in opened the session: for a path of a passkey the root row is the passkey's, its `sub` in clear, D1047), and,
 for an SDK of 0.4.0 or later, once at an unlock until this session's NEAR account is recorded (D756). Body (≤ 4 KiB,
 exactly these fields): `{sessionPublicKey: number[32], issuedAtMs, path, wallets: {stellar: {address, signature:
 number[64]}, evm: {address, signature: number[65]}, near?: {address, signature: number[64]}}, sessionSignature:

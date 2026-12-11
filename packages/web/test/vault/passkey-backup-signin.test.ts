@@ -290,6 +290,29 @@ describe('a backup opens the passkey’s wallet: the same path, the same address
   });
 });
 
+describe('the wallet record (POST /v1/wallets/record) goes out for the passkey’s path, whoever opened the session (D1047)', () => {
+  const records = (b: Browser) => b.backend.calls.filter((c) => c.path === '/v1/wallets/record').map((c) => c.body as { path: string; wallets: Record<string, { address: string }> });
+
+  it('after the passkey’s own sign-in and after its backup’s: the same path and the same addresses, nothing naming the backup', async () => {
+    const b = walletBrowser();
+    const d = esDevice();
+    wallet(b, d, [{ who: E }]);
+    const first = await passkeyLogin(await tab(b), d);
+    await expect.poll(() => records(b).length).toBe(1);
+    const second = await backupLogin(await tab(b), 'email');
+    await expect.poll(() => records(b).length).toBe(2);
+    for (const [r, reply] of [
+      [records(b)[0]!, first.reply],
+      [records(b)[1]!, second.reply],
+    ] as const) {
+      expect(r.path).toBe(passkeyPath(d));
+      expect(r.wallets.evm!.address).toBe(addressesIn(reply).evm);
+      expect(r.wallets.stellar!.address).toBe(addressesIn(reply).stellar);
+      expect(JSON.stringify(r)).not.toContain(EMAIL_SUB);
+    }
+  });
+});
+
 describe('both NEAR providers decide the path (D263, unchanged for a passkey root)', () => {
   /** A wallet of `d` with the email backup, and a tab. */
   async function setup(lie?: (b: Browser, d: Device) => void) {

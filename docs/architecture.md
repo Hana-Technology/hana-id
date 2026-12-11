@@ -2766,6 +2766,11 @@ relays the backup's token as any member's.
   and email flow, and its `exportPath` (`auth/export-path.ts`) passes `passkeyRoot` in a build with the switch, so
   the backup's fresh sign-in there gets the passkey's path, confirmed on both providers, and the address check
   holds. Passport Home's export does not pass the option.
+- **The wallet directory and the Support ID (D1047)**: a backup's `/v1/login` writes the wallet's user, the backup's
+  row and the passkey as the root row (its `sub` in clear), and carries the wallet's Support ID; a passkey's own
+  `/v1/login` writes no row and carries none. The vault's `POST /v1/wallets/record` writes the user, the wallets and
+  the same root row after any sign-in on the path, the passkey's own included. Passport Home then finds the backup as
+  a member of the passkey root (`home/root.ts`), confirmed on chain before its devices and stops act on that wallet.
 - **Not built**: an automatic link into a passkey wallet at sign-in (refused, `root_unsupported`); a waiting backup's
   "Cancel this link" for a passkey wallet (D1045's open points).
 - **Tests**: `packages/web/test/vault/passkey-backup-signin.test.ts`, `packages/web/test/auth/export-path.test.ts`,

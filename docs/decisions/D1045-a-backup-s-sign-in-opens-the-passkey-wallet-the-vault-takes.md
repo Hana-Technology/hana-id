@@ -39,10 +39,8 @@
 - **Open points, for the Tech Lead.** (a) An automatic link into a passkey wallet at sign-in (`judgeLink`, case A)
   stays refused: the spec does not decide it. (b) A waiting email backup's "Cancel this link" (D864) is not offered
   for a passkey wallet: the relay's notice takes Google or email only, and its line would need wording that has not
-  been chosen. (c) The wallet directory: a backup's sign-in writes the wallet's user, a root row for the passkey
-  (its `sub` is the key id, the text the path carries on chain) and the backup's row, by the rule for any member
-  (D314), and the answer carries that user's Support ID; a passkey's own sign-in still writes none (D972 choice 18).
-  Nothing in the API changed; pinned by `wallet-directory.test.ts`. (d) Point 6 locks out a backup of a passkey
+  been chosen. (c) The wallet directory's passkey root row at a backup's
+  sign-in: decided, D1047. (d) Point 6 locks out a backup of a passkey
   wallet in an app without email where the env has no email issuer (whether any env with passkeys will be so set
   up was not checked here).
 - Address impact: **none**. No path or key derivation changes. A backup's session is on the passkey wallet's

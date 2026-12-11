@@ -539,6 +539,59 @@ describe('POST /v1/home/shares/revoke ("Sign out this device")', () => {
     expect((await storedShare(d.shareId))!.revoked_at).not.toBeNull();
   });
 
+  it('D1047: a backup of a passkey’s wallet reaches that wallet’s devices and stops once the chain confirms it; a stale row reaches nothing', async () => {
+    // What the directory holds after the backup signed in to the app (directory/sync.ts): the wallet's user, the
+    // passkey as its root (the passkey's `sub`), the backup as an active member.
+    const app = await policyApp();
+    const backup = await home();
+    const stranger = await home();
+    const pk = hex64();
+    const now = Date.now();
+    const userId = `hu_${b36(26)}`;
+    await env.DB.prepare('INSERT INTO end_users (user_id, token_sub, support_code, scope_id, created_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)')
+      .bind(userId, identitySub(userSubKey(), app.scope, { provider: 'passkey', sub: pk }), 'ABCDEFGH', app.scope, now)
+      .run();
+    for (const [provider, sub, role] of [
+      ['passkey', pk, 'root'],
+      ['google', backup.sub, 'member'],
+    ] as const) {
+      await env.DB.prepare('INSERT INTO end_user_identities (scope_id, identity_key, user_id, provider, sub, role, status, effective_at, first_seen_at, observed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?8)')
+        .bind(app.scope, hex64(), userId, provider, sub, role, 'active', now)
+        .run();
+    }
+    let linked = true;
+    near.views.get_identity = (a) => {
+      const member = linked && a.provider === 'google' && a.sub === backup.sub;
+      return { key: ikSync(a.scope_id as string, a.provider as string, a.sub as string), status: member ? 'member' : 'own', opened: !member, root: member ? { provider: 'passkey', sub: pk } : null, effective_at_ms: null, account_epoch: 0 };
+    };
+    // A device of the wallet: a session on the passkey's own path (the passkey's sign-in, or the backup's).
+    const d = await device(app, pk, { provider: 'passkey', consent: true });
+    const other = await device(app, pk, { provider: 'passkey' });
+
+    // The backup sees the wallet's devices; someone else sees none of them.
+    expect((await ofScope(backup, app.scope)).devices.map((x) => x.shareId).sort()).toEqual([b64(d.shareId), b64(other.shareId)].sort());
+    expect((await devices(backup)).scopes[0]!.devices.map((x) => x.shareId).sort()).toEqual([b64(d.shareId), b64(other.shareId)].sort());
+    expect((await ofScope(stranger, app.scope)).devices).toEqual([]);
+    await expectCode(await stop(stranger, 'share', { shareId: b64(d.shareId) }), 404, 'unknown_share');
+    expect((await storedShare(d.shareId))!.revoked_at).toBeNull();
+
+    // The chain no longer links the backup (removed; the directory's row is stale): nothing of the wallet, no stop.
+    linked = false;
+    clearViewCaches();
+    expect((await ofScope(backup, app.scope)).devices).toEqual([]);
+    await expectCode(await stop(backup, 'share', { shareId: b64(d.shareId) }), 404, 'unknown_share');
+    expect((await storedShare(d.shareId))!.revoked_at).toBeNull();
+
+    // Linked again: the backup stops the wallet's auto-approve and signs its device out.
+    linked = true;
+    clearViewCaches();
+    expect((await stop(backup, 'consent', { consentId: b64(d.consentId!) })).status).toBe(200);
+    expect((await consentRow(d.consentId!))!.revoked_at).not.toBeNull();
+    expect((await stop(backup, 'share', { shareId: b64(d.shareId) })).status).toBe(200);
+    expect((await storedShare(d.shareId))!.revoked_at).not.toBeNull();
+    expect((await storedShare(other.shareId))!.revoked_at).toBeNull();
+  });
+
   it('works while the contract is paused: stopping never waits on an incident', async () => {
     const app = await policyApp();
     const me = await home();

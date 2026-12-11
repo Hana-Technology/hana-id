@@ -374,7 +374,7 @@ describe('POST /v1/login: every other combination is refused before the relay (D
 });
 
 describe('the contract refusing a sign-up backup after the API passed it (a race)', () => {
-  it('"A sign-up backup needs a new wallet": 422 contract_rejected not_new_wallet, never a verifier mismatch; the next request is relayed again', async () => {
+  it('"A sign-up backup needs a new wallet": 422 contract_rejected not_new_wallet, never a verifier mismatch; the next request is relayed again', { retry: 0 }, async () => {
     const { app, aud, near } = await setup();
     near.refuseWith = SIGNUP_NOT_NEW;
     const passkey = es256Passkey();
@@ -386,7 +386,7 @@ describe('the contract refusing a sign-up backup after the API passed it (a race
     expect((await login(app, (await signupBody(app, aud, passkey)).body)).status).toBe(200);
   });
 
-  it('the backup’s refusals map to their reasons, and none counts as a passkey verifier mismatch', () => {
+  it('the backup’s refusals map to their reasons, and none counts as a passkey verifier mismatch', { retry: 0 }, () => {
     const fail = (error: string) => ({ ok: false as const, status: 422, code: 'contract_rejected', error, nearTx: 'tx', executor: env.SIGNER_ACCOUNT });
     const table: [string, string][] = [
       [SIGNUP_NOT_NEW, 'not_new_wallet'],

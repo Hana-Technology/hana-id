@@ -2575,7 +2575,8 @@ the next section (piece 6-2). The vault never calls WebAuthn.
 
 - **The gate** (`passkeyOffered`): the env's build has `HanaEnv.passkey` whose `rpId` is the auth origin's exact host,
   `GET /v1/app` lists `passkey`, the page's hello names an SDK of `PASSKEY_SDK_MIN` (0.8.0) or later, and the page did
-  not ask for a method by name. Then auth-params carry `methods` with `passkey` last, `passkeyExpiresAtMs` (the
+  not ask for another method by name (`hana.login({method: 'passkey'})`, piece 6-3, adds `method: 'passkey'` to
+  auth-params; with a lock shut it is refused `login_method_unavailable`). Then auth-params carry `methods` with `passkey` last, `passkeyExpiresAtMs` (the
   server-corrected clock + `PASSKEY_PROOF_TTL_MS`, 10 min) and the follow-up key. Otherwise the message is today's,
   and a relayed `{passkey}` answer is refused `token_invalid`. The `passkey` progress stage (the device's sheet is up)
   reaches the partner's page only from such a sign-in and only for such an SDK. A Google sign-in in a login whose
@@ -2612,7 +2613,9 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   pairing check for that path only. No early part (instant sign-in) and no email sheet.
 - **Afterwards**: a passkey wallet's saved session reopens only in a build with the switch and for an SDK of 0.8.0 or
   later; an older page of the same app leaves the record alone (it is not deleted). `hana.account()` names a passkey
-  root only to such an SDK. `hana_linkAccount` and key export refuse a passkey wallet (later pieces); a backup is
+  root only to such an SDK, and gives it `passkeyRemoval` (piece 6-3): null, or the identity's `retirement` as
+  `{effectiveAtMs, requestedByKind, inForce, final}`, a passkey wallet's account read on both providers
+  (`readPasskeyAccount`; a disagreement is `api_unavailable`). An older SDK gets `{methods}` exactly. `hana_linkAccount` and key export refuse a passkey wallet (later pieces); a backup is
   offered in the sign-in window instead (6-4, below).
 - **Headers** (API): every Hana page sends `Permissions-Policy: publickey-credentials-get=(),
   publickey-credentials-create=()`; `/login`, `/home` and `/export` send `(self)` for both; `/login/email` sends

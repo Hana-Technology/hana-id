@@ -92,6 +92,11 @@ export class Chain {
   /** `get_scope`'s `owners` by scope (contract `Owner` values, e.g. `{Oidc: {provider, sub}}`); a scope not listed has none. */
   readonly scopeOwners = new Map<string, unknown[]>();
   /**
+   * The scopes whose passkey client (`("passkey", "passkey:<scope_id>")`) is in force (`get_scope`'s `clients`): the
+   * API's GET /v1/app lists a passkey only for these (passkey piece 6-3; `newApp({loginMethods})` with `passkey`).
+   */
+  readonly passkeyScopes = new Set<string>();
+  /**
    * Contract v3's accounts and links (build plan batches 7 and 8b), as packages/web's vault test harness models them:
    * identity keys whose own path was derived (`opened`, D130) and accounts by root identity key.
    */
@@ -296,7 +301,14 @@ export class Chain {
         return {
           value:
             typeof args.scope_id === 'string'
-              ? { id: args.scope_id, owners: this.scopeOwners.get(args.scope_id) ?? [], clients: this.emailKey ? [['email', `email:${args.scope_id}`]] : [], pending: [], action_nonce: 0, allow_shared: true }
+              ? {
+                  id: args.scope_id,
+                  owners: this.scopeOwners.get(args.scope_id) ?? [],
+                  clients: [...(this.emailKey ? [['email', `email:${args.scope_id}`]] : []), ...(this.passkeyScopes.has(args.scope_id) ? [['passkey', `passkey:${args.scope_id}`]] : [])],
+                  pending: [],
+                  action_nonce: 0,
+                  allow_shared: true,
+                }
               : null,
         };
       case 'scope_for_client':

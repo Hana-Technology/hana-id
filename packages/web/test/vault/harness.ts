@@ -473,7 +473,9 @@ export class FakeBackend {
     const found = this.accountOf(identityKeyHex(SCOPE, provider, sub));
     if (!found) return null;
     const a = found.account;
-    return { root: a.root, members: a.members.map(({ sub: _s, ...m }) => (void _s, m)), epoch: a.epoch, unlinked: a.unlinked };
+    // Layout v7: the removal of the account's root, waiting or in force (the root's identity key in `retirements`).
+    const retirement = this.retirements.get(found.rootKey);
+    return { root: a.root, members: a.members.map(({ sub: _s, ...m }) => (void _s, m)), epoch: a.epoch, unlinked: a.unlinked, ...(retirement ? { retirement } : {}) };
   }
 
   /** The identity a token names (Google compact or email JWS JSON). */

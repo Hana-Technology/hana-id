@@ -1,6 +1,7 @@
 ### D1032. Passport Home takes a passkey: the identity gate and Home's derive (P5-c)
 - Date 2026-12-11 · Status: **built, not merged, not deployed, unreachable in every env** (`PASSKEYS` is off everywhere;
-  the builder's choices where the design left a detail open, for the Tech Lead's review) · Branch: `feat/passkey-p5c-home`
+  the builder's choices where the design left a detail open, for the Tech Lead's review, except point 6, the Tech
+  Lead's decision of 2026-12-11; the security review of PR 349's three findings fixed: points 9, 5 and 10) · Branch: `feat/passkey-p5c-home`
   · Relates to D1028 (the design's answers), D972 (the passkey brakes, choices 8 and 18), D1021 (Home's removal cancel)
 - **Decision.** `docs/passkey-spec.md` piece 6, row P5-c, built as follows.
   1. **The switch.** With `PASSKEYS` not exactly `on`, every Home route answers a passkey exactly as before: a passkey
@@ -28,18 +29,37 @@
      (`home-login:<scope>:<sha256(path)>`), not an app's: Home has no app, and no other wallet's derives can fill it.
      A verifier mismatch keeps the address's slot for an hour and logs `passkey_verifier_mismatch`; Home has no app to
      count against or stop (as Home's removal cancel, D1021). The app stop and the first-time limit don't apply.
-  6. **No name for a passkey.** `POST /v1/home/profile` and `POST /v1/home/name-sharing` refuse a passkey Home
-     sign-in (`403 passkey_no_name`) before any read or write: both tables key a row by `(provider, sub)` in clear, and
-     nothing stores a passkey's `sub` in clear (D972 choices 8 and 18). The read answers "no name".
+     **A passkey derive always counts in D540's smaller daily share** (20% of `HOME_DERIVES_PER_DAY`), whether or not
+     it has opened: a passkey wallet costs nothing to make, so passkeys must not be able to spend the derives every
+     Google and email user's export or rescue needs that day (security review of PR 349, MEDIUM).
+  6. **No name for a passkey (the Tech Lead's decision, 2026-12-11).** People who sign in only with a passkey have no
+     name on Passport Home for now. `POST /v1/home/profile` and `POST /v1/home/name-sharing` refuse a passkey Home
+     sign-in (`403 passkey_no_name`) before any read or write (both tables key a row by `(provider, sub)` in clear, and
+     nothing stores a passkey's `sub` in clear, D972 choices 8 and 18); the read answers "no name"; piece 6-6 hides
+     the name section for them. A name for passkey-only users may come later, as a design of its own.
   7. **No directory row, no Support ID** for a passkey derive (D972 choice 18); `key_exported` is written by the keyed
      user id, as for an export.
   8. **The app list's route** for a passkey is `exit` while `("passkey", "hana-home")` is listed, else `none`.
+  9. **A removed passkey gets nothing of its former wallet** (security review of PR 349, HIGH). Its record stays and
+     its own path is still its wallet's, so before any Home route acts on a scope for a passkey (the devices list of a
+     scope, the name state for an app, the three stops, the fingerprint withdrawal, the derive), the chain is asked,
+     `get_identity` on the first two RPC providers, which must agree, whether the passkey's removal in that scope is in
+     force (`home/root.ts` `assertSignInKept`): `409 sign_in_removed` when it is, `503 near_unavailable` (the derive:
+     `502`) when the chain can't say; the withdrawal answers its usual `{reported: true}` and does nothing. A removal
+     that is only waiting changes nothing, as on chain (`assert_not_removed` refuses only one in force); one whose
+     time has come by the Worker's clock counts as in force a few seconds before the chain's block says so. The list
+     that needs no scope shows a passkey nothing (it has no directory row), without a chain read. Not cached.
+  10. **The gate remembers a verified proof** (the review's LOW) in its isolate for at most 60 s and never past the
+     proof's end, by sha256 of its text and the Origin: a hit skips the record read and the signature check only. An
+     emergency removal of a passkey address then reaches a Home sign-in within about two minutes instead of one. A
+     refused proof is never remembered; the derive always checks in full.
 - **Why.** The design says Home takes a passkey proof for `hana-home`; these are the details it left open, each the
   stricter reading. The order spends no chain read on a proof meant elsewhere. Point 6 follows from a decided rule.
 - **Rejected.** Holding read-only Home routes to the address's passkey block (it would shut a person out of reading
   their own Home for an hour over relays it costs nothing to refuse); a Home-wide open-relay pool (anyone with a
-  passkey wallet could fill it for everyone); a cache of agreed records for the gate (records never change, so it
-  would be safe, but every Home call reads them for now, as `POST /v1/login` does; revisit if Home is slow); storing a
-  passkey's name under a hash (a design of its own, not this piece's); a `passkey` field in `GET /v1/home/config`
+  passkey wallet could fill it for everyone); remembering a verified proof for the Home sign-in's whole life (up to 20
+  minutes: an emergency removal of a passkey address would wait that long); checking the removal once in the gate
+  (a removal is per scope, and the gate has none); storing a passkey's name under a hash (a design of its own, not
+  this piece's); a `passkey` field in `GET /v1/home/config`
   (the page's piece, 6-6, says what it needs).
 - Address impact: **none**. No path or key derivation is touched; no contract change.

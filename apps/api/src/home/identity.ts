@@ -36,7 +36,7 @@ import { passkeysOn } from '../passkey/verify.ts';
 import type { Limit } from '../rate-limiter.ts';
 import { MAX_BODY, isToken } from '../validate.ts';
 import { type ConfigView, getConfig, isExitClient, isSharedClient } from '../views.ts';
-import { homeProofProblem, verifyHomePasskey } from './passkey.ts';
+import { homeProofProblem, verifyHomeGatePasskey } from './passkey.ts';
 
 const HOME_ALLOW_HEADERS = `content-type, ${HOME_IDENTITY_HEADER}`;
 const HOME_METHODS = 'GET, POST, OPTIONS';
@@ -206,11 +206,13 @@ export async function homeGate(request: Request, env: Env, ctx: Ctx, opts: HomeG
 
   // 8'. A passkey proof, now that the Home key signed this request: the whole check the contract makes (the passkey
   // domain and address pairs, the record on both RPC providers, the signature) and the address the browser signed is
-  // this request's Origin (home/passkey.ts). Nothing is relayed here, so no relay margin.
+  // this request's Origin (home/passkey.ts). Nothing is relayed here, so no relay margin. A proof that passed is
+  // remembered for at most a minute (home/passkey.ts "The gate's cache"). Whether the passkey's removal is in force is a
+  // question per scope: root.ts asks it before any route acts on a scope.
   if (passkey) {
-    const proved = await verifyHomePasskey(env, header.jwt, now, { nonce, origin, relayed: false });
+    const proved = await verifyHomeGatePasskey(env, header.jwt, now, { nonce, origin });
     if (!proved.ok) return credentialFail(proved);
-    who = proved.token;
+    who = proved.who;
   }
   if (!who) return fail(401, 'invalid_home_identity', 'Malformed x-hana-home header');
 

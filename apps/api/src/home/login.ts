@@ -31,8 +31,9 @@
 // reaches a scope only through `("passkey", "hana-home")` on the exit list, and only where it already has a wallet
 // (`opened` true or an active member; the contract's "Nothing to open here"). Before any chain read for the proof, the
 // address's passkey block; after every limit, an open-relay slot for the address and one from the wallet's own pool;
-// a verifier mismatch keeps the address's slot and is logged (no app to stop). No directory row and no Support ID: no
-// passkey `sub` is stored in clear (D972 choices 8 and 18).
+// a verifier mismatch keeps the address's slot and is logged (no app to stop). A passkey whose removal in this scope is
+// in force is refused (root.ts `assertSignInKept`, both providers). A passkey derive always counts in D540's smaller
+// daily share. No directory row and no Support ID: no passkey `sub` is stored in clear (D972 choices 8 and 18).
 //
 // SECURITY: nothing here logs a token, a proof, a `sub`, a path or a path hash. A limiter name is a hash, never a `sub`.
 import { PASSKEY_PROVIDER, type VerifiedPasskeyProof, isPasskeyProofText, passkeyCkdPayload } from '@hana-id/core/passkey';
@@ -63,6 +64,7 @@ import { type Checked, isError } from '../validate.ts';
 import { forgetSession, getConfig, getScope, isExitClient, sessionKeyInUse } from '../views.ts';
 import { homeGate } from './identity.ts';
 import { verifyHomePasskey } from './passkey.ts';
+import { SignInRemoved, assertSignInKept } from './root.ts';
 
 export const HOME_LOGIN_ENDPOINT = '/v1/home/login';
 /** docs/hana-home-spec.md "Rate limits". */
@@ -226,11 +228,14 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
     // 6. Beside each other (all read the chain): the client admitted for this scope, the session key free, the contract
     // not paused and the token's kid active on chain, and where the identity stands. A standing the chain didn't confirm
     // fails closed here (unlike a partner login): the per-wallet limit needs the real path.
-    const [scope, inUse, gov, standing] = await Promise.all([
+    // A passkey: its removal in this scope not in force, on two RPC providers that agree (root.ts; the contract would
+    // refuse with `sign_in_removed`, after the relayer paid).
+    const [scope, inUse, gov, standing, kept] = await Promise.all([
       settle(checkHomeClientScope(env, token.provider, token.aud, scopeId, now, exec)),
       settle(sessionKeyInUse(env, req.sessionPublicKey, now)),
       chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, requestId),
       sessionStanding(env, scopeId, token.provider, token.sub, req.keyIndex),
+      settle(assertSignInKept(env, scopeId, token, now)),
     ]);
     if (!scope.ok) return reject(ctx, 502, 'near_unavailable', 'Could not read the scope');
     if (scope.value) return reject(ctx, scope.value.status, scope.value.code, scope.value.error);
@@ -238,6 +243,7 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
     if (inUse.value) return reject(ctx, 409, 'session_exists', 'This session key is already in use');
     if (gov) return chainGateResponse(ctx, gov);
     if (!standing.confirmed) return reject(ctx, 502, 'near_unavailable', 'Could not read this identity');
+    if (!kept.ok) return kept.error instanceof SignInRemoved ? reject(ctx, 409, 'sign_in_removed', 'This sign-in was removed from its wallet') : reject(ctx, 502, 'near_unavailable', 'Could not read this identity');
     if (standing.pending) return reject(ctx, 409, 'link_pending', 'This sign-in method’s link is pending');
     // Nothing to rescue (D544): from the view the standing already read, so no extra chain read. Not a member, and only
     // where links are open (`opened` is absent otherwise).
@@ -285,7 +291,9 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
     const takeBack = (): Promise<unknown> => Promise.allSettled(windows.map(async (w) => limiter(env, w.subject).unhit(w.limits, hitAt)));
     let count: number | null;
     try {
-      count = await countHomeDerive(env, day, max, !known);
+      // A passkey always counts in the smaller share (D540's 20%), whether or not it has opened: a passkey wallet costs
+      // nothing to make, so passkeys could otherwise spend the whole day's derives (security review of PR 349).
+      count = await countHomeDerive(env, day, max, !known || passkey !== null);
     } catch {
       await takeBack();
       return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');

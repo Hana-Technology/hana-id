@@ -14,10 +14,10 @@ import { PASSKEY_HOME_AUD, passkeyAud, passkeyCkdPayload } from '@hana-id/core/p
 import { KeyPair } from '@near-js/crypto';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { hex, sha256 } from '../src/bytes.ts';
+import { base64UrlEncode, hex, sha256 } from '../src/bytes.ts';
 import { ipKey, limiter } from '../src/handlers.ts';
 import { homeCoverage } from '../src/home/coverage.ts';
-import { homeProofProblem } from '../src/home/passkey.ts';
+import { HOME_PROOF_CACHE_MS, clearHomeProofCache, homeProofProblem, verifyHomeGatePasskey } from '../src/home/passkey.ts';
 import { HOME_LOGIN_ENDPOINT, checkHomeClientScope } from '../src/home/login.ts';
 import { clearLinkViewCaches } from '../src/link-views.ts';
 import { clearPanicCache } from '../src/panic-cache.ts';
@@ -26,7 +26,7 @@ import { PASSKEY_OPEN, PASSKEY_VERIFIER_PANICS } from '../src/passkey/limits.ts'
 import { ckdPayload, sessionNoncePreimage } from '../src/session-crypto.ts';
 import { clearViewCaches, getConfig } from '../src/views.ts';
 import { type EmailChain, withEmail } from './email-helpers.ts';
-import { GOOGLE_ISS, bytes, call, chain, google, newSessionKey, signSession, uid } from './helpers.ts';
+import { GOOGLE_ISS, bytes, call, chain, google, newSessionKey, seedApp, signSession, uid } from './helpers.ts';
 import { appKey } from './login-helpers.ts';
 import { RP_ID, RP_ORIGIN, type TestPasskey, es256Passkey, proofFor, rs256Passkey } from './passkey-helpers.ts';
 
@@ -58,6 +58,7 @@ function fresh(): void {
   clearLinkViewCaches();
   forgetPasskeyConfig();
   clearPanicCache();
+  clearHomeProofCache();
 }
 
 /** The passkey has a wallet (the chain's `opened`), as after a sign-in through an app. */
@@ -90,6 +91,8 @@ beforeEach(() => {
   near.install();
   hasWallet(passkey);
 });
+// The day's Home derive count is shared by every test: each starts from none.
+beforeEach(() => env.DB.exec('DELETE FROM home_usage'));
 afterEach(() => vi.restoreAllMocks());
 
 // ---- Home sign-ins ----
@@ -280,14 +283,14 @@ describe('the identity gate with a passkey (PASSKEYS on)', () => {
     }
   });
 
-  it('works for a passkey with no wallet yet (Home says "no wallets yet"), and reads the record on chain each time', async () => {
+  it('works for a passkey with no wallet yet (Home says "no wallets yet"); the record is read once, then the verified proof is remembered', async () => {
     near.identities.delete(`passkey#${passkey.sub}`);
     fresh();
     const home = await passkeyHome();
     const before = recordReads();
     expect((await probe(home)).status).toBe(200);
     expect((await probe(home)).status).toBe(200);
-    expect(recordReads() - before).toBe(2);
+    expect(recordReads() - before).toBe(1);
   });
 
   it('an app’s proof (aud passkey:<scope>) is never a Home identity, and costs no chain read', async () => {
@@ -604,5 +607,195 @@ describe('Home’s removal cancel with a passkey Home sign-in', () => {
     // Past the gate (no 401): the body's hana-home proof is refused as for another app.
     expect(await refusal(r)).toEqual([403, 'scope_mismatch']);
     expect(near.sent).toEqual([]);
+  });
+});
+
+// ---- the security review of PR 349 ----
+
+describe('a passkey whose removal is in force gets nothing of its former wallet from Home (review HIGH)', () => {
+  /** Two RPC providers, as in every env that turns passkeys on: both are asked and must agree. */
+  const TWO: Partial<typeof env> = { ...ON, NEAR_RPC_FALLBACKS: JSON.stringify([`${env.NEAR_RPC}/second`]) };
+  let removal: { inForce: boolean; effectiveAtMs: number } | null;
+  let app: Awaited<ReturnType<typeof seedApp>>;
+  const IN_FORCE = () => ({ inForce: true, effectiveAtMs: Date.now() - 60_000 });
+  const WAITING = () => ({ inForce: false, effectiveAtMs: Date.now() + 7 * 86_400_000 });
+  const identityReads = (): number => near.viewCalls.filter((v) => v.method === 'get_identity').length;
+  const ownPath = () => sha256(new TextEncoder().encode(`${scope}#passkey#${passkey.sub}#0`));
+  const id16 = () => crypto.getRandomValues(new Uint8Array(16));
+
+  beforeEach(async () => {
+    removal = null;
+    const base = near.views.get_identity!;
+    near.views.get_identity = (a) => {
+      const v = base(a) as Json;
+      if (a.provider !== 'passkey' || a.sub !== passkey.sub || !removal) return v;
+      const r = removal;
+      return { ...v, retirement: { requested_by: 'ab'.repeat(32), requested_at_ms: 1, effective_at_ms: r.effectiveAtMs, in_force: r.inForce, in_force_at_ms: r.inForce ? r.effectiveAtMs : null, recorded: false } };
+    };
+    app = await seedApp({ scope });
+  });
+
+  /** One device of the passkey's own wallet in `app`, with one consent under it. */
+  async function ownDevice(): Promise<{ shareId: Uint8Array; consentId: Uint8Array }> {
+    const shareId = id16();
+    const consentId = id16();
+    const pk = crypto.getRandomValues(new Uint8Array(32));
+    const now = Date.now();
+    await env.DB.prepare("INSERT INTO vault_shares (share_id, app_id, session_pk, path_hash, partner_origin, share_enc, kek_id, created_at, idle_until, abs_expires_at) VALUES (?1, ?2, ?3, ?4, 'https://partner.test', x'00', 1, ?5, ?6, ?6)")
+      .bind(shareId, app.id, pk, await ownPath(), now, now + 3_600_000)
+      .run();
+    await env.DB.prepare("INSERT INTO vault_consents (consent_id, app_id, share_id, session_pk, path_hash, partner_origin, policy_id, label, granted_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, 'https://partner.test', ?6, 'Policy', ?7, ?8)")
+      .bind(consentId, app.id, shareId, pk, await ownPath(), new Uint8Array(32), now, now + 3_600_000)
+      .run();
+    return { shareId, consentId };
+  }
+  const shareRevoked = async (shareId: Uint8Array) => (await env.DB.prepare('SELECT revoked_at FROM vault_shares WHERE share_id = ?1').bind(shareId).first<{ revoked_at: number | null }>())?.revoked_at !== null;
+  const consentRevoked = async (consentId: Uint8Array) => (await env.DB.prepare('SELECT revoked_at FROM vault_consents WHERE consent_id = ?1').bind(consentId).first<{ revoked_at: number | null }>())?.revoked_at !== null;
+
+  it('the devices list of the scope, the name state for its app, and the three stops: refused 409 sign_in_removed, nothing changed', async () => {
+    removal = IN_FORCE();
+    const d = await ownDevice();
+    const home = await passkeyHome();
+    const o = { env: TWO };
+    expect(await refusal(await send('GET', `/v1/home/devices?scopeId=${scope}`, home, o))).toEqual([409, 'sign_in_removed']);
+    expect(await refusal(await send('GET', `/v1/home/profile?appId=${app.id}`, home, o))).toEqual([409, 'sign_in_removed']);
+    expect(await refusal(await send('POST', '/v1/home/shares/revoke', home, { ...o, body: JSON.stringify({ shareId: base64UrlEncode(d.shareId) }) }))).toEqual([409, 'sign_in_removed']);
+    expect(await refusal(await send('POST', '/v1/home/consents/revoke', home, { ...o, body: JSON.stringify({ consentId: base64UrlEncode(d.consentId) }) }))).toEqual([409, 'sign_in_removed']);
+    expect(await refusal(await send('POST', '/v1/home/email-sharing/revoke', home, { ...o, body: JSON.stringify({ appId: app.id }) }))).toEqual([409, 'sign_in_removed']);
+    expect(await shareRevoked(d.shareId)).toBe(false);
+    expect(await consentRevoked(d.consentId)).toBe(false);
+  });
+
+  it('a removal that is only waiting changes nothing, as on chain: the same routes serve the passkey', async () => {
+    removal = WAITING();
+    const d = await ownDevice();
+    const home = await passkeyHome();
+    const o = { env: TWO };
+    const list = await send('GET', `/v1/home/devices?scopeId=${scope}`, home, o);
+    expect(list.status).toBe(200);
+    expect(await json(list)).toMatchObject({ scopes: [{ scopeId: scope, canStop: true }] });
+    expect((await send('GET', `/v1/home/profile?appId=${app.id}`, home, o)).status).toBe(200);
+    const email = await send('POST', '/v1/home/email-sharing/revoke', home, { ...o, body: JSON.stringify({ appId: app.id }) });
+    expect((await json(email)).code).not.toBe('sign_in_removed');
+    expect(await refusal(await send('POST', '/v1/home/consents/revoke', home, { ...o, body: JSON.stringify({ consentId: base64UrlEncode(d.consentId) }) }))).toEqual([200, undefined]);
+    expect(await refusal(await send('POST', '/v1/home/shares/revoke', home, { ...o, body: JSON.stringify({ shareId: base64UrlEncode(d.shareId) }) }))).toEqual([200, undefined]);
+    expect(await shareRevoked(d.shareId)).toBe(true);
+    expect(await consentRevoked(d.consentId)).toBe(true);
+  });
+
+  it('a removal whose time has come by the Worker’s clock counts as in force, before the chain’s block says so', async () => {
+    removal = { inForce: false, effectiveAtMs: Date.now() - 1 };
+    expect(await refusal(await send('GET', `/v1/home/devices?scopeId=${scope}`, await passkeyHome(), { env: TWO }))).toEqual([409, 'sign_in_removed']);
+  });
+
+  it('Home’s derive: refused 409 sign_in_removed before anything is counted or relayed; a waiting removal still derives', async () => {
+    removal = IN_FORCE();
+    expect(await refusal(await derive(await passkeyHome(), await deriveBody(), { env: TWO }))).toEqual([409, 'sign_in_removed']);
+    expect(derives()).toEqual([]);
+    expect(await env.DB.prepare('SELECT derives FROM home_usage').first()).toBeNull();
+    removal = WAITING();
+    expect((await derive(await passkeyHome(), await deriveBody(), { env: TWO })).status).toBe(200);
+    expect(derives()).toHaveLength(1);
+  });
+
+  it('a fingerprint withdrawal from a removed passkey reports nothing (the answer is the same, nothing past the removal read)', async () => {
+    const body = JSON.stringify({ scopeId: scope, chain: 'near', address: '1a'.repeat(32) });
+    removal = IN_FORCE();
+    let before = identityReads();
+    const r = await send('POST', '/v1/home/fingerprint-withdraw', await passkeyHome(), { env: TWO, body });
+    expect(await json(r)).toMatchObject({ reported: true });
+    // The two providers' reads of the removal, and not the standing read a withdrawal makes next.
+    expect(identityReads() - before).toBe(2);
+    removal = WAITING();
+    before = identityReads();
+    expect(await json(await send('POST', '/v1/home/fingerprint-withdraw', await passkeyHome(), { env: TWO, body }))).toMatchObject({ reported: true });
+    expect(identityReads() - before).toBeGreaterThan(2);
+  });
+
+  it('fails closed: providers that disagree, or a read that fails, answer 503 near_unavailable and change nothing', async () => {
+    const d = await ownDevice();
+    let n = 0;
+    removal = null;
+    const base = near.views.get_identity!;
+    near.views.get_identity = (a) => {
+      removal = n++ % 2 === 0 ? IN_FORCE() : null;
+      return base(a);
+    };
+    const share = JSON.stringify({ shareId: base64UrlEncode(d.shareId) });
+    expect(await refusal(await send('POST', '/v1/home/shares/revoke', await passkeyHome(), { env: TWO, body: share }))).toEqual([503, 'near_unavailable']);
+    near.views.get_identity = () => {
+      throw new Error('node down');
+    };
+    expect(await refusal(await send('GET', `/v1/home/devices?scopeId=${scope}`, await passkeyHome(), { env: TWO }))).toEqual([503, 'near_unavailable']);
+    expect(await refusal(await derive(await passkeyHome(), await deriveBody(), { env: TWO }))).toEqual([502, 'near_unavailable']);
+    expect(await shareRevoked(d.shareId)).toBe(false);
+    expect(derives()).toEqual([]);
+  });
+
+  it('the list that needs no scope shows a passkey nothing, without asking the chain (a passkey has no directory row)', async () => {
+    removal = IN_FORCE();
+    const before = identityReads();
+    const r = await send('GET', '/v1/home/devices', await passkeyHome(), { env: TWO });
+    expect(await json(r)).toMatchObject({ scopes: [], nextCursor: null });
+    expect(identityReads() - before).toBe(0);
+  });
+
+  it('one provider configured: that one is asked', async () => {
+    removal = IN_FORCE();
+    const before = identityReads();
+    expect(await refusal(await send('GET', `/v1/home/devices?scopeId=${scope}`, await passkeyHome(), { env: { ...ON, NEAR_RPC_FALLBACKS: '' } }))).toEqual([409, 'sign_in_removed']);
+    expect(identityReads() - before).toBe(1);
+  });
+});
+
+describe('a passkey derive counts in the daily share of identities Home does not know (review MEDIUM, D540)', () => {
+  const day = () => new Date().toISOString().slice(0, 10);
+  it('even when the passkey has opened its wallet: at the share’s ceiling a passkey derive is 429 home_busy, nothing relayed', async () => {
+    const e = { ...ON, HOME_DERIVES_PER_DAY: '10' };
+    // The share of 10 is 2 (20%): one used by anyone not known.
+    await env.DB.prepare('INSERT INTO home_usage (day, derives, unrecorded) VALUES (?1, 1, 1)').bind(day()).run();
+    expect((await derive(await passkeyHome(), await deriveBody(), { env: e })).status).toBe(200);
+    expect(await env.DB.prepare('SELECT derives, unrecorded FROM home_usage WHERE day = ?1').bind(day()).first()).toEqual({ derives: 2, unrecorded: 2 });
+    const r = await derive(await passkeyHome(), await deriveBody(), { env: e });
+    expect(await refusal(r)).toEqual([429, 'home_busy']);
+    expect(derives()).toHaveLength(1);
+  });
+});
+
+describe('the gate’s memory of a verified Home proof (review LOW)', () => {
+  const envOn = { ...env, ...ON } as typeof env;
+  async function gateProof(o: { breakSignature?: boolean } = {}): Promise<{ text: string; nonce: string }> {
+    const nonceBytes = crypto.getRandomValues(new Uint8Array(32));
+    const text = await proofFor(passkey, scope, nonceBytes, { form: 'ordinary', aud: PASSKEY_HOME_AUD, ...(o.breakSignature ? { breakSignature: true } : {}) });
+    return { text, nonce: base64UrlEncode(nonceBytes) };
+  }
+
+  it('remembers a verified proof for at most a minute, per Origin; then reads the record again', async () => {
+    const { text, nonce } = await gateProof();
+    const now = Date.now();
+    const before = recordReads();
+    expect(await verifyHomeGatePasskey(envOn, text, now, { nonce, origin: AUTH })).toEqual({ ok: true, who: { provider: 'passkey', sub: passkey.sub } });
+    expect(await verifyHomeGatePasskey(envOn, text, now + HOME_PROOF_CACHE_MS - 1, { nonce, origin: AUTH })).toMatchObject({ ok: true });
+    expect(recordReads() - before).toBe(1);
+    // Another Origin is never served from it (and is refused: the proof was made on the auth origin).
+    expect(await verifyHomeGatePasskey(envOn, text, now, { nonce, origin: OTHER_ORIGIN })).toMatchObject({ ok: false });
+    expect(recordReads() - before).toBe(2);
+    expect(await verifyHomeGatePasskey(envOn, text, now + HOME_PROOF_CACHE_MS, { nonce, origin: AUTH })).toMatchObject({ ok: true });
+    expect(recordReads() - before).toBe(3);
+  });
+
+  it('never remembers a refused proof, and never past the proof’s own end', async () => {
+    const bad = await gateProof({ breakSignature: true });
+    const before = recordReads();
+    expect(await verifyHomeGatePasskey(envOn, bad.text, Date.now(), { nonce: bad.nonce, origin: AUTH })).toMatchObject({ ok: false });
+    expect(await verifyHomeGatePasskey(envOn, bad.text, Date.now(), { nonce: bad.nonce, origin: AUTH })).toMatchObject({ ok: false });
+    expect(recordReads() - before).toBe(2);
+    const nonceBytes = crypto.getRandomValues(new Uint8Array(32));
+    const end = Date.now() + 10_000;
+    const text = await proofFor(passkey, scope, nonceBytes, { form: 'ordinary', aud: PASSKEY_HOME_AUD, expiresAtMs: end });
+    const nonce = base64UrlEncode(nonceBytes);
+    expect(await verifyHomeGatePasskey(envOn, text, end - 20_000, { nonce, origin: AUTH })).toMatchObject({ ok: true });
+    // Past the proof's end: not served from memory, and the full check refuses it.
+    expect(await verifyHomeGatePasskey(envOn, text, end, { nonce, origin: AUTH })).toMatchObject({ ok: false, code: 'invalid_passkey_proof' });
   });
 });

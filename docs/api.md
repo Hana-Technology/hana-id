@@ -2189,7 +2189,8 @@ proof's bytes (`400 invalid_passkey_proof`, `403 not_a_home_client` for an app's
 `403 registering_proof`, `400 nonce_mismatch`); the proof as `POST /v1/login` checks one, with the relay's 60 s margin
 on both edges of its time (`401 invalid_passkey_proof`, `409 passkey_not_set_up`, `502 near_unavailable`,
 `502 passkey_record_unconfirmed`); the address it was made on is the request's `Origin` (`403 passkey_origin_mismatch`).
-Then as above, with these differences: the same passkey as the Home sign-in (`403 home_account_mismatch`); the client is
+Then as above, with these differences: the same passkey as the Home sign-in (`403 home_account_mismatch`); its removal
+in this scope not in force (read beside the standing on two providers: `409 sign_in_removed`, `502 near_unavailable`); the client is
 `("passkey", "hana-home")` on the exit list, never an app's or a shared one (`403 not_a_home_client`); **a passkey
 reaches a scope only where it already has a wallet** (the chain's `opened`, or an active member; an `opened` not read,
 links not open, is refused too: `404 home_no_wallet`, the contract's `Nothing to open here`); the session key signs the
@@ -2199,7 +2200,9 @@ every limit, an open-relay slot for the address (3 open) and one from the wallet
 and everything taken given back; the relay carries the slot's 150 s deadline. A refusal of the contract's own passkey
 check is a verifier mismatch: the address keeps its slot for an hour and the line `passkey_verifier_mismatch` is the
 alarm (Home has no app to count against or stop; a refusal for the address list counts only when a fresh read on both
-providers still has the pair in force). The app stop and the first-time limit do not apply: there is no app.
+providers still has the pair in force). The app stop and the first-time limit do not apply: there is no app. **A passkey derive always counts in the smaller
+daily share** (D540's 20% of `HOME_DERIVES_PER_DAY`, `unrecorded`), whether or not it has opened: passkey wallets cost
+nothing to make (security review of PR 349).
 
 It isn't a login of any app: it marks no app as launched (`first_login_at`, `first_session_at`, session markers untouched),
 spends no app's quota. A derive that reaches the relay is one usage event, `home_login`, with no app and no uid, written
@@ -2306,8 +2309,16 @@ domain and address pairs in force, the record read on both RPC providers, the si
 with its code (`invalid_passkey_proof`, `passkey_not_set_up`), outages `502 near_unavailable`,
 `502 passkey_record_unconfirmed`; then the address the browser signed (`clientDataJSON.origin`) must be the request's
 own `Origin` (`401 passkey_origin_mismatch`: a proof made on another listed Journear address is not a Home proof); 9;
-10. The identity is `{provider: "passkey", sub}`, `sub` computed from the key the proof verified under. Every Home
-route takes it; `POST /v1/home/link/cancel` stays Google only (`403 google_only`), Home's name writes refuse it
+10. A proof that passed 8' is remembered by the isolate for at most 60 s and never past the proof's end (by sha256 of
+its text and the Origin, `home/passkey.ts`): a later request with it skips only 8''s record read and signature check.
+The identity is `{provider: "passkey", sub}`, `sub` computed from the key the proof verified under. **Per scope, a
+passkey whose removal is in force gets nothing:** before a route acts on a scope for it (the devices list with
+`scopeId`, the profile read with `appId`, the three stops, the fingerprint withdrawal, the derive), `get_identity` is read
+on the first two RPC providers, which must agree, uncached (`home/root.ts` `assertSignInKept`): `409 sign_in_removed`
+"This sign-in was removed from its wallet" when the removal is in force or due by the Worker's clock, `503
+near_unavailable` (`retry-after: 2`) when the chain can't say; the withdrawal answers `{reported: true}` and does nothing.
+A waiting removal changes nothing, as on chain. The devices list without `scopeId` lists nothing for a passkey (it has no
+directory row). Every Home route takes it; `POST /v1/home/link/cancel` stays Google only (`403 google_only`), Home's name writes refuse it
 (`403 passkey_no_name`, below), and the lists find no directory row for it (a passkey has none, D972).
 
 **`GET /v1/home/apps`** (`homeGate`, window `apps`: 30/min per IP, 60/min per Home key). No chain transaction, no key
@@ -2447,7 +2458,7 @@ space, 1–50 code points, one display-safe line; an empty string or null is "no
 | Endpoint | Window (per IP, per Home key, a minute) | Body / query | `200` |
 |---|---|---|---|
 | `GET /v1/home/profile` | `profile`: 30, 60 | none, or `?appId=app_…` (one parameter at most, else `400 bad_request`) | `{name: {givenName, familyName} \| null, shares: [{appId, name, scopeId, sharedAtMs}], more, app: {appId, shared} \| null}`: the identity's name, the apps it shares it with (its own shares that count, `LIVE_NAME_SHARE`; apps not deleted; newest first, 100 at most, `more` past that; empty without a name), and with `appId` whether the account shares a name with that app, whichever of its identities shared it and whether or not this one has a name, so any login of the account can see and stop it (`null` for an app Home doesn't list: deleted or never logged in) |
-| `POST /v1/home/profile` | `profile-write`: 30, 30 | exactly `{givenName, familyName}`, each a string or null | `{name}`; both unset: the profile and every share of this identity's name deleted in one batch, `{name: null, stopped: n}`. A passkey Home sign-in: `403 passkey_no_name` before any read or write (the row keys a `sub` in clear, D972, D1032); its GET answers "no name" |
+| `POST /v1/home/profile` | `profile-write`: 30, 30 | exactly `{givenName, familyName}`, each a string or null | `{name}`; both unset: the profile and every share of this identity's name deleted in one batch, `{name: null, stopped: n}`. A passkey Home sign-in: `403 passkey_no_name` before any read or write (the row keys a `sub` in clear, D972; the Tech Lead's decision of 2026-12-11, D1032: no name for passkey-only users for now); its GET answers "no name" |
 | `POST /v1/home/name-sharing` | `profile-write` (shared with the above) | exactly `{appId, share: boolean}`; a passkey Home sign-in: `403 passkey_no_name` | `{shared: true}` (written only while the name exists, in the same statement: one row per app × account, `via` `own` or `member`, a share by another identity of the account replaced) or `{shared: false, stopped: n}` (any identity of the account may stop it; idempotent) |
 
 Refusals: `homeGate`'s; `400 bad_request` (the body's shape), `400 bad_name` (a part not a string, over 50 code points or

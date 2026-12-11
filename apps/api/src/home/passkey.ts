@@ -16,13 +16,24 @@
 // app, a sign-up or another Home key costs no chain read. Only the PASSKEYS switch lets a proof get here: the callers
 // do not call this with it off, and answer exactly as before this file.
 //
+// THE GATE'S CACHE (security review of PR 349, LOW). The page sends the same proof in `x-hana-home` with every Home call
+// for the sign-in's life, and each full check reads the record on both RPC providers. So a proof the gate verified is
+// remembered in this isolate, by sha256 of its text and the request's Origin (never the text), as its `{provider,
+// sub}`, for HOME_PROOF_CACHE_MS at most and never past the proof's own end. A hit skips only the record read and the
+// signature check of a proof that already passed them: the bytes' checks (4'), the exit list (5'), the header's times,
+// the Home key's signature and single use still run on every request, and the proof's nonce binds it to this one Home
+// key. A record never changes. What waits up to a minute longer: an emergency removal of a passkey address
+// (`set_passkey_origins`), already cached up to 60 s by the verifier, now reaches a Home sign-in within about two.
+// It does nothing for a forged proof (never cached) and nothing for the derive, which always checks in full.
+//
 // SECURITY: a proof is a credential while it is fresh. Nothing here logs it, and no answer carries any part of it, its
 // `sub` or its key: a refusal is a fixed code and sentence.
 import { type VerifiedPasskeyProof, PASSKEY_HOME_AUD, decodePasskeyProof } from '@hana-id/core/passkey';
-import { base64UrlDecode, base64UrlEncode } from '../bytes.ts';
+import { base64UrlDecode, base64UrlEncode, hex, sha256 } from '../bytes.ts';
 import type { Env } from '../env.ts';
 import type { LoginToken, LoginTokenResult } from '../login-token.ts';
 import { verifyPasskeyProofAt } from '../passkey/verify.ts';
+import { TtlCache } from '../views.ts';
 
 export type HomePasskeyResult = { ok: true; token: LoginToken; proof: VerifiedPasskeyProof; pairInForce: boolean } | Extract<LoginTokenResult, { ok: false }>;
 
@@ -40,6 +51,32 @@ export function homeProofProblem(text: string, nonce: string): Extract<LoginToke
   if (p.form !== 'ordinary') return refuse(403, 'registering_proof', 'Passport Home takes a passkey that is already set up');
   if (base64UrlEncode(p.nonce) !== nonce) return refuse(400, 'nonce_mismatch', 'This passkey sign-in was made for a different sign-in attempt, start again');
   return null;
+}
+
+/** How long a verified Home proof is remembered by the gate (see the top of this file). */
+export const HOME_PROOF_CACHE_MS = 60_000;
+const verifiedAtGate = new TtlCache<{ provider: string; sub: string }>(HOME_PROOF_CACHE_MS, 2000);
+const gateKey = async (text: string, origin: string): Promise<string> => `${hex(await sha256(new TextEncoder().encode(text)))}|${origin}`;
+
+/** Tests only. */
+export function clearHomeProofCache(): void {
+  verifiedAtGate.clear();
+}
+
+/**
+ * The gate's check (8'): `verifyHomePasskey` without a relay margin, remembered once it passed (see the top of this
+ * file). The caller has already run `homeProofProblem` with this nonce and verified the Home key's signature.
+ */
+export async function verifyHomeGatePasskey(env: Env, text: string, now: number, expect: { nonce: string; origin: string }): Promise<{ ok: true; who: { provider: string; sub: string } } | Extract<LoginTokenResult, { ok: false }>> {
+  const key = await gateKey(text, expect.origin);
+  const hit = verifiedAtGate.get(key, now);
+  if (hit) return { ok: true, who: hit };
+  const proved = await verifyHomePasskey(env, text, now, { ...expect, relayed: false });
+  if (!proved.ok) return proved;
+  const who = { provider: proved.token.provider, sub: proved.token.sub };
+  const ttl = Math.min(HOME_PROOF_CACHE_MS, proved.proof.expiresAtMs - now);
+  if (ttl > 0) verifiedAtGate.set(key, who, now, ttl);
+  return { ok: true, who };
 }
 
 /**

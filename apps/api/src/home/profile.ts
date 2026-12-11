@@ -29,7 +29,7 @@ import type { Env } from '../env.ts';
 import { type Ctx, done, lap, newCtx, reject } from '../handlers.ts';
 import { LIVE_NAME_SHARE, type ProfileName, noNameTables, storedName } from '../identity/name.ts';
 import { homeGate } from './identity.ts';
-import { type HomeRoot, confirmedRoot, scopeRoot } from './root.ts';
+import { type HomeRoot, confirmedRoot, rootRefusal, scopeRoot } from './root.ts';
 
 export const HOME_PROFILE_ENDPOINT = '/v1/home/profile';
 export const HOME_NAME_SHARING_ENDPOINT = '/v1/home/name-sharing';
@@ -103,7 +103,7 @@ export async function handleHomeProfileGet(request: Request, env: Env, requestId
     if (appId !== null) {
       const a = await shareableApp(env.DB, appId);
       if (a) {
-        const root = await confirmed(env, ctx, await scopeRoot(env, a.scopeId, who), who);
+        const root = await confirmed(env, ctx, await scopeRoot(env, a.scopeId, who, now), who);
         if (!root) return chainDown(ctx);
         const hit = root.userSub === null ? null : await env.DB.prepare(`SELECT 1 AS hit FROM name_shares n JOIN home_profiles p ON p.provider = n.provider AND p.sub = n.sub WHERE n.app_id = ?1 AND n.user_sub = ?2 AND ${LIVE_NAME_SHARE('?3')}`).bind(appId, root.userSub, now).first();
         app = { appId, shared: hit !== null };
@@ -129,7 +129,7 @@ export async function handleHomeProfileGet(request: Request, env: Env, requestId
       app,
     });
   } catch (err) {
-    return noNameTables(err) ? notYet(ctx) : unavailable(ctx);
+    return rootRefusal(ctx, err) ?? (noNameTables(err) ? notYet(ctx) : unavailable(ctx));
   }
 }
 
@@ -172,7 +172,7 @@ export async function handleHomeProfileSet(request: Request, env: Env, requestId
       .run();
     return done(ctx, 200, { name: { givenName, familyName } });
   } catch (err) {
-    return noNameTables(err) ? notYet(ctx) : unavailable(ctx);
+    return rootRefusal(ctx, err) ?? (noNameTables(err) ? notYet(ctx) : unavailable(ctx));
   }
 }
 
@@ -192,7 +192,7 @@ export async function handleHomeNameSharing(request: Request, env: Env, requestI
     const app = await shareableApp(env.DB, appId);
     if (!app) return reject(ctx, 404, 'unknown_app', 'Unknown app');
     if (o.share && !(await profileOf(env.DB, who))) return noName(ctx);
-    const root = await confirmed(env, ctx, await scopeRoot(env, app.scopeId, who), who);
+    const root = await confirmed(env, ctx, await scopeRoot(env, app.scopeId, who, now), who);
     if (!root) return chainDown(ctx);
     if (root.userSub === null) return reject(ctx, 503, 'name_sharing_unavailable', 'Name sharing is unavailable in this environment');
     lap(ctx, 'row');
@@ -213,6 +213,6 @@ export async function handleHomeNameSharing(request: Request, env: Env, requestI
     if (res.meta.changes === 0) return noName(ctx);
     return done(ctx, 200, { shared: true });
   } catch (err) {
-    return noNameTables(err) ? notYet(ctx) : unavailable(ctx);
+    return rootRefusal(ctx, err) ?? (noNameTables(err) ? notYet(ctx) : unavailable(ctx));
   }
 }

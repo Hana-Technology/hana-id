@@ -774,21 +774,22 @@ async function passkeyWalletViews(home: Page): Promise<{ set: (s: PasskeyWalletS
   const handler = async (route: import('@playwright/test').Route): Promise<void> => {
     const r = route.request();
     const m = /"method_name":"(get_identity|get_account|get_config)"/u.exec(r.postData() ?? '');
-    if (r.method() !== 'POST' || !m || state === null) return route.continue();
+    // The state as it is when the request arrives: an answer is never built from a state set while it was on its way.
+    const s = state;
+    if (r.method() !== 'POST' || !m || s === null) return route.continue();
     const res = await route.fetch();
     const body = (await res.json()) as { result?: { result?: number[] } };
     if (m[1] === 'get_config') {
       // The contract's own settings, with layout v7's wait added (when the state has one).
-      if (state.retireDelayMs === undefined || !body.result?.result) return route.fulfill({ response: res, body: JSON.stringify(body) });
+      if (s.retireDelayMs === undefined || !body.result?.result) return route.fulfill({ response: res, body: JSON.stringify(body) });
       const config = JSON.parse(Buffer.from(body.result.result).toString()) as Record<string, unknown>;
-      body.result = { ...body.result, result: [...Buffer.from(JSON.stringify({ ...config, retire_delay_ms: state.retireDelayMs, pending_retire_delay: null }))] };
+      body.result = { ...body.result, result: [...Buffer.from(JSON.stringify({ ...config, retire_delay_ms: s.retireDelayMs, pending_retire_delay: null }))] };
       return route.fulfill({ response: res, body: JSON.stringify(body) });
     }
     // The email's own identity key, from the real identity view of this very request's arguments.
     const args = JSON.parse(Buffer.from((JSON.parse(r.postData() ?? '{}') as { params: { args_base64: string } }).params.args_base64, 'base64').toString()) as { scope_id: string; provider: string; sub: string };
     const real = await fetch(NEAR_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: (r.postData() ?? '').replace(/"method_name":"get_account"/u, '"method_name":"get_identity"') });
     const mine = (JSON.parse(Buffer.from(((await real.json()) as { result: { result: number[] } }).result.result).toString()) as { key: string }).key;
-    const s = state;
     const removed = s.removal === 'in_force' || s.removal === 'recorded';
     const root = { provider: 'passkey', sub: 'cd'.repeat(32) };
     const viewerAt = DEC17 - (s.viewerOldest === false ? 20 : 40) * DAY_MS;
@@ -1171,6 +1172,10 @@ test('D1042: another Google account at the check is never sent (“Removal not s
   await expect(title).toHaveText('You asked to remove this passkey. It stops working on 17 December.', { timeout: 30_000 });
   await homeRemoveShot(home, '10-you-asked', browserName);
   await home.locator('#home-passkey-remove-close').click();
+  // Close reads the list again. Wait for that read's own rows before the stub changes: no offer is also true while
+  // it is still reading, and a state changed between the two providers' answers is a list they disagree on (no list,
+  // "Try again" where "Show again" would be).
+  await expect(passkeyRow.locator('.home-sign-in-fact')).toHaveText(['This wallet was made with this passkey.', 'This passkey stops working on 17 December.']);
   await expect(offer).toHaveCount(0);
 
   // Already in force.

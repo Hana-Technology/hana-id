@@ -860,8 +860,9 @@ API's, still are. The test-app pages reach the API unrouted, so the preflight ru
 
 ## Passkeys switched on: `local-e2e-passkey` (piece 6-2, D1035)
 
-Passkeys are off in every env, and the e2e env keeps them off, so every other spec sees today's chooser. A fourth
-env, `local-e2e-passkey` (`PASSKEY_ENV` in `src/stack.ts`), is the e2e env with a `passkey` block: only its auth pages
+The e2e env has a `passkey` block (piece 6-3), but its auth origin is `127.0.0.1`, which WebAuthn refuses as a
+domain: its window draws the passkey screens, and no device sheet opens there. A fourth env, `local-e2e-passkey`
+(`PASSKEY_ENV` in `src/stack.ts`), is the e2e env at `localhost`: only its auth pages
 are built (`pages/local-e2e-passkey/auth`) and served on a port of their own (`PORTS.passkeyAuth`, base + 23) at
 `http://localhost` (WebAuthn refuses an IP address as its domain; the passkey domain is `localhost`, exactly the auth
 origin's host), with `PASSKEYS=on` for `/login`'s CSP. Its vault, API and chain are the e2e env's.

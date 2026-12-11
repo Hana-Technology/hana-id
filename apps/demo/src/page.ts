@@ -833,7 +833,10 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
         if (state === 'granted') toast('success', 'Email shared', 'The next identity token carries it.');
         else if (state === 'declined') toast('info', 'Email not shared');
         else toast('info', 'Nothing changed', 'The sheet was closed.');
-        renderIdentity(await c.getIdentityToken());
+        const token = await c.getIdentityToken();
+        // D1029: Sign out may be pressed while the token is fetched (after SEND_WAIT_MS): nothing of it lands then.
+        if (endedBySignOut()) throw new SignedOutMeanwhile();
+        renderIdentity(token);
       },
       'error',
       WINDOW,

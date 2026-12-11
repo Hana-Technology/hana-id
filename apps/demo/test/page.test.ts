@@ -2368,6 +2368,30 @@ describe('Sign out while Journear’s window asks (D1029)', () => {
     }
   });
 
+  it('the email sheet answered, then signed out while the identity token is fetched (after SEND_WAIT_MS): no token is shown', async () => {
+    const timers = handTimers();
+    await signedIn(CONFIG, timers);
+    Object.assign(fake, { requestEmailSharing: vi.fn(async () => 'granted' as const) });
+    const token = deferred<string | null>();
+    fake.getIdentityToken.mockImplementationOnce(() => token.promise);
+    click('email-share');
+    await settle();
+    expect(enabled('logout')).toBe(false);
+    timers.fire(SEND_WAIT_MS);
+    expect(enabled('logout')).toBe(true);
+    // Signed out, but the sign-out fails: the page stays signed in and the identity part stays on show.
+    fake.logout.mockImplementationOnce(async () => {
+      throw hanaError('storage_unavailable', { reason: 'logout_incomplete' });
+    });
+    click('logout');
+    await settle();
+    token.resolve(IDENTITY_TOKEN);
+    await settle();
+    expect(visible('identity')).toBe(true);
+    expect(visible('identity-result')).toBe(false);
+    expect($('identity-claims').textContent).toBe('');
+  });
+
   it('a request ended by Sign out is kept in diagnostics, with no words on the page', async () => {
     await signedIn();
     const signing = deferred<unknown>();

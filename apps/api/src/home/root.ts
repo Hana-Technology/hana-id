@@ -22,8 +22,12 @@
 // removal in that scope is not in force (`assertSignInKept`): `SignInRemoved` when it is, `SignInUnread` when the chain
 // can't say (fail closed). A removal that is only waiting changes nothing, as on chain (retire.rs `assert_not_removed`
 // refuses only one in force), except that one whose time has come by the Worker's clock counts as in force: the chain's
-// next block says so too, unless the removal lapses for want of an active backup. A passkey has no directory row (D972
-// choice 18), so `overlayRoots` lists nothing for it: a list that needs no scope shows a passkey nothing to act on.
+// next block says so too, unless the removal lapses for want of an active backup. A passkey's own row is never
+// read here (D972 choice 18), so `overlayRoots` lists nothing for it: a list that needs no scope shows a passkey nothing
+// to act on. The directory does hold a passkey wallet's rows (D1047, the Tech Lead's decision): the vault's wallet
+// record writes the user, the wallets and the passkey as the root row (its `sub`) after any sign-in on the path, and a
+// backup's sign-in writes the backup's row. So a Google or email BACKUP is found as any member (`member: true`, root
+// provider `passkey`), confirmed on chain before anything is shown or stopped, like every member.
 //
 // SECURITY: `(provider, sub)` comes only from `homeGate`'s verified token. Nothing here logs a `sub`, a root, a path or a
 // path hash.
@@ -79,7 +83,8 @@ const toRoot = async (r: RootRow, who: Pick<HomeIdentity, 'provider' | 'sub'>): 
  * can tell whether there is a next page). Throws when D1 can't answer.
  */
 export async function overlayRoots(db: D1Database, identity: Pick<HomeIdentity, 'provider' | 'sub'>, after: string | null, limit: number): Promise<HomeRoot[]> {
-  // A passkey has no directory row (D972 choice 18); none is believed if one were there, since nothing here asks the chain.
+  // A passkey wallet's root row (written by the vault's wallet record and a backup's sign-in, D1047) is never read
+  // for the passkey itself (D972 choice 18): nothing here asks the chain. Its backup is listed as any member.
   if (identity.provider === PASSKEY_PROVIDER) return [];
   const { results } = await db
     .prepare(`${ROOTS} AND i.scope_id > ?3 ORDER BY i.scope_id LIMIT ?4`)
@@ -92,7 +97,7 @@ export async function overlayRoots(db: D1Database, identity: Pick<HomeIdentity, 
 
 /**
  * One scope's root for this identity: the directory's account root, else the identity's own. Throws when D1 can't
- * answer. For a passkey, first `assertSignInKept` (throws `SignInRemoved`, `SignInUnread`), and never a directory row.
+ * answer. For a passkey, first `assertSignInKept` (throws `SignInRemoved`, `SignInUnread`), and its directory row is never read.
  */
 export async function scopeRoot(env: Env, scopeId: string, identity: Pick<HomeIdentity, 'provider' | 'sub'>, now: number = Date.now()): Promise<HomeRoot> {
   if (identity.provider === PASSKEY_PROVIDER) {

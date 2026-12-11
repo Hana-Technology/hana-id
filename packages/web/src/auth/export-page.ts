@@ -283,9 +283,11 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
   /**
    * The path the export derives (batch 7; export-path.ts, shared with Hana Home): the identity's own, or its account
    * root's once both providers confirm it (D263). (The key is shown only if it is the vault session's address, which
-   * the vault resolved the same way.)
+   * the vault resolved the same way.) D1045: in a build with passkeys on, a backup of a wallet made with a passkey
+   * derives that passkey's own path; the vault starts such an export only for a session a backup opened.
    */
-  const pathFor = async (scopeId: string, who: { provider: 'google' | 'email'; sub: string }, keyIndex: number): Promise<string> => (await exportPath({ near, signer: env.signer, scopeId, who, keyIndex })).path;
+  const pathFor = async (scopeId: string, who: { provider: 'google' | 'email'; sub: string }, keyIndex: number): Promise<string> =>
+    (await exportPath({ near, signer: env.signer, scopeId, who, keyIndex, passkeyRoot: !!env.passkey })).path;
 
   const stopTimers = () => {
     if (keyTimer !== null) clearTimeout(keyTimer);

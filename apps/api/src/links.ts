@@ -482,7 +482,8 @@ async function linkEndpoint(request: Request, env: Env, endpoint: LinkEndpoint, 
   await revokeAccountShares(env, app.scope_id, checked.root, ctx);
   await countLinkUsage(env, app.id, result.linkTally, ctx, exec);
   // The wallet directory's identities (D314): the account as the chain has it now, with the subs these tokens carried.
-  // A passkey has no directory identity of its own (as retire.ts).
+  // A passkey's proof lends no `sub` here (as retire.ts); the account's root row is written from the chain's own answer,
+  // a passkey root's with its `sub` (D1047).
   const known = tokens.filter((t) => t.provider !== PASSKEY_PROVIDER).map((t) => ({ provider: t.provider, sub: t.sub }));
   const hint = body.kind === 'link' ? undefined : { memberKey: body.memberKey, action: body.kind };
   await inBackground(exec, () => syncAccount(env, app.scope_id, checked.root, known, { requestId, endpoint: ctx.endpoint, appId: app.id }, hint ? { hint } : {}));

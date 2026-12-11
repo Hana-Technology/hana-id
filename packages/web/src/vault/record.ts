@@ -22,6 +22,8 @@
 // Batch C15 adds an optional plaintext `supportId` (the API's Support ID for the session), in either format. D438 adds
 // an optional `sealedEmail`: the issuer's sealed address for this session, which the vault can't open (only the API
 // can), kept so a reload still has it for identity tokens and the email sharing sheet; not in the AAD either.
+// D1045 adds an optional `viaMember: true`: the session was opened by a member of the wallet's account (a backup), which
+// only chooses how the export window signs in for a passkey's wallet; not in the AAD either.
 //
 // SECURITY: PRK and K_s are full private-key material. Every buffer here is zeroed by its owner; nothing is logged.
 import { type Bytes, type WalletProofs, bytesEqual, concatBytes, isSealedEmailText, isSupportId, recordAad, toBytes, utf8 } from '@hana-id/core';
@@ -81,6 +83,15 @@ export interface RecordV1 {
    * format; a malformed one is dropped on read, never a reason to delete the record.
    */
   sealedEmail?: string;
+  /**
+   * D1045: the sign-in that opened this session was not the path's own identity but an active member of its account
+   * (a backup of a wallet made with a passkey; a linked sign-in of any wallet). Only ever `true`, and absent
+   * otherwise. Not secret and not in the AAD: it only chooses whether the vault starts the export window for a
+   * passkey's wallet with Google or email (vault.ts `startExport`); that window signs in again and shows a key only
+   * if that sign-in opens this very address, so a forged mark exports nothing. A value other than `true` is dropped
+   * on read, never a reason to delete the record.
+   */
+  viaMember?: true;
 }
 
 /** The record format written now. */
@@ -458,6 +469,10 @@ export function parseRecord(v: unknown): RecordV1 | null {
   }
   if (r.sealedEmail !== undefined && !isSealedEmailText(r.sealedEmail)) {
     const { sealedEmail: _dropped, ...rest } = r;
+    r = rest;
+  }
+  if (r.viaMember !== undefined && r.viaMember !== true) {
+    const { viaMember: _dropped, ...rest } = r;
     r = rest;
   }
   return r as unknown as RecordV1;

@@ -482,7 +482,8 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
   // As every link change: the account's vault shares end in every app of the scope, so its devices sign in again
   // (and meet the waiting removal, or its end, before the wallet opens).
   const sharesRevoked = await revokeAccountShares(env, scopeId, root, { requestId, endpoint: ctx.endpoint, ...(app ? { appId: app.id } : {}) });
-  // The wallet directory (D314): the account as the chain has it now. A passkey has no directory identity of its own.
+  // The wallet directory (D314): the account as the chain has it now. A passkey's proof lends no `sub` here; the root
+  // row is written from the chain's own answer, a passkey root's with its `sub` (D1047).
   const known = actor.provider === PASSKEY_PROVIDER ? [] : [{ provider: actor.provider, sub: actor.sub }];
   await inBackground(exec, () => syncAccount(env, scopeId, root, known, { requestId, endpoint: ctx.endpoint, ...(app ? { appId: app.id } : {}) }));
   if (action === RETIRE_ROOT_ACTION) {

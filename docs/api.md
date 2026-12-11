@@ -723,8 +723,11 @@ relayed arguments are the same, with the proof's text as `jwt`, unchanged.
   ends by itself an hour later (`expires_at`) and never replaces a stop a person wrote. Until 2026-12-09 the list
   was empty and the app's count only alerted.
 - **After a success** the passkey's `passkey_seen` row is written (or `returned_at` set on the first success of a
-  later UTC day). **The wallet directory is not written** for a passkey (`end_users`, `end_user_identities`: the
-  directory keeps a `sub` in clear, and its passkey part is a later piece), so the answer carries no `supportId`.
+  later UTC day). **This route writes no wallet directory row for a passkey's own login** (`end_users`,
+  `end_user_identities`), so its answer carries no `supportId`. The directory still holds a passkey's wallet (D1047):
+  the vault's `POST /v1/wallets/record` writes the user, the wallets and the passkey as the root row, its `sub` in
+  clear, after any sign-in on the path, the passkey's own included; and a backup's login (a Google or email member)
+  is a token's, writes the backup's row beside them and carries that user's `supportId`.
   The usage event is written as for every login, and a key export's `key_exported` row (an internal id, no `sub`). The refused-request memory's key for a passkey request is made from the verified content (method,
   scope, `cred`, the key's fingerprint, the nonce), not from the request's text.
 
@@ -832,7 +835,8 @@ token's path, with: a passkey whose removal is in force is `409 sign_in_removed`
 slot (`429` `reason: passkey_busy`, `retry-after: 5`): an add's from the app's pool, a cancel's or unlink's from the
 wallet's own (`link-change:<scope>:<root ik>`), which other wallets' relays can't fill. The relay runs within the
 slot's deadline and is settled as a sign-in's (a refusal of the contract's passkey check is a
-`passkey_verifier_mismatch`, counted against the address and the app). The wallet directory gets no passkey identity.
+`passkey_verifier_mismatch`, counted against the address and the app). A passkey's proof lends the wallet directory no `sub`; the account's root row is
+written from the chain's answer, a passkey root's with its `sub` (D1047).
 
 Checks, in order: every token verified (Google or email, as for `/v1/login`; a nonce required) and a client of the
 app's scope (a passkey proof as above, then its `passkey:<scope_id>` client); the governance gate (paused, a Google kid
@@ -1328,7 +1332,8 @@ prepare windows; send's signature already bound the account, and now also the se
 
 ### `POST /v1/wallets/record` — the wallet directory · W
 
-`directory/record.ts` (D310, D313, D755–D757). The vault sends it once after each login, in the background (D317), and,
+`directory/record.ts` (D310, D313, D755–D757). The vault sends it once after each login, in the background (D317; whichever
+sign-in opened the session: for a path of a passkey the root row is the passkey's, its `sub` in clear, D1047), and,
 for an SDK of 0.4.0 or later, once at an unlock until this session's NEAR account is recorded (D756). Body (≤ 4 KiB,
 exactly these fields): `{sessionPublicKey: number[32], issuedAtMs, path, wallets: {stellar: {address, signature:
 number[64]}, evm: {address, signature: number[65]}, near?: {address, signature: number[64]}}, sessionSignature:
@@ -2281,7 +2286,7 @@ in this scope not in force (read beside the standing on two providers: `409 sign
 `("passkey", "hana-home")` on the exit list, never an app's or a shared one (`403 not_a_home_client`); **a passkey
 reaches a scope only where it already has a wallet** (the chain's `opened`, or an active member; an `opened` not read,
 links not open, is refused too: `404 home_no_wallet`, the contract's `Nothing to open here`); the session key signs the
-passkey CKD payload (`401 invalid_signature` otherwise); no directory read, row or `supportId` (D972 choice 18); after
+passkey CKD payload (`401 invalid_signature` otherwise); no directory read, row or `supportId` from this route (D972 choice 18; the directory's rows for a passkey's wallet are the vault's record's, D1047); after
 every limit, an open-relay slot for the address (3 open) and one from the wallet's own pool
 (`home-login:<scope>:<sha256(path)>`, 20 open), refused `429 rate_limited` `reason: "passkey_busy"` with `Retry-After: 5`
 and everything taken given back; the relay carries the slot's 150 s deadline. A refusal of the contract's own passkey
@@ -2410,7 +2415,7 @@ on the first two RPC providers, which must agree, uncached (`home/root.ts` `asse
 near_unavailable` (`retry-after: 2`) when the chain can't say; the withdrawal answers `{reported: true}` and does nothing.
 A waiting removal changes nothing, as on chain. The devices list without `scopeId` lists nothing for a passkey (it has no
 directory row). Every Home route takes it; `POST /v1/home/link/cancel` stays Google only (`403 google_only`), Home's name writes refuse it
-(`403 passkey_no_name`, below), and the lists find no directory row for it (a passkey has none, D972).
+(`403 passkey_no_name`, below), and the lists read no directory row for it (D972; the wallet's rows, D1047, are found through the chain).
 
 **`GET /v1/home/apps`** (`homeGate`, window `apps`: 30/min per IP, 60/min per Home key). No chain transaction, no key
 derived. At most one query parameter, or `400 bad_request`: none (the first page), `cursor` (the next page, the last

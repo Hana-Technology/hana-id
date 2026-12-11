@@ -135,7 +135,8 @@ export async function handleHomeProfileGet(request: Request, env: Env, requestId
 
 /**
  * A passkey sign-in keeps no name and shares none: `home_profiles` and `name_shares` key a row by `(provider, sub)` in
- * clear, and nothing stores a passkey's `sub` in clear (D972 choices 8 and 18: no directory row either). Refused before
+ * clear, and Home keeps no such row for a passkey (D972 choices 8 and 18; the wallet directory's root row for a passkey's
+ * wallet, D1047, is the vault's record and carries no name). Refused before
  * anything is read or written. GET answers as for any identity with no name.
  */
 const noPasskeyName = (ctx: Ctx): Response => reject(ctx, 403, 'passkey_no_name', 'Passport Home keeps no name for a passkey sign-in');

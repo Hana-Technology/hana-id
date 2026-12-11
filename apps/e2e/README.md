@@ -486,6 +486,13 @@ its page. The window closes itself at the chain step (D990) and Journear's card 
 address (D1009): every drawing of it over the three sign-ins is checked. /v1/login is delayed by a fixed time. The seed
 route (`POST /__e2e/fingerprints`) is gone: nothing needs records the stack's own sign-ins can't make.
 
+A backup opens the passkey wallet (`tests/passkey-backup-signin.spec.ts`, D1045; Chromium, never retried): the mocked
+chain is given a wallet made with a passkey and a Google account as its active backup
+(`POST /__e2e/links/passkey-wallet {scopeId, passkeySub, member}`; the chain there makes no passkey sign-in). On a
+page naming SDK 0.8.0 the Google sign-in shows the member's notice, then opens the wallet: one session on the
+passkey's path, none on Google's own, the addresses the test works out from the test MPC for that path, both NEAR
+providers read for the backup and the passkey; then its key export. A page naming 0.7.0 is refused and nothing opens.
+
 `tests/instant-signin-steps.ts` holds the steps the instant sign-in specs share (the controls, the held POST /v1/login,
 `writeAndConfirm`: the first sign-in writes the records, a second confirms them). `POST /__e2e/instant-signin` is
 counted (on while more `on` than `off` came; `src/server/switch-holders.ts`): the specs run in parallel, each turning

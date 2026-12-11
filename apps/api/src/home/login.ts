@@ -33,7 +33,8 @@
 // address's passkey block; after every limit, an open-relay slot for the address and one from the wallet's own pool;
 // a verifier mismatch keeps the address's slot and is logged (no app to stop). A passkey whose removal in this scope is
 // in force is refused (root.ts `assertSignInKept`, both providers). A passkey derive always counts in D540's smaller
-// daily share. No directory row and no Support ID: no passkey `sub` is stored in clear (D972 choices 8 and 18).
+// daily share. This route writes no directory row and gives no Support ID for a passkey (D972 choices 8 and 18);
+// the wallet directory holds a passkey wallet's user, wallets and root row (the passkey's `sub`), written by the vault's wallet record and by a backup's sign-in (D1047).
 //
 // SECURITY: nothing here logs a token, a proof, a `sub`, a path or a path hash. A limiter name is a hash, never a `sub`.
 import { PASSKEY_PROVIDER, type VerifiedPasskeyProof, isPasskeyProofText, passkeyCkdPayload } from '@hana-id/core/passkey';
@@ -266,7 +267,8 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
     // A user the directory already holds or a confirmed member is `recorded` (D527: only these get a directory row). The
     // chain's `opened` also counts as known for the daily share (D540): safe only because D544 refuses the unopened, so a
     // derive can't promote anyone. A D1 failure is retried, never charged to the smaller share.
-    // A passkey has no directory row and gets none (D972 choice 18).
+    // A passkey's directory row is not read here and none is written (D972 choice 18); the vault's wallet record and a
+    // backup's sign-in write the wallet's rows (D1047).
     let recorded: boolean;
     try {
       recorded = !passkey && (standing.member !== undefined || (await holdsActiveRow(env, scopeId, token)));

@@ -45,6 +45,11 @@
 //                                     now (D864's "too late" path) → {moved}
 //   POST /__e2e/links/age             {rootSub, ageMs}: every member of that root's accounts started opening the wallet
 //                                     ageMs ago (D875's older links) → {moved}
+//   POST /__e2e/links/passkey-wallet  {scopeId, passkeySub, member: {provider: google|email, sub}}: D1045: a wallet made
+//                                     with that passkey (its path opened) with `member` as its active backup since an
+//                                     hour ago, as the contract leaves an account after link_identity and the wait. The
+//                                     mocked chain makes no passkey sign-in (the window's passkey screens have their
+//                                     own specs), so the account is put there; the backup's sign-in is the product's.
 //   POST /__e2e/labels                {appId, text} → {labelId, changeId}: a partner label document in force for that app
 //                                     now (D896), written straight to D1 as a version the guarded path took effect
 //                                     (status 'active', announced and due in the past). Not the product's path (that is
@@ -940,6 +945,15 @@ export class MockApi {
       const { rootSub } = (await req.json()) as { rootSub?: unknown };
       if (typeof rootSub !== 'string') return json(400, { error: 'bad_request' });
       return json(200, { moved: this.chain.expirePending(rootSub) });
+    }
+    if (p === '/__e2e/links/passkey-wallet' && req.method === 'POST') {
+      const { scopeId, passkeySub, member } = (await req.json()) as { scopeId?: unknown; passkeySub?: unknown; member?: { provider?: unknown; sub?: unknown } };
+      if (typeof scopeId !== 'string' || typeof passkeySub !== 'string' || !/^[0-9a-f]{64}$/u.test(passkeySub)) return json(400, { error: 'bad_request' });
+      if (!member || (member.provider !== 'google' && member.provider !== 'email') || typeof member.sub !== 'string' || member.sub === '') return json(400, { error: 'bad_request' });
+      const root = { provider: 'passkey', sub: passkeySub };
+      this.chain.opened.add(identityKeyHex(scopeId, root.provider, root.sub));
+      this.chain.link(scopeId, root, { provider: member.provider, sub: member.sub }, { active: true, effectiveAtMs: Date.now() - 3_600_000, auto: false });
+      return json(200, { path: `${scopeId}#passkey#${passkeySub}#0` });
     }
     if (p === '/__e2e/links/age' && req.method === 'POST') {
       const { rootSub, ageMs } = (await req.json()) as { rootSub?: unknown; ageMs?: unknown };

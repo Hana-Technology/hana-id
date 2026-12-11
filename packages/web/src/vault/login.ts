@@ -162,7 +162,7 @@ import { sharedViews } from './early-check.ts';
 import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, earlyStop, startEarlySignin } from './early-signin.ts';
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { type StandingRead, type StandingWhy, isPlainGoogleAnswer, judgeStanding } from './standing.ts';
-import { CARD_TEXT, SIGN_IN_REMOVED_REASON } from './signin-card.ts';
+import { CARD_TEXT, SESSION_CUT_OFF_REASON } from './signin-card.ts';
 import {
   PASSKEY_NOTICES_MAX,
   PASSKEY_PROVIDER,
@@ -4792,14 +4792,16 @@ export class LoginChain {
  * contract's own refusal of a session opened before a sign-in of its wallet was removed ("This session was opened
  * before a sign-in was removed, sign in again"). As the sign-in's error it keeps the code that answer had before
  * (`code`: no new error code, so nothing changes for a page that reads the code), with `data.reason:
- * 'sign_in_removed'`, which the card reads ("A sign-in was removed." with "Sign in again"), and those words as its
+ * 'session_cut_off'`, which the card reads ("A sign-in was removed." with "Sign in again"), and those words as its
  * message. The session key is never tried again: the error ends this sign-in, and "Sign in again" starts a new one
  * with a new key. Null for any other answer: `404 unknown_session` with `sessionKeyInUse` is NOT read as this, since
  * a revoked session, or one from before `sessions_valid_from_ms`, answers the same.
  */
 export function cutOffError(e: ApiError, code: ConstructorParameters<typeof VaultError>[0]): VaultError | null {
   if (e.status !== 409 || e.code !== 'session_cut_off') return null;
-  return fail(code, `${CARD_TEXT.removed} ${CARD_TEXT.removedNote}`, { api: `${e.status} ${e.code}`, reason: SIGN_IN_REMOVED_REASON }).fromRequest(e);
+  // The card reads the reason only under these two codes (signin-card.ts): any other keeps its own words.
+  if (code !== 'api_unavailable' && code !== 'derive_failed') return null;
+  return fail(code, CARD_TEXT.removed, { api: `${e.status} ${e.code}`, reason: SESSION_CUT_OFF_REASON }).fromRequest(e);
 }
 
 /** A linked login's refusal before relaying, as the login's error (the precheck's codes, D232). */

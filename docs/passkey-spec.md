@@ -2072,7 +2072,7 @@ refusals and the window's own outcomes. Dates follow `@hana-id/core/removal-text
 | M | `link_mismatch`, `stale_epoch`, `not_in_account`, `not_a_passkey`, `last_sign_in` | Reused: "Nothing was changed. The ways to sign in to this wallet may have changed after this window opened." |
 | N | Rate limits, a pause, network and relayer refusals, `token_expired`, `nonce_mismatch`, `bad_request`, `link_pending` | Reused: "Journear couldn't do this just now." with "…again later to try again."; on a stop, G's date line is added |
 | O | `link_in_flight`, no answer, a timeout, `relayer_unavailable` | Reused title "We couldn't check the removal", with "Something went wrong, so we can't tell whether the removal started [stopped]. Sign in again to check." |
-| P | Under "A sign-in was removed." | "Nothing was moved." |
+| P | Under "A sign-in was removed." | "Nothing was moved." *(Not used on the card: the Tech Lead decided on 2026-12-11 that the card shows only "A sign-in was removed." with **Sign in again**, because the vault can't know whether another sign-in moved money; D1044.)* |
 
 **D1017's line 6 changed the same day (D1027):** the waiting notice reads "Another sign-in asked to remove the
 passkey. It stops working on 17 December." (it was "… this passkey …").
@@ -3142,8 +3142,8 @@ from 6.5, or settles what it left open:*
   card's "A sign-in was removed." with P ("Nothing was moved.") after a session is cut off.*
 - **After 6-5 (branch `feat/passkey-6-5-backup-keep`, D1044):** *(3) is built: when the API answers a sign-in
   `409 session_cut_off`, the error keeps its code (`api_unavailable` at the relay, `derive_failed` at the derive),
-  says "A sign-in was removed. Nothing was moved." and carries `data.reason: 'sign_in_removed'`; once the window has
-  left, the card shows "A sign-in was removed." with "Nothing was moved." under it and **Sign in again**, which opens
+  says "A sign-in was removed." and carries `data.reason: 'session_cut_off'`; once the window has
+  left, the card shows "A sign-in was removed." with **Sign in again** (without P, the Tech Lead's decision of 2026-12-11), which opens
   a fresh sign-in (a new session key). `404 unknown_session` with `sessionKeyInUse` is not read as a removal (a
   revoked session answers the same). (2) is NOT built, and can't be yet: the vault refuses a Google or email sign-in
   that is a member of a passkey's wallet (`pathIdentity`: `root_unsupported`) on every branch, so a backup has no

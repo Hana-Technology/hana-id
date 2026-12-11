@@ -424,16 +424,16 @@ describe('the card, a new SDK (quiet)', { retry: 0 }, () => {
     await waitLauncher(t, null);
   });
 
-  it('passkey piece 6-5b: the contract cut the session off (409 session_cut_off) after the window left: “A sign-in was removed.” with “Nothing was moved.” and “Sign in again”; the tap opens a fresh sign-in with a new session key', async () => {
+  it('passkey piece 6-5b: the contract cut the session off (409 session_cut_off) after the window left: “A sign-in was removed.” with “Sign in again”; the tap opens a fresh sign-in with a new session key', async () => {
     const { b, t, pending, hold } = await leftAndHeld();
     hold.release(apiError(409, 'session_cut_off'));
     const error = (await pending).error!;
     // No new error code: the code this answer had before, and the reason the card reads.
     expect(error.code).toBe('api_unavailable');
-    expect(error.message).toBe('A sign-in was removed. Nothing was moved.');
-    expect(error.data).toMatchObject({ reason: 'sign_in_removed', api: '409 session_cut_off' });
+    expect(error.message).toBe('A sign-in was removed.');
+    expect(error.data).toMatchObject({ reason: 'session_cut_off', api: '409 session_cut_off' });
     await waitLauncher(t, 'Sign in again');
-    expect(t.launcher.card).toEqual({ state: 'removed', heading: 'A sign-in was removed.', note: 'Nothing was moved.', button: 'Sign in again' });
+    expect(t.launcher.card).toEqual({ state: 'removed', heading: 'A sign-in was removed.', button: 'Sign in again' });
     expect(t.launcher.cards).toHaveLength(1);
     expect(uiLabels(t).at(-1)).toBe('Sign in again');
     // Nothing opens without the card's own click, and the cut-off key is not sent again.
@@ -455,7 +455,7 @@ describe('the card, a new SDK (quiet)', { retry: 0 }, () => {
   it('passkey piece 6-5b: `404 unknown_session` with `sessionKeyInUse` is not read as a removal (a revoked session answers the same): the plain failure card', async () => {
     const { t, pending, hold } = await leftAndHeld();
     hold.release(apiError(404, 'unknown_session', { sessionKeyInUse: true }));
-    expect(((await pending).error?.data as { reason?: unknown } | undefined)?.reason).not.toBe('sign_in_removed');
+    expect(((await pending).error?.data as { reason?: unknown } | undefined)?.reason).not.toBe('session_cut_off');
     await waitLauncher(t, 'Try signing in again');
     expect(t.launcher.card).toEqual({ state: 'failed', heading: 'Sign-in didn’t finish.', button: 'Try again' });
   });

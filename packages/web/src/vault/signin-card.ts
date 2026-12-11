@@ -19,9 +19,10 @@
 //                     "Sign-in stopped"; the line "We stopped it to keep your wallet safe. No money was moved." is in
 //                     `login()`'s error); a tap as above
 //   a sign-in removed → the contract cut this sign-in's session off because a sign-in of the wallet was removed
-//                     (login.ts `cutOffError`, `data.reason: 'sign_in_removed'`; passkey piece 6-5b): "A sign-in was
-//                     removed." with "Nothing was moved." under it and the button "Sign in again" (the page is told
-//                     "Sign in again"); a tap as above (a fresh sign-in, with a new session key)
+//                     (login.ts `cutOffError`, `data.reason: 'session_cut_off'`; passkey piece 6-5b): "A sign-in was
+//                     removed." with the button "Sign in again" (the page is told "Sign in again"); a tap as above
+//                     (a fresh sign-in, with a new session key). No "Nothing was moved." (D1027's P; the Tech Lead,
+//                     2026-12-11): the vault can't know whether another sign-in moved money
 //   success        → nothing: a card on show simply hides
 //   cancelled      → nothing (the user's or the app's own act: a cancel, a newer sign-in, a sign-out);
 //                     `session_consumed` keeps its own "Continue signing in"
@@ -31,8 +32,7 @@
 // failure and the stop are the same as above.
 //
 // The card draws words and at most one button: no address, shortened or whole, no chain name, no "Still loading"
-// line, no copy control and no "ready" flash (all removed by piece 3; D997's copy before the key went with them). One
-// card has a second, smaller sentence under its heading (`note`: "Nothing was moved."), fixed words like the rest.
+// line, no copy control and no "ready" flash (all removed by piece 3; D997's copy before the key went with them).
 //
 // A failure card keeps its CARD_FAILED_MS, counted only while the document is on show: in steps of
 // CARD_FAILED_TICK_MS, a step counting only if the document was on show at its start and at its end, and never more
@@ -65,14 +65,19 @@ export const CARD_TEXT = Object.freeze({
   stoppedButton: 'Sign in again',
   /** D1017 line 9 (passkey-spec.md 6.3 H): a session cut off because a sign-in of the wallet was removed. */
   removed: 'A sign-in was removed.',
-  /** D1027's P, drawn under `removed`. */
-  removedNote: 'Nothing was moved.',
   /** D1017 line 9's button; also that card's label, the words the page is told. */
   removedButton: 'Sign in again',
 });
 
-/** `data.reason` of a sign-in's error when the contract cut its session off (login.ts `cutOffError`). */
-export const SIGN_IN_REMOVED_REASON = 'sign_in_removed';
+/**
+ * `data.reason` of a sign-in's error when the contract cut its session off (login.ts `cutOffError`). Named after the
+ * API's code for that refusal; not `sign_in_removed`, which is the API's code for a removed passkey's own refusal.
+ */
+export const SESSION_CUT_OFF_REASON = 'session_cut_off';
+
+/** The only error codes a cut-off sign-in ends with (`cutOffError`): the card reads the reason under no other code. */
+const CUT_OFF_CODES: readonly string[] = Object.freeze(['api_unavailable', 'derive_failed']);
+
 
 /**
  * After the window left, how long before the card says it is taking longer (D1009 decision 6: 12 s, then set from
@@ -189,7 +194,8 @@ export class SigninCard {
 
   /**
    * The sign-in failed with `code` (its error has been answered or is being answered). `reason`: the error's
-   * `data.reason`; only SIGN_IN_REMOVED_REASON is read (any other value, or none, changes nothing).
+   * `data.reason`; only SESSION_CUT_OFF_REASON is read, and only under the codes a cut-off ends with (`api_unavailable`,
+   * `derive_failed`): any other value, code, or none, changes nothing.
    */
   failed(code: string, reason?: unknown): void {
     const shown = this.pastWindow;
@@ -201,8 +207,8 @@ export class SigninCard {
     this.failure =
       code === 'wallet_check_failed'
         ? this.launcher.push(CARD_TEXT.stoppedLabel, tap, { state: 'stopped', heading: CARD_TEXT.stopped, button: CARD_TEXT.stoppedButton })
-        : reason === SIGN_IN_REMOVED_REASON
-          ? this.launcher.push(CARD_TEXT.removedButton, tap, { state: 'removed', heading: CARD_TEXT.removed, note: CARD_TEXT.removedNote, button: CARD_TEXT.removedButton })
+        : reason === SESSION_CUT_OFF_REASON && CUT_OFF_CODES.includes(code)
+          ? this.launcher.push(CARD_TEXT.removedButton, tap, { state: 'removed', heading: CARD_TEXT.removed, button: CARD_TEXT.removedButton })
           : this.launcher.push(CARD_TEXT.failedLabel, tap, { state: 'failed', heading: CARD_TEXT.failed, button: CARD_TEXT.failedButton });
     this.failureLeft = CARD_FAILED_MS;
     this.countFailure();

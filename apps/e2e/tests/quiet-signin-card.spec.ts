@@ -262,14 +262,14 @@ test.describe('the quiet card; never retried (D985)', () => {
     await expect.poll(() => cardShots(page), { timeout: 10_000 }).toEqual(['hidden', 'failed|Sign-in didn’t finish.|Try again', 'hidden']);
   });
 
-  // Passkey piece 6-5b (docs/passkey-spec.md "A removed passkey's open sessions"; D1017 line 9 with D1027's P): the API
+  // Passkey piece 6-5b (docs/passkey-spec.md "A removed passkey's open sessions"; D1017 line 9, without D1027's P: D1044): the API
   // answers the sign-in's relay `409 session_cut_off` (the contract's refusal of a session opened before a sign-in of
-  // its wallet was removed). The real API code is the stack's; only its answer is replaced, after the window left.
+  // its wallet was removed: a passkey's removal taking force, or any unlink, so a Google or email sign-in can meet it). The real API code is the stack's; only its answer is replaced, after the window left.
   for (const [who, sdk] of [
     [QUIET_NAME, QUIET],
     [`a page naming SDK ${OLD_SDK}`, OLD_SDK],
   ] as const) {
-    test(`${who}, a session cut off by a removal after the window left: “A sign-in was removed.” with “Nothing was moved.” and “Sign in again”; the tap opens a fresh sign-in window that signs in`, async ({ context }) => {
+    test(`${who}, a session cut off by a removal after the window left: “A sign-in was removed.” with “Sign in again”; the tap opens a fresh sign-in window that signs in`, async ({ context }) => {
       test.setTimeout(90_000);
       const page = await open(context, sdk);
       const undelay = await delay(page, LOGIN_ENDPOINT, 3_000, { status: 409, body: { error: 'This session was opened before a sign-in was removed, sign in again', code: 'session_cut_off' } });
@@ -280,11 +280,12 @@ test.describe('the quiet card; never retried (D985)', () => {
       const result = await settled(page, 'cut', 60_000);
       expect(result.state).toBe('error');
       // No new error code for the page: the code this answer had before, with D1017's words.
-      expect(JSON.stringify(result)).toContain('A sign-in was removed. Nothing was moved.');
-      expect(JSON.stringify(result)).toContain('sign_in_removed');
+      expect(JSON.stringify(result)).toContain('"message":"A sign-in was removed."');
+      expect(JSON.stringify(result)).not.toMatch(/was moved/iu);
+      expect(JSON.stringify(result)).toContain('"reason":"session_cut_off"');
       await undelay();
       await expect(card(page)).toHaveAttribute('data-card', 'removed', { timeout: 15_000 });
-      await expect(card(page)).toHaveText('A sign-in was removed.Nothing was moved.Sign in again');
+      await expect(card(page)).toHaveText('A sign-in was removed.Sign in again');
       // The page is told fixed words.
       expect((await launcherTold(page)).join('\n')).toContain('Sign in again');
       await expectCardFits(page);
@@ -299,7 +300,7 @@ test.describe('the quiet card; never retried (D985)', () => {
           await page.setViewportSize(was);
         }
       }
-      expect((await cardShots(page)).at(-1)).toBe('removed|A sign-in was removed.|Nothing was moved.|Sign in again');
+      expect((await cardShots(page)).at(-1)).toBe('removed|A sign-in was removed.|Sign in again');
       await page.waitForTimeout(1_500);
       expect(windows).toBe(1);
       const again = page.waitForEvent('popup');

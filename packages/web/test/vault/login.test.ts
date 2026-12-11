@@ -400,7 +400,7 @@ describe('login (vault side)', () => {
       browser.backend.overrides.set('/v1/derive', () => apiError(409, 'session_cut_off'));
       const t = await tab(browser, { config: makeConfig({ settings: { persistence: 'none' } }) });
       const { reply } = await login(t, g);
-      expect(reply.error).toMatchObject({ code: 'derive_failed', message: 'A sign-in was removed. Nothing was moved.', data: { reason: 'sign_in_removed', api: '409 session_cut_off' } });
+      expect(reply.error).toMatchObject({ code: 'derive_failed', message: 'A sign-in was removed.', data: { reason: 'session_cut_off', api: '409 session_cut_off' } });
       expect(browser.backend.count('/v1/derive')).toBe(1);
       // Any other refusal of the derive is as it was.
       browser.backend.overrides.set('/v1/derive', () => apiError(409, 'session_exhausted'));

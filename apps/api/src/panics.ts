@@ -47,6 +47,9 @@ const LINK_PANICS: readonly [string, string][] = [
   ['No removal is waiting', 'no_removal'],
   ['A wallet must keep one sign-in', 'last_sign_in'],
   ['A registering proof is not accepted here', 'registering_proof'],
+  // The backup chosen at sign-up (links.rs `signup_link`, D1030): the passkey already has a wallet, a link or an
+  // account in the scope, so the backup would not join a new wallet. Its other refusals reuse the texts above.
+  ['A sign-up backup needs a new wallet', 'not_new_wallet'],
 ];
 
 export interface MappedPanic {

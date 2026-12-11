@@ -86,6 +86,8 @@ export const CODE_HEADINGS: Readonly<Record<Purpose, string>> = Object.freeze({
   auto_link: 'Your code to link your Google sign-in',
   home: `Your sign-in code for ${BRAND.home}`,
   home_session: `Your code to open a wallet in ${BRAND.home}`,
+  // D1034: the Tech Lead's words of 2026-12-11.
+  signup_backup: 'Your code to add this email as a backup',
 });
 
 /** A stand-in for the app in a subject that names none: `purposeText`'s subject is cut before it. */
@@ -124,6 +126,11 @@ export function purposeText(purpose: Purpose, appText: string): { subject: strin
         what: `link your Google sign-in to the wallet this email opens in ${appText}`,
         ignore: 'If you didn’t just sign in with Google, ignore this mail: nothing changes.',
       };
+    // The backup chosen at a passkey's sign-up (D1034): the Tech Lead's words of 2026-12-11, its own purpose (D199).
+    // Its first line names no service (`codeMail` leaves out "with Journear"): "Your code to add this email as a backup
+    // in “App”:".
+    case 'signup_backup':
+      return { subject: `Your code to add this email as a backup in ${appText}`, what: `add this email as a backup in ${appText}`, ignore: SIGNUP_BACKUP_IGNORE };
     // Passport Home's codes name Passport Home and the action, never an app: the issuer reads no app for them, and a
     // name the page sent would let anyone put words in a Journear mail.
     case 'home':
@@ -136,6 +143,9 @@ export function purposeText(purpose: Purpose, appText: string): { subject: strin
       };
   }
 }
+
+/** The sign-up backup's code mail's last line (D1034, the Tech Lead's words of 2026-12-11). */
+export const SIGNUP_BACKUP_IGNORE = 'Didn’t just sign up with a passkey? Ignore this email.';
 
 /**
  * The words of a code that removes a passkey from its wallet (`link_change` with the action `retire-root`), chosen by
@@ -159,8 +169,8 @@ export function codeMail(input: { to: string; code: string; appName: string; aut
   const t = purposeText(input.purpose, appText);
   const removal = input.purpose === 'link_change' && input.action === RETIRE_ROOT_ACTION;
   const warning = `Type this code only in the ${BRAND.company} window you opened (${host}). ${BRAND.company} never asks for it by phone, chat or on another site.`;
-  // Passport Home's own words already name the service.
-  const by = isHomePurpose(input.purpose) ? '' : ` with ${BRAND.company}`;
+  // Passport Home's own words already name the service; the sign-up backup's chosen first line names none (D1034).
+  const by = isHomePurpose(input.purpose) || input.purpose === 'signup_backup' ? '' : ` with ${BRAND.company}`;
   const intro = removal ? REMOVAL_CODE_FIRST_LINE : `Your code to ${t.what}${by}:`;
   // A removal's last line is the "move your money" line: its first line already says what to do if it wasn't you.
   const last = removal ? REMOVAL_MOVE_MONEY_LINE : t.ignore;
@@ -203,13 +213,20 @@ export function codeMail(input: { to: string; code: string; appName: string; aut
  * (and show its key), and removing it only stops it from now on: so "Not you?" also says to move what the wallet holds.
  * "Google password" only as a Gmail or Workspace address's own: otherwise the Google account may be someone else's.
  */
-export function linkNoticeMail(input: { to: string; appName: string; pending: boolean; appId?: string; look?: MailLook }): MailMessage {
+export function linkNoticeMail(input: { to: string; appName: string; pending: boolean; other?: 'google' | 'passkey'; appId?: string; look?: MailLook }): MailMessage {
   const app = displayAppName(input.appName);
   const appText = app ? `“${app}”` : 'an app';
-  const what = input.pending
+  // `other: 'passkey'`: this email became the backup chosen at a passkey's sign-up (D1034), active at once; the Tech
+  // Lead's words of 2026-12-11. Never pending (a sign-up backup has no wait). Subject and heading as for any link.
+  const signupBackup = input.other === 'passkey';
+  const what = signupBackup
+    ? `This email and a passkey now both open your ${BRAND.company} wallet in ${appText}.`
+    : input.pending
     ? `This email is being linked with a Google account, so both will open the same ${BRAND.company} wallet in ${appText}. The link starts working after a waiting period (24 hours; shorter in a test version), and it can be cancelled until then.`
     : `This email and a Google account now both open the same ${BRAND.company} wallet in ${appText}.`;
-  const notYou = input.pending
+  const notYou = signupBackup
+    ? `Someone made a wallet with your email as its backup. Change your email password, then sign in to ${appText} with this email to remove it. Don’t add money to that wallet.`
+    : input.pending
     ? `Change your email password, then sign in to ${appText} with this email. During the waiting period you can cancel the link there. After it, the ${BRAND.product} sign-in window lets you remove this email from that wallet. Don’t add money to that wallet.`
     : `Then someone else may have been able to open this wallet. Change your email password, and your Google password if this is a Gmail or Google Workspace address. Sign in to ${appText} the way you first signed in to this wallet. The ${BRAND.product} sign-in window usually shows the new sign-in with a button to remove it. If it doesn’t, “Ways to sign in” in ${BRAND.home} tells you how to remove it. Then move what’s in this wallet to a new one.`;
   const subject = app ? `A sign-in method was added in ${app}` : 'A sign-in method was added';

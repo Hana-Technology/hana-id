@@ -277,7 +277,15 @@ export interface Harness {
 
 let googleSingleton: FakeGoogle | null = null;
 
-export async function harness(over: Partial<Deps> = {}): Promise<Harness> {
+/**
+ * `onTestFinished`: the test context's, for long request loops. Vitest doesn't stop a try that ran past its time limit:
+ * its body keeps sending requests while the retry runs, slowing the retry and writing its logs into the retry's
+ * `captureLogs` (shown 2026-12-11). With it, a try's next `call` after that try ended throws instead. (Not the context's
+ * `signal`: vitest 4 hands the retry the same signal, already aborted by the first try's timeout.)
+ */
+export async function harness(over: Partial<Deps> = {}, { onTestFinished }: { onTestFinished?: (fn: () => void) => void } = {}): Promise<Harness> {
+  const ended = new AbortController();
+  onTestFinished?.(() => ended.abort(new Error('this try of the test has ended (its time limit, or a retry started)')));
   const chain = new FakeChain();
   googleSingleton ??= await FakeGoogle.create();
   const google = googleSingleton;
@@ -305,6 +313,7 @@ export async function harness(over: Partial<Deps> = {}): Promise<Harness> {
     ...over,
   };
   const call: Harness['call'] = async (path, body, opts = {}) => {
+    ended.signal.throwIfAborted();
     // A random IPv4 address on its own /24 (10.x.y.z: x and y random), so tests don't share aggregate windows.
     const randomIp = `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
     const headers = new Headers(opts.headers ?? {});
@@ -451,7 +460,7 @@ export async function accessJwt(key: CryptoKey, kid: string, claims: Record<stri
 }
 
 /** A staff harness: Access with a throwaway team key, and a signed Access JWT for staff@example.com. */
-export async function staffHarness(over: Record<string, unknown> = {}) {
+export async function staffHarness(over: Record<string, unknown> = {}, opts: Parameters<typeof harness>[1] = {}) {
   const pair = (await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
   const pub = (await crypto.subtle.exportKey('jwk', pair.publicKey)) as JsonWebKey;
   const team = 'hana.cloudflareaccess.com';
@@ -463,7 +472,7 @@ export async function staffHarness(over: Record<string, unknown> = {}) {
     return new Response(JSON.stringify({ keys: [{ ...pub, kid: 'acc-1', alg: 'RS256', use: 'sig' }] }));
   }) as unknown as typeof fetch;
   const verifier = new AccessVerifier({ teamDomain: team, aud, staffEmails: ['staff@example.com'] }, certs);
-  const h = await harness({ access: verifier, ...over });
+  const h = await harness({ access: verifier, ...over }, opts);
   const now = Math.floor(Date.now() / 1000);
   const good = { iss: `https://${team}`, aud: [aud], sub: 'staff-sub', email: 'staff@example.com', exp: now + 600, iat: now };
   const token = (claims: Record<string, unknown> = {}, kid = 'acc-1') => accessJwt(pair.privateKey, kid, { ...good, ...claims });

@@ -72,6 +72,7 @@ export const LINK_NEW_DOMAIN = 'hana-id/link-new/v1';
 export const LINK_ACCOUNT_DOMAIN = 'hana-id/link-account/v1';
 export const LINK_CHANGE_DOMAIN = 'hana-id/link-change/v1';
 export const AUTO_LINK_DOMAIN = 'hana-id/auto-link/v1';
+export const SIGNUP_BACKUP_DOMAIN = 'hana-id/signup-backup/v1';
 /** `join` of the auto_link nonce: the session identity joins the link identity's account (case A). */
 export const JOIN_SESSION_IDENTITY = 1;
 /** The link identity joins the session identity's account (cases B, C). */
@@ -134,6 +135,17 @@ export function autoLinkNonce(i: AutoLinkInput): Promise<string> {
       Uint8Array.of(i.immediate ? 1 : 0),
     ),
   );
+}
+
+/**
+ * The backup chosen at sign-up (contract `signup_link`, D1030; core `signupBackupNonce`, vectors
+ * `packages/core/test/vectors/passkey-signup-backup-v1.json`):
+ * signup_backup = "hana-id/signup-backup/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ sha256(session nonce preimage) ‖ passkey_ik,
+ * where passkey_ik = ik(scope_id, "passkey", sub) of the passkey that signs up. The backup's token carries it as `nonce`.
+ */
+export function signupBackupNonce(signer: string, scopeId: string, sessionHash: Uint8Array, passkeyIk: Uint8Array): Promise<string> {
+  if (sessionHash.length !== 32) throw new Error('The session hash is 32 bytes');
+  return nonceOf(concatBytes(utf8(SIGNUP_BACKUP_DOMAIN), borshString(signer), borshString(scopeId), sessionHash, ik32(passkeyIk)));
 }
 
 /** What a session key signs: "hana-id-session-v1:" ‖ counter u64 LE ‖ sha256(payload). */

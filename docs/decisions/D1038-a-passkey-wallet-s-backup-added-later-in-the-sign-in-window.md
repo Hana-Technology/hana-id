@@ -20,9 +20,10 @@
   sent (D1034 item 8's requirement, for this path). (9) **The Tech Lead's decision, 2026-12-11:** the backup at
   sign-up offers **email only** (the person types the address, so it is shown); Google stays available through the
   later backup, with its 24-hour wait. (10) From the security review of PR 358: a `/v1/link` that fails with no
-  refusal (the network, a 5xx, an answer out of shape) is judged from the chain: the root's account on each
-  provider, up to three reads 2 s apart; the new identity a waiting member everywhere is success (the pending
-  banner), absent everywhere is the failure screen, anything else stops with `link_unknown`. No offer when a removal
+  refusal (the network, a timeout, a 5xx, an answer out of shape, `409 link_in_flight`) is judged from the chain:
+  the root's account on both providers, up to three reads 2 s apart; the new identity a waiting member everywhere is
+  success (the pending banner); anything else, absent included (a timed-out call may still land) and an env with no
+  second provider, stops with `link_unknown` (the re-review of c026243d). No offer when a removal
   of the passkey waits; the window is told `login_timeout` when the vault's wait ends; a signing call waiting is
   checked again just before `/v1/link`. (11) **The Tech Lead's decision, 2026-12-11: the sign-up step's gate is the
   v7 mark.** The vault reads `get_config` on both NEAR providers at the start of a sign-in that offers a passkey and
@@ -39,7 +40,8 @@
   it sends it as the passkey login's `linkJwt`, under the session key's signature. A refusal is a `passkey_check`
   `backup_refused` with its code: the window shows the offer again (W19 for `has_wallet` / `already_linked`, else the
   code), and its next registering answer, with another backup or none, answers that notice. Cancel on the email step
-  skips the backup, not the sign-up. (12) **The Tech Lead's line, 2026-12-11:** `link_unknown` shows "We couldn't
+  skips the backup, not the sign-up; an address that opens a Google-made wallet (W19) or an issuer refusal that ends
+  an email sign-in (its code) stays on the address screen there, so the sign-up never ends from the email step. (12) **The Tech Lead's line, 2026-12-11:** `link_unknown` shows "We couldn't
   tell if the backup was added." (`BACKUP_TEXT.unknown`), with its support code.
 - **Why.** D1028 question 6 and 6.3 E. The follow-up channel already carries every link proof and banner; the vault
   already checks passkey proofs and calls `/v1/link`. The device-bound flag (W14) is read from the authenticator

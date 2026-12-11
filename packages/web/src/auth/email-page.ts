@@ -863,8 +863,15 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     return { notice: err.code, text: TEXT.failed(err.code), transient: false };
   }
 
-  const unavailable = () =>
+  const unavailable = (err: unknown) => {
+    // Piece 6-4: on the sign-up backup's step the sign-up goes on: the address screen says why (its code), and its
+    // Cancel skips the backup.
+    if (ctx.signup && startAs.kind === 'link' && startAs.purpose === 'signup_backup') {
+      notice = err instanceof ApiError ? err.code : 'login_method_unavailable';
+      return showAddress(TEXT.failed(notice));
+    }
     void abandon('email_unavailable', 'Email sign-in unavailable', 'Email sign-in isn’t available for this app right now. Close this window and try another way to sign in.', 'login_method_unavailable');
+  };
 
   async function sendCode(): Promise<void> {
     if (pastDeadline()) return;
@@ -897,7 +904,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return;
       }
       const p = issuerProblem(err);
-      if (p === 'unavailable') return unavailable();
+      if (p === 'unavailable') return unavailable(err);
       notice = p.notice;
       if (p.notice === 'rate_limited') reason = 'email_rate_limited';
       showAddress(p.notice === 'api_unavailable' ? TEXT.unreachableStart : p.text, p.transient ? () => void sendCode() : undefined);
@@ -931,7 +938,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return;
       }
       const p = issuerProblem(err);
-      if (p === 'unavailable') return unavailable();
+      if (p === 'unavailable') return unavailable(err);
       notice = p.notice;
       if (p.notice === 'rate_limited') reason = 'email_rate_limited';
       showCode(now() + RESEND_WAIT_MAX_MS, p.text, p.transient ? 'resend' : undefined);
@@ -980,7 +987,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return;
       }
       const p = issuerProblem(err);
-      if (p === 'unavailable') return unavailable();
+      if (p === 'unavailable') return unavailable(err);
       notice = p.notice;
       if (p.notice === 'rate_limited') reason = 'email_rate_limited';
       showCode(resendAfterMs, p.text, p.transient ? 'verify' : undefined, code);
@@ -994,6 +1001,12 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     notice = null;
     reason = 'email_cancelled';
     if (verified.kind === 'google_wallet') {
+      // Piece 6-4: an address that opens a wallet made with Google can't be the sign-up's backup: W19 on the address
+      // screen (another address, or Cancel to skip the backup); the sign-up goes on.
+      if (ctx.signup && startAs.kind === 'link' && startAs.purpose === 'signup_backup') {
+        notice = 'has_wallet';
+        return showAddress(BACKUP_TEXT.taken('email'));
+      }
       if (sink.kind === 'answer' || ctx.exportMode || startAs.kind !== 'session') {
         // Only a login's first step continues to Google; elsewhere this address opens no wallet of its own.
         return void abandon('email_unavailable', 'Sign in with Google', 'This email belongs to a wallet you created with Google. Sign in with Google instead.', 'login_method_unavailable');

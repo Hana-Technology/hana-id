@@ -796,7 +796,7 @@ describe('the backup at sign-up (D1038)', () => {
     await settle();
   }
   /** The email step this window navigated to, with the issuer faked; its storage carried over as a navigation keeps it. */
-  function emailStep(s: Setup, tokens: string[]) {
+  function emailStep(s: Setup, tokens: string[], over: Record<string, unknown> = {}) {
     const kept = Object.entries(window.sessionStorage);
     resetDom();
     for (const [k, v] of kept) window.sessionStorage.setItem(k, v);
@@ -807,6 +807,7 @@ describe('the backup at sign-up (D1038)', () => {
       startLink: vi.fn(async () => ({ challengeId: `c1.${'A'.repeat(43)}`, expiresAtMs: NOW + 600_000, resendAfterMs: NOW + 30_000 })),
       resend: vi.fn(),
       verify: vi.fn(async () => ({ kind: 'token', idToken: tokens.shift(), deviceTicket: null })),
+      ...over,
     };
     const page = startEmailPage({ win, env: EMAIL_ENV, issuer: issuer as never, api: s.relay.api as never, tickets: window.localStorage, now: () => clock, credentials: s.device, setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 5)), clearTimeout: () => {} });
     return { win, issuer, page };
@@ -901,6 +902,44 @@ describe('the backup at sign-up (D1038)', () => {
     // The vault lets the window go: it closes as any passkey sign-in does.
     await s.says(2, { t: 'leave', banners: [] });
     await vi.waitFor(() => expect(e.win.closed).toBe(true));
+  });
+
+  it('an address that opens a Google-made wallet: W19 on the address screen, the sign-up goes on (Cancel skips)', async () => {
+    const s = await signupSetup();
+    await created(s);
+    s.click('signup-backup-email');
+    await vi.waitFor(() => expect(s.win.location.assigned).toHaveLength(1));
+    const e = emailStep(s, [], { verify: vi.fn(async () => ({ kind: 'google_wallet', deviceTicket: null })) });
+    await vi.waitFor(() => expect(e.page.stage).toBe('address'));
+    await code('ada@example.com');
+    await vi.waitFor(() => expect(e.page.notice).toBe('has_wallet'));
+    expect(e.page.stage).toBe('address');
+    expect(document.querySelector('h1')?.textContent).toBe('Add a backup');
+    expect(document.getElementById('email-notice')?.textContent).toContain('This email already has a wallet here. Use another one.');
+    expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
+    (document.getElementById('email-cancel') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe('Passkey created'));
+    s.click('passkey-continue');
+    const first = await s.answerIn(1);
+    expect((first.passkey as RelayPasskeyAnswer).form).toBe('registering');
+    expect(first.backup).toBeUndefined();
+  });
+
+  it('an issuer refusal that ends an email sign-in (`email_not_enabled`): its code on the address screen, the sign-up goes on', async () => {
+    const s = await signupSetup();
+    await created(s);
+    s.click('signup-backup-email');
+    await vi.waitFor(() => expect(s.win.location.assigned).toHaveLength(1));
+    const e = emailStep(s, [], { startLink: vi.fn(async () => Promise.reject(new ApiError(403, 'email_not_enabled', 'off', null, null))) });
+    await vi.waitFor(() => expect(e.page.stage).toBe('address'));
+    typeInto('email-address', 'ada@example.com');
+    submit('email-send');
+    await vi.waitFor(() => expect(e.page.notice).toBe('email_not_enabled'));
+    expect(e.page.stage).toBe('address');
+    expect(document.getElementById('email-notice')?.textContent).toContain('email_not_enabled');
+    expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
+    (document.getElementById('email-cancel') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe('Passkey created'));
   });
 
   it('Cancel on the email step skips the backup, not the sign-up', async () => {

@@ -3,7 +3,7 @@
 // proofs; the window answers with that sign-in's token, the vault judges it, asks the passkey for `link_account`
 // (`prove`, provider `passkey`), checks that answer as the wallet's own passkey under that nonce, and sends POST /v1/link.
 import { p256 } from '@noble/curves/nist';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   type FollowNotice,
   type PasskeyProve,
@@ -23,7 +23,7 @@ import {
 } from '@hana-id/core';
 import { PASSKEY_ALG_ES256, ordinaryChallenge, passkeyAud, passkeyChallengeText, passkeyCred, passkeyKeyId, passkeySessionNonce, passkeySignedMessage, registeringChallenge } from '@hana-id/core/passkey';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { AFTERWORD_MS, BACKUP_NOTICES, LINK_LANDED_GAP_MS, LINK_LANDED_READS, backupEligible } from '../../src/vault/login.ts';
+import { AFTERWORD_MS, BACKUP_NOTICES, LINK_LANDED_GAP_MS, LINK_LANDED_READS, backupEligible, linkLanded } from '../../src/vault/login.ts';
 import { Browser, EMAIL_ENV, ENV, START_MS as START, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, type Tab, emailClaims, emailIssuer, enableEmail, google, partnerApproval, persisted, popupHello, readyTab, tokenClaims } from './harness.ts';
 
 let g: Google;
@@ -415,9 +415,9 @@ describe('review fixes (security review of PR 358)', () => {
     expect(x.t.events.filter((e) => e.event === 'linkChanged').at(-1)?.data).toMatchObject({ provider: 'google', status: 'pending' });
   });
 
-  it('/v1/link without a refusal, nothing on chain after every read: the failure screen, with the API’s code', async () => {
+  it('/v1/link without a refusal, nothing on chain after every read: can’t tell (it may still land), never “it failed”', async () => {
     const x = await upToLink((b) => b.backend.overrides.set('/v1/link', () => server500()));
-    expect(await lastWord(x.b, x.t, x.run)).toEqual({ t: 'stop', code: 'internal' });
+    expect(await lastWord(x.b, x.t, x.run)).toEqual({ t: 'stop', code: 'link_unknown' });
     // Each provider read the root's account, LINK_LANDED_READS times.
     expect(x.b.backend.rpcCalls.filter((c) => (c.params as { method_name?: string }).method_name === 'get_account').length).toBeGreaterThanOrEqual(2 * LINK_LANDED_READS);
   });
@@ -430,6 +430,38 @@ describe('review fixes (security review of PR 358)', () => {
       }),
     );
     expect(await lastWord(x.b, x.t, x.run)).toEqual({ t: 'stop', code: 'link_unknown' });
+  });
+
+  it('a timed-out /v1/link (no answer at all), nothing on chain yet: `link_unknown`', async () => {
+    const x = await upToLink((b) =>
+      b.backend.overrides.set('/v1/link', () => {
+        throw new TypeError('Failed to fetch');
+      }),
+    );
+    expect(await lastWord(x.b, x.t, x.run)).toEqual({ t: 'stop', code: 'link_unknown' });
+  });
+
+  it('`409 link_in_flight` is no refusal: the chain says (added here)', async () => {
+    const effectiveAtMs = START + 86_400_000;
+    const x = await upToLink((b, d) =>
+      b.backend.overrides.set('/v1/link', () => {
+        b.backend.link({ provider: 'passkey', sub: subOf(d) }, { provider: 'google', sub: 'g-backup' }, { active: false, effectiveAtMs });
+        return new Response(JSON.stringify({ error: 'x', code: 'link_in_flight', requestId: 'rq' }), { status: 409, headers: { 'content-type': 'application/json' } });
+      }),
+    );
+    expect(await lastWord(x.b, x.t, x.run)).toEqual({ t: 'done', banners: [{ provider: 'google', status: 'pending', effectiveAtMs, fresh: true }] });
+  });
+
+  it('`409 link_in_flight` with nothing on chain: `link_unknown`, not a refusal', async () => {
+    const x = await upToLink((b) => b.backend.overrides.set('/v1/link', () => new Response(JSON.stringify({ error: 'x', code: 'link_in_flight', requestId: 'rq' }), { status: 409, headers: { 'content-type': 'application/json' } })));
+    expect(await lastWord(x.b, x.t, x.run)).toEqual({ t: 'stop', code: 'link_unknown' });
+  });
+
+  it('with no second provider the chain decides nothing: `unknown`, no read', async () => {
+    const view = vi.fn(async () => ({}));
+    const got = await linkLanded({ near: { independent: () => null, view } as never, timers: { setTimeout: () => 0, clearTimeout: () => undefined } as never }, SCOPE, 'ab'.repeat(32), 'cd'.repeat(32));
+    expect(got).toEqual({ kind: 'unknown' });
+    expect(view).not.toHaveBeenCalled();
   });
 
   it('a refusal (4xx) is the last word at once, with no chain read', async () => {

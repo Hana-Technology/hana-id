@@ -2719,9 +2719,10 @@ D881's reused lines. **No user reaches it** while no manifest has the `passkey` 
   the wallet's own passkey (`checkPasskeyAnswer` under the 32 bytes of the `link_account` nonce, both providers; an
   ordinary proof of the same `sub`), then `POST /v1/link` with it as `accountJwt` (P5-b). Its refusal is the last
   word (`stop` with the API's code; `contract_rejected` as `link_refused`). A failure with no refusal (the network, a
-  5xx, an answer out of shape) is judged from the chain (`linkLanded`: the root's account on each provider, up to
-  `LINK_LANDED_READS` reads `LINK_LANDED_GAP_MS` apart): a waiting member everywhere is success, absent everywhere
-  the failure screen, anything else `stop` `link_unknown`. A signing call waiting is checked again just before
+  timeout, a 5xx, an answer out of shape, `409 link_in_flight`) is judged from the chain (`linkLanded`: the root's
+  account on both providers, up to `LINK_LANDED_READS` reads `LINK_LANDED_GAP_MS` apart): a waiting member
+  everywhere is success; anything else (absent included: the call may still land; no second provider) is `stop`
+  `link_unknown`. A signing call waiting is checked again just before
   `/v1/link`; when the vault's wait (`AFTERWORD_MS * 2`) ends while the window reads, it is told `login_timeout`.
 - **The end**: the last word is the pending banner (`fresh`); the window shows "Backup added." and "It works from
   <date>." (W18; the date in D1023's form). The page hears `linkChanged` (`pending`, a kind and a time only).
@@ -2750,7 +2751,8 @@ the sign-in window:
   Email stores the email context with `proof: {purpose: 'signup_backup', commitment}` (the sign-up's session and
   `passkeyIk`, the new passkey's identity key) and `signup` (the passkey's public id, algorithm and key, its BE flag
   and the proof's end), keeps the login's entry, and goes to `/login/email`. There the code step runs under W12 for
-  that commitment (no `email_code` progress to the vault); its token, or Cancel (no backup), resumes the passkey step
+  that commitment (no `email_code` progress to the vault; an address that opens a Google-made wallet shows W19 and an
+  issuer refusal its code, both on the address screen); its token, or Cancel (no backup), resumes the passkey step
   in place (`startPasskeyStep` with `resume`): "Backup added." (W17), W10 and Continue (W11) ask for the registering
   proof of that credential only, and the first answer is `{passkey, backup}`. Other notices go to the page's own
   follow-up mode.

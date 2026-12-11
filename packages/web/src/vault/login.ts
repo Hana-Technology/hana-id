@@ -4122,17 +4122,19 @@ class BackupAfterword {
         effectiveAtMs = (await ctx.api.link({ accountJwt: signIn.proof, newJwt: answer.idToken, epoch, salt: Array.from(salt) })).result.effectiveAtMs;
       } catch (e) {
         ctx.linksChanged?.();
-        // The API's refusal (a 4xx with its code): nothing was added.
-        if (e instanceof ApiError && e.status >= 400 && e.status < 500 && /^[a-z_]{1,64}$/u.test(e.code)) {
+        // The API's refusal (a 4xx with its code): nothing was added. Not `link_in_flight`: another link of this
+        // account is under way (perhaps this one), so the chain says.
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.code !== 'link_in_flight' && /^[a-z_]{1,64}$/u.test(e.code)) {
           await follow.notice({ t: 'stop', code: e.code === 'contract_rejected' ? 'link_refused' : e.code });
           return;
         }
-        // No refusal (the network, a 5xx, an answer out of shape): the link may have landed. The chain says.
+        // No refusal (the network, a 5xx, an answer out of shape, `link_in_flight`): the link may have landed, or may
+        // still land (a call that timed out here can reach the chain later). Only the chain showing it is success;
+        // anything else, absent included, is `link_unknown`: never "it failed" without the API's refusal.
         const landed = await linkLanded(ctx, scopeId, who.ref.sub, newIkHex);
         if (landed.kind === 'added') effectiveAtMs = landed.effectiveAtMs;
         else {
-          const code = landed.kind === 'absent' ? (e instanceof ApiError && /^[a-z_]{1,64}$/u.test(e.code) ? e.code : 'api_unavailable') : 'link_unknown';
-          await follow.notice({ t: 'stop', code });
+          await follow.notice({ t: 'stop', code: 'link_unknown' });
           return;
         }
       }
@@ -4152,13 +4154,15 @@ export const LINK_LANDED_GAP_MS = 2_000;
 
 /**
  * Piece 6-4: whether a backup's link landed after `/v1/link` gave no refusal (a network failure, a 5xx): the root's
- * account on each of the env's two providers (one, without a second), read up to LINK_LANDED_READS times.
+ * account on each of the env's two providers (none without a second: `unknown`), read up to LINK_LANDED_READS times.
  * `added`: every provider shows the new identity as this account's waiting member; `absent`: every provider shows
  * it nowhere in the account; anything else (a provider that doesn't answer, that disagrees) is `unknown`.
  */
-async function linkLanded(ctx: LoginContext, scopeId: string, rootSub: string, newIkHex: string): Promise<{ kind: 'added'; effectiveAtMs: number } | { kind: 'absent' | 'unknown' }> {
+export async function linkLanded(ctx: Pick<LoginContext, 'near' | 'timers'>, scopeId: string, rootSub: string, newIkHex: string): Promise<{ kind: 'added'; effectiveAtMs: number } | { kind: 'absent' | 'unknown' }> {
+  // Both providers, as the gate reads: with no second provider, one read decides nothing.
   const views = ctx.near.independent();
-  const reads: ViewRead[] = views ? [views.primary, views.second] : [(m, a) => ctx.near.view(m, a)];
+  if (!views) return { kind: 'unknown' };
+  const reads: ViewRead[] = [views.primary, views.second];
   const args = { scope_id: scopeId, provider: PASSKEY_PROVIDER, sub: rootSub };
   let last: { kind: 'added'; effectiveAtMs: number } | { kind: 'absent' | 'unknown' } = { kind: 'unknown' };
   for (let i = 0; i < LINK_LANDED_READS; i++) {

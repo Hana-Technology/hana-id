@@ -2499,21 +2499,23 @@ shows and relays (`architecture.md` "A passkey wallet's backup added later").
 | Invariant | Enforced by |
 |---|---|
 | Offered only after a passkey sign-in with an **ordinary** proof (never the sign-up's own run), to a wallet already opened, whose account has no member (active or waiting), with room for every notice it needs, and while no signing call of the page waits or waited for this sign-in; the account is read again before the proofs are sent | `PendingLogin.passkeyLogin`, `readBackupOffer`, `BackupAfterword.run`; `passkey-backup.test.ts` "the offer" |
-| The new sign-in is proved by its own token for the vault's `link_new` nonce (Google) or the issuer's `link_new` commitment (email), judged by the vault as any link's; one that already has a wallet here or is in another wallet stops it (`has_wallet`, `already_linked`) before anything is sent | `BackupAfterword.run` (`TokenCheck`, `identity`, `account`); `passkey-backup.test.ts` "every doubt stops it" |
+| The new sign-in is proved by its own token for the vault's `link_new` nonce (Google, through Google's own account chooser: `prompt=select_account`, no hint, which the Tech Lead accepted as showing the account, D1038) or the issuer's `link_new` commitment (email, the address typed), judged by the vault as any link's; one that already has a wallet here or is in another wallet stops it (`has_wallet`, `already_linked`) before anything is sent | `BackupAfterword.run` (`TokenCheck`, `identity`, `account`); `passkey-backup.test.ts` "every doubt stops it" |
 | The wallet's side is proved by **the wallet's own passkey** for the exact `link_account` commitment (root and new identity keys, epoch, salt): the vault checks the answer with `checkPasskeyAnswer` under that nonce's 32 bytes, on both providers, and requires an ordinary proof of the same `sub`; only then `POST /v1/link`, whose API check (P5-b) and the contract's judge it again | `BackupAfterword.run`; `passkey-backup.test.ts` (another nonce, another passkey: `token_invalid`, nothing sent), `harness.ts` `checkPasskeyLink`, `apps/e2e/tests/passkey-backup.spec.ts` |
 | The device signs only a challenge the window built from the commitment, this build's signer and the login's scope (`linkAccountChallenge`), for that credential only (`allowCredentials`), from a click | `email-page.ts` `showBackupPasskey`; `email-backup.test.ts` "taking it" |
 | `/login/email` may ask for a passkey, never make one: `publickey-credentials-get=(self), publickey-credentials-create=()` | `AUTH_PAGE_HEADERS`, `PASSKEY_GET_POLICY`; `pages-host.test.ts` |
+| A `/v1/link` with no refusal is never taken as success or failure blind: both providers' `get_account` of the root, up to three reads; a waiting member everywhere is success, absent everywhere is failure, else `link_unknown`. No offer under a waiting removal; the window is told when the vault's wait ends; a signing call waiting is checked again before the link | `linkLanded`, `BackupAfterword.run`; `passkey-backup.test.ts` "review fixes" |
 | A backup waits the contract's link delay like any link, and the page hears it (`linkChanged`, kind and time only); the window says when it starts working (W18) | `BackupAfterword.run`, `showBackupAdded`; `passkey-backup.test.ts`, `email-backup.test.ts` |
 | The offer's record in this browser (`localStorage` `hana.bk`) is `{at, n, never}` only: no key, id or address; a broken record counts as never shown | `backup-offer.ts`; `email-backup.test.ts` |
 
 Known limits, open while the switch is off:
 
-- **The backup at sign-up is not built** (D1034's window step): D1034 asks the window to show the backup's email or
-  Google account before it is sent (the accepted login-CSRF risk), and Google ID tokens here carry no email (D25),
-  so the Google account can't be shown. Open for the Tech Lead (D1038).
+- **The backup at sign-up is not built**: email only (D1038, the Tech Lead), so the typed address is what the person
+  sees before it is sent (the accepted login-CSRF risk); its gate on the contract's `signup_link` is open (no chain
+  mark; D1038 proposes the v7 mark).
 - **Passport Home's add is not built**: Home has no passkey sign-in yet (6-6) and `/v1/link` needs an app (D1038).
-- A failure the vault can't place (no answer from `/v1/link`) shows the "couldn't do this just now" line, though the
-  link may have landed; the page's `linkChanged` and Home show the truth.
+- A failure the chain can't settle (`link_unknown`) shows the "couldn't do this just now" line for now, though the
+  link may have landed: a "can't tell" line for a backup has not been chosen. The page's `linkChanged` and Home show
+  the truth.
 
 ### Hana Home's devices and stops (H9, D606–D615; `GET /v1/home/devices`, `POST /v1/home/*/revoke`; live on sandbox-dev since 2026-11-10)
 

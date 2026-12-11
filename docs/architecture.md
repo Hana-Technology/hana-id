@@ -2700,7 +2700,8 @@ follow-up mode, `email-page.ts`; the offer's policy in `backup-offer.ts`). Words
 D881's reused lines. **No user reaches it** while no manifest has the `passkey` block and no SDK is 0.8.0.
 
 - **When the vault offers it**: a passkey sign-in with an ordinary proof (never the sign-up's registering run), to a
-  wallet already opened (`get_identity`'s `opened`), whose account has no member, active or waiting; with room on the
+  wallet already opened (`get_identity`'s `opened`), whose account has no member, active or waiting, and no removal
+  of the passkey (a sign-in that went on past a waiting removal gets none); with room on the
   follow-up channel for four more notices (`BACKUP_NOTICES`); and no signing call of the page waiting, or having
   waited, for this sign-in's wallet. The account is read again before the proofs are sent; any doubt sends a plain
   last word.
@@ -2708,7 +2709,8 @@ D881's reused lines. **No user reaches it** while no manifest has the `passkey` 
   clear is W14, set is W13), so the window stays; the last word `done` carries `backup: {deviceBound, google, email?}`
   (Google's `link_new` nonce, `loginHint: null`; email's `link_new` commitment when the app has email). The window
   answers with the new sign-in's token (`as: 'proof'`, through Google and `/login/callback`, or the email code step
-  under W12) or `keep`.
+  under W12) or `keep`. Google's step opens Google's own account chooser (`prompt=select_account`, no hint): the
+  Tech Lead's decision (D1038) that this shows the person the account before the link is sent.
 - **The checks**: the vault verifies the token (its nonce), reads the new identity and refuses `has_wallet` or
   `already_linked` (W19) before anything is sent. It then sends `prove` with provider `passkey`, purpose
   `link_account`: `{rootIk, newIk, epoch, salt}`, `expiresAtMs` (now + 10 minutes) and the credential id. The window
@@ -2716,7 +2718,11 @@ D881's reused lines. **No user reaches it** while no manifest has the `passkey` 
   the commitment, this build's signer and the login's scope (`linkAccountChallenge`). The vault checks the answer as
   the wallet's own passkey (`checkPasskeyAnswer` under the 32 bytes of the `link_account` nonce, both providers; an
   ordinary proof of the same `sub`), then `POST /v1/link` with it as `accountJwt` (P5-b). Its refusal is the last
-  word (`stop` with the API's code; `contract_rejected` as `link_refused`).
+  word (`stop` with the API's code; `contract_rejected` as `link_refused`). A failure with no refusal (the network, a
+  5xx, an answer out of shape) is judged from the chain (`linkLanded`: the root's account on each provider, up to
+  `LINK_LANDED_READS` reads `LINK_LANDED_GAP_MS` apart): a waiting member everywhere is success, absent everywhere
+  the failure screen, anything else `stop` `link_unknown`. A signing call waiting is checked again just before
+  `/v1/link`; when the vault's wait (`AFTERWORD_MS * 2`) ends while the window reads, it is told `login_timeout`.
 - **The end**: the last word is the pending banner (`fresh`); the window shows "Backup added." and "It works from
   <date>." (W18; the date in D1023's form). The page hears `linkChanged` (`pending`, a kind and a time only).
   Refusals show W19 or D881's lines (we couldn't check it was you / the ways to sign in may have changed / couldn't
@@ -2726,8 +2732,8 @@ D881's reused lines. **No user reaches it** while no manifest has the `passkey` 
   D990; at `done` it answers `keep`. `passkey-page.ts` hands a `leave` with a due offer to `/login/email` instead of
   closing.
 - **Names**: a member's notice and banners call a passkey "a passkey" (`memberKindWords`, `providerName`).
-- **Not built**: the backup at sign-up (D1034's window step) and Passport Home's "Ways to sign in" add: both open for
-  the Tech Lead (D1038).
+- **Not built**: the backup at sign-up (email only, D1038; its gate on the contract's `signup_link` is open) and
+  Passport Home's "Ways to sign in" add.
 
 Tests: `packages/web/test/vault/passkey-backup.test.ts` (the fake API checks the passkey `accountJwt` as P5-b does,
 `harness.ts`), `test/auth/email-backup.test.ts`, `test/auth/passkey-page.test.ts`,

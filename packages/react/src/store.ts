@@ -27,7 +27,7 @@ export interface HanaState {
   readonly unconfirmedAddresses: UnconfirmedAddresses | null;
   /**
    * While a sign-in runs (`status: 'logging_in'`), its last `loginProgress` step, e.g. `wallet_found` (a returning
-   * wallet was recognised; Journear Passport 0.6.0) or `wallet_new` (a first sign-in); else null. For wording a wait
+   * wallet was recognised; SDK 0.7.0) or `wallet_new` (a first sign-in); else null. For wording a wait
    * only: the sign-in can still fail, and no step carries an address.
    */
   readonly loginStage: HanaLoginStage | null;

@@ -94,7 +94,7 @@ export const EARLY_CONFIRM_BACKSTOP_MS = 2_000;
 
 export type HanaStatus = 'logged_out' | 'unlocking' | 'logging_in' | 'logged_in' | 'error';
 /**
- * A sign-in's step, as `loginProgress` reports it. `wallet_found` / `wallet_new` (instant sign-in, SDK 0.6.0): after
+ * A sign-in's step, as `loginProgress` reports it. `wallet_found` / `wallet_new` (instant sign-in, SDK 0.7.0): after
  * `chain`, a returning wallet was recognised, or this is a first sign-in; information only, the sign-in can still fail.
  */
 export type HanaLoginStage = PortEventMap['loginProgress']['stage'];

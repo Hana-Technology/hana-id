@@ -890,9 +890,9 @@ export function parsePortReply<M extends PortMethod>(data: unknown, method: M): 
  * issuer_key_pending`): the vault waits the API's `retryAfterS` (at most 30 s) and tries once more, then reports
  * `chain` again. An SDK that predates it drops the event (the stage list is validated).
  *
- * `wallet_found` / `wallet_new` (instant sign-in; SDK 0.6.0 and later): after `chain`, a returning
+ * `wallet_found` / `wallet_new` (instant sign-in; SDK 0.7.0 and later): after `chain`, a returning
  * wallet was recognised, or this is a first sign-in. They carry nothing else (no address), and are not "signed in": the
- * sign-in can still fail. The vault sends them only to an SDK of 0.6.0 or later.
+ * sign-in can still fail. The vault sends them only to an SDK of 0.7.0 or later.
  */
 export const LOGIN_STAGES = ['popup_connected', 'google', 'email_code', 'token', 'linking', 'chain', 'wallet_found', 'wallet_new', 'key_pending', 'done'] as const;
 
@@ -980,7 +980,7 @@ export interface PortEventMap {
   /**
    * NOT YET CONFIRMED: the addresses of the wallet this sign-in is opening, before its key has confirmed them, for
    * reading only (balances, a greeting). Sent only to a port that asked with `hana_unconfirmedAddresses` (an SDK of
-   * 0.6.0 or later), only for an app Journear's staff switched on, after `loginProgress: chain`; never
+   * 0.7.0 or later), only for an app Journear's staff switched on, after `loginProgress: chain`; never
    * through any other event or answer. `attempt` is new for each sign-in. Exactly one `unconfirmedAddressesEnd` with
    * the same `attempt` follows before the sign-in's answer.
    */

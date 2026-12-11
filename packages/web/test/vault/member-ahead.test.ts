@@ -15,7 +15,7 @@ import type { HanaEnv } from '../../src/hana-env.ts';
 import { LATE_MATCH_MARKS, LATE_MATCH_WHY_MARKS } from '../../src/vault/login.ts';
 import { memberLinkKey, openRecordStore } from '../../src/vault/record.ts';
 import { memberLinkId } from '../../src/vault/standing.ts';
-import { APP_ID, Browser, EMAIL_ENV, EMAIL_SUB, ENV, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, SUB, type Tab, TEST_STANDING_GRACE_MS, emailIssuer, enableEmail, google, mpcAnswer, persisted, popupHello, readyTab, sleepReal, tokenClaims } from './harness.ts';
+import { APP_ID, Browser, EMAIL_ENV, EMAIL_SUB, ENV, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, SUB, type Tab, TEST_STANDING_GRACE_MS, apiError, emailIssuer, enableEmail, google, mpcAnswer, persisted, popupHello, readyTab, sleepReal, tokenClaims } from './harness.ts';
 
 let g: Google;
 let issuer: EmailIssuer;
@@ -45,7 +45,7 @@ function addressesOf(path: string) {
   return deriveWalletAddresses(extractPrk(decryptCkd(mpcAnswer(key.publicKey.AppPublicKeyPV.pk1, path), key.a, ckdAppId(ENV.signer, path), ENV.ckdNetworkKey)));
 }
 
-type Match = { decision: string; googleHosted: boolean; linkable: boolean; sealedEmail?: string };
+type Match = { decision: string; googleHosted: boolean; linkable: boolean; sealedEmail?: string; emailToken?: string; linkImmediate?: boolean; challenge?: { challengeId: string; expiresAtMs: number; to: string } };
 const LINKED: Match = { decision: 'linked', googleHosted: true, linkable: false, sealedEmail: SEALED };
 
 /** G as an active member of E's wallet (E's is opened, G has none), with email login on. `auto`: how the link was made. */
@@ -241,11 +241,20 @@ describe('an automatic link: only on a remembered `silent`', () => {
     expect(out.notices).not.toContain('member_link');
     expect(marks).toEqual(expect.arrayContaining([LATE_MATCH_MARKS.ahead, LATE_MATCH_MARKS.aheadMember]));
     expect(b.backend.matchCalls.map((c) => c.link)).toEqual([true, false]);
-    // The late answer agrees (`linked`, hosted): the word stays.
+    // Confirm or forget: the word was used for this one sign-in and is forgotten until its own match answers.
+    await remembered(b, null);
+    // The late answer agrees (`linked`, hosted): only now is it remembered again, for the same link.
+    const since = b.backend.accounts.get(hex(E))!.members[0]!.effective_at_ms;
     match.release();
-    await sleepReal(40);
+    expect(await remembered(b, 'silent')).toEqual({ v: 1, t: 'member-link', root: hex(E), linkId: memberLinkId(hex(E), hex(G), since), how: 'silent' });
     expect(marks).not.toContain(LATE_MATCH_MARKS.disagreed);
-    expect(await stored(b)).toMatchObject({ how: 'silent' });
+    // And the sign-in after that goes ahead again.
+    const marks3: string[] = [];
+    const t3 = await tab(b, marks3);
+    const third = await finish(t3, await start(t3));
+    expect(third.reply.error).toBeUndefined();
+    expect(marks3).toContain(LATE_MATCH_MARKS.aheadMember);
+    expect(third.notices).not.toContain('member_link');
   });
 
   for (const [name, match] of [
@@ -308,27 +317,244 @@ describe('an automatic link: only on a remembered `silent`', () => {
     expect(out.reply.error).toBeUndefined();
     expect(out.notices).not.toContain('member_link');
     expect(result(out.reply).addresses).toEqual(addressesOf(pathOf(E)));
-    expect(await stored(b)).toMatchObject({ how: 'silent' });
-    match.release();
+    // Forgotten from the go-ahead on, whatever the match will say.
     await remembered(b, null);
-    expect(marks).toContain(LATE_MATCH_MARKS.disagreed);
+    match.release();
+    await until(() => marks.includes(LATE_MATCH_MARKS.disagreed), 'the late answer');
+    await sleepReal(40);
+    expect(await stored(b)).toBeUndefined();
   });
 
-  it('a background match that fails forgets nothing (the issuer down is not "the address changed")', { retry: 0 }, async () => {
+  /** A browser that remembers `silent`, and the next sign-in's page. */
+  async function silentReady() {
     const b = memberBrowser({ auto: true });
     await firstSignIn(b);
     await remembered(b, 'silent');
-    b.backend.googleMatch = () => {
-      throw new Error('issuer down');
-    };
     const marks: string[] = [];
     const t = await tab(b, marks);
+    return { b, t, marks };
+  }
+  /** The next sign-in on a new page waits at once (nothing remembered) and, the issuer honest again, shows no notice. */
+  async function nextWaits(b: Browser) {
+    b.backend.googleMatch = () => LINKED;
+    const marks: string[] = [];
+    const t = await tab(b, marks);
+    const match = holdMatch(b);
+    const logins = b.backend.count('/v1/login');
+    const s = await start(t);
+    await match.seen;
+    expect(b.backend.matchCalls.at(-1)!.link).toBe(true);
+    expect(b.backend.count('/v1/login')).toBe(logins);
+    expect(whyOf(marks)).toEqual([WHY.pinOtherRoot]);
+    expect(marks).not.toContain(LATE_MATCH_MARKS.ahead);
+    match.release();
+    const out = await finish(t, s);
+    expect(out.reply.error).toBeUndefined();
+    expect(result(out.reply).addresses).toEqual(addressesOf(pathOf(E)));
+  }
+
+  for (const [name, down] of [
+    ['fails (the issuer is down)', () => { throw new Error('issuer down'); }],
+    ['is refused: the access token is another Google account’s', () => apiError(400, 'google_account_mismatch')],
+    ['is refused as busy, with a retry too far off', () => apiError(503, 'unavailable', { 'retry-after': '3600' })],
+  ] as [string, () => never][]) {
+    it(`confirm or forget: a background match that ${name} leaves the word forgotten: the notice is skipped for ONE sign-in only; the next waits`, { retry: 0 }, async () => {
+      const { b, t, marks } = await silentReady();
+      b.backend.googleMatch = down;
+      const out = await finish(t, await start(t));
+      expect(out.reply.error).toBeUndefined();
+      expect(out.notices).not.toContain('member_link');
+      expect(marks).toContain(LATE_MATCH_MARKS.aheadMember);
+      await sleepReal(80);
+      expect(await stored(b)).toBeUndefined();
+      await nextWaits(b);
+    });
+  }
+
+  it('confirm or forget: a background match that never answers leaves the word forgotten', { retry: 0 }, async () => {
+    const { b, t } = await silentReady();
+    holdMatch(b);
     const out = await finish(t, await start(t));
     expect(out.reply.error).toBeUndefined();
-    expect(out.notices).not.toContain('member_link');
+    await remembered(b, null);
     await sleepReal(60);
-    expect(await stored(b)).toMatchObject({ how: 'silent' });
-    expect(marks).not.toContain(LATE_MATCH_MARKS.disagreed);
+    expect(await stored(b)).toBeUndefined();
+  });
+
+  it('a cancel during a member’s background match: the match is stopped, its answer dropped, and the word stays forgotten', { retry: 0 }, async () => {
+    const { b, t } = await silentReady();
+    const match = holdMatch(b);
+    // The sign-in is held at /v1/login, so the cancel finds it still running.
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    b.backend.overrides.set('/v1/login', async () => {
+      await gate;
+      return undefined;
+    });
+    const s = await start(t);
+    await match.seen;
+    await until(() => b.backend.count('/v1/login') === 2, 'POST /v1/login');
+    expect((await t.request('hana_cancelLogin')).error).toBeUndefined();
+    expect((await s.pending).error).toMatchObject({ code: 'login_cancelled' });
+    match.release();
+    open();
+    await sleepReal(60);
+    expect(await stored(b)).toBeUndefined();
+    b.backend.overrides.delete('/v1/login');
+    await nextWaits(b);
+  });
+
+  it('a sign-out during a member’s background match: the word stays forgotten while the match is unanswered (a sign-out does not stop the match, as before); only its confirming answer remembers it again', { retry: 0 }, async () => {
+    const { b, t } = await silentReady();
+    const match = holdMatch(b);
+    const out = await finish(t, await start(t));
+    expect(out.reply.error).toBeUndefined();
+    await match.seen;
+    expect((await t.request('hana_logout')).error).toBeUndefined();
+    await sleepReal(60);
+    expect(await stored(b)).toBeUndefined();
+    // The answer still says `linked`, Google-hosted: that is the confirmation.
+    match.release();
+    await remembered(b, 'silent');
+  });
+
+  it('a sign-out during a member’s background match that then answers something else: forgotten for good', { retry: 0 }, async () => {
+    const { b, t } = await silentReady();
+    b.backend.googleMatch = () => ({ decision: 'case_b', googleHosted: true, linkable: true, sealedEmail: SEALED });
+    const match = holdMatch(b);
+    const out = await finish(t, await start(t));
+    expect(out.reply.error).toBeUndefined();
+    await match.seen;
+    expect((await t.request('hana_logout')).error).toBeUndefined();
+    match.release();
+    await sleepReal(80);
+    expect(await stored(b)).toBeUndefined();
+    await nextWaits(b);
+  });
+
+  it('a newer sign-in during a member’s background match: the older match is stopped and the word stays forgotten; the newer sign-in waits', { retry: 0 }, async () => {
+    const { b, t, marks } = await silentReady();
+    const match = holdMatch(b);
+    const out = await finish(t, await start(t));
+    expect(out.reply.error).toBeUndefined();
+    await match.seen;
+    expect(whyOf(marks)).toEqual([]);
+    const calls = b.backend.matchCalls.length;
+    const s2 = await start(t);
+    await until(() => b.backend.matchCalls.length === calls + 1, 'the newer sign-in’s match');
+    // Nothing remembered: it waits for the match (`link: true`), as before D1043.
+    expect(b.backend.matchCalls.at(-1)!.link).toBe(true);
+    expect(whyOf(marks)).toEqual([WHY.pinOtherRoot]);
+    match.release();
+    const second = await finish(t, s2);
+    expect(second.reply.error).toBeUndefined();
+    expect(result(second.reply).addresses).toEqual(addressesOf(pathOf(E)));
+    // The newer sign-in waited and the match said `linked`, hosted: it is that sign-in that remembers the word again.
+    await remembered(b, 'silent');
+  });
+
+  it('another tab forgot the word (the store has none): this page’s own copy is not used; the sign-in waits', { retry: 0 }, async () => {
+    const b = memberBrowser({ auto: true });
+    const first = await firstSignIn(b);
+    await remembered(b, 'silent');
+    await (await store(b)).delete(WORD_KEY);
+    const marks: string[] = [];
+    (first.t as unknown as { vault: { o: { earlyMark: (n: string) => void } } }).vault.o.earlyMark = (n) => void marks.push(n);
+    const match = holdMatch(b);
+    const s = await start(first.t);
+    await match.seen;
+    expect(b.backend.matchCalls.at(-1)!.link).toBe(true);
+    expect(whyOf(marks)).toEqual([WHY.pinOtherRoot]);
+    match.release();
+    expect((await finish(first.t, s)).reply.error).toBeUndefined();
+  });
+});
+
+describe('a background answer that contradicts both providers forgets the word, whatever else it says', () => {
+  const CHALLENGE = { challengeId: 'c'.repeat(43), expiresAtMs: 9_999_999_999_999, to: 'a…@example.com' };
+  const kinds: [string, Record<string, unknown>][] = [
+    ['`case_a`', { decision: 'case_a', googleHosted: true, linkable: true, sealedEmail: SEALED }],
+    ['a link token beside `linked`, Google-hosted', { ...LINKED, emailToken: '{"payload":"x","signatures":[]}', linkImmediate: true }],
+    ['a code challenge beside `linked`, Google-hosted', { ...LINKED, challenge: CHALLENGE }],
+  ];
+  for (const auto of [true, false]) {
+    for (const [name, late] of kinds) {
+      it(`${auto ? 'a remembered `silent`' : 'a remembered `chosen`'}, the late answer carries ${name}: the word is forgotten, \`disagreed\` is marked, and the next sign-in waits for the match`, { retry: 0 }, async () => {
+        const b = memberBrowser({ auto });
+        await firstSignIn(b);
+        await remembered(b, auto ? 'silent' : 'chosen');
+        b.backend.googleMatch = () => late as Match;
+        const marks: string[] = [];
+        const t = await tab(b, marks);
+        const match = holdMatch(b);
+        const second = await finish(t, await start(t));
+        expect(second.reply.error).toBeUndefined();
+        expect(result(second.reply).addresses).toEqual(addressesOf(pathOf(E)));
+        expect(marks).toContain(LATE_MATCH_MARKS.aheadMember);
+        expect(b.backend.matchCalls.at(-1)!.link).toBe(false);
+        match.release();
+        await remembered(b, null);
+        expect(marks).toContain(LATE_MATCH_MARKS.disagreed);
+        // And it stays forgotten: the sign-in's own end (its word is written in the background) never brings it back.
+        await sleepReal(60);
+        expect(await stored(b)).toBeUndefined();
+        // The next sign-in, with an honest issuer again: nothing remembered, so it waits at once, as before D1043.
+        b.backend.googleMatch = () => LINKED;
+        const marks3: string[] = [];
+        const t3 = await tab(b, marks3);
+        const held = holdMatch(b);
+        const logins = b.backend.count('/v1/login');
+        const s3 = await start(t3);
+        await held.seen;
+        expect(b.backend.matchCalls.at(-1)!.link).toBe(true);
+        expect(b.backend.count('/v1/login')).toBe(logins);
+        expect(whyOf(marks3)).toEqual([WHY.pinOtherRoot]);
+        expect(marks3).not.toContain(LATE_MATCH_MARKS.ahead);
+        held.release();
+        const third = await finish(t3, s3);
+        expect(third.reply.error).toBeUndefined();
+        expect(result(third.reply).addresses).toEqual(addressesOf(pathOf(E)));
+      });
+    }
+  }
+
+  it('a remembered `chosen` whose late answer contradicts before the sign-in has ended: its own end does not remember the word again', { retry: 0 }, async () => {
+    const b = memberBrowser({ auto: false });
+    await firstSignIn(b);
+    await remembered(b, 'chosen');
+    b.backend.googleMatch = () => ({ decision: 'case_a', googleHosted: true, linkable: true, sealedEmail: SEALED }) as Match;
+    const marks: string[] = [];
+    const t = await tab(b, marks);
+    const s = await start(t);
+    // The notice waits for "keep": the late answer arrives first.
+    await until(() => marks.includes(LATE_MATCH_MARKS.disagreed), 'the late answer');
+    const out = await finish(t, s);
+    expect(out.reply.error).toBeUndefined();
+    expect(out.member).toMatchObject({ how: 'chosen' });
+    await persisted(t);
+    await sleepReal(60);
+    expect(await stored(b)).toBeUndefined();
+  });
+
+  it('a remembered `silent` whose late answer contradicts BEFORE the notice is worded: the notice is shown in that very sign-in', { retry: 0 }, async () => {
+    const b = memberBrowser({ auto: true });
+    await firstSignIn(b);
+    await remembered(b, 'silent');
+    b.backend.googleMatch = () => ({ decision: 'case_a', googleHosted: true, linkable: true, sealedEmail: SEALED }) as Match;
+    // The path's confirmation is held until the background match has answered.
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    b.backend.rpcGate = (body, endpoint) => (endpoint === RPC_FALLBACK && isView(body, 'get_identity') && argsOf(body).sub === E.sub ? gate : undefined);
+    const marks: string[] = [];
+    const t = await tab(b, marks);
+    const s = await start(t);
+    await until(() => marks.includes(LATE_MATCH_MARKS.disagreed), 'the late answer');
+    open();
+    b.backend.rpcGate = null;
+    const out = await finish(t, s);
+    expect(out.reply.error).toBeUndefined();
+    expect(out.member).toMatchObject({ how: 'automatic' });
+    await remembered(b, null);
   });
 });
 

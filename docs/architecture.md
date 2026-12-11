@@ -3768,10 +3768,15 @@ member key and the link's time) and one word. Hashes of public chain values only
 the pairing check, the vault writes: `chosen` when the chain alone worded the notice so (the pair is not a Google
 member of an email root, or `auto` is false); `silent` when the awaited match judged an automatic link `linked` and
 Google-hosted; for any other wording it forgets the word. It is also forgotten with the pin (`pins.delete`, the
-member's own removal), when the pin is written with another root, and when the background match of a sign-in that
-went ahead on `silent` answers anything but `linked` and Google-hosted (that sign-in showed no notice; the vault
-sets `hana-match:disagreed`, and the next sign-in waits and shows the notice the match words). A match that fails
-or never answers forgets nothing. A new browser, a new link (another time, another id) and an entry of any other
+member's own removal) and when the pin is written with another root. **Confirm or forget:** a sign-in that goes
+ahead on `silent` (it shows no notice) forgets the word at that moment, in the page and in the store, and only its
+own background match remembers it again, by answering `linked` and Google-hosted with nothing contradicting. Any
+other end leaves it forgotten: another answer (the vault sets `hana-match:disagreed`), a failure, a refusal, no
+access token, the 30 s bound, a cancel, a newer sign-in, the page closed. So the notice is skipped for one sign-in
+at most, and the next waits and shows the notice the match words. A `chosen` word is forgotten when the background
+match contradicts both providers (`case_a`, or a link token or a code challenge in the answer, whatever else it
+says), and that sign-in's own end does not write it again. A page trusts its own copy of the word only when it
+says "forgotten"; a word is read from the store, so another tab's forgetting counts at once. A new browser, a new link (another time, another id) and an entry of any other
 shape are "nothing remembered". So the first sign-in on a browser, and the first after a link is made again, wait
 as before; the gain starts at the next.
 

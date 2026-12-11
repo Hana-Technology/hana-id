@@ -463,7 +463,7 @@ interface Ahead {
    * D1043: set, before `standing` answers `'ahead'`, only when it does so by the member rule (standing.ts
    * `judgeMember`): the link and the word its notice has. Null for D995's own rule and for every wait.
    */
-  member: { linkId: string; how: MemberWord['how'] } | null;
+  member: { root: string; linkId: string; how: MemberWord['how'] } | null;
   /**
    * D1043: the first provider's `get_account` of the identity, parsed, when the member rule asked for it (the pin
    * names another root and a word is remembered for it); null inside when it did not. `startEarlyPath` uses it in
@@ -1138,9 +1138,11 @@ abstract class PopupTask<T> {
   /** D865: google-match's answer for this login (its decision and whether Google hosts the address), if it gave one. */
   protected matched: { decision: string; googleHosted: boolean } | null = null;
   /** D1043: this sign-in went ahead as an active member: the link, and the word its notice has (`Ahead.member`). */
-  protected aheadMember: { linkId: string; how: MemberWord['how'] } | null = null;
+  protected aheadMember: { root: string; linkId: string; how: MemberWord['how'] } | null = null;
   /** D1043: the background match of a sign-in that went ahead on a remembered `silent` answered something else. */
   protected lateNotSilent = false;
+  /** D1043: this sign-in's background match made it forget the word: its own end never writes one again (`writeWord`). */
+  protected wordForgotten = false;
   /**
    * D1043: the member's notice this sign-in worded (`memberNotice`), and what worded it: the chain alone (`chain`),
    * the awaited google-match (`match`), the remembered word (`remembered`), or nothing sure (`unknown`). Read only
@@ -2063,7 +2065,15 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           // this point is as for a member that waited: the path confirmed on both providers, the pin, the notice.
           this.markLate(LATE_MATCH_MARKS.ahead);
           this.aheadMember = ahead.member;
-          if (ahead.member) this.markLate(LATE_MATCH_MARKS.aheadMember);
+          if (ahead.member) {
+            this.markLate(LATE_MATCH_MARKS.aheadMember);
+            // Confirm or forget: a remembered `silent` is used for this one sign-in and forgotten now, in this page
+            // and in the store. Only this sign-in's own background match, answering `linked` and Google-hosted,
+            // remembers it again (`matchLater`). A match that never answers (the issuer down or slow, another
+            // account's access token, no access token, a cancel, a sign-out, a newer sign-in, the page closed) leaves
+            // it forgotten: the next sign-in waits and shows the notice the match words.
+            if (ahead.member.how === 'silent') void this.forgetWord(google.ref);
+          }
           late = this.matchLater(google, relayed.payload, commitment, accessRead, timings);
           early = started;
         } else {
@@ -2752,7 +2762,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         const [primaryAccount, secondAccount] = await Promise.all([m.primaryAccount, m.secondAccount]);
         const judged = judgeMember({ scopeId, self, primary, second, pin: m.pin, nowMs, primaryAccount, secondAccount, word: m.word });
         if (!judged.ahead) return MEMBER_WHY_OF[judged.why as Exclude<MemberWhy, 'ahead'>];
-        out.member = { linkId: judged.linkId, how: judged.how };
+        out.member = { root: judged.root, linkId: judged.linkId, how: judged.how };
         return 'ahead';
       })
       .catch((e: unknown): Standing => (e instanceof No ? e.why : 'malformed'));
@@ -2893,6 +2903,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     this.lateStop = stop;
     const late: LateMatch = { later: Promise.resolve(null), answer: null };
     let accessToken: string | null = first.accessToken ?? null;
+    /** D1043: the answer confirmed a remembered `silent` (and the word was written again). */
+    let confirmed = false;
     const run = async (): Promise<string | null> => {
       if (!accessToken && accessRead) {
         const a = await accessRead.read;
@@ -2917,13 +2929,27 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           this.markLate(LATE_MATCH_MARKS.late);
           // A link token or a code challenge is never used here (and `link: false` asks for none): only the sealed
           // address is read. `case_a` contradicts both providers: nothing changes for the sign-in.
-          if (m.decision === 'case_a' || m.emailToken !== null || m.challenge !== null) this.markLate(LATE_MATCH_MARKS.disagreed);
-          // D1043: a sign-in that went ahead on a remembered `silent` (no notice): an answer that would not have been
-          // silent (anything but `linked` and Google-hosted) forgets the word, so the next sign-in waits for the match
-          // and shows the notice it words. A match that fails or never answers forgets nothing.
-          else if (this.aheadMember?.how === 'silent' && !(m.decision === 'linked' && m.googleHosted === true)) {
-            this.lateNotSilent = true;
-            this.markLate(LATE_MATCH_MARKS.disagreed);
+          const contradicts = m.decision === 'case_a' || m.emailToken !== null || m.challenge !== null;
+          if (contradicts) this.markLate(LATE_MATCH_MARKS.disagreed);
+          // D1043, judged apart from the line above (never skipped by it), for a sign-in that went ahead as a member:
+          //  - on a remembered `silent` (no notice shown; the word was forgotten at the go-ahead): only an answer that
+          //    is `linked`, Google-hosted and contradicts nothing remembers it again, for the same link; any other
+          //    answer leaves it forgotten and sets `disagreed`;
+          //  - on a remembered `chosen`: an answer that contradicts both providers forgets it.
+          // Either way the next sign-in then waits for the match.
+          const member = this.aheadMember;
+          if (member?.how === 'silent') {
+            if (!contradicts && m.decision === 'linked' && m.googleHosted === true) {
+              confirmed = true;
+              void this.rememberWord(google.ref, { root: member.root, linkId: member.linkId, how: 'silent' });
+            } else {
+              this.lateNotSilent = true;
+              this.wordForgotten = true;
+              if (!contradicts) this.markLate(LATE_MATCH_MARKS.disagreed);
+            }
+          } else if (member && contradicts) {
+            // Set before the store is touched: this sign-in's own end, if still to come, remembers nothing.
+            this.wordForgotten = true;
             void this.forgetWord(google.ref);
           }
           late.answer = { sealedEmail: m.sealedEmail };
@@ -2948,6 +2974,12 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       // Ends slot 1's read if it still runs (never written, or the match was stopped first).
       stop();
       if (this.lateStop === stop) this.lateStop = null;
+      // D1043: every end but a confirming answer leaves a `silent` this sign-in went ahead on forgotten (it was
+      // forgotten at the go-ahead; once more here, should that write have failed).
+      if (this.aheadMember?.how === 'silent' && !confirmed) {
+        this.wordForgotten = true;
+        void this.forgetWord(google.ref);
+      }
     });
     this.lateMatched = late.later.then(() => undefined);
     return late;
@@ -3316,19 +3348,30 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * D1043: after a sign-in whose key passed the pairing check, beside its pin: the word for the member link it signed
    * in through. Remembered: `chosen` when the chain alone worded the notice so (a link made by choice), `silent` when
    * the awaited google-match judged an automatic link the same person's own address. Forgotten: any other wording
-   * (the next sign-in waits for the match). Left as it is: a sign-in that went ahead on the remembered `silent` (its
-   * background match forgets it if it disagrees, `matchLater`), and a sign-in that worded no member notice (its own
-   * wallet: the pin's own write forgets a word for another root). Never throws.
+   * (the next sign-in waits for the match). Left as it is: a sign-in that went ahead on the remembered `silent` (the
+   * word was forgotten at the go-ahead and only its background match remembers it again, `matchLater`), and a
+   * sign-in that worded no member notice (its own wallet: the pin's own write forgets a word for another root).
+   * Never throws.
    */
   private async writeWord(self: IdentityRef): Promise<void> {
     const n = this.noticed;
     const pins = this.ctx.pins;
-    if (!n || !pins?.setWord || n.by === 'remembered') return;
-    const how: MemberWord['how'] | null = n.by === 'chain' && n.how === 'chosen' ? 'chosen' : n.by === 'match' && n.how === 'silent' ? 'silent' : null;
+    if (!n || !pins?.setWord || (n.by === 'remembered' && !this.wordForgotten)) return;
+    // Not after this sign-in's own background match forgot it (whichever of the two comes first, the word ends forgotten).
+    const how: MemberWord['how'] | null = this.wordForgotten ? null : n.by === 'chain' && n.how === 'chosen' ? 'chosen' : n.by === 'match' && n.how === 'silent' ? 'silent' : null;
     try {
       await pins.setWord(identityKeyHex(this.ctx.config.scopeId, self.provider, self.sub), how ? { root: n.rootKey, linkId: n.linkId, how } : null);
     } catch {
       // Storage: nothing is remembered; the next sign-in waits, as on a new device.
+    }
+  }
+
+  /** D1043: remembers the word again (a confirmed `silent`, `matchLater`); best effort. */
+  private async rememberWord(self: IdentityRef, word: MemberWord): Promise<void> {
+    try {
+      await this.ctx.pins?.setWord?.(identityKeyHex(this.ctx.config.scopeId, self.provider, self.sub), word);
+    } catch {
+      // Storage: nothing is remembered; the next sign-in waits.
     }
   }
 
@@ -3337,7 +3380,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     try {
       await this.ctx.pins?.setWord?.(identityKeyHex(this.ctx.config.scopeId, self.provider, self.sub), null);
     } catch {
-      // Storage: the word stays; it is used only while the chain's answers and the next background match agree.
+      // Storage: the word may stay (this page's own copy is forgotten whatever the store does).
     }
   }
 

@@ -3341,6 +3341,10 @@ email wallet:
 3. If step 2 still waits, read its `why-` mark in the table above. A link made automatically for an address Google
    does not host (the email check says so) always waits: that is by design.
 
+For an automatic link the pattern is one sign-in ahead, confirmed by its own email check in the background: if
+that check does not answer (the issuer slow or down, the page closed first), the next sign-in waits once more
+(`why-pin-other-root`) and the one after goes ahead again. That is by design, not a fault.
+
 `hana-match:disagreed` after `hana-match:ahead-member` means the email check no longer calls the link "the same
 person's Google-hosted address" (the Google account's address changed): that one sign-in showed no linked-wallet
 notice, the browser has forgotten the link's wording, and the next sign-in waits and shows the notice. Expected and

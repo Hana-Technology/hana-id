@@ -861,7 +861,7 @@ export class Vault {
   private accountRead: { path: string; read: Promise<AccountResult>; keep: boolean } | null = null;
   /** Root pins (D263) of this frame's logins, in front of the stored ones (the only ones when nothing is stored). */
   private readonly memoryPins = new Map<string, string>();
-  /** D1043: the words remembered beside those pins, the same way (null: forgotten in this frame; the store's copy may lag). */
+  /** D1043: the words remembered beside those pins (null: forgotten in this frame, whatever the store says; a word here is used only when there is no store). */
   private readonly memoryWords = new Map<string, MemberWord | null>();
   /**
    * D982 piece 4a: this page's instant sign-in state (no early check again after a mismatch, until a reload) and this
@@ -2318,10 +2318,12 @@ export class Vault {
     const key = (ik: string) => rootPinKey(this.env.signer, this.config.appId, this.config.scopeId, ik);
     const wordKey = (ik: string) => memberLinkKey(this.env.signer, this.config.appId, this.config.scopeId, ik);
     const word = async (ik: string): Promise<MemberWord | null> => {
+      // This page's own copy is trusted only when it says "forgotten" (stricter: the sign-in waits). A word is read
+      // from the store, so another tab's forgetting counts here too; the copy is the word only without a store.
       const mem = this.memoryWords.get(ik);
-      if (mem !== undefined) return mem;
+      if (mem === null) return null;
       const store = this.store;
-      return store ? parseMemberWord(await store.get(wordKey(ik))) : null;
+      return store ? parseMemberWord(await store.get(wordKey(ik))) : (mem ?? null);
     };
     const setWord = async (ik: string, w: MemberWord | null): Promise<void> => {
       this.memoryWords.set(ik, w);

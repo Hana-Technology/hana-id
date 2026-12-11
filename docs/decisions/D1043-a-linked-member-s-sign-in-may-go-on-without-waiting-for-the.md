@@ -25,8 +25,12 @@
   2. Automatic links: **yes** (the Tech Lead, 2026-12-11). An automatic link (a Google account joined to the email
      wallet of its own address) goes ahead when this browser remembers that the last awaited match judged this very
      link `silent`. **Accepted: after the Google account's address changes, one sign-in shows no member's notice
-     where it would have shown one.** The same wallet opens; that sign-in's background match forgets the word and
-     sets `hana-match:disagreed`; the next sign-in waits and shows the notice.
+     where it would have shown one.** The same wallet opens; the word is forgotten when that sign-in goes ahead and its
+     background match does not confirm it (`hana-match:disagreed`); the next sign-in waits and shows the notice.
+     **Built so that it is one sign-in whatever the match does (confirm or forget, after the security review of
+     PR 364):** a `silent` word is forgotten at the go-ahead and written again only when that sign-in's own
+     background match answers `linked` and Google-hosted with nothing contradicting. A match that fails, is
+     refused or never answers leaves it forgotten.
   3. The switch: D995's one staff switch (`late-match:off`) turns this off with the rest. No switch of its own.
   4. Skipping the notice's round trip for a link this browser already kept: not built.
   5. A pin naming the root is required: a new browser waits and shows the notice.
@@ -46,8 +50,9 @@
   Hashes of public chain values only: no address, no `sub`, no token. Written after a sign-in whose key passed the
   pairing check: `chosen` when the chain alone worded the notice so, `silent` when the awaited match judged an
   automatic link the same person's Google-hosted address; any other wording forgets it. Forgotten also with the
-  pin, when the pin is written with another root, and when a background match contradicts a remembered `silent`
-  (anything but `linked` and Google-hosted). A match that fails forgets nothing. A missing, unreadable or malformed
+  pin, when the pin is written with another root, at the go-ahead for `silent` (above), and, for either word, when
+  a background match contradicts both providers (`case_a`, a link token or a code challenge in its answer). A page
+  trusts its own copy only when it says "forgotten"; a word is read from the store. A missing, unreadable or malformed
   entry is "nothing remembered".
 - **Cost.** For a sign-in with a word remembered: one `get_account` on the second provider more than a member's
   sign-in made before (the first provider's is the one the notice already read). No contract, API, issuer or SDK

@@ -107,7 +107,7 @@ const RETIRING = { requested_by: OTHER, requested_at_ms: SINCE, effective_at_ms:
 
 describe('judgeMember (D1043)', () => {
   it('goes ahead for a link made by choice that this browser remembers as `chosen`: both providers agree on the identity and the account, and the pin names that root', () => {
-    expect(judgeMember(minput())).toEqual({ ahead: true, why: 'ahead', linkId: LINK, how: 'chosen' });
+    expect(judgeMember(minput())).toEqual({ ahead: true, why: 'ahead', root: ROOT, linkId: LINK, how: 'chosen' });
     // Other members of the account change nothing.
     const other = { key: 'ab'.repeat(32), provider: 'google', effective_at_ms: 5, active: false, auto: true };
     expect(judgeMember(minput(both(account({ members: [other, me()] })))).ahead).toBe(true);
@@ -119,7 +119,7 @@ describe('judgeMember (D1043)', () => {
 
   it('goes ahead for an automatic link only on a remembered `silent`, and says so (no notice is shown)', () => {
     const auto = both(account({}, { auto: true }));
-    expect(judgeMember(minput({ ...auto, word: word('silent') }))).toEqual({ ahead: true, why: 'ahead', linkId: LINK, how: 'silent' });
+    expect(judgeMember(minput({ ...auto, word: word('silent') }))).toEqual({ ahead: true, why: 'ahead', root: ROOT, linkId: LINK, how: 'silent' });
     expect(judgeMember(minput({ ...auto, word: word('chosen') }))).toEqual({ ahead: false, why: 'notice_unknown' });
     // And a link made by choice never on `silent` (its notice is always shown).
     expect(judgeMember(minput({ word: word('silent') }))).toEqual({ ahead: false, why: 'notice_unknown' });

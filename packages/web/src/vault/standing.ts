@@ -197,9 +197,10 @@ function parsedAccount(read: AccountRead): AccountView | null | 'malformed' {
  *     root), and it is the word the notice needs: `silent` for a Google member of an email wallet whose link is
  *     automatic (`auto` true: only the email issuer can word that notice, and it last said "no notice"); `chosen` for
  *     every other link (the notice says "by choice" whatever the issuer answers).
- * `how` is that word: the notice this sign-in shows (`chosen`) or does not show (`silent`). Never throws.
+ * `how` is that word: the notice this sign-in shows (`chosen`) or does not show (`silent`); `root` is the root's
+ * identity key. Never throws.
  */
-export function judgeMember(i: MemberInput): { ahead: false; why: MemberWhy } | { ahead: true; why: 'ahead'; linkId: string; how: MemberWord['how'] } {
+export function judgeMember(i: MemberInput): { ahead: false; why: MemberWhy } | { ahead: true; why: 'ahead'; root: string; linkId: string; how: MemberWord['how'] } {
   const wait = (why: MemberWhy) => ({ ahead: false as const, why });
   const id = judgeMemberIdentity(i);
   if (!id.ok) return wait(id.why);
@@ -224,5 +225,5 @@ export function judgeMember(i: MemberInput): { ahead: false; why: MemberWhy } | 
   // Only this pair's notice is worded by the email issuer, and only for an automatic link (login.ts `memberLinkHow`).
   const needs: MemberWord['how'] = i.self.provider === 'google' && id.root.provider === 'email' && autos[0] === true ? 'silent' : 'chosen';
   if (word.how !== needs) return wait('notice_unknown');
-  return { ahead: true, why: 'ahead', linkId, how: needs };
+  return { ahead: true, why: 'ahead', root: id.rootKey, linkId, how: needs };
 }

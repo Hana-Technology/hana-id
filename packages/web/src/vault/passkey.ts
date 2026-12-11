@@ -36,14 +36,19 @@ import {
   type IdentityView,
   PASSKEY_SDK_MIN,
   type PasskeyRemoval,
+  type PasskeyRemovalAction,
+  type PasskeyRemovalChange,
   type RelayPasskeyAnswer,
   base64UrlDecode,
+  base64UrlEncode,
   bytesEqual,
   fromHex,
   identityKeyHex,
   isLoginMethod,
+  linkChangeNonce,
   parseAccountView,
   parseIdentityView,
+  randomBytes,
   sdkAtLeast,
   toHex,
 } from '@hana-id/core';
@@ -133,6 +138,12 @@ export interface PasskeySignIn {
   /** 64 lowercase hex characters: the identity rule's `sub`. */
   sub: string;
   view: IdentityView;
+  /**
+   * An ordinary answer's record as the chain holds it (public values), and `cred` (SHA-256 of the credential id) it is
+   * filed under: a change to a waiting removal is checked under this record only (piece 6-5). Absent for a registering
+   * answer (a new passkey has no removal).
+   */
+  record?: { key: PasskeyKey; cred: Uint8Array; keyId: Uint8Array };
 }
 
 export type PasskeyOutcome = { kind: 'ok'; signIn: PasskeySignIn } | PasskeyRefused;
@@ -391,7 +402,7 @@ export async function checkPasskeyAnswer(answer: RelayPasskeyAnswer, i: PasskeyC
     if (view.key !== identityKeyHex(i.scopeId, PASSKEY_PROVIDER, p.sub)) return unchecked('identity_mismatch');
     // A passkey is only ever a wallet's root (no contract method makes it a member): any other standing is a doubt.
     if (view.status !== 'own' || view.root !== null) return unchecked('identity_unexpected');
-    const signIn: PasskeySignIn = { proof, expiresAtMs: i.expiresAtMs, form: p.form, sub: p.sub, view };
+    const signIn: PasskeySignIn = { proof, expiresAtMs: i.expiresAtMs, form: p.form, sub: p.sub, view, ...(kept ? { record: kept } : {}) };
     const r = view.retirement;
     const waitMs = r ? Math.max(0, r.effectiveAtMs - r.requestedAtMs) : 0;
     if (r?.inForce) return { kind: 'removed', effectiveAtMs: r.inForceAtMs ?? r.effectiveAtMs, waitMs, recorded: r.recorded };
@@ -442,3 +453,114 @@ export const isPasskeyLoginPath = (path: string, scopeId: string): boolean => {
   const prefix = `${scopeId}#${PASSKEY_PROVIDER}#`;
   return path.startsWith(prefix) && /^[0-9a-f]{64}#\d{1,10}$/u.test(path.slice(prefix.length));
 };
+
+// ---- piece 6-5: a change to a waiting removal, by the passkey (docs/passkey-spec.md 6.5) ----
+//
+// On a waiting removal's screen the passkey holder may stop it ("Keep this passkey": `cancel_retire_root`) or remove
+// the sign-in that asked ("Remove that sign-in": `unlink_identity`). Each is one more passkey prompt, an ORDINARY proof
+// whose nonce is the `link_change` nonce for that action: the passkey's own identity key as the root, the actor (the
+// passkey itself) or the member acted on, the account's epoch, a fresh salt. The vault reads the account on both
+// providers, offers the parts the window can't know (`PasskeyRemovalChange`), recomputes the nonce from the action
+// the window names and its own reads, builds the proof under the record this sign-in was checked against, verifies
+// it, and only then relays it (login.ts). Nothing here sends anything.
+
+/** What a change to this sign-in's waiting removal commits to, as the vault read it; `change` is the window's copy. */
+export interface RemovalOffer {
+  change: PasskeyRemovalChange;
+  rootIk: string;
+  epoch: number;
+  /** The vault's salt (32 bytes); zeroed by the caller once the change is over. */
+  salt: Uint8Array;
+  /** The sign-in that asked, when the passkey may remove it (an active Google or email member). */
+  by: { ik: string; provider: 'google' | 'email' } | null;
+  /** The removal as it was read (a stop must find this one still waiting). */
+  requestedAtMs: number;
+}
+
+/** The passkey's identity on both providers (they must agree). Throws Unchecked. */
+export function readPasskeyIdentity(views: IndependentViews, scopeId: string, sub: string): Promise<IdentityView> {
+  return both(views, 'get_identity', { scope_id: scopeId, provider: PASSKEY_PROVIDER, sub }, parseIdentityView, sameJson);
+}
+
+/**
+ * What the window may ask the passkey to sign for a change to `signIn`'s waiting removal, from the account read now on
+ * both providers; null when no change can be offered (an ordinary answer only, the account unreadable, the providers
+ * disagreeing, or the account not as the identity view said: its root, its removal, its epoch). Never throws.
+ */
+export async function removalOffer(views: IndependentViews | null, scopeId: string, signIn: PasskeySignIn): Promise<RemovalOffer | null> {
+  const waiting = signIn.view.retirement;
+  if (!views || !signIn.record || !waiting || waiting.inForce) return null;
+  let account: AccountView | null;
+  try {
+    account = await readPasskeyAccount(views, scopeId, signIn.sub);
+  } catch {
+    return null;
+  }
+  const rootIk = signIn.view.key;
+  if (!account || account.root.provider !== PASSKEY_PROVIDER || account.root.sub !== signIn.sub || identityKeyHex(scopeId, PASSKEY_PROVIDER, signIn.sub) !== rootIk) return null;
+  const r = account.retirement;
+  if (!r || r.inForce || r.requestedBy !== waiting.requestedBy || r.requestedAtMs !== waiting.requestedAtMs || account.epoch !== signIn.view.accountEpoch) return null;
+  // "Remove that sign-in" only for a sign-in the passkey can remove: another active member, Google or email.
+  const member = r.requestedBy === rootIk ? undefined : account.members.find((m) => m.key === r.requestedBy && m.active);
+  const by: RemovalOffer['by'] = member && (member.provider === 'google' || member.provider === 'email') ? { ik: member.key, provider: member.provider } : null;
+  const salt = randomBytes(32);
+  return {
+    change: { rootIk, epoch: account.epoch, salt: base64UrlEncode(salt), ...(by ? { by } : {}) },
+    rootIk,
+    epoch: account.epoch,
+    salt,
+    by,
+    requestedAtMs: r.requestedAtMs,
+  };
+}
+
+/** The `link_change` nonce of `action` under `offer` (the bytes a proof carries), or null for an unlink with nobody to remove. */
+export function removalNonce(signer: string, scopeId: string, action: PasskeyRemovalAction, offer: RemovalOffer): Uint8Array | null {
+  if (action === 'unlink' && !offer.by) return null;
+  const member = action === 'keep' ? offer.rootIk : (offer.by as { ik: string }).ik;
+  return base64UrlDecode(linkChangeNonce(signer, scopeId, action === 'keep' ? 'cancel-retire-root' : 'unlink', fromHex(offer.rootIk), fromHex(member), offer.epoch, offer.salt));
+}
+
+/**
+ * Checks the passkey's answer for a change and builds its proof: the same credential this sign-in was checked under,
+ * an ordinary proof from the vault's own claims (`aud`, the sign-in's end time, `nonce`: the change's), verified under
+ * that record only, naming this env's passkey domain and auth origin and the same `sub`. Never throws; never logs.
+ */
+export async function checkRemovalAnswer(answer: RelayPasskeyAnswer, signIn: PasskeySignIn, nonce: Uint8Array, i: Omit<PasskeyCheckInput, 'nonce' | 'views'>): Promise<{ ok: true; proof: string } | { ok: false; code: string }> {
+  const kept = signIn.record;
+  if (!kept || answer.form !== 'ordinary') return { ok: false, code: 'answer_invalid' };
+  if (!i.env.passkey) return { ok: false, code: 'passkeys_off' };
+  let d: Decoded;
+  try {
+    d = decodeAnswer(answer);
+  } catch {
+    return { ok: false, code: 'answer_invalid' };
+  }
+  const aud = passkeyAud(i.scopeId);
+  const claims = { aud, expiresAtMs: i.expiresAtMs, nonce: Uint8Array.from(nonce) };
+  try {
+    // Another passkey's answer (or another id for the same key) is never this sign-in's.
+    if (!bytesEqual(passkeyCred(d.assertion.credentialId), kept.cred)) return { ok: false, code: 'passkey_mismatch' };
+    let settings = await i.settings(false);
+    if ('code' in settings) settings = await i.settings(true);
+    if ('code' in settings) return { ok: false, code: settings.code };
+    let proof: string;
+    try {
+      proof = buildOrdinaryProof({ alg: kept.key.alg, key: kept.key.key, claims, assertion: d.assertion });
+    } catch (e) {
+      return { ok: false, code: e instanceof PasskeyError ? e.code : 'answer_invalid' };
+    }
+    const recordAt = (cred: Uint8Array, keyId: Uint8Array): PasskeyKey | null => (bytesEqual(cred, kept.cred) && bytesEqual(keyId, kept.keyId) ? kept.key : null);
+    const verified = await verifyPasskeyProofFor(proof, { nowMs: i.nowMs(), origins: settings.origins, record: recordAt }, { aud, nonce });
+    if (!verified.ok) return { ok: false, code: verified.code };
+    const p = verified.proof;
+    if (p.rpId !== i.env.passkey.rpId || p.origin !== new URL(i.env.authOrigin).origin) return { ok: false, code: 'origin_not_this_env' };
+    if (p.sub !== signIn.sub) return { ok: false, code: 'identity_mismatch' };
+    return { ok: true, proof };
+  } catch {
+    return { ok: false, code: 'chain_unreadable' };
+  } finally {
+    zeroDecoded(d);
+    claims.nonce.fill(0);
+  }
+}

@@ -7,7 +7,7 @@ import { base64UrlEncode } from '../src/bytes.ts';
 import { relayIdFor, sessionNonce } from '../src/layouts.ts';
 import { LOGIN_STAGES, PASSKEY_SDK_MIN, parsePortEvent, parseWindowMessage } from '../src/protocol.ts';
 import { sdkAtLeast } from '../src/support-id.ts';
-import { PASSKEY_ANSWER_LIMITS, isFollowNotice, isRelayPasskey, isRelayPasskeyAnswer, isRelayPayload, isUnansweredNotice } from '../src/relay.ts';
+import { PASSKEY_ANSWER_LIMITS, isFollowNotice, isRelayPasskey, isRelayPasskeyAnswer, isRelayPayload, isRelayRemoval, isUnansweredNotice, passkeyRemovalFailure } from '../src/relay.ts';
 
 const b64 = (n: number, fill = 1) => base64UrlEncode(new Uint8Array(n).fill(fill));
 const ordinary = { form: 'ordinary', id: b64(16), authData: b64(37), clientData: b64(120), sig: b64(70) };
@@ -91,6 +91,115 @@ describe('the passkey_check notice', () => {
     ]) {
       expect(isFollowNotice(n), JSON.stringify(n)).toBe(false);
     }
+  });
+});
+
+describe('piece 6-5: a change to a waiting removal', () => {
+  const ik = (c: string) => c.repeat(64);
+  const change = { rootIk: ik('a'), epoch: 3, salt: b64(32, 7) };
+
+  it('`removal_waiting` may say the passkey asked itself, and carry a change: identity keys, the epoch, a 32-byte salt', () => {
+    for (const n of [
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, self: true },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, waitMs: 9, change },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, self: true, change },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, change: { ...change, by: { ik: ik('b'), provider: 'google' } } },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, change: { ...change, by: { ik: ik('b'), provider: 'email' } } },
+    ]) {
+      expect(isFollowNotice(n), JSON.stringify(n)).toBe(true);
+    }
+    for (const n of [
+      // Only beside a waiting removal.
+      { t: 'passkey_check', result: 'removed', effectiveAtMs: 5, self: true },
+      { t: 'passkey_check', result: 'removed', effectiveAtMs: 5, change },
+      { t: 'passkey_check', result: 'not_ready', change },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, self: false },
+      // A change's parts in their one form: hex keys, a u64 epoch, 32 bytes of salt, nothing else (never a sub).
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, change: { ...change, rootIk: 'A'.repeat(64) } },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, change: { ...change, epoch: -1 } },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, change: { ...change, salt: b64(16) } },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, change: { ...change, sub: 'ab' } },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, change: { ...change, by: { ik: ik('a'), provider: 'google' } } },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, change: { ...change, by: { ik: ik('b'), provider: 'passkey' } } },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, change: { ...change, by: { ik: ik('b') } } },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, change: { rootIk: ik('a'), epoch: 3 } },
+    ]) {
+      expect(isFollowNotice(n), JSON.stringify(n)).toBe(false);
+    }
+  });
+
+  it('the window’s answer: an action and an ordinary answer, nothing else', () => {
+    expect(isRelayPayload({ removal: { action: 'keep', passkey: ordinary } })).toBe(true);
+    expect(isRelayPayload({ removal: { action: 'unlink', passkey: ordinary } })).toBe(true);
+    expect(isRelayRemoval({ removal: { action: 'keep', passkey: ordinary } } as never)).toBe(true);
+    expect(isRelayRemoval({ passkey: ordinary } as never)).toBe(false);
+    for (const bad of [
+      { removal: { action: 'keep', passkey: registering } },
+      { removal: { action: 'retire', passkey: ordinary } },
+      { removal: { action: 'keep' } },
+      { removal: { action: 'keep', passkey: ordinary, nonce: 'x' } },
+      { removal: { action: 'keep', passkey: ordinary }, timings: { a: 1 } },
+      { removal: { action: 'keep', passkey: ordinary }, passkey: ordinary },
+      { removal: null },
+    ]) {
+      expect(isRelayPayload(bad), JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('`passkey_removal`: what became of it, with a code when not done and a date for a removal that took force', () => {
+    for (const n of [
+      { t: 'passkey_removal', action: 'keep', outcome: 'done' },
+      { t: 'passkey_removal', action: 'unlink', outcome: 'done' },
+      { t: 'passkey_removal', action: 'keep', outcome: 'none', code: 'no_removal' },
+      { t: 'passkey_removal', action: 'keep', outcome: 'refused', code: 'stale_epoch', effectiveAtMs: 5, waitMs: 9 },
+      { t: 'passkey_removal', action: 'keep', outcome: 'unknown', code: 'link_in_flight' },
+      { t: 'passkey_removal', action: 'keep', outcome: 'late', code: 'sign_in_removed', effectiveAtMs: 5 },
+    ]) {
+      expect(isFollowNotice(n), JSON.stringify(n)).toBe(true);
+      expect(isUnansweredNotice(n as never)).toBe(false);
+    }
+    for (const n of [
+      { t: 'passkey_removal', action: 'retire', outcome: 'done' },
+      { t: 'passkey_removal', action: 'keep', outcome: 'maybe' },
+      { t: 'passkey_removal', action: 'keep', outcome: 'done', code: 'x' },
+      { t: 'passkey_removal', action: 'keep', outcome: 'late' },
+      { t: 'passkey_removal', action: 'keep', outcome: 'refused', waitMs: 9 },
+      { t: 'passkey_removal', action: 'keep', outcome: 'refused', code: 'Bad Code' },
+      { t: 'passkey_removal', action: 'keep', outcome: 'done', sub: 'ab' },
+    ]) {
+      expect(isFollowNotice(n), JSON.stringify(n)).toBe(false);
+    }
+  });
+
+  it('a refusal’s code picks the removal flow’s line (D1027 H, J, L, M, N, O); anything unknown can’t be told apart from a send', () => {
+    const expected: Record<string, string> = {
+      token_invalid: 'not_you',
+      scope_mismatch: 'not_you',
+      unregistered_client: 'not_you',
+      no_removal: 'none',
+      sign_in_removed: 'late',
+      link_mismatch: 'changed',
+      stale_epoch: 'changed',
+      not_in_account: 'changed',
+      not_a_passkey: 'changed',
+      last_sign_in: 'changed',
+      rate_limited: 'busy',
+      contract_paused: 'busy',
+      near_unavailable: 'busy',
+      relayer_busy: 'busy',
+      token_expired: 'busy',
+      nonce_mismatch: 'busy',
+      bad_request: 'busy',
+      link_pending: 'busy',
+      link_in_flight: 'unknown',
+      relayer_unavailable: 'unknown',
+      timeout: 'unknown',
+      api_unavailable: 'unknown',
+      toString: 'unknown',
+    };
+    for (const [code, kind] of Object.entries(expected)) expect(passkeyRemovalFailure(code), code).toBe(kind);
+    expect(passkeyRemovalFailure('constructor')).toBe('unknown');
+    expect(passkeyRemovalFailure('__proto__')).toBe('unknown');
   });
 });
 

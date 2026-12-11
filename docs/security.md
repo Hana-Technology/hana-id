@@ -2491,6 +2491,25 @@ Known limits, all open while the switch is off:
 - **Strings can't be zeroed.** The answer's base64 text and the relay keys' copies in `sessionStorage` (for the
   hand-over only) follow the existing login entry's rules.
 
+### Removing a passkey in the sign-in window (passkey-spec.md 6.5, PR 6-5, D1037; `vault/login.ts`, `vault/passkey.ts`, `auth/passkey-page.ts`; built, unreachable in every env)
+
+The passkey holder's Keep this passkey and Remove that sign-in (`architecture.md` "Removing a passkey in the sign-in
+window"). The contract's checks (`cancel_retire_root`, `unlink_identity` with the epoch and salt) are the ones that
+count; the web's job is that one click moves exactly one named change, under this sign-in's passkey only.
+
+| Invariant | Enforced by |
+|---|---|
+| The device signs a change's challenge only after a click on that change's button, and the challenge names that action: the window recomputes the `link_change` nonce (`cancel-retire-root` or `unlink`) from the vault's offer; nothing of the offer is signed as given | `passkey-device.ts` `removalChallenge`; `passkey-page.test.ts` "piece 6-5" (the challenge per action), e2e `passkey-window.spec.ts` (the other action's nonce fails the vault's check) |
+| The vault takes no claim from the relay: it rebuilds the nonce for the named action from its own offer (identity keys, epoch, salt it chose), builds the proof from its own claims, and verifies it under the record this sign-in was checked under only (same credential id hash, same key id = sub); an answer over another action, or from another passkey, is refused and nothing is sent | `checkRemovalAnswer`, `removalNonce`, `passkeyRemoval`; `passkey-signin.test.ts` "another action’s nonce, or another passkey’s" |
+| An offer is made only when both providers agree on the account, its root is this passkey, and the removal and epoch are the ones the identity read showed; "Remove that sign-in" only for an active Google or email member that asked (never the root, never a passkey). No sub, credential id or key in the notice | `removalOffer`; `passkey-signin.test.ts` (offer contents, the providers disagreeing, `self`) |
+| The salt is fresh per offer and zeroed when the sign-in moves on; each change is sent at most once; its outcome is read from the chain on both providers after every answer: "Removal stopped" or "Sign-in removed." only once both show it (the API's 200 alone, or providers that disagree, give O), a lost answer is never reported as refused, and another removal than the offered one is "can't tell" | `passkeyLogin` `dropOffer`, `relayRemoval`; `passkey-signin.test.ts` ("a success the chain doesn’t show", "the two providers disagree", lost answer landed, `link_in_flight`, someone else stopped it, "another removal than the one offered") |
+| Removing a sign-in asks first (D881's confirm screen, "Remove it" / "Go back"); the device is asked only from "Remove it". The window shows only the outcome of the action it sent: another action's ends the sign-in | `passkey-page.ts` `confirmRemove`, `readNotice`; `passkey-page.test.ts` "asks first", "another action than the one sent" |
+| A removal that took force first opens nothing: `late` ends the sign-in (`login_cancelled`), and a removal due within the margin after a failed change opens nothing either | `passkeyRemoval`; `passkey-signin.test.ts` "too late", "Close near the removal’s time" |
+| The follow-up channel keeps its room: an offer only while `passkey_removal` and `leave` fit (at most one notice more than the checks) | `passkeyLogin`; `passkey-signin.test.ts` "the third notice" |
+
+Known limits: a backup's own request, F for a backup's next sign-in, and the card's "A sign-in was removed." are not
+built (`passkey-spec.md` 6-5's note).
+
 ### Hana Home's devices and stops (H9, D606–D615; `GET /v1/home/devices`, `POST /v1/home/*/revoke`; live on sandbox-dev since 2026-11-10)
 
 Cross-user revoke is the risk: a Home identity must reach only its own account's shares, consents and email consents.

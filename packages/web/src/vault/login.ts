@@ -95,7 +95,11 @@ import {
   type RelayPasskeyPayload,
   type RelayTokenPayload,
   isRelayPasskey,
+  isRelayRemoval,
   isRelayToken,
+  type PasskeyRemovalAction,
+  type PasskeyRemovalOutcome,
+  passkeyRemovalFailure,
   type SessionKey,
   type SessionView,
   EMAIL_PROVIDER,
@@ -159,7 +163,25 @@ import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyP
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { type StandingRead, type StandingWhy, isPlainGoogleAnswer, judgeStanding } from './standing.ts';
 import { CARD_TEXT } from './signin-card.ts';
-import { PASSKEY_NOTICES_MAX, PASSKEY_PROVIDER, PASSKEY_REMOVAL_MARGIN_MS, type PasskeyOutcome, type PasskeyRefused, type PasskeySignIn, type SettingsRead, checkPasskeyAnswer, passkeyOffered, startSettingsRead } from './passkey.ts';
+import {
+  PASSKEY_NOTICES_MAX,
+  PASSKEY_PROVIDER,
+  PASSKEY_REMOVAL_MARGIN_MS,
+  type PasskeyCheckInput,
+  type PasskeyOutcome,
+  type PasskeyRefused,
+  type PasskeySignIn,
+  type RemovalOffer,
+  type SettingsRead,
+  checkPasskeyAnswer,
+  checkRemovalAnswer,
+  passkeyOffered,
+  readPasskeyAccount,
+  readPasskeyIdentity,
+  removalNonce,
+  removalOffer,
+  startSettingsRead,
+} from './passkey.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
 
 /** The pending login ends after this long without finishing (`login_timeout`, stage 'pending'). */
@@ -2323,39 +2345,66 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       let answer = first;
       // A refusal the vault reached without a new answer (a waiting removal that took force while its notice was read).
       let held: PasskeyOutcome | null = null;
-      for (;;) {
-        const outcome: PasskeyOutcome = held ?? (await checkPasskeyAnswer(answer, input));
-        held = null;
-        this.check();
-        if (outcome.kind === 'ok') {
-          signIn = outcome.signIn;
-          break;
-        }
-        const follow = this.follow;
-        if (!follow || follow.noticesSent >= PASSKEY_NOTICES_MAX) throw passkeyStop(outcome);
-        const slot = await follow.notice(passkeyCheckNotice(outcome), true);
-        const reply = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
-        this.check();
-        if (outcome.kind === 'removal_waiting' && 'choice' in reply && reply.choice === 'keep') {
-          // The person may have read the notice for a while: if the removal took force meanwhile (or is about to),
-          // nothing is sent; the window is told as for a removal in force (or, with no notice left, the sign-in ends so).
-          if (outcome.effectiveAtMs <= ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS) {
-            held = { kind: 'removed', effectiveAtMs: outcome.effectiveAtMs, waitMs: outcome.waitMs, recorded: false };
+      // Piece 6-5: the change to a waiting removal offered with the last notice (its salt zeroed once it is over).
+      let offer: RemovalOffer | null = null;
+      const dropOffer = (): void => {
+        offer?.salt.fill(0);
+        offer = null;
+      };
+      try {
+        for (;;) {
+          const outcome: PasskeyOutcome = held ?? (await checkPasskeyAnswer(answer, input));
+          held = null;
+          this.check();
+          if (outcome.kind === 'ok') {
+            signIn = outcome.signIn;
+            break;
+          }
+          const follow = this.follow;
+          if (!follow || follow.noticesSent >= PASSKEY_NOTICES_MAX) throw passkeyStop(outcome);
+          dropOffer();
+          // A change ("Keep this passkey", "Remove that sign-in") is offered only while its outcome still fits in the
+          // channel: one notice more than the checks (PASSKEY_NOTICES_MAX), so `leave` and the last word keep their room.
+          if (outcome.kind === 'removal_waiting' && follow.noticesSent + 2 <= PASSKEY_NOTICES_MAX + 1) {
+            offer = await removalOffer(input.views, config.scopeId, outcome.signIn);
+            this.check();
+          }
+          const slot = await follow.notice(passkeyCheckNotice(outcome, offer), true);
+          const reply = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
+          this.check();
+          if (outcome.kind === 'removal_waiting' && offer && isRelayRemoval(reply)) {
+            const next = await this.passkeyRemoval(reply.removal.action, reply.removal.passkey, outcome, offer, input, follow);
+            dropOffer();
+            if (next.kind === 'ok') {
+              signIn = next.signIn;
+              break;
+            }
+            held = next;
             continue;
           }
-          signIn = outcome.signIn;
-          break;
+          if (outcome.kind === 'removal_waiting' && 'choice' in reply && reply.choice === 'keep') {
+            // The person may have read the notice for a while: if the removal took force meanwhile (or is about to),
+            // nothing is sent; the window is told as for a removal in force (or, with no notice left, the sign-in ends so).
+            if (outcome.effectiveAtMs <= ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS) {
+              held = { kind: 'removed', effectiveAtMs: outcome.effectiveAtMs, waitMs: outcome.waitMs, recorded: false };
+              continue;
+            }
+            signIn = outcome.signIn;
+            break;
+          }
+          if (isRelayPasskey(reply)) {
+            answer = reply.passkey;
+            continue;
+          }
+          // D1035: "Use another way", only where the window offers it: after "not ready" (W21's screen). Nothing of this
+          // attempt goes further than this loop (the refusal, the answers, the nonce zeroed below); the caller runs a
+          // fresh Google or email sign-in on the switch leg. After any other check it is refused below.
+          if (outcome.kind === 'not_ready' && 'choice' in reply && reply.choice === 'other') throw new PasskeyOther(slot);
+          if ('error' in reply) throw reply.error === 'storage_unavailable' ? fail('storage_unavailable', 'This browser blocked the storage the sign-in needs') : fail('login_cancelled', 'The sign-in was cancelled');
+          throw fail('token_invalid', 'The sign-in answer was refused');
         }
-        if (isRelayPasskey(reply)) {
-          answer = reply.passkey;
-          continue;
-        }
-        // D1035: "Use another way", only where the window offers it: after "not ready" (W21's screen). Nothing of this
-        // attempt goes further than this loop (the refusal, the answers, the nonce zeroed below); the caller runs a
-        // fresh Google or email sign-in on the switch leg. After any other check it is refused below.
-        if (outcome.kind === 'not_ready' && 'choice' in reply && reply.choice === 'other') throw new PasskeyOther(slot);
-        if ('error' in reply) throw reply.error === 'storage_unavailable' ? fail('storage_unavailable', 'This browser blocked the storage the sign-in needs') : fail('login_cancelled', 'The sign-in was cancelled');
-        throw fail('token_invalid', 'The sign-in answer was refused');
+      } finally {
+        dropOffer();
       }
     } finally {
       nonce.fill(0);
@@ -2448,6 +2497,125 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     } catch (e) {
       prk.fill(0);
       throw e;
+    }
+  }
+
+  /**
+   * Piece 6-5 (docs/passkey-spec.md 6.5): the passkey holder changes the waiting removal of `waiting`: `keep` stops it
+   * (POST /v1/link/retire/cancel), `unlink` removes the sign-in that asked (POST /v1/link/unlink), each with the
+   * passkey's ordinary proof over that action's `link_change` nonce, checked here under this sign-in's record before
+   * anything is sent (passkey.ts `checkRemovalAnswer`). The window is told what became of it (`passkey_removal`) and
+   * answers `{choice: 'keep'}` (go on) or `{error}`. Returns what the sign-in goes on with: `ok` (sign in), the removal
+   * in force (the window has been told; `{error}` ends it), or, after an unlink, a removal that still waits (shown
+   * again while the channel has room, else signed in as after Continue).
+   */
+  private async passkeyRemoval(action: PasskeyRemovalAction, answer: RelayPasskeyAnswer, waiting: Extract<PasskeyOutcome, { kind: 'removal_waiting' }>, offer: RemovalOffer, input: PasskeyCheckInput, follow: FollowChannel): Promise<PasskeyOutcome> {
+    const { ctx } = this;
+    const scopeId = ctx.config.scopeId;
+    let result: RemovalResult;
+    const nonce = removalNonce(ctx.env.signer, scopeId, action, offer);
+    if (!nonce) {
+      result = { outcome: 'refused', code: 'not_in_account' };
+    } else {
+      const checked = await checkRemovalAnswer(answer, waiting.signIn, nonce, input).finally(() => nonce.fill(0));
+      this.check();
+      // The vault's own check refused the answer: nothing was sent (H, "We couldn't check it was you.").
+      result = checked.ok ? await this.relayRemoval(action, checked.proof, offer, waiting.signIn, input) : { outcome: 'refused', code: 'token_invalid' };
+      this.check();
+    }
+    const slot = await follow.notice({ t: 'passkey_removal', action, ...result }, true);
+    const reply = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
+    this.check();
+    if ('error' in reply) throw reply.error === 'storage_unavailable' ? fail('storage_unavailable', 'This browser blocked the storage the sign-in needs') : fail('login_cancelled', 'The sign-in was cancelled');
+    if (!('choice' in reply) || reply.choice !== 'keep' || result.outcome === 'late') throw fail('token_invalid', 'The sign-in answer was refused');
+    const signIn = waiting.signIn;
+    if (action === 'keep' && (result.outcome === 'done' || result.outcome === 'none')) return { kind: 'ok', signIn };
+    if (action === 'unlink' && result.outcome === 'done' && input.views) {
+      // The sign-in that asked is gone; the removal is void only when no other backup is left. Read it again.
+      try {
+        const view = await readPasskeyIdentity(input.views, scopeId, signIn.sub);
+        this.check();
+        const r = view.retirement;
+        if (view.key === signIn.view.key && view.status === 'own') {
+          if (!r) return { kind: 'ok', signIn: { ...signIn, view } };
+          const waitMs = Math.max(0, r.effectiveAtMs - r.requestedAtMs);
+          if (r.inForce) return { kind: 'removed', effectiveAtMs: r.inForceAtMs ?? r.effectiveAtMs, waitMs, recorded: r.recorded };
+          // Still waiting (another backup is left): shown again while the channel has room; with no notice left,
+          // signed in as after Continue (unless the removal is due within the margin).
+          if (follow.noticesSent >= PASSKEY_NOTICES_MAX) {
+            if (r.effectiveAtMs <= ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS) return { kind: 'removed', effectiveAtMs: r.effectiveAtMs, waitMs, recorded: false };
+            return { kind: 'ok', signIn: { ...signIn, view } };
+          }
+          return { kind: 'removal_waiting', effectiveAtMs: r.effectiveAtMs, waitMs, signIn: { ...signIn, view } };
+        }
+      } catch (e) {
+        if (e instanceof VaultError) throw e;
+        // Unreadable: as a removal still waiting (below).
+      }
+    }
+    // Nothing changed (or it can't be told): the removal still waits, and Close goes on as Continue does.
+    if (waiting.effectiveAtMs <= ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS) return { kind: 'removed', effectiveAtMs: waiting.effectiveAtMs, waitMs: waiting.waitMs, recorded: false };
+    return { kind: 'ok', signIn };
+  }
+
+  /**
+   * Sends the change and says what became of it, from the chain read again on both providers after every answer: a
+   * success counts only once the chain shows it (else O); after a failure, a lost answer may still have landed, and
+   * someone else may have changed the removal meanwhile (another removal than the offered one: can't tell).
+   */
+  private async relayRemoval(action: PasskeyRemovalAction, proof: string, offer: RemovalOffer, signIn: PasskeySignIn, input: PasskeyCheckInput): Promise<RemovalResult> {
+    const { ctx } = this;
+    const scopeId = ctx.config.scopeId;
+    const body = { jwt: proof, epoch: offer.epoch, salt: Array.from(offer.salt) };
+    let code: string | null = null;
+    try {
+      if (action === 'keep') await ctx.api.retireCancel(body);
+      else await ctx.api.linkChange('unlink', { ...body, memberKey: (offer.by as { ik: string }).ik });
+    } catch (e) {
+      code = removalErrorCode(e);
+    } finally {
+      ctx.linksChanged?.();
+    }
+    if (!input.views) return { outcome: 'unknown', code: code ?? 'unchecked' };
+    if (code === null) {
+      // The API said it worked: "Removal stopped" or "Sign-in removed." only once both providers agree it did (the
+      // removal gone, or the member gone). Anything else, a disagreement or a read that fails included: can't tell (O).
+      try {
+        if (action === 'keep') {
+          if (!(await readPasskeyIdentity(input.views, scopeId, signIn.sub)).retirement) return { outcome: 'done' };
+        } else {
+          const account = await readPasskeyAccount(input.views, scopeId, signIn.sub);
+          if (account && !account.members.some((m) => m.key === offer.by?.ik)) return { outcome: 'done' };
+        }
+      } catch {
+        // Unchecked (the providers disagree or don't answer).
+      }
+      return { outcome: 'unknown', code: 'unchecked' };
+    }
+    // Only a code that can't be told apart from a send may have changed anything.
+    const failure = passkeyRemovalFailure(code);
+    const maybeSent = failure === 'unknown';
+    try {
+      if (action === 'keep') {
+        const r = (await readPasskeyIdentity(input.views, scopeId, signIn.sub)).retirement;
+        if (!r) return maybeSent ? { outcome: 'done' } : { outcome: 'none', code };
+        const waitMs = Math.max(0, r.effectiveAtMs - r.requestedAtMs);
+        if (r.inForce) return { outcome: 'late', code, effectiveAtMs: r.inForceAtMs ?? r.effectiveAtMs, waitMs };
+        // Another removal than the one offered (ours ended, a new one began): what happened to ours can't be told.
+        if (r.requestedAtMs !== offer.requestedAtMs) return { outcome: 'unknown', code, effectiveAtMs: r.effectiveAtMs, waitMs };
+        // Still waiting: a refusal that names no removal, or one in force, contradicts the chain: it can't be told.
+        if (maybeSent || failure === 'none' || failure === 'late') return { outcome: 'unknown', code, effectiveAtMs: r.effectiveAtMs, waitMs };
+        return { outcome: 'refused', code, effectiveAtMs: r.effectiveAtMs, waitMs };
+      }
+      const account = await readPasskeyAccount(input.views, scopeId, signIn.sub);
+      if (!account) return { outcome: 'unknown', code };
+      if (!account.members.some((m) => m.key === offer.by?.ik)) return { outcome: 'done' };
+      const r = account.retirement;
+      if (r?.inForce && failure === 'late') return { outcome: 'late', code, effectiveAtMs: r.inForceAtMs ?? r.effectiveAtMs, waitMs: Math.max(0, r.effectiveAtMs - r.requestedAtMs) };
+      if (maybeSent || failure === 'none' || failure === 'late') return { outcome: 'unknown', code };
+      return { outcome: 'refused', code };
+    } catch {
+      return { outcome: 'unknown', code };
     }
   }
 
@@ -3475,12 +3643,30 @@ interface PasskeyRun {
   lap: () => number;
 }
 
-/** The window's `passkey_check` notice for a refusal (names a kind, a time, a code: never a key, an id or a `sub`). */
-function passkeyCheckNotice(o: PasskeyRefused): FollowNotice {
+/**
+ * The window's `passkey_check` notice for a refusal (names a kind, a time, a code: never a key, an id or a `sub`). A
+ * waiting removal says whether the passkey itself asked (`self`) and, with `offer`, the parts of a change the window's
+ * challenge commits to (identity keys, the epoch, the salt: piece 6-5).
+ */
+function passkeyCheckNotice(o: PasskeyRefused, offer: RemovalOffer | null = null): FollowNotice {
   if (o.kind === 'unchecked') return { t: 'passkey_check', result: 'unchecked', code: o.code };
   if (o.kind === 'removed') return { t: 'passkey_check', result: 'removed', effectiveAtMs: o.effectiveAtMs, waitMs: o.waitMs, ...(o.recorded ? { recorded: true as const } : {}) };
-  if (o.kind === 'removal_waiting') return { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: o.effectiveAtMs, waitMs: o.waitMs };
+  if (o.kind === 'removal_waiting') {
+    const self = o.signIn.view.retirement?.requestedBy === o.signIn.view.key;
+    return { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: o.effectiveAtMs, waitMs: o.waitMs, ...(self ? { self: true as const } : {}), ...(offer ? { change: offer.change } : {}) };
+  }
   return { t: 'passkey_check', result: 'not_ready' };
+}
+
+/** What became of a change to a removal, as the `passkey_removal` notice says it. */
+type RemovalResult = { outcome: PasskeyRemovalOutcome; code?: string; effectiveAtMs?: number; waitMs?: number };
+
+/** A failed removal change's code for the window: a `link_refused` or contract refusal's reason, else the API's code. */
+function removalErrorCode(e: unknown): string {
+  if (!(e instanceof ApiError)) return 'api_unavailable';
+  const reason = e.details.reason;
+  if ((e.code === 'link_refused' || e.code === 'contract_rejected') && typeof reason === 'string' && /^[a-z0-9_]{1,64}$/u.test(reason)) return reason;
+  return /^[a-z0-9_]{1,64}$/u.test(e.code) ? e.code : 'api_unavailable';
 }
 
 /** A passkey sign-in that can't tell the window (no notice left): it ends with an existing code (no new one, D1028). */

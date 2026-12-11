@@ -3141,6 +3141,35 @@ Where it differs from the text above, or settles what the text left open:*
   0.7.0 is offered Google and email only, sent nothing naming a passkey, and refused a passkey by name, against the
   same app where a page naming 0.8.0 is offered one; `demo-passkey-button.spec.ts` covers the demo's button.*
 
+*2026-12-11, 6-5 as built (D1037; branch `feat/passkey-6-5-removal`; `architecture.md` "Removing a passkey in the
+sign-in window", `security.md` the same). No contract change; no path or derivation input changes. Where it differs
+from 6.5, or settles what it left open:*
+
+- *The holder's Keep this passkey and Remove that sign-in are inside the passkey sign-in, driven by the vault: the
+  `removal_waiting` notice carries the change's parts (`change`: identity keys, epoch, salt, the asking member when it
+  is an active Google or email sign-in; `self` when the passkey asked), the window signs the `link_change` nonce of
+  the clicked action and relays `{removal: {action, passkey}}`, the vault checks, relays and answers with
+  `passkey_removal` (done, none, refused, late, unknown). The window never calls the API.*
+- *Continue (W11) stays beside Keep and Remove ("decide later"): the holder may sign in without choosing. Close on a
+  result goes on signing in (both decided by the Tech Lead on 2026-12-11, D1037); after L ("Too late") the window ends the sign-in. F is shown to the passkey holder too when the passkey
+  itself asked (no Remove then).*
+- *Remove that sign-in's busy and failure screens reuse D881's words for a sign-in's removal ("Removing the Google
+  account", "The Google account wasn't removed", "Nothing changed. The Google account still opens this wallet.",
+  the can't-tell lines). H, M and N's advice is D881's ("Close this window, then sign in to <app> again [later] to try
+  again." / "… to see them as they are now."), not "the existing Google hint" (the holder signed in with a passkey).
+  J and L sit under G's "Removal not stopped"; O's title is "We couldn't check the removal".*
+- *An offer only while `passkey_removal` and `leave` still fit the follow-up channel (checks ≤ 3, notices ≤ 4).*
+- *After the security review of PR 357: "Remove that sign-in" first shows D881's confirm screen (its title, cost and
+  later lines, "Remove it" / "Go back"; not its check line, the check being the passkey prompt); a success is shown
+  only once both providers show it (else O); a removed sign-in with another backup left and no notice left signs in
+  as Continue does; an outcome for another action ends the sign-in.*
+- **Not built in 6-5** *(each needs a piece or a decision):* *(1) a backup's own request (A, B, D): Home's "Remove this
+  passkey" opening the window for one scope and `POST /v1/link/retire` "through the app's route" (D1028 question 9)
+  needs an app's publishable key, which Home doesn't have; which app's key Home uses is open for the Tech Lead.
+  (2) F with Keep this passkey for a backup at its next Google or email sign-in (the vault's Google and email paths,
+  no passkey prompt there; the cancel needs that sign-in's token and a code mail for email, D1021's route). (3) The
+  card's "A sign-in was removed." with P ("Nothing was moved.") after a session is cut off.*
+
 **Piece 6 is 17 to 21 days, not this spec's 10 to 13:** the old estimate had no removal screens, no Home cancel, no SDK
 gate and one backup path. With P5-a to P5-c (6 to 8) running first or beside, and 6-4 to 6-6 side by side, the
 elapsed time from start to staff testing on sandbox-dev (after 6-1, 6-2, 6-3 and the v7 upgrade) is about 10 to 12

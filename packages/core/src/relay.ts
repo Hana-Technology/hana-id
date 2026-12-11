@@ -46,7 +46,11 @@ const GOOGLE_ERROR = /^[a-z_]{1,64}$/u;
  * - `sealedEmail`: beside an email login's token, the issuer's `verify` answer's sealed address (opaque to the
  *   popup's relay and the vault; only the API opens it).
  */
-export type RelayPayload = RelayTokenPayload | RelayPasskeyPayload | (({ accessToken: string } | { error: string; claim?: string } | { choice: MemberChoice }) & { timings?: Record<string, number> });
+export type RelayPayload =
+  | RelayTokenPayload
+  | RelayPasskeyPayload
+  | RelayRemovalPayload
+  | (({ accessToken: string } | { error: string; claim?: string } | { choice: MemberChoice }) & { timings?: Record<string, number> });
 
 /** The popup's answer to `member_link`: go on with the sign-in, or stop it to remove this sign-in from the wallet. */
 /**
@@ -104,6 +108,24 @@ export interface RelayPasskeyPayload {
 
 /** Whether a relay payload is a passkey's answer. */
 export const isRelayPasskey = (p: RelayPayload): p is RelayPasskeyPayload => 'passkey' in p;
+
+/**
+ * What the passkey holder chose on a waiting removal's screen, with the passkey's
+ * answer to the challenge the window built for it. `keep`: stop the removal (`cancel_retire_root`, the `link_change`
+ * action `cancel-retire-root`, the passkey acting as its own root); `unlink`: remove the sign-in that asked
+ * (`unlink_identity`, the action `unlink`, that sign-in as the member). The answer is an ordinary one, as the browser
+ * gave it; the vault builds the proof from its own claims (the change's nonce it recomputes, the sign-in's end time).
+ */
+export type PasskeyRemovalAction = 'keep' | 'unlink';
+export const PASSKEY_REMOVAL_ACTIONS: readonly PasskeyRemovalAction[] = Object.freeze(['keep', 'unlink']);
+
+/** The window's answer to `passkey_check` `removal_waiting` that changes the removal (RelayPayload's removal form). */
+export interface RelayRemovalPayload {
+  removal: { action: PasskeyRemovalAction; passkey: RelayPasskeyAnswer };
+}
+
+/** Whether a relay payload is a change to a removal (`{removal}`). */
+export const isRelayRemoval = (p: RelayPayload): p is RelayRemovalPayload => 'removal' in p;
 
 /** The bounds of a relayed passkey answer's parts, in bytes (each the contract's own, or WebAuthn's). */
 export const PASSKEY_ANSWER_LIMITS = Object.freeze({ id: [1, 1023], authData: [37, 512], clientData: [1, 1024], sig: [8, 256] } as const);
@@ -182,6 +204,19 @@ export function isRelayPayload(v: unknown): v is RelayPayload {
     return v.as === undefined || v.as === 'link' || v.as === 'session' || v.as === 'proof';
   }
   if (keys.includes('passkey')) return keys.length === 1 && isRelayPasskeyAnswer(v.passkey);
+  if (keys.includes('removal')) {
+    // A removal's change is answered with an ordinary proof only (the passkey already has its record), and no timings.
+    const r = v.removal;
+    return (
+      keys.length === 1 &&
+      !('timings' in v) &&
+      isObj(r) &&
+      Object.keys(r).length === 2 &&
+      (PASSKEY_REMOVAL_ACTIONS as readonly unknown[]).includes(r.action) &&
+      isRelayPasskeyAnswer(r.passkey) &&
+      r.passkey.form === 'ordinary'
+    );
+  }
   if (keys.length === 2 && keys.includes('error') && keys.includes('claim')) {
     return v.error === 'token_has_pii' && typeof v.claim === 'string' && RELAY_CLAIM_NAME.test(v.claim);
   }
@@ -291,6 +326,15 @@ export interface LinkBanner {
  *   day, core removal-text.ts), and `recorded` says the chain recorded a removal in force. The window answers in the next
  *   slot with another passkey answer (`{passkey}`: try again, or a registering proof that finishes a sign-up), with
  *   `{choice: 'keep'}` after `removal_waiting` only (go on signing in), or with `{error}` (the user stopped).
+ *   On `removal_waiting`, `self` says the passkey itself asked (else another sign-in of the wallet did), and
+ *   `change` (only when the vault can still relay a change and tell its outcome in this sign-in) holds what the
+ *   window's challenges for "Keep this passkey" and "Remove that sign-in" commit to (PasskeyRemovalChange); the window
+ *   may then answer `{removal}` (RelayRemovalPayload).
+ * - `passkey_removal`: what became of that change. `action` is the window's; `outcome`: `done` (stopped,
+ *   or the sign-in removed), `none` (a stop found no removal waiting: someone else stopped it), `refused` (nothing
+ *   changed: `code` says why, PasskeyRemovalFailure), `late` (the removal took force first: `effectiveAtMs` is when),
+ *   `unknown` (it can't be told whether it was made: `code`). With a removal still waiting, `effectiveAtMs` and `waitMs`
+ *   date it. The window answers `{choice: 'keep'}` (go on signing in) or `{error}`; after `late` only `{error}`.
  *
  * One notice lets the window go (instant sign-in's step 1): `leave`, written once the sign-in has reached its
  * `chain` step with no link attached in an app without the `at_login` email sheet, when nothing after that point can
@@ -317,7 +361,68 @@ export type FollowNotice =
   | { t: 'early_confirmed'; lines: EarlyLine[] }
   | { t: 'early_discard' }
   | { t: 'leave'; banners: LinkBanner[] }
-  | { t: 'passkey_check'; result: PasskeyCheckResult; effectiveAtMs?: number; waitMs?: number; recorded?: true; code?: string };
+  | { t: 'passkey_check'; result: PasskeyCheckResult; effectiveAtMs?: number; waitMs?: number; recorded?: true; code?: string; self?: true; change?: PasskeyRemovalChange }
+  | { t: 'passkey_removal'; action: PasskeyRemovalAction; outcome: PasskeyRemovalOutcome; code?: string; effectiveAtMs?: number; waitMs?: number };
+
+/**
+ * What a window's challenge for a change to a waiting removal commits to: the `link_change` nonce's parts
+ * the window can't know itself. The window recomputes the nonce (core links.ts `linkChangeNonce`) with the action its
+ * own button names, so a notice can't make a click on "Keep this passkey" sign anything else. Identity keys only, never
+ * a `sub`: the passkey's own (the account's root), the account's epoch, the vault's fresh salt (32 bytes, base64url),
+ * and, only when the passkey may remove it, the sign-in that asked (`by`: its identity key and its kind, for the words).
+ */
+export interface PasskeyRemovalChange {
+  rootIk: string;
+  epoch: number;
+  salt: string;
+  by?: { ik: string; provider: 'google' | 'email' };
+}
+
+/** What became of a change to a removal (the `passkey_removal` notice). */
+export type PasskeyRemovalOutcome = 'done' | 'none' | 'refused' | 'late' | 'unknown';
+export const PASSKEY_REMOVAL_OUTCOMES: readonly PasskeyRemovalOutcome[] = Object.freeze(['done', 'none', 'refused', 'late', 'unknown']);
+
+/**
+ * Which of the removal flow's lines a refusal's code takes: H `not_you` (the proof wasn't checked), J `none`, L `late`, M `changed` (the ways to sign in changed), N
+ * `busy` (nothing was sent, or nothing executed), O `unknown` (it may have been sent). `code` is the API's code, or a
+ * `link_refused` / `contract_rejected` answer's `reason`. Anything not listed can't be told apart from a send: O.
+ */
+export type PasskeyRemovalFailure = 'not_you' | 'none' | 'late' | 'changed' | 'busy' | 'unknown';
+const REMOVAL_FAILURES: Readonly<Record<string, PasskeyRemovalFailure>> = Object.freeze({
+  token_invalid: 'not_you',
+  scope_mismatch: 'not_you',
+  unregistered_client: 'not_you',
+  passkey_not_set_up: 'not_you',
+  registering_proof: 'not_you',
+  no_removal: 'none',
+  sign_in_removed: 'late',
+  link_mismatch: 'changed',
+  stale_epoch: 'changed',
+  not_in_account: 'changed',
+  not_a_passkey: 'changed',
+  last_sign_in: 'changed',
+  no_such_member: 'changed',
+  cannot_unlink_root: 'changed',
+  not_allowed: 'changed',
+  removal_waiting: 'changed',
+  rate_limited: 'busy',
+  rate_limiter_unavailable: 'busy',
+  passkey_relays_stopped: 'busy',
+  config_unavailable: 'busy',
+  contract_paused: 'busy',
+  links_unavailable: 'busy',
+  link_pending: 'busy',
+  bad_request: 'busy',
+  nonce_mismatch: 'busy',
+  token_expired: 'busy',
+  near_unavailable: 'busy',
+  near_rejected: 'busy',
+  relayer_busy: 'busy',
+  relayer_unconfigured: 'busy',
+  method_not_allowed: 'busy',
+  not_found: 'busy',
+});
+export const passkeyRemovalFailure = (code: string): PasskeyRemovalFailure => (Object.hasOwn(REMOVAL_FAILURES, code) ? (REMOVAL_FAILURES[code] as PasskeyRemovalFailure) : 'unknown');
 
 /** Why a passkey's answer opened no wallet yet (the `passkey_check` notice). */
 export type PasskeyCheckResult = 'not_ready' | 'unchecked' | 'removed' | 'removal_waiting';
@@ -364,6 +469,14 @@ export function isFollowProve(v: unknown): v is FollowProve {
     );
   }
   return false;
+}
+
+const isHex64 = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/u.test(v);
+function isRemovalChange(v: unknown): v is PasskeyRemovalChange {
+  if (!isObj(v) || !Object.keys(v).every((k) => ['rootIk', 'epoch', 'salt', 'by'].includes(k))) return false;
+  if (!isHex64(v.rootIk) || !isMsValue(v.epoch) || !isB64Bytes(v.salt, 32, 32)) return false;
+  if (v.by === undefined) return true;
+  return isObj(v.by) && Object.keys(v.by).length === 2 && isHex64(v.by.ik) && v.by.ik !== v.rootIk && (v.by.provider === 'google' || v.by.provider === 'email');
 }
 
 const isBanner = (v: unknown): v is LinkBanner =>
@@ -422,7 +535,10 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
       return keys.length === 1;
     case 'passkey_check':
       return (
-        only('t', 'result', 'effectiveAtMs', 'waitMs', 'recorded', 'code') &&
+        only('t', 'result', 'effectiveAtMs', 'waitMs', 'recorded', 'code', 'self', 'change') &&
+        // Who asked, and a change's parts, only beside a waiting removal.
+        (v.self === undefined || (v.self === true && v.result === 'removal_waiting')) &&
+        (v.change === undefined || (v.result === 'removal_waiting' && isRemovalChange(v.change))) &&
         typeof v.result === 'string' &&
         (PASSKEY_CHECK_RESULTS as readonly string[]).includes(v.result) &&
         // A date goes with a removal, and only with one; so does its wait (for the date's form), optional.
@@ -430,6 +546,17 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
         // `recorded` only on a removal in force that the chain has recorded.
         (v.recorded === undefined || (v.recorded === true && v.result === 'removed')) &&
         (v.code === undefined || (v.result === 'unchecked' && typeof v.code === 'string' && /^[a-z0-9_]{1,64}$/u.test(v.code)))
+      );
+    case 'passkey_removal':
+      return (
+        only('t', 'action', 'outcome', 'code', 'effectiveAtMs', 'waitMs') &&
+        (PASSKEY_REMOVAL_ACTIONS as readonly unknown[]).includes(v.action) &&
+        (PASSKEY_REMOVAL_OUTCOMES as readonly unknown[]).includes(v.outcome) &&
+        (v.code === undefined || (v.outcome !== 'done' && typeof v.code === 'string' && /^[a-z0-9_]{1,64}$/u.test(v.code))) &&
+        (v.effectiveAtMs === undefined || isMsValue(v.effectiveAtMs)) &&
+        (v.waitMs === undefined || (isMsValue(v.waitMs) && v.effectiveAtMs !== undefined)) &&
+        // A removal that took force first is dated.
+        (v.outcome !== 'late' || v.effectiveAtMs !== undefined)
       );
     case 'leave':
       // The banners say only what is there: an action (a proof to ask for) comes with `done`, never here.

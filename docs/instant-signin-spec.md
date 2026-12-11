@@ -1260,7 +1260,9 @@ app's budget is asked beside the session-key count, only after the audience and 
 and step 8's database read of the rows of the token's own wallet starts beside it, at that same point. Those rows
 are used only when the chain then names that same wallet and the read is no more than 1 s old; otherwise the path's
 wallet's rows are read after the path, as before. One budget is judged after that early rows read has started: a
-member's lookup also counts against its account root's identity budget, which needs the path from step 7. The exact
+member's lookup also counts against its account root's identity budget, which needs the path from step 7. Since
+D1040 (2026-12-11) the audience read of an app with no web client of its own starts its last view, the app's own
+scope, beside the token check instead of after another view answered: the same reads, judged the same. The exact
 rules: `docs/api.md`, "POST /v1/wallets/lookup"; `apps/api/src/fingerprints/lookup.ts`.)*
 
 Answer: `{known: true, path, generation, entries: [{chain, address, salt, state}], memberPinRule}` or

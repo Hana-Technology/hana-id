@@ -2825,7 +2825,8 @@ the vault (piece 4) exist:
 2. **Sign-in after.** As soon as it has the Google token, the vault asks `POST /v1/wallets/lookup` beside the
    sign-in itself; the API answers the wallet's path (from the chain), its `on_chain` and `confirmed` records and their
    salts. As `/v1/login` does (D979), it starts the two request-independent views (`get_config`, `get_issuer`) beside
-   its token check. Its checks after the signature (since 2026-12-09): the audience and chain-gate reads, then the identity
+   its token check, and with them (D1040) `get_scope` of the app's own scope when the app has no web client of its
+   own (a sign-in through a shared client needs that view; it was read only after `get_config` answered). Its checks after the signature (since 2026-12-09): the audience and chain-gate reads, then the identity
    budget's limiter object (beside those reads only when the audience is known good without a chain read: the app's
    own Google web client or a cached `scope_for_client`), then the app's budget beside the session-key count, judged
    and charged in the documented order; the path's `get_identity` read comes only after those (5b and step 6's three budgets: identity, app, session key), and beside it

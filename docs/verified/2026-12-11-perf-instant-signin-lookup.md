@@ -1,0 +1,6 @@
+# Verified on 2026-12-11: `perf/instant-signin-lookup`
+
+- `docs/api.md`: "POST /v1/wallets/lookup" (`get_scope` of the app's own scope started beside the warm views for an app with no web client of its own, D1040) and the phases table's new row (`audClient`, `audConfig`, `audScope`, `audIssuer`), checked against `apps/api/src/fingerprints/lookup.ts`, `apps/api/src/views.ts` (`warmScopeView`, `getScope`), `apps/api/src/handlers.ts` (`checkClientScope`, `chainGate`) and `apps/api/test/instant-signin.test.ts` (not merged, not deployed)
+- `docs/architecture.md`: instant sign-in's "Sign-in after" step: the lookup's third warm view, checked against the same code and tests (not merged, not deployed)
+- `docs/operations.md`: "Instant sign-in: timing the early display" step 5 (the four new parts, the lines measured on 2026-12-11), the linked-account measurement of that day under "Sign-in step 4", and "Logs and latency"'s `budgets` row, checked against the same code and D1040 (not merged, not deployed)
+- `docs/instant-signin-spec.md`: the dated note under "The read: POST /v1/wallets/lookup": the audience read's last view starts beside the token check (D1040), checked against `apps/api/src/fingerprints/lookup.ts` (not merged, not deployed)

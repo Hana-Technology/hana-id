@@ -1475,7 +1475,11 @@ parameters' session nonce (`400 nonce_mismatch`) → the signature over the look
 (since 2026-12-09, as `/v1/login` does (D979), the two views the next step reads that take nothing from the request,
 `get_config` and, for a token whose unverified `iss` is Google's, `get_issuer("google")`, are started once the switch
 is on and the token looks like a JWT naming a key, so they run beside the token and signature checks; each only when
-this instance holds no answer from the last 60 s; their answers count only in the next step) →
+this instance holds no answer from the last 60 s; their answers count only in the next step; since D1040, for a
+Google-shaped token on an app with no web client of its own (the kind that signs in through a shared client),
+`get_scope` of the app's own scope is started there too, only when this instance holds no answer from the last 10 s,
+none is in flight and its `get_config`, if held, lists a shared client: the next step joins that read instead of
+starting it after `get_config` answered, and judges it as before) →
 then every "no" is `200 {known: false}` with no reason: the token's audience a client of the app's scope and the chain
 gate (paused, unknown key) → the budgets (30 an hour per identity, twice the app's sign-ins a minute per app (its
 plan's `per_minute`), 3 per
@@ -3888,6 +3892,7 @@ signatures, bodies, keys, CKD responses, relay bodies or panic text. At runtime 
 | `records`, `session`, `insert`, `near` | `/v1/wallets/record` (W): the records' checks, the chain session, the D1 batch, the NEAR wallet's own write (D756) |
 | `checks`, `budgets`, `path`, `rows` | `POST /v1/wallets/lookup` (D982), one after another: the body, token, nonce and signature; the audience and chain-gate reads with the three budgets; `get_identity` (and a member's root budget); the rows and the lookup's record (D1) |
 | `audience`, `identityBudget`, `appBudget`, `sessionCount` | `POST /v1/wallets/lookup`, inside `budgets` (not added up): each read's own round trip (`audience` from the end of `checks`: `get_config` and `get_issuer` start earlier, beside the token check, so it is what is left of them, plus `scope_for_client`): the audience and chain-gate chain reads, the identity budget's limiter object, the app's limiter object, the session-key count (D1). The last two always run side by side; the first two only when the audience was known good without a chain read (the app's own web client, or a cached `scope_for_client`), else one after the other |
+| `audClient`, `audConfig`, `audScope`, `audIssuer` | `POST /v1/wallets/lookup`, inside `audience` (D1040; overlapping, not added up): the wait this request saw for `scope_for_client`, `get_config`, `get_scope` (only when the check asks for the scope's view: a shared client; summed if asked twice) and `get_issuer`. About 0 for an answer this instance had cached; the rest of the read when it was already in flight (the views started beside the token check) |
 | `tokenCheck`, `standing`, `counter`, `scope`, `sessionKey`, `chainGate`, `link` | `/v1/login`, inside `checks` (parts of the lap, each read's own round trip, overlapping, **not added up**; 2026-12-09): the token check (a JWKS fetch when the keys aren't cached; a link token's is added; never named `token`, a field name the log drops, D473), `get_identity` (the standing), a copy of the same request in flight in this isolate, the audience read, the session-key read, the chain gate, the link precheck's reads (only with `linkJwt`). The nonce and the signatures are CPU only (0) |
 | `quota` | `/v1/login`, inside `relay`: the app's quota on its limiter object, asked after every check (D100) |
 | `keysWarm`, `relayWarm` | `/v1/login` (D1006; parts, overlapping, **not added up**, each absent when it did not run): `keysWarm` the fetch of Google's keys begun beside the gate (absent when the isolate held fresh keys; `tokenCheck` then holds only what was left of this request's own fetch); `relayWarm` the round trip that told the relayer key object beside the chain reads (begun after the token check; never for a passkey proof). Absent from a line written before they settled |

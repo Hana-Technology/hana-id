@@ -14,7 +14,8 @@
 //   2. the body's shape, key index 0, `issuedAtMs` within 5 minutes; with the env's switch off every lookup answers
 //      `{known: false}` here, at once (decision 17);
 //   3. the token (`verifyLoginToken`, as /v1/login: signature, issuer, expiry, the claim allow-list); beside it, as
-//      /v1/login does (D979), the two request-independent views 5b reads (`get_config`, `get_issuer`) are warmed;
+//      /v1/login does (D979), the two request-independent views 5b reads (`get_config`, `get_issuer`) are warmed,
+//      and, for a Google-shaped token of an app with no web client of its own, `get_scope` of the app's scope (D1040);
 //   4. its nonce equals the session nonce of these session parameters (the token is bound to this session key);
 //   5. the session key's signature over core `walletLookupMessage` (only the vault that made this session key can sign);
 //   then every "no" is the same `{known: false}`, with no reason:
@@ -73,7 +74,7 @@ import { type Settled, settle } from '../settle.ts';
 import { MAX_USES, isToken } from '../validate.ts';
 import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
 import { jwtShape } from '../jwt-shape.ts';
-import { cachedScopeForClient, warmLoginViews } from '../views.ts';
+import { cachedScopeForClient, warmLoginViews, warmScopeView } from '../views.ts';
 import { readInstantSignin } from './settings.ts';
 import { type FingerprintRow, bytesOf, exactly, hexOf, hourOf, isObj, isTime, pathWallet, securityEvent, walletRows } from './store.ts';
 
@@ -198,7 +199,9 @@ export function audienceKnownGood(app: Pick<App, 'scope_id' | 'google_web_client
  * In the overlapped case the identity's own count is one higher until a give-back lands, which can only refuse that
  * same identity's lookups sooner. The app's budget, shared by everyone on the app, is never counted for a request 5b
  * or the identity budget refuses. Each read's own round trip is a phase of the request log (`audience`,
- * `identityBudget`, `appBudget`, `sessionCount`).
+ * `identityBudget`, `appBudget`, `sessionCount`), and `audience`'s own four reads are too (D1040: `audClient`
+ * `scope_for_client`, `audConfig` `get_config`, `audScope` `get_scope`, `audIssuer` `get_issuer`; each the wait this
+ * request saw, about 0 for a cached answer).
  */
 async function runBudgets(
   env: Env,
@@ -226,7 +229,7 @@ async function runBudgets(
     !scope.ok || scope.value ? 'lookup_audience' : gov ? 'lookup_chain_gate' : null;
   // Round 1.
   const overlap = exec !== undefined && audienceKnownGood(app, token);
-  const reads = timed('audience', Promise.all([settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec)), chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, ctx.requestId)]));
+  const reads = timed('audience', Promise.all([settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec, timed)), chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, ctx.requestId, timed)]));
   let id: Awaited<ReturnType<typeof hitIdentity>>;
   if (overlap) {
     const identity = hitIdentity();
@@ -318,6 +321,10 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   // identity's path) still waits for the token and the signature.
   const shape = jwtShape(req.jwt);
   if (shape) warmLoginViews(env, exec, shape.google ? GOOGLE_PROVIDER : null);
+  // D1040: for an app with no web client of its own (the only kind that signs in through a shared client, as
+  // GET /v1/app has it) `get_scope` of the app's scope starts here too, so 5b no longer reads it only after
+  // `get_config` answered. It takes the app's scope (the gate's D1 row), nothing of the request; cached 10 s as before.
+  if (shape?.google && app.google_web_client_id === null) warmScopeView(env, exec, app.scope_id);
   // 3.
   // `tokenCheck` (never `token`: the log drops a field of that name, D473): a JWKS fetch when Google's keys aren't
   // cached, else CPU only (0 on the Workers clock).

@@ -608,6 +608,21 @@ describe('Home’s removal cancel with a passkey Home sign-in', () => {
     expect(await refusal(r)).toEqual([403, 'scope_mismatch']);
     expect(near.sent).toEqual([]);
   });
+
+  // D1042: Home's request route is for a backup (Google or email). A passkey signed in to Home can't ask through it,
+  // whatever the body holds: refused right after the gate, before the body is read.
+  it('Home’s request to remove a passkey refuses a passkey Home sign-in: 403 backup_only, nothing read from the body, nothing relayed', async () => {
+    const config = near.views.get_config!;
+    near.views.get_config = () => ({ ...(config({}) as Json), retire_delay_ms: 604_800_000, pending_retire_delay: null });
+    fresh();
+    const nonce = crypto.getRandomValues(new Uint8Array(32));
+    const own = await proofFor(passkey, scope, nonce, { form: 'ordinary' });
+    for (const body of ['{}', 'not json', JSON.stringify({ jwt: own, epoch: 0, salt: Array.from(crypto.getRandomValues(new Uint8Array(32))), scopeId: scope })]) {
+      const r = await send('POST', '/v1/home/link/retire', await passkeyHome(), { body });
+      expect(await refusal(r)).toEqual([403, 'backup_only']);
+    }
+    expect(near.sent).toEqual([]);
+  });
 });
 
 // ---- the security review of PR 349 ----

@@ -10514,7 +10514,16 @@ contract of layout v7 (sandbox-dev runs v5). Testnet only.
    order: the old issuer never names the tables; the new issuer over the old schema only fails to record an identity
    key (a warning line `identity_key_write_failed`, never a failed sign-in). Apply it with the issuer's deploy as
    every issuer migration (`deploy:migrate <env>` lists it).
-3. **No API (hot-DB) migration and no usage-ledger migration.**
+3. **No API (hot-DB) migration. One usage-ledger migration, `0013_home_link_retires.sql`** (D1042, Passport Home's
+   "Remove this passkey"; merged with that route, **not applied anywhere**). It only widens the ledger's endpoint list
+   and its no-app rule with `home_link_retire`; no row changes. Apply it before the API that has the route, as 0012:
+   `deploy:env`'s pre-flight (`migrations-ledger`) lists it and stops while it is pending;
+   `corepack pnpm --filter @hana-id/scripts usage-migrate <env>` must list `0013_home_link_retires.sql` (after any
+   earlier file still pending), then the same with `--yes`. Until it is applied the ledger refuses a
+   `home_link_retire` event (`usage_write_rejected`) and the daily nonce check raises `nonce_unexplained` for it; no
+   such event can be written while removals are off (the route is 404). Going back: the older API first; the schema
+   stays (it accepts everything the older one did). As 0012's known gap: a direct API deploy does not check the
+   usage ledger.
 4. Nothing else: no new var, no new secret, no new binding in a generated config.
 
 **To switch removals on in an env (by hand, until the manifest has a passkey switch; not done anywhere):**

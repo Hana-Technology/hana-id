@@ -30,11 +30,14 @@
 //                                         one waiting link (D902) Hana Home sends `hana:home-cancel-params`: the
 //                                         contract's `link_change` "cancel" nonce for one root, member and epoch,
 //                                         which this window recomputes, for the shared Google client only, with the
-//                                         account chooser and `max_age=0`.
+//                                         account chooser and `max_age=0`. For a backup to ask to remove a
+//                                         wallet's passkey (D1042) Hana Home sends `hana:home-retire-params`: the
+//                                         `link_change` "retire-root" nonce for one root, actor and epoch, recomputed
+//                                         here with the action fixed, on the same terms.
 //
 // SECURITY: auth-params carries relayKey, the one session secret that crosses postMessage. It is accepted only from
 // the authenticated sender, kept only in sessionStorage, and the in-memory copy is zeroed.
-import { type LoginMethod, type WindowMessage, base64UrlEncode, fromHex, homeNonce, identityKeyHex, isTestPublishableKey, linkChangeNonce, parseWindowMessage, passkeySwitchLeg, sessionNonce } from '@hana-id/core';
+import { type LoginMethod, RETIRE_ROOT_ACTION, type WindowMessage, base64UrlEncode, fromHex, homeNonce, identityKeyHex, isTestPublishableKey, linkChangeNonce, parseWindowMessage, passkeySwitchLeg, sessionNonce } from '@hana-id/core';
 import { passkeySub } from '@hana-id/core/passkey';
 import { type AuthApi, authApi } from './api.ts';
 import { type MadePasskey, type PasskeyCredentials, type PasskeySession, webAuthnIn } from './passkey-device.ts';
@@ -197,12 +200,14 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       const home = parseWindowMessage(e.data, ['hana:home-params']);
       const derive = home ? null : parseWindowMessage(e.data, ['hana:home-derive-params']);
       const cancel = home || derive ? null : parseWindowMessage(e.data, ['hana:home-cancel-params']);
-      if ((!home && !derive && !cancel) || !fromPreparer(e, 'home')) return;
+      const retire = home || derive || cancel ? null : parseWindowMessage(e.data, ['hana:home-retire-params']);
+      if ((!home && !derive && !cancel && !retire) || !fromPreparer(e, 'home')) return;
       accepted = true;
       stop();
       if (home) checkHome(home);
       else if (derive) checkHomeDerive(derive);
-      else if (cancel) checkHomeCancel(cancel);
+      else if (cancel) checkHomeChange(cancel, 'cancel', cancel.memberKey);
+      else if (retire) checkHomeChange(retire, RETIRE_ROOT_ACTION, retire.actorKey);
       return;
     }
     const msg = parseWindowMessage(e.data, ['hana:auth-params']);
@@ -288,12 +293,18 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
    * contract's `link_change` "cancel" nonce of the message's own scope, root, member, epoch and salt on the pinned
    * SIGNER, so this window never sends Google a nonce for any other change (the action is fixed here, never read from the
    * message). Google only, the shared client (no exit), with the account chooser and `max_age=0`. No app is named.
+   *
+   * The same for a backup asking to remove a wallet's passkey (`hana:home-retire-params`, D1042): the "retire-root"
+   * nonce of the message's own scope, root, actor, epoch and salt. `action` is fixed by which message came (the
+   * caller's two lines above), never by a field of it: a cancel's message can't ask for a removal's nonce, nor the
+   * reverse. `memberKey` is the nonce's member field: the waiting member for a cancel, the asking backup itself for a
+   * removal.
    */
-  function checkHomeCancel(msg: WindowMessage<'hana:home-cancel-params'>): void {
+  function checkHomeChange(msg: WindowMessage<'hana:home-cancel-params'> | WindowMessage<'hana:home-retire-params'>, action: 'cancel' | typeof RETIRE_ROOT_ACTION, memberKey: string): void {
     state = { stage: 'checking', mode: 'home' };
     try {
       if (msg.signer !== env.signer) throw new PageError('config_mismatch', safetyStop(BRAND.home));
-      const nonce = linkChangeNonce(env.signer, msg.scopeId, 'cancel', fromHex(msg.rootKey), fromHex(msg.memberKey), msg.epoch, msg.salt);
+      const nonce = linkChangeNonce(env.signer, msg.scopeId, action, fromHex(msg.rootKey), fromHex(memberKey), msg.epoch, msg.salt);
       if (nonce !== msg.nonce) throw new PageError('config_mismatch', safetyStop(BRAND.home));
       try {
         storeLoginEntry(win.sessionStorage, msg.relayId, msg.relayKey, now());

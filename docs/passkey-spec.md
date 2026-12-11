@@ -1938,7 +1938,7 @@ All behind the `PASSKEYS` switch, and built only after the contract's part is re
 | The email issuer | **The code mail says what the code is for, and can't say otherwise** (review, point 5): a code for a removal is asked with the existing `link_change` purpose and its declared parts (`commitment.ts`), whose `action` gains `retire-root` and `cancel-retire-root`. The issuer computes the token's nonce itself from those parts and the pinned signer, as it does today, and picks the mail's first line from the same declared action. So a mail that reads as an ordinary sign-in can never carry a code whose token asks for a removal, and a page that declares one action and wants another gets a token the contract refuses. Tested by a mismatch |
 | Notices (new mail; see "Who is told" below) | After the API relays a `retire_root` that succeeded, a notice goes to **every other active sign-in of the wallet** (decided by the Tech Lead 2026-12-10), not to the asker only |
 | The vault and the sign-in window | Builds the nonce and the proof; shows a waiting removal before the wallet opens, with **Keep this passkey** and **Remove the sign-in that asked**; after a removal, the refusal's message with its date. The screen that asks for a removal carries the "move your money" line (below) |
-| Passport Home | A waiting removal for every scope the passkey has a wallet in, with the cancel, beside today's `/v1/home/link/cancel`. New route `POST /v1/home/link/retire/cancel`. **Exactly what it sends** (review, point 6): for each scope, an ordinary passkey proof whose `aud` is `passkey:<scope_id>`, never `hana-home`, with the `cancel-retire-root` nonce for that scope. The contract resolves the scope with `session_scope`, as for every link method, and never with `exit_scope` (which stays private to `open_session`: an exit proof must never pass a link method). So a Home cancel is the same bytes as a cancel from an app's window: **vector 3 is its passing vector**, and a `hana-home` proof fails for both actions. Home has no route that relays `retire_root` |
+| Passport Home | A waiting removal for every scope the passkey has a wallet in, with the cancel, beside today's `/v1/home/link/cancel`. New route `POST /v1/home/link/retire/cancel`. **Exactly what it sends** (review, point 6): for each scope, an ordinary passkey proof whose `aud` is `passkey:<scope_id>`, never `hana-home`, with the `cancel-retire-root` nonce for that scope. The contract resolves the scope with `session_scope`, as for every link method, and never with `exit_scope` (which stays private to `open_session`: an exit proof must never pass a link method). So a Home cancel is the same bytes as a cancel from an app's window: **vector 3 is its passing vector**, and a `hana-home` proof fails for both actions. ~~Home has no route that relays `retire_root`~~ *(superseded 2026-12-11, D1042: `POST /v1/home/link/retire`, for a backup's own fresh Google or email token only; note below)* |
 | SDK (`packages/web`, `packages/react`) | Nothing a partner must call. The account object a partner can already read gains `passkeyRemoval: { effectiveAt, requestedByKind, inForce, final } | null` (`final` only once the removal is recorded on chain: section 2), so an app can show its own notice. It is filled from the same two-provider read as the vault's (`null` with an error, never a guess, when the providers differ). The request and the cancel happen in Journear's window, never in the partner's page |
 | `packages/core` | The two action strings, the nonce builder, `passkey-removal-v1.json` |
 
@@ -1946,6 +1946,16 @@ All behind the `PASSKEYS` switch, and built only after the contract's part is re
 which page a `passkey:<scope_id>` proof was made on: every listed web address is Journear's own, and the rule is
 that Home's page never builds a `retire-root` nonce and the API has no Home route for one. It is tested at the API
 and in the page; it is not a contract promise, and this text does not call it one.
+
+*Superseded on 2026-12-11 by the Tech Lead (D1042):* Home has its own route for a backup to ask, `POST
+/v1/home/link/retire`, because the sign-in window's route needs an app's key and Home must not borrow one (D902). The
+rule Journear's pages and API now keep: **Home's request is only ever a backup's own.** The route takes a fresh ID
+token of the very Google or email identity Home is signed in with (never a passkey proof, never a `hana-home` proof,
+never another account), then runs the app route's own checks and limits. Home's page builds a `retire-root` nonce
+only in "Remove this passkey", only for a Google sign-in's own identity key, and only after the confirmation. As
+built: a Google sign-in on a shared-client wallet; an email Home sign-in waits for an issuer Home route for the code
+(`403 google_only` until then).
+Adding a backup from Home stays out of scope.
 
 **Who is told, and who is not (review, point 5; the Tech Lead decided 2026-12-10 that every other active sign-in is
 notified).** Said exactly, because the first text promised more than it could keep:
@@ -2173,7 +2183,7 @@ therefore the decision. Where the text above says "question N", read "decided, b
 | 3 | **May the passkey ask for its own removal?** The section above says yes. It only matters to a user who still has the passkey and wants it gone (a copied passkey, a device being sold) | **Yes**, with an active backup, as specified. A thief gains nothing by it |
 | 4 | **Close the same hole for an unlinked member in this piece?** Today a removed member's sessions on the wallet keep working until they end; under v6 that can be 7 days for a direct caller | **Yes, in this piece**, with the same mechanism, as its own commit and its own line in the review. It changes what `unlink_identity` does to open sessions, so it is asked and not assumed |
 | 5 | **No refund when a removal is cancelled** (about a thousandth of a NEAR stays with the contract), as for every freed byte today | **Agree: no refund.** A refund needs the payer stored and pays the relayer, not the user, in almost every case |
-| 6 | **Passport Home: may it cancel a removal, and may it ask for one?** Home signs in with the `hana-home` audience, which reaches every scope the passkey has a wallet in | **Cancel: yes. Ask: no.** A cancel can only keep things as they are, and Home is where a holder sees every scope at once. A request from Home would let one page remove sign-ins in every scope, which is more than any app's page can do. *(Superseded for Home's route on 2026-12-11, D1028: "Home may not ask" means Home's route may not ask. Home's passkey row offers "Remove this passkey", which opens the sign-in window for one scope and goes through the app's route, `/v1/link/retire`, with a fresh sign-in for that scope; [Piece 6](#piece-6-signing-in-with-a-passkey-the-design), question 9.)* |
+| 6 | **Passport Home: may it cancel a removal, and may it ask for one?** Home signs in with the `hana-home` audience, which reaches every scope the passkey has a wallet in | **Cancel: yes. Ask: no.** A cancel can only keep things as they are, and Home is where a holder sees every scope at once. A request from Home would let one page remove sign-ins in every scope, which is more than any app's page can do. *(Superseded for Home's route on 2026-12-11, D1028: "Home may not ask" means Home's route may not ask. Home's passkey row offers "Remove this passkey", which opens the sign-in window for one scope and goes through the app's route, `/v1/link/retire`, with a fresh sign-in for that scope; [Piece 6](#piece-6-signing-in-with-a-passkey-the-design), question 9. Superseded again the same day, D1042: Home asks through its own route, `POST /v1/home/link/retire`, for a backup's own fresh sign-in, with no app key.)* |
 | 7 | **Build the staff `--reason` and `app_changes` change now, ahead of the rest?** It needs no contract change | **Yes, as a small PR of its own**, once the wording (A, B or C above) is chosen |
 | 8 | **The wording a partner reads for a staff stop**: A, B or C | **A** |
 | 9 | **`retire_delay_ms` on sandbox-dev.** Production is 7 days (D966). Testing a 7-day wait by hand is not practical | **10 minutes on sandbox-dev**, the same as its link wait, set by the owner at the upgrade; the sandbox tests move the clock and test the real 7 days |
@@ -2847,8 +2857,8 @@ they accept must add it. Release notes say so (the API's part is piece 5's, not 
 `aud` `hana-home`, Home's nonce); the apps where this passkey has a wallet, found by reading the chain per app that
 accepts passkeys ([question 5](#612-open-questions-for-the-tech-lead)); for each, D1023's lines and, where a removal
 waits, **Keep this passkey**: one passkey prompt per scope, an ordinary proof with `aud` `passkey:<scope_id>` and the
-`cancel-retire-root` nonce, sent to `POST /v1/home/link/retire/cancel` (built). Home never builds a `retire-root`
-nonce. Opening a wallet and exporting a key from Home are a passkey prompt each, through the exit client.
+`cancel-retire-root` nonce, sent to `POST /v1/home/link/retire/cancel` (built). Home builds a `retire-root` nonce
+only for a backup's "Remove this passkey" (D1042, 2026-12-11; before it, never). Opening a wallet and exporting a key from Home are a passkey prompt each, through the exit client.
 
 **The notices.** No new mail.
 
@@ -2907,7 +2917,7 @@ The dates follow `@hana-id/core/removal-text` (UTC, D1023) everywhere.
 | A session opens only with the proof its vault chose (the session key signs the proof's hash) | The contract (counter 1 and 0 payloads) |
 | The app: `("passkey", "passkey:<scope>")` must be a client of the scope; Home only through `hana-home`, only where a wallet exists | The contract (`session_scope`, `exit_scope`, D1001) |
 | Removal rules, the cut-off of sessions, "a wallet must keep one sign-in" | The contract (v7, D1013) |
-| Limits, the stop, verification before paying for a relay, "Home may cancel, not ask" | The API (D972, D1003, D1021) |
+| Limits, the stop, verification before paying for a relay, "Home's request is only ever a backup's own" (D1042; before it "Home may cancel, not ask") | The API (D972, D1003, D1021, D1042) |
 
 **What the web must add** (each with a test):
 
@@ -2925,7 +2935,9 @@ The dates follow `@hana-id/core/removal-text` (UTC, D1023) everywhere.
 8. **The partner's page learns nothing new about the person:** `passkey` as a kind, never an id or a key.
 9. **A notice that must come before the wallet opens comes before `leave`** (a waiting removal, a banner, the
    member's notice naming "a passkey"), read from the chain, not from the API's memory.
-10. **Home's page never builds a `retire-root` nonce** (the rule the contract can't keep, removal design section 6).
+10. **Home's page builds a `retire-root` nonce only for a backup's own request** ("Remove this passkey", after the
+    confirmation, for the identity Home is signed in with; D1042, 2026-12-11, which replaced "never builds one". The
+    rule the contract can't keep, removal design section 6).
 
 ### 6.8 What stays off, and how it is switched on per env
 
@@ -3222,6 +3234,14 @@ differs from the text above, or settles what the text left open:*
 - *As the viewer, the passkey gets no line sending it to the sign-in window to remove or cancel (the window offers a
   passkey sign-in neither); a waiting sign-in keeps its warning alone.*
 - *Not built: the export window's passkey step (still refused by the vault, as 6-2 says).*
+- *Remove this passkey, for a backup (2026-12-11, branch `feat/passkey-home-remove`, D1042; not merged, not
+  deployed): `POST /v1/home/link/retire` (`handleHomeRetire`, `apps/api/src/retire.ts`) and `home-passkey-remove.ts`.
+  The passkey's row offers it to a Google Home sign-in that opens the wallet, on the shared Google client, with no
+  removal waiting and the contract's wait read on both providers. Screens: D1017's title, wait and money line with
+  D881's Google line, A and "Go back"; D902's sign-in step; B; D with the devices line; F and line 6; G with Home's
+  forms of H, I, M, N; L; O. A result only where both providers agree with it. Not built: an email Home sign-in's
+  request (the issuer has no Home route for a `retire-root` code; the API answers `403 google_only`), and a sentence under the list for where the
+  button is offered (the two existing ones are left out there).*
 - *The Tech Lead's words (2026-12-11, D1039): the top bar says "Signed in with a passkey"; before moving a wallet out,
   "Confirm with your passkey first."; the signed-out small print starts "Sign in the way you do in those apps." for
   every way Home offers.*
@@ -3250,7 +3270,7 @@ Each with a recommendation. None changes an address.
 | 6 | **How often the later backup is offered** (it holds the window open for a click) | **At most once every 7 days per browser, never on the sign-up's own run, "Don't ask again" from the second time** |
 | 7 | **May an app offer a passkey without Google?** Today every app lists Google | **Not in this piece.** Decide with piece 7's console switch |
 | 8 | **Start the device's sheet without a click** when the partner asked for `method: 'passkey'` (Chromium is thought to allow it and Safari not [to confirm]; a refusal for want of a click looks the same as a cancel) | **Not now.** The button always; decide after the device round |
-| 9 | **Where a backup asks to remove a lost passkey.** D1005 question 6 decided Home may cancel but not ask, so no page offers it today. (a) Home's passkey row gets **Remove this passkey**, which opens the sign-in window for that one scope; the request goes through the app's route (`/v1/link/retire`) with a fresh Google or email sign-in for that scope, one window per scope, as an app's window could do; (b) a line in the window after a backup's sign-in to such a wallet (gone in a moment when the window closes at the chain step); (c) only through support, by the playbook | **(a).** It is where people look for their sign-ins, and it gives Home no more power than one app's window has. It reads D1005's "Home may not ask" as "Home's route may not ask", so it needs your yes |
+| 9 | **Where a backup asks to remove a lost passkey.** D1005 question 6 decided Home may cancel but not ask, so no page offers it today. (a) Home's passkey row gets **Remove this passkey**, which opens the sign-in window for that one scope; the request goes through the app's route (`/v1/link/retire`) with a fresh Google or email sign-in for that scope, one window per scope, as an app's window could do; (b) a line in the window after a backup's sign-in to such a wallet (gone in a moment when the window closes at the chain step); (c) only through support, by the playbook | **(a).** It is where people look for their sign-ins, and it gives Home no more power than one app's window has. It reads D1005's "Home may not ask" as "Home's route may not ask", so it needs your yes. *(Decided (a) in D1028; replaced on 2026-12-11 by the Tech Lead, D1042: Home's own route, because the app's route needs an app key Home must not borrow.)* |
 | 10 | **The wording**: the table below, 35 lines | **The recommended option in each row** |
 
 ### 6.13 Every user-facing line this piece needs

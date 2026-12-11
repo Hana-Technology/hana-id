@@ -7,7 +7,7 @@
 // The proof (the spec's "Exactly what it sends"): an ordinary passkey proof whose `aud` is `passkey:<scope>`, never
 // `hana-home`, with the `cancel-retire-root` nonce of that wallet: the root and the actor are the passkey's own identity
 // key, the account's epoch as the ways to sign in last read it, and 32 random bytes of salt. Only the passkey Home is
-// signed in with is offered and accepted (home-passkey.ts). The page never builds a `retire-root` nonce.
+// signed in with is offered and accepted (home-passkey.ts). This flow never builds a `retire-root` nonce (only a backup's "Remove this passkey" does, home-passkey-remove.ts, D1042).
 //
 // Outcomes (D1027), never on the API's word alone: after every answer the passkey's identity is read again on both
 // NEAR providers (as the vault's own Keep does, 6-5), and a result is shown only where the chain agrees with it.

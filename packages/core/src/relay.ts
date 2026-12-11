@@ -49,7 +49,12 @@ const GOOGLE_ERROR = /^[a-z_]{1,64}$/u;
 export type RelayPayload = RelayTokenPayload | RelayPasskeyPayload | (({ accessToken: string } | { error: string; claim?: string } | { choice: MemberChoice }) & { timings?: Record<string, number> });
 
 /** The popup's answer to `member_link`: go on with the sign-in, or stop it to remove this sign-in from the wallet. */
-export type MemberChoice = 'keep' | 'remove';
+/**
+ * A window's choice: `keep` and `remove` (a member's notice, a waiting passkey removal's `keep`); `other` only as the
+ * answer to a passkey's `passkey_check` ("Use another way": the sign-in goes on with Google or email in a fresh leg,
+ * `passkeySwitchLeg`). The vault refuses each anywhere else.
+ */
+export type MemberChoice = 'keep' | 'remove' | 'other';
 
 /** A claim name the popup may name beside `{error: 'token_has_pii'}` (the first claim outside the allow-list). */
 export const RELAY_CLAIM_NAME = /^[A-Za-z0-9_.:-]{1,64}$/u;
@@ -183,7 +188,7 @@ export function isRelayPayload(v: unknown): v is RelayPayload {
   if (keys.length !== 1) return false;
   if (keys[0] === 'accessToken') return isAccessToken(v.accessToken);
   if (keys[0] === 'error') return typeof v.error === 'string' && GOOGLE_ERROR.test(v.error);
-  if (keys[0] === 'choice') return v.choice === 'keep' || v.choice === 'remove';
+  if (keys[0] === 'choice') return v.choice === 'keep' || v.choice === 'remove' || v.choice === 'other';
   return false;
 }
 

@@ -26,10 +26,10 @@ describe('IssuerRpc', () => {
     const r = await rpc().appByKey({ pk: app.key });
     expect(r).toEqual({
       ok: true,
-      app: { id: app.id, name: `Test ${app.id}`, scopeId: app.scope, active: true, emailOn: true, perMinute: expect.any(Number), perDay: expect.any(Number), googleWebClientId: null },
+      app: { id: app.id, name: `Test ${app.id}`, scopeId: app.scope, active: true, emailOn: true, perMinute: expect.any(Number), perDay: expect.any(Number), googleWebClientId: null, signupBackupOn: false },
     });
     // Nothing else of the app crosses: no key, origin, setting or version.
-    expect(Object.keys((r as { app: object }).app).sort()).toEqual(['active', 'emailOn', 'googleWebClientId', 'id', 'name', 'perDay', 'perMinute', 'scopeId']);
+    expect(Object.keys((r as { app: object }).app).sort()).toEqual(['active', 'emailOn', 'googleWebClientId', 'id', 'name', 'perDay', 'perMinute', 'scopeId', 'signupBackupOn']);
     const plan = await env.DB.prepare('SELECT per_minute, per_day FROM plans WHERE id = ?1').bind('free').first<{ per_minute: number; per_day: number }>();
     expect(r).toMatchObject({ app: { perMinute: plan!.per_minute, perDay: plan!.per_day } });
     // Google-only by default.
@@ -71,6 +71,23 @@ describe('IssuerRpc', () => {
     expect(await rpc().appByKey({ pk: next })).toEqual({ ok: true, app: null });
     expect(await rpc().appById({ appId: app.id })).toEqual({ ok: true, app: null });
     expect(await rpc().scopeHasEmailApp({ scopeId: app.scope })).toEqual({ ok: true, hasEmailApp: false });
+  });
+
+  it('signupBackupOn (D1034): PASSKEYS exactly "on" and the app naming passkey, by key and by id; otherwise false', async () => {
+    const on = { ...env, PASSKEYS: 'on' } as typeof env;
+    const app = await seedApp();
+    const methods = (m: string) => env.DB.prepare('UPDATE apps SET login_methods = ?2 WHERE id = ?1').bind(app.id, m).run();
+    const both = async (e: typeof env) => [((await rpc(e).appByKey({ pk: app.key })) as { app: { signupBackupOn: boolean } }).app.signupBackupOn, ((await rpc(e).appById({ appId: app.id })) as { app: { signupBackupOn: boolean } }).app.signupBackupOn];
+    await methods('google,email,passkey');
+    expect(await both(on)).toEqual([true, true]);
+    // The switch off (unset, or anything but exactly "on"): false, whatever the app names.
+    expect(await both(env)).toEqual([false, false]);
+    for (const PASSKEYS of ['1', 'ON', '', 'off']) expect(await both({ ...env, PASSKEYS } as typeof env)).toEqual([false, false]);
+    // The switch on, the app not naming passkey: false.
+    await methods('google,email');
+    expect(await both(on)).toEqual([false, false]);
+    await methods('google,passkey');
+    expect(await both(on)).toEqual([true, true]);
   });
 
   it('a key whose prefix names the other environment than its scope is inactive (the gate’s scope_conflict)', async () => {

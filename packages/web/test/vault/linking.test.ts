@@ -405,6 +405,47 @@ describe('google-match and the four cases (batch 8b)', () => {
     expect(done).toMatchObject({ t: 'done', banners: [{ provider: 'email', status: 'pending', fresh: true, action: { kind: 'cancel', prove: { method: 'google', loginHint: SUB } } }] });
   });
 
+  it('D1026: a sign-out while the link is read after the key arrived: answered at once (`logout`); nothing pinned, nothing kept, when the read comes back', async () => {
+    const b = emailBrowser();
+    b.backend.opened.add(Buffer.from(ik(G)).toString('hex'));
+    // From POST /v1/login on, a `get_identity` view (madeLink's read of the joiner, after the key) waits for `release`.
+    let armed = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held = false;
+    b.backend.overrides.set('/v1/login', () => {
+      armed = true;
+      return undefined;
+    });
+    b.backend.rpcGate = (body) => {
+      if (!armed || (body.params as { method_name?: string }).method_name !== 'get_identity') return undefined;
+      held = true;
+      return gate;
+    };
+    const t = await tab(b);
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    const emailToken = await linkToken(t, run, { join: 2, immediate: false });
+    b.backend.googleMatch = (body) => (body.linkTicket === 'T'.repeat(43) ? { decision: 'case_b', googleHosted: false, linkable: true, emailToken, linkImmediate: false } : { decision: 'case_b', googleHosted: false, linkable: true });
+    await googleAnswer(t, run, { caseB: { linkTicket: 'T'.repeat(43), emailSub: EMAIL_SUB } });
+    await t.waitUntil(() => held, 'the link read held');
+    const pins = (t.vault as unknown as { memoryPins: Map<string, string> }).memoryPins;
+    expect(pins.size).toBe(0);
+    const signin = (t.vault as unknown as { pending: { done: Promise<unknown> } | null }).pending!;
+    expect(signin).not.toBeNull();
+    const out = t.request('hana_logout');
+    // Answered at the sign-out, while the read is still out.
+    expect((await pending).error).toMatchObject({ code: 'login_cancelled', data: { reason: 'logout' } });
+    expect((await out).error).toBeUndefined();
+    release();
+    // The sign-in's own end, once the read is back: it ends on the abort, before the pin (and the Google record).
+    expect(await signin.done.then(() => 'done', (e: unknown) => (e as { code?: string }).code)).toBe('login_cancelled');
+    expect(pins.size).toBe(0);
+    expect(((await t.request('hana_status')).result as { status: string }).status).toBe('logged_out');
+    expect(linkEvents(t)).toEqual([]);
+    expect(t.events.filter((e) => e.event === 'accountsChanged' && (e.data as { addresses: unknown }).addresses !== null)).toEqual([]);
+  });
+
   it('D139: a case-B token without this popup’s email step, or for another address, is refused', async () => {
     for (const caseB of [undefined, { linkTicket: 'T'.repeat(43), emailSub: `e1.${'Z'.repeat(43)}` }]) {
       const b = emailBrowser();

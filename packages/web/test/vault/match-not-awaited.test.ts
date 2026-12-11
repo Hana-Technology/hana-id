@@ -1358,7 +1358,11 @@ describe('the fallback flow (`second_request`): slot 1 is written after the ID t
     const { pending, slot1 } = await startFollow(t, { first: null });
     await hold.seen;
     await slot1({ error: 'storage_unavailable' } as RelayPayload);
-    await until(() => (t.vault as unknown as { pending: { aborted: boolean } | null }).pending?.aborted === true, 'the sign-in to be ended');
+    // D1026: the page's sign-in is answered at the abort, so the vault lets go of it at once.
+    await until(() => {
+      const p = (t.vault as unknown as { pending: { aborted: boolean } | null }).pending;
+      return p === null || p.aborted;
+    }, 'the sign-in to be ended');
     // The key arriving after that changes nothing: the sign-in has ended.
     hold.release();
     expect((await pending).error).toMatchObject({ code: 'storage_unavailable' });

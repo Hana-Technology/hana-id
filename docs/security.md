@@ -2275,7 +2275,9 @@ relayer's NEAR, the MPC's work and the contract's storage, never a wallet. The w
 | `GET /v1/app` lists `passkey` only with `PASSKEYS` on, the app's `login_methods` naming it and the scope's own `passkey:<scope_id>` client in force, beside Google; otherwise its answer is the one without passkeys, field for field (P5-a) | `handlers.ts` `handleAppConfig`; `test/passkey-app-config.test.ts` |
 | With `PASSKEYS` on, a passkey proof at `POST /v1/login` is taken only for an app whose own `login_methods` names `passkey` (`403 login_method_disabled`, D1 down `503 config_unavailable`), checked before the app's stop, the address block and any chain read: the scope's passkey client in force (another app's in a shared scope, or staff's) never signs users in to an app that did not choose passkeys, nor charges first-time sign-ups to its limits. Removing a passkey is not gated on it (as removing email is not) (P5-a) | `login.ts`; `passkey-login.test.ts` "the app's own login_methods"; `retire.test.ts` "is not gated on the app naming passkey" |
 | No page on an SDK of 0.7.0 or earlier (which refuses one) is sent a message naming a passkey: the vault offers the window a passkey only for an SDK of 0.8.0 or later with the env's switch on (piece 6-1, the next section), and reports a wallet's members as Google or email only; a page can't ask for a passkey by name (`hana_login`, `hana_linkAccount`) | `TOKEN_LOGIN_METHODS` in core's request checks; `packages/web/test/vault/passkey-method.test.ts`, `passkey-signin.test.ts` "the gate"; `packages/core/test/passkey-login-method.test.ts` |
-| A passkey proof is taken at `POST /v1/login` only; `POST /v1/sessions` and every other route still refuse it | `toCreateSession`'s `passkey` option, set by `toLogin` alone; "POST /v1/sessions never takes a passkey proof" |
+| A passkey proof is taken at `POST /v1/login`, at the removal routes (`retire.ts`) and, as the acting side, at the three link routes (below); `POST /v1/sessions` and every other route still refuse it | `toCreateSession`'s `passkey` option, set by `toLogin` alone; "POST /v1/sessions never takes a passkey proof" |
+| **The link routes with a passkey** (piece 6, P5-b; contract v7, D1013): `/v1/link`'s `accountJwt` and `/v1/link/cancel`'s and `/unlink`'s `jwt` may be the passkey's **ordinary** proof for `passkey:<the app's scope>`, carrying the same nonce's 32 bytes a token would; `newJwt` is always a token. Only with `PASSKEYS` on **and** a v7 contract (`get_config` lists `retire_delay_ms`); otherwise the body is refused with the words from before passkeys, and with the switch off nothing more is read. Before any relay: a registering proof (`422 registering_proof`), a `hana-home` or another scope's proof (`403 scope_mismatch`), a broken signature (`401`), an unknown passkey (`409 passkey_not_set_up`), a nonce for another action, epoch or salt (`422 link_mismatch`), and a passkey whose removal is in force (`409 sign_in_removed`, retire.rs `assert_not_removed`) are refused. An **add** is gated like a sign-in: the app's `login_methods` must name `passkey` (as an email token needs `email` there), the app's stop applies, and the open-relay slot is the app's. A **cancel or unlink** is not (as email's removal and `retire.ts` are not): a hostile link can be cancelled and a hostile backup removed after a partner turns passkeys off or staff stop them, and its slot comes from the wallet's own pool, which other wallets' relays can't fill. Every route: the address's block after refused proofs, its open-relay slots, and a contract refusal of the proof settled as a sign-in's (mismatch event, block, the app's automatic stop) | `links.ts`, `passkey/relay.ts`; `test/passkey-links.test.ts` (every refusal asserts nothing was sent; "off" asserts the byte-identical answers and no reads) |
+| `/v1/link/unlink` judges who holds the root's power as the contract does (security review of PR 348): once a passkey root's removal is in force, the oldest active member (`acting_root`: lowest `effectiveAtMs`, lower identity key on a tie), so the owner's remaining backup can remove a hostile one; an unlink that would leave no other active member is refused before a relay (`422 last_sign_in`, `after_member_left`), so it is never paid for. Before v7, or with no removal in force, the root alone, as before | `links.ts` `actingRoot`, `precheckChange`; `test/passkey-links.test.ts` "unlink under a passkey removal in force" (ties, a waiting member, a removal only waiting) |
 | Nothing is relayed unless the proof verifies with the core verifier (the one the shared vectors hold equal to the contract's), for the audience `passkey:<the app's scope>` and the nonce of this very session | `verifyPasskeyProofFor`; one test per refusal, each asserting no transaction was sent |
 | The verifier's three inputs each come from their one source: the passkey domains and addresses from the chain (`get_passkey_config`, ≤ 60 s old, dropped after a mismatch), an ordinary proof's record from the chain on two RPC providers that must agree, the time from the Worker's clock with a 60 s margin on both sides | `passkey/chain.ts`, `PASSKEY_RELAY_MARGIN_MS`; the disagreement and margin tests |
 | The session key signed the passkey CKD payload, which covers the proof's exact text: a session key opens a session only with the one proof its vault chose | `passkeyCkdPayload` in `login()`; "the plain CKD payload is refused 401" |
@@ -6699,7 +6701,11 @@ Fixed:
 - **OPER-8 (Low; D453)**: CI installs the near-sandbox binary from a pinned URL with a SHA-256 check and points
   near-workspaces at it (`NEAR_SANDBOX_BIN_PATH`). Not covered: Playwright's browser downloads, fixed by the exact
   Playwright version but with no hash check; that job has `contents: read` and no secrets, so CI's own result is what
-  a tampered browser could fake. A local `pnpm verify` still lets near-workspaces fetch the binary unchecked.
+  a tampered browser could fake. Since 2026-12-11 a local `pnpm verify` doesn't let near-workspaces fetch the binary
+  either: before any sandbox lane it takes `NEAR_SANDBOX_BIN_PATH` only if its SHA-256 is the one pinned in
+  `NEAR_SANDBOX` (`scripts/verify.mjs`, darwin-arm64), or else a copy with that hash already in one of the clone's
+  checkouts, and otherwise refuses with the commands to fetch and check one (`sandboxBinary`). A bare `cargo test` in
+  `contracts/integration-tests` without the variable still downloads it unchecked.
 - **OPER-9 (Low; D451, D454)**: `scripts/dep-audit.mjs` (`pnpm deps:audit`) runs `pnpm audit --prod` and `cargo audit`
   over the six Cargo.lock files (`CARGO_LOCKS`; the sixth, since 2026-12-09, is the test-only `contracts/webauthn-probe`, a subset of hana-signer's), and fails on anything not triaged in `scripts/dep-audit-allow.json` (each entry with
   a reason, the places it applies to and a review date). It runs in CI's `audit` job and in `pnpm verify --full`. The
@@ -6740,6 +6746,21 @@ Fixed:
   an ordinary error, into structs with no map field; hana-signer's only `from_str` (the JSON-form token) decodes into
   strings. The same 1.0.157 update fixes it, on the same plan and dates. The audit then read 33 advisories, 33
   triaged, 0 failing.
+  2026-12-11: the entries due 2026-12-31 reviewed (only releases past the 7-day age). Fixed: the sandbox tests'
+  lockfile to zstd 0.13.4 and zstd-safe 7.4.0 (RUSTSEC-2026-0391, -0403, -0398; nothing else there moved), mock-mpc's
+  to time 0.3.47 with time-core 0.1.8, time-macros 0.2.27 and num-conv 0.2.2 (RUSTSEC-2026-0009 there; never compiled
+  in it). Renewed with fresh reasons, none reaching a contract wasm or a
+  deployed Worker or deployed page: elliptic (no fixed release; the Workers shim secp256k1, the scripts sign with
+  ed25519, and the only browser bundle with it is the never-deployed e2e partner test page),
+  curve25519-dalek, crypto-bigint, rsa, time in the two pinned demo contracts, and rustls and rustls-webpki in the
+  sandbox tests, which near-crypto 0.37's aws-lc-rs pin holds back until the move to near-workspaces 0.24. One of
+  those has a real, narrow path: rustls-webpki (RUSTSEC-2026-0382, distrusted emSign intermediates) checks the
+  certificate when near-workspaces' build script downloads the near-sandbox binary without `NEAR_SANDBOX_BIN_PATH`,
+  so an on-path attacker holding such a key could swap that binary on a dev machine. Closed the same day: `pnpm
+  verify` runs the sandbox lanes only with a binary whose SHA-256 is pinned (OPER-8, below), and CI uses its pinned
+  copy; the entry still runs to 2027-02-28 (a bare `cargo test` there without `NEAR_SANDBOX_BIN_PATH` still
+  downloads), the rest to 2027-03-31. The serde_json plan above now renews the guestbook's and
+  the stamps' places to 2027-03-31. The audit then read 33 advisories, 33 triaged, 0 failing.
   **Still to do by a person**: turn on Dependabot alerts (off on 2026-11-09). Open decision: zod
   3 → 4 (D451).
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook

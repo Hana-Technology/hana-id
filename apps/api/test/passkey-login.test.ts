@@ -909,9 +909,10 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
       { reason: 'address_list_disagrees', arrange: () => { let n = 0; near.views.get_passkey_config = () => ({ origins: [[rp_id, origin]], pending_origins: n++ === 0 ? [] : [{ rp_id, origin: `${origin}:8443`, effective_at_ms: 1 }] }); } },
       // Both show the pair in force, but one answered from a block before the one the refusal ran in (a node
       // that is behind, or a read that raced the owner's removal): it may not show the removal yet. Still so on
-      // the one retry.
-      { reason: 'address_read_before_refusal', arrange: () => { near.blockTimes.set(refusedBlock, Date.now() + 5_000).set(older, Date.now() + 4_999); near.passkeyConfigBlockHashes.push(near.blockHash, older, near.blockHash, older); near.blockTimes.set(near.blockHash, Date.now() + 5_000); } },
-      { reason: 'address_read_before_refusal', arrange: () => { near.blockTimes.set(refusedBlock, Date.now() + 5_000).set(older, Date.now() + 4_999).set(near.blockHash, Date.now() + 6_000); near.passkeyConfigBlockHashes.push(older, near.blockHash, older, near.blockHash); } },
+      // the one retry. (One reading of the clock for all of a case's block times: it runs on between two readings,
+      // so `older` read a millisecond later would be the refusal's own time, not before it.)
+      { reason: 'address_read_before_refusal', arrange: () => { const t = Date.now(); near.blockTimes.set(refusedBlock, t + 5_000).set(older, t + 4_999).set(near.blockHash, t + 5_000); near.passkeyConfigBlockHashes.push(near.blockHash, older, near.blockHash, older); } },
+      { reason: 'address_read_before_refusal', arrange: () => { const t = Date.now(); near.blockTimes.set(refusedBlock, t + 5_000).set(older, t + 4_999).set(near.blockHash, t + 6_000); near.passkeyConfigBlockHashes.push(older, near.blockHash, older, near.blockHash); } },
       // The outcome does not say which block the refusal ran in.
       { reason: 'address_refusal_block_unknown', arrange: () => (near.receiptBlockHash = null) },
     ];
@@ -1007,7 +1008,10 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     const older = 'ho1derB1ock11111111111111111111111111111111';
     const arrange = (): void => {
       near.blockTimes.clear();
-      near.blockTimes.set(near.receiptBlockHash!, Date.now() + 5_000).set(older, Date.now() + 4_999).set(near.blockHash, Date.now() + 5_000);
+      // One reading of the clock (it runs on between readings): `older` exactly a millisecond before the refusal's
+      // block, and the latest block at it.
+      const t = Date.now();
+      near.blockTimes.set(near.receiptBlockHash!, t + 5_000).set(older, t + 4_999).set(near.blockHash, t + 5_000);
       near.passkeyConfigBlockHashes.length = 0;
       near.viewCalls.length = 0;
     };
@@ -1087,7 +1091,9 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     await startOfMinuteClock();
     const known = es256Passkey();
     const { app, near } = await setup([known]);
-    near.blockTimes.set(near.receiptBlockHash!, Date.now() + 5_000).set(near.blockHash, Date.now() + 5_000);
+    // One reading of the clock, so the two blocks' times are exactly equal (two readings could be a millisecond apart).
+    const t = Date.now();
+    near.blockTimes.set(near.receiptBlockHash!, t + 5_000).set(near.blockHash, t + 5_000);
     near.refuseWith = PASSKEY_STATE_REFUSALS[0]!;
     expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(422);
     expect(await reasons(app.id)).toEqual([undefined]);

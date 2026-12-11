@@ -610,6 +610,16 @@ describe('window messages', () => {
     }
   });
 
+  it('export-context takes an optional passkeySub of exactly 64 lowercase hex characters (a passkey’s wallet, D1041)', () => {
+    const base = VALID_WINDOW['hana:export-context'];
+    expect(parseWindowMessage({ ...base, passkeySub: 'a1'.repeat(32) }, ['hana:export-context'])).toEqual({ ...base, passkeySub: 'a1'.repeat(32) });
+    for (const bad of [null, '', 'a1'.repeat(31), 'a1'.repeat(33), 'A1'.repeat(32), `${'a1'.repeat(31)}zz`, 1, ['a1'.repeat(32)], { sub: 'a1'.repeat(32) }]) {
+      expect(parseWindowMessage({ ...base, passkeySub: bad }, ['hana:export-context']), String(bad)).toBeNull();
+    }
+    // No other word for it is taken.
+    for (const key of ['passkey', 'method', 'sub', 'cred']) expect(parseWindowMessage({ ...base, [key]: 'a1'.repeat(32) }, ['hana:export-context']), key).toBeNull();
+  });
+
   it('approve-request and consent-request take an optional testApp flag that is only ever true (D39)', () => {
     for (const [t, base] of [['hana:approve-request', APPROVE_REQUEST], ['hana:consent-request', VALID_WINDOW['hana:consent-request']]] as const) {
       const ok = (testApp: unknown) => parseWindowMessage({ ...base, testApp }, [t]);

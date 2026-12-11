@@ -200,6 +200,12 @@ test (which checks the token's `retire-root` nonce): every screen, another accou
 show, and a removal already waiting or in force. `HANA_HOME_REMOVE_SHOTS_DIR` (Chromium) saves each screen at 1280 and
 390.
 
+The same for an email backup (D1046), two tests: Home signed in by email through the stack's real issuer, the views
+rewritten as above. The stack's chain has no such wallet and the issuer reads the chain itself, so the test answers
+the issuer's removal code (`home/start` with `kind: 'retire'`, and that challenge's `verify`) and checks exactly what
+the page sent; `apps/email-issuer/test/home-retire.test.ts` covers the issuer's side. The screens are saved as
+`home-remove-email-…`.
+
 Passport Home's "Ways to sign in" (D874): `tests/home-sign-ins.spec.ts` checks Home reads nothing until "Show ways to
 sign in" and then exactly `get_identity` and `get_account`; an email-only wallet's one line (the address, signed in now,
 can't be removed, no other button); a waiting email linked to a Google wallet (case B) listed as waiting by kind only,

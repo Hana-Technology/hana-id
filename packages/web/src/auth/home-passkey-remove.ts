@@ -28,10 +28,18 @@
 // waiting on chain, "Removal not started" (G) with the reason (H, I, M, N in Home's existing forms); anything the page
 // can't be sure of, "We couldn't check the removal" (O) with "Show again".
 //
-// SECURITY: the Google token is held only until the request is sent, then dropped; the relay keys and the salt are
-// zeroed. Nothing here is written to storage, a URL, a log or a message other than the child's parameters (public
-// values and the relay key). Every text is a text node. The page builds a `retire-root` nonce only here, only for a
-// Google sign-in's own identity key, and only after the confirmation.
+// AN EMAIL BACKUP (D1046) asks the same way, with a code in place of Google's window: Home signed in by email, in a
+// wallet whose scope lists its own email client. The confirmation says a code will be sent (D881's line); "Start
+// removal" makes the same fresh read and the route's check on NEAR, then asks the issuer's Home route for a removal
+// code (`POST /v1/email/home/start`, `kind: 'retire'`: the root, the epoch and the salt; the issuer fixes the action
+// and computes the actor from the address, and mails only an active backup of that wallet), shows the code's own
+// screens (home-email.ts), checks the token is this request's (its nonce, the scope's email client, the env's issuer,
+// unexpired, Home's own `sub`), and sends the one request. No child window opens. Every outcome is the same.
+//
+// SECURITY: the token (Google's or the issuer's) is held only until the request is sent, then dropped; the relay keys
+// and the salt are zeroed. Nothing here is written to storage, a URL, a log or a message other than the child's
+// parameters (public values and the relay key). Every text is a text node. The page builds a `retire-root` nonce only
+// here, only for this sign-in's own identity key, and only after the confirmation.
 import {
   ApiError,
   EXPORT_MAX_AUTH_AGE_MS,
@@ -56,6 +64,7 @@ import type { AuthApi } from './api.ts';
 import type { ServerClock } from './clock.ts';
 import { type Child, type Dom, supportCode } from './dom.ts';
 import type { HomeApi, HomeConfig, HomeIdentity, HomeScope } from './home-api.ts';
+import { type HomeEmailApi, type HomeEmailStep, emailTokenClaims, homeEmailStep } from './home-email.ts';
 import { CANCEL_TEXT, HOME_CANCEL_LOGIN_LIMIT_MS, HOME_GATE_401_CODES, cancelOutcome } from './home-link-cancel.ts';
 import { plainProblem } from './home-problems.ts';
 import type { NearReader } from './near-rpc.ts';
@@ -85,6 +94,8 @@ export const HOME_REMOVE_TEXT = Object.freeze({
   money: 'Removing this passkey won’t make this wallet safe. If someone else may have it, move your money to a new wallet.',
   /** D881: the confirmation's muted line for a Google check. */
   checkGoogle: 'Google will ask you to sign in again to check it’s you.',
+  /** D881: the confirmation's muted line for a code check (the sign-in window's own, email-page.ts `CHANGE_TEXT.checkEmail`). */
+  checkEmail: 'We’ll send one more code to your email address to check it’s you.',
   /** A: the button that confirms a request. */
   start: 'Start removal',
   /** B: while the request is sent. */
@@ -195,11 +206,14 @@ export function removeChecked(a: RemoveAnswer, read: RemoveRead): RemoveOutcome 
   }
 }
 
-/** The reason lines of "Removal not started", by group (Home's existing forms of H, I, M and N). */
-export function removeReason(group: RemoveGroup, code: string): string[] {
+/**
+ * The reason lines of "Removal not started", by group (Home's existing forms of H, I, M and N). `google`: the check
+ * was Google's (the second line of `you` is about picking a Google account; a code check has no such line).
+ */
+export function removeReason(group: RemoveGroup, code: string, google = true): string[] {
   switch (group) {
     case 'you':
-      return [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle];
+      return google ? [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle] : [CANCEL_TEXT.notYou];
     case 'changed':
       return [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext];
     case 'check':
@@ -224,8 +238,15 @@ export interface HomePasskeyRemoveDeps {
   clock: ServerClock;
   sleep: (ms: number) => Promise<void>;
   isGesture: GestureCheck;
-  /** Home's live Google sign-in, or null: its identity signs the request, its `sub` must be the proof's. */
-  session: () => { identity: HomeIdentity; sub: string } | null;
+  /**
+   * Home's live Google or email sign-in, or null: its identity signs the request, its `sub` must be the proof's.
+   * `email`: the address Home is signed in as (memory only), only for an email sign-in: the removal code goes to it.
+   */
+  session: () => { identity: HomeIdentity; sub: string; email?: string } | null;
+  /** The issuer's Home route (D1046), or null/absent in an env without one: then an email sign-in is offered nothing. */
+  email?: Pick<HomeEmailApi, 'startRetire' | 'resend' | 'verify'> | null;
+  /** The env's email issuer (`iss`): a removal code's token must be its own. */
+  emailIss?: string | undefined;
   config: () => HomeConfig | null;
   /** Whether Home's own sign-in child is open: one child at a time, and that one comes first. */
   signingIn: () => boolean;
@@ -242,7 +263,8 @@ export interface HomePasskeyRemoveDeps {
   track: (p: Promise<unknown>) => void;
 }
 
-export type HomePasskeyRemoveStage = 'confirm' | 'signing_in' | 'working' | 'result';
+/** `checking` and `code` are an email backup's: the fresh read before a code is asked for, then the code's screens. */
+export type HomePasskeyRemoveStage = 'confirm' | 'signing_in' | 'checking' | 'code' | 'working' | 'result';
 
 export interface HomePasskeyRemove {
   readonly stage: HomePasskeyRemoveStage | null;
@@ -251,6 +273,8 @@ export interface HomePasskeyRemove {
   readonly childName: string | null;
   /** The shared Google client this wallet's request would use, or null when Home can't ask here. */
   clientFor(scope: HomeScope): string | null;
+  /** Whether an email sign-in can ask here (D1046): the env has the issuer's Home route and the scope an email client. */
+  emailFor(scope: HomeScope): boolean;
   /** "Remove this passkey" on the passkey's row (`i`: its place in the list): the confirmation. `retireDelayMs`: the contract's wait. */
   ask(scope: HomeScope, retireDelayMs: number, i: number): void;
   /** The row's own part: the button, or the flow's step or result on it. */
@@ -268,6 +292,8 @@ interface Pending {
   clientId: string;
   sub: string;
   identity: HomeIdentity;
+  /** An email backup's request: the address the code goes to (Home's own sign-in's). Null: a Google request. */
+  address: string | null;
   /** Set once the fresh read and the route check passed. */
   call: { epoch: number; salt: Uint8Array; nonce: string } | null;
   relay: { id: string; key: Uint8Array; readKey: Uint8Array; params: WindowMessage<'hana:home-retire-params'>; helloAccepted: boolean } | null;
@@ -285,6 +311,11 @@ export function startHomePasskeyRemove(deps: HomePasskeyRemoveDeps): HomePasskey
   let pending: Pending | null = null;
   let child: Window | null = null;
   let childName: string | null = null;
+  /** An email backup's code screens while they are up (D1046), and the element they draw in. */
+  let emailStep: HomeEmailStep | null = null;
+  let emailBox: HTMLElement | null = null;
+  /** Whether the request under way (or just ended) was checked by Google: picks the reason lines. */
+  let byGoogle = true;
   /** Raised whenever what is in progress is dropped: an answer from before it is thrown away. */
   let run = 0;
 
@@ -328,10 +359,16 @@ export function startHomePasskeyRemove(deps: HomePasskeyRemoveDeps): HomePasskey
     }
     child = null;
   }
+  function endCode(): void {
+    emailStep?.end();
+    emailStep = null;
+    emailBox = null;
+  }
   function end(): void {
     run += 1;
     wipe();
     closeChild();
+    endCode();
     stage = null;
     scope = null;
     outcome = null;
@@ -341,6 +378,7 @@ export function startHomePasskeyRemove(deps: HomePasskeyRemoveDeps): HomePasskey
     run += 1;
     wipe();
     closeChild();
+    endCode();
     stage = 'result';
     outcome = o;
     show();
@@ -350,6 +388,22 @@ export function startHomePasskeyRemove(deps: HomePasskeyRemoveDeps): HomePasskey
   function clientFor(s: HomeScope): string | null {
     if (s.coverage !== 'shared') return null;
     return s.googleClientId ?? deps.config()?.sharedGoogleClientId ?? null;
+  }
+
+  function emailFor(s: HomeScope): boolean {
+    return !!deps.email && s.coverage === 'email';
+  }
+
+  /** Whether the scope still lists its own email client, read from NEAR by this page itself (the API only said so). */
+  async function checkEmailRoute(scopeId: string): Promise<'ok' | 'not_covered' | 'near_unreadable'> {
+    try {
+      const onChain = await deps.near.view(deps.signer, 'get_scope', { scope_id: scopeId });
+      if (onChain === null) return 'not_covered';
+      if (!isObj(onChain) || !Array.isArray(onChain.clients)) return 'near_unreadable';
+      return onChain.clients.some((c) => Array.isArray(c) && c.length === 2 && c[0] === 'email' && c[1] === `email:${scopeId}`) ? 'ok' : 'not_covered';
+    } catch {
+      return 'near_unreadable';
+    }
   }
 
   /** Whether the shared client still opens this wallet, read from NEAR by this page itself (the API only named it). */
@@ -371,6 +425,18 @@ export function startHomePasskeyRemove(deps: HomePasskeyRemoveDeps): HomePasskey
     if (deps.signingIn()) return notStarted('now', 'home_signing_in');
     const live = deps.session();
     if (!live || !live.identity.usable) return notStarted('signed_out', 'home_signed_out');
+    byGoogle = live.email === undefined;
+    if (live.email !== undefined) {
+      // An email backup (D1046): no window opens; the fresh read and the route first, then the code.
+      if (!emailFor(scope)) return notStarted('now', 'not_covered');
+      run += 1;
+      stage = 'checking';
+      const p: Pending = { scope, clientId: '', sub: live.sub, identity: live.identity, address: live.email, call: null, relay: null };
+      pending = p;
+      show();
+      deps.track(prepareEmail(run, p));
+      return;
+    }
     const clientId = clientFor(scope);
     if (!clientId) return notStarted('now', 'not_covered');
     run += 1;
@@ -379,7 +445,7 @@ export function startHomePasskeyRemove(deps: HomePasskeyRemoveDeps): HomePasskey
     child = win.open(`${deps.authOrigin}${LOGIN_CHILD}`, childName, 'popup,width=480,height=640');
     if (!child) return notStarted('check', 'popup_blocked');
     stage = 'signing_in';
-    const p: Pending = { scope, clientId, sub: live.sub, identity: live.identity, call: null, relay: null };
+    const p: Pending = { scope, clientId, sub: live.sub, identity: live.identity, address: null, call: null, relay: null };
     pending = p;
     show();
     const opened = child;
@@ -435,6 +501,80 @@ export function startHomePasskeyRemove(deps: HomePasskeyRemoveDeps): HomePasskey
     };
     p.call = { epoch: fresh.epoch, salt, nonce };
     p.relay = { id: relayId, key: relayKey, readKey, params, helloAccepted: false };
+  }
+
+  /**
+   * An email backup's request (D1046): the same fresh read and the same checks as `prepare`, the route being the
+   * scope's own email client, then the code's screens. Nothing is asked of the issuer unless every check passed.
+   */
+  async function prepareEmail(mine: number, p: Pending): Promise<void> {
+    const api = deps.email;
+    const [route, fresh] = await Promise.all([checkEmailRoute(p.scope.scopeId), deps.read(p.scope.scopeId).catch((): RemoveRead => ({ ok: false, code: 'sign_ins_unreadable' }))]);
+    if (run !== mine || pending !== p) return;
+    if (!api || p.address === null) return notStarted('now', 'not_covered');
+    if (route !== 'ok') return notStarted('now', route);
+    if (!fresh.ok) return notStarted('now', fresh.code);
+    if (!fresh.viewerActive || !fresh.rootPasskey || fresh.rootKey === fresh.viewerKey) return notStarted('changed', 'sign_ins_changed');
+    if (fresh.removal) return finish(fresh.removal.inForce ? { kind: 'too_late', atMs: fresh.removal.atMs, waitMs: fresh.removal.waitMs } : { kind: 'waiting', byViewer: fresh.removal.byViewer, atMs: fresh.removal.atMs, waitMs: fresh.removal.waitMs });
+    const live = deps.session();
+    if (!live || live.identity !== p.identity || !live.identity.usable || live.sub !== p.sub || live.email !== p.address) return notStarted('signed_out', 'home_signed_out');
+    const salt = randomBytes(SALT_BYTES);
+    // The nonce the issuer's token must carry: the root is the passkey, the actor this sign-in's own identity key
+    // (the issuer computes the same from the address; a token with any other nonce is never sent).
+    const nonce = linkChangeNonce(deps.signer, p.scope.scopeId, RETIRE_ROOT_ACTION, fromHex(fresh.rootKey), fromHex(fresh.viewerKey), fresh.epoch, salt);
+    const call = { epoch: fresh.epoch, salt, nonce };
+    p.call = call;
+    const rootIk = fresh.rootKey;
+    const address = p.address;
+    const box = d.h('div', { class: 'home-email-step', attrs: { id: 'home-passkey-remove-email' } });
+    emailBox = box;
+    stage = 'code';
+    emailStep = homeEmailStep({
+      d,
+      root: box,
+      isGesture,
+      now: () => clock.now(),
+      title: HOME_REMOVE_TEXT.confirmTitle,
+      intro: HOME_REMOVE_TEXT.checkEmail,
+      address,
+      // "Start removal" was the press: its confirmation said a code would be sent.
+      sendAtOnce: true,
+      // The issuer mails this code only to the address Home is signed in as, shown by the sign-in's own token.
+      start: (to) => api.startRetire(to, { scopeId: p.scope.scopeId, rootIk, epoch: call.epoch, salt: call.salt }, p.identity.token ?? ''),
+      api,
+      ids: 'home-passkey-remove-email',
+      onToken: (token) => {
+        if (run !== mine || pending !== p) return;
+        emailStep = null;
+        emailBox = null;
+        const c = emailTokenClaims(token);
+        // This request's own token: its nonce, the scope's own email client (never Home's audience), the env's issuer,
+        // unexpired, and the same identity as Home's sign-in (the API checks each again, and the mark of this route).
+        if (!c || c.nonce !== call.nonce || c.aud !== `email:${p.scope.scopeId}` || (deps.emailIss !== undefined && c.iss !== deps.emailIss) || c.exp * 1000 <= clock.now()) return notStarted('you', 'email_token_invalid');
+        if (c.sub !== p.sub) return notStarted('you', 'home_account_mismatch');
+        stage = 'working';
+        show();
+        deps.track(send(p, mine, token));
+      },
+      onStop: ({ code }) => {
+        if (run !== mine || pending !== p) return;
+        // The issuer no longer takes Home's sign-in (its token's 10 minutes are over): the sign-in has ended.
+        if (code === 'home_identity_invalid') {
+          deps.onSignedOut();
+          return notStarted('signed_out', 'home_signed_out');
+        }
+        // The wallet no longer stands as this page read it (the issuer's one refusal): the ways to sign in changed.
+        if (code === 'retire_refused') return notStarted('changed', code);
+        notStarted('now', /^[a-z][a-z0-9_]{0,63}$/u.test(code) ? code : 'error');
+      },
+      onCancel: () => {
+        if (run !== mine || pending !== p) return;
+        // Nothing was sent to the API: the row is as it was (a code already mailed is simply never used).
+        end();
+        deps.changed();
+      },
+    });
+    show();
   }
 
   /** Whether `w` is on this origin at the sign-in child's address. A window whose address can't be read isn't. */
@@ -544,8 +684,10 @@ export function startHomePasskeyRemove(deps: HomePasskeyRemoveDeps): HomePasskey
 
   function panel(s: HomeScope, retireDelayMs: number, i: number, disabled: boolean): HTMLElement {
     const title = (text: string): HTMLElement => d.h('h3', { class: 'home-sign-in-cancel-title', attrs: { id: 'home-passkey-remove-title', tabindex: '-1' } }, text);
+    // The code's screens carry their own title (home-email.ts): the group is named by it while they are up.
+    const labelId = stage === 'code' ? 'home-passkey-remove-email-title' : 'home-passkey-remove-title';
     const box = (tone: 'info' | 'success' | 'warning', ...children: Child[]): HTMLElement =>
-      alert(d, tone, { tag: 'div', class: 'home-sign-in-cancel', attrs: { id: 'home-passkey-remove', role: 'group', 'aria-labelledby': 'home-passkey-remove-title', 'data-stage': stage ?? 'none', ...(outcome ? { 'data-outcome': outcome.kind } : {}) } }, ...children);
+      alert(d, tone, { tag: 'div', class: 'home-sign-in-cancel', attrs: { id: 'home-passkey-remove', role: 'group', 'aria-labelledby': labelId, 'data-stage': stage ?? 'none', ...(outcome ? { 'data-outcome': outcome.kind } : {}) } }, ...children);
     const code = (c: string): HTMLElement => d.h('p', { class: 'code muted' }, supportCode(c));
     const back = (): HTMLButtonElement =>
       button(CANCEL_TEXT.back, 'home-passkey-remove-back', () => {
@@ -575,11 +717,15 @@ export function startHomePasskeyRemove(deps: HomePasskeyRemoveDeps): HomePasskey
           title(HOME_REMOVE_TEXT.confirmTitle),
           d.h('p', { attrs: { id: 'home-passkey-remove-takes' } }, removeTakesText(waitMs)),
           d.h('p', { attrs: { id: 'home-passkey-remove-money' } }, HOME_REMOVE_TEXT.money),
-          d.h('p', { class: 'muted' }, HOME_REMOVE_TEXT.checkGoogle),
+          d.h('p', { class: 'muted', attrs: { id: 'home-passkey-remove-check' } }, deps.session()?.email !== undefined ? HOME_REMOVE_TEXT.checkEmail : HOME_REMOVE_TEXT.checkGoogle),
           d.h('div', { class: 'actions start' }, button(HOME_REMOVE_TEXT.start, 'home-passkey-remove-go', go, { kind: 'danger' }), back()),
         );
       case 'signing_in':
         return box('warning', title(CANCEL_TEXT.signInTitle), d.h('p', {}, CANCEL_TEXT.signInHint), d.h('div', { class: 'actions start' }, back()));
+      case 'code':
+        // The code's own screens (its title, the field, Resend, Cancel), in the row's box.
+        return box('warning', emailBox);
+      case 'checking':
       case 'working':
         return box('info', title(HOME_REMOVE_TEXT.starting), d.h('p', { class: 'muted', attrs: { role: 'status' } }, CANCEL_TEXT.working));
       case 'result': {
@@ -598,7 +744,7 @@ export function startHomePasskeyRemove(deps: HomePasskeyRemoveDeps): HomePasskey
           case 'too_late':
             return box('warning', title(`${HOME_REMOVE_TEXT.tooLateStart}${deps.date(o.atMs, o.waitMs)}`), d.h('div', { class: 'actions start' }, close()));
           case 'not_started':
-            return box('warning', title(HOME_REMOVE_TEXT.notStartedTitle), ...removeReason(o.group, o.code).map((t) => d.h('p', {}, t)), code(o.code), d.h('div', { class: 'actions start' }, close()));
+            return box('warning', title(HOME_REMOVE_TEXT.notStartedTitle), ...removeReason(o.group, o.code, byGoogle).map((t) => d.h('p', {}, t)), code(o.code), d.h('div', { class: 'actions start' }, close()));
           case 'unknown':
             return box(
               'warning',
@@ -622,7 +768,7 @@ export function startHomePasskeyRemove(deps: HomePasskeyRemoveDeps): HomePasskey
 
   function ask(s: HomeScope, retireDelayMs: number, i: number): void {
     // One at a time: nothing starts while a sign-in or a request of this flow is under way.
-    if (stage === 'signing_in' || stage === 'working') return;
+    if (stage === 'signing_in' || stage === 'checking' || stage === 'code' || stage === 'working') return;
     end();
     scope = s;
     waitMs = retireDelayMs;
@@ -645,6 +791,7 @@ export function startHomePasskeyRemove(deps: HomePasskeyRemoveDeps): HomePasskey
       return childName;
     },
     clientFor,
+    emailFor,
     ask,
     panel,
     onMessage,

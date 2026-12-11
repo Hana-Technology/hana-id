@@ -1187,3 +1187,230 @@ test('D1042: another Google account at the check is never sent (“Removal not s
   await stub.done();
   expect(problems()).toEqual([]);
 });
+
+// ---- Passport Home's "Remove this passkey" for an email backup (D1046) ----
+//
+// Home signed in by email (the stack's real issuer: Home's own sign-in code), in a wallet whose scope lists its email
+// client. The two NEAR views are rewritten for the page as above (the wallet made with a passkey, this email one of its
+// backups, the contract with removals). The stack's chain has no such wallet, and the issuer reads the chain itself,
+// so the test answers the issuer's removal code (`POST /v1/email/home/start` with `kind: 'retire'`, and that
+// challenge's `verify`) as the issuer would for it, checking exactly what the page sent; apps/email-issuer's own tests
+// cover the issuer's side. `POST /v1/home/link/retire` is answered by the test as above.
+// HANA_HOME_REMOVE_SHOTS_DIR (Chromium only): every screen at the desktop and the narrow size, light (`home-remove-email-…`).
+const ISSUER_CORS = { 'access-control-allow-origin': AUTH_ORIGIN, 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-expose-headers': 'retry-after', vary: 'Origin' };
+const RETIRE_CHALLENGE = 'R'.repeat(43);
+type RetireStart = { email: string; kind: string; commitment: { scopeId: string; rootIk: string; epoch: number; salt: number[] }; identity: string };
+const jwsClaims = (token: string): Record<string, unknown> => JSON.parse(Buffer.from((JSON.parse(token) as { payload: string }).payload, 'base64url').toString()) as Record<string, unknown>;
+
+/**
+ * Answers the issuer's removal code for `home`: `start` with `refuse` (a status and a code) or a challenge, and that
+ * challenge's `verify` with a token built from what `start` was sent (`claims` changes it). Every other issuer request
+ * (Home's own sign-in) goes to the stack's issuer.
+ */
+async function playRetireCode(home: Page, sub: () => string, o: { refuse?: { status: number; code: string }; claims?: Record<string, unknown> } = {}): Promise<{ starts: RetireStart[]; codes: string[]; tokens: string[] }> {
+  const seen = { starts: [] as RetireStart[], codes: [] as string[], tokens: [] as string[] };
+  const json = (status: number, body: unknown) => ({ status, headers: { ...ISSUER_CORS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }, body: JSON.stringify(body) });
+  await home.route(`${ISSUER_URL}/v1/email/home/start`, async (route) => {
+    const r = route.request();
+    const body = r.method() === 'POST' ? (JSON.parse(r.postData() ?? '{}') as RetireStart) : null;
+    if (!body || body.kind !== 'retire') return route.continue();
+    seen.starts.push(body);
+    if (o.refuse) return route.fulfill(json(o.refuse.status, { error: 'refused', code: o.refuse.code }));
+    return route.fulfill(json(202, { challengeId: RETIRE_CHALLENGE, expiresAtMs: Date.now() + 600_000, resendAfterMs: Date.now() + 30_000 }));
+  });
+  await home.route(`${ISSUER_URL}/v1/email/verify`, async (route) => {
+    const r = route.request();
+    const body = r.method() === 'POST' ? (JSON.parse(r.postData() ?? '{}') as { challengeId: string; code: string }) : null;
+    if (!body || body.challengeId !== RETIRE_CHALLENGE) return route.continue();
+    seen.codes.push(body.code);
+    const c = seen.starts.at(-1)!.commitment;
+    const actor = fromHex(identityKeyHex(c.scopeId, 'email', sub()));
+    const nonce = linkChangeNonce(E2E_ENV.signer, c.scopeId, 'retire-root', fromHex(c.rootIk), actor, c.epoch, Uint8Array.from(c.salt));
+    const now = Math.floor(Date.now() / 1000);
+    const claims = { iss: E2E_ENV.emailIss, aud: `email:${c.scopeId}`, sub: sub(), iat: now, exp: now + 600, nonce, jti: `home-retire.${'A'.repeat(22)}`, ...(o.claims ?? {}) };
+    const token = JSON.stringify({ payload: Buffer.from(JSON.stringify(claims)).toString('base64url'), signatures: [{ protected: 'e30', signature: 'c2ln' }] });
+    seen.tokens.push(token);
+    return route.fulfill(json(200, { idToken: token }));
+  });
+  return seen;
+}
+
+/** An email wallet of the stack, Home signed in with that address, the wallet's page open; the views not yet rewritten. */
+async function emailHome(page: Page, context: BrowserContext, info: TestInfo, browserName: string, tag: string) {
+  const scopeId = newScope(browserName);
+  const name = 'Passkey remove';
+  const app = await newApp({ name, scopeId, loginMethods: 'google,email' });
+  await openPartner(page, app);
+  const to = outside(info, tag);
+  const wallet = await emailLogin(page, to, 'login');
+  await expect.poll(async () => (await walletDirectory(wallet.stellar)).length, { timeout: 15_000 }).toBe(1);
+  const home = await context.newPage();
+  const stub = await passkeyWalletViews(home);
+  // Home's own sign-in token (the issuer's JWS JSON): its `sub` is this address's, which the removal's token must carry.
+  let sub = '';
+  home.on('response', (res) => {
+    if (res.url() !== `${ISSUER_URL}/v1/email/verify` || res.status() !== 200) return;
+    void res
+      .json()
+      .then((b: { idToken?: string }) => {
+        if (b.idToken && sub === '') sub = String(jwsClaims(b.idToken).sub);
+      })
+      .catch(() => undefined);
+  });
+  await home.goto(`${AUTH_ORIGIN}/home`);
+  await homeEmailSignIn(home, to);
+  await expect.poll(() => sub).toMatch(/^e1\./u);
+  await openApp(home, scopeId, name);
+  return { home, stub, scopeId, to, sub: () => sub };
+}
+
+const emailRemoveShot = (home: Page, name: string, browserName: string): Promise<void> => homeRemoveShot(home, `email-${name}`, browserName);
+
+test('D1046: Remove this passkey in Home for an email sign-in: asks first, a code to the address Home is signed in as, one request over the retire-root nonce with the issuer’s token, and “Removal started” once NEAR shows it waiting', async ({ page, context, browserName }, info) => {
+  test.setTimeout(240_000);
+  const problems = await watchAuthPages(context);
+  const { home, stub, scopeId, to, sub } = await emailHome(page, context, info, browserName, 'pke');
+  const passkeyRow = home.locator('#home-sign-ins-list > li[data-kind="other"][data-role="first"]');
+  const panel = home.locator('#home-passkey-remove');
+  const title = home.locator('#home-passkey-remove-title');
+  const codeTitle = home.locator('#home-passkey-remove-email-title');
+
+  // A contract before layout v7 (no wait in its settings): nothing is offered.
+  stub.set({ other: 'active' });
+  await home.locator('#home-sign-ins-show').click();
+  await expect(signInRows(home)).toHaveCount(3);
+  expect(await sectionButtons(home)).toEqual(['Show again']);
+
+  // Layout v7: the passkey's row offers it, and only that row.
+  stub.set({ other: 'active', retireDelayMs: WEEK_MS });
+  await home.locator('#home-sign-ins-again').click();
+  const offer = passkeyRow.getByRole('button', { name: 'Remove this passkey', exact: true });
+  await expect(offer).toBeVisible();
+  expect(await sectionButtons(home)).toEqual(['Remove this passkey', 'Show again']);
+  await emailRemoveShot(home, '01-offer', browserName);
+
+  // 1. It asks first: the title, the contract's wait, the "move your money" line, the code check.
+  const seen = await playRetireCode(home, sub);
+  const mailsBefore = await codeCount(to);
+  await offer.click();
+  await expect(panel).toHaveAttribute('data-stage', 'confirm');
+  await expect(title).toHaveText('Remove this passkey');
+  await expect(panel.locator('p')).toHaveText(['Takes 7 days. You can stop it until then.', REMOVE_MONEY, 'We’ll send one more code to your email address to check it’s you.']);
+  await expect(panel.locator('button')).toHaveText(['Start removal', 'Go back']);
+  await emailRemoveShot(home, '02-confirm', browserName);
+  // Go back changes nothing and asks nothing of the issuer.
+  await home.locator('#home-passkey-remove-back').click();
+  await expect(panel).toHaveCount(0);
+  expect(seen.starts).toEqual([]);
+  await offer.click();
+
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((r) => {
+    release = r;
+  });
+  const { posts } = await playHomeRetire(
+    home,
+    () => {
+      stub.set({ other: 'active', retireDelayMs: WEEK_MS, removal: 'waiting', removalByViewer: true });
+      return { status: 200, body: { result: { effectiveAtMs: DEC17 }, nearTx: 'tx_e2e', sharesRevoked: true, requestId: 'req_e2e' } };
+    },
+    held,
+  );
+
+  // 2. Start removal: no window opens; the code's screen, for the address Home is signed in as.
+  await home.locator('#home-passkey-remove-go').click();
+  await expect(codeTitle).toHaveText('Check your email');
+  await expect(panel).toHaveAttribute('data-stage', 'code');
+  await expect(home.locator('#home-passkey-remove-email-to')).toHaveText(to);
+  expect(context.pages().filter((p) => p.url().includes('/login'))).toEqual([]);
+  await emailRemoveShot(home, '03-code', browserName);
+  // What the issuer was asked: the address, the kind, the root, the epoch and a salt, and Home's own sign-in. No
+  // action, no actor and no nonce (the issuer decides those).
+  expect(seen.starts).toHaveLength(1);
+  const asked = seen.starts[0]!;
+  expect(Object.keys(asked).sort()).toEqual(['commitment', 'email', 'identity', 'kind']);
+  expect([asked.email, asked.kind]).toEqual([to, 'retire']);
+  expect(Object.keys(asked.commitment).sort()).toEqual(['epoch', 'rootIk', 'salt', 'scopeId']);
+  expect([asked.commitment.scopeId, asked.commitment.rootIk, asked.commitment.epoch, asked.commitment.salt.length]).toEqual([scopeId, identityKeyHex(scopeId, 'passkey', 'cd'.repeat(32)), 4, 32]);
+  expect(jwsClaims(asked.identity).aud).toBe('hana-home');
+  expect(jwsClaims(asked.identity).sub).toBe(sub());
+  // The stack's issuer mailed nothing for it (the test answered): the page asked once, and only through that route.
+  expect(await codeCount(to)).toBe(mailsBefore);
+
+  await home.fill('#home-passkey-remove-email-code', '246810');
+  await home.locator('#home-passkey-remove-email-verify').click();
+  await expect(title).toHaveText('Starting the removal');
+  await expect(panel).toContainText('This takes a few seconds…');
+  await emailRemoveShot(home, '04-starting', browserName);
+  release();
+
+  // 3. Removal started, with the date NEAR gives.
+  await expect(title).toHaveText('Removal started', { timeout: 30_000 });
+  await expect(panel.locator('p')).toHaveText(['This passkey stops working on 17 December.', 'Devices signed in to this wallet will be asked to sign in again.']);
+  await emailRemoveShot(home, '05-started', browserName);
+  expect(seen.codes).toEqual(['246810']);
+  // What was sent: exactly four fields; the token is the issuer's own, as it came.
+  expect(posts).toHaveLength(1);
+  const sent = posts[0]!;
+  expect(Object.keys(sent).sort()).toEqual(['epoch', 'jwt', 'salt', 'scopeId']);
+  expect(sent.jwt).toBe(seen.tokens[0]);
+  expect([sent.epoch, sent.scopeId, sent.salt]).toEqual([4, scopeId, asked.commitment.salt]);
+  await home.locator('#home-passkey-remove-close').click();
+  await expect(panel).toHaveCount(0);
+  await expect(passkeyRow.locator('.home-sign-in-fact')).toHaveText(['This wallet was made with this passkey.', 'This passkey stops working on 17 December.']);
+  expect(await sectionButtons(home)).toEqual(['Show again']);
+  await emailRemoveShot(home, '06-after-close', browserName);
+  expect(posts).toHaveLength(1);
+  expect(await home.evaluate(() => location.href)).toBe(`${AUTH_ORIGIN}/home`);
+  await stub.done();
+  expect(problems()).toEqual([]);
+});
+
+test('D1046: the issuer refuses the code (“Removal not started”, nothing sent); a token for another address is never sent; Cancel on the code’s screen puts the row back', async ({ page, context, browserName }, info) => {
+  test.setTimeout(240_000);
+  const problems = await watchAuthPages(context);
+  const { home, stub, sub } = await emailHome(page, context, info, browserName, 'pkf');
+  const passkeyRow = home.locator('#home-sign-ins-list > li[data-kind="other"][data-role="first"]');
+  const offer = passkeyRow.getByRole('button', { name: 'Remove this passkey', exact: true });
+  const panel = home.locator('#home-passkey-remove');
+  const title = home.locator('#home-passkey-remove-title');
+  const { posts } = await playHomeRetire(home, () => ({ status: 200, body: { result: { effectiveAtMs: DEC17 }, nearTx: 'tx_e2e', sharesRevoked: true, requestId: 'req_e2e' } }));
+  stub.set({ other: 'active', retireDelayMs: WEEK_MS });
+  await home.locator('#home-sign-ins-show').click();
+
+  // The issuer's one refusal (the wallet doesn't stand as the page read it): nothing reaches the API.
+  const refused = await playRetireCode(home, sub, { refuse: { status: 409, code: 'retire_refused' } });
+  await offer.click();
+  await home.locator('#home-passkey-remove-go').click();
+  await expect(title).toHaveText('Removal not started', { timeout: 30_000 });
+  await expect(panel.locator('p')).toHaveText(['The ways to sign in to this wallet may have changed since this page showed them.', 'Close this, then choose “Show again” to see them as they are now.', 'Error code (for support): retire_refused']);
+  await emailRemoveShot(home, '07-not-started', browserName);
+  expect(refused.starts).toHaveLength(1);
+  expect(posts).toHaveLength(0);
+  await home.locator('#home-passkey-remove-close').click();
+  await expect(offer).toBeVisible();
+  await home.unroute(`${ISSUER_URL}/v1/email/home/start`);
+  await home.unroute(`${ISSUER_URL}/v1/email/verify`);
+
+  // A token of another address (another `sub`): never sent.
+  const other = await playRetireCode(home, sub, { claims: { sub: `e1.${'B'.repeat(43)}` } });
+  await offer.click();
+  await home.locator('#home-passkey-remove-go').click();
+  await expect(home.locator('#home-passkey-remove-email-title')).toHaveText('Check your email');
+  // Cancel first: the row is as it was, nothing sent.
+  await home.locator('#home-passkey-remove-email-cancel').click();
+  await expect(panel).toHaveCount(0);
+  await expect(offer).toBeVisible();
+  await offer.click();
+  await home.locator('#home-passkey-remove-go').click();
+  await home.fill('#home-passkey-remove-email-code', '135790');
+  await home.locator('#home-passkey-remove-email-verify').click();
+  await expect(title).toHaveText('Removal not started', { timeout: 30_000 });
+  await expect(panel.locator('p')).toHaveText(['We couldn’t check it was you.', 'Error code (for support): home_account_mismatch']);
+  await emailRemoveShot(home, '08-not-you', browserName);
+  expect(other.starts).toHaveLength(2);
+  expect(posts).toHaveLength(0);
+  await stub.done();
+  // The browser's own line for the refusal the test answered with (the 409), and nothing else.
+  expect(problems().filter((p) => !p.endsWith('Failed to load resource: the server responded with a status of 409 (Conflict)'))).toEqual([]);
+});

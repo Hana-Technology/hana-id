@@ -176,6 +176,9 @@ function emailIssuer(sub = ESUB): EmailIssuer {
       issuer.starts.push({ email, kind, commitment, ...(identity !== undefined ? { identity } : {}) });
       return { challengeId: 'C'.repeat(43), expiresAtMs: now + 600_000, resendAfterMs: now + 30_000 };
     },
+    async startRetire() {
+      throw new Error('opening a wallet never asks for a removal code');
+    },
     async resend() {
       return { challengeId: 'C'.repeat(43), expiresAtMs: now + 600_000, resendAfterMs: now + 30_000 };
     },

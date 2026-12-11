@@ -12,8 +12,8 @@
 //
 // HOME'S REQUEST (the Tech Lead's decision of 2026-12-11, D1042, which supersedes D1005 question 6 and D1028 question
 // 9 (a): the app's route needs an app key, and Home must not borrow one, D902). A backup of the wallet, signed in to
-// Home with Google (an email Home sign-in is `403 google_only` until the email issuer has a Home route for the
-// code), asks to remove the wallet's passkey, one scope per request. What stands in for the app
+// Home with Google or email (an email proof only when the email issuer's own Home route minted it: `403
+// not_home_proof` otherwise, D1046), asks to remove the wallet's passkey, one scope per request. What stands in for the app
 // gate is the person, twice, as for Home's link cancel: the live Home sign-in, and a FRESH token of the same identity
 // (provider and `sub`) whose nonce is the `retire-root` nonce for that one wallet, epoch and salt. A Home sign-in with
 // a passkey can't ask here (`403 backup_only`), a passkey proof is not a body this route takes, a token of another
@@ -130,6 +130,10 @@ export const CANCELS_PER_REMOVAL = 5;
 export const CANCELS_PER_ROOT_HOUR_ALARM = 20;
 export const HOME_RETIRE_CANCEL_PER_IP_MINUTE = 10;
 export const HOME_RETIRE_CANCEL_PER_KEY_MINUTE = 5;
+/** Home's request with an email proof that isn't the issuer's Home route's own (D1046). */
+export const HOME_PROOF_ONLY = 'not_home_proof';
+/** The reverse: a token the issuer's Home route minted, sent to an app's removal route. */
+export const HOME_PROOF_ONLY_IN_HOME = 'home_proof_only_in_home';
 export const HOME_RETIRE_PER_IP_MINUTE = 10;
 export const HOME_RETIRE_PER_KEY_MINUTE = 5;
 const HOUR = 3_600_000;
@@ -367,9 +371,16 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
     if (!verified.ok) return loginTokenRefusal(ctx, r.home && verified.status === 401 ? { ...verified, status: 403 } : verified);
     if (verified.token.nonce === null) return reject(ctx, 400, 'nonce_mismatch', 'The ID token has no nonce');
     actor = verified.token;
+    // A token the issuer's Home route minted is Home's own (D1046): the app's route never takes it, whatever app
+    // gate it came through (review of PR 366). Home's page sends it to Home's route only.
+    if (!r.home && actor.homeRetire === true) return reject(ctx, 403, HOME_PROOF_ONLY_IN_HOME, 'A code Passport Home sent removes a passkey only in Passport Home');
     if (r.asker) {
       // The same identity as the Home sign-in (`sub` is global): one Home user can never ask with another's proof.
       if (actor.provider !== r.asker.provider || actor.sub !== r.asker.sub) return reject(ctx, 403, 'home_account_mismatch', 'Sign in as the same account you used in Home');
+      // An email proof: only one the issuer's Home route minted for this very purpose (its signed `jti` carries the
+      // mark, D1046). A `retire-root` token asked for through an app's key is that app's: taken here it would have
+      // skipped the app's gate (its key, its origin, its stop), so it is refused whatever its nonce says.
+      if (actor.provider === EMAIL_PROVIDER && actor.homeRetire !== true) return reject(ctx, 403, HOME_PROOF_ONLY, 'Passport Home asks to remove a passkey only with a code it sent itself');
       // A Google proof: a shared Google client in force, never a scope's own client and never the exit client (as
       // Home's link cancel, D902). An email proof's audience is the scope's own email client, checked just below.
       if (actor.provider === GOOGLE_PROVIDER) {
@@ -532,16 +543,16 @@ export async function handleHomeRetireCancel(request: Request, env: Env, request
 }
 
 /**
- * POST /v1/home/link/retire (D1042): a backup of a passkey's wallet, signed in to Passport Home with Google,
- * asks to remove that passkey, for one scope. Stricter than the contract and than the app's route, in this order (each
+ * POST /v1/home/link/retire (D1042, D1046): a backup of a passkey's wallet, signed in to Passport Home with Google
+ * or email, asks to remove that passkey, for one scope. Stricter than the contract and than the app's route, in this order (each
  * refusal relays nothing and costs no gas):
  *   1. the gate (homeGate): Origin, the per-address minute, the Home token, its key's signature over this exact body,
  *      the per-key minute, a counter used once;
- *   2. the Home sign-in is a Google one: a passkey is `403 backup_only` (it asks in its app's own window), an email
- *      `403 google_only` for now (Home's page can't get an email code for a removal yet);
+ *   2. the Home sign-in is a Google or an email one: a passkey is `403 backup_only` (it asks in its app's own window);
  *   3. the body's shape, exactly `{jwt, epoch, salt, scopeId}`, `jwt` a token (a passkey proof is not this route's);
  *   4. the proof: genuine and unexpired, with a nonce; refused with 403 and its code, never 401;
- *   5. the proof is the same identity as Home's sign-in (`403 home_account_mismatch`);
+ *   5. the proof is the same identity as Home's sign-in (`403 home_account_mismatch`); an email proof is one the
+ *      email issuer's Home route minted (`403 not_home_proof`: a token an app's code flow gave is that app's, D1046);
  *   6. a Google proof's audience is a shared Google client in force (`403 not_shared_client`); the audience is
  *      admitted for this scope; the contract is not paused and the token's key is active;
  *   7. the contract's rules from the chain now, in its order (`precheckRemoval`): the `retire-root` nonce for this
@@ -561,10 +572,6 @@ export async function handleHomeRetire(request: Request, env: Env, requestId: st
     lap(ctx, 'identity');
     const { provider, sub } = gate.identity;
     if (provider !== GOOGLE_PROVIDER && provider !== EMAIL_PROVIDER) return reject(ctx, 403, 'backup_only', 'Passport Home asks to remove a passkey only for a backup sign-in');
-    // Google only for now (security review of PR 363, as Home's link cancel): Passport Home's page can't get an email
-    // code for a removal (the email issuer has no Home route for one), so an email proof here could only come from an
-    // app's window, whose own route holds it to that app's gate. The issuer's Home route re-enables it.
-    if (provider !== GOOGLE_PROVIDER) return reject(ctx, 403, 'google_only', 'Passport Home asks to remove a passkey only for a Google sign-in');
     let parsed: unknown;
     try {
       parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(gate.body));

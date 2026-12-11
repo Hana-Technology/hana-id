@@ -893,7 +893,7 @@ read: `502 near_unavailable`.
 |---|---|---|---|---|
 | `POST /v1/link/retire` | Journear's vault and sign-in pages (`origins.ts`), with the app's key (`x-hana-key`), as `/v1/link/cancel`; never a partner page | `{jwt, epoch, salt}` | `retire_root(scope_id, jwt, epoch, salt)` | `{result: {effectiveAtMs}, nearTx}` |
 | `POST /v1/link/retire/cancel` | the same | `{jwt, epoch, salt}` | `cancel_retire_root(scope_id, jwt, epoch, salt)` | `{result: null, nearTx}` |
-| `POST /v1/home/link/retire` (D1042) | Passport Home's page (`Origin` = the auth origin) with a live Home sign-in that is **Google** (`x-hana-home`, its key's signature over this exact body, a counter used once); a passkey Home sign-in is `403 backup_only`, an email one `403 google_only` for now. No app key: Home borrows none (D902) | `{jwt, epoch, salt, scopeId}`, one wallet a request | `retire_root` | `{result: {effectiveAtMs}, nearTx, sharesRevoked}` |
+| `POST /v1/home/link/retire` (D1042) | Passport Home's page (`Origin` = the auth origin) with a live Home sign-in that is **Google or email** (`x-hana-home`, its key's signature over this exact body, a counter used once); a passkey Home sign-in is `403 backup_only`; an email proof must be one the issuer's Home route minted (`403 not_home_proof`, D1046). No app key: Home borrows none (D902) | `{jwt, epoch, salt, scopeId}`, one wallet a request | `retire_root` | `{result: {effectiveAtMs}, nearTx, sharesRevoked}` |
 | `POST /v1/home/link/retire/cancel` | Passport Home's page (`Origin` = the auth origin) with a live Home sign-in (`x-hana-home`, as every Home route: the Home token or, with `PASSKEYS` on, the passkey's `hana-home` proof (P5-c, D1032; a blocked address refused before it is read), its key's signature over this exact body, a counter used once) | `{jwt, epoch, salt, scopeId}` | `cancel_retire_root` | `{result: null, nearTx, sharesRevoked}` |
 
 `jwt` is the actor's proof, passed to the contract as it came: a backup's ID token (Google or email, whatever the
@@ -905,8 +905,11 @@ audience, `hana-home` included, is `403 scope_mismatch`.
 
 **Home's request (`POST /v1/home/link/retire`; the Tech Lead's decision of 2026-12-11, D1042, which supersedes "Home
 may cancel, not ask").** For a backup sign-in only, and stricter than the app's route before the same checks: Home's
-sign-in must be Google (a passkey is `403 backup_only`; an email is `403 google_only` until the email issuer has a
-Home route for the code, so no email proof made in an app's window passes here without that app's gate); `jwt` must
+sign-in must be Google or email (a passkey is `403 backup_only`); an email proof must be one the email issuer's own
+Home route minted (`POST /v1/email/home/start` with `kind: 'retire'`, D1046: its signed `jti` is `home-retire.` and 22
+base64url characters, which no other issuer route mints), else `403 not_home_proof`, so no email proof made in an
+app's window passes here without that app's gate (the app's route still takes its own, and refuses a Home-marked
+one: `403 home_proof_only_in_home` on `/v1/link/retire` and `/v1/link/retire/cancel`); `jwt` must
 be an ID token, never a passkey proof's text (`400
 bad_request`: a passkey never asks for its own removal here); the token's identity must be Home's own sign-in's,
 provider and `sub` (`403 home_account_mismatch`); a Google token must be for one of the contract's shared Google
@@ -4648,7 +4651,7 @@ Ignore this email."
 
 Hana Home's code, from `AUTH_ORIGIN` only: `{email, kind, commitment, identity?}` and no other field (no `pk`, no
 nonce) → `202 {challengeId, expiresAtMs, resendAfterMs}`, then the shared `resend` and `verify`. `identity` is required for
-`derive` and refused for `identity` (`400 bad_request`): the caller's Hana Home identity token, minted by this issuer for
+`derive` and `retire` and refused for `identity` (`400 bad_request`): the caller's Hana Home identity token, minted by this issuer for
 this address (signature, `iss`, audience `hana-home`, unexpired with 60 s of skew, issuance purpose `home`, `sub` the
 address's own), else `401 home_identity_invalid` and nothing mailed (D629).
 
@@ -4658,6 +4661,28 @@ address's own), else `401 home_identity_invalid` and nothing mailed (D629).
 - `kind: 'derive'`: opening one app's wallet. `commitment = {scopeId, sessionPublicKey: [32 bytes], expiresAtMs, keyIndex:
   0, maxUses: 1, salt: [16..64 bytes]}`, the end at most 20 minutes away (the API's Home session rule); the nonce is the
   session nonce of these.
+- `kind: 'retire'` (D1046; only on a contract with removals, layout v7: on an older one it is the unknown kind it
+  always was, `400 bad_request` in the same words): the code for Passport Home's "Remove this passkey", asked by an
+  email backup. `commitment = {scopeId, rootIk: 64 lowercase hex, epoch, salt: [32 bytes]}` and nothing else: no
+  action, no actor, no nonce. The nonce is the `retire-root` `link_change` nonce of the signer, the scope, that root,
+  **the address's own identity key as the actor** (computed here from the address's `sub`), the epoch and the salt.
+  Order: the requester's IP limits; the address (`400 invalid_email`) and the body's shape, with no chain read (a
+  malformed commitment or a missing `identity` is `400 bad_request` in the words of an unknown kind, on any
+  contract); the contract's settings (the kind exists or not); the identity check (`401 home_identity_invalid`). Then
+  the wallet is read from NEAR on both providers and must stand exactly so: Home's email sign-in is in force
+  (`("email", "hana-home")` on the exit list, so the emergency removal stops this code and its mail too), the scope
+  lists its email client `email:{scope}`, the address's
+  identity is in an account whose own sign-in is a passkey with that `rootIk` and that `epoch`, no removal waits or is
+  in force, and the address is an active backup of it. Every way it doesn't is one answer, `409 retire_refused`,
+  with one sentence and nothing mailed (it says nothing a signed-in person can't read on NEAR for their own address;
+  an address that isn't the caller's own never gets this far); a chain that can't be read is `502`. Then the
+  mailbox, domain and budget limits exactly as `derive`. The wallet is read again at `resend` and at `verify` before
+  the code is compared (`409 retire_refused` then, the code unspent, D668). The mail is the removal code mail in its
+  form without an app's name (subject "Your code to remove a sign-in method", D1022). `verify` answers `200
+  {idToken}` only: audience `email:{scope}` (what the contract's `retire_root` takes), purpose `link_change`, the
+  address's own `sub`, that nonce, and a `jti` of `home-retire.` and 22 base64url characters. Only this route mints
+  that `jti` form, and `POST /v1/home/link/retire` takes an email proof only with it. Minting it sends the removal
+  notices as for an app's `retire-root` code (D1021).
 
 The nonce is never taken from the request (H1's review condition): a `hana-home` token's nonce is always a Home or a
 session nonce, never a client proof's, so no owner can register `("email", "hana-home")` with one (the contract refuses

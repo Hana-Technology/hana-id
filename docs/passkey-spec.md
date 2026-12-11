@@ -3035,7 +3035,8 @@ differs from the text above, or settles what the text left open:*
   wallet, and a sign-up retried after its first try landed must open it.*
 - *The manifest now refuses the `passkey` block without `rpcFallback` (6.7 item 5: one provider refuses every passkey).*
 - *A passkey sign-in's timings have no stage of their own: the port record has no room (`TIMINGS_MAX_KEYS`), so the
-  hello → answer residual is `google` and the vault's check is in `verify`.*
+  hello → answer residual is `google` and the vault's check is in `verify`. For 6-2: give the passkey its own stage
+  label once the record has room (dropping or merging an unused key).*
 - *Until 6-2 the window drops `passkey` from `methods` and ignores a follow-up key sent only for a passkey; the vault
   drops that channel when a Google token arrives instead, so a Google sign-in is today's message for message.*
 - *A passkey wallet's saved session reopens only for an SDK of 0.8.0 or later in a build with the switch (an older

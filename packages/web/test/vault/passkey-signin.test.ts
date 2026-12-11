@@ -324,6 +324,9 @@ describe('RS256: the list under a credential id', () => {
     const r = await passkeyLogin(t, d!);
     expect(r.reply.error).toBeUndefined();
     expect(sessionPaths(b)).toEqual([pathOf(d!)]);
+    // One record at a time, each on both providers, stopping at the one that verifies: the entry after it is never read.
+    const read = viewCalls(b, 'get_passkey').map((c) => (JSON.parse(Buffer.from(String((c.params as { args_base64: string }).args_base64), 'base64').toString()) as { key_id: string }).key_id);
+    expect(read).toEqual([keyIdHex(before!), keyIdHex(before!), keyIdHex(d!), keyIdHex(d!)]);
   });
 
   it(`reads at most ${RSA_PASSKEYS_READ_MAX} entries: a key listed after them is “not ready”`, async () => {
@@ -479,6 +482,25 @@ describe('a removal, read before `leave`', () => {
     await reply(t, run, 2, { choice: 'keep' });
     expect((await pending).error).toBeUndefined();
     expect(sessionPaths(b)).toEqual([pathOf(d)]);
+  });
+
+  it('waiting, but it took force (or is within a minute of it) while the notice was read: `keep` sends nothing, the window is told it is removed', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const effectiveAtMs = b.timers.now + 5 * 60_000;
+    b.backend.retirements.set(identityKeyHex(SCOPE, 'passkey', subOf(d)), retirement(effectiveAtMs, false));
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run));
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removal_waiting', effectiveAtMs });
+    b.timers.advance(4.5 * 60_000);
+    await reply(t, run, 2, { choice: 'keep' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_check', result: 'removed', effectiveAtMs });
+    await reply(t, run, 4, { error: 'passkey_cancelled' });
+    expect((await pending).error?.code).toBe('login_cancelled');
+    expect(b.backend.passkeyLogins).toEqual([]);
+    expect(sessionPaths(b)).toEqual([]);
   });
 
   it('in force: nothing is sent, the window is told, and a stop ends the sign-in', async () => {

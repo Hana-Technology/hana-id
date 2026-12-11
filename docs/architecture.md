@@ -2587,12 +2587,13 @@ until piece 6-2: it drops `passkey` from the offered methods and runs exactly as
   agree; an env with one provider refuses every passkey.
 - **Finding the key** (passkey-spec.md "How the contract gets the public key"): ES256, the two (rarely four) keys the
   signature verifies under, and for each its record (`get_passkey`) and identity (`get_identity`) read side by side
-  on both providers; RS256, `get_rsa_passkeys(cred, 0, 20)` (`RSA_PASSKEYS_READ_MAX`) and each listed record until
-  one verifies. Exactly one record, the same on both providers, filed under its own key; none is `not_ready`.
+  on both providers; RS256, `get_rsa_passkeys(cred, 0, 20)` (`RSA_PASSKEYS_READ_MAX`) and each listed record, one at
+  a time, until one verifies. Exactly one record, the same on both providers, filed under its own key; none is `not_ready`.
 - **The check**: `verifyPasskeyProofFor` under those settings and that record only, on the server-corrected clock;
   then the proof must name this env's passkey domain and its auth origin's exact address. The passkey identity (both
   providers) must be its own root (`own`, no root: a passkey is never a member), and its `retirement` decides: in
-  force, nothing is sent; waiting, the window is told before the wallet opens and answers `keep` to go on.
+  force, nothing is sent; waiting, the window is told before the wallet opens and answers `keep` to go on (checked
+  again then: in force or within a minute of it, `PASSKEY_REMOVAL_MARGIN_MS`, it is told as removed instead).
 - **Before anything is sent** every refusal is a `passkey_check` notice on the follow-up channel (`not_ready`,
   `unchecked` with a code, `removed`, `removal_waiting` with its date); the window answers with another passkey answer
   (try again, or a registering one that finishes a sign-up), `keep` after a waiting removal, or `{error}` (the

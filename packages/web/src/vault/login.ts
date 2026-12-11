@@ -158,7 +158,7 @@ import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyP
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { type StandingRead, type StandingWhy, isPlainGoogleAnswer, judgeStanding } from './standing.ts';
 import { CARD_TEXT } from './signin-card.ts';
-import { PASSKEY_NOTICES_MAX, PASSKEY_PROVIDER, type PasskeyRefused, type PasskeySignIn, type SettingsRead, checkPasskeyAnswer, passkeyOffered, startSettingsRead } from './passkey.ts';
+import { PASSKEY_NOTICES_MAX, PASSKEY_PROVIDER, PASSKEY_REMOVAL_MARGIN_MS, type PasskeyOutcome, type PasskeyRefused, type PasskeySignIn, type SettingsRead, checkPasskeyAnswer, passkeyOffered, startSettingsRead } from './passkey.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
 
 /** The pending login ends after this long without finishing (`login_timeout`, stage 'pending'). */
@@ -2255,8 +2255,11 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         settings: (fresh: boolean) => this.passkeySettingsRead(fresh),
       };
       let answer = first;
+      // A refusal the vault reached without a new answer (a waiting removal that took force while its notice was read).
+      let held: PasskeyOutcome | null = null;
       for (;;) {
-        const outcome = await checkPasskeyAnswer(answer, input);
+        const outcome: PasskeyOutcome = held ?? (await checkPasskeyAnswer(answer, input));
+        held = null;
         this.check();
         if (outcome.kind === 'ok') {
           signIn = outcome.signIn;
@@ -2268,6 +2271,12 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         const reply = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
         this.check();
         if (outcome.kind === 'removal_waiting' && 'choice' in reply && reply.choice === 'keep') {
+          // The person may have read the notice for a while: if the removal took force meanwhile (or is about to),
+          // nothing is sent; the window is told as for a removal in force (or, with no notice left, the sign-in ends so).
+          if (outcome.effectiveAtMs <= ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS) {
+            held = { kind: 'removed', effectiveAtMs: outcome.effectiveAtMs };
+            continue;
+          }
           signIn = outcome.signIn;
           break;
         }

@@ -69,6 +69,12 @@ export const PASSKEY_ORIGIN_MARGIN_MS = 60_000;
  * `leave`'s three from 8).
  */
 export const PASSKEY_NOTICES_MAX = 3;
+/**
+ * After `keep` on a waiting removal, the removal must still be this far off, or the sign-in stops as for a removal in
+ * force: the contract judges by the block's clock, and a relay sent just before the time would only be refused at
+ * the relayer's cost (the API's own margin for a session's edges).
+ */
+export const PASSKEY_REMOVAL_MARGIN_MS = 60_000;
 
 /**
  * Whether this sign-in offers a passkey (the first lock of two; the window's own build is the second): the env's
@@ -230,14 +236,21 @@ interface Decoded {
   key: PasskeyKey | null;
 }
 
+/** The answer's parts as bytes. A part that fails to decode zeroes the parts decoded before it, then throws. */
 function decodeAnswer(a: RelayPasskeyAnswer): Decoded {
-  const assertion: PasskeyAssertion = {
-    credentialId: base64UrlDecode(a.id),
-    authenticatorData: base64UrlDecode(a.authData),
-    clientDataJSON: base64UrlDecode(a.clientData),
-    signature: base64UrlDecode(a.sig),
+  const parts: Uint8Array[] = [];
+  const take = (text: string): Uint8Array => {
+    const bytes = base64UrlDecode(text);
+    parts.push(bytes);
+    return bytes;
   };
-  return { assertion, key: a.key ? { alg: a.key.alg as PasskeyAlg, key: base64UrlDecode(a.key.key) } : null };
+  try {
+    const assertion: PasskeyAssertion = { credentialId: take(a.id), authenticatorData: take(a.authData), clientDataJSON: take(a.clientData), signature: take(a.sig) };
+    return { assertion, key: a.key ? { alg: a.key.alg as PasskeyAlg, key: take(a.key.key) } : null };
+  } catch (e) {
+    for (const p of parts) p.fill(0);
+    throw e;
+  }
 }
 
 function zeroDecoded(d: Decoded): void {
@@ -245,6 +258,7 @@ function zeroDecoded(d: Decoded): void {
   d.assertion.authenticatorData.fill(0);
   d.assertion.clientDataJSON.fill(0);
   d.assertion.signature.fill(0);
+  d.key?.key.fill(0);
 }
 
 /** The record an ordinary answer's signature was made under, found by the key's candidates. Throws Unchecked. */
@@ -256,13 +270,13 @@ async function findRecord(views: IndependentViews, scopeId: string, d: Decoded):
   const recordAt = (keyId: Uint8Array): Promise<PasskeyKey | null> => both(views, 'get_passkey', { cred: credHex, key_id: toHex(keyId) }, parsePasskeyRecord, sameRecord);
 
   if (d.assertion.signature.length === 256) {
-    // RS256: no candidates from the signature. The list under this id, oldest first, and each record until one verifies.
+    // RS256: no candidates from the signature. The list under this id, oldest first, and each record (on both
+    // providers) in turn until one verifies: one at a time, so a list padded by others costs reads only up to the
+    // real key's place, never all 20 on each try.
     const listed = await both(views, 'get_rsa_passkeys', { cred: credHex, from: 0, limit: RSA_PASSKEYS_READ_MAX }, parseRsaList, sameJson);
-    const ids = listed.slice(0, RSA_PASSKEYS_READ_MAX).map((h) => fromHex(h));
-    const records = await Promise.all(ids.map((keyId) => recordAt(keyId)));
-    for (let i = 0; i < ids.length; i++) {
-      const record = records[i];
-      const keyId = ids[i] as Uint8Array;
+    for (const hex of listed.slice(0, RSA_PASSKEYS_READ_MAX)) {
+      const keyId = fromHex(hex);
+      const record = await recordAt(keyId);
       if (!record) continue;
       if (record.alg !== PASSKEY_ALG_RS256 || passkeyKeyProblem(record.alg, record.key) !== null || !bytesEqual(passkeyKeyId(record.alg, record.key), keyId)) throw new Unchecked('record_mismatch');
       if (verifyRs256(record.key, message, d.assertion.signature)) return { record, keyId, identity: identityOf(keyId) };
@@ -315,9 +329,10 @@ export async function checkPasskeyAnswer(answer: RelayPasskeyAnswer, i: PasskeyC
   } catch {
     return unchecked('answer_invalid');
   }
+  // The claims' copy of the nonce, zeroed with the answer's parts below.
+  const aud = passkeyAud(i.scopeId);
+  const claims = { aud, expiresAtMs: i.expiresAtMs, nonce: Uint8Array.from(i.nonce) };
   try {
-    const aud = passkeyAud(i.scopeId);
-    const claims = { aud, expiresAtMs: i.expiresAtMs, nonce: Uint8Array.from(i.nonce) };
     let settings = await i.settings(false);
     // A read that failed (started early, perhaps before a provider recovered) is made once more.
     if ('code' in settings) settings = await i.settings(true);
@@ -368,6 +383,7 @@ export async function checkPasskeyAnswer(answer: RelayPasskeyAnswer, i: PasskeyC
     return unchecked(e instanceof Unchecked ? e.code : 'chain_unreadable');
   } finally {
     zeroDecoded(d);
+    claims.nonce.fill(0);
   }
 }
 

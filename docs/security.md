@@ -2398,7 +2398,9 @@ removed passkey's, from being sent at all, and makes the wallet's key the MPC's 
 | The wallet opened is the passkey identity's own (`{scope}#passkey#{sub}#0`, `sub` from the verified key): the identity must be `own` with no root on both providers; a removal in force sends nothing; a waiting one is shown before the wallet opens. The key is decrypted under the pairing check for that path only (no moved path) | `checkPasskeyAnswer`, `passkeyLogin`; "a passkey identity that the chain calls a member", the removal tests, "a key for another path fails its check" |
 | Always the combined `POST /v1/login`, never `/v1/sessions`; the counter-1 signature covers the proof's exact text (`passkeyCkdPayload`) | `LoginChain`'s `passkeyProof`, `runSplit`'s refusal; "the split flow is never used", the signature check in the first sign-in test |
 | The vault's frame can't ask for a passkey: `Permissions-Policy: publickey-credentials-get=(), publickey-credentials-create=()` on it and on every page but `/login`, `/home`, `/export` (`(self)`); no vault code calls WebAuthn, and no bundle calls a Signal API | `pageHeaders`, `AUTH_PAGE_HEADERS`; `vault-page.test.ts`, `pages-host.test.ts`; `build.test.ts`, `pages.test.ts` |
-| Nothing of an answer or a proof is logged, stored or sent to the page: a `passkey_check` carries a kind, a date or a refusal code only; the decoded parts are zeroed once the proof is built | `passkey.ts`, `passkeyCheckNotice`; "the partner page hears nothing about a passkey but the progress stage" |
+| Nothing of an answer or a proof is logged, stored or sent to the page: a `passkey_check` carries a kind, a date or a refusal code only. The decoded byte parts (a registering answer's key included) and the claims' nonce are zeroed once each answer is checked, and the parts already decoded when a later one fails to decode; the session nonce when the loop ends | `passkey.ts` `decodeAnswer`, `checkPasskeyAnswer`'s `finally`, `passkeyLogin`; "the partner page hears nothing about a passkey but the progress stage" |
+| A waiting removal is checked again after `keep`: one in force, or within a minute of it (`PASSKEY_REMOVAL_MARGIN_MS`), sends nothing and is told to the window as removed, so the relayer never pays for a sign-in the contract would refuse | `passkeyLogin`; "waiting, but it took force … while the notice was read" |
+| An RSA answer reads the list's records one at a time on both providers and stops at the first that verifies: a list padded by others costs reads only up to the real key's place | `findRecord`; "skips other keys listed under the same id" (its read count) |
 
 Known limits, all open while the switch is off:
 
@@ -2409,6 +2411,9 @@ Known limits, all open while the switch is off:
   ends with no record found, nothing sent, and the window's retry.
 - **An RSA passkey listed after 20 other entries under its id** reads as `not_ready` (`passkey-spec.md` "To confirm"
   18); entries are never removed, so a determined writer can push one id's real key out of reach.
+- **Strings can't be zeroed.** The answer's base64 text, the relay's decrypted payload and the proof's text stay in
+  the vault's memory until garbage collection. None is a long-term secret: an answer and a proof are single-session
+  public signatures, bound to this session's key and nonce, and expire within 10 minutes.
 
 ### Hana Home's devices and stops (H9, D606–D615; `GET /v1/home/devices`, `POST /v1/home/*/revoke`; live on sandbox-dev since 2026-11-10)
 

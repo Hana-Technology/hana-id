@@ -1953,7 +1953,8 @@ rule Journear's pages and API now keep: **Home's request is only ever a backup's
 token of the very Google or email identity Home is signed in with (never a passkey proof, never a `hana-home` proof,
 never another account), then runs the app route's own checks and limits. Home's page builds a `retire-root` nonce
 only in "Remove this passkey", only for a Google sign-in's own identity key, and only after the confirmation. As
-built: a Google sign-in on a shared-client wallet; an email Home sign-in waits for an issuer Home route for the code.
+built: a Google sign-in on a shared-client wallet; an email Home sign-in waits for an issuer Home route for the code
+(`403 google_only` until then).
 Adding a backup from Home stays out of scope.
 
 **Who is told, and who is not (review, point 5; the Tech Lead decided 2026-12-10 that every other active sign-in is
@@ -3150,7 +3151,7 @@ differs from the text above, or settles what the text left open:*
   removal waiting and the contract's wait read on both providers. Screens: D1017's title, wait and money line with
   D881's Google line, A and "Go back"; D902's sign-in step; B; D with the devices line; F and line 6; G with Home's
   forms of H, I, M, N; L; O. A result only where both providers agree with it. Not built: an email Home sign-in's
-  request (the issuer has no Home route for a `retire-root` code), and a sentence under the list for where the
+  request (the issuer has no Home route for a `retire-root` code; the API answers `403 google_only`), and a sentence under the list for where the
   button is offered (the two existing ones are left out there).*
 - *The Tech Lead's words (2026-12-11, D1039): the top bar says "Signed in with a passkey"; before moving a wallet out,
   "Confirm with your passkey first."; the signed-out small print starts "Sign in the way you do in those apps." for

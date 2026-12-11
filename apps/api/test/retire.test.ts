@@ -810,7 +810,8 @@ describe('POST /v1/home/link/retire', () => {
     expect(asked).toEqual([{ url: 'https://email-issuer.internal/v1/email/removal-notice', method: 'POST', headers: { 'content-type': 'application/json' }, body: { scopeId: scope, rootSub: passkey.sub } }]);
     // Journear's own org, a scope and no app: no partner is named or billed.
     const events = ledger.events.filter((e) => e.scope_id === scope && e.app_id === null);
-    expect(events.map((e) => [e.endpoint, e.org_id, e.outcome, e.relayed])).toEqual([['home_link_cancel', HANA, 'ok', true]]);
+    // A kind of its own: a removal request is never recorded as a cancel (security review of PR 363, L1).
+    expect(events.map((e) => [e.endpoint, e.org_id, e.outcome, e.relayed])).toEqual([['home_link_retire', HANA, 'ok', true]]);
     expect(usageOf(app.id)).toEqual([]);
   });
 
@@ -830,7 +831,9 @@ describe('POST /v1/home/link/retire', () => {
     }
     expect(near.sent).toEqual([]);
     expect(asked).toEqual([]);
+    expect(ledger.events.filter((e) => e.scope_id === scope && e.app_id === null)).toEqual([]);
     // The app's own route still takes its own token, behind the app's gate (unchanged).
+    fresh();
     expect((await send(LINK_RETIRE_ENDPOINT, 'email')).status).toBe(200);
   });
 
@@ -848,13 +851,35 @@ describe('POST /v1/home/link/retire', () => {
     expect(asked).toHaveLength(1);
   });
 
+  it('a usage event only for a request that reached the relay: no refusal before it writes one, on Home’s request or Home’s cancel (review L3)', async () => {
+    const appless = () => ledger.events.filter((e) => e.scope_id === scope && e.app_id === null);
+    // Home's request: another account's proof, a stale epoch, a removal already waiting.
+    expect((await refusal(await ask(await askBody('google', { sub: `9${G}` })))).slice(0, 2)).toEqual([403, 'home_account_mismatch']);
+    fresh();
+    expect(await refusal(await ask(await askBody('google', { epoch: epoch + 1 })))).toEqual([422, 'link_refused', 'stale_epoch']);
+    retirement = waiting('email');
+    fresh();
+    expect(await refusal(await ask(await askBody()))).toEqual([422, 'link_refused', 'removal_waiting']);
+    // Home's cancel: nothing to cancel.
+    retirement = null;
+    fresh();
+    const keepSalt = newSalt();
+    const keep = { jwt: await proofOf('passkey', { salt: keepSalt, action: CANCEL_RETIRE_ROOT_ACTION }), epoch, salt: keepSalt, scopeId: scope };
+    expect(await refusal(await homeSend(keep))).toEqual([422, 'link_refused', 'no_removal']);
+    expect(near.sent).toEqual([]);
+    expect(appless()).toEqual([]);
+    // One that reaches the relay is one event.
+    fresh();
+    expect((await ask(await askBody())).status).toBe(200);
+    expect(appless().map((e) => [e.endpoint, e.outcome, e.relayed])).toEqual([['home_link_retire', 'ok', true]]);
+  });
+
   it('the proof must be the same identity as Home’s sign-in: another Google account, the other kind of sign-in, and an outsider’s Home are refused before a relay', async () => {
     // Home signed in as an outsider, the proof the wallet's real Google backup's.
     expect((await refusal(await ask(await askBody(), { as: 'other' }))).slice(0, 2)).toEqual([403, 'home_account_mismatch']);
     // Home signed in as the Google backup, the proof another Google account's.
     expect((await refusal(await ask(await askBody('google', { sub: `9${G}` })))).slice(0, 2)).toEqual([403, 'home_account_mismatch']);
-    // Home signed in with email, the proof the Google backup's (both in the wallet): still not the same identity.
-    expect((await refusal(await ask(await askBody(), { as: 'email' }))).slice(0, 2)).toEqual([403, 'home_account_mismatch']);
+    // Home signed in with Google, the proof the email backup's (both in the wallet): still not the same identity.
     expect((await refusal(await ask(await askBody('email'))))).toEqual([403, 'home_account_mismatch', undefined]);
     expect(near.sent).toEqual([]);
     expect(asked).toEqual([]);
@@ -866,10 +891,6 @@ describe('POST /v1/home/link/retire', () => {
     near.exit = [EXIT, ['email', HOME_EMAIL_AUDIENCE]];
     fresh();
     expect((await refusal(await ask(await askBody('google', { aud: EXIT })))).slice(0, 2)).toEqual([403, 'not_shared_client']);
-    // An email token for `hana-home` (what Home's own sign-in is) is never the scope's.
-    const r = await ask(await askBody('email', { aud: HOME_EMAIL_AUDIENCE }), { as: 'email' });
-    expect(r.status).toBeGreaterThanOrEqual(400);
-    expect(r.status).not.toBe(401);
     // A scope that does not let the shared client in.
     near.views.get_scope = () => null;
     fresh();
@@ -988,7 +1009,7 @@ describe('POST /v1/home/link/retire', () => {
   it('the wallet’s 3 an hour is one count with the app’s route, in both directions; the account’s link-change window holds a request too', async () => {
     expect((await send(LINK_RETIRE_ENDPOINT, 'passkey')).status).toBe(200);
     expect((await ask(await askBody())).status).toBe(200);
-    expect((await ask(await askBody('email'), { as: 'email' })).status).toBe(200);
+    expect((await send(LINK_RETIRE_ENDPOINT, 'email')).status).toBe(200);
     expect(REMOVALS_PER_ROOT_HOUR).toBe(3);
     const over = await ask(await askBody());
     expect([over.status, (await json(over)).error]).toEqual([429, 'Rate limit exceeded (removal requests per wallet per hour)']);

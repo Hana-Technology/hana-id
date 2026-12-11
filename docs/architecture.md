@@ -2153,8 +2153,9 @@ client, that nonce, the same `sub`); then one `POST /v1/home/link/retire`. After
 read again on both providers: "Removal started" (D) only when the API said so and the chain shows this sign-in's own
 removal waiting; one already waiting is F or D1017's line 6, in force L, refused with nothing waiting G with Home's
 existing reasons, anything else O. Where the button is offered the read-only sentence under the list is left out
-(neither existing sentence is true there). An email Home sign-in is offered nothing: the email issuer has no Home
-route for a `retire-root` code. The wallets are read again at every sign-in (a renewal of the same
+(neither existing sentence is true there). An email Home sign-in is offered nothing, and the API refuses one (`403 google_only`): the email
+issuer has no Home route for a `retire-root` code. A request that reached the relay is one usage event
+`home_link_retire` for Journear's own org. The wallets are read again at every sign-in (a renewal of the same
 passkey too); a failed read on "Show more" or a search offers "Try again", and every later read includes the listed
 scopes still unread. As the viewer, the passkey gets no line sending it to the sign-in window to remove or cancel a
 sign-in (the window offers a passkey sign-in neither); a waiting one keeps its warning alone. Not built: the export window's passkey step

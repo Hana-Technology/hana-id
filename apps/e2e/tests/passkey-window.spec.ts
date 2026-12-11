@@ -18,6 +18,8 @@ import { join } from 'node:path';
 import {
   type FollowNotice,
   type PasskeyRemovalChange,
+  base64UrlDecode,
+  passkeySwitchLeg,
   LOGIN_RELAY_PATH,
   RELAY_ID_HEADER,
   type RelayCiphertext,
@@ -122,13 +124,15 @@ interface Login {
   relayId: string;
   relayKey: Uint8Array;
   followKey: Uint8Array;
+  /** The login's own session nonce (Google's `nonce`). */
+  nonce: string;
   session: { sessionPublicKey: Uint8Array; salt: Uint8Array; expiresAtMs: number; passkeyExpiresAtMs: number };
   cdp: CDPSession;
   authenticatorId: string;
 }
 
 /** A vault page on the vault's origin: opens /login?from=vault and answers its hello with a passkey sign-in's params. */
-async function openWindow(context: BrowserContext, page: Page, cdp: CDPSession, authenticatorId: string, chain = new Chain()): Promise<Login> {
+async function openWindow(context: BrowserContext, page: Page, cdp: CDPSession, authenticatorId: string, chain = new Chain(), over: Record<string, unknown> = {}): Promise<Login> {
   const relay = new Relay();
   await context.route(`${API_URL}${LOGIN_RELAY_PATH}*`, (r) => relay.route(r));
   await context.route(HARNESS, (r) => r.fulfill({ status: 200, headers: { 'content-type': 'text/html' }, body: '<!doctype html><title>vault</title><body>vault</body>' }));
@@ -162,6 +166,7 @@ async function openWindow(context: BrowserContext, page: Page, cdp: CDPSession, 
     methods: ['google', 'passkey'],
     passkeyExpiresAtMs,
     followKey: Array.from(followKey),
+    ...over,
   };
   const popupPromise = page.waitForEvent('popup');
   await page.evaluate(
@@ -184,7 +189,7 @@ async function openWindow(context: BrowserContext, page: Page, cdp: CDPSession, 
   );
   const popup = await popupPromise;
   await popup.waitForLoadState();
-  return { page, popup, relay, chain, relayId, relayKey, followKey, session: { sessionPublicKey, salt, expiresAtMs, passkeyExpiresAtMs }, cdp, authenticatorId };
+  return { page, popup, relay, chain, relayId, relayKey, followKey, nonce: params.nonce, session: { sessionPublicKey, salt, expiresAtMs, passkeyExpiresAtMs }, cdp, authenticatorId };
 }
 
 /** The vault's read of an answer: decrypted, then checked by the vault's own code against the in-test chain. */
@@ -413,6 +418,85 @@ test.describe('the sign-in window’s passkey step (piece 6-2)', () => {
     await expect(l.popup.locator('#continue-passkey')).toHaveCount(0);
     await expect(l.popup.locator('#no-passkeys')).toHaveText('Passkeys don’t work in this browser.');
     await shot(l, 'no-webauthn');
+  });
+
+  test('“Use another way” after a check (D1035): not ready, then Google on the switch leg, signed in', async ({ context, page, google }) => {
+    const harness = await openWindow(context, page, null as never, '');
+    const { cdp, authenticatorId } = await authenticator(harness.popup);
+    const l = { ...harness, cdp, authenticatorId };
+    // A passkey made on another device: this one signs in, and the vault says it isn't ready yet.
+    await l.popup.locator('#continue-passkey').click();
+    await l.popup.locator('#passkey-create').click();
+    await l.popup.locator('#passkey-continue').click();
+    expect((await vaultReads(l, 'first')).outcome?.kind).toBe('ok');
+    await l.popup.evaluate(() => localStorage.removeItem('hana.passkeys'));
+    await vaultSays(l, 2, { t: 'passkey_check', result: 'not_ready' });
+    await expect(l.popup.locator('#passkey-not-ready')).toBeVisible();
+    await expect(l.popup.locator('#passkey-other')).toHaveText('Use another way');
+    await shot(l, 'not-ready-other-way');
+    await l.popup.locator('#passkey-other').click();
+    // The vault is told; the chooser comes back with Google only (this app has no email), no passkey.
+    expect((await vaultReads(l, 3)).payload).toEqual({ choice: 'other' });
+    await expect(l.popup.locator('#continue-google')).toBeVisible();
+    await expect(l.popup.locator('#continue-passkey')).toHaveCount(0);
+    await expect(heading(l)).toHaveText('Sign in');
+    await shot(l, 'other-way-chooser');
+    // Google (the stub), as a first Google sign-in of this login: its state is the leg's slot, its nonce the login's.
+    const leg = passkeySwitchLeg(l.followKey, 2);
+    await l.popup.locator('#continue-google').click();
+    await l.popup.locator('#account-0').click();
+    const payload = await decryptRelayPayload(l.relayKey, leg.id, await l.relay.take(leg.id));
+    if (!('idToken' in payload)) throw new Error('no ID token on the leg');
+    const [h, c, sig] = payload.idToken.split('.') as [string, string, string];
+    const claims = JSON.parse(Buffer.from(c, 'base64url').toString()) as Record<string, unknown>;
+    expect(claims.nonce).toBe(l.nonce);
+    expect(claims.aud).toBe('e2e-shared.apps.googleusercontent.com');
+    const jwk = (await google.jwks()).keys[0]!;
+    const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+    expect(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, base64UrlDecode(sig), new TextEncoder().encode(`${h}.${c}`))).toBe(true);
+    // Nothing went to the login's spent slot or a follow-up slot after the answer; the window is done.
+    expect(l.relay.written.filter((id) => id === l.relayId)).toHaveLength(1);
+    expect(l.relay.written).not.toContain(followSlot(l.followKey, 5).id);
+    // Back from Google, the callback says it relayed and the window closes, as after any first Google answer.
+    await expect.poll(() => page.evaluate(() => (window as unknown as { stages: string[] }).stages)).toEqual(['passkey', 'google', 'back', 'relayed']);
+    if (!l.popup.isClosed()) await l.popup.waitForEvent('close');
+  });
+
+  test('a passkey asked for by name (`login({method: passkey})`): the passkey step first; the click opens the sheet', async ({ context, page }) => {
+    const harness = await openWindow(context, page, null as never, '', new Chain(), { method: 'passkey' });
+    const { cdp, authenticatorId } = await authenticator(harness.popup);
+    const l = { ...harness, cdp, authenticatorId };
+    await expect(heading(l)).toHaveText('Signing in');
+    await expect(l.popup.locator('#passkey-first')).toHaveText('Use your passkey.');
+    await expect(l.popup.locator('#continue-passkey')).toHaveText('Continue with a passkey');
+    await expect(l.popup.locator('#continue-google')).toHaveCount(0);
+    await shot(l, 'by-name');
+    // Use another way: the chooser; the passkey is still there.
+    await l.popup.locator('#passkey-other').click();
+    await expect(l.popup.locator('#continue-google')).toBeVisible();
+    await l.popup.locator('#continue-passkey').click();
+    await expect(heading(l)).toHaveText('No passkey here?');
+    await l.popup.close();
+
+    // Asked for by name and made on the first screen's click: the sheet, then the answer relayed.
+    const again = await openWindow(context, page, null as never, '', new Chain(), { method: 'passkey' });
+    const a = await authenticator(again.popup);
+    const m = { ...again, ...a };
+    await m.popup.locator('#continue-passkey').click();
+    await m.popup.locator('#passkey-create').click();
+    await m.popup.locator('#passkey-continue').click();
+    expect((await vaultReads(m, 'first')).outcome?.kind).toBe('ok');
+    await vaultSays(m, 2, { t: 'leave', banners: [] });
+    await m.popup.waitForEvent('close');
+
+    // No WebAuthn in this browser (W23): the chooser, with its line.
+    await context.addInitScript(() => {
+      if (location.origin.startsWith('http://localhost')) delete (window as unknown as { PublicKeyCredential?: unknown }).PublicKeyCredential;
+    });
+    const none = await openWindow(context, page, null as never, '', new Chain(), { method: 'passkey' });
+    await expect(none.popup.locator('#continue-google')).toBeVisible();
+    await expect(none.popup.locator('#passkey-first')).toHaveCount(0);
+    await expect(none.popup.locator('#no-passkeys')).toHaveText('Passkeys don’t work in this browser.');
   });
 });
 

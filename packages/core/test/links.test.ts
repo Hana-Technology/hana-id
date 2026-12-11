@@ -14,6 +14,8 @@ import {
   ViewShapeError,
   autoLinkNonce,
   followSlot,
+  passkeySwitchLeg,
+  RELAY_SWITCH_DOMAIN,
   identityKey,
   identityKeyHex,
   judgeAutoLink,
@@ -181,5 +183,33 @@ describe('follow-up slots', () => {
     expect(() => followSlot(key, 0)).toThrow(RangeError);
     expect(() => followSlot(key, FOLLOW_SLOTS + 1)).toThrow(RangeError);
     expect(() => followSlot(new Uint8Array(16), 1)).toThrow();
+  });
+});
+
+describe('a passkey sign-in’s other-method leg (D1035)', () => {
+  it('a first slot and a follow-up key of its own, fixed by the login’s key and the notice slot, apart from every follow-up slot', async () => {
+    const { hmac } = await import('@noble/hashes/hmac');
+    const { sha256 } = await import('@noble/hashes/sha2');
+    const key = new Uint8Array(32).fill(4);
+    const leg = passkeySwitchLeg(key, 2);
+    // The construction, spelled out.
+    const base = hmac(sha256, key, Uint8Array.from([...new TextEncoder().encode(RELAY_SWITCH_DOMAIN), 2]));
+    expect(toHex(leg.readKey)).toBe(toHex(hmac(sha256, base, new TextEncoder().encode('slot'))));
+    expect(toHex(leg.followKey)).toBe(toHex(hmac(sha256, base, new TextEncoder().encode('follow'))));
+    expect(leg.id).toBe(relayIdFor(leg.readKey));
+    expect(passkeySwitchLeg(key, 2).id).toBe(leg.id);
+    const ids = new Set<string>([leg.id]);
+    for (const at of [4, 6, 8, 10, 12]) ids.add(passkeySwitchLeg(key, at).id);
+    for (let n = 1; n <= FOLLOW_SLOTS; n++) ids.add(followSlot(key, n).id);
+    for (let n = 1; n <= FOLLOW_SLOTS; n++) ids.add(followSlot(leg.followKey, n).id);
+    expect(ids.size).toBe(6 + 2 * FOLLOW_SLOTS);
+    expect(passkeySwitchLeg(new Uint8Array(32).fill(5), 2).id).not.toBe(leg.id);
+    expect(toHex(leg.followKey)).not.toBe(toHex(key));
+  });
+
+  it('only after a notice slot (even, 2..12), only from a 32-byte key', () => {
+    const key = new Uint8Array(32).fill(4);
+    for (const at of [0, 1, 3, 13, 14, 2.5, -2]) expect(() => passkeySwitchLeg(key, at), String(at)).toThrow(RangeError);
+    expect(() => passkeySwitchLeg(new Uint8Array(16), 2)).toThrow();
   });
 });

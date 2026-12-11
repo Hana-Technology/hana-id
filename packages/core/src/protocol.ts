@@ -1103,9 +1103,11 @@ export interface WindowMessageMap {
      * Email login: the methods the popup offers, present only when email or a passkey is among them (a
      * Google-only app's message is exactly the one older pages take); `method` skips the chooser; `emailHint` prefills the address.
      * `passkey` is offered only with `passkeyExpiresAtMs` and the follow-up key, and only to a page on PASSKEY_SDK_MIN or later.
+     * `method: 'passkey'` (the page asked for one by name, piece 6-3): only with `passkey` among `methods`; the window
+     * opens on its passkey step instead of the chooser (the device's prompt still waits for a click in the window).
      */
     methods?: LoginMethod[];
-    method?: TokenLoginMethod;
+    method?: LoginMethod;
     emailHint?: string;
     /**
      * A sign-in that offers a passkey: the end time of the passkey's proof (`expires_at_ms`, on the vault's
@@ -1501,8 +1503,8 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     (m.methods === undefined || (isOfferedMethods(m.methods) && (m.methods.includes('email') || m.methods.includes('passkey')))) &&
     // A passkey: its proof's end time beside it, and the follow-up channel (the vault's answers before the wallet opens).
     (Array.isArray(m.methods) && m.methods.includes('passkey') ? isMs(m.passkeyExpiresAtMs) && m.followKey !== undefined : m.passkeyExpiresAtMs === undefined) &&
-    (m.method === undefined || (isTokenLoginMethod(m.method) && Array.isArray(m.methods) && m.methods.includes(m.method))) &&
-    (m.emailHint === undefined || (isEmailHint(m.emailHint) && m.method !== 'google' && Array.isArray(m.methods) && m.methods.includes('email'))) &&
+    (m.method === undefined || (isLoginMethod(m.method) && Array.isArray(m.methods) && m.methods.includes(m.method))) &&
+    (m.emailHint === undefined || (isEmailHint(m.emailHint) && (m.method === undefined || m.method === 'email') && Array.isArray(m.methods) && m.methods.includes('email'))) &&
     isPublishableKey(m.pk) &&
     isAppName(m.appName) &&
     isOrigin(m.parentOrigin) &&

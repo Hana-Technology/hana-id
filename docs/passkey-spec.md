@@ -3225,6 +3225,14 @@ from 6.5, or settles what it left open:*
   vault today. Letting a backup's sign-in open a passkey's wallet is a piece of its own, open for the Tech Lead; the
   notice, the vault's proof check and the window's screens written for F are kept unmerged on
   `feat/passkey-6-5-backup-keep-wip`.*
+- **After D1045 (branch `feat/passkey-6-5b-backup-keep`, D1048):** *(2) is built. A Google or email backup that signs
+  in while its wallet's passkey removal waits sees, after the member's notice and before the wallet opens, F (when it
+  asked) or D1017's line 6, with **Keep this passkey** and **Continue**. Keep is a fresh sign-in of the same method
+  (Google again, or one more code) over the `link_change` nonce of `cancel-retire-root` with the backup as the actor;
+  the vault checks that token, relays `POST /v1/link/retire/cancel` once and says what became of it from the chain on
+  both providers (E, G to O; I when the check didn't finish). Close goes on signing in, after L too (a backup still
+  opens the wallet). No new words. Not shown for a removal in force or within a minute of it. Still open: the
+  member's notice naming "a passkey" when the passkey's removal is in force needs a line from the Tech Lead.*
 
 *2026-12-11, 6-6 as built (D1039; branch `feat/passkey-6-6-home`; `architecture.md` "Passport Home with a passkey",
 `security.md` "Passport Home with a passkey"). No contract change; no path or derivation input changes. Where it

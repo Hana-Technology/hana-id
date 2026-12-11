@@ -2009,3 +2009,257 @@ describe('D994: the follow page’s own mark (hana-signin:follow-page)', () => {
     expect(s.page.stage).toBe('done');
   });
 });
+
+describe('passkey piece 6-5b: a backup meets its wallet’s waiting removal (F, D1017 line 6), with Keep this passkey', () => {
+  const DAY = 86_400_000;
+  const AT = Date.UTC(2026, 11, 17, 9, 5);
+  const text = (id: string) => document.getElementById(id)?.textContent ?? null;
+  const buttons = () => [...document.querySelectorAll('.actions button')].map((b) => [b.id, b.textContent, b.className.includes('jp-btn-primary')]);
+  const commitment = { scopeId: 's1', action: 'cancel-retire-root', rootIk: 'a'.repeat(64), memberIk: 'b'.repeat(64), epoch: 3, salt: Array.from({ length: 32 }, (_, i) => i) };
+  const google: FollowNotice = { t: 'removal_waiting', effectiveAtMs: AT, waitMs: 7 * DAY, prove: { method: 'google', nonce: 'K'.repeat(43), loginHint: SUBJECT } };
+  const email: FollowNotice = { t: 'removal_waiting', effectiveAtMs: AT, waitMs: 7 * DAY, prove: { method: 'email', purpose: 'link_change', commitment } };
+  const keepOf = (s: Setup) => readEmailContext(window.sessionStorage, s.relayId, NOW)?.context.removalKeep ?? null;
+
+  /** A Google sign-in's window in the follow-up mode, on the notice. */
+  async function googleOn(n: FollowNotice, slot = 4): Promise<Setup> {
+    const s = setup({ next: slot });
+    await s.vaultSays(slot, n);
+    await vi.waitFor(() => expect(s.page.stage).toBe('removal_waiting'));
+    return s;
+  }
+  /** An email sign-in's window (the address proved here), on the notice in slot 2. */
+  async function emailOn(n: FollowNotice): Promise<Setup> {
+    const s = setup();
+    await toCode('ada@example.com');
+    typeInto('email-code', '123456');
+    submit('email-verify');
+    await vi.waitFor(() => expect(s.page.stage).toBe('following'));
+    await s.vaultSays(2, n);
+    await vi.waitFor(() => expect(s.page.stage).toBe('removal_waiting'));
+    return s;
+  }
+  /** Keep with Google, the window back from Google's proof, the vault's word in slot 6. */
+  async function googleKept(result: FollowNotice): Promise<{ s: Setup; back: EmailPage }> {
+    const s = await googleOn(google);
+    click('removal-keep');
+    await vi.waitFor(() => expect(s.win.location.assigned).toHaveLength(1));
+    const back = backFromGoogle(s, 6);
+    await s.vaultSays(6, result);
+    await vi.waitFor(() => expect(back.stage).toBe('removal_result'));
+    return { s, back };
+  }
+
+  it('another sign-in asked: line 6 with the date, Keep this passkey (the one primary button) and Continue, and what Keep’s check is; Continue answers keep and sends no proof', async () => {
+    const s = await googleOn(google);
+    expect(document.querySelector('h1')?.textContent).toBe('Signing in');
+    expect(document.getElementById('removal-waiting')?.getAttribute('data-asked')).toBe('other');
+    expect(text('removal-waiting-what')).toBe('Another sign-in asked to remove the passkey. It stops working on 17 December.');
+    expect(document.getElementById('removal-waiting-what')?.className).toContain('jp-alert-warning');
+    expect(buttons()).toEqual([
+      ['removal-keep', 'Keep this passkey', true],
+      ['removal-continue', 'Continue', false],
+    ]);
+    expect(text('removal-waiting-check')).toBe('Google will ask you to sign in again to check it’s you.');
+    const go = document.getElementById('removal-continue') as HTMLButtonElement;
+    const keepB = document.getElementById('removal-keep') as HTMLButtonElement;
+    go.click();
+    go.click();
+    keepB.click();
+    expect(await s.answerIn(5)).toEqual({ choice: 'keep' });
+    expect(s.api.writeRelay.mock.calls.filter((c) => c[0] === followSlot(s.followKey, 5).id)).toHaveLength(1);
+    expect(s.win.location.assigned).toEqual([]);
+    expect(keepOf(s)).toBeNull();
+    // The sign-in goes on: the vault lets the window go.
+    await s.vaultSays(6, { t: 'leave', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+  });
+
+  it('this sign-in asked: F; a wait under a day gives the time, in UTC; an email sign-in’s check is one more code', async () => {
+    await emailOn({ ...email, self: true, waitMs: 600_000 } as FollowNotice);
+    expect(document.getElementById('removal-waiting')?.getAttribute('data-asked')).toBe('self');
+    expect(text('removal-waiting-what')).toBe('You asked to remove this passkey. It stops working on 17 December, 09:05 UTC.');
+    expect(text('removal-waiting-check')).toBe('We’ll send one more code to your email address to check it’s you.');
+  });
+
+  it('no stop offered: Continue only (the primary button), no check line', async () => {
+    const s = await googleOn({ t: 'removal_waiting', effectiveAtMs: AT, waitMs: 7 * DAY });
+    expect(buttons()).toEqual([['removal-continue', 'Continue', true]]);
+    expect(document.getElementById('removal-waiting-check')).toBeNull();
+    click('removal-continue');
+    expect(await s.answerIn(5)).toEqual({ choice: 'keep' });
+  });
+
+  it('Keep with Google: to Google once, for the vault’s nonce and the account signed in; back, “Removal stopped”, and Close goes on signing in', async () => {
+    const s = await googleOn(google);
+    const keepB = document.getElementById('removal-keep') as HTMLButtonElement;
+    const goB = document.getElementById('removal-continue') as HTMLButtonElement;
+    keepB.click();
+    keepB.click();
+    goB.click();
+    await vi.waitFor(() => expect(s.win.location.assigned).toHaveLength(1));
+    const url = new URL(s.win.location.assigned[0]!);
+    expect([url.searchParams.get('nonce'), url.searchParams.get('login_hint')]).toEqual(['K'.repeat(43), SUBJECT]);
+    // Nothing was answered by this page (the callback relays Google's answer), and the stop is remembered for the result.
+    expect(s.api.writeRelay).not.toHaveBeenCalled();
+    expect(keepOf(s)).toEqual({ slot: 6, method: 'google', effectiveAtMs: AT, waitMs: 7 * DAY });
+    const back = backFromGoogle(s, 6);
+    await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe('Stopping the removal'));
+    expect(pageText()).toContain('This takes a few seconds…');
+    await s.vaultSays(6, { t: 'passkey_removal', action: 'keep', outcome: 'done' });
+    await vi.waitFor(() => expect(back.stage).toBe('removal_result'));
+    expect(document.querySelector('h1')?.textContent).toBe('Removal stopped');
+    expect(document.getElementById('removal-result')?.getAttribute('data-outcome')).toBe('done');
+    expect(text('removal-result-what')).toBe('The passkey still works.');
+    expect(document.getElementById('removal-result-what')?.className).toContain('jp-alert-success');
+    expect(text('removal-result-devices')).toBe('Devices signed in to this wallet, this one too, will be asked to sign in again.');
+    expect(buttons()).toEqual([['removal-result-close', 'Close', true]]);
+    expect(keepOf(s)).toBeNull();
+    const close = document.getElementById('removal-result-close') as HTMLButtonElement;
+    close.click();
+    close.click();
+    expect(await s.answerIn(7)).toEqual({ choice: 'keep' });
+    expect(s.api.writeRelay.mock.calls.filter((c) => c[0] === followSlot(s.followKey, 7).id)).toHaveLength(1);
+    await s.vaultSays(8, { t: 'leave', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+  });
+
+  it('Keep with email: one code to the address this window proved, over the vault’s commitment; the proof goes back as a proof', async () => {
+    const s = await emailOn(email);
+    const keepB = document.getElementById('removal-keep') as HTMLButtonElement;
+    keepB.click();
+    keepB.click();
+    await vi.waitFor(() => expect(s.page.stage).toBe('code'));
+    expect(s.issuer.startLink).toHaveBeenCalledTimes(1);
+    expect(s.issuer.startLink).toHaveBeenCalledWith(PK, 'ada@example.com', 'link_change', commitment, null);
+    expect(keepOf(s)).toEqual({ slot: 4, method: 'email', effectiveAtMs: AT, waitMs: 7 * DAY });
+    typeInto('email-code', '333333');
+    submit('email-verify');
+    expect(await s.answerIn(3)).toEqual({ idToken: TOKEN, as: 'proof' });
+    await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe('Stopping the removal'));
+    await s.vaultSays(4, { t: 'passkey_removal', action: 'keep', outcome: 'done' });
+    await vi.waitFor(() => expect(s.page.stage).toBe('removal_result'));
+    expect(document.querySelector('h1')?.textContent).toBe('Removal stopped');
+    click('removal-result-close');
+    expect(await s.answerIn(5)).toEqual({ choice: 'keep' });
+  });
+
+  it('the code step cancelled: an error goes back (no proof), and the vault’s word says nothing changed (I), with the date', async () => {
+    const s = await emailOn(email);
+    click('removal-keep');
+    await vi.waitFor(() => expect(s.page.stage).toBe('code'));
+    click('email-cancel');
+    expect(await s.answerIn(3)).toEqual({ error: 'email_cancelled' });
+    await s.vaultSays(4, { t: 'passkey_removal', action: 'keep', outcome: 'refused', code: 'email_cancelled', effectiveAtMs: AT, waitMs: 7 * DAY });
+    await vi.waitFor(() => expect(s.page.stage).toBe('removal_result'));
+    expect(document.querySelector('h1')?.textContent).toBe('Removal not stopped');
+    expect(text('removal-result-date')).toBe('The passkey still stops working on 17 December.');
+    expect(text('removal-result-what')).toBe('The check was cancelled before the code was entered.');
+    click('removal-result-close');
+    expect(await s.answerIn(5)).toEqual({ choice: 'keep' });
+  });
+
+  it('every result says what became of the stop, in the removal set’s words; none but “done” says it stopped', async () => {
+    const still = 'The passkey still stops working on 17 December.';
+    const cases: [Record<string, unknown>, string, string | null, string, string | null][] = [
+      [{ outcome: 'none', code: 'no_removal' }, 'Removal not stopped', null, 'Nothing to stop. The passkey still works.', null],
+      [{ outcome: 'late', code: 'sign_in_removed', effectiveAtMs: AT, waitMs: 7 * DAY }, 'Removal not stopped', null, 'Too late. Passkey removed on 17 December', null],
+      [{ outcome: 'unknown', code: 'unchecked' }, 'We couldn’t check the removal', null, 'Something went wrong, so we can’t tell whether the removal stopped. Sign in again to check.', null],
+      [{ outcome: 'unknown', code: 'near_timeout', effectiveAtMs: AT, waitMs: 7 * DAY }, 'We couldn’t check the removal', null, 'Something went wrong, so we can’t tell whether the removal stopped. Sign in again to check.', null],
+      [{ outcome: 'refused', code: 'token_invalid', effectiveAtMs: AT, waitMs: 7 * DAY }, 'Removal not stopped', still, 'We couldn’t check it was you.', 'Close this window, then sign in to Partner App again to try again.'],
+      [{ outcome: 'refused', code: 'google_not_proved', effectiveAtMs: AT, waitMs: 7 * DAY }, 'Removal not stopped', still, 'Google didn’t finish checking it’s you.', 'Close this window, then sign in to Partner App again to try again.'],
+      [{ outcome: 'refused', code: 'stale_epoch', effectiveAtMs: AT, waitMs: 7 * DAY }, 'Removal not stopped', still, 'Nothing was changed. The ways to sign in to this wallet may have changed after this window opened.', 'Close this window, then sign in to Partner App again to see them as they are now.'],
+      [{ outcome: 'refused', code: 'rate_limited', effectiveAtMs: AT, waitMs: 7 * DAY }, 'Removal not stopped', still, 'Journear couldn’t do this just now.', 'Close this window, then sign in to Partner App again later to try again.'],
+      // A refusal with a code this page doesn't know reads as "couldn't do this just now", never as a success.
+      [{ outcome: 'refused', code: 'brand_new_code', effectiveAtMs: AT, waitMs: 7 * DAY }, 'Removal not stopped', still, 'Journear couldn’t do this just now.', 'Close this window, then sign in to Partner App again later to try again.'],
+    ];
+    for (const [result, title, date, what, advice] of cases) {
+      resetDom();
+      window.localStorage.clear();
+      const { s } = await googleKept({ t: 'passkey_removal', action: 'keep', ...result } as FollowNotice);
+      const name = JSON.stringify(result);
+      expect(document.querySelector('h1')?.textContent, name).toBe(title);
+      expect(text('removal-result-date'), name).toBe(date);
+      expect(text('removal-result-what'), name).toBe(what);
+      expect(text('removal-result-advice'), name).toBe(advice);
+      expect(text('removal-result-why'), name).toBe(result.code === 'token_invalid' ? 'If you picked a different Google account, try again with the one you signed in with.' : null);
+      expect(pageText(), name).not.toContain('Removal stopped');
+      if (result.outcome !== 'none') expect(pageText(), name).not.toContain('still works.');
+      expect(document.querySelector('.code')?.textContent, name).toContain(String(result.code));
+      // Close goes on signing in, after "Too late" too (this sign-in still opens the wallet).
+      click('removal-result-close');
+      expect(await s.answerIn(7), name).toEqual({ choice: 'keep' });
+    }
+  });
+
+  it('a result for a stop this window never started, or for another action, ends the sign-in and shows no result', async () => {
+    for (const [started, n] of [
+      [false, { t: 'passkey_removal', action: 'keep', outcome: 'done' }],
+      [true, { t: 'passkey_removal', action: 'unlink', outcome: 'done' }],
+    ] as [boolean, FollowNotice][]) {
+      resetDom();
+      let s: Setup;
+      let page: EmailPage;
+      if (started) {
+        s = await googleOn(google);
+        click('removal-keep');
+        await vi.waitFor(() => expect(s.win.location.assigned).toHaveLength(1));
+        page = backFromGoogle(s, 6);
+        await s.vaultSays(6, n);
+      } else {
+        s = setup({ next: 6 });
+        page = s.page;
+        await s.vaultSays(6, n);
+      }
+      await vi.waitFor(() => expect(page.stage).toBe('error'));
+      expect(document.querySelector('h1')?.textContent).toBe('Sign-in stopped');
+      expect(pageText()).not.toContain('Removal stopped');
+      expect(await s.answerIn(7)).toEqual({ error: 'passkey_unavailable' });
+    }
+  });
+
+  it('the vault’s word never comes, can’t be read, or is the sign-in’s stop: “We couldn’t check the removal”, and Close only closes', async () => {
+    for (const how of ['gone', 'unreadable', 'stop'] as const) {
+      resetDom();
+      const s = await googleOn(google);
+      click('removal-keep');
+      await vi.waitFor(() => expect(s.win.location.assigned).toHaveLength(1));
+      if (how === 'gone') s.api.readRelay.mockRejectedValue(new ApiError(410, 'relay_expired', 'gone', null, null));
+      const back = backFromGoogle(s, 6);
+      if (how === 'unreadable') {
+        const { id } = followSlot(s.followKey, 6);
+        const other = await encryptRelayValue(crypto.getRandomValues(new Uint8Array(32)), id, { t: 'passkey_removal', action: 'keep', outcome: 'done' });
+        s.api.readRelay.mockResolvedValueOnce({ ...other, serverTimeMs: NOW });
+      }
+      if (how === 'stop') await s.vaultSays(6, { t: 'stop', code: 'login_timeout' });
+      await vi.waitFor(() => expect(back.stage, how).toBe('removal_result'));
+      expect(document.querySelector('h1')?.textContent, how).toBe('We couldn’t check the removal');
+      expect(text('removal-result-what'), how).toBe('Something went wrong, so we can’t tell whether the removal stopped. Sign in again to check.');
+      const writes = s.api.writeRelay.mock.calls.length;
+      click('removal-result-close');
+      expect(s.win.closed, how).toBe(true);
+      expect(s.api.writeRelay.mock.calls.length, how).toBe(writes);
+      expect(readEmailContext(window.sessionStorage, s.relayId, NOW), how).toBeNull();
+    }
+  });
+
+  it('the proof couldn’t be handed to the vault: “can’t tell”; an error answer that couldn’t be written: nothing changed', async () => {
+    let s = await emailOn(email);
+    click('removal-keep');
+    await vi.waitFor(() => expect(s.page.stage).toBe('code'));
+    s.api.writeRelay.mockRejectedValueOnce(new ApiError(503, 'api_unavailable', 'down', null, null));
+    typeInto('email-code', '333333');
+    submit('email-verify');
+    await vi.waitFor(() => expect(s.page.stage).toBe('removal_result'));
+    expect(document.querySelector('h1')?.textContent).toBe('We couldn’t check the removal');
+    resetDom();
+    s = await emailOn(email);
+    click('removal-keep');
+    await vi.waitFor(() => expect(s.page.stage).toBe('code'));
+    s.api.writeRelay.mockRejectedValueOnce(new ApiError(503, 'api_unavailable', 'down', null, null));
+    click('email-cancel');
+    await vi.waitFor(() => expect(s.page.stage).toBe('removal_result'));
+    expect(document.querySelector('h1')?.textContent).toBe('Removal not stopped');
+    expect(text('removal-result-what')).toBe('The check was cancelled before the code was entered.');
+    expect(text('removal-result-date')).toBe('The passkey still stops working on 17 December.');
+  });
+});

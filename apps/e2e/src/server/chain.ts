@@ -103,6 +103,40 @@ export class Chain {
   readonly opened = new Set<string>();
   readonly accounts = new Map<string, Account>();
 
+  /**
+   * Contract layout v7's removal of an account's root (a passkey), by the root's identity key, as `retire_root` leaves
+   * it (passkey piece 6-5b; put there by tests, `POST /__e2e/links/passkey-wallet`): the two account views carry it as
+   * `retirement`, in force once its time has come. `staleRemovals`: roots whose removal the env's `rpcFallback` goes on
+   * showing after it was stopped (two providers that disagree; tests only).
+   */
+  readonly removals = new Map<string, { requested_by: string; requested_at_ms: number; effective_at_ms: number }>();
+  readonly staleRemovals = new Map<string, { requested_by: string; requested_at_ms: number; effective_at_ms: number } | null>();
+
+  /** `retirement` of `get_identity` and `get_account` for the account of `rootKey`, as `endpoint` answers it; undefined for none. */
+  removalView(rootKey: string, endpoint: 'primary' | 'fallback' = 'primary'): Record<string, unknown> | undefined {
+    const r = this.removals.get(rootKey) ?? (endpoint === 'fallback' ? (this.staleRemovals.get(rootKey) ?? undefined) : undefined);
+    if (!r) return undefined;
+    const inForce = r.effective_at_ms <= Date.now();
+    return { ...r, in_force: inForce, in_force_at_ms: inForce ? r.effective_at_ms : null, recorded: false };
+  }
+
+  /**
+   * `cancel_retire_root` as retire.rs applies it once the proof is checked: the epoch must be the account's, a removal
+   * must wait and not be in force; then it is gone and the epoch moves. The contract's refusal otherwise.
+   */
+  cancelRemoval(rootKey: string, epoch: number): 'stopped' | 'wrong_epoch' | 'no_removal' | 'in_force' {
+    const a = this.accounts.get(rootKey);
+    if (!a || a.epoch !== epoch) return 'wrong_epoch';
+    const r = this.removals.get(rootKey);
+    if (!r) return 'no_removal';
+    if (r.effective_at_ms <= Date.now()) return 'in_force';
+    this.removals.delete(rootKey);
+    // A root marked stale keeps showing this removal on the fallback provider.
+    if (this.staleRemovals.has(rootKey)) this.staleRemovals.set(rootKey, r);
+    a.epoch += 1;
+    return 'stopped';
+  }
+
   /** The account an identity key is in (as root or member). */
   accountOf(key: string): { rootKey: string; account: Account } | null {
     for (const [rootKey, account] of this.accounts) if (rootKey === key || account.members.some((m) => m.key === key)) return { rootKey, account };
@@ -110,21 +144,30 @@ export class Chain {
   }
 
   /** `get_identity` as the contract answers it (lazy activation of a pending member past its time included). */
-  identityView(scopeId: string, provider: string, sub: string): Record<string, unknown> {
+  identityView(scopeId: string, provider: string, sub: string, endpoint: 'primary' | 'fallback' = 'primary'): Record<string, unknown> {
     const key = identityKeyHex(scopeId, provider, sub);
     const found = this.accountOf(key);
     const m = found?.account.members.find((x) => x.key === key);
+    // Layout v7 (links.rs): the removal of the account's root, on the root's own view and on each member's.
+    const removal = found ? this.removalView(found.rootKey, endpoint) : undefined;
     if (found && m) {
-      return { key, status: this.isActive(m) ? 'member' : 'pending', opened: this.opened.has(key), root: found.account.root, effective_at_ms: m.effective_at_ms, account_epoch: found.account.epoch };
+      return { key, status: this.isActive(m) ? 'member' : 'pending', opened: this.opened.has(key), root: found.account.root, effective_at_ms: m.effective_at_ms, account_epoch: found.account.epoch, ...(removal ? { retirement: removal } : {}) };
     }
-    return { key, status: 'own', opened: this.opened.has(key), account_epoch: found?.account.epoch ?? 0 };
+    return { key, status: 'own', opened: this.opened.has(key), account_epoch: found?.account.epoch ?? 0, ...(removal ? { retirement: removal } : {}) };
   }
 
-  accountView(scopeId: string, provider: string, sub: string): Record<string, unknown> | null {
+  accountView(scopeId: string, provider: string, sub: string, endpoint: 'primary' | 'fallback' = 'primary'): Record<string, unknown> | null {
     const found = this.accountOf(identityKeyHex(scopeId, provider, sub));
     if (!found) return null;
     const a = found.account;
-    return { root: a.root, members: a.members.map((m) => ({ key: m.key, provider: m.provider, effective_at_ms: m.effective_at_ms, active: this.isActive(m), auto: m.auto })), epoch: a.epoch, unlinked: a.unlinked };
+    const removal = this.removalView(found.rootKey, endpoint);
+    return {
+      root: a.root,
+      members: a.members.map((m) => ({ key: m.key, provider: m.provider, effective_at_ms: m.effective_at_ms, active: this.isActive(m), auto: m.auto })),
+      epoch: a.epoch,
+      unlinked: a.unlinked,
+      ...(removal ? { retirement: removal } : {}),
+    };
   }
 
   /** A member is active once marked, or past its time (the contract's `member_active`: views count it at once). */
@@ -289,7 +332,7 @@ export class Chain {
   }
 
   /** The contract's view methods the stack's callers use, or undefined for any other. */
-  private view(method: unknown, args: Record<string, unknown>): { value: unknown } | undefined {
+  private view(method: unknown, args: Record<string, unknown>, endpoint: 'primary' | 'fallback' = 'primary'): { value: unknown } | undefined {
     switch (method) {
       case 'get_session':
         return { value: Array.isArray(args.session_public_key) ? this.session(Uint8Array.from(args.session_public_key as number[])) : null };
@@ -336,7 +379,7 @@ export class Chain {
           },
         };
       case 'get_identity':
-        return typeof args.scope_id === 'string' && typeof args.provider === 'string' && typeof args.sub === 'string' ? { value: this.identityView(args.scope_id, args.provider, args.sub) } : undefined;
+        return typeof args.scope_id === 'string' && typeof args.provider === 'string' && typeof args.sub === 'string' ? { value: this.identityView(args.scope_id, args.provider, args.sub, endpoint) } : undefined;
       case 'get_wallet_fingerprints':
         return typeof args.path === 'string' && args.derivation_version === 1 ? { value: this.fingerprints.get(args.path) ?? { generation: 1, entries: [] } } : undefined;
       case 'get_session_opened': {
@@ -346,7 +389,7 @@ export class Chain {
         return { value: this.session(key) ? (this.sessionOpened.get(toHex(key)) ?? null) : null };
       }
       case 'get_account':
-        return typeof args.scope_id === 'string' && typeof args.provider === 'string' && typeof args.sub === 'string' ? { value: this.accountView(args.scope_id, args.provider, args.sub) } : undefined;
+        return typeof args.scope_id === 'string' && typeof args.provider === 'string' && typeof args.sub === 'string' ? { value: this.accountView(args.scope_id, args.provider, args.sub, endpoint) } : undefined;
       default:
         return undefined;
     }
@@ -475,7 +518,7 @@ export class Chain {
       } catch {
         return err('PARSE_ERROR');
       }
-      const v = this.view(req.params.method_name, args ?? {});
+      const v = this.view(req.params.method_name, args ?? {}, endpoint);
       if (!v) return err('MethodResolveError');
       return ok({ result: Array.from(utf8(JSON.stringify(v.value))), logs: [], block_height: 1, block_hash: VIEW_BLOCK_HASH });
     }

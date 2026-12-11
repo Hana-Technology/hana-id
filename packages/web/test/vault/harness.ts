@@ -472,7 +472,9 @@ export class FakeBackend {
     const found = this.accountOf(key);
     const m = found?.account.members.find((x) => x.key === key);
     if (found && m) {
-      return { key, status: m.active ? 'member' : 'pending', opened: this.opened.has(key), root: found.account.root, effective_at_ms: m.effective_at_ms, account_epoch: found.account.epoch };
+      // Layout v7 (links.rs `get_identity`): a member's view carries its account root's removal.
+      const rootRetirement = this.retirements.get(found.rootKey);
+      return { key, status: m.active ? 'member' : 'pending', opened: this.opened.has(key), root: found.account.root, effective_at_ms: m.effective_at_ms, account_epoch: found.account.epoch, ...(rootRetirement ? { retirement: rootRetirement } : {}) };
     }
     const retirement = this.retirements.get(key);
     return { key, status: 'own', opened: this.opened.has(key), account_epoch: found?.account.epoch ?? 0, ...(retirement ? { retirement } : {}) };
@@ -531,6 +533,44 @@ export class FakeBackend {
     account.unlinked.push(member);
     if (!account.members.some((m) => m.active)) this.retirements.delete(rootKey);
     return say('unlinked', json(200, { result: null, nearTx: this.nextTx(), requestId: 'rq' }));
+  }
+
+  /**
+   * Piece 6-5b: a backup's stop of its wallet's waiting removal (`cancel_retire_root` by an active member, retire.rs),
+   * as the API and the contract check it: the token's own identity is an active member of an account whose root is a
+   * passkey, its `nonce` claim is the `link_change` nonce of `cancel-retire-root` for that root, that member, the
+   * account's epoch and the body's salt, no removal in force, the epoch current, a removal waiting; then the removal
+   * is deleted and the epoch moved. (The token's signature is the vault's own check, tested there.)
+   */
+  private backupStop(path: string, b: Record<string, unknown>): Response {
+    const at = this.removalCalls.push({ path, body: b, outcome: '' }) - 1;
+    const say = (outcome: string, r: Response): Response => {
+      this.removalCalls[at]!.outcome = outcome;
+      return r;
+    };
+    let who: { provider: 'google' | 'email'; sub: string };
+    let nonce: unknown;
+    try {
+      const jwt = b.jwt as string;
+      who = FakeBackend.tokenIdentity(jwt);
+      nonce = (JSON.parse(fromUtf8(base64UrlDecode(jwt.startsWith('{') ? (JSON.parse(jwt) as { payload: string }).payload : jwt.split('.')[1]!))) as { nonce?: unknown }).nonce;
+    } catch {
+      return say('refused', apiError(401, 'token_invalid'));
+    }
+    const memberKey = identityKeyHex(SCOPE, who.provider, who.sub);
+    const found = this.accountOf(memberKey);
+    const member = found?.account.members.find((m) => m.key === memberKey);
+    if (!found || !member || found.rootKey === memberKey) return say('refused', apiError(422, 'link_refused', { reason: 'not_in_account' }));
+    const expected = linkChangeNonce(ENV.signer, SCOPE, 'cancel-retire-root', fromHex(found.rootKey), fromHex(memberKey), b.epoch as number, Uint8Array.from(b.salt as number[]));
+    if (nonce !== expected) return say('refused', apiError(422, 'link_refused', { reason: 'link_mismatch' }));
+    if (found.account.root.provider !== 'passkey') return say('refused', apiError(422, 'link_refused', { reason: 'not_a_passkey' }));
+    if (!member.active) return say('refused', apiError(409, 'link_pending'));
+    if (b.epoch !== found.account.epoch) return say('refused', apiError(422, 'link_refused', { reason: 'stale_epoch' }));
+    if (this.retirements.get(found.rootKey)?.in_force === true) return say('refused', apiError(409, 'sign_in_removed'));
+    if (!this.retirements.has(found.rootKey)) return say('refused', apiError(422, 'link_refused', { reason: 'no_removal' }));
+    this.retirements.delete(found.rootKey);
+    found.account.epoch += 1;
+    return say('stopped', json(200, { result: null, nearTx: this.nextTx(), requestId: 'rq' }));
   }
 
   /** The identity a token names (Google compact or email JWS JSON). */
@@ -853,13 +893,16 @@ export class FakeBackend {
       return json(200, { result: { effectiveAtMs }, nearTx: this.nextTx(), requestId: 'rq' });
     }
     if (call.path === '/v1/link/retire/cancel' || (call.path === '/v1/link/unlink' && typeof b.jwt === 'string' && isPasskeyProofText(b.jwt))) {
+      // Piece 6-5b: a token here is a backup's stop; a passkey proof is the passkey's own change (piece 6-5).
+      const byToken = typeof b.jwt === 'string' && !isPasskeyProofText(b.jwt);
+      const change = (): Response | Promise<Response> => (byToken ? this.backupStop(call.path, b) : this.passkeyChange(call.path, b));
       const answer = this.removalAnswer?.(call.path) ?? null;
       if (answer) {
-        if (answer.landed) await this.passkeyChange(call.path, b);
+        if (answer.landed) await change();
         else this.removalCalls.push({ path: call.path, body: b, outcome: 'answered' });
         return answer.response;
       }
-      return this.passkeyChange(call.path, b);
+      return change();
     }
     if (call.path === '/v1/link/cancel' || call.path === '/v1/link/unlink') {
       for (const a of this.accounts.values()) {

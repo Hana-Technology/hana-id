@@ -2817,8 +2817,9 @@ relays the backup's token as any member's.
   `link_pending`. One rule is stricter: with no follow-up channel for the notice, a backup of a passkey wallet is
   refused (`root_unsupported`); other members go on without it, as before.
 - **Removals** (the contract's rules): a removed backup is on its own again and opens its own wallet, once both
-  providers say so; a removal of the passkey, waiting or in force, leaves the backup opening the same path. The
-  notices for a waiting removal are piece 6-5's.
+  providers say so; a removal of the passkey, waiting or in force, leaves the backup opening the same path. A
+  waiting removal is shown to the backup before the wallet opens, with **Keep this passkey** ("A backup meets a
+  waiting removal", below; D1048).
 - **Key export**: a session records whether a member opened it (`Session.viaMember`, the record's optional
   `viaMember: true`). For a passkey wallet's session the passkey opened, `hana_export` names the passkey to the
   export window (`passkeySub`, D1041: the passkey step). For one a backup opened it never does
@@ -2966,10 +2967,50 @@ reused lines in `auth/change-text.ts`).
   because the vault can't know whether another sign-in moved money); the
   page is told "Sign in again". The card reads the reason only under those two codes. The tap opens a fresh sign-in window with a new session key. Any other answer,
   `404 unknown_session` with `sessionKeyInUse` included, is the plain failure card as before.
-- **Not built here**: F with Keep for a backup at its next Google or email sign-in. (A backup's own request is
-  Home's "Remove this passkey", by Home's own route `POST /v1/home/link/retire`: D1042, D1046.) F can't be built yet: the vault refuses a Google or email member of a passkey's wallet before anything else
-  (`pathIdentity`, `root_unsupported`), so a backup doesn't open the wallet at all today (D1044; the work toward F
-  is on the unmerged branch `feat/passkey-6-5-backup-keep-wip`). See `passkey-spec.md` 6-5's note.
+- **A backup meets a waiting removal (piece 6-5b part 1, D1048; `vault/login.ts` `backupRemoval`, `backupKeep`,
+  `stopOutcome`; `vault/passkey.ts` `backupRemovalOffer`, `readBackupAccount`; `auth/email-page.ts`
+  `showRemovalWaiting`, `drawRemovalResult`; `auth/removal-words.ts`; core `relay.ts` `removal_waiting`).** A Google
+  or email sign-in that is an active member of a wallet made with a passkey (D1045), while the passkey's removal
+  waits:
+  - **When.** After the member's notice and before the wallet opens, from the identity view the path came from
+    (confirmed on both providers; no second read decides whether the notice shows). Not for a removal in force, one
+    within `PASSKEY_REMOVAL_MARGIN_MS` of its time or past it on the device's clock, or when the follow-up channel
+    has fewer than three notice slots left (`FollowChannel.hasRoom`).
+  - **The notice.** `removal_waiting`: `effectiveAtMs`, `waitMs`, `self` when this sign-in asked, and `prove` when a
+    stop can be offered: the account read now on both providers must agree and match the view (the same passkey
+    root, this sign-in an active member, the same removal and epoch), and four notice slots must be left. `prove` is
+    Google's (the nonce and the account, as `loginHint`) or email's (`link_change` with the commitment). The nonce is
+    the `link_change` nonce of `cancel-retire-root` for this root, this member as the actor, the epoch and a 32-byte
+    salt made per notice. No sub, key or address is in the notice.
+  - **The screen** (`/login/email`'s follow-up mode, for both methods): F ("You asked to remove this passkey. It
+    stops working on …") with `self`, else D1017's line 6; **Keep this passkey** (only with `prove`) and **Continue**
+    (`{choice: 'keep'}`: the sign-in goes on, nothing sent); under them D881's line for the check ("Google will ask
+    you to sign in again…" / "We'll send one more code…"). Keep runs that check (Google through `/login/callback`'s
+    `proof` leg; a code to the address this window proved) and answers `{idToken, as: 'proof'}`, or `{error}` when
+    the check didn't finish. The window remembers that it started a stop (`removalKeep` in the email context: the
+    slot, the method and the removal's date; nothing secret), so the vault's next word shows as its result after the
+    Google round trip too.
+  - **The vault's side.** It verifies the token itself (the same provider and `sub` as this sign-in, exactly the
+    offered nonce, not expired; else `refused` with `token_invalid`, nothing sent), then one `POST
+    /v1/link/retire/cancel` `{jwt, epoch, salt}`. After every answer it reads the account on both providers
+    (`stopOutcome`, shared with the passkey's own Keep): `done` only when the API said so and both show no removal,
+    else `unknown` (`unchecked`); after a refusal `none`, `late`, `refused` (with the code and the date) or `unknown`
+    as for the passkey's own stop. An `{error}` answer sends nothing: `refused` with the code step's own reason or
+    `google_not_proved` (`passkeyRemovalFailure`: `not_proved`). Any other answer ends the sign-in (`token_invalid`).
+    It sends `passkey_removal` (`action: 'keep'`) and waits; `{choice: 'keep'}` goes on signing in, after `late` too.
+  - **The result** (the removal set's words): "Removal stopped" / "The passkey still works." / the devices line (E);
+    "Removal not stopped" with J, L, or the date line and H, I, M or N with D881's advice; "We couldn't check the
+    removal" (O), also when the vault's word never comes, can't be read, or is the sign-in's `stop`. **Close** goes
+    on signing in (without the vault's word it only closes the window). A `passkey_removal` for a stop this window
+    didn't start, or for another action, ends the sign-in ("Sign-in stopped", `passkey_removal_mismatch`).
+  - **Unchanged**: a build without passkeys and an SDK before 0.8.0 refuse such a backup as before
+    (`root_unsupported`); the API, the contract and every path. Tests:
+    `packages/web/test/vault/passkey-backup-keep.test.ts`, `test/auth/email-follow.test.ts` ("passkey piece 6-5b"),
+    `test/auth/window-title.test.ts`, `test/vault/early-display-unit.test.ts` (`hasRoom`),
+    `packages/core/test/passkey-relay.test.ts`, `apps/e2e/tests/passkey-backup-keep.spec.ts`.
+  - **Not built**: the member's notice still names "a passkey" as opening the wallet when that passkey's removal is
+    in force (its truthful line needs the Tech Lead's words, D1048). A backup's own request is Home's "Remove this
+    passkey" (`POST /v1/home/link/retire`: D1042, D1046).
 
 Tests: `packages/core/test/passkey-relay.test.ts` (the protocol's shapes), `packages/web/test/vault/passkey-signin.test.ts`
 ("piece 6-5": the offer, both actions end to end through a fake contract in `test/vault/harness.ts`, every outcome,

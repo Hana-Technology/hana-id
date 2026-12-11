@@ -1,0 +1,53 @@
+### D1048. A backup's sign-in shows its passkey wallet's waiting removal, with Keep this passkey
+- Date 2026-12-11 · Status: **built, for the Tech Lead's review on its PR** (not merged, not deployed; unreachable while no manifest has the `passkey` block and no released SDK is 0.8.0; every line on its screens was already approved: D1017, D1027, D881, W11) · Branch: `feat/passkey-6-5b-backup-keep` · Relates to D1037, D1044, D1045, D962, D985
+- **Decision.** Piece 6-5b part 1 (`passkey-spec.md` 6.5, F), the part D1044 left until a backup could open a passkey
+  wallet (D1045). (1) When a Google or email sign-in that is an active member (a backup) of a wallet made with a
+  passkey signs in while that passkey's removal waits, the vault tells the window after the member's notice and
+  before the wallet opens: `removal_waiting`, with the removal's time, its wait, `self` when this very sign-in asked,
+  and, when a stop can be offered, the proof it needs (`prove`). The window shows F ("You asked to remove this
+  passkey. It stops working on …") or D1017's line 6 as changed by D1027 ("Another sign-in asked to remove the
+  passkey. …"), **Keep this passkey** and **Continue** (W11: sign in, the removal left waiting).
+  (2) **Who may Keep is the chain's rule, never the vault's alone.** The contract lets any active member cancel
+  (`cancel_retire_root`, spec section 3). The vault offers Keep only when the account read now on both NEAR
+  providers agrees with the view the path came from (the same passkey root, this sign-in an active member, the same
+  removal, the same epoch). The API and the contract check the proof again, whatever the vault said.
+  (3) **The proof is fresh and bound.** Keep asks for a new sign-in of the same method (Google again for the account
+  named, or one more code to the address) whose token carries the `link_change` nonce of `cancel-retire-root` for
+  this root, this member, the account's epoch and a 32-byte salt the vault makes per notice. Before anything is sent
+  the vault checks the token itself: the same provider and `sub` as this sign-in, exactly that nonce, not expired.
+  Then one `POST /v1/link/retire/cancel` with the token, the epoch and the salt. The token is used for nothing else.
+  (4) **Fail closed.** The result (`passkey_removal`, `action: 'keep'`) is read from the chain on both providers
+  after every answer: "Removal stopped" only when the API said so and both providers show no removal; the API saying
+  so with a provider still showing it, or a provider not answering, is "We couldn't check the removal". A refusal
+  shows "Removal not stopped" with the removal's date and the removal set's line (H, I, J, L, M, N); "too late" and
+  "nothing to stop" are said only when the chain shows it; a code the vault doesn't know is "can't tell". A check
+  that didn't finish (the code step cancelled, Google's cancel) sends nothing and says so. A proof of another
+  account, over another nonce, or sent where no stop was offered relays nothing. If the sign-in ends while the vault
+  holds the proof, or its word never reaches the window, the window says "We couldn't check the removal".
+  (5) **Close goes on signing in**, after "Too late" too: unlike the passkey holder (D1037), a backup still opens the
+  wallet when the removal is in force.
+  (6) **Where nothing is shown.** No removal; a removal in force; one within a minute of taking force or past its
+  time on the device's clock (`PASSKEY_REMOVAL_MARGIN_MS`, as the passkey's own notice); no room left in the
+  follow-up channel for the notice, `leave` and the last word (three notice slots; four for Keep, else Continue
+  only). A build without passkeys and a page on an SDK before 0.8.0 refuse such a backup as before
+  (`root_unsupported`, D1045): nothing changes for them. No API, contract, SDK or derivation change.
+  (7) One file now holds the removal words both pages show (`auth/removal-words.ts`); the passkey page reads the same
+  strings as before.
+- **Why.** The spec promises the notice "at every other sign-in's next sign-in": a backup is the sign-in most likely
+  to be used while a removal waits, and for a removal someone else asked (a taken-over second backup, or the passkey
+  itself in other hands) it is the place the owner can stop it without the passkey. Reading the outcome from the
+  chain keeps the window honest when an answer is lost or an API lies; a wrong "stopped" would leave the owner
+  believing a removal was cancelled when it was not.
+- **Rejected.** Deciding in the vault who may stop (the contract already does, and a vault rule could drift from it);
+  reusing the sign-in's own token for the stop (its nonce is the session's: the contract would refuse it, and a proof
+  must be for one action); showing "Removal stopped" on the API's answer alone; ending the sign-in after a failed
+  stop (the backup may need the wallet now, to move the money); "Remove that sign-in" for a backup (a member can't
+  remove another member; only the root can); a full-stack test of the email backup's code for the stop (the e2e
+  stack's chain is below layout v7, where the email issuer refuses the action; covered by the vault's and the
+  window's own tests).
+- **Not done here, waiting for words (review Low, PR 365).** The member's notice still says "a passkey opens the same
+  wallet" when that passkey's removal is in force. Dropping the notice then would let whoever made the link wait it
+  out (D961: no time limit), and the removed passkey's holder may still hold the wallet's key, so the fix is a
+  truthful line, which needs the Tech Lead's wording. Proposed on the PR.
+- Address impact: **none**. No path or key derivation is touched; the backup's session is on the passkey wallet's
+  existing path, as D1045 left it.

@@ -702,3 +702,32 @@ describe('the slots kept for what must follow (with earlier screens)', { retry: 
     expect(ch.noticeIfRoom({ t: 'early_discard' }, 3)).toBeNull();
   });
 });
+
+describe('the follow-up channel’s room for a screen and what must follow it (passkey piece 6-5b)', () => {
+  it('`hasRoom(n)` is true only while n notice slots are free; a closed channel has none', async () => {
+    const { api } = relayApi(async () => undefined);
+    const k = keys();
+    const ch = new FollowChannel(api, instantTimers, k.relay, k.follow);
+    // Six notice slots (2, 4, … 12). A backup's removal notice needs three (itself, `leave`, the last word); with
+    // "Keep this passkey" four (its outcome too).
+    const room: [boolean, boolean][] = [];
+    for (let sent = 0; sent <= 6; sent++) {
+      room.push([ch.hasRoom(3), ch.hasRoom(4)]);
+      ch.noticeIfRoom({ t: 'early_new' }, 1);
+    }
+    expect(room).toEqual([
+      [true, true],
+      [true, true],
+      [true, true],
+      [true, false],
+      [false, false],
+      [false, false],
+      [false, false],
+    ]);
+    const open = new FollowChannel(api, instantTimers, k.relay, k.follow);
+    expect(open.hasRoom(1)).toBe(true);
+    open.close();
+    expect(open.hasRoom(1)).toBe(false);
+    await settle();
+  });
+});

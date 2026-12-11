@@ -14,6 +14,7 @@ import type { HomeScope } from '../../src/auth/home-api.ts';
 import {
   HOME_SIGN_INS_TITLE,
   type HomeSignIns,
+  type HomeSignInsKeepDeps,
   type HomeSignInsWho,
   SIGN_INS_READ_LIMIT_MS,
   SIGN_IN_MAX_MS,
@@ -98,7 +99,7 @@ interface Harness {
   mount(scopeId?: string): void;
 }
 
-function start(chain: Chain, who: HomeSignInsWho | null, o: { gesture?: boolean } = {}): Harness {
+function start(chain: Chain, who: HomeSignInsWho | null, o: { gesture?: boolean; keep?: HomeSignInsKeepDeps } = {}): Harness {
   const running = new Set<Promise<unknown>>();
   let lateResolve: (() => void)[] = [];
   const h = { chain, chain2: null, noSecond: false, who, ended: false, now: T0, calls: [], view: null } as unknown as Harness;
@@ -134,6 +135,7 @@ function start(chain: Chain, who: HomeSignInsWho | null, o: { gesture?: boolean 
       void p.finally(() => running.delete(p));
     },
     now: () => h.now,
+    ...(o.keep ? { keep: o.keep } : {}),
     sleep: () =>
       new Promise<void>((r) => {
         lateResolve.push(r);
@@ -1252,5 +1254,68 @@ describe('D898 option A: “Open {App} to cancel it” on a waiting sign-in', ()
     expect(box).not.toBeNull();
     // Only the waiting row's amber box has the link.
     expect(document.querySelectorAll('a.home-sign-in-open')).toHaveLength(1);
+  });
+});
+
+describe('Home signed in with a passkey (piece 6-6)', () => {
+  const K = { provider: 'passkey', sub: 'a'.repeat(64) };
+  const asPasskey: HomeSignInsWho = { provider: 'passkey', sub: K.sub, address: null };
+  const DEC17 = Date.UTC(2026, 11, 17, 12);
+  const one: Member[] = [{ who: E, effectiveAtMs: T0 - 5 * DAY, active: true, auto: false }];
+  const waiting = { requested_by: key(E), requested_at_ms: DEC17 - 7 * DAY, effective_at_ms: DEC17, in_force: false, in_force_at_ms: null, recorded: false };
+  const inForce = { requested_by: key(E), requested_at_ms: DEC17 - 7 * DAY, effective_at_ms: DEC17, in_force: true, in_force_at_ms: DEC17, recorded: true };
+  const wallet = (retirement?: unknown, members = one): Chain => ({ opened: new Set([key(K)]), accounts: [{ root: K, members, epoch: 4, ...(retirement === undefined ? {} : { retirement }) }] });
+  const keepDeps = (): HomeSignInsKeepDeps =>
+    ({ api: { retireCancel: vi.fn() }, clock: { now: () => T0 }, passkey: { env: ENV, near: { independent: () => null } }, session: () => null, onSignedOut: () => {} }) as unknown as HomeSignInsKeepDeps;
+  const v = (chain: Chain) => views(chain, S, K);
+
+  it('the model: the passkey’s own row first, “A passkey”, the wallet’s own; alone, its own wallet', () => {
+    const alone = signInModel(S, K, parseIdentityView(v({ opened: new Set([key(K)]), accounts: [] }).identity), null);
+    expect(alone.state === 'list' && alone.rows.map((r) => [r.kind, r.role, r.you])).toEqual([['other', 'first', true]]);
+    const m = signInModel(S, K, parseIdentityView(v(wallet(waiting)).identity), parseAccountView(v(wallet(waiting)).account));
+    if (m.state !== 'list') throw new Error('no list');
+    expect(rowName(m.rows[0]!, null)).toBe(SIGN_IN_TEXT.passkeyName);
+    expect(m.rows[0]!.you && m.rows[0]!.stops).toEqual({ atMs: DEC17, waitMs: 7 * DAY });
+    expect(m.viewer.rootPower).toBe(true);
+    expect(m.epoch).toBe(4);
+  });
+
+  it('the model: the passkey’s removal in force is its own state (none of the wallet’s sign-ins), with the day it took force; recorded or not', () => {
+    for (const r of [inForce, { ...inForce, recorded: false }]) {
+      const c = wallet(r);
+      expect(signInModel(S, K, parseIdentityView(v(c).identity), parseAccountView(v(c).account))).toEqual({ state: 'removed', atMs: DEC17, waitMs: 7 * DAY });
+    }
+  });
+
+  it('on the page: “Keep this passkey” on its own row while the removal waits, never otherwise', async () => {
+    const h = start(wallet(waiting), asPasskey, { keep: keepDeps() });
+    await shown(h);
+    const own = document.querySelector('#home-sign-ins-list > li[data-you="true"]');
+    expect(own?.textContent).toContain('This passkey stops working on 17 December.');
+    expect(own?.querySelector('#home-passkey-keep-0')?.textContent).toBe('Keep this passkey');
+    expect(document.querySelectorAll('[id^="home-passkey-keep-"]')).toHaveLength(1);
+    resetDom();
+    const none = start(wallet(null), asPasskey, { keep: keepDeps() });
+    await shown(none);
+    expect(document.querySelector('[id^="home-passkey-keep"]')).toBeNull();
+    // Another sign-in of the wallet sees the waiting line but no button (the stop is the passkey's own).
+    resetDom();
+    const other = start(wallet(waiting), { provider: 'email', sub: E.sub, address: ADDRESS }, { keep: keepDeps() });
+    await shown(other);
+    expect(document.querySelector('[id^="home-passkey-keep"]')).toBeNull();
+    // Without the keep's needs (an env without passkeys), no row offers it.
+    resetDom();
+    const off = start(wallet(waiting), asPasskey);
+    await shown(off);
+    expect(document.querySelector('[id^="home-passkey-keep"]')).toBeNull();
+  });
+
+  it('on the page: a removed passkey sees “Passkey removed on …” and the “move your money” warning, and no sign-in', async () => {
+    const h = start(wallet(inForce), asPasskey, { keep: keepDeps() });
+    await shown(h);
+    expect(document.getElementById('home-sign-ins-passkey-removed')?.textContent).toBe('Passkey removed on 17 December');
+    expect(document.getElementById('home-sign-ins-passkey-removed-money')?.textContent).toBe(SIGN_IN_TEXT.passkeyRemovedMoney);
+    expect(document.getElementById('home-sign-ins-list')).toBeNull();
+    expect(document.getElementById('home-sign-ins-summary')?.hasAttribute('data-read')).toBe(false);
   });
 });

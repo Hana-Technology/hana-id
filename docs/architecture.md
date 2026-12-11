@@ -1813,7 +1813,8 @@ With `PASSKEYS` on (no env yet; P5-c, D1032) the token may instead be a passkey'
 Home nonce, made on the auth origin, while `("passkey", "hana-home")` is on the exit list: the gate checks its bytes
 first, then the Home key's signature, then the proof itself (the record on both RPC providers), and answers
 `{provider: "passkey", sub}`; `POST /v1/home/login` then takes the same passkey's proof for the session and opens only a
-scope where that passkey already has a wallet. No Home page offers a passkey yet (piece 6, 6-6).
+scope where that passkey already has a wallet. The page's side is piece 6-6 (D1039, below: "Passport Home with a
+passkey"); `GET /v1/home/config` says `passkeySignIn` only with `PASSKEYS` on.
 Nothing here derives a key: that's H3. Layouts live in `packages/core/src/home.ts` (`@hana-id/core/home`), shared by the
 page and the API, with Node vectors in `packages/core/test/vectors/home-v1.json`.
 
@@ -2108,11 +2109,34 @@ mail say the same date on every device; the wait is the removal's own, `effectiv
 pause and unpause raises the unlock floor, so Home may say "Passkey removed on …" and later "stops working on …"; and
 the mail decides "under a day" from the env's set wait, Home from the removal's real wait, so a short wait stretched
 past a day by the unlock floor shows a time in the mail but not in Home. The banner's "Remove it" is still
-offered to the wallet's own sign-in only. Still not built (D1023 says why each waits): Home's cancel of a removal and
-every screen of the passkey's holder (no page signs in with a passkey), a backup's flow in the sign-in window (words
-not chosen), and two of the three earlier follow-ups: the oldest sign-in
-can remove another once the passkey is removed but no window offers it, and
-a removed passkey as the viewer reads as a disputed read (unreachable while Home has no passkey sign-in).
+offered to the wallet's own sign-in only. Home signed in with the passkey itself is piece 6-6 (D1039, "Passport
+Home with a passkey" below): its own row gets **Keep this passkey** while the removal waits, and once it is in force
+the passkey sees the removed line and the money warning, with no list. Still not built (D1023 says why each waits): a
+backup's flow in the sign-in window (words not chosen), and one of the three earlier follow-ups: the oldest sign-in
+can remove another once the passkey is removed but no window offers it.
+
+**Passport Home with a passkey (piece 6-6, D1039; branch `feat/passkey-6-6-home`, not merged, not deployed;
+`home-passkey.ts`, `home-passkey-keep.ts`, `home-page.ts`, `home-export.ts`, `export-path.ts`).** Reached only where
+`GET /v1/home/config` says `passkeySignIn: true` (sent only with `PASSKEYS` on, `true` while `("passkey",
+"hana-home")` is in force on the exit list), the build has a passkey domain and that domain is the auth origin's host.
+*Sign-in*: **Continue with a passkey** makes the Home key, then asks the device (in the click, any passkey of the
+domain) for an ordinary proof for `hana-home` over the Home nonce, ending with the Home sign-in. Before using it the
+page checks it as the vault checks a window's answer (`checkPasskeyProof`, `vault/passkey.ts`): the record and the
+passkey domains on both NEAR providers, this env's domain, the auth origin as the browser-signed address. Afterwards
+every prompt offers only that passkey (`allowCredentials`) and refuses another's answer. *Wallets*: the API marks
+nothing `mine` for a passkey (it has no directory row), so the page reads `get_identity(scope, "passkey", sub)` on
+both providers for every listed scope, five at a time (`readPasskeyWallets`); an own, opened identity is the passkey's
+wallet, shown under "Your wallets" with its addresses hidden until opened; one whose removal is in force can't be
+opened here. A read that differs between the providers fails the list. *No name*: the "Your name" row and "What this
+app gets" are hidden (D1032 point 6); the bar has Sign out alone. *Opening and moving a wallet* (`home-export.ts`):
+the exit route only; the derive's proof is the signed-in passkey's for `hana-home` over the session nonce, the session
+key signs the passkey CKD payload, and the path is `{scope}#passkey#{sub}#0` (`exportPath`; the vault's own); the
+API's `409 sign_in_removed` reads "This passkey no longer works here". *Keep this passkey* (`home-passkey-keep.ts`):
+on the passkey's own row in "Ways to sign in" while its removal waits; one prompt (an ordinary proof for
+`passkey:<scope>` over `linkChangeNonce(…, "cancel-retire-root", passkey, passkey, epoch, salt)`) and one `POST
+/v1/home/link/retire/cancel`; the chosen lines (passkey-spec 6.13: C, E, G, J, L, O) and Home's existing removal
+cancel reasons for the rest; fail closed (O) when the outcome is unknown. Not built: the export window's passkey step
+(the partner `hana_export` window; the vault still refuses it) and "Use another way" after a check (D1035).
 
 **Cancel this link inside Home (D902, D898 option B; `home-link-cancel.ts`, `apps/api/src/home/link-cancel.ts`; PR 131,
 live on sandbox-dev since 2026-12-01).** On a waiting email or Google account that the viewer may cancel (an active sign-in of the wallet, not

@@ -3080,6 +3080,27 @@ changes. Where it differs from the text above, or settles what the text left ope
   `checkPasskeyAnswer` over an in-test chain. The whole stack (the vault page, `/v1/login`, the mocked contract) with a
   passkey is not in the e2e yet: it needs SDK 0.8.0 (6-3).*
 
+*2026-12-11, 6-6 as built (D1039; branch `feat/passkey-6-6-home`; `architecture.md` "Passport Home with a passkey",
+`security.md` "Passport Home with a passkey"). No contract change; no path or derivation input changes. Where it
+differs from the text above, or settles what the text left open:*
+
+- *`GET /v1/home/config` gains `passkeySignIn` (only with `PASSKEYS=on`: `true` while `("passkey", "hana-home")` is in
+  force). Home shows W1 only with it, a passkey domain in the build and that domain as the auth origin's host; W33
+  under it, W23 in its place without WebAuthn. W4 isn't shown on Home.*
+- *Home checks its own sign-in proof before using it (the vault's checks: both providers, this env's domain, the auth
+  origin's address) and after the sign-in offers only that passkey (`allowCredentials`).*
+- *Wallets: every listed scope's `get_identity(scope, "passkey", sub)` on both providers (five at a time); an own,
+  opened identity is a wallet; any difference fails the list. No wallets: W32. A removal in force: the wallet shows as
+  not openable here, and "Ways to sign in" shows "Passkey removed on <date>" and the money line.*
+- *The name row and "What this app gets" are hidden for a passkey (D1032 point 6).*
+- *Opening and moving a wallet: the exit route, one prompt, the passkey CKD payload; `409 sign_in_removed` reads
+  "This passkey no longer works here".*
+- *Keep this passkey: on the passkey's own row while its removal waits; one prompt, one
+  `POST /v1/home/link/retire/cancel`; lines C, E, G, J, L, O, and Home's existing reasons for M, N, H.*
+- *Not built: the export window's passkey step (still refused by the vault, as 6-2 says); "Use another way" after a
+  check (open, D1035); a who line in Home's bar for a passkey (none chosen; the bar has Sign out alone). The signed-out
+  muted line still names only Google.*
+
 **Piece 6 is 17 to 21 days, not this spec's 10 to 13:** the old estimate had no removal screens, no Home cancel, no SDK
 gate and one backup path. With P5-a to P5-c (6 to 8) running first or beside, and 6-4 to 6-6 side by side, the
 elapsed time from start to staff testing on sandbox-dev (after 6-1, 6-2, 6-3 and the v7 upgrade) is about 10 to 12

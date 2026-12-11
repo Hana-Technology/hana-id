@@ -38,6 +38,7 @@ import { type Child, type Dom, addressText, maskedAddress, originText, supportCo
 import { plainProblem } from './home-problems.ts';
 import type { HomeApp, HomeScope } from './home-api.ts';
 import { type HomeLinkCancel, type HomeLinkCancelDeps, cancelOffer, startHomeLinkCancel } from './home-link-cancel.ts';
+import { type HomePasskeyKeep, type HomePasskeyKeepDeps, startHomePasskeyKeep } from './home-passkey-keep.ts';
 import type { NearReader } from './near-rpc.ts';
 import type { GestureCheck, PageWindow } from './page-window.ts';
 import { BTN, alert, icon } from './ui.ts';
@@ -106,6 +107,12 @@ export interface SignInViewer {
 /** `rootKey`: the account's root (hex), which a cancel's nonce commits to too; it has no row once its removal is in force. */
 export type SignInModel =
   | { readonly state: 'no_wallet' }
+  /**
+   * Piece 6-6: the viewer is the passkey this wallet was made with, and its removal is in force: it no longer opens the
+   * wallet and sees none of its sign-ins (the API gives a removed passkey nothing of its former wallet, D1032 point 9).
+   * When it took force, and how long it waited from when it was asked (for the date's form).
+   */
+  | { readonly state: 'removed'; readonly atMs: number; readonly waitMs: number }
   | {
       readonly state: 'list';
       readonly viewer: SignInViewer;
@@ -148,9 +155,15 @@ export function signInModel(scopeId: string, me: { provider: string; sub: string
   const keys = new Set([rootKey, ...account.members.map((m) => m.key)]);
   if (keys.size !== account.members.length + 1) throw new ViewShapeError('get_account keys');
   const rootKind = kindOf(account.root.provider);
-  // Only a passkey is ever removed from its wallet (retire.rs), and Home never signs in with one.
+  // Only a passkey is ever removed from its wallet (retire.rs).
   const rootRemoved = account.retirement?.inForce === true;
-  if (rootRemoved && (rootKind !== 'other' || rootKey === myKey)) throw new ViewShapeError('get_account retirement');
+  if (rootRemoved && account.root.provider !== PASSKEY_PROVIDER) throw new ViewShapeError('get_account retirement');
+  // Piece 6-6: Home signed in with that passkey. Its removal is in force: only that is said, with the day it took force.
+  if (rootRemoved && rootKey === myKey && account.retirement) {
+    const atMs = account.retirement.inForceAtMs ?? account.retirement.effectiveAtMs;
+    if (atMs > SIGN_IN_MAX_MS) throw new ViewShapeError('get_account retirement');
+    return { state: 'removed', atMs, waitMs: Math.max(0, atMs - account.retirement.requestedAtMs) };
+  }
   const active = account.members.filter((m) => m.active);
   // A removal is in force only with a sign-in left that opens the wallet.
   if (rootRemoved && active.length === 0) throw new ViewShapeError('get_account retirement');
@@ -473,7 +486,8 @@ export function isPlainHttpsOrigin(v: unknown): v is string {
 // ---- the section ----
 
 export interface HomeSignInsWho {
-  provider: 'google' | 'email';
+  /** `passkey`: Home signed in with a passkey (piece 6-6); `sub` is its fingerprint. */
+  provider: 'google' | 'email' | 'passkey';
   sub: string;
   /** An email sign-in's address (memory only), else null. */
   address: string | null;
@@ -498,7 +512,14 @@ export interface HomeSignInsDeps {
    * clock, Home's settings and its live Google sign-in. Absent: no row offers it (each keeps option A or its sentence).
    */
   cancel?: HomeSignInsCancelDeps;
+  /**
+   * What "Keep this passkey" needs (piece 6-6): the Home API, the server clock, the prompt's own needs and Home's live
+   * passkey sign-in. Absent: no row offers it.
+   */
+  keep?: HomeSignInsKeepDeps;
 }
+
+export type HomeSignInsKeepDeps = Pick<HomePasskeyKeepDeps, 'api' | 'clock' | 'passkey' | 'session' | 'onSignedOut'>;
 
 export type HomeSignInsCancelDeps = Pick<HomeLinkCancelDeps, 'authOrigin' | 'api' | 'relay' | 'jwks' | 'clock' | 'config' | 'signingIn' | 'onSignedOut' | 'session' | 'sleep'>;
 
@@ -521,6 +542,8 @@ export interface HomeSignIns {
   onMessage(e: MessageEvent): boolean;
   /** The cancel's step on screen (D902), or null. */
   readonly cancelStage: HomeLinkCancel['stage'];
+  /** "Keep this passkey"'s step on screen (piece 6-6), or null. */
+  readonly keepStage: HomePasskeyKeep['stage'];
 }
 
 interface Entry {
@@ -565,6 +588,21 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
         cancelled: (scopeId, key) => {
           cache.get(scopeId)?.gone.add(key);
         },
+        showAgain: () => deps.track(load()),
+        changed: () => render(),
+      })
+    : null;
+
+  /** Piece 6-6: "Keep this passkey", on the passkey's own row while its removal waits, signed in with that passkey. */
+  const keepFlow: HomePasskeyKeep | null = deps.keep
+    ? startHomePasskeyKeep({
+        ...deps.keep,
+        win: deps.win,
+        d,
+        signer: deps.signer,
+        isGesture,
+        track: deps.track,
+        date: removalDate,
         showAgain: () => deps.track(load()),
         changed: () => render(),
       })
@@ -709,6 +747,11 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
           )
         : null;
     const name = address ? addressText(d, address, 'strong', nameId) : d.h('strong', { attrs: { id: nameId } }, rowName(row, null));
+    // Piece 6-6: the passkey's own row while its removal waits, Home signed in with it: "Keep this passkey".
+    const keep =
+      keepFlow && scope && entry.who.provider === 'passkey' && entry.model.state === 'list' && row.you && row.passkey && row.stops
+        ? keepFlow.panel({ scopeId: scope.scopeId, key: row.key, epoch: entry.model.epoch, stops: row.stops }, i, deps.ended() || flow?.stage === 'signing_in' || flow?.stage === 'working')
+        : null;
     const badges: Child[] = [
       row.you ? d.h('span', { class: 'jp-badge jp-badge-success home-sign-in-you' }, SIGN_IN_TEXT.youBadge) : null,
       row.role === 'waiting' ? d.h('span', { class: 'jp-badge jp-badge-warning home-sign-in-waiting' }, SIGN_IN_TEXT.waitingBadge) : null,
@@ -729,6 +772,7 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
         ),
       ),
       step ?? offer ?? (how && how.risk ? alert(d, 'warning', { tag: 'div', class: 'home-sign-in-how home-sign-in-risk' }, ...(pointer?.kind === 'cancel_at_sign_in' && target ? openToCancel(target, i) : how.lines.map((t) => d.h('p', {}, t)))) : null),
+      keep,
     );
   }
 
@@ -767,7 +811,12 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
     if (state === 'failed' || !entry) return [problem, d.h('div', { class: 'actions start' }, button(SIGN_IN_TEXT.retry, 'home-sign-ins-retry', () => deps.track(load())))];
     const out: Child[] = [problem];
     if (entry.model.state === 'no_wallet') out.push(d.h('p', { class: 'muted', attrs: { id: 'home-sign-ins-none' } }, SIGN_IN_TEXT.noWallet));
-    else {
+    else if (entry.model.state === 'removed') {
+      // Piece 6-6: the passkey Home is signed in with was removed from this wallet: the day (D1017, D1023), and the
+      // decided "move your money" line under it. None of the wallet's sign-ins is shown to it.
+      out.push(d.h('p', { class: 'home-sign-in-fact', attrs: { id: 'home-sign-ins-passkey-removed' } }, icon(d, 'key', 'home-sign-in-ic'), `${SIGN_IN_TEXT.passkeyRemovedStart}${removalDate(entry.model.atMs, entry.model.waitMs)}`));
+      out.push(alert(d, 'warning', { tag: 'p', class: 'home-sign-in-risk', attrs: { id: 'home-sign-ins-passkey-removed-money' } }, SIGN_IN_TEXT.passkeyRemovedMoney));
+    } else {
       const { viewer } = entry.model;
       const rows = shownRows(entry, entry.model.rows);
       const live = rows.filter((r) => !entry.gone.has(r.key));
@@ -796,7 +845,7 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
    */
   function summary(): Child[] {
     const entry = scope && state === 'ready' ? cache.get(scope.scopeId) : undefined;
-    if (!entry || entry.model.state === 'no_wallet') return [scope?.mine === false ? SIGN_IN_TEXT.introApp : SIGN_IN_TEXT.intro];
+    if (!entry || entry.model.state !== 'list') return [scope?.mine === false ? SIGN_IN_TEXT.introApp : SIGN_IN_TEXT.intro];
     const rows = entry.model.rows.filter((r) => !entry.gone.has(r.key));
     const out = signInSummary(rows.filter((r) => r.role !== 'waiting').length, rows.filter((r) => r.role === 'waiting').length);
     return out.waiting ? [out.line, ' ', d.h('span', { class: 'home-set-attn', attrs: { id: 'home-sign-ins-waiting-line' } }, icon(d, 'warn'), out.waiting)] : [out.line];
@@ -804,7 +853,7 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
 
   function render(): void {
     root.replaceChildren();
-    for (const c of [d.h('h2', { attrs: { id: 'home-sign-ins-title', tabindex: '-1' } }, HOME_SIGN_INS_TITLE), d.h('p', { class: 'home-set-summary', attrs: { id: 'home-sign-ins-summary', ...(state === 'ready' && scope && cache.get(scope.scopeId)?.model.state !== 'no_wallet' ? { 'data-read': '' } : {}) } }, ...summary()), ...body()]) {
+    for (const c of [d.h('h2', { attrs: { id: 'home-sign-ins-title', tabindex: '-1' } }, HOME_SIGN_INS_TITLE), d.h('p', { class: 'home-set-summary', attrs: { id: 'home-sign-ins-summary', ...(state === 'ready' && scope && cache.get(scope.scopeId)?.model.state === 'list' ? { 'data-read': '' } : {}) } }, ...summary()), ...body()]) {
       if (c !== null && c !== undefined && c !== false) root.append(typeof c === 'string' ? deps.win.document.createTextNode(c) : c);
     }
   }
@@ -834,6 +883,7 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
     },
     leaveApp() {
       flow?.leave();
+      keepFlow?.leave();
       scope = null;
       if (state === 'loading') state = 'closed';
       epoch += 1;
@@ -847,8 +897,12 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
     get cancelStage() {
       return flow?.stage ?? null;
     },
+    get keepStage() {
+      return keepFlow?.stage ?? null;
+    },
     reset() {
       flow?.drop();
+      keepFlow?.drop();
       epoch += 1;
       cache.clear();
       scope = null;

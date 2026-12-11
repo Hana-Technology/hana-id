@@ -14,6 +14,13 @@
 //   5. the wallet's three addresses (Stellar, EVM, NEAR) are worked out and shown; the user picks a chain, types EXPORT,
 //      and uses Show key or Copy key. NEAR's screens add what is true of NEAR alone (homeExportNearNotes, D779, D780).
 //
+// Piece 6-6 (D1039): Passport Home signed in with a passkey opens the passkey's own wallet through the exit client
+// `("passkey", "hana-home")` instead: no child window; step 1 is one passkey prompt (only the passkey Home is signed in
+// with) whose ordinary proof for `hana-home` carries this session's nonce (`passkeySessionNonce`), built and checked
+// here (home-passkey.ts); step 2 is that check; the path is the passkey's own (a passkey is only ever a root); the
+// session key signs the passkey CKD payload (`passkeyCkdPayload`). The device's sheet is asked for in the click; the
+// route's check on NEAR runs while it is up, and nothing is sent unless it passed.
+//
 // D967: the same steps 1 to 4 also open the wallet for its addresses alone (`showAddresses`, the Addresses tab's "Show
 // my addresses"), with the same checks on the way in (a click, the fresh sign-in, the same account, never from a link,
 // the coverage read on NEAR, the path, the pairing check, the refused differences). On that path the wallet's three
@@ -37,6 +44,7 @@
 import {
   ApiError,
   type CkdResult,
+  base64UrlDecode,
   EXPORT_MAX_AUTH_AGE_MS,
   HOME_EMAIL_AUDIENCE,
   type Jwk,
@@ -62,8 +70,10 @@ import {
   sessionKeyFailure,
   sessionNonce,
   signDerive,
+  signSessionMessage,
   verifyGoogleIdToken,
 } from '@hana-id/core';
+import { PASSKEY_HOME_AUD, PASSKEY_PROOF_TTL_MS, passkeyCkdPayload } from '@hana-id/core/passkey';
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import type { AuthApi } from './api.ts';
@@ -74,6 +84,7 @@ import { sessionKeyText } from './errors.ts';
 import { ExportPathError, exportPath } from './export-path.ts';
 import type { HomeAddress, HomeApi, HomeConfig, HomeIdentity, HomeLoginBody, HomeScope } from './home-api.ts';
 import { type HomeEmailApi, type HomeEmailStep, emailTokenClaims, homeEmailStep } from './home-email.ts';
+import { HOME_PASSKEY_TEXT, type HomePasskeyOutcome, type KnownPasskey, homePasskeyProof } from './home-passkey.ts';
 import { type HomeProblem, deriveRateLimited, homeProblem, plainProblem } from './home-problems.ts';
 import { EXPORT_CLIPBOARD_NOTE, EXPORT_CONFIRMATION, EXPORT_WARNING, type ExportClipboard, type KeyReveal, type ScreenGuard, exportSteps, exportString, keyReveal } from './key-reveal.ts';
 import { BTN, alert } from './ui.ts';
@@ -219,7 +230,7 @@ export interface HomeExportDeps {
    * Hana Home's live sign-in and the account it is for, or null when there is none. An email account carries the
    * address it signed in with (memory only): opening a wallet sends its code there.
    */
-  session: () => { identity: HomeIdentity; account: { provider: 'google' | 'email'; sub: string; address?: string } } | null;
+  session: () => { identity: HomeIdentity; account: { provider: 'google' | 'email' | 'passkey'; sub: string; address?: string; passkey?: KnownPasskey } } | null;
   /** The issuer's Home route (home-email.ts), or null in an env without an email issuer. */
   email: HomeEmailApi | null;
   config: () => HomeConfig | null;
@@ -273,9 +284,11 @@ export interface HomeExport {
  * - `exit`: Hana Home's exit Google client (D468, D484), where the app's own Google route is gone (D490), answered at
  *   `/home/callback` (D491);
  * - `email`: a code to the address Hana Home signed in with; the issuer gives the token the app's email client, or the
- *   email exit where the app dropped it (D485).
+ *   email exit where the app dropped it (D485);
+ * - `passkey` (piece 6-6): a prompt of the passkey Hana Home signed in with, through the exit client
+ *   `("passkey", "hana-home")`, only for the passkey's own wallet (the API's `404 home_no_wallet` otherwise).
  */
-type Route = { kind: 'shared' | 'own' | 'exit'; clientId: string } | { kind: 'email' };
+type Route = { kind: 'shared' | 'own' | 'exit'; clientId: string } | { kind: 'email' } | { kind: 'passkey' };
 
 /** The per-app sign-in's own session (one use, key index 0), and for Google the child's relay. */
 interface Pending {
@@ -298,11 +311,14 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
  * How Hana Home signs in to open this app's wallet for an account of `provider`, or why the move can't be offered.
  * `email`: whether this page can send email codes (an email issuer in this env).
  */
-export function homeExportRoute(scope: HomeScope, config: HomeConfig | null, fromLink: boolean, provider: 'google' | 'email' = 'google', email = false): Route | HomeExportOff {
+export function homeExportRoute(scope: HomeScope, config: HomeConfig | null, fromLink: boolean, provider: 'google' | 'email' | 'passkey' = 'google', email = false): Route | HomeExportOff {
   // The app the page's link named, the user's own included: never from this page load. Whoever sent the link may be
   // coaching the user to take the key out and hand it over.
   if (fromLink) return 'link';
   if (scope.coverage === 'unknown') return 'unknown';
+  // A passkey: the exit client while it is in force (the API's coverage `exit`), and only for its own wallet, which
+  // Home found on the chain (`mine`); its removal in force reads as `none` (home-page.ts).
+  if (provider === 'passkey') return scope.coverage === 'exit' && scope.mine && config?.passkeySignIn === true ? { kind: 'passkey' } : 'none';
   if (provider === 'email') {
     // An email account's coverage is its scope's email client, or the email exit (the API's coverage.ts).
     return (scope.coverage === 'email' || scope.coverage === 'exit') && email ? { kind: 'email' } : 'none';
@@ -488,6 +504,14 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
     if (!live) return refuse(plainProblem('home_signed_out'));
     run += 1;
     const mine = run;
+    if (route.kind === 'passkey') {
+      // No child window: the device's sheet, asked for in this click (passkeyBegin), while the route is read on NEAR.
+      state = 'signing_in';
+      render();
+      focusTitle();
+      deps.track(passkeyBegin(mine, scope.scopeId, route, live.account.passkey ?? null));
+      return;
+    }
     if (route.kind === 'email') {
       // No child window: the code screens are on this page, once the route is checked on NEAR.
       state = 'signing_in';
@@ -540,6 +564,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
         has(config.exit_clients, provider, aud) ||
         (Array.isArray(config.pending_exit_clients) && config.pending_exit_clients.some((p) => isObj(p) && p.provider === provider && p.aud === aud && typeof p.effective_at_ms === 'number' && p.effective_at_ms <= clock.now()));
       if (route.kind === 'exit') return exitInForce('google', route.clientId) ? 'ok' : 'not_covered';
+      if (route.kind === 'passkey') return exitInForce('passkey', PASSKEY_HOME_AUD) ? 'ok' : 'not_covered';
       if (route.kind === 'email') return has(onChain.clients, 'email', `email:${scopeId}`) || exitInForce('email', HOME_EMAIL_AUDIENCE) ? 'ok' : 'not_covered';
       if (!Array.isArray(config.shared_clients)) return 'near_unreadable';
       return onChain.allow_shared && has(config.shared_clients, 'google', route.clientId) ? 'ok' : 'not_covered';
@@ -570,6 +595,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
       pending = p;
       return startEmailCode(mine, p);
     }
+    if (route.kind !== 'shared' && route.kind !== 'own' && route.kind !== 'exit') return refuse(plainProblem('derive_failed'));
     const relayKey = randomBytes(RELAY_KEY_BYTES);
     const relayReadKey = randomBytes(32);
     const relayId = relayIdFor(relayReadKey);
@@ -589,6 +615,62 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
       ...(route.kind === 'exit' ? { exit: true as const } : {}),
     };
     pending = { ...base, relay: { id: relayId, key: relayKey, readKey: relayReadKey, params, helloAccepted: false } };
+  }
+
+  /**
+   * The passkey route (piece 6-6): this page's own session (one use, key index 0), then at once the passkey prompt over
+   * its nonce, for `hana-home`, the passkey Home signed in with only; the route's check on NEAR runs while the sheet is
+   * up. A closed sheet goes back to the start with nothing sent; any doubt is a refusal.
+   */
+  async function passkeyBegin(mine: number, scopeId: string, route: Route, known: KnownPasskey | null): Promise<void> {
+    if (!known) return refuse(plainProblem('home_signed_out'));
+    let sessionKey: Awaited<ReturnType<typeof newSessionKey>>;
+    try {
+      sessionKey = await newSessionKey();
+    } catch (e) {
+      if (run === mine) refuse(plainProblem('derive_failed', sessionKeyText(sessionKeyFailure(e))));
+      return;
+    }
+    if (run !== mine) return;
+    const salt = randomBytes(SALT_BYTES);
+    const expiresAtMs = clock.now() + HOME_EXPORT_SESSION_TTL_MS;
+    const sessionPublicKey = sessionKey.publicKey;
+    const nonce = sessionNonce({ signer: env.signer, scopeId, sessionPublicKey, expiresAtMs, keyIndex: 0, maxUses: 1, salt });
+    const p: Pending = { scopeId, forAddresses: purpose === 'addresses', route, sessionPublicKey, expiresAtMs, salt, nonce, privateKey: sessionKey.keyPair.privateKey, relay: null };
+    pending = p;
+    // The proof lasts the vault's own time for one (10 minutes), never past the session.
+    const claims = { aud: PASSKEY_HOME_AUD, nonce: base64UrlDecode(nonce), expiresAtMs: Math.min(expiresAtMs, clock.now() + PASSKEY_PROOF_TTL_MS) };
+    const proofOf = homePasskeyProof({ win, env, near, now: () => clock.now() }, claims, known);
+    const [verdict, proof] = await Promise.all([checkRoute(scopeId, route), proofOf]);
+    if (run !== mine || pending !== p) return;
+    if (proof.kind !== 'ok') return passkeyRefused(proof);
+    if (verdict !== 'ok') return refuse(plainProblem(verdict));
+    state = 'opening';
+    render();
+    focusTitle();
+    await open(p, mine, proof.proof, { provider: 'passkey', sub: proof.sub });
+  }
+
+  /** A prompt that gave no proof (nothing was sent): a closed sheet goes back to the start, anything else is said. */
+  function passkeyRefused(o: Exclude<HomePasskeyOutcome, { kind: 'ok' }>): void {
+    switch (o.kind) {
+      case 'cancelled':
+        wipeAll();
+        state = 'intro';
+        render();
+        focusTitle();
+        return;
+      case 'mismatch':
+        return refuse(plainProblem('home_account_mismatch'));
+      case 'no_webauthn':
+        return refuse(plainProblem('passkey_unavailable', HOME_PASSKEY_TEXT.noWebAuthn));
+      case 'security':
+        return refuse(plainProblem(o.code, HOME_PASSKEY_TEXT.stopped));
+      case 'not_ready':
+        return refuse(plainProblem('passkey_not_ready', HOME_PASSKEY_TEXT.unchecked));
+      case 'unchecked':
+        return refuse(plainProblem(o.code, HOME_PASSKEY_TEXT.unchecked));
+    }
   }
 
   /**
@@ -684,7 +766,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
   async function awaitToken(p: Pending, mine: number): Promise<void> {
     const stale = () => run !== mine || pending !== p;
     const r = p.relay;
-    if (!r || p.route.kind === 'email') return;
+    if (!r || p.route.kind === 'email' || p.route.kind === 'passkey') return;
     const clientId = p.route.clientId;
     const limit = clock.now() + HOME_EXPORT_LOGIN_LIMIT_MS;
     const readKey = base64UrlEncode(r.readKey);
@@ -733,7 +815,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
    * Steps 3 to 5 with the per-app sign-in's token (Google's, checked against Google's keys; or the issuer's, whose
    * nonce and audience were checked): the account must be Hana Home's own, then the path, the one derive, the decrypt.
    */
-  async function open(p: Pending, mine: number, token: string, who: { provider: 'google' | 'email'; sub: string }): Promise<void> {
+  async function open(p: Pending, mine: number, token: string, who: { provider: 'google' | 'email' | 'passkey'; sub: string }): Promise<void> {
     const stale = () => run !== mine || pending !== p;
     let secret: Uint8Array | null = null;
     try {
@@ -758,7 +840,8 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
       // NEAR, and anything else is a refusal the user answers.
       const appKey = newAppKey();
       const { pk1, pk2 } = appKey.publicKey.AppPublicKeyPV;
-      const signature = await signDerive(p.privateKey, 1, pk1, pk2);
+      // A passkey's session signs the passkey CKD payload (the proof's hash with the keys); a token's, the plain one.
+      const signature = who.provider === 'passkey' ? await signSessionMessage(p.privateKey, 1, passkeyCkdPayload(token, pk1, pk2)) : await signDerive(p.privateKey, 1, pk1, pk2);
       const body: HomeLoginBody = {
         jwt: token,
         sessionPublicKey: jsonBytes(p.sessionPublicKey),
@@ -933,6 +1016,8 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
         const close = button('Close', 'home-export-close', collapse);
         if (typeof route === 'string') return show(title(HOME_EXPORT_TITLE), d.h('p', { attrs: { id: 'home-export-off' } }, HOME_EXPORT_OFF_TEXT[route]), d.h('div', { class: 'actions start' }, close));
         const byEmail = route.kind === 'email';
+        // A passkey (piece 6-6): no sentence of how the sign-in goes (the Google and email ones would be untrue).
+        const byPasskey = route.kind === 'passkey';
         return show(
           title(HOME_EXPORT_TITLE),
           exportSteps(d, 1),
@@ -944,17 +1029,23 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
               : `${BRAND.company} has no wallet on record for you in this app. If you had one, ${byEmail ? 'confirm with a code' : 'sign in again'} and ${BRAND.home} will look for it. If it finds one, it can show you its private key, so that you can add the wallet to another wallet app.`,
           ),
           alert(d, 'danger', { class: 'warn' }, EXPORT_WARNING),
-          d.h(
-            'p',
-            { class: 'muted' },
-            byEmail
-              ? `First ${BRAND.home} sends a new code to the email you signed in with. The key then stays ready in this page for 5 minutes.`
-              : `First you choose your Google account again; it must be the account you used for ${BRAND.home}. Google may not ask for your password again. The key then stays ready in this page for 5 minutes.`,
-          ),
+          byPasskey
+            ? null
+            : d.h(
+                'p',
+                { class: 'muted' },
+                byEmail
+                  ? `First ${BRAND.home} sends a new code to the email you signed in with. The key then stays ready in this page for 5 minutes.`
+                  : `First you choose your Google account again; it must be the account you used for ${BRAND.home}. Google may not ask for your password again. The key then stays ready in this page for 5 minutes.`,
+              ),
           d.h('div', { class: 'actions start' }, button(byEmail ? 'Continue with a code' : 'Sign in again to continue', 'home-export-start', begin, 'primary'), close),
         );
       }
       case 'signing_in':
+        if (pending?.route.kind === 'passkey' || routeKind() === 'passkey') {
+          // The device's sheet is up (W2); it has its own cancel.
+          return show(title(HOME_PASSKEY_TEXT.signingIn), exportSteps(d, 1), d.h('p', { class: 'muted', attrs: { role: 'status', id: 'home-export-passkey' } }, HOME_PASSKEY_TEXT.useYours));
+        }
         if (pending?.route.kind === 'email' || routeKind() === 'email') {
           // The email route's code screens (home-email.ts), once the route is checked on NEAR.
           return show(...(emailBox ? [emailBox] : [title('Get a code to open this wallet'), exportSteps(d, 1), d.h('p', { class: 'muted', attrs: { role: 'status' } }, 'Checking this app…'), d.h('div', { class: 'actions start' }, button('Cancel', 'home-export-cancel', cancel))]));
@@ -1072,11 +1163,15 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
         return show(
           title2(HOME_SHOW_TEXT.title),
           d.h('p', { attrs: { id: 'home-export-intro' } }, HOME_SHOW_TEXT.intro),
-          d.h('p', { class: 'muted' }, byEmail ? HOME_SHOW_TEXT.email : HOME_SHOW_TEXT.google),
+          // A passkey (piece 6-6): no sentence of how the sign-in goes (the Google and email ones would be untrue).
+          route.kind === 'passkey' ? null : d.h('p', { class: 'muted' }, byEmail ? HOME_SHOW_TEXT.email : HOME_SHOW_TEXT.google),
           d.h('div', { class: 'actions start' }, button(byEmail ? HOME_SHOW_TEXT.startEmail : HOME_SHOW_TEXT.startGoogle, 'home-export-start', begin, 'primary'), cancelButton()),
         );
       }
       case 'signing_in':
+        if (pending?.route.kind === 'passkey' || routeKind() === 'passkey') {
+          return show(title2(HOME_PASSKEY_TEXT.signingIn), d.h('p', { class: 'muted', attrs: { role: 'status', id: 'home-export-passkey' } }, HOME_PASSKEY_TEXT.useYours));
+        }
         if (pending?.route.kind === 'email' || routeKind() === 'email') {
           return show(...(emailBox ? [emailBox] : [title2(HOME_SHOW_TEXT.emailTitle), d.h('p', { class: 'muted', attrs: { role: 'status' } }, HOME_SHOW_TEXT.emailWait), d.h('div', { class: 'actions start' }, button('Cancel', 'home-export-cancel', cancel))]));
         }

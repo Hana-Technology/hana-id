@@ -1,0 +1,45 @@
+### D1039. Passport Home with a passkey: sign-in, wallets from the chain, Keep this passkey, opening a wallet (piece 6-6)
+- Date 2026-12-11 · Status: **built, not merged, not deployed, unreachable in every env** (`PASSKEYS` is off
+  everywhere, so the API never sends `passkeySignIn`; the builder's choices where the design left a detail open, for
+  the Tech Lead's review) · Branch: `feat/passkey-6-6-home` · Relates to D1028 (the design's answers), D1032 (the
+  API's side, P5-c), D1023 and docs/passkey-spec.md 6.13 (the words), D1021 (Home's removal cancel)
+- **Decision.** `docs/passkey-spec.md` piece 6, row 6-6, built as follows.
+  1. **When Home offers a passkey.** "Continue with a passkey" (W1) shows only when the build has a passkey domain,
+     that domain is the auth origin's own host, and `GET /v1/home/config` says `passkeySignIn: true`. The API sends
+     the field only with `PASSKEYS=on`, and then `true` only while `("passkey", "hana-home")` is in force on the
+     contract's exit list; with `PASSKEYS` off the answer is byte for byte as before. Under the button: W33 ("Lost this
+     passkey? Sign in with your backup."); a browser without WebAuthn gets W23 in its place. W4 isn't shown on Home.
+  2. **Home checks its own proof first.** Home builds the sign-in proof (`aud` `hana-home`, the Home key's nonce, the
+     Home sign-in's own end) and, before it uses it, checks it as the vault checks a window's answer: the record and
+     the passkey domains read on both NEAR providers, this env's domain, and the auth origin as the browser-signed
+     address. A doubt is W22, a missing record W20 + W21, a closed sheet W3, a set-up fault "Sign-in stopped". After
+     the sign-in Home only ever offers that passkey (`allowCredentials`) and refuses an answer from another.
+  3. **Wallets from the chain (D1028 q5a).** The API marks nothing `mine` for a passkey (no directory row). Home reads
+     `get_identity(scope, "passkey", sub)` on both providers, five scopes at a time, for every listed scope (not only
+     those whose apps take passkeys today: a scope can switch passkeys off, and the wallet is still reachable through
+     the exit). An own, opened identity is the passkey's wallet; one whose removal is in force shows as not openable
+     here. Any read that isn't the same on both providers fails the list ("Your wallets didn't load"), never "no
+     wallets". No wallets: W32.
+  4. **No name on Home (D1032 point 6).** The "Your name" row and the "What this app gets" card are hidden for a
+     passkey; no name route is called.
+  5. **Opening a wallet.** Through the exit route only: one prompt of the signed-in passkey, a proof for `hana-home`
+     over the derive session's nonce, the session key signing the passkey CKD payload, the path
+     `{scope}#passkey#{sub}#0` (the vault's own; not a derivation change). The API's `409 sign_in_removed` reads
+     "This passkey no longer works here". Moving the wallet (export) uses the same step.
+  6. **Keep this passkey.** On the passkey's own row in "Ways to sign in", while its removal waits, and only for a
+     passkey sign-in: one prompt (an ordinary proof for `passkey:<scope>` over the `cancel-retire-root` nonce, root =
+     actor = the passkey), one `POST /v1/home/link/retire/cancel`. The outcomes use the chosen lines C, E, G, J, L,
+     O; a refusal that changed nothing uses Home's existing removal-cancel reasons (M, N, H). Fail closed: anything
+     not known to have changed nothing is O.
+  7. **A removal in force** shows "Passkey removed on <date>" and the "move your money" warning (D1023) in "Ways to
+     sign in", with no list.
+  8. **Not built here.** The export window's passkey step (the partner `hana_export` window; not Home); "Use another
+     way" after a passkey check (pending a decision); a who line in Home's bar for a passkey (none chosen: the bar has
+     Sign out alone).
+- **Why.** Home is the one place a passkey user can see and open every wallet without the app; checking the proof on
+  the page keeps a wrong passkey or a lying provider from becoming a sign-in the API would refuse anyway, and reading
+  the wallets on both providers keeps one provider from hiding or inventing one.
+- **Rejected.** A directory row or a server-side "mine" for a passkey (D972 choices 8 and 18 keep a passkey's `sub`
+  out of the database). Reading only the scopes whose apps take passkeys today (a scope that switched passkeys off
+  would hide a wallet still reachable). Inventing a who line or a muted line for a passkey (not chosen wording).
+- Address impact: **none** (the passkey path is the vault's, `{scope}#passkey#{sub}#n`).

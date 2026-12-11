@@ -10804,7 +10804,8 @@ dependencies first (`corepack pnpm --filter @hana-id/react... run build:lib`): i
 **The check.** `corepack pnpm run pack:check` (also the CI job `packages`) packs the four into a temp dir, checks
 each tarball (only dist JS / `.d.ts` / maps plus `package.json` and `README.md`; no tests, fixtures, sources,
 `.secrets`, env files, raw `envs/*.json` or page bundles; relative, inlined map sources; no local absolute path in any
-file; packed `exports`, version and `@hana-id/*` ranges), installs them with plain npm into a fresh project in the
+file; no internal reference in a `.d.ts` comment: a decision number of 2 to 4 digits, a repo doc or path, a batch;
+packed `exports`, version and `@hana-id/*` ranges), installs them with plain npm into a fresh project in the
 system temp dir with the peer versions this repo tests, type-checks `scripts/pack-smoke/` there (NodeNext and Bundler
 resolution, `skipLibCheck` off) together with the partner guide's samples, one module per part (`GUIDE_PARTS` in
 `scripts/lib/pack-check.ts`, D778, D870): `guide-login.ts` (section 4, "When sign-in doesn't finish"),

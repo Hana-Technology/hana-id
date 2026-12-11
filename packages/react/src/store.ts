@@ -27,12 +27,12 @@ export interface HanaState {
   readonly unconfirmedAddresses: UnconfirmedAddresses | null;
   /**
    * While a sign-in runs (`status: 'logging_in'`), its last `loginProgress` step, e.g. `wallet_found` (a returning
-   * wallet was recognised; Journear Passport 0.6.0) or `wallet_new` (a first sign-in); else null. For wording a wait
+   * wallet was recognised; SDK 0.7.0) or `wallet_new` (a first sign-in); else null. For wording a wait
    * only: the sign-in can still fail, and no step carries an address.
    */
   readonly loginStage: HanaLoginStage | null;
   /**
-   * Quiet sign-in (D1009): true while a sign-in is loading the wallet (`hana.walletLoading`): after the sign-in window
+   * Quiet sign-in: true while a sign-in is loading the wallet (`hana.walletLoading`): after the sign-in window
    * has done its part and until the sign-in ends. `status` is `logging_in` throughout. For your own loading state.
    */
   readonly walletLoading: boolean;

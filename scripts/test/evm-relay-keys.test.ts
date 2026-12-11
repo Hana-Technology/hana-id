@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Manifest, loadEnv } from '@hana-id/env';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { withoutGitRepoEnv } from './git-env.ts';
 import { evmRelayKeysLine } from '../../apps/api/scripts/gen-wrangler.ts';
 import { sponsorFixture } from '../../packages/env/src/evm-sponsor.fixture.ts';
 import { evmKeyAddress, evmRelayKeys, freshEvmKey, gitWouldTrack, readEvmRelayKeys, writeSecretJsonOnce } from '../lib/evm-relay-keys.ts';
@@ -34,6 +35,7 @@ afterEach(() => {
 });
 
 describe('evm-relay-keys', () => {
+  withoutGitRepoEnv();
   it('derives the address the textbook way (private key 1)', () => {
     const one = new Uint8Array(32);
     one[31] = 1;

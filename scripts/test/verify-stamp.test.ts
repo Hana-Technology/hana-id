@@ -4,7 +4,8 @@
 // `verify --full --resume` (D985): what is carried over, every rule that stops a pass from being carried, and what an
 // assembled pass records. In temporary git repositories only: one built per file and copied for each test, each copy
 // (and any worktree made from it) removed after every try, so a retry starts clean; git never looks above this file's
-// temp folder (GIT_CEILING_DIRECTORIES), so nothing here can reach the clone the tests run in.
+// temp folder (GIT_CEILING_DIRECTORIES) and a hook's GIT_DIR and the like are removed (git-env.ts), so nothing here can
+// reach the clone the tests run in.
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -35,6 +36,7 @@ import {
   type Failure,
   type Parts,
 } from '../verify-stamp.mjs';
+import { GIT_REPO_ENV, scrubGitRepoEnv, withoutGitRepoEnv } from './git-env.ts';
 import { testTempDir, testTempRoot } from './temp.ts';
 
 const git = (cwd: string, ...args: string[]) => {
@@ -47,6 +49,7 @@ const git = (cwd: string, ...args: string[]) => {
 // tests that run git get 60 s (vitest's 5 s timed out the worktree test on both its tries: 2026-12-04, -07 and -11).
 const GIT_TIMEOUT = 60_000;
 
+withoutGitRepoEnv();
 let template = '';
 beforeAll(() => {
   vi.stubEnv('GIT_CEILING_DIRECTORIES', realpathSync(testTempRoot()));
@@ -101,6 +104,27 @@ describe('verify-stamp: the checkout and the file', { timeout: GIT_TIMEOUT }, ()
     writeStamp(other.dir, { commit: other.head, tree: other.tree, finishedAt: '2026-12-03T10:00:00.000Z', ms: 1 });
     expect(realpathSync(other.dir)).toBe(realpathSync(main.dir));
     expect(readStamp(main.dir, main.tree)?.commit).toBe(other.head);
+  });
+
+  it('a GIT_DIR or GIT_WORK_TREE from a git hook (pre-push runs verify) is removed: git uses the test\'s own repository', () => {
+    const dir = repo();
+    const bogus = { GIT_DIR: join(scratch('bogus-'), 'not-a-repo.git'), GIT_WORK_TREE: join(scratch('bogus-'), 'tree') };
+    const before = Object.fromEntries(GIT_REPO_ENV.map((k) => [k, process.env[k]]));
+    Object.assign(process.env, bogus);
+    try {
+      // Left in place, they send git elsewhere: the test's repository isn't read.
+      expect(checkoutState(gitIn(dir), dir)).toBeNull();
+      const restore = scrubGitRepoEnv();
+      for (const k of GIT_REPO_ENV) expect(process.env[k], k).toBeUndefined();
+      const s = checkoutState(gitIn(dir), dir)!;
+      expect(s.dir).toBe(join(dir, '.git', STAMP_FOLDER));
+      expect(s.head).toBe(git(dir, 'rev-parse', 'HEAD'));
+      restore();
+      expect([process.env.GIT_DIR, process.env.GIT_WORK_TREE]).toEqual([bogus.GIT_DIR, bogus.GIT_WORK_TREE]);
+    } finally {
+      for (const k of GIT_REPO_ENV) delete process.env[k];
+      for (const [k, v] of Object.entries(before)) if (v !== undefined) process.env[k] = v;
+    }
   });
 
   it('is never part of the working tree', () => {

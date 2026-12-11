@@ -12,6 +12,7 @@ import { PASSKEY_PROVIDER, REMOVAL_NOTICE_LIMITS, removalNoticeTiming } from '..
 import { importKeys, suppressionKey } from '../src/keys.ts';
 import { CANCEL_RETIRE_ROOT_ACTION, LINK_CHANGE_ACTIONS, RETIRE_ROOT_ACTION, identityKey } from '../src/layouts.ts';
 import { REMOVAL_CODE_FIRST_LINE, REMOVAL_MOVE_MONEY_LINE, REMOVAL_NOTICE_BUTTON, REMOVAL_NOTICE_TITLE, codeMail, removalNoticeFirstLine, removalNoticeMail } from '../src/mail.ts';
+import * as shared from '@hana-id/core/removal-text';
 import { removalDateText, removalWaitText } from '../src/removal-text.ts';
 import { type Harness, type TestApp, captureLogs, decodeToken, env, harness, seedApp } from './helpers.ts';
 
@@ -214,6 +215,16 @@ describe('the date and the wait follow the contract', () => {
     expect(removalDateText(Date.UTC(2027, 0, 1, 0, 3), 600_000)).toBe('1 January, 00:03 UTC');
     expect(removalDateText(Date.UTC(2027, 0, 1) - 1, WEEK)).toBe('31 December');
     expect(() => removalDateText(Number.NaN, WEEK)).toThrow();
+  });
+
+  it('is the one rule Passport Home uses too (@hana-id/core/removal-text, D1023): UTC, whatever the reader’s zone', () => {
+    expect(removalDateText).toBe(shared.removalDateText);
+    expect(removalWaitText).toBe(shared.removalWaitText);
+    // 20:00 UTC on 17 December is already the 18th eight hours ahead: the line still says the 17th. (The Worker's
+    // clock is always UTC; Home's test, packages/web home-sign-ins.test.ts, runs the same rule on a UTC+8 clock.)
+    const at = Date.UTC(2026, 11, 17, 20, 0);
+    expect(removalDateText(at, WEEK)).toBe('17 December');
+    expect(removalDateText(at, 600_000)).toBe('17 December, 20:00 UTC');
   });
 });
 

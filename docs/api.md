@@ -4722,7 +4722,8 @@ action, which is also what the token's nonce is computed from:
 | Notice mail | First line: "A passkey is being removed from your wallet on 17 December. Not you? Stop it:" (D1017), then a button. **Approved by the Tech Lead on 2026-12-10 (D1021):** the subject and heading "A passkey is being removed from your wallet" and the button's label "Keep this passkey". The button's link is `{authOrigin}/home`; where it should lead is an open choice (`mainnet-readiness.md` 4.33). Nothing else: no address of another sign-in, no `sub`, no app name |
 
 The date is the removal's `effective_at_ms` in UTC, "17 December"; when the env's wait is under a day it also gives
-the time, "17 December, 14:05 UTC" (the form approved by the Tech Lead, 2026-12-10; `src/removal-text.ts`; the wait in its largest whole unit is `removalWaitText`,
+the time, "17 December, 14:05 UTC" (the form approved by the Tech Lead, 2026-12-10; the rule is `@hana-id/core/removal-text`,
+which `src/removal-text.ts` re-exports and Passport Home's list uses too, so both say the same date on every device, D1023; the wait in its largest whole unit is `removalWaitText`,
 for the pages).
 
 ### Staff routes (`/v1/email/admin/*`) · E

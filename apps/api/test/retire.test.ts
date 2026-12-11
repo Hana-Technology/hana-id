@@ -315,6 +315,16 @@ describe('POST /v1/link/retire', () => {
     expect(asked).toHaveLength(2);
   });
 
+  it('is not gated on the app naming passkey in login_methods (a sign-in is, P5-a): the passkey asks from an app with Google alone', async () => {
+    const row = await env.DB.prepare('SELECT login_methods FROM apps WHERE id = ?1').bind(app.id).first<{ login_methods: string }>();
+    expect(row!.login_methods).toBe('google');
+    const salt = newSalt();
+    const jwt = await proofOf('passkey', { salt });
+    const r = await send(LINK_RETIRE_ENDPOINT, 'passkey', { jwt, salt });
+    expect(r.status, JSON.stringify(await r.clone().json())).toBe(200);
+    expect(sentOf('retire_root').map((t) => t.args.jwt)).toEqual([jwt]);
+  });
+
   it('a registering proof, a hana-home proof, a proof for another scope and a broken signature are refused before anything is relayed', async () => {
     expect(await refusal(await send(LINK_RETIRE_ENDPOINT, 'passkey', { form: 'registering' }))).toEqual([422, 'link_refused', 'registering_proof']);
     for (const endpoint of [LINK_RETIRE_ENDPOINT, LINK_RETIRE_CANCEL_ENDPOINT]) {

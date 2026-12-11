@@ -23,7 +23,7 @@
 //   instead (HanaClient.login decides, from what this attempt knows): `asksOther` (another method: replace),
 //   `waitingOnBlockedWindow` (replace: the new call has a click), `loading` (join: `chain` seen at least once),
 //   `windowOpen` (join, and `focusWindow()`); with none of those the client asks the vault before it replaces.
-import { type LoginMethod, type LoginResult, type PortMethod, type PortParamsMap, type PortResultMap, isEmailHint, isLoginMethod } from '@hana-id/core';
+import { type TokenLoginMethod, type LoginResult, type PortMethod, type PortParamsMap, type PortResultMap, isEmailHint, isTokenLoginMethod } from '@hana-id/core';
 import { type HanaError, RpcCode, asHanaError, hanaError } from './errors.ts';
 import { hasUserActivation } from './approval-window.ts';
 import { randomHex } from './random.ts';
@@ -39,20 +39,20 @@ export const LOGIN_POPUP_FEATURES = 'popup,width=480,height=640';
  * offer rejects with `login_method_unavailable`.
  */
 export interface LoginOptions {
-  method?: LoginMethod;
+  method?: TokenLoginMethod;
   emailHint?: string;
 }
 
 /** The options as hana_login params, or a HanaError (-32602) for bad ones. Synchronous: it runs before window.open. */
-export function loginRequest(options: unknown): { method?: LoginMethod; emailHint?: string } | HanaError {
+export function loginRequest(options: unknown): { method?: TokenLoginMethod; emailHint?: string } | HanaError {
   if (options === undefined) return {};
   const bad = (m: string) => hanaError(RpcCode.invalidParams, m);
   if (typeof options !== 'object' || options === null || Array.isArray(options)) return bad('login options must be an object');
   const o = options as Record<string, unknown>;
   for (const k of Object.keys(o)) if (k !== 'method' && k !== 'emailHint') return bad(`Unknown login option: ${k.slice(0, 32)}`);
-  if (o.method !== undefined && !isLoginMethod(o.method)) return bad("method must be 'google' or 'email'");
+  if (o.method !== undefined && !isTokenLoginMethod(o.method)) return bad("method must be 'google' or 'email'");
   if (o.emailHint !== undefined && (!isEmailHint(o.emailHint) || o.method === 'google')) return bad("emailHint must be an email address (and method not 'google')");
-  return { ...(o.method !== undefined ? { method: o.method as LoginMethod } : {}), ...(o.emailHint !== undefined ? { emailHint: o.emailHint as string } : {}) };
+  return { ...(o.method !== undefined ? { method: o.method as TokenLoginMethod } : {}), ...(o.emailHint !== undefined ? { emailHint: o.emailHint as string } : {}) };
 }
 
 /**
@@ -107,7 +107,7 @@ export class LoginAttempt {
     isLoggedIn: () => boolean,
     private readonly now: () => number = () => performance.now(),
     /** hana_login's method and email hint (`hana.login(options)`). */
-    private readonly request: { method?: LoginMethod; emailHint?: string } = {},
+    private readonly request: { method?: TokenLoginMethod; emailHint?: string } = {},
   ) {
     this.#port = port;
     this.#popup = popup;
@@ -187,7 +187,7 @@ export class LoginAttempt {
   }
 
   /** Whether `request` (a repeat login()'s method and email hint) asks for something this attempt isn't doing. */
-  asksOther(request: { method?: LoginMethod; emailHint?: string }): boolean {
+  asksOther(request: { method?: TokenLoginMethod; emailHint?: string }): boolean {
     if (request.method === undefined && request.emailHint === undefined) return false;
     return request.method !== this.request.method || request.emailHint !== this.request.emailHint;
   }

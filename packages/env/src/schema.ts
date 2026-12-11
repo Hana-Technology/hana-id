@@ -362,6 +362,27 @@ export function longSessionsProblem(m: { network: string; longSessions?: { enabl
   return `longSessions.enabled is for testnet only (D1008): turning sessions of up to 7 days on for ${m.network} needs its own decision first`;
 }
 
+/**
+ * passkey-spec.md piece 6, P5-a: the manifest's passkey switch. Its passkey domain must be the auth origin's exact host
+ * ("Domains and pages": `rp_id = host(authOrigin)`, never a parent name), so a changed `authOrigin` can't move it
+ * unseen; and it is testnet only until production's passkey domain is chosen (D966 decision 14) and passkeys are
+ * decided for that network. One message each; empty when there is no block or nothing is wrong.
+ */
+export function passkeyProblems(m: { network: string; authOrigin?: string | undefined; passkey?: { rpId: string } | undefined }): string[] {
+  if (!m.passkey) return [];
+  const problems: string[] = [];
+  if (m.network !== 'testnet') problems.push(`passkey is for testnet only: turning passkeys on for ${m.network} needs production's passkey domain and its own decision first`);
+  let host: string | null = null;
+  try {
+    host = m.authOrigin === undefined ? null : new URL(m.authOrigin).hostname;
+  } catch {
+    host = null;
+  }
+  if (host === null) problems.push('passkey needs authOrigin: the passkey domain is the auth origin’s host');
+  else if (m.passkey.rpId !== host) problems.push(`passkey.rpId must be the auth origin’s exact host (${host}), never a parent name or another host`);
+  return problems;
+}
+
 /** The longest operator name (`rpcOperator`, `rpcFallbackOperator`, `apiRpcFallbackOperators`). */
 export const MAX_OPERATOR_NAME = 64;
 /**
@@ -623,6 +644,15 @@ export const manifestSchema = z
      * 23 h 50 min at most either way. Refused on any network but testnet until that decision (`longSessionsProblem`).
      */
     longSessions: z.object({ enabled: z.boolean() }).strict().optional(),
+    /**
+     * Passkey sign-in (passkey-spec.md piece 6, P5-a): `{ "rpId": "<the auth origin's host>" }`. Present: the API gets
+     * the var `PASSKEYS = "on"` (`POST /v1/login` takes a passkey proof, `GET /v1/app` may list `passkey` for an app
+     * that has it and whose scope's passkey client is in force) and the pages' build gets `HanaEnv.passkey` with this
+     * passkey domain. Absent (every env today): all of it is off. Turn it on only after the env's contract is layout
+     * v7 with this `(rp_id, origin)` pair in force (docs/operations.md "Passkey brakes"). Its limits are piece 7's. Rules:
+     * `passkeyProblems` (testnet only; the auth origin's exact host).
+     */
+    passkey: z.object({ rpId: z.string().min(1).max(253) }).strict().optional(),
     /** Hana Home derives per UTC day across the env; 0 turns them off. Absent: the API's default (500). */
     homeDerivesPerDay: z.number().int().min(0).max(9_999_999).optional(),
     /**
@@ -765,6 +795,7 @@ export const manifestSchema = z
     if (labels) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['partnerLabels', 'enabled'], message: labels });
     const long = longSessionsProblem(m);
     if (long) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['longSessions', 'enabled'], message: long });
+    for (const message of passkeyProblems(m)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['passkey'], message });
     if (m.rpcFallback !== undefined && m.rpcFallback === m.rpc) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rpcFallback'], message: 'rpcFallback must be a different endpoint from rpc' });
     } else if (m.rpcFallback !== undefined && !isLocalEnv(m.name) && safeSite(m.rpcFallback) !== null && safeSite(m.rpcFallback) === safeSite(m.rpc)) {

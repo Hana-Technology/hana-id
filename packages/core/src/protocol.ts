@@ -247,10 +247,22 @@ const isNonce = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0
 const isIdentityKeyHex = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/u.test(v);
 const isRelayId = (v: unknown): v is string => typeof v === 'string' && RELAY_ID_PATTERN.test(v);
 
-/** The sign-in methods (`GET /v1/app` `loginMethods`, migration 0010 `apps.login_methods`), in their fixed order. */
-export const LOGIN_METHODS = ['google', 'email'] as const;
+/**
+ * The sign-in methods (`GET /v1/app` `loginMethods`, `apps.login_methods` of migrations 0010 and 0048), in their fixed
+ * order, and the kinds a wallet's sign-ins have (`AccountMethod.provider`, `LinkChange.provider`). `passkey` is
+ * accepted here before any vault or API sends it (the vault deploys first).
+ */
+export const LOGIN_METHODS = ['google', 'email', 'passkey'] as const;
 export type LoginMethod = (typeof LOGIN_METHODS)[number];
-export const isLoginMethod = (v: unknown): v is LoginMethod => v === 'google' || v === 'email';
+export const isLoginMethod = (v: unknown): v is LoginMethod => v === 'google' || v === 'email' || v === 'passkey';
+/**
+ * The methods that sign in with a token (Google's ID token, the email issuer's): the only ones a page may ask for by
+ * name (`hana_login`'s `method`, `hana_linkAccount`) and the only ones the sign-in window is offered or given as a link
+ * task. A passkey is none of these until the window can show one, and it can never be linked as a new side.
+ */
+export const TOKEN_LOGIN_METHODS = ['google', 'email'] as const;
+export type TokenLoginMethod = (typeof TOKEN_LOGIN_METHODS)[number];
+export const isTokenLoginMethod = (v: unknown): v is TokenLoginMethod => v === 'google' || v === 'email';
 /** Longest `emailHint` (RFC 5321's path limit): the popup only prefills its field with it, the issuer checks it. */
 export const EMAIL_HINT_MAX = 254;
 /**
@@ -258,9 +270,13 @@ export const EMAIL_HINT_MAX = 254;
  * prefill: the issuer normalizes and checks whatever the user sends.
  */
 export const isEmailHint = (v: unknown): v is string => isStr(v, 3, EMAIL_HINT_MAX) && v.includes('@') && !/\s/u.test(v) && isDisplaySafeLine(v);
-/** The methods offered in auth-params: distinct, in LOGIN_METHODS order. */
-const isOfferedMethods = (v: unknown): v is LoginMethod[] =>
-  Array.isArray(v) && v.length >= 1 && v.length <= LOGIN_METHODS.length && v.every(isLoginMethod) && v.every((m, i) => i === 0 || LOGIN_METHODS.indexOf(m) > LOGIN_METHODS.indexOf(v[i - 1] as LoginMethod));
+/** The methods offered in auth-params: token methods only, distinct, in their fixed order. */
+const isOfferedMethods = (v: unknown): v is TokenLoginMethod[] =>
+  Array.isArray(v) &&
+  v.length >= 1 &&
+  v.length <= TOKEN_LOGIN_METHODS.length &&
+  v.every(isTokenLoginMethod) &&
+  v.every((m, i) => i === 0 || TOKEN_LOGIN_METHODS.indexOf(m) > TOKEN_LOGIN_METHODS.indexOf(v[i - 1] as TokenLoginMethod));
 const isMs = (v: unknown): v is number => isInt(v, 0, Number.MAX_SAFE_INTEGER);
 const isAddressFor = (chain: WalletChain, v: unknown): v is string =>
   typeof v === 'string' && (chain === 'stellar' ? isStellarAddress(v) : chain === 'near' ? isNearImplicitAccountId(v) : isEvmAddress(v));
@@ -354,7 +370,7 @@ export interface PortParamsMap {
    * `{popupBlocked: true}` when window.open returned null. `method`: open that sign-in method directly instead of the
    * chooser (`hana.login({method})`); `emailHint` prefills the email field (never with `method: 'google'`).
    */
-  hana_login: { popupBlocked?: boolean; method?: LoginMethod; emailHint?: string } | undefined;
+  hana_login: { popupBlocked?: boolean; method?: TokenLoginMethod; emailHint?: string } | undefined;
   hana_cancelLogin: undefined;
   hana_signinNudge: undefined;
   hana_logout: undefined;
@@ -377,7 +393,7 @@ export interface PortParamsMap {
   hana_identityToken: { maxAgeMs?: number } | undefined;
   hana_account: undefined;
   /** `popupBlocked: true` when window.open returned null (the vault's launcher opens the popup instead). */
-  hana_linkAccount: { method: LoginMethod; popupBlocked?: boolean };
+  hana_linkAccount: { method: TokenLoginMethod; popupBlocked?: boolean };
   hana_requestEmailSharing: { popupBlocked?: boolean } | undefined;
   /** `transaction`: base64 of a borsh NEAR `Transaction` whose signer is the user's implicit account and key. */
   near_signTransaction: { network: NearNetwork; transaction: string };
@@ -454,10 +470,10 @@ const PARAMS: { [M in PortMethod]: (p: unknown) => PortParamsMap[M] | null } = {
       isPlainObject(p) &&
       exactKeys(p, [], ['popupBlocked', 'method', 'emailHint']) &&
       (p.popupBlocked === undefined || typeof p.popupBlocked === 'boolean') &&
-      (p.method === undefined || isLoginMethod(p.method)) &&
+      (p.method === undefined || isTokenLoginMethod(p.method)) &&
       (p.emailHint === undefined || (isEmailHint(p.emailHint) && p.method !== 'google'))
     ) {
-      return p as { popupBlocked?: boolean; method?: LoginMethod; emailHint?: string };
+      return p as { popupBlocked?: boolean; method?: TokenLoginMethod; emailHint?: string };
     }
     return null;
   },
@@ -503,8 +519,8 @@ const PARAMS: { [M in PortMethod]: (p: unknown) => PortParamsMap[M] | null } = {
     return isPlainObject(p) && exactKeys(p, [], ['popupBlocked']) && (p.popupBlocked === undefined || typeof p.popupBlocked === 'boolean') ? (p as { popupBlocked?: boolean }) : null;
   },
   hana_linkAccount: (p) =>
-    isPlainObject(p) && exactKeys(p, ['method'], ['popupBlocked']) && isLoginMethod(p.method) && (p.popupBlocked === undefined || typeof p.popupBlocked === 'boolean')
-      ? (p as { method: LoginMethod; popupBlocked?: boolean })
+    isPlainObject(p) && exactKeys(p, ['method'], ['popupBlocked']) && isTokenLoginMethod(p.method) && (p.popupBlocked === undefined || typeof p.popupBlocked === 'boolean')
+      ? (p as { method: TokenLoginMethod; popupBlocked?: boolean })
       : null,
   near_signTransaction: (p) =>
     isPlainObject(p) && exactKeys(p, ['network', 'transaction']) && isNearNetwork(p.network) && isBase64(p.transaction, XDR_MAX) ? { network: p.network, transaction: p.transaction } : null,
@@ -660,7 +676,9 @@ export interface AutoApproveStatus {
 
 /**
  * One sign-in method of the wallet's account (`hana.account()`; no `sub`, no address): the root (`root: true`, always
- * active) or a member, pending until `effectiveAtMs` or active since then.
+ * active) or a member, pending until `effectiveAtMs` or active since then. `provider: 'passkey'` is taken by an SDK
+ * built from this code on; an older SDK (0.7.0 and earlier) refuses the whole answer, so a vault names a passkey here
+ * and in `LinkChange` only to an SDK that takes it (SDK 0.8.0 or later).
  */
 export interface AccountMethod {
   provider: LoginMethod;
@@ -1071,8 +1089,8 @@ export interface WindowMessageMap {
      * Email login: the methods the popup offers, present only when email is among them (a
      * Google-only app's message is exactly the one older pages take); `method` skips the chooser; `emailHint` prefills the address.
      */
-    methods?: LoginMethod[];
-    method?: LoginMethod;
+    methods?: TokenLoginMethod[];
+    method?: TokenLoginMethod;
     emailHint?: string;
     /**
      * Linking: the follow-up channel's key (core links.ts `followSlot`), sent only in a login
@@ -1091,7 +1109,7 @@ export interface WindowMessageMap {
      * `hana.linkAccount({method})`: this popup signs in the new method with `prove` (its nonce or email commitment)
      * instead of a login; the session fields are unused. Then the vault asks (follow-up `prove`) for the account's.
      */
-    task?: { kind: 'link'; provider: LoginMethod; prove: FollowProve };
+    task?: { kind: 'link'; provider: TokenLoginMethod; prove: FollowProve };
     /**
      * The app's logo (logo.ts), shown beside its name; present only when the app has one on the files origin
      * the vault's build pins, so an app without a logo sends exactly the message older pages take.
@@ -1449,13 +1467,13 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
         isPlainObject(m.task) &&
         exactKeys(m.task, ['kind', 'provider', 'prove']) &&
         m.task.kind === 'link' &&
-        isLoginMethod(m.task.provider) &&
+        isTokenLoginMethod(m.task.provider) &&
         isFollowProve(m.task.prove) &&
         m.task.prove.method === m.task.provider &&
         m.method === undefined &&
         m.emailHint === undefined)) &&
     (m.methods === undefined || (isOfferedMethods(m.methods) && m.methods.includes('email'))) &&
-    (m.method === undefined || (Array.isArray(m.methods) && m.methods.includes(m.method as LoginMethod))) &&
+    (m.method === undefined || (Array.isArray(m.methods) && m.methods.includes(m.method as TokenLoginMethod))) &&
     (m.emailHint === undefined || (isEmailHint(m.emailHint) && m.method !== 'google' && Array.isArray(m.methods))) &&
     isPublishableKey(m.pk) &&
     isAppName(m.appName) &&

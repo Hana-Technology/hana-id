@@ -511,8 +511,9 @@ message.
    the vault waits on (the login ends `storage_unavailable`).
    **D995 (sign-in step 4; live on sandbox-dev since 2026-12-10):** a returning Google user whose own opened wallet both NEAR
    providers confirm no longer waits for this call: the sign-in goes on to step 5 at once and the same request runs in
-   the background with `link: false`. Everyone else waits as written here. "Sign-in step 4: the email match is not
-   waited for" below has the rule and what the late answer can and cannot do.
+   the background with `link: false`. Since D1043 so does an active member of a linked wallet whose link's word this
+   browser remembers. Everyone else waits as written here. "Sign-in step 4: the email match is not
+   waited for" below has the rules and what the late answer can and cannot do.
 4. **The four cases**, from google-match's `decision`:
    - `case_a` with `emailToken` (only when `googleHosted` and immediate; anything else is refused as the issuer's
      error): a linked login, silent.
@@ -3782,7 +3783,7 @@ and only when every one of these holds; anything else waits for the match exactl
    user normally loses nothing and at worst 300 ms.
 5. The staff switch is on, both when the token arrives and again at the decision.
 
-So first-ever users (`opened: false`), members, pending members, `caseB` sign-ins, wallets opened before the contract
+So first-ever users (`opened: false`), members (but see "A linked member" below, D1043), pending members, `caseB` sign-ins, wallets opened before the contract
 recorded `opened` and not yet accepted, a disagreement between the providers, one provider down or slow, a pin naming
 another root, and an env with one provider all wait as before, with `link: true`. A sign-in never changes its mind:
 once the awaited match has started, a provider answering later changes nothing.
@@ -3860,17 +3861,71 @@ in the background").
 rule that stopped it (`LATE_MATCH_WHY_MARKS`, `vault/login.ts`): `hana-match:why-not-plain`, `why-one-provider`
 (nothing was asked), `why-unread-primary`, `why-unread-second`, `why-malformed`, `why-other-identity`,
 `why-disagree`, `why-not-own`, `why-not-opened`, `why-pin-unknown`, `why-pin-other-root`, `why-slow` (no answer by
-slot 1's read plus 300 ms), `why-aborted`, `why-switched-off`. Fixed names: no identity, key or address. Nothing
+slot 1's read plus 300 ms), `why-aborted`, `why-switched-off`; and, only for a sign-in that asked by D1043's
+member rule, `why-member-root`, `why-member-retiring`, `why-account-unread`, `why-account-malformed`,
+`why-account-mismatch`, `why-account-disagree`, `why-member-word` (what is remembered is for another link) and
+`why-member-notice` (the remembered word is not the one this link's notice needs) and `why-word-unwritten` (the
+store could not record that a remembered `silent` was used). Fixed names: no identity, key or address. Nothing
 reads them back, and they decide nothing: every reason is the same wait as before. With staff's switch off there is
 no mark at all. A mark, not a timing, because the port's timings record has no room for another name. The first
 answer to rule a sign-in out is the one named, so a wait that ends within a few ms is the device's pin (it is read
 from the browser's own store) or a provider read that failed at once.
 
+**A linked member (D1043, decided by the Tech Lead on 2026-12-11; not deployed).** A second way to qualify, for a
+Google sign-in that opens another identity's wallet (the account's root `R`). Measured on 2026-12-11, such a sign-in
+waited 1.1 to 4.5 s for the match every time. For a member the match can attach no link, is not a gate (D255) and
+does not choose the path; it only words the member's notice (D865). So the sign-in goes ahead, with the match in the
+background exactly as above, when every one of these holds (`judgeMember`, `standing.ts`); anything else waits as
+before:
+
+1. Rules 1, 4 and 5 above (a plain Google answer, in time, the staff switch on).
+2. The device's pin names another root, **and this browser remembers a word for that root** (below). Without one
+   the sign-in waits at once, as before D1043 (`why-pin-other-root`), and asks nothing more.
+3. Both providers, each asked alone, gave the same `get_identity` answer for this identity: `status: "member"`, a
+   root `R` of a provider that has a path here, a known `effective_at_ms` that is not in the future, and no removal
+   of the root (`retirement`) waiting or in force. The pin names exactly `R`.
+4. Both providers, each asked alone, answered `get_account` for the identity, and each says: root `R`, this identity
+   listed exactly once, `active: true`, the same `effective_at_ms` and epoch as its `get_identity`, its key not in
+   `unlinked`, no removal; and the two agree on `auto`.
+5. The remembered word is for this very link (its id recomputed from these answers) and is the one the notice
+   needs: `silent` for a Google member of an email wallet whose link is automatic (`auto: true`); `chosen` for every
+   other link.
+
+Then the sign-in is a member's sign-in as before, only sooner: `ownPath`, the path confirmed on both providers
+(D263), `checkPin`, the member's notice (shown for `chosen`, through the sign-in window as before; none for
+`silent`), the contract and the pairing check. The identity reads are the two above (shared); the rule adds two
+`get_account` reads, of which the first provider's replaces the one the notice read before, so a qualifying sign-in
+makes one view call more (the second provider's `get_account`).
+
+**The remembered word** (`MemberWord`; the vault's store, key `pinlink|signer|app|scope|identity key`, beside the
+pin). The root's identity key, the link's id (`memberLinkId`: the hash the notice carries, of the root key, the
+member key and the link's time) and one word. Hashes of public chain values only. After a sign-in whose key passed
+the pairing check, the vault writes: `chosen` when the chain alone worded the notice so (the pair is not a Google
+member of an email root, or `auto` is false); `silent` when the awaited match judged an automatic link `linked` and
+Google-hosted; for any other wording it forgets the word. It is also forgotten with the pin (`pins.delete`, the
+member's own removal) and when the pin is written with another root. **Confirm or forget:** a sign-in that goes
+ahead on `silent` (it shows no notice) first replaces the word, in the page and in the store, by its own marker
+(`{v: 1, t: "member-link-used", nonce}`: a random value per sign-in, "nothing remembered" to every reader), and only
+if the store still holds the very word it was judged on, compared and replaced in one transaction. That write is
+waited for, 1 s at most; if the store can't record it, or holds something else by then (another tab forgot the
+word or used it), the sign-in does not go ahead and waits for the match (`why-word-unwritten`). Only that sign-in's own background match writes the word back, by answering `linked`
+and Google-hosted with nothing contradicting, and only over that very marker, in one transaction: a confirmation
+that comes late never undoes a newer forgetting or a newer word (another sign-in, another tab). Any
+other end leaves it forgotten: another answer (the vault sets `hana-match:disagreed`), a failure, a refusal, no
+access token, the 30 s bound, a cancel, a newer sign-in, the page closed. So the notice is skipped for one sign-in
+at most, and the next waits and shows the notice the match words. A `chosen` word is forgotten when the background
+match contradicts both providers (`case_a`, or a link token or a code challenge in the answer, whatever else it
+says), and that sign-in's own end does not write it again. A page trusts its own copy of the word only when it
+says "forgotten"; a word is read from the store, so another tab's forgetting counts at once. A new browser, a new link (another time, another id) and an entry of any other
+shape are "nothing remembered". So the first sign-in on a browser, and the first after a link is made again, wait
+as before; the gain starts at the next.
+
 **Timings and marks.** A test app's `login()` timings gain `standing` (inside `verify`: from asking the providers to
 the decision) and `matchLate` (the background match, when it answered before the sign-in was reported); `verify` no
 longer contains the match for a sign-in that went ahead. The vault frame sets the User Timing marks
-`hana-match:asked`, then `hana-match:ahead` or `hana-match:waited`, then `hana-match:late`, and `hana-match:disagreed`
-for a `case_a` answer (`LATE_MATCH_MARKS`; names only). D994's `accessRead` and `matchRtt` timings and its marks
+`hana-match:asked`, then `hana-match:ahead` (and `hana-match:ahead-member` beside it when it went ahead by D1043's
+member rule) or `hana-match:waited`, then `hana-match:late`, and `hana-match:disagreed`
+for a `case_a` answer or one that contradicts a remembered `silent` (`LATE_MATCH_MARKS`; names only). D994's `accessRead` and `matchRtt` timings and its marks
 `hana-signin:access-read`, `hana-signin:match` and `hana-signin:matched` belong to the awaited match: a sign-in that
 went ahead reports none of them (its background match is `matchLate` and `hana-match:late`; tested). D994's warm-up of
 the issuer's connection serves both.

@@ -18,7 +18,7 @@ the contract accepts a passkey proof where a session is opened, records the pass
 moves to layout v6 with the 7-day cap. **Not built, and waiting for the Tech Lead:** links with a passkey party, the
 sign-up backup and removing a passkey ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)).)*
 *(2026-12-11: **piece 6, the pages, is designed**, not built: [Piece 6: signing in with a passkey: the
-design](#piece-6-signing-in-with-a-passkey-the-design), with ten questions and 35 lines of wording for the Tech Lead.)*
+design](#piece-6-signing-in-with-a-passkey-the-design), with ten questions for the Tech Lead; its wording was chosen on 2026-12-11, D1027.)*
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
@@ -1995,7 +1995,7 @@ marked chosen in each row.** They are built with the removal's pages. No option 
 | "This takes 7 days. You can stop it any time before then." | **Chosen 2026-12-10:** "Takes 7 days. You can stop it until then." | The wait; that it can be stopped |
 | Button: "Keep this passkey" | **Chosen 2026-12-10:** "Keep this passkey" (already three words) | That the removal is stopped |
 | Button: "Remove the sign-in that asked" | **Chosen 2026-12-10:** "Remove that sign-in" (beside the line that names which sign-in asked) | Which sign-in goes |
-| Waiting, shown before the wallet opens: "This passkey will stop working on 17 December" | "This passkey stops working on 17 December" · **chosen 2026-12-10, the passkey holder's waiting notice:** "Another sign-in asked to remove this passkey. It stops working on 17 December." | The date; on the passkey holder's screen, that someone asked for it |
+| Waiting, shown before the wallet opens: "This passkey will stop working on 17 December" | "This passkey stops working on 17 December" · chosen 2026-12-10, the passkey holder's waiting notice: "Another sign-in asked to remove this passkey. It stops working on 17 December." · **changed by the Tech Lead 2026-12-11 (D1027) to:** "Another sign-in asked to remove the passkey. It stops working on 17 December." | The date; on the passkey holder's screen, that someone asked for it |
 | In force but not yet recorded: "This passkey has stopped working here" | **Chosen 2026-12-10:** "This passkey no longer works here" | Not "for good" (section 2: final only once recorded) |
 | Removed, recorded: "This passkey was removed from this wallet on 17 December" | **Chosen 2026-12-10:** "Passkey removed on 17 December" | That it is final; the date |
 | After the removal, a session opened before it: "Sign in again" with the reason | **Chosen 2026-12-10:** "Sign in again", with one line under it: "A sign-in was removed." | That nothing is lost; what to do |
@@ -2036,6 +2036,32 @@ contract").
 | Under "Passkey removed" | The decided "move your money" line, exactly: "Removing this passkey won't make this wallet safe. If someone else may have it, move your money to a new wallet." |
 | The dates of these lines | UTC, by the mail's rule (above); "17 December", or "17 December, 14:05 UTC" where the removal waited under a day. The list's other dates keep their form |
 | "Only the passkey this wallet was made with can cancel this." | Said only where it is true (`cancel_link`): nothing else opens the wallet (an active added sign-in may cancel too) and the passkey's removal is not in force. Otherwise the warning alone. This makes the chosen line true; no new words |
+
+**The removal flow's words, chosen by the Tech Lead on 2026-12-11 (D1027), with piece 6's design** (the window's
+screens D1023 left out: [Piece 6](#piece-6-signing-in-with-a-passkey-the-design), section 6.5). Codes are the API's
+refusals and the window's own outcomes. Dates follow `@hana-id/core/removal-text`.
+
+| # | Where | Chosen 2026-12-11 |
+|---|---|---|
+| A | The button that confirms a request (in the window; Home's row button stays "Remove this passkey") | "Start removal" |
+| B | While the request is sent | "Starting the removal" |
+| C | While a stop is sent | "Stopping the removal" |
+| D | After a request | "Removal started", then "This passkey stops working on 17 December.", then the existing "Devices signed in to this wallet, this one too, will be asked to sign in again." |
+| E | After a stop | "Removal stopped", then "The passkey still works.", then the same devices line |
+| F | The backup that asked, at its next sign-in | "You asked to remove this passkey. It stops working on 17 December." |
+| G | Failure titles | "Removal not started" / "Removal not stopped"; a failed stop always adds "The passkey still stops working on 17 December." |
+| H | `token_invalid`, `scope_mismatch`, `unregistered_client` | Reused: "We couldn't check it was you." with the existing Google hint |
+| I | The sign-in was not proved | Reused: the existing `notProved` lines |
+| J | `no_removal` | "Nothing to stop. The passkey still works." |
+| K | `removal_waiting` | F or line 6 (the waiting notice above); no new words |
+| L | `sign_in_removed` | "Too late. Passkey removed on 17 December" |
+| M | `link_mismatch`, `stale_epoch`, `not_in_account`, `not_a_passkey`, `last_sign_in` | Reused: "Nothing was changed. The ways to sign in to this wallet may have changed after this window opened." |
+| N | Rate limits, a pause, network and relayer refusals, `token_expired`, `nonce_mismatch`, `bad_request`, `link_pending` | Reused: "Journear couldn't do this just now." with "…again later to try again."; on a stop, G's date line is added |
+| O | `link_in_flight`, no answer, a timeout, `relayer_unavailable` | Reused title "We couldn't check the removal", with "Something went wrong, so we can't tell whether the removal started [stopped]. Sign in again to check." |
+| P | Under "A sign-in was removed." | "Nothing was moved." |
+
+**D1017's line 6 changed the same day (D1027):** the waiting notice reads "Another sign-in asked to remove the
+passkey. It stops working on 17 December." (it was "… this passkey …").
 
 #### 7. Staff's part
 
@@ -2749,7 +2775,7 @@ in the bundle ([How the contract gets the public key](#how-the-contract-gets-the
 | The two providers disagree about the record or the wallet, or one is down | Window | "Journear couldn't check your passkey. Try again." (W22, the existing Google and email pattern) |
 | The proof fails the vault's own check (should not happen) | Window | W22; a `passkey_vault_refused` log line with the refusal code only |
 | The passkey was removed from this wallet | Window, before anything is sent | Reused: "Passkey removed on 17 December" or "This passkey no longer works here" (D1017), the decided "move your money" line, **Use another way** |
-| Its removal is waiting | Window, before the wallet opens | Reused (D1017): "Another sign-in asked to remove this passkey. It stops working on 17 December.", **Keep this passkey**, **Remove that sign-in** (6.5) |
+| Its removal is waiting | Window, before the wallet opens | Reused (D1017, as changed by D1027): "Another sign-in asked to remove the passkey. It stops working on 17 December.", **Keep this passkey**, **Remove that sign-in** (6.5) |
 | The API refuses: the app's passkey stop, a limit, the first-time limit, a relay that failed | Card (the window has left) | Reused (D1009): "Sign-in didn't finish." with **Try again**. Try again on a sign-up that never landed meets "not ready yet" with **Continue** (the key is saved), never a second wallet |
 | A session cut off by a removal | Card | Reused (D1017): "A sign-in was removed." with **Sign in again** |
 
@@ -2828,14 +2854,14 @@ nonce. Opening a wallet and exporting a key from Home are a passkey prompt each,
 What D1023 left out because no page signed in with a passkey:
 
 - **The passkey holder's screens:** the waiting notice before the wallet opens (reused D1017 lines), **Keep this
-  passkey** (one more prompt, `cancel-retire-root`, `POST /v1/link/retire/cancel`), then "Removal stopped." (W27);
+  passkey** (one more prompt, `cancel-retire-root`, `POST /v1/link/retire/cancel`), then "Removal stopped" and "The passkey still works." (E of section 6's 2026-12-11 table);
   **Remove that sign-in** (one more prompt, `unlink_identity`'s `link_change` nonce, `POST /v1/link/unlink`, which must
   first take a passkey proof: P5-b in 6.11), then "Sign-in removed." (W28) and the decided backup line (D1017 S2).
 - **A backup's own request** (from a Google or email sign-in of the wallet; where it starts is [question
   9](#612-open-questions-for-the-tech-lead)): the title "Remove this passkey", "Takes 7 days. You can stop it until then." and the decided
-  "move your money" line (all reused, D1017), the button **Remove passkey** (W29), then "This passkey stops working on
-  17 December." (reused, Home's line). A backup that asked sees at its next sign-ins "You asked to remove this passkey.
-  It stops working on 17 December." (W30) with **Keep this passkey**. A failure: "Nothing changed. Try again." (W31).
+  "move your money" line (all reused, D1017), the button **Start removal** (A; Home's row button is "Remove this passkey"), then "Removal started" with "This
+  passkey stops working on 17 December." (D). A backup that asked sees at its next sign-ins "You asked to remove this passkey.
+  It stops working on 17 December." (F) with **Keep this passkey**. Failures: G to O of that table.
 - **After the removal:** the refused passkey's screen (6.3 H); "A sign-in was removed." on the card.
 
 The dates follow `@hana-id/core/removal-text` (UTC, D1023) everywhere.
@@ -3005,7 +3031,11 @@ Shortest option first in each row. "Reused" lines were chosen before and are not
 to choose is at the end. Dates are examples. "Journear Passport" is the product's name as `@hana-id/brand` has it
 today (a placeholder, D789).
 
-**New lines, to choose:**
+**Chosen by the Tech Lead on 2026-12-11 (D1027): the recommended option of every row, except W27, W29, W30 and
+W31, which the removal flow's set replaces** (section 6, "The removal flow's words": W27 is its E, W29 its A in
+the window and "Remove this passkey" on Home's row, W30 its F, W31 its G and the reused failure lines).
+
+**The lines:**
 
 | # | Where | Options, shortest first | Recommended | Must still tell |
 |---|---|---|---|---|
@@ -3035,11 +3065,11 @@ today (a placeholder, D789).
 | W24 | The same, an app with passkeys only | "Open this app in Safari or Chrome." · "Passkeys don't work here. Open this app in Safari or Chrome." | The second | What to do |
 | W25 | The device can't make one | "This device can't make a passkey." · "This device can't make a passkey. Use another way." | The second | |
 | W26 | The passkey's name in the device's list | "Journear Passport" · "Journear Passport · 11 Dec 2026" · "Journear Passport · 11 Dec 2026, 14:05" | The third (two passkeys can be told apart) | Which service, and when made |
-| W27 | Removal kept | "Kept." · "Removal stopped." · "This passkey keeps working." | "Removal stopped." | That it worked |
+| W27 | Removal kept | "Kept." · "Removal stopped." · "This passkey keeps working." | **Replaced (D1027):** "Removal stopped" + "The passkey still works." (E) | That it worked |
 | W28 | The sign-in that asked was removed | "Removed." · "Sign-in removed." | "Sign-in removed." | |
-| W29 | A backup asks for a removal, button | "Remove" · "Remove passkey" · "Start removal" | "Remove passkey" | |
-| W30 | A backup that asked, at its next sign-in | "You asked to remove this passkey. It stops working on 17 December." · "Removal waiting: this passkey stops working on 17 December." | The first | Who asked, the date |
-| W31 | A request or a stop that failed | "Didn't work. Try again." · "Nothing changed. Try again." | The second (the existing "Nothing changed." form) | That nothing happened |
+| W29 | A backup asks for a removal, button | "Remove" · "Remove passkey" · "Start removal" | **Replaced (D1027):** "Start removal" (A) in the window; "Remove this passkey" on Home's row | |
+| W30 | A backup that asked, at its next sign-in | "You asked to remove this passkey. It stops working on 17 December." · "Removal waiting: this passkey stops working on 17 December." | **Replaced (D1027) by F**, the same words: "You asked to remove this passkey. It stops working on 17 December." | Who asked, the date |
+| W31 | A request or a stop that failed | "Didn't work. Try again." · "Nothing changed. Try again." | **Replaced (D1027)** by G and the reused failure lines (H to O) | That nothing happened |
 | W32 | Home, a passkey with no wallet yet | "No wallets yet." · "This passkey has no wallets yet." | The second | |
 | W33 | Home's sign-in, under W1, for a holder who lost the passkey | "Sign in with your backup." · "Lost this passkey? Sign in with your backup." | The second | |
 | W34 | The kind's name inside D961's member notice and the banner, for a passkey | "a passkey" · "a passkey (on a phone or computer)" | "a passkey" | Which kind of sign-in, never which one |
@@ -3050,11 +3080,12 @@ loading in the app."; "Sign-in stopped"; "Try again"; "Continue with Google" and
 backup's buttons); "Sign-in didn't finish." with "Try again", and "Sign-in stopped." with "Sign in again" (D1009);
 "A sign-in method was added: Google on 12 December." (the existing banner); from D1017: "Remove this passkey",
 "Takes 7 days. You can stop it until then.", "Keep this passkey", "Remove that sign-in", "Another sign-in asked to
-remove this passkey. It stops working on 17 December.", "This passkey no longer works here", "Passkey removed on 17
+remove the passkey. It stops working on 17 December." (as changed by D1027), "This passkey no longer works here", "Passkey removed on 17
 December", "A sign-in was removed." with "Sign in again", the "move your money" line (S2) and its backup form; from
 D1023: "This passkey stops working on 17 December." and the UTC date rule. **22 reused.**
 
-**To choose: 35 lines** (W1 to W35).
+**Chosen 2026-12-11 (D1027):** W1 to W35, 31 as recommended and four replaced by the removal set. The
+questions of 6.12 are not answered by this.
 
 ## What the Tech Lead and their colleague do
 

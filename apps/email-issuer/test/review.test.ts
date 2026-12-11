@@ -69,8 +69,9 @@ describe('the recipient-domain cap (H1, M4)', () => {
     expect(isExemptDomain(registrableDomain('gmx.attacker.example'))).toBe(false);
   });
 
-  it('100 code mails a day per registrable domain, subdomains together; an exempt provider is not capped', async () => {
-    const h = await harness();
+  // Many requests: past 30 s under a loaded `pnpm verify` (2026-12-11); a timed-out try stops (harness onTestFinished).
+  it('100 code mails a day per registrable domain, subdomains together; an exempt provider is not capped', { timeout: 120_000 }, async ({ onTestFinished }) => {
+    const h = await harness({}, { onTestFinished });
     h.clock.now = morning;
     const apps = await Promise.all(Array.from({ length: 3 }, () => seedApp(h)));
     let ok = 0;
@@ -117,8 +118,9 @@ describe('the recipient-domain cap: per-prefix shares, ticketed starts, the log 
     expect(lines.join('\n')).not.toContain(dom);
   });
 
-  it('a ticketed start skips the domain cap: a filled company domain never locks its owners out', async () => {
-    const h = await harness();
+  // Many requests: past 30 s under a loaded `pnpm verify` (2026-12-11); a timed-out try stops (harness onTestFinished).
+  it('a ticketed start skips the domain cap: a filled company domain never locks its owners out', { timeout: 120_000 }, async ({ onTestFinished }) => {
+    const h = await harness({}, { onTestFinished });
     h.clock.now = morning;
     const apps = await Promise.all(Array.from({ length: 3 }, () => seedApp(h)));
     const dom = `full${uid().replace(/[^a-z0-9]/gu, '')}.example`;

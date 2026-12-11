@@ -460,7 +460,7 @@ export async function accessJwt(key: CryptoKey, kid: string, claims: Record<stri
 }
 
 /** A staff harness: Access with a throwaway team key, and a signed Access JWT for staff@example.com. */
-export async function staffHarness(over: Record<string, unknown> = {}) {
+export async function staffHarness(over: Record<string, unknown> = {}, opts: Parameters<typeof harness>[1] = {}) {
   const pair = (await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
   const pub = (await crypto.subtle.exportKey('jwk', pair.publicKey)) as JsonWebKey;
   const team = 'hana.cloudflareaccess.com';
@@ -472,7 +472,7 @@ export async function staffHarness(over: Record<string, unknown> = {}) {
     return new Response(JSON.stringify({ keys: [{ ...pub, kid: 'acc-1', alg: 'RS256', use: 'sig' }] }));
   }) as unknown as typeof fetch;
   const verifier = new AccessVerifier({ teamDomain: team, aud, staffEmails: ['staff@example.com'] }, certs);
-  const h = await harness({ access: verifier, ...over });
+  const h = await harness({ access: verifier, ...over }, opts);
   const now = Math.floor(Date.now() / 1000);
   const good = { iss: `https://${team}`, aud: [aud], sub: 'staff-sub', email: 'staff@example.com', exp: now + 600, iat: now };
   const token = (claims: Record<string, unknown> = {}, kid = 'acc-1') => accessJwt(pair.privateKey, kid, { ...good, ...claims });

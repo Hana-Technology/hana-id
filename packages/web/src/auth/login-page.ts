@@ -53,7 +53,7 @@ import { appLogo } from './logo.ts';
 import { type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed } from './page-window.ts';
 import { markEmailShare } from './share-handoff.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
-import { icon } from './ui.ts';
+import { BTN, icon } from './ui.ts';
 import { vaultSignals } from './vault-signal.ts';
 
 export type OpenerMode = 'partner' | 'vault' | 'export' | 'home';
@@ -627,7 +627,27 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
         d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Sign in'), intro(), shared(), d.h('div', { class: 'providers' }, ...buttons), noPasskeys));
         state = { stage: 'choosing', mode };
       };
-      showChooser();
+      /**
+       * Piece 6-3: the page asked for a passkey by name (`login({method: 'passkey'})`): the passkey step's first screen,
+       * "Signing in" with W2 and W1's button, since the device's sheet still waits for a click in this window (6.12
+       * Q8). W5 goes to the chooser. Nothing is asked of the device or relayed until the click.
+       */
+      const showPasskeyFirst = (): void => {
+        const key = d.h('button', { class: 'jp-provider primary', attrs: { type: 'button', id: 'continue-passkey' } }, icon(d, 'key'), PASSKEY_TEXT.button, icon(d, 'chev-r', 'chev'));
+        const other = d.h('button', { class: `${BTN.ghost} jp-btn-lg`, attrs: { type: 'button', id: 'passkey-other' } }, PASSKEY_TEXT.anotherWay);
+        key.addEventListener('click', () => {
+          key.setAttribute('disabled', '');
+          other.setAttribute('disabled', '');
+          chosen();
+          (passkey ??= startPasskey()).signIn();
+        });
+        other.addEventListener('click', () => showChooser());
+        d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, PASSKEY_TEXT.signingIn), intro(), shared(), d.h('p', { class: 'muted', attrs: { id: 'passkey-first' } }, PASSKEY_TEXT.useYours), d.h('div', { class: 'providers' }, key), d.h('div', { class: 'actions stack' }, other)));
+        state = { stage: 'choosing', mode };
+      };
+      // A passkey by name, in a browser with WebAuthn; without it (W23), the chooser, which says so.
+      if (msg.method === 'passkey' && passkeyOn && webauthn) showPasskeyFirst();
+      else showChooser();
       finish(state);
     } catch (err) {
       msg.relayKey.fill(0);

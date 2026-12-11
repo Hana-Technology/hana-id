@@ -3090,13 +3090,14 @@ changes. Where it differs from the text above, or settles what the text left ope
 - *`passkey_check` `removed` gains `waitMs` and `recorded`, `removal_waiting` gains `waitMs`, so the window writes
   D1017's dates as D1023 does ("Passkey removed on 17 December" only once recorded, else "This passkey no longer
   works here").*
-- *"Use another way" after a `passkey_check` is **not built** (open for the Tech Lead, D1035). Options: (a) the
-  window answers `{error}` and the page signs in again (no protocol change); (b) a new answer `{choice: 'other'}`:
-  the vault drops the passkey and reads a Google or email token from the next follow-up slot, the window returns to
-  the chooser and Google's callback or the email step writes there (the same sign-in, one more protocol answer, about
-  a day); (c) the window restarts the whole sign-in itself. Recommended (b) before partners; until then the screens
-  after a check (W21's, the removed passkey's) offer only their own way on, and closing the window ends the sign-in.
+- *"Use another way" after a `passkey_check` (the Tech Lead's decision, 2026-12-11, D1035 item 8): on W21's screen
+  the window answers `{choice: 'other'}` and shows the chooser with Google and email only; the vault drops the passkey
+  attempt and reads a Google or email token from a **switch leg** (core `passkeySwitchLeg`: a first slot and a
+  follow-up key of its own, derived from the login's follow-up key and the notice slot), checked as a first answer.
+  Google's callback and the email step run unchanged on the leg. The removed passkey's screen keeps no button (below).
   Before anything is relayed, W5 goes back to the chooser as 6.3 C says.*
+- *`login({method: 'passkey'})` (D1035 item 9; the vault side is 6-3's): the window opens on "Signing in" with W2,
+  the W1 button and W5; without WebAuthn, the chooser with W23.*
 - *A removed passkey's screen has no button: the window ends the sign-in at once (`{error: 'passkey_removed'}`).
   A waiting removal's screen has **Continue** only (`keep`); **Keep this passkey** and **Remove that sign-in** are
   6-5's.*

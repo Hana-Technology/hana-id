@@ -51,8 +51,8 @@ export type RelayPayload = RelayTokenPayload | RelayPasskeyPayload | (({ accessT
 /** The popup's answer to `member_link`: go on with the sign-in, or stop it to remove this sign-in from the wallet. */
 /**
  * A window's choice: `keep` and `remove` (a member's notice, a waiting passkey removal's `keep`); `other` only as the
- * answer to a passkey's `passkey_check` ("Use another way", D1035: the sign-in goes on with Google or email in a fresh
- * leg, `passkeySwitchLeg`). The vault refuses each anywhere else.
+ * answer to a passkey's `passkey_check` ("Use another way": the sign-in goes on with Google or email in a fresh leg,
+ * `passkeySwitchLeg`). The vault refuses each anywhere else.
  */
 export type MemberChoice = 'keep' | 'remove' | 'other';
 

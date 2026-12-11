@@ -227,6 +227,42 @@ describe('the chooser’s passkey button: two locks', () => {
   });
 });
 
+describe('a passkey asked for by name (`login({method: passkey})`, piece 6-3)', () => {
+  it('opens on the passkey step: "Signing in", W2, W1’s button; the device is asked only on the click', async () => {
+    const s = await setup({ pk: 'pk_test_1111111111111111', over: { method: 'passkey' } });
+    expect((await s.page.done).stage).toBe('choosing');
+    expect(document.querySelector('h1')?.textContent).toBe('Signing in');
+    expect(document.getElementById('passkey-first')?.textContent).toBe('Use your passkey.');
+    expect(document.getElementById('continue-google')).toBeNull();
+    expect(Array.from(document.querySelectorAll('button')).map((b) => b.textContent)).toEqual([PASSKEY_TEXT.button, 'Use another way']);
+    expect(s.device.calls).toEqual([]);
+    expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
+    s.device.passkeys.push(await soft());
+    s.click('continue-passkey');
+    expect(s.device.calls.map((c) => c.kind)).toEqual(['get']);
+    const first = await s.answerIn(1);
+    expect((first.passkey as RelayPasskeyAnswer).form).toBe('ordinary');
+    expect(Object.keys(first.timings as object)).toEqual(expect.arrayContaining(['authCheck', 'choose', 'passkeyPrompt']));
+  });
+
+  it('Use another way: the chooser, every method there', async () => {
+    const env = { ...PK_ENV, emailIssuerUrl: 'https://issuer.hana-email.test', emailIss: 'https://issuer.hana-email.test/v1/email' };
+    const s = await setup({ env, over: { methods: ['google', 'email', 'passkey'], method: 'passkey' } });
+    expect(document.getElementById('passkey-first')).not.toBeNull();
+    s.click('passkey-other');
+    expect(Array.from(document.querySelectorAll('.providers button')).map((b) => b.id)).toEqual(['continue-google', 'continue-email', 'continue-passkey']);
+    expect(s.device.calls).toEqual([]);
+  });
+
+  it('no WebAuthn in this browser (W23): the chooser, with its line', async () => {
+    const s = await setup({ credentials: null, over: { method: 'passkey' } });
+    expect((await s.page.done).stage).toBe('choosing');
+    expect(document.getElementById('passkey-first')).toBeNull();
+    expect(document.getElementById('continue-google')).not.toBeNull();
+    expect(document.getElementById('no-passkeys')?.textContent).toBe('Passkeys don’t work in this browser.');
+  });
+});
+
 describe('sign in (6.3 A, B)', () => {
   it('one click, one prompt: the window’s own ordinary challenge, relayed at once to the login’s slot; `leave` closes', async () => {
     const s = await setup({ pk: 'pk_test_1111111111111111' });

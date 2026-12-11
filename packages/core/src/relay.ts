@@ -292,7 +292,7 @@ export interface LinkBanner {
  *   slot with another passkey answer (`{passkey}`: try again, or a registering proof that finishes a sign-up), with
  *   `{choice: 'keep'}` after `removal_waiting` only (go on signing in), or with `{error}` (the user stopped).
  *
- * Piece 6-4 (a passkey wallet's later backup, passkey-spec.md 6.3 E): `leave` may carry `backup` (the window stays to
+ * A passkey wallet's backup added later: `leave` may carry `backup` (the window stays to
  * offer a backup), `done` then carries the `link_new` proofs for it (`backup`), and the root's own proof is a `prove`
  * notice whose provider is `passkey` (PasskeyProve). `member_link` may name `passkey` as the other sign-in (a passkey is
  * only ever a root).
@@ -356,8 +356,8 @@ const isShortText = (v: unknown, max: number): v is string => typeof v === 'stri
 const isProvider = (v: unknown): v is string => v === 'google' || v === 'email';
 
 /**
- * Piece 6-4 (docs/passkey-spec.md 6.3 E): the passkey's proof for a backup added later, `link_account` over the wallet's
- * account. The window builds the challenge itself (6.7 item 1): the nonce from the commitment (`linkAccountNonce` over
+ * The passkey's proof for a backup added later, `link_account` over the wallet's
+ * account. The window builds the challenge itself: the nonce from the commitment (`linkAccountNonce` over
  * the auth-params' signer and scope, the root's and the new identity's keys, the epoch and the salt), the audience
  * `passkey:<scope>`, and the end time `expiresAtMs`; `credentialId` (base64url) is the passkey that signed in, for the
  * device's sheet only (`allowCredentials`). Only ever in a `prove` notice whose provider is `passkey`.
@@ -371,9 +371,9 @@ export interface PasskeyProve {
 }
 
 /**
- * Piece 6-4 (6.3 E, D1028 question 6): the later backup the vault offers a passkey wallet with no backup, active or
+ * The later backup the vault offers a passkey wallet with no backup, active or
  * waiting. In `leave` (the window stays to offer it; `deviceBound`: the passkey stays on its device, the authenticator's
- * backup-eligible flag was 0, so W14 is said instead of W13) and in `done`, with the proofs the new sign-in's step needs
+ * backup-eligible flag was 0, so the window says so) and in `done`, with the proofs the new sign-in's step needs
  * (`link_new`, one per method offered) and `deviceBound` again (a window that did not leave at `leave` offers it here). The
  * window answers `done` with that step's token (`as: 'proof'`) or `{choice: 'keep'}`.
  */

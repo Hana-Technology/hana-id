@@ -2485,10 +2485,45 @@ itself, on the right domain, and to keep the relay's keys to itself.
 
 Known limits, all open while the switch is off:
 
-- **The export window has no passkey step yet**: the vault still refuses key export for a passkey wallet
-  (`isOwnLoginPath`), so nothing can reach it.
+- **The export window's passkey step is its own** ("Key export of a passkey's wallet" below, D1041): `/login` in export
+  mode offers no passkey.
 - **Strings can't be zeroed.** The answer's base64 text and the relay keys' copies in `sessionStorage` (for the
   hand-over only) follow the existing login entry's rules.
+
+### Key export of a passkey's wallet (passkey-spec.md piece 6 "Key export", D1041; `packages/web/src/auth/export-page.ts`, `vault.ts` `exportPasskeySub`; built, unreachable in every env)
+
+The export window's fresh sign-in for a wallet a passkey opened (`architecture.md` "Key export"). To the contract and
+the API an export is a sign-in (passkey-spec.md "Key export is a sign-in"), so nothing on chain tells them apart; what
+this adds is on the page: the key is shown only after a new user-verified passkey prompt, for this very wallet's
+passkey, made for this export's own session.
+
+| Property | Where it is enforced, and its test |
+|---|---|
+| Only where a passkey session can be live: a build with a passkey domain, an SDK of 0.8.0 or later, a session whose path is a passkey's own. Every other wallet's `hana:export-context` is the message it was (no `passkeySub`), and an older SDK's page or a build with the switch off has no such session (`4100`, no window) | `vault.ts` `exportPasskeySub`, `startExport`; `passkey-signin.test.ts` "a Google wallet's context in the same build…", "an older SDK's page, or a build with the switch off…" |
+| The vault hands over public values only: the passkey identity's `sub` (a hash of its public key, on chain), to the auth origin only. No key, proof or credential id; the partner's page hears nothing of it | `passkey-signin.test.ts` "opens the export window with the passkey identity's `sub`…"; `protocol.test.ts` "export-context takes an optional passkeySub…" (exactly 64 lowercase hex; no other key) |
+| The prompt is fresh and the window's own: asked in the click, in the export window (top-level, on the passkey domain; `/export`'s `Permissions-Policy`), `userVerification: "required"`, this env's `rpId`, no credential named, no passkey ever made here, no Signal API | `export-page.ts` `promptPasskey`; `export-page-passkey.test.ts` "the click opens the device's sheet at once…", "pins the prompt…", "needs the click…", the source check |
+| The proof is bound to this export: its challenge is the hash of the window's own one-use session's commitment (session key, end, salt, `max_uses` 1) for `passkey:<scope>`, with its own end. Nothing in it comes from a message, a URL, the partner's page, the vault or a server; a proof for any other session fails the nonce check, here and in the contract | `passkey-device.ts` `signInChallenge`; "exports the key after one prompt…" (the challenge recomputed from the login body), "a closed sheet … a new session with a new challenge"; e2e: the login body verified with `verifyPasskeyProofFor` over its own session nonce |
+| Checked before anything is sent, on both providers, as a sign-in is: the settings, the record, the identity; this env's domain and the auth origin's address; UP and UV. Any failure or difference refuses (W22), a missing record is W20; with one provider nothing is exported | `vault/passkey.ts` `checkPasskeyAnswer` (the vault's code, unchanged); "any doubt about the chain is a refusal…", "an answer the contract would refuse is refused here first…", "a passkey with no record on the chain…" |
+| Only the wallet's own passkey: a checked proof whose `sub` isn't the vault's `passkeySub` sends nothing, even a recorded passkey with a wallet of its own | `usePasskey`; "a proof of another passkey than the wallet's is never sent…"; e2e "another passkey than the wallet's" |
+| A removal as the sign-in has it: in force (recorded or not) sends nothing; waiting is said before the key is fetched and needs a click; a removal that took force while the notice was read, or is within 60 s of it, stops as removed | `failRemoved`, `showRemovalWaiting`; the four "a removal" tests; e2e "a removal waiting is said first…" |
+| The session key signs the passkey CKD payload (the proof's exact text with the app key), counter 1; the path is the passkey's own; the answer is decrypted under the pairing check for that path and shown only if it is the vault session's address | `usePasskey`, `chainKeyFrom`; "exports the key after one prompt…", "shows nothing when the key isn't the vault session's address, or the answer is for another path" |
+| The key is handled as for Google and email, by the same code: PRK zeroed at once, the chain key zeroed on every refusal and at the erase (5 minutes, the session's end, the vault gone, the window closing), shown or copied only behind the typed word and the guard, in no message | `chainKeyFrom`, `holdKey`, `wipe`; `export-page.test.ts` (unchanged, all passing); "the vault session ending while the sheet is up…" |
+| Nothing of the passkey is logged, stored or shown: the answer and the proof live in memory until sent; the salt is zeroed; a refusal shows a code only. The page has no storage, no `console`, no network call of its own | `export-page.test.ts` "stores nothing, logs nothing…" (the same source); "exports the key after one prompt…" (no console call; the proof and the `sub` on no screen) |
+
+Known limits, all open while the switch is off:
+
+- **The export's freshness is the page's word**, as for Google and email: the contract and the API see a sign-in.
+  Code on the auth origin that can obtain a sign-in proof can obtain the key; the API's export limit (3 an hour per
+  path per app) and the `key_exported` row are the same as for the other sign-ins.
+- **Any passkey on the device may answer the sheet** (the vault keeps no credential id to name); a wrong one is
+  refused after the device answered, with the window's general line (no chosen line says "another passkey").
+- **The device's sheet can't be closed by the page** when the vault session ends while it is up: the export ends at
+  once and the late answer is dropped unsent.
+- **A backup's export of a passkey wallet is not built** (no such session exists before piece 6-4): when one can
+  exist, this window will ask it for the passkey. Piece 6-4 must decide what a backup's export does.
+- **The proof's text is a string and can't be zeroed**; the body's copy is blanked after the login and dropped.
+- **The whole stack isn't in the e2e** (the vault's page with a passkey session needs SDK 0.8.0, piece 6-3): the spec
+  plays the vault's context, the API and the chain.
 
 ### Hana Home's devices and stops (H9, D606–D615; `GET /v1/home/devices`, `POST /v1/home/*/revoke`; live on sandbox-dev since 2026-11-10)
 

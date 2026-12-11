@@ -4,7 +4,7 @@
 // built from its own one-use export session, user verification required, checked by the vault's own check on both NEAR
 // providers before anything is sent (the record, the identity, a removal waiting or in force), and used only when it
 // is the proof of the very passkey the vault named. From there the key is handled exactly as for Google and email.
-// Every line on these screens is a chosen one (D1027's W2, W11, W20, W22, W23; D1017; D1039's "Confirm with your
+// Every line on these screens is a chosen one (D1027's W2, W11, W20, W22, W23; D1017; the Tech Lead's line for Home's move, 2026-12-11, "Confirm with your
 // passkey first."), or this window's existing one.
 import { ApiError, type AppConfig, type LoginBody, addressOfExport, chainAddress, ckdAppId, extractPrk, identityKeyHex, newAppKey, sessionMessage, toHex, verifyEd25519 } from '@hana-id/core';
 import { PASSKEY_ALG_ES256, decodePasskeyProof, ordinaryChallenge, passkeyAud, passkeyCkdPayload, passkeyCred, passkeyKeyId, passkeySessionNonce } from '@hana-id/core/passkey';
@@ -228,7 +228,7 @@ afterEach(() => {
 });
 
 describe('/export for a passkey’s wallet: the screens and their words', () => {
-  it('the first screen asks to confirm with the passkey (D1039’s line), with the window’s own button and warnings; nothing about Google', async () => {
+  it('the first screen asks to confirm with the passkey (the line chosen for Home’s move), with the window’s own button and warnings; nothing about Google', async () => {
     const r = run();
     await ready(r);
     expect(heading()).toBe('Export your Stellar key');

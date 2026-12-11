@@ -118,7 +118,7 @@ const CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR' } 
  * start.", the export's own checks).
  */
 export const EXPORT_PASSKEY_TEXT = Object.freeze({
-  /** Before the key leaves, in place of Google's and email's line (the Tech Lead, 2026-12-11, D1039: Home's move). */
+  /** Before the key leaves, in place of Google's and email's line (the Tech Lead's line for Home's move, 2026-12-11, piece 6-6). */
   intro: 'Confirm with your passkey first.',
   /** "Signing in" and W2 while the device's sheet is up; the window's wait line while the answer is used. */
   signingIn: PASSKEY_TEXT.signingIn,
@@ -774,10 +774,12 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
     const slot = ahead;
     ahead = null;
     if (!slot) return fail('derive_failed', EXPORT_PASSKEY_TEXT.notStarted);
-    if (slot.now) return void promptPasskey(mine, slot.now);
+    // Nothing in the step is left to throw; if something does, the export stops rather than wait on a dead screen.
+    const go = (made: AheadKey): void => void promptPasskey(mine, made).catch(() => fail('derive_failed', EXPORT_PASSKEY_TEXT.notStarted));
+    if (slot.now) return go(slot.now);
     passkeyScreen(EXPORT_PASSKEY_TEXT.useYours, 'export-passkey-prompt');
     void slot.made.then((v) => {
-      if (attempt === mine && state === 'signing_in') void promptPasskey(mine, v);
+      if (attempt === mine && state === 'signing_in') go(v);
     });
   }
 

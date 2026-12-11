@@ -1349,10 +1349,9 @@ export interface WindowMessageMap {
     /** Where the page asking sits (FrameSite), only when it is framed. */
     frame?: FrameSite;
     /**
-     * Only for a wallet a passkey opened (docs/passkey-spec.md piece 6, D1041): the passkey identity's `sub` (the
-     * identity rule's 64 lowercase hex characters, a hash of its public key: public chain data). The export window
-     * then confirms with a passkey, and takes only the proof of this very passkey. Absent for every other wallet,
-     * so their message is exactly the one older pages take.
+     * Only for a wallet a passkey opened: the passkey identity's `sub` (64 lowercase hex characters, a hash of
+     * its public key: public chain data). The export window then confirms with a passkey, and takes only the proof
+     * of this very passkey. Absent for every other wallet, so their message is exactly the one older pages take.
      */
     passkeySub?: string;
   };

@@ -2282,6 +2282,39 @@ so its event has no chain, D724); when that login succeeds the API records a `ke
 `user_events` (the account's internal id, the app, the chain, the time), which the admin's Users detail and Support ID
 lookup show; kept 24 months and erased with the user's other records (D433).
 
+**A wallet a passkey opened** (passkey-spec.md piece 6 "Key export"; D1041; built, unreachable in every env: no build
+has a passkey domain). The vault starts the export for a session whose path is a passkey's own
+(`{scope}#passkey#{sub}#0`) only in a build with a passkey domain and for an SDK of 0.8.0 or later
+(`exportPasskeySub`), and its `hana:export-context` then carries one more public value, `passkeySub` (the path's 64
+hex characters); every other wallet's context is the message it was. With `passkeySub` the window's fresh sign-in is
+that passkey, asked in the export window itself (no child window, no relay; `/export` is on the passkey domain and
+its `Permissions-Policy` allows WebAuthn):
+
+1. On the context: the build's passkey domain must be the auth origin's own host (else the export stops), the browser
+   must have WebAuthn (else W23), and the next prompt's session key is made ahead of the click (`armSessionKey`).
+2. On the click ("Sign in again to continue", under "Confirm with your passkey first."): `navigator.credentials.get`
+   at once, user verification required, no credential named. The challenge is the window's own
+   (`passkey-device.ts` `signInChallenge`): the hash of this export session's commitment (its session key, end, salt,
+   `max_uses` 1) for the audience `passkey:<scope>`, with the proof's end (10 minutes, never past the session). The
+   screen says "Signing in", "Use your passkey."; the passkey settings are read on both providers meanwhile.
+3. The answer is checked by the vault's own check (`vault/passkey.ts` `checkPasskeyAnswer`, as a sign-in's): the
+   settings, the record and the identity on both NEAR providers, the proof built and verified from the window's
+   claims. Not ready: W20. Any doubt: W22 with its code. A removal in force: the sign-in window's screen ("Passkey
+   removed on <date>" or "This passkey no longer works here", the "move your money" line), nothing sent. A removal
+   waiting: the D1017 notice with **Continue**, then on (stopped as removed if it took force meanwhile, or is within
+   `PASSKEY_REMOVAL_MARGIN_MS`). A closed sheet: back to the first screen, nothing sent, a new session key.
+4. The proof is used only when its `sub` is the context's `passkeySub` (another passkey's proof sends nothing). Then
+   `POST /v1/login` with the proof as `jwt`, the session key signing the passkey CKD payload (`passkeyCkdPayload`),
+   `exportChain` as for Google, and the path `{scope}#passkey#{sub}#0`.
+5. From the MPC's answer on, the same code as for Google and email (`chainKeyFrom`, `holdKey`): the pairing check
+   for that path, the address the same as the vault's, the three steps, the guard, the erase.
+
+Not built: a backup's export of a passkey wallet (no such session exists before piece 6-4). Tests:
+`packages/web/test/auth/export-page-passkey.test.ts`, the "key export for a passkey's wallet" tests in
+`packages/web/test/vault/passkey-signin.test.ts`, `packages/core/test/protocol.test.ts` (`passkeySub`), and
+`apps/e2e/tests/passkey-export.spec.ts` (Chromium, the CDP authenticator; the vault's side, the API and the chain
+played by the spec, the login body judged by the core verifier).
+
 ### Passkey proofs: core module (D964, D966; built, not used by any sign-in flow)
 
 Piece 4 of `passkey-spec.md`'s build plan. **No sign-in flow uses it yet:** the contract has no `passkey` provider, no
@@ -2612,7 +2645,8 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   pairing check for that path only. No early part (instant sign-in) and no email sheet.
 - **Afterwards**: a passkey wallet's saved session reopens only in a build with the switch and for an SDK of 0.8.0 or
   later; an older page of the same app leaves the record alone (it is not deleted). `hana.account()` names a passkey
-  root only to such an SDK. `hana_linkAccount` and key export refuse a passkey wallet (later pieces).
+  root only to such an SDK. `hana_linkAccount` refuses a passkey wallet (a later piece); key export names the passkey
+  to the export window, which asks for it ("Key export", D1041).
 - **Headers** (API): every Hana page sends `Permissions-Policy: publickey-credentials-get=(),
   publickey-credentials-create=()`; `/login`, `/home` and `/export` send `(self)` for both. The vault's frame never
   may. No bundle calls a WebAuthn Signal API (`build.test.ts`, `pages.test.ts`).
@@ -2680,7 +2714,8 @@ W26 and the reused lines). **No user reaches it** while no manifest has the `pas
   minutes from the login entry's time, as the email step does.
 - **The page's CSP**: `/login` lists the API in `connect-src` only in a build with the switch (`PASSKEYS=on`, set by the
   manifest's `passkey` block); otherwise it is fetch-free as before (D77).
-- **Not built here**: the export window's passkey step (the vault still refuses export for a passkey wallet).
+- **Not here**: the export window's passkey step is the export window's own ("Key export", D1041): `/login` in
+  export mode still offers no passkey.
 
 Tests: `packages/web/test/auth/passkey-page.test.ts` (the screens, the locks, the relay, the notices, the hand-over,
 the switch, a passkey by name; a software P-256 authenticator in `passkey-helpers.ts`), `passkey-device.test.ts`,

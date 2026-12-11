@@ -528,6 +528,59 @@ describe('whether a removal waits is never one NEAR provider’s word (D1048)', 
     }
   });
 
+  it('one provider says the waiting removal is already in force: its word alone drops nothing', async () => {
+    const forced = (b: Browser, m: 'get_identity' | 'get_account', at: number) => {
+      const v = structuredClone(m === 'get_identity' ? b.backend.identityView('google', SUB) : b.backend.accountView('google', SUB)) as Record<string, unknown>;
+      return { ...v, retirement: { ...(v.retirement as object), in_force: true, in_force_at_ms: at } };
+    };
+    // The first provider, in the member's view and the account: nothing dates it, so "couldn't check".
+    {
+      const { b, effectiveAtMs } = wallet();
+      b.backend.viewLies.set(RPC, (m, a) => ((m === 'get_identity' || m === 'get_account') && a.provider === 'google' ? forced(b, m, effectiveAtMs) : undefined));
+      const { t, run, pending, n } = await next(b, G);
+      expect(n).toEqual({ t: 'removal_unchecked' });
+      await reply(t, run, WAITING, { choice: 'keep' });
+      await finish(t, run, pending, RESULT);
+    }
+    // The first provider in the member's view only: both providers' account shows it waiting, so it is said, dated.
+    {
+      const { b, effectiveAtMs } = wallet();
+      b.backend.viewLies.set(RPC, (m, a) => (m === 'get_identity' && a.provider === 'google' ? forced(b, m, effectiveAtMs) : undefined));
+      expect((await next(b, G)).n).toEqual({ t: 'removal_waiting', effectiveAtMs, waitMs: 7 * DAY });
+    }
+    // The second provider's account only: the first's view still shows it waiting.
+    {
+      const { b, effectiveAtMs } = wallet();
+      b.backend.viewLies.set(RPC_FALLBACK, (m, a) => (m === 'get_account' && a.provider === 'google' ? forced(b, m, effectiveAtMs) : undefined));
+      expect((await next(b, G)).n).toEqual({ t: 'removal_waiting', effectiveAtMs, waitMs: 7 * DAY });
+    }
+  });
+
+  it('“A passkey was removed” needs both providers: one view’s word that a removal is in force keeps the member’s older line', async () => {
+    // A waiting removal the first provider calls in force (view only, then view and account): no `rootRemoved`.
+    for (const methods of [['get_identity'], ['get_identity', 'get_account']]) {
+      const { b, effectiveAtMs } = wallet();
+      b.backend.viewLies.set(RPC, (m, a) => {
+        if (!methods.includes(m) || a.provider !== 'google') return undefined;
+        const v = structuredClone(m === 'get_identity' ? b.backend.identityView('google', SUB) : b.backend.accountView('google', SUB)) as Record<string, unknown>;
+        return { ...v, retirement: { ...(v.retirement as object), in_force: true, in_force_at_ms: effectiveAtMs } };
+      });
+      const t = await tab(b);
+      const { run } = await signIn(t, G);
+      const member = await notice(t, run, MEMBER);
+      expect(member.t).toBe('member_link');
+      expect(member).not.toHaveProperty('rootRemoved');
+    }
+    // In force on the chain, the second provider's account not answering: the older line too.
+    const { b, root } = wallet({ none: true });
+    const at = b.timers.now - DAY;
+    b.backend.retirements.set(keyOf(root), { ...waitingBy(keyOf(G), at), in_force: true, in_force_at_ms: at, recorded: true });
+    b.backend.viewLies.set(RPC_FALLBACK, (m, a) => (m === 'get_account' && a.provider === 'google' ? null : undefined));
+    const t = await tab(b);
+    const { run } = await signIn(t, G);
+    expect(await notice(t, run, MEMBER)).not.toHaveProperty('rootRemoved');
+  });
+
   it('the providers show two different waiting removals: the earlier date is said, Continue only', async () => {
     const { b, effectiveAtMs } = wallet();
     const earlier = effectiveAtMs - DAY / 2;

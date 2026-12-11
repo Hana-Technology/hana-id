@@ -3903,7 +3903,18 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     this.noticed = { rootKey, linkId, how, by: worded.by };
     if (how === 'silent') return;
     // D1048: a passkey whose removal is in force opens nothing any more; the notice says it was removed, and when.
-    const gone = root.provider === PASSKEY_PROVIDER && view.retirement?.inForce ? view.retirement : null;
+    // Only when both providers' account shows the same removal in force: one view's word alone keeps the older line.
+    let gone: RetirementView | null = null;
+    if (root.provider === PASSKEY_PROVIDER && view.retirement?.inForce) {
+      const views = this.ctx.near.independent(this.abortCtl.signal);
+      try {
+        const r = views ? ((await readBackupAccount(views, scopeId, who.ref, root))?.retirement ?? null) : null;
+        if (r?.inForce && sameRemoval(view.retirement, r)) gone = view.retirement;
+      } catch {
+        gone = null;
+      }
+      this.check();
+    }
     const rootRemoved = gone ? { rootRemoved: { atMs: gone.inForceAtMs ?? gone.effectiveAtMs, waitMs: Math.max(0, gone.effectiveAtMs - gone.requestedAtMs) } } : {};
     const slot = await follow.notice({ t: 'member_link', method: who.ref.provider, rootProvider: root.provider, sinceMs: view.effectiveAtMs, linkId, how, ...rootRemoved }, true);
     const answer = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
@@ -4014,8 +4025,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     } else {
       const shown = [seen, confirmed ?? null].filter((r): r is RetirementView => !!r && !r.inForce).sort((x, y) => x.effectiveAtMs - y.effectiveAtMs)[0];
       if (!shown) {
-        // In force on one side: the passkey's own affair, as above. Else nothing to date: say it couldn't be checked.
-        if (seen?.inForce || confirmed?.inForce) return;
+        // In force on both providers' account: the passkey's own affair, as above. In force by one view's word alone
+        // (the account differing or unread) is not taken: with nothing to date, say it couldn't be checked.
+        if (confirmed?.inForce) return;
         const slot = await follow.notice({ t: 'removal_unchecked' }, true);
         const reply = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
         this.check();

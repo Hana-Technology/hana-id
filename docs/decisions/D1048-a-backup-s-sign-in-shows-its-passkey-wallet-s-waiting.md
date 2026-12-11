@@ -30,7 +30,8 @@
   from is the first provider's, and the path's confirmation doesn't compare `retirement`; so before deciding, the
   vault reads the member's account on both providers. The same on both decides: no removal, or one in force, no
   notice; a waiting one, the notice. When they differ or the account can't be read on both, a waiting removal either
-  shows is still said (the earlier date, Continue only); when none shows one, the window says "We couldn't check the
+  shows is still said (the earlier date, Continue only); when none shows one (also when one view alone calls it in
+  force), the window says "We couldn't check the
   removal" (the notice `removal_unchecked`: O's title, Continue only). A lying, lagging or failing provider can so
   take Keep away, never the notice. The device's clock gates only Keep (`PASSKEY_REMOVAL_MARGIN_MS`, as the
   passkey's own notice): a removal the chain shows waiting is said even when this clock is past its date.
@@ -57,9 +58,9 @@
   heading is "A passkey was removed" and its line "On 17 December. Whoever had it may still be able to use this
   wallet's money." (the date as the removal's other lines write it, UTC, with the time when the wait was under a
   day). The advice line, the two buttons ("That was me" / "I didn't do this") and the browser's "won't ask again"
-  stay as they are. The vault adds `rootRemoved: {atMs, waitMs}` to `member_link`, for a passkey root only, from the
-  view the path came from. The notice is not dropped: that would let whoever made the link wait it out (D961: no
-  time limit), and whoever held the removed passkey may still hold the wallet's key. A provider that hid the removal
-  from that one view would get the older line, which is no worse than before this change.
+  stay as they are. The vault adds `rootRemoved: {atMs, waitMs}` to `member_link`, for a passkey root only, and only
+  when the view the path came from and the member's account on both providers show the same removal in force (one
+  provider's word alone keeps the older line). The notice is not dropped: that would let whoever made the link wait it out (D961: no
+  time limit), and whoever held the removed passkey may still hold the wallet's key.
 - Address impact: **none**. No path or key derivation is touched; the backup's session is on the passkey wallet's
   existing path, as D1045 left it.

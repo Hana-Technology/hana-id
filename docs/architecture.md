@@ -2978,7 +2978,7 @@ reused lines in `auth/change-text.ts`).
     compare `retirement`) is set against the member's account read now on both providers (`readBackupAccount`). Both
     showing the same decides: no removal or one in force, no notice; a waiting one, the notice. When they differ, or
     the account can't be read on both, a waiting removal either shows is still said (the earlier date, Continue
-    only); when none shows one to date, the notice is `removal_unchecked`: "We couldn't check the removal" with
+    only); when none shows one to date (also when only the view calls it in force), the notice is `removal_unchecked`: "We couldn't check the removal" with
     **Continue** only. So a lying or lagging provider can take Keep away, never the notice. The device's clock
     decides nothing but Keep (not offered within `PASSKEY_REMOVAL_MARGIN_MS` of the removal's time or past it): a
     removal the chain shows waiting is said either way. Nothing is sent only when the follow-up channel has fewer
@@ -3018,7 +3018,8 @@ reused lines in `auth/change-text.ts`).
     `test/auth/window-title.test.ts`, `test/vault/early-display-unit.test.ts` (`hasRoom`),
     `packages/core/test/passkey-relay.test.ts`, `apps/e2e/tests/passkey-backup-keep.spec.ts`.
   - **The member's notice once the passkey is removed (D1048).** With the passkey's removal in force, `memberNotice`
-    adds `rootRemoved: {atMs, waitMs}` to `member_link` (a passkey root only), and the window's heading is "A passkey
+    adds `rootRemoved: {atMs, waitMs}` to `member_link` (a passkey root only, and only when the member's account on
+    both providers shows the same removal in force as the view; else the older line), and the window's heading is "A passkey
     was removed" with the line "On 17 December. Whoever had it may still be able to use this wallet's money."; the
     advice, the two buttons and the browser's "won't ask again" are unchanged.
   - **Not built here**: a backup's own request is Home's "Remove this passkey" (`POST /v1/home/link/retire`: D1042,

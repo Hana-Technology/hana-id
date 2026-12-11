@@ -342,7 +342,8 @@ it ([Your own loading state](#your-own-loading-state)).
   sign-out before anything else and starts signed out. The entry is per origin: if you send the user to another
   origin of your site right after a disconnect, their next visit to the first origin may sign them out once more.
   Nothing to change in your code; with an earlier release a
-  reload within a moment of a disconnect could, rarely, come back signed in.
+  reload within a moment of a disconnect could, rarely, come back signed in. If your page had lost its link to
+  Journear Passport (`status: 'error'`) when the user disconnected, the next load signs them out instead of reconnecting.
 - Added, opt-in: **addresses before sign-in finishes** ([section 4](#addresses-before-sign-in-finishes-opt-in)).
   `createHana({ …, unconfirmedAddresses: 'read-only' })` asks for a returning wallet's addresses while its sign-in is
   still finishing, as `UnconfirmedAddress` objects (`status: 'unconfirmed'`, a shortened `display`, `readOnlyAddress`),
@@ -380,6 +381,7 @@ it ([Your own loading state](#your-own-loading-state)).
 
 1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
    clear your bundler's cache (Vite: delete `node_modules/.vite`), or it keeps serving the old SDK.
+   Vite users: if the old SDK still loads, start once with `npm run dev -- --force`.
 2. Nothing else, unless you want the early addresses: then read
    [Addresses before sign-in finishes](#addresses-before-sign-in-finishes-opt-in) and ask Journear to switch your app on.
 
@@ -763,8 +765,25 @@ gets them.
 
 `loginProgress: key_pending` means Google has just started signing with a new key that Journear Passport hasn't activated yet
 (it goes live within minutes): the vault waits up to 30 s and tries once more, then reports `chain` again. Show
-something like "Google just rotated its signing key; finishing in a few seconds". If the retry is refused too, the
+something like "Almost ready…". If the retry is refused too, the
 login rejects with `api_unavailable`; ask the user to sign in again in a few minutes.
+
+**Words for each step.** The SDK has no ready-made words for `loginProgress` (or React's `loginStage`): `stage` is a
+code, so map it to your own text. For a step you don't know (a later release may add one), show "Signing in…",
+never the code. Suggested:
+
+| `stage` | When | Suggested words |
+|---|---|---|
+| `popup_connected` | the Journear Passport window opened | "Signing in…" |
+| `google` | the user went to Google | "Continue in the Google window" |
+| `email_code` | a code was emailed | "Check your email for a code" |
+| `token` | Google or the email code answered | "Signing in…" |
+| `linking` | this sign-in joins two sign-in methods | "Signing in…" |
+| `chain` | the window's part is done; the wallet loads (the window usually closes now) | "Loading your wallet…" |
+| `wallet_found` | a returning wallet was recognised | "Loading your wallet…" |
+| `wallet_new` | a first sign-in | "Creating your wallet…" |
+| `key_pending` | up to 30 s while Journear switches on Google's new key | "Almost ready…" |
+| `done` | the wallet is ready; `login()` resolves next | "Signed in" |
 
 `hana.ready` rejects with `vault_unavailable` when the vault doesn't load. The SDK gives the vault frame 5 s to answer
 (the vault says `connected` as soon as it has checked your page). A frame still loading at 5 s gets 5 s more; a frame
@@ -839,6 +858,17 @@ twice). The order doesn't matter: the new client may be created before or after 
 The `uuid` is random, kept in memory for the page's lifetime and never stored: a reload, another tab or another site
 gets a new one, so it can't be used to recognise a user across pages. Turning the wallet off and on changes no address.
 
+### Testing your integration
+
+- Tests that call `createHana()` need a browser-like environment: jsdom or happy-dom (Vitest:
+  `test: { environment: 'happy-dom' }`; Jest: `testEnvironment: 'jsdom'`). In plain Node it throws.
+- A hand-made fake `window` needs at least `document.createElement` (the SDK adds a frame and a hidden status
+  `div`), `document.body`, `addEventListener` / `removeEventListener` on the window and its `document`, the window's
+  `dispatchEvent`, and `localStorage` (without it, a sign-out doesn't hold across a reload).
+- Journear Passport doesn't load in a test, so `hana.ready` rejects (`vault_unavailable`), but only after about 5 to
+  10 s: don't await it in tests. Test your screens against a stand-in for `@hana-id/web` that sends the same events,
+  and try real sign-in by hand on sandbox-dev.
+
 ## 4. Log in, log out
 
 ```ts
@@ -855,6 +885,10 @@ button.addEventListener('click', async () => {
   still allows popups. If the browser blocks it anyway, the vault shows a "Sign in with Journear Passport" button (bottom right)
   and the call resolves once the user clicks it and signs in. That costs the user one more click.
 - Already logged in: `login()` resolves at once. `hana.cancelLogin()` ends a pending one.
+- **After `cancelLogin()`, the Journear Passport window may stay open** (on Google's page, for example). The SDK
+  closes it only if it hadn't loaded yet. That's fine: nothing the user does in it can sign them in any more; if they
+  carry on, it says "Sign-in stopped" or closes. Don't try to close it yourself or wait for it. A new `login()` opens
+  a new window. Journear's card has no Cancel button: your page's Cancel is how your page stops a sign-in.
 - <a id="a-repeat-login-joins"></a>**A repeat `login()` joins the running sign-in** (SDK 0.7.0; with 0.5.3 or
   earlier a second `login()` replaces the first, which rejects with
   `login_cancelled`). A user who clicks your Sign in or Connect button again while a sign-in runs no longer starts

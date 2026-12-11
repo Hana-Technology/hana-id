@@ -123,7 +123,9 @@
 - **The questions as they were asked** (each with its recommendation in the spec's table): 1 one upgrade or two
   (together, v7); 2 a removal ends every open session on the wallet (yes); 3 the passkey may ask for its own
   removal (yes); 4 close the same session hole for an unlinked member in this piece (yes, as its own commit); 5 no
-  refund on a cancel (agree); 6 Passport Home may cancel but not ask (yes); 7 build the staff `--reason` change now
+  refund on a cancel (agree); 6 Passport Home may cancel but not ask (yes; superseded for Home's route on 2026-12-11 by D1028: "may not ask"
+  means Home's route may not ask, and Home's passkey row opens the sign-in window for one scope, which asks through
+  the app's route); 7 build the staff `--reason` change now
   as its own small PR (yes); 8 the partner-facing wording A, B or C (A); 9 `retire_delay_ms` on sandbox-dev (10
   minutes); 10 no contract limit on requests, the API's link limits plus a security event past three a day (yes).
 - Address impact: none. A removal changes who may open a wallet, never its path: the path keeps the removed

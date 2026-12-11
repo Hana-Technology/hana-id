@@ -49,7 +49,7 @@ export const linkNewNonce = (signer: string, scopeId: string, rootIk: Uint8Array
 export const linkAccountNonce = (signer: string, scopeId: string, rootIk: Uint8Array, newIk: Uint8Array, epoch: number, salt: Uint8Array): string =>
   nonceOf(concatBytes(utf8(LINK_ACCOUNT_DOMAIN), borshString(signer), borshString(scopeId), ik32(rootIk), ik32(newIk), u64le(epoch), salt));
 
-/** Asks for the removal of the passkey that is a wallet's root (contract layout v7, `retire_root`; D1005, D1013). */
+/** Asks for the removal of the passkey that is a wallet's root (contract layout v7, `retire_root`). */
 export const RETIRE_ROOT_ACTION = 'retire-root';
 /** Cancels a removal that is still waiting (`cancel_retire_root`). */
 export const CANCEL_RETIRE_ROOT_ACTION = 'cancel-retire-root';
@@ -170,7 +170,7 @@ export interface AccountView {
   retirement?: RetirementView;
 }
 
-/** A removal as `get_account` shows it (contract layout v7, `RetirementView`; D1013). */
+/** A removal as `get_account` shows it (contract layout v7, `RetirementView`). */
 export interface RetirementView {
   /** Identity key (hex) of who asked. */
   requestedBy: string;

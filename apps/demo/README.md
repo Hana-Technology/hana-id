@@ -31,7 +31,10 @@ email* (most reviewers use it: Google sign-in is limited to the Google client's 
   its form takes text. The header button opens the list of addresses; only that list says "Almost ready…" while the
   wallet loads. A Sign button or the guestbook write clicked meanwhile calls `hana.prepareApproval()` in the click
   (Journear's window opens and says "Almost ready…"), shows "Almost ready…" on itself, awaits `hana.walletReady()`
-  and goes on. *Your addresses*, *Export key*, *Identity token* and *Sign out other devices* appear with the wallet.
+  and goes on; meanwhile the other actions wait their turn (one request at a time), but *Sign out* stays clickable
+  (D1025): `hana.logout()` ends the wait (Journear's window closes) and the sign-in (D1026), the action ends with no
+  message, and the page is signed out at once (focus moves to *Sign in*; the sign-in buttons wait for the sign-out to
+  end). *Your addresses*, *Export key*, *Identity token* and *Sign out other devices* appear with the wallet.
   If the sign-in fails, the page is signed out again and says "Sign-in didn’t finish." (the full reason is in
   *Copy diagnostics*). The page announces its own state (its status line is a status region), so it creates the
   client with `announce: false`: the SDK's screen-reader status would otherwise say "Signing in…" while the page

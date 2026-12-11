@@ -74,7 +74,7 @@ export interface HanaConfig {
    */
   unconfirmedAddresses?: 'read-only';
   /**
-   * Quiet sign-in (D1009): the SDK says a sign-in's progress to screen readers from one visually hidden
+   * Quiet sign-in: the SDK says a sign-in's progress to screen readers from one visually hidden
    * `role="status"` element it adds to the page: "Signing in…" when the wallet starts loading, "Signed in." when it is
    * ready. On by default. `false`: the element is never added (for an app that announces sign-in itself).
    */
@@ -82,7 +82,7 @@ export interface HanaConfig {
 }
 
 /**
- * The words the SDK's status element says (approved by the Tech Lead on 2026-12-10, D1009). Fixed; nothing of the
+ * The words the SDK's status element says. Fixed; nothing of the
  * user's. `failed` is the card's own failure heading, said here only when no card is on show to say it.
  */
 export const ANNOUNCE_TEXT = Object.freeze({ signingIn: 'Signing in…', signedIn: 'Signed in.', failed: 'Sign-in didn’t finish.' });
@@ -94,7 +94,7 @@ export const EARLY_CONFIRM_BACKSTOP_MS = 2_000;
 
 export type HanaStatus = 'logged_out' | 'unlocking' | 'logging_in' | 'logged_in' | 'error';
 /**
- * A sign-in's step, as `loginProgress` reports it. `wallet_found` / `wallet_new` (instant sign-in, SDK 0.6.0): after
+ * A sign-in's step, as `loginProgress` reports it. `wallet_found` / `wallet_new` (instant sign-in, SDK 0.7.0): after
  * `chain`, a returning wallet was recognised, or this is a first sign-in; information only, the sign-in can still fail.
  */
 export type HanaLoginStage = PortEventMap['loginProgress']['stage'];
@@ -117,7 +117,7 @@ export interface HanaAddresses {
 
 export interface HanaEvents {
   statusChanged: [HanaStatus];
-  /** `hana.walletLoading` changed (quiet sign-in, D1009). */
+  /** `hana.walletLoading` changed (quiet sign-in). */
   walletLoadingChanged: [boolean];
   accountsChanged: [HanaAddresses | null];
   sessionExpired: [];
@@ -279,8 +279,8 @@ const GLOBAL_TIMERS: ClientTimers = {
   clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
 
-/** D1009: a call that joined a running sign-in gets that sign-in's outcome, with its own copy of the addresses. */
-/** Quiet sign-in (D1009): at most this many signing calls wait for one loading wallet (the vault's own queue limit). */
+/** A call that joined a running sign-in gets that sign-in's outcome, with its own copy of the addresses. */
+/** Quiet sign-in: at most this many signing calls wait for one loading wallet (the vault's own queue limit). */
 export const MAX_WAITING_CALLS = 100;
 /** How often the SDK looks whether its waiting approval window was closed. */
 export const WAITING_WINDOW_POLL_MS = 500;
@@ -344,7 +344,7 @@ export class HanaClient extends Emitter<HanaEvents> {
   #mainnetDemoPrices: MainnetDemoPrices | null = null;
   /** Whether the launcher the next `ui` show announces can be clicked (the vault's `launcherKind` event). */
   #launcherClickable = true;
-  /** Quiet sign-in (D1009): `walletLoading`, and what the status element needs. */
+  /** Quiet sign-in: `walletLoading`, and what the status element needs. */
   #walletLoading = false;
   #launcherVisible = false;
   readonly #announce: boolean;
@@ -369,7 +369,7 @@ export class HanaClient extends Emitter<HanaEvents> {
   /** The chains the vault's `ready` said it sponsors (`sponsoredChains`, a build property), or none. */
   #sponsoredChains: readonly number[] = [];
   readonly #windows: ApprovalWindows;
-  /** Quiet sign-in (D1009): the signing calls waiting for the wallet of the sign-in that is loading it, else null. */
+  /** Quiet sign-in: the signing calls waiting for the wallet of the sign-in that is loading it, else null. */
   #wait: WalletWait | null = null;
   /** The page asked for unconfirmed addresses (`unconfirmedAddresses: 'read-only'`). */
   readonly #unconfirmedAsked: boolean;
@@ -486,7 +486,7 @@ export class HanaClient extends Emitter<HanaEvents> {
   }
 
   /**
-   * Quiet sign-in (D1009): true while a sign-in this page started is loading the wallet: from its `loginProgress`
+   * Quiet sign-in: true while a sign-in this page started is loading the wallet: from its `loginProgress`
    * stage `chain` (the sign-in window has done its part) until that sign-in ends, either way. `status` is
    * `logging_in` throughout. Worked out from what the page is already told. The `walletLoadingChanged` event says
    * each change. For your own loading state; signing calls made meanwhile wait for the wallet by themselves.
@@ -496,7 +496,7 @@ export class HanaClient extends Emitter<HanaEvents> {
   }
 
   /**
-   * Quiet sign-in (D1009): the wallet's addresses once there is a wallet. Signed in: resolves at once. While a
+   * Quiet sign-in: the wallet's addresses once there is a wallet. Signed in: resolves at once. While a
    * sign-in runs: resolves with that sign-in's addresses, or rejects with its error. Before `ready`: waits for it.
    * Signed out with no sign-in running: rejects 4100. It never opens a window and never starts a sign-in.
    */
@@ -693,7 +693,7 @@ export class HanaClient extends Emitter<HanaEvents> {
    * Logs in and resolves with the addresses. Call it synchronously in a click handler: the popup is opened before
    * anything else, so the browser's user activation still holds. Already logged in: resolves at once, no popup. A
    * blocked popup falls back to the vault's "Sign in with Hana" launcher, and the call resolves after that login.
-   * A repeat call while a sign-in runs JOINS it (quiet sign-in, D1009): it opens no window and resolves or rejects as
+   * A repeat call while a sign-in runs JOINS it (quiet sign-in): it opens no window and resolves or rejects as
    * the first call does (each call its own copy of the addresses). While the sign-in window is open it is brought to the front; while the wallet is loading
    * (`loginProgress: chain` seen) the vault's card may say "Almost ready…". A repeat call REPLACES the running
    * sign-in (the first rejects with `login_cancelled`) only when it asks for another method or email hint, when the
@@ -807,7 +807,7 @@ export class HanaClient extends Emitter<HanaEvents> {
    * window. The signing methods do this themselves, so a handler that calls them before any await needs nothing else.
    * Opens nothing when logged out, without user activation, when the browser blocks it (the vault's launcher is then the
    * fallback) or when an approval popup is already open (it is reused). `cancel()` closes a window no request used.
-   * While a sign-in is loading the wallet (quiet sign-in, D1009) the window opens too and says "Almost ready…" until
+   * While a sign-in is loading the wallet (quiet sign-in) the window opens too and says "Almost ready…" until
    * the wallet is there; it closes if that sign-in fails.
    */
   prepareApproval(): ApprovalTicket {

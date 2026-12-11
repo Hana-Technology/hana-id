@@ -45,7 +45,7 @@ import { fixedMainnetDemoPrices } from '@hana-id/core/mainnet-demo-prices';
 import { LINK_ADDS_PER_IP_MINUTE, LINK_CHANGES_PER_IP_MINUTE } from './links.ts';
 import { NEAR_RELAY_LIMITS } from './near/relay-config.ts';
 import { EVM_SPONSOR_LIMITS } from './evm/sponsor-checks.ts';
-import { TtlCache, effectiveSharedClients, forgetScope, forgetSession, getConfig, getScope, isIssuerKeyActive, isSessionView, isSharedClient, recordSessionUse, rememberSession, scopeForClient, sessionKeyInUse } from './views.ts';
+import { type ScopeView, TtlCache, effectiveSharedClients, forgetScope, forgetSession, getConfig, getScope, isIssuerKeyActive, isSessionView, isSharedClient, recordSessionUse, rememberSession, scopeForClient, sessionKeyInUse } from './views.ts';
 
 const APP_ALLOW_HEADERS = `content-type, x-hana-key, ${PARENT_ORIGIN_HEADER}, ${RELAY_KEY_HEADER}, ${CONSENT_HEADER}, ${SHARE_HEADER}`;
 const APP_METHODS = 'GET, POST, OPTIONS';
@@ -784,14 +784,22 @@ export type ScopeRejection = { status: number; code: string; error: string };
 export type ChainGateRejection = ScopeRejection & { retryAfterS: number };
 
 /**
+ * Times one read of a check as a part of the request log (D1040; the wallet lookup passes `timed`): the read's own wait
+ * as this request saw it, about 0 when the answer was cached, and the rest of a read in flight when it was joined.
+ */
+export type ReadTimer = <T>(part: string, read: Promise<T>) => Promise<T>;
+
+/**
  * Governance checks before a relay that verifies `token` on chain or derives (docs/governance-spec.md "Pause",
  * "Rotation and logins"): the contract isn't paused (`get_config`, cached ≤ 60 s, ≤ 10 s while paused) and, with a
  * token, its kid is an active issuer key on chain (`get_issuer`, cached ≤ 60 s, re-read on an unknown kid). Either
  * would only make the transaction panic at the relayer's cost. Fails open (null) when the views can't be read: these
- * checks only save gas, the contract decides. Never rejects.
+ * checks only save gas, the contract decides. Never rejects. `parts` (D1040): times `get_config` (`audConfig`) and
+ * `get_issuer` (`audIssuer`); it changes nothing else.
  */
-export async function chainGate(env: Env, token: { provider: string; kid: string } | null, requestId?: string): Promise<ChainGateRejection | null> {
-  const [config, active] = await Promise.all([settle(getConfig(env)), token ? settle(isIssuerKeyActive(env, token.provider, token.kid)) : Promise.resolve(null)]);
+export async function chainGate(env: Env, token: { provider: string; kid: string } | null, requestId?: string, parts?: ReadTimer): Promise<ChainGateRejection | null> {
+  const part: ReadTimer = parts ?? ((_, p) => p);
+  const [config, active] = await Promise.all([settle(part('audConfig', getConfig(env))), token ? settle(part('audIssuer', isIssuerKeyActive(env, token.provider, token.kid))) : Promise.resolve(null)]);
   if (!config.ok || (active && !active.ok)) log({ event: 'chain_gate_unavailable', requestId, code: !config.ok ? 'get_config_failed' : 'get_issuer_failed' }, 'warn');
   if (config.ok && config.value.paused) return { status: 503, code: 'paused', error: 'Journear Passport is paused, try again later', retryAfterS: PAUSED_RETRY_S };
   if (active?.ok && !active.value) {
@@ -838,11 +846,18 @@ export function loginTokenRefusal(ctx: Ctx, r: Extract<LoginTokenResult, { ok: f
  * isolate's caches) names a scope. Every early read is settled, and handed to `exec.waitUntil` (when there is one):
  * `get_config`'s is the isolate's shared in-flight read (views.ts), which must settle even when this request ends on
  * `scope_for_client`'s answer without awaiting it.
+ *
+ * D1040: `get_scope` may already be in flight when this check asks for it (the wallet lookup's `warmScopeView`, for an
+ * app with no web client of its own): `getScope` then joins that read, so the view is the same and its answer is
+ * judged here exactly as above. `parts` times `scope_for_client` (`audClient`) and `get_scope` (`audScope`, every time
+ * it is asked, summed); it changes nothing else.
  */
-export async function checkClientScope(env: Env, provider: string, aud: string, appScope: string, now: number, exec: ExecutionContext | undefined): Promise<ScopeRejection | null> {
-  const ownRead = settle(scopeForClient(env, provider, aud));
+export async function checkClientScope(env: Env, provider: string, aud: string, appScope: string, now: number, exec: ExecutionContext | undefined, parts?: ReadTimer): Promise<ScopeRejection | null> {
+  const part: ReadTimer = parts ?? ((_, p) => p);
+  const readScope = (): Promise<ScopeView | null> => part('audScope', getScope(env, appScope));
+  const ownRead = settle(part('audClient', scopeForClient(env, provider, aud)));
   const configRead = earlyRead(getConfig(env));
-  const scopeRead = configRead.done.then((c) => (c.ok && isSharedClient(c.value, provider, aud, now) ? earlyRead(getScope(env, appScope)) : null));
+  const scopeRead = configRead.done.then((c) => (c.ok && isSharedClient(c.value, provider, aud, now) ? earlyRead(readScope()) : null));
   const settled = scopeRead.then((r) => r?.done).then(
     () => undefined,
     () => undefined,
@@ -857,7 +872,7 @@ export async function checkClientScope(env: Env, provider: string, aud: string, 
   if (!isSharedClient(config, provider, aud, now)) return { status: 403, code: 'unregistered_client', error: 'Token is for an unregistered app' };
   // Non-null only when the early get_config named the client shared (else get_scope wasn't started: read it now).
   const scopeEarly = await scopeRead;
-  const scopeView = scopeEarly ? await useEarly(scopeEarly, scopeEarly.failedYet(), () => getScope(env, appScope)) : await getScope(env, appScope);
+  const scopeView = scopeEarly ? await useEarly(scopeEarly, scopeEarly.failedYet(), readScope) : await readScope();
   if (!scopeView) return { status: 403, code: 'unknown_scope', error: 'The app’s scope is not registered' };
   if (!scopeView.allow_shared) return { status: 403, code: 'shared_login_disabled', error: 'This app does not allow shared login' };
   return null;

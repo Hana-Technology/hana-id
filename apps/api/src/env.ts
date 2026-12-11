@@ -18,6 +18,13 @@ export interface Env {
    * one only when an endpoint gives no JSON-RPC answer (near/rpc.ts Rpc).
    */
   NEAR_RPC_FALLBACKS?: string;
+  /**
+   * Journear's shared Google clients as this env's manifest lists them (`sharedGoogleClientIds`): a JSON array of
+   * client ids, written only when non-empty (D1040). Read by the wallet lookup alone, and only to decide whether the
+   * identity budget may be asked beside the audience's chain reads (fingerprints/lookup.ts `audienceKnownGood`): it
+   * never admits a token. Whether a client is shared, and whether the app's scope allows it, is the chain's answer.
+   */
+  SHARED_GOOGLE_CLIENTS?: string;
   /** hana-signer contract account: the only receiver the relayer ever calls. */
   SIGNER_ACCOUNT: string;
   /** Account whose function-call keys (RELAYER_KEYS, OWNER_RELAYER_KEYS) pay gas. */

@@ -2449,6 +2449,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     memberOther = w.other;
     const since = dateText(n.sinceMs);
     const automatic = n.how === 'automatic';
+    // D1048: the wallet's passkey was removed (its removal is in force): said so, with its date (the Tech Lead's words).
+    const removed = n.rootProvider === 'passkey' ? (n.rootRemoved ?? null) : null;
     const keepLabel = automatic ? 'Only I read that email' : 'That was me';
     const leaveLabel = automatic ? 'I don’t recognise it' : 'I didn’t do this';
     const wasMeB = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'member-was-me' } }, keepLabel);
@@ -2472,14 +2474,14 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     d.show(
       d.h(
         'section',
-        { class: 'panel', attrs: { id: 'member-link', 'data-how': n.how } },
-        d.h('h1', {}, `This ${w.self} and ${w.otherA} open the same wallet`),
+        { class: 'panel', attrs: { id: 'member-link', 'data-how': n.how, ...(removed ? { 'data-root': 'removed' } : {}) } },
+        d.h('h1', {}, removed ? 'A passkey was removed' : `This ${w.self} and ${w.otherA} open the same wallet`),
         header(),
         alert(
           d,
           automatic ? 'info' : 'warning',
           { class: 'note', attrs: { role: automatic ? 'status' : 'alert', id: 'member-link-what' } },
-          `Since ${since}, ${w.otherA} opens the same wallet as this ${w.self}. It may not be yours: we can’t show which one. Anyone who can sign in with it can use the money in this wallet.`,
+          removed ? `On ${removalDate(removed.atMs, removed.waitMs)}. Whoever had it may still be able to use this wallet’s money.` : `Since ${since}, ${w.otherA} opens the same wallet as this ${w.self}. It may not be yours: we can’t show which one. Anyone who can sign in with it can use the money in this wallet.`,
         ),
         d.h(
           'p',

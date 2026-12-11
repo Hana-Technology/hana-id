@@ -315,6 +315,8 @@ export interface LinkBanner {
  *   signs in with `rootProvider`, since `sinceMs`, made as `how` says; the popup asks "That was me" or "I didn't do
  *   this" (answered `{choice}`), and skips the question in a browser where the user chose "That was me" (formerly
  *   "Don't ask again on this device") for this link (`linkId`, an opaque hash of the link).
+ *   `rootRemoved` (a passkey root only): that passkey's removal is in force since `atMs`, so the popup says the
+ *   passkey was removed instead of saying it opens the wallet.
  * - `member_remove`: the removal's proof (a fresh sign-in of this method over the `link_change` "unlink" nonce).
  * - `member_removed`: what became of that removal (`code`, for support, when it wasn't made or can't be told).
  *
@@ -379,7 +381,7 @@ export type FollowNotice =
   | { t: 'stop'; code: string; effectiveAtMs?: number; banners?: LinkBanner[] }
   | { t: 'link_waiting'; provider: string; effectiveAtMs: number; prove: FollowProve }
   | { t: 'link_cancel'; outcome: LinkCancelOutcome; code?: string }
-  | { t: 'member_link'; method: string; rootProvider: string; sinceMs: number; linkId: string; how: MemberLinkHow }
+  | { t: 'member_link'; method: string; rootProvider: string; sinceMs: number; linkId: string; how: MemberLinkHow; rootRemoved?: { atMs: number; waitMs: number } }
   | { t: 'member_remove'; prove: FollowProve }
   | { t: 'member_removed'; outcome: MemberRemoveOutcome; code?: string }
   | { t: 'early_found'; lines: EarlyLine[] }
@@ -613,8 +615,11 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
       return only('t', 'outcome', 'code') && typeof v.outcome === 'string' && LINK_CANCEL_OUTCOMES.includes(v.outcome) && (v.code === undefined || (typeof v.code === 'string' && /^[a-z_]{1,64}$/u.test(v.code)));
     case 'member_link':
       return (
-        keys.length === 6 &&
-        only('t', 'method', 'rootProvider', 'sinceMs', 'linkId', 'how') &&
+        only('t', 'method', 'rootProvider', 'sinceMs', 'linkId', 'how', 'rootRemoved') &&
+        keys.length === (v.rootRemoved === undefined ? 6 : 7) &&
+        // D1048: only a passkey root is ever removed (its removal in force): when, and the wait it had (the date's form).
+        (v.rootRemoved === undefined ||
+          (v.rootProvider === 'passkey' && isObj(v.rootRemoved) && Object.keys(v.rootRemoved).length === 2 && isMsValue(v.rootRemoved.atMs) && isMsValue(v.rootRemoved.waitMs))) &&
         isProvider(v.method) &&
         // Piece 6-4 (6.4 "The notices"): a passkey is only ever a root, never a member, so it can be the other sign-in.
         (isProvider(v.rootProvider) || v.rootProvider === 'passkey') &&

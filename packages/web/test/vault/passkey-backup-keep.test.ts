@@ -577,9 +577,23 @@ describe('nothing changes where there is nothing to say', () => {
     b.backend.retirements.set(keyOf(root), { ...waitingBy(keyOf(G), at), in_force: true, in_force_at_ms: at, recorded: true });
     const t = await tab(b);
     const { run, pending } = await signIn(t, E);
-    expect((await notice(t, run, MEMBER)).t).toBe('member_link');
+    // D1048: the member's notice says the passkey was removed, and when (never that it opens the wallet).
+    const member = await notice(t, run, MEMBER);
+    expect(member).toMatchObject({ t: 'member_link', method: 'email', rootProvider: 'passkey', how: 'chosen', rootRemoved: { atMs: at, waitMs: 7 * DAY } });
+    expect(Object.keys((member as { rootRemoved: object }).rootRemoved).sort()).toEqual(['atMs', 'waitMs']);
     await reply(t, run, MEMBER, { choice: 'keep' });
     await finish(t, run, pending, WAITING, root);
+  });
+
+  it('the member’s notice names a removed passkey only for a removal in force: not while one waits, not with none, never for a wallet made with Google', async () => {
+    for (const o of [{}, { none: true as const }]) {
+      const { b } = wallet(o);
+      const t = await tab(b);
+      const { run } = await signIn(t, G);
+      const member = await notice(t, run, MEMBER);
+      expect(member.t).toBe('member_link');
+      expect(member).not.toHaveProperty('rootRemoved');
+    }
   });
 
   it('a build without passkeys, or a page on an older SDK: the backup is refused as before (root_unsupported), no notice, nothing sent', async () => {

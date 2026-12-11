@@ -295,6 +295,28 @@ test('no removal in this sign-in’s view and the second provider can’t confir
   expect(await stopsOf(sub)).toBe(0);
 });
 
+test('the passkey’s removal is in force: the member’s notice says “A passkey was removed” with its date, no removal notice follows, and the backup signs in', async ({ page, google }) => {
+  test.setTimeout(120_000);
+  const { w, sub } = await googleBackup(google, { inMs: -2 * DAY });
+  await nameSdk(page, '0.8.0');
+  expect(await openPartner(page, w.app)).toBe('ok');
+  const popupP = page.waitForEvent('popup');
+  await clickAction(page, 'login', 'login');
+  const popup = await popupP;
+  await popup.click('#continue-google');
+  await popup.waitForURL(/accounts\.google\.com/u);
+  await popup.click('#account-0');
+  await expect(popup.locator('#member-link')).toHaveAttribute('data-root', 'removed');
+  await expect(popup.locator('h1')).toHaveText('A passkey was removed');
+  await expect(popup.locator('#member-link-what')).toHaveText(`On ${removalDateText(w.at, 7 * DAY)}. Whoever had it may still be able to use this wallet’s money.`);
+  await expect(popup.getByText('open the same wallet')).toHaveCount(0);
+  await expect(popup.locator('.actions button')).toHaveText(['That was me', 'I didn’t do this']);
+  await shot(popup, '14-member-passkey-removed');
+  await popup.click('#member-was-me');
+  await signedIn(page, popup, w, sub);
+  expect(await stopsOf(sub)).toBe(0);
+});
+
 test('an email backup: the same notice, with one more code as Keep’s check (a wait under a day gives the time, in UTC)', async ({ page }, info) => {
   test.setTimeout(180_000);
   const to = `e2e-pkbk-${info.project.name}-${newSub().slice(0, 10)}@mail-e2e.example.com`;

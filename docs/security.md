@@ -2629,10 +2629,15 @@ the person didn't ask for, a stop by someone who may not make it, and a window t
 | The notice carries dates and whether this sign-in asked; no credential id, address, or anyone else's `sub`. A Google proof names this sign-in's own Google `sub` as `loginHint` (to this sign-in's own window only, which passes it to Google); an email proof carries the identity keys of the commitment the issuer needs. What the window keeps for the round trip (`removalKeep`) is a slot, a method and the removal's date | core `isFollowNotice` (`removal_waiting`), `isRemovalKeep`; `passkey-relay.test.ts`, `window-title.test.ts` |
 | Nothing changes where passkey wallets aren't held: a build without the switch, or an SDK before 0.8.0, refuses the backup as before; no notice, nothing sent | `passkeyWalletsOpen`; "a build without passkeys, or a page on an older SDK" |
 
-Known limits: **the member's notice says "a passkey opens the same wallet" even when that passkey's removal is in
-force** (review of PR 365, Low). It is left so until the Tech Lead chooses a truthful line: dropping the notice then
-would let whoever made the link wait it out (D961), and whoever held the removed passkey may still hold the wallet's
-key (D1048). The removal's notice is not shown when the follow-up channel has no room left for it and what must
+**The member's notice once the passkey is removed (D1048).** With the removal in force the notice says "A passkey was
+removed", "On <date>. Whoever had it may still be able to use this wallet's money." instead of saying the passkey
+opens the wallet (`memberNotice`: `rootRemoved`, a passkey root only; core `isFollowNotice`; `email-page.ts`
+`showMemberLink`; tests: `linking-protocol.test.ts`, `passkey-backup-keep.test.ts` "a removal in force",
+`email-follow.test.ts` "D1048", the e2e spec). The notice is not dropped: that would let whoever made the link wait it
+out (D961), and whoever held the removed passkey may still hold the wallet's key. It reads the one view the path came
+from: a provider that hid the removal there gets the older line, as before this change.
+
+Known limits: the removal's notice is not shown when the follow-up channel has no room left for it and what must
 follow; the next sign-in shows it. An email backup's code mail for a stop keeps the `link_change` wording (no first
 line was chosen for it, `apps/email-issuer/src/mail.ts`). A backup's own request is Home's "Remove this passkey"
 (D1042, D1046). A signed-in browser is not signed out when its contract session is cut off: the vault uses no

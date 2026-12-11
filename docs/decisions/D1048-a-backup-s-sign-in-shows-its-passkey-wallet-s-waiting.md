@@ -1,5 +1,5 @@
 ### D1048. A backup's sign-in shows its passkey wallet's waiting removal, with Keep this passkey
-- Date 2026-12-11 · Status: **built, for the Tech Lead's review on its PR** (not merged, not deployed; unreachable while no manifest has the `passkey` block and no released SDK is 0.8.0; every line on its screens was already approved: D1017, D1027, D881, W11) · Branch: `feat/passkey-6-5b-backup-keep` · Relates to D1037, D1044, D1045, D962, D985
+- Date 2026-12-11 · Status: **built, for the Tech Lead's review on its PR** (not merged, not deployed; unreachable while no manifest has the `passkey` block and no released SDK is 0.8.0; every line on its screens was already approved: D1017, D1027, D881, W11, and the removed-passkey notice's two lines by the Tech Lead on 2026-12-12) · Branch: `feat/passkey-6-5b-backup-keep` · Relates to D1037, D1044, D1045, D962, D985
 - **Decision.** Piece 6-5b part 1 (`passkey-spec.md` 6.5, F), the part D1044 left until a backup could open a passkey
   wallet (D1045). (1) When a Google or email sign-in that is an active member (a backup) of a wallet made with a
   passkey signs in while that passkey's removal waits, the vault tells the window after the member's notice and
@@ -52,9 +52,14 @@
   remove another member; only the root can); a full-stack test of the email backup's code for the stop (the e2e
   stack's chain is below layout v7, where the email issuer refuses the action; covered by the vault's and the
   window's own tests).
-- **Not done here, waiting for words (review Low, PR 365).** The member's notice still says "a passkey opens the same
-  wallet" when that passkey's removal is in force. Dropping the notice then would let whoever made the link wait it
-  out (D961: no time limit), and the removed passkey's holder may still hold the wallet's key, so the fix is a
-  truthful line, which needs the Tech Lead's wording. Proposed on the PR.
+- **The member's notice when the passkey was removed (review Low, PR 365; the Tech Lead's words, 2026-12-12).** When
+  the wallet's passkey removal is in force, the member's notice no longer says "a passkey opens the same wallet". Its
+  heading is "A passkey was removed" and its line "On 17 December. Whoever had it may still be able to use this
+  wallet's money." (the date as the removal's other lines write it, UTC, with the time when the wait was under a
+  day). The advice line, the two buttons ("That was me" / "I didn't do this") and the browser's "won't ask again"
+  stay as they are. The vault adds `rootRemoved: {atMs, waitMs}` to `member_link`, for a passkey root only, from the
+  view the path came from. The notice is not dropped: that would let whoever made the link wait it out (D961: no
+  time limit), and whoever held the removed passkey may still hold the wallet's key. A provider that hid the removal
+  from that one view would get the older line, which is no worse than before this change.
 - Address impact: **none**. No path or key derivation is touched; the backup's session is on the passkey wallet's
   existing path, as D1045 left it.

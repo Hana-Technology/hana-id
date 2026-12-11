@@ -3233,8 +3233,9 @@ from 6.5, or settles what it left open:*
   the vault checks that token, relays `POST /v1/link/retire/cancel` once and says what became of it from the chain on
   both providers (E, G to O; I when the check didn't finish). Close goes on signing in, after L too (a backup still
   opens the wallet). No new words. Not shown for a removal in force; within a minute of its time, Continue only. If
-  the NEAR providers don't agree whether a removal waits, the window says so (O's title, Continue only). Still open: the
-  member's notice naming "a passkey" when the passkey's removal is in force needs a line from the Tech Lead.*
+  the NEAR providers don't agree whether a removal waits, the window says so (O's title, Continue only). Once the
+  removal is in force, the member's notice reads "A passkey was removed", "On 17 December. Whoever had it may still
+  be able to use this wallet's money." (the Tech Lead's words, 2026-12-12), with its advice and buttons unchanged.*
 
 *2026-12-11, 6-6 as built (D1039; branch `feat/passkey-6-6-home`; `architecture.md` "Passport Home with a passkey",
 `security.md` "Passport Home with a passkey"). No contract change; no path or derivation input changes. Where it

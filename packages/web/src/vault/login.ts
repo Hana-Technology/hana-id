@@ -3902,7 +3902,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const how = worded.how;
     this.noticed = { rootKey, linkId, how, by: worded.by };
     if (how === 'silent') return;
-    const slot = await follow.notice({ t: 'member_link', method: who.ref.provider, rootProvider: root.provider, sinceMs: view.effectiveAtMs, linkId, how }, true);
+    // D1048: a passkey whose removal is in force opens nothing any more; the notice says it was removed, and when.
+    const gone = root.provider === PASSKEY_PROVIDER && view.retirement?.inForce ? view.retirement : null;
+    const rootRemoved = gone ? { rootRemoved: { atMs: gone.inForceAtMs ?? gone.effectiveAtMs, waitMs: Math.max(0, gone.effectiveAtMs - gone.requestedAtMs) } } : {};
+    const slot = await follow.notice({ t: 'member_link', method: who.ref.provider, rootProvider: root.provider, sinceMs: view.effectiveAtMs, linkId, how, ...rootRemoved }, true);
     const answer = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
     this.check();
     if ('choice' in answer && answer.choice === 'keep') return;

@@ -2813,7 +2813,8 @@ relays the backup's token as any member's.
   `reason: root_unsupported`, as before.
 - **A member's rules, unchanged** (`LoginFlow.ownPath`, `memberNotice`): the backup's view and the passkey root's are
   confirmed on both NEAR providers (D263; `path_disputed`, `path_unconfirmed`); the member's notice comes first and
-  names "a passkey" (`member_link` with `rootProvider: 'passkey'`); the device's pin; a waiting backup is
+  names "a passkey" (`member_link` with `rootProvider: 'passkey'`; once that passkey's removal is in force it says
+  "A passkey was removed" with the date, D1048); the device's pin; a waiting backup is
   `link_pending`. One rule is stricter: with no follow-up channel for the notice, a backup of a passkey wallet is
   refused (`root_unsupported`); other members go on without it, as before.
 - **Removals** (the contract's rules): a removed backup is on its own again and opens its own wallet, once both
@@ -3016,9 +3017,12 @@ reused lines in `auth/change-text.ts`).
     `packages/web/test/vault/passkey-backup-keep.test.ts`, `test/auth/email-follow.test.ts` ("passkey piece 6-5b"),
     `test/auth/window-title.test.ts`, `test/vault/early-display-unit.test.ts` (`hasRoom`),
     `packages/core/test/passkey-relay.test.ts`, `apps/e2e/tests/passkey-backup-keep.spec.ts`.
-  - **Not built**: the member's notice still names "a passkey" as opening the wallet when that passkey's removal is
-    in force (its truthful line needs the Tech Lead's words, D1048). A backup's own request is Home's "Remove this
-    passkey" (`POST /v1/home/link/retire`: D1042, D1046).
+  - **The member's notice once the passkey is removed (D1048).** With the passkey's removal in force, `memberNotice`
+    adds `rootRemoved: {atMs, waitMs}` to `member_link` (a passkey root only), and the window's heading is "A passkey
+    was removed" with the line "On 17 December. Whoever had it may still be able to use this wallet's money."; the
+    advice, the two buttons and the browser's "won't ask again" are unchanged.
+  - **Not built here**: a backup's own request is Home's "Remove this passkey" (`POST /v1/home/link/retire`: D1042,
+    D1046).
 
 Tests: `packages/core/test/passkey-relay.test.ts` (the protocol's shapes), `packages/web/test/vault/passkey-signin.test.ts`
 ("piece 6-5": the offer, both actions end to end through a fake contract in `test/vault/harness.ts`, every outcome,

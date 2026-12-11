@@ -616,6 +616,30 @@ describe('D865, words D961: an active member’s own notice', () => {
 
   const buttons = () => [...document.querySelectorAll('.actions button')].map((b) => [b.id, b.textContent, b.className.includes('jp-btn-danger')]);
 
+  it('D1048: a passkey whose removal is in force: “A passkey was removed”, its date, and who may still use the money; never that it opens the wallet; the same two buttons', async () => {
+    for (const [waitMs, date] of [[7 * 86_400_000, '17 December'], [600_000, '17 December, 09:05 UTC']] as [number, string][]) {
+      resetDom();
+      const s = setup({ next: 2 });
+      await s.vaultSays(2, { t: 'member_link', method: 'google', rootProvider: 'passkey', sinceMs: SINCE, linkId: (waitMs > 600_000 ? 'c' : 'd').repeat(64), how: 'chosen', rootRemoved: { atMs: Date.UTC(2026, 11, 17, 9, 5), waitMs } });
+      await vi.waitFor(() => expect(s.page.stage).toBe('member_link'));
+      expect(document.querySelector('h1')?.textContent).toBe('A passkey was removed');
+      expect(document.getElementById('member-link-what')?.textContent).toBe(`On ${date}. Whoever had it may still be able to use this wallet’s money.`);
+      expect(document.getElementById('member-link')?.getAttribute('data-root')).toBe('removed');
+      expect(pageText()).not.toContain('open the same wallet');
+      expect(pageText()).not.toContain('opens the same wallet');
+      expect(buttons()).toEqual([['member-was-me', 'That was me', false], ['member-not-me', 'I didn’t do this', false]]);
+      click('member-was-me');
+      expect(await s.answerIn(3)).toEqual({ choice: 'keep' });
+    }
+    // A passkey still in use: the usual words.
+    resetDom();
+    const s = setup({ next: 2 });
+    await s.vaultSays(2, { t: 'member_link', method: 'google', rootProvider: 'passkey', sinceMs: SINCE, linkId: 'e'.repeat(64), how: 'chosen' });
+    await vi.waitFor(() => expect(s.page.stage).toBe('member_link'));
+    expect(document.querySelector('h1')?.textContent).toBe('This Google account and a passkey open the same wallet');
+    expect(document.getElementById('member-link')?.hasAttribute('data-root')).toBe(false);
+  });
+
   it('D961: says, before the sign-in goes on, that this email address and a Google account open the same wallet, since when, and who else can use it; That was me or I didn’t do this, of equal weight', async () => {
     const s = await onNotice();
     expect(document.querySelector('h1')?.textContent).toBe('This email address and a Google account open the same wallet');

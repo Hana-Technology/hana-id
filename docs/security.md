@@ -2247,7 +2247,7 @@ already refuses to derive once it is a member).
 The contract decides everything about a removal (the section above). What the API and the issuer add, and what they
 do not:
 
-- **Off until the contract can do it.** The three routes (`api.md` "Removing a passkey") exist only with `PASSKEYS`
+- **Off until the contract can do it.** The four routes (`api.md` "Removing a passkey") exist only with `PASSKEYS`
   on and a contract of layout v7. On v5 or v6, or with the switch off, they are unknown paths: nothing is read past
   the cached `get_config`, nothing relayed, no mail. The issuer refuses the two removal actions as it refuses an
   unknown action, and its notice route is an unknown path. Tests hold each of these to the exact answer of an
@@ -2256,9 +2256,26 @@ do not:
   the chain and refuses what the contract would refuse, so the relayer does not pay for it. A proof it accepted and
   the contract refused is counted as every passkey mismatch is. It adds nothing the contract would not allow, and a
   direct caller of the contract is bound by the contract alone.
-- **Home may cancel, not ask.** There is no Home route that relays `retire_root`; Home's cancel takes only the
-  passkey's ordinary proof for `passkey:<scope_id>`. A `hana-home` proof is refused for both actions. This is a
-  promise of Journear's API and pages, not of the contract (which can't tell which page made a proof).
+- **Home may cancel, and a backup may ask from Home (the Tech Lead's decision of 2026-12-11, D1042; before it, "Home
+  may cancel, not ask").** Home's cancel takes only the passkey's ordinary proof for `passkey:<scope_id>`. Home's
+  request (`POST /v1/home/link/retire`) takes only a fresh ID token of the very Google identity Home is
+  signed in with, over the `retire-root` nonce: never a passkey proof (a passkey Home sign-in is `403 backup_only`),
+  not an email Home sign-in yet (`403 google_only`: Home's page can't get an email code for a removal, so an email
+  proof could only have been made in an app's window, and Home's route must not let it skip that app's gate),
+  never another account's token (`403 home_account_mismatch`), and a Google token only for a shared Google client.
+  Home uses no app key for it (D902). A `hana-home` proof is refused for both actions. Everything after the proof is
+  the app route's own code, so Home's route allows nothing the app's route does not: the contract's rules, the
+  wallet's 3 an hour and 6 a day (one count for both routes), one relay per proof, the notice mails. The ledger
+  records it under its own kind, `home_link_retire`, never as a cancel. What it gives a
+  thief is what an app's window already gave: someone who holds a backup sign-in can ask, the owner is told, the
+  wait runs, and the passkey can keep itself. These are promises of Journear's API and pages, not of the contract
+  (which can't tell which page made a proof).
+- **Home's page never shows a removal on the API's word.** "Remove this passkey" (`home-passkey-remove.ts`) asks
+  first, opens Google's window in the click, checks Google's answer itself (the client, the nonce it built, the same
+  `sub` as Home's sign-in) before sending anything, sends one request, and then reads the wallet's ways to sign in
+  again on both NEAR providers: "Removal started" only when both show this sign-in's own removal waiting; anything it
+  can't confirm is "We couldn’t check the removal". The token is held only until the request is sent; the relay keys
+  and the salt are zeroed; nothing goes to storage, a URL or a log.
 - **The code mail can't say otherwise.** The issuer computes the token's nonce from the declared action and picks
   the mail's first line from the same value. A page that declares a cancel and wants a removal gets a token the
   contract refuses; a mail that reads as a removal carries a code that can only remove.

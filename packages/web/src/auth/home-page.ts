@@ -970,6 +970,23 @@ export function startHomePage(deps: HomePageDeps): HomePage {
         return identity && identity.usable && account?.provider === 'passkey' && homePasskey ? { identity, passkey: homePasskey } : null;
       },
     },
+    // D1042: "Remove this passkey" on the passkey's row of a wallet made with one, on the shared Google client, by a
+    // Google sign-in that opens it (the same needs as "Cancel this link").
+    remove: {
+      authOrigin: env.authOrigin,
+      sleep,
+      api,
+      relay: deps.relay,
+      jwks,
+      clock,
+      config: () => config,
+      signingIn: () => signingIn,
+      onSignedOut: () => endSession(),
+      session: () => {
+        checkSession();
+        return identity && identity.usable && account?.provider === 'google' ? { identity, sub: account.sub } : null;
+      },
+    },
     // D902: "Cancel this link" for a waiting sign-in of a wallet on the shared Google client, by a Google sign-in.
     cancel: {
       authOrigin: env.authOrigin,

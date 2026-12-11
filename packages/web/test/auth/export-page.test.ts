@@ -436,6 +436,36 @@ describe('/export resolves the path through get_identity (batch 7) and takes an 
     expect(r.page.errorCode).toBe('token_invalid');
     expect(r.api.login).not.toHaveBeenCalled();
   });
+
+  it('passkey-spec.md piece 6, P5-a: an app whose methods list a passkey gives the child exactly what it gives without it', async () => {
+    const shape = (m: unknown) => {
+      const p = parseWindowMessage(m, ['hana:auth-params']) as Record<string, unknown> | null;
+      expect(p).not.toBeNull();
+      return { keys: Object.keys(p!).sort(), methods: p!.methods };
+    };
+    // Google and a passkey: the Google-only child, no `methods`.
+    const plain = run({});
+    await signIn(plain);
+    const without = shape(plain.child.received[0]);
+    resetDom();
+    const pk = run({ config: appConfig({ loginMethods: ['google', 'passkey'] }) });
+    await signIn(pk);
+    expect(shape(pk.child.received[0])).toEqual(without);
+    expect(without.methods).toBeUndefined();
+    expect(JSON.stringify(pk.child.received)).not.toContain('passkey');
+    resetDom();
+    // Google, email and a passkey: the email child, `methods` google and email only.
+    const issuer = await emailIssuerSigner();
+    const email = run({ env: EMAIL_ENV, config: emailApp(), loginPath: E_PATH, emailKeys: [issuer.chainKey] });
+    await signInAgain(email);
+    const emailShape = shape(email.child.received[0]);
+    resetDom();
+    const all = run({ env: EMAIL_ENV, config: appConfig({ loginMethods: ['google', 'email', 'passkey'], email: { aud: `email:${SCOPE}` } }), loginPath: E_PATH, emailKeys: [issuer.chainKey] });
+    await signInAgain(all);
+    expect(shape(all.child.received[0])).toEqual(emailShape);
+    expect(emailShape.methods).toEqual(['google', 'email']);
+    expect(JSON.stringify(all.child.received)).not.toContain('passkey');
+  });
 });
 
 describe('/export: what the user is told and what the API hears (D430)', () => {

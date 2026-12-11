@@ -23,7 +23,7 @@ import { clearViewCaches } from '../src/views.ts';
 import { ORIGIN, call, chain, seedApp, seedPlan, signSession, startOfMinuteClock, uid } from './helpers.ts';
 import { AUTH, hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
 import { receiptFailure } from './near-mock.ts';
-import { PASSKEYS_ENV, RP_ID, type PasskeyChain, type TestPasskey, es256Passkey, passkeyChain, passkeyLoginBody, recordKey, rs256Passkey } from './passkey-helpers.ts';
+import { PASSKEYS_ENV, RP_ID, allowPasskeyLogin, type PasskeyChain, type TestPasskey, es256Passkey, passkeyChain, passkeyLoginBody, recordKey, rs256Passkey } from './passkey-helpers.ts';
 import { usageOf } from './usage-ledger.ts';
 
 beforeEach(() => {
@@ -56,6 +56,7 @@ const seenRows = async (appId: string) => (await env.DB.prepare('SELECT key_hash
 
 async function setup(known: TestPasskey[] = []): Promise<{ app: Awaited<ReturnType<typeof seedApp>>; near: PasskeyChain }> {
   const app = await seedApp();
+  await allowPasskeyLogin(app.id);
   return { app, near: passkeyChain(app.scope, known) };
 }
 
@@ -94,6 +95,88 @@ describe('POST /v1/login with a passkey proof: the switch', () => {
     expect(res.status).toBe(400);
     expect(await json(res)).toMatchObject({ code: 'bad_request', error: 'A passkey sign-in does not carry linkJwt' });
     expect(near.sent).toEqual([]);
+  });
+});
+
+describe("POST /v1/login with a passkey proof: the app's own login_methods (P5-a)", () => {
+  const LOGIN_METHODS_READ = 'SELECT login_methods FROM apps WHERE id = ?1';
+  const methodsOf = async (appId: string): Promise<string> => (await env.DB.prepare('SELECT login_methods FROM apps WHERE id = ?1').bind(appId).first<{ login_methods: string }>())!.login_methods;
+
+  it('an app whose login_methods does not name passkey: refused 403 login_method_disabled before the chain is read; nothing relayed, counted or stored', async () => {
+    for (const methods of ['google', 'google,email']) {
+      const app = await seedApp();
+      await env.DB.prepare('UPDATE apps SET login_methods = ?2 WHERE id = ?1').bind(app.id, methods).run();
+      const near = passkeyChain(app.scope);
+      const ip = newIp();
+      const res = await login(app, await passkeyLoginBody(es256Passkey(), app.scope), { ip });
+      expect(res.status).toBe(403);
+      expect(await json(res)).toMatchObject({ code: 'login_method_disabled', error: 'Passkey sign-in is not turned on for this app' });
+      expect(near.viewCalls).toEqual([]);
+      expect(near.sent).toEqual([]);
+      expect(await seenRows(app.id)).toEqual([]);
+      // No first-time attempt was taken from the address.
+      const window = [{ name: 'passkey-first:hour', windowMs: 3_600_000, max: PASSKEY_FIRST_TIME.perIpHour }];
+      expect((await ipLimiter(ip).hit(window, Date.now(), PASSKEY_FIRST_TIME.perIpHour)).ok).toBe(true);
+      expect(usage(app.id)).toEqual(['login rejected login_method_disabled -']);
+    }
+  });
+
+  it('a shared scope: the passkey client in force for app A does not sign users in to app B, which never named passkey', async () => {
+    const a = await seedApp({ sharedScope: true });
+    await allowPasskeyLogin(a.id);
+    const b = await seedApp({ scope: a.scope });
+    const near = passkeyChain(a.scope);
+    expect((await login(a, await passkeyLoginBody(es256Passkey(), a.scope))).status).toBe(200);
+    const refused = await login(b, await passkeyLoginBody(es256Passkey(), b.scope));
+    expect([refused.status, (await json(refused)).code]).toEqual([403, 'login_method_disabled']);
+    expect(near.sent).toHaveLength(1);
+    expect(await seenRows(b.id)).toEqual([]);
+  });
+
+  it('an app that names passkey is taken, beside Google alone or beside Google and email', async () => {
+    for (const methods of ['google,passkey', 'google,email,passkey']) {
+      const app = await seedApp();
+      await env.DB.prepare('UPDATE apps SET login_methods = ?2 WHERE id = ?1').bind(app.id, methods).run();
+      const near = passkeyChain(app.scope);
+      const res = await login(app, await passkeyLoginBody(es256Passkey(), app.scope));
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+      expect(near.sent).toHaveLength(1);
+      expect(await methodsOf(app.id)).toBe(methods);
+    }
+  });
+
+  it('login_methods that cannot be read: 503 config_unavailable, before the chain is read; nothing relayed', async () => {
+    const { app, near } = await setup();
+    const prepare = env.DB.prepare.bind(env.DB);
+    vi.spyOn(env.DB, 'prepare').mockImplementation((sql: string) => {
+      if (sql === LOGIN_METHODS_READ) throw new Error('D1 down');
+      return prepare(sql);
+    });
+    const res = await login(app, await passkeyLoginBody(es256Passkey(), app.scope));
+    expect([res.status, (await json(res)).code]).toEqual([503, 'config_unavailable']);
+    expect(near.viewCalls).toEqual([]);
+    expect(near.sent).toEqual([]);
+  });
+
+  it('with the switch off the answer is what it was, whatever login_methods says, and login_methods is not read', async () => {
+    for (const methods of ['google', 'google,passkey']) {
+      const app = await seedApp();
+      await env.DB.prepare('UPDATE apps SET login_methods = ?2 WHERE id = ?1').bind(app.id, methods).run();
+      const near = passkeyChain(app.scope);
+      const prepare = env.DB.prepare.bind(env.DB);
+      const reads: string[] = [];
+      const spy = vi.spyOn(env.DB, 'prepare').mockImplementation((sql: string) => {
+        reads.push(sql);
+        return prepare(sql);
+      });
+      const res = await login(app, await passkeyLoginBody(es256Passkey(), app.scope), { bindings: {} });
+      spy.mockRestore();
+      expect(res.status).toBe(403);
+      expect(await json(res)).toMatchObject({ code: 'login_method_disabled', error: 'Passkey sign-in is not turned on' });
+      expect(reads).not.toContain(LOGIN_METHODS_READ);
+      expect(near.viewCalls.filter((v) => v.method.includes('passkey'))).toEqual([]);
+      expect(near.sent).toEqual([]);
+    }
   });
 });
 
@@ -511,6 +594,7 @@ describe('first-time passkey identities: counted when a relay is attempted', () 
     const plan = `plan_${uid()}`;
     await seedPlan(plan, 1, 1000, 100);
     const small = await seedApp({ plan });
+    await allowPasskeyLogin(small.id);
     passkeyChain(small.scope);
     const ip2 = newIp();
     expect((await login(small, await passkeyLoginBody(es256Passkey(), small.scope), { ip: ip2 })).status).toBe(200);
@@ -1209,6 +1293,7 @@ describe('open relays: requests sent side by side cannot outrun the mismatch cou
     const plan = `plan_${uid()}`;
     await seedPlan(plan, 1, 1000, 100);
     const small = await seedApp({ plan });
+    await allowPasskeyLogin(small.id);
     const smallKnown = es256Passkey();
     passkeyChain(small.scope, [smallKnown]);
     const ip2 = newIp();

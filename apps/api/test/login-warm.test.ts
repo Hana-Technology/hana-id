@@ -11,7 +11,7 @@ import { call, chain, google, newKey, seedApp, uid } from './helpers.ts';
 import { hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
 import { GOOGLE_JWKS_URL } from '../src/issuer-keys.ts';
 import { NearMock, rsaSigner } from './near-mock.ts';
-import { PASSKEYS_ENV, es256Passkey, passkeyChain, passkeyLoginBody } from './passkey-helpers.ts';
+import { PASSKEYS_ENV, allowPasskeyLogin, es256Passkey, passkeyChain, passkeyLoginBody } from './passkey-helpers.ts';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -236,6 +236,7 @@ describe('the relayer key object is told beside the chain reads (POST /v1/login)
 
   it('a passkey proof is not warmed for (its relay has its own slots and deadline)', async () => {
     const app = await seedApp();
+    await allowPasskeyLogin(app.id);
     passkeyChain(app.scope);
     const req = await passkeyLoginBody(es256Passkey(), app.scope);
     const out = vi.spyOn(console, 'log');

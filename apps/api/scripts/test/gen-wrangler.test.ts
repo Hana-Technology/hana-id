@@ -289,13 +289,23 @@ describe('wrangler.jsonc', () => {
     expect(() => wranglerConfig(manifestSchema.parse(manifest), LOCAL_D1_ID, { issuerBinding: true })).toThrow('no emailIssuer block');
   });
 
-  it('never writes PASSKEYS (D972): passkey sign-in at /v1/login stays off in every generated config, whatever the manifest says, until the manifest gets its own switch', () => {
+  it('writes PASSKEYS = "on" only from the manifest’s `passkey` block (passkey-spec.md piece 6, P5-a; off since D972 until then)', () => {
     const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
-    for (const m of [manifest, { ...manifest, partnerLabels: { enabled: true } }]) expect(vars(m)).not.toHaveProperty('PASSKEYS');
-    expect((wranglerConfig(loadEnv('sandbox-dev'), LOCAL_D1_ID) as { vars: Record<string, string> }).vars).not.toHaveProperty('PASSKEYS');
-    // Neither the generator nor the secrets file it writes names the variable at all.
+    // No block: no var, whatever else is on (every env today; sandbox-dev's manifest keeps it off).
+    for (const m of [manifest, { ...manifest, partnerLabels: { enabled: true } }, { ...manifest, longSessions: { enabled: true } }]) expect(vars(m)).not.toHaveProperty('PASSKEYS');
+    const sandbox = loadEnv('sandbox-dev');
+    expect(sandbox.passkey).toBeUndefined();
+    expect((wranglerConfig(sandbox, LOCAL_D1_ID) as { vars: Record<string, string> }).vars).not.toHaveProperty('PASSKEYS');
+    // With it: exactly "on", and nothing else changes.
+    const rpId = new URL(sandbox.authOrigin!).hostname;
+    const on = (wranglerConfig(manifestSchema.parse({ ...sandbox, passkey: { rpId } }), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
+    expect(on.PASSKEYS).toBe('on');
+    const { PASSKEYS: _on, ...rest } = on;
+    expect(rest).toEqual((wranglerConfig(sandbox, LOCAL_D1_ID) as { vars: Record<string, string> }).vars);
+    // The generator names the variable once, behind the block.
     const source = readFileSync(new URL('../gen-wrangler.ts', import.meta.url), 'utf8');
-    expect(source).not.toMatch(/PASSKEYS/u);
+    expect(source.match(/PASSKEYS/gu)).toHaveLength(1);
+    expect(source).toContain("...(m.passkey ? { PASSKEYS: 'on' } : {})");
   });
 
   it('writes HANA_ORG_ID only when the manifest names Hana’s own org', () => {

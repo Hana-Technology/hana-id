@@ -62,4 +62,10 @@ export interface HanaEnv {
    * shows no preview, fetches nothing for it, and its CSP is as without it.
    */
   readonly evmPreview?: Readonly<Record<string, { readonly rpc: string; readonly rpcFallback: string }>>;
+  /**
+   * Passkey sign-in (the env manifest's `passkey` block): the passkey domain, always `authOrigin`'s exact host.
+   * Absent: passkeys are off in this env, and no page reaches any passkey code. One of the window's two locks on its
+   * passkey button (the other: the app's methods); nothing reads it yet.
+   */
+  readonly passkey?: Readonly<{ readonly rpId: string }>;
 }

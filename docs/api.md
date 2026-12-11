@@ -498,7 +498,8 @@ The scope is always the app's (D1). Checks after the gate and shape (`400 bad_re
    `iss azp aud sub iat exp nonce nbf jti auth_time at_hash` (`at_hash` since D342: the hash of an access token issued
    with the ID token, nothing personal), else `400 token_has_pii` with `data: {claim}`, before any chain read that
    takes the request's input (on `POST /v1/login` only `get_config` and `get_issuer("google")`, which take none, may
-   already be under way, D979; D1006: and the fetch of Google's published keys, begun beside the gate for any
+   already be under way, D979, and since D1040 `get_scope` of the app's own scope for an app with no web client of
+   its own, as on the wallet lookup; D1006: and the fetch of Google's published keys, begun beside the gate for any
    request whose `x-hana-key` is shaped like a publishable key, which takes nothing from the request either);
    nothing is relayed.
 3. `nonce` equals the session nonce recomputed with `SIGNER_ACCOUNT` and the app's scope (`400 nonce_mismatch`).
@@ -1487,7 +1488,8 @@ session key; past one, `{known: false}`; alerts `lookup_budget_exhausted`: the a
 hour, the identity budget once per env and clock hour with no app, org or scope, the session-key budget none, a log
 line only; since 2026-12-09 the app's budget is asked beside the session-key count, and the identity budget beside
 the audience and chain-gate reads only when the audience is known good without a chain read (the app's own Google web
-client, or a `scope_for_client` answer this instance cached naming the app's scope), otherwise after them; judged and
+client, a `scope_for_client` answer this instance cached naming the app's scope, or, since D1040, one of Journear's
+shared Google clients as the env's config lists them, `SHARED_GOOGLE_CLIENTS`), otherwise after them; judged and
 charged in this order: a token for another client never touches the identity budget, an identity count taken beside
 a chain gate that then refuses is given back in the background, and the app's budget is never asked for a request
 refused before it) → the
@@ -3748,6 +3750,7 @@ Vars are generated from `envs/<env>.json` by `apps/api/scripts/gen-wrangler.ts` 
 |---|---|---|---|
 | `NEAR_RPC` | var | `rpc` | |
 | `NEAR_RPC_FALLBACK` | var, optional | `rpcFallback` | only written when set; the vault page's and the export page's `connect-src` (the API's own fallbacks are `NEAR_RPC_FALLBACKS`) |
+| `SHARED_GOOGLE_CLIENTS` | var, optional | `sharedGoogleClientIds` | a JSON array of client ids, written only when non-empty (D1040). Read by the wallet lookup only, to decide whether the identity budget may be asked beside the audience's chain reads; it admits no token (the chain decides which clients are shared and which scopes allow them); anything but a JSON array of non-empty strings counts as none |
 | `NEAR_RPC_FALLBACKS` | var, optional | `apiRpcFallbacks`, else `[rpcFallback]` | a JSON array of URLs, written only when non-empty: the endpoints the API asks after `NEAR_RPC`, in order ("RPC view timeout and failover", D435); entries that aren't http(s) URLs or repeat one are dropped, at most 3 kept |
 | `SIGNER_ACCOUNT` | var | `signer` | only receiver ever called |
 | `RELAYER_ACCOUNT` | var | `relayer` | pays gas |
@@ -3891,8 +3894,8 @@ signatures, bodies, keys, CKD responses, relay bodies or panic text. At runtime 
 | `proof`, `limits`, `share`, `session`, `wallets`, `sign` | `/v1/identity/token` (I): the session signature, the per-session limit and marker, the share and settings rows, the chain session, the wallet proofs, signing |
 | `records`, `session`, `insert`, `near` | `/v1/wallets/record` (W): the records' checks, the chain session, the D1 batch, the NEAR wallet's own write (D756) |
 | `checks`, `budgets`, `path`, `rows` | `POST /v1/wallets/lookup` (D982), one after another: the body, token, nonce and signature; the audience and chain-gate reads with the three budgets; `get_identity` (and a member's root budget); the rows and the lookup's record (D1) |
-| `audience`, `identityBudget`, `appBudget`, `sessionCount` | `POST /v1/wallets/lookup`, inside `budgets` (not added up): each read's own round trip (`audience` from the end of `checks`: `get_config` and `get_issuer` start earlier, beside the token check, so it is what is left of them, plus `scope_for_client`): the audience and chain-gate chain reads, the identity budget's limiter object, the app's limiter object, the session-key count (D1). The last two always run side by side; the first two only when the audience was known good without a chain read (the app's own web client, or a cached `scope_for_client`), else one after the other |
-| `audClient`, `audConfig`, `audScope`, `audIssuer` | `POST /v1/wallets/lookup`, inside `audience` (D1040; overlapping, not added up): the wait this request saw for `scope_for_client`, `get_config`, `get_scope` (only when the check asks for the scope's view: a shared client; summed if asked twice) and `get_issuer`. About 0 for an answer this instance had cached; the rest of the read when it was already in flight (the views started beside the token check) |
+| `audience`, `identityBudget`, `appBudget`, `sessionCount` | `POST /v1/wallets/lookup`, inside `budgets` (not added up): each read's own round trip (`audience` from the end of `checks`: `get_config` and `get_issuer` start earlier, beside the token check, so it is what is left of them, plus `scope_for_client`): the audience and chain-gate chain reads, the identity budget's limiter object, the app's limiter object, the session-key count (D1). The last two always run side by side; the first two only when the audience was known good without a chain read (the app's own web client, a cached `scope_for_client`, or since D1040 a shared client the env's config lists), else one after the other |
+| `audClient`, `audConfig`, `audScope`, `audIssuer` | `/v1/login`, inside `scope` (`audClient`, `audScope`) and `chainGate` (`audConfig`, `audIssuer`), for the session token's check only; and `POST /v1/wallets/lookup`, inside `audience` (D1040; overlapping, not added up): the wait this request saw for `scope_for_client`, `get_config`, `get_scope` (only when the check asks for the scope's view: a shared client; summed if asked twice) and `get_issuer`. About 0 for an answer this instance had cached; the rest of the read when it was already in flight (the views started beside the token check) |
 | `tokenCheck`, `standing`, `counter`, `scope`, `sessionKey`, `chainGate`, `link` | `/v1/login`, inside `checks` (parts of the lap, each read's own round trip, overlapping, **not added up**; 2026-12-09): the token check (a JWKS fetch when the keys aren't cached; a link token's is added; never named `token`, a field name the log drops, D473), `get_identity` (the standing), a copy of the same request in flight in this isolate, the audience read, the session-key read, the chain gate, the link precheck's reads (only with `linkJwt`). The nonce and the signatures are CPU only (0) |
 | `quota` | `/v1/login`, inside `relay`: the app's quota on its limiter object, asked after every check (D100) |
 | `keysWarm`, `relayWarm` | `/v1/login` (D1006; parts, overlapping, **not added up**, each absent when it did not run): `keysWarm` the fetch of Google's keys begun beside the gate (absent when the isolate held fresh keys; `tokenCheck` then holds only what was left of this request's own fetch); `relayWarm` the round trip that told the relayer key object beside the chain reads (begun after the token check; never for a passkey proof). Absent from a line written before they settled |

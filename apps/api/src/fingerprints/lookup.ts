@@ -30,7 +30,8 @@
 //      partner hourly through the admin feed: review M3); the session-key cap is logged only (one person's retries);
 //   5b and 6 run partly side by side (D982, 2026-12-09, `runBudgets` below): the app's budget beside the session-key
 //      count; the per-identity budget beside 5b's chain reads only when the audience is already known good without a
-//      chain read (`audienceKnownGood`: the app's own web client, or this isolate's cached `scope_for_client` naming
+//      chain read (`audienceKnownGood`: the app's own web client, one of Journear's shared clients as the env's
+//      config lists them (D1040), or this isolate's cached `scope_for_client` naming
 //      the app's scope), else after them as before, so a token for another client never touches the identity's
 //      limiter object. Judged in the order above and charged exactly as in that order: an identity count taken beside
 //      5b for a request 5b then refuses is given back in the background (`waitUntil`, registered before the first
@@ -164,15 +165,34 @@ export function clearLookupAlerts(): void {
 const IDENTITY_WINDOW = { name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR };
 
 /**
- * Whether step 5b can't refuse this token for its audience, known without a chain read (D982, after PR 272's security
- * review): the token is a Google token for the app's own web client (`google_web_client_id`, one of its scope's
- * clients), or this isolate holds an unexpired `scope_for_client` answer naming the app's scope for it. Only then may
- * the identity budget be asked beside 5b's reads. A token for any other client (anyone running a Google sign-in site
- * holds validly signed tokens of its own users, with its own `aud` and any nonce, and Google's `sub` is the same
- * across clients) is never one of these, so its request never touches the identity's limiter object.
+ * The env's shared Google clients as its manifest lists them (`SHARED_GOOGLE_CLIENTS`, a JSON array of strings); none
+ * when the var is absent or anything else (fail closed: then no token is known good by this list).
  */
-export function audienceKnownGood(app: Pick<App, 'scope_id' | 'google_web_client_id'>, token: Pick<LoginToken, 'provider' | 'aud'>): boolean {
+export function configuredSharedClients(env: Pick<Env, 'SHARED_GOOGLE_CLIENTS'>): string[] {
+  if (!env.SHARED_GOOGLE_CLIENTS) return [];
+  try {
+    const list: unknown = JSON.parse(env.SHARED_GOOGLE_CLIENTS);
+    return Array.isArray(list) && list.every((c) => typeof c === 'string' && c !== '') ? (list as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether the token is the signer-in's own for this sign-in, known without a chain read (D982, after PR 272's
+ * security review; the third case D1040, decided by the Tech Lead on 2026-12-11): the token is a Google token for the
+ * app's own web client (`google_web_client_id`, one of its scope's clients), or this isolate holds an unexpired
+ * `scope_for_client` answer naming the app's scope for it, or it is a Google token for one of Journear's own shared
+ * clients as this env's config lists them (`SHARED_GOOGLE_CLIENTS`: only Journear's sign-in window mints one, with
+ * the nonce of the vault's own session key). Only then may the identity budget be asked beside 5b's reads. A token
+ * for any other client (anyone running a Google sign-in site holds validly signed tokens of its own users, with its
+ * own `aud` and any nonce, and Google's `sub` is the same across clients) is never one of these, so its request never
+ * touches the identity's limiter object. The list admits nothing: whether the client is shared on chain and the app's
+ * scope allows shared sign-in is still 5b's answer, and a hit taken beside a 5b that then refuses is given back.
+ */
+export function audienceKnownGood(env: Pick<Env, 'SHARED_GOOGLE_CLIENTS'>, app: Pick<App, 'scope_id' | 'google_web_client_id'>, token: Pick<LoginToken, 'provider' | 'aud'>): boolean {
   if (token.provider === GOOGLE_PROVIDER && app.google_web_client_id !== null && token.aud === app.google_web_client_id) return true;
+  if (token.provider === GOOGLE_PROVIDER && configuredSharedClients(env).includes(token.aud)) return true;
   return cachedScopeForClient(token.provider, token.aud) === app.scope_id;
 }
 
@@ -187,9 +207,10 @@ export function audienceKnownGood(app: Pick<App, 'scope_id' | 'google_web_client
  * Judged in the documented order (5b, identity, app, session key), with the same "no" for each as before. Charged as
  * before, whatever refuses:
  * - 5b refuses: in the sequential case the identity's object is never touched (as before). In the overlapped case
- *   (known-good audience: the token is for this app's own client, so the identity is the signer-in's own, never
- *   someone else's) 5b can still refuse for a reason nobody else can cause (a paused chain, a Google key not yet on
- *   chain, a read that failed, an app row whose client the chain no longer lists); the refusal is answered at once,
+ *   (known-good audience: the token is for this app's own client or one of Journear's shared clients, so the identity
+ *   is the signer-in's own, never someone else's) 5b can still refuse for a reason nobody else can cause (a paused
+ *   chain, a Google key not yet on chain, a read that failed, an app row whose client the chain no longer lists, a
+ *   scope that doesn't allow shared sign-in, a client the chain no longer lists as shared); the refusal is answered at once,
  *   without waiting on the hit, and the hit's give-back (`unhit`, only when it counted, only in its own window: the
  *   time taken before the hit is handed to both) is registered with `waitUntil` before the first wait, so neither the
  *   answer's timing nor a dropped connection depends on it. A give-back that fails leaves the count (logged): stricter;
@@ -228,7 +249,7 @@ async function runBudgets(
   const refusal = ([scope, gov]: [Settled<ScopeRejection | null>, ChainGateRejection | null]): string | null =>
     !scope.ok || scope.value ? 'lookup_audience' : gov ? 'lookup_chain_gate' : null;
   // Round 1.
-  const overlap = exec !== undefined && audienceKnownGood(app, token);
+  const overlap = exec !== undefined && audienceKnownGood(env, app, token);
   const reads = timed('audience', Promise.all([settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec, timed)), chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, ctx.requestId, timed)]));
   let id: Awaited<ReturnType<typeof hitIdentity>>;
   if (overlap) {

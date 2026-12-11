@@ -1,6 +1,8 @@
 ### D1040. The wallet lookup starts get_scope beside its warm views for an app with no web client of its own, and times the audience check's four reads
-- Date 2026-12-11 · Status: **built (branch `perf/instant-signin-lookup`, not merged, not deployed); five choices
-  left for the Tech Lead, listed below** · Branch: `perf/instant-signin-lookup` · Docs: `docs/api.md`,
+- Date 2026-12-11 · Status: **built (branch `perf/instant-signin-lookup`, not merged, not deployed), with choices 2
+  and 4 below built on the same branch; choice 2 decided by the Tech Lead on 2026-12-11, security review of PR 360
+  to follow; choice 5 decided the same day and filed as its own decision on its own branch; choices 1 and 3 not
+  built** · Branch: `perf/instant-signin-lookup` · Docs: `docs/api.md`,
   `docs/architecture.md`, `docs/operations.md` · Follows D982 (the lookup and its dated lines of 2026-12-09), D979
   and D983 (reads side by side), D1010 and D1016 (why a linked account waits for the email check).
 - **What was measured** (the Tech Lead, 2026-12-11; Chrome on a Mac in Malaysia; sandbox-dev at develop `e907409b`;
@@ -78,7 +80,7 @@
   member's sign-in reaches `chain` only after the match. The fix is the design D1016 parked
   (`docs/linked-match-skip-spec.md`): it needs a security review and six decisions, so it is not "clear and safe".
   Today's numbers meet D1016's own bar for looking again (the wait "usually well above 0.6 s").
-- **Choices for the Tech Lead** (none built):
+- **Choices put to the Tech Lead on 2026-12-11** (the outcome of each is in its line):
   1. **Longer or wider caches for the audience reads** (a `scope_for_client` answer and the shared list held longer
      than 60 s, "no scope" and `get_scope` longer than 10 s, or one copy per Cloudflare place in the Cache API). It
      would take `audience` to about 0 for most lookups (about 0.3 to 0.5 s more). **Cost:** a partner removing a
@@ -91,21 +93,58 @@
      cases today: the app's own web client, a cached `scope_for_client`). A token for a shared client is minted only
      by Journear's own sign-in window, so the reasoning is the same; it saves `identityBudget` (140 to 240 ms). It
      needs the shared list without a chain read: the instance's cached `get_config` (helps only under traffic) or
-     the list in the Worker's config (always). It changes a rule a security review set. Recommended: **yes, with the
-     list in the Worker's config, after a security review of that one rule.**
+     the list in the Worker's config (always). It changes a rule a security review set. Recommended: yes, with the list in
+     the Worker's config, after a security review of that one rule. **Decided by the Tech Lead, 2026-12-11: yes.
+     Built on this branch** ("The identity budget for shared clients" below); PR 360's security review covers it.
   3. **A member's root's rows beside `pathBudget`** (about 50 ms for linked accounts): the same kind as the one
      small case accepted on 2026-12-09 (a member whose root's budget is used up would cost a second D1 read).
      Recommended: **no**, too little.
   4. **`/v1/login` starts `get_scope` early the same way** (its `scope` part has the same two reads in a row for a
      shared-client app when `get_config` is not cached): about 0.3 s off the wait for the wallet, same reasoning as
-     here. Recommended: **yes**, as its own small change.
+     here. Recommended: yes. **Built on this branch at the coordinating session's request, 2026-12-11** (no decision
+     needed: the same views, cache lifetimes and judging): `/v1/login` starts `get_scope` of the app's own scope
+     beside `get_config` and `get_issuer` under the same conditions (a Google-shaped token, an app with no web
+     client of its own, never a passkey proof), and its request line carries the four parts for the session token's
+     check (`audClient` and `audScope` inside `scope`, `audConfig` and `audIssuer` inside `chainGate`; a pk_test_
+     app's `timings` carries them too). Everything said under "What this changes for security" holds for it; the
+     calls the old code skipped are the same one `get_scope`, for a login refused after the body's shape.
   5. **Take D1016 (the linked-account skip) up again.** It is the larger delay for linked accounts (1.1 to 4.5 s
-     before the display, and before the sign-in's own chain step). Recommended: **yes: start its security review.**
+     before the display, and before the sign-in's own chain step). Recommended: yes. **Decided by the Tech Lead,
+     2026-12-11: yes, reopen D1016 and build the skip per its design on file.** Its own decision and branch
+     (`perf/linked-match-skip`); nothing of it is in this branch.
+- **The identity budget for shared clients (choice 2, built).** D982's "known good" rule gains a third case: a
+  Google token whose audience is one of Journear's shared Google clients **as the env's config lists them** (the new
+  Worker var `SHARED_GOOGLE_CLIENTS`, a JSON array written by `gen-wrangler` from the manifest's
+  `sharedGoogleClientIds`; absent or malformed counts as none). For such a token the identity budget's hit is sent
+  beside 5b's chain reads, exactly as for the app's own web client. **Expected saving: about the smaller of
+  `audience` and `identityBudget` per shared-client lookup (140 to 240 ms on the measured lines).**
+  - **Why it keeps the review's protection.** The rule exists so that a token minted by somebody else's Google
+    client (same `sub`, any nonce) never touches a victim's limiter object. A token for a shared client is minted
+    only by Journear's own sign-in window (Google gives a client's tokens only to that client's registered
+    origins), with the nonce of a session key made in the vault, and it goes to the vault, never to a partner's
+    page. So it is the signer-in's own, like one for the app's own web client. Every other audience is treated as
+    before: tested again with the list set.
+  - **The list admits nothing.** Whether the client is shared on chain and the app's scope allows shared sign-in is
+    still 5b's answer from the chain, with the same "no". When 5b refuses such a token (shared sign-in off for the
+    scope, a client the chain no longer lists, paused, a key not yet on chain, a failed read) the hit is given
+    back in the background, as for the app's own client; the app's budget is never asked.
+  - **A list that is out of step with the chain** (the manifest names a client the council has since removed, or
+    not yet added) changes only when the identity's own budget is asked, for tokens only Journear's window could
+    have minted; a client missing from the list is simply asked one after the other, as today.
+  - **Deploy.** The var is written by the deploy's own config step; an environment deployed without it behaves as
+    before this change.
 - **Rejected.** `get_identity` beside the budgets, and the app's budget beside the identity budget: ruled out on
   2026-12-09 (D982). A cache keyed on the scope's change counter: reading the counter is itself one view round trip,
   the same cost as the read it would save. Asking two RPC providers at once and taking the first answer: the API
   never puts one question to two providers (D435). Waking the identity's limiter object early without counting: it
   would touch the object for a token whose audience is not yet checked, which D982's review refused.
+- **Tests added with choices 2 and 4.** `apps/api/test/instant-signin.test.ts`: a listed shared client's identity
+  hit starts while 5b's reads are out and every count is as before; unlisted or no list: one after the other; a
+  listed client 5b refuses (scope closed, not shared on chain) is the same "no" with the count given back and the
+  app's budget never asked; any other client's token never touches the identity's object with a list set; malformed
+  lists; another provider's token. `apps/api/scripts/test/gen-wrangler.test.ts`: the var. `apps/api/test/login.test.ts`
+  and `timings.test.ts`: `/v1/login`'s early `get_scope`, its unchanged refusals, no read for an app with its own
+  web client, the four parts.
 - **Tests.** `apps/api/test/instant-signin.test.ts`: `get_scope` is asked while `get_config` is still out and each
   view is read once; 5b's three "no" answers through a shared client are unchanged and another client's token never
   reaches the identity's limiter object; no `get_scope` for an app with its own web client, a token that is not

@@ -1254,7 +1254,8 @@ The API, in order, cheapest first:
 *(2026-12-09, D982's dated lines: how these steps run in the code. The order of judgement, every "no" and every
 count are as listed; some waits now overlap. Between steps 5 and 6 the API reads the chain for the token's audience
 and the chain gate (the code's step 5b: after the signature, so a forged request costs no chain read). Step 6's
-identity budget may be asked beside those reads, only for an audience already known good without a chain read; the
+identity budget may be asked beside those reads, only for an audience already known good without a chain read (since
+D1040 one of Journear's own shared Google clients counts, as the app's own web client did); the
 app's budget is asked beside the session-key count, only after the audience and the identity budget passed. Step
 7's `get_identity` starts only after 5b and step 6's three budgets (identity, app, session key) admitted the request,
 and step 8's database read of the rows of the token's own wallet starts beside it, at that same point. Those rows

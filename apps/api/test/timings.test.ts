@@ -18,10 +18,12 @@ const body = async (res: Response): Promise<Record<string, unknown>> => (await r
 const LAPS = ['app', 'limits', 'checks', 'relay', 'relayDispatch', 'relayQueue', 'relayChainRead', 'relaySign', 'relayPersist', 'relayOutcome', 'settings', 'session', 'insert', 'share', 'advance', 'tail'];
 /** The parts of a lap, each read's own round trip (handlers.ts `timed`; 2026-12-09): not added up with the laps. */
 const LOGIN_PARTS = ['tokenCheck', 'standing', 'counter', 'scope', 'sessionKey', 'chainGate', 'quota'];
+/** D1040: the views behind `scope` and `chainGate`, each its own wait (`audScope` only when the scope check asks for the scope's view). */
+const LOGIN_VIEWS = ['audClient', 'audConfig', 'audIssuer'];
 const VAULT_PARTS = ['ipLimit', 'appLimit', 'shareLimit', 'shareRow', 'settingsRow'];
 /** D1006: /v1/login's two warm-ups, each there only when it ran and settled before the line was written. */
 const LOGIN_WARMS = ['keysWarm', 'relayWarm'];
-const PHASES = new Set([...LAPS, ...LOGIN_PARTS, ...LOGIN_WARMS, 'link', ...VAULT_PARTS]);
+const PHASES = new Set([...LAPS, ...LOGIN_PARTS, ...LOGIN_VIEWS, 'audScope', ...LOGIN_WARMS, 'link', ...VAULT_PARTS]);
 /** What the vault accepts as a timings record (core timings.ts `isTimings`): more keys, or another kind of name, and it drops them all. */
 const TIMINGS_MAX_KEYS = 48;
 const TIMINGS_KEY = /^[a-zA-Z]{1,32}$/u;
@@ -55,7 +57,7 @@ describe('POST /v1/login timings', () => {
     const json = await body(res);
     expectTimings(json.timings, ['app', 'limits', 'checks', 'relay', 'relayDispatch', 'relayOutcome']);
     // 2026-12-09: the parts of `checks` and `relay` (each read's own round trip) and the `tail` after the relay.
-    expectTimings(json.timings, [...LOGIN_PARTS, 'tail']);
+    expectTimings(json.timings, [...LOGIN_PARTS, ...LOGIN_VIEWS, 'tail']);
     // No link token: no `link` phase.
     expect((json.timings as { phases: object }).phases).not.toHaveProperty('link');
     // Durations under names only: the token, the session key, the transaction and the request id stay out of it.

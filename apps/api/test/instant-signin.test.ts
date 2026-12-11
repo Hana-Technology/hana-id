@@ -14,7 +14,7 @@ import { env } from 'cloudflare:workers';
 import worker from '../src/index.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearFingerprintChainCache } from '../src/fingerprints/chain.ts';
-import { EARLY_ROWS_MAX_AGE_MS, LOOKUP_APP_FACTOR, LOOKUP_IDENTITY_PER_HOUR, LOOKUP_PER_SESSION_KEY, clearLookupAlerts } from '../src/fingerprints/lookup.ts';
+import { EARLY_ROWS_MAX_AGE_MS, LOOKUP_APP_FACTOR, LOOKUP_IDENTITY_PER_HOUR, LOOKUP_PER_SESSION_KEY, audienceKnownGood, clearLookupAlerts, configuredSharedClients } from '../src/fingerprints/lookup.ts';
 import { fingerprintSalt, fingerprintSaltInput, fingerprintSaltKey } from '../src/fingerprints/salt.ts';
 import { ENV_HOLD, clearInstantSigninCache, earlyCloseOff, holdInstantSignin, lateMatchOff, readInstantSignin, setHold } from '../src/fingerprints/settings.ts';
 import { FINGERPRINT_LOG_RETENTION_MS, PRUNE_BATCH, PRUNE_MAX_ROUNDS, PRUNE_TIME_BUDGET_MS, hexOf, pathWallet, pruneFingerprintLogs, pruneLogLine } from '../src/fingerprints/store.ts';
@@ -871,6 +871,93 @@ describe('POST /v1/wallets/lookup: 5b and the budgets, partly side by side, each
     expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
     expect(identityDuringIssuerRead).toBe(true);
     expect([await identityCount(s), await appCount(s)]).toEqual([2, 2]);
+  });
+
+  // ---- D1040 (decided 2026-12-11): one of Journear's shared clients, as the env's config lists them, is known good too ----
+
+  /** A fresh app with no web client of its own, signing in through the shared client `aud`; its scope allows that unless `allow: false`. */
+  async function sharedApp(o: { allow?: boolean } = {}): Promise<Setup> {
+    const scope = `s${uid()}`;
+    const aud = `${uid()}.apps.googleusercontent.com`;
+    const near = chain({}, { shared: [aud], allowShared: o.allow === false ? [] : [scope], fingerprints: true });
+    const app = await seedApp({ scope });
+    await setSwitch('instant_signin', true);
+    return { near, app, aud, scope, userId: await walletOf(scope, G_SUB) };
+  }
+  const listed = (...auds: string[]) => ({ SHARED_GOOGLE_CLIENTS: JSON.stringify(auds) });
+  const lookupIn = (s: Pick<Setup, 'app'>, body: Record<string, unknown>, bindings: Partial<typeof env>, exec?: ExecutionContext) =>
+    call('/v1/wallets/lookup', { headers: vaultHeaders(s.app), body, env: bindings, exec });
+
+  it('a shared client the env’s config lists: the identity budget is asked while 5b’s chain reads are still out; the answer and every count are as before. Not listed (or no list): 5b first, then the hit', async () => {
+    const s = await sharedApp();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const started: string[] = [];
+    holdIdentityHits(started, () => true);
+    let identityBeforeScope = false;
+    // scope_for_client is held until the identity budget's hit has started (or 300 ms): one after the other, it never would.
+    s.near.onView = async (method) => {
+      if (method === 'scope_for_client') identityBeforeScope = await until(() => started.includes('lookup:hour'), 300);
+    };
+    // No list, then a list naming another client: one after the other, as before.
+    expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+    expect(identityBeforeScope).toBe(false);
+    clearViewCaches();
+    started.length = 0;
+    expect((await json(await lookupIn(s, await lookupBody(s), listed(`${uid()}.apps.googleusercontent.com`)))).known).toBe(true);
+    expect(identityBeforeScope).toBe(false);
+    // Listed: side by side.
+    clearViewCaches();
+    started.length = 0;
+    expect((await json(await lookupIn(s, await lookupBody(s), listed(`${uid()}.apps.googleusercontent.com`, s.aud)))).known).toBe(true);
+    expect(identityBeforeScope).toBe(true);
+    expect(started).toEqual(['lookup:hour', 'lookup:minute']);
+    expect([await identityCount(s), await appCount(s)]).toEqual([3, 3]);
+  });
+
+  it('the list admits nothing: a listed client into a scope that doesn’t allow shared sign-in, or that the chain doesn’t list as shared, is 5b’s "no", and the identity’s count is given back; the app’s budget is never asked', async () => {
+    for (const how of ['scope closed', 'not shared on chain'] as const) {
+      clearViewCaches();
+      const s = await sharedApp({ allow: how !== 'scope closed' });
+      await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+      if (how === 'not shared on chain') s.near.shared = [];
+      const started = watchHits();
+      const unhit = vi.spyOn(RateLimiter.prototype, 'unhit');
+      const out = vi.spyOn(console, 'log');
+      const exec = createExecutionContext();
+      expect(await json(await lookupIn(s, await lookupBody(s), listed(s.aud), exec)), how).toEqual({ known: false });
+      expect(logged(out).code, how).toBe('lookup_audience');
+      await waitOnExecutionContext(exec);
+      expect(started, how).toEqual(['lookup:hour']);
+      expect(unhit.mock.calls.map((c) => c[0]), how).toEqual([[IDENTITY]]);
+      expect([await identityCount(s), await appCount(s)], how).toEqual([0, 0]);
+      expect(s.near.viewCalls.map((v) => v.method), how).not.toContain('get_identity');
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('with a list, a validly signed token for any other client still never touches the identity’s limiter object; a list that isn’t a JSON array of client ids counts as none', async () => {
+    const s = await sharedApp();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    // Any identity hit would never answer: a lookup that sent one would hang here.
+    const started: string[] = [];
+    holdIdentityHits(started, () => new Promise(() => undefined));
+    const unhit = vi.spyOn(RateLimiter.prototype, 'unhit');
+    const other = otherScopeClient(s);
+    expect(await json(await lookupIn(s, await lookupBody(other), listed(s.aud)))).toEqual({ known: false });
+    expect(await json(await lookupIn(s, await lookupBody({ ...s, aud: `${uid()}.apps.googleusercontent.com` }), listed(s.aud)))).toEqual({ known: false });
+    expect(started).toEqual([]);
+    expect(unhit).not.toHaveBeenCalled();
+    expect([await identityCount(s), await appCount(s)]).toEqual([0, 0]);
+
+    for (const bad of ['', 'x', '{"a":1}', '"a"', 'null', '[1]', '["a",""]', '[["google","a"]]']) expect(configuredSharedClients({ SHARED_GOOGLE_CLIENTS: bad }), bad).toEqual([]);
+    expect(configuredSharedClients({})).toEqual([]);
+    expect(configuredSharedClients(listed('a', 'b'))).toEqual(['a', 'b']);
+    const app = { scope_id: s.scope, google_web_client_id: null };
+    expect(audienceKnownGood(listed(s.aud), app, { provider: 'google', aud: s.aud })).toBe(true);
+    // Only a Google token: another provider's token naming the same audience is not one of them.
+    expect(audienceKnownGood(listed(s.aud), app, { provider: 'email', aud: s.aud })).toBe(false);
+    expect(audienceKnownGood(listed(s.aud), app, { provider: 'google', aud: `${s.aud}x` })).toBe(false);
+    expect(audienceKnownGood({}, app, { provider: 'google', aud: s.aud })).toBe(false);
   });
 
   it('keeps `budgets` (comparable with before) and adds each read’s own round trip: `audience`, `identityBudget`, `appBudget`, `sessionCount`', async () => {

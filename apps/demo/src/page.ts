@@ -246,7 +246,12 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
   let nearCard: NearCard | null = null;
   let gasFreeCard: GasFreeCard | null = null;
   let progress = '';
+  /** A request runs (`run`): one at a time, so the other actions are disabled meanwhile. */
   let pending = false;
+  /** The running request is waiting for the wallet (`whenWallet`): *Sign out* stays clickable meanwhile (D1025). */
+  let waiting = false;
+  /** The page's own sign-out runs. */
+  let signingOut = false;
   let unlockMs: number | null = null;
   const logins: LoginTiming[] = [];
   const errors: ErrorRecord[] = [];
@@ -269,8 +274,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
 
   /** `box`: where the message goes (the page's error alert, or the NEAR card's own). */
   function showError(action: DemoAction, e: unknown, box = 'error'): void {
-    const info = errorInfo(e);
-    errors.push({ at: new Date(clock()).toISOString(), action, code: info.code, reason: info.reason, message: info.message, requestId: info.requestId });
+    record(action, e);
     // Signed out by Journear (D695): a notice, not an error. The `disconnect` and the request it refused say the same
     // thing, so whichever comes second leaves the one notice in place.
     if (isSignedOut(e)) {
@@ -279,6 +283,12 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
       return;
     }
     alertText(box, plainMessage(e, action));
+  }
+
+  /** Keeps a failure for *Copy diagnostics* only. */
+  function record(action: DemoAction, e: unknown): void {
+    const info = errorInfo(e);
+    errors.push({ at: new Date(clock()).toISOString(), action, code: info.code, reason: info.reason, message: info.message, requestId: info.requestId });
   }
 
   function clearError(): void {
@@ -354,10 +364,13 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     renderAddresses(loggedIn ? c.addresses : null, usable);
     show('identity', loggedIn);
     if (!loggedIn) renderIdentity(null);
-    for (const id of ['revoke', 'export-stellar', 'export-evm', 'export-near', 'identity-token', 'email-share']) disable(id, pending || !loggedIn);
-    for (const id of ['logout', 'sign-personal', 'sign-stellar', 'sign-evm-tx']) disable(id, pending || !usable);
-    nearCard?.render(loggedIn ? 'in' : loading ? 'loading' : 'out', pending);
-    gasFreeCard?.render(loggedIn, pending);
+    const busy = pending || signingOut;
+    for (const id of ['revoke', 'export-stellar', 'export-evm', 'export-near', 'identity-token', 'email-share']) disable(id, busy || !loggedIn);
+    for (const id of ['sign-personal', 'sign-stellar', 'sign-evm-tx']) disable(id, busy || !usable);
+    // D1025: a person can always sign out, also while an action waits for the wallet (`logout`).
+    disable('logout', signingOut || (pending && !waiting) || !usable);
+    nearCard?.render(loggedIn ? 'in' : loading ? 'loading' : 'out', busy);
+    gasFreeCard?.render(loggedIn, busy);
   }
 
   /** The decoded token (display only) and the verify snippet, or nothing. */
@@ -552,10 +565,16 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
       },
       (e: unknown) => {
         notice(null);
+        const code = errorInfo(e).code;
+        // The page's own sign-out ended the sign-in (D1025): nothing failed, so nothing is said (kept for diagnostics).
+        if (signingOut && code === 'login_cancelled') {
+          record('login', e);
+          render();
+          return;
+        }
         showError('login', e);
         // The page already looked signed in: back to the signed-out look, with Journear's card's own words. (A
         // sign-out or cancel of the page's own, a sign-in stopped for safety and "signed out elsewhere" keep theirs.)
-        const code = errorInfo(e).code;
         if (loaded && code !== 'login_cancelled' && code !== 'wallet_check_failed' && !isSignedOut(e)) alertText('error', SIGNIN_FAILED);
         render();
       },
@@ -567,7 +586,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
    * call it makes before its first await is still inside the click (the popup rule, docs/integration.md section 8).
    */
   function run(action: DemoAction, task: () => Promise<void>, box = 'error'): void {
-    if (pending) return;
+    if (pending || signingOut) return;
     pending = true;
     clearError();
     notice(null);
@@ -593,25 +612,33 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
 
   /**
    * The wallet's addresses for an action started while the wallet loads: `hana.walletReady()`, with "Almost ready…" on
-   * the action's own button meanwhile (the only place besides the addresses list that says so). Rejects `WalletGone`
-   * when that sign-in ends without a wallet.
+   * the action's own button meanwhile (the only place besides the addresses list that says so). *Sign out* stays
+   * clickable meanwhile (D1025). Rejects `WalletGone` when that sign-in ends without a wallet, or when the page's own
+   * sign-out started meanwhile (the action ends with no message).
    */
   function whenWallet(buttonId: string): Promise<HanaAddresses> {
     const button = el(buttonId);
     const kept = [...button.childNodes];
     button.replaceChildren(ALMOST_READY);
     button.setAttribute('aria-busy', 'true');
+    waiting = true;
+    render();
     return c
       .walletReady()
       .then(
-        (a) => a,
+        (a) => {
+          if (signingOut) throw new WalletGone(null);
+          return a;
+        },
         (e: unknown) => {
           throw new WalletGone(e);
         },
       )
       .finally(() => {
+        waiting = false;
         button.replaceChildren(...kept);
         button.removeAttribute('aria-busy');
+        render();
       });
   }
 
@@ -650,13 +677,32 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
   el('login').addEventListener('click', () => login('google'));
   el('login-email').addEventListener('click', () => login('email'));
   el('cancel-login').addEventListener('click', () => c.cancelLogin());
-  el('logout').addEventListener('click', () =>
-    run('logout', async () => {
-      await c.logout();
-      el('results').replaceChildren();
-      toast('success', 'Signed out', 'On this device, in every tab of this site.');
-    }),
-  );
+  // Not through `run`: it also works while an action waits for the wallet (D1025). `hana.logout()` ends that wait (the
+  // SDK closes the waiting window) and signs the device out, but SDK 0.7.0 keeps the loading sign-in running
+  // (`walletLoading`) until Journear's server answers its last request, which can take seconds: `cancelLogin()` ends
+  // it in the page now (`login_cancelled`, which `walletReady()` follows), so the action ends with no message and
+  // the page is signed out at once.
+  el('logout').addEventListener('click', () => {
+    if (signingOut || (pending && !waiting)) return;
+    signingOut = true;
+    clearError();
+    notice(null);
+    render();
+    const out = c.logout();
+    if (c.status === 'logging_in') c.cancelLogin();
+    out
+      .then(
+        () => {
+          el('results').replaceChildren();
+          toast('success', 'Signed out', 'On this device, in every tab of this site.');
+        },
+        (e: unknown) => showError('logout', e),
+      )
+      .finally(() => {
+        signingOut = false;
+        render();
+      });
+  });
   el('revoke').addEventListener('click', () =>
     run('revoke', async () => {
       const { revoked } = await c.revokeOtherDevices();

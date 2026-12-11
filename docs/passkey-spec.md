@@ -3140,6 +3140,17 @@ from 6.5, or settles what it left open:*
   (2) F with Keep this passkey for a backup at its next Google or email sign-in (the vault's Google and email paths,
   no passkey prompt there; the cancel needs that sign-in's token and a code mail for email, D1021's route). (3) The
   card's "A sign-in was removed." with P ("Nothing was moved.") after a session is cut off.*
+- **After 6-5 (branch `feat/passkey-6-5-backup-keep`, D1042):** *(3) is built: when the API answers a sign-in
+  `409 session_cut_off`, the error keeps its code (`api_unavailable` at the relay, `derive_failed` at the derive),
+  says "A sign-in was removed. Nothing was moved." and carries `data.reason: 'sign_in_removed'`; once the window has
+  left, the card shows "A sign-in was removed." with "Nothing was moved." under it and **Sign in again**, which opens
+  a fresh sign-in (a new session key). `404 unknown_session` with `sessionKeyInUse` is not read as a removal (a
+  revoked session answers the same). (2) is NOT built, and can't be yet: the vault refuses a Google or email sign-in
+  that is a member of a passkey's wallet (`pathIdentity`: `root_unsupported`) on every branch, so a backup has no
+  sign-in at which to see F, and "the backup opens the wallet throughout" (the removal design) is not true of the
+  vault today. Letting a backup's sign-in open a passkey's wallet is a piece of its own, open for the Tech Lead; the
+  notice, the vault's proof check and the window's screens written for F are kept unmerged on
+  `feat/passkey-6-5-backup-keep-wip`.*
 
 **Piece 6 is 17 to 21 days, not this spec's 10 to 13:** the old estimate had no removal screens, no Home cancel, no SDK
 gate and one backup path. With P5-a to P5-c (6 to 8) running first or beside, and 6-4 to 6-6 side by side, the

@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Launcher, type LauncherCard, type LauncherView } from '../../src/vault/launcher.ts';
 import type { Timers } from '../../src/vault/runtime.ts';
-import { CARD_FAILED_MS, CARD_FAILED_TICK_MS, CARD_MARKS, CARD_SLOW_MS, CARD_TEXT, SigninCard } from '../../src/vault/signin-card.ts';
+import { CARD_FAILED_MS, CARD_FAILED_TICK_MS, CARD_MARKS, CARD_SLOW_MS, CARD_TEXT, SIGN_IN_REMOVED_REASON, SigninCard } from '../../src/vault/signin-card.ts';
 
 class ManualTimers implements Timers {
   now = 0;
@@ -85,6 +85,9 @@ describe('the words (the Tech Lead, 2026-12-10, D1009: the spec’s table in 5.1
       stoppedLabel: 'Sign-in stopped',
       stoppedLine: 'We stopped it to keep your wallet safe. No money was moved.',
       stoppedButton: 'Sign in again',
+      removed: 'A sign-in was removed.',
+      removedNote: 'Nothing was moved.',
+      removedButton: 'Sign in again',
     });
   });
 
@@ -255,6 +258,50 @@ for (const quiet of [true, false]) {
       m.shown()!.click!();
       expect(m.calls.retry).toBe(1);
       expect(m.shown()).toBeNull();
+    });
+
+    it('a session cut off by a removal (passkey piece 6-5b): “A sign-in was removed.” with “Nothing was moved.” under it and the button “Sign in again”; a tap retries', () => {
+      for (const code of ['derive_failed', 'api_unavailable']) {
+        const m = make(quiet);
+        const c = m.newCard();
+        c.left();
+        c.failed(code, SIGN_IN_REMOVED_REASON);
+        expect(m.shown(), code).toEqual({ label: 'Sign in again', card: { state: 'removed', heading: 'A sign-in was removed.', note: 'Nothing was moved.', button: 'Sign in again' }, click: expect.any(Function) });
+        expect(m.ui.at(-1)).toEqual(show('Sign in again', true));
+        m.shown()!.click!();
+        expect(m.calls.retry).toBe(1);
+        expect(m.shown()).toBeNull();
+      }
+    });
+
+    it('only that reason draws it: any other reason, or none, is the failure card; a safety stop stays the stop; a cancel draws nothing', () => {
+      for (const reason of [undefined, null, '', 'sign_in_removed ', 'identity_linked', true, { reason: SIGN_IN_REMOVED_REASON }]) {
+        const m = make(quiet);
+        const c = m.newCard();
+        c.left();
+        c.failed('derive_failed', reason);
+        expect(m.shown()?.card, String(reason)).toEqual({ state: 'failed', heading: 'Sign-in didn’t finish.', button: 'Try again' });
+      }
+      const stop = make(quiet);
+      const s1 = stop.newCard();
+      s1.left();
+      s1.failed('wallet_check_failed', SIGN_IN_REMOVED_REASON);
+      expect(stop.shown()?.card?.state).toBe('stopped');
+      for (const code of ['login_cancelled', 'session_consumed']) {
+        const m = make(quiet);
+        const c = m.newCard();
+        c.left();
+        c.failed(code, SIGN_IN_REMOVED_REASON);
+        expect(m.shown(), code).toBeNull();
+      }
+    });
+
+    it('a session cut off before the window left: no card (the window still shows the sign-in)', () => {
+      const m = make(quiet);
+      const c = m.newCard();
+      c.failed('derive_failed', SIGN_IN_REMOVED_REASON);
+      expect(m.shown()).toBeNull();
+      expect(m.timers.pending).toBe(0);
     });
 
     it('a failure once the vault let the window go, before the window says it left: the card shows it', () => {
@@ -431,27 +478,31 @@ for (const quiet of [true, false]) {
 describe('nothing of an address can reach the frame (a test that fails if a line type comes back)', () => {
   const SRC = (name: string) => readFileSync(new URL(`../../src/vault/${name}`, import.meta.url), 'utf8');
 
-  it('every card either SDK can be shown is a state, a heading and at most a button: fixed words, no other field', () => {
+  it('every card either SDK can be shown is a state, a heading, at most a button and, for one card, a note: fixed words, no other field', () => {
     const fixed = new Set<string>(Object.values(CARD_TEXT));
     for (const quiet of [true, false]) {
       const seen: LauncherCard[] = [];
       const timers = new ManualTimers();
       const launcher = new Launcher({ show: (_l, _c, card) => void (card && seen.push(card)), hide: () => undefined }, () => undefined, timers);
-      for (const code of ['api_unavailable', 'wallet_check_failed', 'login_cancelled', null]) {
+      for (const code of ['api_unavailable', 'wallet_check_failed', 'login_cancelled', 'removed', null]) {
         const c = new SigninCard(launcher, timers, { retry: () => undefined, quiet });
         c.released();
         c.left();
         c.nudge();
         timers.run(CARD_SLOW_MS);
         if (code === null) c.succeeded();
+        else if (code === 'removed') c.failed('derive_failed', SIGN_IN_REMOVED_REASON);
         else c.failed(code);
         c.dispose();
       }
       expect(seen.length).toBeGreaterThan(0);
+      expect([...new Set(seen.filter((card) => card.note !== undefined).map((card) => card.state))]).toEqual(['removed']);
       for (const card of seen) {
-        expect(Object.keys(card).every((k) => ['state', 'heading', 'button'].includes(k))).toBe(true);
+        expect(Object.keys(card).every((k) => ['state', 'heading', 'note', 'button'].includes(k))).toBe(true);
         expect(fixed.has(card.heading)).toBe(true);
         if (card.button !== undefined) expect(fixed.has(card.button)).toBe(true);
+        // The note is one fixed sentence, never a value from the sign-in.
+        if (card.note !== undefined) expect(card.note).toBe(CARD_TEXT.removedNote);
       }
     }
   });

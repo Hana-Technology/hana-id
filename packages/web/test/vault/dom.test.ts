@@ -187,6 +187,42 @@ describe('the launcher button', () => {
     expect(pill.length * 13 * 0.62 + 28).toBeLessThan(320 - 28);
   });
 
+  it('passkey piece 6-5b: the removed card draws its heading, its note and one button, fits the 72 px frame unclipped, and a screen reader hears both sentences', () => {
+    const due: (() => void)[] = [];
+    const view = domLauncherView(document, { setTimeout: (fn) => due.push(fn), clearTimeout: () => undefined });
+    view.show('Sign in again', () => {}, { state: 'removed', heading: 'A sign-in was removed.', note: 'Nothing was moved.', button: 'Sign in again' });
+    const button = document.querySelector('button')!;
+    expect(button.textContent).toBe('A sign-in was removed.Nothing was moved.Sign in again');
+    expect(button.disabled).toBe(false);
+    expect(button.dataset.card).toBe('removed');
+    expect(button.style.boxSizing).toBe('border-box');
+    const box = button.firstElementChild as HTMLElement;
+    expect(box.children).toHaveLength(3);
+    const [head, note, words] = [...box.children] as HTMLElement[];
+    expect(note!.textContent).toBe('Nothing was moved.');
+    // The note is text, never markup, and no control of its own.
+    expect(note!.children).toHaveLength(0);
+    expect(document.querySelectorAll('button')).toHaveLength(1);
+    const px = (v: string) => Number(v.replace('px', ''));
+    const [padY] = button.style.padding.split(' ');
+    const total = 2 * px(padY!) + px(head!.style.lineHeight) + px(note!.style.marginTop) + px(note!.style.lineHeight) + px(note!.style.marginBottom) + px(words!.style.lineHeight) + 2 * px(words!.style.padding.split(' ')[0]!);
+    expect(px(box.style.gap || '0px')).toBe(0);
+    expect(total).toBe(65);
+    expect(total).toBeLessThanOrEqual(72);
+    // One line each, as the other cards' words.
+    expect('A sign-in was removed.'.length * 15 * 0.62).toBeLessThan(320 - 28);
+    expect('Nothing was moved.'.length * 12 * 0.62).toBeLessThan(320 - 28);
+    // The note is smaller than the heading, in the card's own text colour (no grey that fails contrast on the ink surface).
+    expect(px(note!.style.fontSize)).toBeLessThan(px(head!.style.fontSize));
+    for (const fn of due.splice(0)) fn();
+    expect(document.querySelector('.jp-card-live')!.textContent).toBe('A sign-in was removed. Nothing was moved.');
+    // A card without a note is drawn as before.
+    view.show('Try signing in again', () => {}, { state: 'failed', heading: 'Sign-in didn’t finish.', button: 'Try again' });
+    expect(button.style.padding).toBe('6px 14px');
+    expect((button.firstElementChild as HTMLElement).children).toHaveLength(2);
+    expect((button.firstElementChild as HTMLElement).style.gap).toBe('6px');
+  });
+
   it('D990, D1009: a screen reader hears the card’s heading once per change, from a polite status outside the button', () => {
     const due: { fn: () => void; ms: number }[] = [];
     const view = domLauncherView(document, { setTimeout: (fn, ms) => due.push({ fn, ms }), clearTimeout: () => undefined });

@@ -1792,7 +1792,12 @@ account **active at once**, where a link made later waits `change_delay_ms`.
 - **Then:** the account `{root: ("passkey", sub), members: [backup], epoch: 1}` with the member `active: true`,
   `auto: false`, `effective_at_ms` = the block time; the link counter counts it; event `identity_linked` with `auto:
   false`; the session opens the passkey's own path and derives (counter 1), which writes the wallet mark. The unlock
-  floor of an unpause doesn't apply (the wallet is new), as for an immediate automatic link.
+  floor of an unpause (`changes_unlock_floor_ms`) doesn't apply, as for an immediate automatic link, so a link
+  freeze doesn't stop a sign-up backup; the wallet is new, so there is no freeze to honour.
+- **Any issuer, at once.** Unlike an immediate `auto_link` (self-issued tokens only), the backup may be a Google
+  token, active with no wait (D1028 row 1). Whoever obtains a victim's Google token with a nonce they chose (a
+  compromised partner page, a shared client) can make it an active backup of their own new passkey wallet, only if
+  that Google account has no wallet and is in no account in the scope (`security.md`).
 - **Who pays:** a direct caller pays the account, the member's record and the link counter's entries with the rest;
   sponsors nothing. Not charged, as in `link_identity`: the root struct's link-counter window, 18 bytes for the hour's
   first link, plus 4 + the scope id's length when the link flags its scope (once per scope per hour).

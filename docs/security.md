@@ -2173,8 +2173,18 @@ can't be used outside the sign-up. How the contract holds it there (`links.rs` `
   Someone who read a victim's mailbox once can attach that email to a fresh passkey wallet of their own with no
   wait; what remains is the member's notice before the wallet opens at every sign-in with that email (D961, not yet
   wired for a passkey root's member: `passkey-spec.md` 6.4, `memberWords`), the notice mail (the email issuer's
-  part, not built), and the member's own unlink. A link made at sign-up ignores the unlock floor an unpause sets, as
-  an immediate automatic link does: the wallet is new, so the floor has nothing to hold back.
+  part, not built), and the member's own unlink.
+- **Google tokens too, active at once** (PR 347's security review, low). An immediate `auto_link` takes only a
+  self-issued (email) token; `signup_link` takes any issuer the scope lists, Google included, with no 24-hour wait:
+  that is what D1028 row 1 decided ("a backup that is active at once without a third prompt"). The consequence:
+  someone who obtains a victim's Google token carrying a nonce they chose (a compromised partner page, or a client
+  shared with another app) can make that Google account an active backup of their own passkey wallet, but only if the
+  victim's Google account has no wallet and is in no account in that scope. The same trust model as an immediate
+  `auto_link`, now covering Google; the victim's own wallet, anywhere, is never reached.
+- **A link freeze doesn't stop sign-up backups** (the same review, info). The member is written `active: true`
+  (`links.rs` `signup_link`), so the unlock floor an owner's pause and unpause sets for new links
+  (`changes_unlock_floor_ms`) is not applied, as for an immediate `auto_link`. It can't matter: the passkey has no
+  wallet yet, so there is no existing wallet whose freeze to honour.
 - **Removal and the root's power afterwards are unchanged:** a sign-up backup is active, so it can ask for the
   passkey's removal at once, and that removal still waits its own 7 days; once in force the backup holds the root's
   power (`acting_root`) and, as the last sign-in, can't leave. The passkey can unlink its sign-up backup like any

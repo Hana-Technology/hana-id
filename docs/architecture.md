@@ -2956,9 +2956,20 @@ reused lines in `auth/change-text.ts`).
   any, only on the support line. An outcome for another action than the one sent ends the sign-in (`{error:
   'passkey_unavailable'}`, "Sign-in stopped", `passkey_removal_mismatch`). **Close** goes on signing in; after L it closes the window (the window already
   answered `{error: 'passkey_removed'}`).
-- **Not built here**: a backup's own request (A, B, D: "Start removal" from Home's "Remove this passkey" through the
-  app's `/v1/link/retire`, D1028 question 9), F with Keep for a backup at its next Google or email sign-in, and the
-  card's "A sign-in was removed." with P. See `passkey-spec.md` 6-5's note.
+- **The card after a session is cut off (D1044)**: when the API answers a sign-in's relay or derive `409
+  session_cut_off` (the contract refuses a session opened before a sign-in of its wallet was removed: a passkey's
+  removal taking force, `retire.rs`, or any unlink, `links.rs` `unlink_identity`, so not only with passkeys), `login.ts`
+  `cutOffError` keeps the error's code (`api_unavailable` at the relay, `derive_failed` at the derive), sets its
+  message to "A sign-in was removed." and adds `data.reason: 'session_cut_off'`. If the sign-in
+  window has already left, the corner card (`signin-card.ts` `failed(code, reason)`) shows "A sign-in was removed."
+  and the button **Sign in again** (no "Nothing was moved.": the Tech Lead dropped P from the card on 2026-12-11,
+  because the vault can't know whether another sign-in moved money); the
+  page is told "Sign in again". The card reads the reason only under those two codes. The tap opens a fresh sign-in window with a new session key. Any other answer,
+  `404 unknown_session` with `sessionKeyInUse` included, is the plain failure card as before.
+- **Not built here**: F with Keep for a backup at its next Google or email sign-in. (A backup's own request is
+  Home's "Remove this passkey", by Home's own route `POST /v1/home/link/retire`: D1042, D1046.) F can't be built yet: the vault refuses a Google or email member of a passkey's wallet before anything else
+  (`pathIdentity`, `root_unsupported`), so a backup doesn't open the wallet at all today (D1044; the work toward F
+  is on the unmerged branch `feat/passkey-6-5-backup-keep-wip`). See `passkey-spec.md` 6-5's note.
 
 Tests: `packages/core/test/passkey-relay.test.ts` (the protocol's shapes), `packages/web/test/vault/passkey-signin.test.ts`
 ("piece 6-5": the offer, both actions end to end through a fake contract in `test/vault/harness.ts`, every outcome,
@@ -3714,6 +3725,7 @@ no type for an address line any more. What it shows after the window has gone:
 | The wallet arrived | hidden (no "ready" words) | `launcher: hide`, if a card was on show |
 | A failure once the window was let go | "Sign-in didn’t finish." and the button "Try again" | "Try signing in again" |
 | A stop (`wallet_check_failed`) | "Sign-in stopped." and the button "Sign in again" | "Sign-in stopped" |
+| A session cut off by a removal (`data.reason: 'session_cut_off'`, D1044; from contract v7 on, whose cut-off follows a passkey's removal taking force and any unlink, so a Google or email sign-in can meet it too, passkeys on or off) | "A sign-in was removed." and the button "Sign in again" | "Sign in again" |
 
 The slow words replace "Almost ready…" and stay; a nudge after them changes nothing; a nudge before the window has left
 is not remembered. The version test is `sdkAtLeast(hello.sdk, QUIET_SIGNIN_SDK_MIN)` (core `early-addresses.ts`,

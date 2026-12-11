@@ -2764,7 +2764,8 @@ export class Vault {
       // Instant sign-in: a page that had unconfirmed addresses hears `discard` before the sign-in's error.
       pending.display?.close('failure');
       // D990: a window that has left can't say it: the card does ("Sign-in didn't finish", "Sign-in stopped").
-      this.signinCards.get(pending)?.failed(e instanceof VaultError ? String(e.code) : 'api_unavailable');
+      // Passkey piece 6-5b: a session the contract cut off (a sign-in of the wallet was removed) has its own card.
+      this.signinCards.get(pending)?.failed(e instanceof VaultError ? String(e.code) : 'api_unavailable', e instanceof VaultError ? e.data?.reason : undefined);
       // Quiet sign-in (D1009): an approval window that waited for this sign-in closes; the card above says why.
       this.signinEnded(pending, 'failed');
       throw e;

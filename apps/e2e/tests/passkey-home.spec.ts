@@ -112,6 +112,8 @@ async function stage(context: BrowserContext, page: Page, chain: Partial<ChainSt
       }
       case '/v1/home/link/retire/cancel': {
         const a = s.answers.keep?.() ?? { status: 200, body: { result: null, nearTx: 'tx_keep', sharesRevoked: true } };
+        // The chain as the contract leaves it: a stop ends the removal (the page believes nothing it doesn't show).
+        if (a.status === 200) s.chain.removal = 'none';
         return json(route, a.status, a.body, CORS);
       }
       default:
@@ -288,17 +290,8 @@ test.describe('Passport Home with a passkey (piece 6-6)', () => {
     await expect(own.locator('#home-passkey-keep-0')).toHaveText('Keep this passkey');
     await shot(page, 'keep');
 
-    // The API says it is too late (the removal took force meanwhile): L. Nothing changed on the chain here.
-    s.answers.keep = () => ({ status: 409, body: { error: 'x', code: 'sign_in_removed', requestId: 'req_e2e' } });
+    // Kept: one prompt, one request, "Removal stopped" once the chain shows no removal.
     await own.locator('#home-passkey-keep-0').click();
-    await expect(page.locator('#home-passkey-keep')).toContainText('Too late. Passkey removed on');
-    await shot(page, 'keep-too-late');
-    await page.locator('#home-passkey-keep-close').click();
-
-    // Kept: one prompt, one request, "Removal stopped".
-    s.answers.keep = undefined;
-    await expect(page.locator('#home-passkey-keep-0')).toBeVisible();
-    await page.locator('#home-passkey-keep-0').click();
     await expect(page.locator('#home-passkey-keep')).toContainText('Removal stopped');
     await expect(page.locator('#home-passkey-keep')).toContainText('The passkey still works.');
     const sent = s.api.filter((c) => c.path === '/v1/home/link/retire/cancel').at(-1)!.body!;
@@ -309,10 +302,23 @@ test.describe('Passport Home with a passkey (piece 6-6)', () => {
     expect(keepProof.ok && keepProof.proof.aud).toBe(`passkey:${MINE}`);
     await shot(page, 'keep-done');
 
-    // In force: the removed line and the warning; the wallet can't be opened here.
-    s.chain.removal = 'in_force';
-    s.chain.atMs = Date.now() - DAY;
+    // A new removal asked meanwhile; Close reads the ways to sign in again.
+    s.chain.removal = 'waiting';
     await page.waitForTimeout(500);
+    await page.locator('#home-passkey-keep-close').click();
+    await expect(page.locator('#home-passkey-keep-0')).toBeVisible();
+
+    // The API says it is too late, and the chain shows the removal in force: L, with the chain's date.
+    s.answers.keep = () => {
+      s.chain.removal = 'in_force';
+      s.chain.atMs = Date.now() - DAY;
+      return { status: 409, body: { error: 'x', code: 'sign_in_removed', requestId: 'req_e2e' } };
+    };
+    await page.locator('#home-passkey-keep-0').click();
+    await expect(page.locator('#home-passkey-keep')).toContainText('Too late. Passkey removed on');
+    await shot(page, 'keep-too-late');
+
+    // In force: the removed line and the warning.
     await page.locator('#home-passkey-keep-close').click();
     await expect(page.locator('#home-sign-ins-passkey-removed')).toContainText('Passkey removed on');
     await expect(page.locator('#home-sign-ins-passkey-removed-money')).toHaveText('Removing this passkey won’t make this wallet safe. If someone else may have it, move your money to a new wallet.');

@@ -2135,7 +2135,11 @@ API's `409 sign_in_removed` reads "This passkey no longer works here". *Keep thi
 on the passkey's own row in "Ways to sign in" while its removal waits; one prompt (an ordinary proof for
 `passkey:<scope>` over `linkChangeNonce(…, "cancel-retire-root", passkey, passkey, epoch, salt)`) and one `POST
 /v1/home/link/retire/cancel`; the chosen lines (passkey-spec 6.13: C, E, G, J, L, O) and Home's existing removal
-cancel reasons for the rest; fail closed (O) when the outcome is unknown. Not built: the export window's passkey step
+cancel reasons for the rest; after every answer the passkey's identity is read again on both providers and a result
+is shown only where the chain agrees (else O). The wallets are read again at every sign-in (a renewal of the same
+passkey too); a failed read on "Show more" or a search offers "Try again", and every later read includes the listed
+scopes still unread. As the viewer, the passkey gets no line sending it to the sign-in window to remove or cancel a
+sign-in (the window offers a passkey sign-in neither); a waiting one keeps its warning alone. Not built: the export window's passkey step
 (the partner `hana_export` window; the vault still refuses it). After a failed passkey sign-in Home's other sign-in
 buttons stay on the page, so Home needs no "Use another way".
 

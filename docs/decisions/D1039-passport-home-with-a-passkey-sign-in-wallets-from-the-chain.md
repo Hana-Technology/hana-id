@@ -29,13 +29,20 @@
   6. **Keep this passkey.** On the passkey's own row in "Ways to sign in", while its removal waits, and only for a
      passkey sign-in: one prompt (an ordinary proof for `passkey:<scope>` over the `cancel-retire-root` nonce, root =
      actor = the passkey), one `POST /v1/home/link/retire/cancel`. The outcomes use the chosen lines C, E, G, J, L,
-     O; a refusal that changed nothing uses Home's existing removal-cancel reasons (M, N, H). Fail closed: anything
-     not known to have changed nothing is O.
+     O; a refusal that changed nothing uses Home's existing removal-cancel reasons (M, N, H). Never on the API's word
+     alone (security review of PR 359): after every answer the passkey's identity is read again on both providers;
+     E and J only with no removal there, L only with it in force, M/N/H only while the row's own removal still waits;
+     anything else is O.
   7. **A removal in force** shows "Passkey removed on <date>" and the "move your money" warning (D1023) in "Ways to
      sign in", with no list.
   8. **Not built here.** The export window's passkey step (the partner `hana_export` window; not Home); a who line in
      Home's bar for a passkey (none chosen: the bar has Sign out alone). Home needs no "Use another way": its other
      sign-in buttons stay on the page after a failed passkey sign-in.
+  9. **Pointers.** The passkey as the viewer is not told to sign in to the app to remove or cancel a sign-in: the
+     window offers a passkey sign-in neither, so those lines are left out (a waiting sign-in keeps its warning alone).
+  10. **Reading again.** Every sign-in reads the wallets again (a renewal of the same passkey too); a failed read on
+     "Show more" or a search shows the wallets' failed words with "Try again", and every later read includes the
+     listed scopes still unread.
 - **Why.** Home is the one place a passkey user can see and open every wallet without the app; checking the proof on
   the page keeps a wrong passkey or a lying provider from becoming a sign-in the API would refuse anyway, and reading
   the wallets on both providers keeps one provider from hiding or inventing one.

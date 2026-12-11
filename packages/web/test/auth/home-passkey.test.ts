@@ -3,7 +3,7 @@
 // passkey domains read on both providers, this env's domain and the auth origin's own address), a later prompt of the
 // sign-in's passkey only, the wallets read on both providers, and "Keep this passkey" (one prompt, one request, the
 // removal flow's chosen words for every outcome).
-import { ApiError, CANCEL_RETIRE_ROOT_ACTION, base64UrlDecode, base64UrlEncode, fromHex, identityKeyHex, linkChangeNonce, toHex } from '@hana-id/core';
+import { ApiError, CANCEL_RETIRE_ROOT_ACTION, base64UrlDecode, base64UrlEncode, fromHex, identityKeyHex, linkChangeNonce, parseIdentityView, toHex } from '@hana-id/core';
 import { PASSKEY_ALG_ES256, PASSKEY_HOME_AUD, decodePasskeyProof, ordinaryChallenge, passkeyAud, passkeyCred, passkeyKeyId, verifyPasskeyProofFor } from '@hana-id/core/passkey';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ServerClock } from '../../src/auth/clock.ts';
@@ -12,7 +12,7 @@ import { type HomeIdentity, homeApi } from '../../src/auth/home-api.ts';
 import { exportPath } from '../../src/auth/export-path.ts';
 import { CANCEL_TEXT } from '../../src/auth/home-link-cancel.ts';
 import { HOME_PASSKEY_TEXT, type KnownPasskey, homePasskeyOffered, homePasskeyProof, homeSignInClaims, isPasskeyWallet, passkeyRemovedIn, readPasskeyWallets } from '../../src/auth/home-passkey.ts';
-import { type HomePasskeyKeep, keepOutcome, keepReason, startHomePasskeyKeep } from '../../src/auth/home-passkey-keep.ts';
+import { type HomePasskeyKeep, keepChecked, keepOutcome, keepReason, startHomePasskeyKeep } from '../../src/auth/home-passkey-keep.ts';
 import type { NearReader } from '../../src/auth/near-rpc.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, resetDom } from './helpers.ts';
@@ -251,15 +251,40 @@ interface KeepHarness {
   click(id: string): void;
 }
 
+/** The removal on the chain, by state: waiting (the row's), another waiting one, in force, or none. */
+const REQUESTED = T0 - DAY;
+const removalOn = (state: 'waiting' | 'other' | 'in_force' | 'none'): unknown =>
+  state === 'none'
+    ? undefined
+    : {
+        requested_by: identityKeyHex(S, 'google', 'g1'),
+        requested_at_ms: state === 'other' ? REQUESTED + 60_000 : REQUESTED,
+        effective_at_ms: T0 + 6 * DAY,
+        in_force: state === 'in_force',
+        in_force_at_ms: state === 'in_force' ? T0 + 6 * DAY : null,
+        recorded: false,
+      };
+/** What the chain shows (both providers) once the API has answered. */
+const chainShows = (state: 'waiting' | 'other' | 'in_force' | 'none'): void => chain.identity(S, passkey, { retirement: removalOn(state) });
+
 async function keepHarness(o: { session?: boolean } = {}): Promise<KeepHarness> {
   const first = await homePasskeyProof(deps(), homeClaims());
   if (first.kind !== 'ok') throw new Error('no sign-in');
+  chainShows('waiting');
   const running = new Set<Promise<unknown>>();
   const win = webAuthnWindow(auth);
   const clock = new ServerClock(() => T0);
   const identity = { usable: true } as unknown as HomeIdentity;
-  const row = { scopeId: S, key: identityKeyHex(S, 'passkey', first.sub), epoch: 3, stops: { atMs: T0 + 7 * DAY, waitMs: 7 * DAY } };
-  const h = { sent: [], signedOut: 0, again: 0, answer: async () => ({ nearTx: 'tx1', sharesRevoked: true }) } as unknown as KeepHarness;
+  const row = { scopeId: S, key: identityKeyHex(S, 'passkey', first.sub), epoch: 3, stops: { atMs: T0 + 6 * DAY, waitMs: 7 * DAY, requestedAtMs: REQUESTED } };
+  const h = {
+    sent: [],
+    signedOut: 0,
+    again: 0,
+    answer: async () => {
+      chainShows('none');
+      return { nearTx: 'tx1', sharesRevoked: true };
+    },
+  } as unknown as KeepHarness;
   h.keep = startHomePasskeyKeep({
     win,
     d: dom(document),
@@ -337,7 +362,10 @@ describe('Keep this passkey: one prompt, one request, the removal flow’s chose
 
   it('devices the API couldn’t sign out: Home’s own line for that', async () => {
     const h = await keepHarness();
-    h.answer = async () => ({ nearTx: 'tx', sharesRevoked: false });
+    h.answer = async () => {
+      chainShows('none');
+      return { nearTx: 'tx', sharesRevoked: false };
+    };
     h.click('home-passkey-keep-0');
     await h.idle();
     expect(text()).toContain(CANCEL_TEXT.devicesStay);
@@ -360,7 +388,7 @@ describe('Keep this passkey: one prompt, one request, the removal flow’s chose
     expect(h.sent).toEqual([]);
     expect(text()).toContain(HOME_PASSKEY_TEXT.notStoppedTitle);
     expect(text()).toContain(HOME_PASSKEY_TEXT.stopped);
-    expect(text()).toContain(`${HOME_PASSKEY_TEXT.stillStopsStart}${new Date(T0 + 7 * DAY).toISOString().slice(0, 10)}${HOME_PASSKEY_TEXT.stillStopsEnd}`);
+    expect(text()).toContain(`${HOME_PASSKEY_TEXT.stillStopsStart}${new Date(T0 + 6 * DAY).toISOString().slice(0, 10)}${HOME_PASSKEY_TEXT.stillStopsEnd}`);
   });
 
   it('signed out of Home: nothing is asked or sent', async () => {
@@ -373,21 +401,32 @@ describe('Keep this passkey: one prompt, one request, the removal flow’s chose
     expect(text()).toContain(HOME_PASSKEY_TEXT.notStoppedTitle);
   });
 
-  const refusals: [string, ApiError, RegExp | string][] = [
-    ['no_removal (J)', new ApiError(422, 'link_refused', 'x', null, null, { reason: 'no_removal' }), HOME_PASSKEY_TEXT.nothingToStop],
-    ['the contract’s no_removal (J)', new ApiError(422, 'contract_rejected', 'x', null, null, { reason: 'no_removal' }), HOME_PASSKEY_TEXT.nothingToStop],
-    ['sign_in_removed (L)', new ApiError(409, 'sign_in_removed', 'x', null, null), `${HOME_PASSKEY_TEXT.tooLateStart}${new Date(T0 + 7 * DAY).toISOString().slice(0, 10)}`],
-    ['stale_epoch (M)', new ApiError(422, 'link_refused', 'x', null, null, { reason: 'stale_epoch' }), CANCEL_TEXT.changed],
-    ['a refused proof (H)', new ApiError(403, 'bad_signature', 'x', null, null), CANCEL_TEXT.notYou],
-    ['a limit (N)', new ApiError(429, 'rate_limited', 'x', null, null), CANCEL_TEXT.notNow],
-    ['Home’s sign-in ended', new ApiError(401, 'home_identity_expired', 'x', null, null), 'Your sign-in to Passport Home has ended'],
-    ['link_in_flight (O)', new ApiError(409, 'link_in_flight', 'x', null, null), HOME_PASSKEY_TEXT.unknown],
-    ['relayer_unavailable (O)', new ApiError(503, 'relayer_unavailable', 'x', null, null), HOME_PASSKEY_TEXT.unknown],
+  type Shows = 'waiting' | 'other' | 'in_force' | 'none';
+  const LATE = `${HOME_PASSKEY_TEXT.tooLateStart}${new Date(T0 + 6 * DAY).toISOString().slice(0, 10)}`;
+  const refusals: [string, ApiError, Shows, RegExp | string][] = [
+    ['no_removal (J)', new ApiError(422, 'link_refused', 'x', null, null, { reason: 'no_removal' }), 'none', HOME_PASSKEY_TEXT.nothingToStop],
+    ['the contract’s no_removal (J)', new ApiError(422, 'contract_rejected', 'x', null, null, { reason: 'no_removal' }), 'none', HOME_PASSKEY_TEXT.nothingToStop],
+    ['sign_in_removed (L), the date from the chain', new ApiError(409, 'sign_in_removed', 'x', null, null), 'in_force', LATE],
+    ['stale_epoch (M)', new ApiError(422, 'link_refused', 'x', null, null, { reason: 'stale_epoch' }), 'waiting', CANCEL_TEXT.changed],
+    ['a refused proof (H)', new ApiError(403, 'bad_signature', 'x', null, null), 'waiting', CANCEL_TEXT.notYou],
+    ['a limit (N)', new ApiError(429, 'rate_limited', 'x', null, null), 'waiting', CANCEL_TEXT.notNow],
+    ['Home’s sign-in ended', new ApiError(401, 'home_identity_expired', 'x', null, null), 'waiting', 'Your sign-in to Passport Home has ended'],
+    ['link_in_flight, still waiting (O)', new ApiError(409, 'link_in_flight', 'x', null, null), 'waiting', HOME_PASSKEY_TEXT.unknown],
+    ['relayer_unavailable, still waiting (O)', new ApiError(503, 'relayer_unavailable', 'x', null, null), 'waiting', HOME_PASSKEY_TEXT.unknown],
+    // Never on the API's word alone (security review of PR 359): the chain read right after decides.
+    ['no_removal while the chain still shows it waiting (O)', new ApiError(422, 'link_refused', 'x', null, null, { reason: 'no_removal' }), 'waiting', HOME_PASSKEY_TEXT.unknown],
+    ['sign_in_removed while the chain shows it waiting (O)', new ApiError(409, 'sign_in_removed', 'x', null, null), 'waiting', HOME_PASSKEY_TEXT.unknown],
+    ['a limit, and the chain shows another removal (O)', new ApiError(429, 'rate_limited', 'x', null, null), 'other', HOME_PASSKEY_TEXT.unknown],
+    ['a limit, and the chain shows none (J)', new ApiError(429, 'rate_limited', 'x', null, null), 'none', HOME_PASSKEY_TEXT.nothingToStop],
+    ['a limit, and the chain shows it in force (L)', new ApiError(429, 'rate_limited', 'x', null, null), 'in_force', LATE],
+    ['a lost answer that landed (E)', new ApiError(503, 'relayer_unavailable', 'x', null, null), 'none', HOME_PASSKEY_TEXT.stoppedTitle],
+    ['a lost answer, now in force (L)', new ApiError(503, 'relayer_unavailable', 'x', null, null), 'in_force', LATE],
   ];
-  for (const [name, err, line] of refusals) {
+  for (const [name, err, shows, line] of refusals) {
     it(`${name}: its chosen line`, async () => {
       const h = await keepHarness();
       h.answer = async () => {
+        chainShows(shows);
         throw err;
       };
       h.click('home-passkey-keep-0');
@@ -397,6 +436,56 @@ describe('Keep this passkey: one prompt, one request, the removal flow’s chose
       if (err.status === 401) expect(h.signedOut).toBe(1);
     });
   }
+
+  it('a success the chain doesn’t show is O: still waiting, another removal, in force, providers that disagree, one provider', async () => {
+    for (const shows of ['waiting', 'other', 'in_force'] as const) {
+      resetDom();
+      const h = await keepHarness();
+      h.answer = async () => {
+        chainShows(shows);
+        return { nearTx: 'tx', sharesRevoked: true };
+      };
+      h.click('home-passkey-keep-0');
+      await h.idle();
+      expect(text(), shows).toContain(HOME_PASSKEY_TEXT.unknownTitle);
+      expect(text()).not.toContain(HOME_PASSKEY_TEXT.stoppedTitle);
+    }
+    resetDom();
+    const h = await keepHarness();
+    chain.second = (method, _a, v) => (method === 'get_identity' ? { ...(v as object), retirement: removalOn('waiting') } : v);
+    h.click('home-passkey-keep-0');
+    await h.idle();
+    expect(text()).toContain(HOME_PASSKEY_TEXT.unknownTitle);
+    chain.second = null;
+    resetDom();
+    const one = await keepHarness();
+    one.answer = async () => {
+      chainShows('none');
+      chain.noSecond = true;
+      return { nearTx: 'tx', sharesRevoked: true };
+    };
+    one.click('home-passkey-keep-0');
+    await one.idle();
+    expect(text()).toContain(HOME_PASSKEY_TEXT.unknownTitle);
+    expect(one.sent).toHaveLength(1);
+    chain.noSecond = false;
+    // The read after the answer was made on both providers.
+    expect(chain.calls.filter((c) => c.method === 'get_identity' && c.args.scope_id === S).map((c) => c.which)).toEqual(expect.arrayContaining(['primary', 'second']));
+  });
+
+  it('keepChecked: each outcome only where the chain agrees', () => {
+    const row = { stops: { atMs: T0 + 6 * DAY, waitMs: 7 * DAY, requestedAtMs: REQUESTED } };
+    const view = (state: Shows) => parseIdentityView({ key: identityKeyHex(S, 'passkey', 'a'.repeat(64)), status: 'own', opened: true, root: null, account_epoch: 3, ...(state === 'none' ? {} : { retirement: removalOn(state) }) });
+    const done = { kind: 'done', sharesRevoked: true } as const;
+    expect(keepChecked(done, view('none'), row)).toEqual(done);
+    expect(keepChecked(done, null, row).kind).toBe('unknown');
+    expect(keepChecked({ kind: 'nothing_to_stop', code: 'no_removal' }, view('other'), row).kind).toBe('unknown');
+    expect(keepChecked({ kind: 'too_late', code: 'sign_in_removed' }, view('in_force'), row)).toEqual({ kind: 'too_late', code: 'sign_in_removed', atMs: T0 + 6 * DAY, waitMs: 7 * DAY });
+    expect(keepChecked({ kind: 'too_late', code: 'sign_in_removed' }, view('none'), row).kind).toBe('unknown');
+    expect(keepChecked({ kind: 'not_stopped', group: 'now', code: 'rate_limited' }, view('waiting'), row).kind).toBe('not_stopped');
+    expect(keepChecked({ kind: 'not_stopped', group: 'now', code: 'rate_limited' }, null, row).kind).toBe('unknown');
+    expect(keepChecked({ kind: 'unknown', code: 'x' }, view('waiting'), row).kind).toBe('unknown');
+  });
 
   it('keepOutcome is fail closed: anything not known to have changed nothing is unknown', () => {
     expect(keepOutcome(new Error('network')).kind).toBe('unknown');

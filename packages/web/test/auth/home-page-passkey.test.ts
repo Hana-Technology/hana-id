@@ -38,11 +38,15 @@ interface Opts {
   env?: HanaEnv;
   webAuthn?: boolean;
   scopes?: Record<string, unknown>[];
+  /** A second page of the list ("Show more"), behind the cursor `MORE`. */
+  more?: Record<string, unknown>[];
   /** The passkey's identity per scope (absent: none there). */
   wallets?: Record<string, { opened?: boolean; retirement?: unknown }>;
   /** What the second provider answers instead. */
   second?: (method: string, args: Record<string, unknown>, answer: unknown) => unknown;
   login?: (body: Record<string, unknown>) => Response;
+  /** The device's clock, when a test moves it. */
+  clock?: { now: number };
 }
 
 interface H {
@@ -69,7 +73,10 @@ async function start(o: Opts = {}): Promise<H> {
     const body = init?.body instanceof Uint8Array ? (JSON.parse(new TextDecoder().decode(init.body)) as Record<string, unknown>) : null;
     h.fetches.push({ url, method: init?.method ?? 'GET', header: new Headers(init?.headers).get('x-hana-home'), body });
     if (url.pathname === '/v1/home/config') return json(200, { serverTimeMs: T0, signer: PK_ENV.signer, sharedGoogleClientId: 'google-client', exitGoogleClientId: null, emailSignIn: false, ...(o.passkeySignIn === undefined ? { passkeySignIn: true } : { passkeySignIn: o.passkeySignIn }) });
-    if (url.pathname === '/v1/home/apps') return json(200, { scopes: o.scopes ?? [listing(MINE), listing(OTHER)], nextCursor: null });
+    if (url.pathname === '/v1/home/apps') {
+      if (url.searchParams.get('cursor') === 'more') return json(200, { scopes: o.more ?? [], nextCursor: null });
+      return json(200, { scopes: o.scopes ?? [listing(MINE), listing(OTHER)], nextCursor: o.more ? 'more' : null });
+    }
     if (url.pathname === '/v1/home/devices') return json(200, { scopes: [], nextCursor: null });
     if (url.pathname === '/v1/home/login') {
       if (o.login) return o.login(body!);
@@ -102,7 +109,7 @@ async function start(o: Opts = {}): Promise<H> {
     view: async (_s, method, args) => at('any')(method, args),
     independent: () => ({ primary: at('primary'), second: at('second') }),
   };
-  h.page = startHomePage({ win, env: o.env ?? PK_ENV, api: homeApi(ENV.apiUrl, fetchFn as unknown as typeof fetch), relay: { readRelay: () => new Promise(() => {}) }, near, deviceNow: () => T0, sleep: async () => {}, isGesture: () => true, clipboard: null, hasFocus: () => true, guardNow: () => T0 });
+  h.page = startHomePage({ win, env: o.env ?? PK_ENV, api: homeApi(ENV.apiUrl, fetchFn as unknown as typeof fetch), relay: { readRelay: () => new Promise(() => {}) }, near, deviceNow: () => o.clock?.now ?? T0, sleep: async () => {}, isGesture: () => true, clipboard: null, hasFocus: () => true, guardNow: () => T0 });
   h.click = (id) => {
     const el = document.getElementById(id);
     if (!el) throw new Error(`No #${id}: ${pageText()}`);
@@ -302,5 +309,63 @@ describe('opening the passkey’s wallet (the Addresses tab)', () => {
     await h.page.idle();
     expect(document.getElementById('home-export-start')).not.toBeNull();
     expect(h.fetches.some((f) => f.url.pathname === '/v1/home/login')).toBe(false);
+  });
+});
+
+describe('reading the wallets again (security review of PR 359)', () => {
+  const THIRD = 's3';
+  it('a failed read on “Show more” leaves the page’s chosen words and “Try again”; Try again reads every scope still unread and places the wallet', async () => {
+    let lie = false;
+    const h = await signedIn({ more: [listing(THIRD)], wallets: { [MINE]: {}, [THIRD]: {} }, second: (method, a, v) => (method === 'get_identity' && lie && a.scope_id === THIRD ? { ...(v as object), opened: false } : v) });
+    lie = true;
+    h.click('home-more');
+    await h.until(() => document.getElementById('home-problem') !== null, 'the problem');
+    expect(document.getElementById('home-problem')?.textContent).toContain(HOME_TEXT.walletsFailed);
+    expect(ids('#home-mine-list [data-scope]')).toEqual([MINE]);
+    lie = false;
+    const reads = h.nearCalls.filter((c) => c.method === 'get_identity').length;
+    h.click('home-passkey-reread');
+    await h.until(() => ids('#home-mine-list [data-scope]').includes(THIRD), 'the wallet placed');
+    expect(document.getElementById('home-problem')).toBeNull();
+    // Only the scope still unread was read again, on both providers.
+    const again = h.nearCalls.filter((c) => c.method === 'get_identity').slice(reads);
+    expect(new Set(again.map((c) => c.args.scope_id))).toEqual(new Set([THIRD]));
+    expect(new Set(again.map((c) => c.which))).toEqual(new Set(['primary', 'second']));
+  });
+
+  it('the next read (here “Show more”) reads a scope an earlier read failed for too', async () => {
+    let lie = true;
+    const h = await signedIn({ more: [listing(THIRD)], wallets: { [MINE]: {}, [THIRD]: {} }, second: (method, a, v) => (method === 'get_identity' && lie && a.scope_id === OTHER ? { ...(v as object), opened: true } : v) });
+    // The first list failed whole (fail closed); "Try again" there reads the first page again.
+    expect(document.getElementById('home-list-failed')).not.toBeNull();
+    lie = false;
+    h.click('home-reload');
+    await h.until(() => h.page.list === 'ready', 'the list');
+    h.click('home-more');
+    await h.until(() => ids('#home-mine-list [data-scope]').includes(THIRD), 'the third wallet');
+    expect(ids('#home-mine-list [data-scope]').sort()).toEqual([MINE, THIRD].sort());
+  });
+
+  it('Home’s sign-in renewed with the same passkey (“Sign in again”) reads its wallets again: none kept from before', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      const clock = { now: T0 };
+      const wallets: Opts['wallets'] = { [MINE]: {} };
+      const h = await signedIn({ clock, wallets });
+      expect(ids('#home-mine-list [data-scope]')).toEqual([MINE]);
+      const before = h.nearCalls.filter((c) => c.method === 'get_identity').length;
+      // The 15 minutes run out: the banner offers "Sign in again" and the screen stays.
+      clock.now += 15 * 60_000;
+      vi.advanceTimersByTime(15 * 60_000);
+      await h.until(() => document.getElementById('home-sign-in-again') !== null, 'Sign in again');
+      // Meanwhile the passkey's wallet in OTHER was made.
+      wallets[OTHER] = {};
+      h.click('home-sign-in-again');
+      await h.until(() => ids('#home-mine-list [data-scope]').includes(OTHER), 'the new wallet');
+      const after = h.nearCalls.filter((c) => c.method === 'get_identity').slice(before);
+      expect(new Set(after.map((c) => c.args.scope_id))).toEqual(new Set([MINE, OTHER]));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

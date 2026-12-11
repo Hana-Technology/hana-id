@@ -9,7 +9,9 @@
 // key, the account's epoch as the ways to sign in last read it, and 32 random bytes of salt. Only the passkey Home is
 // signed in with is offered and accepted (home-passkey.ts). The page never builds a `retire-root` nonce.
 //
-// Outcomes (D1027): sent and done, "Removal stopped" (E); `no_removal`, "Nothing to stop. The passkey still works." (J);
+// Outcomes (D1027), never on the API's word alone: after every answer the passkey's identity is read again on both
+// NEAR providers (as the vault's own Keep does, 6-5), and a result is shown only where the chain agrees with it.
+// Sent and done, "Removal stopped" (E); `no_removal`, "Nothing to stop. The passkey still works." (J);
 // `sign_in_removed`, "Too late. Passkey removed on …" (L); refused before anything ran, "Removal not stopped" with the
 // reason and "The passkey still stops working on …" (G, with Home's own forms of H, M and N); anything the page can't be
 // sure of, "We couldn't check the removal" (O) with "Show again". A cancelled device sheet sends nothing and shows
@@ -17,7 +19,7 @@
 //
 // SECURITY: the proof is held only until the request is sent, then dropped; the salt is zeroed. Nothing here is written
 // to storage, a URL, a log or a message. Every text is a text node.
-import { ApiError, CANCEL_RETIRE_ROOT_ACTION, base64UrlDecode, fromHex, linkChangeNonce, randomBytes } from '@hana-id/core';
+import { ApiError, CANCEL_RETIRE_ROOT_ACTION, type IdentityView, base64UrlDecode, fromHex, linkChangeNonce, randomBytes, toHex } from '@hana-id/core';
 import { PASSKEY_PROOF_TTL_MS, passkeyAud } from '@hana-id/core/passkey';
 import type { ServerClock } from './clock.ts';
 import { type Child, type Dom, supportCode } from './dom.ts';
@@ -27,6 +29,7 @@ import { HOME_PASSKEY_TEXT, type HomePasskeyDeps, type HomePasskeyOutcome, type 
 import { plainProblem } from './home-problems.ts';
 import type { GestureCheck, PageWindow } from './page-window.ts';
 import { BTN, alert } from './ui.ts';
+import { readPasskeyIdentity } from '../vault/passkey.ts';
 
 const SALT_BYTES = 32;
 
@@ -37,8 +40,8 @@ export type KeepOutcome =
   | { kind: 'done'; sharesRevoked: boolean }
   /** `no_removal`: none waits (already stopped, perhaps elsewhere). */
   | { kind: 'nothing_to_stop'; code: string }
-  /** `sign_in_removed`: the removal took force before the stop. */
-  | { kind: 'too_late'; code: string }
+  /** `sign_in_removed`: the removal took force before the stop (when, from the chain's own read, if there was one). */
+  | { kind: 'too_late'; code: string; atMs?: number; waitMs?: number }
   | { kind: 'not_stopped'; group: KeepGroup; code: string }
   | { kind: 'unknown'; code: string };
 
@@ -55,6 +58,35 @@ export function keepOutcome(err: unknown): KeepOutcome {
   if (err.status === 403) return { kind: 'not_stopped', group: 'you', code };
   const o = cancelOutcome(err);
   return o.kind === 'unknown' ? o : { kind: 'not_stopped', group: o.group === 'check' ? 'now' : o.group, code: o.code };
+}
+
+/**
+ * The outcome the page may show, from the API's answer and the passkey's identity read again on both providers right
+ * after it (`view` null: the read failed or the providers disagree). Fail closed: a result is shown only where the chain
+ * agrees with it; anything else, another removal than the row's included, is O.
+ */
+export function keepChecked(o: KeepOutcome, view: IdentityView | null, row: Pick<KeepRow, 'stops'>): KeepOutcome {
+  const unknown = (): KeepOutcome => ({ kind: 'unknown', code: o.kind === 'done' ? 'unchecked' : o.code });
+  if (!view) return unknown();
+  const r = view.retirement;
+  const late = (): KeepOutcome => ({ kind: 'too_late', code: 'sign_in_removed', atMs: r?.inForceAtMs ?? r?.effectiveAtMs ?? row.stops.atMs, waitMs: r ? Math.max(0, r.effectiveAtMs - r.requestedAtMs) : row.stops.waitMs });
+  switch (o.kind) {
+    case 'done':
+    case 'nothing_to_stop':
+      return r ? unknown() : o;
+    case 'too_late':
+      return r?.inForce ? late() : unknown();
+    case 'unknown':
+      // A lost answer may still have landed: none waiting is the passkey kept, in force is too late; still waiting, O.
+      if (!r) return { kind: 'done', sharesRevoked: false };
+      return r.inForce ? late() : unknown();
+    case 'not_stopped':
+      // Refused before anything ran: the removal should be the row's, still waiting. The chain says otherwise: it ended
+      // (nothing to stop), took force (too late), or is another one (can't tell).
+      if (!r) return { kind: 'nothing_to_stop', code: o.code };
+      if (r.inForce) return late();
+      return r.requestedAtMs === row.stops.requestedAtMs ? o : unknown();
+  }
 }
 
 /** The reason line of "Removal not stopped", by group. */
@@ -81,8 +113,8 @@ export interface KeepRow {
   /** The passkey's own identity key (hex): the root and the actor of the nonce. */
   key: string;
   epoch: number;
-  /** When the waiting removal takes force, and how long it waited (for the date's form). */
-  stops: { atMs: number; waitMs: number };
+  /** When the waiting removal takes force, how long it waited (for the date's form) and when it was asked. */
+  stops: { atMs: number; waitMs: number; requestedAtMs: number };
 }
 
 export interface HomePasskeyKeepDeps {
@@ -200,7 +232,9 @@ export function startHomePasskeyKeep(deps: HomePasskeyKeepDeps): HomePasskeyKeep
         body.jwt = '';
         body.salt.fill(0);
       }
-      finish(mine, o);
+      if (run !== mine) return;
+      const read = await readPasskeyIdentity(deps.passkey.near.independent(deps.signer), row.scopeId, toHex(p.passkey.keyId));
+      finish(mine, keepChecked(o, 'code' in read ? null : read, row));
     } finally {
       salt.fill(0);
     }
@@ -266,7 +300,7 @@ export function startHomePasskeyKeep(deps: HomePasskeyKeepDeps): HomePasskeyKeep
           case 'nothing_to_stop':
             return box('success', title(HOME_PASSKEY_TEXT.nothingToStop), d.h('div', { class: 'actions start' }, close()));
           case 'too_late':
-            return box('warning', title(`${HOME_PASSKEY_TEXT.tooLateStart}${deps.date(row.stops.atMs, row.stops.waitMs)}`), code(o.code), d.h('div', { class: 'actions start' }, close()));
+            return box('warning', title(`${HOME_PASSKEY_TEXT.tooLateStart}${deps.date(o.atMs ?? row.stops.atMs, o.waitMs ?? row.stops.waitMs)}`), code(o.code), d.h('div', { class: 'actions start' }, close()));
           case 'not_stopped':
             return box('warning', title(HOME_PASSKEY_TEXT.notStoppedTitle), d.h('p', { attrs: { id: 'home-passkey-keep-why' } }, keepReason(o.group, o.code)), stillStops(), code(o.code), d.h('div', { class: 'actions start' }, close()));
           case 'unknown':

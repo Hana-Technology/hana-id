@@ -535,6 +535,9 @@ export function homeGoogleRoute(config: HomeConfig | null): { clientId: string; 
   return null;
 }
 
+/** A passkey's wallets not read from the chain (piece 6-6): the problem's code, and its "Try again". */
+const PASSKEY_UNREAD = 'passkey_wallets_unread';
+
 export function startHomePage(deps: HomePageDeps): HomePage {
   const { win, env, api } = deps;
   const d: Dom = dom(win.document);
@@ -1029,7 +1032,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   const badge = (text: string, tone: CoverageTone | 'plain'): HTMLElement => d.h('span', { class: `badge badge-${tone} ${BADGE_CLASS[tone]}` }, text);
 
   /** A refusal, inline (the system's danger alert): the sentence, then the code and request for support. */
-  const problemView = (p: HomeProblem, id: string, onDismiss?: () => void): HTMLElement =>
+  const problemView = (p: HomeProblem, id: string, onDismiss?: () => void, onRetry?: () => void): HTMLElement =>
     alert(
       d,
       'danger',
@@ -1037,6 +1040,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       d.h('p', {}, p.text),
       d.h('p', { class: 'code muted' }, supportCode(p.code)),
       p.requestId ? d.h('p', { class: 'code muted' }, supportRequest(p.requestId)) : null,
+      onRetry ? button(HOME_TEXT.retry, onRetry, { id: 'home-passkey-reread', sm: true }) : null,
       onDismiss ? button('Dismiss', onDismiss, { class: 'link' }) : null,
     );
 
@@ -1140,13 +1144,14 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   }
 
   /**
-   * Piece 6-6 (D1028 question 5 (a)): reads which of `scopes` hold the passkey's wallet, on both NEAR providers, each
-   * scope once a sign-in. False when a read failed (the caller says the wallets didn't load) or the sign-in changed.
+   * Piece 6-6 (D1028 question 5 (a)): reads which of `scopes`, and of every listing on the page not read yet (one an
+   * earlier read failed for), hold the passkey's wallet, on both NEAR providers, each scope once a sign-in. False when
+   * a read failed (the caller says the wallets didn't load) or the sign-in changed.
    */
   async function readPasskeyScopes(scopes: readonly HomeScope[]): Promise<boolean> {
     if (account?.provider !== 'passkey') return true;
     const at = epoch;
-    const unread = [...new Set(scopes.map((s) => s.scopeId))].filter((id) => !passkeyViews.has(id));
+    const unread = [...new Set([...scopes, ...allScopes()].map((s) => s.scopeId))].filter((id) => !passkeyViews.has(id));
     if (unread.length === 0) return true;
     let ok = true;
     try {
@@ -1166,14 +1171,33 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   function placePasskeyWallets(): void {
     if (account?.provider !== 'passkey') return;
     const seen = new Set<string>();
-    mine = [...mine, ...listed, ...(search?.results ?? []), ...(linked ? [linked] : [])].map(passkeyMark).filter((s) => s.mine && !seen.has(s.scopeId) && seen.add(s.scopeId) !== null);
+    // A wallet placed by an earlier read of this sign-in and not read again yet (a failed re-read) stays where it is.
+    const read = (s: HomeScope): HomeScope | null => (passkeyViews.has(s.scopeId) ? passkeyMark(s) : s.mine ? s : null);
+    mine = [...mine, ...listed, ...(search?.results ?? []), ...(linked ? [linked] : [])]
+      .map(read)
+      .filter((s): s is HomeScope => s !== null && s.mine && !seen.has(s.scopeId) && seen.add(s.scopeId) !== null);
     listed = listed.map(passkeyMark).filter((s) => !s.mine);
     if (search) search = { term: search.term, results: search.results.map(passkeyMark) };
     if (linked) linked = passkeyMark(linked);
   }
 
   /** The problem a failed passkey wallet read shows (the wallets' own failed words). */
-  const passkeyUnread = (): HomeProblem => ({ code: 'passkey_wallets_unread', text: HOME_TEXT.walletsFailed, requestId: null, signInAgain: false });
+  const passkeyUnread = (): HomeProblem => ({ code: PASSKEY_UNREAD, text: HOME_TEXT.walletsFailed, requestId: null, signInAgain: false });
+
+  /** Piece 6-6: reads every listing not read yet (after a failed read, or a new sign-in of the same passkey) and places them. */
+  async function rereadPasskeyScopes(): Promise<void> {
+    if (account?.provider !== 'passkey' || busy) return;
+    const at = epoch;
+    problem = null;
+    busy = 'check';
+    renderContent();
+    const ok = await readPasskeyScopes([]);
+    if (at !== epoch) return;
+    busy = null;
+    if (!ok) problem = passkeyUnread();
+    placePasskeyWallets();
+    renderContent();
+  }
 
   async function loadFirst(): Promise<void> {
     list = 'loading';
@@ -2128,8 +2152,11 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     signInError = null;
     renewProblem = null;
     scheduleSession(next);
+    // A passkey's wallets are read again for every sign-in, the same passkey's included (the chain may have changed).
+    passkeyViews.clear();
     if (same) {
       problem = null;
+      if (who.provider === 'passkey' && list === 'ready') track(rereadPasskeyScopes());
       // The same account: only the header's address can differ (the same mailbox, typed in another case).
       replaceWho();
       renderBanner();
@@ -2374,10 +2401,16 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     fill(
       'home-notice',
       problem
-        ? problemView(problem, 'home-problem', () => {
-            problem = null;
-            renderNotice();
-          })
+        ? problemView(
+            problem,
+            'home-problem',
+            () => {
+              problem = null;
+              renderNotice();
+            },
+            // A passkey's wallets not read (piece 6-6): "Try again" reads every listed scope still unread.
+            problem.code === PASSKEY_UNREAD && list === 'ready' && !busy ? () => track(rereadPasskeyScopes()) : undefined,
+          )
         : null,
     );
   }

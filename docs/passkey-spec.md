@@ -3128,7 +3128,10 @@ differs from the text above, or settles what the text left open:*
 - *Opening and moving a wallet: the exit route, one prompt, the passkey CKD payload; `409 sign_in_removed` reads
   "This passkey no longer works here".*
 - *Keep this passkey: on the passkey's own row while its removal waits; one prompt, one
-  `POST /v1/home/link/retire/cancel`; lines C, E, G, J, L, O, and Home's existing reasons for M, N, H.*
+  `POST /v1/home/link/retire/cancel`; lines C, E, G, J, L, O, and Home's existing reasons for M, N, H. After every
+  answer the identity is read again on both providers; a result only where the chain agrees, else O (PR 359 review).*
+- *As the viewer, the passkey gets no line sending it to the sign-in window to remove or cancel (the window offers a
+  passkey sign-in neither); a waiting sign-in keeps its warning alone.*
 - *Not built: the export window's passkey step (still refused by the vault, as 6-2 says); a who line in Home's bar for a passkey (none chosen; the bar has Sign out alone). The signed-out
   muted line still names only Google.*
 

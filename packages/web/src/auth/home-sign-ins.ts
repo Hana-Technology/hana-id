@@ -78,9 +78,10 @@ export interface SignInRow {
   readonly passkey?: true;
   /**
    * Layout v7 (D1013, D1017): on the passkey a wallet was made with, while its removal waits: when it stops working
-   * (`retirement.effective_at_ms`), and how long the wait was when it was asked (for the date's form). Absent otherwise.
+   * (`retirement.effective_at_ms`), how long the wait was when it was asked (for the date's form), and when it was
+   * asked (`requested_at_ms`: Home's "Keep this passkey" tells this removal from a later one). Absent otherwise.
    */
-  readonly stops?: { readonly atMs: number; readonly waitMs: number };
+  readonly stops?: { readonly atMs: number; readonly waitMs: number; readonly requestedAtMs: number };
 }
 
 /** Who is looking: their key and where they stand in this wallet. */
@@ -93,7 +94,7 @@ export interface SignInViewer {
    * oldest sign-in added that opens the wallet (retire.rs `acting_root`; layout v7).
    */
   readonly rootPower: boolean;
-  /** The kind of the sign-in the wallet was made with (`other`: a passkey, which Home never signs in with). */
+  /** The kind of the sign-in the wallet was made with (`other`: a passkey). */
   readonly rootKind: SignInKind;
   /** That sign-in's removal is in force (layout v7): it is not in the rows, as it no longer opens the wallet. */
   readonly rootRemoved: boolean;
@@ -182,7 +183,7 @@ export function signInModel(scopeId: string, me: { provider: string; sub: string
     auto: null,
     keep: false,
     ...(rootPasskey ? { passkey: true as const } : {}),
-    ...(waiting ? { stops: { atMs: waiting.effectiveAtMs, waitMs: Math.max(0, waiting.effectiveAtMs - waiting.requestedAtMs) } } : {}),
+    ...(waiting ? { stops: { atMs: waiting.effectiveAtMs, waitMs: Math.max(0, waiting.effectiveAtMs - waiting.requestedAtMs), requestedAtMs: waiting.requestedAtMs } } : {}),
   };
   // Said of a removal in force, recorded or not (the Tech Lead, 2026-12-11, D1023), with the moment it took force: the
   // view gives that moment either way (retire.rs `removal_at`, the same for every reader).
@@ -272,6 +273,9 @@ export type SignInPointer =
  * The pointer for one row, or null (the wallet's own sign-in, which can't be removed; a viewer still waiting; or,
  * layout v7, a case in a wallet made with a passkey that no sentence here describes truthfully yet).
  */
+/** The viewer is the passkey the wallet was made with (Home signed in with it; a passkey is only ever a root). */
+const viewerIsPasskey = (viewer: SignInViewer): boolean => viewer.rootPasskey === true && viewer.role === 'first';
+
 export function pointerFor(viewer: SignInViewer, row: SignInRow, nowMs: number): SignInPointer | null {
   if (row.role === 'first') return null;
   if (row.role === 'waiting') {
@@ -280,7 +284,9 @@ export function pointerFor(viewer: SignInViewer, row: SignInRow, nowMs: number):
     // or, where only that passkey can cancel it (`cancel_link`: not once its removal is in force, `assert_not_removed`;
     // not where an added sign-in already opens the wallet, as that one can too), D1017's line before it.
     if (row.key === viewer.key) return { kind: row.kind === 'email' ? 'cancel_own_email' : viewer.rootPasskey ? (onlyPasskeyCancels(viewer) ? 'cancel_own_passkey' : 'cancel_own_warn') : viewer.rootKind === 'other' ? 'cancel_own_warn' : 'cancel_own_none' };
-    return { kind: 'cancel_at_sign_in' };
+    // The passkey itself (piece 6-6): the sign-in window offers a passkey sign-in no Cancel (vault/login.ts
+    // `accountBanners`), so the line that sends it there is untrue; the warning alone, as where no line is true.
+    return viewerIsPasskey(viewer) ? { kind: 'cancel_own_warn' } : { kind: 'cancel_at_sign_in' };
   }
   if (viewer.role === 'waiting') return null;
   // The last sign-in that opens a wallet whose passkey was removed (D1017): said to whoever looks, itself included.
@@ -290,6 +296,8 @@ export function pointerFor(viewer: SignInViewer, row: SignInRow, nowMs: number):
   if (row.key === viewer.key) return { kind: 'remove_own' };
   // The oldest added sign-in of a wallet whose passkey was removed: the contract allows it, no window offers it.
   if (viewer.role !== 'first') return null;
+  // The passkey itself (piece 6-6): the window offers a passkey sign-in no "Remove it" either: no line.
+  if (viewerIsPasskey(viewer)) return null;
   // The same 7 days, on the same rule, as the sign-in window's (core relay.ts).
   return isRecentLink(row.sinceMs ?? 0, nowMs) ? { kind: 'remove_at_sign_in' } : { kind: 'remove_at_sign_in_once' };
 }

@@ -108,6 +108,7 @@ import {
   decryptRelayPayload,
   encryptRelayValue,
   followSlot,
+  passkeySwitchLeg,
   FOLLOW_SLOTS,
   fromHex,
   identityKey,
@@ -654,6 +655,8 @@ export interface LoginSuccess {
 export const POPUP_STAGES = [
   'authCheck',
   'choose',
+  // Piece 6-2: the device's passkey sheets (only beside a passkey's answer).
+  'passkeyPrompt',
   // D994: token_first's first callback load (the access token's), carried in the sign-in's stored entry.
   'firstLoad',
   'firstPrep',
@@ -1053,6 +1056,11 @@ abstract class PopupTask<T> {
    * methods, an SDK of PASSKEY_SDK_MIN or later). Only then is a passkey's answer or the `passkey` stage taken.
    */
   protected passkeyOffered = false;
+  /**
+   * D1035: the window answered a `passkey_check` with `{choice: 'other'}` and the sign-in goes on, by Google or email,
+   * on its own leg (core `passkeySwitchLeg`). From then on a passkey's answer is refused as in a login without one.
+   */
+  protected passkeySwitched = false;
   /** D411: the app asks for email sharing at login: the popup was told to end on `/share-email`. */
   protected emailShareOffered = false;
   /** token_first's background google-record, once started (tests wait for it); it never rejects. */
@@ -1903,18 +1911,62 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       mark('popup');
 
       // Step 7: the token, through the relay.
-      const relayed = await this.popupWait(() => this.readRelay(relayId, relayReadKey, relayKey));
+      let relayed = await this.popupWait(() => this.readRelay(relayId, relayReadKey, relayKey));
       this.tokenRead = true;
       ctx.progress('token');
+      /** The follow-up key of the leg the token came on: the login's, or (D1035) a passkey's other-method leg's. */
+      let legFollowKey = followKey;
+      /** D1035: the passkey attempt's times, once the sign-in switched to another method. */
+      let switched: { attempt: number; choose: number } | null = null;
       // Piece 6: a passkey's answer (readRelay took it only in a login that offered one): its own steps 7 to 10.
       if (isRelayPasskey(relayed.payload)) {
-        // The same residual as a Google sign-in's `google` (here: the user at the chooser and the device's sheet, and
-        // the relay's legs): the port record has no room for a stage name of its own (TIMINGS_MAX_KEYS), and the two
-        // never meet in one sign-in. The vault's own check of the answer falls in `verify`.
-        mark('google');
+        // Its own residual (piece 6-2), in place of a Google sign-in's `google`: the person at the chooser and on the
+        // window's passkey screens, and the relay's legs, once the window's own parts (`passkeyPrompt`: the device's
+        // sheets) are out. A passkey record never has Google's or the email step's names, so it fits the port record
+        // (core timings.ts LOGIN_TIMING_PASSKEY_ONLY). The vault's own check of the answer falls in `verify`.
+        mark('passkey');
         signinMark(SIGNIN_MARKS.token);
-        this.popupStages(relayed, timings, 'google');
-        return await this.passkeyLogin(relayed.payload.passkey, { app, scopeCheck, sessionKey, session, passkeyExpiresAtMs: passkeyExpiresAtMs as number, timings, mark, lap: () => lap });
+        this.popupStages(relayed, timings, 'passkey');
+        const shareOffered = this.emailShareOffered;
+        let other: PasskeyOther;
+        try {
+          return await this.passkeyLogin(relayed.payload.passkey, { app, scopeCheck, sessionKey, session, passkeyExpiresAtMs: passkeyExpiresAtMs as number, timings, mark, lap: () => lap });
+        } catch (e) {
+          if (!(e instanceof PasskeyOther)) throw e;
+          other = e;
+        }
+        // D1035 (the Tech Lead, 2026-12-11): "Use another way" after a `passkey_check`. The sign-in goes on as a fresh
+        // one by Google or email, on a leg of its own (core `passkeySwitchLeg`: a first slot and a follow-up channel no
+        // slot of the passkey's attempt used). Nothing of the attempt is carried over: its answers, proof, identity,
+        // removal read and notices were judged inside `passkeyLogin` and are dropped with it; the token is checked from
+        // scratch below against the login's own session nonce, exactly as a first answer would be. A passkey answer on
+        // the leg is refused (`passkeySwitched`), and a second switch can't happen (the leg has no passkey step).
+        const leg = passkeySwitchLeg(followKey as Uint8Array, other.atSlot);
+        this.passkeySwitched = true;
+        this.emailShareOffered = shareOffered;
+        this.follow?.close();
+        // The leg's channel only where a Google or email sign-in of this app has one (email, or a record); else, as for a
+        // first Google answer in such an app, none (below).
+        this.follow = emailOn || recordOn ? new FollowChannel(ctx.api, ctx.timers, Uint8Array.from(relayKey), Uint8Array.from(leg.followKey)) : null;
+        legFollowKey = emailOn || recordOn ? leg.followKey : null;
+        if (!legFollowKey) leg.followKey.fill(0);
+        // The record holds the passkey's stages or Google's and email's, never both (core timings.ts): the attempt's
+        // time (its sheets and its residual) is added to the chosen method's residual below, its `choose` to the leg's.
+        switched = { attempt: (timings.passkeyPrompt ?? 0) + (timings.passkey ?? 0), choose: timings.choose ?? 0 };
+        delete timings.passkeyPrompt;
+        delete timings.passkey;
+        delete timings.choose;
+        try {
+          relayed = await this.popupWait(() => this.readRelay(leg.id, leg.readKey, relayKey));
+        } finally {
+          leg.readKey.fill(0);
+        }
+        this.check();
+        // The page heard `token` for the passkey's answer, then (maybe) `google` or `email_code`: the leg's token is
+        // told too, so the last stage before `chain` is `token` again.
+        ctx.progress('token');
+        // readRelay already refuses it once switched (`passkeySwitched`); kept for the type.
+        if (isRelayPasskey(relayed.payload)) throw fail('token_invalid', 'The sign-in answer was refused');
       }
       // A token in a login whose channel only the passkey needed (no email, no record): the window keeps no follow-up
       // mode for it (auth/login-page.ts), so the vault writes nothing to it either, exactly as before piece 6.
@@ -1925,6 +1977,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       mark('google');
       signinMark(SIGNIN_MARKS.token);
       this.popupStages(relayed, timings, 'google');
+      if (switched) {
+        timings.google = (timings.google ?? 0) + switched.attempt;
+        if (switched.choose > 0) timings.choose = (timings.choose ?? 0) + switched.choose;
+      }
       // An email login never went to Google: the same residual is the relay's network legs (timings.ts `emailRelay`).
       if (isJsonFormToken(relayed.payload.idToken) && timings.google !== undefined) {
         timings.emailRelay = timings.google;
@@ -1936,7 +1992,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       // D979: slot 1's access token (google-match's input, when the popup sent it there) is read beside the ID token's
       // check, only where matchGoogle would read it; its value is used there, after the check passed. A failed check
       // stops the read (its own controller) and drops whatever it read.
-      const accessRead = this.earlyAccessRead(emailOn, relayed.payload, relayKey, followKey);
+      const accessRead = this.earlyAccessRead(emailOn, relayed.payload, relayKey, legFollowKey);
       // Step 7: who signed in (never the API's word), then (email on, a Google token) google-match and its case.
       let who: Who;
       try {
@@ -2169,7 +2225,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // token_first in an app without email login: the access token is in slot 1, for the directory only (D269).
         // Only once /v1/login has opened the session and the key passed its check, so a refused, failed or cancelled
         // login is never recorded as a login to this app; in the background, never awaited by the login.
-        const sealedEmailLater = recordOn && followKey && who.ref.provider === 'google' && relayed.payload.access === 'follow' ? this.recordGoogle(who, commitment, relayKey, followKey) : null;
+        const sealedEmailLater = recordOn && legFollowKey && who.ref.provider === 'google' && relayed.payload.access === 'follow' ? this.recordGoogle(who, commitment, relayKey, legFollowKey) : null;
         // D990: the wallet is ready: a `leave` still waiting for its banners is not sent now (the window stays for the
         // last word, as before D990).
         this.leaveClosed = true;
@@ -2235,8 +2291,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * 7. The answer checked (passkey.ts `checkPasskeyAnswer`: the settings, the record and the identity on both
    *    providers, the proof built from the vault's own claims and verified, the identity's removal read). Anything
    *    short of `ok` is told to the window (`passkey_check`) before anything is sent; the window answers with another
-   *    passkey answer (try again, or a registering Continue), with `keep` after a waiting removal (go on), or with
-   *    `{error}` (the sign-in ends). At most PASSKEY_NOTICES_MAX notices.
+   *    passkey answer (try again, or a registering Continue), with `keep` after a waiting removal (go on), with
+   *    `other` after "not ready" ("Use another way", D1035: PasskeyOther, the caller goes on by Google or email), or with `{error}` (the
+   *    sign-in ends). At most PASSKEY_NOTICES_MAX notices.
    * 8. The path: the passkey identity's own (`{scope}#passkey#{sub}#0`; a passkey is only ever a root), the device's
    *    pin checked, the banners read for `leave`.
    * 9. The chain: always POST /v1/login (never the split flow, whatever `loginFlow` says), the session key's counter-1
@@ -2283,7 +2340,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           // The person may have read the notice for a while: if the removal took force meanwhile (or is about to),
           // nothing is sent; the window is told as for a removal in force (or, with no notice left, the sign-in ends so).
           if (outcome.effectiveAtMs <= ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS) {
-            held = { kind: 'removed', effectiveAtMs: outcome.effectiveAtMs };
+            held = { kind: 'removed', effectiveAtMs: outcome.effectiveAtMs, waitMs: outcome.waitMs, recorded: false };
             continue;
           }
           signIn = outcome.signIn;
@@ -2293,6 +2350,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           answer = reply.passkey;
           continue;
         }
+        // D1035: "Use another way", only where the window offers it: after "not ready" (W21's screen). Nothing of this
+        // attempt goes further than this loop (the refusal, the answers, the nonce zeroed below); the caller runs a
+        // fresh Google or email sign-in on the switch leg. After any other check it is refused below.
+        if (outcome.kind === 'not_ready' && 'choice' in reply && reply.choice === 'other') throw new PasskeyOther(slot);
         if ('error' in reply) throw reply.error === 'storage_unavailable' ? fail('storage_unavailable', 'This browser blocked the storage the sign-in needs') : fail('login_cancelled', 'The sign-in was cancelled');
         throw fail('token_invalid', 'The sign-in answer was refused');
       }
@@ -2391,7 +2452,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   }
 
   /** The popup's and the relay's own parts of hello → answer, each measured on one clock and passed as a duration, out of `residual`. */
-  private popupStages(relayed: Relayed, timings: Record<string, number>, residual: 'google'): void {
+  private popupStages(relayed: Relayed, timings: Record<string, number>, residual: 'google' | 'passkey'): void {
     for (const stage of POPUP_STAGES) {
       const ms = relayed.popupTimings?.[stage];
       if (ms === undefined) continue;
@@ -3373,7 +3434,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     // Piece 6: a passkey's answer only in a login that offered a passkey (passkey.ts `passkeyOffered`): anywhere else
     // it is refused as any malformed answer is, so a page on an older SDK, or an env with the switch off, never takes one.
     if (isRelayPasskey(payload)) {
-      if (!this.passkeyOffered) throw fail('token_invalid', 'The sign-in answer was refused');
+      if (!this.passkeyOffered || this.passkeySwitched) throw fail('token_invalid', 'The sign-in answer was refused');
       const held = payload._heldMs;
       return { payload: { passkey: payload.passkey }, popupTimings: payload.timings ?? null, heldMs: held ?? null };
     }
@@ -3388,6 +3449,16 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const { _heldMs, ...clean } = payload;
     void _heldMs;
     return { payload: clean as RelayTokenPayload, popupTimings: payload.timings ?? null, heldMs: held ?? null };
+  }
+}
+
+/**
+ * D1035: thrown out of `passkeyLogin` when the window answered the `passkey_check` in follow-up slot `atSlot` with
+ * `{choice: 'other'}`; `runLogin` catches it (and only it) to read the switch leg's token. Never leaves the vault.
+ */
+class PasskeyOther extends Error {
+  constructor(readonly atSlot: number) {
+    super('passkey_other');
   }
 }
 
@@ -3407,7 +3478,8 @@ interface PasskeyRun {
 /** The window's `passkey_check` notice for a refusal (names a kind, a time, a code: never a key, an id or a `sub`). */
 function passkeyCheckNotice(o: PasskeyRefused): FollowNotice {
   if (o.kind === 'unchecked') return { t: 'passkey_check', result: 'unchecked', code: o.code };
-  if (o.kind === 'removed' || o.kind === 'removal_waiting') return { t: 'passkey_check', result: o.kind, effectiveAtMs: o.effectiveAtMs };
+  if (o.kind === 'removed') return { t: 'passkey_check', result: 'removed', effectiveAtMs: o.effectiveAtMs, waitMs: o.waitMs, ...(o.recorded ? { recorded: true as const } : {}) };
+  if (o.kind === 'removal_waiting') return { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: o.effectiveAtMs, waitMs: o.waitMs };
   return { t: 'passkey_check', result: 'not_ready' };
 }
 

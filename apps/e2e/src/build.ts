@@ -4,6 +4,7 @@
 //                                                 @hana-id/web's own per-env build scripts (the deployed pipeline)
 //   pages/local-e2e-live/…                        the same for live mode's env (LIVE_ENV, src/stack.ts)
 //   pages/local-e2e-preview/auth                  the auth pages of PREVIEW_ENV (the EVM preview switched on)
+//   pages/local-e2e-passkey/auth                  the auth pages of PASSKEY_ENV (passkeys switched on, piece 6-2)
 //   partner/app.js, partner/index.html            the partner test app (partner/app.ts): createHana from @hana-id/web,
 //                                                 with the two e2e envs as its only known environments
 //   demo/                                         the hosted demo (apps/demo): its page and src/main.ts, configured
@@ -27,7 +28,7 @@ import { buildVault } from '../../../packages/web/scripts/build-vault.ts';
 import { DEFAULT_STELLAR, type DemoConfig, demoEvmSponsor, validateDemoConfig } from '../../demo/src/config.ts';
 import { type StampsConfig, validateStampsConfig } from '../../stamps/src/config.ts';
 import { e2eRelayer } from './relayer-key.ts';
-import { BUILD_DIR, CONSOLE_DIR, DEMO_PK, E2E_ENV as E2E_ENV_BASE, E2E_GUESTBOOK, E2E_STAMPS, ENV_NAME, EVM_CHAIN_ID, EVM_RPC, LIVE_ENV as LIVE_ENV_BASE, PREVIEW_ENV, STAMPS_PK, VAULT_ORIGIN, e2eEvmSponsor, e2eEvmSponsorVar, portBase } from './stack.ts';
+import { BUILD_DIR, CONSOLE_DIR, DEMO_PK, E2E_ENV as E2E_ENV_BASE, E2E_GUESTBOOK, E2E_STAMPS, ENV_NAME, EVM_CHAIN_ID, EVM_RPC, LIVE_ENV as LIVE_ENV_BASE, PASSKEY_ENV, PREVIEW_ENV, STAMPS_PK, VAULT_ORIGIN, e2eEvmSponsor, e2eEvmSponsorVar, portBase } from './stack.ts';
 
 /** An env with gas sponsorship on the mocked chain, its relayer the stack's own (src/relayer-key.ts, D834). */
 const sponsored = (e: HanaEnv): HanaEnv => Object.freeze({ ...e, evmSponsor: e2eEvmSponsor(e2eRelayer().address) });
@@ -184,6 +185,8 @@ export async function buildAll(): Promise<void> {
   }
   // The EVM preview switched on (D976 phase 2): its auth pages only; its vault is E2E_ENV's.
   await buildAuthPages(PREVIEW_ENV, PAGES_DIR);
+  // Passkeys switched on (piece 6-2): its auth pages only; the spec plays its vault.
+  await buildAuthPages(PASSKEY_ENV, PAGES_DIR);
   await buildPartner();
   await buildDemo();
   await buildStamps();

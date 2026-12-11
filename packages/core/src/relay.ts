@@ -49,7 +49,12 @@ const GOOGLE_ERROR = /^[a-z_]{1,64}$/u;
 export type RelayPayload = RelayTokenPayload | RelayPasskeyPayload | (({ accessToken: string } | { error: string; claim?: string } | { choice: MemberChoice }) & { timings?: Record<string, number> });
 
 /** The popup's answer to `member_link`: go on with the sign-in, or stop it to remove this sign-in from the wallet. */
-export type MemberChoice = 'keep' | 'remove';
+/**
+ * A window's choice: `keep` and `remove` (a member's notice, a waiting passkey removal's `keep`); `other` only as the
+ * answer to a passkey's `passkey_check` ("Use another way": the sign-in goes on with Google or email in a fresh leg,
+ * `passkeySwitchLeg`). The vault refuses each anywhere else.
+ */
+export type MemberChoice = 'keep' | 'remove' | 'other';
 
 /** A claim name the popup may name beside `{error: 'token_has_pii'}` (the first claim outside the allow-list). */
 export const RELAY_CLAIM_NAME = /^[A-Za-z0-9_.:-]{1,64}$/u;
@@ -183,7 +188,7 @@ export function isRelayPayload(v: unknown): v is RelayPayload {
   if (keys.length !== 1) return false;
   if (keys[0] === 'accessToken') return isAccessToken(v.accessToken);
   if (keys[0] === 'error') return typeof v.error === 'string' && GOOGLE_ERROR.test(v.error);
-  if (keys[0] === 'choice') return v.choice === 'keep' || v.choice === 'remove';
+  if (keys[0] === 'choice') return v.choice === 'keep' || v.choice === 'remove' || v.choice === 'other';
   return false;
 }
 
@@ -281,7 +286,9 @@ export interface LinkBanner {
  *   window. `result`: `not_ready` (no record of this passkey on chain: a sign-up that never finished, or providers a
  *   moment behind); `unchecked` (the chain could not be checked: a provider down, the two disagreeing, or the vault's
  *   own check refused the proof, `code` its refusal); `removed` (a removal of this passkey is in force since
- *   `effectiveAtMs`); `removal_waiting` (a removal takes force at `effectiveAtMs`). The window answers in the next
+ *   `effectiveAtMs`); `removal_waiting` (a removal takes force at `effectiveAtMs`). With a removal, `waitMs` is its
+ *   wait (the time from its request to `effectiveAtMs`: the window writes the date with the time when it is under a
+ *   day, core removal-text.ts), and `recorded` says the chain recorded a removal in force. The window answers in the next
  *   slot with another passkey answer (`{passkey}`: try again, or a registering proof that finishes a sign-up), with
  *   `{choice: 'keep'}` after `removal_waiting` only (go on signing in), or with `{error}` (the user stopped).
  *
@@ -310,7 +317,7 @@ export type FollowNotice =
   | { t: 'early_confirmed'; lines: EarlyLine[] }
   | { t: 'early_discard' }
   | { t: 'leave'; banners: LinkBanner[] }
-  | { t: 'passkey_check'; result: PasskeyCheckResult; effectiveAtMs?: number; code?: string };
+  | { t: 'passkey_check'; result: PasskeyCheckResult; effectiveAtMs?: number; waitMs?: number; recorded?: true; code?: string };
 
 /** Why a passkey's answer opened no wallet yet (the `passkey_check` notice). */
 export type PasskeyCheckResult = 'not_ready' | 'unchecked' | 'removed' | 'removal_waiting';
@@ -415,11 +422,13 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
       return keys.length === 1;
     case 'passkey_check':
       return (
-        only('t', 'result', 'effectiveAtMs', 'code') &&
+        only('t', 'result', 'effectiveAtMs', 'waitMs', 'recorded', 'code') &&
         typeof v.result === 'string' &&
         (PASSKEY_CHECK_RESULTS as readonly string[]).includes(v.result) &&
-        // A date goes with a removal, and only with one.
-        (v.result === 'removed' || v.result === 'removal_waiting' ? isMsValue(v.effectiveAtMs) : v.effectiveAtMs === undefined) &&
+        // A date goes with a removal, and only with one; so does its wait (for the date's form), optional.
+        (v.result === 'removed' || v.result === 'removal_waiting' ? isMsValue(v.effectiveAtMs) && (v.waitMs === undefined || isMsValue(v.waitMs)) : v.effectiveAtMs === undefined && v.waitMs === undefined) &&
+        // `recorded` only on a removal in force that the chain has recorded.
+        (v.recorded === undefined || (v.recorded === true && v.result === 'removed')) &&
         (v.code === undefined || (v.result === 'unchecked' && typeof v.code === 'string' && /^[a-z0-9_]{1,64}$/u.test(v.code)))
       );
     case 'leave':

@@ -73,6 +73,7 @@ describe('relay payloads', () => {
       // D865: the answer to an active member's own notice.
       { choice: 'keep' },
       { choice: 'remove' },
+      { choice: 'other' },
     ]) {
       expect(isRelayPayload(p), JSON.stringify(p)).toBe(true);
     }

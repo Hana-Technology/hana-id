@@ -1,7 +1,7 @@
 // pk_test_ timings, vault side (packages/core/src/timings.ts; apps/smoke/README.md "Timings"): the login's and the
 // unlock's stages are present, add up to the vault's own total, carry the popup's, the relay's and the API's parts
 // as durations, and hold nothing but stage names and numbers. pk_live_ apps get none.
-import { LOGIN_TIMING_DETAILS, LOGIN_TIMING_STAGES, UNLOCK_TIMING_DETAILS, UNLOCK_TIMING_STAGES, isTimings, stageSum, toHex } from '@hana-id/core';
+import { LOGIN_TIMING_DETAILS, LOGIN_TIMING_PASSKEY_ONLY, LOGIN_TIMING_STAGES, UNLOCK_TIMING_DETAILS, UNLOCK_TIMING_STAGES, isTimings, stageSum, toHex } from '@hana-id/core';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   Browser,
@@ -45,6 +45,8 @@ const CLIENT_UNLOCK_STAGES = new Set(['mount', 'retry', 'frameStart', 'port']);
 /** The login stages of the other method (and the chooser, which a preselected or Google-only login never shows). */
 const EMAIL_ONLY = new Set(['choose', 'emailLoad', 'emailEntry', 'emailStart', 'emailCode', 'emailVerify', 'emailRelay']);
 const GOOGLE_ONLY = new Set(['choose', 'google', 'firstLoad', 'firstPrep', 'callbackRedirect', 'callbackFetch', 'callbackBoot', 'callbackPrep']);
+/** Piece 6-2: only a passkey sign-in has them (passkey-signin.test.ts). */
+const PASSKEY_ONLY = new Set<string>(LOGIN_TIMING_PASSKEY_ONLY);
 /** D994: only a sign-in that asked Google twice (token_first) has them (signin-marks.test.ts). */
 const FIRST_LEG = new Set(['firstLoad', 'firstPrep']);
 // Small enough to fit inside the test's own hello → token time (real values are hundreds of ms).
@@ -75,7 +77,8 @@ describe('login timings', () => {
     const timings = (reply.result as { timings: Record<string, number> }).timings;
 
     const vaultStages = LOGIN_TIMING_STAGES.filter((s) => !CLIENT_LOGIN_STAGES.has(s));
-    for (const s of vaultStages.filter((s) => !EMAIL_ONLY.has(s) && !FIRST_LEG.has(s))) expect(timings, s).toHaveProperty(s);
+    for (const s of vaultStages.filter((s) => !EMAIL_ONLY.has(s) && !FIRST_LEG.has(s) && !PASSKEY_ONLY.has(s))) expect(timings, s).toHaveProperty(s);
+    for (const s of PASSKEY_ONLY) expect(timings, s).not.toHaveProperty(s);
     for (const s of FIRST_LEG) expect(timings, s).not.toHaveProperty(s);
     for (const s of EMAIL_ONLY) expect(timings, s).not.toHaveProperty(s);
     // GET /v1/app: the vault's round trip of the request `app` waited for, and the API's own phases.
@@ -151,6 +154,7 @@ describe('login timings', () => {
     expect(timings).toMatchObject({ ...step, relayHeld: 0.01 });
     expect(timings).not.toHaveProperty('google');
     for (const s of GOOGLE_ONLY) if (s !== 'choose') expect(timings, s).not.toHaveProperty(s);
+    for (const s of PASSKEY_ONLY) expect(timings, s).not.toHaveProperty(s);
     expect(timings).toHaveProperty('emailRelay');
     const vaultStages = LOGIN_TIMING_STAGES.filter((s) => !CLIENT_LOGIN_STAGES.has(s));
     near(stageSum(timings, vaultStages), timings.vault!);

@@ -2,8 +2,10 @@
 // takes it from the env, as a deploy takes the manifest's `passkey` block; src/build.ts DEMO_CONFIG) and whose demo app
 // lists a passkey (src/site-apps.ts DEMO_APP). The button says the chosen words (D1036) and asks for a passkey by
 // name. A page on SDK 0.8.0 (named in its hello) opens Journear's window with the passkey named; a page naming 0.7.0
-// (as the demo is until the release) is refused, and the demo shows the SDK's own sentence for it. The window's own passkey
-// screens are piece 6-2's and not looked at here.
+// (as the demo is until the release) is refused, and the demo shows the SDK's own sentence for it. The window opens on
+// its passkey step (piece 6-2, D1035 item 9): the two halves of `method: 'passkey'` joined end to end. The sheet
+// itself isn't opened here (this env's domain is an IP address, which WebAuthn refuses; tests/passkey-window.spec.ts
+// covers it at localhost).
 //
 // With HANA_SHOTS_DIR=<dir> (Chromium) it saves the signed-out page and its Account card at desktop and narrow widths:
 //
@@ -62,6 +64,16 @@ test.describe('the demo’s passkey button', () => {
     await button.click();
     const popup = await popupP;
     await expect.poll(() => popup.evaluate(() => (window as unknown as { __seen?: unknown }).__seen ?? null), { timeout: 15_000 }).toEqual({ methods: ['google', 'email', 'passkey'], method: 'passkey' });
+    // The window opens on its passkey step, not the chooser: "Signing in", W2, W1's button (the sheet waits for it).
+    await expect(popup.locator('#passkey-first')).toHaveText('Use your passkey.');
+    await expect(popup.locator('h1').first()).toHaveText('Signing in');
+    await expect(popup.locator('#continue-passkey')).toHaveText('Continue with a passkey');
+    await expect(popup.locator('#continue-google')).toHaveCount(0);
+    if (SHOTS) await popup.screenshot({ path: `${SHOTS}/demo-passkey-by-name-window.png`, animations: 'disabled' });
+    // Use another way: the chooser with every method.
+    await popup.locator('#passkey-other').click();
+    await expect(popup.locator('#continue-google')).toBeVisible();
+    await expect(popup.locator('#continue-email')).toBeVisible();
     await popup.close();
     await expect(page.locator('#error-text')).toHaveText('Sign-in cancelled.');
     await expect(button).toBeVisible();

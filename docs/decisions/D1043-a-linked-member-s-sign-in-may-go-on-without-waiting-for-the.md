@@ -30,7 +30,9 @@
      **Built so that it is one sign-in whatever the match does (confirm or forget, after the security review of
      PR 364):** a `silent` word is forgotten at the go-ahead and written again only when that sign-in's own
      background match answers `linked` and Google-hosted with nothing contradicting. A match that fails, is
-     refused or never answers leaves it forgotten.
+     refused or never answers leaves it forgotten. The forgetting is a marker of that one sign-in, written and
+     waited for before going ahead (if the store can't record it, the sign-in waits for the match); the word is
+     written back only over that very marker, so a late confirmation never undoes anything newer.
   3. The switch: D995's one staff switch (`late-match:off`) turns this off with the rest. No switch of its own.
   4. Skipping the notice's round trip for a link this browser already kept: not built.
   5. A pin naming the root is required: a new browser waits and shows the notice.
@@ -56,7 +58,7 @@
   entry is "nothing remembered".
 - **Cost.** For a sign-in with a word remembered: one `get_account` on the second provider more than a member's
   sign-in made before (the first provider's is the one the notice already read). No contract, API, issuer or SDK
-  change. New mark names only (`hana-match:ahead-member` and eight `hana-match:why-*` names).
+  change. New mark names only (`hana-match:ahead-member` and nine `hana-match:why-*` names).
 - **Not changed.** D995's own rule (`judgeStanding`); the 300 ms grace; the notice for a link made by choice (it
   is still written and answered through the sign-in window).
 - **Rejected.** The design as written for the providers' reads (above: it could delay the email check by up to

@@ -3730,7 +3730,8 @@ rule that stopped it (`LATE_MATCH_WHY_MARKS`, `vault/login.ts`): `hana-match:why
 slot 1's read plus 300 ms), `why-aborted`, `why-switched-off`; and, only for a sign-in that asked by D1043's
 member rule, `why-member-root`, `why-member-retiring`, `why-account-unread`, `why-account-malformed`,
 `why-account-mismatch`, `why-account-disagree`, `why-member-word` (what is remembered is for another link) and
-`why-member-notice` (the remembered word is not the one this link's notice needs). Fixed names: no identity, key or address. Nothing
+`why-member-notice` (the remembered word is not the one this link's notice needs) and `why-word-unwritten` (the
+store could not record that a remembered `silent` was used). Fixed names: no identity, key or address. Nothing
 reads them back, and they decide nothing: every reason is the same wait as before. With staff's switch off there is
 no mark at all. A mark, not a timing, because the port's timings record has no room for another name. The first
 answer to rule a sign-in out is the one named, so a wait that ends within a few ms is the device's pin (it is read
@@ -3769,8 +3770,12 @@ the pairing check, the vault writes: `chosen` when the chain alone worded the no
 member of an email root, or `auto` is false); `silent` when the awaited match judged an automatic link `linked` and
 Google-hosted; for any other wording it forgets the word. It is also forgotten with the pin (`pins.delete`, the
 member's own removal) and when the pin is written with another root. **Confirm or forget:** a sign-in that goes
-ahead on `silent` (it shows no notice) forgets the word at that moment, in the page and in the store, and only its
-own background match remembers it again, by answering `linked` and Google-hosted with nothing contradicting. Any
+ahead on `silent` (it shows no notice) first replaces the word, in the page and in the store, by its own marker
+(`{v: 1, t: "member-link-used", nonce}`: a random value per sign-in, "nothing remembered" to every reader). That
+write is waited for, 1 s at most; if the store can't record it the sign-in does not go ahead and waits for the
+match (`why-word-unwritten`). Only that sign-in's own background match writes the word back, by answering `linked`
+and Google-hosted with nothing contradicting, and only over that very marker, in one transaction: a confirmation
+that comes late never undoes a newer forgetting or a newer word (another sign-in, another tab). Any
 other end leaves it forgotten: another answer (the vault sets `hana-match:disagreed`), a failure, a refusal, no
 access token, the 30 s bound, a cancel, a newer sign-in, the page closed. So the notice is skipped for one sign-in
 at most, and the next waits and shows the notice the match words. A `chosen` word is forgotten when the background

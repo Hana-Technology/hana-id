@@ -145,6 +145,21 @@ export interface MemberLinkRecord {
   how: 'chosen' | 'silent';
 }
 
+/**
+ * In the same place, while a sign-in that went ahead on a remembered `silent` waits for its own background match to
+ * confirm it (D1043, "confirm or forget"): the word is gone and this marker says which sign-in may write it back.
+ * `nonce`: 32 hex, random per sign-in, nothing of a person. To every reader it is "nothing remembered".
+ */
+export interface MemberLinkUsed {
+  v: 1;
+  t: 'member-link-used';
+  nonce: string;
+}
+
+/** Whether `v` is the marker of the sign-in that holds `nonce`. */
+export const isMemberLinkUsed = (v: unknown, nonce: string): boolean =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && (v as Record<string, unknown>).v === 1 && (v as Record<string, unknown>).t === 'member-link-used' && (v as Record<string, unknown>).nonce === nonce;
+
 export const memberLinkKey = (signer: string, appId: string, scopeId: string, identityKeyHex: string): string => `pinlink|${signer}|${appId}|${scopeId}|${identityKeyHex}`;
 
 // ---- the NEAR wallet record's mark (D756) ----
@@ -248,7 +263,7 @@ export function parseCopyWarning(v: unknown): CopyWarningRecord | null {
 /** The object store, as the vault uses it. Every method may throw (storage blocked, quota, private mode). */
 export interface RecordStore {
   get(key: string): Promise<unknown>;
-  put(key: string, record: RecordV1 | RootPinRecord | MemberLinkRecord | NearRecordedMark | EarlyMismatchMark | CopyWarningRecord): Promise<void>;
+  put(key: string, record: RecordV1 | RootPinRecord | MemberLinkRecord | MemberLinkUsed | NearRecordedMark | EarlyMismatchMark | CopyWarningRecord): Promise<void>;
   delete(key: string): Promise<void>;
   /** Every stored key that starts with `prefix`, with its value, read in one transaction (housekeeping). */
   list(prefix: string): Promise<{ key: string; value: unknown }[]>;
@@ -267,6 +282,11 @@ export interface RecordStore {
    * never removes a newer one written since (another tab's sign-in). True when deleted.
    */
   deleteIf(key: string, match: (stored: unknown) => boolean): Promise<boolean>;
+  /**
+   * Writes `record` under `key` only if the stored value passes `match`, read in the same transaction: a write meant
+   * to follow one entry never replaces a newer one written (or a delete made) since. True when written. (D1043)
+   */
+  putIf(key: string, match: (stored: unknown) => boolean, record: MemberLinkRecord): Promise<boolean>;
 }
 
 /** Whether `stored` (as read from the store) is a record of the same session as `record`. */
@@ -369,6 +389,28 @@ export async function openRecordStore(factory: IDBFactory | undefined): Promise<
         get.onsuccess = () => {
           value = get.result;
           store.delete(key);
+        };
+      }),
+    putIf: (key, match, record) =>
+      new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        let written = false;
+        tx.oncomplete = () => resolve(written);
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+        const get = store.get(key);
+        // The put is queued from the get's callback, so it is in the same transaction.
+        get.onsuccess = () => {
+          let ok = false;
+          try {
+            ok = match(get.result);
+          } catch {
+            ok = false;
+          }
+          if (!ok) return;
+          written = true;
+          store.put(record, key);
         };
       }),
     deleteIf: (key, match) =>

@@ -353,7 +353,7 @@ describe('the reasons a wait is marked with (D1010)', () => {
       [
         ...['aborted', 'disagree', 'malformed', 'notOpened', 'notOwn', 'notPlain', 'oneProvider', 'otherIdentity', 'pinOtherRoot', 'pinUnknown', 'slow', 'switchedOff', 'unreadPrimary', 'unreadSecond'],
         // D1043 (member-ahead.test.ts).
-        ...['accountDisagree', 'accountMalformed', 'accountMismatch', 'accountUnread', 'memberNotice', 'memberRetiring', 'memberRoot', 'memberWord'],
+        ...['accountDisagree', 'accountMalformed', 'accountMismatch', 'accountUnread', 'memberNotice', 'memberRetiring', 'memberRoot', 'memberWord', 'wordUnwritten'],
       ].sort(),
     );
   });

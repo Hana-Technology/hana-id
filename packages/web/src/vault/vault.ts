@@ -166,6 +166,7 @@ import {
   parseRecord,
   parseRootPin,
   recordKey,
+  isMemberLinkUsed,
   memberLinkKey,
   rootPinKey,
   sameSession,
@@ -862,7 +863,7 @@ export class Vault {
   /** Root pins (D263) of this frame's logins, in front of the stored ones (the only ones when nothing is stored). */
   private readonly memoryPins = new Map<string, string>();
   /** D1043: the words remembered beside those pins (null: forgotten in this frame, whatever the store says; a word here is used only when there is no store). */
-  private readonly memoryWords = new Map<string, MemberWord | null>();
+  private readonly memoryWords = new Map<string, MemberWord | null | { used: string }>();
   /**
    * D982 piece 4a: this page's instant sign-in state (no early check again after a mismatch, until a reload) and this
    * browser's mismatch marks, in this app's record store (none: this page's memory only).
@@ -2321,7 +2322,7 @@ export class Vault {
       // This page's own copy is trusted only when it says "forgotten" (stricter: the sign-in waits). A word is read
       // from the store, so another tab's forgetting counts here too; the copy is the word only without a store.
       const mem = this.memoryWords.get(ik);
-      if (mem === null) return null;
+      if (mem === null || (mem !== undefined && 'used' in mem)) return null;
       const store = this.store;
       return store ? parseMemberWord(await store.get(wordKey(ik))) : (mem ?? null);
     };
@@ -2329,6 +2330,26 @@ export class Vault {
       this.memoryWords.set(ik, w);
       if (w) await this.store?.put(wordKey(ik), { v: 1, t: 'member-link', root: w.root, linkId: w.linkId, how: w.how });
       else await this.store?.delete(wordKey(ik));
+    };
+    // Confirm or forget: the word is replaced by one sign-in's marker (it throws when the store refuses: the caller
+    // then does not go ahead), and written back only over that very marker, in one transaction, so a confirmation
+    // that comes late never undoes a newer forgetting or a newer word (another sign-in, another tab).
+    const useWord = async (ik: string, nonce: string): Promise<void> => {
+      this.memoryWords.set(ik, { used: nonce });
+      await this.store?.put(wordKey(ik), { v: 1, t: 'member-link-used', nonce });
+    };
+    const confirmWord = async (ik: string, nonce: string, w: MemberWord): Promise<boolean> => {
+      const store = this.store;
+      const mem = this.memoryWords.get(ik);
+      const mine = mem !== undefined && mem !== null && 'used' in mem && mem.used === nonce;
+      if (!store) {
+        if (mine) this.memoryWords.set(ik, w);
+        return mine;
+      }
+      const written = await store.putIf(wordKey(ik), (v) => isMemberLinkUsed(v, nonce), { v: 1, t: 'member-link', root: w.root, linkId: w.linkId, how: w.how });
+      // This page's copy follows only its own marker: a newer state set here since stays.
+      if (written && mine) this.memoryWords.set(ik, w);
+      return written;
     };
     return {
       get: async (ik) => {
@@ -2353,6 +2374,8 @@ export class Vault {
       },
       word,
       setWord,
+      useWord,
+      confirmWord,
     };
   }
 

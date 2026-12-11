@@ -132,6 +132,7 @@ import {
   relayIdFor,
   sessionHashOf,
   sessionNonce,
+  parseAccountView,
   sha256,
   signCreate,
   signDerive,
@@ -161,7 +162,7 @@ import { type IndependentViews, PathCheckError, type ViewRead, confirmPath } fro
 import { sharedViews } from './early-check.ts';
 import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, earlyStop, startEarlySignin } from './early-signin.ts';
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
-import { type StandingRead, type StandingWhy, isPlainGoogleAnswer, judgeStanding } from './standing.ts';
+import { type AccountRead, type MemberWhy, type MemberWord, type StandingRead, type StandingWhy, isPlainGoogleAnswer, judgeMember, judgeMemberIdentity, judgeStanding, memberLinkId } from './standing.ts';
 import { CARD_TEXT, SESSION_CUT_OFF_REASON } from './signin-card.ts';
 import {
   PASSKEY_NOTICES_MAX,
@@ -281,6 +282,8 @@ export const ADDRESS_HOLD_MS = 2_500;
 export const LATE_MATCH_MARKS = Object.freeze({
   asked: 'hana-match:asked',
   ahead: 'hana-match:ahead',
+  /** D1043: beside `ahead`, when the sign-in that went ahead is an active member's (standing.ts `judgeMember`). */
+  aheadMember: 'hana-match:ahead-member',
   waited: 'hana-match:waited',
   late: 'hana-match:late',
   disagreed: 'hana-match:disagreed',
@@ -304,6 +307,13 @@ export const LATE_MATCH_MARKS = Object.freeze({
  *    names another root (the identity signed in here as a member of another wallet).
  *  - `slow`: no answer by slot 1's read plus STANDING_GRACE_MS; `aborted`: the sign-in ended meanwhile;
  *    `switchedOff`: the rule said go ahead, and staff's switch went off while the providers answered.
+ *  - D1043, only for a sign-in whose pin names another root and whose browser remembers a word for it (without one
+ *    the mark is `pinOtherRoot`, at once, as before; so it is when both providers say the identity is no active
+ *    member): `memberRoot` (a root with no path here, or the link's time unknown or in the future), `memberRetiring` (a
+ *    removal of the root, waiting or in force), `accountUnread`, `accountMalformed`, `accountMismatch`,
+ *    `accountDisagree` (the two `get_account` answers), `memberWord` (what is remembered is for another link),
+ *    `memberNotice` (the remembered word is not the one this link's notice needs), `wordUnwritten` (the rule said go
+ *    ahead on a remembered `silent`, and the browser's store could not record that the word was used).
  */
 export const LATE_MATCH_WHY_MARKS = Object.freeze({
   notPlain: 'hana-match:why-not-plain',
@@ -320,6 +330,15 @@ export const LATE_MATCH_WHY_MARKS = Object.freeze({
   slow: 'hana-match:why-slow',
   aborted: 'hana-match:why-aborted',
   switchedOff: 'hana-match:why-switched-off',
+  memberRoot: 'hana-match:why-member-root',
+  memberRetiring: 'hana-match:why-member-retiring',
+  accountUnread: 'hana-match:why-account-unread',
+  accountMalformed: 'hana-match:why-account-malformed',
+  accountMismatch: 'hana-match:why-account-mismatch',
+  accountDisagree: 'hana-match:why-account-disagree',
+  memberWord: 'hana-match:why-member-word',
+  memberNotice: 'hana-match:why-member-notice',
+  wordUnwritten: 'hana-match:why-word-unwritten',
 });
 /** A reason a sign-in waits for the match (a key of LATE_MATCH_WHY_MARKS), or that it may go ahead. */
 export type WaitWhy = keyof typeof LATE_MATCH_WHY_MARKS;
@@ -335,6 +354,24 @@ const WHY_OF: Readonly<Record<Exclude<StandingWhy, 'ahead'>, WaitWhy>> = Object.
   not_opened: 'notOpened',
   pin_unknown: 'pinUnknown',
   pin_other_root: 'pinOtherRoot',
+});
+/** D1043: `judgeMember`'s reasons as marks. Not an active member with a pin for another root is `pinOtherRoot`, as before. */
+const MEMBER_WHY_OF: Readonly<Record<Exclude<MemberWhy, 'ahead'>, WaitWhy>> = Object.freeze({
+  unread: 'unreadPrimary',
+  malformed: 'malformed',
+  other_identity: 'otherIdentity',
+  disagree: 'disagree',
+  not_member: 'pinOtherRoot',
+  member_root: 'memberRoot',
+  member_retiring: 'memberRetiring',
+  pin_unknown: 'pinUnknown',
+  pin_other_root: 'pinOtherRoot',
+  account_unread: 'accountUnread',
+  account_malformed: 'accountMalformed',
+  account_mismatch: 'accountMismatch',
+  account_disagree: 'accountDisagree',
+  no_word: 'memberWord',
+  notice_unknown: 'memberNotice',
 });
 
 /** D347: how the vault watches the login popup's window for a close. */
@@ -447,6 +484,17 @@ interface Ahead {
   path: string;
   /** The wallet's banners on `path`; null inside when the pin named another root (no read made), `'failed'` when the read failed; null when not begun. */
   banners: Promise<LinkBanner[] | null | 'failed'> | null;
+  /**
+   * D1043: set, before `standing` answers `'ahead'`, only when it does so by the member rule (standing.ts
+   * `judgeMember`): the link and the word its notice has. Null for D995's own rule and for every wait.
+   */
+  member: { root: string; linkId: string; how: MemberWord['how'] } | null;
+  /**
+   * D1043: the first provider's `get_account` of the identity, parsed, when the member rule asked for it (the pin
+   * names another root and a word is remembered for it); null inside when it did not. `startEarlyPath` uses it in
+   * place of its own read (one request, not two).
+   */
+  account: Promise<Settled<AccountView | null> | null>;
 }
 
 /** D995: the background google-match of a sign-in that went ahead (`matchLater`). */
@@ -477,8 +525,24 @@ export interface RootPins {
   /** The root's identity key (hex) last derived for this identity, or null. */
   get(identityKeyHex: string): Promise<string | null>;
   set(identityKeyHex: string, rootKeyHex: string): Promise<void>;
-  /** Forgets the identity's pin (D982, instant sign-in's "Clearing a pin"); best effort. */
+  /** Forgets the identity's pin (D982, instant sign-in's "Clearing a pin"), and its remembered word; best effort. */
   delete(identityKeyHex: string): Promise<void>;
+  /**
+   * D1043: the word remembered beside the identity's pin (standing.ts `MemberWord`), or null. Absent: nothing is ever
+   * remembered (no member goes ahead). `set` with another root than the word's forgets the word.
+   */
+  word?(identityKeyHex: string): Promise<MemberWord | null>;
+  /** D1043: remembers the word, or forgets it (null). */
+  setWord?(identityKeyHex: string, word: MemberWord | null): Promise<void>;
+  /**
+   * D1043 (confirm or forget): replaces the word by the marker of one sign-in (`nonce`), in the page and in the store,
+   * only if what is stored is still `word` (the one the sign-in was judged on), compared and written in one step.
+   * False when it is not (something newer landed since); rejects when the store refuses. Either way the sign-in then
+   * does not go ahead.
+   */
+  useWord?(identityKeyHex: string, nonce: string, word: MemberWord): Promise<boolean>;
+  /** D1043: writes the word back only if that very marker is still there (nothing newer since). True when written. */
+  confirmWord?(identityKeyHex: string, nonce: string, word: MemberWord): Promise<boolean>;
 }
 
 export type LoginMode = 'partner' | 'vault';
@@ -488,7 +552,8 @@ export const EARLY_LOGIN_STAGES: readonly LoginStage[] = Object.freeze(['wallet_
 
 /** What `hana_login` asked for: a method to open directly, an address to prefill. */
 export interface LoginRequest {
-  method?: TokenLoginMethod;
+  /** `passkey` only from an SDK of PASSKEY_SDK_MIN or later (refused here unless a passkey is offered, passkey.ts). */
+  method?: LoginMethod;
   emailHint?: string;
 }
 
@@ -758,7 +823,8 @@ type AuthParams = {
   methods?: LoginMethod[];
   /** Piece 6: the passkey proof's end time, only with `passkey` among `methods`. */
   passkeyExpiresAtMs?: number;
-  method?: TokenLoginMethod;
+  /** `passkey` only with `passkey` among `methods` (piece 6-3). */
+  method?: LoginMethod;
   emailHint?: string;
   followKey?: Uint8Array;
   emailRecord?: true;
@@ -790,6 +856,27 @@ type AuthParams = {
 };
 
 const fail = (code: ConstructorParameters<typeof VaultError>[0], message: string, data?: Record<string, unknown>) => new VaultError(code, message, data);
+
+/**
+ * D1043: the word remembered beside the pin, or null: none, a store without one, a read that fails or doesn't answer
+ * within PIN_READ_TIMEOUT_MS (nothing remembered: the sign-in waits as before). Never rejects.
+ */
+function readWord(pins: RootPins, selfKey: string): Promise<MemberWord | null> {
+  return new Promise<MemberWord | null>((resolve) => {
+    if (!pins.word) return resolve(null);
+    // Real time, as `readPin`.
+    const timer = realTimers.setTimeout(() => resolve(null), PIN_READ_TIMEOUT_MS);
+    const done = (v: MemberWord | null) => {
+      realTimers.clearTimeout(timer);
+      resolve(v);
+    };
+    try {
+      pins.word(selfKey).then(done, () => done(null));
+    } catch {
+      done(null);
+    }
+  });
+}
 const sameRef = (a: IdentityRef, b: IdentityRef): boolean => a.provider === b.provider && a.sub === b.sub;
 
 /**
@@ -1093,6 +1180,20 @@ abstract class PopupTask<T> {
   protected follow: FollowChannel | null = null;
   /** D865: google-match's answer for this login (its decision and whether Google hosts the address), if it gave one. */
   protected matched: { decision: string; googleHosted: boolean } | null = null;
+  /** D1043: this sign-in went ahead as an active member: the link, and the word its notice has (`Ahead.member`). */
+  protected aheadMember: { root: string; linkId: string; how: MemberWord['how'] } | null = null;
+  /** D1043: the background match of a sign-in that went ahead on a remembered `silent` answered something else. */
+  protected lateNotSilent = false;
+  /** D1043: this sign-in's background match made it forget the word: its own end never writes one again (`writeWord`). */
+  protected wordForgotten = false;
+  /** D1043: this sign-in's marker in the store, in place of the `silent` word it went ahead on (`useWord`). */
+  protected wordNonce: string | null = null;
+  /**
+   * D1043: the member's notice this sign-in worded (`memberNotice`), and what worded it: the chain alone (`chain`),
+   * the awaited google-match (`match`), the remembered word (`remembered`), or nothing sure (`unknown`). Read only
+   * after the pairing check passed, to remember or forget the word (`writeWord`).
+   */
+  protected noticed: { rootKey: string; linkId: string; how: 'chosen' | 'automatic' | 'silent'; by: 'chain' | 'match' | 'remembered' | 'unknown' } | null = null;
   /** When the vault took the request (perfNow), for the `vault` total. */
   readonly startedAt: number;
   // D347's watch on the popup's window.
@@ -1824,8 +1925,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const recordOn = !emailOn && (ctx.googleEmailFlow ?? GOOGLE_EMAIL_FLOW) === 'token_first' && !!(env.emailIssuerUrl && ctx.issuer);
     this.recordOffered = recordOn;
     this.emailShareOffered = app.identityEmail === 'at_login' && !!(env.emailIssuerUrl && ctx.issuer);
-    // Piece 6 (D1028): a passkey, only behind every lock (the env's build, the app, the page's SDK; no method asked for).
+    // Piece 6 (D1028): a passkey, only behind every lock (the env's build, the app, the page's SDK; no token method
+    // asked for). Asked for by name (piece 6-3) where none is offered: refused as an email request is.
     const passkeyOn = passkeyOffered(env, app, ctx.sdk, this.request.method);
+    if (this.request.method === 'passkey' && !passkeyOn) throw fail('login_method_unavailable', 'Passkey sign-in is not available for this app');
     this.passkeyOffered = passkeyOn;
     // With a chooser (email or a passkey offered) the user may not go to Google at all.
     const chooser = emailOn || passkeyOn;
@@ -1893,11 +1996,16 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           ? {
               methods: ['google', 'email', ...(passkeyOn ? (['passkey'] as const) : [])] as LoginMethod[],
               ...(this.request.method ? { method: this.request.method } : {}),
-              ...(this.request.emailHint && this.request.method !== 'google' ? { emailHint: this.request.emailHint } : {}),
+              ...(this.request.emailHint && (this.request.method === undefined || this.request.method === 'email') ? { emailHint: this.request.emailHint } : {}),
               followKey: Uint8Array.from(followKey as Uint8Array),
             }
           : passkeyOn
-            ? { methods: ['google', 'passkey'] as LoginMethod[], followKey: Uint8Array.from(followKey as Uint8Array) }
+            ? {
+                methods: ['google', 'passkey'] as LoginMethod[],
+                // Piece 6-3: the page asked for a passkey by name: the window opens on its passkey step.
+                ...(this.request.method === 'passkey' ? { method: 'passkey' as const } : {}),
+                followKey: Uint8Array.from(followKey as Uint8Array),
+              }
             : {}),
         ...(passkeyExpiresAtMs !== null ? { passkeyExpiresAtMs } : {}),
         ...(recordOn ? { followKey: Uint8Array.from(followKey as Uint8Array), emailRecord: true as const } : {}),
@@ -2034,14 +2142,22 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // when it runs: no request more); null when this sign-in can't go ahead whatever they say (the staff switch
         // off, a `caseB` proof, an env with one provider): then nothing is asked and everything is as before D995.
         ahead = this.startAhead(app, google, relayed.payload);
-        const started = this.startEarlyPath(google.ref);
+        const started = this.startEarlyPath(google.ref, ahead?.account ?? null);
         const noticesBefore = this.follow.noticesSent;
         const stood: Standing | null = ahead !== null ? await this.standingInTime(ahead.standing, accessRead?.read ?? null) : null;
         if (ahead) timings.standing = Math.max(0, ctx.perfNow() - ahead.at);
         // The switch once more, at the decision: staff's off that landed while the providers answered counts.
-        const goAhead = ahead !== null && stood === 'ahead' && !this.aborted && this.lateMatchAt(app);
+        const allowed = ahead !== null && stood === 'ahead' && !this.aborted && this.lateMatchAt(app);
+        // D1043, confirm or forget: a remembered `silent` is used for this one sign-in. Before going ahead on it the
+        // word is replaced, in this page and in the store, by this sign-in's own marker, and that write is waited for
+        // (bounded): if the store can't record it, the sign-in waits for the match instead. Only this sign-in's own
+        // background match, answering `linked` and Google-hosted, writes the word back, over that very marker
+        // (`matchLater`). A match that never answers (the issuer down or slow, another account's access token, no
+        // access token, a cancel, a newer sign-in, the page closed) leaves it forgotten: the next sign-in waits.
+        const used = allowed && ahead?.member?.how === 'silent' ? await this.useWord(google.ref, { root: ahead.member.root, linkId: ahead.member.linkId, how: 'silent' }) : true;
+        const goAhead = allowed && used && !this.aborted;
         // D1010: why this sign-in waits, as a mark (names only; decides nothing: `goAhead` above is the decision).
-        const why: WaitWhy | null = goAhead ? null : stood === null ? this.notAskedWhy(app, relayed.payload) : stood !== 'ahead' ? stood : this.aborted ? 'aborted' : 'switchedOff';
+        const why: WaitWhy | null = goAhead ? null : stood === null ? this.notAskedWhy(app, relayed.payload) : stood !== 'ahead' ? stood : this.aborted ? 'aborted' : !used ? 'wordUnwritten' : 'switchedOff';
         if (why) this.markLate(LATE_MATCH_WHY_MARKS[why]);
         // D1010: a sign-in cancelled during the wait ends here, with the cancel's own error. Before, the code went
         // on to google-match with an aborted signal and relied on `fetch` refusing to send it.
@@ -2051,7 +2167,13 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           // root: google-match can change nothing for it (it attaches a link only for an identity without a wallet),
           // so the sign-in goes on now and the match runs beside it, with `link: false` (no link token, no mail, no
           // screen). The same identity, no link, no notice: the early path reads stay valid by construction.
+          // D1043: or both providers say it is an active member of the root this device's pin names, and this
+          // browser remembers the word this very link's notice has (standing.ts `judgeMember`): the match can attach
+          // no link for a member either, and its only other use, the notice's wording, is known. Everything after
+          // this point is as for a member that waited: the path confirmed on both providers, the pin, the notice.
           this.markLate(LATE_MATCH_MARKS.ahead);
+          this.aheadMember = ahead.member;
+          if (ahead.member) this.markLate(LATE_MATCH_MARKS.aheadMember);
           late = this.matchLater(google, relayed.payload, commitment, accessRead, timings);
           early = started;
         } else {
@@ -2234,7 +2356,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // D1026: a sign-in ended meanwhile (a sign-out) pins nothing and records no sign-in with the issuer.
         this.check();
         // In the background (memory at once, storage after): the login never waits on IndexedDB for it.
-        void this.writePin(who.ref, pathOwner(path) as IdentityRef);
+        // D1043: then the word beside it, remembered or forgotten by how this sign-in's member notice was worded.
+        void this.writePin(who.ref, pathOwner(path) as IdentityRef).then(() => this.writeWord(who.ref));
         // token_first in an app without email login: the access token is in slot 1, for the directory only (D269).
         // Only once /v1/login has opened the session and the key passed its check, so a refused, failed or cancelled
         // login is never recorded as a login to this app; in the background, never awaited by the login.
@@ -2695,14 +2818,20 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * names it, only if its key is the pin's; and `get_account` of `self` for the member-link reading. Inputs: `self` and
    * the pin only (the root's ref comes from the view and must hash to the pin's key). Nothing here judges anything.
    */
-  private startEarlyPath(self: IdentityRef): EarlyPath {
+  private startEarlyPath(self: IdentityRef, sharedAccount: Promise<Settled<AccountView | null> | null> | null = null): EarlyPath {
     const { near, config, pins } = this.ctx;
     const scopeId = config.scopeId;
     const at = this.ctx.perfNow();
     const identity = settledOf(near.identity(scopeId, self.provider, self.sub));
     const selfKey = identityKeyHex(scopeId, self.provider, self.sub);
     const pinnedRoot: Promise<string | null> = pins ? readPin(pins, selfKey).then((p) => (typeof p === 'string' && p !== 'unknown' && p !== selfKey ? p : null)) : Promise.resolve(null);
-    const account = pinnedRoot.then((root) => (root ? settledOf(near.account(scopeId, self.provider, self.sub)) : null));
+    // D1043: the member rule's own `get_account` on the first provider when it made one and it answered (`Ahead.account`:
+    // one request for both); else this read, as before.
+    const account = pinnedRoot.then(async (root) => {
+      if (!root) return null;
+      const shared = sharedAccount ? await sharedAccount.catch(() => null) : null;
+      return shared?.ok ? shared : settledOf(near.account(scopeId, self.provider, self.sub));
+    });
     const confirm = pinnedRoot
       .then(async (rootKey) => {
         // D982 piece 4a: the same requests as the early check's when it runs (shared, never judged together).
@@ -2833,7 +2962,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         );
     const pin: Promise<string | null | 'unknown'> = ctx.pins ? readPin(ctx.pins, selfKey) : Promise.resolve(null);
     // Each answer alone must already allow it (judged as if the other agreed), so the first answer that rules it out
-    // ends the wait at once; then all three together, by the one rule.
+    // ends the wait at once; then all of them together, by the one rule.
     // The first one to rule it out also says why (D1010's mark; the reason changes nothing: every one is a wait).
     class No extends Error {
       constructor(readonly why: WaitWhy) {
@@ -2841,31 +2970,67 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       }
     }
     const named = (why: StandingWhy): Standing => (why === 'ahead' ? 'ahead' : WHY_OF[why]);
+    const primaryId = read(views.primary);
+    const secondId = read(views.second);
+    /**
+     * Which rule judges this sign-in, from the pin alone. `own` (D995): no pin, or the identity itself. `member`
+     * (D1043): the pin names another root AND this browser remembers a word for that root; only then are the two
+     * `get_account` reads made. A pin for another root with nothing remembered waits at once, as before D1043.
+     */
+    type Mode = { kind: 'own'; pin: string | null } | { kind: 'member'; pin: string; word: MemberWord; primaryAccount: Promise<AccountRead>; secondAccount: Promise<AccountRead> };
+    const readAccount = (r: ViewRead): Promise<AccountRead> =>
+      Promise.resolve()
+        .then(() => r('get_account', { scope_id: scopeId, provider: self.provider, sub: self.sub }))
+        .then(
+          (value) => ({ ok: true as const, value }),
+          () => ({ ok: false as const }),
+        );
+    const mode: Promise<Mode> = pin.then(async (p): Promise<Mode> => {
+      if (p === 'unknown') throw new No('pinUnknown');
+      if (p === null || p === selfKey) return { kind: 'own', pin: p };
+      const word = ctx.pins ? await readWord(ctx.pins, selfKey) : null;
+      if (!word || word.root !== p) throw new No('pinOtherRoot');
+      return { kind: 'member', pin: p, word, primaryAccount: readAccount(views.primary), secondAccount: readAccount(views.second) };
+    });
+    const nowMs = Math.floor(ctx.clock.now());
     const alone =
       (unread: WaitWhy) =>
-      (x: StandingRead): StandingRead => {
-        const judged = judgeStanding({ scopeId, self, primary: x, second: x, pin: null });
-        if (!judged.ahead) throw new No(judged.why === 'unread' ? unread : (named(judged.why) as WaitWhy));
+      async (x: StandingRead): Promise<StandingRead> => {
+        const m = await mode;
+        if (m.kind === 'own') {
+          const judged = judgeStanding({ scopeId, self, primary: x, second: x, pin: null });
+          if (!judged.ahead) throw new No(judged.why === 'unread' ? unread : (named(judged.why) as WaitWhy));
+        } else {
+          const judged = judgeMemberIdentity({ scopeId, self, primary: x, second: x, pin: m.pin, nowMs });
+          if (!judged.ok) throw new No(judged.why === 'unread' ? unread : MEMBER_WHY_OF[judged.why as Exclude<MemberWhy, 'ahead'>]);
+        }
         return x;
       };
-    const standing: Promise<Standing> = Promise.all([
-      read(views.primary).then(alone('unreadPrimary')),
-      read(views.second).then(alone('unreadSecond')),
-      pin.then((p) => {
-        if (p === 'unknown') throw new No('pinUnknown');
-        if (p !== null && p !== selfKey) throw new No('pinOtherRoot');
-        return p;
-      }),
-    ]).then(
-      ([primary, second, p]) => named(judgeStanding({ scopeId, self, primary, second, pin: p }).why),
-      (e: unknown) => (e instanceof No ? e.why : 'malformed'),
-    );
-    const path = loginPath(scopeId, 'google', self.sub, KEY_INDEX);
-    const banners =
+    const out: Ahead = { who: google, at, standing: Promise.resolve<Standing>('malformed'), path: loginPath(scopeId, 'google', self.sub, KEY_INDEX), banners: null, member: null, account: Promise.resolve(null) };
+    out.standing = Promise.all([primaryId.then(alone('unreadPrimary')), secondId.then(alone('unreadSecond')), mode])
+      .then(async ([primary, second, m]): Promise<Standing> => {
+        if (m.kind === 'own') return named(judgeStanding({ scopeId, self, primary, second, pin: m.pin }).why);
+        const [primaryAccount, secondAccount] = await Promise.all([m.primaryAccount, m.secondAccount]);
+        const judged = judgeMember({ scopeId, self, primary, second, pin: m.pin, nowMs, primaryAccount, secondAccount, word: m.word });
+        if (!judged.ahead) return MEMBER_WHY_OF[judged.why as Exclude<MemberWhy, 'ahead'>];
+        out.member = { root: judged.root, linkId: judged.linkId, how: judged.how };
+        return 'ahead';
+      })
+      .catch((e: unknown): Standing => (e instanceof No ? e.why : 'malformed'));
+    out.account = mode
+      .then(async (m): Promise<Settled<AccountView | null> | null> => {
+        if (m.kind !== 'member') return null;
+        const got = await m.primaryAccount;
+        if (!got.ok) return { ok: false, error: new Error('get_account unread') };
+        return { ok: true, value: parseAccountView(got.value) };
+      })
+      .catch((error: unknown) => (error instanceof No ? null : { ok: false as const, error }));
+    const path = out.path;
+    out.banners =
       this.follow && !this.emailShareOffered && this.earlyCloseAt(app)
         ? pin.then((p) => (p === null || p === selfKey ? accountBanners(ctx, google, path, null, null) : null)).catch(() => 'failed' as const)
         : null;
-    return { who: google, at, standing, path, banners };
+    return out;
   }
 
   /**
@@ -3013,7 +3178,28 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           this.markLate(LATE_MATCH_MARKS.late);
           // A link token or a code challenge is never used here (and `link: false` asks for none): only the sealed
           // address is read. `case_a` contradicts both providers: nothing changes for the sign-in.
-          if (m.decision === 'case_a' || m.emailToken !== null || m.challenge !== null) this.markLate(LATE_MATCH_MARKS.disagreed);
+          const contradicts = m.decision === 'case_a' || m.emailToken !== null || m.challenge !== null;
+          if (contradicts) this.markLate(LATE_MATCH_MARKS.disagreed);
+          // D1043, judged apart from the line above (never skipped by it), for a sign-in that went ahead as a member:
+          //  - on a remembered `silent` (no notice shown; the word was forgotten at the go-ahead): only an answer that
+          //    is `linked`, Google-hosted and contradicts nothing remembers it again, for the same link; any other
+          //    answer leaves it forgotten and sets `disagreed`;
+          //  - on a remembered `chosen`: an answer that contradicts both providers forgets it.
+          // Either way the next sign-in then waits for the match.
+          const member = this.aheadMember;
+          if (member?.how === 'silent') {
+            if (!contradicts && m.decision === 'linked' && m.googleHosted === true) {
+              void this.confirmWord(google.ref, { root: member.root, linkId: member.linkId, how: 'silent' });
+            } else {
+              this.lateNotSilent = true;
+              this.wordForgotten = true;
+              if (!contradicts) this.markLate(LATE_MATCH_MARKS.disagreed);
+            }
+          } else if (member && contradicts) {
+            // Set before the store is touched: this sign-in's own end, if still to come, remembers nothing.
+            this.wordForgotten = true;
+            void this.forgetWord(google.ref);
+          }
           late.answer = { sealedEmail: m.sealedEmail };
           return m.sealedEmail;
         } catch (e) {
@@ -3036,6 +3222,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       // Ends slot 1's read if it still runs (never written, or the match was stopped first).
       stop();
       if (this.lateStop === stop) this.lateStop = null;
+      // D1043: every end but a confirming answer leaves a `silent` this sign-in went ahead on forgotten: its marker
+      // stays where the word was (nothing is deleted here: a newer sign-in may have remembered a word since).
     });
     this.lateMatched = late.later.then(() => undefined);
     return late;
@@ -3400,6 +3588,84 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     }
   }
 
+  /**
+   * D1043: after a sign-in whose key passed the pairing check, beside its pin: the word for the member link it signed
+   * in through. Remembered: `chosen` when the chain alone worded the notice so (a link made by choice), `silent` when
+   * the awaited google-match judged an automatic link the same person's own address. Forgotten: any other wording
+   * (the next sign-in waits for the match). Left as it is: a sign-in that went ahead on the remembered `silent` (its
+   * marker replaced the word at the go-ahead and only its background match writes the word back, `matchLater`), and a
+   * sign-in that worded no member notice (its own wallet: the pin's own write forgets a word for another root).
+   * Never throws.
+   */
+  private async writeWord(self: IdentityRef): Promise<void> {
+    const n = this.noticed;
+    const pins = this.ctx.pins;
+    if (!n || !pins?.setWord || n.by === 'remembered') return;
+    // Not after this sign-in's own background match forgot it (whichever of the two comes first, the word ends forgotten).
+    const how: MemberWord['how'] | null = this.wordForgotten ? null : n.by === 'chain' && n.how === 'chosen' ? 'chosen' : n.by === 'match' && n.how === 'silent' ? 'silent' : null;
+    try {
+      await pins.setWord(identityKeyHex(this.ctx.config.scopeId, self.provider, self.sub), how ? { root: n.rootKey, linkId: n.linkId, how } : null);
+    } catch {
+      // Storage: nothing is remembered; the next sign-in waits, as on a new device.
+    }
+  }
+
+  /**
+   * D1043 (confirm or forget): replaces the remembered `silent` by this sign-in's marker, in the page and the store,
+   * and says whether that was recorded, within PIN_READ_TIMEOUT_MS. False (the stored word is no longer the one this
+   * sign-in was judged on, or a store that refuses, hangs, or has no such method): the caller waits for the match.
+   * Never rejects.
+   */
+  private useWord(self: IdentityRef, word: MemberWord): Promise<boolean> {
+    const pins = this.ctx.pins;
+    const use = pins?.useWord;
+    if (!pins || !use) return Promise.resolve(false);
+    const nonce = toHex(randomBytes(16));
+    const selfKey = identityKeyHex(this.ctx.config.scopeId, self.provider, self.sub);
+    return new Promise<boolean>((resolve) => {
+      // Settled once: an answer that comes after the bound changes nothing (this sign-in already waits for the match,
+      // and holds no marker to confirm over).
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        realTimers.clearTimeout(timer);
+        if (ok) this.wordNonce = nonce;
+        resolve(ok);
+      };
+      // Real time, as `readPin`.
+      const timer = realTimers.setTimeout(() => done(false), PIN_READ_TIMEOUT_MS);
+      try {
+        use.call(pins, selfKey, nonce, word).then(
+          (ok) => done(ok === true),
+          () => done(false),
+        );
+      } catch {
+        done(false);
+      }
+    });
+  }
+
+  /** D1043: writes a confirmed `silent` back over this sign-in's own marker, if it is still there; best effort. */
+  private async confirmWord(self: IdentityRef, word: MemberWord): Promise<void> {
+    const nonce = this.wordNonce;
+    if (!nonce) return;
+    try {
+      await this.ctx.pins?.confirmWord?.(identityKeyHex(this.ctx.config.scopeId, self.provider, self.sub), nonce, word);
+    } catch {
+      // Storage: nothing is remembered; the next sign-in waits.
+    }
+  }
+
+  /** D1043: forgets the identity's remembered word; best effort. */
+  private async forgetWord(self: IdentityRef): Promise<void> {
+    try {
+      await this.ctx.pins?.setWord?.(identityKeyHex(this.ctx.config.scopeId, self.provider, self.sub), null);
+    } catch {
+      // Storage: the word may stay (this page's own copy is forgotten whatever the store does).
+    }
+  }
+
   private async accountHasMembers(self: IdentityRef): Promise<boolean> {
     try {
       const a = await this.ctx.near.account(this.ctx.config.scopeId, self.provider, self.sub);
@@ -3494,9 +3760,11 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       throw fail('api_unavailable', 'The NEAR view of this sign-in method doesn’t match the wallet it opens', { reason: 'identity_unchecked' });
     }
     const rootKey = identityKeyHex(scopeId, root.provider, root.sub);
-    const how = await this.memberLinkHow(who, root, view.key, early);
+    const linkId = memberLinkId(rootKey, view.key, view.effectiveAtMs);
+    const worded = await this.memberLinkHow(who, root, view.key, linkId, early);
+    const how = worded.how;
+    this.noticed = { rootKey, linkId, how, by: worded.by };
     if (how === 'silent') return;
-    const linkId = toHex(sha256(utf8(`hana-id/member-link/v1|${rootKey}|${view.key}|${view.effectiveAtMs}`)));
     const slot = await follow.notice({ t: 'member_link', method: who.ref.provider, rootProvider: root.provider, sinceMs: view.effectiveAtMs, linkId, how }, true);
     const answer = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
     this.check();
@@ -3520,9 +3788,17 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * D119): `silent`, no notice. `linked` and not hosted: case A after "Link and continue": `chosen`. `auto` false (an
    * explicit link): `chosen`. Anything that can't be told (no google-match in this app, the issuer down, another
    * answer, the account unreadable): `automatic`, shown with words that don't push removal.
+   * With what worded it (`by`): the chain alone, the awaited match, or (D1043) the word this browser remembers for this
+   * very link, for a sign-in that went ahead on it.
    */
-  private async memberLinkHow(who: Who, root: IdentityRef, memberKey: string, early: EarlyPath | null = null): Promise<'chosen' | 'automatic' | 'silent'> {
-    if (who.ref.provider !== 'google' || root.provider !== EMAIL_PROVIDER) return 'chosen';
+  private async memberLinkHow(
+    who: Who,
+    root: IdentityRef,
+    memberKey: string,
+    linkId: string,
+    early: EarlyPath | null = null,
+  ): Promise<{ how: 'chosen' | 'automatic' | 'silent'; by: 'chain' | 'match' | 'remembered' | 'unknown' }> {
+    if (who.ref.provider !== 'google' || root.provider !== EMAIL_PROVIDER) return { how: 'chosen', by: 'chain' };
     let auto: boolean | null = null;
     // D980: the early round's `get_account` when it has one (a failed early read is dropped and read now, as before).
     const got = early && sameRef(early.self, who.ref) ? await early.account : null;
@@ -3533,10 +3809,15 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     } catch {
       this.check();
     }
-    if (auto === false) return 'chosen';
+    if (auto === false) return { how: 'chosen', by: 'chain' };
     const match = this.matched;
-    if (auto === true && match?.decision === 'linked') return match.googleHosted ? 'silent' : 'chosen';
-    return 'automatic';
+    if (auto === true && match?.decision === 'linked') return { how: match.googleHosted ? 'silent' : 'chosen', by: 'match' };
+    // D1043: this sign-in went ahead (no awaited match) because this browser remembers that the last awaited match
+    // judged this very link `silent`: no notice, as that sign-in had none. Not once its own background match has
+    // already answered something else.
+    const ahead = this.aheadMember;
+    if (auto === true && match === null && ahead?.how === 'silent' && ahead.linkId === linkId && !this.lateNotSilent) return { how: 'silent', by: 'remembered' };
+    return { how: 'automatic', by: 'unknown' };
   }
 
   /**

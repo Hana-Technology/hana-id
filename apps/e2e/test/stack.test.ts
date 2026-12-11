@@ -98,6 +98,8 @@ describe('the e2e env', () => {
   it('pins a usable CKD key and loopback Hana origins on different ports', () => {
     expect(ckdKeyProblem(E2E_ENV)).toBeNull();
     expect(E2E_ENV.devEnv).toBe(true);
+    // Passkeys on for the stack's pages (passkey piece 6-3): the domain is the auth origin's exact host.
+    expect(E2E_ENV.passkey).toEqual({ rpId: new URL(E2E_ENV.authOrigin).hostname });
     expect(new Set([E2E_ENV.vaultOrigin, E2E_ENV.authOrigin, E2E_ENV.apiUrl, E2E_ENV.rpc]).size).toBe(4);
   });
 
@@ -170,8 +172,8 @@ describe('the e2e env', () => {
     expect(LIVE_UPSTREAMS[LIVE_EVM_RPC]).toBe(EVM_RPC);
     for (const o of [LIVE_VAULT_ORIGIN, LIVE_AUTH_ORIGIN, LIVE_API_URL]) expect(LIVE_UPSTREAMS[o]).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/u);
     // The same chain, accounts and test MPC as the e2e env; its own name and origins.
-    const { emailIssuerUrl: _u, emailIss: _i, rpcFallback: _f, ...noEmail } = E2E_ENV;
-    // Live mode runs no email issuer (so no link) and no second RPC.
+    const { emailIssuerUrl: _u, emailIss: _i, rpcFallback: _f, passkey: _p, ...noEmail } = E2E_ENV;
+    // Live mode runs no email issuer (so no link), no second RPC and no passkeys (its auth host isn't E2E_ENV's).
     expect(LIVE_ENV).toEqual({ ...noEmail, name: LIVE_ENV_NAME, apiUrl: LIVE_API_URL, vaultOrigin: LIVE_VAULT_ORIGIN, authOrigin: LIVE_AUTH_ORIGIN, rpc: LIVE_NEAR_RPC });
     expect(ckdKeyProblem(LIVE_ENV)).toBeNull();
     expect(isScopeId(LIVE_SCOPE_ID)).toBe(true);
@@ -179,10 +181,12 @@ describe('the e2e env', () => {
   });
 
   it('gives passkeys an env of their own (piece 6-2): E2E_ENV with a passkey domain, its auth pages at localhost on their own port', () => {
-    // Every other env keeps passkeys off, so every other spec sees today's chooser.
-    for (const e of [E2E_ENV, LIVE_ENV, PREVIEW_ENV]) expect(e).not.toHaveProperty('passkey');
+    // E2E_ENV's own passkey domain (piece 6-3) is its auth origin's host, an IP address WebAuthn refuses; live mode and
+    // the preview have none.
+    expect(E2E_ENV.passkey).toEqual({ rpId: new URL(E2E_ENV.authOrigin).hostname });
+    for (const e of [LIVE_ENV, PREVIEW_ENV]) expect(e).not.toHaveProperty('passkey');
     const { name: _n, authOrigin: _a, passkey, ...rest } = PASSKEY_ENV;
-    const { name: _en, authOrigin: _ea, ...e2eRest } = E2E_ENV;
+    const { name: _en, authOrigin: _ea, passkey: _ep, ...e2eRest } = E2E_ENV;
     expect(rest).toEqual(e2eRest);
     expect(PASSKEY_ENV.name).toBe(PASSKEY_ENV_NAME);
     expect(Number(new URL(PASSKEY_AUTH_ORIGIN).port)).toBe(PORTS.passkeyAuth);
@@ -197,8 +201,10 @@ describe('the e2e env', () => {
     expect(E2E_ENV).not.toHaveProperty('evmPreview');
     expect(LIVE_ENV).not.toHaveProperty('evmPreview');
     const { name: _n, authOrigin: _a, evmPreview, ...rest } = PREVIEW_ENV;
-    const { name: _en, authOrigin: _ea, ...e2eRest } = E2E_ENV;
+    // …and no passkeys (passkey piece 6-3): the passkey domain is E2E_ENV's auth host alone.
+    const { name: _en, authOrigin: _ea, passkey: _ep, ...e2eRest } = E2E_ENV;
     expect(rest).toEqual(e2eRest);
+    expect(PREVIEW_ENV).not.toHaveProperty('passkey');
     expect(PREVIEW_ENV.name).toBe(PREVIEW_ENV_NAME);
     expect(Number(new URL(PREVIEW_AUTH_ORIGIN).port)).toBe(PORTS.previewAuth);
     expect(PREVIEW_AUTH_ORIGIN).not.toBe(AUTH_ORIGIN);
@@ -448,6 +454,17 @@ describe('the Hana API: apps/api’s Worker, /v1/login and /v1/derive mocked', (
     expect((await call(api, '/v1/app', { origin: VAULT_ORIGIN, parent: PARTNER_ORIGIN, pk: 'pk_test_1111111111111111111111' })).status).toBe(401);
     const { pk: suspended } = api.createApp({ origins: [PARTNER_ORIGIN], status: 'suspended' });
     expect(await (await call(api, '/v1/app', { origin: VAULT_ORIGIN, parent: PARTNER_ORIGIN, pk: suspended })).json()).toMatchObject({ code: 'app_suspended' });
+  });
+
+  it('passkey piece 6-3: GET /v1/app lists a passkey for the first passkey app of a scope at once, even with a view of the scope cached before it', async () => {
+    const { api } = setup();
+    const scopeId = `pkc${toHex(randomBytes(6))}`;
+    const { pk: before } = api.createApp({ origins: [PARTNER_ORIGIN], scopeId, loginMethods: 'google,email' });
+    const methods = async (pk: string) => ((await (await call(api, '/v1/app', { origin: VAULT_ORIGIN, parent: PARTNER_ORIGIN, pk })).json()) as { loginMethods?: string[] }).loginMethods;
+    // The scope's view is now cached (views.ts, 10 s), without the passkey client.
+    expect(await methods(before)).not.toContain('passkey');
+    const { pk } = api.createApp({ origins: [PARTNER_ORIGIN], scopeId, loginMethods: 'google,email,passkey' });
+    expect(await methods(pk)).toContain('passkey');
   });
 
   it('D896: a label seeded for an app is served by GET /v1/app on the vault’s read only, to that app only, until removed', async () => {

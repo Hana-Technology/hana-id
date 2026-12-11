@@ -15,6 +15,13 @@ corepack pnpm --filter @hana-id/e2e staff-demo labels-waiting # … or a partner
 corepack pnpm --filter @hana-id/e2e hand-browser   # a headed Chromium with the suite's Google stub and NEAR relay, for a person (below)
 ```
 
+Passkeys and older SDKs (passkey piece 6-3): the stack's env has passkeys on (`E2E_ENV.passkey`, the API's `PASSKEYS`,
+and on the mocked chain the scope's `passkey:<scope>` client for an app created with `passkey` in its login methods;
+the preview and live envs without them), and the demo app lists `passkey`. `tests/passkey-old-sdk.spec.ts` (Chromium)
+shows a page naming SDK 0.7.0 is offered Google and email only, is sent nothing naming a passkey and is refused one by
+name, where a page naming 0.8.0 on the same kind of app is offered one. `tests/demo-passkey-button.spec.ts` (Chromium)
+clicks the demo's "Sign in with a passkey" and saves it at 1280 and 390 wide with `HANA_SHOTS_DIR=<dir>`.
+
 The hosted demo's NEAR card (D750–D754): `tests/demo.spec.ts` writes to the guestbook on the mocked NEAR testnet
 (`src/server/chain.ts`: users' implicit accounts, `block`, the guestbook's `get_messages`, and the test-only
 `e2e_near_activate` / `e2e_guestbook_add` the mocked relayer routes call, `src/near-relay.ts`, shared with the hand
@@ -186,6 +193,18 @@ every view at 195 px (no sideways scroll, the top bar included, light and dark) 
 there, every control at least 44 px tall at 320, 360, 390 and 430 px (an open stop confirmation's "More" included; Sign
 out by its tap area), the focus ring on every control the keyboard reaches in both themes (WebKit with Option-Tab,
 as Safari), and the wallet's head at 1280 px (the apps under their label, the answer's "No." read and not shown).
+
+Passport Home's "Remove this passkey" for a backup (D1042), in the same spec: Home signed in with Google, the two NEAR
+views rewritten into a wallet made with a passkey on a layout v7 contract, `POST /v1/home/link/retire` answered by the
+test (which checks the token's `retire-root` nonce): every screen, another account never sent, a yes the chain doesn't
+show, and a removal already waiting or in force. `HANA_HOME_REMOVE_SHOTS_DIR` (Chromium) saves each screen at 1280 and
+390.
+
+The same for an email backup (D1046), two tests: Home signed in by email through the stack's real issuer, the views
+rewritten as above. The stack's chain has no such wallet and the issuer reads the chain itself, so the test answers
+the issuer's removal code (`home/start` with `kind: 'retire'`, and that challenge's `verify`) and checks exactly what
+the page sent; `apps/email-issuer/test/home-retire.test.ts` covers the issuer's side. The screens are saved as
+`home-remove-email-…`.
 
 Passport Home's "Ways to sign in" (D874): `tests/home-sign-ins.spec.ts` checks Home reads nothing until "Show ways to
 sign in" and then exactly `get_identity` and `get_account`; an email-only wallet's one line (the address, signed in now,
@@ -841,8 +860,9 @@ API's, still are. The test-app pages reach the API unrouted, so the preflight ru
 
 ## Passkeys switched on: `local-e2e-passkey` (piece 6-2, D1035)
 
-Passkeys are off in every env, and the e2e env keeps them off, so every other spec sees today's chooser. A fourth
-env, `local-e2e-passkey` (`PASSKEY_ENV` in `src/stack.ts`), is the e2e env with a `passkey` block: only its auth pages
+The e2e env has a `passkey` block (piece 6-3), but its auth origin is `127.0.0.1`, which WebAuthn refuses as a
+domain: its window draws the passkey screens, and no device sheet opens there. A fourth env, `local-e2e-passkey`
+(`PASSKEY_ENV` in `src/stack.ts`), is the e2e env at `localhost`: only its auth pages
 are built (`pages/local-e2e-passkey/auth`) and served on a port of their own (`PORTS.passkeyAuth`, base + 23) at
 `http://localhost` (WebAuthn refuses an IP address as its domain; the passkey domain is `localhost`, exactly the auth
 origin's host), with `PASSKEYS=on` for `/login`'s CSP. Its vault, API and chain are the e2e env's.

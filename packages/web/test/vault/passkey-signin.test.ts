@@ -1179,3 +1179,168 @@ describe('what the vault takes from the chain', () => {
     for (const p of [`x${SCOPE}#passkey#${sub}#0`, `${SCOPE}#passkey#${sub.toUpperCase()}#0`, `${SCOPE}#passkey#${sub}x#0`, `${SCOPE}#google#${sub}#0`, `${SCOPE}#passkey#${sub}#`]) expect(isPasskeyLoginPath(p, SCOPE), p).toBe(false);
   });
 });
+
+// ---- piece 6-3: the SDK's part (a passkey asked for by name; hana.account()'s passkeyRemoval) ----
+
+describe('hana.login({method: "passkey"}) (piece 6-3)', () => {
+  it('opens the window on its passkey step: a passkey offered and named, its end time, the follow-up key; the sign-in goes on', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b);
+    const { run, pending } = await start(t, { method: 'passkey' });
+    expect(run.params.methods).toEqual(['google', 'passkey']);
+    expect(run.params.method).toBe('passkey');
+    expect(run.params.passkeyExpiresAtMs).toBe(Math.floor(b.timers.now) + 600_000);
+    expect(run.params.followKey).toBeInstanceOf(Uint8Array);
+    expect(run.params).not.toHaveProperty('emailHint');
+    await relay(t, run, await answer(d, run));
+    expect((await pending).error).toBeUndefined();
+    expect(sessionPaths(b)).toEqual([pathOf(d)]);
+  });
+
+  it('with email on too: all three offered, the passkey named, no email hint', async () => {
+    const b = passkeyBrowser();
+    enableEmail(b.backend, issuer);
+    b.backend.app = { ...b.backend.app, loginMethods: ['google', 'email', 'passkey'] };
+    const t = await tab(b, { env: { ...EMAIL_ENV, rpcFallback: RPC_FALLBACK, passkey: { rpId: RP_ID } } });
+    const { run, pending } = await start(t, { method: 'passkey' });
+    expect(run.params.methods).toEqual(['google', 'email', 'passkey']);
+    expect(run.params.method).toBe('passkey');
+    expect(run.params).not.toHaveProperty('emailHint');
+    await t.request('hana_cancelLogin');
+    expect((await pending).error?.code).toBe('login_cancelled');
+  });
+
+  it('where no passkey is offered (old SDKs, the switch off, the app not listing it): login_method_unavailable, no window parameters', async () => {
+    const cases: [string, Browser, HanaEnv, string][] = [
+      ...OLD_SDKS.map((sdk): [string, Browser, HanaEnv, string] => [`sdk ${sdk}`, passkeyBrowser(), PK_ENV, sdk]),
+      ['switch off', passkeyBrowser(), { ...PK_ENV, passkey: undefined } as HanaEnv, SDK],
+    ];
+    const noApp = passkeyBrowser();
+    noApp.backend.app = { ...noApp.backend.app, loginMethods: ['google'] };
+    cases.push(['app without passkeys', noApp, PK_ENV, SDK]);
+    for (const [what, b, env, sdk] of cases) {
+      const t = await tab(b, { env, sdk });
+      const r = await t.request('hana_login', { method: 'passkey' });
+      expect(r.error?.code, what).toBe('login_method_unavailable');
+      expect(b.backend.passkeyLogins, what).toEqual([]);
+      expect(sessionPaths(b), what).toEqual([]);
+    }
+  });
+
+  it('passkeyOffered: a passkey named passes every lock; a token method named never offers one', () => {
+    const app = { loginMethods: ['google', 'passkey'] as ('google' | 'passkey')[] };
+    expect(passkeyOffered(PK_ENV, app, '0.8.0', 'passkey')).toBe(true);
+    for (const named of ['google', 'email']) expect(passkeyOffered(PK_ENV, app, '0.8.0', named), named).toBe(false);
+    for (const sdk of OLD_SDKS) expect(passkeyOffered(PK_ENV, app, sdk, 'passkey'), sdk).toBe(false);
+    expect(passkeyOffered({ ...PK_ENV, passkey: undefined }, app, '0.8.0', 'passkey')).toBe(false);
+    expect(passkeyOffered(PK_ENV, { loginMethods: ['google'] }, '0.8.0', 'passkey')).toBe(false);
+  });
+});
+
+describe('hana.account()’s passkeyRemoval (piece 6-3)', () => {
+  const MEMBER = { provider: 'email', sub: 'member-1' };
+  const retirement = (requestedBy: string, effectiveAtMs: number, o: { inForce?: boolean; recorded?: boolean } = {}) => ({
+    requested_by: requestedBy,
+    requested_at_ms: effectiveAtMs - 7 * 86_400_000,
+    effective_at_ms: effectiveAtMs,
+    in_force: o.inForce ?? false,
+    in_force_at_ms: o.inForce ? effectiveAtMs : null,
+    recorded: o.recorded ?? false,
+  });
+
+  /** A passkey wallet signed in, with an email backup; `root` is the passkey's identity key. */
+  async function wallet(): Promise<{ b: Browser; t: Tab; root: string; d: Device }> {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b);
+    await passkeyLogin(t, d);
+    b.backend.link({ provider: 'passkey', sub: subOf(d) }, MEMBER, { active: true, effectiveAtMs: b.timers.now - 1000 });
+    return { b, t, root: identityKeyHex(SCOPE, 'passkey', subOf(d)), d };
+  }
+
+  /** A fresh read (past the vault's 5 s cache). */
+  async function account(t: Tab) {
+    t.browser.timers.advance(6_000);
+    return t.request('hana_account');
+  }
+
+  it('none: null beside the methods; read on both providers', async () => {
+    const { b, t } = await wallet();
+    const r = await account(t);
+    expect(r.result).toEqual({
+      methods: [
+        { provider: 'passkey', status: 'active', effectiveAtMs: null, root: true },
+        { provider: 'email', status: 'active', effectiveAtMs: expect.any(Number), root: false },
+      ],
+      passkeyRemoval: null,
+    });
+    for (const endpoint of [ENV.rpc, RPC_FALLBACK]) expect(viewCalls(b, 'get_account').some((c) => c.endpoint === endpoint), endpoint).toBe(true);
+  });
+
+  it('a passkey wallet without a backup (no account on chain): null', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b);
+    await passkeyLogin(t, d);
+    expect((await account(t)).result).toEqual({ methods: [{ provider: 'passkey', status: 'active', effectiveAtMs: null, root: true }], passkeyRemoval: null });
+  });
+
+  it('waiting, asked by the backup: its kind and the date, nothing else (no key, no sub)', async () => {
+    const { b, t, d } = await wallet();
+    const at = b.timers.now + 86_400_000;
+    b.backend.retirements.set(identityKeyHex(SCOPE, 'passkey', subOf(d)), retirement(identityKeyHex(SCOPE, MEMBER.provider, MEMBER.sub), at));
+    const r = await account(t);
+    expect((r.result as { passkeyRemoval: unknown }).passkeyRemoval).toEqual({ effectiveAtMs: at, requestedByKind: 'email', inForce: false, final: false });
+    const sent = JSON.stringify(t.portMessages);
+    expect(sent).not.toContain(subOf(d));
+    expect(sent).not.toContain(identityKeyHex(SCOPE, MEMBER.provider, MEMBER.sub));
+  });
+
+  it('asked by the passkey itself; by a sign-in no longer in the wallet (null)', async () => {
+    const { b, t, root } = await wallet();
+    const at = b.timers.now + 86_400_000;
+    b.backend.retirements.set(root, retirement(root, at));
+    expect(((await account(t)).result as { passkeyRemoval: unknown }).passkeyRemoval).toEqual({ effectiveAtMs: at, requestedByKind: 'passkey', inForce: false, final: false });
+    b.backend.retirements.set(root, retirement('cd'.repeat(32), at));
+    expect(((await account(t)).result as { passkeyRemoval: unknown }).passkeyRemoval).toEqual({ effectiveAtMs: at, requestedByKind: null, inForce: false, final: false });
+  });
+
+  it('in force, then recorded on chain (final)', async () => {
+    const { b, t, root } = await wallet();
+    const member = identityKeyHex(SCOPE, MEMBER.provider, MEMBER.sub);
+    const at = b.timers.now - 1000;
+    b.backend.retirements.set(root, retirement(member, at, { inForce: true }));
+    expect(((await account(t)).result as { passkeyRemoval: unknown }).passkeyRemoval).toEqual({ effectiveAtMs: at, requestedByKind: 'email', inForce: true, final: false });
+    b.backend.retirements.set(root, retirement(member, at, { inForce: true, recorded: true }));
+    expect(((await account(t)).result as { passkeyRemoval: unknown }).passkeyRemoval).toEqual({ effectiveAtMs: at, requestedByKind: 'email', inForce: true, final: true });
+  });
+
+  it('the providers disagree, or one is down: an error, never a guess', async () => {
+    const { b, t, root } = await wallet();
+    b.backend.retirements.set(root, retirement(root, b.timers.now + 86_400_000));
+    b.backend.viewLies.set(RPC_FALLBACK, (method, args) => (method === 'get_account' ? { root: { provider: 'passkey', sub: args.sub }, members: [], epoch: 0, unlinked: [] } : undefined));
+    const lied = await account(t);
+    expect(lied.error?.code).toBe('api_unavailable');
+    expect(lied.result).toBeUndefined();
+    b.backend.viewLies.clear();
+    b.backend.rpcDown.add(RPC_FALLBACK);
+    expect((await account(t)).error?.code).toBe('api_unavailable');
+    b.backend.rpcDown.clear();
+    expect((await account(t)).error).toBeUndefined();
+  });
+
+  it('a Google wallet: null to an SDK that takes passkeys, no key at all to an older one', async () => {
+    for (const sdk of [SDK, ...OLD_SDKS]) {
+      const b = passkeyBrowser();
+      const t = await tab(b, { sdk });
+      await login(t, g);
+      const r = await account(t);
+      const methods = [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }];
+      expect(r.result, sdk).toEqual(sdk === SDK ? { methods, passkeyRemoval: null } : { methods });
+    }
+  });
+});

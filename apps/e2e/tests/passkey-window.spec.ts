@@ -566,6 +566,9 @@ async function closeAndGoOn(l: Login, slot: number): Promise<void> {
 }
 
 test.describe('a waiting removal: Keep this passkey, Remove that sign-in (piece 6-5)', () => {
+  // D985: never retried. It checks that one click moves exactly one named change (the other action's nonce fails the
+  // vault's check) and the screens of busy and late refusals: a pass on a second try would hide a regression.
+  test.describe.configure({ retries: 0 });
   test('every screen, each change checked by the vault’s own code', async ({ context, page }) => {
     // Make the passkey (a sign-up), and record it as the contract would.
     const harness = await openWindow(context, page, null as never, '');

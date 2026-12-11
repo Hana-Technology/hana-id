@@ -74,8 +74,11 @@ describe('an app whose GET /v1/app lists a passkey', () => {
       // whatever the chain's view says.
       b.backend.link({ provider: 'google', sub: SUB }, { provider: 'passkey', sub: 'pk1' }, { active: false, effectiveAtMs: 1_800_090_000_000 });
       t.browser.timers.advance(60_000);
-      expect((await t.request('hana_account')).result, sdk).toEqual({ methods: [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }] });
-      noPasskey(t, sdk);
+      // An SDK that takes passkeys also gets the account's `passkeyRemoval` (piece 6-3): null for a wallet not made with
+      // one. Older SDKs get exactly the answer they take.
+      const methods = [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }];
+      expect((await t.request('hana_account')).result, sdk).toEqual(sdk === '0.8.0' ? { methods, passkeyRemoval: null } : { methods });
+      expect(JSON.stringify(t.portMessages).replaceAll('"passkeyRemoval":null', ''), sdk).not.toContain('passkey');
       expect(t.events.filter((e) => e.event === 'linkChanged'), sdk).toEqual([]);
     }
   });

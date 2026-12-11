@@ -481,7 +481,7 @@ export class FakeBackend {
     const found = this.accountOf(identityKeyHex(SCOPE, provider, sub));
     if (!found) return null;
     const a = found.account;
-    // Layout v7: the root's removal, as get_identity shows it for the root.
+    // Layout v7: the removal of the account's root, waiting or in force (the root's identity key in `retirements`).
     const retirement = this.retirements.get(found.rootKey);
     return { root: a.root, members: a.members.map(({ sub: _s, ...m }) => (void _s, m)), epoch: a.epoch, unlinked: a.unlinked, ...(retirement ? { retirement } : {}) };
   }

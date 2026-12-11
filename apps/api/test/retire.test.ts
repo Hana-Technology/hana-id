@@ -3,7 +3,7 @@
 // limits, the notice asked of the email issuer, the contract's refusals as answers, the session cut-off flag, and
 // that with the switch off or a contract before layout v7 the routes do not exist and nothing is read, relayed or
 // sent. The contract here is a stand-in that checks nothing: what the API itself decides is the subject.
-import { encodeHomeIdentity, homeMessage, homeNonce } from '@hana-id/core/home';
+import { HOME_EMAIL_AUDIENCE, HOME_RETIRE_JTI_PREFIX, encodeHomeIdentity, homeMessage, homeNonce } from '@hana-id/core/home';
 import { passkeyAud } from '@hana-id/core/passkey';
 import { KeyPair, type KeyPairString } from '@near-js/crypto';
 import { env } from 'cloudflare:workers';
@@ -23,8 +23,14 @@ import {
   CANCELS_PER_REMOVAL,
   CANCEL_RETIRE_ROOT_ACTION,
   HOME_LINK_RETIRE_CANCEL_ENDPOINT,
+  HOME_LINK_RETIRE_ENDPOINT,
+  HOME_PROOF_ONLY,
+  HOME_PROOF_ONLY_IN_HOME,
+  HOME_RETIRE_PER_IP_MINUTE,
+  HOME_RETIRE_PER_KEY_MINUTE,
   LINK_RETIRE_CANCEL_ENDPOINT,
   LINK_RETIRE_ENDPOINT,
+  REMOVALS_PER_APP_HOUR,
   REMOVALS_PER_ROOT_HOUR,
   RETIRE_ROOT_ACTION,
   type RemovalAction,
@@ -36,7 +42,7 @@ import { linkChangeNonce } from '../src/session-crypto.ts';
 import { precheckSessionUse } from '../src/session-use.ts';
 import { clearViewCaches, getConfig } from '../src/views.ts';
 import { type EmailChain, emailAud, emailEnv, emailToken, ikSync, withEmail } from './email-helpers.ts';
-import { GOOGLE_ISS, call, chain, google, newSessionKey, seedApp, uid } from './helpers.ts';
+import { GOOGLE_ISS, call, chain, google, newSessionKey, seedApp, startOfMinuteClock, uid } from './helpers.ts';
 import { hanaHeaders } from './login-helpers.ts';
 import { receiptFailure } from './near-mock.ts';
 import { RP_ID, RP_ORIGIN, type TestPasskey, es256Passkey, proofFor, recordKey } from './passkey-helpers.ts';
@@ -91,7 +97,12 @@ const onEnv = (): Partial<typeof env> => ({ ...emailEnv(), PASSKEYS: 'on', EMAIL
 
 const rootIk = (): string => ikSync(scope, 'passkey', passkey.sub);
 const ikOf = (who: 'passkey' | 'google' | 'email'): string => (who === 'passkey' ? rootIk() : who === 'google' ? ikSync(scope, 'google', G) : ikSync(scope, 'email', E));
-const ACTION: Record<string, RemovalAction> = { [LINK_RETIRE_ENDPOINT]: RETIRE_ROOT_ACTION, [LINK_RETIRE_CANCEL_ENDPOINT]: CANCEL_RETIRE_ROOT_ACTION, [HOME_LINK_RETIRE_CANCEL_ENDPOINT]: CANCEL_RETIRE_ROOT_ACTION };
+const ACTION: Record<string, RemovalAction> = {
+  [LINK_RETIRE_ENDPOINT]: RETIRE_ROOT_ACTION,
+  [LINK_RETIRE_CANCEL_ENDPOINT]: CANCEL_RETIRE_ROOT_ACTION,
+  [HOME_LINK_RETIRE_CANCEL_ENDPOINT]: CANCEL_RETIRE_ROOT_ACTION,
+  [HOME_LINK_RETIRE_ENDPOINT]: RETIRE_ROOT_ACTION,
+};
 
 /** The passkey wallet: root `passkey`, with a Google backup `G` and an email backup `E`. */
 function wallet(o: { google?: 'active' | 'pending' | 'none'; email?: 'active' | 'pending' | 'none' } = {}): void {
@@ -130,13 +141,22 @@ interface ProofOpts {
   aud?: string;
   form?: 'registering' | 'ordinary';
   scope?: string;
+  /** A token's `sub`, when it is not the wallet's backup's. */
+  sub?: string;
+  /** A Google token's life from now, seconds (negative: already ended). */
+  expS?: number;
+  /** An email token's `jti` (default: an app flow's, base64url alone). */
+  jti?: string;
 }
+
+/** A `jti` as the issuer's Home route marks a removal token (D1046). */
+const homeJti = (): string => `${HOME_RETIRE_JTI_PREFIX}${'A'.repeat(22)}`;
 
 /** The actor's proof for a removal action: a Google or email token, or the passkey's ordinary proof. */
 async function proofOf(who: 'passkey' | 'google' | 'email', o: ProofOpts & { salt: number[] }): Promise<string> {
   const nonce = await linkChangeNonce(env.SIGNER_ACCOUNT, o.scope ?? scope, o.action ?? RETIRE_ROOT_ACTION, fromHex(o.root ?? rootIk()), fromHex(ikOf(who)), o.epoch ?? epoch, Uint8Array.from(o.salt));
-  if (who === 'google') return google.sign({ iss: GOOGLE_ISS, aud: o.aud ?? OWN, sub: G, nonce, exp: Math.floor(Date.now() / 1000) + 600 });
-  if (who === 'email') return emailToken({ aud: o.aud ?? emailAud(scope), sub: E, nonce });
+  if (who === 'google') return google.sign({ iss: GOOGLE_ISS, aud: o.aud ?? OWN, sub: o.sub ?? G, nonce, exp: Math.floor(Date.now() / 1000) + (o.expS ?? 600) });
+  if (who === 'email') return emailToken({ aud: o.aud ?? emailAud(scope), sub: o.sub ?? E, nonce, ...(o.jti ? { jti: o.jti } : {}) });
   return proofFor(passkey, scope, b64uBytes(nonce), { form: o.form ?? 'ordinary', ...(o.aud ? { aud: o.aud } : {}) });
 }
 
@@ -148,20 +168,42 @@ async function send(endpoint: string, who: 'passkey' | 'google' | 'email', o: Pr
 }
 
 let homeCounter = 0;
-/** POST to Home's route with a live Home sign-in (a Google one on the shared client, or an email one). */
-async function homeSend(body: unknown, o: { path?: string; env?: Partial<typeof env>; origin?: string | null; signedPath?: string } = {}): Promise<Response> {
-  const path = o.path ?? HOME_LINK_RETIRE_CANCEL_ENDPOINT;
-  const raw = JSON.stringify(body);
+/** A live Home sign-in: its key, and the header it signs for one request (a fresh counter each time). */
+interface HomeKey {
+  header: (path: string, raw: string, counter?: number) => string;
+}
+/**
+ * A Home sign-in as `who`: `other` (the default) is a Google account that is not in the wallet; `google` is the
+ * wallet's Google backup `G`; `email` its email backup `E` (the issuer's Home audience, which the chain's exit list
+ * must name).
+ */
+async function homeKey(who: 'other' | 'google' | 'email' = 'other', o: { aud?: string } = {}): Promise<HomeKey> {
   const kp = KeyPair.fromRandom('ed25519');
   const pub = Uint8Array.from(kp.getPublicKey().data);
   const expiresAtMs = Date.now() + 15 * 60_000;
   const salt = crypto.getRandomValues(new Uint8Array(32));
   const nonce = homeNonce({ signer: env.SIGNER_ACCOUNT, homePublicKey: pub, expiresAtMs, salt });
-  const jwt = await google.sign({ iss: GOOGLE_ISS, aud: SHARED, sub: `9${G}`, nonce, exp: Math.floor(Date.now() / 1000) + 3600 });
-  const c = ++homeCounter;
-  const sig = kp.sign(homeMessage({ signer: env.SIGNER_ACCOUNT, counter: c, method: 'POST', path: o.signedPath ?? path, body: new TextEncoder().encode(raw) })).signature;
-  const header = encodeHomeIdentity({ jwt, key: pub, expiresAtMs, salt, counter: c, sig: Uint8Array.from(sig) });
-  return call(path, { method: 'POST', rawBody: raw, headers: { ...(o.origin === null ? {} : { origin: o.origin ?? AUTH }), 'x-hana-home': header, 'content-type': 'application/json', 'cf-connecting-ip': randomIp() }, env: o.env ?? onEnv() });
+  const jwt =
+    who === 'email'
+      ? await emailToken({ aud: HOME_EMAIL_AUDIENCE, sub: E, nonce })
+      : await google.sign({ iss: GOOGLE_ISS, aud: o.aud ?? SHARED, sub: who === 'google' ? G : `9${G}`, nonce, exp: Math.floor(Date.now() / 1000) + 3600 });
+  return {
+    header: (path, raw, c = ++homeCounter) => {
+      const sig = kp.sign(homeMessage({ signer: env.SIGNER_ACCOUNT, counter: c, method: 'POST', path, body: new TextEncoder().encode(raw) })).signature;
+      return encodeHomeIdentity({ jwt, key: pub, expiresAtMs, salt, counter: c, sig: Uint8Array.from(sig) });
+    },
+  };
+}
+/** POST to Home's route with a live Home sign-in (`as`, or the one given in `home`). */
+async function homeSend(
+  body: unknown,
+  o: { path?: string; env?: Partial<typeof env>; origin?: string | null; signedPath?: string; as?: 'other' | 'google' | 'email'; home?: HomeKey; ip?: string; counter?: number } = {},
+): Promise<Response> {
+  const path = o.path ?? HOME_LINK_RETIRE_CANCEL_ENDPOINT;
+  const raw = JSON.stringify(body);
+  const home = o.home ?? (await homeKey(o.as ?? 'other'));
+  const header = home.header(o.signedPath ?? path, raw, o.counter);
+  return call(path, { method: 'POST', rawBody: raw, headers: { ...(o.origin === null ? {} : { origin: o.origin ?? AUTH }), 'x-hana-home': header, 'content-type': 'application/json', 'cf-connecting-ip': o.ip ?? randomIp() }, env: o.env ?? onEnv() });
 }
 const SHARED = 'shared-client.apps.googleusercontent.com';
 
@@ -203,7 +245,7 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('off: the switch off, or a contract before layout v7', () => {
-  const paths = [LINK_RETIRE_ENDPOINT, LINK_RETIRE_CANCEL_ENDPOINT, HOME_LINK_RETIRE_CANCEL_ENDPOINT];
+  const paths = [LINK_RETIRE_ENDPOINT, LINK_RETIRE_CANCEL_ENDPOINT, HOME_LINK_RETIRE_CANCEL_ENDPOINT, HOME_LINK_RETIRE_ENDPOINT];
 
   /** Every method on every path answers exactly what an unknown path answers. */
   async function expectNoRoutes(bindings: Partial<typeof env>): Promise<void> {
@@ -213,7 +255,7 @@ describe('off: the switch off, or a contract before layout v7', () => {
       expect(want.status).toBe(404);
       for (const path of paths) {
         const salt = newSalt();
-        const body = { jwt: await proofOf('google', { salt, action: ACTION[path]! }), epoch, salt, ...(path === HOME_LINK_RETIRE_CANCEL_ENDPOINT ? { scopeId: scope } : {}) };
+        const body = { jwt: await proofOf('google', { salt, action: ACTION[path]! }), epoch, salt, ...(path === HOME_LINK_RETIRE_CANCEL_ENDPOINT || path === HOME_LINK_RETIRE_ENDPOINT ? { scopeId: scope } : {}) };
         const r = await call(path, { method, headers: hanaHeaders(app), ...(method === 'POST' ? { body } : {}), env: bindings });
         expect({ status: r.status, body: noId(await r.text()), cors: r.headers.get('access-control-allow-origin'), allow: r.headers.get('allow') }, `${method} ${path}`).toEqual(want);
       }
@@ -223,9 +265,12 @@ describe('off: the switch off, or a contract before layout v7', () => {
     expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey', { env: bindings })).status).toBe(404);
     const salt = newSalt();
     expect((await homeSend({ jwt: await proofOf('passkey', { salt, action: CANCEL_RETIRE_ROOT_ACTION }), epoch, salt, scopeId: scope }, { env: bindings })).status).toBe(404);
+    // Home's request, with a live Home sign-in of the wallet's Google backup and its fresh proof (D1042).
+    const askSalt = newSalt();
+    expect((await homeSend({ jwt: await proofOf('google', { salt: askSalt, aud: SHARED }), epoch, salt: askSalt, scopeId: scope }, { env: bindings, as: 'google', path: HOME_LINK_RETIRE_ENDPOINT })).status).toBe(404);
   }
 
-  it('with PASSKEYS off (every generated config) the three paths are unknown paths: nothing is read from the chain, relayed or sent', async () => {
+  it('with PASSKEYS off (every generated config) the four paths are unknown paths: nothing is read from the chain, relayed or sent', async () => {
     retirement = waiting();
     fresh();
     for (const bindings of [emailEnv(), { ...emailEnv(), PASSKEYS: '1' }, { ...emailEnv(), PASSKEYS: 'ON' }] as Partial<typeof env>[]) {
@@ -687,10 +732,12 @@ describe('POST /v1/home/link/retire/cancel', () => {
     ]);
   });
 
-  it('Home never asks for a removal: there is no such route, and a retire-root proof at the cancel route is refused', async () => {
+  // D1042 (the Tech Lead, 2026-12-11) gave Home a request route of its own, `POST /v1/home/link/retire` (below). What
+  // this test still holds: the cancel route never asks, and the passkey's own proof never asks through Home.
+  it('Home’s cancel route never asks for a removal, and the passkey’s retire-root proof is not a request Home takes', async () => {
     const ask = await homeBody({ action: RETIRE_ROOT_ACTION });
-    const noRoute = await homeSend(ask, { path: '/v1/home/link/retire' });
-    expect(noRoute.status).toBe(404);
+    // Home's request route takes a backup's token only: the passkey's proof is not a body it reads.
+    expect((await refusal(await homeSend(ask, { path: HOME_LINK_RETIRE_ENDPOINT, as: 'google' }))).slice(0, 2)).toEqual([400, 'bad_request']);
     // The nonce is judged first, as the contract does: a proof for the other action is never this route's.
     expect(await refusal(await homeSend(ask))).toEqual([422, 'link_refused', 'link_mismatch']);
     retirement = waiting();
@@ -718,6 +765,345 @@ describe('POST /v1/home/link/retire/cancel', () => {
     const bare = await call(HOME_LINK_RETIRE_CANCEL_ENDPOINT, { method: 'POST', rawBody: JSON.stringify(body), headers: { origin: AUTH, 'content-type': 'application/json' }, env: onEnv() });
     expect(bare.status).toBe(401);
     expect(near.sent).toEqual([]);
+  });
+});
+
+// The Tech Lead's decision of 2026-12-11 (D1042): Home's own route for a backup to ask, superseding D1005 question 6
+// and D1028 question 9 (a). The person stands in for the app twice: the live Home sign-in, and a fresh token of the
+// same identity over the `retire-root` nonce of one wallet.
+describe('POST /v1/home/link/retire', () => {
+  /** A request's body as `who` (the wallet's Google backup on the shared client, or its email backup). */
+  const askBody = async (who: 'google' | 'email' = 'google', o: ProofOpts = {}): Promise<{ jwt: string; epoch: number; salt: number[]; scopeId: string }> => {
+    const salt = o.salt ?? newSalt();
+    // An email proof is the issuer's Home route's own (its marked `jti`) unless a test says otherwise.
+    return { jwt: await proofOf(who, { ...o, salt, action: o.action ?? RETIRE_ROOT_ACTION, ...(who === 'google' ? { aud: o.aud ?? SHARED } : { jti: o.jti ?? homeJti() }) }), epoch: o.epoch ?? epoch, salt, scopeId: o.scope ?? scope };
+  };
+  const ask = (body: unknown, o: Parameters<typeof homeSend>[1] = {}): Promise<Response> => homeSend(body, { path: HOME_LINK_RETIRE_ENDPOINT, as: 'google', ...o });
+  /** The scope lets the shared Google client in (as every wallet Home offers this on). */
+  beforeEach(() => {
+    const scopeView = near.views.get_scope!;
+    near.views.get_scope = (a) => {
+      const v = scopeView(a) as Json | null;
+      return v && a.scope_id === scope ? { ...v, allow_shared: true } : v;
+    };
+    near.exit = [['email', HOME_EMAIL_AUDIENCE]];
+    fresh();
+  });
+
+  it('a Google backup asks: one retire_root from the session pool with the proof’s exact arguments, the shares ended, the issuer told once, Journear’s own org billed', async () => {
+    // Vector 1 (a backup asks): the API's nonce builder gives its bytes for its inputs.
+    const i = vectors.inputs;
+    const v1 = vectors.removal.find((v) => v.action === RETIRE_ROOT_ACTION && v.by === 'token')!;
+    expect(hex(b64uBytes(await linkChangeNonce(i.signer, i.scope_id, RETIRE_ROOT_ACTION, fromHex(i.root.ik_hex), fromHex(v1.actor_ik_hex), i.epoch, fromHex(i.salt_hex))))).toBe(v1.nonce_hex);
+
+    const body = await askBody();
+    const r = await ask(body);
+    const b = await json(r);
+    expect(r.status, JSON.stringify(b)).toBe(200);
+    expect(b).toEqual({ result: { effectiveAtMs: expect.any(Number) }, nearTx: expect.any(String), sharesRevoked: true, requestId: expect.any(String) });
+    expect(near.sent).toHaveLength(1);
+    const tx = near.sent[0]!;
+    expect([tx.receiverId, tx.method]).toEqual([env.SIGNER_ACCOUNT, 'retire_root']);
+    expect(tx.args).toEqual({ scope_id: scope, jwt: body.jwt, epoch, salt: body.salt });
+    expect(sessionKeys).toContain(tx.publicKey);
+    expect(BigInt(tx.gas)).toBe(BigInt(DEFAULT_GAS_TGAS.retire_root) * 10n ** 12n);
+    // The same notice the app's route asks for: the scope and the root passkey only.
+    expect(asked).toEqual([{ url: 'https://email-issuer.internal/v1/email/removal-notice', method: 'POST', headers: { 'content-type': 'application/json' }, body: { scopeId: scope, rootSub: passkey.sub } }]);
+    // Journear's own org, a scope and no app: no partner is named or billed.
+    const events = ledger.events.filter((e) => e.scope_id === scope && e.app_id === null);
+    // A kind of its own: a removal request is never recorded as a cancel (security review of PR 363, L1).
+    expect(events.map((e) => [e.endpoint, e.org_id, e.outcome, e.relayed])).toEqual([['home_link_retire', HANA, 'ok', true]]);
+    expect(usageOf(app.id)).toEqual([]);
+  });
+
+  it('an email proof must be one the issuer’s Home route minted: an app flow’s token, and every near miss of the mark, is refused before a relay (D1046)', async () => {
+    // The very token an app's `link_change` code gives (the right audience, nonce, identity and epoch): only its `jti` differs.
+    const unmarked = ['AAECAwQFBgcICQoLDA0ODw', `home-retire.${'A'.repeat(21)}`, `home-retire.${'A'.repeat(23)}`, `Home-retire.${'A'.repeat(22)}`, `home-retire:${'A'.repeat(22)}`, `x${homeJti()}`, 'home-retire.'];
+    for (const jti of unmarked) {
+      const r = await ask(await askBody('email', { jti }), { as: 'email' });
+      expect(await refusal(r), jti).toEqual([403, HOME_PROOF_ONLY, undefined]);
+    }
+    // A token with no `jti` at all, or one that is not a string.
+    for (const jti of [undefined, 7, null]) {
+      const salt = newSalt();
+      const nonce = await linkChangeNonce(env.SIGNER_ACCOUNT, scope, RETIRE_ROOT_ACTION, fromHex(rootIk()), fromHex(ikOf('email')), epoch, Uint8Array.from(salt));
+      const jwt = await emailToken({ aud: emailAud(scope), sub: E, nonce, jti });
+      expect((await refusal(await ask({ jwt, epoch, salt, scopeId: scope }, { as: 'email' })))[0]).toBe(403);
+    }
+    expect(near.sent).toEqual([]);
+    expect(asked).toEqual([]);
+    expect(ledger.events.filter((e) => e.scope_id === scope && e.app_id === null)).toEqual([]);
+    // The app's own route still takes its own token, behind the app's gate (unchanged).
+    fresh();
+    expect((await send(LINK_RETIRE_ENDPOINT, 'email')).status).toBe(200);
+  });
+
+  it('a token the issuer’s Home route minted is Home’s own: the app’s routes refuse it before a relay, behind every app gate (review of PR 366)', async () => {
+    for (const endpoint of [LINK_RETIRE_ENDPOINT, LINK_RETIRE_CANCEL_ENDPOINT]) {
+      fresh();
+      // The app's own key, origin and gate, a genuine token of an active backup: only the mark differs.
+      expect(await refusal(await send(endpoint, 'email', { jti: homeJti() })), endpoint).toEqual([403, HOME_PROOF_ONLY_IN_HOME, undefined]);
+    }
+    expect(near.sent).toEqual([]);
+    expect(asked).toEqual([]);
+    // Unmarked, the app's route takes it as before.
+    fresh();
+    expect((await send(LINK_RETIRE_ENDPOINT, 'email')).status).toBe(200);
+  });
+
+  it('the mark changes nothing for Google: a Google proof needs none and gets none', async () => {
+    expect((await ask(await askBody())).status).toBe(200);
+  });
+
+  it('an email backup asks with its own fresh email token for the scope’s email client', async () => {
+    const body = await askBody('email');
+    const r = await ask(body, { as: 'email' });
+    const b = await json(r);
+    expect(r.status, JSON.stringify(b)).toBe(200);
+    expect(b).toEqual({ result: { effectiveAtMs: expect.any(Number) }, nearTx: expect.any(String), sharesRevoked: true, requestId: expect.any(String) });
+    expect(sentOf('retire_root').map((t) => t.args)).toEqual([{ scope_id: scope, jwt: body.jwt, epoch, salt: body.salt }]);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('a usage event only for a request that reached the relay: no refusal before it writes one, on Home’s request or Home’s cancel (review L3)', async () => {
+    const appless = () => ledger.events.filter((e) => e.scope_id === scope && e.app_id === null);
+    // Home's request: another account's proof, a stale epoch, a removal already waiting.
+    expect((await refusal(await ask(await askBody('google', { sub: `9${G}` })))).slice(0, 2)).toEqual([403, 'home_account_mismatch']);
+    fresh();
+    expect(await refusal(await ask(await askBody('google', { epoch: epoch + 1 })))).toEqual([422, 'link_refused', 'stale_epoch']);
+    retirement = waiting('email');
+    fresh();
+    expect(await refusal(await ask(await askBody()))).toEqual([422, 'link_refused', 'removal_waiting']);
+    // Home's cancel: nothing to cancel.
+    retirement = null;
+    fresh();
+    const keepSalt = newSalt();
+    const keep = { jwt: await proofOf('passkey', { salt: keepSalt, action: CANCEL_RETIRE_ROOT_ACTION }), epoch, salt: keepSalt, scopeId: scope };
+    expect(await refusal(await homeSend(keep))).toEqual([422, 'link_refused', 'no_removal']);
+    expect(near.sent).toEqual([]);
+    expect(appless()).toEqual([]);
+    // One that reaches the relay is one event.
+    fresh();
+    expect((await ask(await askBody())).status).toBe(200);
+    expect(appless().map((e) => [e.endpoint, e.outcome, e.relayed])).toEqual([['home_link_retire', 'ok', true]]);
+  });
+
+  it('the proof must be the same identity as Home’s sign-in: another Google account, the other kind of sign-in, and an outsider’s Home are refused before a relay', async () => {
+    // Home signed in as an outsider, the proof the wallet's real Google backup's.
+    expect((await refusal(await ask(await askBody(), { as: 'other' }))).slice(0, 2)).toEqual([403, 'home_account_mismatch']);
+    // Home signed in as the Google backup, the proof another Google account's.
+    expect((await refusal(await ask(await askBody('google', { sub: `9${G}` })))).slice(0, 2)).toEqual([403, 'home_account_mismatch']);
+    // Home signed in with Google, the proof the email backup's (both in the wallet): still not the same identity.
+    expect((await refusal(await ask(await askBody('email'))))).toEqual([403, 'home_account_mismatch', undefined]);
+    expect(near.sent).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
+  it('a Google proof must be for the shared client: the scope’s own client and the exit client are refused; an email proof for Home’s own audience too', async () => {
+    expect((await refusal(await ask(await askBody('google', { aud: OWN })))).slice(0, 2)).toEqual([403, 'not_shared_client']);
+    const EXIT = 'exit-client.apps.googleusercontent.com';
+    near.exit = [EXIT, ['email', HOME_EMAIL_AUDIENCE]];
+    fresh();
+    expect((await refusal(await ask(await askBody('google', { aud: EXIT })))).slice(0, 2)).toEqual([403, 'not_shared_client']);
+    // A scope that does not let the shared client in.
+    near.views.get_scope = () => null;
+    fresh();
+    const closed = await ask(await askBody());
+    expect(closed.status).toBeGreaterThanOrEqual(400);
+    expect(closed.status).not.toBe(401);
+    expect(near.sent).toEqual([]);
+  });
+
+  it('a refused proof answers 403 with its code, never 401 (401 on a Home route means Home’s own sign-in ended)', async () => {
+    // An expired token (past the tolerated skew), and a token signed by nobody.
+    const expired = await ask(await askBody('google', { expS: -600 }));
+    expect(expired.status).not.toBe(401);
+    expect(expired.status).toBeGreaterThanOrEqual(400);
+    const good = await askBody();
+    const [h, p] = good.jwt.split('.') as [string, string, string];
+    const forged = await ask({ ...good, jwt: `${h}.${p}.${'A'.repeat(342)}` });
+    expect(await refusal(forged)).toEqual([403, 'invalid_token', undefined]);
+    expect(near.sent).toEqual([]);
+  });
+
+  it('the nonce is this one change’s: a proof for a cancel, another epoch, another salt, another root or another scope is refused', async () => {
+    expect(await refusal(await ask(await askBody('google', { action: CANCEL_RETIRE_ROOT_ACTION })))).toEqual([422, 'link_refused', 'link_mismatch']);
+    const b = await askBody();
+    expect(await refusal(await ask({ ...b, epoch: epoch + 1 }))).toEqual([422, 'link_refused', 'link_mismatch']);
+    const c = await askBody();
+    expect(await refusal(await ask({ ...c, salt: newSalt() }))).toEqual([422, 'link_refused', 'link_mismatch']);
+    expect(await refusal(await ask(await askBody('google', { root: 'ab'.repeat(32) })))).toEqual([422, 'link_refused', 'link_mismatch']);
+    // A nonce made for another scope, sent for this one.
+    expect(await refusal(await ask(await askBody('google', { scope: 'otherscope' }).then((x) => ({ ...x, scopeId: scope }))))).toEqual([422, 'link_refused', 'link_mismatch']);
+    // An ordinary session nonce (what a sign-in's token carries) is no request either.
+    const session = await google.sign({ iss: GOOGLE_ISS, aud: SHARED, sub: G, nonce: 'A'.repeat(43), exp: Math.floor(Date.now() / 1000) + 600 });
+    expect(await refusal(await ask({ jwt: session, epoch, salt: newSalt(), scopeId: scope }))).toEqual([422, 'link_refused', 'link_mismatch']);
+    expect(near.sent).toEqual([]);
+  });
+
+  it('the contract’s rules, from the chain now: a waiting backup, a stale epoch, a removal already waiting or in force, no passkey root, each refused before a relay', async () => {
+    wallet({ google: 'pending' });
+    expect((await refusal(await ask(await askBody()))).slice(0, 2)).toEqual([409, 'link_pending']);
+    wallet();
+    epoch = 4;
+    wallet();
+    expect(await refusal(await ask(await askBody('google', { epoch: 3 })))).toEqual([422, 'link_refused', 'stale_epoch']);
+    retirement = waiting('email');
+    fresh();
+    expect(await refusal(await ask(await askBody()))).toEqual([422, 'link_refused', 'removal_waiting']);
+    retirement = waiting('email', true);
+    fresh();
+    expect((await refusal(await ask(await askBody()))).slice(0, 2)).toEqual([409, 'sign_in_removed']);
+    retirement = null;
+    // A Google account with a wallet of its own (no passkey): nothing to remove.
+    near.identities.set(`google#${G}`, { status: 'own', opened: true });
+    near.accounts.delete(`passkey#${passkey.sub}`);
+    fresh();
+    const salt = newSalt();
+    const jwt = await proofOf('google', { salt, aud: SHARED, root: ikOf('google'), epoch: 0 });
+    expect(await refusal(await ask({ jwt, epoch: 0, salt, scopeId: scope }))).toEqual([422, 'link_refused', 'not_a_passkey']);
+    expect(near.sent).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
+  it('someone who is not in the wallet can’t ask for it, even signed in to Home and with a fresh token of their own', async () => {
+    // The outsider's own fresh proof over the wallet's root: genuine, the same identity as their Home sign-in.
+    const salt = newSalt();
+    const outsider = `9${G}`;
+    const nonce = await linkChangeNonce(env.SIGNER_ACCOUNT, scope, RETIRE_ROOT_ACTION, fromHex(rootIk()), fromHex(ikSync(scope, 'google', outsider)), epoch, Uint8Array.from(salt));
+    const jwt = await google.sign({ iss: GOOGLE_ISS, aud: SHARED, sub: outsider, nonce, exp: Math.floor(Date.now() / 1000) + 600 });
+    const r = await ask({ jwt, epoch, salt, scopeId: scope }, { as: 'other' });
+    expect(r.status).toBe(422);
+    expect((await json(r)).code).toBe('link_refused');
+    expect(near.sent).toEqual([]);
+  });
+
+  it('the body is exactly {jwt, epoch, salt, scopeId} with a token; Home’s page only, with a live Home sign-in signed for this route and this body', async () => {
+    const good = await askBody();
+    for (const body of [{}, { jwt: good.jwt, epoch, salt: good.salt }, { ...good, memberKey: rootIk() }, { ...good, jwt: 'x' }, { ...good, epoch: -1 }, { ...good, salt: [1, 2] }, { ...good, scopeId: 'Not A Scope' }, { ...good, scopeId: [scope] }]) {
+      expect((await refusal(await ask(body))).slice(0, 2), JSON.stringify(Object.keys(body))).toEqual([400, 'bad_request']);
+    }
+    expect(toRemovalBody(good, true, 'token')).toEqual(good);
+    expect(toRemovalBody({ ...good, jwt: await proofOf('passkey', { salt: good.salt }) }, true, 'token')).toEqual({ error: 'jwt must be an ID token' });
+    expect((await refusal(await ask(good, { origin: 'https://wallet.example.com' }))).slice(0, 2)).toEqual([403, 'origin_not_allowed']);
+    // A Home signature made for another route, or for another body, does not open this one.
+    expect((await ask(good, { signedPath: HOME_LINK_RETIRE_CANCEL_ENDPOINT })).status).toBe(401);
+    const home = await homeKey('google');
+    const other = await askBody();
+    const swapped = await call(HOME_LINK_RETIRE_ENDPOINT, { method: 'POST', rawBody: JSON.stringify(good), headers: { origin: AUTH, 'x-hana-home': home.header(HOME_LINK_RETIRE_ENDPOINT, JSON.stringify(other)), 'content-type': 'application/json' }, env: onEnv() });
+    expect([swapped.status, (await json(swapped)).code]).toEqual([401, 'invalid_signature']);
+    const bare = await call(HOME_LINK_RETIRE_ENDPOINT, { method: 'POST', rawBody: JSON.stringify(good), headers: { origin: AUTH, 'content-type': 'application/json' }, env: onEnv() });
+    expect([bare.status, (await json(bare)).code]).toEqual([401, 'missing_home_identity']);
+    // The app's key opens nothing here: the route has no app gate to pass.
+    const withKey = await call(HOME_LINK_RETIRE_ENDPOINT, { method: 'POST', rawBody: JSON.stringify(good), headers: { 'x-hana-key': app.key, origin: AUTH, 'content-type': 'application/json' }, env: onEnv() });
+    expect([withKey.status, (await json(withKey)).code]).toEqual([401, 'missing_home_identity']);
+    const fromVault = await call(HOME_LINK_RETIRE_ENDPOINT, { method: 'POST', rawBody: JSON.stringify(good), headers: { ...hanaHeaders(app), 'content-type': 'application/json' }, env: onEnv() });
+    expect([fromVault.status, (await json(fromVault)).code]).toEqual([403, 'origin_not_allowed']);
+    const get = await call(HOME_LINK_RETIRE_ENDPOINT, { method: 'GET', headers: { origin: AUTH }, env: onEnv() });
+    expect(get.status).toBe(405);
+    expect((await call(HOME_LINK_RETIRE_ENDPOINT, { method: 'OPTIONS', headers: { origin: AUTH }, env: onEnv() })).status).toBe(204);
+    expect((await call(HOME_LINK_RETIRE_ENDPOINT, { method: 'OPTIONS', headers: { origin: 'https://evil.example' }, env: onEnv() })).status).toBe(403);
+    expect(near.sent).toEqual([]);
+  });
+
+  it('a Home request is used once: the same counter again is refused, and so is the same proof from a new request', async () => {
+    const home = await homeKey('google');
+    const body = await askBody();
+    const c = ++homeCounter;
+    expect((await ask(body, { home, counter: c })).status).toBe(200);
+    expect((await refusal(await ask(body, { home, counter: c }))).slice(0, 2)).toEqual([409, 'counter_reused']);
+    // A new counter, the same proof: one relay per proof (the claim the app's routes share).
+    retirement = null;
+    expect((await refusal(await ask(body, { home }))).slice(0, 2)).toEqual([409, 'link_in_flight']);
+    expect(sentOf('retire_root')).toHaveLength(1);
+    // And the app's route refuses that same proof too.
+    expect((await refusal(await send(LINK_RETIRE_ENDPOINT, 'google', { jwt: body.jwt, salt: body.salt }))).slice(0, 2)).toEqual([409, 'link_in_flight']);
+  });
+
+  it('the wallet’s 3 an hour is one count with the app’s route, in both directions; the account’s link-change window holds a request too', async () => {
+    expect((await send(LINK_RETIRE_ENDPOINT, 'passkey')).status).toBe(200);
+    expect((await ask(await askBody())).status).toBe(200);
+    expect((await send(LINK_RETIRE_ENDPOINT, 'email')).status).toBe(200);
+    expect(REMOVALS_PER_ROOT_HOUR).toBe(3);
+    const over = await ask(await askBody());
+    expect([over.status, (await json(over)).error]).toEqual([429, 'Rate limit exceeded (removal requests per wallet per hour)']);
+    expect(over.headers.get('retry-after')).toMatch(/^\d+$/u);
+    expect((await refusal(await send(LINK_RETIRE_ENDPOINT, 'google'))).slice(0, 2)).toEqual([429, 'rate_limited']);
+    expect(sentOf('retire_root')).toHaveLength(3);
+    // Another wallet: its account's shared link-change window, filled, refuses Home's request.
+    passkey = es256Passkey();
+    wallet();
+    const window = linkRootWindow(scope, rootIk(), false);
+    for (let i = 0; i < LINK_CHANGES_PER_ROOT_MINUTE; i++) await limiter(env, window.subject).hit(window.limits, Date.now());
+    expect((await refusal(await ask(await askBody()))).slice(0, 2)).toEqual([429, 'rate_limited']);
+    expect(sentOf('retire_root')).toHaveLength(3);
+  });
+
+  it('per address 10 a minute and per Home key 5 a minute, each before anything is relayed', async () => {
+    await startOfMinuteClock();
+    const ip = randomIp();
+    for (let i = 0; i < HOME_RETIRE_PER_IP_MINUTE; i++) await call(HOME_LINK_RETIRE_ENDPOINT, { method: 'POST', rawBody: '{}', headers: { origin: AUTH, 'content-type': 'application/json', 'cf-connecting-ip': ip }, env: onEnv() });
+    const eleventh = await call(HOME_LINK_RETIRE_ENDPOINT, { method: 'POST', rawBody: '{}', headers: { origin: AUTH, 'content-type': 'application/json', 'cf-connecting-ip': ip }, env: onEnv() });
+    expect([eleventh.status, (await json(eleventh)).code]).toEqual([429, 'rate_limited']);
+    const home = await homeKey('google');
+    for (let i = 0; i < HOME_RETIRE_PER_KEY_MINUTE; i++) expect((await refusal(await ask({}, { home }))).slice(0, 2)).toEqual([400, 'bad_request']);
+    const sixth = await ask(await askBody(), { home });
+    expect([sixth.status, (await json(sixth)).error]).toEqual([429, 'Rate limit exceeded (per Home key per minute)']);
+    expect(near.sent).toEqual([]);
+  });
+
+  it('many requests through Home are counted on their own, raise an alarm line and refuse nothing; the count is not an app’s', async () => {
+    const lines: string[] = [];
+    for (const m of ['log', 'warn', 'error'] as const) vi.spyOn(console, m).mockImplementation((l: string) => void lines.push(String(l)));
+    const count = limiter(env, 'home:removals');
+    for (let i = 0; i < REMOVALS_PER_APP_HOUR; i++) await count.hit([{ name: 'hour', windowMs: 3_600_000, max: REMOVALS_PER_APP_HOUR }], Date.now());
+    expect((await ask(await askBody())).status).toBe(200);
+    const alarm = lines.map((l) => JSON.parse(l) as Json).filter((l) => l.event === 'passkey_removals_high');
+    expect(alarm).toHaveLength(1);
+    expect(alarm[0]).not.toHaveProperty('appId');
+    expect(alarm[0]!.endpoint).toBe(HOME_LINK_RETIRE_ENDPOINT);
+  });
+
+  it('the contract’s refusals come back as answers, the proof stays claimed, and nothing is asked of the issuer for a request that failed', async () => {
+    near.contract.retire_root = () => {
+      throw new Error('A removal is already waiting');
+    };
+    const body = await askBody();
+    expect(await refusal(await ask(body))).toEqual([422, 'contract_rejected', 'removal_waiting']);
+    expect(asked).toEqual([]);
+    // A relay that ran and was refused keeps its proof's claim (a second copy can only fail on chain).
+    expect((await refusal(await ask(body))).slice(0, 2)).toEqual([409, 'link_in_flight']);
+    expect(sentOf('retire_root')).toHaveLength(1);
+  });
+
+  it('a paused contract refuses before a relay, and a chain that can’t be read is 502', async () => {
+    near.paused = true;
+    fresh();
+    const paused = await ask(await askBody());
+    expect([paused.status, (await json(paused)).code]).toEqual([503, 'paused']);
+    near.paused = false;
+    near.views.get_identity = () => {
+      throw new Error('down');
+    };
+    fresh();
+    expect((await refusal(await ask(await askBody()))).slice(0, 2)).toEqual([502, 'near_unavailable']);
+    expect(near.sent).toEqual([]);
+  });
+
+  it('nothing in a log line or an answer names the proof, a sub or an identity key', async () => {
+    const lines: string[] = [];
+    for (const m of ['log', 'warn', 'error'] as const) vi.spyOn(console, m).mockImplementation((l: string) => void lines.push(String(l)));
+    const body = await askBody();
+    const okAnswer = await ask(body);
+    const okText = await okAnswer.text();
+    expect(okAnswer.status, okText).toBe(200);
+    const mismatch = await ask(await askBody(), { as: 'other' });
+    const mismatchText = await mismatch.text();
+    const stale = await ask(await askBody('google', { epoch: 9 }));
+    const staleText = await stale.text();
+    const all = [lines.join('\n'), okText, mismatchText, staleText].join('\n');
+    for (const secret of [body.jwt, body.jwt.split('.')[2]!, passkey.sub, G, E, rootIk(), ikOf('google'), ikOf('email')]) expect(all).not.toContain(secret);
+    expect(all).toContain('"event":"removal_notice_asked"');
   });
 });
 

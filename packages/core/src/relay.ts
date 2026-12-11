@@ -326,11 +326,11 @@ export interface LinkBanner {
  *   day, core removal-text.ts), and `recorded` says the chain recorded a removal in force. The window answers in the next
  *   slot with another passkey answer (`{passkey}`: try again, or a registering proof that finishes a sign-up), with
  *   `{choice: 'keep'}` after `removal_waiting` only (go on signing in), or with `{error}` (the user stopped).
- *   Piece 6-5: on `removal_waiting`, `self` says the passkey itself asked (else another sign-in of the wallet did), and
+ *   On `removal_waiting`, `self` says the passkey itself asked (else another sign-in of the wallet did), and
  *   `change` (only when the vault can still relay a change and tell its outcome in this sign-in) holds what the
  *   window's challenges for "Keep this passkey" and "Remove that sign-in" commit to (PasskeyRemovalChange); the window
  *   may then answer `{removal}` (RelayRemovalPayload).
- * - `passkey_removal` (piece 6-5): what became of that change. `action` is the window's; `outcome`: `done` (stopped,
+ * - `passkey_removal`: what became of that change. `action` is the window's; `outcome`: `done` (stopped,
  *   or the sign-in removed), `none` (a stop found no removal waiting: someone else stopped it), `refused` (nothing
  *   changed: `code` says why, PasskeyRemovalFailure), `late` (the removal took force first: `effectiveAtMs` is when),
  *   `unknown` (it can't be told whether it was made: `code`). With a removal still waiting, `effectiveAtMs` and `waitMs`
@@ -365,7 +365,7 @@ export type FollowNotice =
   | { t: 'passkey_removal'; action: PasskeyRemovalAction; outcome: PasskeyRemovalOutcome; code?: string; effectiveAtMs?: number; waitMs?: number };
 
 /**
- * What a window's challenge for a change to a waiting removal commits to (piece 6-5): the `link_change` nonce's parts
+ * What a window's challenge for a change to a waiting removal commits to: the `link_change` nonce's parts
  * the window can't know itself. The window recomputes the nonce (core links.ts `linkChangeNonce`) with the action its
  * own button names, so a notice can't make a click on "Keep this passkey" sign anything else. Identity keys only, never
  * a `sub`: the passkey's own (the account's root), the account's epoch, the vault's fresh salt (32 bytes, base64url),

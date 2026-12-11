@@ -10,13 +10,26 @@ import { base64UrlDecode, base64UrlEncode, sha256, toHex, utf8 } from './bytes.t
 import { BUILD_ID_RE } from '@hana-id/env/build-id';
 import { emailSub, isDisposableDomain, isGoogleHosted, normalizeEmail, sealEmail, type SealedEmailSource } from '@hana-id/email';
 import type { PartnerClientProof } from '@hana-id/console-core';
-import { HOME_EMAIL_AUDIENCE } from '@hana-id/core/home';
+import { HOME_EMAIL_AUDIENCE, HOME_RETIRE_JTI_PREFIX } from '@hana-id/core/home';
 import { ApiUnavailable, type IssuerApp, appById, appByKey, isPublishableKey, scopeHasEmailApp } from './apps.ts';
 import { forgetScope, rememberScope, rememberedScope, startEarly, useEarly } from './early-scope.ts';
 import type { ChallengeRecord, TicketRecord } from './challenge.ts';
 import { type ChallengeId, decryptEmail, encryptEmail, newChallengeId, parseChallengeId } from './challenge-id.ts';
 import { type AccountView, ChainUnavailable } from './chain.ts';
-import { type HomePurpose, MALFORMED_LINK_CHANGE, type Purpose, commitmentNonce, homeCommitmentNonce, isHomePurpose, isScopeId, maxSessionMs, parseSessionCommitment } from './commitment.ts';
+import {
+  HOME_RETIRE_KIND,
+  type HomePurpose,
+  MALFORMED_LINK_CHANGE,
+  type Purpose,
+  commitmentNonce,
+  homeCommitmentNonce,
+  homeRetireNonce,
+  isHomePurpose,
+  isScopeId,
+  maxSessionMs,
+  parseHomeRetireCommitment,
+  parseSessionCommitment,
+} from './commitment.ts';
 import { type Judgement, type Side, judge } from './decide.ts';
 import type { Deps } from './deps.ts';
 import { recordUserEmailLater } from './directory.ts';
@@ -775,6 +788,12 @@ export async function handleResend(request: Request, ctx: Ctx): Promise<Response
     const route = await homeAudience(ctx, st.purpose as HomePurpose, st.scopeId);
     if (!route.ok) return route.response;
   }
+  // A Home removal code (D1046) is mailed again only while the wallet still stands as it did when the code was asked.
+  const homeRetire = fromHomeRetire(st);
+  if (homeRetire) {
+    const refused = await homeRetireStands(ctx, cid, st);
+    if (refused) return refused;
+  }
   // Reserved before the code changes, in the order start uses; a silent (suppressed) challenge takes the same path.
   const box = mailboxLimiter(deps, st.mailboxKey);
   const res = await box.reserveSend(requesterKey(ipOf(request)), now, st.owner, ctx.limits.mailbox);
@@ -787,7 +806,7 @@ export async function handleResend(request: Request, ctx: Ctx): Promise<Response
     await box.refund(send);
     return tryLater(ctx, 'domain');
   }
-  const budget = home ? await homeBudget(ctx, box) : await reserveBudget(ctx, st.appId, st.budgetShare, isOwner ? ownerBudgetKind(st.owner, now) : 'user');
+  const budget = home || homeRetire ? await homeBudget(ctx, box) : await reserveBudget(ctx, st.appId, st.budgetShare, isOwner ? ownerBudgetKind(st.owner, now) : 'user');
   if (!budget) {
     await box.refund(send);
     await releaseDomain(deps, st.domainKey, dom.r);
@@ -861,6 +880,12 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
     if (!route.ok) return route.response;
     homeRoute = route.aud;
   }
+  // A Home removal code (D1046): the wallet is read again, on both providers, before the code is compared, so a
+  // refusal (or a chain that can't be read) never spends it; the token is minted on this reading.
+  if (fromHomeRetire(live)) {
+    const refused = await homeRetireStands(ctx, cid, live);
+    if (refused) return refused;
+  }
   // The check is reserved in the mailbox limiter before the code is compared (one atomic call), so concurrent guesses
   // can't all pass a lock check before any is counted; it is refunded when the code was right. The challenge counts
   // its own attempts atomically too.
@@ -895,6 +920,8 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
   if (rec.domainKey) await limiter(deps, `dom:${rec.domainKey}`).domainVerified(rec.domainRes, rec.mailboxKey, now);
   // Hana Home's challenges (handleHomeStart): no app, no device ticket, no directory row, no case B.
   if (isHomePurpose(rec.purpose) && homeRoute) return homeVerified(ctx, cid, rec, rec.purpose, homeRoute);
+  // Passport Home's removal code (D1046): no app either; one token, marked as Home's.
+  if (fromHomeRetire(rec)) return homeRetireVerified(ctx, cid, rec);
   const app = await appById(deps.env.API, rec.appId);
   if (!app?.active || !app.emailOn || app.scopeId !== rec.scopeId) return fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app');
   // Checked again at minting (D1034): a switch turned off since `start` mints nothing and mails no notice.
@@ -1092,6 +1119,75 @@ async function homeAudience(ctx: Ctx, purpose: HomePurpose, scopeId: string): Pr
   return (await chain.homeEmailExit()) ? { ok: true, aud: HOME_AUDIENCE } : notCovered();
 }
 
+/** The one refusal of a Home removal code whose wallet doesn't stand as the request says (see `homeRetireGate`). */
+export const HOME_RETIRE_REFUSED = 'retire_refused';
+
+/**
+ * Whether a challenge is Passport Home's removal code (D1046): started by `home/start` (`hana-home`, which is no app's
+ * id) as a `link_change` code. Its shape is checked where it is used (`homeRetireStands`, `homeRetireVerified`): a
+ * record under Home's name that isn't a whole removal code mints nothing.
+ */
+const fromHomeRetire = (rec: { appId: string; purpose: Purpose }): boolean => rec.appId === HOME_ISSUER_APP && rec.purpose === 'link_change';
+
+/**
+ * The gate of a Home removal code (D1046), the chain's alone (no app is read, as every Home code): the contract has
+ * removals, the scope lists its own email client (the token's only audience: never `hana-home`), and the account the
+ * email identity `sub` is in, read from both RPC providers (they must agree), is a passkey's with exactly the root and
+ * epoch the request names, no removal waiting or in force, and this identity an ACTIVE member of it (a backup; never
+ * the root). Null when it stands. Every way it doesn't is one answer, `409 retire_refused`, in one sentence: nothing
+ * says which rule refused, so the route tells nobody whether an address is in a wallet (the caller has already shown
+ * a live Passport Home sign-in of this very address). A chain that can't be read, or providers that differ, throw (502).
+ */
+async function homeRetireGate(ctx: Ctx, scopeId: string, sub: string, removal: { rootIk: string; epoch: number }): Promise<Response | null> {
+  const { chain } = ctx.deps;
+  const refused = (): Response => fail(ctx, 409, HOME_RETIRE_REFUSED, `${BRAND.home} can’t send a code to remove that passkey`);
+  if ((await chain.retireDelayMs()) === null) return refused();
+  // Home's email sign-in itself must still be in force (`("email", "hana-home")` on the exit list): the council's
+  // emergency removal of it (D483) stops this code and its mail as it stops every other Home code.
+  if (!(await chain.homeEmailExit())) return refused();
+  const scope = await chain.scope(scopeId);
+  if (!scope?.clients.some(([p, a]) => p === EMAIL_PROVIDER && a === emailClientAud(scopeId))) return refused();
+  const account = await chain.accountOnBoth(scopeId, EMAIL_PROVIDER, sub);
+  if (!account || account.retirement || account.root.provider !== PASSKEY_PROVIDER) return refused();
+  const own = toHex(identityKey(scopeId, EMAIL_PROVIDER, sub));
+  const rootKey = toHex(identityKey(scopeId, account.root.provider, account.root.sub));
+  if (rootKey !== removal.rootIk || rootKey === own || account.epoch !== removal.epoch) return refused();
+  if (!account.members.some((m) => m.key === own && m.provider === EMAIL_PROVIDER && m.active)) return refused();
+  return null;
+}
+
+/**
+ * `homeRetireGate` for a live challenge (`resend`, and `verify` before the code is compared). A suppressed address's
+ * challenge holds no address: it passes here, since nothing is ever mailed for it and every code is wrong.
+ */
+async function homeRetireStands(ctx: Ctx, cid: ChallengeId, live: { scopeId: string; silent: boolean; emailEnc: string; action?: string; removal?: { rootIk: string; epoch: number } }): Promise<Response | null> {
+  const gone = (): Response => fail(ctx, 410, 'challenge_expired', 'The code expired, was used or ran out of attempts: start again');
+  if (live.action !== RETIRE_ROOT_ACTION || !live.removal) return gone();
+  if (live.silent) return null;
+  const email = await decryptEmail(cid, live.emailEnc);
+  if (email === null) return gone();
+  return homeRetireGate(ctx, live.scopeId, await emailSub((await ctx.deps.keys()).sub, email), live.removal);
+}
+
+/**
+ * A Home removal code that was right (handleVerify, after `homeRetireStands` read the wallet): one token of the
+ * address's own `sub`, for the scope's own email client (`email:{scope}`, what the contract's `retire_root` takes),
+ * with the `retire-root` nonce `home/start` computed, and a `jti` marked as Home's (`HOME_RETIRE_JTI_PREFIX`: the
+ * API's Home route takes an email proof only with it, and no app flow mints it). The wallet's other email sign-ins
+ * are told as the token leaves, as for an app's removal code. `{idToken}` only, as every Home code: no device ticket,
+ * no directory row.
+ */
+async function homeRetireVerified(ctx: Ctx, cid: ChallengeId, rec: ChallengeRecord): Promise<Response> {
+  const gone = (): Response => fail(ctx, 410, 'challenge_expired', 'The code expired, was used or ran out of attempts: start again');
+  if (rec.action !== RETIRE_ROOT_ACTION || !rec.removal || typeof rec.nonce !== 'string') return gone();
+  const email = await decryptEmail(cid, rec.emailEnc);
+  if (email === null) return gone();
+  const sub = await emailSub((await ctx.deps.keys()).sub, email);
+  ctx.deps.waitUntil(noticeOnIssue(ctx, rec.scopeId, sub, rec.removal, HOME_ISSUER_APP));
+  const { token: idToken } = await mint(ctx, { id: HOME_ISSUER_APP }, scopeAudience(rec.scopeId), sub, rec.nonce, 'link_change', `${HOME_RETIRE_JTI_PREFIX}${randomId(16)}`);
+  return ok(ctx, 200, { idToken }, { appId: HOME_ISSUER_APP, purpose: rec.purpose });
+}
+
 /**
  * `POST /v1/email/home/start` (D463): Hana Home's email code, for its own sign-in (`kind: 'identity'`) or for opening
  * one app's wallet (`kind: 'derive'`). `{email, kind, commitment}` and nothing else: no publishable key (Hana Home is
@@ -1108,22 +1204,59 @@ export async function handleHomeStart(request: Request, ctx: Ctx): Promise<Respo
   if (!parsed.ok) return fail(ctx, parsed.status, 'bad_request', parsed.message);
   const b = parsed.body;
   if (!isObj(b) || !onlyKeys(b, ['email', 'kind', 'commitment'], ['identity'])) return fail(ctx, 400, 'bad_request', 'Body must be {email, kind, commitment, identity?}');
+  const IDENTITY_RULE = 'identity is required for kind derive and refused otherwise';
+  const asksRetire = b.kind === HOME_RETIRE_KIND;
   // A derive code needs the caller's Hana Home sign-in (`identity`); the sign-in's own code takes none.
-  if ((b.kind === 'derive') !== (b.identity !== undefined)) return fail(ctx, 400, 'bad_request', 'identity is required for kind derive and refused otherwise');
+  if (!asksRetire && (b.kind === 'derive') !== (b.identity !== undefined)) return fail(ctx, 400, 'bad_request', IDENTITY_RULE);
   const limited = (await ipLimit(ctx, request, ctx.limits.ipStart)) ?? (await ipLimit(ctx, request, ctx.limits.ipHomeStart));
   if (limited) return limited;
+  // A removal code (D1046) exists only where the contract has removals (layout v7: `get_config` lists
+  // `retire_delay_ms`, read from the 60 s cache, after the requester's own limits counted). On an older contract
+  // `retire` is the unknown kind it has always been, answered in the same words; a chain that can't be read answers 502.
+  // The address and the body's shape come first, with no chain read (review of PR 366): a malformed `retire` body is
+  // answered in the words an older contract's issuer has always used for it (an unknown kind; `identity` sent where
+  // none is taken), whichever contract is deployed, so those answers never depend on the chain being readable.
   if (typeof b.email !== 'string' || b.email.length > 1024) return fail(ctx, 400, 'invalid_email', 'Not a valid email address');
   const r = normalizeEmail(b.email);
   if (!r.ok) return fail(ctx, 400, 'invalid_email', 'Not a valid email address');
   const now = deps.now();
-  const c = homeCommitmentNonce(deps.env.SIGNER_ACCOUNT, b.kind, b.commitment, now);
-  if (!c.ok) return fail(ctx, 400, 'bad_request', c.message);
-  // Only someone signed in to Hana Home as this very address can have a "open one of your wallets" code mailed to it.
-  if (c.value.purpose === 'home_session' && !(await homeIdentityHolds(ctx, b.identity, r.email))) return fail(ctx, 401, 'home_identity_invalid', `Sign in to ${BRAND.home} with this email first`);
+  const parsedRetire = asksRetire ? parseHomeRetireCommitment(b.commitment) : null;
+  if (asksRetire && (!parsedRetire?.ok || b.identity === undefined)) {
+    if (b.identity !== undefined) return fail(ctx, 400, 'bad_request', IDENTITY_RULE);
+    const unknown = homeCommitmentNonce(deps.env.SIGNER_ACCOUNT, b.kind, b.commitment, now);
+    return fail(ctx, 400, 'bad_request', unknown.ok ? 'Malformed commitment' : unknown.message);
+  }
+  const retire = asksRetire && (await deps.chain.retireDelayMs()) !== null;
+  if (asksRetire && !retire) return fail(ctx, 400, 'bad_request', IDENTITY_RULE);
+  let c: { purpose: Purpose; scopeId: string | null; nonce: string };
+  let removal: { rootIk: string; epoch: number } | null = null;
+  /** A removal code only: the address's own `sub` (the actor), never logged. */
+  let actorSub = '';
+  if (retire && parsedRetire?.ok) {
+    // Only someone signed in to Passport Home as this very address can have a removal code mailed to it.
+    if (!(await homeIdentityHolds(ctx, b.identity, r.email))) return fail(ctx, 401, 'home_identity_invalid', `Sign in to ${BRAND.home} with this email first`);
+    // The actor is this address's own email identity in that scope, computed here: never a key the page sent.
+    actorSub = await emailSub((await deps.keys()).sub, r.email);
+    const actorIk = toHex(identityKey(parsedRetire.value.scopeId, EMAIL_PROVIDER, actorSub));
+    removal = { rootIk: parsedRetire.value.rootIk, epoch: parsedRetire.value.epoch };
+    c = { purpose: 'link_change', scopeId: parsedRetire.value.scopeId, nonce: homeRetireNonce(deps.env.SIGNER_ACCOUNT, parsedRetire.value, actorIk) };
+  } else {
+    const checked = homeCommitmentNonce(deps.env.SIGNER_ACCOUNT, b.kind, b.commitment, now);
+    if (!checked.ok) return fail(ctx, 400, 'bad_request', checked.message);
+    // Only someone signed in to Hana Home as this very address can have a "open one of your wallets" code mailed to it.
+    if (checked.value.purpose === 'home_session' && !(await homeIdentityHolds(ctx, b.identity, r.email))) return fail(ctx, 401, 'home_identity_invalid', `Sign in to ${BRAND.home} with this email first`);
+    c = checked.value;
+  }
   const agg = (await aggregateLimits(ctx, request)) ?? (await homeAggregateLimits(ctx, request));
   if (agg) return agg;
-  const route = await homeAudience(ctx, c.value.purpose, c.value.scopeId ?? '');
-  if (!route.ok) return route.response;
+  if (removal) {
+    // The gate is the chain's: this address is an active backup of that passkey's wallet, as both providers have it now.
+    const refused = await homeRetireGate(ctx, c.scopeId ?? '', actorSub, removal);
+    if (refused) return refused;
+  } else {
+    const route = await homeAudience(ctx, c.purpose as HomePurpose, c.scopeId ?? '');
+    if (!route.ok) return route.response;
+  }
   if (isDisposableDomain(r.domain)) return fail(ctx, 400, 'email_domain_not_allowed', 'Addresses on this domain can’t be used to sign in');
 
   const keys = await deps.keys();
@@ -1162,11 +1295,15 @@ export async function handleHomeStart(request: Request, ctx: Ctx): Promise<Respo
   const code = newCode();
   const rec: ChallengeRecord = {
     appId: HOME_ISSUER_APP,
-    appName: HOME_APP_NAME,
-    scopeId: c.value.scopeId ?? '',
-    purpose: c.value.purpose,
-    nonce: c.value.nonce,
+    // A removal code's mail names nothing (mail.ts: an empty name is no app), Passport Home's own codes ignore it.
+    appName: removal ? '' : HOME_APP_NAME,
+    scopeId: c.scopeId ?? '',
+    purpose: c.purpose,
+    nonce: c.nonce,
     autoLink: null,
+    // A removal code: the declared action picks the mail's words (the removal's own, which name no app) and the
+    // root and epoch the notices at minting are checked against.
+    ...(removal ? { action: RETIRE_ROOT_ACTION, removal } : {}),
     seal: null,
     silent: suppressed,
     emailEnc: suppressed ? '' : await encryptEmail(id, r.email),

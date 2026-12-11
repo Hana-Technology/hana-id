@@ -498,7 +498,8 @@ The scope is always the app's (D1). Checks after the gate and shape (`400 bad_re
    `iss azp aud sub iat exp nonce nbf jti auth_time at_hash` (`at_hash` since D342: the hash of an access token issued
    with the ID token, nothing personal), else `400 token_has_pii` with `data: {claim}`, before any chain read that
    takes the request's input (on `POST /v1/login` only `get_config` and `get_issuer("google")`, which take none, may
-   already be under way, D979; D1006: and the fetch of Google's published keys, begun beside the gate for any
+   already be under way, D979, and since D1040 `get_scope` of the app's own scope for an app with no web client of
+   its own, as on the wallet lookup; D1006: and the fetch of Google's published keys, begun beside the gate for any
    request whose `x-hana-key` is shaped like a publishable key, which takes nothing from the request either);
    nothing is relayed.
 3. `nonce` equals the session nonce recomputed with `SIGNER_ACCOUNT` and the app's scope (`400 nonce_mismatch`).
@@ -878,10 +879,10 @@ methods accept a passkey's ordinary proof as the acting sign-in's from v7; these
 `src/passkey/signer-panics.ts`, so a passkey refused because it was removed (`409 sign_in_removed`) is never counted
 as a verifier mismatch.
 
-### Removing a passkey (`/v1/link/retire`, `/v1/link/retire/cancel`, `/v1/home/link/retire/cancel`) · built, unreachable (D1021)
+### Removing a passkey (`/v1/link/retire`, `/v1/link/retire/cancel`, `/v1/home/link/retire`, `/v1/home/link/retire/cancel`) · built, unreachable (D1021, D1042)
 
 `src/retire.ts`; the design is `passkey-spec.md` "Removing a passkey: the design of its own piece", section 6; the
-contract's part is `contract-interface.md` "Removing a passkey (v7)". **Not reachable in any env:** the three paths
+contract's part is `contract-interface.md` "Removing a passkey (v7)". **Not reachable in any env:** the four paths
 exist only when `PASSKEYS` is `on` (only the manifest's `passkey` block sets it; no env has one) **and** the env's contract is layout v7 (`get_config`
 lists `retire_delay_ms`). Otherwise the router does not match them and answers its own `404 not_found` for every
 method, `OPTIONS` included, exactly as for an unknown path: with the switch off nothing is read; with it on, only the
@@ -892,20 +893,36 @@ read: `502 near_unavailable`.
 |---|---|---|---|---|
 | `POST /v1/link/retire` | Journear's vault and sign-in pages (`origins.ts`), with the app's key (`x-hana-key`), as `/v1/link/cancel`; never a partner page | `{jwt, epoch, salt}` | `retire_root(scope_id, jwt, epoch, salt)` | `{result: {effectiveAtMs}, nearTx}` |
 | `POST /v1/link/retire/cancel` | the same | `{jwt, epoch, salt}` | `cancel_retire_root(scope_id, jwt, epoch, salt)` | `{result: null, nearTx}` |
+| `POST /v1/home/link/retire` (D1042) | Passport Home's page (`Origin` = the auth origin) with a live Home sign-in that is **Google or email** (`x-hana-home`, its key's signature over this exact body, a counter used once); a passkey Home sign-in is `403 backup_only`; an email proof must be one the issuer's Home route minted (`403 not_home_proof`, D1046). No app key: Home borrows none (D902) | `{jwt, epoch, salt, scopeId}`, one wallet a request | `retire_root` | `{result: {effectiveAtMs}, nearTx, sharesRevoked}` |
 | `POST /v1/home/link/retire/cancel` | Passport Home's page (`Origin` = the auth origin) with a live Home sign-in (`x-hana-home`, as every Home route: the Home token or, with `PASSKEYS` on, the passkey's `hana-home` proof (P5-c, D1032; a blocked address refused before it is read), its key's signature over this exact body, a counter used once) | `{jwt, epoch, salt, scopeId}` | `cancel_retire_root` | `{result: null, nearTx, sharesRevoked}` |
 
 `jwt` is the actor's proof, passed to the contract as it came: a backup's ID token (Google or email, whatever the
 app's `login_methods` say) whose `nonce` is the `link_change` nonce for the action (`retire-root` or
 `cancel-retire-root`) over the root's identity key, the actor's own identity key, the epoch and the salt; or the
-passkey's own **ordinary** proof for `passkey:<scope_id>` carrying that nonce's 32 bytes. Home's route takes the
-passkey's proof only. A registering proof is `422 link_refused` `reason: registering_proof`; a proof for another
-audience, `hana-home` included, is `403 scope_mismatch`. **Home has no route that asks for a removal** (`"Home may
-cancel, not ask"` is kept by Journear's pages and this API, not by the contract).
+passkey's own **ordinary** proof for `passkey:<scope_id>` carrying that nonce's 32 bytes. Home's cancel route takes
+the passkey's proof only. A registering proof is `422 link_refused` `reason: registering_proof`; a proof for another
+audience, `hana-home` included, is `403 scope_mismatch`.
+
+**Home's request (`POST /v1/home/link/retire`; the Tech Lead's decision of 2026-12-11, D1042, which supersedes "Home
+may cancel, not ask").** For a backup sign-in only, and stricter than the app's route before the same checks: Home's
+sign-in must be Google or email (a passkey is `403 backup_only`); an email proof must be one the email issuer's own
+Home route minted (`POST /v1/email/home/start` with `kind: 'retire'`, D1046: its signed `jti` is `home-retire.` and 22
+base64url characters, which no other issuer route mints), else `403 not_home_proof`, so no email proof made in an
+app's window passes here without that app's gate (the app's route still takes its own, and refuses a Home-marked
+one: `403 home_proof_only_in_home` on `/v1/link/retire` and `/v1/link/retire/cancel`); `jwt` must
+be an ID token, never a passkey proof's text (`400
+bad_request`: a passkey never asks for its own removal here); the token's identity must be Home's own sign-in's,
+provider and `sub` (`403 home_account_mismatch`); a Google token must be for one of the contract's shared Google
+clients (`403 not_shared_client`, as `POST /v1/home/link/cancel`; `502 near_unavailable` when that can't be read). A
+token that fails its checks is `403`, never `401` (Home's gate keeps `401` for Home's own sign-in). From there it is
+the app route's own code: steps 4 to 6 below with the same limits (the wallet's 3 an hour and 6 a day are shared
+between the two routes), the same notice mails, the wallet's devices signed out, and D1022's counting. Passport
+Home's page offers it to a Google sign-in on a shared-client wallet only (`architecture.md`).
 
 Checks, in order; each refusal relays nothing:
 
 1. The gate: the app gate with the removals' per-address window (10 a minute), or the Home gate (10 a minute per
-   address, 5 a minute per Home key).
+   address, 5 a minute per Home key; Home's request and Home's cancel each have their own windows).
 2. The body, exactly its fields: `jwt` an ID token or a passkey proof's text, `epoch` a u64, `salt` 16 to 64 bytes
    (`400 bad_request`).
 3. The proof. A token: `login-token.ts`, as a link removal, then its client admitted for the scope. A passkey proof:
@@ -922,7 +939,7 @@ Checks, in order; each refusal relays nothing:
 6. One relay per proof across routes (`409 link_in_flight`), then the limits (`429 rate_limited`). A **request**:
    the account's link-change window (10 a minute, 100 a day, shared with link cancels and unlinks) and 3 an hour and
    6 a day for one wallet; requests across one app are only counted (a log line `passkey_removals_high` past 20 an
-   hour or 100 a day). A **cancel**: only its own count, 5 a day for one waiting removal at one epoch by one sign-in (D1022); a
+   hour or 100 a day; Home's requests are counted together, with no app in the line). A **cancel**: only its own count, 5 a day for one waiting removal at one epoch by one sign-in (D1022); a
    cancel that was certainly not executed is taken back. Past 20 cancels an hour for one wallet a log line
    (`passkey_removal_cancels_high`) says so and refuses nothing. A passkey proof
    also takes an open-relay slot (`429` `reason: passkey_busy`), settled as a sign-in's: a request's from the app's
@@ -949,7 +966,9 @@ After a relay that succeeded: the account's vault shares end in every app of the
 the wallet directory is synced, and, for a request, the email issuer is told in the background through the
 `EMAIL_ISSUER` binding (`POST /v1/email/removal-notice`, below). A notice that can't be asked for (no binding, the
 issuer down) is one error log line `removal_notice_asked` and never changes the answer. The ledger records a request
-as `link_unlink`, a cancel as `link_cancel`, Home's cancel as `home_link_cancel` (Journear's own org, no app).
+as `link_unlink`, a cancel as `link_cancel`, Home's cancel as `home_link_cancel` and Home's request as
+`home_link_retire` (usage migration 0013; both Journear's own org, no app). On Home's two routes an event is written
+only for a request that reached the relay (as Home's link cancel; D585): a refusal before it writes none.
 
 The contract's own refusals come back as every link refusal does (`422 contract_rejected` with `reason`:
 `removal_waiting`, `no_removal`, `last_sign_in`, `not_a_passkey`, `registering_proof`), and two as states: `409
@@ -1475,7 +1494,11 @@ parameters' session nonce (`400 nonce_mismatch`) → the signature over the look
 (since 2026-12-09, as `/v1/login` does (D979), the two views the next step reads that take nothing from the request,
 `get_config` and, for a token whose unverified `iss` is Google's, `get_issuer("google")`, are started once the switch
 is on and the token looks like a JWT naming a key, so they run beside the token and signature checks; each only when
-this instance holds no answer from the last 60 s; their answers count only in the next step) →
+this instance holds no answer from the last 60 s; their answers count only in the next step; since D1040, for a
+Google-shaped token on an app with no web client of its own (the kind that signs in through a shared client),
+`get_scope` of the app's own scope is started there too, only when this instance holds no answer from the last 10 s,
+none is in flight and its `get_config`, if held, lists a shared client: the next step joins that read instead of
+starting it after `get_config` answered, and judges it as before) →
 then every "no" is `200 {known: false}` with no reason: the token's audience a client of the app's scope and the chain
 gate (paused, unknown key) → the budgets (30 an hour per identity, twice the app's sign-ins a minute per app (its
 plan's `per_minute`), 3 per
@@ -1483,7 +1506,9 @@ session key; past one, `{known: false}`; alerts `lookup_budget_exhausted`: the a
 hour, the identity budget once per env and clock hour with no app, org or scope, the session-key budget none, a log
 line only; since 2026-12-09 the app's budget is asked beside the session-key count, and the identity budget beside
 the audience and chain-gate reads only when the audience is known good without a chain read (the app's own Google web
-client, or a `scope_for_client` answer this instance cached naming the app's scope), otherwise after them; judged and
+client, a `scope_for_client` answer this instance cached naming the app's scope, or, since D1040 and only for an app
+with no web client of its own, one of Journear's shared Google clients as the env's config lists them,
+`SHARED_GOOGLE_CLIENTS`), otherwise after them; judged and
 charged in this order: a token for another client never touches the identity budget, an identity count taken beside
 a chain gate that then refuses is given back in the background, and the app's budget is never asked for a request
 refused before it) → the
@@ -2327,15 +2352,18 @@ a real difference: any signed-in person can report their own wallets. The admin'
 show and email it (playbook `home-address-mismatch`). No `sub`, identity key, Support ID or address is logged.
 
 **`GET /v1/home/config`** (`Origin` must be `AUTH_ORIGIN`, 403 `origin_not_allowed` otherwise; per IP 60/min, window
-`home:config:ip`): `200 {serverTimeMs, signer, sharedGoogleClientId, exitGoogleClientId, emailSignIn, requestId}`. `sharedGoogleClientId` is the
+`home:config:ip`): `200 {serverTimeMs, signer, sharedGoogleClientId, exitGoogleClientId, emailSignIn, [passkeySignIn,] requestId}`. `sharedGoogleClientId` is the
 first shared Google client in force (`effectiveSharedClients`, cached ≤ 60 s), or `null` when there is none; an email user
 can still sign in. `exitGoogleClientId` is the first exit Google client in force (`effectiveExitClients`; contract v4,
 D468), or `null` against an older contract or an empty list (fail closed: Home has no exit route then). The page signs in
 with the shared client while there is one and with the exit client otherwise (D490, D618, through `/home/callback`), and
 opens an app's wallet with the exit client only where the app's coverage is `exit`. `emailSignIn` (H10) is `true` only
 when the env has an email issuer (`EMAIL_ISS`) and `("email", "hana-home")` is an exit client in force (the same rule
-`homeGate` applies, D494), and only while the env's `EMAIL_ISSUER_URL`, when set, is an http(s) URL (D669); an API from before H10 sends no field and the page reads it as `false`. Failures: `429
-rate_limited`, `502 near_unavailable`, `503 rate_limiter_unavailable`.
+`homeGate` applies, D494), and only while the env's `EMAIL_ISSUER_URL`, when set, is an http(s) URL (D669); an API from before H10 sends no field and the page reads it as `false`. `passkeySignIn` (passkey piece 6-6, D1039) is
+sent **only with `PASSKEYS=on`**, so with the switch off the answer is byte for byte as before; then it is `true` only
+while `("passkey", "hana-home")` is an exit client in force (the rule `homeGate` applies to a passkey proof, D1032), and
+the page offers "Continue with a passkey" only when it is exactly `true` (and the build has a passkey domain on the
+auth origin's host). Failures: `429 rate_limited`, `502 near_unavailable`, `503 rate_limiter_unavailable`.
 
 **The identity (`homeGate`).** Every later `/v1/home/*` call sends `x-hana-home`: `b64url(json {jwt, key, expiresAtMs, salt,
 counter, sig})` (`@hana-id/core/home`: at most 12 288 characters, exactly these six fields, canonical base64url, `key` and
@@ -2664,7 +2692,7 @@ gate records `500 internal`, as the router answers.
 |---|---|
 | `request_id`, `at_ms` | the request id (the idempotency key) and the request's start |
 | `org_id`, `app_id`, `scope_id` | from the gate row (owner actions: no app; the scope's org read from `scopes` after the response, `org_legacy` for a scope the hot DB doesn't hold or when D1 can't be read, `usage_org_unavailable`). A Home derive: no app, the request's scope, and the org that pays for it (below) |
-| `endpoint` | `login`, `session`, `derive`, `revoke`, `unlock`, `owner_action`, `link`, `link_cancel`, `link_unlink`, `home_login`, `home_link_cancel` (D902, migrations-usage 0011: Passport Home's cancel of a waiting link, no app, Journear's own org) |
+| `endpoint` | `login`, `session`, `derive`, `revoke`, `unlock`, `owner_action`, `link`, `link_cancel`, `link_unlink`, `home_login`, `home_link_cancel` (D902, migrations-usage 0011: Passport Home's cancel of a waiting link, no app, Journear's own org), `wallet_fingerprints` (D982, migrations-usage 0012: with its app), `home_link_retire` (D1042, migrations-usage 0013: Passport Home's request to remove a passkey, no app, Journear's own org) |
 | `outcome`, `status`, `code`, `latency_ms` | as the request log (`code` null for ok) |
 | `relayed` | a transaction that can execute was sent: an ok relay, or `contract_rejected`, `timeout`, `near_error` with a `nearTx`; never `relayer_busy` or `near_rejected` (they name a transaction that can't execute), nor anything that never reached NEAR, nor an unlock |
 | `near_tx`, `relayer_pk`, `relayer_nonce` | whenever the relay names a transaction: the pool key that signed it (`ed25519:…`) and its nonce (the `RelayerKey` result, for the admin's daily nonce cross-check) |
@@ -3744,6 +3772,7 @@ Vars are generated from `envs/<env>.json` by `apps/api/scripts/gen-wrangler.ts` 
 |---|---|---|---|
 | `NEAR_RPC` | var | `rpc` | |
 | `NEAR_RPC_FALLBACK` | var, optional | `rpcFallback` | only written when set; the vault page's and the export page's `connect-src` (the API's own fallbacks are `NEAR_RPC_FALLBACKS`) |
+| `SHARED_GOOGLE_CLIENTS` | var, optional | `sharedGoogleClientIds` | a JSON array of client ids, written only when non-empty (D1040). Read by the wallet lookup only, to decide whether the identity budget may be asked beside the audience's chain reads; it admits no token (the chain decides which clients are shared and which scopes allow them); anything but a JSON array of non-empty strings counts as none |
 | `NEAR_RPC_FALLBACKS` | var, optional | `apiRpcFallbacks`, else `[rpcFallback]` | a JSON array of URLs, written only when non-empty: the endpoints the API asks after `NEAR_RPC`, in order ("RPC view timeout and failover", D435); entries that aren't http(s) URLs or repeat one are dropped, at most 3 kept |
 | `SIGNER_ACCOUNT` | var | `signer` | only receiver ever called |
 | `RELAYER_ACCOUNT` | var | `relayer` | pays gas |
@@ -3887,7 +3916,8 @@ signatures, bodies, keys, CKD responses, relay bodies or panic text. At runtime 
 | `proof`, `limits`, `share`, `session`, `wallets`, `sign` | `/v1/identity/token` (I): the session signature, the per-session limit and marker, the share and settings rows, the chain session, the wallet proofs, signing |
 | `records`, `session`, `insert`, `near` | `/v1/wallets/record` (W): the records' checks, the chain session, the D1 batch, the NEAR wallet's own write (D756) |
 | `checks`, `budgets`, `path`, `rows` | `POST /v1/wallets/lookup` (D982), one after another: the body, token, nonce and signature; the audience and chain-gate reads with the three budgets; `get_identity` (and a member's root budget); the rows and the lookup's record (D1) |
-| `audience`, `identityBudget`, `appBudget`, `sessionCount` | `POST /v1/wallets/lookup`, inside `budgets` (not added up): each read's own round trip (`audience` from the end of `checks`: `get_config` and `get_issuer` start earlier, beside the token check, so it is what is left of them, plus `scope_for_client`): the audience and chain-gate chain reads, the identity budget's limiter object, the app's limiter object, the session-key count (D1). The last two always run side by side; the first two only when the audience was known good without a chain read (the app's own web client, or a cached `scope_for_client`), else one after the other |
+| `audience`, `identityBudget`, `appBudget`, `sessionCount` | `POST /v1/wallets/lookup`, inside `budgets` (not added up): each read's own round trip (`audience` from the end of `checks`: `get_config` and `get_issuer` start earlier, beside the token check, so it is what is left of them, plus `scope_for_client`): the audience and chain-gate chain reads, the identity budget's limiter object, the app's limiter object, the session-key count (D1). The last two always run side by side; the first two only when the audience was known good without a chain read (the app's own web client, a cached `scope_for_client`, or since D1040 a shared client the env's config lists), else one after the other |
+| `audClient`, `audConfig`, `audScope`, `audIssuer` | `/v1/login`, inside `scope` (`audClient`, `audScope`) and `chainGate` (`audConfig`, `audIssuer`), for the session token's check only; and `POST /v1/wallets/lookup`, inside `audience` (D1040; overlapping, not added up): the wait this request saw for `scope_for_client`, `get_config`, `get_scope` (only when the check asks for the scope's view: a shared client; summed if asked twice) and `get_issuer`. About 0 for an answer this instance had cached; the rest of the read when it was already in flight (the views started beside the token check) |
 | `tokenCheck`, `standing`, `counter`, `scope`, `sessionKey`, `chainGate`, `link` | `/v1/login`, inside `checks` (parts of the lap, each read's own round trip, overlapping, **not added up**; 2026-12-09): the token check (a JWKS fetch when the keys aren't cached; a link token's is added; never named `token`, a field name the log drops, D473), `get_identity` (the standing), a copy of the same request in flight in this isolate, the audience read, the session-key read, the chain gate, the link precheck's reads (only with `linkJwt`). The nonce and the signatures are CPU only (0) |
 | `quota` | `/v1/login`, inside `relay`: the app's quota on its limiter object, asked after every check (D100) |
 | `keysWarm`, `relayWarm` | `/v1/login` (D1006; parts, overlapping, **not added up**, each absent when it did not run): `keysWarm` the fetch of Google's keys begun beside the gate (absent when the isolate held fresh keys; `tokenCheck` then holds only what was left of this request's own fetch); `relayWarm` the round trip that told the relayer key object beside the chain reads (begun after the token check; never for a passkey proof). Absent from a line written before they settled |
@@ -4621,7 +4651,7 @@ Ignore this email."
 
 Hana Home's code, from `AUTH_ORIGIN` only: `{email, kind, commitment, identity?}` and no other field (no `pk`, no
 nonce) → `202 {challengeId, expiresAtMs, resendAfterMs}`, then the shared `resend` and `verify`. `identity` is required for
-`derive` and refused for `identity` (`400 bad_request`): the caller's Hana Home identity token, minted by this issuer for
+`derive` and `retire` and refused for `identity` (`400 bad_request`): the caller's Hana Home identity token, minted by this issuer for
 this address (signature, `iss`, audience `hana-home`, unexpired with 60 s of skew, issuance purpose `home`, `sub` the
 address's own), else `401 home_identity_invalid` and nothing mailed (D629).
 
@@ -4631,6 +4661,28 @@ address's own), else `401 home_identity_invalid` and nothing mailed (D629).
 - `kind: 'derive'`: opening one app's wallet. `commitment = {scopeId, sessionPublicKey: [32 bytes], expiresAtMs, keyIndex:
   0, maxUses: 1, salt: [16..64 bytes]}`, the end at most 20 minutes away (the API's Home session rule); the nonce is the
   session nonce of these.
+- `kind: 'retire'` (D1046; only on a contract with removals, layout v7: on an older one it is the unknown kind it
+  always was, `400 bad_request` in the same words): the code for Passport Home's "Remove this passkey", asked by an
+  email backup. `commitment = {scopeId, rootIk: 64 lowercase hex, epoch, salt: [32 bytes]}` and nothing else: no
+  action, no actor, no nonce. The nonce is the `retire-root` `link_change` nonce of the signer, the scope, that root,
+  **the address's own identity key as the actor** (computed here from the address's `sub`), the epoch and the salt.
+  Order: the requester's IP limits; the address (`400 invalid_email`) and the body's shape, with no chain read (a
+  malformed commitment or a missing `identity` is `400 bad_request` in the words of an unknown kind, on any
+  contract); the contract's settings (the kind exists or not); the identity check (`401 home_identity_invalid`). Then
+  the wallet is read from NEAR on both providers and must stand exactly so: Home's email sign-in is in force
+  (`("email", "hana-home")` on the exit list, so the emergency removal stops this code and its mail too), the scope
+  lists its email client `email:{scope}`, the address's
+  identity is in an account whose own sign-in is a passkey with that `rootIk` and that `epoch`, no removal waits or is
+  in force, and the address is an active backup of it. Every way it doesn't is one answer, `409 retire_refused`,
+  with one sentence and nothing mailed (it says nothing a signed-in person can't read on NEAR for their own address;
+  an address that isn't the caller's own never gets this far); a chain that can't be read is `502`. Then the
+  mailbox, domain and budget limits exactly as `derive`. The wallet is read again at `resend` and at `verify` before
+  the code is compared (`409 retire_refused` then, the code unspent, D668). The mail is the removal code mail in its
+  form without an app's name (subject "Your code to remove a sign-in method", D1022). `verify` answers `200
+  {idToken}` only: audience `email:{scope}` (what the contract's `retire_root` takes), purpose `link_change`, the
+  address's own `sub`, that nonce, and a `jti` of `home-retire.` and 22 base64url characters. Only this route mints
+  that `jti` form, and `POST /v1/home/link/retire` takes an email proof only with it. Minting it sends the removal
+  notices as for an app's `retire-root` code (D1021).
 
 The nonce is never taken from the request (H1's review condition): a `hana-home` token's nonce is always a Home or a
 session nonce, never a client proof's, so no owner can register `("email", "hana-home")` with one (the contract refuses

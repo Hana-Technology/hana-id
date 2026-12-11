@@ -29,6 +29,8 @@ export class SoftAuthenticator implements PasskeyCredentials {
   noPublicKey = false;
   /** Flags in authData (UP | UV by default). */
   flags = 0x05;
+  /** Piece 6-4: the flags byte of a create's authenticator data (`getAuthenticatorData()`); null: the call is absent. */
+  createFlags: number | null = null;
 
   constructor(
     readonly rpId: string,
@@ -47,11 +49,23 @@ export class SoftAuthenticator implements PasskeyCredentials {
     this.passkeys.push(passkey);
     const spki = concatBytes(SPKI_P256_PREFIX, p256.getPublicKey(priv, false));
     const noKey = this.noPublicKey;
+    const createFlags = this.createFlags;
+    const authData = (): ArrayBuffer => {
+      const data = new Uint8Array(37);
+      data[32] = createFlags as number;
+      return data.buffer;
+    };
     return {
       type: 'public-key',
       id: base64UrlEncode(passkey.id),
       rawId: Uint8Array.from(passkey.id).buffer,
-      response: { getPublicKey: () => (noKey ? null : Uint8Array.from(spki).buffer), getPublicKeyAlgorithm: () => -7, clientDataJSON: new ArrayBuffer(8), attestationObject: new ArrayBuffer(8) },
+      response: {
+        getPublicKey: () => (noKey ? null : Uint8Array.from(spki).buffer),
+        getPublicKeyAlgorithm: () => -7,
+        clientDataJSON: new ArrayBuffer(8),
+        attestationObject: new ArrayBuffer(8),
+        ...(createFlags === null ? {} : { getAuthenticatorData: authData }),
+      },
     } as unknown as Credential;
   }
 

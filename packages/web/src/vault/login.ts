@@ -70,6 +70,7 @@
 // the BLS scalar `a` live only in this module's scope. Nothing is logged.
 import {
   ApiError,
+  parseAccountView,
   apiRequestIdOf,
   type AppConfig,
   type Bytes,
@@ -92,6 +93,9 @@ import {
   type TokenLoginMethod,
   type RelayPayload,
   type RelayPasskeyAnswer,
+  type BackupOffer,
+  type BackupProves,
+  base64UrlDecode,
   type RelayPasskeyPayload,
   type RelayTokenPayload,
   isRelayPasskey,
@@ -124,6 +128,7 @@ import {
   linkAccountNonce,
   linkChangeNonce,
   linkNewNonce,
+  signupBackupNonceFor,
   newAppKey,
   newSessionKey,
   pathIdentity,
@@ -132,7 +137,6 @@ import {
   relayIdFor,
   sessionHashOf,
   sessionNonce,
-  parseAccountView,
   sha256,
   signCreate,
   signDerive,
@@ -644,6 +648,15 @@ export interface LoginContext {
    * wallet's sign-in methods and tells the app's other tabs to drop theirs (`links`).
    */
   linksChanged?(): void;
+  /** Piece 6-4: a passkey wallet's later backup was added (pending until `effectiveAtMs`): the vault tells the partner. */
+  linkAdded?(provider: string, effectiveAtMs: number): void;
+  /** Piece 6-4 (passkey-spec.md 6.3 E): a signing call of the page waits for this sign-in's wallet; no backup is offered then. */
+  signingWaits?(): boolean;
+  /**
+   * Piece 6-4 (D1038): whether the contract takes the backup chosen at sign-up, read on both providers (the v7 mark);
+   * false on any doubt. Absent: never offered.
+   */
+  signupLinkOn?(): Promise<boolean>;
   /** The split fallback (/v1/sessions then /v1/derive counter 1) until the ship gate decides. A passkey sign-in never uses it. */
   flow: 'combined' | 'split';
   /**
@@ -823,6 +836,8 @@ type AuthParams = {
   methods?: LoginMethod[];
   /** Piece 6: the passkey proof's end time, only with `passkey` among `methods`. */
   passkeyExpiresAtMs?: number;
+  /** Piece 6-4: the backup at sign-up may be offered (email only). */
+  signupBackup?: true;
   /** `passkey` only with `passkey` among `methods` (piece 6-3). */
   method?: LoginMethod;
   emailHint?: string;
@@ -1163,6 +1178,10 @@ abstract class PopupTask<T> {
    * methods, an SDK of PASSKEY_SDK_MIN or later). Only then is a passkey's answer or the `passkey` stage taken.
    */
   protected passkeyOffered = false;
+  /** Piece 6-4: the contract takes a sign-up's backup (read before the window's hello); then auth-params offers it. */
+  protected signupGateOpen = false;
+  /** Piece 6-4: auth-params offered the backup at sign-up (`signupBackup`): only then is one taken. */
+  protected signupBackupOffered = false;
   /**
    * D1035: the window answered a `passkey_check` with `{choice: 'other'}` and the sign-in goes on, by Google or email,
    * on its own leg (core `passkeySwitchLeg`). From then on a passkey's answer is refused as in a login without one.
@@ -1484,8 +1503,12 @@ abstract class PopupTask<T> {
     this.helloSource = e.source;
     const params = this.params;
     // The copies posted are the only ones besides the vault's; structured clone copies them again, so zero after.
+    // Piece 6-4: the backup at sign-up, only if the contract's mark was read by now (else never in this sign-in).
+    const signup = this.signupGateOpen && this.passkeyOffered && this.emailOffered && !params.task;
+    this.signupBackupOffered = signup;
     const message: AuthParams = {
       ...params,
+      ...(signup ? { signupBackup: true as const } : {}),
       sessionPublicKey: Uint8Array.from(params.sessionPublicKey),
       salt: Uint8Array.from(params.salt),
       relayKey: Uint8Array.from(params.relayKey),
@@ -1597,6 +1620,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   private readonly leaveWrites: EarlyWrite[] = [];
   /** D990: the reserved `leave` slot until it is settled (the notice, or `early_discard`), then null. */
   private leaveSlot: { send(n: FollowNotice): void } | null = null;
+  /** Piece 6-4: the later backup this passkey sign-in may offer (its answer read beside the sign-in), and the passkey's id. */
+  private backup: { offer: Promise<BackupOffer | null>; credentialId: string } | null = null;
+  /** Piece 6-4: the offer as read when `leave` was written (it rides in `leave`, so the window stays to show it). */
+  private leaveBackup: BackupOffer | null = null;
   private leaveTimer: unknown = null;
   /** D1009: the token was read from the relay (the sign-in's step 7 is behind it). */
   private tokenRead = false;
@@ -1708,7 +1735,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         if (banners === null && !this.aborted && !this.leaveClosed && this.windowSeenClosed) this.letWindowGo();
         return;
       }
-      slot.send({ t: 'leave', banners });
+      slot.send({ t: 'leave', banners, ...(this.leaveBackup ? { backup: this.leaveBackup } : {}) });
       this.letWindowGo();
     } catch {
       // The slot is refilled with `early_discard` when the channel closes (fillWriteHoles).
@@ -1811,6 +1838,36 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   private passkeySettingsRead(fresh = false): SettingsRead {
     if (!this.passkeySettings || fresh) this.passkeySettings = startSettingsRead(this.ctx.near.independent(this.abortCtl.signal), this.ctx.config.scopeId, () => this.ctx.clock.now());
     return this.passkeySettings;
+  }
+
+  /**
+   * Piece 6-4 (D1038, D1034): the backup chosen at sign-up, judged before anything is sent. Only where auth-params
+   * offered it, only beside a registering proof (the sign-up), only an email token (email only, the Tech Lead,
+   * 2026-12-11) for this session's and this passkey's `signup_backup` nonce, of an address with no wallet that is in no
+   * account (`signup_link`'s own refusals, judged first). Null: taken; else the refusal's code for the window.
+   */
+  private async judgeSignupBackup(token: string, signIn: PasskeySignIn, x: PasskeyRun): Promise<string | null> {
+    const { ctx } = this;
+    if (!this.signupBackupOffered || signIn.form !== 'registering' || !isJsonFormToken(token)) return 'token_invalid';
+    let app: AppConfig;
+    try {
+      app = await ctx.appConfig();
+    } catch {
+      return 'api_unavailable';
+    }
+    const nonce = signupBackupNonceFor(x.session, signIn.sub);
+    const who = await new TokenCheck(ctx, app, emailChainOf(ctx), () => undefined).email(token, nonce).catch(() => null);
+    if (!who || who.ref.provider !== EMAIL_PROVIDER) return 'token_invalid';
+    const scopeId = ctx.config.scopeId;
+    try {
+      const [view, account] = await Promise.all([ctx.near.identity(scopeId, who.ref.provider, who.ref.sub), ctx.near.account(scopeId, who.ref.provider, who.ref.sub)]);
+      if (view.key !== identityKeyHex(scopeId, who.ref.provider, who.ref.sub)) return 'api_unavailable';
+      if (view.opened) return 'has_wallet';
+      if (view.status !== 'own' || account !== null) return 'already_linked';
+    } catch {
+      return 'api_unavailable';
+    }
+    return null;
   }
 
   protected override passkeyPrompted(): void {
@@ -1930,6 +1987,16 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const passkeyOn = passkeyOffered(env, app, ctx.sdk, this.request.method);
     if (this.request.method === 'passkey' && !passkeyOn) throw fail('login_method_unavailable', 'Passkey sign-in is not available for this app');
     this.passkeyOffered = passkeyOn;
+    // Piece 6-4 (D1038): the backup at sign-up (email only) needs both, and the contract's `signup_link`: read now, on
+    // both providers, beside the session key and the window's opening; offered only if it said yes by the hello.
+    if (passkeyOn && emailOn && ctx.signupLinkOn) {
+      void ctx.signupLinkOn().then(
+        (on) => {
+          this.signupGateOpen = on;
+        },
+        () => undefined,
+      );
+    }
     // With a chooser (email or a passkey offered) the user may not go to Google at all.
     const chooser = emailOn || passkeyOn;
     // D979: a login that can only go to Google fetches Google's keys now, while the popup opens and the user is at
@@ -2051,7 +2118,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         const shareOffered = this.emailShareOffered;
         let other: PasskeyOther;
         try {
-          return await this.passkeyLogin(relayed.payload.passkey, { app, scopeCheck, sessionKey, session, passkeyExpiresAtMs: passkeyExpiresAtMs as number, timings, mark, lap: () => lap });
+          return await this.passkeyLogin(relayed.payload.passkey, { app, scopeCheck, sessionKey, session, passkeyExpiresAtMs: passkeyExpiresAtMs as number, timings, mark, lap: () => lap, firstBackup: relayed.payload.backup ?? null });
         } catch (e) {
           if (!(e instanceof PasskeyOther)) throw e;
           other = e;
@@ -2446,6 +2513,13 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     this.emailShareOffered = false;
     const nonce = passkeySessionNonce(x.session);
     let signIn: PasskeySignIn;
+    /** The answer that signed in (piece 6-4 reads its flags and id for the later backup). */
+    let used: RelayPasskeyAnswer = first;
+    /** The sign-in went on past a waiting removal of this passkey (`keep`): no backup is offered (6-4). */
+    let removalWaits = false;
+    /** Piece 6-4: the backup chosen at sign-up that rides with the answer now judged, and the one taken (judged). */
+    let backup: string | null = x.firstBackup ?? null;
+    let signupBackup: string | null = null;
     try {
       const input = {
         env,
@@ -2470,12 +2544,20 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           const outcome: PasskeyOutcome = held ?? (await checkPasskeyAnswer(answer, input));
           held = null;
           this.check();
+          /** Piece 6-4: why the sign-up's backup is refused (the sign-up itself passed), told to the window. */
+          let backupRefused: string | null = null;
           if (outcome.kind === 'ok') {
-            signIn = outcome.signIn;
-            break;
+            backupRefused = backup === null ? null : await this.judgeSignupBackup(backup, outcome.signIn, x);
+            this.check();
+            if (backupRefused === null) {
+              signIn = outcome.signIn;
+              used = answer;
+              signupBackup = backup;
+              break;
+            }
           }
           const follow = this.follow;
-          if (!follow || follow.noticesSent >= PASSKEY_NOTICES_MAX) throw passkeyStop(outcome);
+          if (!follow || follow.noticesSent >= PASSKEY_NOTICES_MAX) throw backupRefused !== null ? fail('login_cancelled', 'The backup chosen at sign-up was refused') : passkeyStop(outcome as PasskeyRefused);
           dropOffer();
           // A change ("Keep this passkey", "Remove that sign-in") is offered only while its outcome still fits in the
           // channel: one notice more than the checks (PASSKEY_NOTICES_MAX), so `leave` and the last word keep their room.
@@ -2483,7 +2565,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
             offer = await removalOffer(input.views, config.scopeId, outcome.signIn);
             this.check();
           }
-          const slot = await follow.notice(passkeyCheckNotice(outcome, offer), true);
+          const notice: FollowNotice = backupRefused !== null ? { t: 'passkey_check', result: 'backup_refused', code: backupRefused } : passkeyCheckNotice(outcome as PasskeyRefused, offer);
+          const slot = await follow.notice(notice, true);
           const reply = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
           this.check();
           if (outcome.kind === 'removal_waiting' && offer && isRelayRemoval(reply)) {
@@ -2491,6 +2574,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
             dropOffer();
             if (next.kind === 'ok') {
               signIn = next.signIn;
+              used = answer;
+              // Piece 6-4: the account's removal just changed in this sign-in: no backup is offered after it.
+              removalWaits = true;
               break;
             }
             held = next;
@@ -2504,10 +2590,13 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
               continue;
             }
             signIn = outcome.signIn;
+            used = answer;
+            removalWaits = true;
             break;
           }
           if (isRelayPasskey(reply)) {
             answer = reply.passkey;
+            backup = reply.backup ?? null;
             continue;
           }
           // D1035: "Use another way", only where the window offers it: after "not ready" (W21's screen). Nothing of this
@@ -2536,9 +2625,27 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const path = loginPath(config.scopeId, PASSKEY_PROVIDER, signIn.sub, KEY_INDEX);
     // D263: the root this device last opened for this passkey (only ever itself).
     await this.checkPin(who.ref, who.ref);
+    // Piece 6-4 (6.3 E, D1028 question 6): the later backup, offered only to a wallet that existed before this run (never
+    // on the sign-up's own run, nor a passkey's first wallet in this scope), with no backup active or waiting, never to a
+    // passkey whose removal waits, while no signing call of the page waits for the wallet, and only while the channel
+    // has room for the offer's notices.
+    const follow = this.follow;
+    this.backup =
+      follow && signIn.form === 'ordinary' && signIn.view.opened && !removalWaits && follow.noticesSent <= FOLLOW_SLOTS / 2 - BACKUP_NOTICES && !ctx.signingWaits?.()
+        ? { offer: readBackupOffer(ctx, signIn.sub, used), credentialId: used.id }
+        : null;
     // D990: the banners for `leave` (a failed read is made once more; two failures keep the window).
     const readOnce = (): Promise<LinkBanner[] | null> => (this.aborted || this.leaveClosed || this.leaveSettled ? Promise.resolve(null) : accountBanners(ctx, who, path, null, null).catch(() => null));
-    const leaveBanners = this.follow && this.earlyCloseAt(x.app) ? accountBanners(ctx, who, path, null, null).catch(readOnce) : null;
+    const bannersRead = this.follow && this.earlyCloseAt(x.app) ? accountBanners(ctx, who, path, null, null).catch(readOnce) : null;
+    // The offer rides in `leave` (the window stays for it): both reads answer before `leave` is written.
+    const offerRead = this.backup?.offer ?? null;
+    const leaveBanners =
+      bannersRead && offerRead
+        ? Promise.all([bannersRead, offerRead]).then(([b, o]) => {
+            this.leaveBackup = o;
+            return b;
+          })
+        : bannersRead;
 
     // Step 9: the chain, combined only.
     ctx.progress('chain');
@@ -2561,7 +2668,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       pk2,
       link: null,
       passkeyProof: signIn.proof,
-      body: { jwt: signIn.proof, sessionPublicKey: Array.from(sessionKey.publicKey), expiresAtMs, salt: Array.from(salt), keyIndex: KEY_INDEX, maxUses, signature: [], pk1, pk2 },
+      ...(signupBackup !== null ? { passkeyLink: signupBackup } : {}),
+      body: { jwt: signIn.proof, sessionPublicKey: Array.from(sessionKey.publicKey), expiresAtMs, salt: Array.from(salt), keyIndex: KEY_INDEX, maxUses, signature: [], pk1, pk2, ...(signupBackup !== null ? { linkJwt: signupBackup } : {}) },
     });
     pairing.start();
     const result = await chain.combined().finally(pairing.stop);
@@ -3737,7 +3845,15 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       follow.close();
       return;
     }
-    void Promise.allSettled([new Afterword(this.ctx, follow, who, path, linked).run(), this.windowSlotsFilled()]).finally(() => follow.close());
+    // Piece 6-4: a passkey wallet offered its later backup: the last word carries the offer (or, when the wallet got a
+    // backup meanwhile, the usual banners).
+    const backup = this.backup;
+    const ctx = this.ctx;
+    const emailOn = this.emailOffered;
+    const last = backup
+      ? backup.offer.then((o) => (o ? new BackupAfterword(ctx, follow, who, o, backup.credentialId, emailOn).run() : new Afterword(ctx, follow, who, path, linked).run()))
+      : new Afterword(ctx, follow, who, path, linked).run();
+    void Promise.allSettled([last, this.windowSlotsFilled()]).finally(() => follow.close());
   }
 
   /**
@@ -3876,7 +3992,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     if (isRelayPasskey(payload)) {
       if (!this.passkeyOffered || this.passkeySwitched) throw fail('token_invalid', 'The sign-in answer was refused');
       const held = payload._heldMs;
-      return { payload: { passkey: payload.passkey }, popupTimings: payload.timings ?? null, heldMs: held ?? null };
+      return { payload: { passkey: payload.passkey, ...(payload.backup !== undefined ? { backup: payload.backup } : {}) }, popupTimings: payload.timings ?? null, heldMs: held ?? null };
     }
     if (!isRelayToken(payload)) throw fail('token_invalid', 'The sign-in answer was refused');
     // The follow-up fields count only in a login that offered them (a Google-only popup never sends them); a
@@ -3913,6 +4029,8 @@ interface PasskeyRun {
   timings: Record<string, number>;
   mark: (name: string) => void;
   lap: () => number;
+  /** Piece 6-4: the backup chosen at sign-up that rode with the first answer (an email token), if any. */
+  firstBackup?: string | null;
 }
 
 /**
@@ -4296,6 +4414,248 @@ class Afterword {
   }
 }
 
+/** Piece 6-4: the later backup's notices: `leave` (reserved with it), `done` with the offer, the passkey's `prove`, the last word. */
+export const BACKUP_NOTICES = 4;
+
+/**
+ * Piece 6-4: whether this passkey wallet may be offered a backup now (no member, active or waiting, on the vault's own
+ * RPC), and whether the passkey stays on its device (the authenticator data's backup-eligible flag, bit 3, is 0: W14
+ * instead of W13). Null on any doubt: no offer. Never rejects.
+ */
+async function readBackupOffer(ctx: LoginContext, sub: string, answer: RelayPasskeyAnswer): Promise<BackupOffer | null> {
+  try {
+    const account = await ctx.near.account(ctx.config.scopeId, PASSKEY_PROVIDER, sub);
+    // A member (active or waiting), or a removal of this passkey asked for (waiting or in force): no offer.
+    if (account && (account.members.length > 0 || account.retirement !== undefined)) return null;
+    return { deviceBound: !backupEligible(answer) };
+  } catch {
+    return null;
+  }
+}
+
+/** The authenticator data's BE flag (WebAuthn: flags byte 32, bit 3). A part that doesn't decode is taken as device-bound. */
+export function backupEligible(answer: RelayPasskeyAnswer): boolean {
+  try {
+    const ad = base64UrlDecode(answer.authData);
+    const be = ad.length > 32 && ((ad[32] as number) & 0x08) !== 0;
+    ad.fill(0);
+    return be;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Piece 6-4 (docs/passkey-spec.md 6.3 E, D1028 question 6): a passkey wallet's backup added later, after the sign-in it
+ * rides on (the wallet already loads: these screens hold only the window). The last word, `done`, offers Google (and
+ * email, where the app has it) with a `link_new` proof each; the window's answer is that method's token (`as:
+ * 'proof'`), or anything else (Not now, Don't ask again, a closed window, the wait over), which ends it with nothing
+ * sent. The new method is judged first from the vault's own reads (no wallet, in no account), then the passkey proves
+ * `link_account` (`prove`, provider `passkey`: the window builds the challenge from the commitment), checked with the
+ * vault's own passkey check under that nonce and required to be this wallet's passkey, then `POST /v1/link` (the
+ * contract's 24-hour wait). The last word is the pending banner, or `stop` with the API's code. Never fails the sign-in.
+ */
+class BackupAfterword {
+  private readonly signal = new AbortController();
+
+  constructor(
+    private readonly ctx: LoginContext,
+    private readonly follow: FollowChannel,
+    private readonly who: Who,
+    private readonly offer: BackupOffer,
+    private readonly credentialId: string,
+    private readonly emailOn: boolean,
+  ) {}
+
+  async run(): Promise<void> {
+    const { ctx, follow, who } = this;
+    const scopeId = ctx.config.scopeId;
+    const signer = ctx.env.signer;
+    const timer = ctx.timers.setTimeout(() => this.signal.abort(), AFTERWORD_MS * 2);
+    /** The wait is over with the window still reading: it is told, so it doesn't wait for a word that won't come. */
+    const timedOut = async (): Promise<void> => {
+      if (this.signal.signal.aborted) await follow.notice({ t: 'stop', code: 'login_timeout' }).catch(() => undefined);
+    };
+    const salt = randomBytes(32);
+    try {
+      // Never while a signing call of the page waits (or waited) for this sign-in's wallet (6.3 E): a plain last word.
+      if (ctx.signingWaits?.()) {
+        await follow.notice({ t: 'done', banners: [] });
+        return;
+      }
+      // The account as it is now: still no backup (the offer was read before the chain step).
+      let epoch: number;
+      try {
+        const account = await ctx.near.account(scopeId, PASSKEY_PROVIDER, who.ref.sub);
+        if (account && (account.members.length > 0 || account.retirement !== undefined)) {
+          await follow.notice({ t: 'done', banners: [] });
+          return;
+        }
+        epoch = account?.epoch ?? 0;
+      } catch {
+        await follow.notice({ t: 'done', banners: [] });
+        return;
+      }
+      const rootIk = identityKey(scopeId, PASSKEY_PROVIDER, who.ref.sub);
+      const rootIkHex = toHex(rootIk);
+      const googleNonce = linkNewNonce(signer, scopeId, rootIk, 'google', epoch, salt);
+      const emailNonce = this.emailOn ? linkNewNonce(signer, scopeId, rootIk, EMAIL_PROVIDER, epoch, salt) : null;
+      const backup: BackupProves = {
+        deviceBound: this.offer.deviceBound,
+        google: { method: 'google', nonce: googleNonce, loginHint: null },
+        ...(emailNonce ? { email: { method: 'email' as const, purpose: 'link_new' as const, commitment: { scopeId, rootIk: rootIkHex, epoch, salt: Array.from(salt) } } } : {}),
+      };
+      const slot = await follow.notice({ t: 'done', banners: [], backup });
+      const answer = await follow.answer(slot, this.signal.signal).catch(() => null);
+      if (!answer) return timedOut();
+      if (!isRelayToken(answer) || answer.as !== 'proof') return;
+
+      // The new method's token: Google's for its nonce, else email's for its own.
+      let app: AppConfig;
+      try {
+        app = await ctx.appConfig();
+      } catch {
+        await follow.notice({ t: 'stop', code: 'api_unavailable' });
+        return;
+      }
+      const check = new TokenCheck(ctx, app, emailNonce ? emailChainOf(ctx) : null, () => undefined);
+      let fresh: Who | null = null;
+      if (!isJsonFormToken(answer.idToken)) fresh = await check.google(answer.idToken, googleNonce).catch(() => null);
+      else if (emailNonce) fresh = await check.email(answer.idToken, emailNonce).catch(() => null);
+      if (!fresh || (fresh.ref.provider !== 'google' && fresh.ref.provider !== EMAIL_PROVIDER)) {
+        await follow.notice({ t: 'stop', code: 'token_invalid' });
+        return;
+      }
+      const newRef = fresh.ref;
+      // The new method may not have a wallet, nor be in an account (the contract's own refusals, judged first).
+      let nView: IdentityView;
+      let nAccount;
+      try {
+        [nView, nAccount] = await Promise.all([ctx.near.identity(scopeId, newRef.provider, newRef.sub), ctx.near.account(scopeId, newRef.provider, newRef.sub)]);
+      } catch {
+        await follow.notice({ t: 'stop', code: 'api_unavailable' });
+        return;
+      }
+      const newIkHex = identityKeyHex(scopeId, newRef.provider, newRef.sub);
+      if (nView.key !== newIkHex) {
+        await follow.notice({ t: 'stop', code: 'api_unavailable' });
+        return;
+      }
+      if (nView.opened) {
+        await follow.notice({ t: 'stop', code: 'has_wallet' });
+        return;
+      }
+      if (nView.status !== 'own' || (nAccount !== null && nAccount.members.length > 0)) {
+        await follow.notice({ t: 'stop', code: 'already_linked' });
+        return;
+      }
+
+      // The account's side: this wallet's passkey over `link_account`.
+      const accountNonce = linkAccountNonce(signer, scopeId, rootIk, fromHex(newIkHex), epoch, salt);
+      const expiresAtMs = Math.floor(ctx.clock.now()) + PASSKEY_PROOF_TTL_MS;
+      const pslot = await follow.notice({
+        t: 'prove',
+        why: 'link_account',
+        provider: PASSKEY_PROVIDER,
+        prove: { method: 'passkey', purpose: 'link_account', commitment: { rootIk: rootIkHex, newIk: newIkHex, epoch, salt: Array.from(salt) }, expiresAtMs, credentialId: this.credentialId },
+      });
+      const reply = await follow.answer(pslot, this.signal.signal).catch(() => null);
+      if (!reply) return timedOut();
+      if (!isRelayPasskey(reply)) return;
+      const nonce = base64UrlDecode(accountNonce);
+      let outcome: PasskeyOutcome;
+      try {
+        const views = ctx.near.independent(this.signal.signal);
+        outcome = await checkPasskeyAnswer(reply.passkey, {
+          env: ctx.env,
+          scopeId,
+          nonce,
+          expiresAtMs,
+          nowMs: () => ctx.clock.now(),
+          views,
+          settings: () => startSettingsRead(views, scopeId, () => ctx.clock.now()),
+        });
+      } finally {
+        nonce.fill(0);
+      }
+      // A waiting removal still lets the passkey act (the API refuses one in force: `sign_in_removed`).
+      const signIn = outcome.kind === 'ok' || outcome.kind === 'removal_waiting' ? outcome.signIn : null;
+      if (!signIn || signIn.form !== 'ordinary' || signIn.sub !== who.ref.sub) {
+        await follow.notice({ t: 'stop', code: outcome.kind === 'removed' ? 'sign_in_removed' : 'token_invalid' });
+        return;
+      }
+      // A signing call of the page that began to wait meanwhile: nothing is sent (6.3 E).
+      if (ctx.signingWaits?.()) {
+        await follow.notice({ t: 'stop', code: 'rate_limited' });
+        return;
+      }
+      if (this.signal.signal.aborted) return timedOut();
+      let effectiveAtMs: number;
+      try {
+        effectiveAtMs = (await ctx.api.link({ accountJwt: signIn.proof, newJwt: answer.idToken, epoch, salt: Array.from(salt) })).result.effectiveAtMs;
+      } catch (e) {
+        ctx.linksChanged?.();
+        // The API's refusal (a 4xx with its code): nothing was added. Not `link_in_flight`: another link of this
+        // account is under way (perhaps this one), so the chain says.
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.code !== 'link_in_flight' && /^[a-z_]{1,64}$/u.test(e.code)) {
+          await follow.notice({ t: 'stop', code: e.code === 'contract_rejected' ? 'link_refused' : e.code });
+          return;
+        }
+        // No refusal (the network, a 5xx, an answer out of shape, `link_in_flight`): the link may have landed, or may
+        // still land (a call that timed out here can reach the chain later). Only the chain showing it is success;
+        // anything else, absent included, is `link_unknown`: never "it failed" without the API's refusal.
+        const landed = await linkLanded(ctx, scopeId, who.ref.sub, newIkHex);
+        if (landed.kind === 'added') effectiveAtMs = landed.effectiveAtMs;
+        else {
+          await follow.notice({ t: 'stop', code: 'link_unknown' });
+          return;
+        }
+      }
+      ctx.linksChanged?.();
+      ctx.linkAdded?.(newRef.provider, effectiveAtMs);
+      await follow.notice({ t: 'done', banners: [{ provider: newRef.provider, status: 'pending', effectiveAtMs, fresh: true }] });
+    } finally {
+      ctx.timers.clearTimeout(timer);
+      zero(salt);
+    }
+  }
+}
+
+/** How many times, and how far apart, the vault reads whether a backup whose `/v1/link` had no answer landed. */
+export const LINK_LANDED_READS = 3;
+export const LINK_LANDED_GAP_MS = 2_000;
+
+/**
+ * Piece 6-4: whether a backup's link landed after `/v1/link` gave no refusal (a network failure, a 5xx): the root's
+ * account on each of the env's two providers (none without a second: `unknown`), read up to LINK_LANDED_READS times.
+ * `added`: every provider shows the new identity as this account's waiting member; `absent`: every provider shows
+ * it nowhere in the account; anything else (a provider that doesn't answer, that disagrees) is `unknown`.
+ */
+export async function linkLanded(ctx: Pick<LoginContext, 'near' | 'timers'>, scopeId: string, rootSub: string, newIkHex: string): Promise<{ kind: 'added'; effectiveAtMs: number } | { kind: 'absent' | 'unknown' }> {
+  // Both providers, as the gate reads: with no second provider, one read decides nothing.
+  const views = ctx.near.independent();
+  if (!views) return { kind: 'unknown' };
+  const reads: ViewRead[] = [views.primary, views.second];
+  const args = { scope_id: scopeId, provider: PASSKEY_PROVIDER, sub: rootSub };
+  let last: { kind: 'added'; effectiveAtMs: number } | { kind: 'absent' | 'unknown' } = { kind: 'unknown' };
+  for (let i = 0; i < LINK_LANDED_READS; i++) {
+    if (i > 0) await sleep(ctx.timers, LINK_LANDED_GAP_MS);
+    try {
+      const seen = (await Promise.all(reads.map((r) => r('get_account', args)))).map((raw) => {
+        const account = parseAccountView(raw);
+        const m = account?.members.find((x) => x.key === newIkHex);
+        return m && !m.active ? m.effectiveAtMs : m ? 'other' : 'none';
+      });
+      if (seen.every((v) => typeof v === 'number') && seen.every((v) => v === seen[0])) return { kind: 'added', effectiveAtMs: seen[0] as number };
+      last = seen.every((v) => v === 'none') ? { kind: 'absent' } : { kind: 'unknown' };
+      if (last.kind === 'absent' && i === LINK_LANDED_READS - 1) return last;
+    } catch {
+      last = { kind: 'unknown' };
+    }
+  }
+  return last;
+}
+
 /**
  * Step 11's link banners of the wallet at `path` (Afterword), from `get_account` on the vault's own RPC. With `offered`
  * each banner the user may act on gets its action (a fresh `link_change` nonce, its salt kept in `offered`); with null
@@ -4674,6 +5034,8 @@ interface ChainInput {
    * (it covers the proof's exact text, as the contract checks), and only `combined()` may run (never the split flow).
    */
   passkeyProof?: string;
+  /** Piece 6-4: the backup chosen at sign-up (an email token), sent as `linkJwt` and covered by the session key's signature. */
+  passkeyLink?: string;
   body: LoginBody;
 }
 
@@ -4759,7 +5121,7 @@ export class LoginChain {
     const key = this.i.sessionKey.keyPair.privateKey;
     const signature =
       this.i.passkeyProof !== undefined
-        ? await signSessionMessage(key, 1, passkeyCkdPayload(this.i.passkeyProof, this.i.pk1, this.i.pk2))
+        ? await signSessionMessage(key, 1, passkeyCkdPayload(this.i.passkeyProof, this.i.pk1, this.i.pk2, this.i.passkeyLink))
         : this.i.link
           ? await signDeriveLinked(key, this.i.pk1, this.i.pk2, this.i.link.jwt, this.i.link.immediate)
           : await signDerive(key, 1, this.i.pk1, this.i.pk2);

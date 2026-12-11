@@ -79,7 +79,7 @@ export interface EmailContext {
    * `hana.linkAccount({method: 'email'})` (build plan batch 8b): the first sign-in is the new address's code over this
    * purpose and commitment (`link_new`), not a login's `session`.
    */
-  proof?: { purpose: 'link_new'; commitment: Record<string, unknown> } | null;
+  proof?: { purpose: 'link_new' | 'signup_backup'; commitment: Record<string, unknown> } | null;
   /** The export window's email re-authentication (export mode): no follow-up channel, no case B link. */
   exportMode?: boolean;
   /**
@@ -90,7 +90,56 @@ export interface EmailContext {
    * it and stores it again unused.
    */
   bannerAction?: BannerAction | null;
+  /**
+   * Piece 6-4: the later backup this window started for a passkey wallet: the new sign-in's kind and the slot of the
+   * vault's `done` that offered it, so its outcome (slot + 2: a refusal or the passkey's `prove`; slot + 4: the last
+   * word) shows as the backup's, also after the Google round trip. A kind and a slot only.
+   */
+  backup?: BackupStarted | null;
+  /**
+   * Piece 6-4 (D1038): the passkey this window just made, whose sign-up waits for its backup's email code (`proof` is
+   * then `signup_backup`). Public values only (as passkey-store.ts keeps them), and whether it stays on its device.
+   */
+  signup?: SignupPasskey | null;
 }
+
+/** Piece 6-4: the passkey a sign-up made (`EmailContext.signup`): base64url id and key, its algorithm, its BE flag, the proof's end. */
+export interface SignupPasskey {
+  id: string;
+  alg: 1 | 2;
+  key: string;
+  deviceBound: boolean;
+  /** The passkey proof's end (auth-params `passkeyExpiresAtMs`): the sign-up's registering prompt waits no longer. */
+  passkeyExpiresAtMs: number;
+}
+
+const B64U = /^[A-Za-z0-9_-]+$/u;
+/** A stored SignupPasskey: exactly its five fields, of bounded sizes. */
+export const isSignupPasskey = (v: unknown): v is SignupPasskey =>
+  isObj(v) &&
+  Object.keys(v).length === 5 &&
+  typeof v.id === 'string' &&
+  v.id.length >= 2 &&
+  v.id.length <= 1400 &&
+  B64U.test(v.id) &&
+  (v.alg === 1 || v.alg === 2) &&
+  typeof v.key === 'string' &&
+  v.key.length >= 40 &&
+  v.key.length <= 400 &&
+  B64U.test(v.key) &&
+  typeof v.deviceBound === 'boolean' &&
+  Number.isSafeInteger(v.passkeyExpiresAtMs) &&
+  (v.passkeyExpiresAtMs as number) > 0;
+
+/** Piece 6-4: a later backup this window started (`EmailContext.backup`). */
+export interface BackupStarted {
+  provider: 'google' | 'email';
+  at: number;
+}
+
+/** A stored BackupStarted: a kind and a follow-up slot (2..12). */
+export const isBackupStarted = (v: unknown): v is BackupStarted =>
+  isObj(v) && Object.keys(v).length === 2 && (v.provider === 'google' || v.provider === 'email') && Number.isInteger(v.at) && (v.at as number) >= 2 && (v.at as number) <= 12;
 
 /** D881: what a banner's Remove or Cancel changes, and where its outcome arrives. */
 export interface BannerAction {
@@ -152,9 +201,12 @@ function decode(raw: string | null): Stored | null {
       (c.opener === 'partner' || c.opener === 'vault') &&
       (c.vaultFrame === null || typeof c.vaultFrame === 'string') &&
       (c.challengeId === null || (typeof c.challengeId === 'string' && CHALLENGE_ID_RE.test(c.challengeId))) &&
-      (c.proof === undefined || c.proof === null || (isObj(c.proof) && c.proof.purpose === 'link_new' && isObj(c.proof.commitment))) &&
+      (c.proof === undefined || c.proof === null || (isObj(c.proof) && (c.proof.purpose === 'link_new' || c.proof.purpose === 'signup_backup') && isObj(c.proof.commitment))) &&
+      // A sign-up's passkey goes with its backup's purpose, and only with it.
+      (c.signup === undefined || c.signup === null ? !(isObj(c.proof) && c.proof.purpose === 'signup_backup') : isSignupPasskey(c.signup) && isObj(c.proof) && c.proof.purpose === 'signup_backup') &&
       (c.exportMode === undefined || typeof c.exportMode === 'boolean') &&
-      (c.bannerAction === undefined || c.bannerAction === null || isBannerAction(c.bannerAction));
+      (c.bannerAction === undefined || c.bannerAction === null || isBannerAction(c.bannerAction)) &&
+      (c.backup === undefined || c.backup === null || isBackupStarted(c.backup));
     return ok ? (v as unknown as Stored) : null;
   } catch {
     return null;

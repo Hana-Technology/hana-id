@@ -3045,7 +3045,9 @@ Tech Lead chose on 2026-12-11:
   (`403 signup_backup_disabled`); a missing field (an older API) is off.
 
 **For 6-4** (the security review of PR 352): the login-CSRF risk D1030 accepted stands, so the sign-in window shows
-the backup's email address or Google account to the person before the backup is sent with the sign-up.
+the backup's email address or Google account to the person before the backup is sent with the sign-up. *(Amended by
+D1038, the Tech Lead's decisions of 2026-12-11: the sign-up backup is email only, the typed address being shown;
+Google's account chooser counts as showing the account for the later backup.)*
 
 *P5-b as built (2026-12-11, branch `feat/passkey-p5b-links`, not merged, not deployed):* `apps/api/src/links.ts`, with the relay's settling shared with `retire.ts` (`passkey/relay.ts`). `/v1/link`'s `accountJwt` and `/v1/link/cancel`'s and `/unlink`'s `jwt` take the passkey's **ordinary** proof for `passkey:<scope_id>` with the same nonce's 32 bytes a token carries; `newJwt` stays a token. Only with `PASSKEYS` on and a v7 contract (`passkeyLinksOn`, the removal routes' rule); otherwise every route answers exactly as before (the same `400` words; with the switch off nothing more read; tested byte for byte). Refused before any relay: a registering proof, a `hana-home` or another scope's proof, a broken signature, an unknown passkey, a nonce for another action, epoch or salt, and a passkey whose removal is in force (`409 sign_in_removed`). **The app's choice (D1031):** an add (`/v1/link`) needs `passkey` in the app's `login_methods` and is held by the app's stop, as a sign-in (P5-a) and as an email token's add; a cancel or unlink is gated on neither, as email's removal (review L6) and `retire.ts` are not, so a hostile link can be cancelled and a hostile backup removed (6.5's "Remove that sign-in") after a partner turns passkeys off or staff stop them. The open-relay slot: an add's from the app's pool, a cancel's or unlink's from the wallet's own. Every route keeps the address's block, and a contract refusal of the proof is settled as a sign-in's. For 6-4: a later backup from Passport Home has no route yet (Home has no app, and `/v1/link` needs one); for 6-5, "Remove that sign-in" is `/v1/link/unlink` with the passkey's proof, allowed while the removal waits. After the security review of PR 348, `/v1/link/unlink` also judges the holder of the root's power as the contract does once a removal is in force (the oldest active member, `acting_root`) and refuses an unlink that would leave no active member (`last_sign_in`) before a relay.
 
@@ -3126,6 +3128,35 @@ changes. Where it differs from the text above, or settles what the text left ope
   `checkPasskeyAnswer` over an in-test chain. After 6-3, `demo-passkey-button.spec.ts` joins `method: 'passkey'` end
   to end (the SDK, the vault's auth-params, the window's passkey step); the whole stack through `/v1/login` with a
   passkey needs a `localhost` vault and API, and is not in the e2e yet.*
+
+*2026-12-11, 6-4 as built (D1038; branch `feat/passkey-6-4-backups`; `architecture.md` "A passkey wallet's backup
+added later", `security.md` the same). No contract change; no path or derivation input changes. What it settles:*
+
+- *The later backup (6.3 E) runs on the follow-up channel: `leave` and `done` carry `backup` (the offer; `done` with
+  Google's `link_new` nonce and, with email, email's `link_new` commitment); the window answers with the new
+  sign-in's token; the vault sends `prove` with provider `passkey` (`link_account`: both identity keys, epoch, salt,
+  an end time, the credential id); the window asks that credential only, with a challenge it rebuilt; the vault
+  checks it (`checkPasskeyAnswer`) and calls `/v1/link` (P5-b). The window lives in `/login/email`, whose
+  Permissions-Policy now allows `get` (never `create`).*
+- *Offered only to a wallet already opened with no member, after an ordinary proof, never while a signing call waits
+  for the sign-in; at most once every 7 days per browser, "Don't ask again" from the second showing (D1028).*
+- *W14 (device-bound) is chosen from the BE bit of the sign-in answer's authenticator data.*
+- *W18 shows as the heading "Backup added." and the line "It works from <date>.". Refusals show W19 or D881's
+  reused lines under W12 with the code for support. W35's screen has Continue only (closing the window ends it).*
+- *The member's notice and banners name a passkey as "a passkey" (`memberKindWords`, `providerName`).*
+- *Decided by the Tech Lead on 2026-12-11 (D1038): Google's account chooser (`prompt=select_account`, no hint)
+  counts as showing the Google account for the later backup; the sign-up backup is email only.*
+- *A `/v1/link` with no refusal (`link_in_flight` included) is judged from the chain (both providers, up to three
+  reads): added, or `link_unknown` (D1038 item 10).*
+- *`link_unknown` shows "We couldn't tell if the backup was added." (the Tech Lead's line, 2026-12-11; D1038 item 12).*
+- *The sign-up step (D1038 item 11; the Tech Lead, 2026-12-11), email only, gated on the v7 mark (`get_config` lists
+  a positive `retire_delay_ms`) read by the vault on both providers, failing closed; a contract test pins that a v7
+  build has `signup_link`. Between Create and Continue: W12, W13/W14, "Continue with email", "Not now"; the email code
+  step on `/login/email` (`signup_backup`); "Backup added." (W17) with W10 and Continue; the token rides beside the
+  registering answer as `backup` and goes to `/v1/login` as `linkJwt`. A refusal (`passkey_check` `backup_refused`)
+  shows the offer again with W19 or its code.*
+- ***Not built:** Home's "Ways to sign in" add (6-6 gave Home a passkey sign-in; the add needs a route of its own:
+  `/v1/link` and the email issuer need an app).*
 
 *2026-12-11, 6-3 as built (branch `feat/passkey-6-3-sdk`; `integration.md` "Release notes" 0.8.0, sections 3, 4, 10
 and 15; `architecture.md` "The vault's passkey sign-in"; `security.md`; the React and demo READMEs). The SDK side of

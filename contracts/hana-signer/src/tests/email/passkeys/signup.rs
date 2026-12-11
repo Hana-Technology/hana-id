@@ -615,3 +615,26 @@ fn login_call_owned(proof: String, s: Sess) -> impl FnOnce(&mut HanaSigner) {
 fn open_call_owned(proof: String, s: Sess) -> impl FnOnce(&mut HanaSigner) {
     move |c| open_call(&proof, s)(c)
 }
+
+// ===================================================================================================================
+// The client's gate (D1038): the sign-in window offers the sign-up backup only where `get_config` lists
+// `retire_delay_ms` (layout v7), on both providers. That is sound only while every build whose config lists
+// `retire_delay_ms` also has `signup_link`: this test fails if the two are ever parted.
+// ===================================================================================================================
+
+#[test]
+fn the_v7_mark_the_window_gates_on_comes_with_signup_link() {
+    let e = alice_email();
+    let key = Passkey::es(7);
+    let s = sess_at(70, NOW_MS);
+    let c = passkey_setup();
+    // The mark: `get_config` lists `retire_delay_ms`, as a positive number (serialised under that name).
+    let config = serde_json::to_value(c.get_config()).expect("config");
+    assert!(config.get("retire_delay_ms").and_then(|v| v.as_u64()).is_some_and(|ms| ms > 0), "the v7 mark");
+    // The same build takes a passkey sign-up's backup as `link_jwt`: no refusal, and the backup is a member at once.
+    let (c, err) = at(c, NOW_MS, signup(proof_at(&key, s, NOW_MS, true), etok(&e, &backup_nonce(&key, s), NOW_MS), s));
+    assert_eq!(err, None);
+    let view = account(&c, &key).expect("an account");
+    assert_eq!(view.members.len(), 1);
+    assert!(view.members[0].active);
+}

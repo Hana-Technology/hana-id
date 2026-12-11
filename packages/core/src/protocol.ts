@@ -1160,6 +1160,11 @@ export interface WindowMessageMap {
      */
     passkeyExpiresAtMs?: number;
     /**
+     * The backup chosen at sign-up may be offered (email only): sent only with `passkey` and `email` among `methods`,
+     * when the vault read on both NEAR providers that the contract takes it (`get_config` lists `retire_delay_ms`).
+     */
+    signupBackup?: true;
+    /**
      * Linking: the follow-up channel's key (core links.ts `followSlot`), sent only in a login
      * that offers email (or a link task): after Google's answer the popup waits for the vault's follow-up notices
      * (google-match's screens, link banners) and answers them through the relay, end-to-end encrypted under relayKey.
@@ -1556,8 +1561,9 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:hello': (m) => exactKeys(m, ['v', 't', 'sdk']) && typeof m.sdk === 'string' && /^[0-9A-Za-z.+-]{1,32}$/u.test(m.sdk),
   'hana:auth-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:auth-params': (m) =>
-    exactKeys(m, ['v', 't', 'pk', 'appName', 'parentOrigin', 'scopeId', 'signer', 'clientId', 'mode', 'sessionPublicKey', 'expiresAtMs', 'salt', 'keyIndex', 'maxUses', 'nonce', 'relayId', 'relayKey'], ['methods', 'method', 'emailHint', 'followKey', 'task', 'emailRecord', 'logoUrl', 'emailShare', 'otherApps', 'otherAppsUnknown', 'frame', 'passkeyExpiresAtMs']) &&
+    exactKeys(m, ['v', 't', 'pk', 'appName', 'parentOrigin', 'scopeId', 'signer', 'clientId', 'mode', 'sessionPublicKey', 'expiresAtMs', 'salt', 'keyIndex', 'maxUses', 'nonce', 'relayId', 'relayKey'], ['methods', 'method', 'emailHint', 'followKey', 'task', 'emailRecord', 'logoUrl', 'emailShare', 'otherApps', 'otherAppsUnknown', 'frame', 'passkeyExpiresAtMs', 'signupBackup']) &&
     (m.logoUrl === undefined || isLogoUrl(m.logoUrl)) &&
+    (m.signupBackup === undefined || (m.signupBackup === true && Array.isArray(m.methods) && m.methods.includes('passkey') && m.methods.includes('email'))) &&
     (m.frame === undefined || isFrameSite(m.frame, m.parentOrigin)) &&
     otherAppsFields(m) &&
     (m.emailShare === undefined || (m.emailShare === true && m.task === undefined)) &&

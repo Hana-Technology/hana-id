@@ -814,6 +814,36 @@ export class Vault {
   private readonly loadingLogins = new WeakSet<PendingLogin>();
   /** Quiet sign-in (D1009): the sign-in an approval window is waiting for (approvals.ts `waiting`), else null. */
   private windowWaitsFor: PendingLogin | null = null;
+  /** Piece 6-4: a signing call of the page waited for the current sign-in's wallet (reset when a sign-in starts). */
+  private signingWaitedOnSignin = false;
+  /** Piece 6-4 (D1038): the contract takes a sign-up's backup, as read on both providers; kept once true. */
+  private signupLinkRead: Promise<boolean> | null = null;
+
+  /**
+   * Piece 6-4 (D1038): whether the contract takes the backup chosen at sign-up (`signup_link`). There is no mark of its
+   * own: the v7 mark is read (`get_config` lists a positive `retire_delay_ms`), on each of the env's two providers,
+   * both required; `signup_link` ships in every build with that mark (pinned by the contract's test
+   * `the_v7_mark_the_window_gates_on_comes_with_signup_link`). One provider, a failure or a disagreement: false (no
+   * offer). A true answer is kept for the vault's life (a contract is never downgraded); a false one is read again.
+   */
+  private signupLinkOn(): Promise<boolean> {
+    if (this.signupLinkRead) return this.signupLinkRead;
+    const views = this.near?.independent() ?? null;
+    if (!views) return Promise.resolve(false);
+    const marked = (raw: unknown): boolean => {
+      const ms = typeof raw === 'object' && raw !== null ? (raw as { retire_delay_ms?: unknown }).retire_delay_ms : undefined;
+      return typeof ms === 'number' && Number.isSafeInteger(ms) && ms > 0;
+    };
+    const read = Promise.all([views.primary('get_config', {}), views.second('get_config', {})]).then(
+      ([a, b]) => marked(a) && marked(b),
+      () => false,
+    );
+    this.signupLinkRead = read;
+    void read.then((on) => {
+      if (!on && this.signupLinkRead === read) this.signupLinkRead = null;
+    });
+    return read;
+  }
   /** Instant sign-in: the page asked for unconfirmed addresses on this port (`hana_unconfirmedAddresses`, read-only). */
   private unconfirmedAsked = false;
   /**
@@ -2199,6 +2229,7 @@ export class Vault {
       visible: () => this.visible(),
     });
     this.signinCard = card;
+    this.signingWaitedOnSignin = false;
     const pending = new PendingLogin(
       this.loginContext(
         (stage: LoginStage) => {
@@ -2299,6 +2330,15 @@ export class Vault {
         this.reportLinkChange(provider, 'removed', null);
         void this.account(true).catch(() => undefined);
       },
+      // Piece 6-4: a passkey wallet's later backup was added after the sign-in (pending): the partner hears it.
+      linkAdded: (provider, effectiveAtMs) => {
+        if (provider !== 'google' && provider !== 'email') return;
+        this.reportLinkChange(provider, 'pending', effectiveAtMs);
+        void this.account(true).catch(() => undefined);
+      },
+      // Piece 6-4 (passkey-spec.md 6.3 E): the later backup is never offered while a signing call waits for the wallet.
+      signingWaits: () => this.windowWaitsFor !== null || this.signingWaitedOnSignin,
+      signupLinkOn: () => this.signupLinkOn(),
       flow: this.o.loginFlow ?? 'combined',
       ...(this.sdkVersion !== null ? { sdk: this.sdkVersion } : {}),
       perfNow: this.perfNow,
@@ -2568,6 +2608,7 @@ export class Vault {
     if (this.live()) return null;
     this.cardWindowGone(pending);
     this.windowWaitsFor = pending;
+    this.signingWaitedOnSignin = true;
     return this.signinCards.get(pending)?.isSlow ? 'slow' : 'loading';
   }
 

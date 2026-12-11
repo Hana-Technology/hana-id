@@ -37,9 +37,10 @@
 //
 // SECURITY: auth-params carries relayKey, the one session secret that crosses postMessage. It is accepted only from
 // the authenticated sender, kept only in sessionStorage, and the in-memory copy is zeroed.
-import { type LoginMethod, RETIRE_ROOT_ACTION, type WindowMessage, fromHex, homeNonce, isTestPublishableKey, linkChangeNonce, parseWindowMessage, passkeySwitchLeg, sessionNonce } from '@hana-id/core';
+import { type LoginMethod, RETIRE_ROOT_ACTION, type WindowMessage, base64UrlEncode, fromHex, homeNonce, identityKeyHex, isTestPublishableKey, linkChangeNonce, parseWindowMessage, passkeySwitchLeg, sessionNonce } from '@hana-id/core';
+import { passkeySub } from '@hana-id/core/passkey';
 import { type AuthApi, authApi } from './api.ts';
-import { type PasskeyCredentials, type PasskeySession, webAuthnIn } from './passkey-device.ts';
+import { type MadePasskey, type PasskeyCredentials, type PasskeySession, webAuthnIn } from './passkey-device.ts';
 import { PASSKEY_TEXT, type PasskeyStep, startPasskeyStep } from './passkey-page.ts';
 import type { HanaEnv } from '../hana-env.ts';
 import { BRAND } from '@hana-id/brand';
@@ -435,7 +436,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       const offered = msg.methods?.filter((m) => m !== 'passkey');
       const methods: readonly LoginMethod[] = offered && offered.includes('email') && env.emailIssuerUrl ? offered : ['google'];
       /** The email context: the email step's facts, and (batch 8b) the follow-up mode's, which a Google login needs too. */
-      const storeContext = (proof: EmailContext['proof'] = null): boolean => {
+      const storeContext = (proof: EmailContext['proof'] = null, signup: EmailContext['signup'] = null): boolean => {
         try {
           storeEmailContext(
             win.sessionStorage,
@@ -467,6 +468,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
               vaultFrame: parsed?.vaultFrame ?? null,
               challengeId: null,
               proof,
+              ...(signup ? { signup } : {}),
               exportMode: mode === 'export',
             },
             now(),
@@ -541,6 +543,27 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
           appName: shownAppName(msg.appName),
           signals,
           back: () => showChooser(),
+          // Piece 6-4 (D1038): the backup at sign-up, email only, where the vault offered it (it read the contract's
+          // `signup_link` mark) and this window has the email step.
+          signupBackup: msg.signupBackup === true && methods.includes('email'),
+          toBackup: (made: MadePasskey, deviceBound: boolean) => {
+            // The email step for the backup's code: its purpose and commitment (the issuer computes the nonce from it),
+            // and the passkey just made (public values) for the sign-up's Continue there. The login's entry stays.
+            const s = passkeySession as PasskeySession;
+            const commitment = {
+              scopeId: s.scopeId,
+              sessionPublicKey: Array.from(s.sessionPublicKey),
+              expiresAtMs: s.expiresAtMs,
+              keyIndex: s.keyIndex,
+              maxUses: s.maxUses,
+              salt: Array.from(s.salt),
+              passkeyIk: identityKeyHex(s.scopeId, 'passkey', passkeySub(made.alg, made.key)),
+            };
+            if (!storeContext({ purpose: 'signup_backup', commitment }, { id: base64UrlEncode(made.id), alg: made.alg, key: base64UrlEncode(made.key), deviceBound, passkeyExpiresAtMs: s.passkeyExpiresAtMs })) return false;
+            passkeyFollow?.fill(0);
+            void signals.leave(() => win.location.assign(`${EMAIL_PATH}#${relayId}`));
+            return true;
+          },
           handOff: ({ relayKey, followKey, next, ahead }) => {
             // The email step's follow-up mode reads on from `next`, starting with the notice read here.
             if (!storeContext()) return false;

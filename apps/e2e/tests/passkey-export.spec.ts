@@ -338,7 +338,7 @@ test.describe('the export window’s passkey step (D1041)', () => {
     const x = await openExport(context, page, wrong, { held: [other] });
     await x.win.getByRole('button', { name: START }).click();
     await expect(heading(x)).toHaveText('Export stopped');
-    await expect(x.win.getByText('This export couldn’t be checked, so it was stopped. Start again from the app.')).toBeVisible();
+    await expect(x.win.getByText('Wrong passkey.', { exact: true })).toBeVisible();
     await expect(x.win.getByText('passkey_mismatch')).toBeVisible();
     await shot(x, 'other-passkey');
     expect(wrong.logins).toEqual([]);

@@ -3129,8 +3129,9 @@ changes. Where it settles what the text above left open:*
 - *A removal in force sends nothing and shows the sign-in window's screen for it; a waiting one shows D1017's line 6
   with **Continue** (W11) before the key is fetched.*
 - *Words: "Confirm with your passkey first." (the Tech Lead's line for Home's move, 2026-12-11, piece 6-6) under the window's own "Sign in again to continue"; W2, W11,
-  W20, W22, W23 and D1017's lines 6 to 8. Two cases use the window's existing lines under "Export stopped" because
-  no line was chosen for them: another passkey than the wallet's, and the device refusing the page's domain.*
+  W20, W22, W23 and D1017's lines 6 to 8. Another passkey than the wallet's reads "Wrong passkey." (the
+  Tech Lead's choice, 2026-12-11); the device refusing the page's domain keeps the window's existing "The export
+  could not start.".*
 - *Left open for 6-4: a backup's export of a passkey wallet (this window would ask a backup's session for the
   passkey).*
 

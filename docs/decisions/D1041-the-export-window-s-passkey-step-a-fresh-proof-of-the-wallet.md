@@ -33,10 +33,10 @@
      again to continue"; "Signing in" with "Use your passkey." (W2) and, while the answer is used, "Finishing
      sign-in…"; "This passkey isn't ready yet." (W20); "Journear couldn't check your passkey. Try again." (W22);
      "Passkeys don't work in this browser." (W23); D1017's lines 6 to 8 with "Continue" (W11). A closed sheet goes
-     back to the first screen and says nothing (as on Home). Two cases reuse the window's existing lines under
-     "Export stopped", for want of a chosen one: another passkey than the wallet's ("This export couldn't be
-     checked, so it was stopped. Start again from the app."), and the device refusing the page's domain ("The
-     export could not start.").
+     back to the first screen and says nothing (as on Home). Another passkey than the wallet's reads
+     "Wrong passkey." under "Export stopped": **the Tech Lead's choice, 2026-12-11** (the build first reused the
+     window's "This export couldn't be checked…" line and proposed this one). The device refusing the page's
+     domain keeps the window's existing "The export could not start." (the Tech Lead, the same day).
   9. **Not built here.** A backup's export of a passkey wallet: no such session can exist yet (the vault refuses a
      Google or email member of a passkey root, piece 6-4), and when it can, its context will name the passkey and
      ask for it. Piece 6-4 must decide what a backup's export does (a person who lost the passkey has only the
@@ -52,6 +52,6 @@
   challenge handed over by the vault: the session key that must sign the derive is the export window's, so a nonce
   from elsewhere would commit to nothing this window holds; the vault's part stays public values. Naming the
   credential (`allowCredentials`): the vault keeps no credential id, and the `sub` check does the same work after the
-  device answered. A separate challenge string for exports: the spec's "Key export is a sign-in" stands. New lines
-  for the two cases in item 8: only chosen wording is used.
+  device answered. A separate challenge string for exports: the spec's "Key export is a sign-in" stands. A line of the
+  builder's own for the wrong passkey: the Tech Lead chose it (item 8).
 - Address impact: **none** (the passkey path is the vault's, `{scope}#passkey#{sub}#n`; nothing here reads or changes a derivation input).

@@ -368,7 +368,10 @@ describe('/export for a passkey’s wallet: a fresh proof bound to this export',
     await start(r);
     expect(await r.page.settled).toBe('error');
     expect(r.page.errorCode).toBe('passkey_mismatch');
-    expect(text()).toContain('This export couldn’t be checked, so it was stopped. Start again from the app.');
+    // The Tech Lead's line (2026-12-11), under the window's "Export stopped".
+    expect(heading()).toBe('Export stopped');
+    expect(document.querySelector('.panel.error p')?.textContent).toBe('Wrong passkey.');
+    expect(text()).not.toContain('couldn’t be checked');
     expect(r.api.login).not.toHaveBeenCalled();
   });
 
@@ -592,6 +595,7 @@ describe('/export: every other wallet is as before', () => {
       waitingStart: 'Another sign-in asked to remove the passkey. It stops working on ',
       waitingEnd: '.',
       continue: 'Continue',
+      wrongPasskey: 'Wrong passkey.',
       notChecked: 'This export couldn’t be checked, so it was stopped. Start again from the app.',
       notStarted: 'The export could not start.',
     });

@@ -2516,7 +2516,7 @@ Known limits, all open while the switch is off:
   Code on the auth origin that can obtain a sign-in proof can obtain the key; the API's export limit (3 an hour per
   path per app) and the `key_exported` row are the same as for the other sign-ins.
 - **Any passkey on the device may answer the sheet** (the vault keeps no credential id to name); a wrong one is
-  refused after the device answered, with the window's general line (no chosen line says "another passkey").
+  refused after the device answered, with "Wrong passkey." (the Tech Lead's line, 2026-12-11).
 - **The device's sheet can't be closed by the page** when the vault session ends while it is up: the export ends at
   once and the late answer is dropped unsent.
 - **A backup's export of a passkey wallet is not built** (no such session exists before piece 6-4): when one can

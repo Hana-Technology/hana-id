@@ -138,6 +138,8 @@ export const EXPORT_PASSKEY_TEXT = Object.freeze({
   waitingStart: PASSKEY_TEXT.waitingStart,
   waitingEnd: PASSKEY_TEXT.waitingEnd,
   continue: PASSKEY_TEXT.continue,
+  /** Another passkey than the wallet's answered (the Tech Lead's choice, 2026-12-11, D1041). */
+  wrongPasskey: 'Wrong passkey.',
   /** This window's existing line for an export its own check stopped. */
   notChecked: 'This export couldn’t be checked, so it was stopped. Start again from the app.',
   /** This window's existing line for an export that can't begin (here: the device refused the page's domain). */
@@ -934,7 +936,7 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
   async function usePasskey(mine: number, run: NonNullable<typeof passkeyRun>, signIn: PasskeySignIn): Promise<void> {
     const ctx = context as WindowMessage<'hana:export-context'>;
     const stale = () => attempt !== mine || passkeyRun !== run || finished();
-    if (signIn.sub !== ctx.passkeySub || signIn.form !== 'ordinary') return fail('passkey_mismatch', EXPORT_PASSKEY_TEXT.notChecked);
+    if (signIn.sub !== ctx.passkeySub || signIn.form !== 'ordinary') return fail('passkey_mismatch', EXPORT_PASSKEY_TEXT.wrongPasskey);
     let proof: string | null = signIn.proof;
     try {
       const path = `${ctx.scopeId}#passkey#${signIn.sub}#${ctx.keyIndex}`;

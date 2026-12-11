@@ -2303,7 +2303,7 @@ its `Permissions-Policy` allows WebAuthn):
    removed on <date>" or "This passkey no longer works here", the "move your money" line), nothing sent. A removal
    waiting: the D1017 notice with **Continue**, then on (stopped as removed if it took force meanwhile, or is within
    `PASSKEY_REMOVAL_MARGIN_MS`). A closed sheet: back to the first screen, nothing sent, a new session key.
-4. The proof is used only when its `sub` is the context's `passkeySub` (another passkey's proof sends nothing). Then
+4. The proof is used only when its `sub` is the context's `passkeySub` (another passkey's proof sends nothing: "Wrong passkey."). Then
    `POST /v1/login` with the proof as `jwt`, the session key signing the passkey CKD payload (`passkeyCkdPayload`),
    `exportChain` as for Google, and the path `{scope}#passkey#{sub}#0`.
 5. From the MPC's answer on, the same code as for Google and email (`chainKeyFrom`, `holdKey`): the pairing check

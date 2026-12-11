@@ -258,7 +258,7 @@ export const isLoginMethod = (v: unknown): v is LoginMethod => v === 'google' ||
 /**
  * The methods that sign in with a token (Google's ID token, the email issuer's): the only ones a page may link
  * (`hana_linkAccount`) and the only ones the sign-in window is given as a link task, since a passkey can never be
- * linked as a new side. A page on PASSKEY_SDK_MIN or later may ask for a passkey by name in `hana_login` (piece 6-3),
+ * linked as a new side. A page on PASSKEY_SDK_MIN or later may ask for a passkey by name in `hana_login` (since 0.8.0),
  * and the window is then told to open on its passkey step (`hana:auth-params` `method`).
  */
 export const TOKEN_LOGIN_METHODS = ['google', 'email'] as const;
@@ -704,7 +704,7 @@ export interface AccountMethod {
 }
 
 /**
- * The removal of the passkey a wallet was made with (contract layout v7), as `hana.account()` reports it to an SDK of
+ * The removal of the passkey a wallet was made with, as `hana.account()` reports it to an SDK of
  * PASSKEY_SDK_MIN or later: asked by one of the wallet's sign-ins, waiting 7 days (production), then in force. Read on
  * both NEAR providers; when they differ the account answer is an error, never a guess.
  */
@@ -1147,7 +1147,7 @@ export interface WindowMessageMap {
      * Email login: the methods the popup offers, present only when email or a passkey is among them (a
      * Google-only app's message is exactly the one older pages take); `method` skips the chooser; `emailHint` prefills the address.
      * `passkey` is offered only with `passkeyExpiresAtMs` and the follow-up key, and only to a page on PASSKEY_SDK_MIN or later.
-     * `method: 'passkey'` (the page asked for one by name, piece 6-3): only with `passkey` among `methods`; the window
+     * `method: 'passkey'` (the page asked for one by name, since 0.8.0): only with `passkey` among `methods`; the window
      * opens on its passkey step instead of the chooser (the device's prompt still waits for a click in the window).
      */
     methods?: LoginMethod[];

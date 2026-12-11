@@ -416,7 +416,9 @@ export async function readPasskeyAccount(views: IndependentViews | null, scopeId
 /**
  * Piece 6-3: `hana.account()`'s `passkeyRemoval` from a passkey wallet's account view (both providers agreed on it):
  * null without a removal. The asker's kind is the passkey's own when it asked itself, else the member's whose identity
- * key it is; null when that sign-in is no longer in the wallet. Never an identity key, a `sub` or a date of request.
+ * key it is; null when that sign-in is no longer in the wallet. Never an identity key or a `sub`. The request's own
+ * time is not given, though a page can work it out while the removal waits (`effectiveAtMs` less the contract's
+ * public removal delay): it is not a secret.
  */
 export function passkeyRemovalOf(view: AccountView, scopeId: string): PasskeyRemoval | null {
   const r = view.retirement;

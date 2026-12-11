@@ -20,7 +20,7 @@ and on the mocked chain the scope's `passkey:<scope>` client for an app created 
 the preview and live envs without them), and the demo app lists `passkey`. `tests/passkey-old-sdk.spec.ts` (Chromium)
 shows a page naming SDK 0.7.0 is offered Google and email only, is sent nothing naming a passkey and is refused one by
 name, where a page naming 0.8.0 on the same kind of app is offered one. `tests/demo-passkey-button.spec.ts` (Chromium)
-clicks the demo's "Continue with a passkey" and saves it at 1280 and 390 wide with `HANA_SHOTS_DIR=<dir>`.
+clicks the demo's "Sign in with a passkey" and saves it at 1280 and 390 wide with `HANA_SHOTS_DIR=<dir>`.
 
 The hosted demo's NEAR card (D750–D754): `tests/demo.spec.ts` writes to the guestbook on the mocked NEAR testnet
 (`src/server/chain.ts`: users' implicit accounts, `block`, the guestbook's `get_messages`, and the test-only

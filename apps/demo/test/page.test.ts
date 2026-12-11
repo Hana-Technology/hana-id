@@ -238,7 +238,7 @@ describe('demo page', () => {
     expect(fake.loginOptions).toEqual([{ method: 'google' }, { method: 'email' }]);
   });
 
-  it('the passkey button (passkey piece 6-3): hidden without the env’s passkey block; with it, “Continue with a passkey” opens a passkey sign-in', async () => {
+  it('the passkey button (passkey piece 6-3): hidden without the env’s passkey block; with it, “Sign in with a passkey” (D1036) opens a passkey sign-in', async () => {
     boot();
     fake.readyWith(null);
     await flush();
@@ -252,7 +252,7 @@ describe('demo page', () => {
     expect(button.hidden).toBe(false);
     expect(button.disabled).toBe(false);
     // The chosen words (D1027, W1), and not a second primary action.
-    expect(button.textContent).toBe('Continue with a passkey');
+    expect(button.textContent).toBe('Sign in with a passkey');
     expect(button.classList.contains('jp-btn-primary')).toBe(false);
     t = 1000;
     click('login-passkey');

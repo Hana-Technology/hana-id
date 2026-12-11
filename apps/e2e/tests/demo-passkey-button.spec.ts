@@ -1,6 +1,6 @@
 // Passkey piece 6-3: the hosted demo's passkey button, on a stack whose env has passkeys switched on (the demo's build
 // takes it from the env, as a deploy takes the manifest's `passkey` block; src/build.ts DEMO_CONFIG) and whose demo app
-// lists a passkey (src/site-apps.ts DEMO_APP). The button says the chosen words (D1027, W1) and asks for a passkey by
+// lists a passkey (src/site-apps.ts DEMO_APP). The button says the chosen words (D1036) and asks for a passkey by
 // name. A page on SDK 0.8.0 (named in its hello) opens Journear's window with the passkey named; a page naming 0.7.0
 // (as the demo is until the release) is refused, and the demo shows the SDK's own sentence for it. The window's own passkey
 // screens are piece 6-2's and not looked at here.
@@ -15,7 +15,7 @@ import { nameSdk } from './instant-signin-steps.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const VIEWPORTS = { desktop: { width: 1280, height: 900 }, narrow: { width: 390, height: 844 } } as const;
-const BUTTON = 'Continue with a passkey';
+const BUTTON = 'Sign in with a passkey';
 
 async function openDemo(page: Page): Promise<void> {
   await newApp(DEMO_APP);

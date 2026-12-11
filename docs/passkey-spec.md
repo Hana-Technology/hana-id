@@ -3097,9 +3097,8 @@ Where it differs from the text above, or settles what the text left open:*
   always gets the key (null for a Google or email wallet); an older one gets `{methods}` exactly. A passkey wallet's
   account is read on both providers (`readPasskeyAccount`), and a disagreement or a provider down is
   `api_unavailable`, never an answer from one provider.*
-- *The demo's button reuses W1, "Continue with a passkey" (beside "Sign in with Google" and "Sign in with email"),
-  and W2 as its progress line; its stats note for a passkey login is empty. Both wait for a line of their own if the
-  Tech Lead wants one. It shows only when the demo's build has the manifest's `passkey` block (none today). For a
+- *The demo's button says "Sign in with a passkey", like "Sign in with Google" and "Sign in with email" beside it
+  (the Tech Lead's choice, D1036; the window's chooser keeps W1), and W2 is its progress line. The "Last login" stats cell shows the time alone for a passkey login (no note). It shows only when the demo's build has the manifest's `passkey` block (none today). For a
   passkey `login_method_unavailable` it shows the SDK's own sentence, since the demo's sentence for that code is
   about email.*
 - *The e2e stack has passkeys on (`E2E_ENV.passkey`, `PASSKEYS: 'on'`, the scope's passkey client on the mocked

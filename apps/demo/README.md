@@ -35,6 +35,17 @@ email* (most reviewers use it: Google sign-in is limited to the Google client's 
   (D1025): `hana.logout()` ends the wait (Journear's window closes) and the sign-in (D1026), the action ends with no
   message, and the page is signed out at once (focus moves to *Sign in*; the sign-in buttons wait for the sign-out to
   end). *Your addresses*, *Export key*, *Identity token* and *Sign out other devices* appear with the wallet.
+  *Sign out* also stays clickable while any request's Journear window asks the person (D1029: a Sign button's
+  approval, the NEAR card's actions, the gas-free check-in, the export window, the email sheet; not *Identity token*
+  or *Sign out other devices*, which open none). `hana.logout()` ends the session in the vault, which closes the window
+  and refuses the request (4900): the page is signed out with no words for it, and nothing of it lands afterwards (a
+  signature that comes back after the click is dropped; a NEAR transaction or delegate action signed then is never
+  sent; the ended request is kept in *Copy diagnostics*). Once a NEAR action's signature is back, *Sign out* waits for
+  its send, not for the list's read after it, and at most 30 s; signed out after that, the send's outcome is said in
+  the card's own words (a toast, or its sentence in the page's box). The gas-free check-in approves and sends in one
+  call: pressed after the Approve, it may still go through, and the page then says so after "Signed out" (the card's
+  "Done. …" as a toast, or the SDK's sentence when Journear may have sent it: a transaction hash, `unknown_outcome` or
+  `outcome_unknown`).
   If the sign-in fails, the page is signed out again and says "Sign-in didn’t finish." (the full reason is in
   *Copy diagnostics*). The page announces its own state (its status line is a status region), so it creates the
   client with `announce: false`: the SDK's screen-reader status would otherwise say "Signing in…" while the page
@@ -258,7 +269,9 @@ corepack pnpm --filter @hana-id/demo typecheck
 
 `apps/e2e` also builds the demo for its local stack and serves it with this Worker handler and its real CSP
 (`http://localhost:<base + 2>`): `tests/demo.spec.ts` logs in, signs, checks the diagnostics and the blocked-popup,
-cancelled and declined cases in Chromium, Firefox and WebKit, with no CSP violation. Its NEAR test writes to the
+cancelled and declined cases in Chromium, Firefox and WebKit, with no CSP violation, and *Sign out* pressed while
+the approval window shows a request (D1029: clickable, the window closes, signed out with no failure words; screens
+with `HANA_SHOTS_DIR`). Its NEAR test writes to the
 guestbook end to end: the stack's mocked NEAR RPC serves `view_access_key`, `view_account`, `block` and the
 guestbook's `get_messages`, and `POST /v1/near/activate` and `/v1/near/relay` are mocked at the network layer (the
 stack runs no relay account). The mocks answer `409 near_account_unrecorded` until the stack's real wallet directory

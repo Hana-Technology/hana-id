@@ -25,3 +25,5 @@
   (2 b, c), passkeys for every SDK (3), a hashed directory row first (5 b), a request line in the window or only
   through support (9 b, c).
 - Address impact: **none**.
+
+Superseded by: D1042: question 9 (a) (Home's route may not ask; the sign-in window asks for it): Home has its own route, `POST /v1/home/link/retire`, for a backup sign-in to ask (the Tech Lead, 2026-12-11)

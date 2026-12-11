@@ -158,9 +158,39 @@ export class Challenge extends DurableObject<Env> {
   }
 
   /** A live challenge's limiter subjects and flags, and whether another code may go out now; null when gone. */
-  peek(now: number = Date.now()): { mailboxKey: string; domainKey: string; appId: string; scopeId: string; purpose: Purpose; silent: boolean; owner: OwnerRef | null; budgetShare: number; send: SendCheck } | null {
+  peek(now: number = Date.now()): {
+    mailboxKey: string;
+    domainKey: string;
+    appId: string;
+    scopeId: string;
+    purpose: Purpose;
+    silent: boolean;
+    owner: OwnerRef | null;
+    budgetShare: number;
+    send: SendCheck;
+    /** A `link_change` challenge's declared action and, for a removal, its root and epoch (the record's own). */
+    action?: LinkChangeAction;
+    removal?: { rootIk: string; epoch: number };
+    /** The address as the record holds it (encrypted under the id's secret half, which only the caller has). */
+    emailEnc: string;
+  } | null {
     const rec = this.load(now);
-    return rec ? { mailboxKey: rec.mailboxKey, domainKey: rec.domainKey, appId: rec.appId, scopeId: rec.scopeId, purpose: rec.purpose, silent: rec.silent, owner: rec.owner, budgetShare: rec.budgetShare, send: sendCheck(rec, now) } : null;
+    return rec
+      ? {
+          mailboxKey: rec.mailboxKey,
+          domainKey: rec.domainKey,
+          appId: rec.appId,
+          scopeId: rec.scopeId,
+          purpose: rec.purpose,
+          silent: rec.silent,
+          owner: rec.owner,
+          budgetShare: rec.budgetShare,
+          send: sendCheck(rec, now),
+          ...(rec.action ? { action: rec.action } : {}),
+          ...(rec.removal ? { removal: { rootIk: rec.removal.rootIk, epoch: rec.removal.epoch } } : {}),
+          emailEnc: rec.emailEnc,
+        }
+      : null;
   }
 
   /**

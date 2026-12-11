@@ -38,6 +38,18 @@ export interface HomeSessionCommitment {
   salt: Uint8Array;
 }
 
+/**
+ * `kind: 'retire'` (D1046): the removal a backup asks for. No action and no actor: the issuer fixes the first
+ * (`retire-root`) and computes the second (this address's own identity in that scope).
+ */
+export interface HomeRetireCommitment {
+  scopeId: string;
+  /** The identity key (hex) of the passkey the wallet was made with. */
+  rootIk: string;
+  epoch: number;
+  salt: Uint8Array;
+}
+
 export interface HomeChallenge {
   challengeId: string;
   expiresAtMs: number;
@@ -48,6 +60,11 @@ export interface HomeEmailApi {
   start(email: string, kind: 'identity', commitment: HomeIdentityCommitment): Promise<HomeChallenge>;
   /** `identity`: the Hana Home sign-in's own email token, which the issuer checks is this address's. */
   start(email: string, kind: 'derive', commitment: HomeSessionCommitment, identity: string): Promise<HomeChallenge>;
+  /**
+   * A code to ask for a passkey's removal (D1046; `kind: 'retire'`), mailed only to the address `identity` (the Home
+   * sign-in's own email token) is for, and only while the chain shows it as an active backup of that passkey's wallet.
+   */
+  startRetire(email: string, commitment: HomeRetireCommitment, identity: string): Promise<HomeChallenge>;
   resend(challengeId: string): Promise<HomeChallenge>;
   /** The email token (JWS JSON), or an ApiError with the issuer's code. */
   verify(challengeId: string, code: string): Promise<string>;
@@ -75,6 +92,10 @@ export function homeEmailApi(issuerUrl: string, fetchFn: Fetch = (...args) => fe
           ? { homePublicKey: Array.from((c as HomeIdentityCommitment).homePublicKey), expiresAtMs: c.expiresAtMs, salt: Array.from(c.salt) }
           : { scopeId: (c as HomeSessionCommitment).scopeId, sessionPublicKey: Array.from((c as HomeSessionCommitment).sessionPublicKey), expiresAtMs: c.expiresAtMs, keyIndex: 0, maxUses: 1, salt: Array.from(c.salt) };
       return challenge(await post('home/start', { email, kind, commitment, ...(kind === 'derive' ? { identity } : {}) }), 'start');
+    },
+    async startRetire(email: string, c: HomeRetireCommitment, identity: string): Promise<HomeChallenge> {
+      // Exactly the four fields: the issuer refuses a commitment that names an action, an actor or a nonce.
+      return challenge(await post('home/start', { email, kind: 'retire', commitment: { scopeId: c.scopeId, rootIk: c.rootIk, epoch: c.epoch, salt: Array.from(c.salt) }, identity }), 'start');
     },
     async resend(challengeId) {
       return challenge(await post('resend', { challengeId }), 'resend');
@@ -203,6 +224,12 @@ export interface HomeEmailStepDeps {
   onCancel: () => void;
   /** An id prefix for the screen's elements, so two steps on one page don't clash. */
   ids: string;
+  /**
+   * With a fixed address only: the first code is sent as the step starts, with no "Send code" press of its own. For a
+   * caller whose own confirmation (a real press) already said a code would be sent (D1046). If that send fails, the
+   * first screen shows with its "Send code" button, as without this.
+   */
+  sendAtOnce?: boolean;
 }
 
 export interface HomeEmailStep {
@@ -214,7 +241,7 @@ export interface HomeEmailStep {
 }
 
 /** The issuer's codes that mean "email can't do this here right now": nothing the user can fix. */
-const STOPS = new Set(['home_email_unavailable', 'not_covered', 'home_identity_invalid', 'origin_not_allowed', 'bad_request']);
+const STOPS = new Set(['home_email_unavailable', 'not_covered', 'home_identity_invalid', 'origin_not_allowed', 'bad_request', 'retire_refused']);
 
 /**
  * An email code's screens: the address (unless fixed), then the code, with "Resend code", "Use a different email" (when
@@ -454,6 +481,7 @@ export function homeEmailStep(deps: HomeEmailStepDeps): HomeEmailStep {
   }
 
   showAddress();
+  if (deps.sendAtOnce === true && deps.address !== null) void send();
   return {
     get stage() {
       return stage;

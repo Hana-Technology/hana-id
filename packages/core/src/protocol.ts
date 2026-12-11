@@ -1265,6 +1265,29 @@ export interface WindowMessageMap {
     relayKey: Uint8Array;
   };
   /**
+   * Hana Home page → its own sign-in child (`/login?mode=home`), for a backup to ask to remove the passkey a wallet
+   * was made with: a Google sign-in whose nonce is the contract's `link_change` "retire-root" nonce over
+   * (signer, scope, root, actor, epoch, salt), which the child recomputes from these fields (`linkChangeNonce`, the
+   * action fixed there), so this message can never make the child ask Google for any other change's nonce, and the
+   * cancel's message can never make it ask for this one. `rootKey` is the passkey's identity key, `actorKey` the
+   * asking backup's own (the nonce's member field names the actor for a removal). The shared Google client only (no
+   * `exit`). Carries relayKey; taken only from the same-origin opener on the Home page. It names no app.
+   */
+  'hana:home-retire-params': {
+    signer: string;
+    clientId: string;
+    scopeId: string;
+    /** The account root's identity key (the passkey's), hex. */
+    rootKey: string;
+    /** The asking backup's own identity key, hex. */
+    actorKey: string;
+    epoch: number;
+    salt: Uint8Array;
+    nonce: string;
+    relayId: string;
+    relayKey: Uint8Array;
+  };
+  /**
    * Login popup → vault: the popup is about to navigate to Google (`google`, from any Hana page, every time), it is
    * back from Google on Hana's callback with its opener (`back`), the code was sent (`email_code`, from
    * `/login/email`), the device's passkey sheet is up (`passkey`, only in a login that offered a passkey), the popup
@@ -1607,6 +1630,19 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     isIdentityKeyHex(m.rootKey) &&
     isIdentityKeyHex(m.memberKey) &&
     m.rootKey !== m.memberKey &&
+    isMs(m.epoch) &&
+    isBytes(m.salt, SALT_MIN_BYTES, SALT_MAX_BYTES) &&
+    isNonce(m.nonce) &&
+    isRelayId(m.relayId) &&
+    isBytes(m.relayKey, 32, 32),
+  'hana:home-retire-params': (m) =>
+    exactKeys(m, ['v', 't', 'signer', 'clientId', 'scopeId', 'rootKey', 'actorKey', 'epoch', 'salt', 'nonce', 'relayId', 'relayKey']) &&
+    isNearAccountId(m.signer) &&
+    isClientId(m.clientId) &&
+    isScopeId(m.scopeId) &&
+    isIdentityKeyHex(m.rootKey) &&
+    isIdentityKeyHex(m.actorKey) &&
+    m.rootKey !== m.actorKey &&
     isMs(m.epoch) &&
     isBytes(m.salt, SALT_MIN_BYTES, SALT_MAX_BYTES) &&
     isNonce(m.nonce) &&

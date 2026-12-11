@@ -1,6 +1,6 @@
 // Usage capture (docs/batch-c-spec.md "Usage capture and reporting"): one UsageEvent v1 for every request that passed
 // the gate of /v1/login, /v1/sessions, /v1/derive, /v1/sessions/revoke, /v1/vault/unlock and /v1/link* (batch 6), and for /v1/owner-actions
-// after the owner check, one for every Hana Home derive (/v1/home/login) and every Home link cancel (/v1/home/link/cancel, D902) that reached the relay (D585: Home has no
+// after the owner check, one for every Hana Home derive (/v1/home/login), every Home link cancel (/v1/home/link/cancel, D902) and every Home removal request or cancel (/v1/home/link/retire, /v1/home/link/retire/cancel) that reached the relay (D585: Home has no
 // app gate, and a refusal before the relay costs no gas and belongs to no partner's failures). A handler opens a draft once its gate passed (`beginUsage`), the relay fills in what it sent
 // (`noteRelay`), and the response (`handlers.ts` `done`) closes it (`finishUsage`): the event goes to the ledger after
 // the response (`waitUntil`, usage/record.ts) and never decides or delays the answer. Gate rejections and GET /v1/app
@@ -35,11 +35,14 @@ export const USAGE_ENDPOINT: Readonly<Record<string, UsageEndpoint>> = {
   /**
    * Removing a passkey (retire.ts): each relay is one event under the link kind it is closest to, so the ledger's
    * endpoint list (and its schema) is unchanged: a request is a removal of a sign-in (`link_unlink`), a cancel a
-   * cancel (`link_cancel`), Home's cancel a Home cancel (`home_link_cancel`, a scope and no app).
+   * cancel (`link_cancel`), Home's cancel a Home cancel (`home_link_cancel`, a scope and no app). Home's request
+   * (D1042) has a kind of its own, `home_link_retire` (migrations-usage 0013): a removal request is never recorded
+   * as a cancel.
    */
   '/v1/link/retire': 'link_unlink',
   '/v1/link/retire/cancel': 'link_cancel',
   '/v1/home/link/retire/cancel': 'home_link_cancel',
+  '/v1/home/link/retire': 'home_link_retire',
   /** Instant sign-in's fingerprint write (D982): the app's org, relayed from the session pool (record_wallet_fingerprints). */
   '/v1/wallets/fingerprints': 'wallet_fingerprints',
 };

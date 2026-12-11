@@ -171,7 +171,9 @@ export async function handleWalletRecord(request: Request, env: Env, requestId: 
       upsertUser(env.DB, user, app.scope_id, req.issuedAtMs),
       upsertWallet(env.DB, user.internalId, { chain: 'stellar', address: addresses.stellar, keyIndex }, req.issuedAtMs),
       upsertWallet(env.DB, user.internalId, { chain: 'evm', address: addresses.evm, keyIndex }, req.issuedAtMs),
-      // The path's owner is the account root, as the chain's session says.
+      // The path's owner is the account root, as the chain's session says. For a wallet made with a passkey that is the
+      // passkey, its `sub` (the hash of its public key, the text the path carries on chain) in clear: kept on purpose
+      // (D1047), so support finds the wallet by address and Home finds its backup.
       upsertIdentity(env.DB, { scopeId: app.scope_id, identityKey: await identityKeyHex(app.scope_id, root), internalId: user.internalId, provider: root.provider, sub: root.sub, role: 'root', status: 'active', effectiveAt: null }, now),
       // D919: this app's row for the person, only on a scope marked as shared (the statement checks it).
       upsertUserApp(env.DB, user.internalId, app, appIds, req.issuedAtMs),

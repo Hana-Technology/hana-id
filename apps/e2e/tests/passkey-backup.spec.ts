@@ -327,10 +327,11 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     const checked = await vaultChecksLink(l, 7, expiresAtMs, rootIk);
     expect(checked.outcome?.kind).toBe('ok');
     expect((checked.outcome as { signIn: { sub: string; form: string } }).signIn).toMatchObject({ sub: l.sub, form: 'ordinary' });
-    const effectiveAtMs = Date.UTC(2026, 11, 12, 9);
+    // The contract's link delay (a day or more: the date alone), from now: the line must not depend on the day it runs.
+    const effectiveAtMs = Date.now() + 2 * 86_400_000;
     await vaultSays(l, 8, { t: 'done', banners: [{ provider: 'google', status: 'pending', effectiveAtMs, fresh: true }] });
     await expect(heading(l)).toHaveText('Backup added.');
-    await expect(l.popup.locator('#backup-works')).toHaveText('It works from 12 December.');
+    await expect(l.popup.locator('#backup-works')).toHaveText(`It works from ${new Date(effectiveAtMs).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })}.`);
     await shot(l, 'added');
   });
 

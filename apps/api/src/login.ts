@@ -499,11 +499,11 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     ]);
     // The wallet directory (D314): the user seen now, and a member's or a new link's identity rows.
     const linkRef = link ? { provider: link.provider, sub: link.sub } : null;
-    // Not for a passkey's own sign-in (D972): it writes no directory row here and has no Support ID (below). A
-    // backup's sign-in (a Google or email member of a passkey's wallet) is a token's and is recorded as any member's:
-    // the wallet's user, the backup's row and the passkey as the root, its `sub` in clear (the Tech Lead's decision,
-    // D1047), and its answer carries that user's Support ID. The vault's wallet record (directory/record.ts) writes
-    // the same root row for any session on a passkey's path.
+    // Not from a passkey's own sign-in (D972): this route writes no directory row for it and gives no Support ID
+    // (below). The wallet directory still holds a passkey wallet (the Tech Lead's decision, D1047): the vault's wallet
+    // record (directory/record.ts) writes its user, its wallets and the passkey as the root row, `sub` in clear, after
+    // any sign-in on the path; and a backup's sign-in (a Google or email member) is a token's and is recorded here as
+    // any member's, with that user's Support ID in its answer.
     if (!passkey) await inBackground(exec, () => syncAfterLogin(env, app.scope_id, { provider: token.provider, sub: token.sub }, linkRef, standing, { requestId, endpoint: ctx.endpoint, appId: app.id }));
     // The Support ID, worked out beside the relay (above).
     const supportIdDone = supportIdRead ? await supportIdRead : null;

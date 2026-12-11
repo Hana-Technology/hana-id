@@ -133,6 +133,7 @@ import { LEAVE_TEXT } from './leave-text.ts';
 import { removalDateText } from '@hana-id/core/removal-text';
 import { type PasskeyCredentials, deviceRefusal, getOptions, linkAccountChallenge, promptTimeout, relayAnswer, webAuthnIn } from './passkey-device.ts';
 import { type PasskeyStep, startPasskeyStep } from './passkey-page.ts';
+import { CHANGE_TEXT, kindName } from './change-text.ts';
 
 export interface EmailPageDeps {
   win: PageWindow;
@@ -359,69 +360,10 @@ export const FRESH_TEXT = Object.freeze({
   home: `You can see every way to sign in to your wallet in ${BRAND.home}, under “${HOME_SIGN_INS_SECTION}”.`,
 });
 
-/** How a sign-in is named when only its kind is known (D259, D874: never another sign-in's address). */
-export const kindName = (provider: string): string => (provider === 'google' ? 'Google account' : 'email address');
-
 // Piece 6-4's words live in backup-text.ts (the passkey step shows them at sign-up too).
 export { BACKUP_TEXT };
 
-/**
- * D881 (decided by the Tech Lead 2026-11-19: "we need a confirmation screen … it's too abrupt and I didn't even know what
- * happened"): a banner's Remove asks first, and a Remove or Cancel ends on a screen that says what became of it.
- */
-export const CHANGE_TEXT = Object.freeze({
-  confirmTitle: (kind: string) => `Remove the ${kind} from this wallet?`,
-  confirmWhat: (kind: string) => `After you remove it, the ${kind} can’t open this wallet any more. Your money stays in this wallet.`,
-  later: (kind: string) => `If you sign in with that ${kind} later, it opens a new, empty wallet of its own. It won’t be added back automatically.`,
-  checkGoogle: 'Google will ask you to sign in again to check it’s you.',
-  checkEmail: 'We’ll send one more code to your email address to check it’s you.',
-  removeButton: 'Remove it',
-  backButton: 'Go back',
-  removingTitle: (kind: string) => `Removing the ${kind}`,
-  cancellingTitle: 'Cancelling the link',
-  working: 'This takes a few seconds…',
-  removedTitle: (kind: string) => `The ${kind} was removed`,
-  removedWhat: (kind: string) => `The ${kind} no longer opens this wallet. Removing it didn’t move any money.`,
-  /**
-   * links.ts `revokeAccountShares` (D233): every vault share of the wallet's path in the scope (every app of it) is
-   * revoked. An open session holding one ends at its next share check (vault.ts: about a minute while the tab is shown,
-   * every 5 minutes when idle, and before any signature); a session without a share ('none' persistence) ends with its
-   * tab. Either way the next use asks to sign in again.
-   */
-  signInAgain: 'Devices signed in to this wallet, this one too, will be asked to sign in again.',
-  /** Removing ends the access from now on; it can't take back what was done with it before. */
-  /**
-   * Removing ends that sign-in's access from now on only (a key exported meanwhile still works). Passport Home's words
-   * for this risk (home-devices.ts: "move your money to a new wallet"), and how: signing in the same way opens this
-   * same wallet; a different email address opens a new, empty one here (or another wallet app).
-   */
-  notYours:
-    'Didn’t add it yourself? Someone else may have used this wallet while it was added. To be safe, move your money to a new wallet. Signing in the same way opens this same wallet, so use a different email address or another wallet app.',
-  cancelledTitle: 'Link cancelled',
-  cancelledWhat: (kind: string) => `The ${kind} is no longer being linked to this wallet, so it won’t open it.`,
-  notRemovedTitle: (kind: string) => `The ${kind} wasn’t removed`,
-  notCancelledTitle: 'The link wasn’t cancelled',
-  stillOpens: (kind: string) => `Nothing changed. The ${kind} still opens this wallet.`,
-  stillWaiting: 'Nothing changed. The link is still waiting.',
-  notYou: 'We couldn’t check it was you.',
-  /** `token_invalid` is also the vault's own failure to check the proof (its app settings or keys unreadable). */
-  otherGoogle: 'If you picked a different Google account, try again with the one you signed in with.',
-  changed: 'Nothing was changed. The ways to sign in to this wallet may have changed after this window opened.',
-  busy: 'Journear couldn’t do this just now.',
-  /** The check this change needed didn't finish (the vault does nothing with an answer that isn't a proof). */
-  notProved: {
-    email_cancelled: 'The check was cancelled before the code was entered.',
-    email_code_invalid: 'The code was wrong.',
-    email_challenge_expired: 'The code expired.',
-    email_rate_limited: 'Too many codes were asked for.',
-    email_unavailable: 'We couldn’t send a code to check it’s you.',
-    google: 'Google didn’t finish checking it’s you.',
-  } as Readonly<Record<string, string>>,
-  unknownRemovedTitle: 'We couldn’t check the removal',
-  unknownCancelledTitle: 'We couldn’t check the link',
-  unknownRemoved: (kind: string) => `Something went wrong, so we can’t tell whether the ${kind} was removed.`,
-  unknownCancelled: 'Something went wrong, so we can’t tell whether the link was cancelled.',
-});
+export { CHANGE_TEXT, kindName } from './change-text.ts';
 
 /**
  * D881: what a `stop` after a banner's Remove or Cancel means. The vault sends the API's code only (vault/login.ts
@@ -2664,6 +2606,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       followKey: null,
       takeEntry: () => takeKeys(),
       header: () => signInHeader(),
+      appName: ctx.appName,
       signals,
       // A refused backup's "Continue with email": this page's address screen again (the same purpose and commitment).
       signupBackup: true,

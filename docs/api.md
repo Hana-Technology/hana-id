@@ -723,11 +723,11 @@ relayed arguments are the same, with the proof's text as `jwt`, unchanged.
   ends by itself an hour later (`expires_at`) and never replaces a stop a person wrote. Until 2026-12-09 the list
   was empty and the app's count only alerted.
 - **After a success** the passkey's `passkey_seen` row is written (or `returned_at` set on the first success of a
-  later UTC day). **The wallet directory is not written by a passkey's own login** (`end_users`,
-  `end_user_identities`), so its answer carries no `supportId`. A backup's login (a Google or email member of a
-  passkey's wallet) is a token's: it writes the wallet's user, the backup's row and the passkey as the root row, its
-  `sub` in clear, and carries that user's `supportId` (D1047). The vault's `POST /v1/wallets/record` writes the same
-  user and root row, with the wallets, for any session on a passkey's path, the passkey's own included.
+  later UTC day). **This route writes no wallet directory row for a passkey's own login** (`end_users`,
+  `end_user_identities`), so its answer carries no `supportId`. The directory still holds a passkey's wallet (D1047):
+  the vault's `POST /v1/wallets/record` writes the user, the wallets and the passkey as the root row, its `sub` in
+  clear, after any sign-in on the path, the passkey's own included; and a backup's login (a Google or email member)
+  is a token's, writes the backup's row beside them and carries that user's `supportId`.
   The usage event is written as for every login, and a key export's `key_exported` row (an internal id, no `sub`). The refused-request memory's key for a passkey request is made from the verified content (method,
   scope, `cred`, the key's fingerprint, the nonce), not from the request's text.
 
@@ -835,7 +835,8 @@ token's path, with: a passkey whose removal is in force is `409 sign_in_removed`
 slot (`429` `reason: passkey_busy`, `retry-after: 5`): an add's from the app's pool, a cancel's or unlink's from the
 wallet's own (`link-change:<scope>:<root ik>`), which other wallets' relays can't fill. The relay runs within the
 slot's deadline and is settled as a sign-in's (a refusal of the contract's passkey check is a
-`passkey_verifier_mismatch`, counted against the address and the app). The wallet directory gets no passkey identity.
+`passkey_verifier_mismatch`, counted against the address and the app). A passkey's proof lends the wallet directory no `sub`; the account's root row is
+written from the chain's answer, a passkey root's with its `sub` (D1047).
 
 Checks, in order: every token verified (Google or email, as for `/v1/login`; a nonce required) and a client of the
 app's scope (a passkey proof as above, then its `passkey:<scope_id>` client); the governance gate (paused, a Google kid
@@ -882,10 +883,10 @@ methods accept a passkey's ordinary proof as the acting sign-in's from v7; these
 `src/passkey/signer-panics.ts`, so a passkey refused because it was removed (`409 sign_in_removed`) is never counted
 as a verifier mismatch.
 
-### Removing a passkey (`/v1/link/retire`, `/v1/link/retire/cancel`, `/v1/home/link/retire/cancel`) · built, unreachable (D1021)
+### Removing a passkey (`/v1/link/retire`, `/v1/link/retire/cancel`, `/v1/home/link/retire`, `/v1/home/link/retire/cancel`) · built, unreachable (D1021, D1042)
 
 `src/retire.ts`; the design is `passkey-spec.md` "Removing a passkey: the design of its own piece", section 6; the
-contract's part is `contract-interface.md` "Removing a passkey (v7)". **Not reachable in any env:** the three paths
+contract's part is `contract-interface.md` "Removing a passkey (v7)". **Not reachable in any env:** the four paths
 exist only when `PASSKEYS` is `on` (only the manifest's `passkey` block sets it; no env has one) **and** the env's contract is layout v7 (`get_config`
 lists `retire_delay_ms`). Otherwise the router does not match them and answers its own `404 not_found` for every
 method, `OPTIONS` included, exactly as for an unknown path: with the switch off nothing is read; with it on, only the
@@ -896,20 +897,36 @@ read: `502 near_unavailable`.
 |---|---|---|---|---|
 | `POST /v1/link/retire` | Journear's vault and sign-in pages (`origins.ts`), with the app's key (`x-hana-key`), as `/v1/link/cancel`; never a partner page | `{jwt, epoch, salt}` | `retire_root(scope_id, jwt, epoch, salt)` | `{result: {effectiveAtMs}, nearTx}` |
 | `POST /v1/link/retire/cancel` | the same | `{jwt, epoch, salt}` | `cancel_retire_root(scope_id, jwt, epoch, salt)` | `{result: null, nearTx}` |
+| `POST /v1/home/link/retire` (D1042) | Passport Home's page (`Origin` = the auth origin) with a live Home sign-in that is **Google or email** (`x-hana-home`, its key's signature over this exact body, a counter used once); a passkey Home sign-in is `403 backup_only`; an email proof must be one the issuer's Home route minted (`403 not_home_proof`, D1046). No app key: Home borrows none (D902) | `{jwt, epoch, salt, scopeId}`, one wallet a request | `retire_root` | `{result: {effectiveAtMs}, nearTx, sharesRevoked}` |
 | `POST /v1/home/link/retire/cancel` | Passport Home's page (`Origin` = the auth origin) with a live Home sign-in (`x-hana-home`, as every Home route: the Home token or, with `PASSKEYS` on, the passkey's `hana-home` proof (P5-c, D1032; a blocked address refused before it is read), its key's signature over this exact body, a counter used once) | `{jwt, epoch, salt, scopeId}` | `cancel_retire_root` | `{result: null, nearTx, sharesRevoked}` |
 
 `jwt` is the actor's proof, passed to the contract as it came: a backup's ID token (Google or email, whatever the
 app's `login_methods` say) whose `nonce` is the `link_change` nonce for the action (`retire-root` or
 `cancel-retire-root`) over the root's identity key, the actor's own identity key, the epoch and the salt; or the
-passkey's own **ordinary** proof for `passkey:<scope_id>` carrying that nonce's 32 bytes. Home's route takes the
-passkey's proof only. A registering proof is `422 link_refused` `reason: registering_proof`; a proof for another
-audience, `hana-home` included, is `403 scope_mismatch`. **Home has no route that asks for a removal** (`"Home may
-cancel, not ask"` is kept by Journear's pages and this API, not by the contract).
+passkey's own **ordinary** proof for `passkey:<scope_id>` carrying that nonce's 32 bytes. Home's cancel route takes
+the passkey's proof only. A registering proof is `422 link_refused` `reason: registering_proof`; a proof for another
+audience, `hana-home` included, is `403 scope_mismatch`.
+
+**Home's request (`POST /v1/home/link/retire`; the Tech Lead's decision of 2026-12-11, D1042, which supersedes "Home
+may cancel, not ask").** For a backup sign-in only, and stricter than the app's route before the same checks: Home's
+sign-in must be Google or email (a passkey is `403 backup_only`); an email proof must be one the email issuer's own
+Home route minted (`POST /v1/email/home/start` with `kind: 'retire'`, D1046: its signed `jti` is `home-retire.` and 22
+base64url characters, which no other issuer route mints), else `403 not_home_proof`, so no email proof made in an
+app's window passes here without that app's gate (the app's route still takes its own, and refuses a Home-marked
+one: `403 home_proof_only_in_home` on `/v1/link/retire` and `/v1/link/retire/cancel`); `jwt` must
+be an ID token, never a passkey proof's text (`400
+bad_request`: a passkey never asks for its own removal here); the token's identity must be Home's own sign-in's,
+provider and `sub` (`403 home_account_mismatch`); a Google token must be for one of the contract's shared Google
+clients (`403 not_shared_client`, as `POST /v1/home/link/cancel`; `502 near_unavailable` when that can't be read). A
+token that fails its checks is `403`, never `401` (Home's gate keeps `401` for Home's own sign-in). From there it is
+the app route's own code: steps 4 to 6 below with the same limits (the wallet's 3 an hour and 6 a day are shared
+between the two routes), the same notice mails, the wallet's devices signed out, and D1022's counting. Passport
+Home's page offers it to a Google sign-in on a shared-client wallet only (`architecture.md`).
 
 Checks, in order; each refusal relays nothing:
 
 1. The gate: the app gate with the removals' per-address window (10 a minute), or the Home gate (10 a minute per
-   address, 5 a minute per Home key).
+   address, 5 a minute per Home key; Home's request and Home's cancel each have their own windows).
 2. The body, exactly its fields: `jwt` an ID token or a passkey proof's text, `epoch` a u64, `salt` 16 to 64 bytes
    (`400 bad_request`).
 3. The proof. A token: `login-token.ts`, as a link removal, then its client admitted for the scope. A passkey proof:
@@ -926,7 +943,7 @@ Checks, in order; each refusal relays nothing:
 6. One relay per proof across routes (`409 link_in_flight`), then the limits (`429 rate_limited`). A **request**:
    the account's link-change window (10 a minute, 100 a day, shared with link cancels and unlinks) and 3 an hour and
    6 a day for one wallet; requests across one app are only counted (a log line `passkey_removals_high` past 20 an
-   hour or 100 a day). A **cancel**: only its own count, 5 a day for one waiting removal at one epoch by one sign-in (D1022); a
+   hour or 100 a day; Home's requests are counted together, with no app in the line). A **cancel**: only its own count, 5 a day for one waiting removal at one epoch by one sign-in (D1022); a
    cancel that was certainly not executed is taken back. Past 20 cancels an hour for one wallet a log line
    (`passkey_removal_cancels_high`) says so and refuses nothing. A passkey proof
    also takes an open-relay slot (`429` `reason: passkey_busy`), settled as a sign-in's: a request's from the app's
@@ -953,7 +970,9 @@ After a relay that succeeded: the account's vault shares end in every app of the
 the wallet directory is synced, and, for a request, the email issuer is told in the background through the
 `EMAIL_ISSUER` binding (`POST /v1/email/removal-notice`, below). A notice that can't be asked for (no binding, the
 issuer down) is one error log line `removal_notice_asked` and never changes the answer. The ledger records a request
-as `link_unlink`, a cancel as `link_cancel`, Home's cancel as `home_link_cancel` (Journear's own org, no app).
+as `link_unlink`, a cancel as `link_cancel`, Home's cancel as `home_link_cancel` and Home's request as
+`home_link_retire` (usage migration 0013; both Journear's own org, no app). On Home's two routes an event is written
+only for a request that reached the relay (as Home's link cancel; D585): a refusal before it writes none.
 
 The contract's own refusals come back as every link refusal does (`422 contract_rejected` with `reason`:
 `removal_waiting`, `no_removal`, `last_sign_in`, `not_a_passkey`, `registering_proof`), and two as states: `409
@@ -2267,7 +2286,7 @@ in this scope not in force (read beside the standing on two providers: `409 sign
 `("passkey", "hana-home")` on the exit list, never an app's or a shared one (`403 not_a_home_client`); **a passkey
 reaches a scope only where it already has a wallet** (the chain's `opened`, or an active member; an `opened` not read,
 links not open, is refused too: `404 home_no_wallet`, the contract's `Nothing to open here`); the session key signs the
-passkey CKD payload (`401 invalid_signature` otherwise); no directory read, row or `supportId` (D972 choice 18); after
+passkey CKD payload (`401 invalid_signature` otherwise); no directory read, row or `supportId` from this route (D972 choice 18; the directory's rows for a passkey's wallet are the vault's record's, D1047); after
 every limit, an open-relay slot for the address (3 open) and one from the wallet's own pool
 (`home-login:<scope>:<sha256(path)>`, 20 open), refused `429 rate_limited` `reason: "passkey_busy"` with `Retry-After: 5`
 and everything taken given back; the relay carries the slot's 150 s deadline. A refusal of the contract's own passkey
@@ -2338,15 +2357,18 @@ a real difference: any signed-in person can report their own wallets. The admin'
 show and email it (playbook `home-address-mismatch`). No `sub`, identity key, Support ID or address is logged.
 
 **`GET /v1/home/config`** (`Origin` must be `AUTH_ORIGIN`, 403 `origin_not_allowed` otherwise; per IP 60/min, window
-`home:config:ip`): `200 {serverTimeMs, signer, sharedGoogleClientId, exitGoogleClientId, emailSignIn, requestId}`. `sharedGoogleClientId` is the
+`home:config:ip`): `200 {serverTimeMs, signer, sharedGoogleClientId, exitGoogleClientId, emailSignIn, [passkeySignIn,] requestId}`. `sharedGoogleClientId` is the
 first shared Google client in force (`effectiveSharedClients`, cached ≤ 60 s), or `null` when there is none; an email user
 can still sign in. `exitGoogleClientId` is the first exit Google client in force (`effectiveExitClients`; contract v4,
 D468), or `null` against an older contract or an empty list (fail closed: Home has no exit route then). The page signs in
 with the shared client while there is one and with the exit client otherwise (D490, D618, through `/home/callback`), and
 opens an app's wallet with the exit client only where the app's coverage is `exit`. `emailSignIn` (H10) is `true` only
 when the env has an email issuer (`EMAIL_ISS`) and `("email", "hana-home")` is an exit client in force (the same rule
-`homeGate` applies, D494), and only while the env's `EMAIL_ISSUER_URL`, when set, is an http(s) URL (D669); an API from before H10 sends no field and the page reads it as `false`. Failures: `429
-rate_limited`, `502 near_unavailable`, `503 rate_limiter_unavailable`.
+`homeGate` applies, D494), and only while the env's `EMAIL_ISSUER_URL`, when set, is an http(s) URL (D669); an API from before H10 sends no field and the page reads it as `false`. `passkeySignIn` (passkey piece 6-6, D1039) is
+sent **only with `PASSKEYS=on`**, so with the switch off the answer is byte for byte as before; then it is `true` only
+while `("passkey", "hana-home")` is an exit client in force (the rule `homeGate` applies to a passkey proof, D1032), and
+the page offers "Continue with a passkey" only when it is exactly `true` (and the build has a passkey domain on the
+auth origin's host). Failures: `429 rate_limited`, `502 near_unavailable`, `503 rate_limiter_unavailable`.
 
 **The identity (`homeGate`).** Every later `/v1/home/*` call sends `x-hana-home`: `b64url(json {jwt, key, expiresAtMs, salt,
 counter, sig})` (`@hana-id/core/home`: at most 12 288 characters, exactly these six fields, canonical base64url, `key` and
@@ -2393,7 +2415,7 @@ on the first two RPC providers, which must agree, uncached (`home/root.ts` `asse
 near_unavailable` (`retry-after: 2`) when the chain can't say; the withdrawal answers `{reported: true}` and does nothing.
 A waiting removal changes nothing, as on chain. The devices list without `scopeId` lists nothing for a passkey (it has no
 directory row). Every Home route takes it; `POST /v1/home/link/cancel` stays Google only (`403 google_only`), Home's name writes refuse it
-(`403 passkey_no_name`, below), and the lists find no directory row for it (a passkey has none, D972).
+(`403 passkey_no_name`, below), and the lists read no directory row for it (D972; the wallet's rows, D1047, are found through the chain).
 
 **`GET /v1/home/apps`** (`homeGate`, window `apps`: 30/min per IP, 60/min per Home key). No chain transaction, no key
 derived. At most one query parameter, or `400 bad_request`: none (the first page), `cursor` (the next page, the last
@@ -2675,7 +2697,7 @@ gate records `500 internal`, as the router answers.
 |---|---|
 | `request_id`, `at_ms` | the request id (the idempotency key) and the request's start |
 | `org_id`, `app_id`, `scope_id` | from the gate row (owner actions: no app; the scope's org read from `scopes` after the response, `org_legacy` for a scope the hot DB doesn't hold or when D1 can't be read, `usage_org_unavailable`). A Home derive: no app, the request's scope, and the org that pays for it (below) |
-| `endpoint` | `login`, `session`, `derive`, `revoke`, `unlock`, `owner_action`, `link`, `link_cancel`, `link_unlink`, `home_login`, `home_link_cancel` (D902, migrations-usage 0011: Passport Home's cancel of a waiting link, no app, Journear's own org) |
+| `endpoint` | `login`, `session`, `derive`, `revoke`, `unlock`, `owner_action`, `link`, `link_cancel`, `link_unlink`, `home_login`, `home_link_cancel` (D902, migrations-usage 0011: Passport Home's cancel of a waiting link, no app, Journear's own org), `wallet_fingerprints` (D982, migrations-usage 0012: with its app), `home_link_retire` (D1042, migrations-usage 0013: Passport Home's request to remove a passkey, no app, Journear's own org) |
 | `outcome`, `status`, `code`, `latency_ms` | as the request log (`code` null for ok) |
 | `relayed` | a transaction that can execute was sent: an ok relay, or `contract_rejected`, `timeout`, `near_error` with a `nearTx`; never `relayer_busy` or `near_rejected` (they name a transaction that can't execute), nor anything that never reached NEAR, nor an unlock |
 | `near_tx`, `relayer_pk`, `relayer_nonce` | whenever the relay names a transaction: the pool key that signed it (`ed25519:…`) and its nonce (the `RelayerKey` result, for the admin's daily nonce cross-check) |
@@ -4634,7 +4656,7 @@ Ignore this email."
 
 Hana Home's code, from `AUTH_ORIGIN` only: `{email, kind, commitment, identity?}` and no other field (no `pk`, no
 nonce) → `202 {challengeId, expiresAtMs, resendAfterMs}`, then the shared `resend` and `verify`. `identity` is required for
-`derive` and refused for `identity` (`400 bad_request`): the caller's Hana Home identity token, minted by this issuer for
+`derive` and `retire` and refused for `identity` (`400 bad_request`): the caller's Hana Home identity token, minted by this issuer for
 this address (signature, `iss`, audience `hana-home`, unexpired with 60 s of skew, issuance purpose `home`, `sub` the
 address's own), else `401 home_identity_invalid` and nothing mailed (D629).
 
@@ -4644,6 +4666,28 @@ address's own), else `401 home_identity_invalid` and nothing mailed (D629).
 - `kind: 'derive'`: opening one app's wallet. `commitment = {scopeId, sessionPublicKey: [32 bytes], expiresAtMs, keyIndex:
   0, maxUses: 1, salt: [16..64 bytes]}`, the end at most 20 minutes away (the API's Home session rule); the nonce is the
   session nonce of these.
+- `kind: 'retire'` (D1046; only on a contract with removals, layout v7: on an older one it is the unknown kind it
+  always was, `400 bad_request` in the same words): the code for Passport Home's "Remove this passkey", asked by an
+  email backup. `commitment = {scopeId, rootIk: 64 lowercase hex, epoch, salt: [32 bytes]}` and nothing else: no
+  action, no actor, no nonce. The nonce is the `retire-root` `link_change` nonce of the signer, the scope, that root,
+  **the address's own identity key as the actor** (computed here from the address's `sub`), the epoch and the salt.
+  Order: the requester's IP limits; the address (`400 invalid_email`) and the body's shape, with no chain read (a
+  malformed commitment or a missing `identity` is `400 bad_request` in the words of an unknown kind, on any
+  contract); the contract's settings (the kind exists or not); the identity check (`401 home_identity_invalid`). Then
+  the wallet is read from NEAR on both providers and must stand exactly so: Home's email sign-in is in force
+  (`("email", "hana-home")` on the exit list, so the emergency removal stops this code and its mail too), the scope
+  lists its email client `email:{scope}`, the address's
+  identity is in an account whose own sign-in is a passkey with that `rootIk` and that `epoch`, no removal waits or is
+  in force, and the address is an active backup of it. Every way it doesn't is one answer, `409 retire_refused`,
+  with one sentence and nothing mailed (it says nothing a signed-in person can't read on NEAR for their own address;
+  an address that isn't the caller's own never gets this far); a chain that can't be read is `502`. Then the
+  mailbox, domain and budget limits exactly as `derive`. The wallet is read again at `resend` and at `verify` before
+  the code is compared (`409 retire_refused` then, the code unspent, D668). The mail is the removal code mail in its
+  form without an app's name (subject "Your code to remove a sign-in method", D1022). `verify` answers `200
+  {idToken}` only: audience `email:{scope}` (what the contract's `retire_root` takes), purpose `link_change`, the
+  address's own `sub`, that nonce, and a `jti` of `home-retire.` and 22 base64url characters. Only this route mints
+  that `jti` form, and `POST /v1/home/link/retire` takes an email proof only with it. Minting it sends the removal
+  notices as for an app's `retire-root` code (D1021).
 
 The nonce is never taken from the request (H1's review condition): a `hana-home` token's nonce is always a Home or a
 session nonce, never a client proof's, so no owner can register `("email", "hana-home")` with one (the contract refuses

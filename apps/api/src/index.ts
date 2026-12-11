@@ -46,7 +46,7 @@ import { LOGIN_ENDPOINT, handleLogin } from './login.ts';
 import './passkey/warm.ts';
 import { handleLoginRelay, isLoginRelayPath, loggedEndpoint } from './login-relay.ts';
 import { LINK_ENDPOINTS, type LinkEndpoint, handleLinkEndpoint } from './links.ts';
-import { HOME_LINK_RETIRE_CANCEL_ENDPOINT, RETIRE_ENDPOINTS, type RetireEndpoint, handleHomeRetireCancel, handleRetireEndpoint, removalOn } from './retire.ts';
+import { HOME_LINK_RETIRE_ENDPOINT, HOME_RETIRE_ENDPOINTS, RETIRE_ENDPOINTS, type RetireEndpoint, handleHomeRetire, handleHomeRetireCancel, handleRetireEndpoint, removalOn } from './retire.ts';
 import { syncEmailUsage } from './usage/email-sync.ts';
 import { syncIdentityUsage } from './usage/identity-sync.ts';
 import { ensureUsagePartitions } from './usage/partitions.ts';
@@ -158,7 +158,7 @@ export default {
         if (request.method === 'POST') return await handleLogin(request, env, requestId, ctx);
         return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
       }
-      if (RETIRE_ENDPOINTS.includes(pathname) || pathname === HOME_LINK_RETIRE_CANCEL_ENDPOINT) {
+      if (RETIRE_ENDPOINTS.includes(pathname) || HOME_RETIRE_ENDPOINTS.includes(pathname)) {
         // Removing a passkey (retire.ts): these paths exist only with `PASSKEYS` on and a contract of layout v7.
         // Otherwise nothing here answers and the request falls through to the unknown path's 404 below, for every
         // method, exactly as before the routes were written.
@@ -169,8 +169,10 @@ export default {
           return routeError(502, 'near_unavailable', 'Could not read the contract settings', requestId);
         }
         if (on) {
-          const home = pathname === HOME_LINK_RETIRE_CANCEL_ENDPOINT;
+          const home = HOME_RETIRE_ENDPOINTS.includes(pathname);
           if (request.method === 'OPTIONS') return home ? homePreflight(request, env) : await appPreflight(request, env);
+          // Home's request (D1042) and Home's cancel each have a handler of their own; the app's two share one.
+          if (request.method === 'POST' && pathname === HOME_LINK_RETIRE_ENDPOINT) return await handleHomeRetire(request, env, requestId, ctx);
           if (request.method === 'POST') return home ? await handleHomeRetireCancel(request, env, requestId, ctx) : await handleRetireEndpoint(request, env, pathname as RetireEndpoint, requestId, ctx);
           return routeError(405, 'method_not_allowed', 'Method not allowed', requestId, { allow: 'POST, OPTIONS' });
         }

@@ -3133,8 +3133,8 @@ added later", `security.md` the same). No contract change; no path or derivation
 - *The member's notice and banners name a passkey as "a passkey" (`memberKindWords`, `providerName`).*
 - *Decided by the Tech Lead on 2026-12-11 (D1038): Google's account chooser (`prompt=select_account`, no hint)
   counts as showing the Google account for the later backup; the sign-up backup is email only.*
-- *A `/v1/link` with no refusal is judged from the chain (both providers, up to three reads): added, absent, or
-  `link_unknown` (D1038 item 10).*
+- *A `/v1/link` with no refusal (`link_in_flight` included) is judged from the chain (both providers, up to three
+  reads): added, or `link_unknown` (D1038 item 10).*
 - *`link_unknown` shows "We couldn't tell if the backup was added." (the Tech Lead's line, 2026-12-11; D1038 item 12).*
 - *The sign-up step (D1038 item 11; the Tech Lead, 2026-12-11), email only, gated on the v7 mark (`get_config` lists
   a positive `retire_delay_ms`) read by the vault on both providers, failing closed; a contract test pins that a v7

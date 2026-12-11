@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fromHex, hex } from '../src/bytes.ts';
 import { ipKey, limiter } from '../src/handlers.ts';
 import { clearLinkViewCaches } from '../src/link-views.ts';
-import { LINK_ADDS_PER_ROOT_MINUTE, LINK_CANCEL_ENDPOINT, LINK_CHANGES_PER_ROOT_MINUTE, LINK_ENDPOINT, LINK_UNLINK_ENDPOINT, type LinkEndpoint, linkRootWindow, toLinkBody } from '../src/links.ts';
+import { LINK_ADDS_PER_ROOT_MINUTE, LINK_CANCEL_ENDPOINT, LINK_CHANGES_PER_ROOT_MINUTE, LINK_ENDPOINT, LINK_UNLINK_ENDPOINT, type LinkEndpoint, actingRoot, linkRootWindow, toLinkBody } from '../src/links.ts';
 import { clearPanicCache } from '../src/panic-cache.ts';
 import { forgetPasskeyConfig } from '../src/passkey/chain.ts';
 import { PASSKEY_MISMATCH, PASSKEY_OPEN, PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN_LEASE_MS, passkeyOpenLimiterKey } from '../src/passkey/limits.ts';
@@ -493,5 +493,94 @@ describe('the passkey brakes', () => {
     };
     expect((await refusal(await send(LINK_UNLINK_ENDPOINT, await bodyFor(LINK_UNLINK_ENDPOINT)))).slice(0, 2)).toEqual([422, 'contract_rejected']);
     expect(await events()).toHaveLength(1);
+  });
+});
+
+// Security review of PR 348 (Medium): once the passkey's removal is in force the contract gives the root's power to the
+// oldest active member (retire.rs `acting_root`), and refuses an unlink that would leave no active sign-in
+// (`after_member_left`). The API now judges both as the contract does, so the owner's remaining backup can remove a
+// hostile one, and a self-unlink of the last backup is refused before it is paid for.
+describe('unlink under a passkey removal in force: the oldest active member holds the root’s power', () => {
+  /** The wallet with Google `G` and email `E`, each active or waiting, with the given effective times. */
+  function backups(g: { active: boolean; at: number } | null, e: { active: boolean; at: number } | null, removal: Retirement | null): void {
+    const root = { provider: 'passkey', sub: passkey.sub };
+    near.identities.set(`passkey#${passkey.sub}`, { status: 'own', opened: true });
+    const members = [];
+    if (g) {
+      near.identities.set(`google#${G}`, { status: g.active ? 'member' : 'pending', opened: false, root });
+      members.push({ provider: 'google', sub: G, active: g.active, effectiveAtMs: g.at });
+    } else near.identities.delete(`google#${G}`);
+    if (e) {
+      near.identities.set(`email#${E}`, { status: e.active ? 'member' : 'pending', opened: false, root });
+      members.push({ provider: 'email', sub: E, active: e.active, effectiveAtMs: e.at });
+    } else near.identities.delete(`email#${E}`);
+    near.accounts.set(`passkey#${passkey.sub}`, { root, members, epoch });
+    retirement = removal;
+    fresh();
+  }
+  const eIk = (): string => ikSync(scope, 'email', E);
+  /** `who` (a backup's token) unlinks `memberKey`. */
+  async function unlinkBy(who: 'google' | 'email', memberKey: string): Promise<Response> {
+    const salt = newSalt();
+    const nonce = await linkChangeNonce(env.SIGNER_ACCOUNT, scope, 'unlink', fromHex(rootIk()), fromHex(memberKey), epoch, Uint8Array.from(salt));
+    const jwt = who === 'google' ? await google.sign({ iss: GOOGLE_ISS, aud: OWN, sub: G, nonce, exp: Math.floor(Date.now() / 1000) + 600 }) : await emailToken({ aud: emailAud(scope), sub: E, nonce });
+    return send(LINK_UNLINK_ENDPOINT, { jwt, memberKey, epoch, salt });
+  }
+
+  it('the member with the lowest effective time removes the other; the other may not remove it', async () => {
+    backups({ active: true, at: 1000 }, { active: true, at: 2000 }, waiting(true));
+    expect(await refusal(await unlinkBy('email', gIk()))).toEqual([422, 'link_refused', 'not_allowed']);
+    expect(near.sent).toEqual([]);
+    const r = await unlinkBy('google', eIk());
+    expect(r.status, JSON.stringify(await r.clone().json())).toBe(200);
+    expect(sentOf('unlink_identity').map((t) => t.args.member_key)).toEqual([eIk()]);
+    // The other way round when email is older.
+    backups({ active: true, at: 3000 }, { active: true, at: 2000 }, waiting(true));
+    expect(await refusal(await unlinkBy('google', eIk()))).toEqual([422, 'link_refused', 'not_allowed']);
+    expect((await unlinkBy('email', gIk())).status).toBe(200);
+  });
+
+  it('a tie on the effective time goes to the lower identity key; a waiting member is never the holder', async () => {
+    backups({ active: true, at: 5000 }, { active: true, at: 5000 }, waiting(true));
+    const [low, high] = gIk() < eIk() ? (['google', 'email'] as const) : (['email', 'google'] as const);
+    const keyOf = (w: 'google' | 'email'): string => (w === 'google' ? gIk() : eIk());
+    expect(await refusal(await unlinkBy(high, keyOf(low)))).toEqual([422, 'link_refused', 'not_allowed']);
+    expect((await unlinkBy(low, keyOf(high))).status).toBe(200);
+    // A waiting member, older by its time, holds nothing: the active one is the holder.
+    backups({ active: false, at: 1 }, { active: true, at: 9000 }, waiting(true));
+    const account = { root: { provider: 'passkey', sub: passkey.sub }, members: [
+      { key: gIk(), provider: 'google', effectiveAtMs: 1, active: false, auto: false },
+      { key: eIk(), provider: 'email', effectiveAtMs: 9000, active: true, auto: false },
+    ], epoch, unlinked: [], retirement: { requestedBy: eIk(), requestedAtMs: 0, effectiveAtMs: 1, inForce: true, inForceAtMs: 1, recorded: true } };
+    expect(actingRoot(account, rootIk())).toBe(eIk());
+    expect(actingRoot({ ...account, members: [account.members[1]!, { ...account.members[1]!, key: '00'.repeat(32) }] }, rootIk())).toBe('00'.repeat(32));
+    expect(actingRoot({ ...account, members: [account.members[0]!] }, rootIk())).toBe(rootIk());
+    expect(actingRoot({ ...account, retirement: { ...account.retirement, inForce: false, inForceAtMs: null, recorded: false } }, rootIk())).toBe(rootIk());
+    expect(actingRoot({ ...account, retirement: null }, rootIk())).toBe(rootIk());
+  });
+
+  it('a self-unlink that would leave no active sign-in is refused before a relay (last_sign_in); with another active backup it goes', async () => {
+    backups(null, { active: true, at: 1000 }, waiting(true));
+    expect(await refusal(await unlinkBy('email', eIk()))).toEqual([422, 'link_refused', 'last_sign_in']);
+    // The other backup only waiting: still the last way in.
+    backups({ active: false, at: Date.now() + 86_400_000 }, { active: true, at: 1000 }, waiting(true));
+    expect(await refusal(await unlinkBy('email', eIk()))).toEqual([422, 'link_refused', 'last_sign_in']);
+    expect(near.sent).toEqual([]);
+    backups({ active: true, at: 2000 }, { active: true, at: 1000 }, waiting(true));
+    expect((await unlinkBy('email', eIk())).status).toBe(200);
+    expect((await unlinkBy('google', gIk())).status).toBe(200);
+    expect(sentOf('unlink_identity')).toHaveLength(2);
+  });
+
+  it('a removal that only waits changes nothing: the root’s power is the passkey’s, and the last backup may leave (it voids the removal)', async () => {
+    backups({ active: true, at: 1000 }, { active: true, at: 2000 }, waiting(false));
+    expect(await refusal(await unlinkBy('google', eIk()))).toEqual([422, 'link_refused', 'not_allowed']);
+    expect(await refusal(await unlinkBy('email', gIk()))).toEqual([422, 'link_refused', 'not_allowed']);
+    backups(null, { active: true, at: 1000 }, waiting(false));
+    expect((await unlinkBy('email', eIk())).status).toBe(200);
+    // No removal at all: the same.
+    backups({ active: true, at: 1000 }, { active: true, at: 2000 }, null);
+    expect(await refusal(await unlinkBy('google', eIk()))).toEqual([422, 'link_refused', 'not_allowed']);
+    expect(sentOf('unlink_identity')).toHaveLength(1);
   });
 });

@@ -211,12 +211,33 @@ export async function precheckChange(
     if (!member || member.active) return refused('no_such_member', 'No such member');
   } else {
     if (isRemoved(who)) return removedActor;
-    if (self !== root && self !== memberKey) return refused('not_allowed', 'Only the root or the member itself can unlink');
+    // The root's power is the root's, or, once its removal is in force, the oldest active member's (retire.rs
+    // `acting_root`).
+    if (self !== actingRoot(account, root) && self !== memberKey) return refused('not_allowed', 'Only the root or the member itself can unlink');
     if (epoch !== account.epoch) return refused('stale_epoch', 'Wrong epoch');
     if (memberKey === root) return refused('cannot_unlink_root', 'Cannot unlink the root');
     if (!member?.active) return refused('no_such_member', 'No such member');
+    // retire.rs `after_member_left`: under a removal in force the member leaving must not be the wallet's last way in.
+    // (While a removal only waits, unlinking the last active backup voids the removal instead: allowed.)
+    if (account.retirement?.inForce && !account.members.some((m) => m.key !== memberKey && m.active)) return refused('last_sign_in', 'A wallet must keep one sign-in');
   }
   return { root: account.root };
+}
+
+/**
+ * Who holds the root's power over `account` (retire.rs `acting_root`): the root (`rootIk`), or, once its removal is in
+ * force, the active member with the lowest `effectiveAtMs`, the lower identity key breaking a tie (lowercase hex of
+ * equal length orders as its bytes do). `members[].active` and `effectiveAtMs` are the contract's own view
+ * (`member_active`; an active member's own time). With no active member, the root, as the contract falls back.
+ */
+export function actingRoot(account: AccountView, rootIk: string): string {
+  if (!account.retirement?.inForce) return rootIk;
+  let holder: AccountView['members'][number] | null = null;
+  for (const m of account.members) {
+    if (!m.active) continue;
+    if (!holder || m.effectiveAtMs < holder.effectiveAtMs || (m.effectiveAtMs === holder.effectiveAtMs && m.key < holder.key)) holder = m;
+  }
+  return holder?.key ?? rootIk;
 }
 
 /**

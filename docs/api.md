@@ -826,7 +826,11 @@ identities), each refusal answered and nothing relayed:
   `unrecorded_wallets` (nor is the contract).
 - `/v1/link/unlink`: an active member of the acting identity's account (`no_such_member`, `cannot_unlink_root` for the
   root), the `link_change` "unlink" nonce, not a removed root (`409 sign_in_removed`), by the root or the member
-  itself (`not_allowed`), `stale_epoch`.
+  itself (`not_allowed`), `stale_epoch`. Once a passkey root's removal is in force, the root's power is the oldest
+  active member's (retire.rs `acting_root`: the lowest `effectiveAtMs` in `get_account`, the lower identity key on a
+  tie), and an unlink that would leave no other active member is `422 link_refused` `last_sign_in` (the contract's
+  "A wallet must keep one sign-in"). While a removal only waits nothing changes: the passkey holds the power, and the
+  last active backup may leave (that voids the removal).
 
 Then the claim and the limits (D250, D252): one relay per set of tokens (sha256 of them reserved in the `link-tokens`
 object for 10 minutes, released when the relay certainly didn't execute; a duplicate is `409 link_in_flight`); per

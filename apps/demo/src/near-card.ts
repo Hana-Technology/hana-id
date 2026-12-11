@@ -12,7 +12,7 @@
 // signs into that window; if reading fails, the ticket is cancelled.
 import type { ApprovalTicket, NearActivateResult } from '@hana-id/web';
 import type { DemoConfig } from './config.ts';
-import { type DemoAction, activationFailure, errorInfo, relayTransaction } from './errors.ts';
+import { type DemoAction, SignedOutMeanwhile, activationFailure, errorInfo, relayTransaction } from './errors.ts';
 import {
   type AccessKeyState,
   type FetchLike,
@@ -120,6 +120,8 @@ export interface NearCardDeps {
   answered: () => void;
   /** The request asks in the window again (a second approval): *Sign out* is clickable again. */
   asking: () => void;
+  /** The request's send has returned (only reads are left): *Sign out* is clickable again. */
+  sent: () => void;
   /** Whether the page's own sign-out started while the running request ran: it ends with no words in the card. */
   endedBySignOut: () => boolean;
   /**
@@ -492,6 +494,8 @@ export function startNearCard(deps: NearCardDeps): NearCard {
             try {
               stage(STAGES.reading);
               ({ prep: ready } = await ensureReady(accountId, stage));
+              // D1029: signed out meanwhile: the window opened for this closes, nothing is asked of the vault.
+              if (deps.endedBySignOut()) throw new SignedOutMeanwhile();
             } catch (e) {
               ticket.cancel();
               throw e;
@@ -506,6 +510,8 @@ export function startNearCard(deps: NearCardDeps): NearCard {
             // A retry keeps its own line through the second approval (never the settling line).
             stage(retry ? STAGES.retrying : created !== undefined && clock() - created < SETTLING_HINT_MS ? STAGES.settling : STAGES.approving);
             if (retry) deps.asking();
+            // D1029: signed out before this approval (a second one, after the guestbook's read): nothing is asked.
+            if (deps.endedBySignOut()) throw new SignedOutMeanwhile();
             const signing = c.near.signDelegateAction({ network: 'testnet', delegateAction });
             const { signedDelegateAction } = await signing;
             // D1029: signed out meanwhile: the signed action is dropped, never relayed. Else Sign out waits for the relay.
@@ -553,16 +559,30 @@ export function startNearCard(deps: NearCardDeps): NearCard {
           // The first write after this page's activation (in the click or in the background) says so.
           const created = justCreated.delete(accountId);
           createdAt.delete(accountId);
+          // D1029: signed out while it was relayed (Sign out is clickable again after SEND_WAIT_MS): it went through,
+          // said after the sign-out in the card's own words (the card is gone).
+          if (deps.endedBySignOut()) {
+            deps.toast('success', guestbookDone(created));
+            return;
+          }
           // D881: the check-in card's words (gas-free-card.ts `GAS_FREE_TEXT.done`): Journear's NEAR relay paid the fee.
           done(guestbookDone(created), transactionHash);
           input.value = '';
           renderCount();
           refresh(accountId).catch(() => {});
+          // Sent: only the list's read is left, and Sign out need not wait for it.
+          deps.sent();
           await loadList({ accountId, text: check.text });
         } catch (e) {
           stage(null);
-          // D1029: ended by the page's own sign-out (before anything was relayed): no words in the card.
-          if (deps.endedBySignOut()) throw e;
+          // D1029: ended by the page's own sign-out: no words in the card (it is gone). Before the relay nothing was
+          // sent: no words at all. After it, the message may be on NEAR: the card's sentence, in the page's box.
+          if (e instanceof SignedOutMeanwhile) throw e;
+          if (deps.endedBySignOut()) {
+            if (!relayStarted) throw e;
+            deps.showError('near', e);
+            throw new SignedOutMeanwhile(true);
+          }
           // D889: the activation failed (before any approval): words about the account, never "Sent, still confirming".
           if (!relayStarted && isObj(e) && activationErrors.has(e)) throw activationFailure(e);
           // The relayer gave up waiting (504 `timeout`, the transaction pending): it may still land, so look again. With
@@ -603,6 +623,8 @@ export function startNearCard(deps: NearCardDeps): NearCard {
           const ticket = held ?? c.prepareApproval();
           try {
             ready = await refresh(accountId);
+            // D1029: signed out meanwhile: the window opened for this closes, nothing is asked of the vault.
+            if (deps.endedBySignOut()) throw new SignedOutMeanwhile();
           } catch (e) {
             ticket.cancel();
             throw e;
@@ -617,8 +639,14 @@ export function startNearCard(deps: NearCardDeps): NearCard {
         if (ready.key !== null && ready.balance >= TX_FEE_RESERVE) {
           await rpc.sendTx(r.signedTransaction);
           lastNonce.set(accountId, nonce);
+          // D1029: signed out while it was sent (after SEND_WAIT_MS): it went through, said after the sign-out.
+          if (deps.endedBySignOut()) {
+            deps.toast('success', `${label}: signed and sent`);
+            return;
+          }
           result(`${label}: signed and sent`, [{ label: 'Transaction hash', value: r.hash }], 'Your account paid the network fee.', true, r.hash);
           refresh(accountId).catch(() => {});
+          deps.sent();
           await loadList();
           return;
         }
@@ -632,8 +660,14 @@ export function startNearCard(deps: NearCardDeps): NearCard {
           true,
         );
       } catch (e) {
-        // D1029: ended by the page's own sign-out (nothing was sent): no entry.
-        if (deps.endedBySignOut()) throw e;
+        // D1029: ended by the page's own sign-out: no entry (the card is gone). Before the send nothing was sent: no
+        // words. After it (Sign out is clickable again after SEND_WAIT_MS) the card's sentence, in the page's box.
+        if (e instanceof SignedOutMeanwhile) throw e;
+        if (deps.endedBySignOut()) {
+          if (!signed) throw e;
+          deps.showError('sign', e);
+          throw new SignedOutMeanwhile(true);
+        }
         // After signing, only the send can fail (near.ts sendTx): definitely not run (`near_send_failed`), or unknown
         // (`near_send_unconfirmed`, also anything unexpected after the approval).
         const title = !signed ? 'not signed' : errorInfo(e).code === 'near_send_failed' ? 'signed, didn’t go through' : 'signed, not confirmed';
@@ -647,6 +681,7 @@ export function startNearCard(deps: NearCardDeps): NearCard {
     const label = 'NEAR message (NEP-413)';
     begin('sign', 'sign-near-message', async () => {
       try {
+        if (deps.endedBySignOut()) throw new SignedOutMeanwhile();
         const r = await c.near.signMessage({ message: NEAR_TEST_MESSAGE, recipient: deps.recipient, nonce: deps.random(32) });
         deps.answered();
         result(

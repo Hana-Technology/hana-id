@@ -11,7 +11,8 @@ import { base58 } from '@scure/base';
 import type { HanaAddresses, HanaConfig, HanaStatus, UnconfirmedAddresses } from '@hana-id/web';
 import { loadEnv } from '@hana-id/env';
 import { demoConfigFromVars } from '../src/config.ts';
-import { ALMOST_READY, type DemoClient, SIGNIN_FAILED, startDemo, statusText, untilText } from '../src/page.ts';
+import { ALMOST_READY, type DemoClient, SEND_WAIT_MS, SIGNIN_FAILED, mayHaveGoneThrough, startDemo, statusText, untilText } from '../src/page.ts';
+import type { Timers } from '../src/toast.ts';
 import { TEST_MESSAGE, utf8Hex } from '../src/requests.ts';
 import { ADDRESSES, CONFIG, NEAR_ACCOUNT } from './fixtures.ts';
 import { BLOCK_HASH, FakeNearRpc, TX_HASH, fakeNear } from './near-fakes.ts';
@@ -160,10 +161,11 @@ let t = 0;
 let rpc: FakeNearRpc;
 let wall = Date.UTC(2026, 9, 29, 12);
 
-function boot(config = CONFIG): void {
+function boot(config = CONFIG, timers?: Timers): void {
   copied = [];
   rpc = new FakeNearRpc();
   startDemo({
+    ...(timers ? { timers } : {}),
     fetch: rpc.fetch,
     sleep: async () => {},
     config,
@@ -1989,11 +1991,48 @@ describe('Sign out while Journear’s window asks (D1029)', () => {
   const sessionEnded = () => hanaError(4900);
   const enabled = (id: string): boolean => !($(id) as HTMLButtonElement).disabled;
 
-  async function signedIn(config = CONFIG): Promise<void> {
-    boot(config);
+  /** `funded`: the NEAR account holds NEAR for a transaction's fee. */
+  async function signedIn(config = CONFIG, timers?: Timers, funded = false): Promise<void> {
+    boot(config, timers);
+    if (funded) rpc.balance = '2000000000000000000000000';
     await loginFlow();
     await settle();
   }
+
+  /** The page's timers, run by hand (`fire(ms)` runs those set for exactly `ms`). */
+  function handTimers(): Timers & { fire(ms: number): void } {
+    let set: { fn: () => void; ms: number; id: number }[] = [];
+    let next = 0;
+    return {
+      setTimeout: (fn, ms) => {
+        next += 1;
+        set.push({ fn, ms, id: next });
+        return next;
+      },
+      clearTimeout: (id) => {
+        set = set.filter((x) => x.id !== id);
+      },
+      now: () => 0,
+      fire(ms) {
+        const due = set.filter((x) => x.ms === ms);
+        set = set.filter((x) => x.ms !== ms);
+        for (const x of due) x.fn();
+      },
+    };
+  }
+
+  /** Holds the NEAR RPC's answers to calls `which` picks until `open()`. */
+  function holdRpc(which: (body: { method: string; params: Record<string, unknown> }) => boolean): { open: () => void } {
+    const gate = deferred<void>();
+    const answer = rpc.fetch.getMockImplementation()!;
+    rpc.fetch.mockImplementation(async (url: string, init: RequestInit) => {
+      if (which(JSON.parse(init.body as string))) await gate.promise;
+      return answer(url, init);
+    });
+    return { open: () => gate.resolve() };
+  }
+  const isListRead = (b: { params: Record<string, unknown> }) => b.params.method_name === 'get_messages';
+  const isKeyRead = (b: { params: Record<string, unknown> }) => b.params.request_type === 'view_access_key';
 
   /** hana.logout() held until `answer()`: the device is then signed out. */
   function heldLogout(): { answer: () => void } {
@@ -2217,8 +2256,7 @@ describe('Sign out while Journear’s window asks (D1029)', () => {
   });
 
   it('a NEAR transaction signed after Sign out was pressed is never sent, and no entry is shown', async () => {
-    rpc.balance = '2000000000000000000000000';
-    await signedIn();
+    await signedIn(CONFIG, undefined, true);
     const sign = deferred<{ signature: string; signedTransaction: string; hash: string }>();
     fake.near.signTransaction.mockImplementationOnce(() => sign.promise);
     click('sign-near-tx');
@@ -2229,6 +2267,129 @@ describe('Sign out while Journear’s window asks (D1029)', () => {
     await settle();
     expect(rpc.sent).toEqual([]);
     expectSignedOutQuietly();
+  });
+
+  it('once the relay or the send has returned, Sign out is clickable again while the list is read', async () => {
+    await signedIn(CONFIG, undefined, true);
+    for (const id of ['near-write-button', 'sign-near-tx']) {
+      type(`gm ${id}`);
+      const list = holdRpc(isListRead);
+      click(id);
+      await settle();
+      expect(fake.near.relay.mock.calls.length + rpc.sent.length).toBeGreaterThan(0);
+      expect(enabled('logout')).toBe(true);
+      list.open();
+      await settle();
+    }
+    expect(visible('near-done')).toBe(true);
+    expect($('near-results').textContent).toContain('signed and sent');
+  });
+
+  it(`Sign out waits for a send at most SEND_WAIT_MS (${SEND_WAIT_MS / 1000} s); a relay that then went through is said after “Signed out”, one that may have is said in the page’s box`, async () => {
+    const timers = handTimers();
+    await signedIn(CONFIG, timers);
+    type('gm slow relay');
+    const relay = deferred<{ transactionHash: string; status: string }>();
+    fake.near.relay.mockImplementationOnce(() => relay.promise);
+    click('near-write-button');
+    await settle();
+    expect(fake.near.relay).toHaveBeenCalledTimes(1);
+    expect(enabled('logout')).toBe(false);
+    timers.fire(SEND_WAIT_MS);
+    expect(enabled('logout')).toBe(true);
+    for (const id of ACTIONS) expect(enabled(id)).toBe(false);
+    click('logout');
+    await settle();
+    relay.resolve({ transactionHash: TX_HASH, status: 'executed' });
+    await settle();
+    expect(toastTexts()).toEqual([SIGNED_OUT_TOAST, 'Written to the guestbook on NEAR’s test network. Journear paid the network fee, so it cost you nothing.']);
+    expect(visible('error')).toBe(false);
+
+    // Signed in again; this time the relay times out with its transaction sent after the sign-out.
+    click('login');
+    fake.finishLogin!({ addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session', timings: TIMINGS });
+    await settle();
+    type('gm slower relay');
+    const slower = deferred<{ transactionHash: string; status: string }>();
+    fake.near.relay.mockImplementationOnce(() => slower.promise);
+    click('near-write-button');
+    await settle();
+    timers.fire(SEND_WAIT_MS);
+    click('logout');
+    await settle();
+    // The relayer's 504: sent, not confirmed yet.
+    slower.reject(hanaError('api_unavailable', { status: 504, reason: 'timeout', transactionHash: TX_HASH }));
+    await settle();
+    expect(visible('error')).toBe(true);
+    expect($('error-text').textContent).toBe('NEAR’s test network hasn’t confirmed your message yet: it may still arrive. Click Refresh on the guestbook list in a moment to see, before you try again.');
+    expect($('status').textContent).toBe('Signed out.');
+  });
+
+  it('a request’s timer never reaches the next one: a send that ended before SEND_WAIT_MS leaves no timer behind', async () => {
+    const timers = handTimers();
+    await signedIn(CONFIG, timers);
+    click('sign-personal');
+    await settle();
+    // The next request's window: Sign out clickable; a stray timer of the last one changes nothing.
+    const token = deferred<string | null>();
+    fake.getIdentityToken.mockImplementationOnce(() => token.promise);
+    click('identity-token');
+    timers.fire(SEND_WAIT_MS);
+    expect(enabled('logout')).toBe(false);
+    token.resolve(IDENTITY_TOKEN);
+    await settle();
+  });
+
+  it('signed out while the account is read before the approval: the vault is asked nothing and the window opened for it closes', async () => {
+    await signedIn(CONFIG, undefined, true);
+    for (const [id, sign] of [
+      ['near-write-button', fake.near.signDelegateAction],
+      ['sign-near-tx', fake.near.signTransaction],
+    ] as const) {
+      type(`gm ${id}`);
+      await settle();
+      // An old read: the click opens the window first, then reads the key again.
+      wall += 61_000;
+      const reads = holdRpc(isKeyRead);
+      click(id);
+      await settle();
+      const ticket = fake.prepareApproval.mock.results.at(-1)!.value;
+      expect(enabled('logout')).toBe(true);
+      click('logout');
+      await settle();
+      reads.open();
+      await settle();
+      expect(sign).not.toHaveBeenCalled();
+      expect(ticket.cancel).toHaveBeenCalled();
+      expectSignedOutQuietly();
+      click('login');
+      fake.finishLogin!({ addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session', timings: TIMINGS });
+      await settle();
+    }
+  });
+
+  it('a request ended by Sign out is kept in diagnostics, with no words on the page', async () => {
+    await signedIn();
+    const signing = deferred<unknown>();
+    fake.ethereum.request.mockImplementationOnce(() => signing.promise);
+    click('sign-personal');
+    click('logout');
+    signing.reject(sessionEnded());
+    await settle();
+    expectSignedOutQuietly();
+    click('copy-diagnostics');
+    await flush();
+    const d = JSON.parse(copied.at(-1)!) as { errors: { action: string; code: unknown }[] };
+    expect(d.errors.map((e) => [e.action, e.code])).toEqual([['sign', 4900]]);
+  });
+
+  it('mayHaveGoneThrough: a sent transaction, the vault’s unknown_outcome and the API’s outcome_unknown; nothing else', () => {
+    const hash = `0x${'ef'.repeat(32)}`;
+    expect(mayHaveGoneThrough(hanaError('api_unavailable', { transactionHash: hash }))).toBe(true);
+    expect(mayHaveGoneThrough(hanaError('api_unavailable', { reason: 'unknown_outcome' }))).toBe(true);
+    expect(mayHaveGoneThrough(hanaError('api_unavailable', { reason: 'outcome_unknown' }))).toBe(true);
+    expect(mayHaveGoneThrough(hanaError('outcome_unknown'))).toBe(true);
+    for (const e of [sessionEnded(), hanaError(4001), hanaError(4100, { reason: 'budget_exhausted' }), hanaError('api_unavailable', { transactionHash: 'nope' }), new Error('x')]) expect(mayHaveGoneThrough(e)).toBe(false);
   });
 
   describe('the gas-free check-in: approve and send are one call', () => {
@@ -2262,6 +2423,30 @@ describe('Sign out while Journear’s window asks (D1029)', () => {
       expect(toastTexts()).toEqual([SIGNED_OUT_TOAST, DONE]);
       expect(visible('error')).toBe(false);
       expect($('status').textContent).toBe('Signed out.');
+    });
+
+    it('approved, then signed out, and the API says the relayer may have broadcast it (`outcome_unknown`, no hash): the SDK’s sentence, in the page’s box', async () => {
+      const send = await checkingIn();
+      send.reject(hanaError('api_unavailable', { reason: 'outcome_unknown' }));
+      await settle();
+      expect(visible('error')).toBe(true);
+      expect($('error-text').textContent).toBe('Journear couldn’t tell whether your action went through. Check before you try again.');
+      expect($('status').textContent).toBe('Signed out.');
+    });
+
+    it('a check-in that goes through while the sign-out still runs is said after “Signed out”, never before', async () => {
+      await signedIn(SPONSORED);
+      const send = deferred<{ transactionHash: `0x${string}`; status: 'executed' }>();
+      fake.fakeEvm.sendSponsored.mockImplementationOnce(() => send.promise);
+      click('gas-free-check-in');
+      const out = heldLogout();
+      click('logout');
+      send.resolve({ transactionHash: `0x${'cd'.repeat(32)}`, status: 'executed' });
+      await settle();
+      expect(toastTexts()).toEqual([]);
+      out.answer();
+      await settle();
+      expect(toastTexts()).toEqual([SIGNED_OUT_TOAST, DONE]);
     });
 
     it('approved, then signed out, and Journear can’t tell whether it went through: the SDK’s sentence, in the page’s box (never hidden)', async () => {

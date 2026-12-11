@@ -40,9 +40,12 @@ email* (most reviewers use it: Google sign-in is limited to the Google client's 
   or *Sign out other devices*, which open none). `hana.logout()` ends the session in the vault, which closes the window
   and refuses the request (4900): the page is signed out with no words for it, and nothing of it lands afterwards (a
   signature that comes back after the click is dropped; a NEAR transaction or delegate action signed then is never
-  sent). Once a NEAR action's signature is back, *Sign out* waits for its send (seconds). The gas-free check-in
-  approves and sends in one call: pressed after the Approve, it may still go through, and the page then says so after
-  "Signed out" (the card's "Done. …" as a toast, or the SDK's sentence when Journear may have sent it).
+  sent; the ended request is kept in *Copy diagnostics*). Once a NEAR action's signature is back, *Sign out* waits for
+  its send, not for the list's read after it, and at most 30 s; signed out after that, the send's outcome is said in
+  the card's own words (a toast, or its sentence in the page's box). The gas-free check-in approves and sends in one
+  call: pressed after the Approve, it may still go through, and the page then says so after "Signed out" (the card's
+  "Done. …" as a toast, or the SDK's sentence when Journear may have sent it: a transaction hash, `unknown_outcome` or
+  `outcome_unknown`).
   If the sign-in fails, the page is signed out again and says "Sign-in didn’t finish." (the full reason is in
   *Copy diagnostics*). The page announces its own state (its status line is a status region), so it creates the
   client with `announce: false`: the SDK's screen-reader status would otherwise say "Signing in…" while the page

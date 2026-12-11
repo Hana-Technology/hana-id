@@ -8,7 +8,7 @@ import { evmChainInfo } from '@hana-id/core';
 import type { HanaAddresses, HanaClient, HanaConfig, HanaStatus } from '@hana-id/web';
 import type { DemoConfig } from './config.ts';
 import { type ErrorRecord, type LoginTiming, diagnosticsJson } from './diagnostics.ts';
-import { type DemoAction, errorInfo, isSignedOut, plainMessage } from './errors.ts';
+import { type DemoAction, SignedOutMeanwhile, errorInfo, isSignedOut, plainMessage } from './errors.ts';
 import { type GasFreeCard, refusalTransaction, startGasFreeCard } from './gas-free-card.ts';
 import { type NearCard, startNearCard } from './near-card.ts';
 import type { FetchLike } from './near.ts';
@@ -101,20 +101,24 @@ export class WalletGone extends Error {
   }
 }
 
-/** The page's own sign-out started while the request ran (D1029): it ends with no words, and nothing of it lands. */
-export class SignedOutMeanwhile extends Error {
-  constructor() {
-    super('Signed out while the request ran');
-  }
-}
+/** The vault's (`unknown_outcome`) and the API's (`outcome_unknown`, the relayer may have broadcast) "can't tell". */
+const OUTCOME_UNKNOWN: ReadonlySet<unknown> = new Set(['unknown_outcome', 'outcome_unknown']);
 
 /**
  * A failure that says the request may have reached the chain (D1029): an action Journear sent (`data.transactionHash`)
- * or whose outcome it couldn't tell (`unknown_outcome`). Shown even after the page's own sign-out, in the SDK's words.
+ * or whose outcome it couldn't tell (`unknown_outcome`, `outcome_unknown`). Shown even after the page's own sign-out,
+ * in the SDK's words.
  */
 export function mayHaveGoneThrough(e: unknown): boolean {
-  return refusalTransaction(e) !== null || errorInfo(e).reason === 'unknown_outcome';
+  const { code, reason } = errorInfo(e);
+  return refusalTransaction(e) !== null || OUTCOME_UNKNOWN.has(reason) || OUTCOME_UNKNOWN.has(code);
 }
+
+/**
+ * How long *Sign out* waits for what a request still does after its window answered (a NEAR send) before it is
+ * clickable anyway (D1029). A send that is still running then may go through: the card says so after the sign-out.
+ */
+export const SEND_WAIT_MS = 30_000;
 
 /** How a request takes part in the one-request-at-a-time rule. */
 export interface RunOptions {
@@ -289,12 +293,13 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
 
   // ---- messages: inline alerts (errors, and notices that last while their state does), toasts (transient results) ----
 
-  const toaster = createToaster(
-    el('toasts'),
-    deps.timers ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>), now: () => performance.now() },
-  );
+  const timers: Timers = deps.timers ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>), now: () => performance.now() };
+  const toaster = createToaster(el('toasts'), timers);
+  /** Toasts asked for while the page's own sign-out runs: shown after its "Signed out" (D1029). */
+  const afterSignOut: [ToastTone, string, string | undefined][] = [];
   function toast(tone: ToastTone, title: string, body?: string): void {
-    toaster.show(tone, title, body);
+    if (signingOut) afterSignOut.push([tone, title, body]);
+    else toaster.show(tone, title, body);
   }
 
   /** An inline alert's text (its `.body`, `<id>-text`), shown, or hidden with null. */
@@ -305,8 +310,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
 
   /** `box`: where the message goes (the page's error alert, or the NEAR card's own). */
   function showError(action: DemoAction, e: unknown, box = 'error'): void {
-    const info = errorInfo(e);
-    errors.push({ at: new Date(clock()).toISOString(), action, code: info.code, reason: info.reason, message: info.message, requestId: info.requestId });
+    record(action, e);
     // Signed out by Journear (D695): a notice, not an error. The `disconnect` and the request it refused say the same
     // thing, so whichever comes second leaves the one notice in place.
     if (isSignedOut(e)) {
@@ -315,6 +319,12 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
       return;
     }
     alertText(box, plainMessage(e, action));
+  }
+
+  /** Keeps `e` for *Copy diagnostics*, with no words on the page. */
+  function record(action: DemoAction, e: unknown): void {
+    const info = errorInfo(e);
+    errors.push({ at: new Date(clock()).toISOString(), action, code: info.code, reason: info.reason, message: info.message, requestId: info.requestId });
   }
 
   function clearError(): void {
@@ -619,19 +629,23 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     render();
     task()
       .catch((e: unknown) => {
-        // The wallet this action waited for never came: the sign-in's own failure is on the page already.
-        if (e instanceof WalletGone || e instanceof SignedOutMeanwhile) return;
         // D1029: the page's own sign-out ended it (Journear closed its window, the vault refused what was left): no
-        // words. Unless Journear may have sent it: then the SDK's sentence says so, in the page's box (a card's is gone).
+        // words, only diagnostics. Unless Journear may have sent it: then the SDK's sentence says so, in the page's box
+        // (a card's is gone with the sign-out). A card that said so itself throws `SignedOutMeanwhile(shown)`.
         if (signOuts !== outs) {
+          if (e instanceof SignedOutMeanwhile && e.shown) return;
           if (mayHaveGoneThrough(e)) showError(action, e);
+          else record(action, e);
           return;
         }
+        // The wallet this action waited for never came: the sign-in's own failure is on the page already.
+        if (e instanceof WalletGone || e instanceof SignedOutMeanwhile) return;
         showError(action, e, box);
       })
       .finally(() => {
         pending = false;
         windowOpen = false;
+        stopSendWait();
         render();
       });
   }
@@ -650,13 +664,37 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
   function answered(): void {
     if (endedBySignOut()) throw new SignedOutMeanwhile();
     windowOpen = false;
+    stopSendWait();
+    // Never for long: after SEND_WAIT_MS *Sign out* is clickable again, whatever still runs.
+    sendWait = timers.setTimeout(() => {
+      sendWait = null;
+      if (pending) allowSignOut();
+    }, SEND_WAIT_MS);
+    render();
+  }
+
+  /** The timer of `answered()`'s wait. */
+  let sendWait: unknown = null;
+  function stopSendWait(): void {
+    if (sendWait === null) return;
+    timers.clearTimeout(sendWait);
+    sendWait = null;
+  }
+
+  function allowSignOut(): void {
+    stopSendWait();
+    windowOpen = true;
     render();
   }
 
   /** The running request asks again in Journear's window (a NEAR write's second approval): *Sign out* is clickable. */
   function asking(): void {
-    windowOpen = true;
-    render();
+    allowSignOut();
+  }
+
+  /** The running request's send has returned (only reads are left): *Sign out* is clickable again (D1029). */
+  function sent(): void {
+    allowSignOut();
   }
 
   type SignChain = 'stellar' | 'evm';
@@ -759,12 +797,14 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
       .then(
         () => {
           el('results').replaceChildren();
-          toast('success', 'Signed out', 'On this device, in every tab of this site.');
+          toaster.show('success', 'Signed out', 'On this device, in every tab of this site.');
         },
         (e: unknown) => showError('logout', e),
       )
       .finally(() => {
         signingOut = false;
+        // D1029: what a request that ran across the sign-out had to say (a check-in that went through) comes after.
+        for (const [tone, title, body] of afterSignOut.splice(0)) toaster.show(tone, title, body);
         render();
         // Signed out: focus goes to Sign in, not to the page's body (the Sign out button is gone).
         if (!el('login').hidden) el('login').focus();
@@ -887,6 +927,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     whenWallet: (buttonId) => whenWallet(buttonId).then(() => undefined),
     answered,
     asking,
+    sent,
     endedBySignOut,
     loading: () => c.status === 'logging_in' && c.walletLoading,
     toast,

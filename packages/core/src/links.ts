@@ -49,7 +49,7 @@ export const linkNewNonce = (signer: string, scopeId: string, rootIk: Uint8Array
 export const linkAccountNonce = (signer: string, scopeId: string, rootIk: Uint8Array, newIk: Uint8Array, epoch: number, salt: Uint8Array): string =>
   nonceOf(concatBytes(utf8(LINK_ACCOUNT_DOMAIN), borshString(signer), borshString(scopeId), ik32(rootIk), ik32(newIk), u64le(epoch), salt));
 
-/** Asks for the removal of the passkey that is a wallet's root (contract layout v7, `retire_root`). */
+/** Asks for the removal of the passkey that is a wallet's root (`retire_root`). */
 export const RETIRE_ROOT_ACTION = 'retire-root';
 /** Cancels a removal that is still waiting (`cancel_retire_root`). */
 export const CANCEL_RETIRE_ROOT_ACTION = 'cancel-retire-root';
@@ -150,8 +150,8 @@ export interface IdentityView {
   /** The epoch of its account (its root's), 0 without one. */
   accountEpoch: number;
   /**
-   * The removal of its account's root (itself, for a root), waiting or in force (contract layout v7). Absent: none,
-   * or a contract before v7.
+   * The removal of its account's root (itself, for a root), waiting or in force. Absent: none,
+   * or a contract without passkey removals.
    */
   retirement?: RetirementView;
 }
@@ -171,11 +171,11 @@ export interface AccountView {
   epoch: number;
   /** Identity keys (hex) unlinked from it: automatic linking never re-adds them. */
   unlinked: string[];
-  /** The removal of the passkey this account was made with, when one waits or is in force. Absent: none, or a contract before layout v7. */
+  /** The removal of the passkey this account was made with, when one waits or is in force. Absent: none, or a contract without passkey removals. */
   retirement?: RetirementView;
 }
 
-/** A removal as `get_account` shows it (contract layout v7, `RetirementView`). */
+/** A removal as `get_account` shows it (`RetirementView`). */
 export interface RetirementView {
   /** Identity key (hex) of who asked. */
   requestedBy: string;

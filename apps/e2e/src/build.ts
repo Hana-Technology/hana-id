@@ -65,6 +65,9 @@ export const DEMO_CONFIG: DemoConfig = validateDemoConfig({
   apiUrl: E2E_ENV.apiUrl,
   near: { rpcUrl: E2E_ENV.rpc, rpcFallbackUrl: E2E_ENV.rpcFallback ?? null, guestbook: E2E_GUESTBOOK, explorer: null },
   evmSponsor: demoEvmSponsor({ evm: { sponsor: E2E_SPONSOR_BLOCK } })!,
+  // The env's pages have passkeys (E2E_ENV.passkey), as a deploy takes it from a manifest's `passkey` block: the
+  // demo's passkey button shows (passkey piece 6-3).
+  ...(E2E_ENV.passkey ? { passkey: true as const } : {}),
 });
 
 /** The stamps site's configuration on the stack: the e2e env, its app key, the mocked stamps contract (no explorer or faucet). */

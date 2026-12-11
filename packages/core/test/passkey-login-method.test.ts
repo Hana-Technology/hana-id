@@ -1,10 +1,10 @@
 // passkey-spec.md piece 6, P5-a: `passkey` as a sign-in method in the protocol. What takes it: the app's methods as
 // `GET /v1/app` answers them (beside Google, last), and a wallet's sign-ins as `hana.account()` and `linkChanged`
 // report them (an SDK built from this code takes them; older ones refuse them, so a vault sends them only to an SDK that
-// takes them, piece 6's gate). What still refuses it: everything a page or the vault may ASK for by name
-// (`hana_login`'s method, `hana_linkAccount`, the sign-in window's method and link task), since a passkey can never be
-// linked as a new side; and the window's offered methods without what a passkey needs beside it (piece 6-1:
-// passkey-relay.test.ts has the offer itself).
+// takes them, piece 6's gate). Piece 6-3: `hana_login` may ask for a passkey by name, and `hana.account()` carries the
+// passkey's removal. What still refuses it: a link (`hana_linkAccount`, the sign-in window's link task), since a
+// passkey can never be linked as a new side; and the window's offered methods without what a passkey needs beside it
+// (piece 6-1: passkey-relay.test.ts has the offer itself).
 import { describe, expect, it } from 'vitest';
 import { isAppConfig } from '../src/api-types.ts';
 import { LOGIN_METHODS, TOKEN_LOGIN_METHODS, isLoginMethod, isTokenLoginMethod, parsePortEvent, parsePortReply, parsePortRequest, parseWindowMessage } from '../src/protocol.ts';
@@ -77,6 +77,37 @@ describe('GET /v1/app as the vault checks it (isAppConfig)', () => {
   });
 });
 
+describe('hana.account()’s passkeyRemoval (piece 6-3)', () => {
+  const methods = [
+    { provider: 'passkey', status: 'active', effectiveAtMs: null, root: true },
+    { provider: 'email', status: 'active', effectiveAtMs: 4, root: false },
+  ];
+  const removal = { effectiveAtMs: 1_900_000_000_000, requestedByKind: 'email', inForce: false, final: false };
+  const reply = (result: unknown) => parsePortReply({ v: 1, id: '1', result }, 'hana_account');
+
+  it('absent (an older vault, or an answer to an older SDK), null, or a removal waiting, in force, or recorded', () => {
+    expect(reply({ methods })).not.toBeNull();
+    expect(reply({ methods, passkeyRemoval: null })).not.toBeNull();
+    expect(reply({ methods, passkeyRemoval: removal })).not.toBeNull();
+    expect(reply({ methods, passkeyRemoval: { ...removal, inForce: true } })).not.toBeNull();
+    expect(reply({ methods, passkeyRemoval: { ...removal, inForce: true, final: true } })).not.toBeNull();
+    for (const requestedByKind of ['google', 'passkey', null]) expect(reply({ methods, passkeyRemoval: { ...removal, requestedByKind } }), String(requestedByKind)).not.toBeNull();
+  });
+
+  it('refuses any other shape: a recorded removal not in force, an unknown kind, a bad time, an extra or missing key', () => {
+    expect(reply({ methods, passkeyRemoval: { ...removal, final: true } })).toBeNull();
+    expect(reply({ methods, passkeyRemoval: { ...removal, requestedByKind: 'apple' } })).toBeNull();
+    expect(reply({ methods, passkeyRemoval: { ...removal, effectiveAtMs: -1 } })).toBeNull();
+    expect(reply({ methods, passkeyRemoval: { ...removal, effectiveAtMs: 1.5 } })).toBeNull();
+    expect(reply({ methods, passkeyRemoval: { ...removal, inForce: 'yes' } })).toBeNull();
+    expect(reply({ methods, passkeyRemoval: { ...removal, sub: 'ab'.repeat(32) } })).toBeNull();
+    const { final: _final, ...missing } = removal;
+    expect(reply({ methods, passkeyRemoval: missing })).toBeNull();
+    expect(reply({ methods, passkeyRemoval: true })).toBeNull();
+    expect(reply({ methods, passkeyRemoval: null, extra: 1 })).toBeNull();
+  });
+});
+
 describe('a wallet’s sign-ins (hana.account(), linkChanged, hana_linkAccount’s answer)', () => {
   it('an SDK built from this code takes a passkey as the root or a member', () => {
     const account = {
@@ -96,11 +127,15 @@ describe('a wallet’s sign-ins (hana.account(), linkChanged, hana_linkAccount�
   });
 });
 
-describe('what may be asked for by name refuses a passkey', () => {
-  it('hana_login’s method and hana_linkAccount’s', () => {
+describe('asking for a passkey by name (piece 6-3), never linking one', () => {
+  it('hana_login takes a passkey by name, without an email hint; hana_linkAccount refuses one', () => {
     expect(parsePortRequest({ v: 1, id: '1', method: 'hana_login', params: { method: 'email' } })).not.toBeNull();
-    expect(parsePortRequest({ v: 1, id: '1', method: 'hana_login', params: { method: 'passkey' } })).toBeNull();
-    expect(parsePortRequest({ v: 1, id: '1', method: 'hana_login', params: { method: 'passkey', popupBlocked: true } })).toBeNull();
+    expect(parsePortRequest({ v: 1, id: '1', method: 'hana_login', params: { method: 'passkey' } })).not.toBeNull();
+    expect(parsePortRequest({ v: 1, id: '1', method: 'hana_login', params: { method: 'passkey', popupBlocked: true } })).not.toBeNull();
+    expect(parsePortRequest({ v: 1, id: '1', method: 'hana_login', params: { method: 'passkey', emailHint: 'a@b.example' } })).toBeNull();
+    expect(parsePortRequest({ v: 1, id: '1', method: 'hana_login', params: { method: 'google', emailHint: 'a@b.example' } })).toBeNull();
+    expect(parsePortRequest({ v: 1, id: '1', method: 'hana_login', params: { emailHint: 'a@b.example' } })).not.toBeNull();
+    for (const method of ['Passkey', 'webauthn', '', null, 1]) expect(parsePortRequest({ v: 1, id: '1', method: 'hana_login', params: { method } }), String(method)).toBeNull();
     expect(parsePortRequest({ v: 1, id: '1', method: 'hana_linkAccount', params: { method: 'google' } })).not.toBeNull();
     expect(parsePortRequest({ v: 1, id: '1', method: 'hana_linkAccount', params: { method: 'passkey' } })).toBeNull();
   });
@@ -111,6 +146,7 @@ describe('what may be asked for by name refuses a passkey', () => {
     for (const methods of [['google', 'email', 'passkey'], ['google', 'passkey'], ['passkey']]) {
       expect(parseWindowMessage(authParams({ methods, followKey }), ['hana:auth-params']), JSON.stringify(methods)).toBeNull();
     }
+    // A passkey asked for by name only where one is offered (passkey-relay.test.ts has the offered form).
     expect(parseWindowMessage(authParams({ methods: ['google', 'email'], method: 'passkey', followKey }), ['hana:auth-params'])).toBeNull();
     const task = { kind: 'link', provider: 'google', prove: { method: 'google', nonce: 'N'.repeat(43), loginHint: null } };
     expect(parseWindowMessage(authParams({ followKey, task }), ['hana:auth-params'])).not.toBeNull();

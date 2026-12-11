@@ -9,6 +9,7 @@ import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { repoRoot } from '@hana-id/env';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { withoutGitRepoEnv } from './git-env.ts';
 import { testTempDir } from './temp.ts';
 
 type Pkg = { name: string; dir: string; deps: string[] };
@@ -1074,7 +1075,10 @@ describe('the pre-push decision', () => {
   });
 });
 
-describe('the pre-push hook in a git repository', () => {
+// A repository, git and node processes per test: ~20 ms each idle, a few hundred ms each under `pnpm verify`'s load
+// (one timed out at vitest's 5 s), so 60 s.
+describe('the pre-push hook in a git repository', { timeout: 60_000 }, () => {
+  withoutGitRepoEnv();
   let dir = '';
   afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true });
@@ -1174,7 +1178,9 @@ describe('the pre-push hook in a git repository', () => {
   });
 });
 
-describe('changed files', () => {
+// git processes: ~20 ms each idle, a few hundred ms each under `pnpm verify`'s load, so 60 s rather than vitest's 5 s.
+describe('changed files', { timeout: 60_000 }, () => {
+  withoutGitRepoEnv();
   let dir = '';
   afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true });

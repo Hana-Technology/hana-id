@@ -1010,6 +1010,13 @@ abstract class PopupTask<T> {
   popup: WindowRef | null = null;
   protected readonly abortCtl = new AbortController();
   protected abortError: VaultError | null = null;
+  /**
+   * D1026: rejects with the abort's error the moment the task is aborted (never resolves), unless `answersAbortAtOnce()`
+   * says no. `done` can be much later: a request that doesn't take the abort (POST /v1/login) runs to its answer first.
+   * The vault answers the page's sign-in by whichever comes first.
+   */
+  readonly whenAborted: Promise<never>;
+  private rejectAborted!: (e: VaultError) => void;
   protected params: AuthParams | null = null;
   protected helloAccepted = false;
   protected resolveHello: (() => void) | null = null;
@@ -1069,6 +1076,10 @@ abstract class PopupTask<T> {
     this.helloSeen = new Promise<void>((resolve) => {
       this.resolveHello = resolve;
     });
+    this.whenAborted = new Promise<never>((_, reject) => {
+      this.rejectAborted = reject;
+    });
+    this.whenAborted.catch(() => undefined);
   }
 
   /** Called by the subclass constructor, once its own fields are set. */
@@ -1085,8 +1096,18 @@ abstract class PopupTask<T> {
 
   protected abstract run(): Promise<T>;
 
+  /** D1026: whether an abort now rejects `whenAborted` (else `done` alone says how the task ended). */
+  protected answersAbortAtOnce(): boolean {
+    return true;
+  }
+
   get aborted(): boolean {
     return this.abortError !== null;
+  }
+
+  /** The error the task was aborted with, or null. */
+  get abortedWith(): VaultError | null {
+    return this.abortError;
   }
 
   /** Ends the login (supersession, cancel, timeout): every await after this throws `err`, and the relay poll stops. */
@@ -1094,6 +1115,9 @@ abstract class PopupTask<T> {
     if (this.abortError) return;
     this.abortError = err;
     this.abortCtl.abort();
+    // The time limit has nothing left to end (D1026: the page may be answered before `done` settles and clears it).
+    this.ctx.timers.clearTimeout(this.pendingTimer);
+    if (this.answersAbortAtOnce()) this.rejectAborted(err);
     this.stopWatch();
     this.resolveHello?.();
   }
@@ -1547,6 +1571,14 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       this.slot1Stop?.();
       throw e;
     });
+  }
+
+  /**
+   * D1026: before the key, the page's sign-in is answered at the abort. Once the key is in, the sign-in's own end
+   * stands: what follows is bounded, and a safety stop (`wallet_check_failed`) must not be turned into a cancel.
+   */
+  protected override answersAbortAtOnce(): boolean {
+    return !this.keyIn;
   }
 
   /**

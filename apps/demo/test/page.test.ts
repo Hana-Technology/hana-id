@@ -383,6 +383,13 @@ describe('demo page', () => {
     fake.finishLogin!(hanaError('login_cancelled'));
     await flush();
     expect($('error').textContent).toBe('Sign-in cancelled.');
+    // D1026: a sign-in the page's own sign-out ended (`data.reason: 'logout'`) says nothing.
+    click('login');
+    expect($('error').hidden).toBe(true);
+    fake.finishLogin!(Object.assign(hanaError('login_cancelled'), { data: { reason: 'logout' } }));
+    await flush();
+    expect($('error').hidden).toBe(true);
+    expect($('error').textContent).toBe('');
 
     document.body.innerHTML = body;
     boot();

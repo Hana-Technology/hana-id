@@ -2094,7 +2094,10 @@ active added sign-in may cancel it too) and the passkey's removal is not in forc
 warning alone. The date is the day and the month in UTC, and where the removal waited under a day the time too, "17
 December, 14:05 UTC" (`removalDate`, which is the notice mail's own rule, `@hana-id/core/removal-text`, so Home and the
 mail say the same date on every device; the wait is the removal's own, `effective_at_ms` or `in_force_at_ms` less
-`requested_at_ms`). The banner's "Remove it" is still
+`requested_at_ms`). Two accepted edges (D1023): a removal in force but not yet recorded can go back to waiting if a
+pause and unpause raises the unlock floor, so Home may say "Passkey removed on …" and later "stops working on …"; and
+the mail decides "under a day" from the env's set wait, Home from the removal's real wait, so a short wait stretched
+past a day by the unlock floor shows a time in the mail but not in Home. The banner's "Remove it" is still
 offered to the wallet's own sign-in only. Still not built (D1023 says why each waits): Home's cancel of a removal and
 every screen of the passkey's holder (no page signs in with a passkey), a backup's flow in the sign-in window (words
 not chosen), and two of the three earlier follow-ups: the oldest sign-in

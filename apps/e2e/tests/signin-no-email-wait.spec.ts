@@ -2,7 +2,8 @@
 // both mocked NEAR providers: a returning Google user's sign-in, on an app with email login, no longer waits for the
 // issuer's google-match; the match still runs (`link: false`) and still writes the user directory row and the hint.
 // A first-ever user waits as before, a first-time Google user with an email wallet is still joined to it (case A),
-// and with staff's switch off (GET /v1/app `lateMatch: false`) everyone waits as before.
+// and with staff's switch off (GET /v1/app `lateMatch: false`) everyone waits as before. D1043: a Google member of an
+// email wallet goes ahead too, from the sign-in after the one that remembered its link's word.
 //
 // google-match is never held until something happened: it is delayed by a fixed time, as the real one takes (2.4 s
 // median on sandbox-dev, 2026-12-08), and the tests read the order things then happen in.
@@ -241,5 +242,65 @@ test.describe('never retried (D985)', () => {
     await expect(popup.locator('h1')).toHaveText('You can now sign in with Google too');
     await expect.poll(() => linkEvents(page)).toContainEqual(expect.objectContaining({ provider: 'google', status: 'active' }));
     await popup.close();
+  });
+
+  test('D1043: a Google member of an email wallet (joined automatically, the same Gmail address): the next Google sign-in on this browser waits and remembers; the one after goes ahead with google-match still unanswered, to the same wallet', async ({ page, google, context }, info) => {
+    test.setTimeout(150_000);
+    const to = gmail(info, 'mem');
+    google.accounts = [{ sub: newSub(), label: 'M', email: to, emailVerified: true }];
+    const seen = watch(context);
+    const app = await newApp({ loginMethods: 'google,email' });
+    await openPartner(page, app);
+
+    // An email wallet, then Google with that address: joined to it (case A), as the test above.
+    const popupP = page.waitForEvent('popup');
+    await clickAction(page, 'email', 'loginWith', { method: 'email' });
+    const emailPopup = await popupP;
+    const closed = closeOf(emailPopup);
+    await emailCode(emailPopup, to);
+    await closed;
+    const wallet = await okValue<Wallet>(page, 'email');
+    await waitPersisted(page, wallet.evm);
+    await logout(page, 'out0');
+    const joined = await googleStart(page, 'join', true);
+    expect(await okValue<Wallet>(page, 'join', 30_000)).toEqual(wallet);
+    await expect(joined.locator('h1')).toHaveText('You can now sign in with Google too');
+    await joined.close();
+    await waitPersisted(page, wallet.evm);
+    await logout(page, 'out1');
+    expect(seen.links).toEqual([true]);
+
+    // The next Google sign-in: this browser's pin names the email wallet's root and nothing is remembered yet, so it
+    // waits for the match exactly as before. The match says "linked, Google-hosted": no notice, and that is remembered.
+    const undelay = await delay(page, MATCH_ROUTE, MATCH_MS);
+    const second = seen.order.length;
+    await closeOf(await googleStart(page, 'second', true), MATCH_MS + 20_000);
+    expect(await okValue<Wallet>(page, 'second')).toEqual(wallet);
+    expect(seen.links).toEqual([true, true]);
+    expect(seen.order.slice(second)).toEqual(['match sent', 'match answered', 'login sent']);
+    expect((await whyMarks(page)).at(-1)).toBe('hana-match:why-pin-other-root');
+    expect(await matchMarks(page)).not.toContain('hana-match:ahead-member');
+    await waitPersisted(page, wallet.evm);
+    await logout(page, 'out2');
+    await undelay();
+
+    // The one after: both providers agree on the member and its account, the pin names that root and the link's word
+    // is remembered: it goes ahead. The window closes and login() resolves with the match still unanswered.
+    const whys = await whyMarks(page);
+    const answered = seen.answered;
+    const undelaySlow = await delay(page, MATCH_ROUTE, SLOW_MATCH_MS);
+    const third = seen.order.length;
+    await closeOf(await googleStart(page, 'third', true));
+    expect(seen.answered, 'the window closed only after google-match answered').toBe(answered);
+    expect(await okValue<Wallet>(page, 'third')).toEqual(wallet);
+    expect(seen.answered, 'login() resolved only after google-match answered').toBe(answered);
+    await expect.poll(() => seen.links).toEqual([true, true, false]);
+    expectAhead(seen.order.slice(third));
+    expect(await matchMarks(page)).toEqual(expect.arrayContaining(['hana-match:ahead', 'hana-match:ahead-member']));
+    // It added no reason to wait, and the late answer (still "linked, Google-hosted") contradicts nothing.
+    expect(await whyMarks(page)).toEqual(whys);
+    await expect.poll(() => seen.answered, { timeout: SLOW_MATCH_MS + 10_000 }).toBe(answered + 1);
+    await undelaySlow();
+    expect(await matchMarks(page)).not.toContain('hana-match:disagreed');
   });
 });

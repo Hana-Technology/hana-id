@@ -5223,6 +5223,49 @@ for a second tab without a new message.
   no session, no record and the match's answer dropped; `leave` and the window's last word are written before it
   begins (the same notices as without a hold).
 
+**A linked member goes ahead too (D1043, decided by the Tech Lead on 2026-12-11; not deployed; a security review
+of the built rule and a second person's confirmation are required before merge).** `judgeMember` (`standing.ts`) is
+a second way to qualify, for a Google identity that is an active member of another identity's wallet (root `R`).
+
+*What the awaited match did for a member, and what replaces it.* It could attach no link (the issuer gives a member
+only `linked`, `pending`, `both_wallets`, `unlinked`, `none` or `case_b`, and `case_b` needs the `caseB` proof that
+rule 1 excludes). It was not a gate (D255: a member signs in when the issuer is down). It did not choose the path
+(the contract does; the vault confirms the root's path on both providers and the pairing check refuses any other
+key). It worded the member's notice, and only for an automatic link: that is the one thing the rule must know
+without it.
+
+*The evidence, all required* (the details are in `architecture.md` "A linked member"): a plain Google answer; both
+providers, each alone, the same `get_identity` (`member`, root `R`, a known link time not in the future, no
+removal); both providers, each alone, `get_account` saying the same (root `R`, the identity once, active, the same
+time and epoch, not unlinked, no removal, the same `auto`); the device's pin naming exactly `R`; and a word this
+browser remembers for this very link that is the word its notice needs. In time, the staff switch on.
+
+*What is never evidence here either:* one provider; the pin or the remembered word alone (they only decide whether
+to ask and whether to wait; nothing is derived from them); the issuer; the API. After going ahead, `ownPath`,
+`confirmed` (both providers), `checkPin`, `memberNotice`, the contract and the pairing check run exactly as for a
+member that waited.
+
+| # | Case | What happens |
+|---|---|---|
+| M1 | Unlinked since the pin was written; both providers say `own` | Not a member: it waits (`why-pin-other-root`), and D263 confirms the changed path as before. The pin is rewritten and the word forgotten |
+| M2 | Unlinked; one provider still says member | The two differ: it waits |
+| M3 | Unlinked; both providers are behind the chain | It goes ahead toward `R`'s path; the contract opens the session on the identity's own path and the pairing check refuses the key for `R`'s. As before D1043: the awaited match never stopped this. No wrong wallet |
+| M4 | A link still waiting (`pending`) | Not a member: it waits; the waiting-link screens as before |
+| M5 | The member moved to another root | The pin names the old root: it waits; D263 confirms |
+| M6 | A new browser, or another browser of the same user | No pin, or no word: it waits and shows the notice. A stale pin or word can only make a browser wait |
+| M7 | One provider lies about the member or its account (`auto`, active, the time, `unlinked`, a removal) | The two differ, or one fails the rule: it waits |
+| M8 | Both providers say "by choice" for an automatic link | The word must be `chosen` for that very link, and it is written `chosen` only when the vault's own read said `auto: false`. If all agree wrongly, the notice shown is the "by choice" one: a notice is shown. No wallet or address consequence |
+| M9 | The root is being removed, or was (contract layout v7 `retirement`) | Any removal shown by either provider, on the identity or the account: it waits. A shape the vault does not know is malformed: it waits |
+| M10 | **The Google account's address changed, so the match would no longer say `linked` and hosted** | With `silent` remembered, **one** sign-in shows no member's notice where it would have shown the `automatic` one. Its background match forgets the word and sets `hana-match:disagreed`; the next sign-in waits and shows the notice. The wallet opened is the same. **Accepted by the Tech Lead (D1043).** If the late answer arrives before the notice is worded, the notice is shown already in that sign-in |
+| M11 | The stored word is altered by something running in the vault's origin | It can make a sign-in ask and, for an automatic link whose id it knows, skip the notice once more (M10's outcome). It cannot change the wallet: whoever can write the vault's store can do far worse. For a link made by choice the notice is always shown |
+| M12 | The background match fails or is slow | Nothing changes for the sign-in (as D995); a remembered `silent` stays |
+
+*Stricter than the design on file:* only a browser that remembers a word for the pinned root asks the providers
+anything more. Every other sign-in with a pin for another root waits at once, as before, with not one read more
+(the design would have made all of them wait for the providers, delaying the email check by up to 300 ms).
+
+*The switch:* staff's `late-match:off` turns this off with the rest of step 4.
+
 **Residual risks, accepted.**
 
 - **What the partner's page can newly infer** (accepted by the Tech Lead with question 1, D995). On an app with
@@ -5248,6 +5291,10 @@ for a second tab without a new message.
 - **A sign-in that went ahead no longer fails when slot 1 cannot be read** (the relay down for the second slot).
   Before, that was `token_invalid`; now the sign-in finishes and only the directory row, the hint refresh and the
   sealed address wait for the next sign-in.
+- **One sign-in without the member's notice after the Google account's address changed** (M10 above; D1043,
+  accepted by the Tech Lead on 2026-12-11). Bounded to one sign-in per browser and link; the same wallet opens.
+- **A rule with more parts** (D1043). The member rule is pure, judged for each provider alone and then together,
+  and tested field by field (`standing.test.ts`, `member-ahead.test.ts`); the path's own checks are untouched.
 - **The directory row and the hint can miss a sign-in** when the background match fails, as for a record-only app's
   `google-record`: they are written at the next sign-in. A hint is refreshed by any later match.
 - **More view calls per Google sign-in** of an app with email login, to public RPC providers, carrying what the

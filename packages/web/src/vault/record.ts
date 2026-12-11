@@ -126,6 +126,27 @@ export function parseRootPin(v: unknown): string | null {
   return r.v === 1 && r.t === 'root-pin' && typeof r.root === 'string' && /^[0-9a-f]{64}$/u.test(r.root) ? r.root : null;
 }
 
+// ---- the remembered member link (D1043) ----
+//
+// Beside a root pin, at most one entry for the same identity: how the member's notice of the link it last signed in
+// through was worded (vault/standing.ts `MemberWord`: the root's identity key, the link's id, one word). It only
+// decides whether a later sign-in may go on without waiting for the email issuer's check, never which wallet opens.
+// Only hashes of public chain values: no `sub`, no address, no token. Forgotten with the pin, and when the pin is
+// written with another root.
+
+/** A remembered member link as stored (parsed by vault/standing.ts `parseMemberWord`). */
+export interface MemberLinkRecord {
+  v: 1;
+  t: 'member-link';
+  /** The root's identity key, 64 hex. */
+  root: string;
+  /** The link's id (vault/standing.ts `memberLinkId`), 64 hex. */
+  linkId: string;
+  how: 'chosen' | 'silent';
+}
+
+export const memberLinkKey = (signer: string, appId: string, scopeId: string, identityKeyHex: string): string => `pinlink|${signer}|${appId}|${scopeId}|${identityKeyHex}`;
+
 // ---- the NEAR wallet record's mark (D756) ----
 //
 // Beside the record, one entry saying the API recorded this session's NEAR account in the wallet directory
@@ -227,7 +248,7 @@ export function parseCopyWarning(v: unknown): CopyWarningRecord | null {
 /** The object store, as the vault uses it. Every method may throw (storage blocked, quota, private mode). */
 export interface RecordStore {
   get(key: string): Promise<unknown>;
-  put(key: string, record: RecordV1 | RootPinRecord | NearRecordedMark | EarlyMismatchMark | CopyWarningRecord): Promise<void>;
+  put(key: string, record: RecordV1 | RootPinRecord | MemberLinkRecord | NearRecordedMark | EarlyMismatchMark | CopyWarningRecord): Promise<void>;
   delete(key: string): Promise<void>;
   /** Every stored key that starts with `prefix`, with its value, read in one transaction (housekeeping). */
   list(prefix: string): Promise<{ key: string; value: unknown }[]>;

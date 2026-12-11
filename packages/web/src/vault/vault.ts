@@ -166,12 +166,14 @@ import {
   parseRecord,
   parseRootPin,
   recordKey,
+  memberLinkKey,
   rootPinKey,
   sameSession,
   sameStoredSession,
   sealConsent,
   sealPrk,
 } from './record.ts';
+import { type MemberWord, parseMemberWord } from './standing.ts';
 import { type Channel, Clock, type Locks, type Timers, type WindowMessageEvent, type WindowRef, randomHex128, realTimers, sleep } from './runtime.ts';
 import { MAINNET_DEMO_REFUSALS, type SignRequest, approvalSubject, demoRefusalFlash, signRequest } from './signing.ts';
 import {
@@ -859,6 +861,8 @@ export class Vault {
   private accountRead: { path: string; read: Promise<AccountResult>; keep: boolean } | null = null;
   /** Root pins (D263) of this frame's logins, in front of the stored ones (the only ones when nothing is stored). */
   private readonly memoryPins = new Map<string, string>();
+  /** D1043: the words remembered beside those pins, the same way (null: forgotten in this frame; the store's copy may lag). */
+  private readonly memoryWords = new Map<string, MemberWord | null>();
   /**
    * D982 piece 4a: this page's instant sign-in state (no early check again after a mismatch, until a reload) and this
    * browser's mismatch marks, in this app's record store (none: this page's memory only).
@@ -2312,6 +2316,18 @@ export class Vault {
    */
   private rootPins(): RootPins {
     const key = (ik: string) => rootPinKey(this.env.signer, this.config.appId, this.config.scopeId, ik);
+    const wordKey = (ik: string) => memberLinkKey(this.env.signer, this.config.appId, this.config.scopeId, ik);
+    const word = async (ik: string): Promise<MemberWord | null> => {
+      const mem = this.memoryWords.get(ik);
+      if (mem !== undefined) return mem;
+      const store = this.store;
+      return store ? parseMemberWord(await store.get(wordKey(ik))) : null;
+    };
+    const setWord = async (ik: string, w: MemberWord | null): Promise<void> => {
+      this.memoryWords.set(ik, w);
+      if (w) await this.store?.put(wordKey(ik), { v: 1, t: 'member-link', root: w.root, linkId: w.linkId, how: w.how });
+      else await this.store?.delete(wordKey(ik));
+    };
     return {
       get: async (ik) => {
         const mem = this.memoryPins.get(ik);
@@ -2322,13 +2338,19 @@ export class Vault {
       set: async (ik, root) => {
         this.memoryPins.set(ik, root);
         await this.store?.put(key(ik), { v: 1, t: 'root-pin', root });
+        // D1043: a word remembered for another root goes with the pin that named it.
+        const w = await word(ik);
+        if (w && w.root !== root) await setWord(ik, null);
       },
       // D982: memory first, synchronously before any await (MemberRemove doesn't wait for the store), then this app's
-      // record store; another app's pin has another key and stays.
+      // record store; another app's pin has another key and stays. D1043: the remembered word goes with it.
       delete: async (ik) => {
         this.memoryPins.delete(ik);
-        await this.store?.delete(key(ik));
+        this.memoryWords.set(ik, null);
+        await Promise.all([this.store?.delete(key(ik)), this.store?.delete(wordKey(ik))]);
       },
+      word,
+      setWord,
     };
   }
 

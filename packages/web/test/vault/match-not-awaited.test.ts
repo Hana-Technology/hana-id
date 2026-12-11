@@ -350,7 +350,11 @@ describe('the reasons a wait is marked with (D1010)', () => {
     expect(new Set(names).size).toBe(names.length);
     for (const name of names) expect(name).toMatch(/^hana-match:why-[a-z]+(-[a-z]+)*$/u);
     expect(Object.keys(LATE_MATCH_WHY_MARKS).sort()).toEqual(
-      ['aborted', 'disagree', 'malformed', 'notOpened', 'notOwn', 'notPlain', 'oneProvider', 'otherIdentity', 'pinOtherRoot', 'pinUnknown', 'slow', 'switchedOff', 'unreadPrimary', 'unreadSecond'].sort(),
+      [
+        ...['aborted', 'disagree', 'malformed', 'notOpened', 'notOwn', 'notPlain', 'oneProvider', 'otherIdentity', 'pinOtherRoot', 'pinUnknown', 'slow', 'switchedOff', 'unreadPrimary', 'unreadSecond'],
+        // D1043 (member-ahead.test.ts).
+        ...['accountDisagree', 'accountMalformed', 'accountMismatch', 'accountUnread', 'memberNotice', 'memberRetiring', 'memberRoot', 'memberWord'],
+      ].sort(),
     );
   });
 });
@@ -616,16 +620,26 @@ describe('everyone else waits for google-match exactly as before', () => {
   });
 
   it('a device pin that names another root: no banners read is begun for the own path (not one `get_account` more than with the switch off)', { retry: 0 }, async () => {
+    let notHosted = false;
     const reads = async (app: Record<string, unknown>) => {
       const b = browser({ app });
       b.backend.opened.delete(hex(G));
       b.backend.opened.add(hex(E));
       b.backend.link(E, G, { auto: true });
-      b.backend.googleMatch = () => ({ decision: 'linked', googleHosted: true, linkable: false, sealedEmail: SEALED });
+      const hosted = !notHosted;
+      b.backend.googleMatch = () => ({ decision: 'linked', googleHosted: hosted, linkable: false, sealedEmail: SEALED });
       const t = await tab(b);
       const first = await start(t);
+      if (!hosted) {
+        // The member's notice (`chosen`, worded by the match): "keep".
+        await until(() => written(t, first.run, 2), 'slot 2');
+        const a = followSlot(first.run.params.followKey as Uint8Array, 3);
+        b.backend.writeRelayValue(a.id, await encryptRelayPayload(first.run.params.relayKey as Uint8Array, a.id, { choice: 'keep' } as RelayPayload));
+      }
       expect(result(await first.pending).addresses).toEqual(addressesOf(pathOf(E)));
       await persisted(t);
+      // The word's own write (in the background, after the pin's) has settled either way.
+      await sleepReal(40);
       b.backend.accounts.clear();
       b.backend.opened.add(hex(G));
       const match = holdMatch(b);
@@ -638,6 +652,12 @@ describe('everyone else waits for google-match exactly as before', () => {
       expect((await second.pending).error).toBeUndefined();
       return begun;
     };
+    // D1043: the first sign-in remembered a word for that root, so the second asks each provider alone for the account
+    // (the member rule): exactly one `get_account` more than with the switch off (the second provider's; the first
+    // provider's is the one the sign-in made before). None is a banners read for the own path.
+    expect(await reads({})).toBe((await reads({ lateMatch: false })) + 1);
+    // With nothing remembered (the match judged the automatic link not silent): not one more, as before D1043.
+    notHosted = true;
     expect(await reads({})).toBe(await reads({ lateMatch: false }));
   });
 

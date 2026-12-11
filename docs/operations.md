@@ -3223,8 +3223,10 @@ From the deploy that carries D995 on, in **every** environment it reaches, a ret
 email login no longer waits for the email issuer's check (`google-match`, about 2 seconds) before the sign-in goes
 on: when both NEAR providers say that Google account already has its own opened wallet, the window closes and the
 wallet loads about 2 seconds sooner, and the email check runs in the background (`architecture.md` "Sign-in step 4").
-First-time users, people whose sign-in opens a shared wallet, and anyone the two providers don't both confirm wait for
-the check as before. It needs nothing switched on, and it is separate from instant sign-in's switches and from the
+First-time users and anyone the two providers don't both confirm wait for the check as before. People whose sign-in
+opens a shared (linked) wallet waited too until D1043 (decided 2026-12-11; from the deploy that carries it): now
+they go ahead from the second sign-in on a browser, once that browser remembers how the link's notice is worded
+("A linked account" below). It needs nothing switched on, and it is separate from instant sign-in's switches and from the
 early close's.
 
 **The off switch** (`late_match`, the Tech Lead's "Staff switch for 3", D995). ON by default in every environment (no
@@ -3305,7 +3307,11 @@ for both.
 
 | Mark | Meaning | What to do |
 |---|---|---|
-| `why-pin-other-root` | this browser last opened another wallet for this Google account (it signed in here as a member of a linked wallet) | expected for a linked account; test with a Google account that was never linked |
+| `why-pin-other-root` | this browser last opened another wallet for this Google account (it signed in here as a member of a linked wallet) and remembers nothing for that link yet, or NEAR now says the account is no longer a member | expected on a linked account's first sign-in on a browser after the deploy that carries D1043, and when the email check last said the link is not the same person's Google-hosted address; the next sign-in should show `hana-match:ahead-member` |
+| `why-member-word` | the link was made again since this browser remembered it | expected once; the next sign-in goes ahead |
+| `why-member-notice` | the remembered wording does not fit the link as NEAR now describes it | expected once; the next sign-in goes ahead or waits by the email check's answer |
+| `why-member-retiring` | the wallet's first sign-in method is being removed, or was | expected while that lasts |
+| `why-member-root`, `why-account-unread`, `why-account-malformed`, `why-account-mismatch`, `why-account-disagree` | the two providers' answers about the linked wallet differ, are missing or are not what the account's own answer says | a provider is stale or wrong: report it if it repeats |
 | `why-pin-unknown` | the browser's store could not be read (blocked storage, a stuck IndexedDB) | check the browser's site-data settings for the vault's origin |
 | `why-not-own` | NEAR says the account is a member of another wallet, or has a link waiting | expected for a linked account |
 | `why-not-opened` | NEAR says the account has no wallet yet | a first sign-in; the next one goes ahead |
@@ -3321,8 +3327,25 @@ With staff's switch off there is no `hana-match:` mark at all.
 two sign-ins, Chrome 158 on macOS, ms). Total 15,514 / 13,403. `verify` 2,423 / 1,032, of which `matchRtt` 1,931 / 582.
 `loginServerWait` (NEAR and the MPC) 5,582 / 5,985. `loading` (the window closed to the wallet ready) 6,217 / 6,072.
 Both sign-ins marked `hana-match:why-pin-other-root`: this browser last opened a linked wallet, so D995's skip did
-not apply, and `why-slow` is ruled out. What to do for linked accounts is not decided. The numbers before it, on
-`9ac745177016`: D1010.
+not apply, and `why-slow` is ruled out. The numbers before it, on `9ac745177016`: D1010.
+
+**A linked account (D1043; decided 2026-12-11, not deployed).** Measured again on 2026-12-11, a linked account
+waited 1.1 to 4.5 s for the email check on every sign-in. From the deploy that carries D1043, a Google sign-in
+that opens a linked wallet goes ahead like a returning user's when this browser has signed in to that wallet before
+and remembers how the link's notice is worded. To check it on an environment, with a Google account linked to an
+email wallet:
+
+1. Sign in once. Expect `hana-match:why-pin-other-root` and `hana-match:waited` (nothing is remembered yet).
+2. Sign out and sign in again. Expect `hana-match:ahead` and `hana-match:ahead-member`, no new `why-` mark, and
+   `verify` lower by about the email check's time (`matchRtt` of step 1) less one NEAR round trip.
+3. If step 2 still waits, read its `why-` mark in the table above. A link made automatically for an address Google
+   does not host (the email check says so) always waits: that is by design.
+
+`hana-match:disagreed` after `hana-match:ahead-member` means the email check no longer calls the link "the same
+person's Google-hosted address" (the Google account's address changed): that one sign-in showed no linked-wallet
+notice, the browser has forgotten the link's wording, and the next sign-in waits and shows the notice. Expected and
+accepted (D1043); report it only if it repeats for the same account. The off switch is the same one
+(`late-match:off`): it turns this off with the rest.
 
 **The alert: `late_match_disagrees`** (the Tech Lead's answer to question 2). When a background check answers "join
 this Google account to an email wallet" (`case_a`), the email issuer writes one warn-level line:

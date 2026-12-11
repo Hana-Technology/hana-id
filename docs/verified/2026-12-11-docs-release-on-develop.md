@@ -1,0 +1,3 @@
+# Verified on 2026-12-11: `docs/release-on-develop`
+
+- `docs/operations.md`: "A release." steps 1 and 2, the COOP canary's "before each release" list and "CI and git" say what is done today (D1024): no `main` branch exists on GitHub (`git ls-remote` shows none), the release's version change merges into `next` and then `develop`, and `sdk-v<x.y.z>` tags the deployed `develop` commit; checked against origin's tags (`sdk-v0.7.0` and `sandbox-dev-2026-12-11` both on `e907409b58e0`); step 3's publishing note and the publishing section's `main` rules left as they are (they describe enabling the workflow later) (not merged, docs only)

@@ -471,7 +471,8 @@ export const EARLY_LOGIN_STAGES: readonly LoginStage[] = Object.freeze(['wallet_
 
 /** What `hana_login` asked for: a method to open directly, an address to prefill. */
 export interface LoginRequest {
-  method?: TokenLoginMethod;
+  /** `passkey` only from an SDK of PASSKEY_SDK_MIN or later (refused here unless a passkey is offered, passkey.ts). */
+  method?: LoginMethod;
   emailHint?: string;
 }
 
@@ -752,7 +753,8 @@ type AuthParams = {
   passkeyExpiresAtMs?: number;
   /** Piece 6-4: the backup at sign-up may be offered (email only). */
   signupBackup?: true;
-  method?: TokenLoginMethod;
+  /** `passkey` only with `passkey` among `methods` (piece 6-3). */
+  method?: LoginMethod;
   emailHint?: string;
   followKey?: Uint8Array;
   emailRecord?: true;
@@ -1860,8 +1862,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const recordOn = !emailOn && (ctx.googleEmailFlow ?? GOOGLE_EMAIL_FLOW) === 'token_first' && !!(env.emailIssuerUrl && ctx.issuer);
     this.recordOffered = recordOn;
     this.emailShareOffered = app.identityEmail === 'at_login' && !!(env.emailIssuerUrl && ctx.issuer);
-    // Piece 6 (D1028): a passkey, only behind every lock (the env's build, the app, the page's SDK; no method asked for).
+    // Piece 6 (D1028): a passkey, only behind every lock (the env's build, the app, the page's SDK; no token method
+    // asked for). Asked for by name (piece 6-3) where none is offered: refused as an email request is.
     const passkeyOn = passkeyOffered(env, app, ctx.sdk, this.request.method);
+    if (this.request.method === 'passkey' && !passkeyOn) throw fail('login_method_unavailable', 'Passkey sign-in is not available for this app');
     this.passkeyOffered = passkeyOn;
     // Piece 6-4 (D1038): the backup at sign-up (email only) needs both, and the contract's `signup_link`: read now, on
     // both providers, beside the session key and the window's opening; offered only if it said yes by the hello.
@@ -1939,11 +1943,16 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           ? {
               methods: ['google', 'email', ...(passkeyOn ? (['passkey'] as const) : [])] as LoginMethod[],
               ...(this.request.method ? { method: this.request.method } : {}),
-              ...(this.request.emailHint && this.request.method !== 'google' ? { emailHint: this.request.emailHint } : {}),
+              ...(this.request.emailHint && (this.request.method === undefined || this.request.method === 'email') ? { emailHint: this.request.emailHint } : {}),
               followKey: Uint8Array.from(followKey as Uint8Array),
             }
           : passkeyOn
-            ? { methods: ['google', 'passkey'] as LoginMethod[], followKey: Uint8Array.from(followKey as Uint8Array) }
+            ? {
+                methods: ['google', 'passkey'] as LoginMethod[],
+                // Piece 6-3: the page asked for a passkey by name: the window opens on its passkey step.
+                ...(this.request.method === 'passkey' ? { method: 'passkey' as const } : {}),
+                followKey: Uint8Array.from(followKey as Uint8Array),
+              }
             : {}),
         ...(passkeyExpiresAtMs !== null ? { passkeyExpiresAtMs } : {}),
         ...(recordOn ? { followKey: Uint8Array.from(followKey as Uint8Array), emailRecord: true as const } : {}),

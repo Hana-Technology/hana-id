@@ -11,7 +11,8 @@ import { base58 } from '@scure/base';
 import type { HanaAddresses, HanaConfig, HanaStatus, UnconfirmedAddresses } from '@hana-id/web';
 import { loadEnv } from '@hana-id/env';
 import { demoConfigFromVars } from '../src/config.ts';
-import { ALMOST_READY, type DemoClient, SIGNIN_FAILED, startDemo, statusText, untilText } from '../src/page.ts';
+import { ALMOST_READY, type DemoClient, SEND_WAIT_MS, SIGNIN_FAILED, mayHaveGoneThrough, startDemo, statusText, untilText } from '../src/page.ts';
+import type { Timers } from '../src/toast.ts';
 import { TEST_MESSAGE, utf8Hex } from '../src/requests.ts';
 import { ADDRESSES, CONFIG, NEAR_ACCOUNT } from './fixtures.ts';
 import { BLOCK_HASH, FakeNearRpc, TX_HASH, fakeNear } from './near-fakes.ts';
@@ -160,10 +161,11 @@ let t = 0;
 let rpc: FakeNearRpc;
 let wall = Date.UTC(2026, 9, 29, 12);
 
-function boot(config = CONFIG): void {
+function boot(config = CONFIG, timers?: Timers): void {
   copied = [];
   rpc = new FakeNearRpc();
   startDemo({
+    ...(timers ? { timers } : {}),
     fetch: rpc.fetch,
     sleep: async () => {},
     config,
@@ -1418,28 +1420,30 @@ describe('the gas-free check-in card (D867)', () => {
   });
 });
 
+/** Whether the element and every parent are shown. */
+const visible = (id: string): boolean => {
+  for (let n: HTMLElement | null = $(id); n; n = n.parentElement) if (n.hidden) return false;
+  return true;
+};
+/** Every word on show in the page's main part (not the header's list, which is its own check). */
+const mainWords = (): string => {
+  const words: string[] = [];
+  const walk = (n: Element): void => {
+    if ((n as HTMLElement).hidden) return;
+    for (const child of n.childNodes) {
+      if (child.nodeType === 3) words.push(child.textContent ?? '');
+      else if (child.nodeType === 1) walk(child as Element);
+    }
+  };
+  walk(document.querySelector('main')!);
+  return words.join(' ');
+};
+
 // The best case for a partner app (quiet sign-in, D1009; the Tech Lead's ask of 2026-12-11): from the moment the
 // sign-in window closes (`hana.walletLoading`) the page looks and works signed in. Only the addresses list, opened by
 // a click on the header pill, says the wallet is still loading; an action that needs the wallet waits for it.
 describe('usable while the wallet loads', () => {
   const LOGIN = { addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session' as const, timings: TIMINGS };
-  const visible = (id: string): boolean => {
-    for (let n: HTMLElement | null = $(id); n; n = n.parentElement) if (n.hidden) return false;
-    return true;
-  };
-  /** Every word on show in the page's main part (not the header's list, which is its own check). */
-  const mainWords = (): string => {
-    const words: string[] = [];
-    const walk = (n: Element): void => {
-      if ((n as HTMLElement).hidden) return;
-      for (const child of n.childNodes) {
-        if (child.nodeType === 3) words.push(child.textContent ?? '');
-        else if (child.nodeType === 1) walk(child as Element);
-      }
-    };
-    walk(document.querySelector('main')!);
-    return words.join(' ');
-  };
 
   async function loading(): Promise<void> {
     boot();
@@ -1544,15 +1548,15 @@ describe('usable while the wallet loads', () => {
     expect(($('near-text') as HTMLInputElement).disabled).toBe(false);
     click('wallet-pill');
     expect(visible('wallet-menu')).toBe(true);
-    // The wallet arrives: the action goes on to its request, and while that runs Sign out waits its turn as before.
+    // The wallet arrives: the action goes on to its request in Journear's window; while the window asks, Sign out
+    // stays clickable too (D1029), and the other actions still wait their turn.
     const signing = deferred<unknown>();
     fake.ethereum.request.mockImplementationOnce(() => signing.promise);
     fake.finishLogin!(LOGIN);
     await settle();
     expect(fake.ethereum.request).toHaveBeenCalledTimes(1);
-    expect(($('logout') as HTMLButtonElement).disabled).toBe(true);
-    click('logout');
-    expect(fake.logout).not.toHaveBeenCalled();
+    expect(($('logout') as HTMLButtonElement).disabled).toBe(false);
+    for (const id of ACTIONS.filter((x) => x !== 'sign-personal')) expect(($(id) as HTMLButtonElement).disabled).toBe(true);
     signing.resolve(`0x${'ab'.repeat(65)}`);
     await settle();
     for (const id of ['logout', ...ACTIONS]) expect(($(id) as HTMLButtonElement).disabled).toBe(false);
@@ -1971,5 +1975,511 @@ describe('usable while the wallet loads', () => {
     expect(statusText({ ...base, status: 'logging_in', walletLoading: false }, 0)).toBe('Signing in…');
     expect(statusText({ ...base, status: 'logging_in' }, 0)).toBe('Signing in…');
     expect(statusText({ ...base, status: 'logged_out', walletLoading: true }, 0)).toBe('Signed out.');
+  });
+});
+
+// D1029 (the Tech Lead, 2026-12-11): Sign out is also clickable while Journear's window asks the person (an approval,
+// the export window, the email sheet). `hana.logout()` ends the session in the vault, which closes the window and
+// refuses the request (4900); the page shows the signed-out look with no words for it, and nothing of it lands after.
+// What the window had already approved and sends: a NEAR send waits (Sign out is disabled once the signature is back);
+// the gas-free check-in (approve and send are one call) is told after the sign-out when Journear may have sent it.
+describe('Sign out while Journear’s window asks (D1029)', () => {
+  const ACTIONS = ['sign-personal', 'sign-stellar', 'sign-evm-tx', 'near-write-button', 'sign-near-message', 'sign-near-tx'];
+  const SIGNATURE = `0x${'ab'.repeat(65)}`;
+  const SIGNED_OUT_TOAST = 'Signed out: On this device, in every tab of this site.';
+  /** The vault's answer to a request its ended session refused (the window closed with it). */
+  const sessionEnded = () => hanaError(4900);
+  const enabled = (id: string): boolean => !($(id) as HTMLButtonElement).disabled;
+
+  /** `funded`: the NEAR account holds NEAR for a transaction's fee. */
+  async function signedIn(config = CONFIG, timers?: Timers, funded = false): Promise<void> {
+    boot(config, timers);
+    if (funded) rpc.balance = '2000000000000000000000000';
+    await loginFlow();
+    await settle();
+  }
+
+  /** The page's timers, run by hand (`fire(ms)` runs those set for exactly `ms`). */
+  function handTimers(): Timers & { fire(ms: number): void } {
+    let set: { fn: () => void; ms: number; id: number }[] = [];
+    let next = 0;
+    return {
+      setTimeout: (fn, ms) => {
+        next += 1;
+        set.push({ fn, ms, id: next });
+        return next;
+      },
+      clearTimeout: (id) => {
+        set = set.filter((x) => x.id !== id);
+      },
+      now: () => 0,
+      fire(ms) {
+        const due = set.filter((x) => x.ms === ms);
+        set = set.filter((x) => x.ms !== ms);
+        for (const x of due) x.fn();
+      },
+    };
+  }
+
+  /** Holds the NEAR RPC's answers to calls `which` picks until `open()`. */
+  function holdRpc(which: (body: { method: string; params: Record<string, unknown> }) => boolean): { open: () => void } {
+    const gate = deferred<void>();
+    const answer = rpc.fetch.getMockImplementation()!;
+    rpc.fetch.mockImplementation(async (url: string, init: RequestInit) => {
+      if (which(JSON.parse(init.body as string))) await gate.promise;
+      return answer(url, init);
+    });
+    return { open: () => gate.resolve() };
+  }
+  const isListRead = (b: { params: Record<string, unknown> }) => b.params.method_name === 'get_messages';
+  const isKeyRead = (b: { params: Record<string, unknown> }) => b.params.request_type === 'view_access_key';
+
+  /** hana.logout() held until `answer()`: the device is then signed out. */
+  function heldLogout(): { answer: () => void } {
+    const held = { answer: (): void => {} };
+    fake.logout.mockImplementationOnce(async () => {
+      await new Promise<void>((r) => (held.answer = r));
+      fake.addresses = null;
+      fake.status = 'logged_out';
+      fake.emit('statusChanged', 'logged_out');
+      fake.emit('accountsChanged', null);
+    });
+    return held;
+  }
+
+  function expectSignedOutQuietly(): void {
+    expect($('status').textContent).toBe('Signed out.');
+    for (const id of ['error', 'notice', 'near-error']) expect(visible(id)).toBe(false);
+    expect($('results').children).toHaveLength(0);
+    expect($('near-results').children).toHaveLength(0);
+    for (const id of ['wallet-pill', 'signing', 'near', 'wallet', 'logout']) expect(visible(id)).toBe(false);
+    expect(mainWords()).not.toMatch(/cancel|didn’t|did not|not signed|failed|disconnect|lost|almost ready/iu);
+  }
+
+  it('while the window shows a request, Sign out is clickable and the other actions wait their turn; a request with no window keeps it disabled', async () => {
+    await signedIn();
+    const signing = deferred<unknown>();
+    fake.ethereum.request.mockImplementationOnce(() => signing.promise);
+    click('sign-personal');
+    expect(enabled('logout')).toBe(true);
+    for (const id of [...ACTIONS.filter((x) => x !== 'sign-personal'), 'revoke', 'export-evm', 'identity-token', 'email-share']) expect(enabled(id)).toBe(false);
+    signing.resolve(SIGNATURE);
+    await settle();
+    expect($('results').textContent).toContain('EVM personal_sign: signed');
+    // The identity token and Sign out other devices open no window: Sign out waits for them, as before.
+    const token = deferred<string | null>();
+    fake.getIdentityToken.mockImplementationOnce(() => token.promise);
+    click('identity-token');
+    expect(enabled('logout')).toBe(false);
+    click('logout');
+    expect(fake.logout).not.toHaveBeenCalled();
+    token.resolve(IDENTITY_TOKEN);
+    await settle();
+    const revoked = deferred<{ revoked: number }>();
+    fake.revokeOtherDevices.mockImplementationOnce(() => revoked.promise);
+    click('revoke');
+    expect(enabled('logout')).toBe(false);
+    revoked.resolve({ revoked: 0 });
+    await settle();
+    expect(enabled('logout')).toBe(true);
+  });
+
+  it('Sign out while the window shows a request: the vault ends it (4900) with no words and no “not signed” entry; the signed-out look, the usual toast, focus on Sign in', async () => {
+    await signedIn();
+    const signing = deferred<unknown>();
+    fake.ethereum.request.mockImplementationOnce(() => signing.promise);
+    click('sign-personal');
+    const out = heldLogout();
+    click('logout');
+    expect(fake.logout).toHaveBeenCalledTimes(1);
+    // While the sign-out runs nothing else starts, Sign out included.
+    for (const id of ['logout', ...ACTIONS]) expect(enabled(id)).toBe(false);
+    click('logout');
+    expect(fake.logout).toHaveBeenCalledTimes(1);
+    // The vault's session ends first: its window closes and the request is refused.
+    signing.reject(sessionEnded());
+    await settle();
+    expect(visible('error')).toBe(false);
+    out.answer();
+    await settle();
+    expectSignedOutQuietly();
+    expect(toastTexts()).toEqual([SIGNED_OUT_TOAST]);
+    expect(document.activeElement).toBe($('login'));
+    for (const id of ['login', 'login-email']) expect(enabled(id)).toBe(true);
+    // Signing in again works, and so do the actions.
+    click('login');
+    fake.finishLogin!({ addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session', timings: TIMINGS });
+    await settle();
+    for (const id of ['logout', ...ACTIONS]) expect(enabled(id)).toBe(true);
+    click('sign-personal');
+    await settle();
+    expect($('results').textContent).toContain('EVM personal_sign: signed');
+  });
+
+  it('a signature that comes back after Sign out was pressed (approved at that moment), or after the sign-out ended, lands nowhere', async () => {
+    await signedIn();
+    for (const lateAfterSignOut of [false, true]) {
+      const signing = deferred<{ signedMessage: string; signerAddress: string }>();
+      fake.stellar.signMessage.mockImplementationOnce(() => signing.promise);
+      click('sign-stellar');
+      const out = heldLogout();
+      click('logout');
+      if (lateAfterSignOut) {
+        out.answer();
+        await settle();
+      }
+      signing.resolve({ signedMessage: 'c2lnbmVk', signerAddress: ADDRESSES.stellar });
+      await settle();
+      out.answer();
+      await settle();
+      expectSignedOutQuietly();
+      expect(toastTexts()).toEqual([SIGNED_OUT_TOAST]);
+      // Its button is not back on a signed-out page.
+      expect(visible('sign-stellar')).toBe(false);
+      for (const id of ['login', 'login-email']) expect(enabled(id)).toBe(true);
+      click('login');
+      fake.finishLogin!({ addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session', timings: TIMINGS });
+      await settle();
+      $('toasts').replaceChildren();
+    }
+  });
+
+  it('a sign-out that fails while the window shows a request says so; the request’s signature arriving after it lands nowhere; the page is usable again', async () => {
+    await signedIn();
+    const signing = deferred<unknown>();
+    fake.ethereum.request.mockImplementationOnce(() => signing.promise);
+    click('sign-personal');
+    fake.logout.mockImplementationOnce(async () => {
+      throw hanaError('storage_unavailable', { reason: 'logout_incomplete' });
+    });
+    click('logout');
+    await settle();
+    expect(visible('error')).toBe(true);
+    const said = $('error-text').textContent;
+    signing.resolve(SIGNATURE);
+    await settle();
+    expect($('results').children).toHaveLength(0);
+    expect($('error-text').textContent).toBe(said);
+    for (const id of ['logout', ...ACTIONS]) expect(enabled(id)).toBe(true);
+    click('sign-personal');
+    await settle();
+    expect($('results').textContent).toContain('EVM personal_sign: signed');
+  });
+
+  it('the export window and the email sheet: Sign out is clickable while they are up; after it, no toast of theirs and no identity token asked for', async () => {
+    await signedIn();
+    const exporting = deferred<null>();
+    fake.exportKey.mockImplementationOnce(() => exporting.promise);
+    click('export-evm');
+    expect(enabled('logout')).toBe(true);
+    click('logout');
+    await settle();
+    exporting.resolve(null);
+    await settle();
+    expectSignedOutQuietly();
+    expect(toastTexts()).toEqual([SIGNED_OUT_TOAST]);
+
+    $('toasts').replaceChildren();
+    click('login');
+    fake.finishLogin!({ addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session', timings: TIMINGS });
+    await settle();
+    const sheet = deferred<'granted' | 'declined' | 'dismissed'>();
+    Object.assign(fake, { requestEmailSharing: vi.fn(() => sheet.promise) });
+    click('email-share');
+    expect(enabled('logout')).toBe(true);
+    const tokens = fake.getIdentityToken.mock.calls.length;
+    click('logout');
+    await settle();
+    // The vault cancels the sheet with the session: it answers "dismissed".
+    sheet.resolve('dismissed');
+    await settle();
+    expectSignedOutQuietly();
+    expect(toastTexts()).toEqual([SIGNED_OUT_TOAST]);
+    expect(fake.getIdentityToken.mock.calls.length).toBe(tokens);
+  });
+
+  it('guestbook write: Sign out is clickable while the window asks, and a signature back after it is never relayed; once relaying, Sign out waits for the relay', async () => {
+    await signedIn();
+    type('gm then sign out');
+    const sign = deferred<{ signature: string; signedDelegateAction: string }>();
+    fake.near.signDelegateAction.mockImplementationOnce(() => sign.promise);
+    click('near-write-button');
+    expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(1);
+    expect(enabled('logout')).toBe(true);
+    click('logout');
+    await settle();
+    sign.resolve({ signature: 'c2ln', signedDelegateAction: 'U0RB' });
+    await settle();
+    expect(fake.near.relay).not.toHaveBeenCalled();
+    expectSignedOutQuietly();
+    for (const id of ['near-stage', 'near-done', 'near-pending']) expect(visible(id)).toBe(false);
+
+    // Signed in again: approved before any sign-out, the relay runs, and Sign out waits for it (the window answered).
+    click('login');
+    fake.finishLogin!({ addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session', timings: TIMINGS });
+    await settle();
+    type('gm and stay');
+    const relay = deferred<{ transactionHash: string; status: string }>();
+    fake.near.relay.mockImplementationOnce(() => relay.promise);
+    click('near-write-button');
+    await settle();
+    expect(fake.near.relay).toHaveBeenCalledTimes(1);
+    expect($('near-stage').textContent).toBe('Sending it. Journear pays the network fee…');
+    expect(enabled('logout')).toBe(false);
+    click('logout');
+    expect(fake.logout).toHaveBeenCalledTimes(1);
+    relay.resolve({ transactionHash: TX_HASH, status: 'executed' });
+    await settle();
+    expect(visible('near-done')).toBe(true);
+    expect(enabled('logout')).toBe(true);
+  });
+
+  it('a guestbook write’s second approval (the relayer was ahead): Sign out is clickable again while the window asks once more', async () => {
+    await signedIn();
+    rpc.key = { nonce: 5_000_000 };
+    type('gm twice');
+    fake.near.relay.mockImplementationOnce(async () => {
+      throw hanaError(4100, { reason: 'delegate_nonce_used', accessKeyNonce: '7000000' });
+    });
+    const second = deferred<{ signature: string; signedDelegateAction: string }>();
+    fake.near.signDelegateAction.mockImplementationOnce(async () => ({ signature: 'c2ln', signedDelegateAction: 'U0RB' })).mockImplementationOnce(() => second.promise);
+    click('near-write-button');
+    await settle();
+    expect(fake.near.signDelegateAction).toHaveBeenCalledTimes(2);
+    expect(enabled('logout')).toBe(true);
+    click('logout');
+    await settle();
+    second.resolve({ signature: 'c2ln', signedDelegateAction: 'U0RC' });
+    await settle();
+    expect(fake.near.relay).toHaveBeenCalledTimes(1);
+    expectSignedOutQuietly();
+  });
+
+  it('a NEAR transaction signed after Sign out was pressed is never sent, and no entry is shown', async () => {
+    await signedIn(CONFIG, undefined, true);
+    const sign = deferred<{ signature: string; signedTransaction: string; hash: string }>();
+    fake.near.signTransaction.mockImplementationOnce(() => sign.promise);
+    click('sign-near-tx');
+    expect(enabled('logout')).toBe(true);
+    click('logout');
+    await settle();
+    sign.resolve({ signature: 'c2ln', signedTransaction: 'U0lHTkVE', hash: TX_HASH });
+    await settle();
+    expect(rpc.sent).toEqual([]);
+    expectSignedOutQuietly();
+  });
+
+  it('once the relay or the send has returned, Sign out is clickable again while the list is read', async () => {
+    await signedIn(CONFIG, undefined, true);
+    for (const id of ['near-write-button', 'sign-near-tx']) {
+      type(`gm ${id}`);
+      const list = holdRpc(isListRead);
+      click(id);
+      await settle();
+      expect(fake.near.relay.mock.calls.length + rpc.sent.length).toBeGreaterThan(0);
+      expect(enabled('logout')).toBe(true);
+      list.open();
+      await settle();
+    }
+    expect(visible('near-done')).toBe(true);
+    expect($('near-results').textContent).toContain('signed and sent');
+  });
+
+  it(`Sign out waits for a send at most SEND_WAIT_MS (${SEND_WAIT_MS / 1000} s); a relay that then went through is said after “Signed out”, one that may have is said in the page’s box`, async () => {
+    const timers = handTimers();
+    await signedIn(CONFIG, timers);
+    type('gm slow relay');
+    const relay = deferred<{ transactionHash: string; status: string }>();
+    fake.near.relay.mockImplementationOnce(() => relay.promise);
+    click('near-write-button');
+    await settle();
+    expect(fake.near.relay).toHaveBeenCalledTimes(1);
+    expect(enabled('logout')).toBe(false);
+    timers.fire(SEND_WAIT_MS);
+    expect(enabled('logout')).toBe(true);
+    for (const id of ACTIONS) expect(enabled(id)).toBe(false);
+    click('logout');
+    await settle();
+    relay.resolve({ transactionHash: TX_HASH, status: 'executed' });
+    await settle();
+    expect(toastTexts()).toEqual([SIGNED_OUT_TOAST, 'Written to the guestbook on NEAR’s test network. Journear paid the network fee, so it cost you nothing.']);
+    expect(visible('error')).toBe(false);
+
+    // Signed in again; this time the relay times out with its transaction sent after the sign-out.
+    click('login');
+    fake.finishLogin!({ addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session', timings: TIMINGS });
+    await settle();
+    type('gm slower relay');
+    const slower = deferred<{ transactionHash: string; status: string }>();
+    fake.near.relay.mockImplementationOnce(() => slower.promise);
+    click('near-write-button');
+    await settle();
+    timers.fire(SEND_WAIT_MS);
+    click('logout');
+    await settle();
+    // The relayer's 504: sent, not confirmed yet.
+    slower.reject(hanaError('api_unavailable', { status: 504, reason: 'timeout', transactionHash: TX_HASH }));
+    await settle();
+    expect(visible('error')).toBe(true);
+    expect($('error-text').textContent).toBe('NEAR’s test network hasn’t confirmed your message yet: it may still arrive. Click Refresh on the guestbook list in a moment to see, before you try again.');
+    expect($('status').textContent).toBe('Signed out.');
+  });
+
+  it('a request’s timer never reaches the next one: a send that ended before SEND_WAIT_MS leaves no timer behind', async () => {
+    const timers = handTimers();
+    await signedIn(CONFIG, timers);
+    click('sign-personal');
+    await settle();
+    // The next request's window: Sign out clickable; a stray timer of the last one changes nothing.
+    const token = deferred<string | null>();
+    fake.getIdentityToken.mockImplementationOnce(() => token.promise);
+    click('identity-token');
+    timers.fire(SEND_WAIT_MS);
+    expect(enabled('logout')).toBe(false);
+    token.resolve(IDENTITY_TOKEN);
+    await settle();
+  });
+
+  it('signed out while the account is read before the approval: the vault is asked nothing and the window opened for it closes', async () => {
+    await signedIn(CONFIG, undefined, true);
+    for (const [id, sign] of [
+      ['near-write-button', fake.near.signDelegateAction],
+      ['sign-near-tx', fake.near.signTransaction],
+    ] as const) {
+      type(`gm ${id}`);
+      await settle();
+      // An old read: the click opens the window first, then reads the key again.
+      wall += 61_000;
+      const reads = holdRpc(isKeyRead);
+      click(id);
+      await settle();
+      const ticket = fake.prepareApproval.mock.results.at(-1)!.value;
+      expect(enabled('logout')).toBe(true);
+      click('logout');
+      await settle();
+      reads.open();
+      await settle();
+      expect(sign).not.toHaveBeenCalled();
+      expect(ticket.cancel).toHaveBeenCalled();
+      expectSignedOutQuietly();
+      click('login');
+      fake.finishLogin!({ addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session', timings: TIMINGS });
+      await settle();
+    }
+  });
+
+  it('the email sheet answered, then signed out while the identity token is fetched (after SEND_WAIT_MS): no token is shown', async () => {
+    const timers = handTimers();
+    await signedIn(CONFIG, timers);
+    Object.assign(fake, { requestEmailSharing: vi.fn(async () => 'granted' as const) });
+    const token = deferred<string | null>();
+    fake.getIdentityToken.mockImplementationOnce(() => token.promise);
+    click('email-share');
+    await settle();
+    expect(enabled('logout')).toBe(false);
+    timers.fire(SEND_WAIT_MS);
+    expect(enabled('logout')).toBe(true);
+    // Signed out, but the sign-out fails: the page stays signed in and the identity part stays on show.
+    fake.logout.mockImplementationOnce(async () => {
+      throw hanaError('storage_unavailable', { reason: 'logout_incomplete' });
+    });
+    click('logout');
+    await settle();
+    token.resolve(IDENTITY_TOKEN);
+    await settle();
+    expect(visible('identity')).toBe(true);
+    expect(visible('identity-result')).toBe(false);
+    expect($('identity-claims').textContent).toBe('');
+  });
+
+  it('a request ended by Sign out is kept in diagnostics, with no words on the page', async () => {
+    await signedIn();
+    const signing = deferred<unknown>();
+    fake.ethereum.request.mockImplementationOnce(() => signing.promise);
+    click('sign-personal');
+    click('logout');
+    signing.reject(sessionEnded());
+    await settle();
+    expectSignedOutQuietly();
+    click('copy-diagnostics');
+    await flush();
+    const d = JSON.parse(copied.at(-1)!) as { errors: { action: string; code: unknown }[] };
+    expect(d.errors.map((e) => [e.action, e.code])).toEqual([['sign', 4900]]);
+  });
+
+  it('mayHaveGoneThrough: a sent transaction, the vault’s unknown_outcome and the API’s outcome_unknown; nothing else', () => {
+    const hash = `0x${'ef'.repeat(32)}`;
+    expect(mayHaveGoneThrough(hanaError('api_unavailable', { transactionHash: hash }))).toBe(true);
+    expect(mayHaveGoneThrough(hanaError('api_unavailable', { reason: 'unknown_outcome' }))).toBe(true);
+    expect(mayHaveGoneThrough(hanaError('api_unavailable', { reason: 'outcome_unknown' }))).toBe(true);
+    expect(mayHaveGoneThrough(hanaError('outcome_unknown'))).toBe(true);
+    for (const e of [sessionEnded(), hanaError(4001), hanaError(4100, { reason: 'budget_exhausted' }), hanaError('api_unavailable', { transactionHash: 'nope' }), new Error('x')]) expect(mayHaveGoneThrough(e)).toBe(false);
+  });
+
+  describe('the gas-free check-in: approve and send are one call', () => {
+    const SPONSORED = { ...CONFIG, environment: 'local-e2e', evm: { id: 31337, name: 'Local test chain', rpcUrl: 'http://127.0.0.1:4460', explorer: null }, evmSponsor: { chainIds: [31337] } };
+    const DONE = 'Done. You checked in. Journear paid the network fee, so it cost you nothing.';
+
+    async function checkingIn(): Promise<ReturnType<typeof deferred<{ transactionHash: `0x${string}`; status: 'executed' }>>> {
+      await signedIn(SPONSORED);
+      const send = deferred<{ transactionHash: `0x${string}`; status: 'executed' }>();
+      fake.fakeEvm.sendSponsored.mockImplementationOnce(() => send.promise);
+      click('gas-free-check-in');
+      expect(enabled('logout')).toBe(true);
+      click('logout');
+      await settle();
+      expect($('gas-free')!.hidden).toBe(true);
+      return send;
+    }
+
+    it('refused by the vault after the sign-out (never approved): no words, as any request', async () => {
+      const send = await checkingIn();
+      send.reject(sessionEnded());
+      await settle();
+      expectSignedOutQuietly();
+      expect(toastTexts()).toEqual([SIGNED_OUT_TOAST]);
+    });
+
+    it('approved, then signed out while Journear sent it: it went through, and the page says so in the card’s own words after “Signed out”', async () => {
+      const send = await checkingIn();
+      send.resolve({ transactionHash: `0x${'cd'.repeat(32)}`, status: 'executed' });
+      await settle();
+      expect(toastTexts()).toEqual([SIGNED_OUT_TOAST, DONE]);
+      expect(visible('error')).toBe(false);
+      expect($('status').textContent).toBe('Signed out.');
+    });
+
+    it('approved, then signed out, and the API says the relayer may have broadcast it (`outcome_unknown`, no hash): the SDK’s sentence, in the page’s box', async () => {
+      const send = await checkingIn();
+      send.reject(hanaError('api_unavailable', { reason: 'outcome_unknown' }));
+      await settle();
+      expect(visible('error')).toBe(true);
+      expect($('error-text').textContent).toBe('Journear couldn’t tell whether your action went through. Check before you try again.');
+      expect($('status').textContent).toBe('Signed out.');
+    });
+
+    it('a check-in that goes through while the sign-out still runs is said after “Signed out”, never before', async () => {
+      await signedIn(SPONSORED);
+      const send = deferred<{ transactionHash: `0x${string}`; status: 'executed' }>();
+      fake.fakeEvm.sendSponsored.mockImplementationOnce(() => send.promise);
+      click('gas-free-check-in');
+      const out = heldLogout();
+      click('logout');
+      send.resolve({ transactionHash: `0x${'cd'.repeat(32)}`, status: 'executed' });
+      await settle();
+      expect(toastTexts()).toEqual([]);
+      out.answer();
+      await settle();
+      expect(toastTexts()).toEqual([SIGNED_OUT_TOAST, DONE]);
+    });
+
+    it('approved, then signed out, and Journear can’t tell whether it went through: the SDK’s sentence, in the page’s box (never hidden)', async () => {
+      const send = await checkingIn();
+      send.reject(hanaError('api_unavailable', { reason: 'timeout', transactionHash: `0x${'ef'.repeat(32)}` }));
+      await settle();
+      expect(visible('error')).toBe(true);
+      expect($('error-text').textContent).toBe('Your action was sent but isn’t confirmed yet. Check again in a minute before you try again.');
+      expect($('status').textContent).toBe('Signed out.');
+    });
   });
 });

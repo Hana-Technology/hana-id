@@ -21,6 +21,7 @@
 // the User ID root.ts computes from it: nothing in a request can name another user's rows. Names go out as JSON data and
 // are display-safe by construction (`normalizeProfileName`). Nothing here logs a name, an app id, a `sub` or a User ID.
 import { normalizeProfileName } from '@hana-id/core/identity';
+import { PASSKEY_PROVIDER } from '@hana-id/core/passkey';
 import type { Env } from '../env.ts';
 import { type Ctx, done, lap, newCtx, reject } from '../handlers.ts';
 import { LIVE_NAME_SHARE, type ProfileName, noNameTables, storedName } from '../identity/name.ts';
@@ -129,6 +130,13 @@ export async function handleHomeProfileGet(request: Request, env: Env, requestId
   }
 }
 
+/**
+ * A passkey sign-in keeps no name and shares none: `home_profiles` and `name_shares` key a row by `(provider, sub)` in
+ * clear, and nothing stores a passkey's `sub` in clear (D972 choices 8 and 18: no directory row either). Refused before
+ * anything is read or written. GET answers as for any identity with no name.
+ */
+const noPasskeyName = (ctx: Ctx): Response => reject(ctx, 403, 'passkey_no_name', 'Passport Home keeps no name for a passkey sign-in');
+
 // ---- POST /v1/home/profile ----
 
 export async function handleHomeProfileSet(request: Request, env: Env, requestId: string, now: number = Date.now()): Promise<Response> {
@@ -136,6 +144,7 @@ export async function handleHomeProfileSet(request: Request, env: Env, requestId
   const gate = await homeGate(request, env, ctx, { ipPerMinute: HOME_PROFILE_WRITE_PER_IP_MINUTE, keyPerMinute: HOME_PROFILE_WRITE_PER_KEY_MINUTE, window: 'profile-write' }, now);
   if (!gate.ok) return gate.response;
   lap(ctx, 'identity');
+  if (gate.identity.provider === PASSKEY_PROVIDER) return noPasskeyName(ctx);
   const o = parseJson(gate.body);
   if (!o || !exactly(o, ['givenName', 'familyName'])) return reject(ctx, 400, 'bad_request', 'Body must be {givenName, familyName}');
   const givenName = normalizeProfileName(o.givenName);
@@ -171,6 +180,7 @@ export async function handleHomeNameSharing(request: Request, env: Env, requestI
   const gate = await homeGate(request, env, ctx, { ipPerMinute: HOME_PROFILE_WRITE_PER_IP_MINUTE, keyPerMinute: HOME_PROFILE_WRITE_PER_KEY_MINUTE, window: 'profile-write' }, now);
   if (!gate.ok) return gate.response;
   lap(ctx, 'identity');
+  if (gate.identity.provider === PASSKEY_PROVIDER) return noPasskeyName(ctx);
   const o = parseJson(gate.body);
   if (!o || !exactly(o, ['appId', 'share']) || typeof o.appId !== 'string' || !APP_RE.test(o.appId) || typeof o.share !== 'boolean') return reject(ctx, 400, 'bad_request', 'Body must be {appId, share: boolean}');
   const appId = o.appId;

@@ -9,8 +9,12 @@
 //   partner_client  only a partner-held client and no exit client in force: best effort, it works while the partner keeps it
 //   none            nothing can open a session
 // Email: `email` (the scope's own email client), then `exit` (the Home audience on the exit list, D485), then `none`.
+// Passkey: `exit` while `("passkey", "hana-home")` is on the exit list, else `none`: Home reaches a passkey's wallet only
+// through that client (an app's own `passkey:<scope_id>` client never works at Home), and only where the passkey
+// already has a wallet (the contract's `Nothing to open here`, which the page learns from the chain, not from this).
 // A scope the chain doesn't have is `none`: the exit needs a registered scope too.
 import { HOME_EMAIL_AUDIENCE } from '@hana-id/core/home';
+import { PASSKEY_HOME_AUD, PASSKEY_PROVIDER } from '@hana-id/core/passkey';
 import { GOOGLE_PROVIDER } from '@hana-id/jwks';
 import { EMAIL_PROVIDER } from '../email-token.ts';
 import { type ConfigView, type ScopeView, effectiveExitClients, effectiveSharedClients, isExitClient } from '../views.ts';
@@ -44,6 +48,7 @@ export function homeCoverage(i: CoverageInput): HomeRouteChoice {
     if (i.scope.clients.some(([p]) => p === EMAIL_PROVIDER)) return { coverage: 'email', googleClientId: null };
     return isExitClient(i.config, EMAIL_PROVIDER, HOME_EMAIL_AUDIENCE, i.now) ? { coverage: 'exit', googleClientId: null } : NONE;
   }
+  if (i.provider === PASSKEY_PROVIDER) return isExitClient(i.config, PASSKEY_PROVIDER, PASSKEY_HOME_AUD, i.now) ? { coverage: 'exit', googleClientId: null } : NONE;
   if (i.provider !== GOOGLE_PROVIDER) return NONE;
 
   const shared = effectiveSharedClients(i.config, i.now).find(([p]) => p === GOOGLE_PROVIDER);

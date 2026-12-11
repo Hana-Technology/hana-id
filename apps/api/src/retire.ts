@@ -501,7 +501,7 @@ export async function handleRetireEndpoint(request: Request, env: Env, endpoint:
 export async function handleHomeRetireCancel(request: Request, env: Env, requestId: string, exec?: ExecutionContext, now: number = Date.now()): Promise<Response> {
   const ctx = newCtx(env, requestId, HOME_LINK_RETIRE_CANCEL_ENDPOINT, request);
   try {
-    const gate = await homeGate(request, env, ctx, { ipPerMinute: HOME_RETIRE_CANCEL_PER_IP_MINUTE, keyPerMinute: HOME_RETIRE_CANCEL_PER_KEY_MINUTE, window: 'retire-cancel' }, now);
+    const gate = await homeGate(request, env, ctx, { ipPerMinute: HOME_RETIRE_CANCEL_PER_IP_MINUTE, keyPerMinute: HOME_RETIRE_CANCEL_PER_KEY_MINUTE, window: 'retire-cancel', passkeyBrake: true }, now);
     if (!gate.ok) return gate.response;
     lap(ctx, 'identity');
     let parsed: unknown;

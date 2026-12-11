@@ -29,7 +29,7 @@ export const HOME_HEADER_MAX_CHARS = 12_288;
 export const HOME_EMAIL_AUDIENCE = 'hana-home';
 
 /**
- * The mark of an email token the issuer's Home route minted for Passport Home's "Remove this passkey" (D1046): its
+ * The mark of an email token the issuer's Home route minted for Passport Home's "Remove this passkey": its
  * `jti` is this prefix and 22 base64url characters. Every other token the issuer mints has a `jti` of base64url
  * characters alone (no dot), so no app flow can mint a marked one; the signature covers the `jti`. The API's
  * `POST /v1/home/link/retire` takes an email proof only with this mark: a `retire-root` token asked for through an

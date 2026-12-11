@@ -201,10 +201,11 @@ export const PREVIEW_ENV: HanaEnv = Object.freeze({
 
 // ---- passkeys switched on (piece 6-2) ----
 //
-// Every other env has no `passkey` block, so its window never draws a passkey button. PASSKEY_ENV is E2E_ENV with a
-// passkey domain: its auth pages are built and served on their own origin (PORTS.passkeyAuth) at `localhost`, because
-// WebAuthn refuses an IP address as its domain, and the passkey domain is exactly that host (the manifest's rule). Its
-// vault, API and chain are E2E_ENV's; tests/passkey-window.spec.ts plays the vault's side of the window (D1033).
+// E2E_ENV has a passkey domain too (piece 6-3), but its auth origin is 127.0.0.1, and WebAuthn refuses an IP address
+// as its domain: its window shows the passkey screens, and the device's sheet can't open there. PASSKEY_ENV is E2E_ENV
+// with its auth pages built and served on their own origin (PORTS.passkeyAuth) at `localhost`, whose passkey domain is
+// exactly that host (the manifest's rule), so the browser's own WebAuthn runs. Its vault, API and chain are E2E_ENV's;
+// tests/passkey-window.spec.ts plays the vault's side of the window (D1033).
 
 export const PASSKEY_ENV_NAME = 'local-e2e-passkey';
 export const PASSKEY_AUTH_ORIGIN = `http://localhost:${PORTS.passkeyAuth}`;

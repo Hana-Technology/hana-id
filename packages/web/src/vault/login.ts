@@ -1010,6 +1010,13 @@ abstract class PopupTask<T> {
   popup: WindowRef | null = null;
   protected readonly abortCtl = new AbortController();
   protected abortError: VaultError | null = null;
+  /**
+   * D1026: rejects with the abort's error the moment the task is aborted (never resolves), unless `answersAbortAtOnce()`
+   * says no. `done` can be much later: a request that doesn't take the abort (POST /v1/login) runs to its answer first.
+   * The vault answers the page's sign-in by whichever comes first.
+   */
+  readonly whenAborted: Promise<never>;
+  private rejectAborted!: (e: VaultError) => void;
   protected params: AuthParams | null = null;
   protected helloAccepted = false;
   protected resolveHello: (() => void) | null = null;
@@ -1069,6 +1076,10 @@ abstract class PopupTask<T> {
     this.helloSeen = new Promise<void>((resolve) => {
       this.resolveHello = resolve;
     });
+    this.whenAborted = new Promise<never>((_, reject) => {
+      this.rejectAborted = reject;
+    });
+    this.whenAborted.catch(() => undefined);
   }
 
   /** Called by the subclass constructor, once its own fields are set. */
@@ -1085,8 +1096,18 @@ abstract class PopupTask<T> {
 
   protected abstract run(): Promise<T>;
 
+  /** D1026: whether an abort now rejects `whenAborted` (else `done` alone says how the task ended). */
+  protected answersAbortAtOnce(): boolean {
+    return true;
+  }
+
   get aborted(): boolean {
     return this.abortError !== null;
+  }
+
+  /** The error the task was aborted with, or null. */
+  get abortedWith(): VaultError | null {
+    return this.abortError;
   }
 
   /** Ends the login (supersession, cancel, timeout): every await after this throws `err`, and the relay poll stops. */
@@ -1094,6 +1115,9 @@ abstract class PopupTask<T> {
     if (this.abortError) return;
     this.abortError = err;
     this.abortCtl.abort();
+    // The time limit has nothing left to end (D1026: the page may be answered before `done` settles and clears it).
+    this.ctx.timers.clearTimeout(this.pendingTimer);
+    if (this.answersAbortAtOnce()) this.rejectAborted(err);
     this.stopWatch();
     this.resolveHello?.();
   }
@@ -1550,6 +1574,15 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   }
 
   /**
+   * D1026: the page's sign-in is answered at the abort, before and after the key alike (what follows the key, a link's
+   * read, the window's last word, the address hold, may still wait), except during a safety stop: its
+   * `wallet_check_failed` stands and must not be turned into a cancel.
+   */
+  protected override answersAbortAtOnce(): boolean {
+    return !this.stopping;
+  }
+
+  /**
    * D982 piece 4a: a cancel, a newer sign-in, a logout or the time limit ends the early part at once, even while the
    * sign-in itself still awaits a request that ignores the abort (its own catch would then come late, or never).
    */
@@ -1635,6 +1668,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   private lateStop: (() => void) | null = null;
   /** D995: the key has arrived and passed its check: the background match can no longer end the sign-in. */
   private keyIn = false;
+  /** D1026: the early check stopped the sign-in (decision 15): it ends `wallet_check_failed`, whatever aborts it. */
+  private stopping = false;
   /** D979, D995: ends slot 1's read (`earlyAccessRead`) while it runs. */
   private slot1Stop: (() => void) | null = null;
   /** D982 piece 4a: instant sign-in's early check and what follows it, or null (off, or this page stopped). */
@@ -1991,6 +2026,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         s = decryptCkd(result, appKey.a, ckdAppId(env.signer, path), env.ckdNetworkKey, side);
       } catch {
         const moved = link ? null : await this.movedPath(sessionKey, who.ref, path);
+        this.check();
         if (!moved) throw fail('pairing_failed', 'The key failed its check against the pinned network key');
         // D962: a path that moved to another identity's wallet (a link that took effect meanwhile, or a primary RPC
         // that said "own" at first) would open that shared wallet without the member's notice. Refuse instead, before
@@ -2027,6 +2063,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         this.display?.settled(earlyEnd);
         const stop = earlyStop(earlyEnd);
         if (stop) {
+          this.stopping = true;
           // The key is never used again: zeroed before the waits, not kept for them. The outcome holds no key material.
           prk.fill(0);
           await stop.reported;
@@ -2041,6 +2078,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           throw fail('wallet_check_failed', `${CARD_TEXT.stopped} ${CARD_TEXT.stoppedLine}`);
         }
         const linked = linkedRef ? await this.madeLink(linkedRef, link as LinkPlan) : null;
+        // D1026: a sign-in ended meanwhile (a sign-out) pins nothing and records no sign-in with the issuer.
+        this.check();
         // In the background (memory at once, storage after): the login never waits on IndexedDB for it.
         void this.writePin(who.ref, pathOwner(path) as IdentityRef);
         // token_first in an app without email login: the access token is in slot 1, for the directory only (D269).

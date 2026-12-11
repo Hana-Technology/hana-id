@@ -552,10 +552,12 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
       },
       (e: unknown) => {
         notice(null);
+        const { code, reason } = errorInfo(e);
+        // D1026: the page's own sign-out (here or in another tab) ended the sign-in: no words; Sign out says its own.
+        if (code === 'login_cancelled' && reason === 'logout') return render();
         showError('login', e);
         // The page already looked signed in: back to the signed-out look, with Journear's card's own words. (A
         // sign-out or cancel of the page's own, a sign-in stopped for safety and "signed out elsewhere" keep theirs.)
-        const code = errorInfo(e).code;
         if (loaded && code !== 'login_cancelled' && code !== 'wallet_check_failed' && !isSignedOut(e)) alertText('error', SIGNIN_FAILED);
         render();
       },

@@ -1767,7 +1767,7 @@ hour and the previous one are kept. **Nothing is ever refused**: the thresholds 
 - **Watchdog.** It reads `get_link_stats` each run and alerts when a threshold is reached and on a scheduled raise
   (D200).
 
-#### The backup chosen at sign-up (D1029)
+#### The backup chosen at sign-up (D1030)
 
 `passkey-spec.md` "A backup chosen at sign-up" designs this (D966 decision 6); built 2026-12-11 with **no new method
 and no layout change** (`links.rs` `signup_link`). A passkey's `create_session_and_derive` may carry, as `link_jwt`,

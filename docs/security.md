@@ -2129,7 +2129,7 @@ passkey: the design of its own piece" (D1005). **It gets its own security review
   active at that moment is marked active for good. The accepted cost is that the unlock floor's second wait no
   longer applies to such a backup. A link still waiting at that moment is not marked and waits as before; the
   mark gives its holder nothing a sign-in of its own would not.
-- **The sign-up backup is built in the contract only** (D1029, the next section): until the API and the window use
+- **The sign-up backup is built in the contract only** (D1030, the next section): until the API and the window use
   it, a passkey wallet has no backup until its holder adds one with the link wait; a passkey lost before that still
   loses the wallet (the condition on real users' passkey wallets in `passkey-spec.md` stands).
 
@@ -2141,7 +2141,7 @@ any sequence that leaves a wallet with no sign-in, or that voids a removal an at
 who gains the power to unlink, and whether a waiting member can; (6) `open_session`'s order (settle, record, the
 refusal) for a removed root through the exit client; (7) `migrate`'s v6 struct copy and the chain from v5.
 
-### The backup chosen at sign-up in the contract (D1029; built, not deployed)
+### The backup chosen at sign-up in the contract (D1030; built, not deployed)
 
 A passkey's combined login may carry a backup's token (Google or email) as `link_jwt`; `signup_link` makes it a
 member of the passkey's new account **active at once**, where a link made later waits `change_delay_ms` (24 hours in

@@ -2492,7 +2492,7 @@ passkey verifier mismatch.
 `contracts/integration-tests/tests/passkeys.rs`, the shared vectors
 `packages/core/test/vectors/passkey-removal-v1.json` (D1013 lists what each covers).
 
-### The backup chosen at sign-up in the contract (D1029; built, not deployed)
+### The backup chosen at sign-up in the contract (D1030; built, not deployed)
 
 The contract part of PR L of `passkey-spec.md`'s piece 6 design (D966 decision 6; the Tech Lead approved building it
 on 2026-12-11). Code: `links.rs` (`signup_link`, `signup_backup_preimage`) and `sessions.rs` (`open_session` sends a

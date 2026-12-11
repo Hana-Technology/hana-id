@@ -1,4 +1,4 @@
-### D1029. The sign-up backup in the contract: signup_link, its nonce bytes and rules
+### D1030. The sign-up backup in the contract: signup_link, its nonce bytes and rules
 - Date 2026-12-11 · Status: **built, not merged, not deployed** (the start approved by the Tech Lead on 2026-12-11:
   "build `signup_link`", D966 decision 6) · Branch: `feat/passkey-signup-link` (`contracts/hana-signer` `links.rs`,
   `sessions.rs`; `packages/core` `links.ts` and the shared vectors `passkey-signup-backup-v1.json`) · Docs:

@@ -16,7 +16,7 @@
 //!   passkey's own ordinary proof, the passkey or the backup asks for the removal, either cancels, it takes force,
 //!   the backup keeps the wallet on the same path, and sessions opened before it are refused; an unlink ends the
 //!   sessions opened before it; the v5 → v6 → v7 upgrades in two steps (the code of `V6_COMMIT` in between);
-//! - the backup chosen at sign-up (`signup_link`, D1029): active at once, opening the passkey's wallet, only in the
+//! - the backup chosen at sign-up (`signup_link`, D1030): active at once, opening the passkey's wallet, only in the
 //!   sign-up itself (a token for another nonce or passkey, an unsigned backup, a replay and a second sign-up refused);
 //! - gas of whole calls, storage per record and the wasm's size, printed (`grep -E '^(GAS|STORAGE|SIZE)'`) and held
 //!   under budgets.

@@ -520,6 +520,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
           followKey: passkeyFollow as Uint8Array,
           takeEntry: () => takeLogin(win.sessionStorage, relayId, now()),
           header: () => [intro(), shared()],
+          appName: shownAppName(msg.appName),
           signals,
           back: () => showChooser(),
           handOff: ({ relayKey, followKey, next, ahead }) => {

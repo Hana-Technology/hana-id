@@ -13,6 +13,12 @@
 //     with nothing to show closes the window at the chain step (D990), as every sign-in's does. Any other notice (a
 //     banner to show, the vault's last word) is handed to the email step's follow-up mode (/login/email), which shows
 //     them for every sign-in: the notice already read goes with it (a slot is read once).
+//   A waiting removal (piece 6-5, spec 6.5, D1027): D1017's line 6 (or F, when the passkey itself asked) with "Keep
+//     this passkey" (one more prompt over the `cancel-retire-root` nonce), "Remove that sign-in" (one more prompt over
+//     the `unlink` nonce for the sign-in that asked, only when the vault offers it) and Continue (sign in, the removal
+//     left waiting). The answer goes to the vault, which checks it, relays it and says what became of it
+//     (`passkey_removal`): "Removal stopped" (E), "Sign-in removed." (W28), or the removal set's failure lines (G to
+//     O); Close then goes on signing in, except after "Too late" (L), which ends the sign-in.
 //   Before anything is relayed, "Use another way" is back at the chooser (the login's slot is still unused). Once an
 //     answer was relayed, the slot is spent: how "Use another way" would continue the same sign-in after a
 //     `passkey_check` is not decided yet (PR 6-2's report), so those screens don't offer it; closing the window ends
@@ -24,6 +30,9 @@
 import {
   ApiError,
   type FollowNotice,
+  type PasskeyRemovalAction,
+  type PasskeyRemovalChange,
+  passkeyRemovalFailure,
   type RelayPasskeyAnswer,
   type RelayPayload,
   type RelayReadResponse,
@@ -38,7 +47,9 @@ import {
 import { removalDateText } from '@hana-id/core/removal-text';
 import { BRAND } from '@hana-id/brand';
 import type { AuthApi } from './api.ts';
-import { type Child, type Dom, supportCode } from './dom.ts';
+import { type Child, type Dom, appWords, supportCode } from './dom.ts';
+import { APP_IN_LINE } from './app-name.ts';
+import { CHANGE_TEXT, kindName } from './change-text.ts';
 import { LEAVE_TEXT } from './leave-text.ts';
 import { type TakenLogin, fitRelayTimings, zeroTaken } from './login-storage.ts';
 import {
@@ -54,6 +65,7 @@ import {
   promptTimeout,
   registeringChallengeFor,
   relayAnswer,
+  removalChallenge,
   signInChallenge,
 } from './passkey-device.ts';
 import { readSavedPasskeys, savePasskey, savedPasskey } from './passkey-store.ts';
@@ -108,6 +120,38 @@ export const PASSKEY_TEXT = Object.freeze({
   /** D1017 line 6 as changed by D1027; the date follows. */
   waitingStart: 'Another sign-in asked to remove the passkey. It stops working on ',
   waitingEnd: '.',
+  // Piece 6-5, the removal's screens: D1017's buttons, and the removal flow's set A to P (D1027; docs/passkey-spec.md
+  // section 6, "The removal flow's words"), with the lines it reuses from D881 (change-text.ts).
+  /** D1017 line 4. */
+  keep: 'Keep this passkey',
+  /** D1017 line 5. */
+  removeAsker: 'Remove that sign-in',
+  /** F: the passkey itself asked (the date follows). */
+  askedSelfStart: 'You asked to remove this passkey. It stops working on ',
+  /** C: while a stop is sent (with D881's "This takes a few seconds…"). */
+  stopping: 'Stopping the removal',
+  /** E, then D881's devices line. */
+  stoppedTitle: 'Removal stopped',
+  stillWorks: 'The passkey still works.',
+  /** G: a stop that failed, and the line it always adds while the removal waits (the date follows). */
+  notStoppedTitle: 'Removal not stopped',
+  stillStopsStart: 'The passkey still stops working on ',
+  /** H (D881's words). */
+  notYou: 'We couldn’t check it was you.',
+  /** J. */
+  nothingToStop: 'Nothing to stop. The passkey still works.',
+  /** L (the date follows; no full stop, as chosen). */
+  tooLateStart: 'Too late. Passkey removed on ',
+  /** N (D881's words). */
+  busy: `${BRAND.company} couldn’t do this just now.`,
+  /** O: its title and line for a stop. */
+  unknownTitle: 'We couldn’t check the removal',
+  unknownStopped: 'Something went wrong, so we can’t tell whether the removal stopped. Sign in again to check.',
+  /** W28, then the decided backup line (D1017 line 1, S2). */
+  signInRemoved: 'Sign-in removed.',
+  backupMoney: 'Removing this sign-in won’t make this wallet safe. If someone else may have used it, move your money to a new wallet.',
+  /** D881's button on a change's result. */
+  close: 'Close',
   // The window's existing wait and stop lines (email-page.ts, callback-page.ts).
   finishing: 'Finishing sign-in…',
   cantFinish: 'This sign-in can’t be finished any more. Start again from the app.',
@@ -135,6 +179,8 @@ export type PasskeyStage =
   | 'following'
   /** A `passkey_check` screen. */
   | 'check'
+  /** Piece 6-5: what became of a change to a waiting removal (`passkey_removal`). */
+  | 'removal'
   /** The window let go (`leave`) or handed over to /login/email. */
   | 'left'
   | 'handed'
@@ -158,6 +204,8 @@ export interface PasskeyStepDeps {
   takeEntry(): TakenLogin | null;
   /** Who is asking (the chooser's header and shared-wallet line), for each screen. */
   header(): Child[];
+  /** The app's name as shown (`shownAppName`), for the removal's advice lines; empty when it isn't shown. */
+  appName: string;
   signals: VaultSignals;
   /** "Use another way" before anything was relayed: the chooser again. */
   back(): void;
@@ -213,6 +261,8 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
   let lastId: string | null = null;
   /** The notice now answered (its slot), while a `passkey_check` waits for this window. */
   let answering: { slot: number; n: Extract<FollowNotice, { t: 'passkey_check' }> } | null = null;
+  /** Piece 6-5: the change sent to the vault, while its outcome is awaited and shown. */
+  let change: { action: PasskeyRemovalAction; offered: PasskeyRemovalChange; effectiveAtMs: number; waitMs: number | undefined } | null = null;
   let ended = false;
 
   const relayed = () => keys !== null;
@@ -493,13 +543,16 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
     }
   }
 
-  /** The window's own `{error}` answer to the notice it is on: the vault ends the sign-in (`login_cancelled`). */
-  async function endWith(reason: string): Promise<void> {
-    const at = answering;
+  /**
+   * The window's own `{error}` answer to the notice it is on (`slot`, or the `passkey_check` being answered): the vault
+   * ends the sign-in (`login_cancelled`).
+   */
+  async function endWith(reason: string, slot?: number): Promise<void> {
+    const at = slot ?? answering?.slot;
     answering = null;
-    if (!at || !keys) return;
+    if (at === undefined || !keys) return;
     const k = keys;
-    const { id } = followSlot(k.followKey, at.slot + 1);
+    const { id } = followSlot(k.followKey, at + 1);
     try {
       await api.writeRelay(id, await encryptRelayPayload(k.relayKey, id, { error: reason }));
     } catch {
@@ -525,11 +578,14 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
     settle('stopped');
   }
 
-  /** Long-polls the vault's notice in `slot`; a `passkey_check` is shown here, `leave` closes, anything else is handed over. */
-  async function readNotice(slot: number): Promise<void> {
+  /**
+   * Long-polls the vault's notice in `slot`; a `passkey_check` or `passkey_removal` is shown here, `leave` closes,
+   * anything else is handed over. `quiet`: the screen already says what is happening (a change being sent).
+   */
+  async function readNotice(slot: number, quiet = false): Promise<void> {
     const k = keys;
     if (!k) return;
-    busy();
+    if (!quiet) busy();
     settle('following');
     const { id, readKey } = followSlot(k.followKey, slot);
     const read = base64UrlEncode(readKey);
@@ -573,6 +629,7 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
         return;
       }
       if (n.t === 'passkey_check') return showCheck(n, slot);
+      if (n.t === 'passkey_removal' && change) return showRemovalResult(n, slot, change);
       if (n.t === 'leave' && n.banners.length === 0) return leave();
       return handOver(slot, value);
     }
@@ -633,19 +690,25 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
         return;
       }
       case 'removal_waiting': {
-        // D1017 line 6 (D1027). "Keep this passkey" and "Remove that sign-in" are the removal's own piece (6-5); here
-        // Continue (W11) goes on signing in, the removal left as it is.
-        const line = `${PASSKEY_TEXT.waitingStart}${removalDate(n.effectiveAtMs as number, n.waitMs)}${PASSKEY_TEXT.waitingEnd}`;
+        // D1017 line 6 (D1027), or F when the passkey itself asked. With the vault's offer (piece 6-5): "Keep this
+        // passkey", "Remove that sign-in" (only for a sign-in the passkey can remove), and Continue (W11), which goes on
+        // signing in with the removal left as it is (the holder may still sign in, to move the money).
+        const date = removalDate(n.effectiveAtMs as number, n.waitMs);
+        const line = n.self ? `${PASSKEY_TEXT.askedSelfStart}${date}.` : `${PASSKEY_TEXT.waitingStart}${date}${PASSKEY_TEXT.waitingEnd}`;
+        const offered = n.change;
+        const go = button('passkey-continue', PASSKEY_TEXT.continue, offered ? 'ghost' : 'primary', () => {
+          answering = null;
+          busy();
+          void answer(slot, { choice: 'keep' }).then((ok) => (ok ? readNotice(slot + 2) : undefined));
+        });
         d.show(
           panel(
             PASSKEY_TEXT.signingIn,
             alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'passkey-removal-waiting' } }, line),
             actions(
-              button('passkey-continue', PASSKEY_TEXT.continue, 'primary', () => {
-                answering = null;
-                busy();
-                void answer(slot, { choice: 'keep' }).then((ok) => (ok ? readNotice(slot + 2) : undefined));
-              }),
+              ...(offered ? [button('passkey-keep', PASSKEY_TEXT.keep, 'primary', () => promptChange('keep', offered, n, slot))] : []),
+              ...(offered?.by ? [button('passkey-remove-asker', PASSKEY_TEXT.removeAsker, 'secondary', () => promptChange('unlink', offered, n, slot))] : []),
+              go,
             ),
           ),
         );
@@ -653,6 +716,147 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
       }
     }
     settle('check');
+  }
+
+  // ---- piece 6-5: a change to a waiting removal ----
+
+  /**
+   * "Keep this passkey" or "Remove that sign-in": one more prompt, in the click, for this sign-in's passkey only, over
+   * the challenge this window recomputes for `action`. A closed sheet comes back to the waiting screen.
+   */
+  function promptChange(action: PasskeyRemovalAction, offered: PasskeyRemovalChange, n: Extract<FollowNotice, { t: 'passkey_check' }>, slot: number): void {
+    const timeout = sheetTimeout();
+    if (timeout === null) return;
+    let challenge: Uint8Array;
+    try {
+      challenge = removalChallenge(deps.session, offered, action);
+    } catch {
+      return stop('passkey_challenge');
+    }
+    const allow = lastId ? base64UrlDecode(lastId) : undefined;
+    ask(
+      'get',
+      () => credentials.get(getOptions({ rpId: deps.rpId, challenge, timeout, ...(allow ? { allow } : {}) })),
+      (c) => {
+        const a = relayAnswer(c, null);
+        if (!a) {
+          code = 'webauthn_answer';
+          return showCheck(n, slot);
+        }
+        void sendChange(action, offered, n, slot, a);
+      },
+      (why, errCode) => {
+        code = errCode;
+        if (why === 'security') return stopSecurity(errCode);
+        showCheck(n, slot);
+      },
+    );
+  }
+
+  /** C ("Stopping the removal") or D881's "Removing the …", while the vault checks and relays the change. */
+  async function sendChange(action: PasskeyRemovalAction, offered: PasskeyRemovalChange, n: Extract<FollowNotice, { t: 'passkey_check' }>, slot: number, a: RelayPasskeyAnswer): Promise<void> {
+    answering = null;
+    change = { action, offered, effectiveAtMs: n.effectiveAtMs as number, waitMs: n.waitMs };
+    const title = action === 'keep' ? PASSKEY_TEXT.stopping : CHANGE_TEXT.removingTitle(kindName(offered.by?.provider ?? 'email'));
+    d.show(panel(title, muted(CHANGE_TEXT.working, 'passkey-change-working')));
+    settle('relaying');
+    const ok = await answer(slot, { removal: { action, passkey: a } });
+    if (ok) await readNotice(slot + 2, true);
+  }
+
+  /** What became of the change (the removal flow's set, D1027; D881's words for a sign-in's removal). */
+  function showRemovalResult(r: Extract<FollowNotice, { t: 'passkey_removal' }>, slot: number, sent: NonNullable<typeof change>): void {
+    change = null;
+    code = r.code ?? null;
+    const app = (): Child => appWords(d, deps.appName, APP_IN_LINE);
+    const say = (tone: 'success' | 'warning', ...text: Child[]) => alert(d, tone, { class: 'note', attrs: { role: tone === 'success' ? 'status' : 'alert', id: 'passkey-change-what' } }, ...text);
+    const line = (id: string, ...text: Child[]) => d.h('p', { attrs: { id } }, ...text);
+    const advice = (...text: Child[]) => line('passkey-change-advice', ...text);
+    const kind = kindName(sent.offered.by?.provider ?? 'email');
+    // The removal's date as the vault read it after the change, or as the notice that offered it said.
+    const at = r.effectiveAtMs ?? sent.effectiveAtMs;
+    const wait = r.waitMs ?? sent.waitMs;
+    const failure = r.outcome === 'refused' ? passkeyRemovalFailure(r.code ?? '') : null;
+    let title: string;
+    let body: (HTMLElement | null)[];
+    if (sent.action === 'keep') {
+      switch (r.outcome) {
+        case 'done':
+          title = PASSKEY_TEXT.stoppedTitle;
+          body = [say('success', PASSKEY_TEXT.stillWorks), line('passkey-change-devices', CHANGE_TEXT.signInAgain)];
+          break;
+        case 'none':
+          title = PASSKEY_TEXT.notStoppedTitle;
+          body = [say('success', PASSKEY_TEXT.nothingToStop)];
+          break;
+        case 'late':
+          title = PASSKEY_TEXT.notStoppedTitle;
+          body = [say('warning', `${PASSKEY_TEXT.tooLateStart}${removalDate(at, wait)}`)];
+          break;
+        case 'unknown':
+          title = PASSKEY_TEXT.unknownTitle;
+          body = [say('warning', PASSKEY_TEXT.unknownStopped)];
+          break;
+        default: {
+          // G, with the date line a failed stop always adds, then H, M or N.
+          title = PASSKEY_TEXT.notStoppedTitle;
+          const still = line('passkey-change-date', `${PASSKEY_TEXT.stillStopsStart}${removalDate(at, wait)}.`);
+          body = [say('warning', ...refusalLines(failure))];
+          body.unshift(still);
+          body.push(refusalAdvice(failure, advice, app));
+        }
+      }
+    } else {
+      switch (r.outcome) {
+        case 'done':
+          title = PASSKEY_TEXT.signInRemoved;
+          body = [say('warning', PASSKEY_TEXT.backupMoney)];
+          break;
+        case 'late':
+          title = CHANGE_TEXT.notRemovedTitle(kind);
+          body = [say('warning', `${PASSKEY_TEXT.tooLateStart}${removalDate(at, wait)}`)];
+          break;
+        case 'refused':
+          title = CHANGE_TEXT.notRemovedTitle(kind);
+          body = [failure === 'changed' ? say('warning', CHANGE_TEXT.changed) : say('warning', CHANGE_TEXT.stillOpens(kind), ' ', ...refusalLines(failure)), refusalAdvice(failure, advice, app)];
+          break;
+        default:
+          title = CHANGE_TEXT.unknownRemovedTitle;
+          body = [say('warning', CHANGE_TEXT.unknownRemoved(kind))];
+      }
+    }
+    if (r.code) body.push(reportCode(r.code));
+    const late = r.outcome === 'late';
+    const close = button('passkey-change-close', PASSKEY_TEXT.close, 'primary', () => {
+      if (late) {
+        ended = true;
+        dropKeys();
+        settle('stopped');
+        deps.win.close();
+        return;
+      }
+      // Go on signing in: the window closes itself when the vault lets it go.
+      busy();
+      void answer(slot, { choice: 'keep' }).then((ok) => (ok ? readNotice(slot + 2) : undefined));
+    });
+    d.show(d.h('section', { class: 'panel passkey-step', attrs: { id: 'passkey-change-result', 'data-action': sent.action, 'data-outcome': r.outcome } }, d.h('h1', {}, title), ...deps.header(), ...body, actions(close)));
+    // A removal that took force first: nothing more can happen in this sign-in (its proof opens nothing).
+    if (late) void endWith('passkey_removed', slot);
+    settle('removal');
+  }
+
+  /** H, M or N's line for a refusal (the removal set's G to N, D881's words). */
+  function refusalLines(failure: ReturnType<typeof passkeyRemovalFailure> | null): string[] {
+    if (failure === 'not_you') return [PASSKEY_TEXT.notYou];
+    if (failure === 'changed') return [CHANGE_TEXT.changed];
+    return [PASSKEY_TEXT.busy];
+  }
+
+  /** D881's advice under H, M and N: sign in again, later for N. */
+  function refusalAdvice(failure: ReturnType<typeof passkeyRemovalFailure> | null, advice: (...text: Child[]) => HTMLElement, app: () => Child): HTMLElement {
+    if (failure === 'changed') return advice('Close this window, then sign in to ', app(), ' again to see them as they are now.');
+    if (failure === 'not_you') return advice('Close this window, then sign in to ', app(), ' again to try again.');
+    return advice('Close this window, then sign in to ', app(), ' again later to try again.');
   }
 
   return {

@@ -5,7 +5,7 @@
 // passkeys, the app lists them and the page's SDK is PASSKEY_SDK_MIN or later: older SDKs never see a passkey.
 import { p256 } from '@noble/curves/nist';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { type FollowNotice, type RelayPasskeyAnswer, base64UrlEncode, decryptRelayValue, followSlot, identityKeyHex, isFollowNotice, sessionMessage, sha256, toHex, utf8, verifyEd25519 } from '@hana-id/core';
+import { type FollowNotice, type PasskeyRemovalChange, type RelayPasskeyAnswer, base64UrlDecode, base64UrlEncode, decryptRelayValue, followSlot, fromHex, identityKeyHex, isFollowNotice, linkChangeNonce, sessionMessage, sha256, toHex, utf8, verifyEd25519 } from '@hana-id/core';
 import {
   PASSKEY_ALG_ES256,
   PASSKEY_ALG_RS256,
@@ -550,6 +550,239 @@ describe('a removal, read before `leave`', () => {
     }
     expect((await pending).error?.code).toBe('login_cancelled');
     expect(b.backend.passkeyLogins).toEqual([]);
+  });
+});
+
+describe('piece 6-5: the passkey holder keeps the passkey, or removes the sign-in that asked', () => {
+  const G = { provider: 'google', sub: 'g-backup' };
+  const E = { provider: 'email', sub: 'e1.' + 'A'.repeat(43) };
+  const keyOf = (r: { provider: string; sub: string }) => identityKeyHex(SCOPE, r.provider, r.sub);
+  const waitingBy = (by: string, effectiveAtMs: number) => ({ requested_by: by, requested_at_ms: effectiveAtMs - 7 * 86_400_000, effective_at_ms: effectiveAtMs, in_force: false, in_force_at_ms: null, recorded: false });
+
+  /** A passkey wallet with backups `members` (active), whose removal `by` asked; the window's first answer relayed. */
+  async function waiting(o: { members?: { provider: string; sub: string }[]; by?: 'passkey' | number; effectiveAtMs?: (now: number) => number } = {}) {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const root = { provider: 'passkey', sub: subOf(d) };
+    const members = o.members ?? [G];
+    for (const m of members) b.backend.link(root, m, { active: true, effectiveAtMs: b.timers.now - 86_400_000 });
+    const effectiveAtMs = o.effectiveAtMs ? o.effectiveAtMs(b.timers.now) : b.timers.now + 86_400_000;
+    const by = o.by === 'passkey' ? keyOf(root) : keyOf(members[o.by ?? 0]!);
+    b.backend.retirements.set(keyOf(root), waitingBy(by, effectiveAtMs));
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run));
+    return { b, d, t, run, pending, root, effectiveAtMs };
+  }
+
+  /** The device's answer for a change: the challenge's nonce is the action's `link_change` nonce under `change`. */
+  async function changeAnswer(d: Device, run: LoginRun, change: PasskeyRemovalChange, action: 'keep' | 'unlink', o: AnswerOptions = {}) {
+    const member = action === 'keep' ? change.rootIk : (change.by as { ik: string }).ik;
+    const nonce = base64UrlDecode(linkChangeNonce(ENV.signer, SCOPE, action === 'keep' ? 'cancel-retire-root' : 'unlink', fromHex(change.rootIk), fromHex(member), change.epoch, base64UrlDecode(change.salt)));
+    return answer(d, run, { nonce, ...o });
+  }
+
+  const changeOf = (n: FollowNotice): PasskeyRemovalChange => {
+    if (n.t !== 'passkey_check' || !n.change) throw new Error('no change offered');
+    return n.change;
+  };
+
+  it('offers the change: the passkey’s identity key, the epoch, a fresh salt, and the Google backup that asked', async () => {
+    const { b, run, t, root, effectiveAtMs } = await waiting();
+    const n = await notice(t, run, 2);
+    expect(n).toMatchObject({ t: 'passkey_check', result: 'removal_waiting', effectiveAtMs, waitMs: 7 * 86_400_000 });
+    expect('self' in n).toBe(false);
+    const c = changeOf(n);
+    expect(c.rootIk).toBe(keyOf(root));
+    expect(c.epoch).toBe(b.backend.accounts.get(keyOf(root))!.epoch);
+    expect(base64UrlDecode(c.salt)).toHaveLength(32);
+    expect(c.by).toEqual({ ik: keyOf(G), provider: 'google' });
+    // No sub, no credential id, no key in the notice.
+    expect(JSON.stringify(n)).not.toContain(root.sub);
+    expect(b.backend.removalCalls).toEqual([]);
+  });
+
+  it('Keep this passkey: the proof over the cancel nonce is checked, sent once to /v1/link/retire/cancel, and the sign-in goes on', async () => {
+    const { b, d, run, t, pending, root } = await waiting();
+    const c = changeOf(await notice(t, run, 2));
+    await reply(t, run, 2, { removal: { action: 'keep', passkey: await changeAnswer(d, run, c, 'keep') } });
+    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'done' });
+    expect(b.backend.removalCalls.map((x) => [x.path, x.outcome])).toEqual([['/v1/link/retire/cancel', 'stopped']]);
+    const body = b.backend.removalCalls[0]!.body;
+    expect(Object.keys(body).sort()).toEqual(['epoch', 'jwt', 'salt']);
+    expect(body.epoch).toBe(c.epoch);
+    expect(Uint8Array.from(body.salt as number[])).toEqual(base64UrlDecode(c.salt));
+    // The vault's own claims: the scope's passkey audience, this sign-in's end time, the cancel nonce.
+    const proof = proofIn(body);
+    expect(proof.form).toBe('ordinary');
+    expect(proof.aud).toBe(passkeyAud(SCOPE));
+    expect(proof.expiresAtMs).toBe(run.params.passkeyExpiresAtMs);
+    expect(b.backend.retirements.has(keyOf(root))).toBe(false);
+    expect(b.backend.passkeyLogins).toEqual([]);
+    await reply(t, run, 4, { choice: 'keep' });
+    expect((await pending).error).toBeUndefined();
+    expect(sessionPaths(b)).toEqual([pathOf(d)]);
+  });
+
+  it('Remove that sign-in: the proof over the unlink nonce for that member goes to /v1/link/unlink; the removal is void with no backup left', async () => {
+    const { b, d, run, t, pending, root } = await waiting();
+    const c = changeOf(await notice(t, run, 2));
+    await reply(t, run, 2, { removal: { action: 'unlink', passkey: await changeAnswer(d, run, c, 'unlink') } });
+    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action: 'unlink', outcome: 'done' });
+    expect(b.backend.removalCalls.map((x) => [x.path, x.outcome])).toEqual([['/v1/link/unlink', 'unlinked']]);
+    expect(b.backend.removalCalls[0]!.body.memberKey).toBe(keyOf(G));
+    expect(b.backend.accounts.get(keyOf(root))!.members).toEqual([]);
+    await reply(t, run, 4, { choice: 'keep' });
+    expect((await pending).error).toBeUndefined();
+    expect(sessionPaths(b)).toEqual([pathOf(d)]);
+  });
+
+  it('Remove that sign-in with another backup left: the removal still waits and is shown again, without that sign-in', async () => {
+    const { b, d, run, t, pending, root, effectiveAtMs } = await waiting({ members: [G, E] });
+    const c = changeOf(await notice(t, run, 2));
+    expect(c.by).toEqual({ ik: keyOf(G), provider: 'google' });
+    await reply(t, run, 2, { removal: { action: 'unlink', passkey: await changeAnswer(d, run, c, 'unlink') } });
+    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action: 'unlink', outcome: 'done' });
+    await reply(t, run, 4, { choice: 'keep' });
+    const again = await notice(t, run, 6);
+    expect(again).toMatchObject({ t: 'passkey_check', result: 'removal_waiting', effectiveAtMs });
+    const c2 = changeOf(again);
+    expect(c2.by).toBeUndefined();
+    expect(c2.epoch).toBe(b.backend.accounts.get(keyOf(root))!.epoch);
+    expect(c2.salt).not.toBe(c.salt);
+    await reply(t, run, 6, { removal: { action: 'keep', passkey: await changeAnswer(d, run, c2, 'keep') } });
+    expect(await notice(t, run, 8)).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'done' });
+    await reply(t, run, 8, { choice: 'keep' });
+    expect((await pending).error).toBeUndefined();
+    expect(b.backend.removalCalls.map((x) => x.outcome)).toEqual(['unlinked', 'stopped']);
+    expect(sessionPaths(b)).toEqual([pathOf(d)]);
+  });
+
+  it('the passkey asked itself: `self`, and nobody to remove', async () => {
+    const { run, t } = await waiting({ by: 'passkey' });
+    const n = await notice(t, run, 2);
+    expect(n).toMatchObject({ t: 'passkey_check', result: 'removal_waiting', self: true });
+    expect(changeOf(n).by).toBeUndefined();
+  });
+
+  it('an answer over another action’s nonce, or another passkey’s, is refused by the vault: nothing is sent, and Close goes on', async () => {
+    for (const wrong of ['action', 'device'] as const) {
+      const { b, d, run, t, pending, root, effectiveAtMs } = await waiting();
+      const c = changeOf(await notice(t, run, 2));
+      // "Keep" named, but signed over the unlink nonce; or signed by a device that isn't this sign-in's passkey.
+      const other = esDevice();
+      record(b, other);
+      const a = wrong === 'action' ? await changeAnswer(d, run, c, 'unlink') : await changeAnswer(other, run, c, 'keep');
+      await reply(t, run, 2, { removal: { action: 'keep', passkey: a } });
+      expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'refused', code: 'token_invalid' });
+      expect(b.backend.removalCalls).toEqual([]);
+      expect(b.backend.retirements.get(keyOf(root))).toMatchObject({ effective_at_ms: effectiveAtMs });
+      await reply(t, run, 4, { choice: 'keep' });
+      expect((await pending).error).toBeUndefined();
+    }
+  });
+
+  it('a refusal before anything executed: the removal still waits (dated); Close goes on', async () => {
+    const { b, d, run, t, pending, effectiveAtMs } = await waiting();
+    b.backend.removalAnswer = () => ({ response: apiError(503, 'near_unavailable') });
+    const c = changeOf(await notice(t, run, 2));
+    await reply(t, run, 2, { removal: { action: 'keep', passkey: await changeAnswer(d, run, c, 'keep') } });
+    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'refused', code: 'near_unavailable', effectiveAtMs, waitMs: 7 * 86_400_000 });
+    await reply(t, run, 4, { choice: 'keep' });
+    expect((await pending).error).toBeUndefined();
+  });
+
+  it('a contract refusal names its reason (`link_refused` → the reason)', async () => {
+    const { b, d, run, t, effectiveAtMs } = await waiting();
+    b.backend.removalAnswer = () => ({ response: apiError(422, 'link_refused', { reason: 'stale_epoch' }) });
+    const c = changeOf(await notice(t, run, 2));
+    await reply(t, run, 2, { removal: { action: 'keep', passkey: await changeAnswer(d, run, c, 'keep') } });
+    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'refused', code: 'stale_epoch', effectiveAtMs, waitMs: 7 * 86_400_000 });
+  });
+
+  it('a lost answer that landed: the chain says the removal is gone, so it was stopped', async () => {
+    const { b, d, run, t } = await waiting();
+    b.backend.removalAnswer = () => ({ response: apiError(504, 'timeout'), landed: true });
+    const c = changeOf(await notice(t, run, 2));
+    await reply(t, run, 2, { removal: { action: 'keep', passkey: await changeAnswer(d, run, c, 'keep') } });
+    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'done' });
+  });
+
+  it('a send that can’t be told apart, the removal still waiting: unknown', async () => {
+    const { b, d, run, t, effectiveAtMs } = await waiting();
+    b.backend.removalAnswer = () => ({ response: apiError(409, 'link_in_flight') });
+    const c = changeOf(await notice(t, run, 2));
+    await reply(t, run, 2, { removal: { action: 'keep', passkey: await changeAnswer(d, run, c, 'keep') } });
+    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'unknown', code: 'link_in_flight', effectiveAtMs, waitMs: 7 * 86_400_000 });
+  });
+
+  it('someone else stopped it first: nothing to stop', async () => {
+    const { b, d, run, t, root } = await waiting();
+    const c = changeOf(await notice(t, run, 2));
+    b.backend.retirements.delete(keyOf(root));
+    await reply(t, run, 2, { removal: { action: 'keep', passkey: await changeAnswer(d, run, c, 'keep') } });
+    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'none', code: 'no_removal' });
+  });
+
+  it('too late: the removal took force first; the window ends the sign-in, nothing opens', async () => {
+    const { b, d, run, t, pending, root } = await waiting();
+    const c = changeOf(await notice(t, run, 2));
+    const at = b.timers.now - 1000;
+    b.backend.retirements.set(keyOf(root), { ...waitingBy(keyOf(G), at), in_force: true, in_force_at_ms: at });
+    await reply(t, run, 2, { removal: { action: 'keep', passkey: await changeAnswer(d, run, c, 'keep') } });
+    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'late', code: 'sign_in_removed', effectiveAtMs: at, waitMs: 7 * 86_400_000 });
+    await reply(t, run, 4, { error: 'passkey_removed' });
+    expect((await pending).error?.code).toBe('login_cancelled');
+    expect(sessionPaths(b)).toEqual([]);
+    expect(b.backend.passkeyLogins).toEqual([]);
+  });
+
+  it('after a failed change, Close near the removal’s time opens nothing: the window is told it is removed', async () => {
+    const { b, d, run, t, pending, effectiveAtMs } = await waiting({ effectiveAtMs: (now) => now + 5 * 60_000 });
+    b.backend.removalAnswer = () => ({ response: apiError(429, 'rate_limited') });
+    const c = changeOf(await notice(t, run, 2));
+    await reply(t, run, 2, { removal: { action: 'keep', passkey: await changeAnswer(d, run, c, 'keep') } });
+    expect(await notice(t, run, 4)).toMatchObject({ t: 'passkey_removal', outcome: 'refused', code: 'rate_limited' });
+    b.timers.advance(4.5 * 60_000);
+    await reply(t, run, 4, { choice: 'keep' });
+    expect(await notice(t, run, 6)).toEqual({ t: 'passkey_check', result: 'removed', effectiveAtMs, waitMs: 7 * 86_400_000 });
+    await reply(t, run, 6, { error: 'passkey_removed' });
+    expect((await pending).error?.code).toBe('login_cancelled');
+    expect(sessionPaths(b)).toEqual([]);
+  });
+
+  it('a waiting removal as the third notice still offers a change: its outcome is the fourth, and the sign-in finishes', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    const root = { provider: 'passkey', sub: subOf(d) };
+    b.backend.link(root, G, { active: true });
+    b.backend.retirements.set(keyOf(root), waitingBy(keyOf(G), b.timers.now + 86_400_000));
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run));
+    for (const n of [2, 4]) {
+      expect(await notice(t, run, n)).toEqual({ t: 'passkey_check', result: 'not_ready' });
+      if (n === 4) record(b, d);
+      await reply(t, run, n, { passkey: await answer(d, run) });
+    }
+    const c = changeOf(await notice(t, run, 6));
+    await reply(t, run, 6, { removal: { action: 'keep', passkey: await changeAnswer(d, run, c, 'keep') } });
+    expect(await notice(t, run, 8)).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'done' });
+    await reply(t, run, 8, { choice: 'keep' });
+    expect((await pending).error).toBeUndefined();
+    expect(sessionPaths(b)).toEqual([pathOf(d)]);
+  });
+
+  it('no change is offered when the providers disagree about the account; a change answer to such a notice is refused', async () => {
+    const w = await waiting();
+    w.b.backend.viewLies.set(RPC_FALLBACK, (method) => (method === 'get_account' ? null : undefined));
+    const n = await notice(w.t, w.run, 2);
+    expect(n).toMatchObject({ t: 'passkey_check', result: 'removal_waiting' });
+    expect('change' in n).toBe(false);
+    await reply(w.t, w.run, 2, { removal: { action: 'keep', passkey: await answer(w.d, w.run) } });
+    expect((await w.pending).error?.code).toBe('token_invalid');
+    expect(w.b.backend.removalCalls).toEqual([]);
   });
 });
 

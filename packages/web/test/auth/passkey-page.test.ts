@@ -5,7 +5,7 @@
 // vault's `passkey_check` notices and their answers, `leave`, the hand-over to the email step's follow-up mode, the
 // no-WebAuthn line and the error screens; every line as chosen (D1027).
 import { p256 } from '@noble/curves/nist';
-import { ApiError, type RelayPasskeyAnswer, base64UrlDecode, base64UrlEncode, concatBytes, followSlot, relayIdFor, sessionNonce, sha256 } from '@hana-id/core';
+import { ApiError, type PasskeyRemovalChange, type RelayPasskeyAnswer, base64UrlDecode, base64UrlEncode, concatBytes, followSlot, fromHex, linkChangeNonce, relayIdFor, sessionNonce, sha256 } from '@hana-id/core';
 import { ordinaryChallenge, passkeyAud, passkeyCred, passkeySessionNonce, registeringChallenge } from '@hana-id/core/passkey';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startLoginPage } from '../../src/auth/login-page.ts';
@@ -529,6 +529,182 @@ describe('the vault’s passkey_check (6.3 H)', () => {
     await settle();
     const stored = JSON.parse(window.localStorage.getItem(PASSKEYS_SAVED_KEY)!) as { v: number; list: Record<string, unknown>[] };
     expect(Object.keys(stored.list[0]!).sort()).toEqual(['alg', 'id', 'key']);
+  });
+});
+
+describe('piece 6-5: a waiting removal’s screens (6.5, D1027)', () => {
+  const ROOT = 'a'.repeat(64);
+  const BY = 'b'.repeat(64);
+  const AT = Date.UTC(2026, 11, 17, 9);
+  const change = (o: Partial<PasskeyRemovalChange> = {}): PasskeyRemovalChange => ({ rootIk: ROOT, epoch: 4, salt: base64UrlEncode(new Uint8Array(32).fill(9)), by: { ik: BY, provider: 'google' }, ...o });
+
+  async function waitingScreen(o: { self?: true; change?: PasskeyRemovalChange | null } = {}) {
+    const s = await setup();
+    const pk = await soft();
+    s.device.passkeys.push(pk);
+    s.click('continue-passkey');
+    await s.answerIn(1);
+    const c = o.change === undefined ? change() : o.change;
+    await s.says(2, { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: AT, waitMs: 7 * 86_400_000, ...(o.self ? { self: true as const } : {}), ...(c ? { change: c } : {}) });
+    await drawn();
+    return { s, pk, c };
+  }
+
+  /** The challenge the window must build: the action's `link_change` nonce under the vault's parts, this sign-in's claims. */
+  function expectedChallenge(c: PasskeyRemovalChange, action: 'keep' | 'unlink'): string {
+    const member = action === 'keep' ? c.rootIk : c.by!.ik;
+    const nonce = base64UrlDecode(linkChangeNonce(ENV.signer, 's1', action === 'keep' ? 'cancel-retire-root' : 'unlink', fromHex(c.rootIk), fromHex(member), c.epoch, base64UrlDecode(c.salt)));
+    return base64UrlEncode(ordinaryChallenge({ aud: passkeyAud('s1'), expiresAtMs: PASSKEY_EXPIRES, nonce }));
+  }
+
+  const buttons = () => Array.from(document.querySelectorAll('.passkey-step button')).map((b) => [b.id, b.textContent]);
+
+  it('Another sign-in asked: D1017 line 6, Keep this passkey, Remove that sign-in, Continue', async () => {
+    await waitingScreen();
+    expect(document.getElementById('passkey-removal-waiting')?.textContent).toBe('Another sign-in asked to remove the passkey. It stops working on 17 December.');
+    expect(buttons()).toEqual([
+      ['passkey-keep', 'Keep this passkey'],
+      ['passkey-remove-asker', 'Remove that sign-in'],
+      ['passkey-continue', 'Continue'],
+    ]);
+  });
+
+  it('the passkey asked itself: F, and no Remove that sign-in', async () => {
+    await waitingScreen({ self: true, change: change({ by: undefined }) });
+    expect(document.getElementById('passkey-removal-waiting')?.textContent).toBe('You asked to remove this passkey. It stops working on 17 December.');
+    expect(buttons().map((b) => b[0])).toEqual(['passkey-keep', 'passkey-continue']);
+  });
+
+  it('no change offered (the vault can’t take one in this sign-in): Continue only, as before', async () => {
+    await waitingScreen({ change: null });
+    expect(buttons()).toEqual([['passkey-continue', 'Continue']]);
+  });
+
+  it('Keep this passkey: one prompt for this passkey over the cancel challenge the window recomputes; C while it is sent; E; Close goes on', async () => {
+    const { s, pk, c } = await waitingScreen();
+    s.click('passkey-keep');
+    await settle();
+    const opts = s.device.of('get')[1]!.publicKey!;
+    expect(base64UrlEncode(new Uint8Array(opts.challenge as ArrayBuffer))).toBe(expectedChallenge(c, 'keep'));
+    expect(opts.userVerification).toBe('required');
+    expect((opts.allowCredentials ?? []).map((x) => base64UrlEncode(new Uint8Array(x.id as ArrayBuffer)))).toEqual([base64UrlEncode(pk.id)]);
+    const a = (await s.answerIn(3)) as { removal: { action: string; passkey: RelayPasskeyAnswer } };
+    expect(Object.keys(a)).toEqual(['removal']);
+    expect(a.removal.action).toBe('keep');
+    expect(a.removal.passkey.form).toBe('ordinary');
+    expect(challengeOf(a.removal.passkey)).toBe(expectedChallenge(c, 'keep'));
+    expect(signedBy(a.removal.passkey, pk.key)).toBe(true);
+    expect(document.querySelector('h1')?.textContent).toBe('Stopping the removal');
+    expect(document.getElementById('passkey-change-working')?.textContent).toBe('This takes a few seconds…');
+    await s.says(4, { t: 'passkey_removal', action: 'keep', outcome: 'done' });
+    await vi.waitFor(() => expect(document.getElementById('passkey-change-result')).not.toBeNull());
+    expect(document.querySelector('h1')?.textContent).toBe('Removal stopped');
+    expect(document.getElementById('passkey-change-what')?.textContent).toBe('The passkey still works.');
+    expect(document.getElementById('passkey-change-devices')?.textContent).toBe('Devices signed in to this wallet, this one too, will be asked to sign in again.');
+    s.click('passkey-change-close');
+    expect(await s.answerIn(5)).toEqual({ choice: 'keep' });
+    await s.says(6, { t: 'leave', banners: [] });
+    await settle();
+    await settle();
+    expect(s.win.closed).toBe(true);
+  });
+
+  it('Remove that sign-in: the unlink challenge for the sign-in that asked; D881’s busy line; W28 and the backup line', async () => {
+    const { s, c } = await waitingScreen();
+    s.click('passkey-remove-asker');
+    await settle();
+    const a = (await s.answerIn(3)) as { removal: { action: string; passkey: RelayPasskeyAnswer } };
+    expect(a.removal.action).toBe('unlink');
+    expect(challengeOf(a.removal.passkey)).toBe(expectedChallenge(c, 'unlink'));
+    expect(document.querySelector('h1')?.textContent).toBe('Removing the Google account');
+    await s.says(4, { t: 'passkey_removal', action: 'unlink', outcome: 'done' });
+    await vi.waitFor(() => expect(document.getElementById('passkey-change-result')).not.toBeNull());
+    expect(document.querySelector('h1')?.textContent).toBe('Sign-in removed.');
+    expect(document.getElementById('passkey-change-what')?.textContent).toBe('Removing this sign-in won’t make this wallet safe. If someone else may have used it, move your money to a new wallet.');
+    s.click('passkey-change-close');
+    expect(await s.answerIn(5)).toEqual({ choice: 'keep' });
+  });
+
+  it('a closed sheet goes back to the waiting screen; nothing is written', async () => {
+    const { s } = await waitingScreen();
+    s.device.refusals.push('NotAllowedError');
+    s.click('passkey-keep');
+    await settle();
+    expect(document.getElementById('passkey-removal-waiting')).not.toBeNull();
+    expect(s.relay.api.writeRelay.mock.calls.some((x) => x[0] === followSlot(s.followKey, 3).id)).toBe(false);
+  });
+
+  async function keepThen(notice: Parameters<Setup['says']>[1]) {
+    const { s } = await waitingScreen();
+    s.click('passkey-keep');
+    await settle();
+    await s.answerIn(3);
+    await s.says(4, notice);
+    await vi.waitFor(() => expect(document.getElementById('passkey-change-result')).not.toBeNull());
+    return s;
+  }
+
+  /** The result's own lines (not the header's), in order. */
+  const lines = () => Array.from(document.querySelectorAll('#passkey-change-result [id^="passkey-change-"], #passkey-change-result .code')).filter((e) => e.tagName !== 'BUTTON').map((e) => e.textContent);
+
+  it('a stop refused before anything executed (N): G, the date line, "couldn’t do this just now", sign in later; the code for support', async () => {
+    const s = await keepThen({ t: 'passkey_removal', action: 'keep', outcome: 'refused', code: 'near_unavailable', effectiveAtMs: AT, waitMs: 7 * 86_400_000 });
+    expect(document.querySelector('h1')?.textContent).toBe('Removal not stopped');
+    expect(lines()).toEqual([
+      'The passkey still stops working on 17 December.',
+      'Journear couldn’t do this just now.',
+      'Close this window, then sign in to Partner App again later to try again.',
+      expect.stringContaining('near_unavailable'),
+    ]);
+    s.click('passkey-change-close');
+    expect(await s.answerIn(5)).toEqual({ choice: 'keep' });
+  });
+
+  it('the ways to sign in changed (M) and the proof wasn’t checked (H)', async () => {
+    await keepThen({ t: 'passkey_removal', action: 'keep', outcome: 'refused', code: 'stale_epoch', effectiveAtMs: AT });
+    expect(lines().slice(0, 3)).toEqual(['The passkey still stops working on 17 December.', 'Nothing was changed. The ways to sign in to this wallet may have changed after this window opened.', 'Close this window, then sign in to Partner App again to see them as they are now.']);
+    resetDom();
+    await keepThen({ t: 'passkey_removal', action: 'keep', outcome: 'refused', code: 'token_invalid' });
+    expect(lines().slice(0, 3)).toEqual(['The passkey still stops working on 17 December.', 'We couldn’t check it was you.', 'Close this window, then sign in to Partner App again to try again.']);
+  });
+
+  it('nothing to stop (J), and an outcome that can’t be told (O)', async () => {
+    await keepThen({ t: 'passkey_removal', action: 'keep', outcome: 'none', code: 'no_removal' });
+    expect(document.querySelector('h1')?.textContent).toBe('Removal not stopped');
+    expect(document.getElementById('passkey-change-what')?.textContent).toBe('Nothing to stop. The passkey still works.');
+    resetDom();
+    await keepThen({ t: 'passkey_removal', action: 'keep', outcome: 'unknown', code: 'link_in_flight', effectiveAtMs: AT });
+    expect(document.querySelector('h1')?.textContent).toBe('We couldn’t check the removal');
+    expect(document.getElementById('passkey-change-what')?.textContent).toBe('Something went wrong, so we can’t tell whether the removal stopped. Sign in again to check.');
+  });
+
+  it('too late (L): the window ends the sign-in at once, and Close closes it', async () => {
+    const at = Date.UTC(2026, 11, 11, 8);
+    const s = await keepThen({ t: 'passkey_removal', action: 'keep', outcome: 'late', code: 'sign_in_removed', effectiveAtMs: at, waitMs: 7 * 86_400_000 });
+    expect(document.getElementById('passkey-change-what')?.textContent).toBe('Too late. Passkey removed on 11 December');
+    expect(await s.answerIn(5)).toEqual({ error: 'passkey_removed' });
+    s.click('passkey-change-close');
+    expect(s.win.closed).toBe(true);
+  });
+
+  it('a removal of the sign-in that failed: D881’s words for it', async () => {
+    const { s } = await waitingScreen();
+    s.click('passkey-remove-asker');
+    await settle();
+    await s.answerIn(3);
+    await s.says(4, { t: 'passkey_removal', action: 'unlink', outcome: 'refused', code: 'rate_limited' });
+    await vi.waitFor(() => expect(document.getElementById('passkey-change-result')).not.toBeNull());
+    expect(document.querySelector('h1')?.textContent).toBe('The Google account wasn’t removed');
+    expect(lines().slice(0, 2)).toEqual(['Nothing changed. The Google account still opens this wallet. Journear couldn’t do this just now.', 'Close this window, then sign in to Partner App again later to try again.']);
+    resetDom();
+    const w = await waitingScreen();
+    w.s.click('passkey-remove-asker');
+    await settle();
+    await w.s.answerIn(3);
+    await w.s.says(4, { t: 'passkey_removal', action: 'unlink', outcome: 'unknown', code: 'timeout' });
+    await vi.waitFor(() => expect(document.getElementById('passkey-change-result')).not.toBeNull());
+    expect(document.querySelector('h1')?.textContent).toBe('We couldn’t check the removal');
+    expect(document.getElementById('passkey-change-what')?.textContent).toBe('Something went wrong, so we can’t tell whether the Google account was removed.');
   });
 });
 

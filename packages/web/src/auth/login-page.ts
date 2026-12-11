@@ -34,7 +34,7 @@
 //
 // SECURITY: auth-params carries relayKey, the one session secret that crosses postMessage. It is accepted only from
 // the authenticated sender, kept only in sessionStorage, and the in-memory copy is zeroed.
-import { type LoginMethod, type WindowMessage, fromHex, homeNonce, isTestPublishableKey, linkChangeNonce, parseWindowMessage, sessionNonce } from '@hana-id/core';
+import { type LoginMethod, type WindowMessage, fromHex, homeNonce, isTestPublishableKey, linkChangeNonce, parseWindowMessage, passkeySwitchLeg, sessionNonce } from '@hana-id/core';
 import { type AuthApi, authApi } from './api.ts';
 import { type PasskeyCredentials, type PasskeySession, webAuthnIn } from './passkey-device.ts';
 import { PASSKEY_TEXT, type PasskeyStep, startPasskeyStep } from './passkey-page.ts';
@@ -53,7 +53,7 @@ import { appLogo } from './logo.ts';
 import { type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed } from './page-window.ts';
 import { markEmailShare } from './share-handoff.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
-import { icon } from './ui.ts';
+import { BTN, icon } from './ui.ts';
 import { vaultSignals } from './vault-signal.ts';
 
 export type OpenerMode = 'partner' | 'vault' | 'export' | 'home';
@@ -404,7 +404,14 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       }
       // D411: an `at_login` app's sign-in ends on the email sharing sheet instead of closing (share-handoff.ts).
       if (mode !== 'export' && !task && msg.emailShare === true) markEmailShare(win.sessionStorage, msg.relayId, now());
-      const url = googleRequest.url;
+      /**
+       * The slot this window's Google or email sign-in answers, and Google's URL for it: the login's own, or (D1035)
+       * after "Use another way" on a passkey check, the switch leg's (`other` below).
+       */
+      let rid = msg.relayId;
+      let url = googleRequest.url;
+      /** D1035: the chooser came back after a passkey check: Google and email only. */
+      let switched = false;
       // The app's logo (batch C11), when the preparer sent one on this build's files origin.
       const intro = () =>
         // P11 (D934): a framed page's box says where the person is (dom.ts askerBox).
@@ -421,7 +428,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
         try {
           storeEmailContext(
             win.sessionStorage,
-            msg.relayId,
+            rid,
             {
               pk: msg.pk,
               // D967, D970: the email step's screens word the name as this window does (`''` when not shown).
@@ -478,7 +485,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       };
       const toEmail = (proof: EmailContext['proof'] = null) => {
         if (!storeContext(proof)) return;
-        const target = `${EMAIL_PATH}#${msg.relayId}`;
+        const target = `${EMAIL_PATH}#${rid}`;
         state = { stage: 'redirecting', mode, url: target };
         finish(state);
         win.location.assign(target);
@@ -502,8 +509,8 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       }
       // The chooser: two or three buttons, nothing fetched. The relay key entry is already stored for every path. A
       // pk_test_ app's entry gets `choose` (chooser shown → click) added on the click.
-      const chooserAt = perfNow();
-      const chosen = () => addLoginTimings(win.sessionStorage, msg.relayId, { choose: Math.max(0, perfNow() - chooserAt) });
+      let chooserAt = perfNow();
+      const chosen = () => addLoginTimings(win.sessionStorage, rid, { choose: Math.max(0, perfNow() - chooserAt) });
       /** Piece 6-2: the passkey step, made on the first click of its button and kept (its sheet's answers come back to it). */
       let passkey: PasskeyStep | null = null;
       const startPasskey = (): PasskeyStep => {
@@ -534,6 +541,49 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
             void signals.leave(() => win.location.assign(`${EMAIL_PATH}#${relayId}`));
             return true;
           },
+          other: ({ relayKey, followKey, atSlot }) => {
+            // D1035 (the Tech Lead, 2026-12-11): the vault was told `{choice: 'other'}`; it now reads a token from
+            // the switch leg's first slot, with the leg's own follow-up key, and checks it as a first answer. The leg's
+            // entry is the login's own entry made again for those two (a Google or email sign-in of this app as it
+            // would have been from the chooser), under the same relay key and the login's own nonce; nothing of the
+            // passkey attempt is in it. Its time stays the login entry's, so no limit grows.
+            let leg: ReturnType<typeof passkeySwitchLeg>;
+            try {
+              leg = passkeySwitchLeg(followKey, atSlot);
+            } catch {
+              fail('config_mismatch', 'Sign-in stopped', uncheckedStop(FROM_APP));
+              return false;
+            }
+            try {
+              const legFollow = follow ? leg.followKey : null;
+              const request = loginGoogleRequest({ flow: deps.googleEmailFlow ?? GOOGLE_EMAIL_FLOW, clientId: msg.clientId, authOrigin: env.authOrigin, nonce: msg.nonce, state: leg.id, follow: !!legFollow, task: false, forceReauth: false });
+              storeLoginEntry(
+                win.sessionStorage,
+                leg.id,
+                relayKey,
+                now(),
+                isTestPublishableKey(msg.pk) ? {} : undefined,
+                legFollow
+                  ? { followKey: legFollow, clientId: msg.clientId, ...(request.tokenFirst ? { tokenFirst: true, nonce: msg.nonce } : {}), ...(record ? { record: true } : {}) }
+                  : {},
+                enteredAt,
+              );
+              if (msg.emailShare === true) markEmailShare(win.sessionStorage, leg.id, now());
+              rid = leg.id;
+              url = request.url;
+            } catch {
+              fail('storage_unavailable', 'Sign-in stopped', STORAGE_BLOCKED);
+              return false;
+            } finally {
+              leg.readKey.fill(0);
+              leg.followKey.fill(0);
+            }
+            switched = true;
+            passkeyFollow?.fill(0);
+            chooserAt = perfNow();
+            showChooser();
+            return true;
+          },
           now,
           perfNow,
           setTimeout: deps.setTimeout ?? ((fn, ms) => setTimeout(fn, ms)),
@@ -549,7 +599,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
         buttons.push(google);
         const email = methods.includes('email') ? d.h('button', { class: 'jp-provider', attrs: { type: 'button', id: 'continue-email' } }, icon(d, 'mail'), 'Continue with email', icon(d, 'chev-r', 'chev')) : null;
         if (email) buttons.push(email);
-        const key = passkeyOn && webauthn ? d.h('button', { class: 'jp-provider', attrs: { type: 'button', id: 'continue-passkey' } }, icon(d, 'key'), PASSKEY_TEXT.button, icon(d, 'chev-r', 'chev')) : null;
+        const key = passkeyOn && webauthn && !switched ? d.h('button', { class: 'jp-provider', attrs: { type: 'button', id: 'continue-passkey' } }, icon(d, 'key'), PASSKEY_TEXT.button, icon(d, 'chev-r', 'chev')) : null;
         if (key) buttons.push(key);
         const off = () => {
           for (const b of buttons) b.setAttribute('disabled', '');
@@ -573,11 +623,31 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
           (passkey ??= startPasskey()).signIn();
         });
         // W23: a browser without WebAuthn gets no passkey button, and one muted line under the others.
-        const noPasskeys = passkeyOn && !webauthn ? d.h('p', { class: 'muted', attrs: { id: 'no-passkeys' } }, PASSKEY_TEXT.noWebAuthn) : null;
+        const noPasskeys = passkeyOn && !webauthn && !switched ? d.h('p', { class: 'muted', attrs: { id: 'no-passkeys' } }, PASSKEY_TEXT.noWebAuthn) : null;
         d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Sign in'), intro(), shared(), d.h('div', { class: 'providers' }, ...buttons), noPasskeys));
         state = { stage: 'choosing', mode };
       };
-      showChooser();
+      /**
+       * Piece 6-3: the page asked for a passkey by name (`login({method: 'passkey'})`): the passkey step's first screen,
+       * "Signing in" with W2 and W1's button, since the device's sheet still waits for a click in this window (6.12
+       * Q8). W5 goes to the chooser. Nothing is asked of the device or relayed until the click.
+       */
+      const showPasskeyFirst = (): void => {
+        const key = d.h('button', { class: 'jp-provider primary', attrs: { type: 'button', id: 'continue-passkey' } }, icon(d, 'key'), PASSKEY_TEXT.button, icon(d, 'chev-r', 'chev'));
+        const other = d.h('button', { class: `${BTN.ghost} jp-btn-lg`, attrs: { type: 'button', id: 'passkey-other' } }, PASSKEY_TEXT.anotherWay);
+        key.addEventListener('click', () => {
+          key.setAttribute('disabled', '');
+          other.setAttribute('disabled', '');
+          chosen();
+          (passkey ??= startPasskey()).signIn();
+        });
+        other.addEventListener('click', () => showChooser());
+        d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, PASSKEY_TEXT.signingIn), intro(), shared(), d.h('p', { class: 'muted', attrs: { id: 'passkey-first' } }, PASSKEY_TEXT.useYours), d.h('div', { class: 'providers' }, key), d.h('div', { class: 'actions stack' }, other)));
+        state = { stage: 'choosing', mode };
+      };
+      // A passkey by name, in a browser with WebAuthn; without it (W23), the chooser, which says so.
+      if (msg.method === 'passkey' && passkeyOn && webauthn) showPasskeyFirst();
+      else showChooser();
       finish(state);
     } catch (err) {
       msg.relayKey.fill(0);

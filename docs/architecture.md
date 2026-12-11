@@ -2641,7 +2641,10 @@ W26 and the reused lines). **No user reaches it** while no manifest has the `pas
   auth-params offer `passkey` (6-1's gate) and this build's `HanaEnv.passkey.rpId` is the auth origin's host. Not in
   export mode or a link task. A browser without WebAuthn gets no button and one muted line, "Passkeys don't work in
   this browser." (W23). Otherwise `/login` is unchanged: the follow-up key sent only for a passkey is never stored
-  for Google, and Google and email run as before.
+  for Google, and Google and email run as before. A page that asked for a passkey by name (`login({method:
+  'passkey'})`, auth-params `method: 'passkey'`, sent by the vault of PR 356) opens on the passkey step's first
+  screen instead: "Signing in", W2, the W1 button (the sheet still needs a click here, 6.12 Q8) and **Use another
+  way** (W5, the chooser); a browser without WebAuthn gets the chooser with W23.
 - **Sign in** (6.3 A, B): the click calls `navigator.credentials.get()` at once with the ordinary challenge the window
   built (`passkey:<scope>`, `passkeyExpiresAtMs`, the session nonce it recomputed), no `allowCredentials`; "Use your
   passkey." (W2) while the sheet is up, and the `passkey` progress signal. The answer is relayed at once to the
@@ -2655,7 +2658,8 @@ W26 and the reused lines). **No user reaches it** while no manifest has the `pas
   is refused by the device (W8, **Try again**); a device that can't make one shows W25 with **Use another way**; a
   `SecurityError` shows "Sign-in stopped" and W25's second sentence, the code in the report only.
 - **The vault's word** (6-1's notices, read by this page on the follow-up channel): `passkey_check` `not_ready` shows
-  W20 with **Continue** when this browser saved the key (a registering answer), else W20, W21 and **Try again**;
+  W20 with **Continue** when this browser saved the key (a registering answer), else W20, W21, **Try again** and
+  **Use another way** (below);
   `unchecked` W22 with **Try again**; `removed` "Passkey removed on …" (recorded) or "This passkey no longer works
   here", the "move your money" line, and the window ends the sign-in itself (`{error: 'passkey_removed'}`);
   `removal_waiting` D1017's line with its date and **Continue** (`keep`; Keep and Remove are 6-5's). Each retry is
@@ -2664,16 +2668,26 @@ W26 and the reused lines). **No user reaches it** while no manifest has the `pas
   `ahead`, since a slot is read once), which needs no email issuer for it. The follow-up mode now starts before the
   email step's issuer check, so a Google sign-in's follow-up in an env without email login reads its notices too
   instead of stopping `email_unavailable`.
+- **"Use another way" after a check** (D1035 item 8, the Tech Lead's decision): the window answers
+  `{choice: 'other'}` after the notice and shows the chooser with Google and email only. The sign-in goes on as a
+  fresh one on a **switch leg** (core `passkeySwitchLeg`: a first slot and a follow-up key of its own, derived from
+  the login's follow-up key and the notice slot under `hana-id/relay-switch/v1`). The window stores the login entry
+  again under the leg's slot (the same relay key, the login's own nonce, the leg's follow-up key where the app has
+  email or a record, the login entry's time), so Google's callback, token_first's slot 1 and the email step run
+  unchanged on it. The vault (`runLogin`) catches `PasskeyOther` from `passkeyLogin`, drops the attempt, closes its
+  follow-up channel and opens the leg's, reads the leg's first slot and checks the token as a first answer; a passkey
+  answer there is refused. Timings: the attempt's passkey stages go into the chosen method's residual.
 - **Time**: each sheet's WebAuthn `timeout` is the time left before `passkeyExpiresAtMs` less 30 s, held to 30 s …
   300 s; with none left the window stops (`passkey_expired`) instead of prompting. Notices are read for at most 10
   minutes from the login entry's time, as the email step does.
 - **The page's CSP**: `/login` lists the API in `connect-src` only in a build with the switch (`PASSKEYS=on`, set by the
   manifest's `passkey` block); otherwise it is fetch-free as before (D77).
-- **Not built here**: "Use another way" after the vault's check (D1035, open for the Tech Lead), and the export
-  window's passkey step (the vault still refuses export for a passkey wallet).
+- **Not built here**: the export window's passkey step (the vault still refuses export for a passkey wallet).
 
-Tests: `packages/web/test/auth/passkey-page.test.ts` (the screens, the locks, the relay, the notices, the hand-over;
-a software P-256 authenticator in `passkey-helpers.ts`), `passkey-device.test.ts`, `apps/e2e/tests/passkey-window.spec.ts`
+Tests: `packages/web/test/auth/passkey-page.test.ts` (the screens, the locks, the relay, the notices, the hand-over,
+the switch, a passkey by name; a software P-256 authenticator in `passkey-helpers.ts`), `passkey-device.test.ts`,
+`packages/web/test/vault/passkey-signin.test.ts` "Use another way after a check" (the vault's side of the switch),
+`packages/core/test/links.test.ts` (the leg), `apps/e2e/tests/passkey-window.spec.ts`
 (Chromium's virtual authenticator against PASSKEY_ENV's real `/login` at `localhost`, the vault played by the spec,
 each answer checked by the vault's own `checkPasskeyAnswer`).
 

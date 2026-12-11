@@ -17,9 +17,11 @@
 //     due to show it (backup-offer.ts); the follow-up mode shows the offer, the new sign-in's step and the passkey's
 //     `link_account` prompt.
 //   Before anything is relayed, "Use another way" is back at the chooser (the login's slot is still unused). Once an
-//     answer was relayed, the slot is spent: how "Use another way" would continue the same sign-in after a
-//     `passkey_check` is not decided yet (PR 6-2's report), so those screens don't offer it; closing the window ends
-//     the sign-in as any close does (D347).
+//     answer was relayed, the slot is spent: after a `passkey_check` (W21's screen) "Use another way" answers
+//     `{choice: 'other'}` and the chooser comes back with Google and email only, on the switch leg (core
+//     `passkeySwitchLeg`, D1035, the Tech Lead's decision): a fresh sign-in by that method with a first slot and a
+//     follow-up key of its own, which only this window and the vault can name. Closing the window ends the sign-in as
+//     any close does (D347).
 //
 // SECURITY: the relay key and the follow-up key live in memory only here (the login's stored entry is taken, single
 // use, at the first relay, and is stored again only to hand the follow-up mode over). An answer is a credential while
@@ -142,6 +144,8 @@ export type PasskeyStage =
   /** The window let go (`leave`) or handed over to /login/email. */
   | 'left'
   | 'handed'
+  /** D1035: "Use another way" after a check: the vault was told (`{choice: 'other'}`), Google or email go on. */
+  | 'switched'
   | 'stopped';
 
 export interface PasskeyStepDeps {
@@ -170,6 +174,13 @@ export interface PasskeyStepDeps {
    * email context, then navigates. False when the browser refused the storage (the caller has shown why).
    */
   handOff(o: { relayKey: Uint8Array; followKey: Uint8Array; next: number; ahead: RelayReadResponse }): boolean;
+  /**
+   * D1035 (the Tech Lead, 2026-12-11): "Use another way" after a `passkey_check` (W21's screen). Called once the vault
+   * was told (`{choice: 'other'}` after the notice in `atSlot`): the sign-in goes on by Google or email on its switch leg
+   * (core `passkeySwitchLeg`), from the chooser. The keys are this step's copies, zeroed when it returns. False when the
+   * browser refused the storage (the caller has shown why).
+   */
+  other(o: { relayKey: Uint8Array; followKey: Uint8Array; atSlot: number }): boolean;
   now: () => number;
   perfNow: () => number;
   setTimeout: (fn: () => void, ms: number) => unknown;
@@ -602,6 +613,27 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
     settle(ok ? 'handed' : 'stopped');
   }
 
+  /**
+   * D1035: "Use another way" after the notice in `slot`: `{choice: 'other'}` after it, then the chooser on the switch
+   * leg. Nothing of this attempt goes on: the step's keys are dropped, and the leg is a fresh Google or email sign-in.
+   */
+  async function switchWay(slot: number): Promise<void> {
+    if (!answering || answering.slot !== slot || !keys) return;
+    answering = null;
+    busy();
+    settle('relaying');
+    if (!(await answer(slot, { choice: 'other' }))) return;
+    const k = keys;
+    ended = true;
+    let ok = false;
+    try {
+      ok = deps.other({ relayKey: k.relayKey, followKey: k.followKey, atSlot: slot });
+    } finally {
+      dropKeys();
+    }
+    settle(ok ? 'switched' : 'stopped');
+  }
+
   // ---- the vault's `passkey_check` ----
 
   function showCheck(n: Extract<FollowNotice, { t: 'passkey_check' }>, slot: number): void {
@@ -614,7 +646,14 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
           const made: MadePasskey = { id: base64UrlDecode(saved.id), alg: saved.alg, key: base64UrlDecode(saved.key) };
           d.show(panel(PASSKEY_TEXT.notReady, actions(button('passkey-continue', PASSKEY_TEXT.continue, 'primary', () => promptRegistering(made, () => showCheck(n, slot))))));
         } else {
-          d.show(panel(PASSKEY_TEXT.notReady, d.h('p', { attrs: { id: 'passkey-not-ready' } }, PASSKEY_TEXT.notReadyElsewhere), actions(button('passkey-again', PASSKEY_TEXT.tryAgain, 'primary', promptSignIn))));
+          // W21's screen: Try again, Use another way (6.3 H; D1035).
+          d.show(
+            panel(
+              PASSKEY_TEXT.notReady,
+              d.h('p', { attrs: { id: 'passkey-not-ready' } }, PASSKEY_TEXT.notReadyElsewhere),
+              actions(button('passkey-again', PASSKEY_TEXT.tryAgain, 'primary', promptSignIn), button('passkey-other', PASSKEY_TEXT.anotherWay, 'ghost', () => void switchWay(slot))),
+            ),
+          );
         }
         break;
       }

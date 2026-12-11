@@ -333,7 +333,7 @@ describe('Google stub', () => {
   it('accepts the spec’s request (and max_age=0) and refuses anything else', () => {
     expect(checkAuthRequest(authUrl())).toMatchObject({ ok: true, request: { clientId: 'c', nonce: 'n', state: 's', maxAge: null, redirectUri: CALLBACK_URL } });
     // Each env's authOrigin callback is a registered redirect URI (live mode's included), nothing else.
-    expect(CALLBACK_URLS).toEqual([CALLBACK_URL, `${LIVE_AUTH_ORIGIN}/login/callback`]);
+    expect(CALLBACK_URLS).toEqual([CALLBACK_URL, `${LIVE_AUTH_ORIGIN}/login/callback`, `${PASSKEY_AUTH_ORIGIN}/login/callback`]);
     expect(checkAuthRequest(authUrl({ redirect_uri: `${LIVE_AUTH_ORIGIN}/login/callback` }))).toMatchObject({ ok: true, request: { redirectUri: `${LIVE_AUTH_ORIGIN}/login/callback` } });
     expect(checkAuthRequest(authUrl({ max_age: '0' }))).toMatchObject({ ok: true, request: { maxAge: '0' } });
     const bads: Record<string, string | null>[] = [{ scope: 'openid email' }, { response_type: 'code' }, { response_mode: 'query' }, { prompt: null }, { redirect_uri: `${AUTH_ORIGIN}/cb` }, { redirect_uri: `${LIVE_VAULT_ORIGIN}/login/callback` }, { redirect_uri: null }, { nonce: null }, { state: null }, { max_age: '60' }, { login_hint: 'x' }];

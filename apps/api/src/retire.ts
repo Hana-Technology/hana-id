@@ -1,20 +1,33 @@
 // Removing a passkey from its wallet: the API's part (docs/passkey-spec.md "Removing a passkey: the design of its own
-// piece", section 6; D1005, the contract's part is D1013, layout v7). Three routes, each relaying one contract call
+// piece", section 6; D1005, the contract's part is D1013, layout v7). Four routes, each relaying one contract call
 // from the session pool:
 //
 //   POST /v1/link/retire              {jwt, epoch, salt}            → retire_root         200 {result: {effectiveAtMs}, nearTx}
 //   POST /v1/link/retire/cancel       {jwt, epoch, salt}            → cancel_retire_root  200 {result: null, nearTx}
 //   POST /v1/home/link/retire/cancel  {jwt, epoch, salt, scopeId}   → cancel_retire_root  200 {result: null, nearTx, sharesRevoked}
+//   POST /v1/home/link/retire         {jwt, epoch, salt, scopeId}   → retire_root         200 {result: {effectiveAtMs}, nearTx, sharesRevoked}
 //
 // The first two are the app's, called by Journear's vault and sign-in pages only (origins.ts), behind the app gate as
-// `/v1/link/cancel` is. The third is Passport Home's: any live Home sign-in (homeGate) stands in for the app, and it
-// can only ever cancel. "Home may cancel, not ask" is kept here and in Home's page, not by the contract (the spec says
-// so): there is no Home route that relays `retire_root`.
+// `/v1/link/cancel` is. The last two are Passport Home's: a live Home sign-in (homeGate) stands in for the app.
+//
+// HOME'S REQUEST (the Tech Lead's decision of 2026-12-11, D1042, which supersedes D1005 question 6 and D1028 question
+// 9 (a): the app's route needs an app key, and Home must not borrow one, D902). A backup of the wallet, signed in to
+// Home with Google (an email Home sign-in is `403 google_only` until the email issuer has a Home route for the
+// code), asks to remove the wallet's passkey, one scope per request. What stands in for the app
+// gate is the person, twice, as for Home's link cancel: the live Home sign-in, and a FRESH token of the same identity
+// (provider and `sub`) whose nonce is the `retire-root` nonce for that one wallet, epoch and salt. A Home sign-in with
+// a passkey can't ask here (`403 backup_only`), a passkey proof is not a body this route takes, a token of another
+// account is `403 home_account_mismatch`, and a Google token must be for a shared Google client in force (never a
+// scope's own client, never the exit client; `403 not_shared_client`). Everything after that is the app route's own
+// code path (`removal`): the scope admitted, the contract not paused, the contract's rules from the chain now, one
+// relay per proof, the account's link-change window and the wallet's 3 an hour and 6 a day, the shares ended, the
+// directory synced, the issuer told. The contract can't tell which page a proof was made on (the spec says so); that
+// Home asks only this way is kept here and in Home's page.
 //
 // `jwt` is the actor's proof, exactly what the contract takes: a backup's ID token (Google or email) whose `nonce` is
 // the `link_change` nonce for the action, or the passkey's own ORDINARY proof, for `passkey:<scope_id>`, carrying the
 // same nonce's 32 bytes. A registering proof is refused, and a `hana-home` proof never passes (its audience is not
-// the scope's). Home's route takes the passkey's proof only.
+// the scope's). Home's cancel takes the passkey's proof only; Home's request takes a backup's token only.
 //
 // OFF BELOW LAYOUT V7. `removalOn` is asked by the router before any of these routes is matched: `PASSKEYS` must be
 // on and the contract must list `retire_delay_ms` in `get_config` (only v7 does). Otherwise the paths do not exist:
@@ -35,9 +48,11 @@
 // SECURITY: nothing here logs or returns a token, a proof, a `sub`, an identity key or a path. `(provider, sub)` comes
 // only from a verified token or proof.
 import { PASSKEY_PROVIDER, isPasskeyProofText, type VerifiedPasskeyProof } from '@hana-id/core/passkey';
+import { GOOGLE_PROVIDER } from '@hana-id/jwks';
 import type { App } from './apps.ts';
 import { fromHex, hex } from './bytes.ts';
 import { inBackground, syncAccount } from './directory/sync.ts';
+import { EMAIL_PROVIDER } from './email-token.ts';
 import type { Env } from './env.ts';
 import { type Ctx, NOT_EXECUTED, type OwnerActionWindow, appGate, chainGate, chainGateResponse, checkClientScope, done, hitAll, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, relayFailure } from './handlers.ts';
 import { hanaOrgId } from './home/billing.ts';
@@ -57,10 +72,14 @@ import { relay } from './relayer-pool.ts';
 import { identityKey, linkChangeNonce } from './session-crypto.ts';
 import { beginUsage, finishUsageOnThrow } from './usage/event.ts';
 import { MAX_BODY, isToken } from './validate.ts';
+import { getConfig, isSharedClient } from './views.ts';
 
 export const LINK_RETIRE_ENDPOINT = '/v1/link/retire';
 export const LINK_RETIRE_CANCEL_ENDPOINT = '/v1/link/retire/cancel';
 export const HOME_LINK_RETIRE_CANCEL_ENDPOINT = '/v1/home/link/retire/cancel';
+export const HOME_LINK_RETIRE_ENDPOINT = '/v1/home/link/retire';
+/** Passport Home's two removal routes (the router's list). */
+export const HOME_RETIRE_ENDPOINTS: readonly string[] = [HOME_LINK_RETIRE_CANCEL_ENDPOINT, HOME_LINK_RETIRE_ENDPOINT];
 export const RETIRE_ENDPOINTS: readonly string[] = [LINK_RETIRE_ENDPOINT, LINK_RETIRE_CANCEL_ENDPOINT];
 export type RetireEndpoint = typeof LINK_RETIRE_ENDPOINT | typeof LINK_RETIRE_CANCEL_ENDPOINT;
 
@@ -75,7 +94,8 @@ export type RemovalAction = typeof RETIRE_ROOT_ACTION | typeof CANCEL_RETIRE_ROO
  * shared with link cancels and unlinks, 10 a minute and 100 a day), as the design says, and, because each request
  * costs a notice mail and moves a 7-day clock:
  * - requests for one wallet: 3 an hour and 6 a day (`retire-root:<scope>:<root ik>`);
- * - requests across one app: counted only (`passkey_removals_high`, an alarm line), never refused.
+ * - requests across one app, and across Passport Home (its own count, no app): counted only (`passkey_removals_high`,
+ *   an alarm line), never refused.
  *
  * A CANCEL must not be something the one who keeps asking can hold shut (security review of PR 332, finding 6, and
  * its re-review), so it shares nothing with what they can fill:
@@ -98,7 +118,8 @@ export type RemovalAction = typeof RETIRE_ROOT_ACTION | typeof CANCEL_RETIRE_ROO
  * What still applies to a cancel by passkey, each of the caller's own address only: the address's block after refused
  * passkey proofs and the address's open-relay slots (both keep one address from making the relayer pay for proofs the
  * contract refuses).
- * Home's cancel counts 10 a minute per address and 5 a minute per Home key (homeGate), as Home's link cancel.
+ * Home's cancel counts 10 a minute per address and 5 a minute per Home key (homeGate), as Home's link cancel. Home's
+ * request counts the same two, in windows of its own, and then everything a request counts above.
  */
 export const REMOVALS_PER_ROOT_HOUR = 3;
 export const REMOVALS_PER_ROOT_DAY = 6;
@@ -109,6 +130,8 @@ export const CANCELS_PER_REMOVAL = 5;
 export const CANCELS_PER_ROOT_HOUR_ALARM = 20;
 export const HOME_RETIRE_CANCEL_PER_IP_MINUTE = 10;
 export const HOME_RETIRE_CANCEL_PER_KEY_MINUTE = 5;
+export const HOME_RETIRE_PER_IP_MINUTE = 10;
+export const HOME_RETIRE_PER_KEY_MINUTE = 5;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
@@ -176,13 +199,18 @@ const onlyKeys = (o: Record<string, unknown>, keys: readonly string[]): boolean 
 /** A token or a passkey proof's text (its outer shape only; passkey/verify.ts reads it). */
 const isProof = (v: unknown): v is string => isToken(v) || (typeof v === 'string' && isPasskeyProofText(v));
 
-/** Exactly `{jwt, epoch, salt}` (with `scopeId` for Home), well formed; an error otherwise. */
-export function toRemovalBody(body: unknown, home: boolean): (RemovalBody & { scopeId?: string }) | { error: string } {
+/**
+ * Exactly `{jwt, epoch, salt}` (with `scopeId` for Home), well formed; an error otherwise. `proof`: what `jwt` may be:
+ * an app route takes a token or a passkey proof, Home's cancel a passkey proof only, Home's request a token only.
+ */
+export function toRemovalBody(body: unknown, home: boolean, proof: 'any' | 'passkey' | 'token' = home ? 'passkey' : 'any'): (RemovalBody & { scopeId?: string }) | { error: string } {
   if (!isObj(body)) return { error: 'Body must be a JSON object' };
   const fields = home ? ['jwt', 'epoch', 'salt', 'scopeId'] : ['jwt', 'epoch', 'salt'];
   if (!onlyKeys(body, fields)) return { error: `Body must be {${fields.map((f) => `"${f}"`).join(', ')}}` };
   const { jwt, epoch, salt, scopeId } = body;
-  if (home ? !(typeof jwt === 'string' && isPasskeyProofText(jwt)) : !isProof(jwt)) return { error: home ? 'jwt must be a passkey proof' : 'jwt must be an ID token or a passkey proof' };
+  if (proof === 'passkey' ? !(typeof jwt === 'string' && isPasskeyProofText(jwt)) : proof === 'token' ? !isToken(jwt) : !isProof(jwt)) {
+    return { error: proof === 'passkey' ? 'jwt must be a passkey proof' : proof === 'token' ? 'jwt must be an ID token' : 'jwt must be an ID token or a passkey proof' };
+  }
   if (!isEpoch(epoch)) return { error: 'epoch must be a u64' };
   if (!isSalt(salt)) return { error: 'salt must be 16 to 64 bytes' };
   if (home && (typeof scopeId !== 'string' || !SCOPE_RE.test(scopeId))) return { error: 'scopeId must be 1 to 64 lower-case letters or digits' };
@@ -224,17 +252,17 @@ async function removalLimits(env: Env, ctx: Ctx, scopeId: string, rootIk: string
   } catch {
     return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
   }
-  if (action === RETIRE_ROOT_ACTION && appId) {
-    // Counting only: one app's removals never refuse another wallet's.
+  if (action === RETIRE_ROOT_ACTION) {
+    // Counting only: one app's removals (or Passport Home's, counted on their own) never refuse another wallet's.
     try {
-      const hit = await limiter(env, `app:${appId}:removals`).hit(
+      const hit = await limiter(env, appId ? `app:${appId}:removals` : 'home:removals').hit(
         [
           { name: 'hour', windowMs: HOUR, max: REMOVALS_PER_APP_HOUR },
           { name: 'day', windowMs: DAY, max: REMOVALS_PER_APP_DAY },
         ],
         now,
       );
-      if (!hit.ok) log({ event: 'passkey_removals_high', requestId: ctx.requestId, appId, endpoint: ctx.endpoint, code: hit.limit }, 'error');
+      if (!hit.ok) log({ event: 'passkey_removals_high', requestId: ctx.requestId, ...(appId ? { appId } : {}), endpoint: ctx.endpoint, code: hit.limit }, 'error');
     } catch {
       // A limiter failure never refuses here.
     }
@@ -290,6 +318,11 @@ interface RemovalRequest {
   app: App | null;
   /** Home only: a refused proof answers 403, never 401 (on a Home route 401 means Home's own sign-in ended). */
   home: boolean;
+  /**
+   * Home's request only: who is signed in to Home (homeGate's verified identity). The proof must be a token of this
+   * same identity, and a Google one for a shared Google client in force.
+   */
+  asker?: { provider: string; sub: string };
 }
 
 /** Everything after the gate and the body: the proof, the chain, the limits, the relay and what follows it. */
@@ -302,6 +335,8 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
   let actor: LoginToken;
   let passkey: VerifiedPasskeyProof | null = null;
   let pairWasInForce = false;
+  // Home's request is never a passkey's (`toRemovalBody` has already refused the shape; kept here too).
+  if (r.asker && isPasskeyProofText(body.jwt)) return reject(ctx, 400, 'bad_request', 'jwt must be an ID token');
   if (isPasskeyProofText(body.jwt)) {
     // The app's stop and this address's block first, before anything is read from the chain (as a passkey sign-in).
     // A cancel is not held by the app's stop: stopping a removal must not wait on a brake set for sign-ins.
@@ -328,9 +363,25 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
   } else {
     // A backup's token, whatever the app's login methods say (as every removal: links.ts, review L6).
     const verified = await verifyLoginToken(env, body.jwt, now, { ...(app ? { appId: app.id } : {}), exec, anyLoginMethod: true });
-    if (!verified.ok) return loginTokenRefusal(ctx, verified);
+    // On a Home route a refused proof is 403 with its code: 401 there means Home's own sign-in ended (D902).
+    if (!verified.ok) return loginTokenRefusal(ctx, r.home && verified.status === 401 ? { ...verified, status: 403 } : verified);
     if (verified.token.nonce === null) return reject(ctx, 400, 'nonce_mismatch', 'The ID token has no nonce');
     actor = verified.token;
+    if (r.asker) {
+      // The same identity as the Home sign-in (`sub` is global): one Home user can never ask with another's proof.
+      if (actor.provider !== r.asker.provider || actor.sub !== r.asker.sub) return reject(ctx, 403, 'home_account_mismatch', 'Sign in as the same account you used in Home');
+      // A Google proof: a shared Google client in force, never a scope's own client and never the exit client (as
+      // Home's link cancel, D902). An email proof's audience is the scope's own email client, checked just below.
+      if (actor.provider === GOOGLE_PROVIDER) {
+        let shared: boolean;
+        try {
+          shared = isSharedClient(await getConfig(env), actor.provider, actor.aud, now);
+        } catch {
+          return reject(ctx, 502, 'near_unavailable', 'Could not read the shared clients');
+        }
+        if (!shared) return reject(ctx, 403, 'not_shared_client', 'Passport Home asks to remove a passkey only with the shared Google sign-in');
+      }
+    }
     let scope: Awaited<ReturnType<typeof checkClientScope>>;
     try {
       scope = await checkClientScope(env, actor.provider, actor.aud, scopeId, now, exec);
@@ -405,6 +456,9 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
     slot = taken;
   }
 
+  // Home's routes: from here on every outcome is one usage event, as Home's link cancel (D585: Home has no app gate,
+  // and a refusal before the relay costs no gas and is nobody's failure to bill). The gas is Journear's own.
+  if (r.home) beginUsage(ctx, { orgId: hanaOrgId(env), appId: null, scopeId, exec });
   // A passkey proof's relay settles its slot and any refusal of a proof this API verified (passkey/relay.ts).
   const result: RelayResult = slot && passkey ? await relayOnPasskey(env, request, exec, { requestId, endpoint: ctx.endpoint }, call, { slot, proof: passkey, pairWasInForce, app }) : await relay(env, 'session', call, requestId);
   lapRelay(ctx, result);
@@ -425,7 +479,7 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
     await inBackground(exec, () => tellIssuer(env, scopeId, root.sub, { requestId, endpoint: ctx.endpoint, ...(app ? { appId: app.id } : {}) }));
     const at = result.result;
     if (!Number.isSafeInteger(at)) return done(ctx, 502, { error: 'The contract returned no removal time', code: 'bad_contract_result', nearTx: result.nearTx });
-    return done(ctx, 200, { result: { effectiveAtMs: at }, nearTx: result.nearTx });
+    return done(ctx, 200, { result: { effectiveAtMs: at }, nearTx: result.nearTx, ...(r.home ? { sharesRevoked } : {}) });
   }
   return done(ctx, 200, { result: null, nearTx: result.nearTx, ...(r.home ? { sharesRevoked } : {}) });
 }
@@ -453,7 +507,7 @@ export async function handleRetireEndpoint(request: Request, env: Env, endpoint:
  * per-address minute, the Home token, its key's signature over this exact body, a counter used once); the authority
  * is the passkey's own ordinary proof for `passkey:<scopeId>` with the `cancel-retire-root` nonce, the same bytes as
  * a cancel from an app's window. Home's own sign-in is never that proof (its audience is `hana-home`, which the
- * verifier refuses here), and there is no Home route for `retire_root`.
+ * verifier refuses here). A request is `handleHomeRetire`'s, never this route's.
  */
 export async function handleHomeRetireCancel(request: Request, env: Env, requestId: string, exec?: ExecutionContext, now: number = Date.now()): Promise<Response> {
   const ctx = newCtx(env, requestId, HOME_LINK_RETIRE_CANCEL_ENDPOINT, request);
@@ -470,9 +524,57 @@ export async function handleHomeRetireCancel(request: Request, env: Env, request
     const body = toRemovalBody(parsed, true);
     if ('error' in body) return reject(ctx, 400, 'bad_request', body.error);
     const scopeId = body.scopeId as string;
-    // The gas of a Home cancel is Journear's own (no app, no partner billed), as Home's link cancel.
-    beginUsage(ctx, { orgId: hanaOrgId(env), appId: null, scopeId, exec });
     return await removal(request, env, ctx, exec, now, { action: CANCEL_RETIRE_ROOT_ACTION, scopeId, body: { jwt: body.jwt, epoch: body.epoch, salt: body.salt }, app: null, home: true });
+  } catch (err) {
+    finishUsageOnThrow(ctx);
+    throw err;
+  }
+}
+
+/**
+ * POST /v1/home/link/retire (D1042): a backup of a passkey's wallet, signed in to Passport Home with Google,
+ * asks to remove that passkey, for one scope. Stricter than the contract and than the app's route, in this order (each
+ * refusal relays nothing and costs no gas):
+ *   1. the gate (homeGate): Origin, the per-address minute, the Home token, its key's signature over this exact body,
+ *      the per-key minute, a counter used once;
+ *   2. the Home sign-in is a Google one: a passkey is `403 backup_only` (it asks in its app's own window), an email
+ *      `403 google_only` for now (Home's page can't get an email code for a removal yet);
+ *   3. the body's shape, exactly `{jwt, epoch, salt, scopeId}`, `jwt` a token (a passkey proof is not this route's);
+ *   4. the proof: genuine and unexpired, with a nonce; refused with 403 and its code, never 401;
+ *   5. the proof is the same identity as Home's sign-in (`403 home_account_mismatch`);
+ *   6. a Google proof's audience is a shared Google client in force (`403 not_shared_client`); the audience is
+ *      admitted for this scope; the contract is not paused and the token's key is active;
+ *   7. the contract's rules from the chain now, in its order (`precheckRemoval`): the `retire-root` nonce for this
+ *      wallet's root, this identity, this epoch and this salt; the wallet's own sign-in is a passkey; this identity is
+ *      an active member of it; no removal waits or is in force; a backup is active;
+ *   8. one relay per proof, the account's link-change window, the wallet's 3 an hour and 6 a day.
+ * Then one `retire_root` from the session pool, and what follows every removal request: the account's vault shares
+ * ended in every app of the scope, the directory synced, the issuer told (the notice mails). One usage event for
+ * each request that reached the relay, for Journear's own org (no app, no partner billed), of the ledger's kind
+ * `home_link_retire` (migrations-usage 0013).
+ */
+export async function handleHomeRetire(request: Request, env: Env, requestId: string, exec?: ExecutionContext, now: number = Date.now()): Promise<Response> {
+  const ctx = newCtx(env, requestId, HOME_LINK_RETIRE_ENDPOINT, request);
+  try {
+    const gate = await homeGate(request, env, ctx, { ipPerMinute: HOME_RETIRE_PER_IP_MINUTE, keyPerMinute: HOME_RETIRE_PER_KEY_MINUTE, window: 'retire' }, now);
+    if (!gate.ok) return gate.response;
+    lap(ctx, 'identity');
+    const { provider, sub } = gate.identity;
+    if (provider !== GOOGLE_PROVIDER && provider !== EMAIL_PROVIDER) return reject(ctx, 403, 'backup_only', 'Passport Home asks to remove a passkey only for a backup sign-in');
+    // Google only for now (security review of PR 363, as Home's link cancel): Passport Home's page can't get an email
+    // code for a removal (the email issuer has no Home route for one), so an email proof here could only come from an
+    // app's window, whose own route holds it to that app's gate. The issuer's Home route re-enables it.
+    if (provider !== GOOGLE_PROVIDER) return reject(ctx, 403, 'google_only', 'Passport Home asks to remove a passkey only for a Google sign-in');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(gate.body));
+    } catch {
+      return reject(ctx, 400, 'bad_request', 'Body must be JSON');
+    }
+    const body = toRemovalBody(parsed, true, 'token');
+    if ('error' in body) return reject(ctx, 400, 'bad_request', body.error);
+    const scopeId = body.scopeId as string;
+    return await removal(request, env, ctx, exec, now, { action: RETIRE_ROOT_ACTION, scopeId, body: { jwt: body.jwt, epoch: body.epoch, salt: body.salt }, app: null, home: true, asker: { provider, sub } });
   } catch (err) {
     finishUsageOnThrow(ctx);
     throw err;

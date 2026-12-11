@@ -131,3 +131,4 @@
 - Address impact: none. A removal changes who may open a wallet, never its path: the path keeps the removed
   passkey's `sub` for good.
 
+Superseded by: D1042: question 6 (Passport Home may cancel a removal and may not ask for one): Home has its own route, `POST /v1/home/link/retire`, for a backup sign-in to ask (the Tech Lead, 2026-12-11)

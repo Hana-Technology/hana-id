@@ -3111,8 +3111,9 @@ changes. Where it differs from the text above, or settles what the text left ope
   `checkPasskeyAnswer` on its two providers) and a passkey `/v1/login` body: a follow-up PR.*
 - *The e2e chain mock is the spec's own: `apps/e2e/tests/passkey-window.spec.ts` plays the vault (auth-params, the
   relay, the notices) against PASSKEY_ENV's real `/login` at `localhost`, and checks each answer with the vault's
-  `checkPasskeyAnswer` over an in-test chain. The whole stack (the vault page, `/v1/login`, the mocked contract) with a
-  passkey is not in the e2e yet: it needs SDK 0.8.0 (6-3).*
+  `checkPasskeyAnswer` over an in-test chain. After 6-3, `demo-passkey-button.spec.ts` joins `method: 'passkey'` end
+  to end (the SDK, the vault's auth-params, the window's passkey step); the whole stack through `/v1/login` with a
+  passkey needs a `localhost` vault and API, and is not in the e2e yet.*
 
 *2026-12-11, 6-4 as built (D1038; branch `feat/passkey-6-4-backups`; `architecture.md` "A passkey wallet's backup
 added later", `security.md` the same). No contract change; no path or derivation input changes. What it settles:*

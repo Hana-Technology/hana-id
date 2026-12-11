@@ -10,6 +10,7 @@ import { ordinaryChallenge, passkeyAud, passkeyCred, passkeySessionNonce, passke
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startLoginPage } from '../../src/auth/login-page.ts';
 import { startEmailPage } from '../../src/auth/email-page.ts';
+import { runCallbackPage } from '../../src/auth/callback-page.ts';
 import { LOGIN_ENTRY_PREFIX, peekLogin, storeLoginEntry, takeLogin } from '../../src/auth/login-storage.ts';
 import { readEmailContext } from '../../src/auth/email-storage.ts';
 import { PASSKEY_TEXT } from '../../src/auth/passkey-page.ts';
@@ -660,6 +661,38 @@ describe('“Use another way” after a check (D1035, the Tech Lead’s decision
     expect(Buffer.from(taken.followKey!).equals(Buffer.from(leg.followKey))).toBe(true);
     expect(Buffer.from(taken.followKey!).equals(Buffer.from(s.followKey))).toBe(false);
     expect(readEmailContext(s.win.sessionStorage, s.p.relayId, NOW)).toBeNull();
+  });
+
+  it('Google cancelled on the leg (D341): back to a chooser on the leg, Google and email, no passkey; nothing relayed', async () => {
+    const { s, leg } = await switched({ env: EMAIL_PK_ENV, over: { methods: ['google', 'email', 'passkey'] } });
+    await s.answerIn(3);
+    await vi.waitFor(() => expect(document.getElementById('continue-google')).not.toBeNull());
+    s.click('continue-google');
+    await vi.waitFor(() => expect(s.win.location.assigned[0]).toContain('accounts.google.com'));
+    expect(new URL(s.win.location.assigned[0]!).searchParams.get('state')).toBe(leg.id);
+    // Google's screen cancelled: /login/callback parks the leg's keys and goes back to the email page on the leg.
+    const kept = Object.entries(window.sessionStorage);
+    resetDom();
+    for (const [k, v] of kept) window.sessionStorage.setItem(k, v);
+    const writes = s.relay.api.writeRelay.mock.calls.length;
+    const cb = new FakeWindow('/login/callback', '', `#error=access_denied&state=${leg.id}`);
+    cb.opener = s.win.opener;
+    expect(await runCallbackPage({ win: cb, api: s.relay.api as never, now: () => NOW, authOrigin: PK_ENV.authOrigin })).toBe('cancelled');
+    expect(cb.location.assigned).toEqual([`/login/email#${leg.id}`]);
+    const parked = Object.entries(window.sessionStorage);
+    resetDom();
+    for (const [k, v] of parked) window.sessionStorage.setItem(k, v);
+    const win = new FakeWindow('/login/email', '', `#${leg.id}`);
+    win.opener = s.win.opener;
+    const page = startEmailPage({ win, env: EMAIL_PK_ENV, issuer: {} as never, api: s.relay.api as never, tickets: null, now: () => NOW, setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 5)), clearTimeout: () => {} });
+    await vi.waitFor(() => expect(page.stage).toBe('choosing'));
+    expect(document.getElementById('google-cancelled')?.textContent).toBe('Google sign-in was cancelled.');
+    expect(document.getElementById('continue-google')).not.toBeNull();
+    expect(document.getElementById('continue-email')).not.toBeNull();
+    expect(document.getElementById('continue-passkey')).toBeNull();
+    expect(pageText()).not.toContain(PASSKEY_TEXT.button);
+    // The vault heard nothing more: no write after the window's `other`.
+    expect(s.relay.api.writeRelay.mock.calls.slice(writes)).toEqual([]);
   });
 
   it('an email app’s Google: the leg’s state, its follow-up key in the entry', async () => {

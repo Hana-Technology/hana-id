@@ -2646,7 +2646,7 @@ W26 and the reused lines). **No user reaches it** while no manifest has the `pas
   export mode or a link task. A browser without WebAuthn gets no button and one muted line, "Passkeys don't work in
   this browser." (W23). Otherwise `/login` is unchanged: the follow-up key sent only for a passkey is never stored
   for Google, and Google and email run as before. A page that asked for a passkey by name (`login({method:
-  'passkey'})`, auth-params `method: 'passkey'`, sent by the vault of PR 356) opens on the passkey step's first
+  'passkey'})`, auth-params `method: 'passkey'`, sent by the vault since piece 6-3) opens on the passkey step's first
   screen instead: "Signing in", W2, the W1 button (the sheet still needs a click here, 6.12 Q8) and **Use another
   way** (W5, the chooser); a browser without WebAuthn gets the chooser with W23.
 - **Sign in** (6.3 A, B): the click calls `navigator.credentials.get()` at once with the ordinary challenge the window
@@ -2678,7 +2678,7 @@ W26 and the reused lines). **No user reaches it** while no manifest has the `pas
   the login's follow-up key and the notice slot under `hana-id/relay-switch/v1`). The window stores the login entry
   again under the leg's slot (the same relay key, the login's own nonce, the leg's follow-up key where the app has
   email or a record, the login entry's time), so Google's callback, token_first's slot 1 and the email step run
-  unchanged on it. The vault (`runLogin`) catches `PasskeyOther` from `passkeyLogin`, drops the attempt, closes its
+  unchanged on it. The vault (`runLogin`) catches `PasskeyOther` from `passkeyLogin` (thrown only for `other` after `not_ready`; after any other check it is `token_invalid`), drops the attempt, closes its
   follow-up channel and opens the leg's, reads the leg's first slot and checks the token as a first answer; a passkey
   answer there is refused. Timings: the attempt's passkey stages go into the chosen method's residual.
 - **Time**: each sheet's WebAuthn `timeout` is the time left before `passkeyExpiresAtMs` less 30 s, held to 30 s …

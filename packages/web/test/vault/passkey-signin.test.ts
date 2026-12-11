@@ -574,8 +574,13 @@ describe('“Use another way” after a check (D1035, the Tech Lead’s decision
   it('goes on as a fresh Google sign-in on the leg’s own slot: the Google wallet, nothing of the passkey', async () => {
     const b = passkeyBrowser();
     const { d, t, run, pending, leg } = await switched(b);
+    t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage: 'google' }, origin: ENV.authOrigin, source: run.popup });
     await b.backend.writeRelay(leg.id, run.params.relayKey as Uint8Array, { idToken: await googleToken(t, run) });
     const r = await pending;
+    // The page's progress ends on the leg's token after Google, never on Google.
+    const stages = t.events.filter((e) => e.event === 'loginProgress').map((e) => (e.data as { stage: string }).stage);
+    expect(stages.lastIndexOf('token')).toBeGreaterThan(stages.indexOf('google'));
+    expect(stages.indexOf('google')).toBeGreaterThan(-1);
     expect(r.error).toBeUndefined();
     await persisted(t);
     expect(sessionPaths(b)).toEqual([`${SCOPE}#google#${SUB}#0`]);
@@ -645,6 +650,33 @@ describe('“Use another way” after a check (D1035, the Tech Lead’s decision
     const n = await decryptRelayValue(run.params.relayKey as Uint8Array, followSlot(leg.followKey, 2).id, await b.backend.takeRelay(followSlot(leg.followKey, 2).id), isFollowNotice);
     expect(n.t).toBe('leave');
     expect(b.backend.relayWrites).not.toContain(followSlot(run.params.followKey as Uint8Array, 4).id);
+  });
+
+  it('only after “not ready” (where the window offers it): after a removal, in force or waiting, it is refused', async () => {
+    for (const inForce of [true, false]) {
+      const b = passkeyBrowser();
+      const d = esDevice();
+      record(b, d);
+      const at = inForce ? b.timers.now - 1000 : b.timers.now + 86_400_000;
+      b.backend.retirements.set(identityKeyHex(SCOPE, 'passkey', subOf(d)), {
+        requested_by: 'ab'.repeat(32),
+        requested_at_ms: at - 7 * 86_400_000,
+        effective_at_ms: at,
+        in_force: inForce,
+        in_force_at_ms: inForce ? at : null,
+        recorded: false,
+      });
+      const t = await tab(b);
+      const { run, pending } = await start(t);
+      await relay(t, run, await answer(d, run));
+      expect((await notice(t, run, 2)) as { result: string }).toMatchObject({ t: 'passkey_check', result: inForce ? 'removed' : 'removal_waiting' });
+      await reply(t, run, 2, { choice: 'other' });
+      expect((await pending).error?.code, String(inForce)).toBe('token_invalid');
+      // Nothing was switched: the leg is never read, nothing opened.
+      await b.backend.writeRelay(legOf(run, 2).id, run.params.relayKey as Uint8Array, { idToken: await googleToken(t, run) });
+      expect(b.backend.sessions.size).toBe(0);
+      expect(b.backend.passkeyLogins).toEqual([]);
+    }
   });
 
   it('only as the answer to a passkey check: in the login’s first slot it is refused', async () => {

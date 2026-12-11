@@ -72,6 +72,16 @@ const SENTENCES: Partial<Record<PasskeyRefusal, string>> = {
  * before anything is relayed. Every other check, the audience included, is the same.
  */
 export async function verifyPasskeyLogin(env: Env, text: string, now: number, expect: { scopeId: string; nonce: Uint8Array | null }): Promise<PasskeyLoginResult> {
+  return verifyPasskeyProofAt(env, text, now, { aud: passkeyAud(expect.scopeId), nonce: expect.nonce, relayMargin: true });
+}
+
+/**
+ * `verifyPasskeyLogin` for any audience: an app's `passkey:<scope_id>`, or Passport Home's `hana-home`
+ * (home/passkey.ts). `relayMargin`: the proof is about to be relayed, so it must also keep PASSKEY_RELAY_MARGIN_MS
+ * from both edges of its time (above); false where nothing is relayed (Home's identity gate), where the verifier's own
+ * `now < expires_at_ms ≤ now + 1 hour` is the rule.
+ */
+export async function verifyPasskeyProofAt(env: Env, text: string, now: number, expect: { aud: string; nonce: Uint8Array | null; relayMargin: boolean }): Promise<PasskeyLoginResult> {
   if (!passkeysOn(env)) return refuse(403, 'login_method_disabled', 'Passkey sign-in is not turned on');
   let origins;
   let inForce;
@@ -86,9 +96,9 @@ export async function verifyPasskeyLogin(env: Env, text: string, now: number, ex
   const read: { failed: 'disagree' | 'read' | null } = { failed: null };
   const expectNonce = expect.nonce;
   const checked = async (ctx: Parameters<typeof verifyPasskeyProof>[1]): Promise<PasskeyVerifyResult> => {
-    if (expectNonce !== null) return verifyPasskeyProofFor(text, ctx, { aud: passkeyAud(expect.scopeId), nonce: expectNonce });
+    if (expectNonce !== null) return verifyPasskeyProofFor(text, ctx, { aud: expect.aud, nonce: expectNonce });
     const r = await verifyPasskeyProof(text, ctx);
-    if (r.ok && r.proof.aud !== passkeyAud(expect.scopeId)) return { ok: false, code: 'aud_mismatch', reason: passkeyRefusalMessage('aud_mismatch') };
+    if (r.ok && r.proof.aud !== expect.aud) return { ok: false, code: 'aud_mismatch', reason: passkeyRefusalMessage('aud_mismatch') };
     return r;
   };
   const result = await checked(
@@ -117,8 +127,8 @@ export async function verifyPasskeyLogin(env: Env, text: string, now: number, ex
     return refuse(status, 'invalid_passkey_proof', SENTENCES[result.code] ?? 'The passkey sign-in is not valid', result.code);
   }
   const p = result.proof;
-  if (p.expiresAtMs - now < PASSKEY_RELAY_MARGIN_MS) return refuse(401, 'invalid_passkey_proof', SENTENCES.expired!, 'expired');
-  if (p.expiresAtMs > now + PASSKEY_MAX_AHEAD_MS - PASSKEY_RELAY_MARGIN_MS) return refuse(400, 'invalid_passkey_proof', SENTENCES.expires_too_far!, 'expires_too_far');
+  if (expect.relayMargin && p.expiresAtMs - now < PASSKEY_RELAY_MARGIN_MS) return refuse(401, 'invalid_passkey_proof', SENTENCES.expired!, 'expired');
+  if (expect.relayMargin && p.expiresAtMs > now + PASSKEY_MAX_AHEAD_MS - PASSKEY_RELAY_MARGIN_MS) return refuse(400, 'invalid_passkey_proof', SENTENCES.expires_too_far!, 'expires_too_far');
   return { ok: true, token: { provider: PASSKEY_PROVIDER, aud: p.aud, sub: p.sub, nonce: p.nonce, kid: null, email: false }, proof: p, pairInForce: inForce.some((o) => o.rpId === p.rpId && o.origin === p.origin) };
 }
 

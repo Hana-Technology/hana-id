@@ -16,13 +16,25 @@
 // or anything is stopped, that root is confirmed on chain (`confirmMember`, one uncached `get_identity` view; a view works
 // through a governance pause). Read failures fail closed (D661).
 //
+// A PASSKEY (P5-c, D1032; security review of PR 349). A passkey whose removal is in force keeps its record, and its own
+// path is still its wallet's path, so its own root is never taken on the directory's silence: before any root of a
+// passkey identity is used (`scopeRoot`), the chain must say, on two RPC providers that agree, that the passkey's
+// removal in that scope is not in force (`assertSignInKept`): `SignInRemoved` when it is, `SignInUnread` when the chain
+// can't say (fail closed). A removal that is only waiting changes nothing, as on chain (retire.rs `assert_not_removed`
+// refuses only one in force), except that one whose time has come by the Worker's clock counts as in force: the chain's
+// next block says so too, unless the removal lapses for want of an active backup. A passkey has no directory row (D972
+// choice 18), so `overlayRoots` lists nothing for it: a list that needs no scope shows a passkey nothing to act on.
+//
 // SECURITY: `(provider, sub)` comes only from `homeGate`'s verified token. Nothing here logs a `sub`, a root, a path or a
 // path hash.
 import { identitySub } from '@hana-id/core/identity';
+import { PASSKEY_PROVIDER } from '@hana-id/core/passkey';
 import { sha256 } from '../bytes.ts';
 import type { Env } from '../env.ts';
+import { type Ctx, reject } from '../handlers.ts';
 import { identitySubKey } from '../identity/signer.ts';
-import { getIdentity } from '../link-views.ts';
+import { type IdentityView, getIdentity, parseIdentity } from '../link-views.ts';
+import { RpcHealth, VIEW_TIMEOUT_MS, nearRpcEndpoint, rpcEndpoints } from '../near/rpc.ts';
 import type { HomeIdentity } from './identity.ts';
 
 /** The only key index a vault opens, so the only one shares and consents are recorded under. */
@@ -67,6 +79,8 @@ const toRoot = async (r: RootRow, who: Pick<HomeIdentity, 'provider' | 'sub'>): 
  * can tell whether there is a next page). Throws when D1 can't answer.
  */
 export async function overlayRoots(db: D1Database, identity: Pick<HomeIdentity, 'provider' | 'sub'>, after: string | null, limit: number): Promise<HomeRoot[]> {
+  // A passkey has no directory row (D972 choice 18); none is believed if one were there, since nothing here asks the chain.
+  if (identity.provider === PASSKEY_PROVIDER) return [];
   const { results } = await db
     .prepare(`${ROOTS} AND i.scope_id > ?3 ORDER BY i.scope_id LIMIT ?4`)
     .bind(identity.sub, identity.provider, after ?? '', limit + 1)
@@ -76,8 +90,15 @@ export async function overlayRoots(db: D1Database, identity: Pick<HomeIdentity, 
   return out;
 }
 
-/** One scope's root for this identity: the directory's account root, else the identity's own. Throws when D1 can't answer. */
-export async function scopeRoot(env: Pick<Env, 'DB' | 'IDENTITY_SUB_KEY'>, scopeId: string, identity: Pick<HomeIdentity, 'provider' | 'sub'>): Promise<HomeRoot> {
+/**
+ * One scope's root for this identity: the directory's account root, else the identity's own. Throws when D1 can't
+ * answer. For a passkey, first `assertSignInKept` (throws `SignInRemoved`, `SignInUnread`), and never a directory row.
+ */
+export async function scopeRoot(env: Env, scopeId: string, identity: Pick<HomeIdentity, 'provider' | 'sub'>, now: number = Date.now()): Promise<HomeRoot> {
+  if (identity.provider === PASSKEY_PROVIDER) {
+    await assertSignInKept(env, scopeId, identity, now);
+    return ownRoot(env, scopeId, identity);
+  }
   const row = await env.DB.prepare(`${ROOTS} AND i.scope_id = ?3 LIMIT 1`).bind(identity.sub, identity.provider, scopeId).first<RootRow>();
   if (row) return toRoot(row, identity);
   return ownRoot(env, scopeId, identity);
@@ -109,3 +130,50 @@ export async function confirmedRoot(env: Env, r: HomeRoot, identity: Pick<HomeId
 }
 
 export const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/**
+ * The answer for `scopeRoot`'s passkey refusals: `409 sign_in_removed` (the removal is in force) or
+ * `503 near_unavailable` (the chain couldn't say). Null for any other error, which the caller answers as before.
+ */
+export function rootRefusal(ctx: Ctx, err: unknown): Response | null {
+  if (err instanceof SignInRemoved) return reject(ctx, 409, 'sign_in_removed', 'This sign-in was removed from its wallet');
+  if (err instanceof SignInUnread) return reject(ctx, 503, 'near_unavailable', 'Could not confirm the account on NEAR, try again', { 'retry-after': '2' });
+  return null;
+}
+
+/** The passkey's removal in this scope is in force: Home acts on nothing of that wallet for it. */
+export class SignInRemoved extends Error {}
+/** The chain couldn't say whether a passkey's removal is in force (a read failed, or the two providers disagree). */
+export class SignInUnread extends Error {}
+
+/** Whether `view` says the identity's own removal is in force, or due by `now` (see the top of this file). */
+const removedIn = (view: IdentityView, now: number): boolean => {
+  const r = view.retirement;
+  // Only a root can be removed (`get_identity` reports its account root's removal; a passkey is never a member today).
+  if (view.status !== 'own' || !r) return false;
+  return r.inForce || r.effectiveAtMs <= now;
+};
+
+/**
+ * For a passkey identity: resolves when the chain says its removal in `scopeId` is not in force; throws `SignInRemoved`
+ * when it is and `SignInUnread` when it can't be read or the first two RPC providers disagree (one endpoint: that one).
+ * Never cached. Any other provider resolves at once (only a passkey can be removed).
+ */
+export async function assertSignInKept(env: Env, scopeId: string, identity: Pick<HomeIdentity, 'provider' | 'sub'>, now: number): Promise<void> {
+  if (identity.provider !== PASSKEY_PROVIDER) return;
+  const args = { scope_id: scopeId, provider: identity.provider, sub: identity.sub };
+  let removed: boolean[];
+  try {
+    const urls = rpcEndpoints(env).slice(0, 2);
+    if (urls.length < 2) removed = [removedIn(await getIdentity(env, scopeId, identity.provider, identity.sub), now)];
+    else {
+      removed = await Promise.all(
+        urls.map(async (url) => removedIn(parseIdentity(await nearRpcEndpoint(url, { health: new RpcHealth(), viewTimeoutMs: VIEW_TIMEOUT_MS }).view<unknown>(env.SIGNER_ACCOUNT, 'get_identity', args)), now)),
+      );
+    }
+  } catch {
+    throw new SignInUnread('get_identity');
+  }
+  if (removed.some((r) => r !== removed[0])) throw new SignInUnread('get_identity disagrees');
+  if (removed[0]) throw new SignInRemoved();
+}

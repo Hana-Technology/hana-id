@@ -17,15 +17,19 @@
 // root is confirmed on chain before any write and before the app's state is read (D661): a stale directory row must not
 // let a removed login share or stop anything for its former account.
 //
+// A passkey Home sign-in has no name: both writes refuse it (`passkey_no_name`) before any read, because both tables key
+// a row by `(provider, sub)` in clear and nothing stores a passkey's `sub` in clear (D972 choices 8 and 18; D1032).
+//
 // SECURITY: `(provider, sub)` comes only from `homeGate`'s verified token, and every row is read or written by it or by
 // the User ID root.ts computes from it: nothing in a request can name another user's rows. Names go out as JSON data and
 // are display-safe by construction (`normalizeProfileName`). Nothing here logs a name, an app id, a `sub` or a User ID.
 import { normalizeProfileName } from '@hana-id/core/identity';
+import { PASSKEY_PROVIDER } from '@hana-id/core/passkey';
 import type { Env } from '../env.ts';
 import { type Ctx, done, lap, newCtx, reject } from '../handlers.ts';
 import { LIVE_NAME_SHARE, type ProfileName, noNameTables, storedName } from '../identity/name.ts';
 import { homeGate } from './identity.ts';
-import { type HomeRoot, confirmedRoot, scopeRoot } from './root.ts';
+import { type HomeRoot, confirmedRoot, rootRefusal, scopeRoot } from './root.ts';
 
 export const HOME_PROFILE_ENDPOINT = '/v1/home/profile';
 export const HOME_NAME_SHARING_ENDPOINT = '/v1/home/name-sharing';
@@ -99,7 +103,7 @@ export async function handleHomeProfileGet(request: Request, env: Env, requestId
     if (appId !== null) {
       const a = await shareableApp(env.DB, appId);
       if (a) {
-        const root = await confirmed(env, ctx, await scopeRoot(env, a.scopeId, who), who);
+        const root = await confirmed(env, ctx, await scopeRoot(env, a.scopeId, who, now), who);
         if (!root) return chainDown(ctx);
         const hit = root.userSub === null ? null : await env.DB.prepare(`SELECT 1 AS hit FROM name_shares n JOIN home_profiles p ON p.provider = n.provider AND p.sub = n.sub WHERE n.app_id = ?1 AND n.user_sub = ?2 AND ${LIVE_NAME_SHARE('?3')}`).bind(appId, root.userSub, now).first();
         app = { appId, shared: hit !== null };
@@ -125,9 +129,16 @@ export async function handleHomeProfileGet(request: Request, env: Env, requestId
       app,
     });
   } catch (err) {
-    return noNameTables(err) ? notYet(ctx) : unavailable(ctx);
+    return rootRefusal(ctx, err) ?? (noNameTables(err) ? notYet(ctx) : unavailable(ctx));
   }
 }
+
+/**
+ * A passkey sign-in keeps no name and shares none: `home_profiles` and `name_shares` key a row by `(provider, sub)` in
+ * clear, and nothing stores a passkey's `sub` in clear (D972 choices 8 and 18: no directory row either). Refused before
+ * anything is read or written. GET answers as for any identity with no name.
+ */
+const noPasskeyName = (ctx: Ctx): Response => reject(ctx, 403, 'passkey_no_name', 'Passport Home keeps no name for a passkey sign-in');
 
 // ---- POST /v1/home/profile ----
 
@@ -136,6 +147,7 @@ export async function handleHomeProfileSet(request: Request, env: Env, requestId
   const gate = await homeGate(request, env, ctx, { ipPerMinute: HOME_PROFILE_WRITE_PER_IP_MINUTE, keyPerMinute: HOME_PROFILE_WRITE_PER_KEY_MINUTE, window: 'profile-write' }, now);
   if (!gate.ok) return gate.response;
   lap(ctx, 'identity');
+  if (gate.identity.provider === PASSKEY_PROVIDER) return noPasskeyName(ctx);
   const o = parseJson(gate.body);
   if (!o || !exactly(o, ['givenName', 'familyName'])) return reject(ctx, 400, 'bad_request', 'Body must be {givenName, familyName}');
   const givenName = normalizeProfileName(o.givenName);
@@ -160,7 +172,7 @@ export async function handleHomeProfileSet(request: Request, env: Env, requestId
       .run();
     return done(ctx, 200, { name: { givenName, familyName } });
   } catch (err) {
-    return noNameTables(err) ? notYet(ctx) : unavailable(ctx);
+    return rootRefusal(ctx, err) ?? (noNameTables(err) ? notYet(ctx) : unavailable(ctx));
   }
 }
 
@@ -171,6 +183,7 @@ export async function handleHomeNameSharing(request: Request, env: Env, requestI
   const gate = await homeGate(request, env, ctx, { ipPerMinute: HOME_PROFILE_WRITE_PER_IP_MINUTE, keyPerMinute: HOME_PROFILE_WRITE_PER_KEY_MINUTE, window: 'profile-write' }, now);
   if (!gate.ok) return gate.response;
   lap(ctx, 'identity');
+  if (gate.identity.provider === PASSKEY_PROVIDER) return noPasskeyName(ctx);
   const o = parseJson(gate.body);
   if (!o || !exactly(o, ['appId', 'share']) || typeof o.appId !== 'string' || !APP_RE.test(o.appId) || typeof o.share !== 'boolean') return reject(ctx, 400, 'bad_request', 'Body must be {appId, share: boolean}');
   const appId = o.appId;
@@ -179,7 +192,7 @@ export async function handleHomeNameSharing(request: Request, env: Env, requestI
     const app = await shareableApp(env.DB, appId);
     if (!app) return reject(ctx, 404, 'unknown_app', 'Unknown app');
     if (o.share && !(await profileOf(env.DB, who))) return noName(ctx);
-    const root = await confirmed(env, ctx, await scopeRoot(env, app.scopeId, who), who);
+    const root = await confirmed(env, ctx, await scopeRoot(env, app.scopeId, who, now), who);
     if (!root) return chainDown(ctx);
     if (root.userSub === null) return reject(ctx, 503, 'name_sharing_unavailable', 'Name sharing is unavailable in this environment');
     lap(ctx, 'row');
@@ -200,6 +213,6 @@ export async function handleHomeNameSharing(request: Request, env: Env, requestI
     if (res.meta.changes === 0) return noName(ctx);
     return done(ctx, 200, { shared: true });
   } catch (err) {
-    return noNameTables(err) ? notYet(ctx) : unavailable(ctx);
+    return rootRefusal(ctx, err) ?? (noNameTables(err) ? notYet(ctx) : unavailable(ctx));
   }
 }

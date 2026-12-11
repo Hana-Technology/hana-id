@@ -23,12 +23,16 @@
      (`effective_at_ms`, or `in_force_at_ms`, less `requested_at_ms`). **In UTC, on every device** (the Tech Lead,
      2026-12-11): Home writes the date by the notice mail's own rule, now `@hana-id/core/removal-text` (the email
      issuer re-exports it), so a reader eight hours ahead of UTC sees the mail's "17 December", not the 18th. The
-     list's other dates keep their form.
+     list's other dates keep their form. Home and the mail decide "under a day" differently, accepted (the re-review,
+     2026-12-11): Home from how long this removal actually waited (`signInModel`), the mail from the env's set wait,
+     so a 10-minute wait stretched past a day by the unlock floor shows a time in the mail but not in Home.
   4. **"Passkey removed on …" is said of a removal in force, recorded on chain or not** (the Tech Lead, 2026-12-11;
      the first build said it only once recorded), dated when it took force (`in_force_at_ms`, which the view gives
      either way). Under it, as a warning, the decided "move your money" line, exactly: "Removing this passkey won't
      make this wallet safe. If someone else may have it, move your money to a new wallet." (the Tech Lead,
-     2026-12-11).
+     2026-12-11). Accepted (the re-review, 2026-12-11): a removal in force but not yet recorded can go back to
+     waiting if a pause and unpause raises the unlock floor, so Home may say "Passkey removed on …" and later "This
+     passkey stops working on …".
   5. **Nothing shows below layout v7 or without a passkey wallet.** The lines hang on the chain's own answer (a root
      whose provider is `passkey`, a `retirement`); Home makes no new request and calls no removal route.
   6. **The passkey's row is titled "A passkey"** (the Tech Lead, 2026-12-11), in place of "Another way to sign in",

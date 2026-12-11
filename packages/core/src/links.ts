@@ -21,6 +21,7 @@ export const LINK_NEW_DOMAIN = 'hana-id/link-new/v1';
 export const LINK_ACCOUNT_DOMAIN = 'hana-id/link-account/v1';
 export const LINK_CHANGE_DOMAIN = 'hana-id/link-change/v1';
 export const AUTO_LINK_DOMAIN = 'hana-id/auto-link/v1';
+export const SIGNUP_BACKUP_DOMAIN = 'hana-id/signup-backup/v1';
 export const CKD_LINK_PREFIX = 'hana-id-ckd-link-v1:';
 /** `join` 1: the session identity joins the link identity's account (case A). */
 export const JOIN_SESSION_IDENTITY = 1;
@@ -98,6 +99,22 @@ export function autoLinkNonce(i: AutoLinkInput): string {
     ),
   );
 }
+
+/**
+ * The nonce of the backup chosen at sign-up (contract `signup_link`; shared vectors `passkey-signup-backup-v1.json`):
+ * signup_backup = "hana-id/signup-backup/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ sha256(session nonce preimage) ‖ passkey_ik,
+ * where passkey_ik is the identity key of the passkey that signs up, `identityKey(scopeId, 'passkey', sub)`. The backup's
+ * token (Google or email) carries it as its `nonce` claim and travels as the passkey login's `link_jwt`; the session key
+ * signs the token's hash (`passkeyCkdPayload` with `linkJwt`). It names no backup: the token's issuer names that.
+ */
+export function signupBackupNonce(signer: string, scopeId: string, sessionHash: Uint8Array, passkeyIk: Uint8Array): string {
+  if (sessionHash.length !== 32) throw new Error('The session hash is 32 bytes');
+  return nonceOf(concatBytes(utf8(SIGNUP_BACKUP_DOMAIN), borshString(signer), borshString(scopeId), toBytes(sessionHash), ik32(passkeyIk)));
+}
+
+/** `signupBackupNonce` for the sign-up whose session is `i`, by the passkey whose `sub` is `passkeySub`. */
+export const signupBackupNonceFor = (i: SessionNonceInput, passkeySub: string): string =>
+  signupBackupNonce(i.signer, i.scopeId, sessionHashOf(i), identityKey(i.scopeId, 'passkey', passkeySub));
 
 /** sha256 of a session's nonce preimage (what the `auto_link` nonce commits to). The preimage is zeroed. */
 export function sessionHashOf(i: SessionNonceInput): Bytes {

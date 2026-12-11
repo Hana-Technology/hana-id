@@ -12,6 +12,7 @@
 //!   other sessions, audiences and times.
 
 mod retire;
+mod signup;
 
 use std::collections::HashMap;
 
@@ -1195,14 +1196,20 @@ fn a_passkey_proof_is_refused_everywhere_but_where_a_session_opens_and_as_an_acc
     c.enable_public_registration();
     ctx(RELAYER, NOW_MS);
     expect_panic(NOT_HERE, || drop(c.register_scope(vec![near_owner(CAROL)], vec![proof.clone()], false)));
-    // A passkey login can't carry a link of any kind.
-    for link in [token.clone(), proof.clone()] {
+    // A passkey login carries a link only as the backup chosen at sign-up (`signup.rs` has the accepting cases): never
+    // with a mode, and never for a passkey that already has its wallet here, whatever the link is.
+    for (link, immediate, refused) in [
+        (token.clone(), Some(false), "A sign-up backup takes no link_immediate"),
+        (token.clone(), Some(true), "A sign-up backup takes no link_immediate"),
+        (token.clone(), None, "A sign-up backup needs a new wallet"),
+        (proof.clone(), None, "A sign-up backup needs a new wallet"),
+    ] {
         let (after, err) = receipt(c, RELAYER, NOW_MS, ZERO, |c| {
             let sig = session_sig(8, 1, &passkey_ckd_request_bytes(&env::sha256_array(proof.as_bytes()), PK1, PK2, Some(&link)));
-            let _ = c.create_session_and_derive(proof.clone(), "s1".into(), pk(8), EXPIRES_MS, SALT.to_vec(), 0, 3, sig, PK1.into(), PK2.into(), Some(link.clone()), Some(false));
+            let _ = c.create_session_and_derive(proof.clone(), "s1".into(), pk(8), EXPIRES_MS, SALT.to_vec(), 0, 3, sig, PK1.into(), PK2.into(), Some(link.clone()), immediate);
         });
         c = after;
-        assert_eq!(err.as_deref(), Some("A passkey login can't carry a link"));
+        assert_eq!(err.as_deref(), Some(refused));
     }
     // "passkey:" decides, exactly: any other start is read as a token and fails as one.
     for text in [proof.replacen("passkey:", "Passkey:", 1), format!(" {proof}"), proof.replacen("passkey:", "passkey", 1), proof["passkey:".len()..].to_string()] {

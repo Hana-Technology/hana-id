@@ -36,7 +36,7 @@ import { claimCounter } from './session-use.ts';
 import { beginUsage, finishUsageOnThrow, notePath } from './usage/event.ts';
 import { type Checked, type CreateSessionRequest, MAX_BODY, isError, isToken, maxSessionMs, toCreateSession, toDeriveKey } from './validate.ts';
 import { jwtShape } from './jwt-shape.ts';
-import { forgetSession, getConfig, sessionKeyInUse, warmLoginViews } from './views.ts';
+import { forgetSession, getConfig, sessionKeyInUse, warmLoginViews, warmScopeView } from './views.ts';
 
 export const LOGIN_ENDPOINT = '/v1/login';
 /**
@@ -193,6 +193,11 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   if (!isPasskeyProofText(req.jwt)) {
     const shape = jwtShape(req.jwt);
     if (shape) warmLoginViews(env, exec, shape.google ? GOOGLE_PROVIDER : null);
+    // D1040: for an app with no web client of its own (the only kind that signs in through a shared client, as
+    // GET /v1/app has it) `get_scope` of the app's scope starts here too, so the scope check no longer reads it only
+    // after `get_config` answered. It takes the app's scope (the gate's D1 row), nothing of the request; cached 10 s
+    // as before, and judged in the scope check as before.
+    if (shape?.google && app.google_web_client_id === null) warmScopeView(env, exec, app.scope_id);
   }
 
   // 4. A genuine, unexpired token, carrying only allow-listed claims, whose nonce commits to this session in this app's
@@ -305,10 +310,13 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // A passkey proof names no key; a sign-up's Google backup does, and the contract checks it is active as for any
     // Google token (D1030), so the gate checks the backup's kid then. Every other login gates on its own token's.
     const gateKid = token.kid !== null ? { provider: token.provider, kid: token.kid } : passkey && link?.kid ? { provider: link.provider, kid: link.kid } : null;
+    // D1040: the session token's scope check and the chain gate time their own views (`audClient`, `audConfig`,
+    // `audScope`, `audIssuer`: parts of `scope` and `chainGate`, not added up). The link token's check is not timed.
+    const part = <T>(name: string, p: Promise<T>): Promise<T> => timed(ctx, name, p);
     const [scope, inUse, gov, linkScope, standing] = await Promise.all([
-      settle(timed(ctx, 'scope', checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec))),
+      settle(timed(ctx, 'scope', checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec, part))),
       settle(timed(ctx, 'sessionKey', sessionKeyInUse(env, req.sessionPublicKey, now))),
-      timed(ctx, 'chainGate', chainGate(env, gateKid, requestId)),
+      timed(ctx, 'chainGate', chainGate(env, gateKid, requestId, part)),
       link ? settle(checkClientScope(env, link.provider, link.aud, app.scope_id, now, exec)) : Promise.resolve(null),
       standingRead,
     ]);

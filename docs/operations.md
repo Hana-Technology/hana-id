@@ -3322,7 +3322,10 @@ two sign-ins, Chrome 158 on macOS, ms). Total 15,514 / 13,403. `verify` 2,423 / 
 `loginServerWait` (NEAR and the MPC) 5,582 / 5,985. `loading` (the window closed to the wallet ready) 6,217 / 6,072.
 Both sign-ins marked `hana-match:why-pin-other-root`: this browser last opened a linked wallet, so D995's skip did
 not apply, and `why-slow` is ruled out. What to do for linked accounts is not decided. The numbers before it, on
-`9ac745177016`: D1010.
+`9ac745177016`: D1010. **Measured again 2026-12-11** (develop `e907409b`, the same kind of account): every sign-in
+marked `hana-match:why-pin-other-root` again, the email check took 1.1 to 4.5 s, and in several runs the early
+display waited for it (the addresses are let out only once the sign-in reaches its chain step). The design that
+would remove the wait is parked (D1016); D1040 notes that these numbers meet its bar for looking again.
 
 **The alert: `late_match_disagrees`** (the Tech Lead's answer to question 2). When a background check answers "join
 this Google account to an email wallet" (`case_a`), the email issuer writes one warn-level line:
@@ -3456,6 +3459,20 @@ the environment is switched on (with the demo's app switched on too):
    `sub`). Note `budgets` and its four parts (`audience`, `identityBudget`, `appBudget`, `sessionCount`; "Logs and
    latency" below says what each is) and `path`. Before the 2026-12-09 change (D982's dated line) one lookup had
    `budgets` 1244 ms of 1867 ms; the parts say whether what is left is the chain reads or the identity's limiter object.
+   Since D1040 `audience` has four parts of its own (`audClient`, `audConfig`, `audScope`, `audIssuer`: one per
+   contract view): note them too. **Measured 2026-12-11** (develop `e907409b`, three lookups, a linked account
+   signing in through the shared Google client, ms): `latencyMs` 4307 / 1834 / 2104; `audience` 3379 / 808 / 968;
+   `identityBudget` 140 / 238 / 238; `budgets` 3597 / 1122 / 1311; `standing` 277 / 260 / 278; `pathBudget` 248 / 261
+   / 256; `path` 525 / 521 / 534. In the browser the lookup's round trip was 1.8 to 4.6 s and the addresses showed 2.3
+   to 6.7 s after the token (about 2.7 s typically). D1040 says what each part was and what is built for it: expect
+   `audience` about one view round trip (about 0.3 s) lower for a shared-client sign-in after the next deploy, with
+   `audScope` about equal to `audConfig` instead of following it, and `budgets` lower again by about the smaller of
+   `audience` and `identityBudget` (the two now run side by side for a shared client; the next deploy writes the
+   `SHARED_GOOGLE_CLIENTS` var this needs, no step by hand). `/v1/login`'s request line has the same four parts.
+   **When the chain's list of shared Google clients changes** (the council adds or removes one), change
+   `sharedGoogleClientIds` in the env's manifest to match and deploy the API again: the var is written from the
+   manifest at deploy, never read from the chain. Until then nothing is admitted or refused differently (the chain
+   still decides); only the side-by-side order above follows the old list.
 
 ### Instant sign-in steps 2 and 3: removed by quiet sign-in piece 3 (D992, D997; D1009)
 
@@ -10653,7 +10670,7 @@ Worker's metrics. Check once after a deploy that no relay URL appears in the Wor
 | `keysWarm` above 0 (D1006) | this request fetched Google's keys (a cold isolate or an expired set), begun beside the gate: compare `tokenCheck`, which before held the whole fetch and now holds what was left of it after `app` and `limits`. Saved: about min(`keysWarm`, `app` + `limits`) |
 | `relayPersist` | a new 100-nonce reservation (~3–30 ms) |
 | `relayOutcome` | the chain: execution, and on derive the MPC (~4.5 s) |
-| `/v1/wallets/lookup` `budgets` large | look at its parts: `audience` (the audience and chain-gate chain reads: cold when this Worker instance hasn't read them in 60 s; since 2026-12-09 `get_config` and `get_issuer` start beside the token check, so `audience` counts only what is left of them after `checks`, plus `scope_for_client`), `identityBudget` (the identity's own limiter object, used about once per sign-in, so often asleep or new), `appBudget` (the app's limiter object), `sessionCount` (D1). Since 2026-12-09 the last two always overlap; the first two overlap only when the token is for the app's own Google web client (`google_web_client_id`) or the instance had `scope_for_client` cached, else they add up. So `budgets` ≈ `audience` + `identityBudget` + the larger of the last two, or the larger of the first two when they overlapped (before: all four added up, 1244 ms measured on sandbox-dev that day). `path` is one `get_identity` read (`standing`; a member adds `pathBudget`, its account root's budget object). Inside `checks`: `switch` (the env's switch, a D1 read at every lookup) and `tokenCheck`. `rowsRead` (the wallet's rows, D1) starts beside `standing` since 2026-12-09, so `rows` is then only `record` (the lookup's record, one D1 statement) unless the rows were read again (a member, a failed read, a chain read slower than 1 s), and `path` ≈ the larger of `standing` and `rowsRead` |
+| `/v1/wallets/lookup` `budgets` large | look at its parts: `audience` (the audience and chain-gate chain reads: cold when this Worker instance hasn't read them in 60 s, and for a sign-in through a shared client in 10 s, which is every sign-in of a lone tester (D1040); its own parts `audClient`, `audConfig`, `audScope`, `audIssuer` say which view was slow: the largest is about `audience`, since D1040 starts `get_scope` beside the others for an app with no web client of its own; two of them adding up to `audience` means a read waited for another; since 2026-12-09 `get_config` and `get_issuer` start beside the token check, so `audience` counts only what is left of them after `checks`, plus `scope_for_client`), `identityBudget` (the identity's own limiter object, used about once per sign-in, so often asleep or new), `appBudget` (the app's limiter object), `sessionCount` (D1). Since 2026-12-09 the last two always overlap; the first two overlap only when the token is for the app's own Google web client (`google_web_client_id`), for one of Journear's shared clients the env's config lists (`SHARED_GOOGLE_CLIENTS`, written from the manifest's `sharedGoogleClientIds` at deploy; D1040), or the instance had `scope_for_client` cached, else they add up. So `budgets` ≈ `audience` + `identityBudget` + the larger of the last two, or the larger of the first two when they overlapped (before: all four added up, 1244 ms measured on sandbox-dev that day). `path` is one `get_identity` read (`standing`; a member adds `pathBudget`, its account root's budget object). Inside `checks`: `switch` (the env's switch, a D1 read at every lookup) and `tokenCheck`. `rowsRead` (the wallet's rows, D1) starts beside `standing` since 2026-12-09, so `rows` is then only `record` (the lookup's record, one D1 statement) unless the rows were read again (a member, a failed read, a chain read slower than 1 s), and `path` ≈ the larger of `standing` and `rowsRead` |
 | `session` large on `/v1/vault/shares` | the RPC node behind `/v1/login`'s optimistic answer: `get_session` re-read every 300 ms (up to 2 s) |
 | `settings`, `insert`, `share`, `advance` large | D1 round trips (each is one or two queries) |
 | `vault_page` `latencyMs` | the vault page's D1 reads that every page load waits for: the app's row, then its origins and settings side by side (since 2026-12-09; two round trips, three before) |

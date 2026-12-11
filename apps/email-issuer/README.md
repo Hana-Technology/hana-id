@@ -19,6 +19,15 @@ scope's `email:{scope}`, else `hana-home` through the exit list's email entry). 
 the nonce is computed here from typed fields (`src/commitment.ts` `homeCommitmentNonce`, with `@hana-id/core/home`), and
 the gate is the chain alone. `resend` and `verify` are shared; a Home `verify` answers `{idToken}` only.
 
+**Home's removal code (D1046).** `home/start` with `kind: 'retire'` (only on a contract with removals) mails the
+removal code, without an app's name, to an address signed in to Passport Home, for "Remove this passkey". The body
+names the scope, the passkey's identity key, the epoch and a salt; the issuer computes the `retire-root` nonce with
+the address's own identity as the actor (`src/commitment.ts` `homeRetireNonce`) and reads the wallet from NEAR: only
+an active email backup of that passkey's wallet gets a code, and every other state is one `409 retire_refused`
+(`src/handlers.ts` `homeRetireGate`), again at `resend` and before `verify` compares. Limits are Home's (`derive`'s).
+The token is for `email:{scope}` with a `jti` of `home-retire.` and 22 characters, which only this route mints: the
+API's `POST /v1/home/link/retire` takes an email proof only with it. Tests: `test/home-retire.test.ts`.
+
 **The backup chosen at a passkey's sign-up (D1034).** `start`'s purpose `signup_backup` takes the sign-up's session
 fields and the passkey's identity key, computes the `signup_backup` nonce (`src/layouts.ts`, the contract's
 `signup_link`, D1030), and mails its own code wording; `verify` mints the token and mails the address a notice at

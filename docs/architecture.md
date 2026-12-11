@@ -2153,8 +2153,17 @@ client, that nonce, the same `sub`); then one `POST /v1/home/link/retire`. After
 read again on both providers: "Removal started" (D) only when the API said so and the chain shows this sign-in's own
 removal waiting; one already waiting is F or D1017's line 6, in force L, refused with nothing waiting G with Home's
 existing reasons, anything else O. Where the button is offered the read-only sentence under the list is left out
-(neither existing sentence is true there). An email Home sign-in is offered nothing, and the API refuses one (`403 google_only`): the email
-issuer has no Home route for a `retire-root` code. A request that reached the relay is one usage event
+(neither existing sentence is true there). An email Home sign-in that opens the wallet is offered the same button
+where the scope's email client is in force (the API's coverage `email`; D1046): the confirmation's last line is D881's
+"We’ll send one more code to your email address to check it’s you.", and "Start removal" opens no window. The page
+reads the wallet again, makes the salt, and asks the issuer's `POST /v1/email/home/start` with `kind: 'retire'` (the
+scope, the passkey's identity key, the epoch, the salt, and Home's own sign-in token) for a code to the address Home
+is signed in as; Home's code step is shown in the row ("Check your email", its Cancel and Resend). The issuer computes
+the nonce with that address as the actor; the page checks the token (the nonce it expects, `email:{scope}`, the
+issuer, unexpired, the same `sub`) and only then sends the one `POST /v1/home/link/retire`. The issuer's
+`retire_refused` is "Removal not started" with the "may have changed" lines; an ended Home sign-in asks to sign in
+again. The API takes an email proof on that route only when the issuer's Home route minted it (its `jti` mark; an
+app's code flow gives `403 not_home_proof`). A request that reached the relay is one usage event
 `home_link_retire` for Journear's own org. The wallets are read again at every sign-in (a renewal of the same
 passkey too); a failed read on "Show more" or a search offers "Try again", and every later read includes the listed
 scopes still unread. As the viewer, the passkey gets no line sending it to the sign-in window to remove or cancel a

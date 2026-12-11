@@ -103,6 +103,11 @@ export interface RelayPasskeyAnswer {
 /** A passkey's answer in a relay slot (RelayPayload's passkey form). */
 export interface RelayPasskeyPayload {
   passkey: RelayPasskeyAnswer;
+  /**
+   * The backup chosen at sign-up: an email token for the sign-up's `signup_backup` nonce, only beside a registering
+   * answer. The vault judges it and sends it as the passkey login's `linkJwt`, covered by the session key's signature.
+   */
+  backup?: string;
   timings?: Record<string, number>;
 }
 
@@ -203,7 +208,12 @@ export function isRelayPayload(v: unknown): v is RelayPayload {
     if (v.sealedEmail !== undefined && !isSealedEmailText(v.sealedEmail)) return false;
     return v.as === undefined || v.as === 'link' || v.as === 'session' || v.as === 'proof';
   }
-  if (keys.includes('passkey')) return keys.length === 1 && isRelayPasskeyAnswer(v.passkey);
+  if (keys.includes('passkey')) {
+    if (!isRelayPasskeyAnswer(v.passkey)) return false;
+    if (keys.length === 1) return true;
+    // A sign-up's backup: an email token (JWS JSON), only with a registering answer.
+    return keys.length === 2 && keys.includes('backup') && v.passkey.form === 'registering' && typeof v.backup === 'string' && v.backup.startsWith('{') && v.backup.length <= 4096;
+  }
   if (keys.includes('removal')) {
     // A removal's change is answered with an ordinary proof only (the passkey already has its record), and no timings.
     const r = v.removal;
@@ -336,6 +346,11 @@ export interface LinkBanner {
  *   `unknown` (it can't be told whether it was made: `code`). With a removal still waiting, `effectiveAtMs` and `waitMs`
  *   date it. The window answers `{choice: 'keep'}` (go on signing in) or `{error}`; after `late` only `{error}`.
  *
+ * A passkey wallet's backup added later: `leave` may carry `backup` (the window stays to
+ * offer a backup), `done` then carries the `link_new` proofs for it (`backup`), and the root's own proof is a `prove`
+ * notice whose provider is `passkey` (PasskeyProve). `member_link` may name `passkey` as the other sign-in (a passkey is
+ * only ever a root).
+ *
  * One notice lets the window go (instant sign-in's step 1): `leave`, written once the sign-in has reached its
  * `chain` step with no link attached in an app without the `at_login` email sheet, when nothing after that point can
  * need the window. `banners` are the wallet's link banners as the vault read them then, without any action (no proof
@@ -348,8 +363,8 @@ export type FollowNotice =
   | { t: 'link_code'; challengeId: string; expiresAtMs: number; to: string }
   | { t: 'use_email'; reason: 'provider_taken' | 'account_full' | 'unavailable' }
   | { t: 'email_consent'; reason: 'declined' | 'account_mismatch'; loginHint: string }
-  | { t: 'prove'; why: 'link_new' | 'link_account'; prove: FollowProve; provider: string }
-  | { t: 'done'; banners: LinkBanner[] }
+  | { t: 'prove'; why: 'link_new' | 'link_account'; prove: FollowProve | PasskeyProve; provider: string }
+  | { t: 'done'; banners: LinkBanner[]; backup?: BackupProves }
   | { t: 'stop'; code: string; effectiveAtMs?: number; banners?: LinkBanner[] }
   | { t: 'link_waiting'; provider: string; effectiveAtMs: number; prove: FollowProve }
   | { t: 'link_cancel'; outcome: LinkCancelOutcome; code?: string }
@@ -360,7 +375,7 @@ export type FollowNotice =
   | { t: 'early_new' }
   | { t: 'early_confirmed'; lines: EarlyLine[] }
   | { t: 'early_discard' }
-  | { t: 'leave'; banners: LinkBanner[] }
+  | { t: 'leave'; banners: LinkBanner[]; backup?: BackupOffer }
   | { t: 'passkey_check'; result: PasskeyCheckResult; effectiveAtMs?: number; waitMs?: number; recorded?: true; code?: string; self?: true; change?: PasskeyRemovalChange }
   | { t: 'passkey_removal'; action: PasskeyRemovalAction; outcome: PasskeyRemovalOutcome; code?: string; effectiveAtMs?: number; waitMs?: number };
 
@@ -425,8 +440,8 @@ const REMOVAL_FAILURES: Readonly<Record<string, PasskeyRemovalFailure>> = Object
 export const passkeyRemovalFailure = (code: string): PasskeyRemovalFailure => (Object.hasOwn(REMOVAL_FAILURES, code) ? (REMOVAL_FAILURES[code] as PasskeyRemovalFailure) : 'unknown');
 
 /** Why a passkey's answer opened no wallet yet (the `passkey_check` notice). */
-export type PasskeyCheckResult = 'not_ready' | 'unchecked' | 'removed' | 'removal_waiting';
-export const PASSKEY_CHECK_RESULTS: readonly PasskeyCheckResult[] = Object.freeze(['not_ready', 'unchecked', 'removed', 'removal_waiting']);
+export type PasskeyCheckResult = 'not_ready' | 'unchecked' | 'removed' | 'removal_waiting' | 'backup_refused';
+export const PASSKEY_CHECK_RESULTS: readonly PasskeyCheckResult[] = Object.freeze(['not_ready', 'unchecked', 'removed', 'removal_waiting', 'backup_refused']);
 
 /** The follow-up notices that need no answer: the popup shows them and reads the next notice slot at once. */
 export const isUnansweredNotice = (n: FollowNotice): n is Extract<FollowNotice, { t: 'early_found' | 'early_new' | 'early_confirmed' | 'early_discard' }> =>
@@ -455,6 +470,67 @@ const isMsValue = (v: unknown): v is number => Number.isSafeInteger(v) && (v as 
 const isShortText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length >= 1 && v.length <= max && !/[\u0000-\u001f\u007f]/u.test(v);
 const isProvider = (v: unknown): v is string => v === 'google' || v === 'email';
 
+/**
+ * The passkey's proof for a backup added later, `link_account` over the wallet's
+ * account. The window builds the challenge itself: the nonce from the commitment (`linkAccountNonce` over
+ * the auth-params' signer and scope, the root's and the new identity's keys, the epoch and the salt), the audience
+ * `passkey:<scope>`, and the end time `expiresAtMs`; `credentialId` (base64url) is the passkey that signed in, for the
+ * device's sheet only (`allowCredentials`). Only ever in a `prove` notice whose provider is `passkey`.
+ */
+export interface PasskeyProve {
+  method: 'passkey';
+  purpose: 'link_account';
+  commitment: { rootIk: string; newIk: string; epoch: number; salt: number[] };
+  expiresAtMs: number;
+  credentialId: string;
+}
+
+/**
+ * The later backup the vault offers a passkey wallet with no backup, active or
+ * waiting. In `leave` (the window stays to offer it; `deviceBound`: the passkey stays on its device, the authenticator's
+ * backup-eligible flag was 0, so the window says so) and in `done`, with the proofs the new sign-in's step needs
+ * (`link_new`, one per method offered) and `deviceBound` again (a window that did not leave at `leave` offers it here). The
+ * window answers `done` with that step's token (`as: 'proof'`) or `{choice: 'keep'}`.
+ */
+export interface BackupOffer {
+  deviceBound: boolean;
+}
+export interface BackupProves extends BackupOffer {
+  google: Extract<FollowProve, { method: 'google' }>;
+  email?: Extract<FollowProve, { method: 'email' }>;
+}
+
+const isHex64 = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/u.test(v);
+const isSaltArray = (v: unknown): v is number[] => Array.isArray(v) && v.length >= 16 && v.length <= 64 && v.every((b) => Number.isInteger(b) && b >= 0 && b <= 255);
+
+export function isPasskeyProve(v: unknown): v is PasskeyProve {
+  if (!isObj(v)) return false;
+  const keys = Object.keys(v);
+  if (keys.length !== 5 || v.method !== 'passkey' || v.purpose !== 'link_account') return false;
+  const c = v.commitment;
+  return (
+    isObj(c) &&
+    Object.keys(c).length === 4 &&
+    isHex64(c.rootIk) &&
+    isHex64(c.newIk) &&
+    c.rootIk !== c.newIk &&
+    isMsValue(c.epoch) &&
+    isSaltArray(c.salt) &&
+    isMsValue(v.expiresAtMs) &&
+    typeof v.credentialId === 'string' &&
+    /^[A-Za-z0-9_-]{1,1366}$/u.test(v.credentialId)
+  );
+}
+
+const isBackupOffer = (v: unknown): v is BackupOffer => isObj(v) && Object.keys(v).length === 1 && typeof v.deviceBound === 'boolean';
+const isBackupProves = (v: unknown): v is BackupProves =>
+  isObj(v) &&
+  Object.keys(v).every((k) => k === 'google' || k === 'email' || k === 'deviceBound') &&
+  typeof v.deviceBound === 'boolean' &&
+  isFollowProve(v.google) &&
+  (v.google as FollowProve).method === 'google' &&
+  (v.email === undefined || (isFollowProve(v.email) && (v.email as FollowProve).method === 'email' && (v.email as { purpose: string }).purpose === 'link_new'));
+
 export function isFollowProve(v: unknown): v is FollowProve {
   if (!isObj(v)) return false;
   if (v.method === 'google') {
@@ -471,7 +547,6 @@ export function isFollowProve(v: unknown): v is FollowProve {
   return false;
 }
 
-const isHex64 = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/u.test(v);
 function isRemovalChange(v: unknown): v is PasskeyRemovalChange {
   if (!isObj(v) || !Object.keys(v).every((k) => ['rootIk', 'epoch', 'salt', 'by'].includes(k))) return false;
   if (!isHex64(v.rootIk) || !isMsValue(v.epoch) || !isB64Bytes(v.salt, 32, 32)) return false;
@@ -501,9 +576,12 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
     case 'email_consent':
       return only('t', 'reason', 'loginHint') && (v.reason === 'declined' || v.reason === 'account_mismatch') && typeof v.loginHint === 'string' && /^[0-9A-Za-z_-]{1,255}$/u.test(v.loginHint);
     case 'prove':
-      return only('t', 'why', 'prove', 'provider') && (v.why === 'link_new' || v.why === 'link_account') && isFollowProve(v.prove) && isProvider(v.provider);
+      if (!(keys.length === 4 && only('t', 'why', 'prove', 'provider') && (v.why === 'link_new' || v.why === 'link_account'))) return false;
+      // Piece 6-4: a passkey wallet's root proves a later backup's `link_account` with its passkey (the window's prompt).
+      if (v.provider === 'passkey') return v.why === 'link_account' && isPasskeyProve(v.prove);
+      return isFollowProve(v.prove) && isProvider(v.provider);
     case 'done':
-      return only('t', 'banners') && isBanners(v.banners);
+      return only('t', 'banners', 'backup') && isBanners(v.banners) && (v.backup === undefined || isBackupProves(v.backup));
     case 'stop':
       return only('t', 'code', 'effectiveAtMs', 'banners') && typeof v.code === 'string' && /^[a-z_]{1,64}$/u.test(v.code) && (v.effectiveAtMs === undefined || isMsValue(v.effectiveAtMs)) && (v.banners === undefined || isBanners(v.banners));
     case 'link_waiting':
@@ -515,7 +593,8 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
         keys.length === 6 &&
         only('t', 'method', 'rootProvider', 'sinceMs', 'linkId', 'how') &&
         isProvider(v.method) &&
-        isProvider(v.rootProvider) &&
+        // Piece 6-4 (6.4 "The notices"): a passkey is only ever a root, never a member, so it can be the other sign-in.
+        (isProvider(v.rootProvider) || v.rootProvider === 'passkey') &&
         v.method !== v.rootProvider &&
         isMsValue(v.sinceMs) &&
         typeof v.linkId === 'string' &&
@@ -545,7 +624,9 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
         (v.result === 'removed' || v.result === 'removal_waiting' ? isMsValue(v.effectiveAtMs) && (v.waitMs === undefined || isMsValue(v.waitMs)) : v.effectiveAtMs === undefined && v.waitMs === undefined) &&
         // `recorded` only on a removal in force that the chain has recorded.
         (v.recorded === undefined || (v.recorded === true && v.result === 'removed')) &&
-        (v.code === undefined || (v.result === 'unchecked' && typeof v.code === 'string' && /^[a-z0-9_]{1,64}$/u.test(v.code)))
+        (v.code === undefined || ((v.result === 'unchecked' || v.result === 'backup_refused') && typeof v.code === 'string' && /^[a-z0-9_]{1,64}$/u.test(v.code))) &&
+        // The sign-up backup the window sent was refused (why, as a code): the sign-up goes on without it if the window says so.
+        (v.result !== 'backup_refused' || v.code !== undefined)
       );
     case 'passkey_removal':
       return (
@@ -560,7 +641,7 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
       );
     case 'leave':
       // The banners say only what is there: an action (a proof to ask for) comes with `done`, never here.
-      return keys.length === 2 && only('t', 'banners') && isBanners(v.banners) && v.banners.every((b) => b.action === undefined);
+      return only('t', 'banners', 'backup') && isBanners(v.banners) && v.banners.every((b) => b.action === undefined) && (v.backup === undefined || isBackupOffer(v.backup));
     default:
       return false;
   }

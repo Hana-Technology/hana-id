@@ -82,6 +82,11 @@ export function originOf(url: string | undefined): string | null {
 export const NO_PASSKEY_POLICY = 'publickey-credentials-get=(), publickey-credentials-create=()';
 /** The pages that may ask for a passkey in their own top-level document, never in a frame: the sign-in window, Home, export. */
 export const PASSKEY_PAGE_POLICY = 'publickey-credentials-get=(self), publickey-credentials-create=(self)';
+/**
+ * Piece 6-4: the email step's page (`/login/email`), whose follow-up mode asks the passkey for a later backup's
+ * `link_account` proof (a `get()` only). It never makes a passkey, so `create` stays off.
+ */
+export const PASSKEY_GET_POLICY = 'publickey-credentials-get=(self), publickey-credentials-create=()';
 
 /**
  * The headers every Hana page carries, with this page's extra directives. `imgOrigins` (an auth page that shows the

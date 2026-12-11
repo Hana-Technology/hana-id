@@ -91,7 +91,7 @@ test.describe('the demo is usable while the wallet loads; never retried (D985)',
     const pill = page.locator('#wallet-pill');
     await expect(pill).toBeVisible();
     await expect(pill).toHaveText(/^\s*Signed in\s*$/u);
-    for (const name of ['Sign in with Google', 'Sign in with email', 'Cancel sign-in']) await expect(page.getByRole('button', { name })).toBeHidden();
+    for (const name of ['Sign in with Google', 'Sign in with email', 'Sign in with a passkey', 'Cancel sign-in']) await expect(page.getByRole('button', { name })).toBeHidden();
     await expect(page.locator('#progress')).toBeHidden();
     // The demo's own SDK is quiet from 0.7.0: Journear's card shows nothing either.
     if (OWN_SDK_QUIET) await expect(card(page)).toBeHidden();

@@ -22,7 +22,7 @@
 import { type IdentityView, base64UrlDecode } from '@hana-id/core';
 import { PASSKEY_HOME_AUD, ordinaryChallenge } from '@hana-id/core/passkey';
 import type { HanaEnv } from '../hana-env.ts';
-import { type KnownPasskey, PASSKEY_PROVIDER, checkPasskeyProof, readPasskeyIdentity, readPasskeyOrigins } from '../vault/passkey.ts';
+import { type KnownPasskey, PASSKEY_PROVIDER, checkPasskeyProof, readPasskeyIdentityOrDoubt, readPasskeyOrigins } from '../vault/passkey.ts';
 import type { NearReader } from './near-rpc.ts';
 import { deviceErrorCode, deviceRefusal, getOptions, promptTimeout, relayAnswer, webAuthnIn } from './passkey-device.ts';
 import { PASSKEY_TEXT } from './passkey-page.ts';
@@ -189,7 +189,7 @@ export async function readPasskeyWallets(near: Pick<NearReader, 'independent'>, 
   const out: PasskeyWalletRead[] = [];
   for (let i = 0; i < scopeIds.length; i += READS_AT_ONCE) {
     const batch = scopeIds.slice(i, i + READS_AT_ONCE);
-    const read = await Promise.all(batch.map((scopeId) => readPasskeyIdentity(views, scopeId, sub)));
+    const read = await Promise.all(batch.map((scopeId) => readPasskeyIdentityOrDoubt(views, scopeId, sub)));
     read.forEach((r, j) => out.push('code' in r ? { scopeId: batch[j]!, code: r.code } : { scopeId: batch[j]!, view: r }));
   }
   return out;

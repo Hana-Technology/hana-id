@@ -191,7 +191,7 @@ export const UNLOCK_TIMING_DETAILS = [
 ] as const;
 
 /**
- * The login stages only a passkey sign-in has (piece 6). A passkey sign-in never has any of LOGIN_TIMING_NOT_PASSKEY,
+ * The login stages only a passkey sign-in has. A passkey sign-in never has any of LOGIN_TIMING_NOT_PASSKEY,
  * and no other sign-in has these, so each kind of record fits the port's limit (test/timings.test.ts) though all the
  * names together would not.
  */

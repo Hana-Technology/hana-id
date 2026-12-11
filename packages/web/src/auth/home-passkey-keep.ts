@@ -29,7 +29,7 @@ import { HOME_PASSKEY_TEXT, type HomePasskeyDeps, type HomePasskeyOutcome, type 
 import { plainProblem } from './home-problems.ts';
 import type { GestureCheck, PageWindow } from './page-window.ts';
 import { BTN, alert } from './ui.ts';
-import { readPasskeyIdentity } from '../vault/passkey.ts';
+import { readPasskeyIdentityOrDoubt } from '../vault/passkey.ts';
 
 const SALT_BYTES = 32;
 
@@ -233,7 +233,7 @@ export function startHomePasskeyKeep(deps: HomePasskeyKeepDeps): HomePasskeyKeep
         body.salt.fill(0);
       }
       if (run !== mine) return;
-      const read = await readPasskeyIdentity(deps.passkey.near.independent(deps.signer), row.scopeId, toHex(p.passkey.keyId));
+      const read = await readPasskeyIdentityOrDoubt(deps.passkey.near.independent(deps.signer), row.scopeId, toHex(p.passkey.keyId));
       finish(mine, keepChecked(o, 'code' in read ? null : read, row));
     } finally {
       salt.fill(0);

@@ -273,7 +273,10 @@ Browser steps: `packages/web/src/vault/login.ts`, `packages/web/src/auth/login-p
    `BLS_PRECHECK = "1"`. D979: once the body's shape passed and `jwt` parses as a JWT whose header names a `kid`
    (nothing verified; never for a passkey proof, whose stop and address block come before any chain read, D972),
    `get_config` starts beside the token check, and `get_issuer("google")` too when the unverified `iss` is Google's
-   (no request input in either; only when the isolate's 60 s caches are empty; under `waitUntil`). D1006: Google's
+   (no request input in either; only when the isolate's 60 s caches are empty; under `waitUntil`). D1040: for such a
+   Google-shaped token on an app with no web client of its own, `get_scope` of the app's own scope starts there too
+   (its 10 s cache unchanged; the scope check joins the read), so a shared-client sign-in no longer reads it only
+   after `get_config` answered. D1006: Google's
    published keys are fetched beside the gate (step 1's app read and limit) when the isolate holds none that are
    fresh, and the token check takes that fetch's answer (`login-token.ts` `warmGoogleKeys`, oidc `warmKeys`); and
    once the token and its nonce passed, the relayer key object this session's relay will go to is told beside the
@@ -2606,7 +2609,8 @@ the next section (piece 6-2). The vault never calls WebAuthn.
 
 - **The gate** (`passkeyOffered`): the env's build has `HanaEnv.passkey` whose `rpId` is the auth origin's exact host,
   `GET /v1/app` lists `passkey`, the page's hello names an SDK of `PASSKEY_SDK_MIN` (0.8.0) or later, and the page did
-  not ask for a method by name. Then auth-params carry `methods` with `passkey` last, `passkeyExpiresAtMs` (the
+  not ask for another method by name (`hana.login({method: 'passkey'})`, piece 6-3, adds `method: 'passkey'` to
+  auth-params; with a lock shut it is refused `login_method_unavailable`). Then auth-params carry `methods` with `passkey` last, `passkeyExpiresAtMs` (the
   server-corrected clock + `PASSKEY_PROOF_TTL_MS`, 10 min) and the follow-up key. Otherwise the message is today's,
   and a relayed `{passkey}` answer is refused `token_invalid`. The `passkey` progress stage (the device's sheet is up)
   reaches the partner's page only from such a sign-in and only for such an SDK. A Google sign-in in a login whose
@@ -2643,7 +2647,9 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   pairing check for that path only. No early part (instant sign-in) and no email sheet.
 - **Afterwards**: a passkey wallet's saved session reopens only in a build with the switch and for an SDK of 0.8.0 or
   later; an older page of the same app leaves the record alone (it is not deleted). `hana.account()` names a passkey
-  root only to such an SDK. `hana_linkAccount` and key export refuse a passkey wallet (later pieces).
+  root only to such an SDK, and gives it `passkeyRemoval` (piece 6-3): null, or the identity's `retirement` as
+  `{effectiveAtMs, requestedByKind, inForce, final}`, a passkey wallet's account read on both providers
+  (`readPasskeyAccount`; a disagreement is `api_unavailable`). An older SDK gets `{methods}` exactly. `hana_linkAccount` and key export refuse a passkey wallet (later pieces).
 - **Headers** (API): every Hana page sends `Permissions-Policy: publickey-credentials-get=(),
   publickey-credentials-create=()`; `/login`, `/home` and `/export` send `(self)` for both. The vault's frame never
   may. No bundle calls a WebAuthn Signal API (`build.test.ts`, `pages.test.ts`).
@@ -2671,7 +2677,7 @@ W26 and the reused lines). **No user reaches it** while no manifest has the `pas
   export mode or a link task. A browser without WebAuthn gets no button and one muted line, "Passkeys don't work in
   this browser." (W23). Otherwise `/login` is unchanged: the follow-up key sent only for a passkey is never stored
   for Google, and Google and email run as before. A page that asked for a passkey by name (`login({method:
-  'passkey'})`, auth-params `method: 'passkey'`, sent by the vault of PR 356) opens on the passkey step's first
+  'passkey'})`, auth-params `method: 'passkey'`, sent by the vault since piece 6-3) opens on the passkey step's first
   screen instead: "Signing in", W2, the W1 button (the sheet still needs a click here, 6.12 Q8) and **Use another
   way** (W5, the chooser); a browser without WebAuthn gets the chooser with W23.
 - **Sign in** (6.3 A, B): the click calls `navigator.credentials.get()` at once with the ordinary challenge the window
@@ -2691,7 +2697,8 @@ W26 and the reused lines). **No user reaches it** while no manifest has the `pas
   **Use another way** (below);
   `unchecked` W22 with **Try again**; `removed` "Passkey removed on …" (recorded) or "This passkey no longer works
   here", the "move your money" line, and the window ends the sign-in itself (`{error: 'passkey_removed'}`);
-  `removal_waiting` D1017's line with its date and **Continue** (`keep`; Keep and Remove are 6-5's). Each retry is
+  `removal_waiting` D1017's line with its date and **Continue** (`keep`), and with the vault's offer **Keep this
+  passkey** and **Remove that sign-in** (6-5, below). Each retry is
   written to the slot after its notice. `leave` with no banner shows D990's words and closes; any other notice (a
   banner, the last word) is handed to `/login/email`'s follow-up mode with the notice already read (the login entry's
   `ahead`, since a slot is read once), which needs no email issuer for it. The follow-up mode now starts before the
@@ -2719,6 +2726,62 @@ the switch, a passkey by name; a software P-256 authenticator in `passkey-helper
 `packages/core/test/links.test.ts` (the leg), `apps/e2e/tests/passkey-window.spec.ts`
 (Chromium's virtual authenticator against PASSKEY_ENV's real `/login` at `localhost`, the vault played by the spec,
 each answer checked by the vault's own `checkPasskeyAnswer`).
+
+**Address impact: none.** No path, key or derivation input changes; no contract change.
+
+### Removing a passkey in the sign-in window (passkey-spec.md 6.5, PR 6-5, D1037; built, unreachable in every env)
+
+The passkey holder's part of a removal, inside a passkey sign-in: the vault (`vault/login.ts` `passkeyLogin`,
+`passkeyRemoval`, `relayRemoval`; `vault/passkey.ts` `removalOffer`, `removalNonce`, `checkRemovalAnswer`) and the
+window (`auth/passkey-page.ts` `promptChange`, `sendChange`, `showRemovalResult`; `passkey-device.ts`
+`removalChallenge`); the protocol in `@hana-id/core` `relay.ts` (`PasskeyRemovalChange`, `RelayRemovalPayload`, the
+`passkey_removal` notice, `passkeyRemovalFailure`). Every line is the Tech Lead's (D1017, D1027's A to P, D881's
+reused lines in `auth/change-text.ts`).
+
+- **The offer.** When the vault's check finds the removal waiting, it reads the passkey's account on both providers
+  (they must agree) and, if the root is this passkey and the removal and epoch are the ones the identity read showed,
+  adds `change` to the `removal_waiting` notice: the passkey's identity key, the epoch, a fresh salt, and `by` (the
+  asking member's identity key and provider) only for an active Google or email member; `self` when the passkey
+  asked. No sub, credential id or key. An offer is made only while `passkey_removal` and `leave` still fit the
+  channel (`noticesSent + 2 <= PASSKEY_NOTICES_MAX + 1`); otherwise the notice is 6-2's (Continue only).
+- **The screen.** D1017's line 6, or F ("You asked to remove this passkey. It stops working on …") with `self`, then
+  **Keep this passkey**, **Remove that sign-in** (only with `by`) and **Continue** (W11, sign in with the removal left
+  waiting). Remove first asks in D881's words ("Remove the Google account from this wallet?", what it costs, what a
+  later sign-in with it opens, **Remove it** / **Go back**). Keep, or Remove it, prompts once more (`allowCredentials` = this sign-in's passkey) over an ordinary challenge
+  for `passkey:<scope>` and the sign-in's end time whose nonce is the `link_change` nonce of the button's action
+  (`cancel-retire-root` with the passkey as its own actor, or `unlink` of `by`), recomputed by the window, and relays
+  `{removal: {action, passkey}}`. A closed sheet returns to the screen. While the vault works: "Stopping the removal"
+  (C) or D881's "Removing the Google account" with "This takes a few seconds…".
+- **The vault's side.** It recomputes the nonce for the named action from its own offer, builds the proof from its own
+  claims and verifies it under the record this sign-in was checked under only (same credential, same sub; another
+  action's answer or another passkey's is refused, nothing sent), then `POST /v1/link/retire/cancel` `{jwt, epoch,
+  salt}` or `/v1/link/unlink` `{jwt, memberKey, epoch, salt}`. After every answer it reads the chain on both
+  providers: a success is `done` only once both show the removal gone (or the member gone), else `unknown`
+  (`unchecked`); after a failure, a stop is done when the removal is gone after a send that may have landed, `none`
+  when someone else stopped it, `late` when it took force, `unknown` when it can't be told (another removal than the
+  offered one waiting included), else `refused` with the code and the removal's date. It sends
+  `passkey_removal` and waits for the window's next answer: after a stop that worked (or nothing to stop) the sign-in
+  goes on; after a removed sign-in it reads the identity again (the removal is void only with no active backup left,
+  else the waiting screen comes again without that member, or, with no notice left, the sign-in goes on as after
+  Continue); otherwise it continues as Continue does (a removal due
+  within the margin opens nothing). `late` ends the sign-in (`login_cancelled`, nothing opened).
+- **The result.** "Removal stopped", "The passkey still works." and the devices line (E); "Sign-in removed." (W28)
+  with the backup line (S2); "Removal not stopped" with J, L, or a failed stop's date line and H, M or N with D881's
+  advice ("Close this window, then sign in to <app> again [later] to try again." / "… to see them as they are now.");
+  "We couldn't check the removal" (O); for a sign-in's removal, D881's not-removed and can't-tell lines. The code, if
+  any, only on the support line. An outcome for another action than the one sent ends the sign-in (`{error:
+  'passkey_unavailable'}`, "Sign-in stopped", `passkey_removal_mismatch`). **Close** goes on signing in; after L it closes the window (the window already
+  answered `{error: 'passkey_removed'}`).
+- **Not built here**: a backup's own request (A, B, D: "Start removal" from Home's "Remove this passkey" through the
+  app's `/v1/link/retire`, D1028 question 9), F with Keep for a backup at its next Google or email sign-in, and the
+  card's "A sign-in was removed." with P. See `passkey-spec.md` 6-5's note.
+
+Tests: `packages/core/test/passkey-relay.test.ts` (the protocol's shapes), `packages/web/test/vault/passkey-signin.test.ts`
+("piece 6-5": the offer, both actions end to end through a fake contract in `test/vault/harness.ts`, every outcome,
+the wrong action or passkey, two backups, the providers disagreeing, the channel's room),
+`packages/web/test/auth/passkey-page.test.ts` (every screen and line, the challenge per action, Close),
+`apps/e2e/tests/passkey-window.spec.ts` (Chromium: every screen, each change's answer checked by the vault's own
+`checkRemovalAnswer`).
 
 **Address impact: none.** No path, key or derivation input changes; no contract change.
 
@@ -2925,9 +2988,11 @@ the vault (piece 4) exist:
 2. **Sign-in after.** As soon as it has the Google token, the vault asks `POST /v1/wallets/lookup` beside the
    sign-in itself; the API answers the wallet's path (from the chain), its `on_chain` and `confirmed` records and their
    salts. As `/v1/login` does (D979), it starts the two request-independent views (`get_config`, `get_issuer`) beside
-   its token check. Its checks after the signature (since 2026-12-09): the audience and chain-gate reads, then the identity
+   its token check, and with them (D1040) `get_scope` of the app's own scope when the app has no web client of its
+   own (a sign-in through a shared client needs that view; it was read only after `get_config` answered). Its checks after the signature (since 2026-12-09): the audience and chain-gate reads, then the identity
    budget's limiter object (beside those reads only when the audience is known good without a chain read: the app's
-   own Google web client or a cached `scope_for_client`), then the app's budget beside the session-key count, judged
+   own Google web client, a cached `scope_for_client`, or since D1040, for an app with no web client of its own, one of
+   Journear's shared clients as the env's config lists them), then the app's budget beside the session-key count, judged
    and charged in the documented order; the path's `get_identity` read comes only after those (5b and step 6's three budgets: identity, app, session key), and beside it
    (since 2026-12-09) the D1 read of the rows of the token's own wallet, used only when the chain names that wallet
    (an identity on its own path) and no older than 1 s, else read again once the path is known; a member's root's budget (`pathBudget`) is judged after that rows read has started. The vault checks each against the entry on NEAR and shows the addresses at once; it sends a `confirmed` one

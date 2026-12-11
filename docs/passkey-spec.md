@@ -3109,8 +3109,66 @@ changes. Where it differs from the text above, or settles what the text left ope
   `checkPasskeyAnswer` on its two providers) and a passkey `/v1/login` body: a follow-up PR.*
 - *The e2e chain mock is the spec's own: `apps/e2e/tests/passkey-window.spec.ts` plays the vault (auth-params, the
   relay, the notices) against PASSKEY_ENV's real `/login` at `localhost`, and checks each answer with the vault's
-  `checkPasskeyAnswer` over an in-test chain. The whole stack (the vault page, `/v1/login`, the mocked contract) with a
-  passkey is not in the e2e yet: it needs SDK 0.8.0 (6-3).*
+  `checkPasskeyAnswer` over an in-test chain. After 6-3, `demo-passkey-button.spec.ts` joins `method: 'passkey'` end
+  to end (the SDK, the vault's auth-params, the window's passkey step); the whole stack through `/v1/login` with a
+  passkey needs a `localhost` vault and API, and is not in the e2e yet.*
+
+*2026-12-11, 6-3 as built (branch `feat/passkey-6-3-sdk`; `integration.md` "Release notes" 0.8.0, sections 3, 4, 10
+and 15; `architecture.md` "The vault's passkey sign-in"; `security.md`; the React and demo READMEs). The SDK side of
+0.8.0, without the version bump (the release commit moves the version, D1024): until then the SDK names 0.7.0 in its
+hello, so the gate keeps every page off the passkey path. No contract change; no path or derivation input changes.
+Where it differs from the text above, or settles what the text left open:*
+
+- *`hana.login({method: 'passkey'})`: core's `hana_login` takes `passkey` (`emailHint` only with `email` or no
+  method); `hana_linkAccount` still refuses it. The vault refuses it `login_method_unavailable` unless every lock of
+  `passkeyOffered` is open (the switch, the app, the SDK), and otherwise sends auth-params with `method: 'passkey'`
+  among `methods`. Core now takes `method` in auth-params when it is one of `methods` (passkey included): **6-2's
+  window must open on its passkey step for it**; the 6-1 window ignores it, so a Google-and-passkey app goes straight
+  to Google until 6-2.*
+- *`passkeyRemoval` is `{effectiveAtMs, requestedByKind, inForce, final} | null` (the table's `effectiveAt` renamed to
+  the SDK's `…Ms` form, as in `AccountMethod` and `LinkChange`). `requestedByKind` is `passkey` when the passkey
+  itself asked, the member's provider when a member asked, and null when the asker is no longer in the wallet;
+  `effectiveAtMs` is the in-force time once in force; `final` is in force and recorded. An SDK of 0.8.0 or later
+  always gets the key (null for a Google or email wallet); an older one gets `{methods}` exactly. A passkey wallet's
+  account is read on both providers (`readPasskeyAccount`), and a disagreement or a provider down is
+  `api_unavailable`, never an answer from one provider.*
+- *The demo's button says "Sign in with a passkey", like "Sign in with Google" and "Sign in with email" beside it
+  (the Tech Lead's choice, D1036; the window's chooser keeps W1), and W2 is its progress line. The "Last login" stats cell shows the time alone for a passkey login (no note). It shows only when the demo's build has the manifest's `passkey` block (none today). For a
+  passkey `login_method_unavailable` it shows the SDK's own sentence, since the demo's sentence for that code is
+  about email.*
+- *The e2e stack has passkeys on (`E2E_ENV.passkey`, `PASSKEYS: 'on'`, the scope's passkey client on the mocked
+  chain for apps that list it; the preview and live envs without them). `passkey-old-sdk.spec.ts` shows a page naming
+  0.7.0 is offered Google and email only, sent nothing naming a passkey, and refused a passkey by name, against the
+  same app where a page naming 0.8.0 is offered one; `demo-passkey-button.spec.ts` covers the demo's button.*
+
+*2026-12-11, 6-5 as built (D1037; branch `feat/passkey-6-5-removal`; `architecture.md` "Removing a passkey in the
+sign-in window", `security.md` the same). No contract change; no path or derivation input changes. Where it differs
+from 6.5, or settles what it left open:*
+
+- *The holder's Keep this passkey and Remove that sign-in are inside the passkey sign-in, driven by the vault: the
+  `removal_waiting` notice carries the change's parts (`change`: identity keys, epoch, salt, the asking member when it
+  is an active Google or email sign-in; `self` when the passkey asked), the window signs the `link_change` nonce of
+  the clicked action and relays `{removal: {action, passkey}}`, the vault checks, relays and answers with
+  `passkey_removal` (done, none, refused, late, unknown). The window never calls the API.*
+- *Continue (W11) stays beside Keep and Remove ("decide later"): the holder may sign in without choosing. Close on a
+  result goes on signing in (both decided by the Tech Lead on 2026-12-11, D1037); after L ("Too late") the window ends the sign-in. F is shown to the passkey holder too when the passkey
+  itself asked (no Remove then).*
+- *Remove that sign-in's busy and failure screens reuse D881's words for a sign-in's removal ("Removing the Google
+  account", "The Google account wasn't removed", "Nothing changed. The Google account still opens this wallet.",
+  the can't-tell lines). H, M and N's advice is D881's ("Close this window, then sign in to <app> again [later] to try
+  again." / "… to see them as they are now."), not "the existing Google hint" (the holder signed in with a passkey).
+  J and L sit under G's "Removal not stopped"; O's title is "We couldn't check the removal".*
+- *An offer only while `passkey_removal` and `leave` still fit the follow-up channel (checks ≤ 3, notices ≤ 4).*
+- *After the security review of PR 357: "Remove that sign-in" first shows D881's confirm screen (its title, cost and
+  later lines, "Remove it" / "Go back"; not its check line, the check being the passkey prompt); a success is shown
+  only once both providers show it (else O); a removed sign-in with another backup left and no notice left signs in
+  as Continue does; an outcome for another action ends the sign-in.*
+- **Not built in 6-5** *(each needs a piece or a decision):* *(1) a backup's own request (A, B, D): Home's "Remove this
+  passkey" opening the window for one scope and `POST /v1/link/retire` "through the app's route" (D1028 question 9)
+  needs an app's publishable key, which Home doesn't have; which app's key Home uses is open for the Tech Lead.
+  (2) F with Keep this passkey for a backup at its next Google or email sign-in (the vault's Google and email paths,
+  no passkey prompt there; the cancel needs that sign-in's token and a code mail for email, D1021's route). (3) The
+  card's "A sign-in was removed." with P ("Nothing was moved.") after a session is cut off.*
 
 *2026-12-11, 6-6 as built (D1039; branch `feat/passkey-6-6-home`; `architecture.md` "Passport Home with a passkey",
 `security.md` "Passport Home with a passkey"). No contract change; no path or derivation input changes. Where it

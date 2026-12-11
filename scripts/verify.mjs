@@ -517,7 +517,7 @@ export function sandboxBinaries(root = ROOT) {
 
 /** The stack's ports are its base plus these (apps/e2e/src/ports.ts `portsFrom`; scripts/test/verify.test.ts keeps
  * the two equal). */
-export const STACK_PORT_OFFSETS = Object.freeze([0, 1, 2, 3, 10, 11, 20, 21, 22, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 50]);
+export const STACK_PORT_OFFSETS = Object.freeze([0, 1, 2, 3, 10, 11, 20, 21, 22, 23, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 50]);
 /** A stack's span: base … base + 50. */
 export const STACK_SPAN = Math.max(...STACK_PORT_OFFSETS) + 1;
 /** The distance between the stacks of one run: more than a stack's span, so they never meet. */

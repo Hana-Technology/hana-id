@@ -10,6 +10,24 @@
 // state rule the contract checks is prechecked from the API's own chain reads (link-precheck.ts), so a malformed,
 // replayed or stale request costs no gas. After a success the account's vault shares in the scope are revoked, so the
 // account's other devices sign in again and see the change. No token, sub or identity key is ever logged.
+//
+// A PASSKEY as the account's side or the actor (docs/passkey-spec.md piece 6, P5-b; the contract takes one since
+// layout v7, D1013: `accountJwt` of `/v1/link`, `jwt` of `/v1/link/cancel` and `/unlink`). Its ORDINARY proof for
+// `passkey:<scope_id>`, carrying the 32 bytes of the same nonce a token would carry, is checked as retire.ts checks
+// one, with the passkey brakes: the address's block, then `passkey/verify.ts` (the nonce is compared in the precheck:
+// it commits to the proof's own identity key, known once the proof is verified), then an open-relay slot, the relay
+// settled as a sign-in's (passkey/relay.ts). A registering proof is refused, and a `hana-home` proof never passes (its
+// audience is not the scope's). `newJwt` stays a token: no contract method takes a passkey as the new side.
+//   - `/v1/link` (an add, like a sign-in): only for an app whose `login_methods` names `passkey`, as an email token
+//     needs `email` there (P5-a: the scope's passkey client being in force is not the app opting in); the app's
+//     passkey stop applies; the slot comes from the app's pool.
+//   - `/v1/link/cancel`, `/unlink` (removals): ungated, as an email token is here (review L6) and as retire.ts is, so a
+//     hostile link can be cancelled and a hostile backup removed after a partner turns passkeys off; the app's stop
+//     does not hold them (stopping a removal must not wait on a brake set for sign-ins); the slot comes from the
+//     wallet's own pool, which no other wallet's relays fill.
+// OFF unless `PASSKEYS` is on and the contract is layout v7 (`passkeyLinksOn`, as retire.ts's routes): otherwise a passkey proof is not
+// a token, so the body is refused exactly as before (`400 bad_request`, today's words), and nothing is read for it.
+import { PASSKEY_PROVIDER, isPasskeyProofText, type VerifiedPasskeyProof } from '@hana-id/core/passkey';
 import { type Ctx, type OwnerActionWindow, appGate, chainGate, chainGateResponse, checkClientScope, done, hitAll, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, relayFailure, settle } from './handlers.ts';
 import { recalledPanic, requestKey } from './panic-cache.ts';
 import type { Limit } from './rate-limiter.ts';
@@ -25,9 +43,14 @@ import { type LinkRefusal, accountRootIk, checkKey, roomFor } from './link-prech
 import { type AccountView, type IdentityView, getAccount, getIdentity } from './link-views.ts';
 import { log } from './log.ts';
 import { type LoginToken, verifyLoginToken } from './login-token.ts';
+import { appLoginMethods } from './login-methods.ts';
+import { type RelaySlot, passkeyIpBlocked, passkeyStopped, reservePasskeyRelay } from './passkey/limits.ts';
+import { relayOnPasskey } from './passkey/relay.ts';
+import { passkeyLinksOn, passkeyRequestKey, passkeysOn, verifyPasskeyLogin } from './passkey/verify.ts';
+import type { RelayResult } from './relayer-key.ts';
 import { relay } from './relayer-pool.ts';
 import { identityKey, linkAccountNonce, linkChangeNonce, linkNewNonce } from './session-crypto.ts';
-import { MAX_BODY, isToken } from './validate.ts';
+import { MAX_BODY, isPasskeyProofShape, isToken } from './validate.ts';
 import { BLANK_SHARE } from './vault/shares.ts';
 import { getConfig } from './views.ts';
 
@@ -81,19 +104,25 @@ const onlyKeys = (o: Record<string, unknown>, keys: string[]): boolean => Object
 
 type LinkBody = { kind: 'link'; accountJwt: string; newJwt: string; epoch: number; salt: number[] } | { kind: 'cancel' | 'unlink'; jwt: string; memberKey: string; epoch: number; salt: number[] };
 
-export function toLinkBody(endpoint: LinkEndpoint, body: unknown): LinkBody | { error: string } {
+/**
+ * The body, exactly its fields. `passkeys` (the env takes a passkey proof on these routes: `PASSKEYS` on and a v7
+ * contract) lets the acting side, `accountJwt` or `jwt`, be a passkey proof's text; without it the answers are the
+ * ones from before passkeys, word for word.
+ */
+export function toLinkBody(endpoint: LinkEndpoint, body: unknown, passkeys = false): LinkBody | { error: string } {
   if (!isObj(body)) return { error: 'Body must be a JSON object' };
+  const acting = (v: unknown): v is string => isToken(v) || (passkeys && isPasskeyProofShape(v));
   if (endpoint === LINK_ENDPOINT) {
     if (!onlyKeys(body, ['accountJwt', 'newJwt', 'epoch', 'salt'])) return { error: 'Body must be {"accountJwt", "newJwt", "epoch", "salt"}' };
     const { accountJwt, newJwt, epoch, salt } = body;
-    if (!isToken(accountJwt) || !isToken(newJwt)) return { error: 'accountJwt and newJwt must be ID tokens' };
+    if (!acting(accountJwt) || !isToken(newJwt)) return { error: passkeys ? 'accountJwt must be an ID token or a passkey proof, and newJwt an ID token' : 'accountJwt and newJwt must be ID tokens' };
     if (!isEpoch(epoch)) return { error: 'epoch must be a u64' };
     if (!isSalt(salt)) return { error: 'salt must be 16 to 64 bytes' };
     return { kind: 'link', accountJwt, newJwt, epoch, salt };
   }
   if (!onlyKeys(body, ['jwt', 'memberKey', 'epoch', 'salt'])) return { error: 'Body must be {"jwt", "memberKey", "epoch", "salt"}' };
   const { jwt, memberKey, epoch, salt } = body;
-  if (!isToken(jwt)) return { error: 'jwt must be an ID token' };
+  if (!acting(jwt)) return { error: passkeys ? 'jwt must be an ID token or a passkey proof' : 'jwt must be an ID token' };
   if (!isMemberKey(memberKey)) return { error: 'memberKey must be an identity key (64 lowercase hex characters)' };
   if (!isEpoch(epoch)) return { error: 'epoch must be a u64' };
   if (!isSalt(salt)) return { error: 'salt must be 16 to 64 bytes' };
@@ -102,6 +131,9 @@ export function toLinkBody(endpoint: LinkEndpoint, body: unknown): LinkBody | { 
 
 const refused = (reason: string, error: string): LinkRefusal => ({ status: 422, code: 'link_refused', reason, error });
 const unavailable: LinkRefusal = { status: 502, code: 'near_unavailable', error: 'Could not read the sign-in methods on chain' };
+/** retire.rs `assert_not_removed`: the acting sign-in is a root whose removal is in force (only a passkey can be). */
+const removedActor: LinkRefusal = { status: 409, code: 'sign_in_removed', error: 'This sign-in was removed from its wallet' };
+const isRemoved = (who: Who): boolean => who.identity.status === 'own' && who.account?.retirement?.inForce === true;
 
 interface Who {
   token: LoginToken;
@@ -130,6 +162,7 @@ async function precheckLink(env: Env, scopeId: string, a: LoginToken, n: LoginTo
   ]);
   if (n.nonce !== newNonce || a.nonce !== accountNonce) return refused('link_mismatch', 'Link nonce doesn’t match');
   if (who.identity.key === added.identity.key) return refused('same_identity', 'Identities must differ');
+  if (isRemoved(who)) return removedActor;
   if (who.identity.status === 'pending') return { status: 409, code: 'link_pending', error: 'Sign-in method link is pending' };
   if (added.identity.opened) return refused('has_wallet', 'Sign-in method already has a wallet');
   if (added.identity.status !== 'own' || (added.account !== null && added.account.members.length > 0)) return refused('already_linked', 'Sign-in method is already linked');
@@ -173,9 +206,11 @@ export async function precheckChange(
     if (self !== memberKey) {
       if (who.identity.status === 'pending') return { status: 409, code: 'link_pending', error: 'Sign-in method link is pending' };
     }
+    if (isRemoved(who)) return removedActor;
     if (epoch !== account.epoch) return refused('stale_epoch', 'Wrong epoch');
     if (!member || member.active) return refused('no_such_member', 'No such member');
   } else {
+    if (isRemoved(who)) return removedActor;
     if (self !== root && self !== memberKey) return refused('not_allowed', 'Only the root or the member itself can unlink');
     if (epoch !== account.epoch) return refused('stale_epoch', 'Wrong epoch');
     if (memberKey === root) return refused('cannot_unlink_root', 'Cannot unlink the root');
@@ -264,6 +299,13 @@ export async function handleLinkEndpoint(request: Request, env: Env, endpoint: L
   }
 }
 
+/** Whether the body's acting side (`/v1/link`'s `accountJwt`, the others' `jwt`) is a passkey proof's text, by its prefix only. */
+const actingIsPasskey = (add: boolean, body: unknown): boolean => {
+  if (!isObj(body)) return false;
+  const acting = add ? body.accountJwt : body.jwt;
+  return typeof acting === 'string' && isPasskeyProofText(acting);
+};
+
 async function linkEndpoint(request: Request, env: Env, endpoint: LinkEndpoint, ctx: Ctx, exec?: ExecutionContext): Promise<Response> {
   const { requestId } = ctx;
   const now = Date.now();
@@ -276,13 +318,56 @@ async function linkEndpoint(request: Request, env: Env, endpoint: LinkEndpoint, 
   beginUsage(ctx, { orgId: app.org_id, appId: app.id, scopeId: app.scope_id, exec });
   const parsed = await readJson(request, MAX_BODY);
   if (!parsed.ok) return reject(ctx, parsed.status, 'bad_request', parsed.error);
-  const body = toLinkBody(endpoint, parsed.body);
+  // A passkey proof is read as one only where the env takes it (the switch on, a v7 contract). The switch is asked
+  // first, and the chain only for a body that carries a proof: every other request reads nothing more than before.
+  let passkeys = false;
+  if (passkeysOn(env) && actingIsPasskey(add, parsed.body)) {
+    try {
+      passkeys = await passkeyLinksOn(env);
+    } catch {
+      return reject(ctx, 502, 'near_unavailable', 'Could not read the contract config');
+    }
+  }
+  const body = toLinkBody(endpoint, parsed.body, passkeys);
   if ('error' in body) return reject(ctx, 400, 'bad_request', body.error);
+  const acting = body.kind === 'link' ? body.accountJwt : body.jwt;
+  const passkeyActs = passkeys && isPasskeyProofText(acting);
 
-  // Every token genuine, unexpired and a client of the app's scope.
+  // A passkey proof's brakes, before anything is read for it (as a passkey sign-in, login.ts): for an add, the app's
+  // own choice and its stop; for every route, this address's block.
+  if (passkeyActs) {
+    if (add) {
+      try {
+        if (!(await appLoginMethods(env.DB, app.id)).includes('passkey')) return reject(ctx, 403, 'login_method_disabled', 'Passkey sign-in is not turned on for this app');
+        if (await passkeyStopped(env.DB, app.id, now)) return reject(ctx, 503, 'passkey_relays_stopped', 'Passkey sign-in is paused for this app, try again later or use another way to sign in');
+      } catch {
+        return reject(ctx, 503, 'config_unavailable', 'App config is unavailable, try again');
+      }
+    }
+    try {
+      if (await passkeyIpBlocked(env, request, now)) return reject(ctx, 429, 'rate_limited', 'Too many passkey sign-ins were refused, try again later');
+    } catch {
+      return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
+    }
+  }
+
+  // Every token genuine, unexpired and a client of the app's scope; a passkey proof verified for this scope, its nonce
+  // compared in the precheck below.
   const jwts = body.kind === 'link' ? [body.accountJwt, body.newJwt] : [body.jwt];
   const tokens: LoginToken[] = [];
+  let passkey: VerifiedPasskeyProof | null = null;
+  let pairWasInForce = false;
   for (const jwt of jwts) {
+    if (passkeyActs && jwt === acting) {
+      const proved = await verifyPasskeyLogin(env, jwt, now, { scopeId: app.scope_id, nonce: null });
+      if (!proved.ok) return loginTokenRefusal(ctx, proved);
+      // Only an ordinary proof: a registering one sets a passkey up and is never an account proof.
+      if (proved.proof.form !== 'ordinary') return done(ctx, 422, { error: 'A registering proof is not accepted here', code: 'link_refused', reason: 'registering_proof' });
+      passkey = proved.proof;
+      pairWasInForce = proved.pairInForce;
+      tokens.push(proved.token);
+      continue;
+    }
     // A removal takes an email token whatever the app's login_methods say (review L6).
     const v = await verifyLoginToken(env, jwt, now, { appId: app.id, exec, anyLoginMethod: !add });
     if (!v.ok) return loginTokenRefusal(ctx, v);
@@ -319,8 +404,10 @@ async function linkEndpoint(request: Request, env: Env, endpoint: LinkEndpoint, 
     body.kind === 'link'
       ? { method: 'link_identity', args: { scope_id: app.scope_id, account_jwt: body.accountJwt, new_jwt: body.newJwt, epoch: body.epoch, salt: body.salt } }
       : { method: body.kind === 'cancel' ? 'cancel_link' : 'unlink_identity', args: { scope_id: app.scope_id, jwt: body.jwt, member_key: body.memberKey, epoch: body.epoch, salt: body.salt } };
-  // The same request already panicked for a link state in this isolate (panic-cache.ts): answered from here.
-  const panicKey = await requestKey(call.method, call.args);
+  // The same request already panicked for a link state in this isolate (panic-cache.ts): answered from here. A
+  // passkey proof stands in the key by its verified content (passkey/verify.ts `passkeyRequestKey`), not its text.
+  const keyed = passkey ? { ...call.args, [body.kind === 'link' ? 'account_jwt' : 'jwt']: await passkeyRequestKey(call.method, app.scope_id, passkey) } : call.args;
+  const panicKey = await requestKey(call.method, keyed);
   const recalled = recalledPanic(panicKey);
   if (recalled) return done(ctx, recalled.status, { error: recalled.error, code: recalled.code });
   // One relay per set of tokens across isolates (review M1): a parallel or later duplicate can only fail on chain (a
@@ -347,14 +434,35 @@ async function linkEndpoint(request: Request, env: Env, endpoint: LinkEndpoint, 
     return limited;
   }
 
-  const result = await relay(env, 'session', call, requestId);
+  // A passkey proof's relay takes an open-relay slot for this address and a pool (the existing brake), given back
+  // unless the contract refuses a proof this API verified. An add: the app's pool, as a sign-in. A cancel or unlink:
+  // the wallet's own pool, which no other wallet's relays fill.
+  let slot: Extract<RelaySlot, { ok: true }> | null = null;
+  if (passkey) {
+    let taken: RelaySlot;
+    try {
+      taken = await reservePasskeyRelay(env, request, add ? app : { id: `link-change:${app.scope_id}:${rootIk}` }, requestId);
+    } catch {
+      await unclaim();
+      return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
+    }
+    if (!taken.ok) {
+      await unclaim();
+      const error = taken.limit === 'ip' ? 'Too many passkey sign-ins from this network at once, try again shortly' : 'Too many passkey sign-ins for this app at once, try again shortly';
+      return done(ctx, 429, { error, code: 'rate_limited', reason: 'passkey_busy' }, { 'retry-after': '5' });
+    }
+    slot = taken;
+  }
+
+  const result: RelayResult = slot && passkey ? await relayOnPasskey(env, request, exec, { requestId, endpoint: ctx.endpoint }, call, { slot, proof: passkey, pairWasInForce, app }) : await relay(env, 'session', call, requestId);
   lapRelay(ctx, result);
   if (!result.ok && NOT_EXECUTED.has(result.code)) await unclaim();
   if (!result.ok) return relayFailure(ctx, env, result, panicKey);
   await revokeAccountShares(env, app.scope_id, checked.root, ctx);
   await countLinkUsage(env, app.id, result.linkTally, ctx, exec);
   // The wallet directory's identities (D314): the account as the chain has it now, with the subs these tokens carried.
-  const known = tokens.map((t) => ({ provider: t.provider, sub: t.sub }));
+  // A passkey has no directory identity of its own (as retire.ts).
+  const known = tokens.filter((t) => t.provider !== PASSKEY_PROVIDER).map((t) => ({ provider: t.provider, sub: t.sub }));
   const hint = body.kind === 'link' ? undefined : { memberKey: body.memberKey, action: body.kind };
   await inBackground(exec, () => syncAccount(env, app.scope_id, checked.root, known, { requestId, endpoint: ctx.endpoint, appId: app.id }, hint ? { hint } : {}));
   if (body.kind === 'link') {

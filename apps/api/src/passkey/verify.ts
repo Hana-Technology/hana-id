@@ -20,11 +20,23 @@ import { type PasskeyRefusal, type PasskeyVerifyResult, type VerifiedPasskeyProo
 import { hex, sha256 } from '../bytes.ts';
 import type { Env } from '../env.ts';
 import type { LoginToken, LoginTokenResult } from '../login-token.ts';
+import { getConfig } from '../views.ts';
 import { PasskeyRecordDisagreement, passkeyOriginsRead, readPasskeyRecord } from './chain.ts';
 
 /** `PASSKEYS`: only this value turns passkey sign-in on. */
 export const PASSKEYS_ON = 'on';
 export const passkeysOn = (env: Pick<Env, 'PASSKEYS'>): boolean => env.PASSKEYS === PASSKEYS_ON;
+
+/**
+ * Whether a passkey proof may act on a wallet's sign-ins in this env: the switch is on and the contract is layout v7
+ * (`get_config` lists `retire_delay_ms`; only v7's link and removal methods take a passkey proof, D1013). The removal
+ * routes (retire.ts `removalOn`) and a passkey proof on the link routes (links.ts) ask it. With the switch off nothing
+ * is read. Throws when the switch is on and `get_config` can't be read.
+ */
+export async function passkeyLinksOn(env: Env): Promise<boolean> {
+  if (!passkeysOn(env)) return false;
+  return (await getConfig(env)).retire_delay_ms !== null;
+}
 
 /**
  * The contract judges `expires_at_ms` against the block time of the block the relayed transaction lands in:

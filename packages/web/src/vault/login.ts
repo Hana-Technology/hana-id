@@ -89,6 +89,7 @@ import {
   type LinkSide,
   type LoginBody,
   type LoginMethod,
+  type TokenLoginMethod,
   type RelayPayload,
   type RelayTokenPayload,
   isRelayToken,
@@ -458,7 +459,7 @@ export const EARLY_LOGIN_STAGES: readonly LoginStage[] = Object.freeze(['wallet_
 
 /** What `hana_login` asked for: a method to open directly, an address to prefill. */
 export interface LoginRequest {
-  method?: LoginMethod;
+  method?: TokenLoginMethod;
   emailHint?: string;
 }
 
@@ -714,12 +715,12 @@ interface Relayed {
 
 type AuthParams = {
   v: 1;
-  methods?: LoginMethod[];
-  method?: LoginMethod;
+  methods?: TokenLoginMethod[];
+  method?: TokenLoginMethod;
   emailHint?: string;
   followKey?: Uint8Array;
   emailRecord?: true;
-  task?: { kind: 'link'; provider: LoginMethod; prove: FollowProve };
+  task?: { kind: 'link'; provider: TokenLoginMethod; prove: FollowProve };
   t: 'hana:auth-params';
   pk: string;
   appName: string;
@@ -1795,7 +1796,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         relayKey: Uint8Array.from(relayKey),
         ...(emailOn
           ? {
-              methods: ['google', 'email'] as LoginMethod[],
+              methods: ['google', 'email'] as TokenLoginMethod[],
               ...(this.request.method ? { method: this.request.method } : {}),
               ...(this.request.emailHint && this.request.method !== 'google' ? { emailHint: this.request.emailHint } : {}),
               followKey: Uint8Array.from(followKey as Uint8Array),
@@ -3127,7 +3128,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
 
 /** `hana.linkAccount({method})`'s input: the logged-in wallet (its path names the account root). */
 export interface LinkTaskInput {
-  method: LoginMethod;
+  method: TokenLoginMethod;
   path: string;
 }
 
@@ -3235,7 +3236,7 @@ export class PendingLink extends PopupTask<MadeLink> {
         nonce,
         relayId,
         relayKey: Uint8Array.from(relayKey),
-        ...(emailOn ? { methods: ['google', 'email'] as LoginMethod[] } : {}),
+        ...(emailOn ? { methods: ['google', 'email'] as TokenLoginMethod[] } : {}),
         followKey: Uint8Array.from(followKey),
         task: { kind: 'link', provider: task.method, prove },
       };

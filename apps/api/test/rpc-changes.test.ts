@@ -711,6 +711,38 @@ describe('settings', () => {
     expect(await s({ name: 'Acme Swap' }, 1)).toEqual({ ok: true, version: 2 });
   });
 
+  it('passkey-spec.md piece 6, P5-a: the partner sets the Google and email part only; a passkey in the column stays, and the console never shows it', async () => {
+    const app = await orgApp();
+    const s = (x: Record<string, unknown>, v: number) => consoleRpc(clock).updateSettings({ ...member(), orgId: app.org, appId: app.id, expectedVersion: v, ...x });
+    const shown = async () => (await ok(consoleRpc().getApp({ ...member(), orgId: app.org, appId: app.id }))).app.settings.loginMethods;
+    const column = async () => (await appRow(app.id)).login_methods;
+    const ledgerDetails = async () =>
+      (await env.DB.prepare("SELECT detail_json FROM app_changes WHERE app_id = ?1 AND kind IN ('settings.changed', 'email.off') ORDER BY seq").bind(app.id).all<{ detail_json: string }>()).results.map((r) => JSON.parse(r.detail_json) as unknown);
+    // Staff's (piece 7's switch; by hand until then).
+    await env.DB.prepare("UPDATE apps SET login_methods = 'google,passkey' WHERE id = ?1").bind(app.id).run();
+    expect(await shown()).toBe('google');
+    // Setting what is already there changes nothing (no version, no ledger row).
+    expect(await s({ loginMethods: 'google' }, 0)).toEqual({ ok: true, version: 0 });
+    expect(await s({ loginMethods: 'google,email' }, 0)).toEqual({ ok: true, version: 1 });
+    expect(await column()).toBe('google,email,passkey');
+    expect(await shown()).toBe('google,email');
+    expect(await s({ loginMethods: 'google' }, 1)).toEqual({ ok: true, version: 2 });
+    expect(await column()).toBe('google,passkey');
+    expect(await s({ loginMethods: 'google,email' }, 2)).toEqual({ ok: true, version: 3 });
+    // Email's kill switch turns email off, not the passkey.
+    expect(await consoleRpc(clock).turnOff({ ...member(), orgId: app.org, appId: app.id, what: 'email', expectedVersion: 3 })).toEqual({ ok: true, version: 4 });
+    expect(await column()).toBe('google,passkey');
+    expect(await shown()).toBe('google');
+    // The ledger names what the partner set, as before: never the passkey.
+    expect(await ledgerDetails()).toEqual([{ loginMethods: 'google,email' }, { loginMethods: 'google' }, { loginMethods: 'google,email' }, {}]);
+    // Without a passkey, exactly as before.
+    await env.DB.prepare("UPDATE apps SET login_methods = 'google' WHERE id = ?1").bind(app.id).run();
+    expect(await s({ loginMethods: 'google,email' }, 4)).toEqual({ ok: true, version: 5 });
+    expect(await column()).toBe('google,email');
+    expect(await consoleRpc(clock).turnOff({ ...member(), orgId: app.org, appId: app.id, what: 'email', expectedVersion: 5 })).toEqual({ ok: true, version: 6 });
+    expect(await column()).toBe('google');
+  });
+
   it('a session TTL lowered under a stored or proposed policy’s maxConsentMs is policy_invalid', async () => {
     const app = await orgApp({ live: true });
     await ok(adminRpc().proposeChange({ ...hana(), orgId: app.org, appId: app.id, kind: 'policy_set', policy: autoApprovePolicy('12h'), expectedVersion: 0 }));

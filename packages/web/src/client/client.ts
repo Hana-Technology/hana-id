@@ -27,7 +27,7 @@ import {
   type AutoApproveStatus,
   type DisconnectReason,
   type LinkChange,
-  type LoginMethod,
+  type TokenLoginMethod,
   type LoginResult,
   type MainnetDemoState,
   type Persistence,
@@ -744,7 +744,7 @@ export class HanaClient extends Emitter<HanaEvents> {
   }
 
   /** Starts a sign-in (replacing a running one): the popup first, synchronously, so a click's user activation holds. */
-  #startLogin(request: { method?: LoginMethod; emailHint?: string }): Promise<HanaAddresses> {
+  #startLogin(request: { method?: TokenLoginMethod; emailHint?: string }): Promise<HanaAddresses> {
     if (this.#destroyed) return Promise.reject(hanaError(ErrorCode.disconnected));
     if (this.#vaultDown && this.#error) return Promise.reject(this.#error);
     if (this.#status === 'logged_in' && this.#addresses) return Promise.resolve({ ...this.#addresses });
@@ -986,7 +986,7 @@ export class HanaClient extends Emitter<HanaEvents> {
    * `change_delay_ms` (24 h on mainnet) before it opens the wallet; it resolves with `{provider, status: 'pending',
    * effectiveAtMs}`. Rejects with `link_refused` (`data.reason`) when the methods can't be linked.
    */
-  linkAccount(options: { method: LoginMethod }): Promise<LinkChange> {
+  linkAccount(options: { method: TokenLoginMethod }): Promise<LinkChange> {
     if (this.#destroyed) return Promise.reject(hanaError(ErrorCode.disconnected));
     const method = typeof options === 'object' && options !== null ? (options as { method?: unknown }).method : undefined;
     if (method !== 'google' && method !== 'email') return Promise.reject(hanaError(RpcCode.invalidParams, "method must be 'google' or 'email'"));

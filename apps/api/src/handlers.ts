@@ -37,6 +37,8 @@ import { CONSENT_HEADER, type ConsentStatus, SHARE_HEADER, consentStatus, parseC
 import { parentOriginAllowed } from './vault/origins.ts';
 import { type AppSettings, effectiveSettings, getSettingsRow, sessionTtlMaxMs } from './vault/settings.ts';
 import { type LoginMethod, appLoginMethods } from './login-methods.ts';
+import { PASSKEY_PROVIDER, passkeyAud } from '@hana-id/core/passkey';
+import { passkeysOn } from './passkey/verify.ts';
 import { mainnetDemoOn } from './mainnet-demo-setting.ts';
 import { mainnetDemoPrices } from './mainnet-demo-prices.ts';
 import { fixedMainnetDemoPrices } from '@hana-id/core/mainnet-demo-prices';
@@ -356,7 +358,10 @@ export async function appQuota(env: Env, ctx: Ctx, app: App): Promise<Response |
  * and the scope's on-chain clients can serve, in the order google, email; `email: {aud}` (the scope's email client)
  * when email is among them. A Google-only app (every app until build plan batch 8) answers exactly as before, with
  * `loginMethods: ['google']` added, and its 409 `no_google_client`; an app with email on answers 409
- * `no_login_method` when neither method is available, and `google: null` when only email is.
+ * `no_login_method` when neither method is available, and `google: null` when only email is. `passkey` comes last,
+ * and only with this env's `PASSKEYS` on, `passkey` in the app's `login_methods` (migration 0048), the scope's
+ * `("passkey", "passkey:<scope_id>")` client in force and Google available (passkey-spec.md piece 6, P5-a): with any
+ * of them missing the answer is exactly what it was without passkeys.
  */
 export async function handleAppConfig(request: Request, env: Env, requestId: string, exec?: ExecutionContext): Promise<Response> {
   const ctx = newCtx(env, requestId, APP_CONFIG_ENDPOINT, request);
@@ -469,8 +474,10 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
   const [settings, methods, identityEmail, mainnetDemo] = settingsDone.value;
   const autoApprovePolicy: AppSettings['autoApprovePolicy'] = settings?.autoApprovePolicy ?? null;
   const rawSign: AppSettings['rawSign'] = settings?.rawSign ?? 'off';
-  // A Google-only app keeps batch B's answers and errors exactly.
-  const googleOnly = methods.length === 1 && methods[0] === 'google';
+  // A Google-only app keeps batch B's answers and errors exactly. A passkey in the app's row doesn't count here: it never
+  // makes an app available on its own (below), so 'google,passkey' answers the 409s 'google' does.
+  const tokenMethods = methods.filter((m) => m !== 'passkey');
+  const googleOnly = tokenMethods.length === 1 && tokenMethods[0] === 'google';
   try {
     if (!chainDone.ok) throw chainDone.error;
     const { scope, config } = chainDone.value;
@@ -489,7 +496,12 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
     }
     // The scope's email client (`email:<scope_id>`, a scope client: an email `aud` is never shared, D123 Q4).
     const emailClient = methods.includes('email') ? scope.clients.find(([p]) => p === 'email') : undefined;
-    const loginMethods: LoginMethod[] = [...(google ? (['google'] as const) : []), ...(emailClient ? (['email'] as const) : [])];
+    // A passkey (passkey-spec.md piece 6, P5-a) only with all three: this env's `PASSKEYS` switch, the app's D1 row, and
+    // the scope's own passkey client in force on chain (`passkey:<scope_id>`, the only shape the contract lets in). It
+    // never makes an app available on its own (an app with a passkey and no Google is not offered yet, the design's
+    // question 7), so it changes neither of the 409s above or below. Only Journear's vault and pages read this answer.
+    const passkey = google !== null && methods.includes('passkey') && passkeysOn(env) && scope.clients.some(([p, aud]) => p === PASSKEY_PROVIDER && aud === passkeyAud(app.scope_id));
+    const loginMethods: LoginMethod[] = [...(google ? (['google'] as const) : []), ...(emailClient ? (['email'] as const) : []), ...(passkey ? (['passkey'] as const) : [])];
     if (loginMethods.length === 0) return reject(ctx, 409, 'no_login_method', 'The app has no sign-in method available');
     return done(ctx, 200, {
       name: app.name,

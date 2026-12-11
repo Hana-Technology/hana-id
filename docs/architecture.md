@@ -2488,6 +2488,31 @@ passkey verifier mismatch.
 `contracts/integration-tests/tests/passkeys.rs`, the shared vectors
 `packages/core/test/vectors/passkey-removal-v1.json` (D1013 lists what each covers).
 
+### `passkey` as a sign-in method (passkey-spec.md piece 6, P5-a; built, off in every env)
+
+What the pages' passkey sign-in (piece 6) needs from the protocol, the API and the manifest. **Nothing changes for
+any user or partner:** every switch below is off, and with any one off every answer and message is today's.
+
+- **The protocol** (`packages/core/src/protocol.ts`): `LOGIN_METHODS` is `google`, `email`, `passkey`.
+  `AccountMethod.provider` and `LinkChange.provider` (`hana.account()`, `linkChanged`, `hana_linkAccount`'s answer)
+  take `passkey` in an SDK built from this code; SDK 0.7.0 and earlier refuse a whole answer naming it, so a vault may
+  name a passkey there only to an SDK of 0.8.0 or later (piece 6's gate; no vault names one yet: it has no passkey
+  sign-in, and it reports a wallet's members as Google or email only). What may be asked for by name stays
+  `TOKEN_LOGIN_METHODS` (`google`, `email`): `hana_login`'s `method`, `hana_linkAccount`, the window's offered
+  `methods`, its `method` and its link task, and `hana.login()` / `hana.linkAccount()` in the SDK refuse `passkey`
+  (`-32602`).
+- **`GET /v1/app`** (`apps/api/src/handlers.ts`) lists `passkey` last only with the API's `PASSKEYS` var `"on"`,
+  `passkey` in the app's `login_methods` (migration 0048: `'google,passkey'`, `'google,email,passkey'`), the scope's
+  `("passkey", "passkey:<scope_id>")` client in force and Google available; it never makes an app available on its
+  own, and with any of these missing the answer is today's, its 409s included. `isAppConfig` takes such a list (beside
+  Google, last); the vault and the export window read it and pass nothing about it on: the window is offered Google
+  and email only. The console shows and sets `login_methods`' Google and email part only and keeps a `passkey` in it.
+- **The manifest's switch** (`passkey: { rpId }`, testnet only, `rpId` exactly `host(authOrigin)`): `gen-wrangler`
+  writes `PASSKEYS = "on"` and `gen-envs` puts `HanaEnv.passkey = { rpId }` in the pages' build, which nothing reads
+  until piece 6. No manifest has it.
+
+**Address impact: none.** No path, key or derivation input changes.
+
 ### Removing a passkey: the API and the email issuer (D1021; built, unreachable in every env)
 
 The second part of the removal (the first is the contract's, above). Code: `apps/api/src/retire.ts` (the three

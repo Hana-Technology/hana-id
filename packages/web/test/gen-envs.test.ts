@@ -300,3 +300,23 @@ describe('Journear’s reviewed NEAR contracts in the build (D885)', () => {
     }
   });
 });
+
+describe('the passkey switch in the build (passkey-spec.md piece 6, P5-a)', () => {
+  const rpId = new URL(sandbox.authOrigin!).hostname;
+  // sandbox-dev's own constants with the block added (its name kept: its reviewed NEAR contracts are recorded by name).
+  const on = manifest({ passkey: { rpId } });
+
+  it('off: no `passkey` in any env’s page constants (sandbox-dev and every manifest in envs/)', async () => {
+    expect(hanaEnv(sandbox)).not.toHaveProperty('passkey');
+    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('passkey');
+    expect(JSON.stringify(await generated(loadManifests()))).not.toMatch(/"passkey"/u);
+  });
+
+  it('on: the passkey domain, the auth origin’s exact host; every other constant as without it', async () => {
+    expect(hanaEnv(on)?.passkey).toEqual({ rpId });
+    expect(rpId).toBe(new URL(hanaEnv(on)!.authOrigin).hostname);
+    const { passkey: _p, ...rest } = hanaEnv(on)!;
+    expect(rest).toEqual(hanaEnv(sandbox));
+    expect((await generated([on]))['sandbox-dev']?.passkey).toEqual({ rpId });
+  });
+});

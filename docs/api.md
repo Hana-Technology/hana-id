@@ -174,7 +174,7 @@ The per-IP subject is the IPv4 address or the IPv6 /64 (`src/ip.ts`).
 |---|---|---|---|
 | relay kind: `/v1/sessions`, `/v1/derive`, `/v1/sessions/revoke`, `/v1/login` (one shared window) | plan `per_ip_minute` (window `<appId>:minute`), before any check | plan `per_minute` and `per_day`, counted only for a request that passed every off-chain check, right before the relay (D100) | a refused or failed request never spends the app's quota |
 | link relays (L): `/v1/link` (adds) and `/v1/link/cancel`, `/v1/link/unlink` (removals), each kind its own windows (D232; provisional) | adds 5/min (window `<appId>:link:minute`), removals 10/min (`<appId>:link-change:minute`), before any check | adds 30/min, 1000/day (`app:<appId>:link-adds`), removals 60/min, 2000/day (`app:<appId>:link-changes`), counted only for a request that passed every check | a flood of adds never uses up a cancel's windows; never the relay quota |
-| a passkey proof at `/v1/login` (D972; only with `PASSKEYS = "on"`, which no generated config sets) | **first-time** proofs (every registering proof, and a proof from a passkey with no `passkey_seen` row for the app): 30 an hour across apps (the Tech Lead, 2026-12-07; window `passkey-first:hour` on `ip:<ipSubject>`). After 3 verifier mismatches in a clock hour (`passkey-mismatch:hour`): every passkey proof from the address refused for an hour (marker `passkey-mismatch-block`) | first-time proofs: 100 an hour and 500 a UTC day (subject `passkey-first:<appId>`, windows `hour`, `day`; to be confirmed with each partner at onboarding); verifier mismatches in a clock hour (subject `passkey-mismatch:<appId>`): from the 5th the event says `overThreshold`, **nothing is stopped** (the automatic stop waits for the contract piece: "A verifier mismatch" under `POST /v1/login`); open relays: 20 for the app (subject `passkey-open:<appId>`, lease `open`), and open relays plus the last hour's mismatches 3 per IP address (lease `passkey-open`), for every passkey relay, `reason: "passkey_busy"`; each is a lease of 180 s from the reserve, given back when the relay ends (a passkey relay's own deadline is 150 s) | counted just before the relay, after every check, and before the app's relay quota (taken back when the quota refuses); a proof the contract then refuses stays counted. `429 rate_limited` + `reason: "passkey_first_time"` + `retry-after`; `503 rate_limiter_unavailable` if a limiter can't be reached. Figures in `src/passkey/limits.ts`, provisional (D972) |
+| a passkey proof at `/v1/login` (D972; only with `PASSKEYS = "on"`, which only the manifest's `passkey` block sets, in no env) | **first-time** proofs (every registering proof, and a proof from a passkey with no `passkey_seen` row for the app): 30 an hour across apps (the Tech Lead, 2026-12-07; window `passkey-first:hour` on `ip:<ipSubject>`). After 3 verifier mismatches in a clock hour (`passkey-mismatch:hour`): every passkey proof from the address refused for an hour (marker `passkey-mismatch-block`) | first-time proofs: 100 an hour and 500 a UTC day (subject `passkey-first:<appId>`, windows `hour`, `day`; to be confirmed with each partner at onboarding); verifier mismatches in a clock hour (subject `passkey-mismatch:<appId>`): from the 5th the event says `overThreshold`, **nothing is stopped** (the automatic stop waits for the contract piece: "A verifier mismatch" under `POST /v1/login`); open relays: 20 for the app (subject `passkey-open:<appId>`, lease `open`), and open relays plus the last hour's mismatches 3 per IP address (lease `passkey-open`), for every passkey relay, `reason: "passkey_busy"`; each is a lease of 180 s from the reserve, given back when the relay ends (a passkey relay's own deadline is 150 s) | counted just before the relay, after every check, and before the app's relay quota (taken back when the quota refuses); a proof the contract then refuses stays counted. `429 rate_limited` + `reason: "passkey_first_time"` + `retry-after`; `503 rate_limiter_unavailable` if a limiter can't be reached. Figures in `src/passkey/limits.ts`, provisional (D972) |
 | key exports: `/v1/login` from `AUTH_ORIGIN` | — | — | 3 per hour per user path per app (subject `export:<appId>:<hex sha256(path)>`, window `export:hour`), counted once the token and nonce are verified, before anything is relayed (D59) |
 | `GET /v1/app` | plan `per_ip_minute` (own window `<appId>:config:minute`; a Journear page's own read, the vault's or the auth pages', counts in `<appId>:config:hana:minute` instead, D912) | — | never touches the relay quota |
 | `POST /v1/vault/share-status` | 600/min across apps, *per location*, before the app lookup (binding `VAULT_STATUS_IP_LIMIT`, key `<env>:vault-status-ip:<ipSubject>`) | — | 30/min per share, *per location* (binding `VAULT_STATUS_SHARE_LIMIT`, key `<env>:vault-status-share:<appId>:<hex>`), after the body check; not counted in the vault windows below (D690) |
@@ -293,7 +293,7 @@ Headers: `x-hana-key`; from a Hana page also `x-hana-parent-origin`. Gate kind `
 ```json
 { "name": "string", "scopeId": "string", "signer": "string",
   "google": { "clientId": "string", "mode": "own" | "shared" } | null,
-  "loginMethods": ["google", "email"], "email": { "aud": "email:<scopeId>" },
+  "loginMethods": ["google", "email", "passkey"], "email": { "aud": "email:<scopeId>" },
   "serverTimeMs": 0, "autoApprovePolicy": {} | null, "rawSign": "off" | "approval", "mainnetDemo": false,
   "logoUrl": "https://<files.origin>/logos/<app id>/<sha256 hex>.png" | null,
   "identityEmail": "off" | "on_request" | "at_login",
@@ -440,6 +440,16 @@ google, email: Google as below; email only with the scope's client `("email", "e
 only email is available and `409 no_login_method` when neither is. The vault (batch 8a) offers email in the popup
 only for `["google","email"]` with `email.aud = "email:<scopeId>"` in an env whose bundle pins an email issuer; it
 refuses an answer with `google: null` for now (D247).
+
+`passkey` (passkey-spec.md piece 6, P5-a) comes last, and only with all of: this env's `PASSKEYS` var exactly `"on"`
+(the manifest's `passkey` block, "Configuration"; set in no env), `passkey` in the app's `login_methods` (migration
+0048: `'google,passkey'` or `'google,email,passkey'`; nothing writes it yet, the console's and admin CLI's switch is
+piece 7), the scope's own client `("passkey", "passkey:<scopeId>")` in force on chain (a waiting `AddClient` does not
+count), and Google available. It adds no other field, and it never makes an app available on its own: with any of them
+missing the answer is the one the same app gets without passkeys, field for field, its `409 no_google_client` and
+`409 no_login_method` included. Only Journear's vault and pages read this answer (no SDK does); the vault takes such an
+answer and passes nothing about it on (the sign-in window is offered Google and email only until piece 6, and no page
+is sent a message naming a passkey).
 
 `name`, `serverTimeMs`, `autoApprovePolicy` and `rawSign` are new in B. `autoApprovePolicy` is the policy in force now
 (read from D1 on every request, validated and normalized as the vault page inlines it), or null; always null for an
@@ -609,8 +619,9 @@ sign-up backup is not built). Its session must end at least 60 s from now and at
 relayed arguments are the same, with the proof's text as `jwt`, unchanged.
 
 - **The switch.** Unless the Worker's `PASSKEYS` var is exactly `"on"`: `403 login_method_disabled`, before the
-  proof is read. No generated config sets it ("Configuration"). The app's `login_methods` is not consulted yet (it
-  cannot hold `passkey` until a later part); the on-chain registry is (below).
+  proof is read. Only the manifest's `passkey` block sets it, and no env's has one ("Configuration"). The app's
+  `login_methods` is not consulted here (it can hold `passkey` since migration 0048, and `GET /v1/app` reads it); the
+  on-chain registry is (below).
 - **Before anything is read from the chain** (switch on): `503 passkey_relays_stopped` ("Passkey sign-in is paused
   for this app, try again later or use another way to sign in") while the app has a `passkey_relay_stops` row in
   force (no `expires_at`, or one still ahead); `429 rate_limited` while the caller's address is blocked after mismatches. D1 or the
@@ -808,7 +819,7 @@ passkey was removed is never counted as a verifier mismatch.
 
 `src/retire.ts`; the design is `passkey-spec.md` "Removing a passkey: the design of its own piece", section 6; the
 contract's part is `contract-interface.md` "Removing a passkey (v7)". **Not reachable in any env:** the three paths
-exist only when `PASSKEYS` is `on` (no generated config sets it) **and** the env's contract is layout v7 (`get_config`
+exist only when `PASSKEYS` is `on` (only the manifest's `passkey` block sets it; no env has one) **and** the env's contract is layout v7 (`get_config`
 lists `retire_delay_ms`). Otherwise the router does not match them and answers its own `404 not_found` for every
 method, `OPTIONS` included, exactly as for an unknown path: with the switch off nothing is read; with it on, only the
 cached `get_config`. Nothing is relayed and the issuer is not asked. If the switch is on and `get_config` can't be
@@ -3482,7 +3493,7 @@ which the partner portal's audit shows to the org's members (the admin form says
 | `org_security_contacts` (C) | (`org_id`, `email` lowercased) PK, `added_by`, `added_at` | 0006 |
 | `session_markers` (C) | `app_id` PK → apps, `first_at` ms: written once, when the relay of a session-pool request on a scope with no `first_session_at` settled; the `no_session` waiver's sign besides `first_session_at` (D220). No user data | 0009 |
 | `apps` (added, H2, 0016) | `first_login_at` ms or NULL: the app's first successful login (Google or email), written once by `markFirstLogin` while the gate read it as NULL; no write after that. NULL hides the app from anyone but its scope's own users in `GET /v1/home/apps` (D462). Backfilled from session markers, vault shares, user events, identity tokens and email sessions |
-| `apps` (added, L) | `login_methods` `'google'` (default) / `'email'` / `'google,email'` (CHECK): the sign-in methods the app offers (read only by `GET /v1/app` and for email tokens, never in the gate; the email issuer reads it too) | 0010 |
+| `apps` (added, L) | `login_methods` `'google'` (default) / `'email'` / `'google,email'` / `'google,passkey'` / `'google,email,passkey'` (CHECK): the sign-in methods the app offers (read only by `GET /v1/app` and for email tokens, never in the gate; the email issuer reads it too). The console shows and sets only its Google and email part; a partner's change, and email's kill switch, keep a `passkey` in it, and the ledger row names the part the partner set. Nothing writes `passkey` yet (piece 7's switch) | 0010; 0048 (passkey-spec.md piece 6, P5-a: the two passkey values; the column replaced, not `apps` rebuilt, as 0046 did, so it is now `apps`' last column and no row of any table changes) |
 | `email_usage` (L) | (`app_id` → apps, `day` `YYYY-MM-DD` UTC) PK, `email_sessions`, `links`: email logins and new links per app and day, as `identity_usage`; copied hourly to the ledger's `usage.email_counts` (D233) | 0010 |
 | `end_users` (W) | `user_id` PK (the internal id: `hu_` + 26 Crockford base32 characters of the uid of the account root, D312; staff only), `token_sub` (the User ID partners see: the identity token's `sub` on the scope's `'scope'` apps, `u1_…`, 25 characters; unique, D346; an `'app'` app's own is in `end_user_apps`, D919), `support_code` (the Support ID's 8 characters: Crockford base32 of the first 5 bytes of `token_sub`'s 16; indexed), `scope_id`, `created_at` (MIN), `last_seen_at` (MAX); indexes by scope and by recency, ties by `token_sub`. Personal data (pseudonyms per scope) | 0011 |
 | `end_user_wallets` (W) | (`user_id` → end_users, `chain` `stellar`/`evm`/`near` (0019, D756), `address`: 42 to 64 characters, a NEAR implicit account id 64 lowercase hex) PK, `key_index`, `first_seen_at` (MIN), `last_used_at` (MAX: the last login that recorded it; both are the client's `issuedAtMs`, ±5 min, so never a basis for a choice); index on `address` (a Stellar or EVM address may be under several users: a reused key); unique `end_user_wallets_one_near` on (`user_id`, `key_index`) where `chain = 'near'` (D762) | 0011, 0019 |
@@ -3623,7 +3634,7 @@ Vars are generated from `envs/<env>.json` by `apps/api/scripts/gen-wrangler.ts` 
 | `EMAIL_ISSUER_URL` | var, optional | `emailIssuer.url`, else `apiUrl` (only with an `emailIssuer` block) | the vault page's `connect-src` (google-match, batch 8b) |
 | `DO_LOCATION_HINT` | var | `cloudflare.durableObjectLocation` | only written when set |
 | `LONG_SESSIONS` | var, optional | `gen-wrangler` writes `"on"` only when the manifest has `longSessions.enabled: true` (testnet only, D1008); otherwise absent | exactly `"on"`: a session may end up to 7 days ahead (`maxSessionMs`) and an app's session length may be up to 7 days less 10 minutes (`sessionTtlMaxMs`); anything else, or absent: 24 hours and 23 h 50 min. The email issuer has the same var. On in no env; needs the contract at layout v6 (`operations.md` "Longer sessions (up to 7 days)") |
-| `PASSKEYS` | var, optional | **nothing writes it** (D972; a test holds `gen-wrangler` to that) | exactly `"on"` lets `POST /v1/login` take a passkey proof; anything else, or absent: `403 login_method_disabled`. Off in every env until the contract's passkey change and the manifest's own switch exist |
+| `PASSKEYS` | var, optional | `gen-wrangler` writes `"on"` only when the manifest has a `passkey` block (testnet only, its `rpId` the auth origin's host; passkey-spec.md piece 6, P5-a); otherwise absent (D972 until then: nothing wrote it) | exactly `"on"` lets `POST /v1/login` take a passkey proof and `GET /v1/app` list `passkey` for an app that has it with its scope's passkey client in force; anything else, or absent: `403 login_method_disabled`, and no `passkey` in `loginMethods`. No manifest has the block: off in every env until its contract is layout v7 with the pair in force (`operations.md` "Passkey brakes") |
 | `BLS_PRECHECK` | var | `gen` writes `"0"` | `"1"` turns it on (`REJECT_PII_ON_SESSIONS` is retired: the claim allow-list is always on, and a leftover var is ignored, D271) |
 | `APP_CHANGE_DELAY_MS` | var | `appChangeDelayMs` | the guarded-change delay (`guarded/config.ts`): missing, not an integer, outside 60 s..7 d, or under 24 h on `mainnet` makes every guarded change refuse with `internal` (`AdminRpc.addOrigins`, `proposeChange`, `createApp`, `ackNotice`) |
 | `NETWORK` | var | `network` | the production origin rules on `mainnet` (`guarded/config.ts`) |

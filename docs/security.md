@@ -2208,11 +2208,13 @@ The API checks a passkey proof before it relays it, so the relayer does not pay 
 refuse. **Only the contract's check counts** (not built yet: `passkey-spec.md` pieces 2 and 3; *2026-12-09: piece
 2, the verifier, is built and called by nothing, the section above; piece 3 makes it the check*); the API's protects the
 relayer's NEAR, the MPC's work and the contract's storage, never a wallet. The whole path is behind the Worker's
-`PASSKEYS` var, which nothing sets.
+`PASSKEYS` var, which only the manifest's `passkey` block sets (passkey-spec.md piece 6, P5-a), and no manifest has one.
 
 | Invariant | Enforced by |
 |---|---|
-| With `PASSKEYS` not exactly `"on"`, a passkey proof is refused before it is read; no generated config sets the var | `verifyPasskeyLogin`; "the switch" tests; `gen-wrangler.test.ts` "never writes PASSKEYS" |
+| With `PASSKEYS` not exactly `"on"`, a passkey proof is refused before it is read; `gen-wrangler` sets the var only from a manifest's `passkey` block (testnet only, its passkey domain the auth origin's exact host), and no checked-in manifest has one | `verifyPasskeyLogin`; "the switch" tests; `gen-wrangler.test.ts` "writes PASSKEYS = "on" only from the manifest's `passkey` block"; `packages/env/src/passkey.test.ts` |
+| `GET /v1/app` lists `passkey` only with `PASSKEYS` on, the app's `login_methods` naming it and the scope's own `passkey:<scope_id>` client in force, beside Google; otherwise its answer is the one without passkeys, field for field (P5-a) | `handlers.ts` `handleAppConfig`; `test/passkey-app-config.test.ts` |
+| No page is sent a message naming a passkey, whatever its SDK (an SDK of 0.7.0 or earlier refuses one): the vault takes an app config that lists one and offers the window Google and email only, and reports a wallet's members as Google or email only; a page can't ask for a passkey by name (`hana_login`, `hana_linkAccount`) | `TOKEN_LOGIN_METHODS` in core's request checks; `packages/web/test/vault/passkey-method.test.ts`; `packages/core/test/passkey-login-method.test.ts` |
 | A passkey proof is taken at `POST /v1/login` only; `POST /v1/sessions` and every other route still refuse it | `toCreateSession`'s `passkey` option, set by `toLogin` alone; "POST /v1/sessions never takes a passkey proof" |
 | Nothing is relayed unless the proof verifies with the core verifier (the one the shared vectors hold equal to the contract's), for the audience `passkey:<the app's scope>` and the nonce of this very session | `verifyPasskeyProofFor`; one test per refusal, each asserting no transaction was sent |
 | The verifier's three inputs each come from their one source: the passkey domains and addresses from the chain (`get_passkey_config`, ≤ 60 s old, dropped after a mismatch), an ordinary proof's record from the chain on two RPC providers that must agree, the time from the Worker's clock with a 60 s margin on both sides | `passkey/chain.ts`, `PASSKEY_RELAY_MARGIN_MS`; the disagreement and margin tests |

@@ -218,6 +218,10 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
       // D1008: sessions of up to 7 days (and app session lengths up to 7 days less 10 minutes), only when the manifest
       // turns them on; absent, the API keeps 24 hours. On only after the env's contract is layout v6 (operations.md).
       ...(m.longSessions?.enabled === true ? { LONG_SESSIONS: 'on' } : {}),
+      // Passkey sign-in (passkey-spec.md piece 6, P5-a): only with the manifest's `passkey` block; absent, every passkey
+      // proof is refused and GET /v1/app never lists `passkey`. On only after the env's contract is layout v7 with the
+      // block's (rp_id, origin) pair in force (operations.md "Passkey brakes").
+      ...(m.passkey ? { PASSKEYS: 'on' } : {}),
       REFUSED_ORIGINS: JSON.stringify(hanaOwnOrigins(m)),
       // The logo origin for `GET /v1/app`'s logoUrl (batch C11); only with the dashboard blocks.
       ...(m.files ? { FILES_ORIGIN: m.files.origin } : {}),

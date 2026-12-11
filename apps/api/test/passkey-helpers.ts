@@ -29,7 +29,7 @@ import { type AppKey, appKey } from './login-helpers.ts';
 /** The passkey domain and web address the test chain lists (the test env's auth origin). */
 export const RP_ID = 'auth.test';
 export const RP_ORIGIN = 'https://auth.test';
-/** `PASSKEYS` on, for one request (no generated config sets it). */
+/** `PASSKEYS` on, for one request (only a manifest with a `passkey` block sets it, and none does). */
 export const PASSKEYS_ENV = { PASSKEYS: 'on' } as const;
 
 export interface TestPasskey {

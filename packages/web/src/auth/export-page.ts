@@ -27,7 +27,7 @@ import {
   EMAIL_PROVIDER,
   type EmailChainKey,
   type EmailSignerPolicy,
-  type LoginMethod,
+  type TokenLoginMethod,
   isJsonFormToken,
   isRelayToken,
   parseIssuerKeysView,
@@ -475,7 +475,7 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
         relayKey: Uint8Array.from(relayKey),
         // An app with email (build plan batch 8b, D246 lifted): the child offers both methods; an email
         // re-authentication is a code over this window's own session (purpose `session`, D258).
-        ...(emailOffered(a, ctx.scopeId) ? { methods: ['google', 'email'] as LoginMethod[] } : {}),
+        ...(emailOffered(a, ctx.scopeId) ? { methods: ['google', 'email'] as TokenLoginMethod[] } : {}),
       };
       if (child !== opened || state !== 'signing_in') {
         relayKey.fill(0);

@@ -1528,7 +1528,7 @@ actor only, its input can't even name a platform actor), and staff never confirm
 
 | Invariant | Where |
 |---|---|
-| **The issuer binds no D1 of the API's** (D434, replacing D251's read-write `APP_DB`): it reads apps only through the API Worker's read-only `IssuerRpc` entrypoint (service binding `API`), whose three methods (`appByKey`, `appById`, `scopeHasEmailApp`) prepare SELECTs only and answer an app's issuer view only (id, name, scope, active, email on, plan limits, its Google web client; no key, origin, setting, session or user data). A compromised issuer Worker can't write the API's tables, and can read only those answers; it takes no clock from the issuer (a key's grace runs on the API's time). Only the issuer binds `IssuerRpc`; inputs are strict (`bad_request`); a failed or malformed answer fails the request closed (`503 api_unavailable`, nothing minted or sent) | `apps/email-issuer/scripts/gen-wrangler.ts`, `apps/api/src/rpc/issuer.ts`, `apps/api/src/issuer-apps.ts`; `apps/email-issuer/scripts/test/api-read-only.test.ts`, `apps/api/scripts/test/issuer-rpc-source.test.ts`, `apps/api/test/rpc-issuer.test.ts`, `apps/admin/scripts/test/gen-wrangler.test.ts` (only the issuer binds IssuerRpc; only the API binds its D1) |
+| **The issuer binds no D1 of the API's** (D434, replacing D251's read-write `APP_DB`): it reads apps only through the API Worker's read-only `IssuerRpc` entrypoint (service binding `API`), whose three methods (`appByKey`, `appById`, `scopeHasEmailApp`) prepare SELECTs only and answer an app's issuer view only (id, name, scope, active, email on, plan limits, its Google web client, and whether a passkey sign-up's backup is on, from the `PASSKEYS` var, D1034; no key, origin, setting, session or user data; the entrypoint reads `this.env.DB` and the `PASSKEYS` var only, the switch from `src/passkey/switch.ts`, which imports no code). A compromised issuer Worker can't write the API's tables, and can read only those answers; it takes no clock from the issuer (a key's grace runs on the API's time). Only the issuer binds `IssuerRpc`; inputs are strict (`bad_request`); a failed or malformed answer fails the request closed (`503 api_unavailable`, nothing minted or sent) | `apps/email-issuer/scripts/gen-wrangler.ts`, `apps/api/src/rpc/issuer.ts`, `apps/api/src/issuer-apps.ts`; `apps/email-issuer/scripts/test/api-read-only.test.ts`, `apps/api/scripts/test/issuer-rpc-source.test.ts`, `apps/api/test/rpc-issuer.test.ts`, `apps/admin/scripts/test/gen-wrangler.test.ts` (only the issuer binds IssuerRpc; only the API binds its D1) |
 | The app gate's lookups (IssuerRpc, run in the API) follow the API gate's model (D233): a key in `app_keys` not revoked or still in its grace, an undeleted app, active only with no suspension bit; the legacy `apps.publishable_key` is never read (source check `apps/api/scripts/test/hot-db-reads.test.ts`, no allowlist) | `apps/api/src/issuer-apps.ts`, `src/apps.ts` (the client); `apps/api/test/rpc-issuer.test.ts`, `test/codes.test.ts` |
 | The app lookup is never cached: it decides every gate answer (unknown, revoked or deleted key; suspended app; email off). D983: google-match's gate may start the scope's `get_scope` beside it, only after the per-IP limit and the key's shape, and only for the scope id remembered from the last gate that passed for that key in this isolate (a key → scope id map, at most 1000 entries, forgotten on any refusal or failure); the early answer is used only when the lookup names that same scope id, an early read that had failed by the lookup's answer is read again (one failing later is the answer, so a failure is never slower than before), and a refused request answers at once, exactly as before (one dropped, read-only `get_scope` at most per key after its app changed). The not-yet-looked-up key chooses which remembered id is read: a stated amendment of D979's rule, acceptable because only ids that passed the gate earlier can be chosen | `src/handlers.ts` `emailApp`, `src/early-scope.ts`; `test/google-match.test.ts` ("D983") |
 | Only the issuer computes `sub` (`@hana-id/email` `emailSub` over `normalizeEmail().email`, `+tag` kept, D159); mail goes to that normalized address, byte for byte | `src/handlers.ts` `handleStart`, `handleVerify`, `handleGoogleMatch` |
@@ -2140,9 +2140,10 @@ passkey: the design of its own piece" (D1005). **It gets its own security review
   active at that moment is marked active for good. The accepted cost is that the unlock floor's second wait no
   longer applies to such a backup. A link still waiting at that moment is not marked and waits as before; the
   mark gives its holder nothing a sign-in of its own would not.
-- **The sign-up backup is built in the contract only** (D1030, the next section): until the API and the window use
-  it, a passkey wallet has no backup until its holder adds one with the link wait; a passkey lost before that still
-  loses the wallet (the condition on real users' passkey wallets in `passkey-spec.md` stands).
+- **The sign-up backup is built in the contract, at the API and in the email issuer** (D1030, the next section; the
+  API's part behind `PASSKEYS`, D1034): until the sign-in window offers it (piece 6-4), a passkey wallet has no backup until its holder adds one with the
+  link wait; a passkey lost before that still loses the wallet (the condition on real users' passkey wallets in
+  `passkey-spec.md` stands).
 
 **Where a reviewer should attack first:** (1) `removal_at` and every reader of it: a path where two readers of the
 same block disagree; (2) `verify_account_proof` and the five methods that reach it: a proof accepted for an action, scope or
@@ -2183,8 +2184,8 @@ can't be used outside the sign-up. How the contract holds it there (`links.rs` `
 - **What "at once" gives up, as `passkey-spec.md` weighed it** (D966 decision 6): the backup holder's waiting day.
   Someone who read a victim's mailbox once can attach that email to a fresh passkey wallet of their own with no
   wait; what remains is the member's notice before the wallet opens at every sign-in with that email (D961, not yet
-  wired for a passkey root's member: `passkey-spec.md` 6.4, `memberWords`), the notice mail (the email issuer's
-  part, not built), and the member's own unlink.
+  wired for a passkey root's member: `passkey-spec.md` 6.4, `memberWords`), the notice mail (the email issuer sends
+  it to the address when it mints a `signup_backup` token, D1034), and the member's own unlink.
 - **Google tokens too, active at once** (PR 347's security review, low). An immediate `auto_link` takes only a
   self-issued (email) token; `signup_link` takes any issuer the scope lists, Google included, with no 24-hour wait:
   that is what D1028 row 1 decided ("a backup that is active at once without a third prompt"). The consequence:
@@ -2202,6 +2203,37 @@ can't be used outside the sign-up. How the contract holds it there (`links.rs` `
   member, and then gets no new one at once.
 - **Who pays:** a passkey's direct caller is charged the account and the member's record with the rest; sponsors
   nothing.
+
+**At the API** (`POST /v1/login`, `apps/api/src/login.ts` `precheckSignupLink`, `link-precheck.ts`
+`precheckSignupBackup`; D1034; behind `PASSKEYS`, so off in every env). The API only refuses early; the contract
+decides. Each with a test in `apps/api/test/passkey-signup-backup.test.ts`:
+
+- **Only a passkey sign-up carries a backup, and only with the switch on.** With `PASSKEYS` off (and on Passport
+  Home's route) a passkey login with `linkJwt` answers byte for byte as before the change (`passkey-login.test.ts`
+  "byte for byte", run against the old code too). A Google or email login keeps its link rules (an email token only).
+- **Refused before anything is relayed:** `linkImmediate` with a backup (any value); a `linkJwt` that is no token (a
+  passkey proof included); a token that is not genuine, not of a client of the app's scope, an email token for an
+  app without email, or a Google token whose kid is not active on chain; the export window; a session signature
+  that doesn't cover the token's hash (a backup added, swapped or stripped); links not open; a passkey that has a
+  wallet, is in an account or roots one; a nonce other than this session's and this passkey's `signup_backup`
+  nonce; a backup with a wallet, in an account as a member (waiting or active) or as a root; a chain that can't be
+  read.
+- **Relayed as the contract takes it:** `link_jwt` alone, never `link_immediate` (the contract refuses any value of
+  it with a passkey proof). A contract refusal after the API passed it is answered with its link reason and is never
+  a passkey verifier mismatch, so a race over a backup can't stop an app or block an address. The panic cache's key
+  includes the token's hash, so one backup's refusal is never another's answer.
+
+**At the email issuer** (`signup_backup`, D1034; `apps/email-issuer/test/signup-backup.test.ts`): the nonce is
+computed from typed fields (the sign-up's session and the passkey's identity key, both shape-checked, no field a nonce
+could be passed in), so a code for this purpose yields a token that serves that one sign-up's backup and no session or
+other link route (its domain is no other nonce's). Its code mail has its own words (D199), and the address is told at
+minting, only that address, whether or not the sign-up then lands. **The gate** (the review of the issuer part): the
+purpose is taken only for an app whose `IssuerRpc` view says `signupBackupOn` (the API's `PASSKEYS` on and the app
+naming `passkey`, `apps/api/src/issuer-apps.ts`), checked at `start` and again at `verify`, so a switch turned off
+or an app's passkey removed in between mints nothing and mails no notice; a missing field (an older API) is off.
+**Accepted risk (D1030, the review of PR 352):**
+login CSRF, someone getting a victim to prove their email or Google account for a nonce the attacker chose; the
+sign-in window must show the backup's email or Google account to the person before the backup is sent (piece 6-4).
 
 **Where a reviewer should attack first:** (1) `signup_link`'s first assertion and the claim that the combined login
 always derives in the same receipt (a path that opens the session and keeps the link but doesn't derive); (2) the
@@ -2289,6 +2321,7 @@ relayer's NEAR, the MPC's work and the contract's storage, never a wallet. The w
 | A passkey proof is taken at `POST /v1/login`, at the removal routes (`retire.ts`), as the acting side at the three link routes (below), and at Passport Home's gate and derive (`hana-home` only, P5-c, D1032); `POST /v1/sessions` and every other route still refuse it | `toCreateSession`'s `passkey` option, set by `toLogin` alone; "POST /v1/sessions never takes a passkey proof" |
 | **The link routes with a passkey** (piece 6, P5-b; contract v7, D1013): `/v1/link`'s `accountJwt` and `/v1/link/cancel`'s and `/unlink`'s `jwt` may be the passkey's **ordinary** proof for `passkey:<the app's scope>`, carrying the same nonce's 32 bytes a token would; `newJwt` is always a token. Only with `PASSKEYS` on **and** a v7 contract (`get_config` lists `retire_delay_ms`); otherwise the body is refused with the words from before passkeys, and with the switch off nothing more is read. Before any relay: a registering proof (`422 registering_proof`), a `hana-home` or another scope's proof (`403 scope_mismatch`), a broken signature (`401`), an unknown passkey (`409 passkey_not_set_up`), a nonce for another action, epoch or salt (`422 link_mismatch`), and a passkey whose removal is in force (`409 sign_in_removed`, retire.rs `assert_not_removed`) are refused. An **add** is gated like a sign-in: the app's `login_methods` must name `passkey` (as an email token needs `email` there), the app's stop applies, and the open-relay slot is the app's. A **cancel or unlink** is not (as email's removal and `retire.ts` are not): a hostile link can be cancelled and a hostile backup removed after a partner turns passkeys off or staff stop them, and its slot comes from the wallet's own pool, which other wallets' relays can't fill. Every route: the address's block after refused proofs, its open-relay slots, and a contract refusal of the proof settled as a sign-in's (mismatch event, block, the app's automatic stop) | `links.ts`, `passkey/relay.ts`; `test/passkey-links.test.ts` (every refusal asserts nothing was sent; "off" asserts the byte-identical answers and no reads) |
 | `/v1/link/unlink` judges who holds the root's power as the contract does (security review of PR 348): once a passkey root's removal is in force, the oldest active member (`acting_root`: lowest `effectiveAtMs`, lower identity key on a tie), so the owner's remaining backup can remove a hostile one; an unlink that would leave no other active member is refused before a relay (`422 last_sign_in`, `after_member_left`), so it is never paid for. Before v7, or with no removal in force, the root alone, as before | `links.ts` `actingRoot`, `precheckChange`; `test/passkey-links.test.ts` "unlink under a passkey removal in force" (ties, a waiting member, a removal only waiting) |
+| A passkey login carries a `linkJwt` only as the backup chosen at sign-up, only with `PASSKEYS` on, never with `linkImmediate`, and only for a passkey with no wallet, link or account in the scope and a backup with none either, under the `signup_backup` nonce of this session and passkey; with the switch off the answers are those from before, byte for byte (D1030, D1034; "The backup chosen at sign-up in the contract", "At the API") | `toLogin`'s `signupBackups`, `precheckSignupBackup`; `passkey-signup-backup.test.ts`; `passkey-login.test.ts` "byte for byte" |
 | Nothing is relayed unless the proof verifies with the core verifier (the one the shared vectors hold equal to the contract's), for the audience `passkey:<the app's scope>` and the nonce of this very session | `verifyPasskeyProofFor`; one test per refusal, each asserting no transaction was sent |
 | The verifier's three inputs each come from their one source: the passkey domains and addresses from the chain (`get_passkey_config`, ≤ 60 s old, dropped after a mismatch), an ordinary proof's record from the chain on two RPC providers that must agree, the time from the Worker's clock with a 60 s margin on both sides | `passkey/chain.ts`, `PASSKEY_RELAY_MARGIN_MS`; the disagreement and margin tests |
 | The session key signed the passkey CKD payload, which covers the proof's exact text: a session key opens a session only with the one proof its vault chose | `passkeyCkdPayload` in `login()`; "the plain CKD payload is refused 401" |

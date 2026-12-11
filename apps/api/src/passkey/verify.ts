@@ -22,10 +22,9 @@ import type { Env } from '../env.ts';
 import type { LoginToken, LoginTokenResult } from '../login-token.ts';
 import { getConfig } from '../views.ts';
 import { PasskeyRecordDisagreement, passkeyOriginsRead, readPasskeyRecord } from './chain.ts';
+import { passkeysOn } from './switch.ts';
 
-/** `PASSKEYS`: only this value turns passkey sign-in on. */
-export const PASSKEYS_ON = 'on';
-export const passkeysOn = (env: Pick<Env, 'PASSKEYS'>): boolean => env.PASSKEYS === PASSKEYS_ON;
+export { PASSKEYS_ON, passkeysOn } from './switch.ts';
 
 /**
  * Whether a passkey proof may act on a wallet's sign-ins in this env: the switch is on and the contract is layout v7
@@ -136,7 +135,10 @@ export async function verifyPasskeyProofAt(env: Env, text: string, now: number, 
  * The panic cache's key for a passkey request (panic-cache.ts; the spec's "Abuse" table): from the verified content
  * (the method, the scope, the passkey's id and the nonce), not the request's text. A proof has one byte form, so its
  * text would do; this way the key cannot depend on that staying true. Never logged.
+ * `linkJwt`: a sign-up's backup token (D1030), whose hash is added, so a sign-up refused for its backup is never
+ * answered from the cache when the same session is sent with another backup or none. Without one the key is as before.
  */
-export async function passkeyRequestKey(method: string, scopeId: string, proof: Pick<VerifiedPasskeyProof, 'cred' | 'keyId' | 'nonceBytes'>): Promise<string> {
-  return hex(await sha256(new TextEncoder().encode(`passkey\n${method}\n${scopeId}\n${hex(proof.cred)}\n${hex(proof.keyId)}\n${hex(proof.nonceBytes)}`)));
+export async function passkeyRequestKey(method: string, scopeId: string, proof: Pick<VerifiedPasskeyProof, 'cred' | 'keyId' | 'nonceBytes'>, linkJwt: string | null = null): Promise<string> {
+  const link = linkJwt === null ? '' : `\nlink:${hex(await sha256(new TextEncoder().encode(linkJwt)))}`;
+  return hex(await sha256(new TextEncoder().encode(`passkey\n${method}\n${scopeId}\n${hex(proof.cred)}\n${hex(proof.keyId)}\n${hex(proof.nonceBytes)}${link}`)));
 }

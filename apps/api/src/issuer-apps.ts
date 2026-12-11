@@ -27,6 +27,7 @@ interface Row {
 }
 
 const emailOn = (raw: string | null | undefined): boolean => parseLoginMethods(raw).includes('email');
+const passkeyOn = (raw: string | null | undefined): boolean => parseLoginMethods(raw).includes('passkey');
 
 /**
  * The gate's rule (handlers.ts appSuspended, `scope_conflict`): any suspension bit, or the legacy status column,
@@ -36,7 +37,12 @@ const emailOn = (raw: string | null | undefined): boolean => parseLoginMethods(r
 const isActive = (row: Pick<Row, 'status' | 'suspended_by' | 'environment' | 'key'>): boolean =>
   row.status === 'active' && row.suspended_by === 0 && (row.key === undefined || row.environment === (row.key.startsWith('pk_live_') ? 'live' : 'test'));
 
-const toApp = (row: Row): IssuerApp => ({
+/**
+ * `passkeys`: the API's `PASSKEYS` switch (passkey/verify.ts `passkeysOn`). An email may be the backup chosen at a
+ * passkey's sign-up (`signupBackupOn`, D1034) only where the API would take that sign-up: the switch on and the app's
+ * `login_methods` naming `passkey`, as `POST /v1/login` requires.
+ */
+const toApp = (row: Row, passkeys: boolean): IssuerApp => ({
   id: row.id,
   name: row.name,
   scopeId: row.scope_id,
@@ -45,6 +51,7 @@ const toApp = (row: Row): IssuerApp => ({
   perMinute: row.per_minute,
   perDay: row.per_day,
   googleWebClientId: row.google_web_client_id,
+  signupBackupOn: passkeys && passkeyOn(row.login_methods),
 });
 
 const COLUMNS = 'a.id, a.name, a.scope_id, a.status, a.suspended_by, a.google_web_client_id, p.per_minute, p.per_day';
@@ -72,7 +79,7 @@ async function firstApp(db: D1Database, sql: (columns: string) => string, ...bin
  * The app behind `pk`: a key not revoked (or still in its rotation grace) of an app not deleted. Null for an unknown,
  * revoked or deleted app's key (the issuer answers 401 invalid_key); a suspended app comes back with `active` false.
  */
-export async function issuerAppByKey(db: D1Database, pk: string, now: number): Promise<IssuerApp | null> {
+export async function issuerAppByKey(db: D1Database, pk: string, now: number, passkeys = false): Promise<IssuerApp | null> {
   const row = await firstApp(
     db,
     (c) => `SELECT ${c}, k.key, s.environment FROM app_keys k JOIN apps a ON a.id = k.app_id JOIN scopes s ON s.scope_id = a.scope_id
@@ -81,13 +88,13 @@ export async function issuerAppByKey(db: D1Database, pk: string, now: number): P
     pk,
     now,
   );
-  return row ? toApp(row) : null;
+  return row ? toApp(row, passkeys) : null;
 }
 
 /** The app by id (verify: the challenge names its app; a suspended or deleted app's challenges mint nothing). */
-export async function issuerAppById(db: D1Database, id: string): Promise<IssuerApp | null> {
+export async function issuerAppById(db: D1Database, id: string, passkeys = false): Promise<IssuerApp | null> {
   const row = await firstApp(db, (c) => `SELECT ${c} FROM apps a JOIN plans p ON p.id = a.plan WHERE a.id = ?1 AND a.deleted_at IS NULL`, id);
-  return row ? toApp(row) : null;
+  return row ? toApp(row, passkeys) : null;
 }
 
 /**

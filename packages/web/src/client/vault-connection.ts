@@ -386,7 +386,7 @@ export class VaultConnection {
 
   /**
    * Sends a port request as soon as the vault holds its end of the port (`connected`), without waiting for `ready`
-   * (D1020: `hana_logout`, so a vault still starting hears a sign-out at once). The vault answers it after its start.
+   * (`hana_logout`, so a vault still starting hears a sign-out at once). The vault answers it after its start.
    * A handshake that fails after it was sent rejects it as it rejects `ready`.
    */
   async requestConnected<M extends PortMethod>(method: M, params?: PortParamsMap[M]): Promise<PortResultMap[M]> {

@@ -26,7 +26,7 @@ export interface EvmSponsorHost {
   /** The chains the vault reported in `sponsoredChains`, or [] (an older vault, a build without sponsorship). */
   sponsoredChains(): readonly number[];
   request<M extends PortMethod>(method: M, params?: PortParamsMap[M]): Promise<PortResultMap[M]>;
-  /** Quiet sign-in (D1009), synchronously in the caller's click: null unless a sign-in is loading the wallet (client.ts #walletWait). */
+  /** Quiet sign-in, synchronously in the caller's click: null unless a sign-in is loading the wallet. */
   walletWait?(): Promise<ApprovalTicket> | null;
   /** The client's `ready` (it rejects as `hana.ready` does, after the client's own timeouts), for `sponsorship`. */
   ready?(): Promise<unknown>;

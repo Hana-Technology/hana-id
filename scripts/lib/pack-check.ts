@@ -116,7 +116,7 @@ export function sourceMapProblems(pkgName: string, file: string, map: unknown): 
  * Internal references a partner can't follow, in the comments of a shipped type declaration (partners read them as
  * editor tooltips): a decision number, a repo doc, a batch or build plan.
  */
-const INTERNAL_REFERENCE = /\bD\d{2,3}\b|\bdocs\/[a-zA-Z]|[Bb]atch [A-C]\d{0,2}\b|batch-[a-c]|[Bb]uild plan|\b[a-z0-9-]+\.md\b|\bapps\/[a-z]|\bpackages\/[a-z]/u;
+const INTERNAL_REFERENCE = /\bD\d{2,4}\b|\bdocs\/[a-zA-Z]|[Bb]atch [A-C]\d{0,2}\b|batch-[a-c]|[Bb]uild plan|\b[a-z0-9-]+\.md\b|\bapps\/[a-z]|\bpackages\/[a-z]/u;
 
 /** Problems in a `.d.ts`: a comment line that carries an internal reference (the lines themselves are named). */
 export function typeCommentProblems(pkgName: string, file: string, text: string): string[] {

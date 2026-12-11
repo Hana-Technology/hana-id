@@ -779,10 +779,10 @@ never the code. Suggested:
 | `email_code` | a code was emailed | "Check your email for a code" |
 | `token` | Google or the email code answered | "Signing in…" |
 | `linking` | this sign-in joins two sign-in methods | "Signing in…" |
-| `chain` | the last step; the window usually closes now | "Loading your wallet…" |
+| `chain` | the window's part is done; the wallet loads (the window usually closes now) | "Loading your wallet…" |
 | `wallet_found` | a returning wallet was recognised | "Loading your wallet…" |
 | `wallet_new` | a first sign-in | "Creating your wallet…" |
-| `key_pending` | a few seconds' wait on Google's side | "Almost ready…" |
+| `key_pending` | up to 30 s while Journear switches on Google's new key | "Almost ready…" |
 | `done` | the wallet is ready; `login()` resolves next | "Signed in" |
 
 `hana.ready` rejects with `vault_unavailable` when the vault doesn't load. The SDK gives the vault frame 5 s to answer
@@ -865,8 +865,9 @@ gets a new one, so it can't be used to recognise a user across pages. Turning th
 - A hand-made fake `window` needs at least `document.createElement` (the SDK adds a frame and a hidden status
   `div`), `document.body`, `addEventListener` / `removeEventListener` on the window and its `document`, the window's
   `dispatchEvent`, and `localStorage` (without it, a sign-out doesn't hold across a reload).
-- Journear Passport doesn't load in a test, so `hana.ready` rejects (`vault_unavailable`). Test your screens
-  against a stand-in for `@hana-id/web` that sends the same events, and try real sign-in by hand on sandbox-dev.
+- Journear Passport doesn't load in a test, so `hana.ready` rejects (`vault_unavailable`), but only after about 5 to
+  10 s: don't await it in tests. Test your screens against a stand-in for `@hana-id/web` that sends the same events,
+  and try real sign-in by hand on sandbox-dev.
 
 ## 4. Log in, log out
 
@@ -887,7 +888,7 @@ button.addEventListener('click', async () => {
 - **After `cancelLogin()`, the Journear Passport window may stay open** (on Google's page, for example). The SDK
   closes it only if it hadn't loaded yet. That's fine: nothing the user does in it can sign them in any more; if they
   carry on, it says "Sign-in stopped" or closes. Don't try to close it yourself or wait for it. A new `login()` opens
-  a new window. Journear's card has no Cancel button: your page's Cancel is the way to stop a sign-in.
+  a new window. Journear's card has no Cancel button: your page's Cancel is how your page stops a sign-in.
 - <a id="a-repeat-login-joins"></a>**A repeat `login()` joins the running sign-in** (SDK 0.7.0; with 0.5.3 or
   earlier a second `login()` replaces the first, which rejects with
   `login_cancelled`). A user who clicks your Sign in or Connect button again while a sign-in runs no longer starts

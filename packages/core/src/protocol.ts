@@ -598,7 +598,7 @@ export const NEAR_SDK_MIN = '0.4.0';
 export const EVM_SPONSOR_SDK_MIN = '0.5.0';
 
 /**
- * Quiet sign-in (D1009): the first SDK that holds signing calls made while the wallet loads and knows the
+ * Quiet sign-in: the first SDK that holds signing calls made while the wallet loads and knows the
  * `approvalWaiting` event (an older one would drop the message).
  */
 export const APPROVAL_WAIT_SDK_MIN = '0.6.0';
@@ -950,7 +950,7 @@ export interface PortEventMap {
    */
   approvalWindow: { open: boolean };
   /**
-   * Quiet sign-in (D1009): an approval window the page opened while the wallet was loading took the vault's
+   * Quiet sign-in: an approval window the page opened while the wallet was loading took the vault's
    * hana:approve-wait and is on show, saying so. Only then does the SDK read that window's closing as the user's
    * "no" (4001). Sent only to an SDK of APPROVAL_WAIT_SDK_MIN or later.
    */
@@ -1275,7 +1275,7 @@ export interface WindowMessageMap {
    */
   'hana:approve-close': Record<string, never>;
   /**
-   * Quiet sign-in (D1009). Vault → a partner-opened approval popup it adopted while a sign-in is loading the wallet,
+   * Quiet sign-in. Vault → a partner-opened approval popup it adopted while a sign-in is loading the wallet,
    * before any request: `loading` (hold the adopt timeout and say "Almost ready…"), `slow` (say "Taking a bit
    * longer…"), `done` (the wallet is ready: the adopt timeout runs from now). It carries nothing of a request. A page
    * that predates it drops it and closes after its adopt timeout, as before.

@@ -262,6 +262,14 @@ describe('typeCommentProblems', () => {
     expect(dts(' * as apps/api does it')).toHaveLength(1);
   });
 
+  it('finds a four-digit decision number too', () => {
+    expect(dts('    /** Quiet sign-in (D1009): the wallet loads. */')).toEqual([
+      '@hana-id/web: dist/a.d.ts has an internal reference in a comment: /** Quiet sign-in (D1009): the wallet loads. */',
+    ]);
+    expect(dts(' * (D1020, D1013)')).toHaveLength(1);
+    expect(dts(' * D10000 is not a decision number')).toEqual([]);
+  });
+
   it('leaves code, ordinary words and other files alone', () => {
     expect(dts('export declare const D428: number;')).toEqual([]);
     expect(dts('/** A Deposit of 100 units, with HD wallets. */')).toEqual([]);

@@ -198,7 +198,7 @@ export interface ApprovalSummary {
    */
   readonly reviewed?: true;
   /**
-   * D1011: the program a lone call uses, when the title is "use an unknown program" and so no sentence names it. The
+   * The program a lone call uses, when the title is "use an unknown program" and so no sentence names it. The
    * page writes it out whole in a "Program" row under the title's boxes: the user can always see which program it is.
    */
   readonly programRow?: string;
@@ -797,7 +797,7 @@ const chainName = (chainId: number): string => evmChainInfo(chainId)?.name ?? 't
 
 /**
  * The one-time setup note (amber): only when the approval also signs the account's EIP-7702 authorization.
- * Never the words "upgrade" or "smart account" (the Tech Lead's rule): what it does for the user, in their terms.
+ * Never the words "upgrade" or "smart account": what it does for the user, in their terms.
  */
 export const accountSetupNote = (chainId: number): SummaryWarning => ({
   level: 'warning',
@@ -1979,7 +1979,7 @@ export const RELAYED_FEE: SummaryText = FREE_FEE;
 /**
  * The risk that a relayed call acts as the user (it was half of the blue relayer note): the contract it calls can
  * use anything the user keeps with it. Amber, named by the receiver (an account id the decoder checked).
- * D1007 piece 1 (the wording pass): it was "This acts as you: {contract} can use anything you keep with it." and
+ * It was "This acts as you: {contract} can use anything you keep with it." and
  * "Acts as you with {contract}". The same fact and the same colour; only the first words changed.
  */
 export const actsAsYou = (receiver: string): SummaryWarning => ({

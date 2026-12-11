@@ -32,7 +32,7 @@ export interface HanaState {
    */
   readonly loginStage: HanaLoginStage | null;
   /**
-   * Quiet sign-in (D1009): true while a sign-in is loading the wallet (`hana.walletLoading`): after the sign-in window
+   * Quiet sign-in: true while a sign-in is loading the wallet (`hana.walletLoading`): after the sign-in window
    * has done its part and until the sign-in ends. `status` is `logging_in` throughout. For your own loading state.
    */
   readonly walletLoading: boolean;

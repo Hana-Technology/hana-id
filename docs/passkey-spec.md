@@ -3019,11 +3019,17 @@ Tech Lead chose on 2026-12-11:
 - *Code mail* (its own purpose, D199): subject "Your code to add this email as a backup in App"; heading "Your code
   to add this email as a backup"; first line "Your code to add this email as a backup in “App”:", then the code; last
   line "Didn’t just sign up with a passkey? Ignore this email."
-- *Notice mail* once it is a backup: subject and heading reused ("A sign-in method was added in App"); "This email and
+- *Notice mail* once it is a backup: subject and heading reused (subject "A sign-in method was added in App", heading
+  "A sign-in method was added"); "This email and
   a passkey now both open your Journear wallet in “App”."; then "Not you? Someone made a wallet with your email as its
   backup. Change your email password, then sign in to “App” with this email to remove it. Don’t add money to that
   wallet."
 - *When:* at minting, as the automatic link's notice is (no new route), only to the address being added.
+- *Rendered under the house rules:* subjects carry the app's name without the curly quotes, headings carry no app
+  name (D687); the lines above are as rendered.
+- *Gate* (the issuer review of PR 352): the API tells the issuer per app `signupBackupOn` (`PASSKEYS` on and the app
+  naming `passkey`); the issuer refuses `signup_backup` unless it is true, at `start` and again at `verify`
+  (`403 signup_backup_disabled`); a missing field (an older API) is off.
 
 **For 6-4** (the security review of PR 352): the login-CSRF risk D1030 accepted stands, so the sign-in window shows
 the backup's email address or Google account to the person before the backup is sent with the sign-up.

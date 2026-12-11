@@ -602,6 +602,10 @@ export const PASSKEY_PROVIDER = 'passkey';
 
 // ---- start ----
 
+/** `signup_backup` where the app (or the API's `PASSKEYS`) doesn't take a passkey sign-up's backup (D1034). */
+export const SIGNUP_BACKUP_DISABLED = 'signup_backup_disabled';
+const SIGNUP_BACKUP_DISABLED_MESSAGE = 'A backup at sign-up is not turned on for this app';
+
 export async function handleStart(request: Request, ctx: Ctx): Promise<Response> {
   const { deps } = ctx;
   const parsed = await readJson(request, MAX_BODY);
@@ -643,6 +647,9 @@ export async function handleStart(request: Request, ctx: Ctx): Promise<Response>
   const c = commitmentNonce(deps.env.SIGNER_ACCOUNT, b.purpose, b.commitment, now, maxSessionMs(deps.env));
   if (!c.ok) return fail(ctx, 400, 'bad_request', c.message);
   if (c.value.scopeId !== app.scopeId) return fail(ctx, 400, 'scope_mismatch', 'The commitment is for another app’s scope');
+  // The backup chosen at a passkey's sign-up (D1034) only where the API would take that sign-up: its `PASSKEYS` on and
+  // the app naming `passkey` (`signupBackupOn`; absent from an older API: off). Before the mailbox's and app's limits.
+  if (c.value.purpose === 'signup_backup' && app.signupBackupOn !== true) return fail(ctx, 403, SIGNUP_BACKUP_DISABLED, SIGNUP_BACKUP_DISABLED_MESSAGE);
   // A code that removes a passkey, or cancels its removal, exists only where the contract has those two methods
   // (layout v7: `get_config` then lists `retire_delay_ms`, read here from the 60 s cache). On an older contract the
   // answer is the one an unknown action has always had, before any limit is counted or anything is mailed.
@@ -890,6 +897,8 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
   if (isHomePurpose(rec.purpose) && homeRoute) return homeVerified(ctx, cid, rec, rec.purpose, homeRoute);
   const app = await appById(deps.env.API, rec.appId);
   if (!app?.active || !app.emailOn || app.scopeId !== rec.scopeId) return fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app');
+  // Checked again at minting (D1034): a switch turned off since `start` mints nothing and mails no notice.
+  if (rec.purpose === 'signup_backup' && app.signupBackupOn !== true) return fail(ctx, 403, SIGNUP_BACKUP_DISABLED, SIGNUP_BACKUP_DISABLED_MESSAGE);
   const email = await decryptEmail(cid, rec.emailEnc);
   if (email === null) return gone();
   const sub = await emailSub(keys.sub, email);

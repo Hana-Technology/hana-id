@@ -8,9 +8,12 @@ import { fromHex, sha256, toHex } from '../src/bytes.ts';
 import { START_PURPOSES, commitmentNonce } from '../src/commitment.ts';
 import { CODE_HEADINGS, SIGNUP_BACKUP_IGNORE, codeMail, linkNoticeMail } from '../src/mail.ts';
 import { autoLinkPreimage, linkAccountPreimage, linkChangePreimage, linkNewPreimage, nonceOf, sessionPreimage, signupBackupPreimage } from '../src/layouts.ts';
+import type { IssuerRpcClient } from '@hana-id/console-core';
 import { decodeToken, env, harness, seedApp, sessionCommitment } from './helpers.ts';
 
 type H = Awaited<ReturnType<typeof harness>>;
+/** An app that takes a passkey sign-up's backup: it names `passkey` (the test API runs with `PASSKEYS` on). */
+const PASSKEY_APP = { methods: 'google,email,passkey' };
 const start = (h: H, body: Record<string, unknown>) => h.call('/v1/email/start', body);
 const HOST = new URL(env.AUTH_ORIGIN).host;
 const randomIk = (): string => toHex(crypto.getRandomValues(new Uint8Array(32)));
@@ -35,7 +38,7 @@ async function backup(h: H, app: { pk: string; scope: string }, email: string, c
 describe('the signup_backup purpose (D1034)', () => {
   it('start takes it; verify mints a token whose nonce is the signup_backup nonce of this session and passkey, recorded with its purpose', async () => {
     const h = await harness();
-    const app = await seedApp(h);
+    const app = await seedApp(h, PASSKEY_APP);
     expect(START_PURPOSES).toContain('signup_backup');
     const { v, commitment } = await backup(h, app, 'bea@example.com');
     expect(v.status).toBe(200);
@@ -91,8 +94,8 @@ describe('the signup_backup purpose (D1034)', () => {
 
   it('refuses a commitment not in its exact shape, a session no API would open, or another app’s scope: 400, nothing mailed', async () => {
     const h = await harness();
-    const app = await seedApp(h);
-    const other = await seedApp(h);
+    const app = await seedApp(h, PASSKEY_APP);
+    const other = await seedApp(h, PASSKEY_APP);
     const good = backupCommitment(app.scope, h.clock.now).json;
     const { passkeyIk: _drop, ...noIk } = good;
     const bad: [Record<string, unknown>, string][] = [
@@ -116,7 +119,7 @@ describe('the signup_backup purpose (D1034)', () => {
 
   it('links not open on chain (wallets before v3 not recorded): verify refuses 409, no token, no notice', async () => {
     const h = await harness();
-    const app = await seedApp(h);
+    const app = await seedApp(h, PASSKEY_APP);
     h.chain.unrecorded = true;
     const { v } = await backup(h, app, 'dee@example.com');
     expect([v.status, ((await v.json()) as { code: string }).code]).toEqual([409, 'links_unavailable']);
@@ -127,7 +130,7 @@ describe('the signup_backup purpose (D1034)', () => {
 describe('the sign-up backup’s mails (the Tech Lead’s words, 2026-12-11)', () => {
   it('the code mail: subject, first line, code, last line; no "with Journear"; the same at a resend', async () => {
     const h = await harness();
-    const app = await seedApp(h, { name: 'Sodax' });
+    const app = await seedApp(h, { ...PASSKEY_APP, name: 'Sodax' });
     const email = 'eve@example.com';
     const s = await start(h, { pk: app.pk, email, purpose: 'signup_backup', commitment: backupCommitment(app.scope, h.clock.now).json });
     const { challengeId } = (await s.json()) as { challengeId: string };
@@ -169,7 +172,7 @@ describe('the sign-up backup’s mails (the Tech Lead’s words, 2026-12-11)', (
 
   it('the notice: one mail, at minting, to the address being added and nobody else, in the chosen words', async () => {
     const h = await harness();
-    const app = await seedApp(h, { name: 'Sodax' });
+    const app = await seedApp(h, { ...PASSKEY_APP, name: 'Sodax' });
     const email = 'fox@example.com';
     const before = h.sender.sent.length;
     const { v } = await backup(h, app, email);
@@ -207,5 +210,58 @@ describe('the sign-up backup’s mails (the Tech Lead’s words, 2026-12-11)', (
     const google = linkNoticeMail({ to: 'a@example.com', appName: 'Wallet', pending: false });
     expect(google.text).toContain('This email and a Google account now both open the same Journear wallet in “Wallet”.');
     expect(linkNoticeMail({ to: 'a@example.com', appName: 'Wallet', pending: false, other: 'google' }).text).toBe(google.text);
+  });
+});
+
+describe('the gate: only where the API takes a passkey sign-up’s backup (D1034)', () => {
+  const refused = async (r: Response) => [r.status, ((await r.json()) as { code: string }).code];
+
+  it('on (PASSKEYS on, the app names passkey): taken; off (the app doesn’t name passkey): 403 at start, nothing counted or mailed', async () => {
+    const h = await harness();
+    const on = await seedApp(h, PASSKEY_APP);
+    expect((await backup(h, on, 'on@example.com')).v.status).toBe(200);
+    const off = await seedApp(h, { methods: 'google,email' });
+    const r = await start(h, { pk: off.pk, email: 'off@example.com', purpose: 'signup_backup', commitment: backupCommitment(off.scope, h.clock.now).json });
+    expect(await refused(r)).toEqual([403, 'signup_backup_disabled']);
+    expect(h.sender.to('off@example.com')).toEqual([]);
+    // Every other purpose of such an app is as before.
+    expect((await start(h, { pk: off.pk, email: 'off@example.com', purpose: 'session', commitment: sessionCommitment(off.scope, h.clock.now).json })).status).toBe(202);
+  });
+
+  it('a field missing from the API’s answer (an older API) is off; a field of the wrong type is a malformed answer', async () => {
+    const strip = (mode: 'missing' | 'wrong'): IssuerRpcClient => {
+      const real = env.API as unknown as IssuerRpcClient;
+      const edit = async (p: Promise<unknown>): Promise<never> => {
+        const r = (await p) as { app?: unknown };
+        if (!r.app || typeof r.app !== 'object') return r as never;
+        const { signupBackupOn: _gone, ...app } = r.app as Record<string, unknown>;
+        return { ...r, app: mode === 'missing' ? app : { ...app, signupBackupOn: 'yes' } } as never;
+      };
+      return { appByKey: (c) => edit(real.appByKey(c)), appById: (c) => edit(real.appById(c)), scopeHasEmailApp: (c) => real.scopeHasEmailApp(c) } as IssuerRpcClient;
+    };
+    for (const mode of ['missing', 'wrong'] as const) {
+      const h = await harness();
+      h.deps.env = { ...h.deps.env, API: strip(mode) as never };
+      const app = await seedApp(h, PASSKEY_APP);
+      const r = await start(h, { pk: app.pk, email: 'old@example.com', purpose: 'signup_backup', commitment: backupCommitment(app.scope, h.clock.now).json });
+      if (mode === 'missing') expect(await refused(r)).toEqual([403, 'signup_backup_disabled']);
+      else expect(r.status).toBeGreaterThanOrEqual(500);
+      expect(h.sender.sent).toEqual([]);
+    }
+  });
+
+  it('turned off between start and verify: verify refuses 403, mints no token and mails no notice', async () => {
+    const h = await harness();
+    const app = await seedApp(h, PASSKEY_APP);
+    const email = 'flip@example.com';
+    const s = await start(h, { pk: app.pk, email, purpose: 'signup_backup', commitment: backupCommitment(app.scope, h.clock.now).json });
+    expect(s.status).toBe(202);
+    const { challengeId } = (await s.json()) as { challengeId: string };
+    await env.API_TEST_DB.prepare("UPDATE apps SET login_methods = 'google,email' WHERE id = ?1").bind(app.id).run();
+    const v = await h.call('/v1/email/verify', { challengeId, code: h.sender.codeFor(email) });
+    expect(await refused(v)).toEqual([403, 'signup_backup_disabled']);
+    expect(h.sender.to(email).map((m) => m.kind)).toEqual(['code']);
+    const minted = await env.DB.prepare("SELECT COUNT(*) AS n FROM email_issuance WHERE app_id = ?1 AND purpose = 'signup_backup'").bind(app.id).first<{ n: number }>();
+    expect(minted?.n).toBe(0);
   });
 });

@@ -22,9 +22,9 @@ import type { Env } from '../env.ts';
 import type { LoginToken, LoginTokenResult } from '../login-token.ts';
 import { PasskeyRecordDisagreement, passkeyOriginsRead, readPasskeyRecord } from './chain.ts';
 
-/** `PASSKEYS`: only this value turns passkey sign-in on. */
-export const PASSKEYS_ON = 'on';
-export const passkeysOn = (env: Pick<Env, 'PASSKEYS'>): boolean => env.PASSKEYS === PASSKEYS_ON;
+import { passkeysOn } from './switch.ts';
+
+export { PASSKEYS_ON, passkeysOn } from './switch.ts';
 
 /**
  * The contract judges `expires_at_ms` against the block time of the block the relayed transaction lands in:

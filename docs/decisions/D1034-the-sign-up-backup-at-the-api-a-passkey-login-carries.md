@@ -23,14 +23,22 @@
      issuer computes (`signupBackupPreimage`), so its token serves that one sign-up's backup and nothing else. Code
      mail: subject "Your code to add this email as a backup in App", heading "Your code to add this email as a
      backup", first line "Your code to add this email as a backup in “App”:", then the code, last line "Didn’t just
-     sign up with a passkey? Ignore this email." Notice mail: subject and heading reused ("A sign-in method was added
-     in App"), then "This email and a passkey now both open your Journear wallet in “App”." and "Not you? Someone made
+     sign up with a passkey? Ignore this email." Notice mail: subject and heading reused (subject "A sign-in method was
+     added in App", heading "A sign-in method was added"), then "This email and a passkey now both open your Journear wallet in “App”." and "Not you? Someone made
      a wallet with your email as its backup. Change your email password, then sign in to “App” with this email to
      remove it. Don’t add money to that wallet." **Sent at minting**, as the automatic link's notice is (no new
-     route), to the address being added only.
+     route), to the address being added only. **The chosen lines are rendered under the existing house rules:** a
+     subject names the app without the curly quotes (`src/mail.ts`, "Subjects name the app only when it is
+     display-safe"), and a heading holds fixed words with no app name (D687); so the subjects and headings above are
+     those rules' renderings of the chosen lines, not new wording.
   8. **From the security review of the API part** (PR 352, approved): `not_new_wallet` stays its own reason (only
      the passkey's holder sees it; the window needs it to say "sign in instead"); the login-CSRF risk D1030 accepted
      stands, so the sign-in window shows the backup's email or Google account before the backup is sent (piece 6-4).
+  9. **From the review of the issuer part** (PR 352, approved): a gate. The API's `IssuerRpc` app view gains
+     `signupBackupOn` = `PASSKEYS` on and the app's `login_methods` naming `passkey` (where `POST /v1/login` would take
+     the sign-up); the issuer refuses `signup_backup` unless it is true (`403 signup_backup_disabled`), at `start`
+     (before the mailbox's and the app's limits are counted) and again at `verify` (no token, no notice); a missing field, from an API before
+     it, means refuse; a non-boolean is a malformed answer (`503 api_unavailable`).
 - **Why.** The API only refuses early, to save the relayer's gas; the contract decides. Mirroring `signup_link`'s
   checks and order keeps the API's answers the contract's, and the new reason name keeps a client able to tell "this
   passkey already has a wallet" from the backup's own refusals.

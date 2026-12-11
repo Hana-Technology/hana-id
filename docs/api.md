@@ -2882,9 +2882,12 @@ three methods, each one strict object in (`@hana-id/console-core` `issuer-apps.t
 | `appById` | `{appId}` (`[A-Za-z0-9_-]{1,96}`) | `{ok: true, app: IssuerApp \| null}`: an undeleted app |
 | `scopeHasEmailApp` | `{scopeId}` (`[a-z0-9]{1,64}`) | `{ok: true, hasEmailApp}`: an active, undeleted app of the scope with email on (at most 50 apps read) |
 
-`IssuerApp` is `{id, name, scopeId, active, emailOn, perMinute, perDay, googleWebClientId}`: `active` needs no
-suspension bit, the legacy `status` active and (by key) the key's prefix naming the scope's environment; `emailOn`
-needs `login_methods` to list `email` (false for every app before migration 0010). A bad input is
+`IssuerApp` is `{id, name, scopeId, active, emailOn, perMinute, perDay, googleWebClientId, signupBackupOn}`: `active`
+needs no suspension bit, the legacy `status` active and (by key) the key's prefix naming the scope's environment;
+`emailOn` needs `login_methods` to list `email` (false for every app before migration 0010); `signupBackupOn` (D1034)
+needs the API's `PASSKEYS` to be exactly `"on"` and `login_methods` to list `passkey` (where `POST /v1/login` would
+take a passkey sign-up). The issuer reads a missing `signupBackupOn` (an API from before it) as false, and any value
+but a boolean as a malformed answer (`503 api_unavailable`). A bad input is
 `{ok: false, code: "bad_request"}`, a D1 error `{ok: false, code: "internal"}`; only those are logged (`event: "rpc"`,
 `method: "issuer.<name>"`, never the key, app or scope). The issuer fails the request closed on any non-`ok` answer
 (`503 api_unavailable`, below).
@@ -4491,7 +4494,9 @@ the API's apps through `IssuerRpc` (above; no API D1 binding, D434); it writes n
 memberIk, epoch, salt}` (iks 64 lowercase hex), `signup_backup` (D1034: this address as the backup chosen at a
 passkey's sign-up; commitment = the `session` fields of the sign-up's session plus `passkeyIk`, the passkey's identity
 key; nonce = the `signup_backup` nonce, `src/layouts.ts` `signupBackupPreimage`, checked against core's shared vectors;
-no sealed address). `auto_link` is refused here (google-match prepares it, D195). The
+no sealed address; `403 signup_backup_disabled` "A backup at sign-up is not turned on for this app" unless the app's
+`signupBackupOn` is true, after the commitment's checks and before any mailbox or app limit is counted, and again at
+`verify`). `auto_link` is refused here (google-match prepares it, D195). The
 address is normalized by `@hana-id/email` (`400 invalid_email`); a disposable domain or its subdomain is `400
 email_domain_not_allowed`.
 
@@ -4596,10 +4601,12 @@ answer and never changing it; errors and `409`s record nothing.
   beside the email token; only the API opens it. Never on case B, the link purposes or `auto_link`.
 - `link_new`, `link_account`, `link_change`: `googleWallet: false`. `409 links_unavailable` while
   `get_config().unrecorded_wallets` (D135).
-- `signup_backup` (D1034): `200 {idToken, googleWallet: false, deviceTicket}`, `409 links_unavailable` as above. The
+- `signup_backup` (D1034): `200 {idToken, googleWallet: false, deviceTicket}`, `409 links_unavailable` as above,
+  `403 signup_backup_disabled` when the app's `signupBackupOn` is no longer true (the switch or the app's methods
+  changed since `start`: no token, no notice; the code is spent). The
   token's nonce serves that one sign-up's `linkJwt` (`POST /v1/login`, "The backup chosen at sign-up") and no other
   route. **A notice goes to this address at minting** (as `auto_link`'s, the Tech Lead's choice of 2026-12-11), to
-  nobody else: subject and heading "A sign-in method was added in App"; "This email and a passkey now both open your
+  nobody else: subject "A sign-in method was added in App", heading "A sign-in method was added"; "This email and a passkey now both open your
   Journear wallet in “App”." and "Not you? Someone made a wallet with your email as its backup. Change your email
   password, then sign in to “App” with this email to remove it. Don’t add money to that wallet." It goes even if
   the sign-up then never lands.

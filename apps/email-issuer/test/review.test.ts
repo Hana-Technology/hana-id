@@ -90,8 +90,12 @@ describe('the recipient-domain cap (H1, M4)', () => {
 });
 
 describe('the recipient-domain cap: per-prefix shares, ticketed starts, the log (scan finding 2)', () => {
-  it('one /24 gets at most 20% of a domain’s day; other requesters still get the rest; email_domain_cap at the cap', async () => {
-    const h = await harness();
+  // About 120 requests: 1 to 5 s on a quiet machine, but past the 30 s default in a loaded `pnpm verify` (2026-12-11),
+  // where every test in this file ran 10 to 20 times slower; hence the longer limit.
+  // A timed-out try stops at its next request (harness onTestFinished), so it can't run on beside the retry and put its
+  // own email_domain_cap line in the retry's logs.
+  it('one /24 gets at most 20% of a domain’s day; other requesters still get the rest; email_domain_cap at the cap', { timeout: 120_000 }, async ({ onTestFinished }) => {
+    const h = await harness({}, { onTestFinished });
     h.clock.now = morning;
     const apps = await Promise.all(Array.from({ length: 3 }, () => seedApp(h)));
     const dom = `corp${uid().replace(/[^a-z0-9]/gu, '')}.example`;

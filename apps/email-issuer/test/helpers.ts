@@ -277,7 +277,15 @@ export interface Harness {
 
 let googleSingleton: FakeGoogle | null = null;
 
-export async function harness(over: Partial<Deps> = {}): Promise<Harness> {
+/**
+ * `onTestFinished`: the test context's, for long request loops. Vitest doesn't stop a try that ran past its time limit:
+ * its body keeps sending requests while the retry runs, slowing the retry and writing its logs into the retry's
+ * `captureLogs` (shown 2026-12-11). With it, a try's next `call` after that try ended throws instead. (Not the context's
+ * `signal`: vitest 4 hands the retry the same signal, already aborted by the first try's timeout.)
+ */
+export async function harness(over: Partial<Deps> = {}, { onTestFinished }: { onTestFinished?: (fn: () => void) => void } = {}): Promise<Harness> {
+  const ended = new AbortController();
+  onTestFinished?.(() => ended.abort(new Error('this try of the test has ended (its time limit, or a retry started)')));
   const chain = new FakeChain();
   googleSingleton ??= await FakeGoogle.create();
   const google = googleSingleton;
@@ -305,6 +313,7 @@ export async function harness(over: Partial<Deps> = {}): Promise<Harness> {
     ...over,
   };
   const call: Harness['call'] = async (path, body, opts = {}) => {
+    ended.signal.throwIfAborted();
     // A random IPv4 address on its own /24 (10.x.y.z: x and y random), so tests don't share aggregate windows.
     const randomIp = `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
     const headers = new Headers(opts.headers ?? {});

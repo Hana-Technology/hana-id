@@ -3311,7 +3311,7 @@ for both.
 | `why-member-word` | the link was made again since this browser remembered it | expected once; the next sign-in goes ahead |
 | `why-member-notice` | the remembered wording does not fit the link as NEAR now describes it | expected once; the next sign-in goes ahead or waits by the email check's answer |
 | `why-member-retiring` | the wallet's first sign-in method is being removed, or was | expected while that lasts |
-| `why-word-unwritten` | the browser's store could not be written (blocked storage, a stuck IndexedDB) | check the browser's site-data settings for the vault's origin |
+| `why-word-unwritten` | the browser's store could not be written (blocked storage, a stuck IndexedDB), or another tab signed in at the same moment | once with two tabs: expected; repeated: check the browser's site-data settings for the vault's origin |
 | `why-member-root`, `why-account-unread`, `why-account-malformed`, `why-account-mismatch`, `why-account-disagree` | the two providers' answers about the linked wallet differ, are missing or are not what the account's own answer says | a provider is stale or wrong: report it if it repeats |
 | `why-pin-unknown` | the browser's store could not be read (blocked storage, a stuck IndexedDB) | check the browser's site-data settings for the vault's origin |
 | `why-not-own` | NEAR says the account is a member of another wallet, or has a link waiting | expected for a linked account |

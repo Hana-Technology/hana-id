@@ -532,34 +532,114 @@ describe('an automatic link: only on a remembered `silent`', () => {
     expect(await stored(b)).toBeUndefined();
   });
 
+  /** The next page's store with its marker write (`putIf` of a `member-link-used` entry) replaced; counts the tries. */
+  function markerWrite(b: Browser, write: (real: Awaited<ReturnType<typeof openRecordStore>>, key: string, match: (v: unknown) => boolean, record: never) => Promise<boolean>) {
+    const seen = { tries: 0 };
+    b.openStore = async () => {
+      const real = await openRecordStore(b.idb);
+      return {
+        ...real,
+        putIf: ((key: string, match: (v: unknown) => boolean, record: { t?: string }) => {
+          if (key !== WORD_KEY || record.t !== 'member-link-used') return real.putIf(key, match, record as never);
+          seen.tries += 1;
+          return write(real, key, match, record as never);
+        }) as typeof real.putIf,
+      };
+    };
+    return seen;
+  }
+  /** The sign-in on a new page does not go ahead: it waits for the match with `wordUnwritten`, then ends well. */
+  async function waitsUnwritten(b: Browser) {
+    const marks: string[] = [];
+    const t = await tab(b, marks);
+    const match = holdMatch(b);
+    const logins = b.backend.count('/v1/login');
+    const s = await start(t);
+    await match.seen;
+    expect(b.backend.matchCalls.at(-1)!.link).toBe(true);
+    expect(b.backend.count('/v1/login')).toBe(logins);
+    expect(whyOf(marks)).toEqual([WHY.wordUnwritten]);
+    expect(marks).not.toContain(LATE_MATCH_MARKS.ahead);
+    expect(marks).toContain(LATE_MATCH_MARKS.waited);
+    const held = await stored(b);
+    match.release();
+    const out = await finish(t, s);
+    expect(out.reply.error).toBeUndefined();
+    expect(result(out.reply).addresses).toEqual(addressesOf(pathOf(E)));
+    return { out, held };
+  }
+
   for (const how of ['fail', 'hang'] as const) {
-    it(`the store can’t record that the word was used (${how}): the sign-in does not go ahead; it waits for the match (\`wordUnwritten\`)`, { retry: 0, timeout: 15_000 }, async () => {
+    it(`the store refuses the marker write (${how}; every other write works): the sign-in does not go ahead; it waits for the match (\`wordUnwritten\`), and nothing was written`, { retry: 0, timeout: 15_000 }, async () => {
       const b = memberBrowser({ auto: true });
       await firstSignIn(b);
       await remembered(b, 'silent');
       const before = await stored(b);
-      b.openStore = async () => {
-        const real = await openRecordStore(b.idb);
-        return { ...real, put: ((key: string, record: never) => (key !== WORD_KEY ? real.put(key, record) : how === 'hang' ? new Promise<never>(() => undefined) : Promise.reject(new Error('blocked')))) as typeof real.put };
-      };
-      const marks: string[] = [];
-      const t = await tab(b, marks);
-      const match = holdMatch(b);
-      const logins = b.backend.count('/v1/login');
-      const s = await start(t);
-      await match.seen;
-      expect(b.backend.matchCalls.at(-1)!.link).toBe(true);
-      expect(b.backend.count('/v1/login')).toBe(logins);
-      expect(whyOf(marks)).toEqual([WHY.wordUnwritten]);
-      expect(marks).not.toContain(LATE_MATCH_MARKS.ahead);
-      expect(marks).toContain(LATE_MATCH_MARKS.waited);
-      match.release();
-      const out = await finish(t, s);
-      expect(out.reply.error).toBeUndefined();
-      expect(result(out.reply).addresses).toEqual(addressesOf(pathOf(E)));
-      // Worded by the awaited match (`linked`, hosted): no notice, as before D1043. The store is as it was.
+      const seen = markerWrite(b, () => (how === 'hang' ? new Promise<never>(() => undefined) : Promise.reject(new Error('blocked'))));
+      const { out, held } = await waitsUnwritten(b);
+      expect(seen.tries).toBe(1);
+      // Refused, not written: while the sign-in waited the store still held the word, never a marker.
+      expect(held).toEqual(before);
+      // Worded by the awaited match (`linked`, hosted): no notice, as before D1043; the word is as it was.
       expect(out.notices).not.toContain('member_link');
-      expect(await stored(b)).toEqual(before);
+      expect(await remembered(b, 'silent')).toEqual(before);
+    });
+  }
+
+  it('the marker write answers only after the bound (1 s): the sign-in already waits for the match and holds no marker of its own; the late answer changes nothing for it', { retry: 0, timeout: 15_000 }, async () => {
+    const b = memberBrowser({ auto: true });
+    await firstSignIn(b);
+    await remembered(b, 'silent');
+    let landed = false;
+    const seen = markerWrite(b, async (real, key, match, record) => {
+      await sleepReal(1_300);
+      const ok = await real.putIf(key, match, record);
+      landed = true;
+      return ok;
+    });
+    const marks: string[] = [];
+    const t = await tab(b, marks);
+    const match = holdMatch(b);
+    const s = await start(t);
+    await match.seen;
+    expect(landed).toBe(false);
+    expect(b.backend.matchCalls.at(-1)!.link).toBe(true);
+    expect(whyOf(marks)).toEqual([WHY.wordUnwritten]);
+    await until(() => landed, 'the late write');
+    // The store now holds a marker nobody will confirm over: forgotten. This sign-in is a waited one, as before.
+    expect(parseMemberWord(await stored(b))).toBeNull();
+    const running = (t.vault as unknown as { pending: { wordNonce: string | null } | null }).pending;
+    expect(running).toBeTruthy();
+    expect(running!.wordNonce).toBeNull();
+    match.release();
+    const out = await finish(t, s);
+    expect(out.reply.error).toBeUndefined();
+    expect(marks).not.toContain(LATE_MATCH_MARKS.ahead);
+    expect(seen.tries).toBe(1);
+    // Its own end (the awaited match said `linked`, hosted) remembers the word again.
+    await remembered(b, 'silent');
+  });
+
+  for (const [name, other] of [
+    ['forgot the word', async (b: Browser) => (await store(b)).delete(WORD_KEY)],
+    ['went ahead on it (its marker is there)', async (b: Browser) => (await store(b)).put(WORD_KEY, { v: 1, t: 'member-link-used', nonce: 'ab'.repeat(16) })],
+    ['remembered another link’s word', async (b: Browser) => (await store(b)).put(WORD_KEY, { v: 1, t: 'member-link', root: hex(E), linkId: 'cd'.repeat(32), how: 'silent' })],
+  ] as [string, (b: Browser) => Promise<void>][]) {
+    it(`two tabs: the other tab ${name} between this tab’s read of the word and its marker write: the write does not happen (the word is compared and replaced in one step) and the sign-in waits`, { retry: 0 }, async () => {
+      const b = memberBrowser({ auto: true });
+      await firstSignIn(b);
+      await remembered(b, 'silent');
+      let after: unknown;
+      const seen = markerWrite(b, async (real, key, match, record) => {
+        // The other tab's change lands now: after this tab read the word and was judged on it, before its write.
+        await other(b);
+        after = await stored(b);
+        return real.putIf(key, match, record);
+      });
+      const { held } = await waitsUnwritten(b);
+      expect(seen.tries).toBe(1);
+      // What the other tab left is untouched: no marker of this sign-in over it.
+      expect(held).toEqual(after);
     });
   }
 

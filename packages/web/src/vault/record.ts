@@ -286,7 +286,7 @@ export interface RecordStore {
    * Writes `record` under `key` only if the stored value passes `match`, read in the same transaction: a write meant
    * to follow one entry never replaces a newer one written (or a delete made) since. True when written. (D1043)
    */
-  putIf(key: string, match: (stored: unknown) => boolean, record: MemberLinkRecord): Promise<boolean>;
+  putIf(key: string, match: (stored: unknown) => boolean, record: MemberLinkRecord | MemberLinkUsed): Promise<boolean>;
 }
 
 /** Whether `stored` (as read from the store) is a record of the same session as `record`. */

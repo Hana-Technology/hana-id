@@ -3848,9 +3848,10 @@ member of an email root, or `auto` is false); `silent` when the awaited match ju
 Google-hosted; for any other wording it forgets the word. It is also forgotten with the pin (`pins.delete`, the
 member's own removal) and when the pin is written with another root. **Confirm or forget:** a sign-in that goes
 ahead on `silent` (it shows no notice) first replaces the word, in the page and in the store, by its own marker
-(`{v: 1, t: "member-link-used", nonce}`: a random value per sign-in, "nothing remembered" to every reader). That
-write is waited for, 1 s at most; if the store can't record it the sign-in does not go ahead and waits for the
-match (`why-word-unwritten`). Only that sign-in's own background match writes the word back, by answering `linked`
+(`{v: 1, t: "member-link-used", nonce}`: a random value per sign-in, "nothing remembered" to every reader), and only
+if the store still holds the very word it was judged on, compared and replaced in one transaction. That write is
+waited for, 1 s at most; if the store can't record it, or holds something else by then (another tab forgot the
+word or used it), the sign-in does not go ahead and waits for the match (`why-word-unwritten`). Only that sign-in's own background match writes the word back, by answering `linked`
 and Google-hosted with nothing contradicting, and only over that very marker, in one transaction: a confirmation
 that comes late never undoes a newer forgetting or a newer word (another sign-in, another tab). Any
 other end leaves it forgotten: another answer (the vault sets `hana-match:disagreed`), a failure, a refusal, no

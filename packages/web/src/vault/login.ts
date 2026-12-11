@@ -513,10 +513,12 @@ export interface RootPins {
   /** D1043: remembers the word, or forgets it (null). */
   setWord?(identityKeyHex: string, word: MemberWord | null): Promise<void>;
   /**
-   * D1043 (confirm or forget): replaces the word by the marker of one sign-in (`nonce`), in the page and in the store.
-   * Rejects when it could not be written: the sign-in then does not go ahead.
+   * D1043 (confirm or forget): replaces the word by the marker of one sign-in (`nonce`), in the page and in the store,
+   * only if what is stored is still `word` (the one the sign-in was judged on), compared and written in one step.
+   * False when it is not (something newer landed since); rejects when the store refuses. Either way the sign-in then
+   * does not go ahead.
    */
-  useWord?(identityKeyHex: string, nonce: string): Promise<void>;
+  useWord?(identityKeyHex: string, nonce: string, word: MemberWord): Promise<boolean>;
   /** D1043: writes the word back only if that very marker is still there (nothing newer since). True when written. */
   confirmWord?(identityKeyHex: string, nonce: string, word: MemberWord): Promise<boolean>;
 }
@@ -2130,7 +2132,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // background match, answering `linked` and Google-hosted, writes the word back, over that very marker
         // (`matchLater`). A match that never answers (the issuer down or slow, another account's access token, no
         // access token, a cancel, a newer sign-in, the page closed) leaves it forgotten: the next sign-in waits.
-        const used = allowed && ahead?.member?.how === 'silent' ? await this.useWord(google.ref) : true;
+        const used = allowed && ahead?.member?.how === 'silent' ? await this.useWord(google.ref, { root: ahead.member.root, linkId: ahead.member.linkId, how: 'silent' }) : true;
         const goAhead = allowed && used && !this.aborted;
         // D1010: why this sign-in waits, as a mark (names only; decides nothing: `goAhead` above is the decision).
         const why: WaitWhy | null = goAhead ? null : stood === null ? this.notAskedWhy(app, relayed.payload) : stood !== 'ahead' ? stood : this.aborted ? 'aborted' : !used ? 'wordUnwritten' : 'switchedOff';
@@ -3442,26 +3444,32 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
 
   /**
    * D1043 (confirm or forget): replaces the remembered `silent` by this sign-in's marker, in the page and the store,
-   * and says whether that was recorded, within PIN_READ_TIMEOUT_MS. False (a store that refuses, hangs, or has no such
-   * method): the caller waits for the match. Never rejects.
+   * and says whether that was recorded, within PIN_READ_TIMEOUT_MS. False (the stored word is no longer the one this
+   * sign-in was judged on, or a store that refuses, hangs, or has no such method): the caller waits for the match.
+   * Never rejects.
    */
-  private useWord(self: IdentityRef): Promise<boolean> {
+  private useWord(self: IdentityRef, word: MemberWord): Promise<boolean> {
     const pins = this.ctx.pins;
     const use = pins?.useWord;
     if (!pins || !use) return Promise.resolve(false);
     const nonce = toHex(randomBytes(16));
     const selfKey = identityKeyHex(this.ctx.config.scopeId, self.provider, self.sub);
     return new Promise<boolean>((resolve) => {
-      // Real time, as `readPin`.
-      const timer = realTimers.setTimeout(() => resolve(false), PIN_READ_TIMEOUT_MS);
+      // Settled once: an answer that comes after the bound changes nothing (this sign-in already waits for the match,
+      // and holds no marker to confirm over).
+      let settled = false;
       const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
         realTimers.clearTimeout(timer);
         if (ok) this.wordNonce = nonce;
         resolve(ok);
       };
+      // Real time, as `readPin`.
+      const timer = realTimers.setTimeout(() => done(false), PIN_READ_TIMEOUT_MS);
       try {
-        use.call(pins, selfKey, nonce).then(
-          () => done(true),
+        use.call(pins, selfKey, nonce, word).then(
+          (ok) => done(ok === true),
           () => done(false),
         );
       } catch {

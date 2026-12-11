@@ -434,7 +434,12 @@ export class MockApi {
       );
     if (spec.status === 'suspended') this.d1.db.prepare('UPDATE apps SET suspended_by = 1 WHERE id = ?').run(appId);
     if (spec.loginMethods) this.d1.db.prepare('UPDATE apps SET login_methods = ? WHERE id = ?').run(spec.loginMethods, appId);
-    if (spec.loginMethods?.split(',').includes('passkey')) this.chain.passkeyScopes.add(scopeId);
+    if (spec.loginMethods?.split(',').includes('passkey') && !this.chain.passkeyScopes.has(scopeId)) {
+      this.chain.passkeyScopes.add(scopeId);
+      // The scope's clients changed on the chain: GET /v1/app sees the passkey client at once, not after a view of the
+      // scope cached before it (views.ts, 10 s) runs out.
+      this.api.forgetScope(scopeId);
+    }
     if (spec.mainnetDemo) this.d1.db.prepare('UPDATE apps SET mainnet_demo = 1 WHERE id = ?').run(appId);
     if (spec.earlyAddresses) this.d1.db.prepare('UPDATE apps SET early_addresses = 1 WHERE id = ?').run(appId);
     if (spec.launched) this.d1.db.prepare('UPDATE apps SET first_login_at = ? WHERE id = ?').run(now, appId);

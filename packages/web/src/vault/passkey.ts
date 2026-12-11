@@ -155,7 +155,7 @@ class Unchecked extends Error {
   }
 }
 
-const unchecked = (code: string): PasskeyRefused => ({ kind: 'unchecked', code });
+const unchecked = (code: string): { kind: 'unchecked'; code: string } => ({ kind: 'unchecked', code });
 
 /** One view on both providers, side by side; each answer parsed by `parse`. Throws Unchecked when either fails or they differ. */
 async function both<T>(views: IndependentViews, method: string, args: unknown, parse: (raw: unknown) => T, same: (a: T, b: T) => boolean): Promise<T> {
@@ -214,7 +214,7 @@ export function parseRsaList(raw: unknown): string[] {
  */
 export async function readPasskeySettings(views: IndependentViews, scopeId: string, nowMs: () => number): Promise<PasskeySettings> {
   const [config, scope] = await Promise.all([
-    both(views, 'get_passkey_config', {}, parsePasskeyConfig, sameJson),
+    readPasskeyConfig(views),
     both(
       views,
       'scope_for_client',
@@ -227,11 +227,31 @@ export async function readPasskeySettings(views: IndependentViews, scopeId: stri
     ),
   ]);
   if (scope !== scopeId) throw new Unchecked('client_not_in_force');
-  const now = nowMs();
+  return { origins: originsInForce(config, nowMs()) };
+}
+
+/** `get_passkey_config` on both providers, which must agree. Throws Unchecked. */
+const readPasskeyConfig = (views: IndependentViews): Promise<ReturnType<typeof parsePasskeyConfig>> => both(views, 'get_passkey_config', {}, parsePasskeyConfig, sameJson);
+
+/** The pairs in force, plus each waiting addition whose time came PASSKEY_ORIGIN_MARGIN_MS ago. Throws Unchecked when none. */
+function originsInForce(config: ReturnType<typeof parsePasskeyConfig>, now: number): PasskeyOrigin[] {
   const matured = config.pending.filter((p) => p.effectiveAtMs + PASSKEY_ORIGIN_MARGIN_MS <= now).map(({ rpId, origin }) => ({ rpId, origin }));
   const origins = [...config.origins, ...matured].slice(0, MAX_PASSKEY_ORIGINS);
   if (origins.length === 0) throw new Unchecked('no_passkey_domain');
-  return { origins };
+  return origins;
+}
+
+/**
+ * The passkey domains and web addresses in force, read on both providers (no scope's client): what a proof for an
+ * audience that is no app's (Passport Home's `hana-home`, piece 6-6) is judged against. The settings, or the code.
+ */
+export async function readPasskeyOrigins(views: IndependentViews | null, nowMs: () => number): Promise<PasskeySettings | { code: string }> {
+  if (!views) return { code: 'one_provider' };
+  try {
+    return { origins: originsInForce(await readPasskeyConfig(views), nowMs()) };
+  } catch (e) {
+    return { code: e instanceof Unchecked ? e.code : 'chain_unreadable' };
+  }
 }
 
 /** The settings read, as a promise that never rejects: the settings or the refusal's code. */
@@ -290,11 +310,12 @@ function zeroDecoded(d: Decoded): void {
 }
 
 /** The record an ordinary answer's signature was made under, found by the key's candidates. Throws Unchecked. */
-async function findRecord(views: IndependentViews, scopeId: string, d: Decoded): Promise<{ record: PasskeyKey; keyId: Uint8Array; identity: Promise<IdentityView> } | null> {
+async function findRecord(views: IndependentViews, scopeId: string | null, d: Decoded): Promise<{ record: PasskeyKey; keyId: Uint8Array; identity: Promise<IdentityView> | null } | null> {
   const cred = passkeyCred(d.assertion.credentialId);
   const credHex = toHex(cred);
   const message = passkeySignedMessage(d.assertion.authenticatorData, d.assertion.clientDataJSON);
-  const identityOf = (keyId: Uint8Array): Promise<IdentityView> => both(views, 'get_identity', { scope_id: scopeId, provider: PASSKEY_PROVIDER, sub: toHex(keyId) }, parseIdentityView, sameJson);
+  // With no scope (a Home proof, piece 6-6) only the record is read: the identity is a question per scope.
+  const identityOf = (keyId: Uint8Array): Promise<IdentityView> | null => (scopeId === null ? null : both(views, 'get_identity', { scope_id: scopeId, provider: PASSKEY_PROVIDER, sub: toHex(keyId) }, parseIdentityView, sameJson));
   const recordAt = (keyId: Uint8Array): Promise<PasskeyKey | null> => both(views, 'get_passkey', { cred: credHex, key_id: toHex(keyId) }, parsePasskeyRecord, sameRecord);
 
   if (d.assertion.signature.length === 256) {
@@ -329,7 +350,7 @@ async function findRecord(views: IndependentViews, scopeId: string, d: Decoded):
     const keyId = passkeyKeyId(PASSKEY_ALG_ES256, key);
     const identity = identityOf(keyId);
     // Read beside the records; only the found one's answer is used (a failed read of another candidate is not a doubt).
-    identity.catch(() => undefined);
+    identity?.catch(() => undefined);
     return { key, keyId, record: recordAt(keyId), identity };
   });
   const records = await Promise.all(candidates.map((c) => c.record));
@@ -380,7 +401,7 @@ export async function checkPasskeyAnswer(answer: RelayPasskeyAnswer, i: PasskeyC
       const found = await findRecord(views, i.scopeId, d);
       if (!found) return { kind: 'not_ready' };
       record = { key: found.record, cred: passkeyCred(d.assertion.credentialId), keyId: found.keyId };
-      identity = found.identity;
+      identity = found.identity as Promise<IdentityView>;
       try {
         proof = buildOrdinaryProof({ alg: found.record.alg, key: found.record.key, claims, assertion: d.assertion });
       } catch (e) {
@@ -413,6 +434,103 @@ export async function checkPasskeyAnswer(answer: RelayPasskeyAnswer, i: PasskeyC
   } finally {
     zeroDecoded(d);
     claims.nonce.fill(0);
+  }
+}
+
+/**
+ * A passkey a page already found on the chain in this sign-in (Passport Home, piece 6-6): its raw id (for
+ * `allowCredentials`), the id's hash, its key and the key's fingerprint. Public values only. A later proof of the same
+ * sign-in is checked against it alone: no record is read again, and an answer from any other passkey is refused.
+ */
+export interface KnownPasskey {
+  id: Uint8Array;
+  cred: Uint8Array;
+  keyId: Uint8Array;
+  key: PasskeyKey;
+}
+
+/** What `checkPasskeyProof` says: the proof to send, its identity and the passkey; or why there is none. */
+export type PasskeyProofOutcome = { kind: 'ok'; proof: string; sub: string; passkey: KnownPasskey } | { kind: 'not_ready' } | { kind: 'unchecked'; code: string };
+
+/** What `checkPasskeyProof` needs beside the answer. */
+export interface PasskeyProofInput {
+  env: Pick<HanaEnv, 'passkey' | 'authOrigin'>;
+  /** The proof's audience: `hana-home` for Home's own sign-in and its derive, `passkey:<scope>` for a removal's stop. */
+  aud: string;
+  /** The 32 nonce bytes the page built the challenge from. */
+  nonce: Uint8Array;
+  expiresAtMs: number;
+  nowMs: () => number;
+  /** The env's two providers, each read alone (for the record, when `known` is absent). */
+  views: IndependentViews | null;
+  /** The passkey domains and web addresses in force (`readPasskeyOrigins`). */
+  origins: PasskeyOrigin[];
+  known?: KnownPasskey;
+}
+
+/**
+ * An ORDINARY passkey answer as a proof for `aud` (Passport Home, piece 6-6; the vault's own sign-in is
+ * `checkPasskeyAnswer`): the record found as the vault finds it (both providers, one record, filed under its own key)
+ * unless the sign-in already holds it, the proof built from the page's own claims, verified with the core verifier
+ * under `origins`, for this env's passkey domain and its auth origin's own address. Reads no identity: whether the
+ * passkey has a wallet, or a removal, is a question per scope. Never throws; never logs; the answer's parts are zeroed.
+ */
+export async function checkPasskeyProof(answer: RelayPasskeyAnswer, i: PasskeyProofInput): Promise<PasskeyProofOutcome> {
+  if (!i.env.passkey) return unchecked('passkeys_off');
+  if (answer.form !== 'ordinary') return unchecked('answer_invalid');
+  let d: Decoded;
+  try {
+    d = decodeAnswer(answer);
+  } catch {
+    return unchecked('answer_invalid');
+  }
+  const claims = { aud: i.aud, expiresAtMs: i.expiresAtMs, nonce: Uint8Array.from(i.nonce) };
+  try {
+    const id = Uint8Array.from(d.assertion.credentialId);
+    const cred = passkeyCred(d.assertion.credentialId);
+    let found: { key: PasskeyKey; keyId: Uint8Array };
+    if (i.known) {
+      // The same passkey as the sign-in's: its id, and (below) a signature under its own key.
+      if (!bytesEqual(cred, i.known.cred)) return unchecked('passkey_mismatch');
+      found = { key: i.known.key, keyId: i.known.keyId };
+    } else {
+      if (!i.views) return unchecked('one_provider');
+      const hit = await findRecord(i.views, null, d);
+      if (!hit) return { kind: 'not_ready' };
+      found = { key: hit.record, keyId: hit.keyId };
+    }
+    let proof: string;
+    try {
+      proof = buildOrdinaryProof({ alg: found.key.alg, key: found.key.key, claims, assertion: d.assertion });
+    } catch (e) {
+      return unchecked(e instanceof PasskeyError ? e.code : 'answer_invalid');
+    }
+    const recordAt = (c: Uint8Array, keyId: Uint8Array): PasskeyKey | null => (bytesEqual(c, cred) && bytesEqual(keyId, found.keyId) ? found.key : null);
+    const verified = await verifyPasskeyProofFor(proof, { nowMs: i.nowMs(), origins: i.origins, record: recordAt }, { aud: i.aud, nonce: i.nonce });
+    if (!verified.ok) return unchecked(verified.code);
+    const p = verified.proof;
+    if (p.rpId !== i.env.passkey.rpId || p.origin !== new URL(i.env.authOrigin).origin) return unchecked('origin_not_this_env');
+    return { kind: 'ok', proof, sub: p.sub, passkey: { id, cred, keyId: Uint8Array.from(found.keyId), key: { alg: found.key.alg, key: Uint8Array.from(found.key.key) } } };
+  } catch (e) {
+    return unchecked(e instanceof Unchecked ? e.code : 'chain_unreadable');
+  } finally {
+    zeroDecoded(d);
+    claims.nonce.fill(0);
+  }
+}
+
+/**
+ * A passkey's identity in one scope, read on both providers, which must agree (Passport Home's wallets, piece 6-6,
+ * D1028 question 5 (a)). The view, or the code of the doubt: a provider down, no second provider, or a difference.
+ */
+export async function readPasskeyIdentityOrDoubt(views: IndependentViews | null, scopeId: string, sub: string): Promise<IdentityView | { code: string }> {
+  if (!views) return { code: 'one_provider' };
+  try {
+    const view = await readPasskeyIdentity(views, scopeId, sub);
+    // The identity asked about, or the answer is someone else's.
+    return view.key === identityKeyHex(scopeId, PASSKEY_PROVIDER, sub) ? view : { code: 'identity_mismatch' };
+  } catch (e) {
+    return { code: e instanceof Unchecked ? e.code : 'chain_unreadable' };
   }
 }
 

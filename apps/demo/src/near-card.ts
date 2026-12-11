@@ -34,10 +34,13 @@ import {
   transactionNonce,
   trimLikeRust,
 } from './near.ts';
-import type { DemoClient } from './page.ts';
+import type { DemoClient, RunOptions } from './page.ts';
 import { shorten } from './requests.ts';
 import { type ResultFact, resultItem } from './result.ts';
 import type { ToastTone } from './toast.ts';
+
+/** Every NEAR action asks in Journear's window (D1029). */
+const WINDOW: RunOptions = Object.freeze({ window: true });
 
 /** How old a read of the key and block may be for a click to sign at once. */
 export const PREP_MAX_AGE_MS = 60_000;
@@ -105,8 +108,20 @@ export interface NearCardDeps {
   /** NEP-413's recipient: this page's host. */
   recipient: string;
   sleep: (ms: number) => Promise<void>;
-  /** The page's one-request-at-a-time runner (synchronous up to the task's first await); errors go to `box`. */
-  run: (action: DemoAction, task: () => Promise<void>, box?: string) => void;
+  /**
+   * The page's one-request-at-a-time runner (synchronous up to the task's first await); errors go to `box`. Every NEAR
+   * action asks in Journear's window (`window: true`): *Sign out* stays clickable until it has answered (D1029).
+   */
+  run: (action: DemoAction, task: () => Promise<void>, box?: string, options?: RunOptions) => void;
+  /**
+   * The window has answered (the signature is back): throws when the page's own sign-out started meanwhile (nothing
+   * is sent or shown), else *Sign out* waits for the rest of the request (the send).
+   */
+  answered: () => void;
+  /** The request asks in the window again (a second approval): *Sign out* is clickable again. */
+  asking: () => void;
+  /** Whether the page's own sign-out started while the running request ran: it ends with no words in the card. */
+  endedBySignOut: () => boolean;
   /**
    * Resolves once the wallet that is loading is there (`hana.walletReady()`), with "Almost ready…" on the button
    * `buttonId` meanwhile; rejects when that sign-in ends without a wallet (the page says why).
@@ -428,7 +443,7 @@ export function startNearCard(deps: NearCardDeps): NearCard {
    */
   function begin(action: DemoAction, buttonId: string, task: (accountId: string, held: ApprovalTicket | null) => Promise<void>, box?: string): void {
     const now = c.near.accountId;
-    if (now !== null) return deps.run(action, () => task(now, null), box);
+    if (now !== null) return deps.run(action, () => task(now, null), box, WINDOW);
     if (!deps.loading()) return;
     deps.run(
       action,
@@ -446,6 +461,7 @@ export function startNearCard(deps: NearCardDeps): NearCard {
         }
       },
       box,
+      WINDOW,
     );
   }
 
@@ -489,8 +505,11 @@ export function startNearCard(deps: NearCardDeps): NearCard {
             const created = createdAt.get(accountId);
             // A retry keeps its own line through the second approval (never the settling line).
             stage(retry ? STAGES.retrying : created !== undefined && clock() - created < SETTLING_HINT_MS ? STAGES.settling : STAGES.approving);
+            if (retry) deps.asking();
             const signing = c.near.signDelegateAction({ network: 'testnet', delegateAction });
             const { signedDelegateAction } = await signing;
+            // D1029: signed out meanwhile: the signed action is dropped, never relayed. Else Sign out waits for the relay.
+            deps.answered();
             lastNonce.set(accountId, nonce);
             stage(STAGES.relaying);
             relayStarted = true;
@@ -542,6 +561,8 @@ export function startNearCard(deps: NearCardDeps): NearCard {
           await loadList({ accountId, text: check.text });
         } catch (e) {
           stage(null);
+          // D1029: ended by the page's own sign-out (before anything was relayed): no words in the card.
+          if (deps.endedBySignOut()) throw e;
           // D889: the activation failed (before any approval): words about the account, never "Sent, still confirming".
           if (!relayStarted && isObj(e) && activationErrors.has(e)) throw activationFailure(e);
           // The relayer gave up waiting (504 `timeout`, the transaction pending): it may still land, so look again. With
@@ -590,6 +611,8 @@ export function startNearCard(deps: NearCardDeps): NearCard {
         const nonce = transactionNonce({ keyNonce: ready.key?.nonce ?? null, lastSigned: lastNonce.get(accountId) });
         const transaction = addMessageTransaction({ accountId, guestbook, text, nonce, blockHash: ready.hash });
         const r = await c.near.signTransaction({ network: 'testnet', transaction });
+        // D1029: signed out meanwhile: the signed transaction is dropped, never sent. Else Sign out waits for the send.
+        deps.answered();
         signed = true;
         if (ready.key !== null && ready.balance >= TX_FEE_RESERVE) {
           await rpc.sendTx(r.signedTransaction);
@@ -609,6 +632,8 @@ export function startNearCard(deps: NearCardDeps): NearCard {
           true,
         );
       } catch (e) {
+        // D1029: ended by the page's own sign-out (nothing was sent): no entry.
+        if (deps.endedBySignOut()) throw e;
         // After signing, only the send can fail (near.ts sendTx): definitely not run (`near_send_failed`), or unknown
         // (`near_send_unconfirmed`, also anything unexpected after the approval).
         const title = !signed ? 'not signed' : errorInfo(e).code === 'near_send_failed' ? 'signed, didn’t go through' : 'signed, not confirmed';
@@ -623,6 +648,7 @@ export function startNearCard(deps: NearCardDeps): NearCard {
     begin('sign', 'sign-near-message', async () => {
       try {
         const r = await c.near.signMessage({ message: NEAR_TEST_MESSAGE, recipient: deps.recipient, nonce: deps.random(32) });
+        deps.answered();
         result(
           `${label}: signed`,
           [
@@ -635,7 +661,7 @@ export function startNearCard(deps: NearCardDeps): NearCard {
           true,
         );
       } catch (e) {
-        result(`${label}: not signed`, [], deps.plainMessage(e, 'sign'), false);
+        if (!deps.endedBySignOut()) result(`${label}: not signed`, [], deps.plainMessage(e, 'sign'), false);
         throw e;
       }
     });

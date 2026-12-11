@@ -1,0 +1,3 @@
+# Verified on 2026-12-11: `feat/demo-signout-window-open`
+
+- `apps/demo/README.md`: "usable while the wallet loads" says Sign out also stays clickable while a request's Journear window asks (D1029), with what happens to the ended request, a NEAR send and a gas-free check-in already approved; the test section names the new `tests/demo.spec.ts` case; checked against `src/page.ts` (`render`, `run`, `answered`, the Sign out handler), `src/near-card.ts`, `src/gas-free-card.ts`, the SDK 0.7.0 vault (`logout` → `endSession` → `approvals.cancelAll`, which closes the window; the request refused with 4900), the demo unit tests and `apps/e2e/tests/demo.spec.ts` in Chromium (the window closes on Sign out) (not merged, not deployed)

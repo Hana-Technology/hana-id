@@ -1809,6 +1809,11 @@ tokens carry a session nonce to open a session in any existing scope (`exit_scop
 owner action. The exit's Google client has one redirect only, `{authOrigin}/home/callback` (D491). Its `sub` is Google's for the
 user, the same across clients in one Cloud project (confirmed live before use, D484). The email Home audience `hana-home` is
 admitted only while `("email", "hana-home")` is in force on the exit list (D494), so an emergency removal stops it too.
+With `PASSKEYS` on (no env yet; P5-c, D1032) the token may instead be a passkey's ordinary proof for `hana-home` with the
+Home nonce, made on the auth origin, while `("passkey", "hana-home")` is on the exit list: the gate checks its bytes
+first, then the Home key's signature, then the proof itself (the record on both RPC providers), and answers
+`{provider: "passkey", sub}`; `POST /v1/home/login` then takes the same passkey's proof for the session and opens only a
+scope where that passkey already has a wallet. No Home page offers a passkey yet (piece 6, 6-6).
 Nothing here derives a key: that's H3. Layouts live in `packages/core/src/home.ts` (`@hana-id/core/home`), shared by the
 page and the API, with Node vectors in `packages/core/test/vectors/home-v1.json`.
 

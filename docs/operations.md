@@ -10887,9 +10887,15 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   `contracts/hana-signer`, `contracts/mock-mpc`, `contracts/integration-tests` and, since 2026-12-09,
   `contracts/webauthn-probe` (nothing else moves; the probe's lockfile must stay a subset of hana-signer's), rebuild
   hana-signer and record its new code hash where `2Vv9ihza…` is recorded (`contract-interface.md`, D969), take
-  those lockfiles (four with the probe's) out of all three entries and renew the guestbook's and the stamps' to 2026-12-31 (their lockfiles
-  are pinned by the reviewed-contract records and stay as they are). `2Vv9ihza…` has run on sandbox-dev since
+  those lockfiles (four with the probe's) out of all three entries and renew the guestbook's and the stamps' to 2027-03-31 (their lockfiles
+  are pinned by the reviewed-contract records and stay as they are; 2026-12-31 before the review below). `2Vv9ihza…` has run on sandbox-dev since
   2026-12-08, so the new build reaches sandbox-dev only by a later governed upgrade of its own.
+  **Reviewed 2026-12-11** (the entries due 2026-12-31, branch `chore/advisory-triage-2026-12`): the sandbox tests'
+  lockfile moved to zstd 0.13.4 and zstd-safe 7.4.0 (RUSTSEC-2026-0391, -0403, -0398 gone) and mock-mpc's to time
+  0.3.47 (RUSTSEC-2026-0009 now the guestbook's and the stamps' only); nothing else moved. The rest have no fix in
+  reach and were renewed with fresh reasons: RUSTSEC-2026-0382 (rustls-webpki) to 2027-02-28, the others to
+  2027-03-31. The rustls and rustls-webpki fixes need the sandbox tests on near-workspaces 0.24 (near-crypto 0.38,
+  near-sandbox 0.4, Rust 1.95), a test-harness move of its own. No new advisory: 33 read, 33 triaged.
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`

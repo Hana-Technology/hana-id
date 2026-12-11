@@ -6642,6 +6642,17 @@ Fixed:
   an ordinary error, into structs with no map field; hana-signer's only `from_str` (the JSON-form token) decodes into
   strings. The same 1.0.157 update fixes it, on the same plan and dates. The audit then read 33 advisories, 33
   triaged, 0 failing.
+  2026-12-11: the entries due 2026-12-31 reviewed (only releases past the 7-day age). Fixed: the sandbox tests'
+  lockfile to zstd 0.13.4 and zstd-safe 7.4.0 (RUSTSEC-2026-0391, -0403, -0398), mock-mpc's to time 0.3.47
+  (RUSTSEC-2026-0009 there; never compiled in it). Renewed with fresh reasons, none reaching a contract wasm or a
+  deployed Worker: elliptic (no fixed release; the Workers shim secp256k1, the scripts sign with ed25519),
+  curve25519-dalek, crypto-bigint, rsa, time in the two pinned demo contracts, and rustls and rustls-webpki in the
+  sandbox tests, which near-crypto 0.37's aws-lc-rs pin holds back until the move to near-workspaces 0.24. One of
+  those has a real, narrow path: rustls-webpki (RUSTSEC-2026-0382, distrusted emSign intermediates) checks the
+  certificate when near-workspaces' build script downloads the near-sandbox binary without `NEAR_SANDBOX_BIN_PATH`,
+  so an on-path attacker holding such a key could swap that binary on a dev machine; CI uses its pinned copy (OPER-8),
+  and its entry runs to 2027-02-28, the rest to 2027-03-31. The serde_json plan above now renews the guestbook's and
+  the stamps' places to 2027-03-31. The audit then read 33 advisories, 33 triaged, 0 failing.
   **Still to do by a person**: turn on Dependabot alerts (off on 2026-11-09). Open decision: zod
   3 → 4 (D451).
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook

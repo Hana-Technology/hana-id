@@ -12,7 +12,8 @@
 //
 // HOME'S REQUEST (the Tech Lead's decision of 2026-12-11, D1042, which supersedes D1005 question 6 and D1028 question
 // 9 (a): the app's route needs an app key, and Home must not borrow one, D902). A backup of the wallet, signed in to
-// Home with Google or email, asks to remove the wallet's passkey, one scope per request. What stands in for the app
+// Home with Google (an email Home sign-in is `403 google_only` until the email issuer has a Home route for the
+// code), asks to remove the wallet's passkey, one scope per request. What stands in for the app
 // gate is the person, twice, as for Home's link cancel: the live Home sign-in, and a FRESH token of the same identity
 // (provider and `sub`) whose nonce is the `retire-root` nonce for that one wallet, epoch and salt. A Home sign-in with
 // a passkey can't ask here (`403 backup_only`), a passkey proof is not a body this route takes, a token of another
@@ -455,6 +456,9 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
     slot = taken;
   }
 
+  // Home's routes: from here on every outcome is one usage event, as Home's link cancel (D585: Home has no app gate,
+  // and a refusal before the relay costs no gas and is nobody's failure to bill). The gas is Journear's own.
+  if (r.home) beginUsage(ctx, { orgId: hanaOrgId(env), appId: null, scopeId, exec });
   // A passkey proof's relay settles its slot and any refusal of a proof this API verified (passkey/relay.ts).
   const result: RelayResult = slot && passkey ? await relayOnPasskey(env, request, exec, { requestId, endpoint: ctx.endpoint }, call, { slot, proof: passkey, pairWasInForce, app }) : await relay(env, 'session', call, requestId);
   lapRelay(ctx, result);
@@ -520,8 +524,6 @@ export async function handleHomeRetireCancel(request: Request, env: Env, request
     const body = toRemovalBody(parsed, true);
     if ('error' in body) return reject(ctx, 400, 'bad_request', body.error);
     const scopeId = body.scopeId as string;
-    // The gas of a Home cancel is Journear's own (no app, no partner billed), as Home's link cancel.
-    beginUsage(ctx, { orgId: hanaOrgId(env), appId: null, scopeId, exec });
     return await removal(request, env, ctx, exec, now, { action: CANCEL_RETIRE_ROOT_ACTION, scopeId, body: { jwt: body.jwt, epoch: body.epoch, salt: body.salt }, app: null, home: true });
   } catch (err) {
     finishUsageOnThrow(ctx);
@@ -530,12 +532,13 @@ export async function handleHomeRetireCancel(request: Request, env: Env, request
 }
 
 /**
- * POST /v1/home/link/retire (D1042): a backup of a passkey's wallet, signed in to Passport Home with Google or email,
+ * POST /v1/home/link/retire (D1042): a backup of a passkey's wallet, signed in to Passport Home with Google,
  * asks to remove that passkey, for one scope. Stricter than the contract and than the app's route, in this order (each
  * refusal relays nothing and costs no gas):
  *   1. the gate (homeGate): Origin, the per-address minute, the Home token, its key's signature over this exact body,
  *      the per-key minute, a counter used once;
- *   2. the Home sign-in is a Google or an email one (`403 backup_only`): a passkey asks in its app's own window;
+ *   2. the Home sign-in is a Google one: a passkey is `403 backup_only` (it asks in its app's own window), an email
+ *      `403 google_only` for now (Home's page can't get an email code for a removal yet);
  *   3. the body's shape, exactly `{jwt, epoch, salt, scopeId}`, `jwt` a token (a passkey proof is not this route's);
  *   4. the proof: genuine and unexpired, with a nonce; refused with 403 and its code, never 401;
  *   5. the proof is the same identity as Home's sign-in (`403 home_account_mismatch`);
@@ -547,8 +550,8 @@ export async function handleHomeRetireCancel(request: Request, env: Env, request
  *   8. one relay per proof, the account's link-change window, the wallet's 3 an hour and 6 a day.
  * Then one `retire_root` from the session pool, and what follows every removal request: the account's vault shares
  * ended in every app of the scope, the directory synced, the issuer told (the notice mails). One usage event for
- * Journear's own org (no app, no partner billed), under the ledger's appless link kind (`home_link_cancel`: the
- * ledger's endpoint list and schema are unchanged, as D1021 chose for the other removal routes).
+ * each request that reached the relay, for Journear's own org (no app, no partner billed), of the ledger's kind
+ * `home_link_retire` (migrations-usage 0013).
  */
 export async function handleHomeRetire(request: Request, env: Env, requestId: string, exec?: ExecutionContext, now: number = Date.now()): Promise<Response> {
   const ctx = newCtx(env, requestId, HOME_LINK_RETIRE_ENDPOINT, request);
@@ -557,7 +560,11 @@ export async function handleHomeRetire(request: Request, env: Env, requestId: st
     if (!gate.ok) return gate.response;
     lap(ctx, 'identity');
     const { provider, sub } = gate.identity;
-    if (provider !== GOOGLE_PROVIDER && provider !== EMAIL_PROVIDER) return reject(ctx, 403, 'backup_only', 'Passport Home asks to remove a passkey only for a Google or email sign-in');
+    if (provider !== GOOGLE_PROVIDER && provider !== EMAIL_PROVIDER) return reject(ctx, 403, 'backup_only', 'Passport Home asks to remove a passkey only for a backup sign-in');
+    // Google only for now (security review of PR 363, as Home's link cancel): Passport Home's page can't get an email
+    // code for a removal (the email issuer has no Home route for one), so an email proof here could only come from an
+    // app's window, whose own route holds it to that app's gate. The issuer's Home route re-enables it.
+    if (provider !== GOOGLE_PROVIDER) return reject(ctx, 403, 'google_only', 'Passport Home asks to remove a passkey only for a Google sign-in');
     let parsed: unknown;
     try {
       parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(gate.body));
@@ -567,8 +574,6 @@ export async function handleHomeRetire(request: Request, env: Env, requestId: st
     const body = toRemovalBody(parsed, true, 'token');
     if ('error' in body) return reject(ctx, 400, 'bad_request', body.error);
     const scopeId = body.scopeId as string;
-    // The gas of a Home request is Journear's own (no app, no partner billed), as Home's cancels.
-    beginUsage(ctx, { orgId: hanaOrgId(env), appId: null, scopeId, exec });
     return await removal(request, env, ctx, exec, now, { action: RETIRE_ROOT_ACTION, scopeId, body: { jwt: body.jwt, epoch: body.epoch, salt: body.salt }, app: null, home: true, asker: { provider, sub } });
   } catch (err) {
     finishUsageOnThrow(ctx);

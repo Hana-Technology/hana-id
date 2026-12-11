@@ -30,7 +30,23 @@
 // SECURITY: an answer and a proof are credentials while fresh: nothing here logs them, and no error or result carries
 // one, a credential id, a key, a `sub` or a path; a refusal carries a code only. The decoded parts are zeroed after the
 // proof is built. Records and settings are public chain data.
-import { type AppConfig, type IdentityView, PASSKEY_SDK_MIN, type RelayPasskeyAnswer, base64UrlDecode, bytesEqual, fromHex, identityKeyHex, parseIdentityView, sdkAtLeast, toHex } from '@hana-id/core';
+import {
+  type AccountView,
+  type AppConfig,
+  type IdentityView,
+  PASSKEY_SDK_MIN,
+  type PasskeyRemoval,
+  type RelayPasskeyAnswer,
+  base64UrlDecode,
+  bytesEqual,
+  fromHex,
+  identityKeyHex,
+  isLoginMethod,
+  parseAccountView,
+  parseIdentityView,
+  sdkAtLeast,
+  toHex,
+} from '@hana-id/core';
 import {
   PASSKEY_ALG_ES256,
   PASSKEY_ALG_RS256,
@@ -79,10 +95,10 @@ export const PASSKEY_REMOVAL_MARGIN_MS = 60_000;
 /**
  * Whether this sign-in offers a passkey (the first lock of two; the window's own build is the second): the env's
  * build has a passkey domain that is exactly its auth origin's host, the app lists `passkey`, the page's SDK takes
- * passkeys, and the page did not ask for a method by name.
+ * passkeys, and the page asked for no method by name or for a passkey (piece 6-3).
  */
 export function passkeyOffered(env: Pick<HanaEnv, 'passkey' | 'authOrigin'>, app: Pick<AppConfig, 'loginMethods'>, sdk: string | null | undefined, requestedMethod: string | undefined): boolean {
-  if (!env.passkey || requestedMethod !== undefined) return false;
+  if (!env.passkey || (requestedMethod !== undefined && requestedMethod !== 'passkey')) return false;
   if (!sdkAtLeast(sdk, PASSKEY_SDK_MIN)) return false;
   if (!Array.isArray(app.loginMethods) || !app.loginMethods.includes('passkey')) return false;
   let host: string;
@@ -385,6 +401,35 @@ export async function checkPasskeyAnswer(answer: RelayPasskeyAnswer, i: PasskeyC
     zeroDecoded(d);
     claims.nonce.fill(0);
   }
+}
+
+/**
+ * Piece 6-3: `get_account` of a passkey wallet's root (`sub`), read on both providers, as the vault reads everything
+ * about a passkey (6.7 item 5): the methods and the removal `hana.account()` reports. Throws when the env has one
+ * provider, when either fails, or when they differ: the caller answers with an error, never a guess.
+ */
+export async function readPasskeyAccount(views: IndependentViews | null, scopeId: string, sub: string): Promise<AccountView | null> {
+  if (!views) throw new Unchecked('one_provider');
+  return both(views, 'get_account', { scope_id: scopeId, provider: PASSKEY_PROVIDER, sub }, parseAccountView, sameJson);
+}
+
+/**
+ * Piece 6-3: `hana.account()`'s `passkeyRemoval` from a passkey wallet's account view (both providers agreed on it):
+ * null without a removal. The asker's kind is the passkey's own when it asked itself, else the member's whose identity
+ * key it is; null when that sign-in is no longer in the wallet. Never an identity key or a `sub`. The request's own
+ * time is not given, though a page can work it out while the removal waits (`effectiveAtMs` less the contract's
+ * public removal delay): it is not a secret.
+ */
+export function passkeyRemovalOf(view: AccountView, scopeId: string): PasskeyRemoval | null {
+  const r = view.retirement;
+  if (!r) return null;
+  let requestedByKind: PasskeyRemoval['requestedByKind'] = null;
+  if (view.root.provider === PASSKEY_PROVIDER && r.requestedBy === identityKeyHex(scopeId, PASSKEY_PROVIDER, view.root.sub)) requestedByKind = PASSKEY_PROVIDER;
+  else {
+    const member = view.members.find((m) => m.key === r.requestedBy);
+    if (member && isLoginMethod(member.provider)) requestedByKind = member.provider;
+  }
+  return { effectiveAtMs: r.inForce ? (r.inForceAtMs ?? r.effectiveAtMs) : r.effectiveAtMs, requestedByKind, inForce: r.inForce, final: r.inForce && r.recorded };
 }
 
 /** The SDK on the page takes passkeys (PASSKEY_SDK_MIN or later). */

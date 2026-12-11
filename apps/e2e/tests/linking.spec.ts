@@ -172,7 +172,7 @@ test('case A, not hosted: “Sign in with email” instead is an email login to 
   await emailCode(popup, to);
   await closed;
   expect(await okValue(page, 'google')).toEqual(wallet);
-  expect(await runAccount(page, 'acct')).toEqual({ methods: [{ provider: 'email', status: 'active', effectiveAtMs: null, root: true }] });
+  expect(await runAccount(page, 'acct')).toEqual({ methods: [{ provider: 'email', status: 'active', effectiveAtMs: null, root: true }], passkeyRemoval: null });
 });
 
 async function runAccount(page: Page, name: string): Promise<unknown> {
@@ -263,7 +263,7 @@ test('case B, not hosted: the email joins pending 24 h; the partner sees it; it 
   await clickClosing(popup, '#link-change-close');
   await expect.poll(() => linkEvents(page)).toContainEqual({ provider: 'email', status: 'removed', effectiveAtMs: null });
   expect(google.requests.filter((r) => r.ok && r.request.kind === 'proof').map((r) => r.ok && r.request.loginHint)).toEqual([sub]);
-  expect(await runAccount(page, 'acct2')).toEqual({ methods: [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }] });
+  expect(await runAccount(page, 'acct2')).toEqual({ methods: [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }], passkeyRemoval: null });
 });
 
 test('case B, not hosted: while the link is pending, an email login of that address is refused (link_pending)', async ({ page, google }, info) => {
@@ -370,7 +370,7 @@ test('D864: the email’s own sign-in during the wait cancels the link; the emai
   await clickClosing(popup, '#link-cancel-close');
 
   // The Google wallet has no email member left, and nothing is waiting to activate.
-  expect(await googleMethods(page, 'g2')).toEqual({ methods: [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }] });
+  expect(await googleMethods(page, 'g2')).toEqual({ methods: [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }], passkeyRemoval: null });
   await logout(page, 'out3');
   // Past where the waiting period would have ended: still nothing to activate, and an email login never opens it.
   const sub = google.accounts[0]!.sub;
@@ -509,7 +509,7 @@ test('D961: That was me is kept for that one link: after a real removal and a ne
   await emailCode(relink, to);
   // The root's proof is a fresh Google sign-in of the same account (the stub answers it, named by login_hint).
   await okValue(page, 'relink');
-  expect(await runAccount(page, 'acct')).toEqual({ methods: [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }, { provider: 'email', status: 'pending', effectiveAtMs: expect.any(Number), root: false }] });
+  expect(await runAccount(page, 'acct')).toEqual({ methods: [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }, { provider: 'email', status: 'pending', effectiveAtMs: expect.any(Number), root: false }], passkeyRemoval: null });
   // The new link waits its 24 hours, then starts working (the stack's hook stands in for the wait).
   expect((await (await fetch(`${API_URL}/__e2e/links/expire`, { method: 'POST', body: JSON.stringify({ rootSub: sub }) })).json()) as unknown).toEqual({ moved: 1 });
   await logout(page, 'out5');
@@ -552,7 +552,7 @@ test('D865: Remove (confirm, one more code): the email leaves the Google wallet;
   // The Google wallet has no email any more.
   await googleStart(page, 'g2');
   expect(await okValue(page, 'g2')).toEqual(wallet);
-  expect(await runAccount(page, 'acct')).toEqual({ methods: [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }] });
+  expect(await runAccount(page, 'acct')).toEqual({ methods: [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }], passkeyRemoval: null });
 });
 
 test('D865: a link that became active after its waiting period, long ago, is still offered for removal (no window on a member’s own removal)', async ({ page, google }, info) => {
@@ -647,6 +647,7 @@ test.describe('never retried (D985)', () => {
         { provider: 'email', status: 'active', effectiveAtMs: null, root: true },
         { provider: 'google', status: 'active', effectiveAtMs: expect.any(Number), root: false },
       ],
+      passkeyRemoval: null,
     });
     await waitPersisted(page, wallet.evm);
 

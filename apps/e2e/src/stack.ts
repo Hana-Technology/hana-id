@@ -159,7 +159,19 @@ export const E2E_ENV: HanaEnv = Object.freeze({
   // (src/server/stamps-contract.ts, src/server/chain.ts, held against the real wasm, D805), as a reviewed env's build
   // carries its manifest's locked accounts. Live mode's env inherits them.
   nearReviewed: Object.freeze({ stamps: E2E_STAMPS, guestbook: E2E_GUESTBOOK }),
+  // Passkey sign-in switched on for this env's pages (passkey piece 6-3): its passkey domain is the auth origin's
+  // host, as the manifest's rule says. The vault offers a passkey only to an app whose row lists one and whose scope
+  // has the passkey client on the mocked chain (src/server/chain.ts `passkeyScopes`, set by `newApp({loginMethods})`
+  // with `passkey`), and only to a page on SDK 0.8.0 or later: every other spec's sign-in is as before. Live mode's
+  // and the preview's envs leave it out (withoutPasskey).
+  passkey: Object.freeze({ rpId: new URL(AUTH_ORIGIN).hostname }),
 });
+
+/** An env derived from E2E_ENV for another origin: no passkey domain (it would not be that origin's host). */
+function withoutPasskey(e: HanaEnv): HanaEnv {
+  const { passkey: _p, ...rest } = e;
+  return rest;
+}
 
 // ---- the EVM transaction preview, switched on (D976 phase 2) ----
 //
@@ -181,7 +193,7 @@ export const PREVIEW_RPCS = Object.freeze({
 export const PREVIEW_ORIGINS: readonly string[] = Object.freeze([...new Set<string>(Object.values(PREVIEW_RPCS).flatMap((c) => [c.rpc, c.rpcFallback]))].sort());
 
 export const PREVIEW_ENV: HanaEnv = Object.freeze({
-  ...E2E_ENV,
+  ...withoutPasskey(E2E_ENV),
   name: PREVIEW_ENV_NAME,
   authOrigin: PREVIEW_AUTH_ORIGIN,
   evmPreview: Object.freeze({ '84532': PREVIEW_RPCS[84532], '11155111': PREVIEW_RPCS[11155111] }),
@@ -231,7 +243,7 @@ function withoutEmail(e: HanaEnv): HanaEnv {
 
 /** The live-mode env: E2E_ENV's chain accounts and test MPC, with the https origins above. */
 export const LIVE_ENV: HanaEnv = Object.freeze({
-  ...withoutEmail(E2E_ENV),
+  ...withoutEmail(withoutPasskey(E2E_ENV)),
   name: LIVE_ENV_NAME,
   apiUrl: LIVE_API_URL,
   vaultOrigin: LIVE_VAULT_ORIGIN,

@@ -10236,7 +10236,8 @@ passkeys alone, without an upgrade: `set_passkey_origins` with an empty list (im
 `passkey-spec.md` "Before the switch goes on". When it is time, the order on chain is: the passkey addresses
 (`admin <env> passkey:origins --add …`, "Passkey addresses" below: the council; each new address waits
 `governance_delay_ms`), then `set_exit_clients` with `["passkey","hana-home"]`
-added (waits the same), then each app's owner adds the client `passkey:<scope_id>` (waits `change_delay_ms`), and
+added (waits the same; Passport Home's passkey sign-in and derive refuse every passkey until it is in force, and stop
+within 60 s of its removal: P5-c, D1031), then each app's owner adds the client `passkey:<scope_id>` (waits `change_delay_ms`), and
 only then the API's `PASSKEYS` switch (the manifest's `passkey` block, P5-a), and for each app `passkey` in its
 `login_methods` (piece 7's switch), which `GET /v1/app` lists only once all of these are in force; until an app's row
 names `passkey`, `POST /v1/login` refuses its passkey proofs.

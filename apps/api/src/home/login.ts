@@ -25,7 +25,16 @@
 // (D520) and, only for an identity the directory already holds as active or a confirmed linked member, refreshes its
 // directory row (D500, D527), both after the response.
 //
-// SECURITY: nothing here logs a token, a `sub`, a path or a path hash. A limiter name is a hash, never a `sub`.
+// A PASSKEY (docs/passkey-spec.md piece 6, P5-c, D1031; only with `PASSKEYS` on, else a proof in `jwt` is refused by the
+// token check as before). The body's `jwt` is then the passkey's ordinary proof for `hana-home` with this session's nonce,
+// from the same passkey Home signed in with (a mix is `home_account_mismatch`), made on the request's own Origin. It
+// reaches a scope only through `("passkey", "hana-home")` on the exit list, and only where it already has a wallet
+// (`opened` true or an active member; the contract's "Nothing to open here"). Before any chain read for the proof, the
+// address's passkey block; after every limit, an open-relay slot for the address and one from the wallet's own pool;
+// a verifier mismatch keeps the address's slot and is logged (no app to stop). No directory row and no Support ID: no
+// passkey `sub` is stored in clear (D972 choices 8 and 18).
+//
+// SECURITY: nothing here logs a token, a proof, a `sub`, a path or a path hash. A limiter name is a hash, never a `sub`.
 import { PASSKEY_PROVIDER, type VerifiedPasskeyProof, isPasskeyProofText, passkeyCkdPayload } from '@hana-id/core/passkey';
 import { appKeyPairs, appKeyProblem } from '../bls.ts';
 import { hex, sha256 } from '../bytes.ts';

@@ -17,6 +17,9 @@
 // root is confirmed on chain before any write and before the app's state is read (D661): a stale directory row must not
 // let a removed login share or stop anything for its former account.
 //
+// A passkey Home sign-in has no name: both writes refuse it (`passkey_no_name`) before any read, because both tables key
+// a row by `(provider, sub)` in clear and nothing stores a passkey's `sub` in clear (D972 choices 8 and 18; D1031).
+//
 // SECURITY: `(provider, sub)` comes only from `homeGate`'s verified token, and every row is read or written by it or by
 // the User ID root.ts computes from it: nothing in a request can name another user's rows. Names go out as JSON data and
 // are display-safe by construction (`normalizeProfileName`). Nothing here logs a name, an app id, a `sub` or a User ID.

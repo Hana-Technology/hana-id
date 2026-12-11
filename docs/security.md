@@ -6663,7 +6663,11 @@ Fixed:
 - **OPER-8 (Low; D453)**: CI installs the near-sandbox binary from a pinned URL with a SHA-256 check and points
   near-workspaces at it (`NEAR_SANDBOX_BIN_PATH`). Not covered: Playwright's browser downloads, fixed by the exact
   Playwright version but with no hash check; that job has `contents: read` and no secrets, so CI's own result is what
-  a tampered browser could fake. A local `pnpm verify` still lets near-workspaces fetch the binary unchecked.
+  a tampered browser could fake. Since 2026-12-11 a local `pnpm verify` doesn't let near-workspaces fetch the binary
+  either: before any sandbox lane it takes `NEAR_SANDBOX_BIN_PATH` only if its SHA-256 is the one pinned in
+  `NEAR_SANDBOX` (`scripts/verify.mjs`, darwin-arm64), or else a copy with that hash already in one of the clone's
+  checkouts, and otherwise refuses with the commands to fetch and check one (`sandboxBinary`). A bare `cargo test` in
+  `contracts/integration-tests` without the variable still downloads it unchecked.
 - **OPER-9 (Low; D451, D454)**: `scripts/dep-audit.mjs` (`pnpm deps:audit`) runs `pnpm audit --prod` and `cargo audit`
   over the six Cargo.lock files (`CARGO_LOCKS`; the sixth, since 2026-12-09, is the test-only `contracts/webauthn-probe`, a subset of hana-signer's), and fails on anything not triaged in `scripts/dep-audit-allow.json` (each entry with
   a reason, the places it applies to and a review date). It runs in CI's `audit` job and in `pnpm verify --full`. The
@@ -6704,6 +6708,21 @@ Fixed:
   an ordinary error, into structs with no map field; hana-signer's only `from_str` (the JSON-form token) decodes into
   strings. The same 1.0.157 update fixes it, on the same plan and dates. The audit then read 33 advisories, 33
   triaged, 0 failing.
+  2026-12-11: the entries due 2026-12-31 reviewed (only releases past the 7-day age). Fixed: the sandbox tests'
+  lockfile to zstd 0.13.4 and zstd-safe 7.4.0 (RUSTSEC-2026-0391, -0403, -0398; nothing else there moved), mock-mpc's
+  to time 0.3.47 with time-core 0.1.8, time-macros 0.2.27 and num-conv 0.2.2 (RUSTSEC-2026-0009 there; never compiled
+  in it). Renewed with fresh reasons, none reaching a contract wasm or a
+  deployed Worker or deployed page: elliptic (no fixed release; the Workers shim secp256k1, the scripts sign with
+  ed25519, and the only browser bundle with it is the never-deployed e2e partner test page),
+  curve25519-dalek, crypto-bigint, rsa, time in the two pinned demo contracts, and rustls and rustls-webpki in the
+  sandbox tests, which near-crypto 0.37's aws-lc-rs pin holds back until the move to near-workspaces 0.24. One of
+  those has a real, narrow path: rustls-webpki (RUSTSEC-2026-0382, distrusted emSign intermediates) checks the
+  certificate when near-workspaces' build script downloads the near-sandbox binary without `NEAR_SANDBOX_BIN_PATH`,
+  so an on-path attacker holding such a key could swap that binary on a dev machine. Closed the same day: `pnpm
+  verify` runs the sandbox lanes only with a binary whose SHA-256 is pinned (OPER-8, below), and CI uses its pinned
+  copy; the entry still runs to 2027-02-28 (a bare `cargo test` there without `NEAR_SANDBOX_BIN_PATH` still
+  downloads), the rest to 2027-03-31. The serde_json plan above now renews the guestbook's and
+  the stamps' places to 2027-03-31. The audit then read 33 advisories, 33 triaged, 0 failing.
   **Still to do by a person**: turn on Dependabot alerts (off on 2026-11-09). Open decision: zod
   3 → 4 (D451).
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook

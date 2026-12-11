@@ -417,6 +417,67 @@ export const SANDBOX_TEST_THREADS = 8;
 export const SANDBOX_CRATE = 'contracts/integration-tests';
 
 /**
+ * The near-sandbox binary the sandbox lanes run (OPER-8, RUSTSEC-2026-0382). Without NEAR_SANDBOX_BIN_PATH,
+ * near-workspaces' build script downloads it unchecked, over a TLS stack (rustls-webpki 0.103.13) that accepts
+ * distrusted certificates, and the tests then run it. So verify never lets it download: it runs only a binary whose
+ * SHA-256 is pinned here. `version` is the release near-sandbox's crate (`crate`, in the sandbox crate's Cargo.lock)
+ * names, the same as ci.yml's NEAR_SANDBOX_VERSION (release-supply-chain.test.ts ties the three together). `sha256`
+ * is the extracted binary's, by `${process.platform}-${process.arch}`: darwin-arm64 is the dev Mac's (the S3 tarball
+ * `Darwin-arm64/<version>/near-sandbox.tar.gz`, read 2026-12-11). CI pins its Linux tarball in ci.yml and runs
+ * cargo itself, not verify. Another platform has no pin: add its binary's hash here to run the sandbox lanes there.
+ */
+export const NEAR_SANDBOX = Object.freeze({
+  crate: '0.3.16',
+  version: '2.13.4',
+  sha256: Object.freeze({ 'darwin-arm64': '292cbc73a7a02dab7e7c6c27118ebd0e9903c90aa0d9dd3496d6f9d715697eec' }),
+});
+
+/** Where near-workspaces' build script leaves the binary it downloaded, under a checkout. */
+export function sandboxCopies(checkout, version = NEAR_SANDBOX.version) {
+  const build = join(checkout, SANDBOX_CRATE, 'target', 'debug', 'build');
+  let dirs;
+  try {
+    dirs = readdirSync(build).filter((d) => d.startsWith('near-sandbox-'));
+  } catch {
+    return [];
+  }
+  return dirs.map((d) => join(build, d, 'out', '.near', `near-sandbox-${version}`, 'near-sandbox')).filter((p) => existsSync(p));
+}
+
+/**
+ * The checked near-sandbox binary for the sandbox lanes, or why there is none. NEAR_SANDBOX_BIN_PATH, when set, must
+ * be a pinned binary. When it isn't set, the first copy in this clone's checkouts (`git worktree list`) whose hash
+ * matches is used, and verify sets NEAR_SANDBOX_BIN_PATH to it for every step. Nothing is downloaded.
+ *
+ * @returns {{ ok: true, path: string, how: string } | { ok: false, message: string }}
+ */
+export function sandboxBinary({ env = process.env, platform = `${process.platform}-${process.arch}`, checkouts = () => worktrees(), hash = hashFile } = {}) {
+  const pinned = NEAR_SANDBOX.sha256[platform];
+  const download = `curl -sSfL https://s3-us-west-1.amazonaws.com/build.nearprotocol.com/nearcore/Darwin-arm64/${NEAR_SANDBOX.version}/near-sandbox.tar.gz | tar -xzf - -C <dir>`;
+  const how = `get one: ${download}, then \`shasum -a 256 <dir>/Darwin-arm64/near-sandbox\` must print ${pinned ?? '(the pinned hash)'}, and run verify with NEAR_SANDBOX_BIN_PATH=<dir>/Darwin-arm64/near-sandbox (docs/operations.md "CI and git", the sandbox e2e)`;
+  if (!pinned) {
+    return { ok: false, message: `the sandbox lanes need a near-sandbox ${NEAR_SANDBOX.version} binary with a pinned SHA-256, and none is pinned for ${platform} (NEAR_SANDBOX in scripts/verify.mjs).` };
+  }
+  const given = env.NEAR_SANDBOX_BIN_PATH;
+  if (given) {
+    const got = hash(given);
+    if (got === pinned) return { ok: true, path: given, how: 'NEAR_SANDBOX_BIN_PATH, SHA-256 checked' };
+    return { ok: false, message: `NEAR_SANDBOX_BIN_PATH (${given}) is not the pinned near-sandbox ${NEAR_SANDBOX.version} for ${platform}: SHA-256 ${got}, expected ${pinned}. Point it at a checked copy, or ${how}.` };
+  }
+  for (const c of checkouts()) {
+    for (const p of sandboxCopies(c)) if (hash(p) === pinned) return { ok: true, path: p, how: 'a checked copy another build downloaded' };
+  }
+  return { ok: false, message: `the sandbox lanes need the near-sandbox ${NEAR_SANDBOX.version} binary, and verify won't let near-workspaces download it unchecked (RUSTSEC-2026-0382). No checkout of this clone has a copy with the pinned SHA-256; ${how}.` };
+}
+
+/** This clone's checkouts, the main one first (`git worktree list --porcelain`); [ROOT] when git can't say. */
+function worktrees() {
+  const r = spawnSync('git', ['worktree', 'list', '--porcelain'], { cwd: ROOT, encoding: 'utf8' });
+  const dirs = r.status === 0 ? r.stdout.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice('worktree '.length)) : [];
+  return dirs.length ? dirs : [ROOT];
+}
+
+/**
  * The sandbox suite's lanes (D942): its two long test binaries each alone; the stamps tests, then the API's
  * meta-transaction tests (they read the stamps wasm those tests build); and the rest with the library's and the doc
  * tests. A new file under tests/ joins the last by itself.
@@ -1716,6 +1777,16 @@ async function execute(p, before = null, o = { resume: false }) {
       console.log(`verify: ${taken}\nNothing was run.`);
       return 1;
     }
+  }
+  // Before the settings are fingerprinted: the binary verify picks is part of them, as one set by hand is.
+  if (p.steps.some((s) => /^sandbox(?:-|$)/u.test(s.id) && !s.skip)) {
+    const bin = sandboxBinary();
+    if (!bin.ok) {
+      console.log(`verify: ${bin.message}\nNothing was run.`);
+      return 1;
+    }
+    console.log(`verify: near-sandbox: ${bin.path} (${bin.how})`);
+    process.env.NEAR_SANDBOX_BIN_PATH = bin.path;
   }
   const runId = `${new Date().toISOString()} pid ${process.pid}`;
   const prep = prepareParts({ mode: p.mode, resume: o.resume, before, checkout: realpathSync(ROOT), tools: () => toolFingerprint(), settings: () => settingsFingerprint(), steps: p.steps, now: Date.now() });

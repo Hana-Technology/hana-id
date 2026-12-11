@@ -150,8 +150,13 @@ describe('auth origin Worker', () => {
       // reachable from the partner page or the vault that opened it.
       expect(res.headers.get('cross-origin-opener-policy')).toBe(path === '/home' ? 'same-origin-allow-popups' : null);
       // Passkey piece 6-1: WebAuthn only in the sign-in window, Home and the export window, for their own origin.
+      // Piece 6-4: the email step's page asks for a passkey (a later backup's proof) but never makes one.
       expect(res.headers.get('permissions-policy'), path).toBe(
-        ['/login', '/home', '/export'].includes(path) ? 'publickey-credentials-get=(self), publickey-credentials-create=(self)' : 'publickey-credentials-get=(), publickey-credentials-create=()',
+        ['/login', '/home', '/export'].includes(path)
+          ? 'publickey-credentials-get=(self), publickey-credentials-create=(self)'
+          : path === '/login/email'
+            ? 'publickey-credentials-get=(self), publickey-credentials-create=()'
+            : 'publickey-credentials-get=(), publickey-credentials-create=()',
       );
       expect(res.headers.get('cross-origin-resource-policy')).toBeNull();
       expect(res.headers.get('etag')).toBeNull();

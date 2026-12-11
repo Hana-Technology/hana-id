@@ -12,6 +12,7 @@ import { startLoginPage } from '../../src/auth/login-page.ts';
 import { startEmailPage } from '../../src/auth/email-page.ts';
 import { LOGIN_ENTRY_PREFIX, peekLogin, storeLoginEntry, takeLogin } from '../../src/auth/login-storage.ts';
 import { PASSKEY_TEXT } from '../../src/auth/passkey-page.ts';
+import { BACKUP_OFFER_KEY } from '../../src/auth/backup-offer.ts';
 import { PASSKEYS_SAVED_KEY, readSavedPasskeys, savePasskey } from '../../src/auth/passkey-store.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { CLIENT_ID, ENV, FakeWindow, PARTNER, PK, asWindow, flush, pageText, remoteWindow, resetDom, vaultAcks } from './helpers.ts';
@@ -257,6 +258,32 @@ describe('sign in (6.3 A, B)', () => {
     await settle();
     expect(s.win.closed).toBe(true);
     expect(s.acked).toContain('left');
+  });
+
+  it('6-4: a `leave` offering a backup hands over to the email step when the offer is due here; within the week it closes', async () => {
+    const s = await setup();
+    s.device.passkeys.push(await soft());
+    s.click('continue-passkey');
+    await s.answerIn(1);
+    await s.says(2, { t: 'leave', banners: [], backup: { deviceBound: true } });
+    await vi.waitFor(() => expect(s.win.location.assigned).toEqual([`/login/email#${s.p.relayId}`]));
+    expect(s.win.closed).toBe(false);
+    expect(takeLogin(s.win.sessionStorage, s.p.relayId, NOW)!.next).toBe(2);
+
+    // Shown in this browser less than a week ago (or "Don't ask again"): the window leaves as before.
+    for (const seen of [{ at: NOW - 1000, n: 1, never: false }, { at: NOW - 30 * 86_400_000, n: 2, never: true }]) {
+      resetDom();
+      window.localStorage.setItem(BACKUP_OFFER_KEY, JSON.stringify(seen));
+      const t = await setup();
+      t.device.passkeys.push(await soft());
+      t.click('continue-passkey');
+      await t.answerIn(1);
+      await t.says(2, { t: 'leave', banners: [], backup: { deviceBound: false } });
+      await vi.waitFor(() => expect(pageText()).toContain('Almost done'));
+      await settle();
+      expect(t.win.closed).toBe(true);
+      expect(t.win.location.assigned).toEqual([]);
+    }
   });
 
   it('a pk_live_ app sends no timings', async () => {

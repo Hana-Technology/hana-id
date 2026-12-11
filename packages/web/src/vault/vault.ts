@@ -809,6 +809,8 @@ export class Vault {
   private readonly loadingLogins = new WeakSet<PendingLogin>();
   /** Quiet sign-in (D1009): the sign-in an approval window is waiting for (approvals.ts `waiting`), else null. */
   private windowWaitsFor: PendingLogin | null = null;
+  /** Piece 6-4: a signing call of the page waited for the current sign-in's wallet (reset when a sign-in starts). */
+  private signingWaitedOnSignin = false;
   /** Instant sign-in: the page asked for unconfirmed addresses on this port (`hana_unconfirmedAddresses`, read-only). */
   private unconfirmedAsked = false;
   /**
@@ -2192,6 +2194,7 @@ export class Vault {
       visible: () => this.visible(),
     });
     this.signinCard = card;
+    this.signingWaitedOnSignin = false;
     const pending = new PendingLogin(
       this.loginContext(
         (stage: LoginStage) => {
@@ -2292,6 +2295,14 @@ export class Vault {
         this.reportLinkChange(provider, 'removed', null);
         void this.account(true).catch(() => undefined);
       },
+      // Piece 6-4: a passkey wallet's later backup was added after the sign-in (pending): the partner hears it.
+      linkAdded: (provider, effectiveAtMs) => {
+        if (provider !== 'google' && provider !== 'email') return;
+        this.reportLinkChange(provider, 'pending', effectiveAtMs);
+        void this.account(true).catch(() => undefined);
+      },
+      // Piece 6-4 (passkey-spec.md 6.3 E): the later backup is never offered while a signing call waits for the wallet.
+      signingWaits: () => this.windowWaitsFor !== null || this.signingWaitedOnSignin,
       flow: this.o.loginFlow ?? 'combined',
       ...(this.sdkVersion !== null ? { sdk: this.sdkVersion } : {}),
       perfNow: this.perfNow,
@@ -2493,6 +2504,7 @@ export class Vault {
     if (this.live()) return null;
     this.cardWindowGone(pending);
     this.windowWaitsFor = pending;
+    this.signingWaitedOnSignin = true;
     return this.signinCards.get(pending)?.isSlow ? 'slow' : 'loading';
   }
 

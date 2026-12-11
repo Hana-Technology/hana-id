@@ -3111,6 +3111,25 @@ changes. Where it differs from the text above, or settles what the text left ope
   `checkPasskeyAnswer` over an in-test chain. The whole stack (the vault page, `/v1/login`, the mocked contract) with a
   passkey is not in the e2e yet: it needs SDK 0.8.0 (6-3).*
 
+*2026-12-11, 6-4 as built (D1038; branch `feat/passkey-6-4-backups`; `architecture.md` "A passkey wallet's backup
+added later", `security.md` the same). No contract change; no path or derivation input changes. What it settles:*
+
+- *The later backup (6.3 E) runs on the follow-up channel: `leave` and `done` carry `backup` (the offer; `done` with
+  Google's `link_new` nonce and, with email, email's `link_new` commitment); the window answers with the new
+  sign-in's token; the vault sends `prove` with provider `passkey` (`link_account`: both identity keys, epoch, salt,
+  an end time, the credential id); the window asks that credential only, with a challenge it rebuilt; the vault
+  checks it (`checkPasskeyAnswer`) and calls `/v1/link` (P5-b). The window lives in `/login/email`, whose
+  Permissions-Policy now allows `get` (never `create`).*
+- *Offered only to a wallet already opened with no member, after an ordinary proof, never while a signing call waits
+  for the sign-in; at most once every 7 days per browser, "Don't ask again" from the second showing (D1028).*
+- *W14 (device-bound) is chosen from the BE bit of the sign-in answer's authenticator data.*
+- *W18 shows as the heading "Backup added." and the line "It works from <date>.". Refusals show W19 or D881's
+  reused lines under W12 with the code for support. W35's screen has Continue only (closing the window ends it).*
+- *The member's notice and banners name a passkey as "a passkey" (`memberKindWords`, `providerName`).*
+- ***Not built, open for the Tech Lead (D1038):** the sign-up step (Google ID tokens carry no email, so the window
+  can't show the Google account row L's note asks for; and the contract has no `signup_link` mark), and Home's
+  "Ways to sign in" add (needs 6-6's Home passkey sign-in and a route of its own).*
+
 **Piece 6 is 17 to 21 days, not this spec's 10 to 13:** the old estimate had no removal screens, no Home cancel, no SDK
 gate and one backup path. With P5-a to P5-c (6 to 8) running first or beside, and 6-4 to 6-6 side by side, the
 elapsed time from start to staff testing on sandbox-dev (after 6-1, 6-2, 6-3 and the v7 upgrade) is about 10 to 12

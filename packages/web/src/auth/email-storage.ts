@@ -90,7 +90,23 @@ export interface EmailContext {
    * it and stores it again unused.
    */
   bannerAction?: BannerAction | null;
+  /**
+   * Piece 6-4: the later backup this window started for a passkey wallet: the new sign-in's kind and the slot of the
+   * vault's `done` that offered it, so its outcome (slot + 2: a refusal or the passkey's `prove`; slot + 4: the last
+   * word) shows as the backup's, also after the Google round trip. A kind and a slot only.
+   */
+  backup?: BackupStarted | null;
 }
+
+/** Piece 6-4: a later backup this window started (`EmailContext.backup`). */
+export interface BackupStarted {
+  provider: 'google' | 'email';
+  at: number;
+}
+
+/** A stored BackupStarted: a kind and a follow-up slot (2..12). */
+export const isBackupStarted = (v: unknown): v is BackupStarted =>
+  isObj(v) && Object.keys(v).length === 2 && (v.provider === 'google' || v.provider === 'email') && Number.isInteger(v.at) && (v.at as number) >= 2 && (v.at as number) <= 12;
 
 /** D881: what a banner's Remove or Cancel changes, and where its outcome arrives. */
 export interface BannerAction {
@@ -154,7 +170,8 @@ function decode(raw: string | null): Stored | null {
       (c.challengeId === null || (typeof c.challengeId === 'string' && CHALLENGE_ID_RE.test(c.challengeId))) &&
       (c.proof === undefined || c.proof === null || (isObj(c.proof) && c.proof.purpose === 'link_new' && isObj(c.proof.commitment))) &&
       (c.exportMode === undefined || typeof c.exportMode === 'boolean') &&
-      (c.bannerAction === undefined || c.bannerAction === null || isBannerAction(c.bannerAction));
+      (c.bannerAction === undefined || c.bannerAction === null || isBannerAction(c.bannerAction)) &&
+      (c.backup === undefined || c.backup === null || isBackupStarted(c.backup));
     return ok ? (v as unknown as Stored) : null;
   } catch {
     return null;

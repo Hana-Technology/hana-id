@@ -13,6 +13,9 @@
 //     with nothing to show closes the window at the chain step (D990), as every sign-in's does. Any other notice (a
 //     banner to show, the vault's last word) is handed to the email step's follow-up mode (/login/email), which shows
 //     them for every sign-in: the notice already read goes with it (a slot is read once).
+//   Piece 6-4: a `leave` that offers the later backup (passkey-spec.md 6.3 E) is handed over too, when this browser is
+//     due to show it (backup-offer.ts); the follow-up mode shows the offer, the new sign-in's step and the passkey's
+//     `link_account` prompt.
 //   Before anything is relayed, "Use another way" is back at the chooser (the login's slot is still unused). Once an
 //     answer was relayed, the slot is spent: how "Use another way" would continue the same sign-in after a
 //     `passkey_check` is not decided yet (PR 6-2's report), so those screens don't offer it; closing the window ends
@@ -39,6 +42,7 @@ import { removalDateText } from '@hana-id/core/removal-text';
 import { BRAND } from '@hana-id/brand';
 import type { AuthApi } from './api.ts';
 import { type Child, type Dom, supportCode } from './dom.ts';
+import { backupOfferDue, readBackupSeen } from './backup-offer.ts';
 import { LEAVE_TEXT } from './leave-text.ts';
 import { type TakenLogin, fitRelayTimings, zeroTaken } from './login-storage.ts';
 import {
@@ -573,7 +577,9 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
         return;
       }
       if (n.t === 'passkey_check') return showCheck(n, slot);
-      if (n.t === 'leave' && n.banners.length === 0) return leave();
+      // Piece 6-4: a `leave` with the later backup's offer is handed over (the follow-up mode shows it), unless this
+      // browser isn't due to show it (D1028 question 6): then it closes as with nothing to show.
+      if (n.t === 'leave' && n.banners.length === 0 && !(n.backup && backupOfferDue(readBackupSeen(deps.saved), deps.now()))) return leave();
       return handOver(slot, value);
     }
   }

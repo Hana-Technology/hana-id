@@ -2612,10 +2612,12 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   pairing check for that path only. No early part (instant sign-in) and no email sheet.
 - **Afterwards**: a passkey wallet's saved session reopens only in a build with the switch and for an SDK of 0.8.0 or
   later; an older page of the same app leaves the record alone (it is not deleted). `hana.account()` names a passkey
-  root only to such an SDK. `hana_linkAccount` and key export refuse a passkey wallet (later pieces).
+  root only to such an SDK. `hana_linkAccount` and key export refuse a passkey wallet (later pieces); a backup is
+  offered in the sign-in window instead (6-4, below).
 - **Headers** (API): every Hana page sends `Permissions-Policy: publickey-credentials-get=(),
-  publickey-credentials-create=()`; `/login`, `/home` and `/export` send `(self)` for both. The vault's frame never
-  may. No bundle calls a WebAuthn Signal API (`build.test.ts`, `pages.test.ts`).
+  publickey-credentials-create=()`; `/login`, `/home` and `/export` send `(self)` for both; `/login/email` sends
+  `get=(self)` and `create=()` (6-4: it asks the wallet's passkey to prove a backup, never makes one). The vault's
+  frame never may. No bundle calls a WebAuthn Signal API (`build.test.ts`, `pages.test.ts`).
 
 - **Timings** (pk_test_ apps): a passkey sign-in has its own stages, `passkeyPrompt` (the device's sheets, from the
   window) and `passkey` (hello → answer, less the window's parts), never Google's or email's; a record holds one kind
@@ -2674,6 +2676,49 @@ Tests: `packages/web/test/auth/passkey-page.test.ts` (the screens, the locks, th
 a software P-256 authenticator in `passkey-helpers.ts`), `passkey-device.test.ts`, `apps/e2e/tests/passkey-window.spec.ts`
 (Chromium's virtual authenticator against PASSKEY_ENV's real `/login` at `localhost`, the vault played by the spec,
 each answer checked by the vault's own `checkPasskeyAnswer`).
+
+**Address impact: none.** No path, key or derivation input changes; no contract change.
+
+### A passkey wallet's backup added later (passkey-spec.md piece 6, PR 6-4, D1038; built, unreachable in every env)
+
+The vault drives it (`packages/web/src/vault/login.ts`, `BackupAfterword`); the window shows it (`/login/email`'s
+follow-up mode, `email-page.ts`; the offer's policy in `backup-offer.ts`). Words: W11 to W19, W34, W35 (D1027) and
+D881's reused lines. **No user reaches it** while no manifest has the `passkey` block and no SDK is 0.8.0.
+
+- **When the vault offers it**: a passkey sign-in with an ordinary proof (never the sign-up's registering run), to a
+  wallet already opened (`get_identity`'s `opened`), whose account has no member, active or waiting; with room on the
+  follow-up channel for four more notices (`BACKUP_NOTICES`); and no signing call of the page waiting, or having
+  waited, for this sign-in's wallet. The account is read again before the proofs are sent; any doubt sends a plain
+  last word.
+- **The notices**: `leave` carries `backup: {deviceBound}` (the BE bit of the sign-in answer's authenticator data:
+  clear is W14, set is W13), so the window stays; the last word `done` carries `backup: {deviceBound, google, email?}`
+  (Google's `link_new` nonce, `loginHint: null`; email's `link_new` commitment when the app has email). The window
+  answers with the new sign-in's token (`as: 'proof'`, through Google and `/login/callback`, or the email code step
+  under W12) or `keep`.
+- **The checks**: the vault verifies the token (its nonce), reads the new identity and refuses `has_wallet` or
+  `already_linked` (W19) before anything is sent. It then sends `prove` with provider `passkey`, purpose
+  `link_account`: `{rootIk, newIk, epoch, salt}`, `expiresAtMs` (now + 10 minutes) and the credential id. The window
+  shows W12, W35 and **Continue**; the click asks for that credential only, with the ordinary challenge it rebuilt from
+  the commitment, this build's signer and the login's scope (`linkAccountChallenge`). The vault checks the answer as
+  the wallet's own passkey (`checkPasskeyAnswer` under the 32 bytes of the `link_account` nonce, both providers; an
+  ordinary proof of the same `sub`), then `POST /v1/link` with it as `accountJwt` (P5-b). Its refusal is the last
+  word (`stop` with the API's code; `contract_rejected` as `link_refused`).
+- **The end**: the last word is the pending banner (`fresh`); the window shows "Backup added." and "It works from
+  <date>." (W18; the date in D1023's form). The page hears `linkChanged` (`pending`, a kind and a time only).
+  Refusals show W19 or D881's lines (we couldn't check it was you / the ways to sign in may have changed / couldn't
+  do this just now) with the code for support.
+- **How often**: this browser shows the offer at most once every 7 days (`localStorage` `hana.bk`: `{at, n, never}`,
+  no key, id or address); **Don't ask again** (W16) from the second showing. **Not now** (W15) at `leave` leaves as
+  D990; at `done` it answers `keep`. `passkey-page.ts` hands a `leave` with a due offer to `/login/email` instead of
+  closing.
+- **Names**: a member's notice and banners call a passkey "a passkey" (`memberKindWords`, `providerName`).
+- **Not built**: the backup at sign-up (D1034's window step) and Passport Home's "Ways to sign in" add: both open for
+  the Tech Lead (D1038).
+
+Tests: `packages/web/test/vault/passkey-backup.test.ts` (the fake API checks the passkey `accountJwt` as P5-b does,
+`harness.ts`), `test/auth/email-backup.test.ts`, `test/auth/passkey-page.test.ts`,
+`packages/core/test/passkey-backup-protocol.test.ts`, `apps/e2e/tests/passkey-backup.spec.ts` (Chromium's virtual
+authenticator; the vault played; the backup's passkey answer checked by `checkPasskeyAnswer`).
 
 **Address impact: none.** No path, key or derivation input changes; no contract change.
 

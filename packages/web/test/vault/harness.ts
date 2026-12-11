@@ -35,7 +35,8 @@ import {
   walletProofsHash,
 } from '@hana-id/core';
 import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
-import { type PasskeyOrigin, isPasskeyProofText, passkeyAud, passkeySessionNonce, verifyPasskeyProofFor } from '@hana-id/core/passkey';
+import { type PasskeyOrigin, decodePasskeyProof, isPasskeyProofText, passkeyAud, passkeySessionNonce, verifyPasskeyProofFor } from '@hana-id/core/passkey';
+import { identityKey as linkIdentityKey, linkAccountNonce } from '@hana-id/core';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import type { VaultConfig } from '../../src/vault/config.ts';
 import type { LauncherCard, LauncherView } from '../../src/vault/launcher.ts';
@@ -577,6 +578,28 @@ export class FakeBackend {
   }
 
   /** A passkey login as the contract checks it (the proof for this session, not removed), its record written if new. */
+  /** Piece 6-4: every /v1/link whose account side was a passkey proof, and what became of it. */
+  readonly passkeyLinks: { body: Record<string, unknown>; outcome: string }[] = [];
+
+  /** The API's and the contract's check of a passkey `accountJwt` (P5-b): an ordinary proof over that link's nonce. */
+  private async checkPasskeyLink(b: Record<string, unknown>, n: { provider: string; sub: string }): Promise<{ provider: string; sub: string } | { refused: string }> {
+    const d = decodePasskeyProof(b.accountJwt as string);
+    if (!d.ok || d.proof.form !== 'ordinary') return { refused: 'not_ordinary' };
+    const sub = toHex(d.proof.keyId);
+    const nonce = base64UrlDecode(
+      linkAccountNonce(ENV.signer, SCOPE, linkIdentityKey(SCOPE, 'passkey', sub), linkIdentityKey(SCOPE, n.provider, n.sub), b.epoch as number, Uint8Array.from(b.salt as number[])),
+    );
+    const now = this.serverNow();
+    const origins: PasskeyOrigin[] = this.passkeyConfig.origins.map(([rpId, origin]) => ({ rpId, origin }));
+    const record = (cred: Uint8Array, keyId: Uint8Array) => {
+      const r = this.passkeyRecords.get(`${toHex(cred)}|${toHex(keyId)}`);
+      return r ? { alg: r.alg as 1 | 2, key: Uint8Array.from((r.key.match(/../gu) ?? []).map((h) => Number.parseInt(h, 16))) } : null;
+    };
+    const v = await verifyPasskeyProofFor(b.accountJwt as string, { nowMs: now, origins, record }, { aud: passkeyAud(SCOPE), nonce });
+    if (!v.ok) return { refused: v.code };
+    return { provider: 'passkey', sub: v.proof.sub };
+  }
+
   private async checkPasskeyLogin(b: Record<string, unknown>): Promise<{ provider: string; sub: string } | { refused: string }> {
     // The pairs in force at the block's time: the list, and each addition whose time has come.
     const now = this.serverNow();
@@ -716,7 +739,17 @@ export class FakeBackend {
     }
     if (call.path === '/v1/link') {
       const n = FakeBackend.tokenIdentity(b.newJwt as string);
-      const a = FakeBackend.tokenIdentity(b.accountJwt as string);
+      // Piece 6-4 (P5-b): the account's side may be its passkey's ordinary proof over the `link_account` nonce.
+      let a: { provider: string; sub: string };
+      if (typeof b.accountJwt === 'string' && isPasskeyProofText(b.accountJwt)) {
+        const checked = await this.checkPasskeyLink(b, n);
+        if ('refused' in checked) {
+          this.passkeyLinks.push({ body: b, outcome: checked.refused });
+          return apiError(401, 'token_invalid');
+        }
+        this.passkeyLinks.push({ body: b, outcome: 'linked' });
+        a = checked;
+      } else a = FakeBackend.tokenIdentity(b.accountJwt as string);
       const effectiveAtMs = this.serverNow() + this.changeDelayMs;
       this.link(a, n, { active: false, effectiveAtMs, auto: false });
       return json(200, { result: { effectiveAtMs }, nearTx: this.nextTx(), requestId: 'rq' });

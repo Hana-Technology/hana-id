@@ -90,10 +90,14 @@ import {
   FOLLOW_SLOTS,
   type EarlyLine,
   type FollowNotice,
+  type BackupOffer,
+  type BackupProves,
   type FollowProve,
   type LinkBanner,
+  type PasskeyProve,
   type RelayCiphertext,
   type RelayPayload,
+  base64UrlDecode,
   base64UrlEncode,
   decryptRelayValue,
   encryptRelayPayload,
@@ -115,7 +119,8 @@ import { APP_IN_LINE, appTitle, shownAppName } from './app-name.ts';
 import { STORAGE_BLOCKED, WALLET_CHECK_FAILED_TEXT } from './errors.ts';
 import type { EmailApi, LinkPurpose, SessionCommitment, Verified } from './email-api.ts';
 import { issuerDetail } from './email-api.ts';
-import { type BannerAction, EMAIL_STEP_LIMIT_MS, type EmailContext, deviceTicketFor, dropEmailContext, dropUnlockTokenFor, liveUnlockToken, readEmailContext, saveDeviceTicket, storeEmailContext } from './email-storage.ts';
+import { BACKUP_OFFER_KEY, backupOfferDue, readBackupSeen } from './backup-offer.ts';
+import { type BackupStarted, type BannerAction, EMAIL_STEP_LIMIT_MS, type EmailContext, deviceTicketFor, dropEmailContext, dropUnlockTokenFor, liveUnlockToken, readEmailContext, saveDeviceTicket, storeEmailContext } from './email-storage.ts';
 import { GOOGLE_CANCELLED_RELAY_ERROR, GOOGLE_EMAIL_FLOW, type GoogleEmailFlow, googleAccessUrl, googleAuthUrl, googleTokenFirstUrl, loginGoogleRequest } from './google.ts';
 import { type TakenLogin, fitRelayTimings, peekLogin, storeLoginEntry, takeLogin, zeroTaken } from './login-storage.ts';
 import { type PageWindow, childFrame, isFramed } from './page-window.ts';
@@ -124,6 +129,8 @@ import { sharedWalletLine } from './shared-wallet.ts';
 import { vaultSignals } from './vault-signal.ts';
 import { BTN, alert, icon } from './ui.ts';
 import { LEAVE_TEXT } from './leave-text.ts';
+import { removalDateText } from '@hana-id/core/removal-text';
+import { type PasskeyCredentials, deviceRefusal, getOptions, linkAccountChallenge, promptTimeout, relayAnswer, webAuthnIn } from './passkey-device.ts';
 
 export interface EmailPageDeps {
   win: PageWindow;
@@ -142,6 +149,11 @@ export interface EmailPageDeps {
   googleEmailFlow?: GoogleEmailFlow;
   /** D994: sets a User Timing mark (default `performance.mark`); only ever given one of EMAIL_PAGE_MARKS. Tests record them. */
   mark?: (name: EmailPageMark) => void;
+  /**
+   * Piece 6-4: the browser's credential calls for a later backup's passkey prompt (default `navigator.credentials` where
+   * the browser has WebAuthn; null where it hasn't). Tests give their own.
+   */
+  credentials?: PasskeyCredentials | null;
 }
 
 /**
@@ -192,7 +204,11 @@ export type EmailStage =
   | 'member_removed'
   /** D881: a banner's Remove asks first; then what became of a Remove or Cancel. */
   | 'banner_confirm'
-  | 'link_changed';
+  | 'link_changed'
+  /** Piece 6-4: a passkey wallet's later backup: the offer, the passkey's prompt, and what became of it. */
+  | 'backup_offer'
+  | 'backup_passkey'
+  | 'backup_done';
 
 /** What the user saw last that the vault should hear if they cancel now (D245), or why the step can't go on. */
 type Reason = 'email_cancelled' | 'email_code_invalid' | 'email_challenge_expired' | 'email_rate_limited' | 'email_unavailable';
@@ -343,6 +359,34 @@ export const FRESH_TEXT = Object.freeze({
 export const kindName = (provider: string): string => (provider === 'google' ? 'Google account' : 'email address');
 
 /**
+ * Piece 6-4 (docs/passkey-spec.md 6.3 E, 6.13): a passkey wallet's backup added later, in the Tech Lead's words (D1027:
+ * W11, W12 to W16, W18, W19, W35; the buttons "Continue with Google" and "Continue with email" reused). Nothing else is
+ * drawn in words; a failure reuses D881's change lines (CHANGE_TEXT) under W12.
+ */
+export const BACKUP_TEXT = Object.freeze({
+  /** W12. */
+  heading: 'Add a backup',
+  /** W13. */
+  body: 'If you lose this passkey, you lose this wallet. Nobody can get it back.',
+  /** W14: a passkey that stays on its device (the authenticator's backup-eligible flag is 0). */
+  bodyDeviceBound: 'This passkey is only on this device. Lose the device, lose the wallet.',
+  google: 'Continue with Google',
+  email: 'Continue with email',
+  /** W15. */
+  notNow: 'Not now',
+  /** W16, from the second time the offer is shown in this browser. */
+  never: 'Don’t ask again',
+  /** W35, then W11. */
+  confirm: 'Now confirm with your passkey.',
+  continue: 'Continue',
+  /** W18, split at its sentence: the heading, then the date line. */
+  added: 'Backup added.',
+  worksFrom: (date: string) => `It works from ${date}.`,
+  /** W19 (the email form from the existing "This email already has a wallet"). */
+  taken: (provider: string) => (provider === 'google' ? 'This Google account already has a wallet here. Use another one.' : 'This email already has a wallet here. Use another one.'),
+});
+
+/**
  * D881 (decided by the Tech Lead 2026-11-19: "we need a confirmation screen … it's too abrupt and I didn't even know what
  * happened"): a banner's Remove asks first, and a Remove or Cancel ends on a screen that says what became of it.
  */
@@ -438,10 +482,23 @@ export function changeFailure(code: string): ChangeFailure {
   return 'unknown';
 }
 
+/**
+ * The words for a member's own sign-in and the wallet's first one, by kind (D961; piece 6-4, W34): "Google account",
+ * "email address" or "passkey" (a passkey is only ever the wallet's first sign-in, never a member), with its article.
+ * The notice carries kinds only (no address or account name).
+ */
+export function memberKindWords(method: string, rootProvider: string): { self: string; other: string; otherA: string } {
+  const self = method === 'google' ? 'Google account' : 'email address';
+  const other = rootProvider === 'google' ? 'Google account' : rootProvider === 'passkey' ? 'passkey' : 'email address';
+  const article = (w: string) => (w === 'email address' ? 'an email address' : w === 'passkey' ? 'a passkey' : 'a Google account');
+  return { self, other, otherA: article(other) };
+}
+
 /** D341: the line the screen after a cancel on Google's sign-in screen shows. */
 export const GOOGLE_CANCELLED_TEXT = 'Google sign-in was cancelled.';
 
-const providerName = (p: string): string => (p === 'google' ? 'Google' : 'email');
+/** A sign-in's kind as the window names it; a passkey (piece 6-4, W34) is never called an email address. */
+export const providerName = (p: string): string => (p === 'google' ? 'Google' : p === 'passkey' ? 'passkey' : 'email');
 const dateText = (ms: number): string => {
   try {
     return new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -687,6 +744,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   }
 
   function addressTitle(): string {
+    // Piece 6-4: a passkey wallet's backup keeps its heading (W12) through the email step.
+    if (startAs.kind === 'link' && startAs.purpose === 'link_new' && ctx.backup?.provider === 'email') return BACKUP_TEXT.heading;
     if (startAs.kind === 'link' && startAs.purpose === 'link_new') return 'Add an email sign-in';
     if (startAs.kind === 'link') return 'Confirm it’s you';
     return 'Sign in with email';
@@ -1415,12 +1474,17 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       case 'email_consent':
         return showEmailConsent(n, slot);
       case 'prove':
+        // Piece 6-4: a passkey wallet's later backup, the passkey's own `link_account` proof (W35).
+        if (n.prove.method === 'passkey') return showBackupPasskey(n.prove, slot);
         return prove(n.prove, slot, n.why === 'link_account' ? `Sign in with the ${providerName(n.provider)} that opens this wallet` : null);
       case 'leave':
-        return showLeave(n.banners, slot, serverTimeMs);
+        return showLeave(n.banners, slot, serverTimeMs, n.backup ?? null);
       case 'done':
+        if (backupAt(slot, 4) && n.banners.length === 1) return showBackupAdded(n.banners[0] as LinkBanner, serverTimeMs);
+        if (n.backup) return showDoneBackup(n.banners, slot, serverTimeMs, n.backup);
         return showDone(n.banners, slot, serverTimeMs);
       case 'stop':
+        if (backupAt(slot, 2) || backupAt(slot, 4)) return showBackupStopped(n.code);
         return showStop(n, slot, serverTimeMs);
       case 'link_waiting':
         return showLinkWaiting(n, slot);
@@ -1643,16 +1707,215 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * their actions. Otherwise it says it is leaving (`left`: from here on its close is no cancel) and closes itself;
    * a browser that won't let it close leaves these words on screen.
    */
-  function showLeave(banners: LinkBanner[], slot: number, serverTimeMs: number): void {
+  function showLeave(banners: LinkBanner[], slot: number, serverTimeMs: number, backup: BackupOffer | null): void {
     const worth = banners.filter((b) => !olderLink(b, serverTimeMs) || !olderSeenHere(b));
     if (worth.length > 0) {
       void readNotice(slot + 2);
       return;
     }
+    // Piece 6-4: the vault offers a passkey wallet a backup; this browser shows it at most once a week, never after
+    // "Don't ask again". A choice reads the vault's last word (`done`, with the offer's proofs) and goes on from there.
+    if (backup && offerDueHere()) {
+      showBackupOffer(backup.deviceBound, {
+        choose: (method) => {
+          backupChoice = method;
+          void readNotice(slot + 2);
+        },
+        decline: () => leaveNow(),
+      });
+      return;
+    }
+    leaveNow();
+  }
+
+  /** D990: the window says it is leaving (`left`: from here on its close is no cancel) and closes itself. */
+  function leaveNow(): void {
     endFollow();
     d.show(d.h('section', { class: 'panel', attrs: { id: 'signin-left' } }, d.h('h1', {}, LEAVE_TEXT.heading), d.h('p', { class: 'muted' }, LEAVE_TEXT.text)));
     settle('done');
     tellVaultThen('left', () => win.close());
+  }
+
+  // ---- piece 6-4: a passkey wallet's backup added later ----
+
+  /** The method chosen on the offer shown at `leave`, before the vault's `done` brought its proofs (memory only). */
+  let backupChoice: 'google' | 'email' | null = null;
+  /** The passkey prompt for the backup was answered here (the window then waits for the vault's last word). */
+  const backupAt = (slot: number, after: number): boolean => {
+    const b: BackupStarted | null = ctx.backup ?? null;
+    return b !== null && slot === b.at + after;
+  };
+  const offerDueHere = (): boolean => backupOfferDue(readBackupSeen(deps.tickets), now());
+  /** Records that the offer was shown now (and "Don't ask again" when chosen). Storage refused: it may be shown again. */
+  const noteOffer = (never: boolean): void => {
+    try {
+      const seen = readBackupSeen(deps.tickets);
+      deps.tickets?.setItem(BACKUP_OFFER_KEY, JSON.stringify({ at: now(), n: (seen?.n ?? 0) + (never ? 0 : 1), never }));
+    } catch {
+      // The next sign-in in this browser may offer it again.
+    }
+  };
+
+  /**
+   * W12, W13 (W14 for a passkey only on this device), Continue with Google, Continue with email (when the app has
+   * email), Not now (W15) and, from the second time in this browser, Don't ask again (W16).
+   */
+  function showBackupOffer(deviceBound: boolean, on: { choose: (method: 'google' | 'email') => void; decline: () => void }): void {
+    const seen = readBackupSeen(deps.tickets);
+    const second = (seen?.n ?? 0) >= 1;
+    noteOffer(false);
+    const buttons: HTMLButtonElement[] = [];
+    const btn = (id: string, label: string, cls: string, f: () => void): HTMLButtonElement => {
+      const b = d.h('button', { class: cls, attrs: { type: 'button', id } }, label) as HTMLButtonElement;
+      b.addEventListener('click', () => {
+        for (const x of buttons) x.setAttribute('disabled', '');
+        f();
+      });
+      buttons.push(b);
+      return b;
+    };
+    const google = btn('backup-google', BACKUP_TEXT.google, 'jp-provider primary', () => on.choose('google'));
+    google.prepend(icon(d, 'google'));
+    const email = ctx.methods.includes('email') ? btn('backup-email', BACKUP_TEXT.email, 'jp-provider', () => on.choose('email')) : null;
+    email?.prepend(icon(d, 'mail'));
+    const notNow = btn('backup-not-now', BACKUP_TEXT.notNow, `${BTN.secondary} jp-btn-lg`, () => on.decline());
+    const never = second
+      ? btn('backup-never', BACKUP_TEXT.never, `${BTN.ghost} jp-btn-lg`, () => {
+          noteOffer(true);
+          on.decline();
+        })
+      : null;
+    d.show(
+      d.h(
+        'section',
+        { class: 'panel', attrs: { id: 'backup-offer', 'data-device-bound': String(deviceBound) } },
+        d.h('h1', {}, BACKUP_TEXT.heading),
+        header(),
+        alert(d, 'warning', { class: 'note', attrs: { id: 'backup-why' } }, deviceBound ? BACKUP_TEXT.bodyDeviceBound : BACKUP_TEXT.body),
+        d.h('div', { class: 'actions stack' }, google, email, notNow, never),
+      ),
+    );
+    notice = 'backup_offer';
+    settle('backup_offer');
+  }
+
+  /**
+   * The vault's last word with the offer's proofs. After a choice at `leave`, its proof at once; in a window that did
+   * not leave, the offer here (when it is due in this browser); otherwise as a `done` with nothing to show.
+   */
+  function showDoneBackup(banners: LinkBanner[], slot: number, serverTimeMs: number, backup: BackupProves): void {
+    const go = (method: 'google' | 'email'): void => {
+      const p = method === 'google' ? backup.google : backup.email;
+      if (!p) return void showDone(banners, slot, serverTimeMs);
+      remember({ backup: { provider: method, at: slot } });
+      // Google's step shows W12 while it goes on to Google; the email step has W12 as its heading (addressTitle).
+      prove(p, slot, method === 'google' ? BACKUP_TEXT.heading : null);
+    };
+    // No backup now: the vault is told not to wait for one, and the window finishes as a plain `done`.
+    const signedIn = (): void => {
+      const told = keepAnswer(slot);
+      endFollow();
+      d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Signed in'), d.h('p', { class: 'muted' }, 'You can close this window.')));
+      settle('done');
+      void told.then(() => closeOrShare(win, rid, now()));
+    };
+    const chosen = backupChoice;
+    backupChoice = null;
+    if (chosen) return go(chosen);
+    // A banner to show (the vault offers none with a backup, but a window never drops one): those first, as before.
+    if (banners.length > 0 || !offerDueHere()) return banners.length > 0 ? showDone(banners, slot, serverTimeMs) : signedIn();
+    showBackupOffer(backup.deviceBound, { choose: go, decline: signedIn });
+  }
+
+  /**
+   * W12, W35 and Continue (W11): the wallet's own passkey proves the backup's `link_account`. The challenge is built
+   * here from the vault's commitment, this build's signer and the login's scope (linkAccountChallenge); the sheet is
+   * started by the click. A closed sheet shows this screen again; nothing is sent until the passkey answers.
+   */
+  function showBackupPasskey(p: PasskeyProve, slot: number): void {
+    const credentials = deps.credentials === undefined ? webAuthnIn(win as unknown as Parameters<typeof webAuthnIn>[0]) : deps.credentials;
+    const rpId = env.passkey?.rpId ?? null;
+    const go = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id: 'backup-passkey-continue' } }, BACKUP_TEXT.continue) as HTMLButtonElement;
+    go.addEventListener('click', () => {
+      go.setAttribute('disabled', '');
+      const timeout = promptTimeout(p.expiresAtMs, now());
+      if (!credentials || !rpId || timeout === null) return showBackupStopped(!credentials || !rpId ? 'passkey_unavailable' : 'passkey_expired');
+      let challenge: Uint8Array;
+      try {
+        challenge = linkAccountChallenge(env.signer, ctx.scopeId, p);
+      } catch {
+        return showBackupStopped('passkey_challenge');
+      }
+      let call: Promise<Credential | null>;
+      try {
+        call = credentials.get(getOptions({ rpId, challenge, timeout, allow: base64UrlDecode(p.credentialId) }));
+      } catch (e) {
+        call = Promise.reject(e);
+      }
+      void call.then(
+        (c) => {
+          const a = relayAnswer(c, null);
+          if (!a) return showBackupPasskey(p, slot);
+          void answer(slot, { passkey: a });
+        },
+        (e: unknown) => {
+          // A closed sheet, no passkey here, its time up: the same screen, to try again. A set-up fault stops it.
+          if (deviceRefusal(e, 'get') === 'security') return showBackupStopped('passkey_unavailable');
+          showBackupPasskey(p, slot);
+        },
+      );
+    });
+    d.show(d.h('section', { class: 'panel', attrs: { id: 'backup-passkey' } }, d.h('h1', {}, BACKUP_TEXT.heading), header(), d.h('p', { attrs: { id: 'backup-confirm' } }, BACKUP_TEXT.confirm), d.h('div', { class: 'actions' }, go)));
+    notice = 'backup_passkey';
+    settle('backup_passkey');
+  }
+
+  /** W18: the backup is added and works from its date (the contract's wait; the date as every passkey line writes it). */
+  function showBackupAdded(b: LinkBanner, serverTimeMs: number): void {
+    endFollow();
+    let date: string;
+    try {
+      date = removalDateText(b.effectiveAtMs, Math.max(0, b.effectiveAtMs - serverTimeMs));
+    } catch {
+      date = dateText(b.effectiveAtMs);
+    }
+    const close = closeButton('backup-close');
+    d.show(
+      d.h(
+        'section',
+        { class: 'panel', attrs: { id: 'backup-added', 'data-provider': b.provider } },
+        d.h('h1', {}, BACKUP_TEXT.added),
+        header(),
+        alert(d, 'success', { class: 'note', attrs: { role: 'status', id: 'backup-works' } }, BACKUP_TEXT.worksFrom(date)),
+        d.h('div', { class: 'actions' }, close),
+      ),
+    );
+    notice = 'backup_added';
+    settle('backup_done');
+  }
+
+  /**
+   * The backup wasn't added: W19 when the new sign-in already has a wallet or is in one; otherwise D881's reused lines
+   * for a change that didn't happen (nothing sent, or can't tell), under W12, with the code for support.
+   */
+  function showBackupStopped(code: string): void {
+    const provider = ctx.backup?.provider ?? 'google';
+    endFollow();
+    const say = (text: string) => alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'backup-what' } }, text);
+    const app = () => appWords(d, ctx.appName, APP_IN_LINE);
+    let body: (HTMLElement | null)[];
+    if (code === 'has_wallet' || code === 'already_linked') body = [say(BACKUP_TEXT.taken(provider))];
+    else {
+      const failure = changeFailure(code);
+      const advice = (end: string) => d.h('p', { attrs: { id: 'backup-advice' } }, 'Close this window, then sign in to ', app(), end);
+      if (failure === 'not_you') body = [say(CHANGE_TEXT.notYou), advice(' again to try again.')];
+      else if (failure === 'changed') body = [say(CHANGE_TEXT.changed), advice(' again to see them as they are now.')];
+      else body = [say(CHANGE_TEXT.busy), advice(' again later to try again.')];
+      body.push(d.h('p', { class: 'code' }, supportCode(code)));
+    }
+    d.show(d.h('section', { class: 'panel', attrs: { id: 'backup-stopped', 'data-code': code } }, d.h('h1', {}, BACKUP_TEXT.heading), header(), ...body, d.h('div', { class: 'actions' }, closeButton('backup-close'))));
+    notice = code;
+    settle('backup_done');
   }
 
   /** The vault's last word: "Signed in", or the link banners first. */
@@ -2178,12 +2441,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * The words for this sign-in and the other one, by method (D961). The page knows the other sign-in by its kind only
    * (the notice carries no address or account name), so it is "an email address" or "a Google account".
    */
-  const memberWords = (method: string, rootProvider: string) => {
-    const self = method === 'google' ? 'Google account' : 'email address';
-    const other = rootProvider === 'google' ? 'Google account' : 'email address';
-    const article = (w: string) => (w === 'email address' ? 'an email address' : 'a Google account');
-    return { self, other, otherA: article(other) };
-  };
+  const memberWords = (method: string, rootProvider: string) => memberKindWords(method, rootProvider);
 
   /**
    * D961 (proposed, awaiting the Tech Lead's ok; replaces D865's words): since the date the link started working,

@@ -12,7 +12,7 @@
 //  6. The user handle is 32 random bytes; the passkey's name holds the product's name and the time it was made, never
 //     an email, a name or an app.
 // There is no Signal API call anywhere (no way to ask the browser to forget a passkey), and a test fails on one.
-import { type RelayPasskeyAnswer, base64UrlEncode } from '@hana-id/core';
+import { type PasskeyProve, type RelayPasskeyAnswer, base64UrlDecode, base64UrlEncode, fromHex, linkAccountNonce } from '@hana-id/core';
 import {
   PASSKEY_ALG_ES256,
   PASSKEY_ALG_RS256,
@@ -79,6 +79,24 @@ export function signInChallenge(s: PasskeySession): Uint8Array {
     return ordinaryChallenge(c);
   } finally {
     c.nonce.fill(0);
+  }
+}
+
+/**
+ * Piece 6-4 (passkey-spec.md 6.3 E): the ordinary challenge of a later backup's `link_account` proof, built here from the
+ * vault's commitment and this build's own signer and the login's scope (6.7 item 1: the nonce is recomputed, never
+ * taken): the audience `passkey:<scope>`, the vault's end time, and `linkAccountNonce`'s 32 bytes, which the API and the
+ * contract check against the account's root, the new sign-in, the epoch and the salt.
+ */
+export function linkAccountChallenge(signer: string, scopeId: string, p: PasskeyProve): Uint8Array {
+  const c = p.commitment;
+  const salt = Uint8Array.from(c.salt);
+  const nonce = base64UrlDecode(linkAccountNonce(signer, scopeId, fromHex(c.rootIk), fromHex(c.newIk), c.epoch, salt));
+  salt.fill(0);
+  try {
+    return ordinaryChallenge({ aud: passkeyAud(scopeId), expiresAtMs: p.expiresAtMs, nonce });
+  } finally {
+    nonce.fill(0);
   }
 }
 

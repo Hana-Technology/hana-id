@@ -613,8 +613,10 @@ the limiter can't be reached; nothing is relayed in either case.
 **A passkey proof as `jwt` (D972; `src/passkey/`; piece 5 of `passkey-spec.md`, first part; built, behind a
 switch, used by no page yet).** Here, and at no other endpoint, `jwt` may be a passkey proof's text: `passkey:`
 followed by base64url characters, at most 4096 characters in all (`400 bad_request` otherwise; `POST /v1/sessions`
-still answers `400 bad_request` "jwt must be an ID token"). Such a login carries no `linkJwt` (`400 bad_request`: the
-sign-up backup is not built). Its session must end at least 60 s from now and at most 24 h less 60 s
+still answers `400 bad_request` "jwt must be an ID token"). With the switch on it may carry the backup chosen at
+sign-up as `linkJwt` ("The backup chosen at sign-up" below); with the switch off a `linkJwt` is refused exactly as
+before (`400 bad_request` "A passkey sign-in does not carry linkJwt", or "linkJwt must be an email token" for a
+value that is not an email token's form). Its session must end at least 60 s from now and at most 24 h less 60 s
 (`400 bad_request`; since D973 the rule of every sign-in method, "`POST /v1/sessions`"): the contract judges the session's end by the block's time. The
 relayed arguments are the same, with the proof's text as `jwt`, unchanged.
 
@@ -655,6 +657,28 @@ relayed arguments are the same, with the proof's text as `jwt`, unchanged.
   the app's scope (`403 unregistered_client`, `403 scope_mismatch`).
 - **The session signature** must be over the **passkey CKD payload** (counter 1), which covers the proof's exact
   text, not the plain CKD payload (`401 invalid_signature`).
+- **The backup chosen at sign-up** (D1030, `passkey-spec.md` piece 6 row L; the contract's `signup_link`; switch on
+  only). `linkJwt` is the backup's token, **a Google or an email token** (`400 bad_request` "linkJwt must be a Google
+  or email token" for anything else, a passkey proof included), and **never with `linkImmediate`**, true or false
+  (`400 bad_request` "A sign-up backup takes no linkImmediate": the contract refuses any `link_immediate` with a
+  passkey proof). It is relayed as `link_jwt` alone (no `link_immediate`), with the linked login's 250 Tgas. Checked
+  before the relay, in this order with the steps above: never from the export window (`400 bad_request`); the token
+  verified as a sign-in token of this app (an email token only for an app with email on: `403
+  login_method_disabled`), its client in the app's scope (`The link token: …`, the scope codes); a Google token's kid
+  active on chain (`503 issuer_key_pending`, the gate checks the backup's kid since the proof names none); the session
+  signature over the passkey CKD payload **with the link**, `"hana-id-ckd-passkey-v1:" ‖ sha256(proof) ‖ 0x01 ‖
+  sha256(linkJwt) ‖ pk1 ‖ ":" ‖ pk2` (`401 invalid_signature`: a backup added, swapped or stripped); then from fresh
+  reads (`get_config`, `get_identity` and `get_account` of the passkey and of the backup), in `signup_link`'s order:
+  `409 links_unavailable`; `422 link_refused` with `reason` `not_new_wallet` "A sign-up backup needs a new wallet"
+  (the passkey has a wallet, is in an account, or roots one, even an emptied one), `link_mismatch` (the token's nonce
+  is not the `signup_backup` nonce of this session and this passkey, `src/session-crypto.ts` `signupBackupNonce`),
+  `has_wallet` (the backup has a wallet), `already_linked` (the backup is a member, waiting or active, or roots an
+  account); `502 near_unavailable` when a read fails. A registering proof is not required (an ordinary proof of a
+  passkey with no wallet in this scope yet takes one too, as the contract does). If the contract refuses after all
+  (a race): `422 contract_rejected` with the same reasons (`not_new_wallet` for "A sign-up backup needs a new
+  wallet"), never counted as a verifier mismatch. The panic cache's key adds the token's hash. An email backup counts
+  as one link in the app's `email_usage`; a Google backup does not. No wallet-directory row and no Support ID, as for
+  every passkey sign-in.
 - **The brakes** (`src/passkey/limits.ts`, "Rate limits"), just before the relay and after every check: the
   first-time limits (a first-time proof only), then an **open-relay slot** for the address (3) and the app (20),
   taken by every passkey relay and given back when it ends (a verifier mismatch keeps the address's for an hour,
@@ -2605,7 +2629,7 @@ relays); the panic text stays in `error`, as for every refusal, and is never log
 | `Links wait until the owner accepts the wallets opened before v3` | 409 | `links_unavailable` |
 | `Sign-in method is linked to an account` (the session's own path identity joined an account, D136) | 409 | `identity_linked` |
 | `Sign-in method link is pending` | 409 | `link_pending` |
-| a link refusal (`Link token nonce doesn't match`, `Link nonce doesn't match`, `This link must be immediate`, `Both sign-in methods already have a wallet`, `This sign-in method was unlinked`, `Account is full`, `Account already has a sign-in method of this kind`, `Sign-in method is already linked`, `Sign-in method already has a wallet`, `Identities must differ`, `Wrong epoch`, `No such member`, `Sign-in method is not in this account`, `Only the root or the member itself can unlink`, `Cannot unlink the root`) | 422 | `contract_rejected` + `reason` (`link_mismatch`, `both_wallets`, `unlinked`, `account_full`, `provider_taken`, `already_linked`, `has_wallet`, `same_identity`, `stale_epoch`, `no_such_member`, `not_in_account`, `not_allowed`, `cannot_unlink_root`) |
+| a link refusal (`Link token nonce doesn't match`, `Link nonce doesn't match`, `This link must be immediate`, `Both sign-in methods already have a wallet`, `This sign-in method was unlinked`, `Account is full`, `Account already has a sign-in method of this kind`, `Sign-in method is already linked`, `Sign-in method already has a wallet`, `Identities must differ`, `Wrong epoch`, `No such member`, `Sign-in method is not in this account`, `Only the root or the member itself can unlink`, `Cannot unlink the root`, and the sign-up backup's `A sign-up backup needs a new wallet`, D1030) | 422 | `contract_rejected` + `reason` (`link_mismatch`, `both_wallets`, `unlinked`, `account_full`, `provider_taken`, `already_linked`, `has_wallet`, `same_identity`, `stale_epoch`, `no_such_member`, `not_in_account`, `not_allowed`, `cannot_unlink_root`, `not_new_wallet`) |
 
 ## Idempotency and replay
 
@@ -2947,9 +2971,12 @@ three methods, each one strict object in (`@hana-id/console-core` `issuer-apps.t
 | `appById` | `{appId}` (`[A-Za-z0-9_-]{1,96}`) | `{ok: true, app: IssuerApp \| null}`: an undeleted app |
 | `scopeHasEmailApp` | `{scopeId}` (`[a-z0-9]{1,64}`) | `{ok: true, hasEmailApp}`: an active, undeleted app of the scope with email on (at most 50 apps read) |
 
-`IssuerApp` is `{id, name, scopeId, active, emailOn, perMinute, perDay, googleWebClientId}`: `active` needs no
-suspension bit, the legacy `status` active and (by key) the key's prefix naming the scope's environment; `emailOn`
-needs `login_methods` to list `email` (false for every app before migration 0010). A bad input is
+`IssuerApp` is `{id, name, scopeId, active, emailOn, perMinute, perDay, googleWebClientId, signupBackupOn}`: `active`
+needs no suspension bit, the legacy `status` active and (by key) the key's prefix naming the scope's environment;
+`emailOn` needs `login_methods` to list `email` (false for every app before migration 0010); `signupBackupOn` (D1034)
+needs the API's `PASSKEYS` to be exactly `"on"` and `login_methods` to list `passkey` (where `POST /v1/login` would
+take a passkey sign-up). The issuer reads a missing `signupBackupOn` (an API from before it) as false, and any value
+but a boolean as a malformed answer (`503 api_unavailable`). A bad input is
 `{ok: false, code: "bad_request"}`, a D1 error `{ok: false, code: "internal"}`; only those are logged (`event: "rpc"`,
 `method: "issuer.<name>"`, never the key, app or scope). The issuer fails the request closed on any non-`ok` answer
 (`503 api_unavailable`, below).
@@ -4553,7 +4580,12 @@ the API's apps through `IssuerRpc` (above; no API D1 binding, D434); it writes n
 `purpose`: `session` (commitment = the session nonce fields `{scopeId, sessionPublicKey: [32 bytes], expiresAtMs (next
 24 h, the issuer's own looser check at the time the code is asked for: `(now, now + 24 h + 5 min]`, or `(now, now + 7 d + 5 min]` and "commitment.expiresAtMs must be in the next 7 days" where the issuer's `LONG_SESSIONS` var is `"on"`, D1008; the API applies D973's margins when the session is opened), keyIndex (0..2^31−1), maxUses (1..500), salt: [16..64 bytes]}`), `link_new` `{scopeId, rootIk, epoch, salt}`,
 `link_account` `{scopeId, rootIk, newIk, epoch, salt}`, `link_change` `{scopeId, action: "cancel"|"unlink", rootIk,
-memberIk, epoch, salt}` (iks 64 lowercase hex). `auto_link` is refused here (google-match prepares it, D195). The
+memberIk, epoch, salt}` (iks 64 lowercase hex), `signup_backup` (D1034: this address as the backup chosen at a
+passkey's sign-up; commitment = the `session` fields of the sign-up's session plus `passkeyIk`, the passkey's identity
+key; nonce = the `signup_backup` nonce, `src/layouts.ts` `signupBackupPreimage`, checked against core's shared vectors;
+no sealed address; `403 signup_backup_disabled` "A backup at sign-up is not turned on for this app" unless the app's
+`signupBackupOn` is true, after the commitment's checks and before any mailbox or app limit is counted, and again at
+`verify`). `auto_link` is refused here (google-match prepares it, D195). The
 address is normalized by `@hana-id/email` (`400 invalid_email`); a disposable domain or its subdomain is `400
 email_domain_not_allowed`.
 
@@ -4580,7 +4612,10 @@ general budget pool (it draws on the owner pool). An invalid one is ignored, nev
 A suppressed address (its exact address, `+tag` included: a complaint, or a bounce of the last 30 days) takes the same
 path, counted and never refunded, and gets the same answer; only the mail is skipped, and its challenge holds no address
 and no code. The code mail goes to the normalized address (its `+tag` kept), after the response, with the purpose's own
-subject and wording (`src/mail.ts`, D199).
+subject and wording (`src/mail.ts`, D199). `signup_backup`'s, chosen by the Tech Lead on 2026-12-11 (D1034): subject
+"Your code to add this email as a backup in App", heading "Your code to add this email as a backup", first line "Your
+code to add this email as a backup in “App”:", then the code, and last line "Didn’t just sign up with a passkey?
+Ignore this email."
 
 ### `POST /v1/email/home/start` · E (H10, D463, D616–D621)
 
@@ -4655,6 +4690,15 @@ answer and never changing it; errors and `409`s record nothing.
   beside the email token; only the API opens it. Never on case B, the link purposes or `auto_link`.
 - `link_new`, `link_account`, `link_change`: `googleWallet: false`. `409 links_unavailable` while
   `get_config().unrecorded_wallets` (D135).
+- `signup_backup` (D1034): `200 {idToken, googleWallet: false, deviceTicket}`, `409 links_unavailable` as above,
+  `403 signup_backup_disabled` when the app's `signupBackupOn` is no longer true (the switch or the app's methods
+  changed since `start`: no token, no notice; the code is spent). The
+  token's nonce serves that one sign-up's `linkJwt` (`POST /v1/login`, "The backup chosen at sign-up") and no other
+  route. **A notice goes to this address at minting** (as `auto_link`'s, the Tech Lead's choice of 2026-12-11), to
+  nobody else: subject "A sign-in method was added in App", heading "A sign-in method was added"; "This email and a passkey now both open your
+  Journear wallet in “App”." and "Not you? Someone made a wallet with your email as its backup. Change your email
+  password, then sign in to “App” with this email to remove it. Don’t add money to that wallet." It goes even if
+  the sign-up then never lands.
 - `auto_link` (a challenge google-match prepared): the join is read from the chain now; `200 {idToken, googleWallet:
   false, decision: "case_a", linkImmediate: true, deviceTicket}`, or `409 link_refused {decision}` when the case moved
   on. A link notice goes to the address.

@@ -20,7 +20,7 @@ import { PASSKEY_RELAY_MARGIN_MS, passkeyRequestKey } from '../src/passkey/verif
 import { ckdPayload } from '../src/session-crypto.ts';
 import { RELAY_DEADLINE_GRACE_MS } from '../src/relayer-pool.ts';
 import { clearViewCaches } from '../src/views.ts';
-import { ORIGIN, call, chain, seedApp, seedPlan, signSession, startOfMinuteClock, uid } from './helpers.ts';
+import { ORIGIN, call, chain, google, seedApp, seedPlan, signSession, startOfMinuteClock, uid } from './helpers.ts';
 import { AUTH, hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
 import { receiptFailure } from './near-mock.ts';
 import { PASSKEYS_ENV, RP_ID, allowPasskeyLogin, type PasskeyChain, type TestPasskey, es256Passkey, passkeyChain, passkeyLoginBody, recordKey, rs256Passkey } from './passkey-helpers.ts';
@@ -88,13 +88,32 @@ describe('POST /v1/login with a passkey proof: the switch', () => {
     expect(near.sent).toEqual([]);
   });
 
-  it('a passkey login carries no linkJwt (the sign-up backup is not built): refused 400, never dropped', async () => {
+  it('without PASSKEYS a passkey login with linkJwt or linkImmediate answers byte for byte as before the sign-up backup (D1030): refused 400, never dropped, nothing read or relayed', async () => {
     const { app, near } = await setup();
-    const body = await passkeyLoginBody(es256Passkey(), app.scope, { overrides: { linkJwt: '{"payload":"x","signatures":[]}' } });
-    const res = await login(app, body);
-    expect(res.status).toBe(400);
-    expect(await json(res)).toMatchObject({ code: 'bad_request', error: 'A passkey sign-in does not carry linkJwt' });
+    const body = await passkeyLoginBody(es256Passkey(), app.scope);
+    const emailForm = '{"payload":"x","signatures":[]}';
+    const compact = await google.sign({ iss: 'https://accounts.google.com', aud: 'a.apps.googleusercontent.com', sub: 'g', nonce: 'n', exp: Math.floor(Date.now() / 1000) + 600 });
+    const cases: [Record<string, unknown>, string][] = [
+      [{ linkJwt: emailForm }, '{"error":"A passkey sign-in does not carry linkJwt","code":"bad_request"}'],
+      [{ linkJwt: emailForm, linkImmediate: false }, '{"error":"A passkey sign-in does not carry linkJwt","code":"bad_request"}'],
+      [{ linkJwt: emailForm, linkImmediate: true }, '{"error":"A passkey sign-in does not carry linkJwt","code":"bad_request"}'],
+      [{ linkJwt: compact }, '{"error":"linkJwt must be an email token","code":"bad_request"}'],
+      [{ linkJwt: 'passkey:AAAA' }, '{"error":"linkJwt must be an email token","code":"bad_request"}'],
+      [{ linkJwt: 7 }, '{"error":"linkJwt must be an email token","code":"bad_request"}'],
+      [{ linkJwt: emailForm, linkImmediate: 'yes' }, '{"error":"linkImmediate must be a boolean","code":"bad_request"}'],
+      [{ linkImmediate: true }, '{"error":"linkImmediate needs a linkJwt","code":"bad_request"}'],
+    ];
+    for (const bindings of [{}, { PASSKEYS: '1' }, { PASSKEYS: 'ON' }, { PASSKEYS: '' }] as Partial<typeof env>[]) {
+      for (const [overrides, text] of cases) {
+        const res = await login(app, { ...body, ...overrides }, { bindings });
+        // The body's text with only its request id taken out (a new one per request).
+        const got = (await res.text()).replace(/,"requestId":"[0-9a-f-]{36}"\}$/u, '}');
+        expect([res.status, res.headers.get('content-type'), got], JSON.stringify(overrides)).toEqual([400, 'application/json; charset=utf-8', text]);
+      }
+    }
+    expect(near.viewCalls).toEqual([]);
     expect(near.sent).toEqual([]);
+    expect(await seenRows(app.id)).toEqual([]);
   });
 });
 

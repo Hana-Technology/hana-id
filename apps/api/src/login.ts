@@ -11,7 +11,7 @@ import type { Env } from './env.ts';
 import { hex, sha256 } from './bytes.ts';
 import { type Ctx, appGate, appQuota, chainGate, chainGateResponse, checkClientScope, done, firstLogin, firstSession, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, settle, timed } from './handlers.ts';
 import { readJson } from './http.ts';
-import { type LinkRefusal, autoLinkRoot, checkKey, precheckAutoLink } from './link-precheck.ts';
+import { type LinkRefusal, autoLinkRoot, checkKey, precheckAutoLink, precheckSignupBackup } from './link-precheck.ts';
 import { sessionSupportId } from './directory/store.ts';
 import { GOOGLE_PROVIDER } from './issuer-keys.ts';
 import { inBackground, syncAfterLogin } from './directory/sync.ts';
@@ -71,9 +71,14 @@ export interface LoginCall {
  * email token) and `linkImmediate` (a boolean, only with `linkJwt`), nothing else, each by the rules of /v1/sessions
  * and /v1/derive (keyIndex < 2^31 included). The scope is the app's (D1), never the client's; the counter is always 1.
  * Without a link the relayed arguments are exactly batch B's (no `link_jwt`, no `link_immediate`). `jwt` may be a
- * passkey proof's text (its outer shape only is checked here); such a login carries no `linkJwt` in this build.
+ * passkey proof's text (its outer shape only is checked here).
+ *
+ * `signupBackups` (the PASSKEYS switch, passed by the handler): a passkey login may carry the backup chosen at sign-up
+ * (D1030) as `linkJwt`, a Google or an email token, and never `linkImmediate` (the contract refuses any
+ * `link_immediate` with a passkey proof, and the session key signs no mode byte for one); it is relayed as `link_jwt`
+ * alone. Without it (switch off, and Passport Home's route) a passkey login with `linkJwt` is refused as before.
  */
-export function toLogin(body: unknown, scopeId: string, now = Date.now(), maxSessionMs?: number): Checked<LoginCall> {
+export function toLogin(body: unknown, scopeId: string, now = Date.now(), maxSessionMs?: number, signupBackups = false): Checked<LoginCall> {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return { error: 'Body must be a JSON object' };
   const { signature, pk1, pk2, linkJwt, linkImmediate, exportChain, ...rest } = body as Record<string, unknown>;
   // `jwt` may be a passkey proof's text here, and only here (D972): POST /v1/sessions takes tokens only.
@@ -84,16 +89,27 @@ export function toLogin(body: unknown, scopeId: string, now = Date.now(), maxSes
   if (extra !== undefined) return { error: `Unexpected field ${extra.slice(0, 64)}` };
   const derive = toDeriveKey({ sessionPublicKey: create.request.sessionPublicKey, counter: 1, signature, pk1, pk2 });
   if (isError(derive)) return derive;
-  if (linkJwt !== undefined && !(isToken(linkJwt) && isJsonForm(linkJwt))) return { error: 'linkJwt must be an email token' };
-  if (linkImmediate !== undefined && typeof linkImmediate !== 'boolean') return { error: 'linkImmediate must be a boolean' };
-  if (linkImmediate !== undefined && linkJwt === undefined) return { error: 'linkImmediate needs a linkJwt' };
-  // The sign-up backup (the one link a passkey login may carry) is not built: its nonce's bytes are not fixed yet
-  // (docs/passkey-spec.md "To confirm" 22). Refused, never dropped.
-  if (isPasskeyProofText(create.request.jwt) && linkJwt !== undefined) return { error: 'A passkey sign-in does not carry linkJwt' };
+  // The sign-up backup (D1030): the one link a passkey login may carry, only with PASSKEYS on. Its token is checked
+  // as a token here (a passkey proof is never one: `isToken` takes no `passkey:` text); which kind, and its nonce,
+  // once verified (login below).
+  const signupBackup = signupBackups && isPasskeyProofText(create.request.jwt) && linkJwt !== undefined;
+  if (signupBackup) {
+    if (!isToken(linkJwt)) return { error: 'linkJwt must be a Google or email token' };
+    if (linkImmediate !== undefined) return { error: 'A sign-up backup takes no linkImmediate' };
+  } else {
+    if (linkJwt !== undefined && !(isToken(linkJwt) && isJsonForm(linkJwt))) return { error: 'linkJwt must be an email token' };
+    if (linkImmediate !== undefined && typeof linkImmediate !== 'boolean') return { error: 'linkImmediate must be a boolean' };
+    if (linkImmediate !== undefined && linkJwt === undefined) return { error: 'linkImmediate needs a linkJwt' };
+    // With PASSKEYS off (and on Passport Home's route) a passkey login carries no link: refused, never dropped.
+    if (isPasskeyProofText(create.request.jwt) && linkJwt !== undefined) return { error: 'A passkey sign-in does not carry linkJwt' };
+  }
   // The export window's label for the key_exported event (D430): never relayed, never in the nonce or the CKD payload.
   // 'near' since D755 (an export page sends it only to an API whose GET /v1/app lists it in `walletChains`).
   if (exportChain !== undefined && !(EXPORT_CHAINS as readonly unknown[]).includes(exportChain)) return { error: "exportChain must be 'stellar', 'evm' or 'near'" };
-  const link = linkJwt === undefined ? null : { link_jwt: linkJwt, link_immediate: linkImmediate === true };
+  const link = linkJwt === undefined ? null : { link_jwt: linkJwt as string, link_immediate: linkImmediate === true };
+  // A sign-up backup is relayed as `link_jwt` alone: the contract refuses a passkey proof with any `link_immediate`,
+  // false included (`A sign-up backup takes no link_immediate`).
+  const linkArgs = link === null ? {} : signupBackup ? { link_jwt: link.link_jwt } : link;
   return {
     request: {
       ...create.request,
@@ -105,7 +121,7 @@ export function toLogin(body: unknown, scopeId: string, now = Date.now(), maxSes
       exportChain: exportChain === undefined ? null : (exportChain as ExportChain),
     },
     method: 'create_session_and_derive',
-    args: { ...create.args, signature: derive.signature, pk1: derive.pk1, pk2: derive.pk2, ...(link ?? {}) },
+    args: { ...create.args, signature: derive.signature, pk1: derive.pk1, pk2: derive.pk2, ...linkArgs },
   };
 }
 
@@ -164,7 +180,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   // 2–3. Size and shape.
   const parsed = await readJson(request, MAX_BODY);
   if (!parsed.ok) return reject(ctx, parsed.status, 'bad_request', parsed.error);
-  const call = toLogin(parsed.body, app.scope_id, now, maxSessionMs(env));
+  const call = toLogin(parsed.body, app.scope_id, now, maxSessionMs(env), passkeysOn(env));
   if (isError(call)) return reject(ctx, 400, 'bad_request', call.error);
   const req = call.request;
   // D979: the views the checks below read that take nothing from the request (`get_config`; Google's keys active on
@@ -231,15 +247,17 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   if (req.exportChain !== null && gate.caller.page !== 'auth') return reject(ctx, 400, 'bad_request', 'Only an export carries exportChain');
   let link: LoginToken | null = null;
   if (req.linkJwt !== null) {
-    // An export window never links (it opens an existing path), and a link comes only from the email issuer.
+    // An export window never links (it opens an existing path), and an automatic link comes only from the email
+    // issuer. A passkey sign-up's backup (D1030) may be a Google token too: any issuer the scope lists, as the
+    // contract's `signup_link` takes (an email token only for an app with email on, as for every email token).
     if (gate.caller.page === 'auth') return reject(ctx, 400, 'bad_request', 'An export does not carry a link');
     const linked = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.linkJwt, now, { appId: app.id, exec }));
     if (!linked.ok) return loginTokenRefusal(ctx, linked);
-    if (!linked.token.email) return reject(ctx, 400, 'bad_request', 'linkJwt must be an email token');
+    if (!passkey && !linked.token.email) return reject(ctx, 400, 'bad_request', 'linkJwt must be an email token');
     link = linked.token;
   }
   // The same request already panicked for a link state in this isolate (panic-cache.ts): answered from here.
-  const panicKey = passkey ? await passkeyRequestKey(call.method, app.scope_id, passkey) : await requestKey(call.method, call.args);
+  const panicKey = passkey ? await passkeyRequestKey(call.method, app.scope_id, passkey, req.linkJwt) : await requestKey(call.method, call.args);
   const recalled = recalledPanic(panicKey);
   if (recalled) return done(ctx, recalled.status, { error: recalled.error, code: recalled.code });
   // Whether this passkey has signed in to the app before (passkey/limits.ts): if not, its relay counts against the
@@ -284,10 +302,13 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     if (!passkey && exec) exec.waitUntil(timed(ctx, 'relayWarm', warmRelay(env, 'session', { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 })));
     // 5. Scope, session key, and governance (not paused; the token's kid active on chain, not still in its
     //    issuer-key delay), side by side (all read the chain).
+    // A passkey proof names no key; a sign-up's Google backup does, and the contract checks it is active as for any
+    // Google token (D1030), so the gate checks the backup's kid then. Every other login gates on its own token's.
+    const gateKid = token.kid !== null ? { provider: token.provider, kid: token.kid } : passkey && link?.kid ? { provider: link.provider, kid: link.kid } : null;
     const [scope, inUse, gov, linkScope, standing] = await Promise.all([
       settle(timed(ctx, 'scope', checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec))),
       settle(timed(ctx, 'sessionKey', sessionKeyInUse(env, req.sessionPublicKey, now))),
-      timed(ctx, 'chainGate', chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, requestId)),
+      timed(ctx, 'chainGate', chainGate(env, gateKid, requestId)),
       link ? settle(checkClientScope(env, link.provider, link.aud, app.scope_id, now, exec)) : Promise.resolve(null),
       standingRead,
     ]);
@@ -306,7 +327,9 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     //    For a passkey session the payload also covers the proof's exact text (the passkey CKD payload), so a session
     //    key opens a session only with the one proof its vault chose (docs/passkey-spec.md "The session key signs the
     //    proof too").
-    const payload = passkey ? passkeyCkdPayload(req.jwt, req.pk1, req.pk2) : req.linkJwt === null ? ckdPayload(req.pk1, req.pk2) : await linkedCkdPayload(req.pk1, req.pk2, req.linkJwt, req.linkImmediate);
+    //    A passkey sign-up's backup is bound the same way: the passkey CKD payload with `0x01 ‖ sha256(link_jwt)`
+    //    (D1030), so nobody who sees the sign-up can add, swap or strip it.
+    const payload = passkey ? passkeyCkdPayload(req.jwt, req.pk1, req.pk2, req.linkJwt ?? undefined) : req.linkJwt === null ? ckdPayload(req.pk1, req.pk2) : await linkedCkdPayload(req.pk1, req.pk2, req.linkJwt, req.linkImmediate);
     if (!(await verifySessionSignature(req.sessionPublicKey, 1, req.signature, payload))) {
       return reject(ctx, 401, 'invalid_signature', 'Invalid session signature');
     }
@@ -314,7 +337,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     //     says whose account root's path the session opens once linked (the Support ID's input below).
     let linkedRoot: { provider: string; sub: string } | null = null;
     if (link) {
-      const judged = await timed(ctx, 'link', precheckLoginLink(env, app.scope_id, session, token, link, req.linkImmediate));
+      const judged = await timed(ctx, 'link', passkey ? precheckSignupLink(env, app.scope_id, session, token, link) : precheckLoginLink(env, app.scope_id, session, token, link, req.linkImmediate));
       if ('refusal' in judged) {
         const refusal = judged.refusal;
         return done(ctx, refusal.status, { error: refusal.error, code: refusal.code, ...(refusal.reason ? { reason: refusal.reason } : {}) });
@@ -462,7 +485,8 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // one they are awaited here, side by side (2026-12-09) rather than one after another: they are independent upserts.
     await Promise.all([
       token.email ? countEmailUsage(env, app.id, 'email_sessions', ctx, exec) : null,
-      link ? countEmailUsage(env, app.id, 'links', ctx, exec) : null,
+      // An email link: every automatic link, and a passkey sign-up's email backup (a Google backup is no email usage).
+      link?.email ? countEmailUsage(env, app.id, 'links', ctx, exec) : null,
       countLinkUsage(env, app.id, result.linkTally, ctx, exec),
     ]);
     // The wallet directory (D314): the user seen now, and a member's or a new link's identity rows.
@@ -494,6 +518,39 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     });
   } finally {
     release();
+  }
+}
+
+/**
+ * The precheck of a passkey sign-up's backup (link-precheck.ts `precheckSignupBackup`, D1030): links open on chain
+ * (the contract's `assert_wallets_recorded`), then the passkey's and the backup's identities and accounts read fresh,
+ * then `signup_link`'s rules. `{root}` (the passkey: the session opens its own path) when the login may be relayed;
+ * otherwise the refusal (502 when the chain can't be read).
+ */
+async function precheckSignupLink(
+  env: Env,
+  scopeId: string,
+  session: Parameters<typeof sessionNoncePreimage>[0],
+  token: LoginToken,
+  link: LoginToken,
+): Promise<{ refusal: LinkRefusal } | { root: { provider: string; sub: string } }> {
+  const unavailable = { refusal: { status: 502, code: 'near_unavailable', error: 'Could not read the sign-in methods on chain' } satisfies LinkRefusal };
+  try {
+    const config = await getConfig(env);
+    if (!config.links_open) return { refusal: { status: 409, code: 'links_unavailable', error: 'Links wait until the owner accepts the wallets opened before v3' } };
+    const [xi, bi, xa, ba] = await Promise.all([
+      getIdentity(env, scopeId, token.provider, token.sub),
+      getIdentity(env, scopeId, link.provider, link.sub),
+      getAccount(env, scopeId, token.provider, token.sub),
+      getAccount(env, scopeId, link.provider, link.sub),
+    ]);
+    const x = { provider: token.provider, sub: token.sub, identity: xi, account: xa };
+    const b = { provider: link.provider, sub: link.sub, identity: bi, account: ba };
+    if (!(await checkKey(scopeId, x)) || !(await checkKey(scopeId, b))) return unavailable;
+    const refusal = await precheckSignupBackup({ signer: env.SIGNER_ACCOUNT, scopeId, sessionHash: await sha256(sessionNoncePreimage(session)), passkey: x, backup: b, linkNonce: link.nonce });
+    return refusal ? { refusal } : { root: { provider: token.provider, sub: token.sub } };
+  } catch {
+    return unavailable;
   }
 }
 

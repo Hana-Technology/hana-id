@@ -527,6 +527,19 @@ export function midDayAhead(marginMs: number, t: number = Date.now()): number {
 }
 
 /**
+ * For long request loops (as the email issuer's test harness, apps/email-issuer/test/helpers.ts): a signal aborted when
+ * this try of the test ends. Vitest doesn't stop a try that ran past its time limit: its body keeps sending requests
+ * while the retry runs, into the same objects (shown 2026-12-11). A loop that calls `throwIfAborted()` each turn stops
+ * instead. Pass the test context's `onTestFinished`; not the context's `signal`, which vitest 4 hands the retry already
+ * aborted by the first try's timeout.
+ */
+export function tryEnded(onTestFinished: (fn: () => void) => void): AbortSignal {
+  const ended = new AbortController();
+  onTestFinished(() => ended.abort(new Error('this try of the test has ended (its time limit, or a retry started)')));
+  return ended.signal;
+}
+
+/**
  * For tests of Cloudflare Rate Limiting bindings (their own clock, outside this isolate): waits, if needed, until at
  * least `headroomMs` remain in the current minute, so the counted requests fall into one window.
  */

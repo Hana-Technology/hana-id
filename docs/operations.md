@@ -10236,7 +10236,8 @@ passkeys alone, without an upgrade: `set_passkey_origins` with an empty list (im
 `passkey-spec.md` "Before the switch goes on". When it is time, the order on chain is: the passkey addresses
 (`admin <env> passkey:origins --add …`, "Passkey addresses" below: the council; each new address waits
 `governance_delay_ms`), then `set_exit_clients` with `["passkey","hana-home"]`
-added (waits the same), then each app's owner adds the client `passkey:<scope_id>` (waits `change_delay_ms`), and
+added (waits the same; Passport Home's passkey sign-in and derive refuse every passkey until it is in force, and stop
+within 60 s of its removal: P5-c, D1032), then each app's owner adds the client `passkey:<scope_id>` (waits `change_delay_ms`), and
 only then the API's `PASSKEYS` switch (the manifest's `passkey` block, P5-a), and for each app `passkey` in its
 `login_methods` (piece 7's switch), which `GET /v1/app` lists only once all of these are in force; until an app's row
 names `passkey`, `POST /v1/login` refuses its passkey proofs.
@@ -10907,9 +10908,16 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   `contracts/hana-signer`, `contracts/mock-mpc`, `contracts/integration-tests` and, since 2026-12-09,
   `contracts/webauthn-probe` (nothing else moves; the probe's lockfile must stay a subset of hana-signer's), rebuild
   hana-signer and record its new code hash where `2Vv9ihza…` is recorded (`contract-interface.md`, D969), take
-  those lockfiles (four with the probe's) out of all three entries and renew the guestbook's and the stamps' to 2026-12-31 (their lockfiles
-  are pinned by the reviewed-contract records and stay as they are). `2Vv9ihza…` has run on sandbox-dev since
+  those lockfiles (four with the probe's) out of all three entries and renew the guestbook's and the stamps' to 2027-03-31 (their lockfiles
+  are pinned by the reviewed-contract records and stay as they are; 2026-12-31 before the review below). `2Vv9ihza…` has run on sandbox-dev since
   2026-12-08, so the new build reaches sandbox-dev only by a later governed upgrade of its own.
+  **Reviewed 2026-12-11** (the entries due 2026-12-31, branch `chore/advisory-triage-2026-12`): the sandbox tests'
+  lockfile moved to zstd 0.13.4 and zstd-safe 7.4.0 (RUSTSEC-2026-0391, -0403, -0398 gone; nothing else there moved)
+  and mock-mpc's to time 0.3.47 with time-core 0.1.8, time-macros 0.2.27 and num-conv 0.2.2 (RUSTSEC-2026-0009 now
+  the guestbook's and the stamps' only). The rest have no fix in
+  reach and were renewed with fresh reasons: RUSTSEC-2026-0382 (rustls-webpki) to 2027-02-28, the others to
+  2027-03-31. The rustls and rustls-webpki fixes need the sandbox tests on near-workspaces 0.24 (near-crypto 0.38,
+  near-sandbox 0.4, Rust 1.95), a test-harness move of its own. No new advisory: 33 read, 33 triaged.
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`
@@ -11038,26 +11046,17 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
       --no-lock` or `HANA_VERIFY_NO_LOCK=1 corepack pnpm verify`. The run says `verify: running without the verify
       lock (…)` and doesn't wait, and the runs that take the lock don't wait for it either (it holds nothing). Not for
       agents: the queue is what keeps the machine's load down.
-    - **A first run in a fresh worktree can hold everyone up.** When Rust is affected (a change to the verify files
-      counts), the sandbox build's first run in a new worktree downloads the near-sandbox binary (about 71 MB) in
-      near-workspaces' build script, and on a slow link it sits at `Compiling near-jsonrpc-client` for many minutes,
-      or for ever, **while holding the lock** (2026-12-07: 39 minutes, with a second run waiting behind it). Everyone
-      else waits until it ends, is stopped, or reaches the 45-minute stale limit. Avoid it: in a fresh worktree, always
-      run verify with `NEAR_SANDBOX_BIN_PATH` set to a binary another checkout already has, checked first (the
-      sandbox e2e bullet below says why, and the release and checksum to expect):
-
-      ```sh
-      SANDBOX_BIN="$(git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r w; do
-        find "$w/contracts/integration-tests/target/debug/build" -path '*/out/.near/near-sandbox-*/near-sandbox' -type f 2>/dev/null
-      done | head -1)"
-      "$SANDBOX_BIN" --version       # neard (release 2.13.4) (build 2.13.4) … (protocol 86) …
-      shasum -a 256 "$SANDBOX_BIN"   # 292cbc73a7a02dab7e7c6c27118ebd0e9903c90aa0d9dd3496d6f9d715697eec (macOS arm64)
-      NEAR_SANDBOX_BIN_PATH="$SANDBOX_BIN" HANA_E2E_PORT_BASE=<base> corepack pnpm verify --base origin/next
-      ```
-
-      Then keep setting it the same way in that worktree (near-workspaces' build script reruns when it changes). A
-      run already stuck there: stop it (`kill <pid>` of its `node scripts/verify.mjs`: it stops its steps and
-      releases the lock) and start it again as above.
+    - **A fresh worktree never downloads the sandbox binary** (since 2026-12-11, RUSTSEC-2026-0382). Before, the
+      sandbox build's first run in a new worktree downloaded the near-sandbox binary (about 71 MB) in near-workspaces'
+      build script, unchecked, and on a slow link sat at `Compiling near-jsonrpc-client` for many minutes, or for
+      ever, **while holding the lock** (2026-12-07: 39 minutes, with a second run waiting behind it). Now, when a
+      sandbox lane is to run, verify first picks a binary whose SHA-256 is pinned in `NEAR_SANDBOX`
+      (`scripts/verify.mjs`; darwin-arm64 `292cbc73…`, release 2.13.4): `NEAR_SANDBOX_BIN_PATH` if set (refused if its
+      hash differs), else the first copy with that hash in this clone's checkouts (`git worktree list`), and sets
+      `NEAR_SANDBOX_BIN_PATH` to it for every step (`verify: near-sandbox: <path> (…)`). With none it stops before
+      running anything (`Nothing was run.`) and prints the commands to fetch the archive from NEAR's S3 bucket and
+      check it. Runs that already set `NEAR_SANDBOX_BIN_PATH` to a checked copy work as before. Another platform has
+      no pinned hash and is refused until one is added.
     - **Clearing a stuck lock by hand** (rarely needed: a dead holder is taken over by the next run by itself). Look at
       the holder first, then remove the lock only if that process is not a verify run that should finish:
 
@@ -11321,30 +11320,27 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     10 GB in all. A sandbox test that takes minutes holds its lane up: split it (the `access_keys_*` tests were one
     9-minute test). Set `NEAR_SANDBOX_BIN_PATH` the same way every time in a checkout: near-workspaces' build script
     reruns (and downloads again) when it changes.
-  - In a fresh worktree the sandbox lane's first build downloads the near-sandbox binary (about 71 MB, from NEAR's S3
-    bucket) in near-workspaces' build script, which sets a 30 s limit on connecting and on the first response but none
-    on the transfer: on a slow link the lane sits at `Compiling near-jsonrpc-client` (2026-11-23: 16 of the 71 MB in 21
-    minutes, the rate falling from 25 to 4 KB/s), and a stalled one never ends; a failed download fails the lane with `Could not install sandbox`, and
-    verify then prints a one-line hint. Reuse the binary another checkout of this clone already downloaded instead, as
-    CI does with its checksum-pinned copy (`.github/workflows/ci.yml`, D453): `NEAR_SANDBOX_BIN_PATH` is read by
-    near-workspaces' build script (nothing is downloaded), by near-sandbox when a test starts a node, and by
-    `apps/api/test-sandbox/sandbox.ts`, and verify passes the environment to every step. Find one, check its version,
-    then run with it:
+  - verify never lets near-workspaces download the near-sandbox binary (the bullet "A fresh worktree never downloads
+    the sandbox binary" above; `sandboxBinary` in `scripts/verify.mjs`): that download (about 71 MB, from NEAR's S3
+    bucket, in near-workspaces' build script) is unchecked, goes through rustls-webpki 0.103.13 (RUSTSEC-2026-0382),
+    and on a slow link can stall for ever (2026-11-23: 16 of the 71 MB in 21 minutes). `NEAR_SANDBOX_BIN_PATH` is read
+    by near-workspaces' build script (nothing is downloaded), by near-sandbox when a test starts a node, and by
+    `apps/api/test-sandbox/sandbox.ts`; verify sets it to the checked binary and passes the environment to every step,
+    as CI does with its checksum-pinned copy (`.github/workflows/ci.yml`, D453). A bare `cargo test` in
+    `contracts/integration-tests` without it still downloads. To fetch a copy by hand (the refusal prints the same):
 
     ```sh
-    git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r w; do
-      find "$w/contracts/integration-tests/target/debug/build" -path '*/out/.near/near-sandbox-*/near-sandbox' -type f 2>/dev/null
-    done
-    <path> --version   # neard (release 2.13.4) (build 2.13.4) … (protocol 86) …
-    NEAR_SANDBOX_BIN_PATH=<path> corepack pnpm verify --full
+    curl -sSfL https://s3-us-west-1.amazonaws.com/build.nearprotocol.com/nearcore/Darwin-arm64/2.13.4/near-sandbox.tar.gz | tar -xzf - -C <dir>
+    shasum -a 256 <dir>/Darwin-arm64/near-sandbox   # 292cbc73a7a02dab7e7c6c27118ebd0e9903c90aa0d9dd3496d6f9d715697eec
+    NEAR_SANDBOX_BIN_PATH=<dir>/Darwin-arm64/near-sandbox corepack pnpm verify --full
     ```
 
     The release must be the one the locked near-sandbox crate names (`DEFAULT_NEAR_SANDBOX_VERSION`: 2.13.4 for crate
     0.3.16, the pair `ci.yml` pins and `scripts/test/release-supply-chain.test.ts` ties to `Cargo.lock`); another
     release runs the tests on another protocol. On macOS arm64 the 2.13.4 binary's SHA-256 is
     `292cbc73a7a02dab7e7c6c27118ebd0e9903c90aa0d9dd3496d6f9d715697eec` (`shasum -a 256 <path>`; all 20 checkouts' copies
-    on the dev Mac, 2026-11-23; CI's pin is for the Linux archive). An interrupted download leaves only `near-sandbox.tmp` and `near-sandbox.lock` beside where the
-    binary goes; the next run downloads again.
+    on the dev Mac, 2026-11-23; CI's pin is for the Linux archive; `NEAR_SANDBOX` in `scripts/verify.mjs` pins it,
+    and `release-supply-chain.test.ts` ties its release and crate to `ci.yml` and `Cargo.lock`).
   - Needs, for the tiers that use them: gitleaks (every tier), cargo-near 0.22.0 and Rust 1.95.0 (hana-signer, webauthn-probe) and
     1.85.1 (the demo contracts, mock-mpc, the older hana-signer commits the upgrade tests build), each with
     `wasm32-unknown-unknown` (the contract and sandbox e2e), Foundry 1.5.1 (`forge`, the EVM delegate; optional:

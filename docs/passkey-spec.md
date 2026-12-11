@@ -23,6 +23,9 @@ design](#piece-6-signing-in-with-a-passkey-the-design), its questions answered a
 `feat/passkey-signup-link`, not merged, not deployed: no new method and no layout change, so it reaches an env with
 the next governed upgrade. Its nonce's bytes are defined ([To confirm](#to-confirm) 22). The API's `linkJwt` on a
 passkey login, the email issuer's code purpose and the window's step are not built.)*
+*(2026-12-11, later: **the API's part is built** (`linkJwt` on a passkey sign-up, behind `PASSKEYS`, D1034), on branch
+`feat/passkey-signup-link-api`, not merged. The email issuer's code purpose and mails are not built: their words
+are not chosen ([6.11](#611-the-pr-split-in-dependency-order), row L "as built").)*
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
@@ -3002,6 +3005,29 @@ Days are working days of build and review [estimate].
 | P5-b | `/v1/link`, `/v1/link/cancel`, `/v1/link/unlink` take an ordinary passkey proof as the account's side or the actor, with the passkey brakes (as `retire.ts` does) | nothing | 2–3 |
 | P5-c | Home's identity gate and `POST /v1/home/login` take a passkey proof (`hana-home`) | nothing | 2–3 |
 | L | The sign-up backup: its nonce's bytes and vectors (To confirm 22), `signup_link` in the contract (a new method, no layout change), `linkJwt` on a passkey login in the API, the email issuer's code purpose and mail | its own design review; a governed upgrade | 6–8 |
+
+**Row L as built (2026-12-11).** The contract part: PR 347, D1030. **The API part: D1034**, branch
+`feat/passkey-signup-link-api`. With `PASSKEYS` on, `POST /v1/login` takes a passkey proof with `linkJwt` (a Google or
+email token, never with `linkImmediate`), relays `link_jwt` alone, and first refuses what `signup_link` would: links
+not open, a passkey that has a wallet, link or account (`not_new_wallet`), a nonce other than this session's and
+passkey's `signup_backup` nonce, a backup with a wallet or in an account, a session signature that doesn't cover the
+token; with the switch off, every answer is byte for byte as before (`api.md` "The backup chosen at sign-up").
+**The email issuer's part is not built**: its code mail and the notice mail need sentences 6.13 doesn't have
+(6.13 has the window's lines only; D199 gives each code purpose its own words). Proposed, **not chosen**, for the
+Tech Lead:
+
+- *Code mail* (purpose `signup_backup`, the `link_new` mail's pattern): heading "Your code to add this email as a
+  backup"; subject "Your code to add this email as a backup in "App""; first line "Your code to add this email as a
+  backup of your new wallet in "App" with Journear:"; last line "If you didn’t just create a passkey, ignore this
+  mail: nothing changes." Or (b): `link_new`'s chosen lines unchanged (no new words, but two purposes would share
+  them, against D199).
+- *Notice mail* to the email once it is a backup (spec threat 23): subject and heading reused ("A sign-in method was
+  added in App"); body the existing active-link sentence with W34: "This email and a passkey now both open the same
+  Journear wallet in "App"."; "Not you?" (new): "Then someone else made this wallet with your email as its backup.
+  Change your email password, then sign in to "App" with this email: the Journear Passport sign-in window lets you
+  remove this email from that wallet. Don’t add money to that wallet."
+- *When the notice is sent* (a choice the design leaves open): at minting, as the automatic link's is (recommended:
+  no new route), or after the API's relay succeeds (never for a sign-up that didn't land, one more issuer route).
 
 **Then piece 6:**
 

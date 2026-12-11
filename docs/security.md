@@ -2129,9 +2129,11 @@ passkey: the design of its own piece" (D1005). **It gets its own security review
   active at that moment is marked active for good. The accepted cost is that the unlock floor's second wait no
   longer applies to such a backup. A link still waiting at that moment is not marked and waits as before; the
   mark gives its holder nothing a sign-in of its own would not.
-- **The sign-up backup is built in the contract only** (D1030, the next section): until the API and the window use
-  it, a passkey wallet has no backup until its holder adds one with the link wait; a passkey lost before that still
-  loses the wallet (the condition on real users' passkey wallets in `passkey-spec.md` stands).
+- **The sign-up backup is built in the contract and at the API** (D1030, the next section; the API's part behind
+  `PASSKEYS`, D1034): until the sign-in window offers it (piece 6-4) and the email issuer has its code purpose (not
+  built: its mail's words wait for the Tech Lead), a passkey wallet has no backup until its holder adds one with the
+  link wait; a passkey lost before that still loses the wallet (the condition on real users' passkey wallets in
+  `passkey-spec.md` stands).
 
 **Where a reviewer should attack first:** (1) `removal_at` and every reader of it: a path where two readers of the
 same block disagree; (2) `verify_account_proof` and the five methods that reach it: a proof accepted for an action, scope or
@@ -2191,6 +2193,25 @@ can't be used outside the sign-up. How the contract holds it there (`links.rs` `
   member, and then gets no new one at once.
 - **Who pays:** a passkey's direct caller is charged the account and the member's record with the rest; sponsors
   nothing.
+
+**At the API** (`POST /v1/login`, `apps/api/src/login.ts` `precheckSignupLink`, `link-precheck.ts`
+`precheckSignupBackup`; D1034; behind `PASSKEYS`, so off in every env). The API only refuses early; the contract
+decides. Each with a test in `apps/api/test/passkey-signup-backup.test.ts`:
+
+- **Only a passkey sign-up carries a backup, and only with the switch on.** With `PASSKEYS` off (and on Passport
+  Home's route) a passkey login with `linkJwt` answers byte for byte as before the change (`passkey-login.test.ts`
+  "byte for byte", run against the old code too). A Google or email login keeps its link rules (an email token only).
+- **Refused before anything is relayed:** `linkImmediate` with a backup (any value); a `linkJwt` that is no token (a
+  passkey proof included); a token that is not genuine, not of a client of the app's scope, an email token for an
+  app without email, or a Google token whose kid is not active on chain; the export window; a session signature
+  that doesn't cover the token's hash (a backup added, swapped or stripped); links not open; a passkey that has a
+  wallet, is in an account or roots one; a nonce other than this session's and this passkey's `signup_backup`
+  nonce; a backup with a wallet, in an account as a member (waiting or active) or as a root; a chain that can't be
+  read.
+- **Relayed as the contract takes it:** `link_jwt` alone, never `link_immediate` (the contract refuses any value of
+  it with a passkey proof). A contract refusal after the API passed it is answered with its link reason and is never
+  a passkey verifier mismatch, so a race over a backup can't stop an app or block an address. The panic cache's key
+  includes the token's hash, so one backup's refusal is never another's answer.
 
 **Where a reviewer should attack first:** (1) `signup_link`'s first assertion and the claim that the combined login
 always derives in the same receipt (a path that opens the session and keeps the link but doesn't derive); (2) the
@@ -2276,6 +2297,7 @@ relayer's NEAR, the MPC's work and the contract's storage, never a wallet. The w
 | With `PASSKEYS` on, a passkey proof at `POST /v1/login` is taken only for an app whose own `login_methods` names `passkey` (`403 login_method_disabled`, D1 down `503 config_unavailable`), checked before the app's stop, the address block and any chain read: the scope's passkey client in force (another app's in a shared scope, or staff's) never signs users in to an app that did not choose passkeys, nor charges first-time sign-ups to its limits. Removing a passkey is not gated on it (as removing email is not) (P5-a) | `login.ts`; `passkey-login.test.ts` "the app's own login_methods"; `retire.test.ts` "is not gated on the app naming passkey" |
 | No page is sent a message naming a passkey, whatever its SDK (an SDK of 0.7.0 or earlier refuses one): the vault takes an app config that lists one and offers the window Google and email only, and reports a wallet's members as Google or email only; a page can't ask for a passkey by name (`hana_login`, `hana_linkAccount`) | `TOKEN_LOGIN_METHODS` in core's request checks; `packages/web/test/vault/passkey-method.test.ts`; `packages/core/test/passkey-login-method.test.ts` |
 | A passkey proof is taken at `POST /v1/login` only; `POST /v1/sessions` and every other route still refuse it | `toCreateSession`'s `passkey` option, set by `toLogin` alone; "POST /v1/sessions never takes a passkey proof" |
+| A passkey login carries a `linkJwt` only as the backup chosen at sign-up, only with `PASSKEYS` on, never with `linkImmediate`, and only for a passkey with no wallet, link or account in the scope and a backup with none either, under the `signup_backup` nonce of this session and passkey; with the switch off the answers are those from before, byte for byte (D1030, D1034; "The backup chosen at sign-up in the contract", "At the API") | `toLogin`'s `signupBackups`, `precheckSignupBackup`; `passkey-signup-backup.test.ts`; `passkey-login.test.ts` "byte for byte" |
 | Nothing is relayed unless the proof verifies with the core verifier (the one the shared vectors hold equal to the contract's), for the audience `passkey:<the app's scope>` and the nonce of this very session | `verifyPasskeyProofFor`; one test per refusal, each asserting no transaction was sent |
 | The verifier's three inputs each come from their one source: the passkey domains and addresses from the chain (`get_passkey_config`, ≤ 60 s old, dropped after a mismatch), an ordinary proof's record from the chain on two RPC providers that must agree, the time from the Worker's clock with a 60 s margin on both sides | `passkey/chain.ts`, `PASSKEY_RELAY_MARGIN_MS`; the disagreement and margin tests |
 | The session key signed the passkey CKD payload, which covers the proof's exact text: a session key opens a session only with the one proof its vault chose | `passkeyCkdPayload` in `login()`; "the plain CKD payload is refused 401" |

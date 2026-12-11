@@ -613,8 +613,10 @@ the limiter can't be reached; nothing is relayed in either case.
 **A passkey proof as `jwt` (D972; `src/passkey/`; piece 5 of `passkey-spec.md`, first part; built, behind a
 switch, used by no page yet).** Here, and at no other endpoint, `jwt` may be a passkey proof's text: `passkey:`
 followed by base64url characters, at most 4096 characters in all (`400 bad_request` otherwise; `POST /v1/sessions`
-still answers `400 bad_request` "jwt must be an ID token"). Such a login carries no `linkJwt` (`400 bad_request`: the
-sign-up backup is not built). Its session must end at least 60 s from now and at most 24 h less 60 s
+still answers `400 bad_request` "jwt must be an ID token"). With the switch on it may carry the backup chosen at
+sign-up as `linkJwt` ("The backup chosen at sign-up" below); with the switch off a `linkJwt` is refused exactly as
+before (`400 bad_request` "A passkey sign-in does not carry linkJwt", or "linkJwt must be an email token" for a
+value that is not an email token's form). Its session must end at least 60 s from now and at most 24 h less 60 s
 (`400 bad_request`; since D973 the rule of every sign-in method, "`POST /v1/sessions`"): the contract judges the session's end by the block's time. The
 relayed arguments are the same, with the proof's text as `jwt`, unchanged.
 
@@ -655,6 +657,28 @@ relayed arguments are the same, with the proof's text as `jwt`, unchanged.
   the app's scope (`403 unregistered_client`, `403 scope_mismatch`).
 - **The session signature** must be over the **passkey CKD payload** (counter 1), which covers the proof's exact
   text, not the plain CKD payload (`401 invalid_signature`).
+- **The backup chosen at sign-up** (D1030, `passkey-spec.md` piece 6 row L; the contract's `signup_link`; switch on
+  only). `linkJwt` is the backup's token, **a Google or an email token** (`400 bad_request` "linkJwt must be a Google
+  or email token" for anything else, a passkey proof included), and **never with `linkImmediate`**, true or false
+  (`400 bad_request` "A sign-up backup takes no linkImmediate": the contract refuses any `link_immediate` with a
+  passkey proof). It is relayed as `link_jwt` alone (no `link_immediate`), with the linked login's 250 Tgas. Checked
+  before the relay, in this order with the steps above: never from the export window (`400 bad_request`); the token
+  verified as a sign-in token of this app (an email token only for an app with email on: `403
+  login_method_disabled`), its client in the app's scope (`The link token: …`, the scope codes); a Google token's kid
+  active on chain (`503 issuer_key_pending`, the gate checks the backup's kid since the proof names none); the session
+  signature over the passkey CKD payload **with the link**, `"hana-id-ckd-passkey-v1:" ‖ sha256(proof) ‖ 0x01 ‖
+  sha256(linkJwt) ‖ pk1 ‖ ":" ‖ pk2` (`401 invalid_signature`: a backup added, swapped or stripped); then from fresh
+  reads (`get_config`, `get_identity` and `get_account` of the passkey and of the backup), in `signup_link`'s order:
+  `409 links_unavailable`; `422 link_refused` with `reason` `not_new_wallet` "A sign-up backup needs a new wallet"
+  (the passkey has a wallet, is in an account, or roots one, even an emptied one), `link_mismatch` (the token's nonce
+  is not the `signup_backup` nonce of this session and this passkey, `src/session-crypto.ts` `signupBackupNonce`),
+  `has_wallet` (the backup has a wallet), `already_linked` (the backup is a member, waiting or active, or roots an
+  account); `502 near_unavailable` when a read fails. A registering proof is not required (an ordinary proof of a
+  passkey with no wallet in this scope yet takes one too, as the contract does). If the contract refuses after all
+  (a race): `422 contract_rejected` with the same reasons (`not_new_wallet` for "A sign-up backup needs a new
+  wallet"), never counted as a verifier mismatch. The panic cache's key adds the token's hash. An email backup counts
+  as one link in the app's `email_usage`; a Google backup does not. No wallet-directory row and no Support ID, as for
+  every passkey sign-in.
 - **The brakes** (`src/passkey/limits.ts`, "Rate limits"), just before the relay and after every check: the
   first-time limits (a first-time proof only), then an **open-relay slot** for the address (3) and the app (20),
   taken by every passkey relay and given back when it ends (a verifier mismatch keeps the address's for an hour,
@@ -2516,7 +2540,7 @@ relays); the panic text stays in `error`, as for every refusal, and is never log
 | `Links wait until the owner accepts the wallets opened before v3` | 409 | `links_unavailable` |
 | `Sign-in method is linked to an account` (the session's own path identity joined an account, D136) | 409 | `identity_linked` |
 | `Sign-in method link is pending` | 409 | `link_pending` |
-| a link refusal (`Link token nonce doesn't match`, `Link nonce doesn't match`, `This link must be immediate`, `Both sign-in methods already have a wallet`, `This sign-in method was unlinked`, `Account is full`, `Account already has a sign-in method of this kind`, `Sign-in method is already linked`, `Sign-in method already has a wallet`, `Identities must differ`, `Wrong epoch`, `No such member`, `Sign-in method is not in this account`, `Only the root or the member itself can unlink`, `Cannot unlink the root`) | 422 | `contract_rejected` + `reason` (`link_mismatch`, `both_wallets`, `unlinked`, `account_full`, `provider_taken`, `already_linked`, `has_wallet`, `same_identity`, `stale_epoch`, `no_such_member`, `not_in_account`, `not_allowed`, `cannot_unlink_root`) |
+| a link refusal (`Link token nonce doesn't match`, `Link nonce doesn't match`, `This link must be immediate`, `Both sign-in methods already have a wallet`, `This sign-in method was unlinked`, `Account is full`, `Account already has a sign-in method of this kind`, `Sign-in method is already linked`, `Sign-in method already has a wallet`, `Identities must differ`, `Wrong epoch`, `No such member`, `Sign-in method is not in this account`, `Only the root or the member itself can unlink`, `Cannot unlink the root`, and the sign-up backup's `A sign-up backup needs a new wallet`, D1030) | 422 | `contract_rejected` + `reason` (`link_mismatch`, `both_wallets`, `unlinked`, `account_full`, `provider_taken`, `already_linked`, `has_wallet`, `same_identity`, `stale_epoch`, `no_such_member`, `not_in_account`, `not_allowed`, `cannot_unlink_root`, `not_new_wallet`) |
 
 ## Idempotency and replay
 

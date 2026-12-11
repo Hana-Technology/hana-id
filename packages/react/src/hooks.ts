@@ -9,7 +9,7 @@
 // `login` returns a promise that is already marked handled, so `onClick={login}` (where React drops the returned
 // promise) never turns a closed popup or a 4001 into an unhandled rejection: the failure is in `useHana().error`. A
 // caller that awaits or `.catch`es it still gets the rejection. `login(options)` takes `hana.login()`'s options
-// (`{ method, emailHint }`); an event argument (`onClick={login}`) is not an option and is dropped. `logout` and `exportKey` reject as usual: their
+// (`{ method, emailHint }`, `method: 'passkey'` from 0.8.0); an event argument (`onClick={login}`) is not an option and is dropped. `logout` and `exportKey` reject as usual: their
 // failures are reported nowhere else, so handle them (`onClick={() => logout().catch(report)}`).
 import type { HanaAddresses, HanaClient, HanaEthereumProvider, HanaStellarSigner, LoginOptions, MainnetDemo } from '@hana-id/web';
 import { HanaError } from '@hana-id/web';
@@ -23,8 +23,8 @@ export interface UseHanaResult extends HanaState {
   /**
    * Logs in (popup) and resolves with the addresses. Call it synchronously from an onClick; `onClick={login}` is fine.
    * A failure also lands in `error`, so the returned promise may be ignored (it is marked handled). `options` are
-   * `hana.login()`'s (`{ method: 'google' | 'email', emailHint }`): `onClick={() => login({ method: 'email' })}`. An
-   * event passed by `onClick={login}` is ignored.
+   * `hana.login()`'s (`{ method: 'google' | 'email' | 'passkey', emailHint }`): `onClick={() => login({ method: 'email' })}`.
+   * An event passed by `onClick={login}` is ignored.
    */
   login(options?: LoginOptions | SyntheticEvent | Event): Promise<HanaAddresses>;
   logout(): Promise<void>;

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Manifest, loadEnv } from '@hana-id/env';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { withoutGitRepoEnv } from './git-env.ts';
 import { evmRelayKeysLine } from '../../apps/api/scripts/gen-wrangler.ts';
 import { sponsorFixture } from '../../packages/env/src/evm-sponsor.fixture.ts';
 import { evmKeyAddress, evmRelayKeys, freshEvmKey, gitWouldTrack, readEvmRelayKeys, writeSecretJsonOnce } from '../lib/evm-relay-keys.ts';
@@ -34,6 +35,7 @@ afterEach(() => {
 });
 
 describe('evm-relay-keys', () => {
+  withoutGitRepoEnv();
   it('derives the address the textbook way (private key 1)', () => {
     const one = new Uint8Array(32);
     one[31] = 1;
@@ -123,7 +125,9 @@ describe('evm-relay-keys', () => {
     }
   });
 
-  it('refuses a path git would track; accepts one .gitignore covers (and this repo ignores .secrets/)', async () => {
+  // git processes: ~20 ms each idle, a few hundred ms each under `pnpm verify`'s load (this one timed out at vitest's
+  // 5 s), so 60 s; the next git test too.
+  it('refuses a path git would track; accepts one .gitignore covers (and this repo ignores .secrets/)', { timeout: 60_000 }, async () => {
     const repo = tmpRoot();
     expect(spawnSync('git', ['init', '-q'], { cwd: repo }).status).toBe(0);
     const file = join(repo, '.secrets', 'sandbox-dev', 'evm-relay-keys.json');
@@ -155,7 +159,7 @@ describe('evm-relay-keys', () => {
     expect(() => writeSecretJsonOnce(join(root, 'plain', 'k.json'), ['a'])).toThrow(/outside a .secrets directory/u);
   });
 
-  it('a .secrets linked elsewhere is judged where it really is: outside every work tree is fine, a target git would track is refused', async () => {
+  it('a .secrets linked elsewhere is judged where it really is: outside every work tree is fine, a target git would track is refused', { timeout: 60_000 }, async () => {
     const repo = tmpRoot();
     expect(spawnSync('git', ['init', '-q'], { cwd: repo }).status).toBe(0);
     const outside = tmpRoot();

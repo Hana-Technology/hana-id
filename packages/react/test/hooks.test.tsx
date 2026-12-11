@@ -230,6 +230,29 @@ describe('useHana', () => {
     expect(m.renders.last.hana).toMatchObject({ status: 'logged_in', addresses: { stellar: STELLAR, evm: EVM }, error: null });
   });
 
+  it("login({ method: 'passkey' }) (0.8.0) passes it to hana.login(); the window's passkey step shows as loginStage", async () => {
+    const m = mount();
+    await act(() => m.vault.connect(LOGGED_OUT));
+    m.vault.handle('hana_login', () => 'manual');
+    act(() => {
+      void m.renders.last.hana.login({ method: 'passkey' });
+    });
+    await settle();
+    const req = m.vault.last('hana_login');
+    expect(req.params).toEqual({ method: 'passkey' });
+    await act(async () => {
+      m.vault.emit('loginProgress', { stage: 'popup_connected' });
+      m.vault.emit('loginProgress', { stage: 'passkey' });
+    });
+    await settle();
+    expect(m.renders.last.hana.loginStage).toBe('passkey');
+    await act(async () => {
+      m.vault.reply(req.id, LOGIN_RESULT);
+    });
+    await settle();
+    expect(m.renders.last.hana).toMatchObject({ status: 'logged_in', addresses: { stellar: STELLAR, evm: EVM }, error: null });
+  });
+
   it('login with bad options rejects with -32602 before any popup (a call error, not a failed login)', async () => {
     const m = mount();
     await act(() => m.vault.connect(LOGGED_OUT));

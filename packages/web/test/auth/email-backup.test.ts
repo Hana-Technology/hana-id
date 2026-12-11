@@ -299,6 +299,10 @@ describe('taking it', () => {
     const url = new URL(s.win.location.assigned[0]!);
     expect(url.searchParams.get('nonce')).toBe(NONCE_G);
     expect(url.searchParams.get('scope')).toBe('openid');
+    // Google's own account chooser shows the account the person picks before the link is sent (D1038); no hint.
+    expect(url.searchParams.get('prompt')).toBe('select_account');
+    expect(url.searchParams.has('login_hint')).toBe(false);
+    expect(url.searchParams.has('max_age')).toBe(false);
     const state = url.searchParams.get('state')!;
     const entry = JSON.parse(s.win.sessionStorage.getItem(LOGIN_ENTRY_PREFIX + state)!);
     expect(entry).toMatchObject({ leg: 'proof', next: 6 });

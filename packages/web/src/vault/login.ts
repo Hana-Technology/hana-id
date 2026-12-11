@@ -70,6 +70,7 @@
 // the BLS scalar `a` live only in this module's scope. Nothing is logged.
 import {
   ApiError,
+  parseAccountView,
   apiRequestIdOf,
   type AppConfig,
   type Bytes,
@@ -2311,6 +2312,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     let signIn: PasskeySignIn;
     /** The answer that signed in (piece 6-4 reads its flags and id for the later backup). */
     let used: RelayPasskeyAnswer = first;
+    /** The sign-in went on past a waiting removal of this passkey (`keep`): no backup is offered (6-4). */
+    let removalWaits = false;
     try {
       const input = {
         env,
@@ -2347,6 +2350,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           }
           signIn = outcome.signIn;
           used = answer;
+          removalWaits = true;
           break;
         }
         if (isRelayPasskey(reply)) {
@@ -2376,11 +2380,12 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     // D263: the root this device last opened for this passkey (only ever itself).
     await this.checkPin(who.ref, who.ref);
     // Piece 6-4 (6.3 E, D1028 question 6): the later backup, offered only to a wallet that existed before this run (never
-    // on the sign-up's own run, nor a passkey's first wallet in this scope), with no backup active or waiting, while no
-    // signing call of the page waits for the wallet, and only while the channel has room for the offer's notices.
+    // on the sign-up's own run, nor a passkey's first wallet in this scope), with no backup active or waiting, never to a
+    // passkey whose removal waits, while no signing call of the page waits for the wallet, and only while the channel
+    // has room for the offer's notices.
     const follow = this.follow;
     this.backup =
-      follow && signIn.form === 'ordinary' && signIn.view.opened && follow.noticesSent <= FOLLOW_SLOTS / 2 - BACKUP_NOTICES && !ctx.signingWaits?.()
+      follow && signIn.form === 'ordinary' && signIn.view.opened && !removalWaits && follow.noticesSent <= FOLLOW_SLOTS / 2 - BACKUP_NOTICES && !ctx.signingWaits?.()
         ? { offer: readBackupOffer(ctx, signIn.sub, used), credentialId: used.id }
         : null;
     // D990: the banners for `leave` (a failed read is made once more; two failures keep the window).
@@ -3876,7 +3881,8 @@ export const BACKUP_NOTICES = 4;
 async function readBackupOffer(ctx: LoginContext, sub: string, answer: RelayPasskeyAnswer): Promise<BackupOffer | null> {
   try {
     const account = await ctx.near.account(ctx.config.scopeId, PASSKEY_PROVIDER, sub);
-    if (account && account.members.length > 0) return null;
+    // A member (active or waiting), or a removal of this passkey asked for (waiting or in force): no offer.
+    if (account && (account.members.length > 0 || account.retirement !== undefined)) return null;
     return { deviceBound: !backupEligible(answer) };
   } catch {
     return null;
@@ -3922,6 +3928,10 @@ class BackupAfterword {
     const scopeId = ctx.config.scopeId;
     const signer = ctx.env.signer;
     const timer = ctx.timers.setTimeout(() => this.signal.abort(), AFTERWORD_MS * 2);
+    /** The wait is over with the window still reading: it is told, so it doesn't wait for a word that won't come. */
+    const timedOut = async (): Promise<void> => {
+      if (this.signal.signal.aborted) await follow.notice({ t: 'stop', code: 'login_timeout' }).catch(() => undefined);
+    };
     const salt = randomBytes(32);
     try {
       // Never while a signing call of the page waits (or waited) for this sign-in's wallet (6.3 E): a plain last word.
@@ -3933,7 +3943,7 @@ class BackupAfterword {
       let epoch: number;
       try {
         const account = await ctx.near.account(scopeId, PASSKEY_PROVIDER, who.ref.sub);
-        if (account && account.members.length > 0) {
+        if (account && (account.members.length > 0 || account.retirement !== undefined)) {
           await follow.notice({ t: 'done', banners: [] });
           return;
         }
@@ -3953,7 +3963,8 @@ class BackupAfterword {
       };
       const slot = await follow.notice({ t: 'done', banners: [], backup });
       const answer = await follow.answer(slot, this.signal.signal).catch(() => null);
-      if (!answer || !isRelayToken(answer) || answer.as !== 'proof') return;
+      if (!answer) return timedOut();
+      if (!isRelayToken(answer) || answer.as !== 'proof') return;
 
       // The new method's token: Google's for its nonce, else email's for its own.
       let app: AppConfig;
@@ -4005,7 +4016,8 @@ class BackupAfterword {
         prove: { method: 'passkey', purpose: 'link_account', commitment: { rootIk: rootIkHex, newIk: newIkHex, epoch, salt: Array.from(salt) }, expiresAtMs, credentialId: this.credentialId },
       });
       const reply = await follow.answer(pslot, this.signal.signal).catch(() => null);
-      if (!reply || !isRelayPasskey(reply)) return;
+      if (!reply) return timedOut();
+      if (!isRelayPasskey(reply)) return;
       const nonce = base64UrlDecode(accountNonce);
       let outcome: PasskeyOutcome;
       try {
@@ -4028,14 +4040,30 @@ class BackupAfterword {
         await follow.notice({ t: 'stop', code: outcome.kind === 'removed' ? 'sign_in_removed' : 'token_invalid' });
         return;
       }
+      // A signing call of the page that began to wait meanwhile: nothing is sent (6.3 E).
+      if (ctx.signingWaits?.()) {
+        await follow.notice({ t: 'stop', code: 'rate_limited' });
+        return;
+      }
+      if (this.signal.signal.aborted) return timedOut();
       let effectiveAtMs: number;
       try {
         effectiveAtMs = (await ctx.api.link({ accountJwt: signIn.proof, newJwt: answer.idToken, epoch, salt: Array.from(salt) })).result.effectiveAtMs;
       } catch (e) {
         ctx.linksChanged?.();
-        const code = e instanceof ApiError && /^[a-z_]{1,64}$/u.test(e.code) ? (e.code === 'contract_rejected' ? 'link_refused' : e.code) : 'api_unavailable';
-        await follow.notice({ t: 'stop', code });
-        return;
+        // The API's refusal (a 4xx with its code): nothing was added.
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500 && /^[a-z_]{1,64}$/u.test(e.code)) {
+          await follow.notice({ t: 'stop', code: e.code === 'contract_rejected' ? 'link_refused' : e.code });
+          return;
+        }
+        // No refusal (the network, a 5xx, an answer out of shape): the link may have landed. The chain says.
+        const landed = await linkLanded(ctx, scopeId, who.ref.sub, newIkHex);
+        if (landed.kind === 'added') effectiveAtMs = landed.effectiveAtMs;
+        else {
+          const code = landed.kind === 'absent' ? (e instanceof ApiError && /^[a-z_]{1,64}$/u.test(e.code) ? e.code : 'api_unavailable') : 'link_unknown';
+          await follow.notice({ t: 'stop', code });
+          return;
+        }
       }
       ctx.linksChanged?.();
       ctx.linkAdded?.(newRef.provider, effectiveAtMs);
@@ -4045,6 +4073,39 @@ class BackupAfterword {
       zero(salt);
     }
   }
+}
+
+/** How many times, and how far apart, the vault reads whether a backup whose `/v1/link` had no answer landed. */
+export const LINK_LANDED_READS = 3;
+export const LINK_LANDED_GAP_MS = 2_000;
+
+/**
+ * Piece 6-4: whether a backup's link landed after `/v1/link` gave no refusal (a network failure, a 5xx): the root's
+ * account on each of the env's two providers (one, without a second), read up to LINK_LANDED_READS times.
+ * `added`: every provider shows the new identity as this account's waiting member; `absent`: every provider shows
+ * it nowhere in the account; anything else (a provider that doesn't answer, that disagrees) is `unknown`.
+ */
+async function linkLanded(ctx: LoginContext, scopeId: string, rootSub: string, newIkHex: string): Promise<{ kind: 'added'; effectiveAtMs: number } | { kind: 'absent' | 'unknown' }> {
+  const views = ctx.near.independent();
+  const reads: ViewRead[] = views ? [views.primary, views.second] : [(m, a) => ctx.near.view(m, a)];
+  const args = { scope_id: scopeId, provider: PASSKEY_PROVIDER, sub: rootSub };
+  let last: { kind: 'added'; effectiveAtMs: number } | { kind: 'absent' | 'unknown' } = { kind: 'unknown' };
+  for (let i = 0; i < LINK_LANDED_READS; i++) {
+    if (i > 0) await sleep(ctx.timers, LINK_LANDED_GAP_MS);
+    try {
+      const seen = (await Promise.all(reads.map((r) => r('get_account', args)))).map((raw) => {
+        const account = parseAccountView(raw);
+        const m = account?.members.find((x) => x.key === newIkHex);
+        return m && !m.active ? m.effectiveAtMs : m ? 'other' : 'none';
+      });
+      if (seen.every((v) => typeof v === 'number') && seen.every((v) => v === seen[0])) return { kind: 'added', effectiveAtMs: seen[0] as number };
+      last = seen.every((v) => v === 'none') ? { kind: 'absent' } : { kind: 'unknown' };
+      if (last.kind === 'absent' && i === LINK_LANDED_READS - 1) return last;
+    } catch {
+      last = { kind: 'unknown' };
+    }
+  }
+  return last;
 }
 
 /**

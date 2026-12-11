@@ -22,8 +22,8 @@ import {
 } from '@hana-id/core';
 import { PASSKEY_ALG_ES256, ordinaryChallenge, passkeyAud, passkeyChallengeText, passkeyCred, passkeyKeyId, passkeySessionNonce, passkeySignedMessage, registeringChallenge } from '@hana-id/core/passkey';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { BACKUP_NOTICES, backupEligible } from '../../src/vault/login.ts';
-import { Browser, EMAIL_ENV, ENV, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, type Tab, emailClaims, emailIssuer, enableEmail, google, partnerApproval, persisted, popupHello, readyTab, tokenClaims } from './harness.ts';
+import { AFTERWORD_MS, BACKUP_NOTICES, LINK_LANDED_GAP_MS, LINK_LANDED_READS, backupEligible } from '../../src/vault/login.ts';
+import { Browser, EMAIL_ENV, ENV, START_MS as START, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, type Tab, emailClaims, emailIssuer, enableEmail, google, partnerApproval, persisted, popupHello, readyTab, tokenClaims } from './harness.ts';
 
 let g: Google;
 let issuer: EmailIssuer;
@@ -372,6 +372,126 @@ describe('every doubt stops it before anything is sent', () => {
     b.backend.overrides.set('/v1/link', () => new Response(JSON.stringify({ error: 'Rate limited', code: 'rate_limited', requestId: 'rq' }), { status: 429, headers: { 'content-type': 'application/json' } }));
     await reply(t, run, 6, { passkey: await linkAnswer(d, (next as Extract<FollowNotice, { t: 'prove' }>).prove as PasskeyProve) });
     expect(await notice(t, run, 8)).toEqual({ t: 'stop', code: 'rate_limited' });
+  });
+});
+
+describe('review fixes (security review of PR 358)', () => {
+  /** Up to the passkey's `prove`, then its answer: `/v1/link` is then called (or not). */
+  async function upToLink(prepare?: (b: Browser, d: Device) => void) {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    prepare?.(b, d);
+    const t = await tab(b);
+    const { run, done } = await signedIn(t, d);
+    await reply(t, run, 4, { idToken: await googleToken(t, run, done.backup!.google.nonce), as: 'proof' });
+    const prove = (await notice(t, run, 6)) as Extract<FollowNotice, { t: 'prove' }>;
+    await reply(t, run, 6, { passkey: await linkAnswer(d, prove.prove as PasskeyProve) });
+    return { b, d, t, run };
+  }
+  /** The last word while the vault's re-reads sleep on the fake clock. */
+  async function lastWord(b: Browser, t: Tab, run: LoginRun): Promise<FollowNotice> {
+    const word = notice(t, run, 8);
+    for (let i = 0; i < LINK_LANDED_READS + 1; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      b.timers.advance(LINK_LANDED_GAP_MS);
+    }
+    return word;
+  }
+  const server500 = () => new Response(JSON.stringify({ error: 'Internal error', code: 'internal', requestId: 'rq' }), { status: 500, headers: { 'content-type': 'application/json' } });
+
+  it('/v1/link without a refusal, the backup on chain as a waiting member on both providers: added, the pending banner', async () => {
+    const effectiveAtMs = START + 86_400_000;
+    const x = await upToLink((b, d) =>
+      b.backend.overrides.set('/v1/link', () => {
+        b.backend.link({ provider: 'passkey', sub: subOf(d) }, { provider: 'google', sub: 'g-backup' }, { active: false, effectiveAtMs });
+        return server500();
+      }),
+    );
+    const last = (await lastWord(x.b, x.t, x.run)) as Extract<FollowNotice, { t: 'done' }>;
+    expect(last).toEqual({ t: 'done', banners: [{ provider: 'google', status: 'pending', effectiveAtMs, fresh: true }] });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(x.t.events.filter((e) => e.event === 'linkChanged').at(-1)?.data).toMatchObject({ provider: 'google', status: 'pending' });
+  });
+
+  it('/v1/link without a refusal, nothing on chain after every read: the failure screen, with the API’s code', async () => {
+    const x = await upToLink((b) => b.backend.overrides.set('/v1/link', () => server500()));
+    expect(await lastWord(x.b, x.t, x.run)).toEqual({ t: 'stop', code: 'internal' });
+    // Each provider read the root's account, LINK_LANDED_READS times.
+    expect(x.b.backend.rpcCalls.filter((c) => (c.params as { method_name?: string }).method_name === 'get_account').length).toBeGreaterThanOrEqual(2 * LINK_LANDED_READS);
+  });
+
+  it('/v1/link without a refusal, a provider that doesn’t answer: can’t tell (`link_unknown`)', async () => {
+    const x = await upToLink((b) =>
+      b.backend.overrides.set('/v1/link', () => {
+        b.backend.rpcDown.add(RPC_FALLBACK);
+        return server500();
+      }),
+    );
+    expect(await lastWord(x.b, x.t, x.run)).toEqual({ t: 'stop', code: 'link_unknown' });
+  });
+
+  it('a refusal (4xx) is the last word at once, with no chain read', async () => {
+    const x = await upToLink((b) => b.backend.overrides.set('/v1/link', () => new Response(JSON.stringify({ error: 'x', code: 'link_pending', requestId: 'rq' }), { status: 409, headers: { 'content-type': 'application/json' } })));
+    const reads = x.b.backend.rpcCalls.length;
+    expect(await notice(x.t, x.run, 8)).toEqual({ t: 'stop', code: 'link_pending' });
+    expect(x.b.backend.rpcCalls.slice(reads).filter((c) => (c.params as { method_name?: string }).method_name === 'get_account')).toEqual([]);
+  });
+
+  it('never to a passkey whose removal waits (the sign-in went on with keep)', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const effectiveAtMs = b.timers.now + 86_400_000;
+    b.backend.retirements.set(identityKeyHex(SCOPE, 'passkey', subOf(d)), { requested_by: 'ab'.repeat(32), requested_at_ms: effectiveAtMs - 7 * 86_400_000, effective_at_ms: effectiveAtMs, in_force: false, in_force_at_ms: null, recorded: false });
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await signIn(d, run));
+    expect((await notice(t, run, 2)).t).toBe('passkey_check');
+    await reply(t, run, 2, { choice: 'keep' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'leave', banners: [] });
+    expect((await pending).error).toBeUndefined();
+    await persisted(t);
+    expect(await notice(t, run, 6)).toEqual({ t: 'done', banners: [] });
+  });
+
+  it('the wait over (AFTERWORD_MS * 2) with the window still reading: it is told (`login_timeout`), nothing sent', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b);
+    const { run } = await signedIn(t, d);
+    b.timers.advance(AFTERWORD_MS * 2);
+    expect(await notice(t, run, 6)).toEqual({ t: 'stop', code: 'login_timeout' });
+    expect(b.backend.calls.filter((c) => c.path === '/v1/link')).toEqual([]);
+  });
+
+  it('the wait over while the passkey’s answer is awaited: told too', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b);
+    const { run, done } = await signedIn(t, d);
+    await reply(t, run, 4, { idToken: await googleToken(t, run, done.backup!.google.nonce), as: 'proof' });
+    expect((await notice(t, run, 6)).t).toBe('prove');
+    b.timers.advance(AFTERWORD_MS * 2);
+    expect(await notice(t, run, 8)).toEqual({ t: 'stop', code: 'login_timeout' });
+    expect(b.backend.calls.filter((c) => c.path === '/v1/link')).toEqual([]);
+  });
+
+  it('a signing call of the page that began to wait before /v1/link: nothing sent', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b);
+    const { run, done } = await signedIn(t, d);
+    await reply(t, run, 4, { idToken: await googleToken(t, run, done.backup!.google.nonce), as: 'proof' });
+    const prove = (await notice(t, run, 6)) as Extract<FollowNotice, { t: 'prove' }>;
+    // The vault's own flag (a sign-in's wallet waited for by an approval window): set as signinWaitFor sets it.
+    (t.vault as unknown as { signingWaitedOnSignin: boolean }).signingWaitedOnSignin = true;
+    await reply(t, run, 6, { passkey: await linkAnswer(d, prove.prove as PasskeyProve) });
+    expect(await notice(t, run, 8)).toEqual({ t: 'stop', code: 'rate_limited' });
+    expect(b.backend.calls.filter((c) => c.path === '/v1/link')).toEqual([]);
   });
 });
 

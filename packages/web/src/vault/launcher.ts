@@ -7,8 +7,8 @@
 // intents and the oldest one is shown. A flash ("Signed by Journear Passport under {label}") shows for a few seconds over them.
 // D990: a status (the sign-in card's words while the wallet loads) shows when nothing else does, with no click action.
 //
-// D990, D1009: what is drawn may be a card (`LauncherCard`: a heading, and a button's words) instead of the label
-// alone. The label is what the page is told (`ui`): always fixed words. A card has no other kind of content: no
+// D990, D1009: what is drawn may be a card (`LauncherCard`: a heading, a button's words and, for one card, a short
+// note under the heading) instead of the label alone. The label is what the page is told (`ui`): always fixed words. A card has no other kind of content: no
 // address, shortened or whole, no chain name and no copy control can be drawn here (quiet sign-in piece 3 removed the
 // address lines of D990 step 1b and D997's copy control; a test fails if a line type comes back).
 import type { Timers } from './runtime.ts';
@@ -18,6 +18,8 @@ export interface LauncherCard {
   /** What the card is (`loading`, `almost-ready`, `slow`, `failed`, `stopped`, …), drawn as a data attribute only. */
   state: string;
   heading: string;
+  /** One more sentence of fixed words, drawn smaller under the heading (passkey piece 6-5b: "Nothing was moved."). */
+  note?: string;
   /** A button's words drawn under the heading (the whole frame is the click target). */
   button?: string;
 }
@@ -245,8 +247,10 @@ export function domLauncherView(doc: Document, timers: Pick<Timers, 'setTimeout'
   srOnly(live);
   const drawCard = (card: LauncherCard, fromHidden: boolean): void => {
     s.textAlign = 'center';
-    // A heading and a button's words fit the 72 px frame: 6 + 19 + 6 + 23 + 6 = 60 px.
-    s.padding = '6px 14px';
+    // A heading and a button's words fit the 72 px frame: 6 + 19 + 6 + 23 + 6 = 60 px. With a note between them the
+    // rows are tighter: 3 + 18 + 1 + 15 + 4 + 21 + 3 = 65 px.
+    const noted = card.note !== undefined;
+    s.padding = noted ? '3px 14px' : '6px 14px';
     const box = doc.createElement('span');
     const b = box.style;
     b.display = 'flex';
@@ -254,22 +258,30 @@ export function domLauncherView(doc: Document, timers: Pick<Timers, 'setTimeout'
     b.justifyContent = 'center';
     b.alignItems = 'center';
     b.height = '100%';
-    b.gap = '6px';
-    box.append(el('span', card.heading, { font: '600 15px/19px system-ui, -apple-system, "Segoe UI", sans-serif' }));
+    b.gap = noted ? '0' : '6px';
+    box.append(el('span', card.heading, { font: `600 15px/${noted ? 18 : 19}px system-ui, -apple-system, "Segoe UI", sans-serif` }));
+    if (card.note !== undefined) {
+      // The design system's text colour on the ink surface (packages/brand tokens.css --jp-ink-fg).
+      const note = el('span', card.note, { font: '400 12px/15px system-ui, -apple-system, "Segoe UI", sans-serif', color: '#ecf2f0' });
+      note.style.marginTop = '1px';
+      note.style.marginBottom = '4px';
+      note.dataset.cardNote = '';
+      box.append(note);
+    }
     if (card.button) {
       const pill = el('span', card.button, { font: '600 13px/17px system-ui, -apple-system, "Segoe UI", sans-serif', color: '#0b1f1e' });
       const p = pill.style;
       p.background = '#fcfdfd';
       p.borderRadius = '999px';
-      p.padding = '3px 14px';
+      p.padding = noted ? '2px 14px' : '3px 14px';
       box.append(pill);
     }
     button.dataset.card = card.state;
     button.replaceChildren(box);
-    // Once per heading: a redraw under the same heading doesn't speak over what was just said.
+    // Once per heading: a redraw under the same heading doesn't speak over what was just said. A note is spoken with it.
     if (card.heading !== heading) {
       heading = card.heading;
-      say(card.heading, fromHidden);
+      say(card.note !== undefined ? `${card.heading} ${card.note}` : card.heading, fromHidden);
     }
   };
   return {

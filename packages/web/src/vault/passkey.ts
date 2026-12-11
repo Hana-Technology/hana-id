@@ -33,6 +33,7 @@
 import {
   type AccountView,
   type AppConfig,
+  type IdentityRef,
   type IdentityView,
   PASSKEY_SDK_MIN,
   type PasskeyRemovalAction,
@@ -537,4 +538,67 @@ export async function checkRemovalAnswer(answer: RelayPasskeyAnswer, signIn: Pas
     zeroDecoded(d);
     claims.nonce.fill(0);
   }
+}
+
+// ---- piece 6-5b: a waiting removal, as a backup of the wallet meets it (docs/passkey-spec.md 6.5, F) ----
+//
+// A Google or email sign-in that is an active member of a wallet made with a passkey is told of the passkey's waiting
+// removal before the wallet opens, and may stop it ("Keep this passkey": `cancel_retire_root` with this sign-in as
+// the actor, which the contract allows any active backup). There is no passkey prompt here: the stop is proved by a
+// fresh sign-in of the same method (Google again, or one more code) whose token carries the `link_change` nonce of
+// `cancel-retire-root` for this root, this member, the account's epoch and a salt made here. The vault offers that
+// nonce only from the account read now on both providers, checks the token against it, and only then relays it
+// (login.ts). Nothing here sends anything.
+
+/** What a backup's stop of its wallet's waiting removal commits to, as the vault read it. */
+export interface BackupRemovalOffer {
+  /** The wallet's root (the passkey) and this sign-in, as identity keys (hex). */
+  rootIk: string;
+  memberIk: string;
+  epoch: number;
+  /** The vault's salt (32 bytes); zeroed by the caller once the stop is over. */
+  salt: Uint8Array;
+  /** The `link_change` nonce a proof must carry (the token's `nonce` claim). */
+  nonce: string;
+  /** The removal as it was read (a stop must find this one still waiting). */
+  requestedAtMs: number;
+}
+
+/**
+ * The account `member` is in, on both providers (they must agree), only while it is still what the member's own view
+ * said: the same passkey root, `member` an active member of it. Null when it has none; throws Unchecked when the
+ * chain can't be read, the providers differ, or the account is another one.
+ */
+export async function readBackupAccount(views: IndependentViews, scopeId: string, member: IdentityRef, root: IdentityRef): Promise<AccountView | null> {
+  const account = await both(views, 'get_account', { scope_id: scopeId, provider: member.provider, sub: member.sub }, parseAccountView, sameJson);
+  if (!account) return null;
+  const memberIk = identityKeyHex(scopeId, member.provider, member.sub);
+  if (root.provider !== PASSKEY_PROVIDER || account.root.provider !== root.provider || account.root.sub !== root.sub) throw new Unchecked('account_changed');
+  if (!account.members.some((m) => m.key === memberIk && m.active && m.provider === member.provider)) throw new Unchecked('account_changed');
+  return account;
+}
+
+/**
+ * What `member` (an active Google or email sign-in of the wallet `view` names) may sign to stop the wallet's waiting
+ * removal, from the account read now on both providers; null when no stop can be offered (the account unreadable, the
+ * providers disagreeing, or the account not as the member's view said: its root, its removal, its epoch). Never throws.
+ */
+export async function backupRemovalOffer(views: IndependentViews | null, signer: string, scopeId: string, member: IdentityRef, view: IdentityView): Promise<BackupRemovalOffer | null> {
+  const waiting = view.retirement;
+  const root = view.root;
+  if (!views || !waiting || waiting.inForce || view.status !== 'member' || !root || root.provider !== PASSKEY_PROVIDER) return null;
+  if (member.provider !== 'google' && member.provider !== 'email') return null;
+  const memberIk = identityKeyHex(scopeId, member.provider, member.sub);
+  if (view.key !== memberIk) return null;
+  let account: AccountView | null;
+  try {
+    account = await readBackupAccount(views, scopeId, member, root);
+  } catch {
+    return null;
+  }
+  const r = account?.retirement;
+  if (!account || !r || r.inForce || r.requestedBy !== waiting.requestedBy || r.requestedAtMs !== waiting.requestedAtMs || r.effectiveAtMs !== waiting.effectiveAtMs || account.epoch !== view.accountEpoch) return null;
+  const rootIk = identityKeyHex(scopeId, root.provider, root.sub);
+  const salt = randomBytes(32);
+  return { rootIk, memberIk, epoch: account.epoch, salt, nonce: linkChangeNonce(signer, scopeId, 'cancel-retire-root', fromHex(rootIk), fromHex(memberIk), account.epoch, salt), requestedAtMs: r.requestedAtMs };
 }

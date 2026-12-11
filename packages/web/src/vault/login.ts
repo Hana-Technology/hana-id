@@ -99,6 +99,9 @@ import {
   isRelayToken,
   type PasskeyRemovalAction,
   type PasskeyRemovalOutcome,
+  type RetirementView,
+  EMAIL_NOT_PROVED,
+  GOOGLE_NOT_PROVED,
   passkeyRemovalFailure,
   type SessionKey,
   type SessionView,
@@ -162,7 +165,7 @@ import { sharedViews } from './early-check.ts';
 import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, earlyStop, startEarlySignin } from './early-signin.ts';
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { type StandingRead, type StandingWhy, isPlainGoogleAnswer, judgeStanding } from './standing.ts';
-import { CARD_TEXT } from './signin-card.ts';
+import { CARD_TEXT, SIGN_IN_REMOVED_REASON } from './signin-card.ts';
 import {
   PASSKEY_NOTICES_MAX,
   PASSKEY_PROVIDER,
@@ -171,11 +174,14 @@ import {
   type PasskeyOutcome,
   type PasskeyRefused,
   type PasskeySignIn,
+  type BackupRemovalOffer,
   type RemovalOffer,
   type SettingsRead,
+  backupRemovalOffer,
   checkPasskeyAnswer,
   checkRemovalAnswer,
   passkeyOffered,
+  readBackupAccount,
   readPasskeyAccount,
   readPasskeyIdentity,
   removalNonce,
@@ -879,6 +885,11 @@ export class FollowChannel {
     private readonly relayKey: Uint8Array,
     private readonly followKey: Uint8Array,
   ) {}
+
+  /** Whether `reserve` notice slots are still free (a screen whose outcome and the notices after it must all fit). */
+  hasRoom(reserve: number): boolean {
+    return !this.closed && this.next + 2 * (Math.max(1, reserve) - 1) <= FOLLOW_SLOTS;
+  }
 
   /**
    * Instant sign-in: writes `n` (a notice that needs no answer) at the next notice slot only when `reserve` notice slots, this one
@@ -2116,6 +2127,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // D865: an active member's own notice, before anything opens the shared wallet, from the view that path came
         // from (D962: no second read that could fail and skip it).
         await this.memberNotice(who, path, own.view, fresh);
+        // Piece 6-5b: a backup of a wallet made with a passkey is told of the passkey's waiting removal, and may stop it.
+        await this.backupRemoval(who, path, own.view, app);
       }
       // D263: a silent change of the root this device last opened for this identity, other than a link activating
       // (own → member, confirmed on both providers above), is confirmed on both providers again.
@@ -2567,17 +2580,15 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     } finally {
       ctx.linksChanged?.();
     }
-    if (!input.views) return { outcome: 'unknown', code: code ?? 'unchecked' };
+    const views = input.views;
+    if (!views) return { outcome: 'unknown', code: code ?? 'unchecked' };
+    if (action === 'keep') return stopOutcome(code, offer.requestedAtMs, async () => (await readPasskeyIdentity(views, scopeId, signIn.sub)).retirement ?? null);
     if (code === null) {
-      // The API said it worked: "Removal stopped" or "Sign-in removed." only once both providers agree it did (the
-      // removal gone, or the member gone). Anything else, a disagreement or a read that fails included: can't tell (O).
+      // The API said it worked: "Sign-in removed." only once both providers agree it did (the member gone). Anything
+      // else, a disagreement or a read that fails included: can't tell (O).
       try {
-        if (action === 'keep') {
-          if (!(await readPasskeyIdentity(input.views, scopeId, signIn.sub)).retirement) return { outcome: 'done' };
-        } else {
-          const account = await readPasskeyAccount(input.views, scopeId, signIn.sub);
-          if (account && !account.members.some((m) => m.key === offer.by?.ik)) return { outcome: 'done' };
-        }
+        const account = await readPasskeyAccount(views, scopeId, signIn.sub);
+        if (account && !account.members.some((m) => m.key === offer.by?.ik)) return { outcome: 'done' };
       } catch {
         // Unchecked (the providers disagree or don't answer).
       }
@@ -2587,18 +2598,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const failure = passkeyRemovalFailure(code);
     const maybeSent = failure === 'unknown';
     try {
-      if (action === 'keep') {
-        const r = (await readPasskeyIdentity(input.views, scopeId, signIn.sub)).retirement;
-        if (!r) return maybeSent ? { outcome: 'done' } : { outcome: 'none', code };
-        const waitMs = Math.max(0, r.effectiveAtMs - r.requestedAtMs);
-        if (r.inForce) return { outcome: 'late', code, effectiveAtMs: r.inForceAtMs ?? r.effectiveAtMs, waitMs };
-        // Another removal than the one offered (ours ended, a new one began): what happened to ours can't be told.
-        if (r.requestedAtMs !== offer.requestedAtMs) return { outcome: 'unknown', code, effectiveAtMs: r.effectiveAtMs, waitMs };
-        // Still waiting: a refusal that names no removal, or one in force, contradicts the chain: it can't be told.
-        if (maybeSent || failure === 'none' || failure === 'late') return { outcome: 'unknown', code, effectiveAtMs: r.effectiveAtMs, waitMs };
-        return { outcome: 'refused', code, effectiveAtMs: r.effectiveAtMs, waitMs };
-      }
-      const account = await readPasskeyAccount(input.views, scopeId, signIn.sub);
+      const account = await readPasskeyAccount(views, scopeId, signIn.sub);
       if (!account) return { outcome: 'unknown', code };
       if (!account.members.some((m) => m.key === offer.by?.ik)) return { outcome: 'done' };
       const r = account.retirement;
@@ -3540,6 +3540,112 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   }
 
   /**
+   * Piece 6-5b (docs/passkey-spec.md 6.5, F): a Google or email sign-in that is an active backup of a wallet made
+   * with a passkey, while that passkey's removal waits. Before the wallet opens, the window is told (`removal_waiting`:
+   * the date, whether this very sign-in asked) and answers Continue (`{choice: 'keep'}`: the sign-in goes on, the
+   * removal left waiting) or, when a stop could be offered, the proof of "Keep this passkey": a fresh sign-in of this
+   * method over the `link_change` nonce of `cancel-retire-root` for this root, this member, the account's epoch and a
+   * fresh salt (passkey.ts `backupRemovalOffer`, from the account read on both providers). The vault checks the proof
+   * (the same identity, exactly that nonce), relays POST /v1/link/retire/cancel once, reads the chain on both providers
+   * and says what became of it (`passkey_removal`); the window's Close (`{choice: 'keep'}`) goes on signing in. A check
+   * that didn't finish (`{error}`: a cancelled code step, Google's cancel) sends nothing and is said the same way.
+   *
+   * Only in an env whose build has passkeys, for a path whose root is a passkey, with the follow-up channel and room
+   * in it for every notice that must follow (the result, `leave`, the last word): otherwise the notice has no Keep
+   * (Continue only), or, with no room for it at all, is not sent. `view` is the one the path came from (D962): no
+   * second read decides whether the notice shows, so a failed read can only take Keep away, never the notice.
+   */
+  private async backupRemoval(who: Who, path: string, view: IdentityView, app: AppConfig): Promise<void> {
+    const { ctx } = this;
+    const follow = this.follow;
+    const root = pathOwner(path);
+    const waiting = view.retirement;
+    if (!follow || !ctx.env.passkey || !root || root.provider !== PASSKEY_PROVIDER || sameRef(root, who.ref)) return;
+    if (who.ref.provider !== 'google' && who.ref.provider !== EMAIL_PROVIDER) return;
+    // A removal in force is the passkey's own refusal (its screen says so); this sign-in opens the wallet as before.
+    if (!waiting || waiting.inForce || view.status !== 'member') return;
+    // The notice, then `leave` and the last word.
+    if (!follow.hasRoom(3)) return;
+    const scopeId = ctx.config.scopeId;
+    const views = ctx.near.independent(this.abortCtl.signal);
+    const waitMs = Math.max(0, waiting.effectiveAtMs - waiting.requestedAtMs);
+    const dated = { effectiveAtMs: waiting.effectiveAtMs, waitMs };
+    // A stop is offered only while its outcome fits too (one notice more).
+    let offer: BackupRemovalOffer | null = follow.hasRoom(4) ? await backupRemovalOffer(views, ctx.env.signer, scopeId, who.ref, view) : null;
+    this.check();
+    try {
+      const prove: FollowProve | null = !offer
+        ? null
+        : who.ref.provider === 'google'
+          ? { method: 'google', nonce: offer.nonce, loginHint: who.ref.sub }
+          : { method: 'email', purpose: 'link_change', commitment: { scopeId, action: 'cancel-retire-root', rootIk: offer.rootIk, memberIk: offer.memberIk, epoch: offer.epoch, salt: Array.from(offer.salt) } };
+      const self = waiting.requestedBy === view.key;
+      const slot = await follow.notice({ t: 'removal_waiting', ...dated, ...(self ? { self: true as const } : {}), ...(prove ? { prove } : {}) }, true);
+      const reply = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
+      this.check();
+      if ('choice' in reply && reply.choice === 'keep') return;
+      let result: RemovalResult;
+      if (offer && views && isRelayToken(reply) && reply.as === 'proof') {
+        result = await this.backupKeep(reply.idToken, offer, who, root, views, app, dated);
+        this.check();
+      } else if ('error' in reply) {
+        if (reply.error === 'storage_unavailable' || !offer) throw this.emailAnswerError(reply.error);
+        // The check didn't finish: no proof came, nothing is sent (I). Google's own codes are never passed on.
+        const code = who.ref.provider === EMAIL_PROVIDER && EMAIL_NOT_PROVED.includes(reply.error) ? reply.error : who.ref.provider === 'google' ? GOOGLE_NOT_PROVED : 'email_cancelled';
+        result = { outcome: 'refused', code, ...dated };
+      } else {
+        throw fail('token_invalid', 'The sign-in answer was refused');
+      }
+      const told = await follow.notice({ t: 'passkey_removal', action: 'keep', ...result }, true);
+      const last = await this.popupWait(() => follow.answer(told, this.abortCtl.signal, () => this.abortError));
+      this.check();
+      // Close goes on signing in, after "Too late" too: this sign-in is not the one removed.
+      if ('choice' in last && last.choice === 'keep') return;
+      if ('error' in last) throw this.emailAnswerError(last.error);
+      throw fail('token_invalid', 'The sign-in answer was refused');
+    } finally {
+      offer?.salt.fill(0);
+      offer = null;
+    }
+  }
+
+  /**
+   * A backup's "Keep this passkey", from its proof: the token is this sign-in's own (the same provider and `sub`) over
+   * exactly the offered nonce, checked here before anything is sent; then POST /v1/link/retire/cancel, once; then the
+   * chain on both providers says what became of it (`stopOutcome`). The token is used for nothing else and kept
+   * nowhere.
+   */
+  private async backupKeep(token: string, offer: BackupRemovalOffer, who: Who, root: IdentityRef, views: IndependentViews, app: AppConfig, dated: { effectiveAtMs: number; waitMs: number }): Promise<RemovalResult> {
+    const { ctx } = this;
+    const scopeId = ctx.config.scopeId;
+    let proved = false;
+    try {
+      const check = new TokenCheck(ctx, app, who.ref.provider === EMAIL_PROVIDER ? emailChainOf(ctx) : null, () => this.check());
+      const got = who.ref.provider === 'google' ? await check.google(token, offer.nonce) : await check.email(token, offer.nonce);
+      proved = sameRef(got.ref, who.ref);
+    } catch {
+      this.check();
+    }
+    // The vault's own check refused the proof: nothing was sent (H, "We couldn't check it was you.").
+    if (!proved) return { outcome: 'refused', code: 'token_invalid', ...dated };
+    let code: string | null = null;
+    try {
+      await ctx.api.retireCancel({ jwt: token, epoch: offer.epoch, salt: Array.from(offer.salt) });
+    } catch (e) {
+      code = removalErrorCode(e);
+    } finally {
+      ctx.linksChanged?.();
+    }
+    this.check();
+    return stopOutcome(code, offer.requestedAtMs, async () => {
+      const account = await readBackupAccount(views, scopeId, who.ref, root);
+      // No account any more (this sign-in was removed meanwhile): what became of the stop can't be told from here.
+      if (!account) throw new Error('account_gone');
+      return account.retirement ?? null;
+    });
+  }
+
+  /**
    * D864: an email sign-in refused because this email is itself a pending member (`link_pending`): the login still ends
    * with that error, and the follow-up channel goes to `LinkWaiting` instead of carrying the plain `stop`, so the popup
    * can offer to cancel the link. Any other error (or a Google sign-in) passes through unchanged. Returns `e`.
@@ -3651,6 +3757,42 @@ function passkeyCheckNotice(o: PasskeyRefused, offer: RemovalOffer | null = null
 
 /** What became of a change to a removal, as the `passkey_removal` notice says it. */
 type RemovalResult = { outcome: PasskeyRemovalOutcome; code?: string; effectiveAtMs?: number; waitMs?: number };
+
+/**
+ * What became of a stop ("Keep this passkey": the passkey's own, or a backup's), from the removal as both providers
+ * show it now (`read`: null when none waits; it throws when the chain can't be read, the providers differ or the
+ * account is no longer the one the stop was offered for). `code`: null when the API said the stop worked, else why not.
+ *
+ * A success counts only once the chain shows the removal gone (else O, `unchecked`). After a failure a lost answer may
+ * still have landed (done), someone else may have stopped it (none), it may have taken force (late), another removal
+ * than the offered one may wait (`requestedAtMs` differs: can't tell), or nothing changed (refused, with its date).
+ */
+async function stopOutcome(code: string | null, requestedAtMs: number, read: () => Promise<RetirementView | null>): Promise<RemovalResult> {
+  if (code === null) {
+    try {
+      if (!(await read())) return { outcome: 'done' };
+    } catch {
+      // Unchecked (the providers disagree or don't answer).
+    }
+    return { outcome: 'unknown', code: 'unchecked' };
+  }
+  // Only a code that can't be told apart from a send may have changed anything.
+  const failure = passkeyRemovalFailure(code);
+  const maybeSent = failure === 'unknown';
+  try {
+    const r = await read();
+    if (!r) return maybeSent ? { outcome: 'done' } : { outcome: 'none', code };
+    const waitMs = Math.max(0, r.effectiveAtMs - r.requestedAtMs);
+    if (r.inForce) return { outcome: 'late', code, effectiveAtMs: r.inForceAtMs ?? r.effectiveAtMs, waitMs };
+    // Another removal than the one offered (ours ended, a new one began): what happened to ours can't be told.
+    if (r.requestedAtMs !== requestedAtMs) return { outcome: 'unknown', code, effectiveAtMs: r.effectiveAtMs, waitMs };
+    // Still waiting: a refusal that names no removal, or one in force, contradicts the chain: it can't be told.
+    if (maybeSent || failure === 'none' || failure === 'late') return { outcome: 'unknown', code, effectiveAtMs: r.effectiveAtMs, waitMs };
+    return { outcome: 'refused', code, effectiveAtMs: r.effectiveAtMs, waitMs };
+  } catch {
+    return { outcome: 'unknown', code };
+  }
+}
 
 /** A failed removal change's code for the window: a `link_refused` or contract refusal's reason, else the API's code. */
 function removalErrorCode(e: unknown): string {
@@ -4640,6 +4782,9 @@ export class LoginChain {
     if (e.code === 'issuer_key_pending') return this.keyPending(e);
     if (e.code === 'session_exists' || (e.code === 'contract_rejected' && reason === 'session_key_in_use')) return this.recoverExisting();
     if (e.code === 'contract_rejected') throw fail('derive_failed', 'The contract refused the sign-in');
+    // Piece 6-5b: the contract cut this session off (a sign-in of the wallet was removed): the card says so.
+    const cut = cutOffError(e, 'api_unavailable');
+    if (cut) throw cut;
     if (e.code === 'ckd_failed') {
       // The session was committed with used = 1 and the MPC side failed. Only 'none' mode has a spare use.
       if (this.ctx.persistence !== 'none') throw fail('ckd_failed', 'The key derivation failed; sign in again');
@@ -4771,6 +4916,9 @@ export class LoginChain {
         }
         if (e.code === 'ckd_failed') throw fail('ckd_failed', 'The key derivation failed; sign in again');
         if (NOT_EXECUTED.has(e.code)) throw fail('api_unavailable', 'The Journear relayer is unavailable');
+        // Piece 6-5b: the contract cut this session off (a sign-in of the wallet was removed): the card says so.
+        const cut = cutOffError(e, e.code === 'session_cut_off' ? 'derive_failed' : 'api_unavailable');
+        if (cut) throw cut;
         // D136: a session opened on this identity's own path before it joined an account never derives; a new sign-in
         // opens a session on the account's path.
         if (e.code === 'identity_linked') throw fail('session_consumed', 'This sign-in method now opens its account’s wallet; continue signing in', { reason: 'identity_linked' });
@@ -4779,6 +4927,22 @@ export class LoginChain {
       }
     }
   }
+}
+
+/**
+ * Piece 6-5b (docs/passkey-spec.md 6.3 H, "A session cut off by a removal"; api.md "A session the contract cut off"):
+ * the API's two answers for a session the contract refuses because a sign-in of its wallet was removed after (or as) it
+ * was opened: `409 session_cut_off` (the contract's own refusal), and `404 unknown_session` with `sessionKeyInUse:
+ * true` (no live session, the key still taken). As the sign-in's error it keeps the code that answer had before (`code`:
+ * no new error code, and nothing changes for a page that reads the code), with `data.reason: 'sign_in_removed'`, which
+ * the card reads ("A sign-in was removed." with "Sign in again"), and D1017's words as its message. The session key is
+ * never tried again: the error ends this sign-in, and "Sign in again" starts a new one with a new key. Null for any
+ * other answer.
+ */
+export function cutOffError(e: ApiError, code: 'derive_failed' | 'api_unavailable'): VaultError | null {
+  const cut = (e.status === 409 && e.code === 'session_cut_off') || (e.status === 404 && e.code === 'unknown_session' && e.details.sessionKeyInUse === true);
+  if (!cut) return null;
+  return fail(code, `${CARD_TEXT.removed} ${CARD_TEXT.removedNote}`, { api: `${e.status} ${e.code}`, reason: SIGN_IN_REMOVED_REASON }).fromRequest(e);
 }
 
 /** A linked login's refusal before relaying, as the login's error (the precheck's codes, D232). */

@@ -18,6 +18,10 @@
 //   safety stop    → `wallet_check_failed`: "Sign-in stopped." with the button "Sign in again" (the page is told
 //                     "Sign-in stopped"; the line "We stopped it to keep your wallet safe. No money was moved." is in
 //                     `login()`'s error); a tap as above
+//   a sign-in removed → the contract cut this sign-in's session off because a sign-in of the wallet was removed
+//                     (login.ts `cutOffError`, `data.reason: 'sign_in_removed'`; passkey piece 6-5b): "A sign-in was
+//                     removed." with "Nothing was moved." under it and the button "Sign in again" (the page is told
+//                     "Sign in again"); a tap as above (a fresh sign-in, with a new session key)
 //   success        → nothing: a card on show simply hides
 //   cancelled      → nothing (the user's or the app's own act: a cancel, a newer sign-in, a sign-out);
 //                     `session_consumed` keeps its own "Continue signing in"
@@ -27,7 +31,8 @@
 // failure and the stop are the same as above.
 //
 // The card draws words and at most one button: no address, shortened or whole, no chain name, no "Still loading"
-// line, no copy control and no "ready" flash (all removed by piece 3; D997's copy before the key went with them).
+// line, no copy control and no "ready" flash (all removed by piece 3; D997's copy before the key went with them). One
+// card has a second, smaller sentence under its heading (`note`: "Nothing was moved."), fixed words like the rest.
 //
 // A failure card keeps its CARD_FAILED_MS, counted only while the document is on show: in steps of
 // CARD_FAILED_TICK_MS, a step counting only if the document was on show at its start and at its end, and never more
@@ -58,7 +63,16 @@ export const CARD_TEXT = Object.freeze({
   /** Not drawn in the card (it does not fit): the sentence `login()`'s error carries for a stop. */
   stoppedLine: 'We stopped it to keep your wallet safe. No money was moved.',
   stoppedButton: 'Sign in again',
+  /** D1017 line 9 (passkey-spec.md 6.3 H): a session cut off because a sign-in of the wallet was removed. */
+  removed: 'A sign-in was removed.',
+  /** D1027's P, drawn under `removed`. */
+  removedNote: 'Nothing was moved.',
+  /** D1017 line 9's button; also that card's label, the words the page is told. */
+  removedButton: 'Sign in again',
 });
+
+/** `data.reason` of a sign-in's error when the contract cut its session off (login.ts `cutOffError`). */
+export const SIGN_IN_REMOVED_REASON = 'sign_in_removed';
 
 /**
  * After the window left, how long before the card says it is taking longer (D1009 decision 6: 12 s, then set from
@@ -173,8 +187,11 @@ export class SigninCard {
     this.end();
   }
 
-  /** The sign-in failed with `code` (its error has been answered or is being answered). */
-  failed(code: string): void {
+  /**
+   * The sign-in failed with `code` (its error has been answered or is being answered). `reason`: the error's
+   * `data.reason`; only SIGN_IN_REMOVED_REASON is read (any other value, or none, changes nothing).
+   */
+  failed(code: string, reason?: unknown): void {
     const shown = this.pastWindow;
     if (!shown || code === 'login_cancelled' || code === 'session_consumed') return void this.end();
     const tap = () => {
@@ -184,7 +201,9 @@ export class SigninCard {
     this.failure =
       code === 'wallet_check_failed'
         ? this.launcher.push(CARD_TEXT.stoppedLabel, tap, { state: 'stopped', heading: CARD_TEXT.stopped, button: CARD_TEXT.stoppedButton })
-        : this.launcher.push(CARD_TEXT.failedLabel, tap, { state: 'failed', heading: CARD_TEXT.failed, button: CARD_TEXT.failedButton });
+        : reason === SIGN_IN_REMOVED_REASON
+          ? this.launcher.push(CARD_TEXT.removedButton, tap, { state: 'removed', heading: CARD_TEXT.removed, note: CARD_TEXT.removedNote, button: CARD_TEXT.removedButton })
+          : this.launcher.push(CARD_TEXT.failedLabel, tap, { state: 'failed', heading: CARD_TEXT.failed, button: CARD_TEXT.failedButton });
     this.failureLeft = CARD_FAILED_MS;
     this.countFailure();
     // After the push: the page hears one change of label, never a hide between the loading words and these.

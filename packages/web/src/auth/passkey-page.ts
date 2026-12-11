@@ -49,7 +49,6 @@ import {
   isFollowNotice,
   randomBytes,
 } from '@hana-id/core';
-import { removalDateText } from '@hana-id/core/removal-text';
 import { BRAND } from '@hana-id/brand';
 import type { AuthApi } from './api.ts';
 import { type Child, type Dom, appWords, supportCode } from './dom.ts';
@@ -57,6 +56,7 @@ import { APP_IN_LINE } from './app-name.ts';
 import { CHANGE_TEXT, kindName } from './change-text.ts';
 import { backupOfferDue, readBackupSeen } from './backup-offer.ts';
 import { BACKUP_TEXT } from './backup-text.ts';
+import { REMOVAL_TEXT, removalDate } from './removal-words.ts';
 import { LEAVE_TEXT } from './leave-text.ts';
 import { type TakenLogin, fitRelayTimings, zeroTaken } from './login-storage.ts';
 import {
@@ -104,7 +104,7 @@ export const PASSKEY_TEXT = Object.freeze({
   createdHeading: 'Passkey created',
   createdText: 'Confirm once more to finish.',
   /** W11. */
-  continue: 'Continue',
+  continue: REMOVAL_TEXT.continue,
   /** W20, W21. */
   notReady: 'This passkey isn’t ready yet.',
   notReadyElsewhere: 'Try again in a minute. Just made it on another device? Finish there first.',
@@ -126,40 +126,40 @@ export const PASSKEY_TEXT = Object.freeze({
   /** The decided "move your money" line (D1005 S2, D1023). */
   removedMoney: 'Removing this passkey won’t make this wallet safe. If someone else may have it, move your money to a new wallet.',
   /** D1017 line 6 as changed by D1027; the date follows. */
-  waitingStart: 'Another sign-in asked to remove the passkey. It stops working on ',
-  waitingEnd: '.',
+  waitingStart: REMOVAL_TEXT.waitingStart,
+  waitingEnd: REMOVAL_TEXT.waitingEnd,
   // Piece 6-5, the removal's screens: D1017's buttons, and the removal flow's set A to P (D1027; docs/passkey-spec.md
   // section 6, "The removal flow's words"), with the lines it reuses from D881 (change-text.ts).
   /** D1017 line 4. */
-  keep: 'Keep this passkey',
+  keep: REMOVAL_TEXT.keep,
   /** D1017 line 5. */
   removeAsker: 'Remove that sign-in',
   /** F: the passkey itself asked (the date follows). */
-  askedSelfStart: 'You asked to remove this passkey. It stops working on ',
+  askedSelfStart: REMOVAL_TEXT.askedSelfStart,
   /** C: while a stop is sent (with D881's "This takes a few seconds…"). */
-  stopping: 'Stopping the removal',
+  stopping: REMOVAL_TEXT.stopping,
   /** E, then D881's devices line. */
-  stoppedTitle: 'Removal stopped',
-  stillWorks: 'The passkey still works.',
+  stoppedTitle: REMOVAL_TEXT.stoppedTitle,
+  stillWorks: REMOVAL_TEXT.stillWorks,
   /** G: a stop that failed, and the line it always adds while the removal waits (the date follows). */
-  notStoppedTitle: 'Removal not stopped',
-  stillStopsStart: 'The passkey still stops working on ',
+  notStoppedTitle: REMOVAL_TEXT.notStoppedTitle,
+  stillStopsStart: REMOVAL_TEXT.stillStopsStart,
   /** H (D881's words). */
-  notYou: 'We couldn’t check it was you.',
+  notYou: REMOVAL_TEXT.notYou,
   /** J. */
-  nothingToStop: 'Nothing to stop. The passkey still works.',
+  nothingToStop: REMOVAL_TEXT.nothingToStop,
   /** L (the date follows; no full stop, as chosen). */
-  tooLateStart: 'Too late. Passkey removed on ',
+  tooLateStart: REMOVAL_TEXT.tooLateStart,
   /** N (D881's words). */
-  busy: `${BRAND.company} couldn’t do this just now.`,
+  busy: REMOVAL_TEXT.busy,
   /** O: its title and line for a stop. */
-  unknownTitle: 'We couldn’t check the removal',
-  unknownStopped: 'Something went wrong, so we can’t tell whether the removal stopped. Sign in again to check.',
+  unknownTitle: REMOVAL_TEXT.unknownTitle,
+  unknownStopped: REMOVAL_TEXT.unknownStopped,
   /** W28, then the decided backup line (D1017 line 1, S2). */
   signInRemoved: 'Sign-in removed.',
   backupMoney: 'Removing this sign-in won’t make this wallet safe. If someone else may have used it, move your money to a new wallet.',
   /** D881's button on a change's result. */
-  close: 'Close',
+  close: REMOVAL_TEXT.close,
   // The window's existing wait and stop lines (email-page.ts, callback-page.ts).
   finishing: 'Finishing sign-in…',
   cantFinish: 'This sign-in can’t be finished any more. Start again from the app.',
@@ -273,14 +273,6 @@ export interface PasskeyStep {
   backupDone(token: string | null): void;
 }
 
-/** The removal's date as every passkey line writes it (UTC; the time too when its wait is under a day, D1023). */
-function removalDate(effectiveAtMs: number, waitMs: number | undefined): string {
-  try {
-    return removalDateText(effectiveAtMs, waitMs ?? 0);
-  } catch {
-    return new Date(effectiveAtMs).toISOString().slice(0, 10);
-  }
-}
 
 export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
   const { d, api, credentials } = deps;

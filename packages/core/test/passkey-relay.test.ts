@@ -7,7 +7,7 @@ import { base64UrlEncode } from '../src/bytes.ts';
 import { relayIdFor, sessionNonce } from '../src/layouts.ts';
 import { LOGIN_STAGES, PASSKEY_SDK_MIN, parsePortEvent, parseWindowMessage } from '../src/protocol.ts';
 import { sdkAtLeast } from '../src/support-id.ts';
-import { PASSKEY_ANSWER_LIMITS, isFollowNotice, isRelayPasskey, isRelayPasskeyAnswer, isRelayPayload, isRelayRemoval, isUnansweredNotice, passkeyRemovalFailure } from '../src/relay.ts';
+import { PASSKEY_ANSWER_LIMITS, isFollowNotice, isRelayPasskey, isRelayPasskeyAnswer, isRelayPayload, isRelayRemoval, isUnansweredNotice, passkeyRemovalFailure, EMAIL_NOT_PROVED, GOOGLE_NOT_PROVED } from '../src/relay.ts';
 
 const b64 = (n: number, fill = 1) => base64UrlEncode(new Uint8Array(n).fill(fill));
 const ordinary = { form: 'ordinary', id: b64(16), authData: b64(37), clientData: b64(120), sig: b64(70) };
@@ -201,6 +201,57 @@ describe('piece 6-5: a change to a waiting removal', () => {
     expect(passkeyRemovalFailure('constructor')).toBe('unknown');
     expect(passkeyRemovalFailure('__proto__')).toBe('unknown');
   });
+
+  it('a backup’s check that didn’t finish is its own line (I): the code step’s reasons and Google’s, nothing else', () => {
+    for (const code of [...EMAIL_NOT_PROVED, GOOGLE_NOT_PROVED]) expect(passkeyRemovalFailure(code), code).toBe('not_proved');
+    expect([...EMAIL_NOT_PROVED]).toEqual(['email_cancelled', 'email_code_invalid', 'email_challenge_expired', 'email_rate_limited', 'email_unavailable']);
+    expect(GOOGLE_NOT_PROVED).toBe('google_not_proved');
+    // Google's own error codes are never taken as given: the vault names them all `google_not_proved`.
+    expect(passkeyRemovalFailure('access_denied')).toBe('unknown');
+    // Each fits the notice's code.
+    for (const code of [...EMAIL_NOT_PROVED, GOOGLE_NOT_PROVED]) expect(isFollowNotice({ t: 'passkey_removal', action: 'keep', outcome: 'refused', code, effectiveAtMs: 5, waitMs: 9 })).toBe(true);
+  });
+});
+
+describe('a backup’s notice of a waiting removal (`removal_waiting`, piece 6-5b)', () => {
+  const ik = (c: string) => c.repeat(64);
+  const google = { method: 'google', nonce: 'A'.repeat(43), loginHint: 'g-1' };
+  const email = { method: 'email', purpose: 'link_change', commitment: { scopeId: 's1', action: 'cancel-retire-root', rootIk: ik('a'), memberIk: ik('b'), epoch: 3, salt: [1, 2] } };
+
+  it('is dated, with its wait; may say this sign-in asked; may carry the proof Keep needs (Google’s nonce, or a link_change code)', () => {
+    for (const n of [
+      { t: 'removal_waiting', effectiveAtMs: 5, waitMs: 9 },
+      { t: 'removal_waiting', effectiveAtMs: 5, waitMs: 0, self: true },
+      { t: 'removal_waiting', effectiveAtMs: 5, waitMs: 9, prove: google },
+      { t: 'removal_waiting', effectiveAtMs: 5, waitMs: 9, self: true, prove: email },
+    ]) {
+      expect(isFollowNotice(n), JSON.stringify(n)).toBe(true);
+      // It waits for the window's answer.
+      expect(isUnansweredNotice(n as never)).toBe(false);
+    }
+  });
+
+  it('refuses anything else: no date or wait, `self: false`, a proof for another purpose, a sub, a key, a change', () => {
+    for (const n of [
+      { t: 'removal_waiting' },
+      { t: 'removal_waiting', effectiveAtMs: 5 },
+      { t: 'removal_waiting', waitMs: 9 },
+      { t: 'removal_waiting', effectiveAtMs: -1, waitMs: 9 },
+      { t: 'removal_waiting', effectiveAtMs: 5, waitMs: 1.5 },
+      { t: 'removal_waiting', effectiveAtMs: 5, waitMs: 9, self: false },
+      { t: 'removal_waiting', effectiveAtMs: 5, waitMs: 9, prove: { ...email, purpose: 'session' } },
+      { t: 'removal_waiting', effectiveAtMs: 5, waitMs: 9, prove: { ...email, purpose: 'link_new' } },
+      { t: 'removal_waiting', effectiveAtMs: 5, waitMs: 9, prove: { method: 'google', nonce: 'short', loginHint: null } },
+      { t: 'removal_waiting', effectiveAtMs: 5, waitMs: 9, prove: { method: 'passkey' } },
+      { t: 'removal_waiting', effectiveAtMs: 5, waitMs: 9, prove: null },
+      { t: 'removal_waiting', effectiveAtMs: 5, waitMs: 9, sub: 'ab' },
+      { t: 'removal_waiting', effectiveAtMs: 5, waitMs: 9, rootIk: ik('a') },
+      { t: 'removal_waiting', effectiveAtMs: 5, waitMs: 9, change: { rootIk: ik('a'), epoch: 3, salt: b64(32) } },
+      { t: 'removal_waiting', effectiveAtMs: 5, waitMs: 9, recorded: true },
+    ]) {
+      expect(isFollowNotice(n), JSON.stringify(n)).toBe(false);
+    }
+  });
 });
 
 const authParams = (over: Record<string, unknown> = {}) => {
@@ -314,4 +365,11 @@ describe('the backup at sign-up', () => {
     expect(isFollowNotice({ t: 'passkey_check', result: 'backup_refused', code: 'has_wallet', effectiveAtMs: 1 })).toBe(false);
     expect(isFollowNotice({ t: 'passkey_check', result: 'not_ready', code: 'has_wallet' })).toBe(false);
   });
+
+describe('`removal_unchecked` (D1048): the vault couldn’t tell whether a removal waits', () => {
+  it('carries nothing but its name', () => {
+    expect(isFollowNotice({ t: 'removal_unchecked' })).toBe(true);
+    for (const extra of [{ effectiveAtMs: 5 }, { code: 'x' }, { prove: { method: 'google', nonce: 'n', loginHint: null } }, { self: true }]) expect(isFollowNotice({ t: 'removal_unchecked', ...extra })).toBe(false);
+  });
+});
 });

@@ -540,7 +540,15 @@ describe('the removal rules', () => {
     const d = esDevice();
     wallet(b, d, [{ who: E }]);
     b.backend.retirements.set(keyOf(rootOf(d)), retirement(keyOf(E), b.timers.now + 3 * 86_400_000));
-    const { reply } = await backupLogin(await tab(b), 'email');
+    // Piece 6-5b: after the member's notice the removal's own notice (passkey-backup-keep.test.ts); Continue goes on.
+    const t = await tab(b);
+    const { run, pending } = await backupStart(t, 'email');
+    expect((await notice(t, run, 2)).t).toBe('member_link');
+    await answer(t, run, 2, { choice: 'keep' });
+    expect(await notice(t, run, 4)).toMatchObject({ t: 'removal_waiting', self: true });
+    await answer(t, run, 4, { choice: 'keep' });
+    const reply = await pending;
+    await persisted(t);
     expect(reply.error).toBeUndefined();
     expect(sessionPaths(b)).toEqual([passkeyPath(d)]);
     const expected = addressesOf(passkeyPath(d));

@@ -101,6 +101,21 @@ export interface EmailContext {
    * then `signup_backup`). Public values only (as passkey-store.ts keeps them), and whether it stays on its device.
    */
   signup?: SignupPasskey | null;
+  /**
+   * Passkey piece 6-5b: this window started "Keep this passkey" from a backup's `removal_waiting` notice, so the vault's
+   * next word (in `slot`) is that stop's outcome, also after the proof's Google round trip. `method` is the proof's
+   * (this sign-in's), `effectiveAtMs` and `waitMs` the removal's date as the notice gave it (public chain facts). No
+   * address, key or token. An older page keeps it and stores it again unused, as it does `bannerAction`.
+   */
+  removalKeep?: RemovalKeep | null;
+}
+
+/** Passkey piece 6-5b: the stop of a waiting removal this window started, and where its outcome arrives. */
+export interface RemovalKeep {
+  slot: number;
+  method: LoginMethod;
+  effectiveAtMs: number;
+  waitMs: number;
 }
 
 /** Piece 6-4: the passkey a sign-up made (`EmailContext.signup`): base64url id and key, its algorithm, its BE flag, the proof's end. */
@@ -164,6 +179,19 @@ export const isBannerAction = (v: unknown): v is BannerAction =>
   (v.slot as number) <= 12 &&
   typeof v.signedIn === 'boolean';
 
+/** A stored RemovalKeep, checked field by field (the follow-up slots run 2..12, as the login entry's `next`). */
+export const isRemovalKeep = (v: unknown): v is RemovalKeep =>
+  isObj(v) &&
+  Object.keys(v).every((k) => ['slot', 'method', 'effectiveAtMs', 'waitMs'].includes(k)) &&
+  isInt(v.slot) &&
+  (v.slot as number) >= 2 &&
+  (v.slot as number) <= 12 &&
+  isMethod(v.method) &&
+  Number.isSafeInteger(v.effectiveAtMs) &&
+  (v.effectiveAtMs as number) >= 0 &&
+  Number.isSafeInteger(v.waitMs) &&
+  (v.waitMs as number) >= 0;
+
 interface Stored {
   v: 1;
   createdAt: number;
@@ -206,7 +234,8 @@ function decode(raw: string | null): Stored | null {
       (c.signup === undefined || c.signup === null ? !(isObj(c.proof) && c.proof.purpose === 'signup_backup') : isSignupPasskey(c.signup) && isObj(c.proof) && c.proof.purpose === 'signup_backup') &&
       (c.exportMode === undefined || typeof c.exportMode === 'boolean') &&
       (c.bannerAction === undefined || c.bannerAction === null || isBannerAction(c.bannerAction)) &&
-      (c.backup === undefined || c.backup === null || isBackupStarted(c.backup));
+      (c.backup === undefined || c.backup === null || isBackupStarted(c.backup)) &&
+      (c.removalKeep === undefined || c.removalKeep === null || isRemovalKeep(c.removalKeep));
     return ok ? (v as unknown as Stored) : null;
   } catch {
     return null;

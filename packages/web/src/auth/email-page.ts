@@ -74,6 +74,13 @@
 //   `member_remove` asks for one more code, or Google, over the vault's `link_change` "unlink" commitment; "Sign in
 //   to move money out" answers `{choice: 'keep'}` and stores nothing, so it asks again next time). Then `member_removed`:
 //   removed, already removed, not removed or not known.
+// - `removal_waiting` (passkey piece 6-5b; docs/passkey-spec.md 6.5, F): this Google or email sign-in is a backup of a
+//   wallet made with a passkey whose removal waits. Before the wallet opens: "You asked to remove this passkey. It
+//   stops working on …" (F, when this sign-in asked) or D1017's line 6, with "Keep this passkey" (only when the vault
+//   offers the proof: one more code to this address, or Google with the account named, over the vault's `link_change`
+//   "cancel-retire-root" commitment, answered `as: 'proof'`) and "Continue" (`{choice: 'keep'}`: the sign-in goes on,
+//   the removal left waiting). Then `passkey_removal`: "Removal stopped" (E) or the removal set's failure lines (G to
+//   O; I when the check didn't finish), and Close, which goes on signing in (`{choice: 'keep'}`).
 //
 // - pk_test_ apps (the login entry carries /login's timings): this step's stages ride in the relay slot with the token
 //   (timings.ts `emailLoad` … `emailVerify`), each a sum of durations on this page's clock. Nothing else is measured.
@@ -105,6 +112,7 @@ import {
   isFollowNotice,
   isRecentLink,
   isUnansweredNotice,
+  passkeyRemovalFailure,
   sha256,
   shortAddressEnds,
   toHex,
@@ -121,7 +129,7 @@ import { STORAGE_BLOCKED, WALLET_CHECK_FAILED_TEXT } from './errors.ts';
 import type { EmailApi, LinkPurpose, SessionCommitment, Verified } from './email-api.ts';
 import { issuerDetail } from './email-api.ts';
 import { BACKUP_OFFER_KEY, backupOfferDue, readBackupSeen } from './backup-offer.ts';
-import { type BackupStarted, type BannerAction, EMAIL_STEP_LIMIT_MS, type EmailContext, deviceTicketFor, dropEmailContext, dropUnlockTokenFor, liveUnlockToken, readEmailContext, saveDeviceTicket, storeEmailContext } from './email-storage.ts';
+import { type BackupStarted, type BannerAction, type RemovalKeep, EMAIL_STEP_LIMIT_MS, type EmailContext, deviceTicketFor, dropEmailContext, dropUnlockTokenFor, liveUnlockToken, readEmailContext, saveDeviceTicket, storeEmailContext } from './email-storage.ts';
 import { GOOGLE_CANCELLED_RELAY_ERROR, GOOGLE_EMAIL_FLOW, type GoogleEmailFlow, googleAccessUrl, googleAuthUrl, googleTokenFirstUrl, loginGoogleRequest } from './google.ts';
 import { type TakenLogin, fitRelayTimings, peekLogin, storeLoginEntry, takeLogin, zeroTaken } from './login-storage.ts';
 import { type PageWindow, childFrame, isFramed } from './page-window.ts';
@@ -134,6 +142,7 @@ import { removalDateText } from '@hana-id/core/removal-text';
 import { type PasskeyCredentials, deviceRefusal, getOptions, linkAccountChallenge, promptTimeout, relayAnswer, webAuthnIn } from './passkey-device.ts';
 import { type PasskeyStep, startPasskeyStep } from './passkey-page.ts';
 import { CHANGE_TEXT, kindName } from './change-text.ts';
+import { REMOVAL_TEXT, removalDate } from './removal-words.ts';
 
 export interface EmailPageDeps {
   win: PageWindow;
@@ -213,7 +222,11 @@ export type EmailStage =
   | 'backup_passkey'
   | 'backup_done'
   /** Piece 6-4 (D1038): the backup chosen at sign-up is done or skipped: the passkey step finishes the sign-up here. */
-  | 'signup_passkey';
+  | 'signup_passkey'
+  /** Passkey piece 6-5b: a backup's notice of its wallet's waiting removal, and what became of "Keep this passkey". */
+  | 'removal_waiting'
+  | 'removal_unchecked'
+  | 'removal_result';
 
 /** What the user saw last that the vault should hear if they cancel now (D245), or why the step can't go on. */
 type Reason = 'email_cancelled' | 'email_code_invalid' | 'email_challenge_expired' | 'email_rate_limited' | 'email_unavailable';
@@ -1260,8 +1273,12 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     // D881: an answer to a banner's Remove or Cancel. A proof shows the change's own words while the vault works; an
     // error (the code step cancelled or failed) changes nothing, and says so once written.
     const change = actionAt(slot + 2);
+    // Passkey piece 6-5b: an answer to a backup's "Keep this passkey". A proof shows the stop's own words while the
+    // vault works; an error (the check didn't finish) sends nothing, and the vault's next word says so.
+    const keeping = keepAt(slot + 2);
     const failed = 'error' in payload ? String(payload.error) : null;
-    if (!(change && failed !== null) && !changeBusy(slot + 2, 'relaying')) busy('Signing in', 'Finishing sign-in…', 'relaying');
+    if (keeping && failed !== null) busy('Signing in', 'Finishing sign-in…', 'relaying');
+    else if (!(change && failed !== null) && !changeBusy(slot + 2, 'relaying')) busy('Signing in', 'Finishing sign-in…', 'relaying');
     const { id } = followSlot(f.followKey, slot + 1);
     try {
       await api.writeRelay(id, await encryptRelayPayload(f.relayKey, id, payload));
@@ -1269,12 +1286,16 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       const code = err instanceof ApiError ? err.code : 'api_unavailable';
       // A proof that may have reached the vault: can't tell. An error answer that didn't: nothing changed either way.
       if (change) return showChangeResult(change, failed ?? code, failed === null ? 'unknown' : 'not_proved');
+      // The API's code is shown only in the shape every other code line takes.
+      if (keeping) return drawRemovalResult(failed === null ? { outcome: 'unknown', code: /^[a-z0-9_]{1,64}$/u.test(code) ? code : 'api_unavailable' } : { outcome: 'refused', code: notProvedCode(keeping, failed) }, keeping, null);
       endFollow();
       fatal('Sign-in couldn’t finish', `${BRAND.company} couldn’t be reached to finish the sign-in. Close this window and try again from the app.`, code);
       return;
     }
     sink = { kind: 'first' };
     if (change && failed !== null) return showChangeResult(change, failed, 'not_proved');
+    // The vault answers a check that didn't finish with the stop's outcome (nothing sent), and the sign-in goes on.
+    if (keeping && failed !== null) return readNotice(slot + 2);
     if ('error' in payload) {
       endFollow();
       d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Sign-in cancelled'), d.h('p', { class: 'muted' }, 'You can close this window.')));
@@ -1310,6 +1331,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         // D881: the vault's word on a change never came (its own wait may have ended first): can't tell.
         const change = actionAt(slot);
         if (change) return showChangeResult(change, 'login_timeout', 'unknown');
+        const keeping = keepAt(slot);
+        if (keeping) return drawRemovalResult({ outcome: 'unknown', code: 'login_timeout' }, keeping, null);
         endFollow();
         d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Signing in'), d.h('p', { class: 'muted' }, 'You can close this window.')));
         settle('done');
@@ -1325,6 +1348,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         if (err instanceof ApiError && (err.status === 403 || err.status === 410)) {
           const change = actionAt(slot);
           if (change) return showChangeResult(change, err.code, 'unknown');
+          const keeping = keepAt(slot);
+          if (keeping) return drawRemovalResult({ outcome: 'unknown', code: /^[a-z0-9_]{1,64}$/u.test(err.code) ? err.code : 'api_unavailable' }, keeping, null);
           endFollow();
           fatal('Sign-in stopped', 'This sign-in can’t be finished any more. Start again from the app.', err.code);
           return;
@@ -1344,6 +1369,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       } catch {
         const change = actionAt(slot);
         if (change) return showChangeResult(change, 'token_invalid', 'unknown');
+        const keeping = keepAt(slot);
+        if (keeping) return drawRemovalResult({ outcome: 'unknown', code: 'notice_unreadable' }, keeping, null);
         endFollow();
         fatal('Sign-in stopped', 'This sign-in couldn’t be read. Start again from the app.', 'token_invalid');
         return;
@@ -1439,6 +1466,12 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return proveMemberRemove(n.prove, slot);
       case 'member_removed':
         return showMemberRemoved(n);
+      case 'removal_waiting':
+        return showRemovalWaiting(n, slot);
+      case 'removal_unchecked':
+        return showRemovalUnchecked(slot);
+      case 'passkey_removal':
+        return showRemovalResult(n, slot);
     }
   }
 
@@ -1890,6 +1923,10 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     // D881: the vault's word after a banner's Remove or Cancel this window started: it wasn't done, or may not be.
     const after = actionAt(slot);
     if (after) return showChangeResult(after, n.code);
+    // Passkey piece 6-5b: the sign-in ended while the vault held the proof of "Keep this passkey" (its own wait, a
+    // cancel): whether the stop was sent can't be told from here, and nothing is claimed.
+    const keeping = keepAt(slot);
+    if (keeping) return drawRemovalResult({ outcome: 'unknown', code: n.code }, keeping, null);
     const text =
       n.code === 'link_pending' && n.effectiveAtMs !== undefined
         ? `This sign-in method was added to a wallet recently. It can open the wallet from ${dateText(n.effectiveAtMs)}.`
@@ -1939,12 +1976,12 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * once, instead of after AFTERWORD_MS. One request, given at most KEEP_WRITE_MS before the window closes anyway (the
    * app's sign-in finished before it). Never fails.
    */
-  function keepAnswer(slot: number): Promise<void> {
+  function keepAnswer(slot: number, payload: RelayPayload = { choice: 'keep' }): Promise<void> {
     const f = follow;
     if (!f) return Promise.resolve();
     const { id } = followSlot(f.followKey, slot + 1);
     // Encrypted at once (the key is copied before this returns), so endFollow may zero it straight after.
-    const write = (async () => api.writeRelay(id, await encryptRelayPayload(f.relayKey, id, { choice: 'keep' })))();
+    const write = (async () => api.writeRelay(id, await encryptRelayPayload(f.relayKey, id, payload)))();
     return Promise.race([write, new Promise<void>((r) => setT(r, KEEP_WRITE_MS))]).then(
       () => undefined,
       () => undefined,
@@ -2133,6 +2170,11 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
 
   /** While the vault makes the change: its own words, not "Signing in". */
   function changeBusy(slot: number, s: EmailStage): boolean {
+    // Passkey piece 6-5b: a backup's "Keep this passkey" (C, with D881's "This takes a few seconds…").
+    if (keepAt(slot)) {
+      busy(REMOVAL_TEXT.stopping, CHANGE_TEXT.working, s, false);
+      return true;
+    }
     const a = actionAt(slot);
     if (!a) return false;
     busy(a.kind === 'unlink' ? CHANGE_TEXT.removingTitle(kindName(a.provider)) : CHANGE_TEXT.cancellingTitle, CHANGE_TEXT.working, s, false);
@@ -2407,6 +2449,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     memberOther = w.other;
     const since = dateText(n.sinceMs);
     const automatic = n.how === 'automatic';
+    // D1048: the wallet's passkey was removed (its removal is in force): said so, with its date (the Tech Lead's words).
+    const removed = n.rootProvider === 'passkey' ? (n.rootRemoved ?? null) : null;
     const keepLabel = automatic ? 'Only I read that email' : 'That was me';
     const leaveLabel = automatic ? 'I don’t recognise it' : 'I didn’t do this';
     const wasMeB = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'member-was-me' } }, keepLabel);
@@ -2430,14 +2474,14 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     d.show(
       d.h(
         'section',
-        { class: 'panel', attrs: { id: 'member-link', 'data-how': n.how } },
-        d.h('h1', {}, `This ${w.self} and ${w.otherA} open the same wallet`),
+        { class: 'panel', attrs: { id: 'member-link', 'data-how': n.how, ...(removed ? { 'data-root': 'removed' } : {}) } },
+        d.h('h1', {}, removed ? 'A passkey was removed' : `This ${w.self} and ${w.otherA} open the same wallet`),
         header(),
         alert(
           d,
           automatic ? 'info' : 'warning',
           { class: 'note', attrs: { role: automatic ? 'status' : 'alert', id: 'member-link-what' } },
-          `Since ${since}, ${w.otherA} opens the same wallet as this ${w.self}. It may not be yours: we can’t show which one. Anyone who can sign in with it can use the money in this wallet.`,
+          removed ? `On ${removalDate(removed.atMs, removed.waitMs)}. Whoever had it may still be able to use this wallet’s money.` : `Since ${since}, ${w.otherA} opens the same wallet as this ${w.self}. It may not be yours: we can’t show which one. Anyone who can sign in with it can use the money in this wallet.`,
         ),
         d.h(
           'p',
@@ -2628,6 +2672,174 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       startedAt: entry.createdAt,
     });
     settle('signup_passkey');
+  }
+
+  // ---- passkey piece 6-5b: a backup meets its wallet's waiting removal (docs/passkey-spec.md 6.5, F) ----
+
+  /** The "Keep this passkey" this window started whose outcome is the vault's word in `slot`, if any. */
+  function keepAt(slot: number): RemovalKeep | null {
+    const k = ctx.removalKeep ?? null;
+    return k && k.slot === slot ? k : null;
+  }
+
+  /** I's code for a check that didn't finish, as the vault would name it (Google's own codes are never shown). */
+  const notProvedCode = (k: RemovalKeep, error: string): string => (k.method === 'email' && Object.hasOwn(CHANGE_TEXT.notProved, error) && error !== 'google' ? error : k.method === 'google' ? 'google_not_proved' : 'email_cancelled');
+
+  /**
+   * Before the wallet opens: the removal's date and who asked (F when this sign-in did, else D1017's line 6), "Keep
+   * this passkey" when the vault offers its proof, and Continue (W11: sign in, the removal left waiting). Keep's check
+   * is said under the buttons in D881's words; nothing is sent until the fresh sign-in is done.
+   */
+  function showRemovalWaiting(n: Extract<FollowNotice, { t: 'removal_waiting' }>, slot: number): void {
+    const date = removalDate(n.effectiveAtMs, n.waitMs);
+    const line = n.self ? `${REMOVAL_TEXT.askedSelfStart}${date}.` : `${REMOVAL_TEXT.waitingStart}${date}${REMOVAL_TEXT.waitingEnd}`;
+    const p = n.prove ?? null;
+    const keepB = p ? d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id: 'removal-keep' } }, REMOVAL_TEXT.keep) : null;
+    const goB = d.h('button', { class: `${p ? BTN.secondary : `primary ${BTN.primary}`} jp-btn-lg`, attrs: { type: 'button', id: 'removal-continue' } }, REMOVAL_TEXT.continue);
+    const all = keepB ? [keepB, goB] : [goB];
+    let chosen = false;
+    const once = (f: () => void) => () => {
+      if (chosen) return;
+      chosen = true;
+      for (const b of all) b.setAttribute('disabled', '');
+      f();
+    };
+    goB.addEventListener('click', once(() => void answer(slot, { choice: 'keep' })));
+    if (keepB && p) {
+      keepB.addEventListener(
+        'click',
+        once(() => {
+          // The stop's outcome is the vault's next word, also after the proof's Google round trip.
+          remember({ removalKeep: { slot: slot + 2, method: p.method, effectiveAtMs: n.effectiveAtMs, waitMs: n.waitMs } });
+          if (p.method === 'email' && p.purpose === 'link_change' && validAddress(address)) {
+            startAs = { kind: 'link', purpose: 'link_change', commitment: p.commitment };
+            sink = { kind: 'answer', slot, as: 'proof' };
+            void sendCode();
+            return;
+          }
+          prove(p, slot, 'Confirm it’s you');
+        }),
+      );
+    }
+    d.show(
+      d.h(
+        'section',
+        { class: 'panel', attrs: { id: 'removal-waiting', 'data-asked': n.self ? 'self' : 'other' } },
+        d.h('h1', {}, 'Signing in'),
+        header(),
+        alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'removal-waiting-what' } }, line),
+        d.h('div', { class: 'actions stack' }, ...all),
+        p ? d.h('p', { class: 'muted', attrs: { id: 'removal-waiting-check' } }, p.method === 'google' ? CHANGE_TEXT.checkGoogle : CHANGE_TEXT.checkEmail) : null,
+      ),
+    );
+    notice = 'removal_waiting';
+    settle('removal_waiting');
+  }
+
+  /**
+   * The vault couldn't tell whether the passkey's removal waits (its NEAR providers differ, or one didn't answer):
+   * said in the removal set's own title (O), with Continue (the sign-in goes on; nothing can be stopped from here).
+   */
+  function showRemovalUnchecked(slot: number): void {
+    const goB = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id: 'removal-continue' } }, REMOVAL_TEXT.continue);
+    let chosen = false;
+    goB.addEventListener('click', () => {
+      if (chosen) return;
+      chosen = true;
+      goB.setAttribute('disabled', '');
+      void answer(slot, { choice: 'keep' });
+    });
+    d.show(d.h('section', { class: 'panel', attrs: { id: 'removal-unchecked' } }, d.h('h1', {}, REMOVAL_TEXT.unknownTitle), header(), d.h('div', { class: 'actions stack' }, goB)));
+    notice = 'removal_unchecked';
+    settle('removal_unchecked');
+  }
+
+  /**
+   * The vault's word on "Keep this passkey". Only the outcome of the stop this window started is shown: any other
+   * `passkey_removal` (another action, or none started here) ends the sign-in.
+   */
+  function showRemovalResult(n: Extract<FollowNotice, { t: 'passkey_removal' }>, slot: number): void {
+    const k = keepAt(slot);
+    if (!k || n.action !== 'keep') {
+      const told = keepAnswer(slot, { error: 'passkey_unavailable' });
+      endFollow();
+      fatal('Sign-in stopped', 'This sign-in couldn’t be read. Start again from the app.', 'passkey_removal_mismatch');
+      void told;
+      return;
+    }
+    drawRemovalResult(n, k, slot);
+  }
+
+  /**
+   * What became of the stop, in the removal flow's words (D1027: E, G to O; D881's for H, M, N and the advice). `slot`:
+   * the vault's notice, which Close answers `{choice: 'keep'}` (the sign-in goes on); null when the vault's word never
+   * came (this window can't go on: Close closes it).
+   */
+  function drawRemovalResult(r: { outcome: 'done' | 'none' | 'refused' | 'late' | 'unknown'; code?: string; effectiveAtMs?: number; waitMs?: number }, k: RemovalKeep, slot: number | null): void {
+    // Shown once: the vault's later words are the sign-in's own.
+    if (slot !== null) remember({ removalKeep: null });
+    else endFollow();
+    const app = () => appWords(d, ctx.appName, APP_IN_LINE);
+    const say = (tone: 'success' | 'warning', ...text: Child[]) => alert(d, tone, { class: 'note', attrs: { role: tone === 'success' ? 'status' : 'alert', id: 'removal-result-what' } }, ...text);
+    const advice = (...text: Child[]) => d.h('p', { attrs: { id: 'removal-result-advice' } }, ...text);
+    // The removal's date as the vault read it after the stop, or as the notice that offered it said.
+    const at = r.effectiveAtMs ?? k.effectiveAtMs;
+    const wait = r.waitMs ?? k.waitMs;
+    let title: string;
+    let body: (HTMLElement | null)[];
+    switch (r.outcome) {
+      case 'done':
+        title = REMOVAL_TEXT.stoppedTitle;
+        body = [say('success', REMOVAL_TEXT.stillWorks), d.h('p', { attrs: { id: 'removal-result-devices' } }, CHANGE_TEXT.signInAgain)];
+        break;
+      case 'none':
+        title = REMOVAL_TEXT.notStoppedTitle;
+        body = [say('success', REMOVAL_TEXT.nothingToStop)];
+        break;
+      case 'late':
+        title = REMOVAL_TEXT.notStoppedTitle;
+        body = [say('warning', `${REMOVAL_TEXT.tooLateStart}${removalDate(at, wait)}`)];
+        break;
+      case 'unknown':
+        title = REMOVAL_TEXT.unknownTitle;
+        body = [say('warning', REMOVAL_TEXT.unknownStopped)];
+        break;
+      default: {
+        // G, with the date line a failed stop always adds, then H, I, M or N and D881's advice.
+        title = REMOVAL_TEXT.notStoppedTitle;
+        const failure = passkeyRemovalFailure(r.code ?? '');
+        const still = d.h('p', { attrs: { id: 'removal-result-date' } }, `${REMOVAL_TEXT.stillStopsStart}${removalDate(at, wait)}.`);
+        const again = advice('Close this window, then sign in to ', app(), ' again to try again.');
+        switch (failure) {
+          case 'not_you':
+            body = [still, say('warning', REMOVAL_TEXT.notYou), k.method === 'google' ? d.h('p', { attrs: { id: 'removal-result-why' } }, CHANGE_TEXT.otherGoogle) : null, again];
+            break;
+          case 'not_proved':
+            body = [still, say('warning', CHANGE_TEXT.notProved[r.code as string] ?? (CHANGE_TEXT.notProved.google as string)), again];
+            break;
+          case 'changed':
+            body = [still, say('warning', CHANGE_TEXT.changed), advice('Close this window, then sign in to ', app(), ' again to see them as they are now.')];
+            break;
+          default:
+            body = [still, say('warning', REMOVAL_TEXT.busy), advice('Close this window, then sign in to ', app(), ' again later to try again.')];
+        }
+      }
+    }
+    if (r.code) body.push(d.h('p', { class: 'code' }, supportCode(r.code)));
+    const close = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id: 'removal-result-close' } }, REMOVAL_TEXT.close);
+    let pressed = false;
+    close.addEventListener('click', () => {
+      if (pressed) return;
+      pressed = true;
+      close.setAttribute('disabled', '');
+      // Go on signing in: the window closes itself when the vault lets it go. Without the vault's word: just close.
+      if (slot !== null) return void answer(slot, { choice: 'keep' });
+      settle('done');
+      win.close();
+    });
+    d.show(d.h('section', { class: 'panel', attrs: { id: 'removal-result', 'data-outcome': r.outcome } }, d.h('h1', {}, title), header(), ...body, d.h('div', { class: 'actions' }, close)));
+    notice = r.code ?? `removal_${r.outcome}`;
+    settle('removal_result');
   }
 
   // ---- start ----

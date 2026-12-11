@@ -315,6 +315,8 @@ export interface LinkBanner {
  *   signs in with `rootProvider`, since `sinceMs`, made as `how` says; the popup asks "That was me" or "I didn't do
  *   this" (answered `{choice}`), and skips the question in a browser where the user chose "That was me" (formerly
  *   "Don't ask again on this device") for this link (`linkId`, an opaque hash of the link).
+ *   `rootRemoved` (a passkey root only): that passkey's removal is in force since `atMs`, so the popup says the
+ *   passkey was removed instead of saying it opens the wallet.
  * - `member_remove`: the removal's proof (a fresh sign-in of this method over the `link_change` "unlink" nonce).
  * - `member_removed`: what became of that removal (`code`, for support, when it wasn't made or can't be told).
  *
@@ -351,6 +353,17 @@ export interface LinkBanner {
  * notice whose provider is `passkey` (PasskeyProve). `member_link` may name `passkey` as the other sign-in (a passkey is
  * only ever a root).
  *
+ * One notice is a backup's (a Google or email sign-in of a wallet made with a passkey), before its wallet opens:
+ * - `removal_waiting`: the removal of the wallet's passkey takes force at `effectiveAtMs` (`waitMs`: its wait, for the
+ *   date's form). `self`: this very sign-in asked for it (else another sign-in of the wallet did). `prove` (only when
+ *   the vault can still relay a stop and tell its outcome in this sign-in): the fresh sign-in of this method that
+ *   "Keep this passkey" needs, over the `link_change` nonce of `cancel-retire-root` for this sign-in as the actor
+ *   (Google: the nonce and the account; email: a code over the commitment). The window answers `{choice: 'keep'}`
+ *   (Continue: go on signing in, the removal left waiting), that proof (`{idToken, as: 'proof'}`), or `{error}` (the
+ *   check didn't finish: nothing is sent). After a proof or an error the vault says what became of the stop with
+ *   `passkey_removal` (`action: 'keep'`), answered `{choice: 'keep'}` (go on signing in, after `late` too: the
+ *   backup itself still opens the wallet) or `{error}`.
+ *
  * One notice lets the window go (instant sign-in's step 1): `leave`, written once the sign-in has reached its
  * `chain` step with no link attached in an app without the `at_login` email sheet, when nothing after that point can
  * need the window. `banners` are the wallet's link banners as the vault read them then, without any action (no proof
@@ -368,7 +381,7 @@ export type FollowNotice =
   | { t: 'stop'; code: string; effectiveAtMs?: number; banners?: LinkBanner[] }
   | { t: 'link_waiting'; provider: string; effectiveAtMs: number; prove: FollowProve }
   | { t: 'link_cancel'; outcome: LinkCancelOutcome; code?: string }
-  | { t: 'member_link'; method: string; rootProvider: string; sinceMs: number; linkId: string; how: MemberLinkHow }
+  | { t: 'member_link'; method: string; rootProvider: string; sinceMs: number; linkId: string; how: MemberLinkHow; rootRemoved?: { atMs: number; waitMs: number } }
   | { t: 'member_remove'; prove: FollowProve }
   | { t: 'member_removed'; outcome: MemberRemoveOutcome; code?: string }
   | { t: 'early_found'; lines: EarlyLine[] }
@@ -377,7 +390,11 @@ export type FollowNotice =
   | { t: 'early_discard' }
   | { t: 'leave'; banners: LinkBanner[]; backup?: BackupOffer }
   | { t: 'passkey_check'; result: PasskeyCheckResult; effectiveAtMs?: number; waitMs?: number; recorded?: true; code?: string; self?: true; change?: PasskeyRemovalChange }
-  | { t: 'passkey_removal'; action: PasskeyRemovalAction; outcome: PasskeyRemovalOutcome; code?: string; effectiveAtMs?: number; waitMs?: number };
+  | { t: 'passkey_removal'; action: PasskeyRemovalAction; outcome: PasskeyRemovalOutcome; code?: string; effectiveAtMs?: number; waitMs?: number }
+  | { t: 'removal_waiting'; effectiveAtMs: number; waitMs: number; self?: true; prove?: FollowProve }
+  // A backup's sign-in to a wallet made with a passkey where the NEAR providers don't agree whether the passkey's
+  // removal waits (or one didn't answer) and none shows one to date: said, with Continue only (`{choice: 'keep'}`).
+  | { t: 'removal_unchecked' };
 
 /**
  * What a window's challenge for a change to a waiting removal commits to: the `link_change` nonce's parts
@@ -401,9 +418,17 @@ export const PASSKEY_REMOVAL_OUTCOMES: readonly PasskeyRemovalOutcome[] = Object
  * Which of the removal flow's lines a refusal's code takes: H `not_you` (the proof wasn't checked), J `none`, L `late`, M `changed` (the ways to sign in changed), N
  * `busy` (nothing was sent, or nothing executed), O `unknown` (it may have been sent). `code` is the API's code, or a
  * `link_refused` / `contract_rejected` answer's `reason`. Anything not listed can't be told apart from a send: O.
+ * I `not_proved` is a backup's only (`removal_waiting`): its fresh sign-in for "Keep this passkey" didn't finish (the
+ * code step's own reason, or `google_not_proved`), so the vault got no proof and sent nothing.
  */
-export type PasskeyRemovalFailure = 'not_you' | 'none' | 'late' | 'changed' | 'busy' | 'unknown';
+export type PasskeyRemovalFailure = 'not_you' | 'none' | 'late' | 'changed' | 'busy' | 'not_proved' | 'unknown';
+/** A backup's Google check for "Keep this passkey" that didn't finish (cancelled on Google's screen, or an error). */
+export const GOOGLE_NOT_PROVED = 'google_not_proved';
+/** The email code step's reasons for a check that didn't finish (auth/email-page.ts `Reason`). */
+export const EMAIL_NOT_PROVED: readonly string[] = Object.freeze(['email_cancelled', 'email_code_invalid', 'email_challenge_expired', 'email_rate_limited', 'email_unavailable']);
 const REMOVAL_FAILURES: Readonly<Record<string, PasskeyRemovalFailure>> = Object.freeze({
+  [GOOGLE_NOT_PROVED]: 'not_proved',
+  ...Object.fromEntries(EMAIL_NOT_PROVED.map((c) => [c, 'not_proved' as const])),
   token_invalid: 'not_you',
   scope_mismatch: 'not_you',
   unregistered_client: 'not_you',
@@ -590,8 +615,11 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
       return only('t', 'outcome', 'code') && typeof v.outcome === 'string' && LINK_CANCEL_OUTCOMES.includes(v.outcome) && (v.code === undefined || (typeof v.code === 'string' && /^[a-z_]{1,64}$/u.test(v.code)));
     case 'member_link':
       return (
-        keys.length === 6 &&
-        only('t', 'method', 'rootProvider', 'sinceMs', 'linkId', 'how') &&
+        only('t', 'method', 'rootProvider', 'sinceMs', 'linkId', 'how', 'rootRemoved') &&
+        keys.length === (v.rootRemoved === undefined ? 6 : 7) &&
+        // D1048: only a passkey root is ever removed (its removal in force): when, and the wait it had (the date's form).
+        (v.rootRemoved === undefined ||
+          (v.rootProvider === 'passkey' && isObj(v.rootRemoved) && Object.keys(v.rootRemoved).length === 2 && isMsValue(v.rootRemoved.atMs) && isMsValue(v.rootRemoved.waitMs))) &&
         isProvider(v.method) &&
         // Piece 6-4 (6.4 "The notices"): a passkey is only ever a root, never a member, so it can be the other sign-in.
         (isProvider(v.rootProvider) || v.rootProvider === 'passkey') &&
@@ -638,6 +666,17 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
         (v.waitMs === undefined || (isMsValue(v.waitMs) && v.effectiveAtMs !== undefined)) &&
         // A removal that took force first is dated.
         (v.outcome !== 'late' || v.effectiveAtMs !== undefined)
+      );
+    case 'removal_unchecked':
+      return only('t');
+    case 'removal_waiting':
+      // A backup's notice: dated, with its wait; the proof (when a stop can be offered) is a `link_change` one only.
+      return (
+        only('t', 'effectiveAtMs', 'waitMs', 'self', 'prove') &&
+        isMsValue(v.effectiveAtMs) &&
+        isMsValue(v.waitMs) &&
+        (v.self === undefined || v.self === true) &&
+        (v.prove === undefined || (isFollowProve(v.prove) && (v.prove.method === 'google' || v.prove.purpose === 'link_change')))
       );
     case 'leave':
       // The banners say only what is there: an action (a proof to ask for) comes with `done`, never here.

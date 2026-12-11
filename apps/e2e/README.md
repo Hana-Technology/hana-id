@@ -493,6 +493,20 @@ page naming SDK 0.8.0 the Google sign-in shows the member's notice, then opens t
 passkey's path, none on Google's own, the addresses the test works out from the test MPC for that path, both NEAR
 providers read for the backup and the passkey; then its key export. A page naming 0.7.0 is refused and nothing opens.
 
+A backup meets its wallet's waiting removal (`tests/passkey-backup-keep.spec.ts`, D1048; Chromium, never retried): the
+wallet's removal is put on the mocked chain (`POST /__e2e/links/passkey-removal {scopeId, passkeySub, by, inMs,
+waitMs?, staleFallback?}`; `by: null` takes it away, and with nothing but the wallet named it reads the state), which
+then carries `retirement` in `get_identity` and `get_account`. The stop's route, `POST /v1/link/retire/cancel`, is
+the stack's stand-in (`retireCancel` in `src/server/api.ts`: the Worker's own is off below contract layout v7, which
+this chain is); it checks the token's identity, its nonce for the root, member, epoch and salt, the epoch and that a
+removal waits. A Google backup: the notice, Continue, Keep (one `cancel_retire_root`, "Removal stopped"), too late,
+nothing to stop, the providers disagreeing after the stop (`staleFallback`), the API refusing or lying (the route
+answered by the test), and a second provider that can't confirm the account (Continue only; with no removal in the
+sign-in's own view, "We couldn't check the removal"); with the removal in force, the member's notice "A passkey was
+removed". An email backup: the
+notice and Continue (its code for a stop needs the email issuer's v7 switch, which the stack doesn't have). With
+`HANA_SHOTS_DIR=<dir>` it saves every screen as `passkey-6-5b-…` at 1280 and 390 wide.
+
 `tests/instant-signin-steps.ts` holds the steps the instant sign-in specs share (the controls, the held POST /v1/login,
 `writeAndConfirm`: the first sign-in writes the records, a second confirms them). `POST /__e2e/instant-signin` is
 counted (on while more `on` than `off` came; `src/server/switch-holders.ts`): the specs run in parallel, each turning

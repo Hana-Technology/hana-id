@@ -135,6 +135,8 @@ describe('follow-up notices', () => {
       // D865: an active member's own notice, its removal's proof, and the outcome.
       { t: 'member_link', method: 'email', rootProvider: 'google', sinceMs: 9, linkId: 'a'.repeat(64), how: 'chosen' },
       { t: 'member_link', method: 'google', rootProvider: 'email', sinceMs: 0, linkId: '0'.repeat(64), how: 'automatic' },
+      // D1048: a passkey root whose removal is in force.
+      { t: 'member_link', method: 'google', rootProvider: 'passkey', sinceMs: 9, linkId: 'a'.repeat(64), how: 'chosen', rootRemoved: { atMs: 5, waitMs: 0 } },
       { t: 'member_remove', prove: { method: 'email', purpose: 'link_change', commitment: { scopeId: 's1' } } },
       { t: 'member_remove', prove: { method: 'google', nonce: 'N'.repeat(43), loginHint: '1' } },
       { t: 'member_removed', outcome: 'removed' },
@@ -170,6 +172,13 @@ describe('follow-up notices', () => {
       { t: 'link_cancel', outcome: 'cancelled', code: 'Bad Code' },
       { t: 'link_cancel', outcome: 'cancelled', extra: 1 },
       { t: 'member_link', method: 'email', rootProvider: 'email', sinceMs: 9, linkId: 'a'.repeat(64), how: 'chosen' },
+      // `rootRemoved` only for a passkey root, with exactly its two times.
+      { t: 'member_link', method: 'email', rootProvider: 'google', sinceMs: 9, linkId: 'a'.repeat(64), how: 'chosen', rootRemoved: { atMs: 5, waitMs: 0 } },
+      { t: 'member_link', method: 'email', rootProvider: 'passkey', sinceMs: 9, linkId: 'a'.repeat(64), how: 'chosen', rootRemoved: { atMs: 5 } },
+      { t: 'member_link', method: 'email', rootProvider: 'passkey', sinceMs: 9, linkId: 'a'.repeat(64), how: 'chosen', rootRemoved: { atMs: 5, waitMs: 0, sub: 'x' } },
+      { t: 'member_link', method: 'email', rootProvider: 'passkey', sinceMs: 9, linkId: 'a'.repeat(64), how: 'chosen', rootRemoved: { atMs: -1, waitMs: 0 } },
+      { t: 'member_link', method: 'email', rootProvider: 'passkey', sinceMs: 9, linkId: 'a'.repeat(64), how: 'chosen', rootRemoved: true },
+      { t: 'member_link', method: 'email', rootProvider: 'passkey', sinceMs: 9, linkId: 'a'.repeat(64), how: 'chosen', extra: 1 },
       { t: 'member_link', method: 'email', rootProvider: 'google', sinceMs: 9, linkId: 'A'.repeat(64), how: 'chosen' },
       { t: 'member_link', method: 'email', rootProvider: 'google', sinceMs: 9, linkId: 'a'.repeat(64) },
       { t: 'member_link', method: 'email', rootProvider: 'google', sinceMs: 9, linkId: 'a'.repeat(64), how: 'silent' },

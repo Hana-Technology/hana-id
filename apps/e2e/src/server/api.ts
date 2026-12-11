@@ -50,6 +50,13 @@
 //                                     hour ago, as the contract leaves an account after link_identity and the wait. The
 //                                     mocked chain makes no passkey sign-in (the window's passkey screens have their
 //                                     own specs), so the account is put there; the backup's sign-in is the product's.
+//   POST /__e2e/links/passkey-removal {scopeId, passkeySub, by?: {provider, sub} | null, inMs?, waitMs?, staleFallback?}:
+//                                     passkey piece 6-5b: that wallet's removal as `retire_root` leaves it, asked by `by`
+//                                     (the passkey itself or a backup), taking force in `inMs` (negative: in force
+//                                     now) after a wait of `waitMs` (7 days unless given); `by: null` takes it away;
+//                                     `staleFallback`: the env's rpcFallback goes on showing the removal after it is
+//                                     stopped (two providers that disagree) → {waiting, effectiveAtMs, epoch}, also
+//                                     with nothing but the wallet named (a read)
 //   POST /__e2e/labels                {appId, text} → {labelId, changeId}: a partner label document in force for that app
 //                                     now (D896), written straight to D1 as a version the guarded path took effect
 //                                     (status 'active', announced and due in the past). Not the product's path (that is
@@ -87,6 +94,8 @@
 import {
   base64UrlDecode,
   ckdPayload,
+  fromHex,
+  linkChangeNonce,
   deriveWalletAddresses,
   identityKeyHex,
   linkedCkdPayload,
@@ -150,7 +159,7 @@ function tokenIdentity(jwt: unknown): { provider: 'google' | 'email'; sub: strin
 const relayedToken = (t: { provider: string; sub: string; claims: string[] }) => ({ provider: t.provider, sub: t.sub, claims: t.claims });
 
 /** The endpoints the stack mocks (they need the relayer, or the MPC): the Worker's app gate runs first. */
-const MOCKED = new Set(['/v1/login', '/v1/derive', '/v1/sessions/revoke', '/v1/link', '/v1/link/cancel', '/v1/link/unlink']);
+const MOCKED = new Set(['/v1/login', '/v1/derive', '/v1/sessions/revoke', '/v1/link', '/v1/link/cancel', '/v1/link/unlink', '/v1/link/retire/cancel']);
 
 /** A fresh VAULT_KEK per stack (`<id>:<base64 of 32 bytes>`, vault/kek.ts): shares live only as long as the stack. */
 const newVaultKek = (): string => `1:${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64')}`;
@@ -799,6 +808,7 @@ export class MockApi {
    */
   private links(ctx: ApiCtx, app: ApiApp, endpoint: string, b: Body): Response {
     if (!isInt(b.epoch) || !isBytes(b.salt)) throw new HttpError(400, 'bad_request');
+    if (endpoint === '/v1/link/retire/cancel') return this.retireCancel(ctx, app, b);
     if (endpoint === '/v1/link') {
       const a = tokenIdentity(b.accountJwt);
       const n = tokenIdentity(b.newJwt);
@@ -827,6 +837,33 @@ export class MockApi {
     // unlink_identity drops only an active member (a pending one is cancelled instead).
     if (endpoint === '/v1/link/unlink' && member && !this.chain.isActive(member)) throw new HttpError(422, 'link_refused', { reason: 'no_such_member' });
     if (!this.chain.unlink(b.memberKey, endpoint === '/v1/link/unlink')) throw new HttpError(422, 'contract_rejected', { reason: 'no_such_member' });
+    return this.api.done(ctx, 200, { result: null, nearTx: this.chain.newTxHash() });
+  }
+
+  /**
+   * `cancel_retire_root` by a backup's token (passkey piece 6-5b), as apps/api's retire.ts and retire.rs check it,
+   * with the codes that route answers: the token's own identity is an active member of an account made with a
+   * passkey; its `nonce` claim is the `link_change` nonce of `cancel-retire-root` for that root, that member, the
+   * body's epoch and salt (so a token made for anything else changes nothing here); the epoch is the account's; a
+   * removal waits. (The token's signature is the vault's to check, and apps/api's in its own tests.) The Worker's own
+   * route is off on this stack's chain (it lists no `retire_delay_ms`), which is why this one is mocked.
+   */
+  private retireCancel(ctx: ApiCtx, app: ApiApp, b: Body): Response {
+    const t = tokenIdentity(b.jwt);
+    if (!t) throw new HttpError(400, 'bad_request');
+    const memberKey = identityKeyHex(app.scope_id, t.provider, t.sub);
+    const found = this.chain.accountOf(memberKey);
+    const member = found?.account.members.find((m) => m.key === memberKey);
+    if (!found || !member) throw new HttpError(422, 'link_refused', { reason: 'not_in_account' });
+    const expected = linkChangeNonce(E2E_ENV.signer, app.scope_id, 'cancel-retire-root', fromHex(found.rootKey), fromHex(memberKey), b.epoch as number, bytes(b.salt as number[]));
+    if (t.nonce !== expected) throw new HttpError(422, 'link_refused', { reason: 'link_mismatch' });
+    if (found.account.root.provider !== 'passkey') throw new HttpError(422, 'link_refused', { reason: 'not_a_passkey' });
+    if (!this.chain.isActive(member)) throw new HttpError(409, 'link_pending');
+    this.chain.relayed.push({ method: 'cancel_retire_root', tokens: [relayedToken(t)] });
+    const made = this.chain.cancelRemoval(found.rootKey, b.epoch as number);
+    if (made === 'wrong_epoch') throw new HttpError(422, 'link_refused', { reason: 'stale_epoch' });
+    if (made === 'no_removal') throw new HttpError(422, 'link_refused', { reason: 'no_removal' });
+    if (made === 'in_force') throw new HttpError(409, 'sign_in_removed');
     return this.api.done(ctx, 200, { result: null, nearTx: this.chain.newTxHash() });
   }
 
@@ -954,6 +991,27 @@ export class MockApi {
       this.chain.opened.add(identityKeyHex(scopeId, root.provider, root.sub));
       this.chain.link(scopeId, root, { provider: member.provider, sub: member.sub }, { active: true, effectiveAtMs: Date.now() - 3_600_000, auto: false });
       return json(200, { path: `${scopeId}#passkey#${passkeySub}#0` });
+    }
+    if (p === '/__e2e/links/passkey-removal' && req.method === 'POST') {
+      const { scopeId, passkeySub, by, inMs, waitMs, staleFallback } = (await req.json()) as { scopeId?: unknown; passkeySub?: unknown; by?: { provider?: unknown; sub?: unknown } | null; inMs?: unknown; waitMs?: unknown; staleFallback?: unknown };
+      if (typeof scopeId !== 'string' || typeof passkeySub !== 'string' || !/^[0-9a-f]{64}$/u.test(passkeySub)) return json(400, { error: 'bad_request' });
+      const rootKey = identityKeyHex(scopeId, 'passkey', passkeySub);
+      const account = this.chain.accounts.get(rootKey);
+      if (!account) return json(404, { error: 'not_found' });
+      if (by !== undefined) {
+        if (by === null) this.chain.removals.delete(rootKey);
+        else {
+          if (typeof by.provider !== 'string' || typeof by.sub !== 'string' || !Number.isSafeInteger(inMs)) return json(400, { error: 'bad_request' });
+          const wait = Number.isSafeInteger(waitMs) ? (waitMs as number) : 7 * 86_400_000;
+          const at = Date.now() + (inMs as number);
+          // A new request moves the epoch, as `retire_root` does; moving a waiting one's time (tests only) moves nothing.
+          if (!this.chain.removals.has(rootKey)) account.epoch += 1;
+          this.chain.removals.set(rootKey, { requested_by: identityKeyHex(scopeId, by.provider, by.sub), requested_at_ms: at - wait, effective_at_ms: at });
+        }
+      }
+      if (staleFallback === true) this.chain.staleRemovals.set(rootKey, null);
+      const r = this.chain.removals.get(rootKey);
+      return json(200, { waiting: r !== undefined && r.effective_at_ms > Date.now(), effectiveAtMs: r?.effective_at_ms ?? null, epoch: account.epoch });
     }
     if (p === '/__e2e/links/age' && req.method === 'POST') {
       const { rootSub, ageMs } = (await req.json()) as { rootSub?: unknown; ageMs?: unknown };

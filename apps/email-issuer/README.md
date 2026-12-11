@@ -19,6 +19,12 @@ scope's `email:{scope}`, else `hana-home` through the exit list's email entry). 
 the nonce is computed here from typed fields (`src/commitment.ts` `homeCommitmentNonce`, with `@hana-id/core/home`), and
 the gate is the chain alone. `resend` and `verify` are shared; a Home `verify` answers `{idToken}` only.
 
+**The backup chosen at a passkey's sign-up (D1034).** `start`'s purpose `signup_backup` takes the sign-up's session
+fields and the passkey's identity key, computes the `signup_backup` nonce (`src/layouts.ts`, the contract's
+`signup_link`, D1030), and mails its own code wording; `verify` mints the token and mails the address a notice at
+once (`linkNoticeMail` with `other: 'passkey'`), as the automatic link's is. Words chosen by the Tech Lead on
+2026-12-11; tests in `test/signup-backup.test.ts`.
+
 Reference: endpoints, limits, Durable Objects, D1 and logs in `docs/api.md` "Email issuer"; setup and runbook in
 `docs/operations.md` "Email issuer"; keys and invariants in `docs/security.md`; decisions D195–D199.
 

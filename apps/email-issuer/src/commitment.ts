@@ -3,18 +3,19 @@
 // of numbers (as the API's bodies and the contract's arguments); identity keys are 64 lowercase hex characters (as the
 // contract's views and arguments).
 import { HOME_IDENTITY_MAX_LIFETIME_MS, HOME_KEY_BYTES, HOME_SALT_BYTES, homeNonce } from '@hana-id/core/home';
-import { KEY_INDEX_LIMIT, MAX_USES_LIMIT, fromHex } from './bytes.ts';
+import { KEY_INDEX_LIMIT, MAX_USES_LIMIT, fromHex, sha256 } from './bytes.ts';
 import { isObj, onlyKeys } from './http.ts';
-import { EMAIL_PROVIDER, LINK_CHANGE_ACTIONS, type LinkChangeAction, type SessionCommitment, isRemovalAction, linkAccountPreimage, linkChangePreimage, linkNewPreimage, nonceOf, sessionNonceOf } from './layouts.ts';
+import { EMAIL_PROVIDER, LINK_CHANGE_ACTIONS, type LinkChangeAction, type SessionCommitment, isRemovalAction, linkAccountPreimage, linkChangePreimage, linkNewPreimage, nonceOf, sessionNonceOf, sessionPreimage, signupBackupPreimage } from './layouts.ts';
 
 /**
  * Every purpose an email token can serve. `auto_link` challenges are created by google-match only (D195); `home` and
- * `home_session` by Hana Home's route only (`POST /v1/email/home/start`).
+ * `home_session` by Hana Home's route only (`POST /v1/email/home/start`). `signup_backup` (D1034): this email as the
+ * backup chosen at a passkey's sign-up (the contract's `signup_link`, D1030).
  */
-export const PURPOSES = ['session', 'link_new', 'link_account', 'link_change', 'auto_link', 'home', 'home_session'] as const;
+export const PURPOSES = ['session', 'link_new', 'link_account', 'link_change', 'auto_link', 'home', 'home_session', 'signup_backup'] as const;
 export type Purpose = (typeof PURPOSES)[number];
 /** The purposes `start` accepts. Never a Home purpose: those need no app, and `start` is gated on one. */
-export const START_PURPOSES: readonly Purpose[] = ['session', 'link_new', 'link_account', 'link_change'];
+export const START_PURPOSES: readonly Purpose[] = ['session', 'link_new', 'link_account', 'link_change', 'signup_backup'];
 /**
  * Hana Home's purposes: `home` is the Home identity (its nonce commits to the Home key and can never open a session),
  * `home_session` the one-use session Hana Home opens one app's wallet with.
@@ -129,6 +130,20 @@ export function commitmentNonce(signer: string, purpose: unknown, commitment: un
     const c = parseSessionCommitment(commitment, now, maxMs);
     if (!c.ok) return c;
     return { ok: true, value: { purpose: p, scopeId: c.value.scopeId, nonce: sessionNonceOf(signer, c.value), session: c.value } };
+  }
+  if (p === 'signup_backup') {
+    // The sign-up's session (the fields of a `session` commitment) and the identity key of the passkey that signs up.
+    // The nonce commits to both, so the token can only be this one sign-up's backup: no session opens with it (its
+    // nonce isn't a session nonce) and no link route takes it (no other link nonce has this domain).
+    if (!isObj(commitment) || !onlyKeys(commitment, ['scopeId', 'sessionPublicKey', 'expiresAtMs', 'keyIndex', 'maxUses', 'salt', 'passkeyIk'])) {
+      return bad('commitment must be {scopeId, sessionPublicKey, expiresAtMs, keyIndex, maxUses, salt, passkeyIk}');
+    }
+    const { passkeyIk, ...session } = commitment;
+    const s = parseSessionCommitment(session, now, maxMs);
+    if (!s.ok) return s;
+    if (!isIk(passkeyIk)) return bad('commitment.passkeyIk must be 64 lowercase hex characters');
+    const sessionHash = sha256(sessionPreimage(signer, s.value));
+    return { ok: true, value: { purpose: p, scopeId: s.value.scopeId, nonce: nonceOf(signupBackupPreimage(signer, s.value.scopeId, sessionHash, fromHex(passkeyIk))), session: null } };
   }
   if (!isObj(commitment)) return bad('commitment must be an object');
   const c = commitment;

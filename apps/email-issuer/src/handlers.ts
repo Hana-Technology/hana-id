@@ -393,14 +393,17 @@ async function deliver(ctx: Ctx, rec: ChallengeRecord, to: string, code: string,
 /** The mailbox's limiter. */
 const mailboxLimiter = (deps: Deps, key: string) => limiter(deps, `mbx:${key}`);
 
-/** A link notice to the joining address (spec "Notices"); against the budget only (the app's share). Never throws. */
-async function notify(ctx: Ctx, to: string, appName: string, pending: boolean, appId: string, share: number): Promise<void> {
+/**
+ * A link notice to the joining address (spec "Notices"); against the budget only (the app's share). Never throws.
+ * `other`: what the address was joined with: a Google account, or a passkey (the sign-up backup, D1034).
+ */
+async function notify(ctx: Ctx, to: string, appName: string, pending: boolean, appId: string, share: number, other: 'google' | 'passkey' = 'google'): Promise<void> {
   const { deps } = ctx;
   try {
     if (await isSuppressed(deps, await suppressionKey(await deps.keys(), to))) return;
     const budget = await reserveBudget(ctx, appId, share, 'user');
     if (!budget) return;
-    const res = await deps.sender.send(linkNoticeMail({ to, appName, pending, appId, look: mailLook(deps.env) }));
+    const res = await deps.sender.send(linkNoticeMail({ to, appName, pending, other, appId, look: mailLook(deps.env) }));
     if (!res.ok) await limiter(deps, 'global').refund(budget);
     log({ event: 'link_notice', requestId: ctx.requestId, outcome: res.ok ? 'ok' : 'error', appId, ...(res.ok ? {} : { code: res.reason }) }, res.ok ? 'info' : 'error');
     if (res.ok) countDaily(deps, appId, 'sent');
@@ -957,6 +960,16 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
     const { token: idToken } = await mint(ctx, app, scopeAudience(rec.scopeId), sub, nonce, 'auto_link');
     deps.waitUntil(notify(ctx, email, app.name, false, app.id, rec.budgetShare));
     return recorded(ok(ctx, 200, { idToken, googleWallet: false, decision: 'case_a', linkImmediate: true, deviceTicket: owner }, { appId: app.id, purpose: rec.purpose, decision: 'case_a' }));
+  }
+
+  // The backup chosen at a passkey's sign-up (D1034): the token's nonce is the `signup_backup` nonce the issuer
+  // computed from the commitment, so it is usable only as that one sign-up's `linkJwt`. The address is told at
+  // minting, as the automatic link's notice is (the Tech Lead's choice, 2026-12-11): the backup is active the moment
+  // the sign-up lands, with no wait to cancel in. Only this verified address is mailed.
+  if (rec.purpose === 'signup_backup') {
+    const { token: idToken } = await mint(ctx, app, scopeAudience(rec.scopeId), sub, rec.nonce!, 'signup_backup');
+    deps.waitUntil(notify(ctx, email, app.name, false, app.id, rec.budgetShare, 'passkey'));
+    return recorded(ok(ctx, 200, { idToken, googleWallet: false, deviceTicket: owner }, { appId: app.id, purpose: rec.purpose }));
   }
 
   // A token that asks for a passkey's removal: the wallet's other active email sign-ins are told now, before the

@@ -2129,9 +2129,8 @@ passkey: the design of its own piece" (D1005). **It gets its own security review
   active at that moment is marked active for good. The accepted cost is that the unlock floor's second wait no
   longer applies to such a backup. A link still waiting at that moment is not marked and waits as before; the
   mark gives its holder nothing a sign-in of its own would not.
-- **The sign-up backup is built in the contract and at the API** (D1030, the next section; the API's part behind
-  `PASSKEYS`, D1034): until the sign-in window offers it (piece 6-4) and the email issuer has its code purpose (not
-  built: its mail's words wait for the Tech Lead), a passkey wallet has no backup until its holder adds one with the
+- **The sign-up backup is built in the contract, at the API and in the email issuer** (D1030, the next section; the
+  API's part behind `PASSKEYS`, D1034): until the sign-in window offers it (piece 6-4), a passkey wallet has no backup until its holder adds one with the
   link wait; a passkey lost before that still loses the wallet (the condition on real users' passkey wallets in
   `passkey-spec.md` stands).
 
@@ -2174,8 +2173,8 @@ can't be used outside the sign-up. How the contract holds it there (`links.rs` `
 - **What "at once" gives up, as `passkey-spec.md` weighed it** (D966 decision 6): the backup holder's waiting day.
   Someone who read a victim's mailbox once can attach that email to a fresh passkey wallet of their own with no
   wait; what remains is the member's notice before the wallet opens at every sign-in with that email (D961, not yet
-  wired for a passkey root's member: `passkey-spec.md` 6.4, `memberWords`), the notice mail (the email issuer's
-  part, not built), and the member's own unlink.
+  wired for a passkey root's member: `passkey-spec.md` 6.4, `memberWords`), the notice mail (the email issuer sends
+  it to the address when it mints a `signup_backup` token, D1034), and the member's own unlink.
 - **Google tokens too, active at once** (PR 347's security review, low). An immediate `auto_link` takes only a
   self-issued (email) token; `signup_link` takes any issuer the scope lists, Google included, with no 24-hour wait:
   that is what D1028 row 1 decided ("a backup that is active at once without a third prompt"). The consequence:
@@ -2212,6 +2211,14 @@ decides. Each with a test in `apps/api/test/passkey-signup-backup.test.ts`:
   it with a passkey proof). A contract refusal after the API passed it is answered with its link reason and is never
   a passkey verifier mismatch, so a race over a backup can't stop an app or block an address. The panic cache's key
   includes the token's hash, so one backup's refusal is never another's answer.
+
+**At the email issuer** (`signup_backup`, D1034; `apps/email-issuer/test/signup-backup.test.ts`): the nonce is
+computed from typed fields (the sign-up's session and the passkey's identity key, both shape-checked, no field a nonce
+could be passed in), so a code for this purpose yields a token that serves that one sign-up's backup and no session or
+other link route (its domain is no other nonce's). Its code mail has its own words (D199), and the address is told at
+minting, only that address, whether or not the sign-up then lands. **Accepted risk (D1030, the review of PR 352):**
+login CSRF, someone getting a victim to prove their email or Google account for a nonce the attacker chose; the
+sign-in window must show the backup's email or Google account to the person before the backup is sent (piece 6-4).
 
 **Where a reviewer should attack first:** (1) `signup_link`'s first assertion and the claim that the combined login
 always derives in the same receipt (a path that opens the session and keeps the link but doesn't derive); (2) the

@@ -23,9 +23,9 @@ design](#piece-6-signing-in-with-a-passkey-the-design), its questions answered a
 `feat/passkey-signup-link`, not merged, not deployed: no new method and no layout change, so it reaches an env with
 the next governed upgrade. Its nonce's bytes are defined ([To confirm](#to-confirm) 22). The API's `linkJwt` on a
 passkey login, the email issuer's code purpose and the window's step are not built.)*
-*(2026-12-11, later: **the API's part is built** (`linkJwt` on a passkey sign-up, behind `PASSKEYS`, D1034), on branch
-`feat/passkey-signup-link-api`, not merged. The email issuer's code purpose and mails are not built: their words
-are not chosen ([6.11](#611-the-pr-split-in-dependency-order), row L "as built").)*
+*(2026-12-11, later: **the API's and the email issuer's parts are built** (`linkJwt` on a passkey sign-up, behind
+`PASSKEYS`; the `signup_backup` code purpose and its two mails, in the Tech Lead's words; D1034), on branch
+`feat/passkey-signup-link-api`, not merged ([6.11](#611-the-pr-split-in-dependency-order), row L "as built").)*
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
@@ -3012,22 +3012,21 @@ email token, never with `linkImmediate`), relays `link_jwt` alone, and first ref
 not open, a passkey that has a wallet, link or account (`not_new_wallet`), a nonce other than this session's and
 passkey's `signup_backup` nonce, a backup with a wallet or in an account, a session signature that doesn't cover the
 token; with the switch off, every answer is byte for byte as before (`api.md` "The backup chosen at sign-up").
-**The email issuer's part is not built**: its code mail and the notice mail need sentences 6.13 doesn't have
-(6.13 has the window's lines only; D199 gives each code purpose its own words). Proposed, **not chosen**, for the
-Tech Lead:
+**The email issuer's part: D1034**, same branch: the code purpose `signup_backup` (commitment: the sign-up's session
+and the passkey's identity key; the `signup_backup` nonce computed by the issuer) and two mails, in the words the
+Tech Lead chose on 2026-12-11:
 
-- *Code mail* (purpose `signup_backup`, the `link_new` mail's pattern): heading "Your code to add this email as a
-  backup"; subject "Your code to add this email as a backup in "App""; first line "Your code to add this email as a
-  backup of your new wallet in "App" with Journear:"; last line "If you didn’t just create a passkey, ignore this
-  mail: nothing changes." Or (b): `link_new`'s chosen lines unchanged (no new words, but two purposes would share
-  them, against D199).
-- *Notice mail* to the email once it is a backup (spec threat 23): subject and heading reused ("A sign-in method was
-  added in App"); body the existing active-link sentence with W34: "This email and a passkey now both open the same
-  Journear wallet in "App"."; "Not you?" (new): "Then someone else made this wallet with your email as its backup.
-  Change your email password, then sign in to "App" with this email: the Journear Passport sign-in window lets you
-  remove this email from that wallet. Don’t add money to that wallet."
-- *When the notice is sent* (a choice the design leaves open): at minting, as the automatic link's is (recommended:
-  no new route), or after the API's relay succeeds (never for a sign-up that didn't land, one more issuer route).
+- *Code mail* (its own purpose, D199): subject "Your code to add this email as a backup in App"; heading "Your code
+  to add this email as a backup"; first line "Your code to add this email as a backup in “App”:", then the code; last
+  line "Didn’t just sign up with a passkey? Ignore this email."
+- *Notice mail* once it is a backup: subject and heading reused ("A sign-in method was added in App"); "This email and
+  a passkey now both open your Journear wallet in “App”."; then "Not you? Someone made a wallet with your email as its
+  backup. Change your email password, then sign in to “App” with this email to remove it. Don’t add money to that
+  wallet."
+- *When:* at minting, as the automatic link's notice is (no new route), only to the address being added.
+
+**For 6-4** (the security review of PR 352): the login-CSRF risk D1030 accepted stands, so the sign-in window shows
+the backup's email address or Google account to the person before the backup is sent with the sign-up.
 
 **Then piece 6:**
 
@@ -3036,7 +3035,7 @@ Tech Lead:
 | 6-1 | The vault's passkey path: proof intake, finding the key, both-provider reads, verify, path rules, combined only, the removal read before `leave`, the SDK gate; `Permissions-Policy` headers; the no-Signal test | P5-a | 3–4 |
 | 6-2 | The sign-in window: chooser, sign in, sign up with Continue, saved keys and `excludeCredentials`, "not ready yet", the no-WebAuthn and error screens, the export window; the e2e chain mock and the Chromium specs | 6-1 | 4–5 |
 | 6-3 | SDK 0.8.0, React, the demo's button, release notes; the old-SDK e2e spec | 6-1 (beside 6-2) | 2 |
-| 6-4 | Backups: the later backup in the window, Home's "Ways to sign in" add; the member's notice and the banner naming "a passkey" (`memberWords`, `providerName`); the sign-up step when the contract has `signup_link` | 6-2, P5-b; L for the sign-up step | 3 |
+| 6-4 | Backups: the later backup in the window, Home's "Ways to sign in" add; the member's notice and the banner naming "a passkey" (`memberWords`, `providerName`); the sign-up step when the contract has `signup_link` (it shows the backup's email or Google account before sending it: row L "as built") | 6-2, P5-b; L for the sign-up step | 3 |
 | 6-5 | Removal in the window (6.5) | 6-2, P5-b | 2–3 |
 | 6-6 | Passport Home with a passkey: sign-in, the wallets from the chain, Keep this passkey per scope, open and export | 6-2, P5-c | 3–4 |
 

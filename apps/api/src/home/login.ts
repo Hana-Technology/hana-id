@@ -25,7 +25,18 @@
 // (D520) and, only for an identity the directory already holds as active or a confirmed linked member, refreshes its
 // directory row (D500, D527), both after the response.
 //
-// SECURITY: nothing here logs a token, a `sub`, a path or a path hash. A limiter name is a hash, never a `sub`.
+// A PASSKEY (docs/passkey-spec.md piece 6, P5-c, D1032; only with `PASSKEYS` on, else a proof in `jwt` is refused by the
+// token check as before). The body's `jwt` is then the passkey's ordinary proof for `hana-home` with this session's nonce,
+// from the same passkey Home signed in with (a mix is `home_account_mismatch`), made on the request's own Origin. It
+// reaches a scope only through `("passkey", "hana-home")` on the exit list, and only where it already has a wallet
+// (`opened` true or an active member; the contract's "Nothing to open here"). Before any chain read for the proof, the
+// address's passkey block; after every limit, an open-relay slot for the address and one from the wallet's own pool;
+// a verifier mismatch keeps the address's slot and is logged (no app to stop). A passkey whose removal in this scope is
+// in force is refused (root.ts `assertSignInKept`, both providers). A passkey derive always counts in D540's smaller
+// daily share. No directory row and no Support ID: no passkey `sub` is stored in clear (D972 choices 8 and 18).
+//
+// SECURITY: nothing here logs a token, a proof, a `sub`, a path or a path hash. A limiter name is a hash, never a `sub`.
+import { PASSKEY_PROVIDER, type VerifiedPasskeyProof, isPasskeyProofText, passkeyCkdPayload } from '@hana-id/core/passkey';
 import { appKeyPairs, appKeyProblem } from '../bls.ts';
 import { hex, sha256 } from '../bytes.ts';
 import { eventId } from '../changes/guard.ts';
@@ -35,10 +46,14 @@ import type { Env } from '../env.ts';
 import { type OwnerActionWindow, NOT_EXECUTED, chainGate, chainGateResponse, checkClientScope, done, hitAll, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, settle } from '../handlers.ts';
 import { log } from '../log.ts';
 import { type LoginCall, loginFailure, toLogin } from '../login.ts';
-import { verifyLoginToken } from '../login-token.ts';
+import { type LoginToken, verifyLoginToken } from '../login-token.ts';
 import { recordKeyExport } from '../mainnet-demo.ts';
 import { sha256Hex } from '../owner-actions.ts';
 import { recalledPanic, rememberPanic, requestKey } from '../panic-cache.ts';
+import { type AddressVerdict, forgetPasskeyConfig, passkeyAddressVerdict } from '../passkey/chain.ts';
+import { type RelaySlot, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyIpBlocked, reservePasskeyRelay, settledPasskeyRelay } from '../passkey/limits.ts';
+import { passkeyRequestKey, passkeysOn } from '../passkey/verify.ts';
+import type { RelayResult } from '../relayer-key.ts';
 import { ALREADY_RELAYED } from '../relayer-config.ts';
 import { relay } from '../relayer-pool.ts';
 import { ckdPayload, sessionNonce, verifySessionSignature } from '../session-crypto.ts';
@@ -48,6 +63,8 @@ import { claimCounter } from '../session-use.ts';
 import { type Checked, isError } from '../validate.ts';
 import { forgetSession, getConfig, getScope, isExitClient, sessionKeyInUse } from '../views.ts';
 import { homeGate } from './identity.ts';
+import { verifyHomePasskey } from './passkey.ts';
+import { SignInRemoved, assertSignInKept } from './root.ts';
 
 export const HOME_LOGIN_ENDPOINT = '/v1/home/login';
 /** docs/hana-home-spec.md "Rate limits". */
@@ -143,13 +160,15 @@ export async function checkHomeClientScope(env: Env, provider: string, aud: stri
   if (isExitClient(await getConfig(env), provider, aud, now)) {
     return (await getScope(env, scopeId)) ? null : { status: 403, code: 'unknown_scope', error: 'The scope is not registered' };
   }
+  // A passkey reaches Home only through its exit client (`("passkey", "hana-home")`): never an app's client or a shared one.
+  if (provider === PASSKEY_PROVIDER) return { status: 403, code: 'not_a_home_client', error: 'The passkey sign-in is not for a client Passport Home accepts' };
   return checkClientScope(env, provider, aud, scopeId, now, exec);
 }
 
 export async function handleHomeLogin(request: Request, env: Env, requestId: string, exec?: ExecutionContext, now: number = Date.now()): Promise<Response> {
   const ctx = newCtx(env, requestId, HOME_LOGIN_ENDPOINT, request);
   // 1. The Home identity (identity.ts): Origin, the per-IP hour, the Home token, its key's signature over this body, single use.
-  const gate = await homeGate(request, env, ctx, { ipPerHour: HOME_LOGIN_PER_IP_HOUR, keyPerMinute: HOME_LOGIN_PER_KEY_MINUTE, window: 'login' }, now);
+  const gate = await homeGate(request, env, ctx, { ipPerHour: HOME_LOGIN_PER_IP_HOUR, keyPerMinute: HOME_LOGIN_PER_KEY_MINUTE, window: 'login', passkeyBrake: true }, now);
   if (!gate.ok) return gate.response;
   lap(ctx, 'identity');
 
@@ -167,15 +186,39 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
 
   // 3. A genuine token (no app to hold it to: login-token.ts `anyLoginMethod`), carrying only allow-listed claims, whose
   // nonce commits to this session in this scope on this signer.
-  const verified = await verifyLoginToken(env, req.jwt, now, { anyLoginMethod: true, exec });
-  if (!verified.ok) return loginTokenRefusal(ctx, verified);
-  const token = verified.token;
+  //    Or, with the PASSKEYS switch on, a passkey's ordinary proof for `hana-home` with this session's nonce, made on this
+  //    request's Origin (home/passkey.ts; with the switch off such a text goes to the token check and is refused there,
+  //    exactly as before passkeys). This address's passkey block comes first, before anything is read from the chain.
+  const expectedNonce = await sessionNonce({ signer: env.SIGNER_ACCOUNT, scopeId, ...req });
+  let passkey: VerifiedPasskeyProof | null = null;
+  let pairWasInForce = false;
+  let token: LoginToken;
+  if (passkeysOn(env) && isPasskeyProofText(req.jwt)) {
+    // Only a passkey's Home sign-in derives with a passkey (step 4), so a token's is refused before any read.
+    if (gate.identity.provider !== PASSKEY_PROVIDER) return reject(ctx, 403, 'home_account_mismatch', 'Sign in as the same account you used in Home');
+    try {
+      if (await passkeyIpBlocked(env, request, now)) return reject(ctx, 429, 'rate_limited', 'Too many passkey sign-ins were refused, try again later');
+    } catch {
+      return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
+    }
+    const proved = await verifyHomePasskey(env, req.jwt, now, { nonce: expectedNonce, origin: request.headers.get('origin') as string, relayed: true });
+    if (!proved.ok) return loginTokenRefusal(ctx, proved);
+    passkey = proved.proof;
+    pairWasInForce = proved.pairInForce;
+    token = proved.token;
+  } else {
+    const verified = await verifyLoginToken(env, req.jwt, now, { anyLoginMethod: true, exec });
+    if (!verified.ok) return loginTokenRefusal(ctx, verified);
+    token = verified.token;
+  }
   if (token.nonce === null) return reject(ctx, 400, 'nonce_mismatch', 'The ID token has no nonce');
-  if (token.nonce !== (await sessionNonce({ signer: env.SIGNER_ACCOUNT, scopeId, ...req }))) return reject(ctx, 400, 'nonce_mismatch', 'The ID token nonce does not commit to this session');
-  // 4. The same identity as the Home sign-in (`sub` is global, so one Home user can't open another user's key).
+  if (token.nonce !== expectedNonce) return reject(ctx, 400, 'nonce_mismatch', 'The ID token nonce does not commit to this session');
+  // 4. The same identity as the Home sign-in (`sub` is global, so one Home user can't open another user's key). A passkey
+  // derive needs a passkey Home sign-in of the same passkey, and a token derive a token sign-in.
   if (token.provider !== gate.identity.provider || token.sub !== gate.identity.sub) return reject(ctx, 403, 'home_account_mismatch', 'Sign in as the same account you used in Home');
 
-  const panicKey = await requestKey(call.method, call.args);
+  // The same request already panicked in this isolate (panic-cache.ts): for a passkey, keyed by the verified content.
+  const panicKey = passkey ? await passkeyRequestKey(call.method, scopeId, passkey) : await requestKey(call.method, call.args);
   const recalled = recalledPanic(panicKey);
   if (recalled) return done(ctx, recalled.status, { error: recalled.error, code: recalled.code });
 
@@ -185,11 +228,14 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
     // 6. Beside each other (all read the chain): the client admitted for this scope, the session key free, the contract
     // not paused and the token's kid active on chain, and where the identity stands. A standing the chain didn't confirm
     // fails closed here (unlike a partner login): the per-wallet limit needs the real path.
-    const [scope, inUse, gov, standing] = await Promise.all([
+    // A passkey: its removal in this scope not in force, on two RPC providers that agree (root.ts; the contract would
+    // refuse with `sign_in_removed`, after the relayer paid).
+    const [scope, inUse, gov, standing, kept] = await Promise.all([
       settle(checkHomeClientScope(env, token.provider, token.aud, scopeId, now, exec)),
       settle(sessionKeyInUse(env, req.sessionPublicKey, now)),
       chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, requestId),
       sessionStanding(env, scopeId, token.provider, token.sub, req.keyIndex),
+      settle(assertSignInKept(env, scopeId, token, now)),
     ]);
     if (!scope.ok) return reject(ctx, 502, 'near_unavailable', 'Could not read the scope');
     if (scope.value) return reject(ctx, scope.value.status, scope.value.code, scope.value.error);
@@ -197,14 +243,21 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
     if (inUse.value) return reject(ctx, 409, 'session_exists', 'This session key is already in use');
     if (gov) return chainGateResponse(ctx, gov);
     if (!standing.confirmed) return reject(ctx, 502, 'near_unavailable', 'Could not read this identity');
+    if (!kept.ok) return kept.error instanceof SignInRemoved ? reject(ctx, 409, 'sign_in_removed', 'This sign-in was removed from its wallet') : reject(ctx, 502, 'near_unavailable', 'Could not read this identity');
     if (standing.pending) return reject(ctx, 409, 'link_pending', 'This sign-in method’s link is pending');
     // Nothing to rescue (D544): from the view the standing already read, so no extra chain read. Not a member, and only
     // where links are open (`opened` is absent otherwise).
     if (standing.opened === false && !standing.member) return reject(ctx, 404, 'home_no_wallet', 'No wallet for this sign-in in that app');
+    // A passkey reaches a scope through Home only where it already reaches a wallet (the contract's `Nothing to open
+    // here`): opened in this scope, or an active member. Stricter than a token: an unread `opened` (links not open) is
+    // refused too, as the contract would.
+    if (passkey && standing.opened !== true && !standing.member) return reject(ctx, 404, 'home_no_wallet', 'No wallet for this sign-in in that app');
     lap(ctx, 'checks');
 
-    // 7. The session key signed the CKD request with counter 1.
-    if (!(await verifySessionSignature(req.sessionPublicKey, 1, req.signature, ckdPayload(req.pk1, req.pk2)))) return reject(ctx, 401, 'invalid_signature', 'Invalid session signature');
+    // 7. The session key signed the CKD request with counter 1; for a passkey, the passkey CKD payload, which also covers
+    // the proof's exact text (the session key opens a session only with the proof its page chose).
+    const payload = passkey ? passkeyCkdPayload(req.jwt, req.pk1, req.pk2) : ckdPayload(req.pk1, req.pk2);
+    if (!(await verifySessionSignature(req.sessionPublicKey, 1, req.signature, payload))) return reject(ctx, 401, 'invalid_signature', 'Invalid session signature');
     // 8. The app key: well-formed always; its pairing only behind BLS_PRECHECK (CPU-heavy, Workers Paid only).
     const keyProblem = appKeyProblem(req.pk1, req.pk2);
     if (keyProblem) return reject(ctx, 400, 'invalid_app_key', keyProblem);
@@ -213,13 +266,17 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
     // A user the directory already holds or a confirmed member is `recorded` (D527: only these get a directory row). The
     // chain's `opened` also counts as known for the daily share (D540): safe only because D544 refuses the unopened, so a
     // derive can't promote anyone. A D1 failure is retried, never charged to the smaller share.
+    // A passkey has no directory row and gets none (D972 choice 18).
     let recorded: boolean;
     try {
-      recorded = standing.member !== undefined || (await holdsActiveRow(env, scopeId, token));
+      recorded = !passkey && (standing.member !== undefined || (await holdsActiveRow(env, scopeId, token)));
     } catch {
       return reject(ctx, 503, 'home_directory_unavailable', 'Try again', { 'retry-after': '1' });
     }
-    const known = recorded || standing.opened === true;
+    // A passkey always counts in the smaller share (D540's 20%), whether or not it has opened: a passkey wallet costs
+    // nothing to make, so passkeys could otherwise spend the whole day's derives (security review of PR 349). The same
+    // flag counts and gives back, so a refunded derive returns the slot of the share it took.
+    const unrecorded = !(recorded || standing.opened === true) || passkey !== null;
 
     // 9. The limits, last: only a request every check passed counts (as appQuota, D100), so a refused request spends
     // nothing and the per-wallet and per-user windows can't be spent by a request that couldn't have been relayed.
@@ -237,7 +294,7 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
     const takeBack = (): Promise<unknown> => Promise.allSettled(windows.map(async (w) => limiter(env, w.subject).unhit(w.limits, hitAt)));
     let count: number | null;
     try {
-      count = await countHomeDerive(env, day, max, !known);
+      count = await countHomeDerive(env, day, max, unrecorded);
     } catch {
       await takeBack();
       return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
@@ -249,16 +306,37 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
     const alertAt = Math.ceil((max * HOME_USAGE_ALERT_PCT) / 100);
     if (count >= alertAt && count < alertAt + HOME_USAGE_ALERT_TRIES) await inBackground(exec, () => noteBudgetHigh(env, day, count as number, max, requestId));
 
+    // A passkey relay takes an open-relay slot for this address, and one from this wallet's own pool (no app here, and
+    // no other wallet's derives can fill it), before it is sent: requests sent side by side can't outrun the address's
+    // mismatch count (passkey/limits.ts). Refused, the windows and the day's count are given back: nothing was relayed.
+    let slot: Extract<RelaySlot, { ok: true }> | null = null;
+    if (passkey) {
+      let taken: RelaySlot;
+      try {
+        taken = await reservePasskeyRelay(env, request, { id: `home-login:${scopeId}:${hex(await sha256(new TextEncoder().encode(standing.path)))}` }, requestId);
+      } catch {
+        await Promise.all([takeBack(), giveBackDerive(env, day, unrecorded)]);
+        return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
+      }
+      if (!taken.ok) {
+        await Promise.all([takeBack(), giveBackDerive(env, day, unrecorded)]);
+        return done(ctx, 429, { error: 'Too many passkey sign-ins from this network at once, try again shortly', code: 'rate_limited', reason: 'passkey_busy' }, { 'retry-after': '5' });
+      }
+      slot = taken;
+    }
+
     lap(ctx, 'limits');
     // From here on every outcome is one usage event (`lapRelay` notes the transaction, `done` closes it): a derive that
     // reached the relay. Its org is chosen after the response; with capture off nothing is built or read.
     beginUsage(ctx, { orgId: null, appId: null, scopeId, exec });
-    const result = await relay(env, 'home', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 });
+    // A passkey relay carries its slot's deadline (the slot's lease outlasts it); a token derive's relay is as before.
+    const relayed = relay(env, 'home', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 }, slot ? { notAfterMs: slot.notAfterMs } : {});
+    const result = slot && passkey ? await settledHomePasskeyRelay(env, exec, slot, passkey, pairWasInForce, relayed, requestId) : await relayed;
     lapRelay(ctx, result);
     forgetSession(req.sessionPublicKey);
     if (!result.ok) {
       // A transaction that certainly never ran spends none of the budget. Anything else may have, and stays counted.
-      if (result.code === ALREADY_RELAYED || NOT_EXECUTED.has(result.code)) await inBackground(exec, () => Promise.all([takeBack(), giveBackDerive(env, day, !known)]));
+      if (result.code === ALREADY_RELAYED || NOT_EXECUTED.has(result.code)) await inBackground(exec, () => Promise.all([takeBack(), giveBackDerive(env, day, unrecorded)]));
       if (result.code === ALREADY_RELAYED) return reject(ctx, 409, 'session_exists', 'This session key is already in use');
       const failure = loginFailure(env, result);
       // The MPC failed after the session was committed and the one-use session is spent: no key came back, and the user
@@ -292,6 +370,36 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
   } finally {
     release();
   }
+}
+
+/**
+ * A Home passkey derive's relay with its slot settled on every path (passkey/limits.ts `settledPasskeyRelay`). A
+ * refusal of the contract's own passkey check for a proof this API verified is a verifier mismatch: the address keeps
+ * its slot for an hour (so one address gets at most PASSKEY_OPEN.perIp an hour), and, Home having no app to count
+ * against or stop, a `passkey_verifier_mismatch` log line is the alarm (as Home's removal cancel, retire.ts). A refusal
+ * for the proof's web address or passkey domain is a mismatch only when a fresh read on both providers still has the
+ * pair in force (chain.ts `passkeyAddressVerdict`), as for every passkey relay.
+ */
+async function settledHomePasskeyRelay(env: Env, exec: ExecutionContext | undefined, slot: Extract<RelaySlot, { ok: true }>, proof: VerifiedPasskeyProof, pairWasInForce: boolean, relayed: Promise<RelayResult>, requestId: string): Promise<RelayResult> {
+  const settled = await settledPasskeyRelay(
+    slot,
+    exec,
+    relayed,
+    async (res) => {
+      if (res.ok) return false;
+      if (isPasskeyStateRefusal(env, res)) {
+        const verdict = await passkeyAddressVerdict(env, { rpId: proof.rpId, origin: proof.origin }, res.failedBlock, pairWasInForce).catch((): AddressVerdict => 'address_list_unreadable');
+        return verdict === 'in_force';
+      }
+      return isPasskeyVerifierMismatch(env, res);
+    },
+    async (res, wasMismatch) => {
+      if (res.ok || !wasMismatch) return;
+      forgetPasskeyConfig();
+      log({ event: 'passkey_verifier_mismatch', requestId, endpoint: HOME_LOGIN_ENDPOINT, nearTx: res.nearTx }, 'error');
+    },
+  );
+  return settled.result;
 }
 
 /** The per-wallet and per-user windows, most specific first. A limiter subject is a hash: never a `sub`. */

@@ -116,6 +116,8 @@ export const HOME_TEXT = Object.freeze({
   walletsLoading: 'Loading your wallets…',
   walletsEmptyTitle: 'No wallets yet',
   walletsEmpty: (account: string): string => `You don’t have a wallet with this ${account} yet. A wallet appears here after you sign in to an app with ${BRAND.company}.`,
+  /** The signed-out small print (the Tech Lead, 2026-12-11, D1039), whatever ways to sign in Home offers. */
+  signedOutHow: 'Sign in the way you do in those apps. You stay signed in for a short time, and not after you close or reload this page.',
   walletsFailedTitle: 'Your wallets didn’t load',
   walletsFailed: `${BRAND.home} couldn’t load your wallets. Try again in a moment.`,
   retry: 'Try again',
@@ -2248,14 +2250,14 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       webAuthn ? provider(HOME_PASSKEY_TEXT.button, beginPasskeySignIn, 'home-sign-in-passkey', !google && !email, 'key') : null,
     ].filter((b): b is HTMLButtonElement => b !== null);
     const passkeyLine = passkey ? d.h('p', { class: 'muted', attrs: { id: webAuthn ? 'home-passkey-lost' : 'home-no-passkeys' } }, webAuthn ? HOME_PASSKEY_TEXT.lost : HOME_PASSKEY_TEXT.noWebAuthn) : null;
-    const how = google && email ? 'the Google account or the email' : email ? 'the email' : 'the Google account';
     showGate(
       d.h(
         'section',
         { class: 'panel home home-gate' },
         d.h('h1', { attrs: { id: 'home-title', tabindex: '-1' } }, BRAND.home),
         d.h('p', {}, HOME_TEXT.signedOutAbout),
-        d.h('p', { class: 'muted' }, `Sign in with ${how} you use in those apps. You stay signed in for a short time, and not after you close or reload this page.`),
+        // The Tech Lead's words, 2026-12-11 (D1039): one line for every way Home offers.
+        d.h('p', { class: 'muted', attrs: { id: 'home-signed-out-how' } }, HOME_TEXT.signedOutHow),
         signInError ? problemView(signInError, 'home-sign-in-problem') : null,
         d.h('div', { class: 'providers' }, ...buttons),
         passkeyLine,
@@ -2289,8 +2291,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     const el = d.h('span', { class: 'muted', attrs: { id: 'home-who' } });
     // Once the sign-in has ended the address is masked on screen; the page still holds it for "Sign in again".
     if (account?.provider === 'email' && emailAddress) el.append('Signed in as ', addressText(d, session === 'ended' ? maskedAddress(emailAddress) : emailAddress, 'strong', 'home-who-address'));
-    // A passkey (piece 6-6): no line has been chosen for it yet, so the bar shows Sign out alone.
-    else if (account?.provider !== 'passkey') el.append(account?.provider === 'email' ? 'Signed in with email' : 'Signed in with Google');
+    // A passkey (piece 6-6): the Tech Lead's line, 2026-12-11 (D1039).
+    else el.append(account?.provider === 'passkey' ? HOME_PASSKEY_TEXT.signedIn : account?.provider === 'email' ? 'Signed in with email' : 'Signed in with Google');
     return el;
   }
 

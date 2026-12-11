@@ -218,6 +218,7 @@ test.describe('Passport Home with a passkey (piece 6-6)', () => {
     const s = await stage(context, page);
     await expect(page.locator('#home-sign-in-passkey')).toHaveText('Continue with a passkey');
     await expect(page.locator('#home-passkey-lost')).toHaveText('Lost this passkey? Sign in with your backup.');
+    await expect(page.locator('#home-signed-out-how')).toHaveText('Sign in the way you do in those apps. You stay signed in for a short time, and not after you close or reload this page.');
     await shot(page, 'signed-out');
 
     // The sheet held open: "Signing in", "Use your passkey."
@@ -236,6 +237,8 @@ test.describe('Passport Home with a passkey (piece 6-6)', () => {
     expect(proof.ok && proof.proof.aud).toBe('hana-home');
     // No name on Home for a passkey (D1032).
     await expect(page.locator('#home-open-profile')).toHaveCount(0);
+    // The Tech Lead's lines (2026-12-11, D1039).
+    await expect(page.locator('#home-who')).toHaveText('Signed in with a passkey');
     await shot(page, 'wallets');
 
     // The wallet's page: addresses hidden until opened; "What this app gets" isn't there.
@@ -256,6 +259,12 @@ test.describe('Passport Home with a passkey (piece 6-6)', () => {
     const derive = decodePasskeyProof(login.jwt as string);
     expect(derive.ok && derive.proof.aud).toBe('hana-home');
     await shot(page, 'opened');
+
+    // Moving the wallet out: the Tech Lead's line before it.
+    await page.getByRole('tab', { name: 'Move wallet', exact: true }).click();
+    await page.locator('#home-export-open').click();
+    await expect(page.locator('#home-export-passkey-intro')).toHaveText('Confirm with your passkey first.');
+    await shot(page, 'move-intro');
   });
 
   test('no wallets yet (W32); a closed sheet (W3)', async ({ context, page }) => {

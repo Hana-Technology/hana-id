@@ -140,7 +140,20 @@ const ids = (sel: string): string[] => [...document.querySelectorAll(sel)].map((
 beforeEach(() => resetDom());
 afterEach(() => vi.restoreAllMocks());
 
+const SIGNED_OUT_HOW = 'Sign in the way you do in those apps. You stay signed in for a short time, and not after you close or reload this page.';
+
 describe('the button', () => {
+  it('the signed-out small print is the Tech Lead’s one line (D1039), with a passkey and without (Google alone)', async () => {
+    await start();
+    expect(document.getElementById('home-signed-out-how')?.textContent).toBe(SIGNED_OUT_HOW);
+    expect(HOME_TEXT.signedOutHow).toBe(SIGNED_OUT_HOW);
+    resetDom();
+    await start({ passkeySignIn: false });
+    expect(document.getElementById('home-sign-in')?.textContent).toBe('Continue with Google');
+    expect(document.getElementById('home-signed-out-how')?.textContent).toBe(SIGNED_OUT_HOW);
+    expect(pageText()).not.toContain('Sign in with the Google account');
+  });
+
   it('“Continue with a passkey” with W33 under it, beside Google, when the build has a passkey domain on this host and the API’s switch is on', async () => {
     await start();
     expect(document.getElementById('home-sign-in-passkey')?.textContent).toBe(HOME_PASSKEY_TEXT.button);
@@ -150,6 +163,7 @@ describe('the button', () => {
 
   it('W23 in place of the button where the browser has no WebAuthn', async () => {
     await start({ webAuthn: false });
+    expect(document.getElementById('home-signed-out-how')?.textContent).toBe(SIGNED_OUT_HOW);
     expect(document.getElementById('home-sign-in-passkey')).toBeNull();
     expect(document.getElementById('home-no-passkeys')?.textContent).toBe('Passkeys don’t work in this browser.');
   });
@@ -225,8 +239,8 @@ describe('signing in', () => {
     await h.page.idle();
     expect(document.getElementById('home-app-gets')).toBeNull();
     expect(h.fetches.some((f) => f.url.pathname === '/v1/home/profile' || f.url.pathname === '/v1/home/name-sharing')).toBe(false);
-    // No who line has been chosen for a passkey: the bar shows Sign out alone.
-    expect(document.getElementById('home-who')?.textContent).toBe('');
+    // The Tech Lead's who line (2026-12-11, D1039).
+    expect(document.getElementById('home-who')?.textContent).toBe('Signed in with a passkey');
   });
 
   it('a wallet where the passkey’s removal is in force can’t be opened here', async () => {
@@ -296,6 +310,19 @@ describe('opening the passkey’s wallet (the Addresses tab)', () => {
   it('the API’s `409 sign_in_removed`: “This passkey no longer works here”', async () => {
     const h = await openAddresses({ login: () => refusal(409, 'sign_in_removed') });
     await h.until(() => pageText().includes('This passkey no longer works here'), 'the refusal');
+  });
+
+  it('moving the wallet out: the Tech Lead’s line before it (D1039), never Google’s or email’s', async () => {
+    const h = await signedIn();
+    (document.querySelector(`#home-mine-list [data-scope="${MINE}"]`) as HTMLElement).click();
+    await h.page.idle();
+    h.click('home-tab-move');
+    await h.page.idle();
+    h.click('home-export-open');
+    await h.page.idle();
+    expect(document.getElementById('home-export-passkey-intro')?.textContent).toBe('Confirm with your passkey first.');
+    expect(pageText()).not.toContain('Google account again');
+    expect(pageText()).not.toContain('sends a new code');
   });
 
   it('a closed sheet goes back to the start, with nothing sent', async () => {

@@ -1016,7 +1016,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
         const close = button('Close', 'home-export-close', collapse);
         if (typeof route === 'string') return show(title(HOME_EXPORT_TITLE), d.h('p', { attrs: { id: 'home-export-off' } }, HOME_EXPORT_OFF_TEXT[route]), d.h('div', { class: 'actions start' }, close));
         const byEmail = route.kind === 'email';
-        // A passkey (piece 6-6): no sentence of how the sign-in goes (the Google and email ones would be untrue).
+        // A passkey (piece 6-6): the Tech Lead's line, 2026-12-11 (D1039).
         const byPasskey = route.kind === 'passkey';
         return show(
           title(HOME_EXPORT_TITLE),
@@ -1030,7 +1030,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
           ),
           alert(d, 'danger', { class: 'warn' }, EXPORT_WARNING),
           byPasskey
-            ? null
+            ? d.h('p', { class: 'muted', attrs: { id: 'home-export-passkey-intro' } }, HOME_PASSKEY_TEXT.moveIntro)
             : d.h(
                 'p',
                 { class: 'muted' },

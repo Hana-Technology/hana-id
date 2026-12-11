@@ -3132,8 +3132,10 @@ differs from the text above, or settles what the text left open:*
   answer the identity is read again on both providers; a result only where the chain agrees, else O (PR 359 review).*
 - *As the viewer, the passkey gets no line sending it to the sign-in window to remove or cancel (the window offers a
   passkey sign-in neither); a waiting sign-in keeps its warning alone.*
-- *Not built: the export window's passkey step (still refused by the vault, as 6-2 says); a who line in Home's bar for a passkey (none chosen; the bar has Sign out alone). The signed-out
-  muted line still names only Google.*
+- *Not built: the export window's passkey step (still refused by the vault, as 6-2 says).*
+- *The Tech Lead's words (2026-12-11, D1039): the top bar says "Signed in with a passkey"; before moving a wallet out,
+  "Confirm with your passkey first."; the signed-out small print starts "Sign in the way you do in those apps." for
+  every way Home offers.*
 
 **Piece 6 is 17 to 21 days, not this spec's 10 to 13:** the old estimate had no removal screens, no Home cancel, no SDK
 gate and one backup path. With P5-a to P5-c (6 to 8) running first or beside, and 6-4 to 6-6 side by side, the

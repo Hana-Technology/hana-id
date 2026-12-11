@@ -2128,7 +2128,9 @@ nothing `mine` for a passkey (it has no directory row), so the page reads `get_i
 both providers for every listed scope, five at a time (`readPasskeyWallets`); an own, opened identity is the passkey's
 wallet, shown under "Your wallets" with its addresses hidden until opened; one whose removal is in force can't be
 opened here. A read that differs between the providers fails the list. *No name*: the "Your name" row and "What this
-app gets" are hidden (D1032 point 6); the bar has Sign out alone. *Opening and moving a wallet* (`home-export.ts`):
+app gets" are hidden (D1032 point 6); the bar says "Signed in with a passkey", and moving a wallet out starts with
+"Confirm with your passkey first." (the Tech Lead's words, D1039). Signed out, the small print starts "Sign in the way
+you do in those apps." whatever ways Home offers. *Opening and moving a wallet* (`home-export.ts`):
 the exit route only; the derive's proof is the signed-in passkey's for `hana-home` over the session nonce, the session
 key signs the passkey CKD payload, and the path is `{scope}#passkey#{sub}#0` (`exportPath`; the vault's own); the
 API's `409 sign_in_removed` reads "This passkey no longer works here". *Keep this passkey* (`home-passkey-keep.ts`):

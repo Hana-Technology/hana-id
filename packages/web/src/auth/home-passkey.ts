@@ -39,6 +39,10 @@ export const HOME_PASSKEY_TEXT = Object.freeze({
   button: PASSKEY_TEXT.button,
   /** W33: under W1, for a holder who lost the passkey. */
   lost: 'Lost this passkey? Sign in with your backup.',
+  /** The top bar's who line (the Tech Lead, 2026-12-11, D1039). */
+  signedIn: 'Signed in with a passkey',
+  /** Before moving a wallet out, in place of Google's and email's how-it-goes line (the Tech Lead, 2026-12-11, D1039). */
+  moveIntro: 'Confirm with your passkey first.',
   /** "Signing in" and W2 while the device's sheet is up. */
   signingIn: PASSKEY_TEXT.signingIn,
   useYours: PASSKEY_TEXT.useYours,

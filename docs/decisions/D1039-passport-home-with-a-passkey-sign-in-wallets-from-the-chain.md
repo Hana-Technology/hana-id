@@ -35,18 +35,22 @@
      anything else is O.
   7. **A removal in force** shows "Passkey removed on <date>" and the "move your money" warning (D1023) in "Ways to
      sign in", with no list.
-  8. **Not built here.** The export window's passkey step (the partner `hana_export` window; not Home); a who line in
-     Home's bar for a passkey (none chosen: the bar has Sign out alone). Home needs no "Use another way": its other
+  8. **Not built here.** The export window's passkey step (the partner `hana_export` window; not Home). Home needs no "Use another way": its other
      sign-in buttons stay on the page after a failed passkey sign-in.
   9. **Pointers.** The passkey as the viewer is not told to sign in to the app to remove or cancel a sign-in: the
      window offers a passkey sign-in neither, so those lines are left out (a waiting sign-in keeps its warning alone).
   10. **Reading again.** Every sign-in reads the wallets again (a renewal of the same passkey too); a failed read on
      "Show more" or a search shows the wallets' failed words with "Try again", and every later read includes the
      listed scopes still unread.
+  11. **The Tech Lead's choices (2026-12-11).** The top bar signed in with a passkey says "Signed in with a passkey";
+     before moving a wallet out, "Confirm with your passkey first."; the signed-out small print is "Sign in the way you
+     do in those apps. You stay signed in for a short time, and not after you close or reload this page." for every
+     way Home offers (Google alone included; it replaced "Sign in with the Google account you use in those apps." and
+     its email forms). "passkey" in the two existing sentences ("… no wallet on record for this passkey …") stays.
 - **Why.** Home is the one place a passkey user can see and open every wallet without the app; checking the proof on
   the page keeps a wrong passkey or a lying provider from becoming a sign-in the API would refuse anyway, and reading
   the wallets on both providers keeps one provider from hiding or inventing one.
 - **Rejected.** A directory row or a server-side "mine" for a passkey (D972 choices 8 and 18 keep a passkey's `sub`
   out of the database). Reading only the scopes whose apps take passkeys today (a scope that switched passkeys off
-  would hide a wallet still reachable). Inventing a who line or a muted line for a passkey (not chosen wording).
+  would hide a wallet still reachable). Inventing a line for a passkey that wasn't chosen (the three above are the Tech Lead's).
 - Address impact: **none** (the passkey path is the vault's, `{scope}#passkey#{sub}#n`).

@@ -25,7 +25,7 @@
 // (D520) and, only for an identity the directory already holds as active or a confirmed linked member, refreshes its
 // directory row (D500, D527), both after the response.
 //
-// A PASSKEY (docs/passkey-spec.md piece 6, P5-c, D1031; only with `PASSKEYS` on, else a proof in `jwt` is refused by the
+// A PASSKEY (docs/passkey-spec.md piece 6, P5-c, D1032; only with `PASSKEYS` on, else a proof in `jwt` is refused by the
 // token check as before). The body's `jwt` is then the passkey's ordinary proof for `hana-home` with this session's nonce,
 // from the same passkey Home signed in with (a mix is `home_account_mismatch`), made on the request's own Origin. It
 // reaches a scope only through `("passkey", "hana-home")` on the exit list, and only where it already has a wallet

@@ -1,4 +1,4 @@
-### D1031. Passport Home takes a passkey: the identity gate and Home's derive (P5-c)
+### D1032. Passport Home takes a passkey: the identity gate and Home's derive (P5-c)
 - Date 2026-12-11 · Status: **built, not merged, not deployed, unreachable in every env** (`PASSKEYS` is off everywhere;
   the builder's choices where the design left a detail open, for the Tech Lead's review) · Branch: `feat/passkey-p5c-home`
   · Relates to D1028 (the design's answers), D972 (the passkey brakes, choices 8 and 18), D1021 (Home's removal cancel)

@@ -833,7 +833,7 @@ read: `502 near_unavailable`.
 |---|---|---|---|---|
 | `POST /v1/link/retire` | Journear's vault and sign-in pages (`origins.ts`), with the app's key (`x-hana-key`), as `/v1/link/cancel`; never a partner page | `{jwt, epoch, salt}` | `retire_root(scope_id, jwt, epoch, salt)` | `{result: {effectiveAtMs}, nearTx}` |
 | `POST /v1/link/retire/cancel` | the same | `{jwt, epoch, salt}` | `cancel_retire_root(scope_id, jwt, epoch, salt)` | `{result: null, nearTx}` |
-| `POST /v1/home/link/retire/cancel` | Passport Home's page (`Origin` = the auth origin) with a live Home sign-in (`x-hana-home`, as every Home route: the Home token or, with `PASSKEYS` on, the passkey's `hana-home` proof (P5-c, D1031; a blocked address refused before it is read), its key's signature over this exact body, a counter used once) | `{jwt, epoch, salt, scopeId}` | `cancel_retire_root` | `{result: null, nearTx, sharesRevoked}` |
+| `POST /v1/home/link/retire/cancel` | Passport Home's page (`Origin` = the auth origin) with a live Home sign-in (`x-hana-home`, as every Home route: the Home token or, with `PASSKEYS` on, the passkey's `hana-home` proof (P5-c, D1032; a blocked address refused before it is read), its key's signature over this exact body, a counter used once) | `{jwt, epoch, salt, scopeId}` | `cancel_retire_root` | `{result: null, nearTx, sharesRevoked}` |
 
 `jwt` is the actor's proof, passed to the contract as it came: a backup's ID token (Google or email, whatever the
 app's `login_methods` say) whose `nonce` is the `link_change` nonce for the action (`retire-root` or
@@ -2181,7 +2181,7 @@ signature (401 `invalid_signature`); the app key's shape (400 `invalid_app_key`)
 `ckd_failed`, `contract_rejected`, …); `relayer_unconfigured` (503) without a Home key. A relay that certainly never ran gives
 back the limits it took; `ckd_failed` gives back the wallet's hour only (D528).
 
-**With a passkey (P5-c, D1031; only with `PASSKEYS` on; with it off a passkey proof in `jwt` goes to the token check and
+**With a passkey (P5-c, D1032; only with `PASSKEYS` on; with it off a passkey proof in `jwt` goes to the token check and
 is refused there, `401 invalid_token`, as before).** The body's `jwt` is the passkey's ordinary proof for `aud`
 `hana-home` whose nonce is this session's (`sessionNonce` for `scopeId`). Before the token step: a Home sign-in that
 isn't a passkey's is `403 home_account_mismatch` (nothing read); the address's passkey block (`429 rate_limited`); the
@@ -2292,7 +2292,7 @@ is the URL's path **and query** (`homeRequestPath`, D473). `homeGate` checks, in
 
 The 401s all mean "sign in again" to the page (spec "Expiry"); a 409 or a 429 do not.
 
-**A passkey Home sign-in (P5-c, D1031; only with `PASSKEYS` exactly `on`).** With the switch off a passkey proof's text in
+**A passkey Home sign-in (P5-c, D1032; only with `PASSKEYS` exactly `on`).** With the switch off a passkey proof's text in
 `jwt` is a malformed header at step 3 (`401 invalid_home_identity`), exactly as before passkeys, and nothing is read
 from the chain. With it on, `jwt` may be the passkey's **ordinary** proof (`src/home/passkey.ts`), and the steps become:
 3; **4'** from the proof's bytes alone, no chain read: the one form (`401 invalid_passkey_proof`), `aud` exactly
@@ -2354,7 +2354,7 @@ scope-level one.
   in force), `hana_client` (a scope client the chain lists and `hana_held_clients` records), `exit` (an exit client in force,
   D468, only where the routes above are gone, D490), `partner_client` (only a partner's own client and no exit client, best
   effort), `none` (nothing can open a session, or the chain has no such scope); email identities: `email`, then `exit`, then
-  `none`; passkey identities (P5-c, D1031): `exit` while `("passkey", "hana-home")` is on the exit list, else `none` (the
+  `none`; passkey identities (P5-c, D1032): `exit` while `("passkey", "hana-home")` is on the exit list, else `none` (the
   derive still opens only a scope where the passkey has a wallet). `googleClientId` is the client Home signs in with for that route, null for email or none. `unknown` (no chain read
   for this row: over the budget below, or a failed read): ask for it by `?scopeId=`, or `?appId=` for a quiet scope (D502).
 - **Search**: a listed scope by any part of an app's name (ASCII case-insensitive, wildcards as data), a quiet scope only by an
@@ -2447,7 +2447,7 @@ space, 1–50 code points, one display-safe line; an empty string or null is "no
 | Endpoint | Window (per IP, per Home key, a minute) | Body / query | `200` |
 |---|---|---|---|
 | `GET /v1/home/profile` | `profile`: 30, 60 | none, or `?appId=app_…` (one parameter at most, else `400 bad_request`) | `{name: {givenName, familyName} \| null, shares: [{appId, name, scopeId, sharedAtMs}], more, app: {appId, shared} \| null}`: the identity's name, the apps it shares it with (its own shares that count, `LIVE_NAME_SHARE`; apps not deleted; newest first, 100 at most, `more` past that; empty without a name), and with `appId` whether the account shares a name with that app, whichever of its identities shared it and whether or not this one has a name, so any login of the account can see and stop it (`null` for an app Home doesn't list: deleted or never logged in) |
-| `POST /v1/home/profile` | `profile-write`: 30, 30 | exactly `{givenName, familyName}`, each a string or null | `{name}`; both unset: the profile and every share of this identity's name deleted in one batch, `{name: null, stopped: n}`. A passkey Home sign-in: `403 passkey_no_name` before any read or write (the row keys a `sub` in clear, D972, D1031); its GET answers "no name" |
+| `POST /v1/home/profile` | `profile-write`: 30, 30 | exactly `{givenName, familyName}`, each a string or null | `{name}`; both unset: the profile and every share of this identity's name deleted in one batch, `{name: null, stopped: n}`. A passkey Home sign-in: `403 passkey_no_name` before any read or write (the row keys a `sub` in clear, D972, D1032); its GET answers "no name" |
 | `POST /v1/home/name-sharing` | `profile-write` (shared with the above) | exactly `{appId, share: boolean}`; a passkey Home sign-in: `403 passkey_no_name` | `{shared: true}` (written only while the name exists, in the same statement: one row per app × account, `via` `own` or `member`, a share by another identity of the account replaced) or `{shared: false, stopped: n}` (any identity of the account may stop it; idempotent) |
 
 Refusals: `homeGate`'s; `400 bad_request` (the body's shape), `400 bad_name` (a part not a string, over 50 code points or
@@ -3677,7 +3677,7 @@ Vars are generated from `envs/<env>.json` by `apps/api/scripts/gen-wrangler.ts` 
 | `EMAIL_ISSUER_URL` | var, optional | `emailIssuer.url`, else `apiUrl` (only with an `emailIssuer` block) | the vault page's `connect-src` (google-match, batch 8b) |
 | `DO_LOCATION_HINT` | var | `cloudflare.durableObjectLocation` | only written when set |
 | `LONG_SESSIONS` | var, optional | `gen-wrangler` writes `"on"` only when the manifest has `longSessions.enabled: true` (testnet only, D1008); otherwise absent | exactly `"on"`: a session may end up to 7 days ahead (`maxSessionMs`) and an app's session length may be up to 7 days less 10 minutes (`sessionTtlMaxMs`); anything else, or absent: 24 hours and 23 h 50 min. The email issuer has the same var. On in no env; needs the contract at layout v6 (`operations.md` "Longer sessions (up to 7 days)") |
-| `PASSKEYS` | var, optional | `gen-wrangler` writes `"on"` only when the manifest has a `passkey` block (testnet only, its `rpId` the auth origin's host; passkey-spec.md piece 6, P5-a); otherwise absent (D972 until then: nothing wrote it) | exactly `"on"` lets `POST /v1/login` take a passkey proof for an app whose `login_methods` names `passkey`, and `GET /v1/app` list `passkey` for such an app with its scope's passkey client in force, and lets Passport Home take the passkey's `hana-home` proof in `x-hana-home` and in `POST /v1/home/login`'s body (P5-c, D1031); anything else, or absent: `403 login_method_disabled`, no `passkey` in `loginMethods`, and every Home route answers a passkey as before passkeys. No manifest has the block: off in every env until its contract is layout v7 with the pair in force (`operations.md` "Passkey brakes") |
+| `PASSKEYS` | var, optional | `gen-wrangler` writes `"on"` only when the manifest has a `passkey` block (testnet only, its `rpId` the auth origin's host; passkey-spec.md piece 6, P5-a); otherwise absent (D972 until then: nothing wrote it) | exactly `"on"` lets `POST /v1/login` take a passkey proof for an app whose `login_methods` names `passkey`, and `GET /v1/app` list `passkey` for such an app with its scope's passkey client in force, and lets Passport Home take the passkey's `hana-home` proof in `x-hana-home` and in `POST /v1/home/login`'s body (P5-c, D1032); anything else, or absent: `403 login_method_disabled`, no `passkey` in `loginMethods`, and every Home route answers a passkey as before passkeys. No manifest has the block: off in every env until its contract is layout v7 with the pair in force (`operations.md` "Passkey brakes") |
 | `BLS_PRECHECK` | var | `gen` writes `"0"` | `"1"` turns it on (`REJECT_PII_ON_SESSIONS` is retired: the claim allow-list is always on, and a leftover var is ignored, D271) |
 | `APP_CHANGE_DELAY_MS` | var | `appChangeDelayMs` | the guarded-change delay (`guarded/config.ts`): missing, not an integer, outside 60 s..7 d, or under 24 h on `mainnet` makes every guarded change refuse with `internal` (`AdminRpc.addOrigins`, `proposeChange`, `createApp`, `ackNotice`) |
 | `NETWORK` | var | `network` | the production origin rules on `mainnet` (`guarded/config.ts`) |

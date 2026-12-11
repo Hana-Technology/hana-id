@@ -383,6 +383,13 @@ describe('demo page', () => {
     fake.finishLogin!(hanaError('login_cancelled'));
     await flush();
     expect($('error').textContent).toBe('Sign-in cancelled.');
+    // D1026: a sign-in the page's own sign-out ended (`data.reason: 'logout'`) says nothing.
+    click('login');
+    expect($('error').hidden).toBe(true);
+    fake.finishLogin!(Object.assign(hanaError('login_cancelled'), { data: { reason: 'logout' } }));
+    await flush();
+    expect($('error').hidden).toBe(true);
+    expect($('error').textContent).toBe('');
 
     document.body.innerHTML = body;
     boot();
@@ -1510,15 +1517,19 @@ describe('usable while the wallet loads', () => {
     expect(said.every((t) => t.startsWith('Signed in'))).toBe(true);
   });
 
+  /** The sign-in a sign-out ended (D1026): `login_cancelled` with `data.reason: 'logout'`. */
+  const endedByLogout = () => hanaError('login_cancelled', { reason: 'logout' });
   /**
-   * hana.logout() and hana.cancelLogin() as SDK 0.7.0 does them while a sign-in loads the wallet: logout() signs the
-   * device out and closes the waiting window, but the sign-in stays `logging_in` (`walletLoading`) until Journear's
-   * server answers its last request (here: not before the test ends); cancelLogin() ends it in the page at once
-   * (`login_cancelled`, which `walletReady()` follows).
+   * hana.logout() as the SDK does it while a sign-in loads the wallet (D1026): the waiting window closes, the vault
+   * answers the sign-in at once (`endedByLogout`, which `walletReady()` follows), then the device is signed out.
    */
   function signOutAsTheSdkDoes(): void {
-    fake.logout.mockImplementationOnce(async () => {});
-    fake.cancelLogin.mockImplementationOnce(() => fake.finishLogin!(hanaError('login_cancelled')));
+    fake.logout.mockImplementationOnce(async () => {
+      fake.finishLogin!(endedByLogout());
+      fake.addresses = null;
+      fake.status = 'logged_out';
+      fake.emit('accountsChanged', null);
+    });
   }
   const ACTIONS = ['sign-personal', 'sign-stellar', 'sign-evm-tx', 'near-write-button', 'sign-near-message', 'sign-near-tx'];
 
@@ -1552,13 +1563,21 @@ describe('usable while the wallet loads', () => {
     const words = $('sign-personal').textContent;
     click('sign-personal');
     const held = fake.prepareApproval.mock.results[0]!.value;
-    signOutAsTheSdkDoes();
+    let answer = (): void => {};
+    fake.logout.mockImplementationOnce(async () => {
+      fake.finishLogin!(endedByLogout());
+      await new Promise<void>((r) => (answer = r));
+      fake.addresses = null;
+      fake.status = 'logged_out';
+      fake.emit('accountsChanged', null);
+    });
     click('logout');
-    expect(fake.cancelLogin).toHaveBeenCalledTimes(1);
     // While the sign-out runs nothing else starts.
     for (const id of ['logout', ...ACTIONS]) expect(($(id) as HTMLButtonElement).disabled).toBe(true);
+    answer();
     await settle();
     expect(fake.logout).toHaveBeenCalledTimes(1);
+    expect(fake.cancelLogin).not.toHaveBeenCalled();
     expect($('status').textContent).toBe('Signed out.');
     expect($('status').dataset.state).toBe('logged_out');
     // The action ended: nothing signed, its window closed, its button itself again, no "not signed" entry.
@@ -1577,9 +1596,6 @@ describe('usable while the wallet loads', () => {
       expect(($(id) as HTMLButtonElement).disabled).toBe(false);
     }
     for (const id of ['wallet-pill', 'wallet-menu', 'logout', 'signing', 'near', 'wallet', 'cancel-login']) expect(visible(id)).toBe(false);
-    // The reason is kept for the report.
-    click('copy-diagnostics');
-    expect($('diagnostics').textContent).toContain('login_cancelled');
     // Signing in again works, and so do the actions once signed in.
     click('login');
     expect(fake.loginOptions).toHaveLength(2);
@@ -1641,9 +1657,9 @@ describe('usable while the wallet loads', () => {
     await loading();
     click('sign-personal');
     fake.logout.mockImplementationOnce(async () => {
+      fake.finishLogin!(endedByLogout());
       throw hanaError('storage_unavailable', { reason: 'logout_incomplete' });
     });
-    fake.cancelLogin.mockImplementationOnce(() => fake.finishLogin!(hanaError('login_cancelled')));
     click('logout');
     await settle();
     expect(visible('error')).toBe(true);
@@ -1877,11 +1893,11 @@ describe('usable while the wallet loads', () => {
     click('logout');
     await settle();
     expect(fake.logout).toHaveBeenCalledTimes(1);
-    // D1025: the page ends the sign-in itself, so it is signed out at once, not when Journear's server answers.
-    expect(fake.cancelLogin).toHaveBeenCalledTimes(1);
+    // D1026: the sign-out itself ends the sign-in; the page cancels nothing.
+    expect(fake.cancelLogin).not.toHaveBeenCalled();
     expect($('status').textContent).toBe('Signed out.');
     expect($('error-text').textContent).not.toBe(SIGNIN_FAILED);
-    // D1025: not even "Sign-in cancelled.": the sign-in ended because the person signed out.
+    // D1026: not even "Sign-in cancelled.": the sign-in ended because the person signed out.
     expect(visible('error')).toBe(false);
     expect(toastTexts()).toEqual(['Signed out: On this device, in every tab of this site.']);
     expect(visible('wallet-pill')).toBe(false);

@@ -274,7 +274,8 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
 
   /** `box`: where the message goes (the page's error alert, or the NEAR card's own). */
   function showError(action: DemoAction, e: unknown, box = 'error'): void {
-    record(action, e);
+    const info = errorInfo(e);
+    errors.push({ at: new Date(clock()).toISOString(), action, code: info.code, reason: info.reason, message: info.message, requestId: info.requestId });
     // Signed out by Journear (D695): a notice, not an error. The `disconnect` and the request it refused say the same
     // thing, so whichever comes second leaves the one notice in place.
     if (isSignedOut(e)) {
@@ -283,12 +284,6 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
       return;
     }
     alertText(box, plainMessage(e, action));
-  }
-
-  /** Keeps a failure for *Copy diagnostics* only. */
-  function record(action: DemoAction, e: unknown): void {
-    const info = errorInfo(e);
-    errors.push({ at: new Date(clock()).toISOString(), action, code: info.code, reason: info.reason, message: info.message, requestId: info.requestId });
   }
 
   function clearError(): void {
@@ -565,13 +560,9 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
       },
       (e: unknown) => {
         notice(null);
-        const code = errorInfo(e).code;
-        // The page's own sign-out ended the sign-in (D1025): nothing failed, so nothing is said (kept for diagnostics).
-        if (signingOut && code === 'login_cancelled') {
-          record('login', e);
-          render();
-          return;
-        }
+        const { code, reason } = errorInfo(e);
+        // D1026: the page's own sign-out (here or in another tab) ended the sign-in: no words; Sign out says its own.
+        if (code === 'login_cancelled' && reason === 'logout') return render();
         showError('login', e);
         // The page already looked signed in: back to the signed-out look, with Journear's card's own words. (A
         // sign-out or cancel of the page's own, a sign-in stopped for safety and "signed out elsewhere" keep theirs.)
@@ -678,19 +669,15 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
   el('login-email').addEventListener('click', () => login('email'));
   el('cancel-login').addEventListener('click', () => c.cancelLogin());
   // Not through `run`: it also works while an action waits for the wallet (D1025). `hana.logout()` ends that wait (the
-  // SDK closes the waiting window) and signs the device out, but SDK 0.7.0 keeps the loading sign-in running
-  // (`walletLoading`) until Journear's server answers its last request, which can take seconds: `cancelLogin()` ends
-  // it in the page now (`login_cancelled`, which `walletReady()` follows), so the action ends with no message and
-  // the page is signed out at once.
+  // SDK closes the waiting window) and, since D1026, the loading sign-in at once (`login_cancelled`, `data.reason:
+  // 'logout'`, which `walletReady()` follows): the action ends with no message and the page is signed out.
   el('logout').addEventListener('click', () => {
     if (signingOut || (pending && !waiting)) return;
     signingOut = true;
     clearError();
     notice(null);
     render();
-    const out = c.logout();
-    if (c.status === 'logging_in') c.cancelLogin();
-    out
+    c.logout()
       .then(
         () => {
           el('results').replaceChildren();

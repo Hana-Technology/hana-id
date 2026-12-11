@@ -12,7 +12,8 @@
 //    left: the card says "Taking a bit longer…" and the page stays usable.
 // 3. The held sign-in fails: the signed-out look again, with the card's own words, "Sign-in didn’t finish.".
 // 4. Sign out while a Sign click waits for the wallet (D1025): Sign out is clickable, the other actions wait their
-//    turn; it ends the wait (Journear's window closes) and the sign-in, the page is signed out with no failure words.
+//    turn; it ends the wait (Journear's window closes) and the sign-in (D1026), the page is signed out at once, with
+//    no failure words.
 //
 // With HANA_SHOTS_DIR set it also saves each state, desktop and narrow, for review:
 //   HANA_SHOTS_DIR=<dir> HANA_E2E_PORT_BASE=7000 corepack pnpm exec playwright test --project=chromium tests/demo-usable-while-loading.spec.ts
@@ -202,7 +203,8 @@ test.describe('the demo is usable while the wallet loads; never retried (D985)',
     const closed = win.waitForEvent('close');
     await signOut.click();
     await closed;
-    await expect(page.locator('#status')).toHaveText('Signed out.');
+    // At once (D1026): with POST /v1/login still held, nothing waits for Journear's server.
+    await expect(page.locator('#status')).toHaveText('Signed out.', { timeout: 2_000 });
     await expect(page.locator('#toasts')).toContainText('Signed out');
     await expect(page.locator('#error')).toBeHidden();
     await expect(page.locator('#notice')).toBeHidden();

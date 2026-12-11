@@ -893,7 +893,10 @@ button.addEventListener('click', async () => {
   So you can enable your Sign and Send buttons as soon as the sign-in window closes.
 - <a id="your-own-loading-state"></a>**Your own loading state** (SDK 0.7.0).
   - `hana.walletLoading` is `true` while the wallet loads: from the moment the sign-in window has done its part
-    (`loginProgress: chain`) until the sign-in ends, however it ends. It is `false` while the user is still in the
+    (`loginProgress: chain`) until the sign-in ends, however it ends. A sign-out meanwhile (`logout()`, a
+    disconnect) ends it at once: when `logout()` resolves, `status` is `logged_out`, `walletLoading` is `false`, and
+    `login()` has rejected with `login_cancelled` and `data.reason: 'logout'` (show nothing for it). From Journear
+    Passport's side, with every SDK version; before, the page looked signed in for a few seconds more. It is `false` while the user is still in the
     sign-in window, when signed in and when signed out. `status` stays `logging_in` throughout. The
     `walletLoadingChanged` event gives the new value at each change. Use it to show your app as signed in
     ("Usable while it loads", below); keep your Connect button enabled (a repeat `login()` joins).
@@ -1192,6 +1195,7 @@ early.on('unconfirmedAddressesEnd', ({ attempt, outcome }) => {
 | `code` (`data.reason`) | What happened | What your page does |
 |---|---|---|
 | `login_cancelled` (none, or `popup_closed`) | The user closed the Journear Passport window while it was waiting for them, or your page called `cancelLogin()` or a `login()` that replaced it ([section 4](#a-repeat-login-joins)). A window that closed itself at the chain step is never a cancel | nothing, or a quiet "Sign-in cancelled" |
+| `login_cancelled` (`logout`) | The user signed out (your `logout()`, a wallet library's disconnect, or a sign-out in another tab of your site) while the sign-in ran, for example while the wallet was loading. It ends at once | nothing: your sign-out shows its own result |
 | `login_cancelled` (`link_remove`) | This sign-in method was linked to someone's wallet, and the user chose to remove it. The window finishes the removal | show `userMessage` as information. Next time this method opens a new wallet of its own |
 | `login_cancelled` (`email_consent_declined`, `google_account_mismatch`) | A new Google user didn't share their email address with Journear Passport, then cancelled | offer email sign-in |
 | `link_pending` (`data.effectiveAtMs`) | This method waits to join a wallet. For an email, the window offers to cancel the link | say when it can open the wallet; until then the user signs in the other way |

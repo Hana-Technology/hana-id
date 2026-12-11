@@ -2627,10 +2627,20 @@ export class Vault {
   }
 
   private async finishLoginInner(pending: PendingLogin): Promise<LoginResult> {
-    const success = await pending.done;
+    // D1026: an abort (a sign-out, the page's cancel, a newer sign-in, the time limit) ends the sign-in for the page at
+    // once, not when its last request comes back: POST /v1/login doesn't take the abort, and a page that signed out
+    // meanwhile would go on looking signed in ("Almost ready…") until it answers. Nothing of it is kept either way.
+    let success: LoginSuccess;
+    try {
+      success = await Promise.race([pending.done, pending.whenAborted]);
+    } catch (e) {
+      // A key that still comes (the abort fell after the sign-in's last check) is zeroed, never used.
+      if (pending.aborted) void pending.done.then((late) => late.prk.fill(0), () => undefined);
+      throw e;
+    }
     if (pending.aborted) {
       success.prk.fill(0);
-      throw new VaultError('login_cancelled', 'A newer sign-in replaced this one');
+      throw pending.abortedWith ?? new VaultError('login_cancelled', 'A newer sign-in replaced this one');
     }
     const persistence = this.persistence;
     // The app keeps the wallet across reloads but this browser's storage can't: say so with the result too.
@@ -2697,7 +2707,8 @@ export class Vault {
     }
     // D411: an `at_login` app asks once per user and app, before the wallet opens. Never fails the login.
     if (success.emailShare) await this.loginEmailShare(s, success);
-    if (this.session !== s) throw new VaultError('login_cancelled', 'The sign-in ended');
+    // D1026: ended meanwhile (a sign-out during the email sheet): with the abort's own reason (`logout`).
+    if (this.session !== s) throw pending.abortedWith ?? new VaultError('login_cancelled', 'The sign-in ended');
     // D982 piece 4a: the early part's `confirmed` end only now, when nothing can fail the sign-in any more.
     pending.earlyDone();
     // D982 piece 4c: the record write may start now (once the record's answer is in too), in the background.
@@ -3587,7 +3598,8 @@ export class Vault {
     // logout: the user logged out of this app on this device. An unlock in flight here is discarded (D949), and a
     // sign-in or link still running in this tab ends, as it would in the tab that logged out.
     this.logoutEpoch++;
-    this.abortPending(new VaultError('login_cancelled', 'Logged out in another tab'));
+    // D1026: `data.reason: 'logout'`: the page's own sign-out (here, another tab's), no failure to show.
+    this.abortPending(new VaultError('login_cancelled', 'Logged out in another tab', { reason: 'logout' }));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
     if (s) this.endSession(true);
     this.dropDormant(true);
@@ -3659,7 +3671,8 @@ export class Vault {
     // A share still being made for this login is revoked by its own job once it exists, and no record is written for
     // it (D79): logout doesn't wait for it.
     if (s?.persist) s.persist.cancelled = true;
-    this.abortPending(new VaultError('login_cancelled', 'Logged out'));
+    // D1026: the sign-in's page hears this at once (`finishLoginInner`), with `data.reason: 'logout'`: its own act.
+    this.abortPending(new VaultError('login_cancelled', 'Logged out', { reason: 'logout' }));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out'));
     // D990: a sign-out takes the sign-in card away (its loading words, a failure's "Try again").
     this.signinCard?.dispose();

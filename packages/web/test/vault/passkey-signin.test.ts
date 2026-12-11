@@ -220,9 +220,13 @@ describe('a passkey sign-in (ES256)', () => {
     const stages = t.events.filter((e) => e.event === 'loginProgress').map((e) => (e.data as { stage: string }).stage);
     expect(stages).toContain('passkey');
     expect(stages).not.toContain('google');
-    // pk_test_ timings included: the stage names are a Google sign-in's.
+    // pk_test_ timings name the passkey's own stage (piece 6-2: the kind the progress stage already told), and nothing
+    // else of the passkey reaches the page.
     const others = t.portMessages.filter((m) => !(typeof m === 'object' && m !== null && (m as { event?: string }).event === 'loginProgress'));
-    expect(others.filter((m) => JSON.stringify(m).includes('passkey'))).toEqual([]);
+    const text = JSON.stringify(others);
+    expect(text).toMatch(/"passkey":\d/u);
+    expect(text).not.toMatch(/"google":\d/u);
+    expect(text.replace(/"passkey(?:Prompt)?":[\d.]+/gu, '')).not.toContain('passkey');
     expect(JSON.stringify(others)).not.toContain(subOf(d));
   });
 
@@ -459,13 +463,28 @@ describe('every doubt is a refusal before anything is sent', () => {
 const START_PLUS = 1_800_000_000_000 + 300_000;
 
 describe('a removal, read before `leave`', () => {
-  const retirement = (effectiveAtMs: number, inForce: boolean) => ({
+  const retirement = (effectiveAtMs: number, inForce: boolean, recorded = false) => ({
     requested_by: 'ab'.repeat(32),
     requested_at_ms: effectiveAtMs - 7 * 86_400_000,
     effective_at_ms: effectiveAtMs,
     in_force: inForce,
     in_force_at_ms: inForce ? effectiveAtMs : null,
-    recorded: false,
+    recorded,
+  });
+
+  it('in force and recorded: the notice says so (the window then names the date, D1017 line 8); `{error}` ends the sign-in', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const at = b.timers.now - 86_400_000;
+    b.backend.retirements.set(identityKeyHex(SCOPE, 'passkey', subOf(d)), retirement(at, true, true));
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run));
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removed', effectiveAtMs: at, waitMs: 7 * 86_400_000, recorded: true });
+    await reply(t, run, 2, { error: 'passkey_removed' });
+    expect((await pending).error?.code).toBe('login_cancelled');
+    expect(b.backend.passkeyLogins).toEqual([]);
   });
 
   it('waiting: the window is told before the wallet opens; `keep` goes on', async () => {
@@ -477,7 +496,7 @@ describe('a removal, read before `leave`', () => {
     const t = await tab(b);
     const { run, pending } = await start(t);
     await relay(t, run, await answer(d, run));
-    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removal_waiting', effectiveAtMs });
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removal_waiting', effectiveAtMs, waitMs: 7 * 86_400_000 });
     expect(b.backend.passkeyLogins).toEqual([]);
     await reply(t, run, 2, { choice: 'keep' });
     expect((await pending).error).toBeUndefined();
@@ -493,10 +512,10 @@ describe('a removal, read before `leave`', () => {
     const t = await tab(b);
     const { run, pending } = await start(t);
     await relay(t, run, await answer(d, run));
-    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removal_waiting', effectiveAtMs });
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removal_waiting', effectiveAtMs, waitMs: 7 * 86_400_000 });
     b.timers.advance(4.5 * 60_000);
     await reply(t, run, 2, { choice: 'keep' });
-    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_check', result: 'removed', effectiveAtMs });
+    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_check', result: 'removed', effectiveAtMs, waitMs: 7 * 86_400_000 });
     await reply(t, run, 4, { error: 'passkey_cancelled' });
     expect((await pending).error?.code).toBe('login_cancelled');
     expect(b.backend.passkeyLogins).toEqual([]);
@@ -512,7 +531,7 @@ describe('a removal, read before `leave`', () => {
     const t = await tab(b);
     const { run, pending } = await start(t);
     await relay(t, run, await answer(d, run));
-    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removed', effectiveAtMs: at });
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removed', effectiveAtMs: at, waitMs: 7 * 86_400_000 });
     // `keep` is no answer to a done removal.
     await reply(t, run, 2, { choice: 'keep' });
     expect((await pending).error?.code).toBe('token_invalid');

@@ -3045,6 +3045,37 @@ differs from the text above, or settles what the text left open:*
 - *Left for 6-2 to design: how "Use another way" continues the same sign-in after a `passkey_check` (the token slot is
   spent by then); today the window can only end it (`{error}`) and the page signs in again.*
 
+*2026-12-11, 6-2 as built (D1035; branch `feat/passkey-6-2-window`; `architecture.md` "The sign-in window's passkey
+step", `security.md` "Passkey sign-in in the sign-in window"). No contract change; no path or derivation input
+changes. Where it differs from the text above, or settles what the text left open:*
+
+- *The step lives in `/login` (`passkey-page.ts`) and reads the vault's notices itself: `passkey_check` screens and
+  answers there; `leave` with no banner closes the window; any other notice is handed to `/login/email`'s follow-up
+  mode with the notice it already read (a slot is read once). `/login`'s CSP lists the API only with `PASSKEYS=on`.*
+- *Timings: 6-1's note is done. `passkeyPrompt` (the device's sheets, the window's) and `passkey` (hello → answer
+  residual) are their own stages; a record holds them or Google's and email's, never both, so the limit holds.*
+- *`passkey_check` `removed` gains `waitMs` and `recorded`, `removal_waiting` gains `waitMs`, so the window writes
+  D1017's dates as D1023 does ("Passkey removed on 17 December" only once recorded, else "This passkey no longer
+  works here").*
+- *"Use another way" after a `passkey_check` is **not built** (open for the Tech Lead, D1035). Options: (a) the
+  window answers `{error}` and the page signs in again (no protocol change); (b) a new answer `{choice: 'other'}`:
+  the vault drops the passkey and reads a Google or email token from the next follow-up slot, the window returns to
+  the chooser and Google's callback or the email step writes there (the same sign-in, one more protocol answer, about
+  a day); (c) the window restarts the whole sign-in itself. Recommended (b) before partners; until then the screens
+  after a check (W21's, the removed passkey's) offer only their own way on, and closing the window ends the sign-in.
+  Before anything is relayed, W5 goes back to the chooser as 6.3 C says.*
+- *A removed passkey's screen has no button: the window ends the sign-in at once (`{error: 'passkey_removed'}`).
+  A waiting removal's screen has **Continue** only (`keep`); **Keep this passkey** and **Remove that sign-in** are
+  6-5's.*
+- *W8 and W25 are shown whole under "Signing in" (they are one line each); W22 under "Signing in" too.*
+- *The export window's passkey step is **not built**: the vault still refuses key export for a passkey wallet
+  (`isOwnLoginPath`), so no one meets it. It needs the export page's own check of the answer (the vault's
+  `checkPasskeyAnswer` on its two providers) and a passkey `/v1/login` body: a follow-up PR.*
+- *The e2e chain mock is the spec's own: `apps/e2e/tests/passkey-window.spec.ts` plays the vault (auth-params, the
+  relay, the notices) against PASSKEY_ENV's real `/login` at `localhost`, and checks each answer with the vault's
+  `checkPasskeyAnswer` over an in-test chain. The whole stack (the vault page, `/v1/login`, the mocked contract) with a
+  passkey is not in the e2e yet: it needs SDK 0.8.0 (6-3).*
+
 **Piece 6 is 17 to 21 days, not this spec's 10 to 13:** the old estimate had no removal screens, no Home cancel, no SDK
 gate and one backup path. With P5-a to P5-c (6 to 8) running first or beside, and 6-4 to 6-6 side by side, the
 elapsed time from start to staff testing on sandbox-dev (after 6-1, 6-2, 6-3 and the v7 upgrade) is about 10 to 12

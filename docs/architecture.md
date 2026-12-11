@@ -2565,8 +2565,8 @@ any user or partner:** every switch below is off, and with any one off every ans
 ### The vault's passkey sign-in (passkey-spec.md piece 6, PR 6-1, D1033; built, unreachable in every env)
 
 What the vault does with a passkey's answer (`packages/web/src/vault/passkey.ts`, `login.ts` `passkeyLogin`). **No
-user or partner reaches it:** no manifest has the switch, and the sign-in window (`auth/login-page.ts`) draws no passkey
-until piece 6-2: it drops `passkey` from the offered methods and runs exactly as before. The vault never calls WebAuthn.
+user or partner reaches it:** no manifest has the switch, and no released SDK is 0.8.0 (6-3). The window's side is
+the next section (piece 6-2). The vault never calls WebAuthn.
 
 - **The gate** (`passkeyOffered`): the env's build has `HanaEnv.passkey` whose `rpId` is the auth origin's exact host,
   `GET /v1/app` lists `passkey`, the page's hello names an SDK of `PASSKEY_SDK_MIN` (0.8.0) or later, and the page did
@@ -2612,8 +2612,58 @@ until piece 6-2: it drops `passkey` from the offered methods and runs exactly as
   publickey-credentials-create=()`; `/login`, `/home` and `/export` send `(self)` for both. The vault's frame never
   may. No bundle calls a WebAuthn Signal API (`build.test.ts`, `pages.test.ts`).
 
+- **Timings** (pk_test_ apps): a passkey sign-in has its own stages, `passkeyPrompt` (the device's sheets, from the
+  window) and `passkey` (hello → answer, less the window's parts), never Google's or email's; a record holds one kind
+  or the other, so `TIMINGS_MAX_KEYS` holds (`LOGIN_TIMING_PASSKEY_ONLY`, `LOGIN_TIMING_NOT_PASSKEY`).
+- **The notice's date** (D1035): `removed` carries `waitMs` (the removal's own wait) and `recorded: true` once the
+  chain recorded it; `removal_waiting` carries `waitMs`, so the window writes the date as D1023 does.
+
 Tests: `packages/web/test/vault/passkey-signin.test.ts` (with real ES256 and RS256 devices and the fake contract's
 verifier in `harness.ts`), `packages/core/test/passkey-relay.test.ts`, the window's in `test/auth/email-login.test.ts`.
+
+**Address impact: none.** No path, key or derivation input changes; no contract change.
+
+### The sign-in window's passkey step (passkey-spec.md piece 6, PR 6-2, D1035; built, unreachable in every env)
+
+`packages/web/src/auth/passkey-page.ts` (screens, relay, notices), `passkey-device.ts` (the WebAuthn options, the
+challenges, the answer's form, what a refusal means), `passkey-store.ts` (the saved passkeys), wired into
+`login-page.ts`. Every line is the Tech Lead's choice (D1027, `passkey-spec.md` 6.13: W1 to W11, W20 to W23, W25,
+W26 and the reused lines). **No user reaches it** while no manifest has the `passkey` block and no SDK is 0.8.0.
+
+- **The chooser** gains **Continue with a passkey** (W1, last, the key icon) only behind two locks: the vault's
+  auth-params offer `passkey` (6-1's gate) and this build's `HanaEnv.passkey.rpId` is the auth origin's host. Not in
+  export mode or a link task. A browser without WebAuthn gets no button and one muted line, "Passkeys don't work in
+  this browser." (W23). Otherwise `/login` is unchanged: the follow-up key sent only for a passkey is never stored
+  for Google, and Google and email run as before.
+- **Sign in** (6.3 A, B): the click calls `navigator.credentials.get()` at once with the ordinary challenge the window
+  built (`passkey:<scope>`, `passkeyExpiresAtMs`, the session nonce it recomputed), no `allowCredentials`; "Use your
+  passkey." (W2) while the sheet is up, and the `passkey` progress signal. The answer is relayed at once to the
+  login's slot under the relay key (the login entry is taken then), with the window's timings (`passkeyPrompt`).
+- **Sign up** (6.3 C): a closed or empty sheet shows "No passkey here?" (W3), W4, **Try again**, **Create a passkey**
+  (W6, W7 beside it) and **Use another way** (W5, back to the chooser: nothing was relayed). Create calls
+  `create()` (`rp.id` the passkey domain, a random 32-byte handle, the name W26, ES256 then RS256, discoverable,
+  verified, no attestation, `excludeCredentials` = the passkeys saved here), reads the key (`getPublicKey()`), saves
+  `{id, alg, key}` in `localStorage` (`hana.passkeys`, at most 20), then "Passkey created" (W9, W10) and **Continue**
+  (W11): `get()` with the registering challenge and `allowCredentials` = that id. A second passkey on the same device
+  is refused by the device (W8, **Try again**); a device that can't make one shows W25 with **Use another way**; a
+  `SecurityError` shows "Sign-in stopped" and W25's second sentence, the code in the report only.
+- **The vault's word** (6-1's notices, read by this page on the follow-up channel): `passkey_check` `not_ready` shows
+  W20 with **Continue** when this browser saved the key (a registering answer), else W20, W21 and **Try again**;
+  `unchecked` W22 with **Try again**; `removed` "Passkey removed on …" (recorded) or "This passkey no longer works
+  here", the "move your money" line, and the window ends the sign-in itself (`{error: 'passkey_removed'}`);
+  `removal_waiting` D1017's line with its date and **Continue** (`keep`; Keep and Remove are 6-5's). Each retry is
+  written to the slot after its notice. `leave` with no banner shows D990's words and closes; any other notice (a
+  banner, the last word) is handed to `/login/email`'s follow-up mode with the notice already read (the login entry's
+  `ahead`, since a slot is read once), which needs no email issuer for it.
+- **The page's CSP**: `/login` lists the API in `connect-src` only in a build with the switch (`PASSKEYS=on`, set by the
+  manifest's `passkey` block); otherwise it is fetch-free as before (D77).
+- **Not built here**: "Use another way" after the vault's check (D1035, open for the Tech Lead), and the export
+  window's passkey step (the vault still refuses export for a passkey wallet).
+
+Tests: `packages/web/test/auth/passkey-page.test.ts` (the screens, the locks, the relay, the notices, the hand-over;
+a software P-256 authenticator in `passkey-helpers.ts`), `passkey-device.test.ts`, `apps/e2e/tests/passkey-window.spec.ts`
+(Chromium's virtual authenticator against PASSKEY_ENV's real `/login` at `localhost`, the vault played by the spec,
+each answer checked by the vault's own `checkPasskeyAnswer`).
 
 **Address impact: none.** No path, key or derivation input changes; no contract change.
 

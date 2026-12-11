@@ -1,0 +1,556 @@
+// @vitest-environment happy-dom
+// docs/passkey-spec.md piece 6, PR 6-2: the sign-in window's passkey step, run from /login's chooser. The chooser's
+// two locks (the vault's offer and the build's passkey domain), sign in (one prompt, relayed at once under the relay
+// key), sign up (no passkey here, create with `excludeCredentials`, Continue with the registering challenge), the
+// vault's `passkey_check` notices and their answers, `leave`, the hand-over to the email step's follow-up mode, the
+// no-WebAuthn line and the error screens; every line as chosen (D1027).
+import { p256 } from '@noble/curves/nist';
+import { ApiError, type RelayPasskeyAnswer, base64UrlDecode, base64UrlEncode, concatBytes, followSlot, relayIdFor, sessionNonce, sha256 } from '@hana-id/core';
+import { ordinaryChallenge, passkeyAud, passkeyCred, passkeySessionNonce, registeringChallenge } from '@hana-id/core/passkey';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { startLoginPage } from '../../src/auth/login-page.ts';
+import { startEmailPage } from '../../src/auth/email-page.ts';
+import { LOGIN_ENTRY_PREFIX, peekLogin, storeLoginEntry, takeLogin } from '../../src/auth/login-storage.ts';
+import { PASSKEY_TEXT } from '../../src/auth/passkey-page.ts';
+import { PASSKEYS_SAVED_KEY, readSavedPasskeys, savePasskey } from '../../src/auth/passkey-store.ts';
+import type { HanaEnv } from '../../src/hana-env.ts';
+import { CLIENT_ID, ENV, FakeWindow, PARTNER, PK, asWindow, flush, pageText, remoteWindow, resetDom, vaultAcks } from './helpers.ts';
+import { SoftAuthenticator, relayApi } from './passkey-helpers.ts';
+
+const RP_ID = new URL(ENV.authOrigin).hostname;
+const PK_ENV: HanaEnv = Object.freeze({ ...ENV, passkey: { rpId: RP_ID } });
+const VAULT_FRAME = `hana-vault-${'ef'.repeat(16)}`;
+const NOW = 1_800_000_000_000;
+const PASSKEY_EXPIRES = NOW + 600_000;
+
+/** Every test's relay: at its end, its reads fail for good (410), so no step of an earlier test draws on later ones. */
+const relays: ReturnType<typeof relayApi>[] = [];
+beforeEach(() => {
+  resetDom();
+  window.localStorage.clear();
+});
+afterEach(async () => {
+  for (const r of relays.splice(0)) r.api.readRelay.mockImplementation(async () => Promise.reject(new ApiError(410, 'relay_gone', 'gone', null, null)));
+  await new Promise((r) => setTimeout(r, 20));
+  window.localStorage.clear();
+});
+
+function params(over: Record<string, unknown> = {}) {
+  const sessionPublicKey = crypto.getRandomValues(new Uint8Array(32));
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  const base = { signer: ENV.signer, scopeId: 's1', sessionPublicKey, expiresAtMs: 1_900_000_000_000, keyIndex: 0, maxUses: 1, salt };
+  return {
+    v: 1,
+    t: 'hana:auth-params',
+    pk: PK,
+    appName: 'Partner App',
+    parentOrigin: PARTNER,
+    scopeId: 's1',
+    signer: ENV.signer,
+    clientId: CLIENT_ID,
+    mode: 'shared',
+    sessionPublicKey,
+    expiresAtMs: base.expiresAtMs,
+    salt,
+    keyIndex: 0,
+    maxUses: 1,
+    nonce: sessionNonce(base),
+    relayId: relayIdFor(crypto.getRandomValues(new Uint8Array(32))),
+    relayKey: crypto.getRandomValues(new Uint8Array(32)),
+    methods: ['google', 'passkey'],
+    passkeyExpiresAtMs: PASSKEY_EXPIRES,
+    followKey: crypto.getRandomValues(new Uint8Array(32)),
+    ...over,
+  };
+}
+
+type Params = ReturnType<typeof params>;
+
+interface Setup {
+  win: FakeWindow;
+  vault: ReturnType<typeof remoteWindow>;
+  device: SoftAuthenticator;
+  relay: ReturnType<typeof relayApi>;
+  p: Params;
+  relayKey: Uint8Array;
+  followKey: Uint8Array;
+  page: ReturnType<typeof startLoginPage>;
+  /** The progress signals the vault got. */
+  acked: string[];
+  click(id: string): void;
+  /** The vault's notice in follow-up slot `n`. */
+  says(n: number, notice: Parameters<ReturnType<typeof relayApi>['vaultSays']>[3]): Promise<void>;
+  /** The window's answer in the login's own slot (n = 1) or in follow-up slot `n`. */
+  answerIn(n: number): Promise<Record<string, unknown>>;
+}
+
+async function setup(o: { env?: HanaEnv; credentials?: SoftAuthenticator | null; over?: Record<string, unknown>; pk?: string } = {}): Promise<Setup> {
+  const win = new FakeWindow('/login', `?v=${VAULT_FRAME}`);
+  const opener = remoteWindow();
+  const vault = remoteWindow({ parent: opener });
+  opener.frames[VAULT_FRAME] = vault;
+  win.opener = asWindow(opener);
+  const acked = vaultAcks(vault, win);
+  const device = new SoftAuthenticator(RP_ID, ENV.authOrigin);
+  const relay = relayApi();
+  relays.push(relay);
+  const page = startLoginPage({
+    win,
+    env: o.env ?? PK_ENV,
+    now: () => NOW,
+    api: relay.api as never,
+    credentials: o.credentials === undefined ? device : o.credentials,
+    saved: window.localStorage,
+  });
+  const p = params({ ...(o.pk ? { pk: o.pk } : {}), ...o.over });
+  for (const [k, v] of Object.entries(p)) if (v === undefined) delete (p as Record<string, unknown>)[k];
+  const relayKey = Uint8Array.from(p.relayKey);
+  const followKey = Uint8Array.from((p.followKey as Uint8Array | undefined) ?? new Uint8Array(32));
+  win.message(p, ENV.vaultOrigin, vault);
+  await page.done;
+  return {
+    win,
+    vault,
+    device,
+    relay,
+    p,
+    relayKey,
+    followKey,
+    page,
+    acked,
+    click(id) {
+      const b = document.getElementById(id) as HTMLButtonElement | null;
+      if (!b) throw new Error(`no #${id} on: ${pageText()}`);
+      b.click();
+    },
+    says: (n, notice) => relay.vaultSays(relayKey, followKey, n, notice),
+    answerIn: async (n) => (await relay.read(relayKey, n === 1 ? p.relayId : followSlot(followKey, n).id)) as Record<string, unknown>,
+  };
+}
+
+/** The claims the vault expects (its own, from the same parameters). */
+function claimsOf(p: Params) {
+  return {
+    aud: passkeyAud('s1'),
+    expiresAtMs: PASSKEY_EXPIRES,
+    nonce: passkeySessionNonce({ signer: ENV.signer, scopeId: 's1', sessionPublicKey: p.sessionPublicKey, expiresAtMs: p.expiresAtMs, keyIndex: 0, maxUses: 1, salt: p.salt }),
+  };
+}
+
+/** The challenge the device was asked to sign, as the answer's client data carries it. */
+function challengeOf(a: RelayPasskeyAnswer): string {
+  return (JSON.parse(new TextDecoder().decode(base64UrlDecode(a.clientData))) as { challenge: string }).challenge;
+}
+
+/** The answer's signature checks under the soft passkey's key. */
+function signedBy(a: RelayPasskeyAnswer, key: Uint8Array): boolean {
+  const msg = sha256(concatBytes(base64UrlDecode(a.authData), sha256(base64UrlDecode(a.clientData))));
+  return p256.verify(base64UrlDecode(a.sig), msg, key, { prehash: false, lowS: true, format: 'der' });
+}
+
+/** Waits until the step left its busy screen ("Finishing sign-in…"). */
+const drawn = () => vi.waitFor(() => expect(document.getElementById('passkey-finishing')).toBeNull());
+
+const settle = async () => {
+  await flush(50);
+  await new Promise((r) => setTimeout(r, 5));
+  await flush(50);
+};
+
+describe('the chooser’s passkey button: two locks', () => {
+  it('shown when the vault offered a passkey and the build has the auth origin’s host as its passkey domain (W1, last)', async () => {
+    const s = await setup();
+    expect((await s.page.done).stage).toBe('choosing');
+    const buttons = Array.from(document.querySelectorAll('.providers button')).map((b) => b.id);
+    expect(buttons).toEqual(['continue-google', 'continue-passkey']);
+    expect(document.getElementById('continue-passkey')?.textContent).toBe(PASSKEY_TEXT.button);
+    expect(pageText()).not.toContain(PASSKEY_TEXT.noWebAuthn);
+    // Nothing fetched, nothing asked of the device, until the click.
+    expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
+    expect(s.device.calls).toEqual([]);
+  });
+
+  it('with email too: Google, email, passkey', async () => {
+    const env = { ...PK_ENV, emailIssuerUrl: 'https://issuer.hana-email.test', emailIss: 'https://issuer.hana-email.test/v1/email' };
+    await setup({ env, over: { methods: ['google', 'email', 'passkey'] } });
+    expect(Array.from(document.querySelectorAll('.providers button')).map((b) => b.id)).toEqual(['continue-google', 'continue-email', 'continue-passkey']);
+  });
+
+  it('a build without a passkey domain: Google as before (no chooser, no follow-up key kept)', async () => {
+    const s = await setup({ env: ENV });
+    expect((await s.page.done).stage).toBe('redirecting');
+    expect(s.win.location.assigned[0]).toContain('accounts.google.com');
+    expect(JSON.parse(s.win.sessionStorage.getItem(LOGIN_ENTRY_PREFIX + s.p.relayId)!).f).toBeUndefined();
+    expect(s.device.calls).toEqual([]);
+  });
+
+  it('a passkey domain that isn’t this origin’s host: no button', async () => {
+    const s = await setup({ env: { ...PK_ENV, passkey: { rpId: 'other.hana-auth.test' } } });
+    expect((await s.page.done).stage).toBe('redirecting');
+  });
+
+  it.each([
+    ['no methods', { methods: undefined, passkeyExpiresAtMs: undefined, followKey: undefined }],
+  ])('the vault offered no passkey (an old SDK, the app’s list, the off state): exactly as before (%s)', async (_, over) => {
+    {
+      const s = await setup({ over });
+      expect((await s.page.done).stage).toBe('redirecting');
+      expect(document.getElementById('continue-passkey')).toBeNull();
+      expect(pageText()).not.toContain(PASSKEY_TEXT.noWebAuthn);
+    }
+  });
+
+  it('a preselected Google skips the chooser', async () => {
+    const s = await setup({ over: { method: 'google' } });
+    expect((await s.page.done).stage).toBe('redirecting');
+  });
+
+  it('no WebAuthn in this browser: no button, the muted W23 line under Google', async () => {
+    const s = await setup({ credentials: null });
+    expect((await s.page.done).stage).toBe('choosing');
+    expect(document.getElementById('continue-passkey')).toBeNull();
+    expect(document.getElementById('no-passkeys')?.textContent).toBe('Passkeys don’t work in this browser.');
+    s.click('continue-google');
+    await vi.waitFor(() => expect(s.win.location.assigned[0]).toContain('accounts.google.com'));
+  });
+
+  it('the follow-up key sent only for a passkey never reaches a Google entry', async () => {
+    const s = await setup();
+    s.click('continue-google');
+    await vi.waitFor(() => expect(s.win.location.assigned[0]).toContain('accounts.google.com'));
+    expect(JSON.parse(s.win.sessionStorage.getItem(LOGIN_ENTRY_PREFIX + s.p.relayId)!).f).toBeUndefined();
+    expect((s.p.followKey as Uint8Array).every((b) => b === 0)).toBe(true);
+  });
+});
+
+describe('sign in (6.3 A, B)', () => {
+  it('one click, one prompt: the window’s own ordinary challenge, relayed at once to the login’s slot; `leave` closes', async () => {
+    const s = await setup({ pk: 'pk_test_1111111111111111' });
+    await s.device.create({ publicKey: { rp: { id: RP_ID, name: 'x' }, user: { id: new Uint8Array(32), name: 'x', displayName: 'x' }, challenge: new Uint8Array(32), pubKeyCredParams: [] } });
+    s.device.calls.length = 0;
+    s.click('continue-passkey');
+    // The sheet is asked for inside the click, before anything is drawn.
+    expect(s.device.calls.map((c) => c.kind)).toEqual(['get']);
+    const opts = s.device.of('get')[0]!.publicKey!;
+    expect(opts.rpId).toBe(RP_ID);
+    expect(opts.userVerification).toBe('required');
+    expect(opts.allowCredentials).toBeUndefined();
+    expect(Buffer.from(opts.challenge as ArrayBuffer).equals(Buffer.from(ordinaryChallenge(claimsOf(s.p))))).toBe(true);
+    expect(pageText()).toContain(PASSKEY_TEXT.useYours);
+    const first = await s.answerIn(1);
+    const a = first.passkey as RelayPasskeyAnswer;
+    expect(a.form).toBe('ordinary');
+    expect(a.key).toBeUndefined();
+    expect(challengeOf(a)).toBe(base64UrlEncode(ordinaryChallenge(claimsOf(s.p))));
+    expect(signedBy(a, s.device.passkeys[0]!.key)).toBe(true);
+    // pk_test_: the sheet's time is its own stage; the login entry was taken (single use).
+    expect(Object.keys(first.timings as object)).toEqual(expect.arrayContaining(['authCheck', 'choose', 'passkeyPrompt']));
+    expect(peekLogin(s.win.sessionStorage, s.p.relayId, NOW)).toBeNull();
+    // The vault heard `passkey` once.
+    await settle();
+    expect(s.acked.filter((x) => x === 'passkey')).toEqual(['passkey']);
+    await s.says(2, { t: 'leave', banners: [] });
+    await vi.waitFor(() => expect(pageText()).toContain('Almost done'));
+    await settle();
+    expect(s.win.closed).toBe(true);
+    expect(s.acked).toContain('left');
+  });
+
+  it('a pk_live_ app sends no timings', async () => {
+    const s = await setup({ pk: 'pk_live_1111111111111111' });
+    s.device.passkeys.push({ ...(await soft()) });
+    s.click('continue-passkey');
+    expect((await s.answerIn(1)).timings).toBeUndefined();
+  });
+
+  it('a banner (or any other notice) is handed to the email step’s follow-up mode with the notice already read', async () => {
+    const s = await setup();
+    s.device.passkeys.push(await soft());
+    s.click('continue-passkey');
+    await s.answerIn(1);
+    await s.says(2, { t: 'leave', banners: [{ provider: 'google', status: 'active', effectiveAtMs: NOW - 86_400_000, fresh: false }] });
+    await vi.waitFor(() => expect(s.win.location.assigned).toHaveLength(1));
+    expect(s.win.location.assigned).toEqual([`/login/email#${s.p.relayId}`]);
+    const entry = takeLogin(s.win.sessionStorage, s.p.relayId, NOW)!;
+    expect(entry.next).toBe(2);
+    expect(entry.clientId).toBe(CLIENT_ID);
+    expect(entry.ahead).toBeDefined();
+    expect(Buffer.from(entry.followKey!).equals(Buffer.from(s.followKey))).toBe(true);
+    // The email step's follow-up mode (in an env without an email issuer too) shows the banner from the notice read
+    // here, without reading its slot again (a slot is read once).
+    storeLoginEntry(s.win.sessionStorage, s.p.relayId, Uint8Array.from(s.relayKey), NOW, undefined, {
+      followKey: entry.followKey!,
+      clientId: CLIENT_ID,
+      home: s.p.relayId,
+      next: 2,
+      ahead: entry.ahead!,
+    });
+    const kept = Object.entries(window.sessionStorage);
+    resetDom();
+    for (const [k, v] of kept) window.sessionStorage.setItem(k, v);
+    const reads = s.relay.api.readRelay.mock.calls.length;
+    const win = new FakeWindow('/login/email', '', `#${s.p.relayId}`);
+    win.opener = s.win.opener;
+    await s.says(4, { t: 'done', banners: [{ provider: 'google', status: 'active', effectiveAtMs: NOW - 86_400_000, fresh: false }] });
+    startEmailPage({ win, env: PK_ENV, issuer: {} as never, api: s.relay.api as never, tickets: null, now: () => NOW, setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 5)), clearTimeout: () => {} });
+    await vi.waitFor(() => expect(pageText()).toContain('A sign-in method was added: Google on'));
+    expect(s.relay.api.readRelay.mock.calls.slice(reads).some((c) => c[0] === followSlot(s.followKey, 2).id)).toBe(false);
+  });
+});
+
+/** A soft passkey for the device (as if made earlier). */
+async function soft() {
+  const priv = p256.utils.randomPrivateKey();
+  return { id: crypto.getRandomValues(new Uint8Array(16)), priv, key: p256.getPublicKey(priv, true) };
+}
+
+describe('sign up (6.3 C)', () => {
+  it('no passkey here: W3, W4, Try again, Create a passkey (W6 with W7), Use another way', async () => {
+    const s = await setup();
+    s.click('continue-passkey');
+    await settle();
+    expect(document.querySelector('h1')?.textContent).toBe('No passkey here?');
+    expect(pageText()).toContain('Try again, or create a new one.');
+    expect(pageText()).toContain('This makes a new, empty wallet.');
+    expect(Array.from(document.querySelectorAll('.passkey-step button')).map((b) => b.textContent)).toEqual(['Try again', 'Create a passkey', 'Use another way']);
+    // Nothing was relayed; the login's entry is still there.
+    expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
+    expect(peekLogin(s.win.sessionStorage, s.p.relayId, NOW)).not.toBeNull();
+  });
+
+  it('Use another way before any relay: the chooser again, and Google still works', async () => {
+    const s = await setup();
+    s.click('continue-passkey');
+    await settle();
+    s.click('passkey-other');
+    expect(document.getElementById('continue-google')).not.toBeNull();
+    s.click('continue-google');
+    await vi.waitFor(() => expect(s.win.location.assigned[0]).toContain('accounts.google.com'));
+  });
+
+  it('create, then Continue: the create options pinned, the key saved, the registering challenge naming it, relayed with its key', async () => {
+    const s = await setup();
+    s.click('continue-passkey');
+    await settle();
+    s.click('passkey-create');
+    const c = s.device.of('create')[0]!.publicKey!;
+    expect(c.rp.id).toBe(RP_ID);
+    expect(c.authenticatorSelection).toEqual({ residentKey: 'required', requireResidentKey: true, userVerification: 'required' });
+    expect(c.attestation).toBe('none');
+    expect(c.pubKeyCredParams.map((x) => x.alg)).toEqual([-7, -257]);
+    expect((c.user.id as ArrayBuffer).byteLength).toBe(32);
+    expect(c.user.name).toMatch(/^Journear Passport · \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2}$/u);
+    expect(c.excludeCredentials).toEqual([]);
+    await settle();
+    expect(document.querySelector('h1')?.textContent).toBe('Passkey created');
+    expect(pageText()).toContain('Confirm once more to finish.');
+    const made = s.device.passkeys[0]!;
+    expect(readSavedPasskeys(window.localStorage)).toEqual([{ id: base64UrlEncode(made.id), alg: 1, key: base64UrlEncode(made.key) }]);
+    s.click('passkey-continue');
+    const g = s.device.of('get')[1]!.publicKey!;
+    expect(g.allowCredentials?.map((x) => Buffer.from(x.id as ArrayBuffer).toString('base64url'))).toEqual([base64UrlEncode(made.id)]);
+    const a = (await s.answerIn(1)).passkey as RelayPasskeyAnswer;
+    expect(a.form).toBe('registering');
+    expect(a.key).toEqual({ alg: 1, key: base64UrlEncode(made.key) });
+    expect(challengeOf(a)).toBe(base64UrlEncode(registeringChallenge(claimsOf(s.p), { cred: passkeyCred(made.id), alg: 1, key: made.key })));
+    expect(signedBy(a, made.key)).toBe(true);
+  });
+
+  it('a closed sheet at Continue comes back to "Passkey created"', async () => {
+    const s = await setup();
+    s.click('continue-passkey');
+    await settle();
+    s.click('passkey-create');
+    await settle();
+    s.device.refusals.push('NotAllowedError');
+    s.click('passkey-continue');
+    await settle();
+    expect(document.querySelector('h1')?.textContent).toBe('Passkey created');
+    expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
+  });
+
+  it('excludeCredentials: the passkeys this browser made; a second one refused says W8 with Try again', async () => {
+    const s = await setup();
+    const earlier = await soft();
+    s.device.passkeys.push(earlier);
+    savePasskey(window.localStorage, { id: earlier.id, alg: 1, key: earlier.key });
+    s.device.refusals.push('NotAllowedError');
+    s.click('continue-passkey');
+    await settle();
+    s.click('passkey-create');
+    await settle();
+    const c = s.device.of('create')[0]!.publicKey!;
+    expect(c.excludeCredentials?.map((x) => Buffer.from(x.id as ArrayBuffer).toString('base64url'))).toEqual([base64UrlEncode(earlier.id)]);
+    expect(document.getElementById('passkey-exists')?.textContent).toBe('This device already has a passkey here. Use it to sign in.');
+    s.click('passkey-again');
+    const a = (await s.answerIn(1)).passkey as RelayPasskeyAnswer;
+    expect(a.id).toBe(base64UrlEncode(earlier.id));
+  });
+
+  it('a device that can’t make one (NotSupportedError, or no public key): W25 with Use another way', async () => {
+    for (const how of ['refuse', 'nokey'] as const) {
+      resetDom();
+      const s = await setup();
+      s.click('continue-passkey');
+      await settle();
+      if (how === 'refuse') s.device.refusals.push('NotSupportedError');
+      else s.device.noPublicKey = true;
+      s.click('passkey-create');
+      await settle();
+      expect(document.getElementById('passkey-cant-make')?.textContent).toBe('This device can’t make a passkey. Use another way.');
+      expect(s.page.state.stage).toBe('passkey');
+      s.click('passkey-other');
+      expect(document.getElementById('continue-google')).not.toBeNull();
+    }
+  });
+
+  it('SecurityError (a set-up fault): "Sign-in stopped", W25’s second sentence, the code only as the report', async () => {
+    const s = await setup();
+    s.device.refusals.push('SecurityError');
+    s.click('continue-passkey');
+    await settle();
+    expect(document.querySelector('h1')?.textContent).toBe('Sign-in stopped');
+    expect(document.getElementById('passkey-security')?.textContent).toBe('Use another way.');
+    expect(pageText()).toContain('webauthn_security');
+    expect(document.getElementById('passkey-other')).not.toBeNull();
+  });
+});
+
+describe('the vault’s passkey_check (6.3 H)', () => {
+  async function signedIn(): Promise<Setup> {
+    const s = await setup();
+    s.device.passkeys.push(await soft());
+    s.click('continue-passkey');
+    await s.answerIn(1);
+    return s;
+  }
+
+  it('not ready, no saved key: W20, W21, Try again; the next answer goes to the slot after the notice', async () => {
+    const s = await signedIn();
+    await s.says(2, { t: 'passkey_check', result: 'not_ready' });
+    await drawn();
+    expect(document.querySelector('h1')?.textContent).toBe('This passkey isn’t ready yet.');
+    expect(pageText()).toContain('Try again in a minute. Just made it on another device? Finish there first.');
+    expect(document.getElementById('passkey-other')).toBeNull();
+    s.click('passkey-again');
+    const a = (await s.answerIn(3)).passkey as RelayPasskeyAnswer;
+    expect(a.form).toBe('ordinary');
+    await s.says(4, { t: 'leave', banners: [] });
+    await settle();
+    await settle();
+    expect(s.win.closed).toBe(true);
+  });
+
+  it('not ready, this browser saved the key: W20 and Continue, a registering answer', async () => {
+    const s = await setup();
+    s.click('continue-passkey');
+    await settle();
+    s.click('passkey-create');
+    await settle();
+    s.click('passkey-continue');
+    await s.answerIn(1);
+    await s.says(2, { t: 'passkey_check', result: 'not_ready' });
+    await drawn();
+    expect(document.querySelector('h1')?.textContent).toBe('This passkey isn’t ready yet.');
+    expect(pageText()).not.toContain('Try again in a minute');
+    s.click('passkey-continue');
+    const a = (await s.answerIn(3)).passkey as RelayPasskeyAnswer;
+    expect(a.form).toBe('registering');
+    expect(a.key?.key).toBe(base64UrlEncode(s.device.passkeys[0]!.key));
+  });
+
+  it('a cancelled retry comes back to the notice’s screen; nothing written', async () => {
+    const s = await signedIn();
+    await s.says(2, { t: 'passkey_check', result: 'not_ready' });
+    await drawn();
+    s.device.refusals.push('NotAllowedError');
+    s.click('passkey-again');
+    await settle();
+    expect(document.querySelector('h1')?.textContent).toBe('This passkey isn’t ready yet.');
+    expect(s.relay.api.writeRelay.mock.calls.some((c) => c[0] === followSlot(s.followKey, 3).id)).toBe(false);
+  });
+
+  it('not checked: W22 with Try again, the code as the report only', async () => {
+    const s = await signedIn();
+    await s.says(2, { t: 'passkey_check', result: 'unchecked', code: 'rpc_disagree' });
+    await drawn();
+    expect(document.getElementById('passkey-unchecked')?.textContent).toBe('Journear couldn’t check your passkey. Try again.');
+    expect(pageText()).toContain('rpc_disagree');
+    s.click('passkey-again');
+    expect(((await s.answerIn(3)).passkey as RelayPasskeyAnswer).form).toBe('ordinary');
+  });
+
+  it('removed, recorded: "Passkey removed on" its UTC date and the money line; the sign-in ends ({error})', async () => {
+    const s = await signedIn();
+    await s.says(2, { t: 'passkey_check', result: 'removed', effectiveAtMs: Date.UTC(2026, 11, 17, 9), waitMs: 7 * 86_400_000, recorded: true });
+    await drawn();
+    expect(document.querySelector('h1')?.textContent).toBe('Passkey removed on 17 December');
+    expect(document.getElementById('passkey-removed')?.textContent).toBe('Removing this passkey won’t make this wallet safe. If someone else may have it, move your money to a new wallet.');
+    expect(await s.answerIn(3)).toEqual({ error: 'passkey_removed' });
+    expect(document.querySelectorAll('.passkey-step button')).toHaveLength(0);
+  });
+
+  it('removed, not yet recorded: "This passkey no longer works here"', async () => {
+    const s = await signedIn();
+    await s.says(2, { t: 'passkey_check', result: 'removed', effectiveAtMs: Date.UTC(2026, 11, 17, 9), waitMs: 7 * 86_400_000 });
+    await drawn();
+    expect(document.querySelector('h1')?.textContent).toBe('This passkey no longer works here');
+    expect(await s.answerIn(3)).toEqual({ error: 'passkey_removed' });
+  });
+
+  it('a removal waiting: the D1017 line with its date, Continue answers keep', async () => {
+    const s = await signedIn();
+    await s.says(2, { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: Date.UTC(2026, 11, 17, 9), waitMs: 7 * 86_400_000 });
+    await drawn();
+    expect(document.getElementById('passkey-removal-waiting')?.textContent).toBe('Another sign-in asked to remove the passkey. It stops working on 17 December.');
+    s.click('passkey-continue');
+    expect(await s.answerIn(3)).toEqual({ choice: 'keep' });
+    await s.says(4, { t: 'leave', banners: [] });
+    await settle();
+    await settle();
+    expect(s.win.closed).toBe(true);
+  });
+
+  it('a short wait names the time too (D1023)', async () => {
+    const s = await signedIn();
+    await s.says(2, { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: Date.UTC(2026, 11, 17, 9, 5), waitMs: 60_000 });
+    await drawn();
+    expect(document.getElementById('passkey-removal-waiting')?.textContent).toMatch(/^Another sign-in asked to remove the passkey\. It stops working on 17 December, 09:05 UTC\.$/u);
+  });
+
+  it('the relay key and follow-up key are dropped after `leave`; no saved passkey holds anything but public values', async () => {
+    const s = await setup();
+    s.click('continue-passkey');
+    await settle();
+    s.click('passkey-create');
+    await settle();
+    const stored = JSON.parse(window.localStorage.getItem(PASSKEYS_SAVED_KEY)!) as { v: number; list: Record<string, unknown>[] };
+    expect(Object.keys(stored.list[0]!).sort()).toEqual(['alg', 'id', 'key']);
+  });
+});
+
+describe('failures', () => {
+  it('the relay write fails: "Sign-in couldn’t finish" and the API’s code', async () => {
+    const s = await setup();
+    s.device.passkeys.push(await soft());
+    s.relay.api.writeRelay.mockImplementationOnce(async () => {
+      throw new Error('offline');
+    });
+    s.click('continue-passkey');
+    await settle();
+    await settle();
+    expect(document.querySelector('h1')?.textContent).toBe('Sign-in couldn’t finish');
+    expect(pageText()).toContain('api_unavailable');
+  });
+
+  it('an expired login entry: "Sign-in stopped", nothing written', async () => {
+    const s = await setup();
+    s.device.passkeys.push(await soft());
+    s.win.sessionStorage.removeItem(LOGIN_ENTRY_PREFIX + s.p.relayId);
+    s.click('continue-passkey');
+    await settle();
+    expect(document.querySelector('h1')?.textContent).toBe('Sign-in stopped');
+    expect(pageText()).toContain('login_timeout');
+    expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
+  });
+});

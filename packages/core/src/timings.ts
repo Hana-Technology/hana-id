@@ -26,6 +26,11 @@ export const LOGIN_TIMING_STAGES = [
   // Login popup (/login), only when it shows the method chooser (an app with email): the user choosing, chooser shown
   // → click. A Google-only app's login never has it.
   'choose',
+  // Passkey sign-in only (piece 6), the sign-in window (/login): the device's passkey sheets, each from the click that
+  // opened one to the device's answer (the person at Face ID, Touch ID, Windows Hello or a PIN), added up over the
+  // sign-in's prompts (a sign-up's two, a try again). A Google or email sign-in never has it, even after a passkey
+  // prompt the person closed (the window reports it only beside a passkey's answer).
+  'passkeyPrompt',
   // Email login only, the email step (/login/email), each a sum on that page's clock: `emailLoad` its navigation (the
   // chooser's click → the address screen), `emailEntry` the user typing the address, `emailStart` the issuer's `start`
   // (and any `resend`) round trips, `emailCode` the wait for the code (the mail's delivery and the user typing it),
@@ -43,6 +48,11 @@ export const LOGIN_TIMING_STAGES = [
   // user at Google and Google's pages, plus the relay's network legs, which no single clock sees (the callback's
   // CORS preflight and POST upstream, the vault's read response downstream: about 1.5 API round trips).
   'google',
+  // Passkey sign-in only (piece 6): the same residual for a passkey's answer, in place of `google` (the two never meet
+  // in one record): the person at the chooser and on the window's passkey screens, and the relay's network legs, once
+  // the window's own parts (`authCheck`, `choose`, `passkeyPrompt`) and the relay's (`relayHeld`) are taken out. The
+  // vault's check of the answer (both NEAR providers, the proof) falls in `verify`, with any screen it led to.
+  'passkey',
   // Callback page (/login/callback), the load that brought Google's first answer when the sign-in asks Google twice
   // (token_first, D270: the access token first, then the ID token), on that load's own clock and carried to the next
   // load in the sign-in's stored entry (D994): `firstLoad` from the navigation's start to the page's script running
@@ -179,6 +189,33 @@ export const UNLOCK_TIMING_DETAILS = [
   /** The vault's own time, hello received → ready sent. */
   'vault',
 ] as const;
+
+/**
+ * The login stages only a passkey sign-in has (piece 6). A passkey sign-in never has any of LOGIN_TIMING_NOT_PASSKEY,
+ * and no other sign-in has these, so each kind of record fits the port's limit (test/timings.test.ts) though all the
+ * names together would not.
+ */
+export const LOGIN_TIMING_PASSKEY_ONLY: readonly (typeof LOGIN_TIMING_STAGES)[number][] = Object.freeze(['passkeyPrompt', 'passkey']);
+/** The login stages and details a passkey sign-in never has: Google's and the callback page's, and the email step's. */
+export const LOGIN_TIMING_NOT_PASSKEY: readonly string[] = Object.freeze([
+  'emailLoad',
+  'emailEntry',
+  'emailStart',
+  'emailCode',
+  'emailVerify',
+  'emailRelay',
+  'google',
+  'firstLoad',
+  'firstPrep',
+  'callbackRedirect',
+  'callbackFetch',
+  'callbackBoot',
+  'callbackPrep',
+  'accessRead',
+  'matchRtt',
+  'standing',
+  'matchLate',
+]);
 
 /** At most this many entries in one timings record (the port's limit). */
 export const TIMINGS_MAX_KEYS = 48;

@@ -68,6 +68,12 @@ export interface AuthHostEnv {
    * whole (logged): the page then has the stricter policy and its preview can't reach a provider (the quiet line).
    */
   EVM_PREVIEW_ORIGINS?: string;
+  /**
+   * Passkey sign-in (the manifest's `passkey` block, docs/passkey-spec.md piece 6-2): `"on"` gives `/login` the API in
+   * its connect-src (it relays a passkey's answer and reads the vault's notices through the login relay), as the
+   * build's meta policy does. Anything else: `/login` fetches nothing, as before.
+   */
+  PASSKEYS?: string;
   /** Static assets: packages/web/dist/pages/<env>/auth. */
   ASSETS: Fetcher;
   /** The build id, set only by the `deploy:pages` script (../build.ts); served at BUILD_PATH. */
@@ -79,7 +85,7 @@ export const GOOGLE_TOKENINFO_ORIGIN = 'https://oauth2.googleapis.com';
 
 /** Each auth page's directives on top of the base policy (docs/batch-b-spec.md "Origins and pages"). */
 /** `origins.rpc` is the NEAR RPC origin, or the primary and fallback origins separated by a space. */
-export function authPageDirectives(pathname: string, origins: { api: string; rpc: string; emailIssuer?: string | null; demoBalance?: boolean; preview?: readonly string[] }): string[] | null {
+export function authPageDirectives(pathname: string, origins: { api: string; rpc: string; emailIssuer?: string | null; demoBalance?: boolean; preview?: readonly string[]; passkeys?: boolean }): string[] | null {
   switch (pathname) {
     case '/login/callback':
       // token_first (D270): the callback asks Google's tokeninfo for the access token's `sub`, in an env with an email
@@ -88,9 +94,9 @@ export function authPageDirectives(pathname: string, origins: { api: string; rpc
     case '/login/email':
       // The email step (build plan batch 8a): the issuer's start, resend and verify, and the relay write to the API.
       return ["frame-ancestors 'none'", `connect-src ${origins.emailIssuer ? `${origins.emailIssuer} ` : ''}${origins.api}`];
-    // The login popup fetches nothing (D77).
+    // The login popup fetches nothing (D77); with passkeys on, the login relay at the API (piece 6-2).
     case '/login':
-      return ["frame-ancestors 'none'"];
+      return origins.passkeys ? ["frame-ancestors 'none'", `connect-src ${origins.api}`] : ["frame-ancestors 'none'"];
     // The approval popup decodes and renders what the vault sent; in a dev testnet env it may also read a mainnet demo
     // wallet's balance from Hana's two pinned endpoints, and with the EVM transaction preview on (D976 phase 2) ask its
     // providers (packages/web src/auth/pages.ts lists the same, in the same order).
@@ -321,7 +327,7 @@ export async function handleAuthHost(request: Request, env: AuthHostEnv): Promis
   // other pages don't use it.
   const issuerBroken = url.pathname === '/login/email' && !!env.EMAIL_ISSUER_URL && !emailIssuer;
   const preview = url.pathname === '/approve' ? previewOrigins(env.EVM_PREVIEW_ORIGINS) : [];
-  const directives = api && rpc && !issuerBroken ? authPageDirectives(url.pathname, { api, rpc, emailIssuer, demoBalance: env.MAINNET_DEMO_BALANCE === '1', preview }) : null;
+  const directives = api && rpc && !issuerBroken ? authPageDirectives(url.pathname, { api, rpc, emailIssuer, demoBalance: env.MAINNET_DEMO_BALANCE === '1', preview, passkeys: env.PASSKEYS === 'on' }) : null;
   if (!directives) {
     log({ event: 'auth_page', endpoint: url.pathname, outcome: 'error', status: 503, code: 'misconfigured' }, 'error');
     return unavailable(head);

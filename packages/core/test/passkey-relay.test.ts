@@ -68,6 +68,8 @@ describe('the passkey_check notice', () => {
       { t: 'passkey_check', result: 'unchecked', code: 'providers_disagree' },
       { t: 'passkey_check', result: 'removed', effectiveAtMs: 5 },
       { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5 },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, waitMs: 600_000 },
+      { t: 'passkey_check', result: 'removed', effectiveAtMs: 5, waitMs: 0, recorded: true },
     ]) {
       expect(isFollowNotice(n), JSON.stringify(n)).toBe(true);
       expect(isUnansweredNotice(n as never)).toBe(false);
@@ -82,6 +84,10 @@ describe('the passkey_check notice', () => {
       { t: 'passkey_check', result: 'unchecked', code: 'Has Spaces' },
       { t: 'passkey_check', result: 'unchecked', code: 'x'.repeat(65) },
       { t: 'passkey_check', result: 'unchecked', sub: 'ab' },
+      { t: 'passkey_check', result: 'not_ready', waitMs: 5 },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, waitMs: -1 },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, recorded: true },
+      { t: 'passkey_check', result: 'removed', effectiveAtMs: 5, recorded: false },
     ]) {
       expect(isFollowNotice(n), JSON.stringify(n)).toBe(false);
     }

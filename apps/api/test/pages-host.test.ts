@@ -160,6 +160,15 @@ describe('auth origin Worker', () => {
     }
   });
 
+  it('passkeys on (PASSKEYS = "on", piece 6-2): /login reaches the API (the login relay) and nothing else; off: as before', async () => {
+    expect(csp(await call(authWorker, authEnv({ PASSKEYS: 'on' }), `${AUTH}/login`))).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://api.test`);
+    for (const off of [{}, { PASSKEYS: 'off' }, { PASSKEYS: '1' }]) expect(csp(await call(authWorker, authEnv(off), `${AUTH}/login`))).toBe(`${BASE}; frame-ancestors 'none'`);
+    // No other page's policy changes with it.
+    for (const path of AUTH_PAGE_PATHS.filter((p) => p !== '/login')) {
+      expect(csp(await call(authWorker, authEnv({ PASSKEYS: 'on' }), `${AUTH}${path}`)), path).toBe(csp(await call(authWorker, authEnv(), `${AUTH}${path}`)));
+    }
+  });
+
   it('the approval popup reaches the mainnet demo’s two balance endpoints only in a dev testnet env (D429)', async () => {
     expect(csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`))).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://mainnet.base.org https://horizon.stellar.org`);
     expect(csp(await call(authWorker, authEnv(), `${AUTH}/approve`))).toBe(`${BASE}; frame-ancestors 'none'`);

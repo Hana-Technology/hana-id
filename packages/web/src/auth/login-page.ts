@@ -8,7 +8,10 @@
 // slot. A preselected `method` (`hana.login({method})`) skips the chooser. It makes no API call (D77): the app's facts it shows
 // and uses (name, parent origin, scope, Google client) are the authenticated preparer's, which read them from the API
 // itself, and the API checks them again on POST /v1/login before anything is relayed (docs/security.md "The login
-// popup trusts the vault's app facts").
+// popup trusts the vault's app facts"). The one exception is the passkey step (piece 6-2, passkey-page.ts): when the
+// vault offered a passkey and this build has a passkey domain, a third button runs it here, without a navigation, and
+// it writes the device's answer to the login relay and reads the vault's notices itself (the login relay only; the
+// page's CSP opens `connect-src` to the API only in such a build).
 //
 // Opener modes:
 //   partner  /login?v=<vault frame name>  opened by the partner page; the vault is window.opener.frames[v]
@@ -32,6 +35,9 @@
 // SECURITY: auth-params carries relayKey, the one session secret that crosses postMessage. It is accepted only from
 // the authenticated sender, kept only in sessionStorage, and the in-memory copy is zeroed.
 import { type LoginMethod, type WindowMessage, fromHex, homeNonce, isTestPublishableKey, linkChangeNonce, parseWindowMessage, sessionNonce } from '@hana-id/core';
+import { type AuthApi, authApi } from './api.ts';
+import { type PasskeyCredentials, type PasskeySession, webAuthnIn } from './passkey-device.ts';
+import { PASSKEY_TEXT, type PasskeyStep, startPasskeyStep } from './passkey-page.ts';
 import type { HanaEnv } from '../hana-env.ts';
 import { BRAND } from '@hana-id/brand';
 import { type Dom, SIGN_IN_WINDOW, askerBox, dom, errorView } from './dom.ts';
@@ -42,7 +48,7 @@ import { PageError, STORAGE_BLOCKED, safetyStop, uncheckedStop } from './errors.
 const FROM_APP = 'the app';
 import { type EmailContext, storeEmailContext } from './email-storage.ts';
 import { GOOGLE_EMAIL_FLOW, type GoogleEmailFlow, googleAuthUrl, loginGoogleRequest } from './google.ts';
-import { type FollowEntry, addLoginTimings, storeLoginEntry } from './login-storage.ts';
+import { type FollowEntry, addLoginTimings, storeLoginEntry, takeLogin } from './login-storage.ts';
 import { appLogo } from './logo.ts';
 import { type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed } from './page-window.ts';
 import { markEmailShare } from './share-handoff.ts';
@@ -72,13 +78,25 @@ export interface LoginPageDeps {
   perfNow?: () => number;
   /** How a login asks Google for the email scope (auth/google.ts GOOGLE_EMAIL_FLOW; tests run every flow). */
   googleEmailFlow?: GoogleEmailFlow;
+  /**
+   * Passkey sign-in (piece 6-2): the API's login relay (default: the env's), the browser's WebAuthn calls (default:
+   * `navigator.credentials` when the browser has WebAuthn; null: it has none) and the auth origin's `localStorage` for
+   * the passkeys made here (default: `window.localStorage`). None of them is touched unless the vault offered a passkey
+   * and this build has one (`HanaEnv.passkey`).
+   */
+  api?: AuthApi;
+  credentials?: PasskeyCredentials | null;
+  saved?: Storage | null;
+  setTimeout?: (fn: () => void, ms: number) => unknown;
 }
 
 export type LoginPageState =
   | { readonly stage: 'connecting'; readonly mode: OpenerMode }
   | { readonly stage: 'checking'; readonly mode: OpenerMode }
-  /** The method chooser is shown (an app with email); a click moves on to `redirecting`. */
+  /** The method chooser is shown (an app with email, or a passkey offered); a click moves on to `redirecting`. */
   | { readonly stage: 'choosing'; readonly mode: OpenerMode }
+  /** Piece 6-2: the passkey step runs in this page (passkey-page.ts); its own stages are the step's. */
+  | { readonly stage: 'passkey'; readonly mode: OpenerMode; readonly step: PasskeyStep }
   | { readonly stage: 'redirecting'; readonly mode: OpenerMode; readonly url: string }
   | { readonly stage: 'error'; readonly code: string };
 
@@ -118,6 +136,25 @@ function openerPath(opener: Window): string | null {
  * token of this client with this nonce, and only for an entry marked so. None for the shared client.
  */
 const exitEntry = (msg: { exit?: true; clientId: string }, nonce: string): FollowEntry => (msg.exit ? { exit: true, clientId: msg.clientId, nonce } : {});
+
+/** Whether this build has a passkey domain, and it is exactly the auth origin's host (the window's own lock, 6.4). */
+export function passkeyBuild(env: Pick<HanaEnv, 'passkey' | 'authOrigin'>): boolean {
+  if (!env.passkey) return false;
+  try {
+    return env.passkey.rpId === new URL(env.authOrigin).hostname;
+  } catch {
+    return false;
+  }
+}
+
+/** The auth origin's `localStorage`, or null where the browser refuses it. */
+function localStore(win: PageWindow): Storage | null {
+  try {
+    return (win as unknown as { localStorage?: Storage }).localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
 
 export function startLoginPage(deps: LoginPageDeps): LoginPage {
   const { win, env } = deps;
@@ -301,6 +338,27 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       const follow = mode !== 'export' && msg.followKey && (msg.task || msg.emailRecord === true || msg.methods?.includes('email')) ? msg.followKey : null;
       /** token_first's record-only login (D270): an app without email login, so no follow-up mode after Google. */
       const record = !!follow && !task && msg.emailRecord === true;
+      // Piece 6-2 (D1028): a passkey, only behind both locks: the vault offered one (its own gate: the env, the app,
+      // the page's SDK) and this build has a passkey domain that is exactly this origin's host. Not in export mode (the
+      // export window has its own step) nor in a link task. The follow-up key is copied for the passkey step before the
+      // message's own copy is zeroed below; the Google and email paths never see it unless they had it before.
+      const passkeyOn = mode !== 'export' && !task && passkeyBuild(env) && !!msg.methods?.includes('passkey') && msg.passkeyExpiresAtMs !== undefined && !!msg.followKey;
+      const passkeyFollow = passkeyOn ? Uint8Array.from(msg.followKey as Uint8Array) : null;
+      /** The values every passkey challenge of this sign-in commits to, copied from the checked message. */
+      const passkeySession: PasskeySession | null = passkeyOn
+        ? {
+            signer: env.signer,
+            scopeId: msg.scopeId,
+            sessionPublicKey: Uint8Array.from(msg.sessionPublicKey),
+            expiresAtMs: msg.expiresAtMs,
+            keyIndex: msg.keyIndex,
+            maxUses: msg.maxUses,
+            salt: Uint8Array.from(msg.salt),
+            passkeyExpiresAtMs: msg.passkeyExpiresAtMs as number,
+          }
+        : null;
+      /** The browser's WebAuthn (none: many in-app and old browsers), asked only when a passkey is offered. */
+      const webauthn = passkeyOn ? (deps.credentials === undefined ? webAuthnIn(win as unknown as Parameters<typeof webAuthnIn>[0]) : deps.credentials) : null;
       const googleNonce = task?.prove.method === 'google' ? task.prove.nonce : msg.nonce;
       // The login's own Google request (auth/google.ts): token_first asks for the email access token first.
       const googleRequest = loginGoogleRequest({
@@ -352,9 +410,8 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       // D912: the other apps that use this wallet, as the vault sent them (none: nothing drawn, the screen as before).
       // Not in export mode: that sign-in only confirms it's you for the key window, which has its own words.
       const shared = () => (mode === 'export' ? null : sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown));
-      // Email is offered only by the vault or the export window, only for an env with an email issuer.
-      // A passkey (piece 6) is not drawn by this window yet: its chooser button and steps come with the window's own
-      // piece, so it is dropped here and the window behaves exactly as before (Google, or Google and email).
+      // Email is offered only by the vault or the export window, only for an env with an email issuer. A passkey is not
+      // among these: it has its own two locks (`passkeyOn` above) and its own button.
       const offered = msg.methods?.filter((m) => m !== 'passkey');
       const methods: readonly LoginMethod[] = offered && offered.includes('email') && env.emailIssuerUrl ? offered : ['google'];
       /** The email context: the email step's facts, and (batch 8b) the follow-up mode's, which a Google login needs too. */
@@ -430,36 +487,95 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
         else toGoogle(false);
         return;
       }
-      if (!methods.includes('email') || msg.method === 'google') {
+      if ((!methods.includes('email') && !passkeyOn) || msg.method === 'google') {
         // A preselected Google (`method: 'google'`): the vault reported `google` itself.
+        passkeyFollow?.fill(0);
         toGoogle(false);
         return;
       }
       if (msg.method === 'email' || !methods.includes('google')) {
+        passkeyFollow?.fill(0);
         toEmail();
         return;
       }
-      // The chooser: two buttons, nothing fetched. The relay key entry is already stored for either path. A pk_test_
-      // app's entry gets `choose` (chooser shown → click) added on the click.
+      // The chooser: two or three buttons, nothing fetched. The relay key entry is already stored for every path. A
+      // pk_test_ app's entry gets `choose` (chooser shown → click) added on the click.
       const chooserAt = perfNow();
       const chosen = () => addLoginTimings(win.sessionStorage, msg.relayId, { choose: Math.max(0, perfNow() - chooserAt) });
-      // The login modal pattern (D765): one primary provider (Google), email second; no passkey method exists.
-      const google = d.h('button', { class: 'jp-provider primary', attrs: { type: 'button', id: 'continue-google' } }, icon(d, 'google'), 'Continue with Google', icon(d, 'chev-r', 'chev'));
-      const email = d.h('button', { class: 'jp-provider', attrs: { type: 'button', id: 'continue-email' } }, icon(d, 'mail'), 'Continue with email', icon(d, 'chev-r', 'chev'));
-      google.addEventListener('click', () => {
-        google.setAttribute('disabled', '');
-        email.setAttribute('disabled', '');
-        chosen();
-        toGoogle(true);
-      });
-      email.addEventListener('click', () => {
-        google.setAttribute('disabled', '');
-        email.setAttribute('disabled', '');
-        chosen();
-        toEmail();
-      });
-      d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Sign in'), intro(), shared(), d.h('div', { class: 'providers' }, google, email)));
-      state = { stage: 'choosing', mode };
+      /** Piece 6-2: the passkey step, made on the first click of its button and kept (its sheet's answers come back to it). */
+      let passkey: PasskeyStep | null = null;
+      const startPasskey = (): PasskeyStep => {
+        const relayId = msg.relayId;
+        const step = startPasskeyStep({
+          d,
+          win,
+          api: deps.api ?? authApi(env.apiUrl),
+          credentials: webauthn as PasskeyCredentials,
+          saved: deps.saved === undefined ? localStore(win) : deps.saved,
+          rpId: (env.passkey as { rpId: string }).rpId,
+          session: passkeySession as PasskeySession,
+          relayId,
+          followKey: passkeyFollow as Uint8Array,
+          takeEntry: () => takeLogin(win.sessionStorage, relayId, now()),
+          header: () => [intro(), shared()],
+          signals,
+          back: () => showChooser(),
+          handOff: ({ relayKey, followKey, next, ahead }) => {
+            // The email step's follow-up mode reads on from `next`, starting with the notice read here.
+            if (!storeContext()) return false;
+            try {
+              storeLoginEntry(win.sessionStorage, relayId, relayKey, now(), undefined, { followKey, clientId: msg.clientId, home: relayId, next, ahead });
+            } catch {
+              fail('storage_unavailable', 'Sign-in stopped', STORAGE_BLOCKED);
+              return false;
+            }
+            void signals.leave(() => win.location.assign(`${EMAIL_PATH}#${relayId}`));
+            return true;
+          },
+          now,
+          perfNow,
+          setTimeout: deps.setTimeout ?? ((fn, ms) => setTimeout(fn, ms)),
+          startedAt: now(),
+        });
+        state = { stage: 'passkey', mode, step };
+        return step;
+      };
+      const showChooser = (): void => {
+        // The login modal pattern (D765): one primary provider (Google), email second, a passkey last (W1).
+        const buttons: HTMLElement[] = [];
+        const google = d.h('button', { class: 'jp-provider primary', attrs: { type: 'button', id: 'continue-google' } }, icon(d, 'google'), 'Continue with Google', icon(d, 'chev-r', 'chev'));
+        buttons.push(google);
+        const email = methods.includes('email') ? d.h('button', { class: 'jp-provider', attrs: { type: 'button', id: 'continue-email' } }, icon(d, 'mail'), 'Continue with email', icon(d, 'chev-r', 'chev')) : null;
+        if (email) buttons.push(email);
+        const key = passkeyOn && webauthn ? d.h('button', { class: 'jp-provider', attrs: { type: 'button', id: 'continue-passkey' } }, icon(d, 'key'), PASSKEY_TEXT.button, icon(d, 'chev-r', 'chev')) : null;
+        if (key) buttons.push(key);
+        const off = () => {
+          for (const b of buttons) b.setAttribute('disabled', '');
+        };
+        google.addEventListener('click', () => {
+          off();
+          chosen();
+          passkeyFollow?.fill(0);
+          toGoogle(true);
+        });
+        email?.addEventListener('click', () => {
+          off();
+          chosen();
+          passkeyFollow?.fill(0);
+          toEmail();
+        });
+        key?.addEventListener('click', () => {
+          off();
+          chosen();
+          // The device's sheet opens in this click (the step calls WebAuthn before it draws anything).
+          (passkey ??= startPasskey()).signIn();
+        });
+        // W23: a browser without WebAuthn gets no passkey button, and one muted line under the others.
+        const noPasskeys = passkeyOn && !webauthn ? d.h('p', { class: 'muted', attrs: { id: 'no-passkeys' } }, PASSKEY_TEXT.noWebAuthn) : null;
+        d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Sign in'), intro(), shared(), d.h('div', { class: 'providers' }, ...buttons), noPasskeys));
+        state = { stage: 'choosing', mode };
+      };
+      showChooser();
       finish(state);
     } catch (err) {
       msg.relayKey.fill(0);

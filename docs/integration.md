@@ -2678,7 +2678,9 @@ sign-in step depends on the method: `choose` when the popup showed its method ch
 Google twice: the window's page that took Google's first answer, its load and its work) and `callbackRedirect`,
 `callbackFetch`, `callbackBoot`, `callbackPrep`; for email, `emailLoad` (the email screen's load), `emailEntry` (typing the address), `emailStart` (the
 code request), `emailCode` (waiting for the mail and typing the code), `emailVerify` (checking the code) and
-`emailRelay` (the relay's network legs), and no `google`. Breakdown values that aren't added: `appRtt`, `appServer`,
+`emailRelay` (the relay's network legs), and no `google`; for a passkey (SDK 0.8.0, where the app offers it),
+`passkeyPrompt` (the device's passkey sheets) and `passkey` (the rest of that step, with the relay's network legs),
+and none of Google's or email's. Breakdown values that aren't added: `appRtt`, `appServer`,
 `appServerGate`, `appServerSettings`, `appServerChain` (inside `app`), `scopeCheck`, `accessRead`, `matchRtt` (inside
 `verify`, a Google sign-in in an app with email login that waited for the email check), `standing`, `matchLate`,
 `chainPrep`, `loginRtt`, `loginServer*`, `vault`.

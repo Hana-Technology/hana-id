@@ -111,6 +111,14 @@ describe('auth page policies', () => {
     expect(authPageCsp(withIssuer, 'login')).toBe(`${BASE}; frame-ancestors 'none'`);
   });
 
+  it('passkeys on (the manifest’s `passkey` block, piece 6-2): the sign-in window reaches the API only, as the header does; off: fetch-free', () => {
+    const on = { ...sandbox, passkey: { rpId: 'auth.example' } };
+    expect(authPageCsp(on, 'login')).toBe(`${BASE}; connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev; frame-ancestors 'none'`);
+    expect(authPageCsp({ ...sandbox, passkey: undefined }, 'login')).toBe(`${BASE}; frame-ancestors 'none'`);
+    // No other page's policy changes with it.
+    for (const p of AUTH_PAGES.filter((x) => x.name !== 'login')) expect(authPageCsp(on, p.name), p.name).toBe(authPageCsp({ ...sandbox, passkey: undefined }, p.name));
+  });
+
   it('token_first (D270): with an email issuer the callback’s meta policy also lists Google’s tokeninfo, as the header does', () => {
     const { emailIssuerUrl: _url, emailIss: _iss, ...noIssuer } = sandbox;
     const withIssuer = { ...noIssuer, emailIssuerUrl: 'https://hana-id-email-sandbox-dev.tingtc.workers.dev', emailIss: 'https://hana-id-email-sandbox-dev.tingtc.workers.dev/v1/email' };

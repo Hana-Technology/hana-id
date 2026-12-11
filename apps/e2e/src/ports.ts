@@ -54,6 +54,12 @@ export function portsFrom(base: number) {
      * switched on, so the approval window's preview has a build of its own and every other spec keeps the switch off.
      */
     previewAuth: base + 22,
+    /**
+     * The auth pages of the passkey env (PASSKEY_ENV, piece 6-2): the e2e env with a passkey domain, on `localhost`
+     * (a WebAuthn domain can't be an IP address), so the sign-in window's passkey step has a build of its own and every
+     * other spec keeps passkeys off.
+     */
+    passkeyAuth: base + 23,
     api: base + 30,
     liveApi: base + 31,
     /** The email issuer (apps/email-issuer's Worker), on its own origin as on sandbox-dev (D230). */

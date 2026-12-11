@@ -262,6 +262,15 @@ describe('typeCommentProblems', () => {
     expect(dts(' * as apps/api does it')).toHaveLength(1);
   });
 
+  it('finds a build piece and a contract layout version', () => {
+    expect(dts('    /** By name (piece 6-3). */')).toEqual(['@hana-id/web: dist/a.d.ts has an internal reference in a comment: /** By name (piece 6-3). */']);
+    expect(dts(' * Piece 6: a passkey.')).toHaveLength(1);
+    expect(dts(' * The removal (contract layout v7).')).toHaveLength(1);
+    // Ordinary words are not references.
+    expect(dts(' * One piece of the answer; the layout of the page.')).toEqual([]);
+    expect(dts(' * A piece-wise copy, layout version 2 of the view.')).toEqual([]);
+  });
+
   it('finds a four-digit decision number too', () => {
     expect(dts('    /** Quiet sign-in (D1009): the wallet loads. */')).toEqual([
       '@hana-id/web: dist/a.d.ts has an internal reference in a comment: /** Quiet sign-in (D1009): the wallet loads. */',

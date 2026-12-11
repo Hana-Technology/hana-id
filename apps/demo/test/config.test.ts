@@ -34,6 +34,15 @@ describe('demoConfigFromVars', () => {
     expect(c.apiUrl).toBe(MANIFEST.apiUrl);
   });
 
+  it("the passkey button: on with the manifest's passkey block (passkey piece 6-3), and no key at all without one", () => {
+    const c = demoConfigFromVars({}, () => ({ ...MANIFEST, passkey: { rpId: 'passport.test.invalid' } }));
+    expect(c.passkey).toBe(true);
+    expect(Object.keys(c).at(-1)).toBe('passkey');
+    expect(CONFIG).not.toHaveProperty('passkey');
+    expect(validateDemoConfig({ ...CONFIG, passkey: true }).passkey).toBe(true);
+    expect(() => validateDemoConfig({ ...CONFIG, passkey: false as never })).toThrow(/passkey is true or absent/u);
+  });
+
   it("takes the chains of the manifest's evm.sponsor block (D867), and nothing for a block that names none", () => {
     const withBlock = (chains: Record<string, unknown>): ManifestSlice => ({ ...MANIFEST, evm: { sponsor: { chains } } });
     const c = demoConfigFromVars({}, () => withBlock({ '84532': {}, '11155111': {} }));

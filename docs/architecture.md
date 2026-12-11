@@ -273,7 +273,10 @@ Browser steps: `packages/web/src/vault/login.ts`, `packages/web/src/auth/login-p
    `BLS_PRECHECK = "1"`. D979: once the body's shape passed and `jwt` parses as a JWT whose header names a `kid`
    (nothing verified; never for a passkey proof, whose stop and address block come before any chain read, D972),
    `get_config` starts beside the token check, and `get_issuer("google")` too when the unverified `iss` is Google's
-   (no request input in either; only when the isolate's 60 s caches are empty; under `waitUntil`). D1006: Google's
+   (no request input in either; only when the isolate's 60 s caches are empty; under `waitUntil`). D1040: for such a
+   Google-shaped token on an app with no web client of its own, `get_scope` of the app's own scope starts there too
+   (its 10 s cache unchanged; the scope check joins the read), so a shared-client sign-in no longer reads it only
+   after `get_config` answered. D1006: Google's
    published keys are fetched beside the gate (step 1's app read and limit) when the isolate holds none that are
    fresh, and the token check takes that fetch's answer (`login-token.ts` `warmGoogleKeys`, oidc `warmKeys`); and
    once the token and its nonce passed, the relayer key object this session's relay will go to is told beside the
@@ -2575,7 +2578,8 @@ the next section (piece 6-2). The vault never calls WebAuthn.
 
 - **The gate** (`passkeyOffered`): the env's build has `HanaEnv.passkey` whose `rpId` is the auth origin's exact host,
   `GET /v1/app` lists `passkey`, the page's hello names an SDK of `PASSKEY_SDK_MIN` (0.8.0) or later, and the page did
-  not ask for a method by name. Then auth-params carry `methods` with `passkey` last, `passkeyExpiresAtMs` (the
+  not ask for another method by name (`hana.login({method: 'passkey'})`, piece 6-3, adds `method: 'passkey'` to
+  auth-params; with a lock shut it is refused `login_method_unavailable`). Then auth-params carry `methods` with `passkey` last, `passkeyExpiresAtMs` (the
   server-corrected clock + `PASSKEY_PROOF_TTL_MS`, 10 min) and the follow-up key. Otherwise the message is today's,
   and a relayed `{passkey}` answer is refused `token_invalid`. The `passkey` progress stage (the device's sheet is up)
   reaches the partner's page only from such a sign-in and only for such an SDK. A Google sign-in in a login whose
@@ -2612,7 +2616,9 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   pairing check for that path only. No early part (instant sign-in) and no email sheet.
 - **Afterwards**: a passkey wallet's saved session reopens only in a build with the switch and for an SDK of 0.8.0 or
   later; an older page of the same app leaves the record alone (it is not deleted). `hana.account()` names a passkey
-  root only to such an SDK. `hana_linkAccount` and key export refuse a passkey wallet (later pieces).
+  root only to such an SDK, and gives it `passkeyRemoval` (piece 6-3): null, or the identity's `retirement` as
+  `{effectiveAtMs, requestedByKind, inForce, final}`, a passkey wallet's account read on both providers
+  (`readPasskeyAccount`; a disagreement is `api_unavailable`). An older SDK gets `{methods}` exactly. `hana_linkAccount` and key export refuse a passkey wallet (later pieces).
 - **Headers** (API): every Hana page sends `Permissions-Policy: publickey-credentials-get=(),
   publickey-credentials-create=()`; `/login`, `/home` and `/export` send `(self)` for both. The vault's frame never
   may. No bundle calls a WebAuthn Signal API (`build.test.ts`, `pages.test.ts`).
@@ -2640,7 +2646,7 @@ W26 and the reused lines). **No user reaches it** while no manifest has the `pas
   export mode or a link task. A browser without WebAuthn gets no button and one muted line, "Passkeys don't work in
   this browser." (W23). Otherwise `/login` is unchanged: the follow-up key sent only for a passkey is never stored
   for Google, and Google and email run as before. A page that asked for a passkey by name (`login({method:
-  'passkey'})`, auth-params `method: 'passkey'`, sent by the vault of PR 356) opens on the passkey step's first
+  'passkey'})`, auth-params `method: 'passkey'`, sent by the vault since piece 6-3) opens on the passkey step's first
   screen instead: "Signing in", W2, the W1 button (the sheet still needs a click here, 6.12 Q8) and **Use another
   way** (W5, the chooser); a browser without WebAuthn gets the chooser with W23.
 - **Sign in** (6.3 A, B): the click calls `navigator.credentials.get()` at once with the ordinary challenge the window
@@ -2951,9 +2957,11 @@ the vault (piece 4) exist:
 2. **Sign-in after.** As soon as it has the Google token, the vault asks `POST /v1/wallets/lookup` beside the
    sign-in itself; the API answers the wallet's path (from the chain), its `on_chain` and `confirmed` records and their
    salts. As `/v1/login` does (D979), it starts the two request-independent views (`get_config`, `get_issuer`) beside
-   its token check. Its checks after the signature (since 2026-12-09): the audience and chain-gate reads, then the identity
+   its token check, and with them (D1040) `get_scope` of the app's own scope when the app has no web client of its
+   own (a sign-in through a shared client needs that view; it was read only after `get_config` answered). Its checks after the signature (since 2026-12-09): the audience and chain-gate reads, then the identity
    budget's limiter object (beside those reads only when the audience is known good without a chain read: the app's
-   own Google web client or a cached `scope_for_client`), then the app's budget beside the session-key count, judged
+   own Google web client, a cached `scope_for_client`, or since D1040, for an app with no web client of its own, one of
+   Journear's shared clients as the env's config lists them), then the app's budget beside the session-key count, judged
    and charged in the documented order; the path's `get_identity` read comes only after those (5b and step 6's three budgets: identity, app, session key), and beside it
    (since 2026-12-09) the D1 read of the rows of the token's own wallet, used only when the chain names that wallet
    (an identity on its own path) and no older than 1 s, else read again once the path is known; a member's root's budget (`pathBudget`) is judged after that rows read has started. The vault checks each against the entry on NEAR and shows the addresses at once; it sends a `confirmed` one

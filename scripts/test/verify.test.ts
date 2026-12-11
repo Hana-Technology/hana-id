@@ -9,6 +9,7 @@ import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { repoRoot } from '@hana-id/env';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { withoutGitRepoEnv } from './git-env.ts';
 import { testTempDir } from './temp.ts';
 
 type Pkg = { name: string; dir: string; deps: string[] };
@@ -753,7 +754,7 @@ describe("the Playwright stacks' ports (D942)", () => {
     // Another run's stack on an overlapping base (here 4910 … 4960): an error at once, naming the ports and the way out.
     const other = new Set(V.STACK_PORT_OFFSETS.map((o) => 4910 + o));
     const err = await V.checkLanePorts(lanes, { isListening: async (p) => other.has(p), health: async () => false });
-    expect(err).toMatch(/firefox's stack \(base 4890 … 4940\): ports 4910, 4911, 4912, 4920, 4921, 4930, 4931, 4932, 4940 in use/u);
+    expect(err).toMatch(/firefox's stack \(base 4890 … 4940\): ports 4910, 4911, 4912, 4913, 4920, 4921, 4930, 4931, 4932, 4933, 4940 in use/u);
     expect(err).toMatch(/webkit's stack \(base 4950 … 5000\): ports 4950, 4951, 4952, 4953, 4960/u);
     expect(err).toContain('4830 … 5000');
     expect(err).toContain(`at least ${V.PORT_BASE_SPACING.full} apart`);
@@ -1074,7 +1075,10 @@ describe('the pre-push decision', () => {
   });
 });
 
-describe('the pre-push hook in a git repository', () => {
+// A repository, git and node processes per test: ~20 ms each idle, a few hundred ms each under `pnpm verify`'s load
+// (one timed out at vitest's 5 s), so 60 s.
+describe('the pre-push hook in a git repository', { timeout: 60_000 }, () => {
+  withoutGitRepoEnv();
   let dir = '';
   afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true });
@@ -1174,7 +1178,9 @@ describe('the pre-push hook in a git repository', () => {
   });
 });
 
-describe('changed files', () => {
+// git processes: ~20 ms each idle, a few hundred ms each under `pnpm verify`'s load, so 60 s rather than vitest's 5 s.
+describe('changed files', { timeout: 60_000 }, () => {
+  withoutGitRepoEnv();
   let dir = '';
   afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true });

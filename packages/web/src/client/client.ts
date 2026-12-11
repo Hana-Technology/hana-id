@@ -29,6 +29,7 @@ import {
   type LinkChange,
   type TokenLoginMethod,
   type LoginResult,
+  type PasskeyRemoval,
   type MainnetDemoState,
   type Persistence,
   type PortEvent,
@@ -46,7 +47,7 @@ import { randomHex } from './random.ts';
 import { Emitter } from './emitter.ts';
 import { HanaError, RpcCode, asHanaError, hanaError } from './errors.ts';
 import { type Eip6963Announcement, type Eip6963ProviderDetail, type EvmConfig, HanaEthereumProvider, announceEip6963, rdnsFor, validateEvmConfig } from './ethereum.ts';
-import { LoginAttempt, type LoginOptions, loginRequest, openLoginPopup } from './login.ts';
+import { LoginAttempt, type LoginOptions, type LoginRequest, loginRequest, openLoginPopup } from './login.ts';
 import { type HanaProfile, profileFromIdentityToken, sameProfile } from './profile.ts';
 import { type FetchLike } from './rpc.ts';
 import { partnerPageIssues } from './requirements.ts';
@@ -96,8 +97,17 @@ export type HanaStatus = 'logged_out' | 'unlocking' | 'logging_in' | 'logged_in'
 /**
  * A sign-in's step, as `loginProgress` reports it. `wallet_found` / `wallet_new` (instant sign-in, SDK 0.7.0): after
  * `chain`, a returning wallet was recognised, or this is a first sign-in; information only, the sign-in can still fail.
+ * `passkey` (SDK 0.8.0): the sign-in window asked the device for a passkey (its prompt is up).
  */
 export type HanaLoginStage = PortEventMap['loginProgress']['stage'];
+
+/**
+ * `hana.account()`: the wallet's sign-in methods, and for a wallet made with a passkey its removal while one waits
+ * or once it is in force (else null).
+ */
+export interface HanaAccount extends AccountResult {
+  passkeyRemoval: PasskeyRemoval | null;
+}
 
 /** The `disconnect` event: `code` 4900, and `reason` when the vault said why (`signed_out`). */
 export interface HanaDisconnect {
@@ -699,8 +709,10 @@ export class HanaClient extends Emitter<HanaEvents> {
    * sign-in (the first rejects with `login_cancelled`) only when it asks for another method or email hint, when the
    * running one still waits on a blocked window, or when its window is closed and the vault says it is not past it.
    *
-   * `options.method` ('google' | 'email') opens that method directly; without it, an app with email on shows the
-   * popup's chooser ("Continue with Google", "Continue with email"). `options.emailHint` prefills the email field.
+   * `options.method` ('google' | 'email' | 'passkey') opens that method directly; without it, an app with email on
+   * shows the popup's chooser ("Continue with Google", "Continue with email"). `options.emailHint` prefills the email
+   * field. `'passkey'` opens the window on its passkey step (the user still clicks there before the device asks); it
+   * rejects with `login_method_unavailable` where the app offers no passkey.
    */
   login(options?: LoginOptions): Promise<HanaAddresses> {
     if (this.#destroyed) return Promise.reject(hanaError(ErrorCode.disconnected));
@@ -744,7 +756,7 @@ export class HanaClient extends Emitter<HanaEvents> {
   }
 
   /** Starts a sign-in (replacing a running one): the popup first, synchronously, so a click's user activation holds. */
-  #startLogin(request: { method?: TokenLoginMethod; emailHint?: string }): Promise<HanaAddresses> {
+  #startLogin(request: LoginRequest): Promise<HanaAddresses> {
     if (this.#destroyed) return Promise.reject(hanaError(ErrorCode.disconnected));
     if (this.#vaultDown && this.#error) return Promise.reject(this.#error);
     if (this.#status === 'logged_in' && this.#addresses) return Promise.resolve({ ...this.#addresses });
@@ -975,9 +987,10 @@ export class HanaClient extends Emitter<HanaEvents> {
   /**
    * The wallet's sign-in methods: its own (`root: true`) and the ones linked to it, each
    * `active` or `pending` until `effectiveAtMs`. No identifiers or addresses. Rejects 4100 when logged out.
+   * `passkeyRemoval`: for a wallet made with a passkey, its removal while one waits or once it is in force, else null.
    */
-  account(): Promise<AccountResult> {
-    return this.#request('hana_account');
+  account(): Promise<HanaAccount> {
+    return this.#request('hana_account').then((r) => ({ methods: r.methods, passkeyRemoval: r.passkeyRemoval ?? null }));
   }
 
   /**

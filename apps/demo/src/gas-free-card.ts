@@ -23,8 +23,8 @@ import { DEMO_CHECK_IN, DEMO_CHECK_IN_CALLDATA, isDemoCheckInCall } from '@hana-
 import { type SponsorshipStatus, userMessageFor } from '@hana-id/web';
 import type { DemoConfig } from './config.ts';
 import { type DemoAction, sdkUserMessage } from './errors.ts';
-import type { DemoClient } from './page.ts';
-import { icon } from './toast.ts';
+import type { DemoClient, RunOptions } from './page.ts';
+import { type ToastTone, icon } from './toast.ts';
 
 /** Every word the card shows (D853: plain words; the refusals are the SDK's own). */
 export const GAS_FREE_TEXT = Object.freeze({
@@ -112,8 +112,15 @@ export interface GasFreeCardDeps {
   client: Pick<DemoClient, 'evm' | 'ethereum' | 'addresses'>;
   /** The card goes right after this element (the addresses card). */
   after: HTMLElement;
-  /** The page's one-request-at-a-time runner (synchronous up to the task's first await); errors go to `box`. */
-  run: (action: DemoAction, task: () => Promise<void>, box?: string) => void;
+  /**
+   * The page's one-request-at-a-time runner (synchronous up to the task's first await); errors go to `box`. The
+   * check-in asks in Journear's window (`window: true`): *Sign out* stays clickable while it runs (D1029).
+   */
+  run: (action: DemoAction, task: () => Promise<void>, box?: string, options?: RunOptions) => void;
+  /** Whether the page's own sign-out started while the running request ran (the card is gone then). */
+  endedBySignOut: () => boolean;
+  /** A transient result (the page's toasts). */
+  toast: (tone: ToastTone, title: string, body?: string) => void;
   /** Wall-clock ms. */
   clock: () => number;
   /** Where focus and visibility come from (window and document by default). */
@@ -285,6 +292,12 @@ export function startGasFreeCard(deps: GasFreeCardDeps): GasFreeCard | null {
         draw();
         try {
           const r = await c.evm.sendSponsored({ chainId: chain, calls: [call] });
+          // D1029: approved, then signed out while Journear sent it: it went through, so the page says so in the
+          // card's own words (the card is gone with the sign-out).
+          if (deps.endedBySignOut()) {
+            deps.toast('success', GAS_FREE_TEXT.done);
+            return;
+          }
           outcome = { kind: 'done', hash: r.transactionHash };
           // The count once more after a moment, and on the next return, for the account it was for.
           recountOnReturn = true;
@@ -293,6 +306,8 @@ export function startGasFreeCard(deps: GasFreeCardDeps): GasFreeCard | null {
             if (account === forAccount) void readCount();
           }, GAS_FREE_RECOUNT_MS);
         } catch (e) {
+          // D1029: ended by the page's own sign-out: the page decides (no words, unless it may have gone through).
+          if (deps.endedBySignOut()) throw e;
           // A rejection in the window is the user's choice: said quietly, not as an error.
           if (isObj(e) && e.code === 4001) {
             outcome = { kind: 'quiet', text: sdkUserMessage(e) };
@@ -304,11 +319,14 @@ export function startGasFreeCard(deps: GasFreeCardDeps): GasFreeCard | null {
           phase = 'idle';
           draw();
           // The count after a check-in (or a send whose outcome isn't known), and whether the next one is still free.
-          void readCount();
-          if (outcome?.kind !== 'quiet') void check();
+          if (!deps.endedBySignOut()) {
+            void readCount();
+            if (outcome?.kind !== 'quiet') void check();
+          }
         }
       },
       'gas-free-error',
+      { window: true },
     );
   }
 

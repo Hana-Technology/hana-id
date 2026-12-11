@@ -162,6 +162,19 @@ pub fn passkey_ckd_payload(proof: &str, pk1: &str, pk2: &str) -> Vec<u8> {
     payload
 }
 
+/// The same with a sign-up backup: "hana-id-ckd-passkey-v1:" ‖ sha256(proof text) ‖ 1 ‖ sha256(link_jwt) ‖ pk1 ‖ ":" ‖
+/// pk2.
+pub fn passkey_signup_payload(proof: &str, link_jwt: &str, pk1: &str, pk2: &str) -> Vec<u8> {
+    let mut payload = b"hana-id-ckd-passkey-v1:".to_vec();
+    payload.extend_from_slice(&sha256(proof.as_bytes()));
+    payload.push(1);
+    payload.extend_from_slice(&sha256(link_jwt.as_bytes()));
+    payload.extend_from_slice(pk1.as_bytes());
+    payload.push(b':');
+    payload.extend_from_slice(pk2.as_bytes());
+    payload
+}
+
 /// What the session key signs with counter 0 for a bare `create_session` whose proof is a passkey proof:
 /// "hana-id-create-passkey-v1:" ‖ sha256(session nonce preimage) ‖ sha256(proof text).
 pub fn passkey_create_payload(session_preimage_hash: &[u8], proof: &str) -> Vec<u8> {
@@ -185,6 +198,19 @@ impl TestSession {
         args["signature"] = json!(sig.to_bytes().to_vec());
         args["pk1"] = json!(pk1);
         args["pk2"] = json!(pk2);
+        args
+    }
+
+    /// `create_session_and_derive` args for a passkey sign-up that carries the backup token `link_jwt` (counter 1 over
+    /// the passkey CKD payload with the link).
+    pub fn passkey_signup_args(&mut self, proof: &str, link_jwt: &str, pk1: &str, pk2: &str) -> Value {
+        self.counter = 1;
+        let sig = ed25519_dalek::Signer::sign(&self.key, &session_message(1, &passkey_signup_payload(proof, link_jwt, pk1, pk2)));
+        let mut args = self.base_args(proof);
+        args["signature"] = json!(sig.to_bytes().to_vec());
+        args["pk1"] = json!(pk1);
+        args["pk2"] = json!(pk2);
+        args["link_jwt"] = json!(link_jwt);
         args
     }
 

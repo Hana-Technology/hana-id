@@ -2129,8 +2129,9 @@ passkey: the design of its own piece" (D1005). **It gets its own security review
   active at that moment is marked active for good. The accepted cost is that the unlock floor's second wait no
   longer applies to such a backup. A link still waiting at that moment is not marked and waits as before; the
   mark gives its holder nothing a sign-in of its own would not.
-- **The sign-up backup is not built**, so a passkey wallet has no backup until its holder adds one; a passkey lost
-  before that still loses the wallet (the condition on real users' passkey wallets in `passkey-spec.md` stands).
+- **The sign-up backup is built in the contract only** (D1030, the next section): until the API and the window use
+  it, a passkey wallet has no backup until its holder adds one with the link wait; a passkey lost before that still
+  loses the wallet (the condition on real users' passkey wallets in `passkey-spec.md` stands).
 
 **Where a reviewer should attack first:** (1) `removal_at` and every reader of it: a path where two readers of the
 same block disagree; (2) `verify_account_proof` and the five methods that reach it: a proof accepted for an action, scope or
@@ -2139,6 +2140,64 @@ any sequence that leaves a wallet with no sign-in, or that voids a removal an at
 `session_cut_off`: a session that escapes a cutoff, the path parsing, and the strict "before"; (5) `acting_root`:
 who gains the power to unlink, and whether a waiting member can; (6) `open_session`'s order (settle, record, the
 refusal) for a removed root through the exit client; (7) `migrate`'s v6 struct copy and the chain from v5.
+
+### The backup chosen at sign-up in the contract (D1030; built, not deployed)
+
+A passkey's combined login may carry a backup's token (Google or email) as `link_jwt`; `signup_link` makes it a
+member of the passkey's new account **active at once**, where a link made later waits `change_delay_ms` (24 hours in
+production). That is the one place a passkey wallet gains a sign-in with no wait, so the rule that matters is that it
+can't be used outside the sign-up. How the contract holds it there (`links.rs` `signup_link`, `sessions.rs`
+`open_session`), each with a unit test in `src/tests/email/passkeys/signup.rs`:
+
+- **Only while the wallet is being made by this call.** The passkey's identity must have no wallet mark, no link
+  record and no account record in the scope (an emptied account still counts; records are never deleted), and the
+  call is the combined login, which derives in the same receipt and so writes the mark. A passkey whose wallet was
+  ever opened in the scope, or that is in any account there, is refused (`A sign-up backup needs a new wallet`): a
+  later backup is `link_identity`'s, with its wait. A seeded random walk over sign-ups, bare sessions, sign-ins,
+  later links and unlinks checks that a member is active in the call that added it only in a call that found the
+  passkey new and left its wallet opened.
+- **Bound to this sign-up.** The token's nonce is `signup_backup` over this deployment, this scope, the SHA-256 of
+  this session's nonce preimage (so this session key, expiry, key index, uses and salt) and the passkey's identity
+  key: a token made for another session, passkey, scope or deployment, or for any other purpose, is refused (`Link
+  token nonce doesn't match`). The session key signs `"hana-id-ckd-passkey-v1:" ‖ sha256(proof) ‖ 0x01 ‖
+  sha256(link_jwt) ‖ pk1 ‖ ":" ‖ pk2`, so whoever sees the sign-up (pending, or failed in public) can't add a
+  backup of their own, swap one, or strip the user's: each fails `Invalid session signature` and the whole receipt
+  reverts. A mode can't be sent with it (`A sign-up backup takes no link_immediate`).
+- **Replay.** The same call fails `Session key already in use`; once the session has ended its nonce names an expiry
+  in the past; any new sign-up of the passkey finds its wallet.
+- **The backup itself:** a token, never a passkey proof; of a client of the scope through the registry, never the
+  exit list (and an exit session, Passport Home's, carries no link at all); no wallet of its own and in no account,
+  as a member or as a root (`Sign-in method already has a wallet`, `Sign-in method is already linked`). Pausing
+  stops it with every sign-in. Links wait for the owner's acceptance of pre-v3 wallets, as every link does.
+- **What "at once" gives up, as `passkey-spec.md` weighed it** (D966 decision 6): the backup holder's waiting day.
+  Someone who read a victim's mailbox once can attach that email to a fresh passkey wallet of their own with no
+  wait; what remains is the member's notice before the wallet opens at every sign-in with that email (D961, not yet
+  wired for a passkey root's member: `passkey-spec.md` 6.4, `memberWords`), the notice mail (the email issuer's
+  part, not built), and the member's own unlink.
+- **Google tokens too, active at once** (PR 347's security review, low). An immediate `auto_link` takes only a
+  self-issued (email) token; `signup_link` takes any issuer the scope lists, Google included, with no 24-hour wait:
+  that is what D1028 row 1 decided ("a backup that is active at once without a third prompt"). The consequence:
+  someone who obtains a victim's Google token carrying a nonce they chose (a compromised partner page, or a client
+  shared with another app) can make that Google account an active backup of their own passkey wallet, but only if the
+  victim's Google account has no wallet and is in no account in that scope. The same trust model as an immediate
+  `auto_link`, now covering Google; the victim's own wallet, anywhere, is never reached.
+- **A link freeze doesn't stop sign-up backups** (the same review, info). The member is written `active: true`
+  (`links.rs` `signup_link`), so the unlock floor an owner's pause and unpause sets for new links
+  (`changes_unlock_floor_ms`) is not applied, as for an immediate `auto_link`. It can't matter: the passkey has no
+  wallet yet, so there is no existing wallet whose freeze to honour.
+- **Removal and the root's power afterwards are unchanged:** a sign-up backup is active, so it can ask for the
+  passkey's removal at once, and that removal still waits its own 7 days; once in force the backup holds the root's
+  power (`acting_root`) and, as the last sign-in, can't leave. The passkey can unlink its sign-up backup like any
+  member, and then gets no new one at once.
+- **Who pays:** a passkey's direct caller is charged the account and the member's record with the rest; sponsors
+  nothing.
+
+**Where a reviewer should attack first:** (1) `signup_link`'s first assertion and the claim that the combined login
+always derives in the same receipt (a path that opens the session and keeps the link but doesn't derive); (2) the
+order in `open_session` (settle, the removal checks, then the link) for a passkey that is somehow in an account; (3)
+the nonce preimage against the TypeScript builder and the vectors; (4) a backup identity in an unusual state (a
+former root with an empty account, a member that left, an identity with a bare session on its own path, which D136
+already refuses to derive once it is a member).
 
 ### Removing a passkey at the API and the email issuer (D1021; built, unreachable in every env)
 

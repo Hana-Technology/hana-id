@@ -1488,8 +1488,9 @@ session key; past one, `{known: false}`; alerts `lookup_budget_exhausted`: the a
 hour, the identity budget once per env and clock hour with no app, org or scope, the session-key budget none, a log
 line only; since 2026-12-09 the app's budget is asked beside the session-key count, and the identity budget beside
 the audience and chain-gate reads only when the audience is known good without a chain read (the app's own Google web
-client, a `scope_for_client` answer this instance cached naming the app's scope, or, since D1040, one of Journear's
-shared Google clients as the env's config lists them, `SHARED_GOOGLE_CLIENTS`), otherwise after them; judged and
+client, a `scope_for_client` answer this instance cached naming the app's scope, or, since D1040 and only for an app
+with no web client of its own, one of Journear's shared Google clients as the env's config lists them,
+`SHARED_GOOGLE_CLIENTS`), otherwise after them; judged and
 charged in this order: a token for another client never touches the identity budget, an identity count taken beside
 a chain gate that then refuses is given back in the background, and the app's budget is never asked for a request
 refused before it) → the

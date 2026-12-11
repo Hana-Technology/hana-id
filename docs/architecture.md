@@ -2831,8 +2831,8 @@ the vault (piece 4) exist:
    its token check, and with them (D1040) `get_scope` of the app's own scope when the app has no web client of its
    own (a sign-in through a shared client needs that view; it was read only after `get_config` answered). Its checks after the signature (since 2026-12-09): the audience and chain-gate reads, then the identity
    budget's limiter object (beside those reads only when the audience is known good without a chain read: the app's
-   own Google web client, a cached `scope_for_client`, or since D1040 one of Journear's shared clients as the env's
-   config lists them), then the app's budget beside the session-key count, judged
+   own Google web client, a cached `scope_for_client`, or since D1040, for an app with no web client of its own, one of
+   Journear's shared clients as the env's config lists them), then the app's budget beside the session-key count, judged
    and charged in the documented order; the path's `get_identity` read comes only after those (5b and step 6's three budgets: identity, app, session key), and beside it
    (since 2026-12-09) the D1 read of the rows of the token's own wallet, used only when the chain names that wallet
    (an identity on its own path) and no older than 1 s, else read again once the path is known; a member's root's budget (`pathBudget`) is judged after that rows read has started. The vault checks each against the entry on NEAR and shows the addresses at once; it sends a `confirmed` one

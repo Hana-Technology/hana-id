@@ -3469,6 +3469,10 @@ the environment is switched on (with the demo's app switched on too):
    `audScope` about equal to `audConfig` instead of following it, and `budgets` lower again by about the smaller of
    `audience` and `identityBudget` (the two now run side by side for a shared client; the next deploy writes the
    `SHARED_GOOGLE_CLIENTS` var this needs, no step by hand). `/v1/login`'s request line has the same four parts.
+   **When the chain's list of shared Google clients changes** (the council adds or removes one), change
+   `sharedGoogleClientIds` in the env's manifest to match and deploy the API again: the var is written from the
+   manifest at deploy, never read from the chain. Until then nothing is admitted or refused differently (the chain
+   still decides); only the side-by-side order above follows the old list.
 
 ### Instant sign-in steps 2 and 3: removed by quiet sign-in piece 3 (D992, D997; D1009)
 

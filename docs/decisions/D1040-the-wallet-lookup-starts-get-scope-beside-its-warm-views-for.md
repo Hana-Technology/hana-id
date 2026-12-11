@@ -63,7 +63,9 @@
   - **A read in flight is shared only when a warm call started it.** A caller after an owner action relayed in this
     instance (`forgetScope`) never joins a read that started before it and reads the chain itself; that earlier
     read's answer is then not cached. `fresh` reads (the owner and client checks) never join. A warm read older
-    than 10 s is not joined (as `get_config`'s shared read). A failed warm read caches nothing; 5b reads again.
+    than 10 s is not joined (as `get_config`'s shared read). A failed warm read caches nothing; 5b reads again, and no
+    warm read of that scope is started for the next 5 s (the warm read starts before the token is checked, so a
+    failing provider is not asked again by every request; added after the security review of PR 360).
 - **`path` and `pathBudget` (about 0.78 s): nothing built.** `standing` is the one `get_identity` read; D982's
   ruling of 2026-12-09 keeps it after every budget ("Don't re-propose it"), and nothing measured today is different
   in kind: its cost is still one uncached NEAR read for every signed request a budget then refuses. `pathBudget`
@@ -131,6 +133,13 @@
   - **A list that is out of step with the chain** (the manifest names a client the council has since removed, or
     not yet added) changes only when the identity's own budget is asked, for tokens only Journear's window could
     have minted; a client missing from the list is simply asked one after the other, as today.
+  - **What that rests on.** "Only Journear's window mints these" is true only while the shared client's allowed
+    origins in Google's console are Journear's own and nobody else's. Whoever changes that client's origins must
+    keep it so; if another origin were ever allowed there, this third case must be removed first.
+  - **Only for an app with no web client of its own** (added after the security review of PR 360): an app that has
+    its own client keeps the order it had before this decision, exactly.
+  - **When the chain's list changes**, the manifest's `sharedGoogleClientIds` must change with it and the API be
+    deployed again (docs/operations.md, timing step 5).
   - **Deploy.** The var is written by the deploy's own config step; an environment deployed without it behaves as
     before this change.
 - **Rejected.** `get_identity` beside the budgets, and the app's budget beside the identity budget: ruled out on

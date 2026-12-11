@@ -291,6 +291,13 @@ export const isSharedOrPending = (config: ConfigView, provider: string, aud: str
  * read's answer is then not cached either.
  */
 const scopeWarm = new Map<string, { read: Promise<ScopeView | null>; at: number }>();
+/**
+ * After a warm `get_scope` read failed, no new warm read of that scope for this long (the warm read starts before the
+ * token is checked, so a provider that is failing must not be asked again by every request that reaches it). Only the
+ * warm read: `getScope` itself (the check) reads as before, and a read that answers clears it.
+ */
+export const SCOPE_WARM_COOLDOWN_MS = 5_000;
+const scopeWarmFailed = new Map<string, number>();
 
 function toScopeView(raw: Record<string, unknown> | null, scopeId: string): ScopeView | null {
   if (!(raw && typeof raw === 'object' && Array.isArray(raw.owners) && Array.isArray(raw.clients) && Array.isArray(raw.pending))) return null;
@@ -333,7 +340,8 @@ export async function getScope(env: Env, scopeId: string, opts: { fresh?: boolea
  * are unchanged), no warm read is in flight, and its unexpired `get_config`, if it has one, lists a shared client
  * (in force or pending: without one `checkClientScope` never reads the view for a sign-in). Never throws. The answer
  * is judged where it always was (`checkClientScope`), which joins the read or finds its answer; a failed read caches
- * nothing, so a check that starts after it reads the view afresh.
+ * nothing, so a check that starts after it reads the view afresh, and no warm read of that scope is started again for
+ * SCOPE_WARM_COOLDOWN_MS.
  */
 export function warmScopeView(env: Env, exec: ExecutionContext | undefined, scopeId: string): void {
   if (!exec) return;
@@ -343,10 +351,21 @@ export function warmScopeView(env: Env, exec: ExecutionContext | undefined, scop
   if (scopeViewCache.get(scopeId) !== undefined) return;
   const inFlight = scopeWarm.get(scopeId);
   if (inFlight && Date.now() - inFlight.at < CONFIG_READ_STALE_MS) return;
+  const failedAt = scopeWarmFailed.get(scopeId);
+  if (failedAt !== undefined) {
+    if (Date.now() - failedAt < SCOPE_WARM_COOLDOWN_MS) return;
+    scopeWarmFailed.delete(scopeId);
+  }
   const entry: { read: Promise<ScopeView | null>; at: number } = {
     at: Date.now(),
     read: Promise.resolve().then(async () => {
-      const value = await viewScope(env, scopeId);
+      let value: ScopeView | null;
+      try {
+        value = await viewScope(env, scopeId);
+      } catch (e) {
+        scopeWarmFailed.set(scopeId, Date.now());
+        throw e;
+      }
       // Not after `forgetScope` (an owner action relayed meanwhile), nor when a newer warm read replaced this one.
       if (scopeWarm.get(scopeId) === entry) scopeViewCache.set(scopeId, value);
       return value;
@@ -380,6 +399,7 @@ export async function readHomeScope(env: Env, scopeId: string): Promise<ScopeVie
 export function forgetScope(scopeId: string): void {
   scopeViewCache.delete(scopeId);
   scopeWarm.delete(scopeId);
+  scopeWarmFailed.delete(scopeId);
   homeScopeCache.delete(scopeId);
   scopeCache.deleteWhere((s) => s === null || s === scopeId);
 }
@@ -489,5 +509,6 @@ export function clearViewCaches(): void {
   issuerCache.clear();
   issuerReads.clear();
   scopeWarm.clear();
+  scopeWarmFailed.clear();
   configRead = null;
 }

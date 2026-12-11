@@ -44,7 +44,7 @@ import { HOME_FINGERPRINT_WITHDRAW_ENDPOINT } from '../src/home/fingerprint-with
 import { limiter } from '../src/handlers.ts';
 import { type HitResult, type Limit, RateLimiter } from '../src/rate-limiter.ts';
 import { identityKey } from '../src/session-crypto.ts';
-import { cachedScopeForClient, clearViewCaches, forgetScope, getScope, scopeForClient, warmScopeView } from '../src/views.ts';
+import { SCOPE_WARM_COOLDOWN_MS, cachedScopeForClient, clearViewCaches, forgetScope, getScope, scopeForClient, warmScopeView } from '../src/views.ts';
 import { GOOGLE_ISS, type Chain, appHeaders, call, chain, google, minuteHeadroom, seedApp, sessionBody, sessionKeyPair, startOfMinuteClock, uid } from './helpers.ts';
 import { hanaHeaders } from './login-helpers.ts';
 import { HOUR, VAULT, pathFor, spentSession, vaultHeaders } from './vault-helpers.ts';
@@ -958,6 +958,10 @@ describe('POST /v1/wallets/lookup: 5b and the budgets, partly side by side, each
     expect(audienceKnownGood(listed(s.aud), app, { provider: 'email', aud: s.aud })).toBe(false);
     expect(audienceKnownGood(listed(s.aud), app, { provider: 'google', aud: `${s.aud}x` })).toBe(false);
     expect(audienceKnownGood({}, app, { provider: 'google', aud: s.aud })).toBe(false);
+    // Only for an app with no web client of its own: one that has its own keeps the order it had (its own client only).
+    const own = { scope_id: s.scope, google_web_client_id: `${uid()}.apps.googleusercontent.com` };
+    expect(audienceKnownGood(listed(s.aud), own, { provider: 'google', aud: s.aud })).toBe(false);
+    expect(audienceKnownGood(listed(s.aud), own, { provider: 'google', aud: own.google_web_client_id })).toBe(true);
   });
 
   it('keeps `budgets` (comparable with before) and adds each read’s own round trip: `audience`, `identityBudget`, `appBudget`, `sessionCount`', async () => {
@@ -1427,6 +1431,50 @@ describe('POST /v1/wallets/lookup: `get_scope` is started beside the warm views 
     };
     expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
     expect(count(s, 'get_scope')).toBe(2);
+  });
+
+  it('after a warm read failed, no warm read of that scope is started again for SCOPE_WARM_COOLDOWN_MS; the check itself still reads; a read that answers and an owner action both end it', async () => {
+    const s = await sharedSetup();
+    const view = s.near.views.get_scope!;
+    let down = true;
+    s.near.views.get_scope = (a) => {
+      if (down) throw new Error('node down');
+      return view(a);
+    };
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const warm = async () => {
+        const exec = createExecutionContext();
+        warmScopeView(env, exec, s.scope);
+        await waitOnExecutionContext(exec);
+      };
+      await warm();
+      expect(count(s, 'get_scope')).toBe(1);
+      // Inside the cooldown: asked again and again, nothing is read.
+      now += SCOPE_WARM_COOLDOWN_MS - 1;
+      await warm();
+      await warm();
+      expect(count(s, 'get_scope')).toBe(1);
+      // The check is not held back: it reads the chain (and fails as the chain does).
+      await expect(getScope(env, s.scope)).rejects.toThrow();
+      expect(count(s, 'get_scope')).toBe(2);
+      // Past it: one more warm read, which fails and starts the cooldown again.
+      now += 1;
+      await warm();
+      expect(count(s, 'get_scope')).toBe(3);
+      await warm();
+      expect(count(s, 'get_scope')).toBe(3);
+      // An owner action for the scope ends it (this instance forgets the scope).
+      forgetScope(s.scope);
+      down = false;
+      await warm();
+      expect(count(s, 'get_scope')).toBe(4);
+      expect((await getScope(env, s.scope))?.allow_shared).toBe(true);
+      expect(count(s, 'get_scope')).toBe(4);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('an owner action relayed while a warm read is out: later callers read the chain themselves, and the earlier answer is not kept', async () => {

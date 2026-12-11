@@ -182,8 +182,8 @@ export function configuredSharedClients(env: Pick<Env, 'SHARED_GOOGLE_CLIENTS'>)
  * Whether the token is the signer-in's own for this sign-in, known without a chain read (D982, after PR 272's
  * security review; the third case D1040, decided by the Tech Lead on 2026-12-11): the token is a Google token for the
  * app's own web client (`google_web_client_id`, one of its scope's clients), or this isolate holds an unexpired
- * `scope_for_client` answer naming the app's scope for it, or it is a Google token for one of Journear's own shared
- * clients as this env's config lists them (`SHARED_GOOGLE_CLIENTS`: only Journear's sign-in window mints one, with
+ * `scope_for_client` answer naming the app's scope for it, or the app has no web client of its own and it is a Google token for
+ * one of Journear's own shared clients as this env's config lists them (`SHARED_GOOGLE_CLIENTS`: only Journear's sign-in window mints one, with
  * the nonce of the vault's own session key). Only then may the identity budget be asked beside 5b's reads. A token
  * for any other client (anyone running a Google sign-in site holds validly signed tokens of its own users, with its
  * own `aud` and any nonce, and Google's `sub` is the same across clients) is never one of these, so its request never
@@ -192,7 +192,8 @@ export function configuredSharedClients(env: Pick<Env, 'SHARED_GOOGLE_CLIENTS'>)
  */
 export function audienceKnownGood(env: Pick<Env, 'SHARED_GOOGLE_CLIENTS'>, app: Pick<App, 'scope_id' | 'google_web_client_id'>, token: Pick<LoginToken, 'provider' | 'aud'>): boolean {
   if (token.provider === GOOGLE_PROVIDER && app.google_web_client_id !== null && token.aud === app.google_web_client_id) return true;
-  if (token.provider === GOOGLE_PROVIDER && configuredSharedClients(env).includes(token.aud)) return true;
+  // Only for an app with no web client of its own: an app with one keeps the order it had before D1040, exactly.
+  if (token.provider === GOOGLE_PROVIDER && app.google_web_client_id === null && configuredSharedClients(env).includes(token.aud)) return true;
   return cachedScopeForClient(token.provider, token.aud) === app.scope_id;
 }
 

@@ -279,7 +279,9 @@ describe('verify-lock: limits and the skip switch', () => {
   });
 });
 
-describe('verify-lock: one lock per clone', () => {
+// Two repositories, a worktree and some 25 git processes: ~20 ms each idle, a few hundred ms each under `pnpm verify`'s
+// load, so 60 s rather than vitest's 5 s.
+describe('verify-lock: one lock per clone', { timeout: 60_000 }, () => {
   it('two worktrees of one repository share the lock; an unrelated repository has its own; outside git there is none', async () => {
     const main = gitRepo();
     const wt = join(testTempDir('wt-'), 'second');

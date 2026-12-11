@@ -2,13 +2,15 @@
 // lives (git's own folder, shared by worktrees), when verify writes it (a --full pass, clean before and after, HEAD
 // unmoved), and when deploy:env takes it (this tree, at most 7 days old). And the steps' passes kept for
 // `verify --full --resume` (D985): what is carried over, every rule that stops a pass from being carried, and what an
-// assembled pass records. In temporary git repositories only.
+// assembled pass records. In temporary git repositories only: one built per file and copied for each test, each copy
+// (and any worktree made from it) removed after every try, so a retry starts clean; git never looks above this file's
+// temp folder (GIT_CEILING_DIRECTORIES), so nothing here can reach the clone the tests run in.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { repoRoot } from '@hana-id/env';
-import { describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   NEVER_CARRIED,
   PARTS_MAX_AGE_MS,
@@ -33,7 +35,7 @@ import {
   type Failure,
   type Parts,
 } from '../verify-stamp.mjs';
-import { testTempDir } from './temp.ts';
+import { testTempDir, testTempRoot } from './temp.ts';
 
 const git = (cwd: string, ...args: string[]) => {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } });
@@ -41,17 +43,43 @@ const git = (cwd: string, ...args: string[]) => {
   return r.stdout.trim();
 };
 
+// Each git process costs ~20 ms on an idle machine but can take a few hundred ms under `pnpm verify`'s load, so the
+// tests that run git get 60 s (vitest's 5 s timed out the worktree test on both its tries: 2026-12-04, -07 and -11).
+const GIT_TIMEOUT = 60_000;
+
+let template = '';
+beforeAll(() => {
+  vi.stubEnv('GIT_CEILING_DIRECTORIES', realpathSync(testTempRoot()));
+  template = testTempDir('template-');
+  git(template, 'init', '-q', '-b', 'main');
+  git(template, 'config', 'core.hooksPath', '/dev/null');
+  writeFileSync(join(template, 'a.txt'), 'a\n');
+  git(template, 'add', '.');
+  git(template, 'commit', '-q', '-m', 'one');
+}, GIT_TIMEOUT);
+afterAll(() => {
+  vi.unstubAllEnvs();
+});
+
+/** Folders made by the test now running, removed after each try (its retry included) however it ended. */
+const made: string[] = [];
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+const scratch = (prefix: string): string => {
+  const dir = testTempDir(prefix);
+  made.push(dir);
+  return dir;
+};
+
+/** A git repository with one commit (a.txt): a copy of the file's template, no git process needed. */
 function repo(): string {
-  const dir = testTempDir('stamp-');
-  git(dir, 'init', '-q', '-b', 'main');
-  git(dir, 'config', 'core.hooksPath', '/dev/null');
-  writeFileSync(join(dir, 'a.txt'), 'a\n');
-  git(dir, 'add', '.');
-  git(dir, 'commit', '-q', '-m', 'one');
+  const dir = scratch('stamp-');
+  cpSync(template, dir, { recursive: true });
   return dir;
 }
 
-describe('verify-stamp: the checkout and the file', () => {
+describe('verify-stamp: the checkout and the file', { timeout: GIT_TIMEOUT }, () => {
   it('reads HEAD, its tree, whether the tree is clean, and the folder inside git\'s common dir', () => {
     const dir = repo();
     const s = checkoutState(gitIn(dir), dir)!;
@@ -65,7 +93,7 @@ describe('verify-stamp: the checkout and the file', () => {
 
   it('a worktree shares the clone\'s folder, so a pass there counts for the main checkout at the same tree', () => {
     const dir = repo();
-    const wt = join(testTempDir('stamp-wt-'), 'wt');
+    const wt = join(scratch('stamp-wt-'), 'wt');
     git(dir, 'worktree', 'add', '-q', '--detach', wt);
     const main = checkoutState(gitIn(dir), dir)!;
     const other = checkoutState(gitIn(wt), wt)!;
@@ -84,7 +112,7 @@ describe('verify-stamp: the checkout and the file', () => {
   });
 
   it('outside a git checkout: null', () => {
-    const dir = testTempDir('nogit-');
+    const dir = scratch('nogit-');
     expect(checkoutState(gitIn(dir), dir)).toBeNull();
   });
 
@@ -265,7 +293,7 @@ describe('verify-stamp: the steps\' passes kept for --resume (D985)', () => {
   });
 });
 
-describe('verify.mjs records a --full pass', () => {
+describe('verify.mjs records a --full pass', { timeout: GIT_TIMEOUT }, () => {
   interface VerifyModule {
     recordFullPass(o: {
       mode: string;

@@ -123,7 +123,9 @@ describe('evm-relay-keys', () => {
     }
   });
 
-  it('refuses a path git would track; accepts one .gitignore covers (and this repo ignores .secrets/)', async () => {
+  // git processes: ~20 ms each idle, a few hundred ms each under `pnpm verify`'s load (this one timed out at vitest's
+  // 5 s), so 60 s; the next git test too.
+  it('refuses a path git would track; accepts one .gitignore covers (and this repo ignores .secrets/)', { timeout: 60_000 }, async () => {
     const repo = tmpRoot();
     expect(spawnSync('git', ['init', '-q'], { cwd: repo }).status).toBe(0);
     const file = join(repo, '.secrets', 'sandbox-dev', 'evm-relay-keys.json');
@@ -155,7 +157,7 @@ describe('evm-relay-keys', () => {
     expect(() => writeSecretJsonOnce(join(root, 'plain', 'k.json'), ['a'])).toThrow(/outside a .secrets directory/u);
   });
 
-  it('a .secrets linked elsewhere is judged where it really is: outside every work tree is fine, a target git would track is refused', async () => {
+  it('a .secrets linked elsewhere is judged where it really is: outside every work tree is fine, a target git would track is refused', { timeout: 60_000 }, async () => {
     const repo = tmpRoot();
     expect(spawnSync('git', ['init', '-q'], { cwd: repo }).status).toBe(0);
     const outside = tmpRoot();

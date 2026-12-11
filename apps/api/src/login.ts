@@ -18,6 +18,7 @@ import { inBackground, syncAfterLogin } from './directory/sync.ts';
 import { recordKeyExport } from './mainnet-demo.ts';
 import { getAccount, getIdentity } from './link-views.ts';
 import { type LoginToken, verifyLoginToken, warmGoogleKeys } from './login-token.ts';
+import { appLoginMethods } from './login-methods.ts';
 import { log } from './log.ts';
 import { signerPanic } from './panics.ts';
 import { type FirstTimeHit, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS, recordPasskeyAddressRefusal, type RelaySlot, hitPasskeyFirstTime, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeyMismatch, recordPasskeySuccess, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
@@ -188,9 +189,17 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   let pairWasInForce = false;
   let token: LoginToken;
   if (isPasskeyProofText(req.jwt)) {
-    // The app's stop and this address's block come first, before anything is read from the chain (with the switch
-    // off nothing is read at all: verifyPasskeyLogin refuses below).
+    // The app's own choice, its stop and this address's block come first, before anything is read from the chain
+    // (with the switch off nothing is read at all: verifyPasskeyLogin refuses below). An app signs users in by passkey
+    // only when its `login_methods` names `passkey` (P5-a): the scope's passkey client being in force (put there for
+    // another app of a shared scope, or by staff) is not the app opting in, as an email token needs `email` there
+    // (login-token.ts). Removing a passkey (retire.ts) is not gated on it, as email's removal is not.
     if (passkeysOn(env)) {
+      try {
+        if (!(await appLoginMethods(env.DB, app.id)).includes('passkey')) return reject(ctx, 403, 'login_method_disabled', 'Passkey sign-in is not turned on for this app');
+      } catch {
+        return reject(ctx, 503, 'config_unavailable', 'App config is unavailable, try again');
+      }
       try {
         if (await passkeyStopped(env.DB, app.id, now)) return reject(ctx, 503, 'passkey_relays_stopped', 'Passkey sign-in is paused for this app, try again later or use another way to sign in');
       } catch {

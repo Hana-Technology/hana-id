@@ -3612,7 +3612,7 @@ rows within 7 days) stay, so that the API from before D1014 still runs as this o
 row changes.
 
 **Order: the migration, then the API deploy.** The API's `deploy` refuses while 0047 is pending (the pin names the
-latest migration, `--require-migrations DB:0047_empty_revoked_shares.sql` since D1014, 0046 before it);
+latest migration, `--require-migrations DB:0048_passkey_login_method.sql` since P5-a, 0047 since D1014, 0046 before it);
 `pnpm deploy:prepare <env>` lists it and `pnpm deploy:migrate <env>` applies it (a person; no `--remote` command
 from an agent), then `pnpm deploy:env <env>`. Between the two, the API still running behaves as the new one: its
 lookup of a share with no row finds the table empty and answers `404 unknown_share`, its hourly cron's delete
@@ -4511,7 +4511,7 @@ API of this build requires it; passkey sign-in itself stays off (`PASSKEYS` is s
   again.
 - **Order**: apply 0036 **before the deploy**, by hand. `pnpm deploy:env` does **not** apply it: it never applies a
   migration, and its pre-flight stops while one is pending; the API's own `deploy` requires it too: the check takes
-  one name, the latest migration (`--require-migrations DB:0047_empty_revoked_shares.sql` since D1014's retired record; 0046 since D1008's longer session limit; 0045 since D995's staff switch; 0044 since D996's record of revoked shares, 0043 since D990's, 0042 since D986's record-age rule, 0041 since D982's alerts piece, 0040 before it, 0039 since D972), and refuses while that
+  one name, the latest migration (`--require-migrations DB:0048_passkey_login_method.sql` since passkey-spec.md piece 6's P5-a; 0047 since D1014's retired record; 0046 since D1008's longer session limit; 0045 since D995's staff switch; 0044 since D996's record of revoked shares, 0043 since D990's, 0042 since D986's record-age rule, 0041 since D982's alerts piece, 0040 before it, 0039 since D972), and refuses while that
   one or any before it, so 0036, is pending. Nothing in 0036 itself depends on the order for correctness (an API
   works with either set of limits); it is 0038 that the API of this build can't run without (the section after
   next).
@@ -4625,7 +4625,7 @@ monitoring view shows and its feed emails with the others; what to do is the pla
   their addresses more often than they move a wallet.
 - The API of this build **needs 0037 before it deploys**, or a report's write is refused and answered 503 (the page
   carries on, but staff hear nothing). The `deploy` script requires it (`--require-migrations
-  DB:0047_empty_revoked_shares.sql` since D1014's retired record (0046 since D1008's longer session limit, 0045 since D995's staff switch, 0044 since D996's record of revoked shares, 0043 since D990's, 0042 since D986's record-age rule, 0041 since D982's alerts piece, 0040 before it, 0039 since D972), the latest, which refuses while 0037 is pending). The auth pages (`deploy:pages`) send the report; the admin Worker of this build
+  DB:0048_passkey_login_method.sql` since P5-a (0047 since D1014's retired record, 0046 since D1008's longer session limit, 0045 since D995's staff switch, 0044 since D996's record of revoked shares, 0043 since D990's, 0042 since D986's record-age rule, 0041 since D982's alerts piece, 0040 before it, 0039 since D972), the latest, which refuses while 0037 is pending). The auth pages (`deploy:pages`) send the report; the admin Worker of this build
   names the kind and links its playbook (an older one shows the kind's own words).
 
 **Deploy steps:** the combined steps in "Longer stay-unlocked limits" above (0036, 0037, 0038 and 0039 in one
@@ -4656,7 +4656,7 @@ the tab's own memory, with no database involved.
   Allow already runs. A status read, a share check, an auto-approved request and a quiet tab's wake write neither.
 - **The API of this build needs 0038 before it deploys**: every sign-in, unlock, touch and Allow names the new
   columns, so without them those calls fail (sign-ins with a saved session answer 5xx). Its `deploy` requires it
-  (`--require-migrations` names the latest migration, `DB:0047_empty_revoked_shares.sql` since D1014, and so 0046, 0045, 0044 and 0038). `ledger-check` reads no column of `vault_shares`.
+  (`--require-migrations` names the latest migration, `DB:0048_passkey_login_method.sql` since P5-a, and so 0047, 0046, 0045, 0044 and 0038). `ledger-check` reads no column of `vault_shares`.
 - **Who can read the times**: staff with access to the API's D1, and the account's owner (the later of the two, in
   Passport Home). No partner endpoint returns them. They go when the share's row goes (the hourly prune a day after
   its end, D178).
@@ -4690,8 +4690,9 @@ Rollback:
 The API can check a passkey proof at `POST /v1/login` before it relays it, with limits on first-time passkeys, an alarm
 when the contract refuses a proof the API accepted, and a stop (docs/api.md "`POST /v1/login`", docs/security.md
 "Passkey proofs at the API", docs/passkey-spec.md "Abuse"). **It is switched off in every env:** the Worker's
-`PASSKEYS` var must be `"on"`, and nothing writes it (`gen-wrangler` never does; a test holds it to that). The contract
-that checks passkeys and the pages that make them are not built. **Applied on sandbox-dev on 2026-12-08** (with 0036
+`PASSKEYS` var must be `"on"`, and only the manifest's `passkey` block makes `gen-wrangler` write it (passkey-spec.md
+piece 6, P5-a; `envs/README.md`); no manifest has one, and a test holds sandbox-dev's to that. No env's contract checks
+passkeys yet (layout v7) and the pages that make them are not built. **Applied on sandbox-dev on 2026-12-08** (with 0036
 to 0039, "What sandbox-dev runs"): the tables and kinds are there, unused while the switch is off.
 
 - `apps/api/migrations/0039_passkey_limits.sql` creates `passkey_seen` (which passkeys have signed in to an app, as a
@@ -4702,9 +4703,25 @@ to 0039, "What sandbox-dev runs"): the tables and kinds are there, unused while 
   0039 after" (0027 before, from an env that has neither).
 - The API of this build **requires 0039 before it deploys** (`--require-migrations DB:0039_passkey_limits.sql`), though
   with the switch off it reads and writes none of the new tables.
-- **Do not turn `PASSKEYS` on by hand** (`--var`, the dashboard). It waits for the contract's passkey change, the
-  manifest's own switch, two reliable RPC providers, and a deployed check of the Workers free plan's CPU limit
-  (docs/passkey-spec.md "Before the switch goes on").
+- **Do not turn `PASSKEYS` on by hand** (`--var`, the dashboard), and do not add the manifest's `passkey` block yet. It
+  waits for the contract's passkey change (layout v7 with the env's `(rp_id, origin)` pair in force), two reliable RPC
+  providers, and a deployed check of the Workers free plan's CPU limit (docs/passkey-spec.md "Before the switch goes
+  on"). The block is `"passkey": { "rpId": "<the auth origin's host>" }` (testnet only); it also gives the pages'
+  build `HanaEnv.passkey`, which nothing reads until piece 6.
+
+**`passkey` as an app's sign-in method (hot-DB migration 0048, passkey-spec.md piece 6, P5-a).**
+`apps/api/migrations/0048_passkey_login_method.sql` lets `apps.login_methods` also hold `'google,passkey'` and
+`'google,email,passkey'`. It changes no value: the column is replaced (added with the new CHECK, copied, checked,
+the old one dropped and the new renamed, as 0046 did), so no row of any table changes and `login_methods` becomes
+`apps`' last column. `GET /v1/app` lists `passkey` only with `PASSKEYS` on, the app's row naming it and the scope's
+`passkey:<scope_id>` client in force, and `POST /v1/login` takes a passkey proof only for an app whose row names it
+(`403 login_method_disabled` otherwise); nothing writes `passkey` into a row yet (the console's and admin CLI's switch
+is piece 7), and a partner's settings change keeps one that is there. **Deploy:** the API of this build requires 0048
+(`--require-migrations DB:0048_passkey_login_method.sql`); `pnpm deploy:prepare <env>` lists it, a person applies it
+with `pnpm deploy:migrate <env>` (a Time Travel bookmark first), then `pnpm deploy:env <env>`. Either API runs on
+either schema: the older one never writes `passkey` and ignores the name when it reads one. **When the switch goes
+on** (not before piece 6): deploy the vault that takes `passkey` in an app's config before an API with `PASSKEYS` on
+serves a row naming it; an older vault refuses that app's whole config.
 
 **Deploy steps:** the combined steps in "Longer stay-unlocked limits" above (0036, 0037, 0038 and 0039 in one
 `migrations apply`, with 0039's checks before and after it; the Tech Lead, 2026-12-07). 0039 is not applied by itself.
@@ -10220,7 +10237,9 @@ passkeys alone, without an upgrade: `set_passkey_origins` with an empty list (im
 (`admin <env> passkey:origins --add …`, "Passkey addresses" below: the council; each new address waits
 `governance_delay_ms`), then `set_exit_clients` with `["passkey","hana-home"]`
 added (waits the same), then each app's owner adds the client `passkey:<scope_id>` (waits `change_delay_ms`), and
-only then the API's `PASSKEYS` switch.
+only then the API's `PASSKEYS` switch (the manifest's `passkey` block, P5-a), and for each app `passkey` in its
+`login_methods` (piece 7's switch), which `GET /v1/app` lists only once all of these are in force; until an app's row
+names `passkey`, `POST /v1/login` refuses its passkey proofs.
 
 **TO CHECK ON THE LIVE PROVIDERS, once, before `PASSKEYS` goes on in an env (not yet done anywhere).** The API
 settles a passkey address refusal against the block the failed receipt ran in, read from the `tx` answer's
@@ -10430,7 +10449,7 @@ and pages, which are not built.
 ## Removing a passkey: the API's part
 
 D1021; `api.md` "Removing a passkey", `security.md` "Removing a passkey at the API and the email issuer". **Built,
-not deployed, and unreachable after a deploy:** the routes need `PASSKEYS` on (no generated config sets it) and a
+not deployed, and unreachable after a deploy:** the routes need `PASSKEYS` on (only a manifest's `passkey` block sets it; none has one) and a
 contract of layout v7 (sandbox-dev runs v5). Testnet only.
 
 **What a deploy of this build changes on an env below v7 (sandbox-dev):**

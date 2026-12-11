@@ -18,7 +18,7 @@ the contract accepts a passkey proof where a session is opened, records the pass
 moves to layout v6 with the 7-day cap. **Not built, and waiting for the Tech Lead:** links with a passkey party, the
 sign-up backup and removing a passkey ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)).)*
 *(2026-12-11: **piece 6, the pages, is designed**, not built: [Piece 6: signing in with a passkey: the
-design](#piece-6-signing-in-with-a-passkey-the-design), with ten questions for the Tech Lead; its wording was chosen on 2026-12-11, D1027.)*
+design](#piece-6-signing-in-with-a-passkey-the-design), its questions answered and its wording chosen by the Tech Lead on 2026-12-11, D1028 and D1027.)*
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
@@ -2159,7 +2159,7 @@ therefore the decision. Where the text above says "question N", read "decided, b
 | 3 | **May the passkey ask for its own removal?** The section above says yes. It only matters to a user who still has the passkey and wants it gone (a copied passkey, a device being sold) | **Yes**, with an active backup, as specified. A thief gains nothing by it |
 | 4 | **Close the same hole for an unlinked member in this piece?** Today a removed member's sessions on the wallet keep working until they end; under v6 that can be 7 days for a direct caller | **Yes, in this piece**, with the same mechanism, as its own commit and its own line in the review. It changes what `unlink_identity` does to open sessions, so it is asked and not assumed |
 | 5 | **No refund when a removal is cancelled** (about a thousandth of a NEAR stays with the contract), as for every freed byte today | **Agree: no refund.** A refund needs the payer stored and pays the relayer, not the user, in almost every case |
-| 6 | **Passport Home: may it cancel a removal, and may it ask for one?** Home signs in with the `hana-home` audience, which reaches every scope the passkey has a wallet in | **Cancel: yes. Ask: no.** A cancel can only keep things as they are, and Home is where a holder sees every scope at once. A request from Home would let one page remove sign-ins in every scope, which is more than any app's page can do |
+| 6 | **Passport Home: may it cancel a removal, and may it ask for one?** Home signs in with the `hana-home` audience, which reaches every scope the passkey has a wallet in | **Cancel: yes. Ask: no.** A cancel can only keep things as they are, and Home is where a holder sees every scope at once. A request from Home would let one page remove sign-ins in every scope, which is more than any app's page can do. *(Superseded for Home's route on 2026-12-11, D1028: "Home may not ask" means Home's route may not ask. Home's passkey row offers "Remove this passkey", which opens the sign-in window for one scope and goes through the app's route, `/v1/link/retire`, with a fresh sign-in for that scope; [Piece 6](#piece-6-signing-in-with-a-passkey-the-design), question 9.)* |
 | 7 | **Build the staff `--reason` and `app_changes` change now, ahead of the rest?** It needs no contract change | **Yes, as a small PR of its own**, once the wording (A, B or C above) is chosen |
 | 8 | **The wording a partner reads for a staff stop**: A, B or C | **A** |
 | 9 | **`retire_delay_ms` on sandbox-dev.** Production is 7 days (D966). Testing a 7-day wait by hand is not practical | **10 minutes on sandbox-dev**, the same as its link wait, set by the owner at the upgrade; the sandbox tests move the clock and test the real 7 days |
@@ -3009,6 +3009,11 @@ elapsed time from start to staff testing on sandbox-dev (after 6-1, 6-2, 6-3 and
 working days, and to partner-ready (everything above, L included, screens approved) about 18 to 22 [estimate].
 
 ### 6.12 Open questions for the Tech Lead
+
+**Answered by the Tech Lead on 2026-12-11 (D1028): questions 1 to 9 all as recommended** (question 10, the wording:
+D1027). Also confirmed the same day: the backup at sign-up stays optional, and wallets whose only sign-in is a passkey
+are allowed (D964, D966). Question 9 supersedes D1005 question 6 for Home's route (below). The right-hand column is
+therefore the decision.
 
 Each with a recommendation. None changes an address.
 

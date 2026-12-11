@@ -390,6 +390,33 @@ describe('/export resolves the path through get_identity (batch 7) and takes an 
     expect(r.api.login).not.toHaveBeenCalled();
   });
 
+  it('a Google or email member of a passkey’s wallet exports nothing, before any login (only the passkey exports it, D1041)', async () => {
+    const P_SUB = 'c4'.repeat(32);
+    const P_PATH = `${SCOPE}#passkey#${P_SUB}#0`;
+    const member = (provider: string) => (p: string, s: string) =>
+      p === provider ? { key: identityKeyHex(SCOPE, p, s), status: 'member', opened: false, root: { provider: 'passkey', sub: P_SUB }, effective_at_ms: 1, account_epoch: 1 } : undefined;
+    // A Google sign-in, with the wallet's own address and an answer for its path ready: still nothing is asked for.
+    const g = run({ address: addressFor('stellar', P_PATH), loginPath: P_PATH, identity: member('google') });
+    await signIn(g);
+    await g.deliver();
+    expect(await g.page.settled).toBe('error');
+    expect(g.page.errorCode).toBe('login_method_unavailable');
+    expect(g.api.login).not.toHaveBeenCalled();
+    expect(document.querySelector('.secret')).toBeNull();
+    // The same for an email code.
+    const issuer = await emailIssuerSigner();
+    const e = run({ env: EMAIL_ENV, config: emailApp(), address: addressFor('stellar', P_PATH), loginPath: P_PATH, emailKeys: [issuer.chainKey], identity: member('email') });
+    await signInAgain(e);
+    await e.deliverPayload(async (p) => {
+      const now = Math.floor(Date.now() / 1000);
+      return { idToken: await issuer.token({ iss: EMAIL_ENV.emailIss, aud: `email:${SCOPE}`, sub: E_SUB, iat: now, exp: now + 600, nonce: p.nonce, jti: 'j' }) };
+    });
+    expect(await e.page.settled).toBe('error');
+    expect(e.page.errorCode).toBe('login_method_unavailable');
+    expect(e.api.login).not.toHaveBeenCalled();
+    expect(document.querySelector('.secret')).toBeNull();
+  });
+
   it('W-L2: the email keys and signer policy are parsed strictly: one malformed entry refuses, never a policy of the rest', async () => {
     const issuer = await emailIssuerSigner();
     const bad = [

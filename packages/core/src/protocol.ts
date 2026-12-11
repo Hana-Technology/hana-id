@@ -1420,6 +1420,12 @@ export interface WindowMessageMap {
     logoUrl?: string;
     /** Where the page asking sits (FrameSite), only when it is framed. */
     frame?: FrameSite;
+    /**
+     * Only for a wallet a passkey opened: the passkey identity's `sub` (64 lowercase hex characters, a hash of
+     * its public key: public chain data). The export window then confirms with a passkey, and takes only the proof
+     * of this very passkey. Absent for every other wallet, so their message is exactly the one older pages take.
+     */
+    passkeySub?: string;
   };
   /**
    * Vault → export window: the session ended (logout, revoke, expiry, a newer login) or the vault's export job did;
@@ -1679,8 +1685,9 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:export-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:export-end': (m) => exactKeys(m, ['v', 't']),
   'hana:export-context': (m) =>
-    exactKeys(m, ['v', 't', 'pk', 'appName', 'parentOrigin', 'scopeId', 'signer', 'keyIndex', 'chain', 'address'], ['sessionExpiresAtMs', 'logoUrl', 'frame']) &&
+    exactKeys(m, ['v', 't', 'pk', 'appName', 'parentOrigin', 'scopeId', 'signer', 'keyIndex', 'chain', 'address'], ['sessionExpiresAtMs', 'logoUrl', 'frame', 'passkeySub']) &&
     (m.sessionExpiresAtMs === undefined || isMs(m.sessionExpiresAtMs)) &&
+    (m.passkeySub === undefined || (typeof m.passkeySub === 'string' && /^[0-9a-f]{64}$/u.test(m.passkeySub))) &&
     (m.frame === undefined || isFrameSite(m.frame, m.parentOrigin)) &&
     (m.logoUrl === undefined || isLogoUrl(m.logoUrl)) &&
     isPublishableKey(m.pk) &&

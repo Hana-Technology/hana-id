@@ -2586,7 +2586,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
             // The person may have read the notice for a while: if the removal took force meanwhile (or is about to),
             // nothing is sent; the window is told as for a removal in force (or, with no notice left, the sign-in ends so).
             if (outcome.effectiveAtMs <= ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS) {
-              held = { kind: 'removed', effectiveAtMs: outcome.effectiveAtMs, waitMs: outcome.waitMs, recorded: false };
+              held = { kind: 'removed', effectiveAtMs: outcome.effectiveAtMs, waitMs: outcome.waitMs, recorded: false, sub: outcome.signIn.sub };
               continue;
             }
             signIn = outcome.signIn;
@@ -2761,11 +2761,11 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         if (view.key === signIn.view.key && view.status === 'own') {
           if (!r) return { kind: 'ok', signIn: { ...signIn, view } };
           const waitMs = Math.max(0, r.effectiveAtMs - r.requestedAtMs);
-          if (r.inForce) return { kind: 'removed', effectiveAtMs: r.inForceAtMs ?? r.effectiveAtMs, waitMs, recorded: r.recorded };
+          if (r.inForce) return { kind: 'removed', effectiveAtMs: r.inForceAtMs ?? r.effectiveAtMs, waitMs, recorded: r.recorded, sub: signIn.sub };
           // Still waiting (another backup is left): shown again while the channel has room; with no notice left,
           // signed in as after Continue (unless the removal is due within the margin).
           if (follow.noticesSent >= PASSKEY_NOTICES_MAX) {
-            if (r.effectiveAtMs <= ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS) return { kind: 'removed', effectiveAtMs: r.effectiveAtMs, waitMs, recorded: false };
+            if (r.effectiveAtMs <= ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS) return { kind: 'removed', effectiveAtMs: r.effectiveAtMs, waitMs, recorded: false, sub: signIn.sub };
             return { kind: 'ok', signIn: { ...signIn, view } };
           }
           return { kind: 'removal_waiting', effectiveAtMs: r.effectiveAtMs, waitMs, signIn: { ...signIn, view } };
@@ -2776,7 +2776,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       }
     }
     // Nothing changed (or it can't be told): the removal still waits, and Close goes on as Continue does.
-    if (waiting.effectiveAtMs <= ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS) return { kind: 'removed', effectiveAtMs: waiting.effectiveAtMs, waitMs: waiting.waitMs, recorded: false };
+    if (waiting.effectiveAtMs <= ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS) return { kind: 'removed', effectiveAtMs: waiting.effectiveAtMs, waitMs: waiting.waitMs, recorded: false, sub: waiting.signIn.sub };
     return { kind: 'ok', signIn };
   }
 

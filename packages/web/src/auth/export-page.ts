@@ -20,6 +20,19 @@
 // and a click that starts after it), so a click carried from the launcher or a coached Enter reveals nothing; the
 // warnings say plainly what the key is; and the login body names the chain (`exportChain`), a label the API records
 // in its `key_exported` event (never relayed, not in the nonce).
+//
+// A wallet a passkey opened (docs/passkey-spec.md piece 6, "Key export" and 6.2; D1041): the vault's context names the
+// passkey identity (`passkeySub`, public chain data), and the fresh sign-in is that passkey, asked here (this page is
+// on the passkey domain; no child window, no relay): one device prompt in the click, user verification required, whose
+// challenge this window builds from its own export session (its own session key, `max_uses` 1, the scope's passkey
+// audience), never from a message, a URL or a server. The answer is checked before anything is sent, by the vault's own
+// check (vault/passkey.ts `checkPasskeyAnswer`): the passkey settings, the record and the identity on both NEAR
+// providers, the proof built and verified from this window's claims, and the passkey's removal (in force: nothing is
+// sent; waiting: said first, as the sign-in window says it). The proof must be of the very passkey the vault named.
+// Then POST /v1/login with the proof, the session key signing the passkey CKD payload (it covers the proof's exact
+// text), the passkey's own path `{scope}#passkey#{sub}#n` (the vault's; nothing here changes a derivation), and from
+// there the same steps, checks and erasing as for Google and email. The device's answer and the proof are credentials
+// while fresh: memory only, never logged, dropped once sent.
 import {
   ApiError,
   type AppConfig,
@@ -59,14 +72,18 @@ import {
   relayIdFor,
   sessionNonce,
   signDerive,
+  signSessionMessage,
   verifyGoogleIdToken,
 } from '@hana-id/core';
+import { PASSKEY_PROOF_TTL_MS, passkeyCkdPayload, passkeySessionNonce } from '@hana-id/core/passkey';
+import { removalDateText } from '@hana-id/core/removal-text';
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
+import { PASSKEY_REMOVAL_MARGIN_MS, type PasskeySignIn, type SettingsRead, checkPasskeyAnswer, startSettingsRead } from '../vault/passkey.ts';
 import type { AuthApi } from './api.ts';
 import { ChainLoginError, loginOnChain } from './chain-login.ts';
 import { ServerClock } from './clock.ts';
-import { type Dom, askerBox, dom, errorView } from './dom.ts';
+import { type Dom, askerBox, dom, errorView, supportCode } from './dom.ts';
 import { windowAppName } from './app-name.ts';
 import { PageError, apiErrorCode, errorMessage, safetyStop, sessionKeyText } from './errors.ts';
 import { appLogo } from './logo.ts';
@@ -74,6 +91,8 @@ import type { NearReader } from './near-rpc.ts';
 import { exportPath } from './export-path.ts';
 import { googleKeys } from './google-keys.ts';
 import { EXPORT_CLIPBOARD_NOTE, EXPORT_CONFIRMATION, EXPORT_WARNING, type ExportClipboard, type KeyReveal, browserClipboard, exportSteps, exportString, keyReveal, screenGuard } from './key-reveal.ts';
+import { type PasskeyCredentials, type PasskeySession, deviceErrorCode, deviceRefusal, getOptions, promptTimeout, relayAnswer, signInChallenge, webAuthnIn } from './passkey-device.ts';
+import { PASSKEY_TEXT } from './passkey-page.ts';
 import { BTN, alert } from './ui.ts';
 import { type GestureCheck, type PageWindow, isFramed, isUserGesture, randomName } from './page-window.ts';
 
@@ -92,6 +111,40 @@ const RELAY_WAIT_S = 25;
 const CHILD_WATCH_MS = 500;
 /** Each chain's name in the window's words (D853: "Ethereum-style", never "EVM"). */
 const CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR' } as const;
+
+/**
+ * Every line the passkey step adds, as the Tech Lead chose them; nothing else is drawn in words for it. The step's
+ * other lines are this window's existing ones ("Sign in again to continue", "Export stopped", "The export could not
+ * start.", the export's own checks).
+ */
+export const EXPORT_PASSKEY_TEXT = Object.freeze({
+  /** Before the key leaves, in place of Google's and email's line (the Tech Lead's line for Home's move, 2026-12-11, piece 6-6). */
+  intro: 'Confirm with your passkey first.',
+  /** "Signing in" and W2 while the device's sheet is up; the window's wait line while the answer is used. */
+  signingIn: PASSKEY_TEXT.signingIn,
+  useYours: PASSKEY_TEXT.useYours,
+  finishing: PASSKEY_TEXT.finishing,
+  /** W20: the passkey that answered has no record on the chain. */
+  notReady: PASSKEY_TEXT.notReady,
+  /** W22: the chain or the answer couldn't be checked. */
+  unchecked: PASSKEY_TEXT.unchecked,
+  /** W23: no WebAuthn in this browser. */
+  noWebAuthn: PASSKEY_TEXT.noWebAuthn,
+  /** D1017 lines 7 and 8 (D1023's date) and the "move your money" line: the passkey's removal is in force. */
+  removedNow: PASSKEY_TEXT.removedNow,
+  removedOnStart: PASSKEY_TEXT.removedOnStart,
+  removedMoney: PASSKEY_TEXT.removedMoney,
+  /** D1017 line 6 as changed by D1027, and W11: a removal waits. */
+  waitingStart: PASSKEY_TEXT.waitingStart,
+  waitingEnd: PASSKEY_TEXT.waitingEnd,
+  continue: PASSKEY_TEXT.continue,
+  /** Another passkey than the wallet's answered (the Tech Lead's choice, 2026-12-11, D1041). */
+  wrongPasskey: 'Wrong passkey.',
+  /** This window's existing line for an export its own check stopped. */
+  notChecked: 'This export couldn’t be checked, so it was stopped. Start again from the app.',
+  /** This window's existing line for an export that can't begin (here: the device refused the page's domain). */
+  notStarted: 'The export could not start.',
+});
 
 /** Why an export ended without an error: the key deadline passed, the vault session ended, or the vault went away. */
 export type ExportEndReason = 'expired' | 'session_ended' | 'vault_gone';
@@ -118,6 +171,11 @@ export interface ExportPageDeps {
   hasFocus?: () => boolean;
   /** The guard's clock (default: Date.now; tests inject one): Continue, Show key and Copy key wait for it (D430). */
   guardNow?: () => number;
+  /**
+   * The browser's WebAuthn for a passkey wallet's export (default: `navigator.credentials` when the browser has it;
+   * null: none). Asked only when the vault's context names a passkey.
+   */
+  credentials?: PasskeyCredentials | null;
 }
 
 export type ExportPageState = 'connecting' | 'ready' | 'signing_in' | 'confirm' | 'reveal' | 'ended' | 'error' | 'closed';
@@ -167,11 +225,22 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
   let key: Uint8Array | null = null;
   /** Server-clock ms past which the key is erased (D111): derivation + EXPORT_KEY_LIFETIME_MS, capped by the session. */
   let keyDeadline = Number.POSITIVE_INFINITY;
+  /** Server-clock ms at which the passkey's waiting removal takes force (D1041); none: never. */
+  let removalAt = Number.POSITIVE_INFINITY;
   let keyTimer: ReturnType<typeof setTimeout> | null = null;
   let checker: ReturnType<typeof setInterval> | null = null;
   let endReason: ExportEndReason | null = null;
   /** The reveal step's box and buttons (key-reveal.ts), while they show. */
   let reveal: KeyReveal | null = null;
+  /**
+   * The passkey step (D1041). `attempt` counts its prompts: an answer of an earlier one is dropped. `ahead` is the
+   * next prompt's session key, made before the click so the device's sheet opens inside it. `passkeyRun` is the
+   * prompt's own session (memory only), from the click until its proof was used or dropped.
+   */
+  let attempt = 0;
+  type AheadKey = { key: Awaited<ReturnType<typeof newSessionKey>> } | { failure: SessionKeyFailure };
+  let ahead: { made: Promise<AheadKey>; now: AheadKey | null } | null = null;
+  let passkeyRun: { salt: Uint8Array; sessionPublicKey: Uint8Array; expiresAtMs: number; proofExpiresAtMs: number; privateKey: CryptoKey } | null = null;
   let settle: (s: ExportPageState) => void = () => {};
   const settled = new Promise<ExportPageState>((r) => {
     settle = r;
@@ -235,6 +304,9 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
       pending.params.salt.fill(0);
     }
     pending = null;
+    passkeyRun?.salt.fill(0);
+    passkeyRun = null;
+    ahead = null;
   };
 
   const finished = () => state === 'ended' || state === 'error' || state === 'closed';
@@ -283,6 +355,10 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
   function check(): boolean {
     if (finished()) return true;
     const now = clock.now();
+    if (key !== null && now >= removalAt) {
+      failRemoved(null);
+      return true;
+    }
     if (key !== null && now >= keyDeadline) {
       end(now >= sessionEnd() ? 'session_ended' : 'expired');
       return true;
@@ -346,6 +422,13 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
       if (app.signer !== env.signer || app.scopeId !== msg.scopeId) throw new PageError('config_mismatch', 'This export didn’t match this app’s settings, so it was stopped. Start again from the app.');
       clock.sync(app.serverTimeMs);
       if (finished()) return;
+      if (msg.passkeySub !== undefined) {
+        // A passkey's wallet (D1041): only in a build whose passkey domain is this origin's own host (a page elsewhere
+        // would make proofs the contract refuses), and only in a browser that can ask for a passkey (W23).
+        if (!passkeyHere()) throw new PageError('config_mismatch', EXPORT_PASSKEY_TEXT.notChecked);
+        if (!webauthn()) return fail('passkey_unavailable', EXPORT_PASSKEY_TEXT.noWebAuthn);
+        armSessionKey();
+      }
       checker = setInterval(check, EXPORT_CHECK_MS);
       if (check()) return;
       showReady();
@@ -371,11 +454,13 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
   function showReady(): void {
     const ctx = context as WindowMessage<'hana:export-context'>;
     state = 'ready';
-    const both = app !== null && emailOffered(app, ctx.scopeId);
-    const start = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button' } }, both ? 'Sign in again to continue' : 'Sign in with Google to continue');
+    const byPasskey = ctx.passkeySub !== undefined;
+    const both = !byPasskey && app !== null && emailOffered(app, ctx.scopeId);
+    const start = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button' } }, both || byPasskey ? 'Sign in again to continue' : 'Sign in with Google to continue');
     start.addEventListener('click', (e) => {
       if (!isGesture(e) || state !== 'ready') return;
-      begin();
+      if (byPasskey) beginPasskey();
+      else begin();
     });
     d.show(
       d.h(
@@ -386,7 +471,9 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
         askerBox(d, [appLogo(d, env, logoUrl()), 'For your wallet in ', d.h('strong', {}, windowAppName(app?.name ?? ctx.appName))], ctx.parentOrigin, ctx.frame),
         account('Address', ctx.address),
         alert(d, 'danger', { class: 'warn' }, EXPORT_WARNING),
-        d.h('p', { class: 'muted' }, both ? 'To be sure it’s you, sign in again first, with Google or with a code sent to your email.' : 'To be sure it’s you, sign in with Google again first.'),
+        byPasskey
+          ? d.h('p', { class: 'muted', attrs: { id: 'export-passkey-intro' } }, EXPORT_PASSKEY_TEXT.intro)
+          : d.h('p', { class: 'muted' }, both ? 'To be sure it’s you, sign in again first, with Google or with a code sent to your email.' : 'To be sure it’s you, sign in with Google again first.'),
         d.h('div', { class: 'actions' }, start),
       ),
     );
@@ -599,44 +686,328 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
       }
       if (pending !== p) return;
 
-      let s: Uint8Array;
-      try {
-        s = decryptCkd(result, appKey.a, ckdAppId(env.signer, path), env.ckdNetworkKey);
-      } catch {
-        throw new PageError('pairing_failed', errorMessage('pairing_failed'));
-      }
-      const prk = extractPrk(s);
-      let chainKey: Uint8Array;
-      try {
-        chainKey = chainPrivateKey(prk, ctx.chain, 0);
-      } finally {
-        prk.fill(0);
-      }
-      let address: string;
-      try {
-        address = addressOfExport(ctx.chain, exportString(ctx.chain, chainKey));
-      } catch {
-        chainKey.fill(0);
-        throw new PageError('derive_failed', errorMessage('derive_failed'));
-      }
-      if (address !== ctx.address) {
-        chainKey.fill(0);
-        throw new PageError('address_mismatch', errorMessage('address_mismatch'));
-      }
+      const chainKey = chainKeyFrom(result, appKey, path);
       if (finished()) {
         chainKey.fill(0);
         return;
       }
-      key = chainKey;
       p.relayKey.fill(0);
       p.relayReadKey.fill(0);
-      // The key's deadline (D111): a timer, which device clock changes can't move, and the server-clock check.
-      keyDeadline = Math.min(clock.now() + EXPORT_KEY_LIFETIME_MS, sessionEnd());
-      keyTimer = setTimeout(() => end(clock.now() >= sessionEnd() ? 'session_ended' : 'expired'), Math.max(0, keyDeadline - clock.now()));
-      if (check()) return;
-      showConfirm();
+      holdKey(chainKey);
     } catch (err) {
       idToken = null;
+      const e = err instanceof PageError ? err : new PageError('derive_failed', errorMessage('derive_failed'));
+      fail(e.code, e.message);
+    }
+  }
+
+  /**
+   * The chain's private key from the MPC's answer for `path`: decrypted under the pairing check, derived (PRK zeroed at
+   * once), and returned only when it is the vault session's address. Throws PageError; nothing is kept on a throw.
+   */
+  function chainKeyFrom(result: CkdResult, appKey: ReturnType<typeof newAppKey>, path: string): Uint8Array {
+    const ctx = context as WindowMessage<'hana:export-context'>;
+    let s: Uint8Array;
+    try {
+      s = decryptCkd(result, appKey.a, ckdAppId(env.signer, path), env.ckdNetworkKey);
+    } catch {
+      throw new PageError('pairing_failed', errorMessage('pairing_failed'));
+    }
+    const prk = extractPrk(s);
+    let chainKey: Uint8Array;
+    try {
+      chainKey = chainPrivateKey(prk, ctx.chain, 0);
+    } finally {
+      prk.fill(0);
+    }
+    let address: string;
+    try {
+      address = addressOfExport(ctx.chain, exportString(ctx.chain, chainKey));
+    } catch {
+      chainKey.fill(0);
+      throw new PageError('derive_failed', errorMessage('derive_failed'));
+    }
+    if (address !== ctx.address) {
+      chainKey.fill(0);
+      throw new PageError('address_mismatch', errorMessage('address_mismatch'));
+    }
+    return chainKey;
+  }
+
+  /**
+   * Keeps the verified key until its deadline (D111) and shows the typed confirmation. `removalAtMs`: when the
+   * passkey's waiting removal takes force (D1041): the key is never held past it, and the export then ends as removed.
+   */
+  function holdKey(chainKey: Uint8Array, removalAtMs = Number.POSITIVE_INFINITY): void {
+    key = chainKey;
+    removalAt = removalAtMs;
+    // The key's deadline (D111): a timer, which device clock changes can't move, and the server-clock check.
+    keyDeadline = Math.min(clock.now() + EXPORT_KEY_LIFETIME_MS, sessionEnd(), removalAt);
+    keyTimer = setTimeout(() => {
+      if (clock.now() >= removalAt) return failRemoved(null);
+      end(clock.now() >= sessionEnd() ? 'session_ended' : 'expired');
+    }, Math.max(0, keyDeadline - clock.now()));
+    if (check()) return;
+    showConfirm();
+  }
+
+  // ---- a passkey's wallet (D1041) ----
+
+  /** This build's passkey domain is this origin's own host (the manifest pins it so). */
+  function passkeyHere(): boolean {
+    if (!env.passkey) return false;
+    try {
+      return env.passkey.rpId === new URL(env.authOrigin).hostname;
+    } catch {
+      return false;
+    }
+  }
+
+  const webauthn = (): PasskeyCredentials | null => (deps.credentials === undefined ? webAuthnIn(win as unknown as Parameters<typeof webAuthnIn>[0]) : deps.credentials);
+
+  /** Makes the next prompt's session key now, so the click can open the device's sheet with nothing awaited before it. */
+  function armSessionKey(): void {
+    const made: Promise<AheadKey> = newSessionKey().then(
+      (k) => ({ key: k }),
+      (e: unknown) => ({ failure: sessionKeyFailure(e) }),
+    );
+    const slot: NonNullable<typeof ahead> = { made, now: null };
+    ahead = slot;
+    void made.then((v) => {
+      slot.now = v;
+    });
+  }
+
+  const passkeyScreen = (text: string, id: string): void =>
+    d.show(d.h('section', { class: 'panel export' }, d.h('h1', {}, EXPORT_PASSKEY_TEXT.signingIn), exportSteps(d, 1), d.h('p', { class: 'muted', attrs: { role: 'status', id } }, text)));
+
+  /** The click: the device's sheet at once when the session key is made (it nearly always is), else as soon as it is. */
+  function beginPasskey(): void {
+    state = 'signing_in';
+    attempt += 1;
+    const mine = attempt;
+    const slot = ahead;
+    ahead = null;
+    if (!slot) return fail('derive_failed', EXPORT_PASSKEY_TEXT.notStarted);
+    // Nothing in the step is left to throw; if something does, the export stops rather than wait on a dead screen.
+    const go = (made: AheadKey): void => void promptPasskey(mine, made).catch(() => fail('derive_failed', EXPORT_PASSKEY_TEXT.notStarted));
+    if (slot.now) return go(slot.now);
+    passkeyScreen(EXPORT_PASSKEY_TEXT.useYours, 'export-passkey-prompt');
+    void slot.made.then((v) => {
+      if (attempt === mine && state === 'signing_in') go(v);
+    });
+  }
+
+  /**
+   * One prompt and its check. The challenge is this window's own: the hash of this export session's commitment (its
+   * session key, end, salt, `max_uses` 1), for the scope's passkey audience, with the proof's own end time. Any passkey
+   * the device holds for the domain may answer; only the vault's named one is used (usePasskey).
+   */
+  async function promptPasskey(mine: number, made: AheadKey): Promise<void> {
+    const ctx = context as WindowMessage<'hana:export-context'>;
+    const stale = () => attempt !== mine || state !== 'signing_in' || finished();
+    if ('failure' in made) return fail('derive_failed', sessionKeyText(made.failure));
+    const creds = webauthn();
+    const rp = env.passkey;
+    if (!creds || !rp) return fail('passkey_unavailable', EXPORT_PASSKEY_TEXT.noWebAuthn);
+    const salt = randomBytes(SALT_BYTES);
+    const expiresAtMs = clock.now() + EXPORT_SESSION_TTL_MS;
+    // The proof lasts the vault's own time for one (10 minutes), never past the session.
+    const proofExpiresAtMs = Math.min(expiresAtMs, clock.now() + PASSKEY_PROOF_TTL_MS);
+    const run = { salt, sessionPublicKey: made.key.publicKey, expiresAtMs, proofExpiresAtMs, privateKey: made.key.keyPair.privateKey };
+    passkeyRun = run;
+    const commitment = { signer: env.signer, scopeId: ctx.scopeId, sessionPublicKey: run.sessionPublicKey, expiresAtMs, keyIndex: ctx.keyIndex, maxUses: 1, salt };
+    const session: PasskeySession = { ...commitment, passkeyExpiresAtMs: proofExpiresAtMs };
+    const timeout = promptTimeout(proofExpiresAtMs, clock.now());
+    let asked: Promise<Credential | null>;
+    try {
+      if (timeout === null) throw new Error('proof_expired');
+      const challenge = signInChallenge(session);
+      // Asked before anything is drawn or awaited, so it stays inside the click's user activation.
+      asked = creds.get(getOptions({ rpId: rp.rpId, challenge, timeout }));
+      challenge.fill(0);
+    } catch (e) {
+      asked = Promise.reject(e);
+    }
+    passkeyScreen(EXPORT_PASSKEY_TEXT.useYours, 'export-passkey-prompt');
+    // The passkey settings, on both providers, read while the sheet is up (a failed read is made once more).
+    const views = near.independent(env.signer);
+    const read = (): SettingsRead => startSettingsRead(views, ctx.scopeId, () => clock.now());
+    let settings = read();
+    let c: Credential | null;
+    try {
+      c = await asked;
+    } catch (e) {
+      if (stale() || passkeyRun !== run) return;
+      if (deviceRefusal(e, 'get') === 'security') return fail(deviceErrorCode(e), EXPORT_PASSKEY_TEXT.notStarted);
+      // A closed sheet, its time run out, no passkey here, or a device fault: nothing was sent; the start again.
+      run.salt.fill(0);
+      passkeyRun = null;
+      armSessionKey();
+      showReady();
+      return;
+    }
+    if (stale() || passkeyRun !== run) return;
+    const answer = relayAnswer(c, null);
+    if (!answer) return fail('answer_invalid', EXPORT_PASSKEY_TEXT.unchecked);
+    passkeyScreen(EXPORT_PASSKEY_TEXT.finishing, 'export-passkey-finishing');
+    const nonce = passkeySessionNonce(commitment);
+    let outcome: Awaited<ReturnType<typeof checkPasskeyAnswer>>;
+    try {
+      outcome = await checkPasskeyAnswer(answer, {
+        env,
+        scopeId: ctx.scopeId,
+        nonce,
+        expiresAtMs: proofExpiresAtMs,
+        nowMs: () => clock.now(),
+        views,
+        settings: (fresh) => (fresh ? (settings = read()) : settings),
+      });
+    } finally {
+      nonce.fill(0);
+    }
+    if (stale() || passkeyRun !== run) return;
+    switch (outcome.kind) {
+      case 'ok':
+        return usePasskey(mine, run, outcome.signIn);
+      case 'not_ready':
+        return fail('passkey_not_ready', EXPORT_PASSKEY_TEXT.notReady);
+      case 'unchecked':
+        return fail(outcome.code, EXPORT_PASSKEY_TEXT.unchecked);
+      case 'removed':
+        // Another passkey's removal says nothing about this wallet: it is the wrong passkey, and only that is said.
+        if (outcome.sub !== ctx.passkeySub) return fail('passkey_mismatch', EXPORT_PASSKEY_TEXT.wrongPasskey);
+        return failRemoved(outcome.recorded ? { effectiveAtMs: outcome.effectiveAtMs, waitMs: outcome.waitMs } : null);
+      case 'removal_waiting':
+        if (outcome.signIn.sub !== ctx.passkeySub) return fail('passkey_mismatch', EXPORT_PASSKEY_TEXT.wrongPasskey);
+        return showRemovalWaiting(mine, run, outcome);
+    }
+  }
+
+  /** The removal's date as every passkey line writes it (UTC; the time too when its wait is under a day, D1023). */
+  function removalDate(effectiveAtMs: number, waitMs: number): string {
+    try {
+      return removalDateText(effectiveAtMs, waitMs);
+    } catch {
+      return new Date(effectiveAtMs).toISOString().slice(0, 10);
+    }
+  }
+
+  /**
+   * The passkey's removal is in force: nothing is sent, and the export ends with the sign-in window's own screen for it
+   * (D1017 line 8 with its date once the chain recorded it, else line 7; the "move your money" line).
+   */
+  function failRemoved(recorded: { effectiveAtMs: number; waitMs: number } | null): void {
+    if (finished()) return;
+    wipe();
+    // A key already held (a removal that took force while it was): off the screen and the clipboard, as at any erase.
+    reveal?.end();
+    reveal = null;
+    stopTimers();
+    state = 'error';
+    errorCode = 'passkey_removed';
+    const heading = recorded ? `${EXPORT_PASSKEY_TEXT.removedOnStart}${removalDate(recorded.effectiveAtMs, recorded.waitMs)}` : EXPORT_PASSKEY_TEXT.removedNow;
+    d.show(
+      d.h(
+        'section',
+        { class: 'panel error', attrs: { role: 'alert' } },
+        d.h('h1', {}, heading),
+        alert(d, 'warning', { class: 'note', attrs: { id: 'export-passkey-removed' } }, EXPORT_PASSKEY_TEXT.removedMoney),
+        d.h('p', { class: 'code' }, supportCode('passkey_removed')),
+      ),
+    );
+    settle(state);
+  }
+
+  /**
+   * A removal waits: said before the key is fetched, as the sign-in window says it before the wallet opens (D1017 line
+   * 6), with Continue (W11). The removal is left as it is. If it took force while the notice was read (or is within
+   * the contract clock's margin), nothing is sent.
+   */
+  function showRemovalWaiting(mine: number, run: NonNullable<typeof passkeyRun>, o: { effectiveAtMs: number; waitMs: number; signIn: PasskeySignIn }): void {
+    const go = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id: 'export-passkey-continue' } }, EXPORT_PASSKEY_TEXT.continue);
+    let used = false;
+    go.addEventListener('click', (e) => {
+      if (used || !isGesture(e) || attempt !== mine || state !== 'signing_in' || passkeyRun !== run || check()) return;
+      used = true;
+      go.setAttribute('disabled', '');
+      if (o.effectiveAtMs <= clock.now() + PASSKEY_REMOVAL_MARGIN_MS) return failRemoved(null);
+      passkeyScreen(EXPORT_PASSKEY_TEXT.finishing, 'export-passkey-finishing');
+      void usePasskey(mine, run, o.signIn, o.effectiveAtMs);
+    });
+    d.show(
+      d.h(
+        'section',
+        { class: 'panel export' },
+        d.h('h1', {}, EXPORT_PASSKEY_TEXT.signingIn),
+        exportSteps(d, 1),
+        alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'export-passkey-removal-waiting' } }, `${EXPORT_PASSKEY_TEXT.waitingStart}${removalDate(o.effectiveAtMs, o.waitMs)}${EXPORT_PASSKEY_TEXT.waitingEnd}`),
+        d.h('div', { class: 'actions' }, go),
+      ),
+    );
+  }
+
+  /**
+   * The checked proof, used once: it must be of the very passkey whose wallet the vault's session has open (a proof of
+   * any other passkey sends nothing); then the login for the passkey's own path, the session key signing the passkey CKD
+   * payload, and the same key checks as every export.
+   */
+  async function usePasskey(mine: number, run: NonNullable<typeof passkeyRun>, signIn: PasskeySignIn, removalAtMs = Number.POSITIVE_INFINITY): Promise<void> {
+    const ctx = context as WindowMessage<'hana:export-context'>;
+    const stale = () => attempt !== mine || passkeyRun !== run || finished();
+    if (signIn.sub !== ctx.passkeySub || signIn.form !== 'ordinary') return fail('passkey_mismatch', EXPORT_PASSKEY_TEXT.wrongPasskey);
+    let proof: string | null = signIn.proof;
+    try {
+      const path = `${ctx.scopeId}#passkey#${signIn.sub}#${ctx.keyIndex}`;
+      const appKey = newAppKey();
+      const { pk1, pk2 } = appKey.publicKey.AppPublicKeyPV;
+      const signature = await signSessionMessage(run.privateKey, 1, passkeyCkdPayload(proof, pk1, pk2));
+      const body: LoginBody = {
+        jwt: proof,
+        sessionPublicKey: jsonBytes(run.sessionPublicKey),
+        expiresAtMs: run.expiresAtMs,
+        salt: jsonBytes(run.salt),
+        keyIndex: ctx.keyIndex,
+        maxUses: 1,
+        signature: jsonBytes(signature),
+        pk1,
+        pk2,
+        ...(ctx.chain !== 'near' || apiTakesNear(app) ? { exportChain: ctx.chain } : {}),
+      };
+      proof = null;
+      let result: CkdResult;
+      try {
+        result = await loginOnChain(body, {
+          login: (b) => api.login(ctx.pk, ctx.parentOrigin, b),
+          near,
+          signer: env.signer,
+          relayer: env.relayer,
+          scopeId: ctx.scopeId,
+          expectedPath: path,
+          sessionPublicKey: run.sessionPublicKey,
+          maxUses: 1,
+          resendableUntil: signIn.expiresAtMs,
+          now: () => clock.now(),
+          sleep,
+        });
+      } catch (err) {
+        // The API's refusal of the proof reads as the passkey's own line (W22), never as a Google sign-in's.
+        if (err instanceof ChainLoginError) throw new PageError(err.code, err.code === 'token_invalid' ? EXPORT_PASSKEY_TEXT.unchecked : errorMessage(err.code));
+        throw err;
+      } finally {
+        body.jwt = '';
+      }
+      if (stale()) return;
+      const chainKey = chainKeyFrom(result, appKey, path);
+      if (stale()) {
+        chainKey.fill(0);
+        return;
+      }
+      run.salt.fill(0);
+      passkeyRun = null;
+      holdKey(chainKey, removalAtMs);
+    } catch (err) {
+      proof = null;
       const e = err instanceof PageError ? err : new PageError('derive_failed', errorMessage('derive_failed'));
       fail(e.code, e.message);
     }

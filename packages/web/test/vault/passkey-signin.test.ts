@@ -24,7 +24,7 @@ import {
 } from '@hana-id/core/passkey';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { RSA_PASSKEYS_READ_MAX, isPasskeyLoginPath, passkeyOffered, parsePasskeyConfig, parsePasskeyRecord } from '../../src/vault/passkey.ts';
-import { Browser, EMAIL_ENV, EMAIL_SUB, ENV, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, SUB, type Tab, apiError, emailClaims, emailIssuer, enableEmail, google, login, makeConfig, mpcAnswer, persisted, popupHello, readyTab, tokenClaims } from './harness.ts';
+import { Browser, EMAIL_ENV, EMAIL_SUB, ENV, type EmailIssuer, type Google, type LoginRun, PARTNER, RPC_FALLBACK, SCOPE, SUB, type Tab, apiError, emailClaims, emailIssuer, enableEmail, google, login, makeConfig, mpcAnswer, persisted, popupHello, readyTab, tokenClaims, waitLauncher } from './harness.ts';
 
 let g: Google;
 let issuer: EmailIssuer;
@@ -1342,5 +1342,88 @@ describe('hana.account()’s passkeyRemoval (piece 6-3)', () => {
       const methods = [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }];
       expect(r.result, sdk).toEqual(sdk === SDK ? { methods, passkeyRemoval: null } : { methods });
     }
+  });
+});
+
+describe('key export for a passkey’s wallet (D1041): the vault names the passkey, the export window asks for it', () => {
+  const LABEL = 'Export key in Journear Passport';
+
+  /** hana_export, the launcher's click, the window's hello: the context it gets. */
+  async function exportContext(t: Tab, chain: 'stellar' | 'evm' | 'near' = 'stellar') {
+    const reply = t.request('hana_export', { chain });
+    await waitLauncher(t, LABEL);
+    t.launcher.click();
+    const w = t.opened.at(-1)!;
+    t.dispatch({ data: { v: 1, t: 'hana:export-hello' }, origin: ENV.authOrigin, source: w });
+    const ctx = await w.next('hana:export-context');
+    return { ctx, w, reply };
+  }
+
+  it('opens the export window with the passkey identity’s `sub` beside the usual public values, to the auth origin only', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b);
+    const { reply: signedIn } = await passkeyLogin(t, d);
+    const addresses = (signedIn.result as { addresses: { stellar: string } }).addresses;
+    const { ctx, w, reply } = await exportContext(t);
+    expect(w.url).toBe(`${ENV.authOrigin}/export`);
+    expect(ctx).toEqual({
+      v: 1,
+      t: 'hana:export-context',
+      pk: makeConfig().publishableKey,
+      appName: 'Partner',
+      parentOrigin: PARTNER,
+      scopeId: SCOPE,
+      signer: ENV.signer,
+      keyIndex: 0,
+      chain: 'stellar',
+      address: addresses.stellar,
+      sessionExpiresAtMs: expect.any(Number),
+      passkeySub: subOf(d),
+    });
+    expect(w.posted.every((m) => m.targetOrigin === ENV.authOrigin)).toBe(true);
+    expect((await reply).result).toBeNull();
+    // The partner's page hears nothing of the passkey: the export's answer is null and no event names the `sub`.
+    expect(JSON.stringify(t.portMessages)).not.toContain(subOf(d));
+    // The vault itself made no login for it, and asked the device nothing (it never calls WebAuthn).
+    expect(b.backend.passkeyLogins).toHaveLength(1);
+  });
+
+  it('a Google wallet’s context in the same build is exactly the message it was (no `passkeySub`)', async () => {
+    const b = passkeyBrowser();
+    const t = await tab(b);
+    const { reply: signedIn } = await login(t, g);
+    expect(signedIn.error).toBeUndefined();
+    const { ctx, reply } = await exportContext(t, 'evm');
+    expect((await reply).result).toBeNull();
+    expect(Object.keys(ctx).sort()).toEqual(['address', 'appName', 'chain', 'keyIndex', 'parentOrigin', 'pk', 'scopeId', 'sessionExpiresAtMs', 'signer', 't', 'v']);
+  });
+
+  it('an older SDK’s page, or a build with the switch off, has no passkey session to export: refused as signed out, no window', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b);
+    await passkeyLogin(t, d);
+    t.close();
+    for (const o of [...OLD_SDKS.map((sdk) => ({ sdk })), { env: { ...PK_ENV, passkey: undefined } as HanaEnv }]) {
+      const old = await tab(b, o);
+      expect((await old.request('hana_export', { chain: 'stellar' })).error?.code, JSON.stringify(o)).toBe(4100);
+      expect(old.opened).toEqual([]);
+      expect(JSON.stringify(old.portMessages)).not.toContain('passkey');
+    }
+  });
+
+  it('the session’s end reaches a passkey wallet’s export window as every other’s (`hana:export-end`)', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b);
+    await passkeyLogin(t, d);
+    const { w, reply } = await exportContext(t);
+    await reply;
+    await t.request('hana_logout');
+    expect(await w.next('hana:export-end')).toEqual({ v: 1, t: 'hana:export-end' });
   });
 });

@@ -2531,6 +2531,12 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           if (!r) return { kind: 'ok', signIn: { ...signIn, view } };
           const waitMs = Math.max(0, r.effectiveAtMs - r.requestedAtMs);
           if (r.inForce) return { kind: 'removed', effectiveAtMs: r.inForceAtMs ?? r.effectiveAtMs, waitMs, recorded: r.recorded };
+          // Still waiting (another backup is left): shown again while the channel has room; with no notice left,
+          // signed in as after Continue (unless the removal is due within the margin).
+          if (follow.noticesSent >= PASSKEY_NOTICES_MAX) {
+            if (r.effectiveAtMs <= ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS) return { kind: 'removed', effectiveAtMs: r.effectiveAtMs, waitMs, recorded: false };
+            return { kind: 'ok', signIn: { ...signIn, view } };
+          }
           return { kind: 'removal_waiting', effectiveAtMs: r.effectiveAtMs, waitMs, signIn: { ...signIn, view } };
         }
       } catch (e) {
@@ -2544,8 +2550,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   }
 
   /**
-   * Sends the change and says what became of it, from the API's answer and, after a failure, the chain read again on
-   * both providers (a lost answer may still have landed; someone else may have changed the removal meanwhile).
+   * Sends the change and says what became of it, from the chain read again on both providers after every answer: a
+   * success counts only once the chain shows it (else O); after a failure, a lost answer may still have landed, and
+   * someone else may have changed the removal meanwhile (another removal than the offered one: can't tell).
    */
   private async relayRemoval(action: PasskeyRemovalAction, proof: string, offer: RemovalOffer, signIn: PasskeySignIn, input: PasskeyCheckInput): Promise<RemovalResult> {
     const { ctx } = this;
@@ -2560,23 +2567,40 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     } finally {
       ctx.linksChanged?.();
     }
-    if (code === null) return { outcome: 'done' };
+    if (!input.views) return { outcome: 'unknown', code: code ?? 'unchecked' };
+    if (code === null) {
+      // The API said it worked: "Removal stopped" or "Sign-in removed." only once both providers agree it did (the
+      // removal gone, or the member gone). Anything else, a disagreement or a read that fails included: can't tell (O).
+      try {
+        if (action === 'keep') {
+          if (!(await readPasskeyIdentity(input.views, scopeId, signIn.sub)).retirement) return { outcome: 'done' };
+        } else {
+          const account = await readPasskeyAccount(input.views, scopeId, signIn.sub);
+          if (account && !account.members.some((m) => m.key === offer.by?.ik)) return { outcome: 'done' };
+        }
+      } catch {
+        // Unchecked (the providers disagree or don't answer).
+      }
+      return { outcome: 'unknown', code: 'unchecked' };
+    }
     // Only a code that can't be told apart from a send may have changed anything.
     const failure = passkeyRemovalFailure(code);
     const maybeSent = failure === 'unknown';
-    if (!input.views) return { outcome: 'unknown', code };
     try {
       if (action === 'keep') {
         const r = (await readPasskeyIdentity(input.views, scopeId, signIn.sub)).retirement;
         if (!r) return maybeSent ? { outcome: 'done' } : { outcome: 'none', code };
         const waitMs = Math.max(0, r.effectiveAtMs - r.requestedAtMs);
         if (r.inForce) return { outcome: 'late', code, effectiveAtMs: r.inForceAtMs ?? r.effectiveAtMs, waitMs };
+        // Another removal than the one offered (ours ended, a new one began): what happened to ours can't be told.
+        if (r.requestedAtMs !== offer.requestedAtMs) return { outcome: 'unknown', code, effectiveAtMs: r.effectiveAtMs, waitMs };
         // Still waiting: a refusal that names no removal, or one in force, contradicts the chain: it can't be told.
         if (maybeSent || failure === 'none' || failure === 'late') return { outcome: 'unknown', code, effectiveAtMs: r.effectiveAtMs, waitMs };
         return { outcome: 'refused', code, effectiveAtMs: r.effectiveAtMs, waitMs };
       }
       const account = await readPasskeyAccount(input.views, scopeId, signIn.sub);
-      if (!account?.members.some((m) => m.key === offer.by?.ik)) return { outcome: 'done' };
+      if (!account) return { outcome: 'unknown', code };
+      if (!account.members.some((m) => m.key === offer.by?.ik)) return { outcome: 'done' };
       const r = account.retirement;
       if (r?.inForce && failure === 'late') return { outcome: 'late', code, effectiveAtMs: r.inForceAtMs ?? r.effectiveAtMs, waitMs: Math.max(0, r.effectiveAtMs - r.requestedAtMs) };
       if (maybeSent || failure === 'none' || failure === 'late') return { outcome: 'unknown', code };

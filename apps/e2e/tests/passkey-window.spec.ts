@@ -612,6 +612,10 @@ test.describe('a waiting removal: Keep this passkey, Remove that sign-in (piece 
     const o3 = offerOf(a, true);
     await waiting(a, 10, o3);
     await a.popup.locator('#passkey-remove-asker').click();
+    await expect(heading(a)).toHaveText('Remove the Google account from this wallet?');
+    await expect(a.popup.locator('#passkey-remove-confirm')).toHaveText('Remove it');
+    await shot(a, 'removal-remove-confirm');
+    await a.popup.locator('#passkey-remove-confirm').click();
     await vaultChecksChange(a, 11, 'unlink', o3);
     await expect(heading(a)).toHaveText('Removing the Google account');
     await shot(a, 'removal-removing');
@@ -651,6 +655,7 @@ test.describe('a waiting removal: Keep this passkey, Remove that sign-in (piece 
     await closeAndGoOn(c, 9);
     await waiting(c, 10, offerOf(c, true));
     await c.popup.locator('#passkey-remove-asker').click();
+    await c.popup.locator('#passkey-remove-confirm').click();
     await c.relay.take(followSlot(c.followKey, 11).id);
     await result(c, 12, { t: 'passkey_removal', action: 'unlink', outcome: 'refused', code: 'stale_epoch' }, 'The Google account wasn’t removed', 'removal-unlink-changed');
     await expect(c.popup.locator('#passkey-change-advice')).toHaveText('Close this window, then sign in to Passkey Demo again to see them as they are now.');

@@ -3121,8 +3121,8 @@ from 6.5, or settles what it left open:*
   is an active Google or email sign-in; `self` when the passkey asked), the window signs the `link_change` nonce of
   the clicked action and relays `{removal: {action, passkey}}`, the vault checks, relays and answers with
   `passkey_removal` (done, none, refused, late, unknown). The window never calls the API.*
-- *Continue (W11) stays beside Keep and Remove: the holder may sign in without choosing. Close on a result goes on
-  signing in; after L ("Too late") the window ends the sign-in. F is shown to the passkey holder too when the passkey
+- *Continue (W11) stays beside Keep and Remove ("decide later"): the holder may sign in without choosing. Close on a
+  result goes on signing in (both decided by the Tech Lead on 2026-12-11, D1037); after L ("Too late") the window ends the sign-in. F is shown to the passkey holder too when the passkey
   itself asked (no Remove then).*
 - *Remove that sign-in's busy and failure screens reuse D881's words for a sign-in's removal ("Removing the Google
   account", "The Google account wasn't removed", "Nothing changed. The Google account still opens this wallet.",
@@ -3130,6 +3130,10 @@ from 6.5, or settles what it left open:*
   again." / "… to see them as they are now."), not "the existing Google hint" (the holder signed in with a passkey).
   J and L sit under G's "Removal not stopped"; O's title is "We couldn't check the removal".*
 - *An offer only while `passkey_removal` and `leave` still fit the follow-up channel (checks ≤ 3, notices ≤ 4).*
+- *After the security review of PR 357: "Remove that sign-in" first shows D881's confirm screen (its title, cost and
+  later lines, "Remove it" / "Go back"; not its check line, the check being the passkey prompt); a success is shown
+  only once both providers show it (else O); a removed sign-in with another backup left and no notice left signs in
+  as Continue does; an outcome for another action ends the sign-in.*
 - **Not built in 6-5** *(each needs a piece or a decision):* *(1) a backup's own request (A, B, D): Home's "Remove this
   passkey" opening the window for one scope and `POST /v1/link/retire` "through the app's route" (D1028 question 9)
   needs an app's publishable key, which Home doesn't have; which app's key Home uses is open for the Tech Lead.

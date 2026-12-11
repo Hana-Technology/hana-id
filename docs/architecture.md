@@ -2709,7 +2709,8 @@ reused lines in `auth/change-text.ts`).
   channel (`noticesSent + 2 <= PASSKEY_NOTICES_MAX + 1`); otherwise the notice is 6-2's (Continue only).
 - **The screen.** D1017's line 6, or F ("You asked to remove this passkey. It stops working on …") with `self`, then
   **Keep this passkey**, **Remove that sign-in** (only with `by`) and **Continue** (W11, sign in with the removal left
-  waiting). Keep or Remove prompts once more (`allowCredentials` = this sign-in's passkey) over an ordinary challenge
+  waiting). Remove first asks in D881's words ("Remove the Google account from this wallet?", what it costs, what a
+  later sign-in with it opens, **Remove it** / **Go back**). Keep, or Remove it, prompts once more (`allowCredentials` = this sign-in's passkey) over an ordinary challenge
   for `passkey:<scope>` and the sign-in's end time whose nonce is the `link_change` nonce of the button's action
   (`cancel-retire-root` with the passkey as its own actor, or `unlink` of `by`), recomputed by the window, and relays
   `{removal: {action, passkey}}`. A closed sheet returns to the screen. While the vault works: "Stopping the removal"
@@ -2717,18 +2718,22 @@ reused lines in `auth/change-text.ts`).
 - **The vault's side.** It recomputes the nonce for the named action from its own offer, builds the proof from its own
   claims and verifies it under the record this sign-in was checked under only (same credential, same sub; another
   action's answer or another passkey's is refused, nothing sent), then `POST /v1/link/retire/cancel` `{jwt, epoch,
-  salt}` or `/v1/link/unlink` `{jwt, memberKey, epoch, salt}`. On anything but success it reads the chain: a stop is
-  done when the removal is gone after a send that may have landed, `none` when someone else stopped it, `late` when
-  it took force, `unknown` when it can't be told, else `refused` with the code and the removal's date. It sends
+  salt}` or `/v1/link/unlink` `{jwt, memberKey, epoch, salt}`. After every answer it reads the chain on both
+  providers: a success is `done` only once both show the removal gone (or the member gone), else `unknown`
+  (`unchecked`); after a failure, a stop is done when the removal is gone after a send that may have landed, `none`
+  when someone else stopped it, `late` when it took force, `unknown` when it can't be told (another removal than the
+  offered one waiting included), else `refused` with the code and the removal's date. It sends
   `passkey_removal` and waits for the window's next answer: after a stop that worked (or nothing to stop) the sign-in
   goes on; after a removed sign-in it reads the identity again (the removal is void only with no active backup left,
-  else the waiting screen comes again without that member); otherwise it continues as Continue does (a removal due
+  else the waiting screen comes again without that member, or, with no notice left, the sign-in goes on as after
+  Continue); otherwise it continues as Continue does (a removal due
   within the margin opens nothing). `late` ends the sign-in (`login_cancelled`, nothing opened).
 - **The result.** "Removal stopped", "The passkey still works." and the devices line (E); "Sign-in removed." (W28)
   with the backup line (S2); "Removal not stopped" with J, L, or a failed stop's date line and H, M or N with D881's
   advice ("Close this window, then sign in to <app> again [later] to try again." / "… to see them as they are now.");
   "We couldn't check the removal" (O); for a sign-in's removal, D881's not-removed and can't-tell lines. The code, if
-  any, only on the support line. **Close** goes on signing in; after L it closes the window (the window already
+  any, only on the support line. An outcome for another action than the one sent ends the sign-in (`{error:
+  'passkey_unavailable'}`, "Sign-in stopped", `passkey_removal_mismatch`). **Close** goes on signing in; after L it closes the window (the window already
   answered `{error: 'passkey_removed'}`).
 - **Not built here**: a backup's own request (A, B, D: "Start removal" from Home's "Remove this passkey" through the
   app's `/v1/link/retire`, D1028 question 9), F with Keep for a backup at its next Google or email sign-in, and the

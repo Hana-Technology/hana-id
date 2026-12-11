@@ -651,6 +651,7 @@ describe('piece 6-5: a waiting removal’s screens (6.5, D1027)', () => {
   it('Remove that sign-in: the unlink challenge for the sign-in that asked; D881’s busy line; W28 and the backup line', async () => {
     const { s, c } = await waitingScreen();
     s.click('passkey-remove-asker');
+    s.click('passkey-remove-confirm');
     await settle();
     const a = (await s.answerIn(3)) as { removal: { action: string; passkey: RelayPasskeyAnswer } };
     expect(a.removal.action).toBe('unlink');
@@ -662,6 +663,36 @@ describe('piece 6-5: a waiting removal’s screens (6.5, D1027)', () => {
     expect(document.getElementById('passkey-change-what')?.textContent).toBe('Removing this sign-in won’t make this wallet safe. If someone else may have used it, move your money to a new wallet.');
     s.click('passkey-change-close');
     expect(await s.answerIn(5)).toEqual({ choice: 'keep' });
+  });
+
+  it('Remove that sign-in asks first in D881’s words; Go back returns to the waiting screen with nothing asked of the device', async () => {
+    const { s } = await waitingScreen();
+    s.click('passkey-remove-asker');
+    expect(document.querySelector('h1')?.textContent).toBe('Remove the Google account from this wallet?');
+    expect(document.getElementById('passkey-remove-what')?.textContent).toBe('After you remove it, the Google account can’t open this wallet any more. Your money stays in this wallet.');
+    expect(document.getElementById('passkey-remove-next')?.textContent).toBe('If you sign in with that Google account later, it opens a new, empty wallet of its own. It won’t be added back automatically.');
+    expect(buttons()).toEqual([
+      ['passkey-remove-confirm', 'Remove it'],
+      ['passkey-remove-back', 'Go back'],
+    ]);
+    // Only the first sheet (the sign-in) so far.
+    expect(s.device.of('get')).toHaveLength(1);
+    s.click('passkey-remove-back');
+    expect(document.getElementById('passkey-removal-waiting')).not.toBeNull();
+    expect(s.device.of('get')).toHaveLength(1);
+    expect(s.relay.api.writeRelay.mock.calls.some((x) => x[0] === followSlot(s.followKey, 3).id)).toBe(false);
+  });
+
+  it('an outcome for another action than the one sent ends the sign-in, showing nothing of it', async () => {
+    const { s } = await waitingScreen();
+    s.click('passkey-keep');
+    await settle();
+    await s.answerIn(3);
+    await s.says(4, { t: 'passkey_removal', action: 'unlink', outcome: 'done' });
+    expect(await s.answerIn(5)).toEqual({ error: 'passkey_unavailable' });
+    await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe('Sign-in stopped'));
+    expect(document.getElementById('passkey-change-result')).toBeNull();
+    expect(pageText()).toContain('passkey_removal_mismatch');
   });
 
   it('a closed sheet goes back to the waiting screen; nothing is written', async () => {
@@ -729,6 +760,7 @@ describe('piece 6-5: a waiting removal’s screens (6.5, D1027)', () => {
   it('a removal of the sign-in that failed: D881’s words for it', async () => {
     const { s } = await waitingScreen();
     s.click('passkey-remove-asker');
+    s.click('passkey-remove-confirm');
     await settle();
     await s.answerIn(3);
     await s.says(4, { t: 'passkey_removal', action: 'unlink', outcome: 'refused', code: 'rate_limited' });
@@ -738,6 +770,7 @@ describe('piece 6-5: a waiting removal’s screens (6.5, D1027)', () => {
     resetDom();
     const w = await waitingScreen();
     w.s.click('passkey-remove-asker');
+    w.s.click('passkey-remove-confirm');
     await settle();
     await w.s.answerIn(3);
     await w.s.says(4, { t: 'passkey_removal', action: 'unlink', outcome: 'unknown', code: 'timeout' });

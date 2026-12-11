@@ -279,7 +279,7 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
   const relayed = () => keys !== null;
 
   const panel = (heading: string, ...children: Child[]): HTMLElement => d.h('section', { class: 'panel passkey-step' }, d.h('h1', {}, heading), ...deps.header(), ...children);
-  const button = (id: string, label: string, kind: 'primary' | 'secondary' | 'ghost', onClick: () => void): HTMLButtonElement => {
+  const button = (id: string, label: string, kind: 'primary' | 'secondary' | 'ghost' | 'danger', onClick: () => void): HTMLButtonElement => {
     const b = d.h('button', { class: `${kind === 'primary' ? 'primary ' : ''}${BTN[kind]} jp-btn-lg`, attrs: { type: 'button', id } }, label) as HTMLButtonElement;
     b.addEventListener('click', () => {
       for (const other of Array.from(d.doc.querySelectorAll('.passkey-step button'))) other.setAttribute('disabled', '');
@@ -640,7 +640,14 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
         return;
       }
       if (n.t === 'passkey_check') return showCheck(n, slot);
-      if (n.t === 'passkey_removal' && change) return showRemovalResult(n, slot, change);
+      if (n.t === 'passkey_removal') {
+        // Only the outcome of the change this window sent: another action's (or one never sent) ends the sign-in.
+        if (!change || n.action !== change.action) {
+          change = null;
+          return void endWith('passkey_unavailable', slot).then(() => stop('passkey_removal_mismatch'));
+        }
+        return showRemovalResult(n, slot, change);
+      }
       if (n.t === 'leave' && n.banners.length === 0) return leave();
       return handOver(slot, value);
     }
@@ -746,7 +753,7 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
             alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'passkey-removal-waiting' } }, line),
             actions(
               ...(offered ? [button('passkey-keep', PASSKEY_TEXT.keep, 'primary', () => promptChange('keep', offered, n, slot))] : []),
-              ...(offered?.by ? [button('passkey-remove-asker', PASSKEY_TEXT.removeAsker, 'secondary', () => promptChange('unlink', offered, n, slot))] : []),
+              ...(offered?.by ? [button('passkey-remove-asker', PASSKEY_TEXT.removeAsker, 'secondary', () => confirmRemove(offered, n, slot))] : []),
               go,
             ),
           ),
@@ -790,6 +797,31 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
         showCheck(n, slot);
       },
     );
+  }
+
+  /**
+   * D881: a removal asks first, in D881's own words ("Remove the Google account from this wallet?", what it costs,
+   * "Remove it" / "Go back"). "Remove it" is the click that prompts; "Go back" shows the waiting screen again.
+   */
+  function confirmRemove(offered: PasskeyRemovalChange, n: Extract<FollowNotice, { t: 'passkey_check' }>, slot: number): void {
+    const kind = kindName(offered.by?.provider ?? 'email');
+    d.show(
+      d.h(
+        'section',
+        { class: 'panel passkey-step', attrs: { id: 'passkey-remove-confirm-screen', 'data-provider': offered.by?.provider ?? '' } },
+        d.h('h1', {}, CHANGE_TEXT.confirmTitle(kind)),
+        ...deps.header(),
+        alert(d, 'danger', { class: 'note', attrs: { role: 'alert', id: 'passkey-remove-what' } }, CHANGE_TEXT.confirmWhat(kind)),
+        d.h('p', { attrs: { id: 'passkey-remove-next' } }, CHANGE_TEXT.later(kind)),
+        d.h(
+          'div',
+          { class: 'actions stack' },
+          button('passkey-remove-confirm', CHANGE_TEXT.removeButton, 'danger', () => promptChange('unlink', offered, n, slot)),
+          button('passkey-remove-back', CHANGE_TEXT.backButton, 'secondary', () => showCheck(n, slot)),
+        ),
+      ),
+    );
+    settle('check');
   }
 
   /** C ("Stopping the removal") or D881's "Removing the …", while the vault checks and relays the change. */

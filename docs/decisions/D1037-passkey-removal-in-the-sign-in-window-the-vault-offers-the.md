@@ -1,5 +1,5 @@
 ### D1037. Passkey removal in the sign-in window: the vault offers the change, the window signs the action it names (piece 6-5)
-- Date 2026-12-11 · Status: **built, awaiting the Tech Lead's review on the PR** (no user reaches it while the switch is off) · Branch: `feat/passkey-6-5-removal`
+- Date 2026-12-11 · Status: **built; Continue and Close decided by the Tech Lead, 2026-12-11** (no user reaches it while the switch is off) · Branch: `feat/passkey-6-5-removal`
 - **Decision.** The passkey holder's **Keep this passkey** and **Remove that sign-in** (`passkey-spec.md` 6.5) run in the
   sign-in window during a passkey sign-in, driven by the vault. When the vault's check finds the passkey's removal
   waiting, its `passkey_check` (`removal_waiting`) notice carries an offer: the passkey's identity key, the account's
@@ -16,6 +16,11 @@
   backup line, D881's for a sign-in's removal) and **Close**, which goes on signing in (`keep`), except after "Too late"
   (L), where the window ends the sign-in. At most one offer more than the checks: an offer is made only while
   `passkey_removal` and `leave` still fit the follow-up channel.
+  **The Tech Lead decided on 2026-12-11:** the waiting screen keeps **Continue** beside Keep and Remove, as "decide
+  later", and **Close** on a result carries on with the sign-in, both as built.
+  After the security review of PR 357: "Remove that sign-in" first shows D881's confirm screen; a success is shown
+  only once both NEAR providers show it (else "We couldn't check the removal"); an outcome for another action ends
+  the sign-in.
 - **Why.** The vault already builds every passkey proof from its own claims (D1033): the change follows the same rule,
   so the window never chooses a claim and the vault never signs or sends what the click didn't name (another action's
   answer fails the vault's check and nothing is sent). Doing it inside the sign-in means one more prompt and no second

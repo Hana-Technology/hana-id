@@ -811,6 +811,74 @@ describe('piece 6-5: the passkey holder keeps the passkey, or removes the sign-i
     expect(sessionPaths(b)).toEqual([pathOf(d)]);
   });
 
+  it('a success the chain doesn’t show is not reported as done: the API’s 200 alone is “can’t tell”', async () => {
+    for (const action of ['keep', 'unlink'] as const) {
+      const { b, d, run, t, pending, effectiveAtMs } = await waiting();
+      // The API says it worked, but nothing landed on chain.
+      b.backend.removalAnswer = () => ({ response: new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }) });
+      const c = changeOf(await notice(t, run, 2));
+      await reply(t, run, 2, { removal: { action, passkey: await changeAnswer(d, run, c, action) } });
+      expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action, outcome: 'unknown', code: 'unchecked' });
+      await reply(t, run, 4, { choice: 'keep' });
+      // Close goes on as Continue does: the removal still waits, the sign-in opens.
+      expect((await pending).error).toBeUndefined();
+      expect(effectiveAtMs).toBeGreaterThan(b.timers.now);
+    }
+  });
+
+  it('a success the two providers disagree about is “can’t tell” too', async () => {
+    for (const action of ['keep', 'unlink'] as const) {
+      const { b, d, run, t } = await waiting();
+      const c = changeOf(await notice(t, run, 2));
+      // The fallback still shows the removal (or the member), whatever the primary says.
+      const before = { identity: null as unknown, account: null as unknown };
+      b.backend.viewLies.set(RPC_FALLBACK, (method) => {
+        if (method === 'get_identity' && before.identity) return before.identity;
+        if (method === 'get_account' && before.account) return before.account;
+        return undefined;
+      });
+      before.identity = b.backend.identityView('passkey', subOf(d));
+      before.account = b.backend.accountView('passkey', subOf(d));
+      await reply(t, run, 2, { removal: { action, passkey: await changeAnswer(d, run, c, action) } });
+      expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action, outcome: 'unknown', code: 'unchecked' });
+      expect(b.backend.removalCalls).toHaveLength(1);
+    }
+  });
+
+  it('a failed stop that finds another removal than the one offered waiting: can’t tell', async () => {
+    const { b, d, run, t, root } = await waiting();
+    const c = changeOf(await notice(t, run, 2));
+    // Ours ended and a new one began (another requested time) before the answer was lost.
+    const later = b.timers.now + 2 * 86_400_000;
+    b.backend.retirements.set(keyOf(root), waitingBy(keyOf(G), later));
+    b.backend.removalAnswer = () => ({ response: apiError(504, 'timeout') });
+    await reply(t, run, 2, { removal: { action: 'keep', passkey: await changeAnswer(d, run, c, 'keep') } });
+    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'unknown', code: 'timeout', effectiveAtMs: later, waitMs: 7 * 86_400_000 });
+  });
+
+  it('Remove that sign-in with another backup left and no notice left: Close signs in as Continue does', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    const root = { provider: 'passkey', sub: subOf(d) };
+    for (const m of [G, E]) b.backend.link(root, m, { active: true, effectiveAtMs: b.timers.now - 86_400_000 });
+    b.backend.retirements.set(keyOf(root), waitingBy(keyOf(G), b.timers.now + 86_400_000));
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run));
+    for (const n of [2, 4]) {
+      expect(await notice(t, run, n)).toEqual({ t: 'passkey_check', result: 'not_ready' });
+      if (n === 4) record(b, d);
+      await reply(t, run, n, { passkey: await answer(d, run) });
+    }
+    const c = changeOf(await notice(t, run, 6));
+    await reply(t, run, 6, { removal: { action: 'unlink', passkey: await changeAnswer(d, run, c, 'unlink') } });
+    expect(await notice(t, run, 8)).toEqual({ t: 'passkey_removal', action: 'unlink', outcome: 'done' });
+    await reply(t, run, 8, { choice: 'keep' });
+    expect((await pending).error).toBeUndefined();
+    expect(sessionPaths(b)).toEqual([pathOf(d)]);
+    expect(b.backend.retirements.get(keyOf(root))).toBeDefined();
+  });
+
   it('no change is offered when the providers disagree about the account; a change answer to such a notice is refused', async () => {
     const w = await waiting();
     w.b.backend.viewLies.set(RPC_FALLBACK, (method) => (method === 'get_account' ? null : undefined));

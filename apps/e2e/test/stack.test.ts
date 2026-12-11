@@ -181,10 +181,10 @@ describe('the e2e env', () => {
   });
 
   it('gives passkeys an env of their own (piece 6-2): E2E_ENV with a passkey domain, its auth pages at localhost on their own port', () => {
-    // The envs on other origins keep passkeys off; E2E_ENV has its own (piece 6-3: its auth origin's host), offered
-    // only to apps that list one and to SDK 0.8.0 pages, so every other spec sees today's chooser.
-    for (const e of [LIVE_ENV, PREVIEW_ENV]) expect(e).not.toHaveProperty('passkey');
+    // E2E_ENV's own passkey domain (piece 6-3) is its auth origin's host, an IP address WebAuthn refuses; live mode and
+    // the preview have none.
     expect(E2E_ENV.passkey).toEqual({ rpId: new URL(E2E_ENV.authOrigin).hostname });
+    for (const e of [LIVE_ENV, PREVIEW_ENV]) expect(e).not.toHaveProperty('passkey');
     const { name: _n, authOrigin: _a, passkey, ...rest } = PASSKEY_ENV;
     const { name: _en, authOrigin: _ea, passkey: _ep, ...e2eRest } = E2E_ENV;
     expect(rest).toEqual(e2eRest);
@@ -454,6 +454,17 @@ describe('the Hana API: apps/api’s Worker, /v1/login and /v1/derive mocked', (
     expect((await call(api, '/v1/app', { origin: VAULT_ORIGIN, parent: PARTNER_ORIGIN, pk: 'pk_test_1111111111111111111111' })).status).toBe(401);
     const { pk: suspended } = api.createApp({ origins: [PARTNER_ORIGIN], status: 'suspended' });
     expect(await (await call(api, '/v1/app', { origin: VAULT_ORIGIN, parent: PARTNER_ORIGIN, pk: suspended })).json()).toMatchObject({ code: 'app_suspended' });
+  });
+
+  it('passkey piece 6-3: GET /v1/app lists a passkey for the first passkey app of a scope at once, even with a view of the scope cached before it', async () => {
+    const { api } = setup();
+    const scopeId = `pkc${toHex(randomBytes(6))}`;
+    const { pk: before } = api.createApp({ origins: [PARTNER_ORIGIN], scopeId, loginMethods: 'google,email' });
+    const methods = async (pk: string) => ((await (await call(api, '/v1/app', { origin: VAULT_ORIGIN, parent: PARTNER_ORIGIN, pk })).json()) as { loginMethods?: string[] }).loginMethods;
+    // The scope's view is now cached (views.ts, 10 s), without the passkey client.
+    expect(await methods(before)).not.toContain('passkey');
+    const { pk } = api.createApp({ origins: [PARTNER_ORIGIN], scopeId, loginMethods: 'google,email,passkey' });
+    expect(await methods(pk)).toContain('passkey');
   });
 
   it('D896: a label seeded for an app is served by GET /v1/app on the vault’s read only, to that app only, until removed', async () => {

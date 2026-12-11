@@ -529,6 +529,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
           followKey: passkeyFollow as Uint8Array,
           takeEntry: () => takeLogin(win.sessionStorage, relayId, now()),
           header: () => [intro(), shared()],
+          appName: shownAppName(msg.appName),
           signals,
           back: () => showChooser(),
           // Piece 6-4 (D1038): the backup at sign-up, email only, where the vault offered it (it read the contract's

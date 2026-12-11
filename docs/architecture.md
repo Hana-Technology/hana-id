@@ -511,8 +511,9 @@ message.
    the vault waits on (the login ends `storage_unavailable`).
    **D995 (sign-in step 4; live on sandbox-dev since 2026-12-10):** a returning Google user whose own opened wallet both NEAR
    providers confirm no longer waits for this call: the sign-in goes on to step 5 at once and the same request runs in
-   the background with `link: false`. Everyone else waits as written here. "Sign-in step 4: the email match is not
-   waited for" below has the rule and what the late answer can and cannot do.
+   the background with `link: false`. Since D1043 so does an active member of a linked wallet whose link's word this
+   browser remembers. Everyone else waits as written here. "Sign-in step 4: the email match is not
+   waited for" below has the rules and what the late answer can and cannot do.
 4. **The four cases**, from google-match's `decision`:
    - `case_a` with `emailToken` (only when `googleHosted` and immediate; anything else is refused as the issuer's
      error): a linked login, silent.
@@ -1816,7 +1817,8 @@ With `PASSKEYS` on (no env yet; P5-c, D1032) the token may instead be a passkey'
 Home nonce, made on the auth origin, while `("passkey", "hana-home")` is on the exit list: the gate checks its bytes
 first, then the Home key's signature, then the proof itself (the record on both RPC providers), and answers
 `{provider: "passkey", sub}`; `POST /v1/home/login` then takes the same passkey's proof for the session and opens only a
-scope where that passkey already has a wallet. No Home page offers a passkey yet (piece 6, 6-6).
+scope where that passkey already has a wallet. The page's side is piece 6-6 (D1039, below: "Passport Home with a
+passkey"); `GET /v1/home/config` says `passkeySignIn` only with `PASSKEYS` on.
 Nothing here derives a key: that's H3. Layouts live in `packages/core/src/home.ts` (`@hana-id/core/home`), shared by the
 page and the API, with Node vectors in `packages/core/test/vectors/home-v1.json`.
 
@@ -2111,11 +2113,41 @@ mail say the same date on every device; the wait is the removal's own, `effectiv
 pause and unpause raises the unlock floor, so Home may say "Passkey removed on …" and later "stops working on …"; and
 the mail decides "under a day" from the env's set wait, Home from the removal's real wait, so a short wait stretched
 past a day by the unlock floor shows a time in the mail but not in Home. The banner's "Remove it" is still
-offered to the wallet's own sign-in only. Still not built (D1023 says why each waits): Home's cancel of a removal and
-every screen of the passkey's holder (no page signs in with a passkey), a backup's flow in the sign-in window (words
-not chosen), and two of the three earlier follow-ups: the oldest sign-in
-can remove another once the passkey is removed but no window offers it, and
-a removed passkey as the viewer reads as a disputed read (unreachable while Home has no passkey sign-in).
+offered to the wallet's own sign-in only. Home signed in with the passkey itself is piece 6-6 (D1039, "Passport
+Home with a passkey" below): its own row gets **Keep this passkey** while the removal waits, and once it is in force
+the passkey sees the removed line and the money warning, with no list. Still not built (D1023 says why each waits): a
+backup's flow in the sign-in window (words not chosen), and one of the three earlier follow-ups: the oldest sign-in
+can remove another once the passkey is removed but no window offers it.
+
+**Passport Home with a passkey (piece 6-6, D1039; branch `feat/passkey-6-6-home`, not merged, not deployed;
+`home-passkey.ts`, `home-passkey-keep.ts`, `home-page.ts`, `home-export.ts`, `export-path.ts`).** Reached only where
+`GET /v1/home/config` says `passkeySignIn: true` (sent only with `PASSKEYS` on, `true` while `("passkey",
+"hana-home")` is in force on the exit list), the build has a passkey domain and that domain is the auth origin's host.
+*Sign-in*: **Continue with a passkey** makes the Home key, then asks the device (in the click, any passkey of the
+domain) for an ordinary proof for `hana-home` over the Home nonce, ending with the Home sign-in. Before using it the
+page checks it as the vault checks a window's answer (`checkPasskeyProof`, `vault/passkey.ts`): the record and the
+passkey domains on both NEAR providers, this env's domain, the auth origin as the browser-signed address. Afterwards
+every prompt offers only that passkey (`allowCredentials`) and refuses another's answer. *Wallets*: the API marks
+nothing `mine` for a passkey (it has no directory row), so the page reads `get_identity(scope, "passkey", sub)` on
+both providers for every listed scope, five at a time (`readPasskeyWallets`); an own, opened identity is the passkey's
+wallet, shown under "Your wallets" with its addresses hidden until opened; one whose removal is in force can't be
+opened here. A read that differs between the providers fails the list. *No name*: the "Your name" row and "What this
+app gets" are hidden (D1032 point 6); the bar says "Signed in with a passkey", and moving a wallet out starts with
+"Confirm with your passkey first." (the Tech Lead's words, D1039). Signed out, the small print starts "Sign in the way
+you do in those apps." whatever ways Home offers. *Opening and moving a wallet* (`home-export.ts`):
+the exit route only; the derive's proof is the signed-in passkey's for `hana-home` over the session nonce, the session
+key signs the passkey CKD payload, and the path is `{scope}#passkey#{sub}#0` (`exportPath`; the vault's own); the
+API's `409 sign_in_removed` reads "This passkey no longer works here". *Keep this passkey* (`home-passkey-keep.ts`):
+on the passkey's own row in "Ways to sign in" while its removal waits; one prompt (an ordinary proof for
+`passkey:<scope>` over `linkChangeNonce(…, "cancel-retire-root", passkey, passkey, epoch, salt)`) and one `POST
+/v1/home/link/retire/cancel`; the chosen lines (passkey-spec 6.13: C, E, G, J, L, O) and Home's existing removal
+cancel reasons for the rest; after every answer the passkey's identity is read again on both providers and a result
+is shown only where the chain agrees (else O). The wallets are read again at every sign-in (a renewal of the same
+passkey too); a failed read on "Show more" or a search offers "Try again", and every later read includes the listed
+scopes still unread. As the viewer, the passkey gets no line sending it to the sign-in window to remove or cancel a
+sign-in (the window offers a passkey sign-in neither); a waiting one keeps its warning alone. Not built: the export window's passkey step
+(the partner `hana_export` window; the vault still refuses it). After a failed passkey sign-in Home's other sign-in
+buttons stay on the page, so Home needs no "Use another way".
 
 **Cancel this link inside Home (D902, D898 option B; `home-link-cancel.ts`, `apps/api/src/home/link-cancel.ts`; PR 131,
 live on sandbox-dev since 2026-12-01).** On a waiting email or Google account that the viewer may cancel (an active sign-in of the wallet, not
@@ -2648,7 +2680,7 @@ W26 and the reused lines). **No user reaches it** while no manifest has the `pas
   export mode or a link task. A browser without WebAuthn gets no button and one muted line, "Passkeys don't work in
   this browser." (W23). Otherwise `/login` is unchanged: the follow-up key sent only for a passkey is never stored
   for Google, and Google and email run as before. A page that asked for a passkey by name (`login({method:
-  'passkey'})`, auth-params `method: 'passkey'`, sent by the vault of PR 356) opens on the passkey step's first
+  'passkey'})`, auth-params `method: 'passkey'`, sent by the vault since piece 6-3) opens on the passkey step's first
   screen instead: "Signing in", W2, the W1 button (the sheet still needs a click here, 6.12 Q8) and **Use another
   way** (W5, the chooser); a browser without WebAuthn gets the chooser with W23.
 - **Sign in** (6.3 A, B): the click calls `navigator.credentials.get()` at once with the ordinary challenge the window
@@ -2668,7 +2700,8 @@ W26 and the reused lines). **No user reaches it** while no manifest has the `pas
   **Use another way** (below);
   `unchecked` W22 with **Try again**; `removed` "Passkey removed on …" (recorded) or "This passkey no longer works
   here", the "move your money" line, and the window ends the sign-in itself (`{error: 'passkey_removed'}`);
-  `removal_waiting` D1017's line with its date and **Continue** (`keep`; Keep and Remove are 6-5's). Each retry is
+  `removal_waiting` D1017's line with its date and **Continue** (`keep`), and with the vault's offer **Keep this
+  passkey** and **Remove that sign-in** (6-5, below). Each retry is
   written to the slot after its notice. `leave` with no banner shows D990's words and closes; any other notice (a
   banner, the last word) is handed to `/login/email`'s follow-up mode with the notice already read (the login entry's
   `ahead`, since a slot is read once), which needs no email issuer for it. The follow-up mode now starts before the
@@ -2680,7 +2713,7 @@ W26 and the reused lines). **No user reaches it** while no manifest has the `pas
   the login's follow-up key and the notice slot under `hana-id/relay-switch/v1`). The window stores the login entry
   again under the leg's slot (the same relay key, the login's own nonce, the leg's follow-up key where the app has
   email or a record, the login entry's time), so Google's callback, token_first's slot 1 and the email step run
-  unchanged on it. The vault (`runLogin`) catches `PasskeyOther` from `passkeyLogin`, drops the attempt, closes its
+  unchanged on it. The vault (`runLogin`) catches `PasskeyOther` from `passkeyLogin` (thrown only for `other` after `not_ready`; after any other check it is `token_invalid`), drops the attempt, closes its
   follow-up channel and opens the leg's, reads the leg's first slot and checks the token as a first answer; a passkey
   answer there is refused. Timings: the attempt's passkey stages go into the chosen method's residual.
 - **Time**: each sheet's WebAuthn `timeout` is the time left before `passkeyExpiresAtMs` less 30 s, held to 30 s …
@@ -2773,6 +2806,60 @@ Tests: `packages/web/test/vault/passkey-backup.test.ts` (the fake API checks the
 `harness.ts`), `test/auth/email-backup.test.ts`, `test/auth/passkey-page.test.ts`,
 `packages/core/test/passkey-backup-protocol.test.ts`, `apps/e2e/tests/passkey-backup.spec.ts` (Chromium's virtual
 authenticator; the vault played; the backup's passkey answer checked by `checkPasskeyAnswer`).
+
+### Removing a passkey in the sign-in window (passkey-spec.md 6.5, PR 6-5, D1037; built, unreachable in every env)
+
+The passkey holder's part of a removal, inside a passkey sign-in: the vault (`vault/login.ts` `passkeyLogin`,
+`passkeyRemoval`, `relayRemoval`; `vault/passkey.ts` `removalOffer`, `removalNonce`, `checkRemovalAnswer`) and the
+window (`auth/passkey-page.ts` `promptChange`, `sendChange`, `showRemovalResult`; `passkey-device.ts`
+`removalChallenge`); the protocol in `@hana-id/core` `relay.ts` (`PasskeyRemovalChange`, `RelayRemovalPayload`, the
+`passkey_removal` notice, `passkeyRemovalFailure`). Every line is the Tech Lead's (D1017, D1027's A to P, D881's
+reused lines in `auth/change-text.ts`).
+
+- **The offer.** When the vault's check finds the removal waiting, it reads the passkey's account on both providers
+  (they must agree) and, if the root is this passkey and the removal and epoch are the ones the identity read showed,
+  adds `change` to the `removal_waiting` notice: the passkey's identity key, the epoch, a fresh salt, and `by` (the
+  asking member's identity key and provider) only for an active Google or email member; `self` when the passkey
+  asked. No sub, credential id or key. An offer is made only while `passkey_removal` and `leave` still fit the
+  channel (`noticesSent + 2 <= PASSKEY_NOTICES_MAX + 1`); otherwise the notice is 6-2's (Continue only).
+- **The screen.** D1017's line 6, or F ("You asked to remove this passkey. It stops working on …") with `self`, then
+  **Keep this passkey**, **Remove that sign-in** (only with `by`) and **Continue** (W11, sign in with the removal left
+  waiting). Remove first asks in D881's words ("Remove the Google account from this wallet?", what it costs, what a
+  later sign-in with it opens, **Remove it** / **Go back**). Keep, or Remove it, prompts once more (`allowCredentials` = this sign-in's passkey) over an ordinary challenge
+  for `passkey:<scope>` and the sign-in's end time whose nonce is the `link_change` nonce of the button's action
+  (`cancel-retire-root` with the passkey as its own actor, or `unlink` of `by`), recomputed by the window, and relays
+  `{removal: {action, passkey}}`. A closed sheet returns to the screen. While the vault works: "Stopping the removal"
+  (C) or D881's "Removing the Google account" with "This takes a few seconds…".
+- **The vault's side.** It recomputes the nonce for the named action from its own offer, builds the proof from its own
+  claims and verifies it under the record this sign-in was checked under only (same credential, same sub; another
+  action's answer or another passkey's is refused, nothing sent), then `POST /v1/link/retire/cancel` `{jwt, epoch,
+  salt}` or `/v1/link/unlink` `{jwt, memberKey, epoch, salt}`. After every answer it reads the chain on both
+  providers: a success is `done` only once both show the removal gone (or the member gone), else `unknown`
+  (`unchecked`); after a failure, a stop is done when the removal is gone after a send that may have landed, `none`
+  when someone else stopped it, `late` when it took force, `unknown` when it can't be told (another removal than the
+  offered one waiting included), else `refused` with the code and the removal's date. It sends
+  `passkey_removal` and waits for the window's next answer: after a stop that worked (or nothing to stop) the sign-in
+  goes on; after a removed sign-in it reads the identity again (the removal is void only with no active backup left,
+  else the waiting screen comes again without that member, or, with no notice left, the sign-in goes on as after
+  Continue); otherwise it continues as Continue does (a removal due
+  within the margin opens nothing). `late` ends the sign-in (`login_cancelled`, nothing opened).
+- **The result.** "Removal stopped", "The passkey still works." and the devices line (E); "Sign-in removed." (W28)
+  with the backup line (S2); "Removal not stopped" with J, L, or a failed stop's date line and H, M or N with D881's
+  advice ("Close this window, then sign in to <app> again [later] to try again." / "… to see them as they are now.");
+  "We couldn't check the removal" (O); for a sign-in's removal, D881's not-removed and can't-tell lines. The code, if
+  any, only on the support line. An outcome for another action than the one sent ends the sign-in (`{error:
+  'passkey_unavailable'}`, "Sign-in stopped", `passkey_removal_mismatch`). **Close** goes on signing in; after L it closes the window (the window already
+  answered `{error: 'passkey_removed'}`).
+- **Not built here**: a backup's own request (A, B, D: "Start removal" from Home's "Remove this passkey" through the
+  app's `/v1/link/retire`, D1028 question 9), F with Keep for a backup at its next Google or email sign-in, and the
+  card's "A sign-in was removed." with P. See `passkey-spec.md` 6-5's note.
+
+Tests: `packages/core/test/passkey-relay.test.ts` (the protocol's shapes), `packages/web/test/vault/passkey-signin.test.ts`
+("piece 6-5": the offer, both actions end to end through a fake contract in `test/vault/harness.ts`, every outcome,
+the wrong action or passkey, two backups, the providers disagreeing, the channel's room),
+`packages/web/test/auth/passkey-page.test.ts` (every screen and line, the challenge per action, Close),
+`apps/e2e/tests/passkey-window.spec.ts` (Chromium: every screen, each change's answer checked by the vault's own
+`checkRemovalAnswer`).
 
 **Address impact: none.** No path, key or derivation input changes; no contract change.
 
@@ -3804,7 +3891,7 @@ and only when every one of these holds; anything else waits for the match exactl
    user normally loses nothing and at worst 300 ms.
 5. The staff switch is on, both when the token arrives and again at the decision.
 
-So first-ever users (`opened: false`), members, pending members, `caseB` sign-ins, wallets opened before the contract
+So first-ever users (`opened: false`), members (but see "A linked member" below, D1043), pending members, `caseB` sign-ins, wallets opened before the contract
 recorded `opened` and not yet accepted, a disagreement between the providers, one provider down or slow, a pin naming
 another root, and an env with one provider all wait as before, with `link: true`. A sign-in never changes its mind:
 once the awaited match has started, a provider answering later changes nothing.
@@ -3882,17 +3969,71 @@ in the background").
 rule that stopped it (`LATE_MATCH_WHY_MARKS`, `vault/login.ts`): `hana-match:why-not-plain`, `why-one-provider`
 (nothing was asked), `why-unread-primary`, `why-unread-second`, `why-malformed`, `why-other-identity`,
 `why-disagree`, `why-not-own`, `why-not-opened`, `why-pin-unknown`, `why-pin-other-root`, `why-slow` (no answer by
-slot 1's read plus 300 ms), `why-aborted`, `why-switched-off`. Fixed names: no identity, key or address. Nothing
+slot 1's read plus 300 ms), `why-aborted`, `why-switched-off`; and, only for a sign-in that asked by D1043's
+member rule, `why-member-root`, `why-member-retiring`, `why-account-unread`, `why-account-malformed`,
+`why-account-mismatch`, `why-account-disagree`, `why-member-word` (what is remembered is for another link) and
+`why-member-notice` (the remembered word is not the one this link's notice needs) and `why-word-unwritten` (the
+store could not record that a remembered `silent` was used). Fixed names: no identity, key or address. Nothing
 reads them back, and they decide nothing: every reason is the same wait as before. With staff's switch off there is
 no mark at all. A mark, not a timing, because the port's timings record has no room for another name. The first
 answer to rule a sign-in out is the one named, so a wait that ends within a few ms is the device's pin (it is read
 from the browser's own store) or a provider read that failed at once.
 
+**A linked member (D1043, decided by the Tech Lead on 2026-12-11; not deployed).** A second way to qualify, for a
+Google sign-in that opens another identity's wallet (the account's root `R`). Measured on 2026-12-11, such a sign-in
+waited 1.1 to 4.5 s for the match every time. For a member the match can attach no link, is not a gate (D255) and
+does not choose the path; it only words the member's notice (D865). So the sign-in goes ahead, with the match in the
+background exactly as above, when every one of these holds (`judgeMember`, `standing.ts`); anything else waits as
+before:
+
+1. Rules 1, 4 and 5 above (a plain Google answer, in time, the staff switch on).
+2. The device's pin names another root, **and this browser remembers a word for that root** (below). Without one
+   the sign-in waits at once, as before D1043 (`why-pin-other-root`), and asks nothing more.
+3. Both providers, each asked alone, gave the same `get_identity` answer for this identity: `status: "member"`, a
+   root `R` of a provider that has a path here, a known `effective_at_ms` that is not in the future, and no removal
+   of the root (`retirement`) waiting or in force. The pin names exactly `R`.
+4. Both providers, each asked alone, answered `get_account` for the identity, and each says: root `R`, this identity
+   listed exactly once, `active: true`, the same `effective_at_ms` and epoch as its `get_identity`, its key not in
+   `unlinked`, no removal; and the two agree on `auto`.
+5. The remembered word is for this very link (its id recomputed from these answers) and is the one the notice
+   needs: `silent` for a Google member of an email wallet whose link is automatic (`auto: true`); `chosen` for every
+   other link.
+
+Then the sign-in is a member's sign-in as before, only sooner: `ownPath`, the path confirmed on both providers
+(D263), `checkPin`, the member's notice (shown for `chosen`, through the sign-in window as before; none for
+`silent`), the contract and the pairing check. The identity reads are the two above (shared); the rule adds two
+`get_account` reads, of which the first provider's replaces the one the notice read before, so a qualifying sign-in
+makes one view call more (the second provider's `get_account`).
+
+**The remembered word** (`MemberWord`; the vault's store, key `pinlink|signer|app|scope|identity key`, beside the
+pin). The root's identity key, the link's id (`memberLinkId`: the hash the notice carries, of the root key, the
+member key and the link's time) and one word. Hashes of public chain values only. After a sign-in whose key passed
+the pairing check, the vault writes: `chosen` when the chain alone worded the notice so (the pair is not a Google
+member of an email root, or `auto` is false); `silent` when the awaited match judged an automatic link `linked` and
+Google-hosted; for any other wording it forgets the word. It is also forgotten with the pin (`pins.delete`, the
+member's own removal) and when the pin is written with another root. **Confirm or forget:** a sign-in that goes
+ahead on `silent` (it shows no notice) first replaces the word, in the page and in the store, by its own marker
+(`{v: 1, t: "member-link-used", nonce}`: a random value per sign-in, "nothing remembered" to every reader), and only
+if the store still holds the very word it was judged on, compared and replaced in one transaction. That write is
+waited for, 1 s at most; if the store can't record it, or holds something else by then (another tab forgot the
+word or used it), the sign-in does not go ahead and waits for the match (`why-word-unwritten`). Only that sign-in's own background match writes the word back, by answering `linked`
+and Google-hosted with nothing contradicting, and only over that very marker, in one transaction: a confirmation
+that comes late never undoes a newer forgetting or a newer word (another sign-in, another tab). Any
+other end leaves it forgotten: another answer (the vault sets `hana-match:disagreed`), a failure, a refusal, no
+access token, the 30 s bound, a cancel, a newer sign-in, the page closed. So the notice is skipped for one sign-in
+at most, and the next waits and shows the notice the match words. A `chosen` word is forgotten when the background
+match contradicts both providers (`case_a`, or a link token or a code challenge in the answer, whatever else it
+says), and that sign-in's own end does not write it again. A page trusts its own copy of the word only when it
+says "forgotten"; a word is read from the store, so another tab's forgetting counts at once. A new browser, a new link (another time, another id) and an entry of any other
+shape are "nothing remembered". So the first sign-in on a browser, and the first after a link is made again, wait
+as before; the gain starts at the next.
+
 **Timings and marks.** A test app's `login()` timings gain `standing` (inside `verify`: from asking the providers to
 the decision) and `matchLate` (the background match, when it answered before the sign-in was reported); `verify` no
 longer contains the match for a sign-in that went ahead. The vault frame sets the User Timing marks
-`hana-match:asked`, then `hana-match:ahead` or `hana-match:waited`, then `hana-match:late`, and `hana-match:disagreed`
-for a `case_a` answer (`LATE_MATCH_MARKS`; names only). D994's `accessRead` and `matchRtt` timings and its marks
+`hana-match:asked`, then `hana-match:ahead` (and `hana-match:ahead-member` beside it when it went ahead by D1043's
+member rule) or `hana-match:waited`, then `hana-match:late`, and `hana-match:disagreed`
+for a `case_a` answer or one that contradicts a remembered `silent` (`LATE_MATCH_MARKS`; names only). D994's `accessRead` and `matchRtt` timings and its marks
 `hana-signin:access-read`, `hana-signin:match` and `hana-signin:matched` belong to the awaited match: a sign-in that
 went ahead reports none of them (its background match is `matchLate` and `hana-match:late`; tested). D994's warm-up of
 the issuer's connection serves both.

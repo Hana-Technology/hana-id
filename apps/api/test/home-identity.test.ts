@@ -650,6 +650,31 @@ describe('GET /v1/home/config', () => {
     expect(await read(emailEnv())).toBe(false);
   });
 
+  it('passkeySignIn (piece 6-6): absent with PASSKEYS off (the answer from before passkeys); with it on, true only while ("passkey", "hana-home") is in force on the exit list', async () => {
+    const read = async (env2: Partial<typeof env>) => (await (await call(HOME_CONFIG_ENDPOINT, { method: 'GET', headers: { origin: AUTH }, env: env2 })).json()) as Record<string, unknown>;
+    near.exit = [EXIT, ['passkey', 'hana-home']];
+    for (const off of [{}, { PASSKEYS: 'off' }, { PASSKEYS: 'ON' }] as Partial<typeof env>[]) {
+      const b = await read(off);
+      expect(b).not.toHaveProperty('passkeySignIn');
+      expect(Object.keys(b).sort()).toEqual(['emailSignIn', 'exitGoogleClientId', 'requestId', 'serverTimeMs', 'sharedGoogleClientId', 'signer']);
+    }
+    expect((await read({ PASSKEYS: 'on' })).passkeySignIn).toBe(true);
+    clearViewCaches();
+    near.exit = [EXIT];
+    expect((await read({ PASSKEYS: 'on' })).passkeySignIn).toBe(false);
+    clearViewCaches();
+    near.exit = [];
+    near.pendingExit = [{ provider: 'passkey', aud: 'hana-home', effective_at_ms: Date.now() + 86_400_000 }];
+    expect((await read({ PASSKEYS: 'on' })).passkeySignIn).toBe(false);
+    clearViewCaches();
+    near.pendingExit = [{ provider: 'passkey', aud: 'hana-home', effective_at_ms: Date.now() - 1 }];
+    expect((await read({ PASSKEYS: 'on' })).passkeySignIn).toBe(true);
+    clearViewCaches();
+    near.pendingExit = [];
+    near.exit = null;
+    expect((await read({ PASSKEYS: 'on' })).passkeySignIn).toBe(false);
+  });
+
   it('names the exit Google client in force, and null against an old contract (fail closed)', async () => {
     near.exit = [EXIT];
     expect(((await (await get(AUTH)).json()) as Record<string, unknown>).exitGoogleClientId).toBe(EXIT);

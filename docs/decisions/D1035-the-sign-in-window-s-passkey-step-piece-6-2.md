@@ -26,10 +26,10 @@
   attempt is reused. The window stores the login entry again under the leg's slot (same relay key, the login's own
   session nonce, the leg's follow-up key where the app has email or a record; the entry's time stays the login's),
   and Google's callback and the email step run unchanged on it. The vault takes `other` only as the answer to a
-  `passkey_check` (`PasskeyOther`), drops everything of the attempt (answers, proof, identity, removal read, the
+  `not_ready` `passkey_check`, where the window offers it (`PasskeyOther`), drops everything of the attempt (answers, proof, identity, removal read, the
   passkey nonce, its notices' channel), reads the leg's token and checks it as a first answer (`TokenCheck` against
-  the login's nonce); a passkey answer on the leg is refused (`passkeySwitched`). `other` anywhere else (the login's
-  first slot, a member's notice) is `token_invalid`. Offered on W21's screen (not ready, no saved key), as spec 6.3 H
+  the login's nonce); a passkey answer on the leg is refused (`passkeySwitched`). `other` anywhere else (after a removal, the
+  login's first slot, a member's notice) is `token_invalid`; the page's progress ends on `token` again after the leg's token. Offered on W21's screen (not ready, no saved key), as spec 6.3 H
   says; the removed passkey's screen keeps no button (item 5); W22's and the waiting removal's keep their own way on.
   Timings: the attempt's `passkeyPrompt` and `passkey` are folded into the chosen method's residual (`google`, or
   `emailRelay`) and its `choose` into the leg's, so a record never holds both kinds.

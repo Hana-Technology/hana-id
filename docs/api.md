@@ -2334,15 +2334,18 @@ a real difference: any signed-in person can report their own wallets. The admin'
 show and email it (playbook `home-address-mismatch`). No `sub`, identity key, Support ID or address is logged.
 
 **`GET /v1/home/config`** (`Origin` must be `AUTH_ORIGIN`, 403 `origin_not_allowed` otherwise; per IP 60/min, window
-`home:config:ip`): `200 {serverTimeMs, signer, sharedGoogleClientId, exitGoogleClientId, emailSignIn, requestId}`. `sharedGoogleClientId` is the
+`home:config:ip`): `200 {serverTimeMs, signer, sharedGoogleClientId, exitGoogleClientId, emailSignIn, [passkeySignIn,] requestId}`. `sharedGoogleClientId` is the
 first shared Google client in force (`effectiveSharedClients`, cached ≤ 60 s), or `null` when there is none; an email user
 can still sign in. `exitGoogleClientId` is the first exit Google client in force (`effectiveExitClients`; contract v4,
 D468), or `null` against an older contract or an empty list (fail closed: Home has no exit route then). The page signs in
 with the shared client while there is one and with the exit client otherwise (D490, D618, through `/home/callback`), and
 opens an app's wallet with the exit client only where the app's coverage is `exit`. `emailSignIn` (H10) is `true` only
 when the env has an email issuer (`EMAIL_ISS`) and `("email", "hana-home")` is an exit client in force (the same rule
-`homeGate` applies, D494), and only while the env's `EMAIL_ISSUER_URL`, when set, is an http(s) URL (D669); an API from before H10 sends no field and the page reads it as `false`. Failures: `429
-rate_limited`, `502 near_unavailable`, `503 rate_limiter_unavailable`.
+`homeGate` applies, D494), and only while the env's `EMAIL_ISSUER_URL`, when set, is an http(s) URL (D669); an API from before H10 sends no field and the page reads it as `false`. `passkeySignIn` (passkey piece 6-6, D1039) is
+sent **only with `PASSKEYS=on`**, so with the switch off the answer is byte for byte as before; then it is `true` only
+while `("passkey", "hana-home")` is an exit client in force (the rule `homeGate` applies to a passkey proof, D1032), and
+the page offers "Continue with a passkey" only when it is exactly `true` (and the build has a passkey domain on the
+auth origin's host). Failures: `429 rate_limited`, `502 near_unavailable`, `503 rate_limiter_unavailable`.
 
 **The identity (`homeGate`).** Every later `/v1/home/*` call sends `x-hana-home`: `b64url(json {jwt, key, expiresAtMs, salt,
 counter, sig})` (`@hana-id/core/home`: at most 12 288 characters, exactly these six fields, canonical base64url, `key` and

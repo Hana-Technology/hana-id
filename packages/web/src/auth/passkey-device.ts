@@ -7,12 +7,15 @@
 //     time from the vault's authenticated auth-params and the session nonce's hash, which the window recomputes from
 //     the same parameters it already checked against the vault's nonce; a registering one also names the passkey's id
 //     and the key read at its creation in this window. Never a value from a message, a URL or a server.
+//     Piece 6-5: a change to a waiting removal signs a `link_change` nonce the window recomputes too (core links.ts
+//     `linkChangeNonce`), its action named by the window's own button; only the parts it can't know (identity keys,
+//     the epoch, the salt) come from the vault's notice, on the same authenticated channel as auth-params.
 //  4. `userVerification: "required"`, `residentKey: "required"`, `attestation: "none"`, `rp.id` the auth origin's exact
 //     host (the env's passkey domain, which the manifest pins to it), pinned in tests.
 //  6. The user handle is 32 random bytes; the passkey's name holds the product's name and the time it was made, never
 //     an email, a name or an app.
 // There is no Signal API call anywhere (no way to ask the browser to forget a passkey), and a test fails on one.
-import { type PasskeyProve, type RelayPasskeyAnswer, base64UrlDecode, base64UrlEncode, fromHex, linkAccountNonce } from '@hana-id/core';
+import { type PasskeyProve, type PasskeyRemovalAction, type PasskeyRemovalChange, type RelayPasskeyAnswer, base64UrlDecode, base64UrlEncode, fromHex, linkAccountNonce, linkChangeNonce } from '@hana-id/core';
 import {
   PASSKEY_ALG_ES256,
   PASSKEY_ALG_RS256,
@@ -97,6 +100,24 @@ export function linkAccountChallenge(signer: string, scopeId: string, p: Passkey
     return ordinaryChallenge({ aud: passkeyAud(scopeId), expiresAtMs: p.expiresAtMs, nonce });
   } finally {
     nonce.fill(0);
+  }
+}
+
+/**
+ * Piece 6-5: the challenge of the ordinary proof that changes a waiting removal: the sign-in's audience and end time,
+ * and as its nonce the `link_change` nonce of `action` (`keep`: `cancel-retire-root`, the passkey acting as its own
+ * root; `unlink`: the sign-in that asked as the member), recomputed here. Throws when `unlink` names nobody.
+ */
+export function removalChallenge(s: PasskeySession, change: PasskeyRemovalChange, action: PasskeyRemovalAction): Uint8Array {
+  const member = action === 'keep' ? change.rootIk : change.by?.ik;
+  if (!member) throw new Error('Nobody to remove');
+  const salt = base64UrlDecode(change.salt);
+  const nonce = base64UrlDecode(linkChangeNonce(s.signer, s.scopeId, action === 'keep' ? 'cancel-retire-root' : 'unlink', fromHex(change.rootIk), fromHex(member), change.epoch, salt));
+  try {
+    return ordinaryChallenge({ aud: passkeyAud(s.scopeId), expiresAtMs: s.passkeyExpiresAtMs, nonce });
+  } finally {
+    nonce.fill(0);
+    salt.fill(0);
   }
 }
 

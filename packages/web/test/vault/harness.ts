@@ -21,10 +21,12 @@ import {
   encryptRelayPayload,
   followSlot,
   type RelayPayload,
+  fromHex,
   fromUtf8,
   identityKeyHex,
   identityMessage,
   identityTokenPayload,
+  linkChangeNonce,
   relayIdFor,
   toHex,
   utf8,
@@ -401,6 +403,13 @@ export class FakeBackend {
   readonly retirements = new Map<string, Record<string, unknown>>();
   /** The /v1/login bodies that carried a passkey proof, and what the fake contract made of each. */
   readonly passkeyLogins: { body: Record<string, unknown>; outcome: string }[] = [];
+  /**
+   * Piece 6-5: the removal changes a passkey's proof made (`/v1/link/retire/cancel`, `/v1/link/unlink`): the path, the
+   * body and what the fake contract made of it. `removalAnswer`: a test's answer instead (a Response; `landed` makes
+   * the change first, as a relay whose answer was lost), or null to let the fake contract answer.
+   */
+  readonly removalCalls: { path: string; body: Record<string, unknown>; outcome: string }[] = [];
+  removalAnswer: ((path: string) => { response: Response; landed?: boolean } | null) | null = null;
   readonly accounts = new Map<string, { root: { provider: string; sub: string }; members: { key: string; provider: string; sub: string; effective_at_ms: number; active: boolean; auto: boolean }[]; epoch: number; unlinked: string[] }>();
   /** `get_config().unrecorded_wallets` (links open only when it is false, D135). */
   unrecordedWallets = false;
@@ -476,6 +485,52 @@ export class FakeBackend {
     // Layout v7: the removal of the account's root, waiting or in force (the root's identity key in `retirements`).
     const retirement = this.retirements.get(found.rootKey);
     return { root: a.root, members: a.members.map(({ sub: _s, ...m }) => (void _s, m)), epoch: a.epoch, unlinked: a.unlinked, ...(retirement ? { retirement } : {}) };
+  }
+
+  /**
+   * Piece 6-5: a passkey's change to its removal, as the contract checks it (retire.rs, links.rs): the ORDINARY proof
+   * over the action's `link_change` nonce (the passkey's root key, the actor or member, the account's epoch, the
+   * body's salt), not removed; then the stop (the removal deleted, the epoch moved) or the unlink (the member gone, the
+   * epoch moved, a waiting removal void when no active backup is left).
+   */
+  private async passkeyChange(path: string, b: Record<string, unknown>): Promise<Response> {
+    const record = (body: Record<string, unknown>) => this.removalCalls.push({ path, body, outcome: '' }) - 1;
+    const at = record(b);
+    const say = (outcome: string, r: Response): Response => {
+      this.removalCalls[at]!.outcome = outcome;
+      return r;
+    };
+    const d = decodePasskeyProof(b.jwt as string);
+    if (!d.ok || d.proof.form !== 'ordinary') return say('refused', apiError(422, 'link_refused', { reason: 'registering_proof' }));
+    const sub = toHex(d.proof.keyId);
+    const rootKey = identityKeyHex(SCOPE, 'passkey', sub);
+    const account = this.accounts.get(rootKey);
+    const epoch = account?.epoch ?? 0;
+    const action = path === '/v1/link/retire/cancel' ? 'cancel-retire-root' : 'unlink';
+    const member = action === 'unlink' ? (b.memberKey as string) : rootKey;
+    const nonce = base64UrlDecode(linkChangeNonce(ENV.signer, SCOPE, action, fromHex(rootKey), fromHex(member), b.epoch as number, Uint8Array.from(b.salt as number[])));
+    const origins: PasskeyOrigin[] = this.passkeyConfig.origins.map(([rpId, origin]) => ({ rpId, origin }));
+    const rec = (cred: Uint8Array, keyId: Uint8Array) => {
+      const r = this.passkeyRecords.get(`${toHex(cred)}|${toHex(keyId)}`);
+      return r ? { alg: r.alg as 1 | 2, key: fromHex(r.key) } : null;
+    };
+    const v = await verifyPasskeyProofFor(b.jwt as string, { nowMs: this.serverNow(), origins, record: rec }, { aud: passkeyAud(SCOPE), nonce });
+    if (!v.ok) return say('refused', apiError(401, 'token_invalid'));
+    if (this.retirements.get(rootKey)?.in_force === true) return say('refused', apiError(409, 'sign_in_removed'));
+    if (b.epoch !== epoch) return say('refused', apiError(422, 'link_refused', { reason: 'stale_epoch' }));
+    if (action === 'cancel-retire-root') {
+      if (!this.retirements.has(rootKey)) return say('refused', apiError(422, 'link_refused', { reason: 'no_removal' }));
+      this.retirements.delete(rootKey);
+      if (account) account.epoch += 1;
+      return say('stopped', json(200, { result: null, nearTx: this.nextTx(), requestId: 'rq' }));
+    }
+    const i = account?.members.findIndex((m) => m.key === member) ?? -1;
+    if (!account || i < 0) return say('refused', apiError(422, 'link_refused', { reason: 'no_such_member' }));
+    account.members.splice(i, 1);
+    account.epoch += 1;
+    account.unlinked.push(member);
+    if (!account.members.some((m) => m.active)) this.retirements.delete(rootKey);
+    return say('unlinked', json(200, { result: null, nearTx: this.nextTx(), requestId: 'rq' }));
   }
 
   /** The identity a token names (Google compact or email JWS JSON). */
@@ -796,6 +851,15 @@ export class FakeBackend {
       const effectiveAtMs = this.serverNow() + this.changeDelayMs;
       this.link(a, n, { active: false, effectiveAtMs, auto: false });
       return json(200, { result: { effectiveAtMs }, nearTx: this.nextTx(), requestId: 'rq' });
+    }
+    if (call.path === '/v1/link/retire/cancel' || (call.path === '/v1/link/unlink' && typeof b.jwt === 'string' && isPasskeyProofText(b.jwt))) {
+      const answer = this.removalAnswer?.(call.path) ?? null;
+      if (answer) {
+        if (answer.landed) await this.passkeyChange(call.path, b);
+        else this.removalCalls.push({ path: call.path, body: b, outcome: 'answered' });
+        return answer.response;
+      }
+      return this.passkeyChange(call.path, b);
     }
     if (call.path === '/v1/link/cancel' || call.path === '/v1/link/unlink') {
       for (const a of this.accounts.values()) {

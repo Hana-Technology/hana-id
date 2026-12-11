@@ -4706,8 +4706,10 @@ to 0039, "What sandbox-dev runs"): the tables and kinds are there, unused while 
 - **Do not turn `PASSKEYS` on by hand** (`--var`, the dashboard), and do not add the manifest's `passkey` block yet. It
   waits for the contract's passkey change (layout v7 with the env's `(rp_id, origin)` pair in force), two reliable RPC
   providers, and a deployed check of the Workers free plan's CPU limit (docs/passkey-spec.md "Before the switch goes
-  on"). The block is `"passkey": { "rpId": "<the auth origin's host>" }` (testnet only); it also gives the pages'
-  build `HanaEnv.passkey`, which nothing reads until piece 6.
+  on"). The block is `"passkey": { "rpId": "<the auth origin's host>" }` (testnet only, and refused without
+  `rpcFallback`: the vault checks every passkey on two NEAR providers); it also gives the pages' build
+  `HanaEnv.passkey`, which turns on the vault's passkey sign-in for pages on SDK 0.8.0 or later (piece 6-1; the
+  sign-in window offers none until piece 6-2).
 
 **`passkey` as an app's sign-in method (hot-DB migration 0048, passkey-spec.md piece 6, P5-a).**
 `apps/api/migrations/0048_passkey_login_method.sql` lets `apps.login_methods` also hold `'google,passkey'` and

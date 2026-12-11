@@ -100,6 +100,16 @@ describe('vault build', () => {
     expect(src).not.toMatch(/accounts\.google\.com\/gsi/u);
   });
 
+  it('passkey piece 6-1: never calls WebAuthn and never a Signal API (a passkey is the window’s to ask for, and nothing ever asks a browser to forget one)', async () => {
+    // With the switch on too: the vault's passkey code is in the bundle either way, and it must not reach for either.
+    const on = await buildVault({ ...sandbox, name: 'passkey-test', passkey: { rpId: new URL(sandbox.authOrigin).hostname } }, out, '0485faa1c2d3');
+    for (const b of [built, builtProd, on]) {
+      const js = readFileSync(b.script, 'utf8');
+      expect(js).not.toMatch(/navigator\s*\.\s*credentials|PublicKeyCredential|credentials\s*\.\s*(?:get|create)\s*\(/u);
+      expect(js).not.toMatch(/signal(?:Unknown|AllAccepted)Credentials?|signalCurrentUserDetails/u);
+    }
+  });
+
   it('D426, D765: loads no font: the launcher takes Journear’s ink with the system font, so the vault’s script stays one request', () => {
     const src = readFileSync(built.script, 'utf8');
     expect(src).not.toMatch(/woff2?|@font-face|FontFace|Montserrat|url\(/u);

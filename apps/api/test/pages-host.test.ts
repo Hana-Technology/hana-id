@@ -149,6 +149,10 @@ describe('auth origin Worker', () => {
       // Hana Home alone cuts off whoever opened it, and keeps the sign-in child it opens itself; every other page stays
       // reachable from the partner page or the vault that opened it.
       expect(res.headers.get('cross-origin-opener-policy')).toBe(path === '/home' ? 'same-origin-allow-popups' : null);
+      // Passkey piece 6-1: WebAuthn only in the sign-in window, Home and the export window, for their own origin.
+      expect(res.headers.get('permissions-policy'), path).toBe(
+        ['/login', '/home', '/export'].includes(path) ? 'publickey-credentials-get=(self), publickey-credentials-create=(self)' : 'publickey-credentials-get=(), publickey-credentials-create=()',
+      );
       expect(res.headers.get('cross-origin-resource-policy')).toBeNull();
       expect(res.headers.get('etag')).toBeNull();
       expect(await res.text()).toBe(PAGE_FILES[`${path}.html` as keyof typeof PAGE_FILES].body);

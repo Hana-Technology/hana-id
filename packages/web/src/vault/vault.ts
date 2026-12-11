@@ -142,6 +142,7 @@ import { type EarlyWriteDeps, EarlyWriter } from './early-write.ts';
 import type { EarlyPagePort } from './early-addresses.ts';
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { EARLY_LOGIN_STAGES, type LoginContext, type LoginMode, type LoginRequest, type LoginStage, type LoginSuccess, PendingLink, PendingLogin, type PopupWatch, type RootPins, isOwnLoginPath, pathOwner, serverDetail } from './login.ts';
+import { isPasskeyLoginPath, sdkTakesPasskey } from './passkey.ts';
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
 import { NearView } from './near.ts';
@@ -798,6 +799,12 @@ export class Vault {
   private sdkTakesUnconfirmed = false;
   /** Quiet sign-in (D1009): whether the SDK on the port knows `approvalWaiting` (APPROVAL_WAIT_SDK_MIN or later). */
   private sdkTakesWait = false;
+  /**
+   * Piece 6 (D1028): the SDK version the page's hello named. A passkey is offered (login.ts, passkey.ts
+   * `passkeyOffered`), its progress stage sent and a passkey wallet's saved session reopened only for PASSKEY_SDK_MIN or
+   * later; null before a hello.
+   */
+  private sdkVersion: string | null = null;
   /** Quiet sign-in (D1009): the sign-ins whose `chain` step began (the SDK counts them as loading from that event). */
   private readonly loadingLogins = new WeakSet<PendingLogin>();
   /** Quiet sign-in (D1009): the sign-in an approval window is waiting for (approvals.ts `waiting`), else null. */
@@ -1066,6 +1073,7 @@ export class Vault {
     this.sdkTakesUnconfirmed = sdkAtLeast(hello.sdk, UNCONFIRMED_SDK_MIN);
     this.sdkQuietSignin = sdkAtLeast(hello.sdk, QUIET_SIGNIN_SDK_MIN);
     this.sdkTakesWait = sdkAtLeast(hello.sdk, APPROVAL_WAIT_SDK_MIN);
+    this.sdkVersion = typeof hello.sdk === 'string' ? hello.sdk : null;
     this.port = port;
     const fetchFn = this.o.fetch;
     this.api = new VaultApi({
@@ -2189,6 +2197,8 @@ export class Vault {
         (stage: LoginStage) => {
           if (stage === 'chain') this.loadingLogins.add(pending);
           // D982: instant sign-in's two stages only to an SDK that knows them (an older one would drop the message).
+          // Piece 6: `passkey` only to an SDK that takes passkeys (the only one ever offered one).
+          if (stage === 'passkey' && !sdkTakesPasskey(this.sdkVersion)) return;
           if (this.pending === pending && (!EARLY_LOGIN_STAGES.includes(stage) || this.sdkTakesUnconfirmed)) this.emit('loginProgress', { stage });
         },
         {
@@ -2283,6 +2293,7 @@ export class Vault {
         void this.account(true).catch(() => undefined);
       },
       flow: this.o.loginFlow ?? 'combined',
+      ...(this.sdkVersion !== null ? { sdk: this.sdkVersion } : {}),
       perfNow: this.perfNow,
       // D990: the sign-in's own marks (`hana-early:leave-timed-out`).
       mark: this.o.earlyMark ?? defaultEarlyMark,
@@ -2367,7 +2378,8 @@ export class Vault {
 
   private async readAccount(path: string): Promise<AccountResult> {
     const root = pathOwner(path);
-    if (!root || !this.near) throw new VaultError('api_unavailable', 'This wallet’s sign-in methods can’t be read');
+    // Piece 6: a passkey wallet's methods only to an SDK that takes passkeys (no other ever holds such a session).
+    if (!root || !this.near || (root.provider === 'passkey' && !sdkTakesPasskey(this.sdkVersion))) throw new VaultError('api_unavailable', 'This wallet’s sign-in methods can’t be read');
     let view;
     try {
       view = await this.near.account(this.config.scopeId, root.provider, root.sub);
@@ -3288,8 +3300,16 @@ export class Vault {
       r.keyIndex === 0 &&
       r.derivationVersion === DERIVATION_VERSION &&
       bytesEqual(r.ckdKeyHash, this.bundleCkdKeyHash) &&
-      isOwnLoginPath(r.path, this.config.scopeId)
+      (isOwnLoginPath(r.path, this.config.scopeId) || isPasskeyLoginPath(r.path, this.config.scopeId))
     );
+  }
+
+  /**
+   * Piece 6 (D1028): a passkey wallet's saved session opens only in a build with passkeys on and for an SDK that takes
+   * them; elsewhere (an older page of the same app) it is left alone, not deleted, so the newer page keeps it.
+   */
+  private recordHeldBack(r: RecordV1): boolean {
+    return isPasskeyLoginPath(r.path, this.config.scopeId) && !(this.env.passkey && sdkTakesPasskey(this.sdkVersion));
   }
 
   /**
@@ -3320,6 +3340,7 @@ export class Vault {
       return;
     }
     const first: RecordV1 = read;
+    if (this.recordHeldBack(first)) return;
     if (onlyShare && !bytesEqual(first.shareId, onlyShare)) return;
     // Another parent origin on this top-level site: not this parent's record (left alone).
     if (first.parentOrigin !== this.parentOrigin || !parentAllowed(this.config, first.parentOrigin, this.env.devEnv)) return;
@@ -3329,7 +3350,7 @@ export class Vault {
     const unlocked = await this.o.locks.request(this.lockName, async () => {
       if (this.logoutEpoch !== epoch) return null;
       const r = await this.readRecord();
-      if (r === null || r === 'invalid' || !sameSession(r, first) || !this.recordUsable(r)) return null;
+      if (r === null || r === 'invalid' || !sameSession(r, first) || !this.recordUsable(r) || this.recordHeldBack(r)) return null;
       t?.mark('record');
       let counter = r.counter + 1;
       for (let attempt = 0; ; attempt++) {

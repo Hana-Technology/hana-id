@@ -2,8 +2,9 @@
 // `GET /v1/app` answers them (beside Google, last), and a wallet's sign-ins as `hana.account()` and `linkChanged`
 // report them (an SDK built from this code takes them; older ones refuse them, so a vault sends them only to an SDK that
 // takes them, piece 6's gate). What still refuses it: everything a page or the vault may ASK for by name
-// (`hana_login`'s method, `hana_linkAccount`, the sign-in window's offered methods and link task), since no window can
-// show a passkey before piece 6 and a passkey can never be linked as a new side.
+// (`hana_login`'s method, `hana_linkAccount`, the sign-in window's method and link task), since a passkey can never be
+// linked as a new side; and the window's offered methods without what a passkey needs beside it (piece 6-1:
+// passkey-relay.test.ts has the offer itself).
 import { describe, expect, it } from 'vitest';
 import { isAppConfig } from '../src/api-types.ts';
 import { LOGIN_METHODS, TOKEN_LOGIN_METHODS, isLoginMethod, isTokenLoginMethod, parsePortEvent, parsePortReply, parsePortRequest, parseWindowMessage } from '../src/protocol.ts';
@@ -104,7 +105,7 @@ describe('what may be asked for by name refuses a passkey', () => {
     expect(parsePortRequest({ v: 1, id: '1', method: 'hana_linkAccount', params: { method: 'passkey' } })).toBeNull();
   });
 
-  it('the sign-in window’s offered methods, its method and its link task', () => {
+  it('the sign-in window’s offered methods (without the proof’s end time), its method and its link task', () => {
     const followKey = new Uint8Array(32).fill(5);
     expect(parseWindowMessage(authParams({ methods: ['google', 'email'], followKey }), ['hana:auth-params'])).not.toBeNull();
     for (const methods of [['google', 'email', 'passkey'], ['google', 'passkey'], ['passkey']]) {

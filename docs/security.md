@@ -2215,7 +2215,7 @@ relayer's NEAR, the MPC's work and the contract's storage, never a wallet. The w
 | With `PASSKEYS` not exactly `"on"`, a passkey proof is refused before it is read; `gen-wrangler` sets the var only from a manifest's `passkey` block (testnet only, its passkey domain the auth origin's exact host), and no checked-in manifest has one | `verifyPasskeyLogin`; "the switch" tests; `gen-wrangler.test.ts` "writes PASSKEYS = "on" only from the manifest's `passkey` block"; `packages/env/src/passkey.test.ts` |
 | `GET /v1/app` lists `passkey` only with `PASSKEYS` on, the app's `login_methods` naming it and the scope's own `passkey:<scope_id>` client in force, beside Google; otherwise its answer is the one without passkeys, field for field (P5-a) | `handlers.ts` `handleAppConfig`; `test/passkey-app-config.test.ts` |
 | With `PASSKEYS` on, a passkey proof at `POST /v1/login` is taken only for an app whose own `login_methods` names `passkey` (`403 login_method_disabled`, D1 down `503 config_unavailable`), checked before the app's stop, the address block and any chain read: the scope's passkey client in force (another app's in a shared scope, or staff's) never signs users in to an app that did not choose passkeys, nor charges first-time sign-ups to its limits. Removing a passkey is not gated on it (as removing email is not) (P5-a) | `login.ts`; `passkey-login.test.ts` "the app's own login_methods"; `retire.test.ts` "is not gated on the app naming passkey" |
-| No page is sent a message naming a passkey, whatever its SDK (an SDK of 0.7.0 or earlier refuses one): the vault takes an app config that lists one and offers the window Google and email only, and reports a wallet's members as Google or email only; a page can't ask for a passkey by name (`hana_login`, `hana_linkAccount`) | `TOKEN_LOGIN_METHODS` in core's request checks; `packages/web/test/vault/passkey-method.test.ts`; `packages/core/test/passkey-login-method.test.ts` |
+| No page on an SDK of 0.7.0 or earlier (which refuses one) is sent a message naming a passkey: the vault offers the window a passkey only for an SDK of 0.8.0 or later with the env's switch on (piece 6-1, the next section), and reports a wallet's members as Google or email only; a page can't ask for a passkey by name (`hana_login`, `hana_linkAccount`) | `TOKEN_LOGIN_METHODS` in core's request checks; `packages/web/test/vault/passkey-method.test.ts`, `passkey-signin.test.ts` "the gate"; `packages/core/test/passkey-login-method.test.ts` |
 | A passkey proof is taken at `POST /v1/login` only; `POST /v1/sessions` and every other route still refuse it | `toCreateSession`'s `passkey` option, set by `toLogin` alone; "POST /v1/sessions never takes a passkey proof" |
 | Nothing is relayed unless the proof verifies with the core verifier (the one the shared vectors hold equal to the contract's), for the audience `passkey:<the app's scope>` and the nonce of this very session | `verifyPasskeyProofFor`; one test per refusal, each asserting no transaction was sent |
 | The verifier's three inputs each come from their one source: the passkey domains and addresses from the chain (`get_passkey_config`, ≤ 60 s old, dropped after a mismatch), an ordinary proof's record from the chain on two RPC providers that must agree, the time from the Worker's clock with a 60 s margin on both sides | `passkey/chain.ts`, `PASSKEY_RELAY_MARGIN_MS`; the disagreement and margin tests |
@@ -2322,6 +2322,34 @@ Known limits, all open while the switch is off:
   is now made at the Worker's startup where passkeys are on (14 to 28 ms there, inside the startup budget; a
   request's first check then measured 0 to 2 ms). A run on a deployed free-plan Worker is still the confirmation
   (`passkey-spec.md` "To confirm" 25).
+
+### Passkey sign-in in the vault (passkey-spec.md piece 6, PR 6-1; `packages/web/src/vault/passkey.ts`, `login.ts`; built, unreachable in every env)
+
+The vault's own check of a passkey's answer before it sends anything (`architecture.md` "The vault's passkey sign-in").
+The contract's check is still the one that counts; the vault's keeps a proof that would open the wrong wallet, or a
+removed passkey's, from being sent at all, and makes the wallet's key the MPC's answer for a path the vault worked out.
+
+| Invariant | Enforced by |
+|---|---|
+| Unreachable unless every lock is open: the env's build has `HanaEnv.passkey` (`rpId` the auth origin's exact host), the app's `GET /v1/app` lists `passkey`, the page's SDK is 0.8.0 or later, no method was asked for by name. Otherwise auth-params are today's and a relayed `{passkey}` is refused `token_invalid`; the `passkey` stage, a passkey wallet's saved session and its `hana.account()` reach only such an SDK (an older page leaves the record alone) | `passkeyOffered`, `readRelay`, `recordHeldBack`, `readAccount`; `passkey-signin.test.ts` "the gate" (SDKs 0.0.0, 0.5.2, 0.7.0; the switch off; the app not listing it) |
+| No claim is taken from the window: the vault builds the proof from its own audience `passkey:<scope_id>`, the end time it sent and the session nonce, from the answer's parts only. A challenge built from anything else fails | `checkPasskeyAnswer`; "a proof for another session, another audience or an end time the vault did not send" |
+| Every chain read the decision rests on is made on both NEAR providers and must agree: the passkey domains, the scope's passkey client, the record (every candidate), the RSA list, the identity. One provider (or one down) refuses every passkey; the manifest refuses the switch without `rpcFallback` | `both()`, `readPasskeySettings`; the disagreement, provider-down and one-provider tests; `packages/env/src/passkey.test.ts` |
+| Exactly one record, filed under its own key, is the proof's: two ES256 candidates with records, or a record whose key is not its place's, is a doubt; RSA entries that don't verify are skipped (anyone may add one), at most 20 read. The verifier is given only that record, only under its place | `findRecord`; "a record filed under another key's id", "skips other keys listed under the same id", "reads at most 20" |
+| The proof is the core verifier's (the shared vectors hold it equal to the contract's), on the server-corrected clock, and must name this env's passkey domain and auth origin's exact address, even where the chain lists another | `verifyPasskeyProofFor`; "a statement from another web address, even one the chain lists"; "without user verification" |
+| The wallet opened is the passkey identity's own (`{scope}#passkey#{sub}#0`, `sub` from the verified key): the identity must be `own` with no root on both providers; a removal in force sends nothing; a waiting one is shown before the wallet opens. The key is decrypted under the pairing check for that path only (no moved path) | `checkPasskeyAnswer`, `passkeyLogin`; "a passkey identity that the chain calls a member", the removal tests, "a key for another path fails its check" |
+| Always the combined `POST /v1/login`, never `/v1/sessions`; the counter-1 signature covers the proof's exact text (`passkeyCkdPayload`) | `LoginChain`'s `passkeyProof`, `runSplit`'s refusal; "the split flow is never used", the signature check in the first sign-in test |
+| The vault's frame can't ask for a passkey: `Permissions-Policy: publickey-credentials-get=(), publickey-credentials-create=()` on it and on every page but `/login`, `/home`, `/export` (`(self)`); no vault code calls WebAuthn, and no bundle calls a Signal API | `pageHeaders`, `AUTH_PAGE_HEADERS`; `vault-page.test.ts`, `pages-host.test.ts`; `build.test.ts`, `pages.test.ts` |
+| Nothing of an answer or a proof is logged, stored or sent to the page: a `passkey_check` carries a kind, a date or a refusal code only; the decoded parts are zeroed once the proof is built | `passkey.ts`, `passkeyCheckNotice`; "the partner page hears nothing about a passkey but the progress stage" |
+
+Known limits, all open while the switch is off:
+
+- **A registering answer for a passkey that already has its wallet opens that wallet** (the contract does the same:
+  `record_passkey` leaves an existing record alone; it is the same key, so the same `sub` and wallet). The design's
+  "checks the sub has no wallet" is not a refusal here: a sign-up retried after its first try landed must open it.
+- **`not_ready` can't tell a sign-up that never landed from a forged challenge or a lying pair of providers**: each
+  ends with no record found, nothing sent, and the window's retry.
+- **An RSA passkey listed after 20 other entries under its id** reads as `not_ready` (`passkey-spec.md` "To confirm"
+  18); entries are never removed, so a determined writer can push one id's real key out of reach.
 
 ### Hana Home's devices and stops (H9, D606–D615; `GET /v1/home/devices`, `POST /v1/home/*/revoke`; live on sandbox-dev since 2026-11-10)
 
@@ -3014,12 +3042,15 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
 - CSP: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri
   'none'; form-action 'none'`, plus `frame-ancestors <app origins>` and `connect-src {apiUrl} {rpc} [{rpcFallback}]
   https://www.googleapis.com`; `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `nosniff`,
-  `Cross-Origin-Resource-Policy: cross-origin`. Error pages send `frame-ancestors 'none'`.
+  `Cross-Origin-Resource-Policy: cross-origin`, `Permissions-Policy: publickey-credentials-get=(),
+  publickey-credentials-create=()` (passkey piece 6-1: the frame can never ask for a passkey). Error pages send
+  `frame-ancestors 'none'`.
 - Config escaping: `<script type="application/json">` with `<`, `>`, `&`, U+2028, U+2029 escaped (`jsonForHtml`,
   `page.ts:42`); origins that aren't a bare lowercase origin are dropped before they reach the header or the config
   (`apps/api/src/vault/origins.ts:11`). `signer` is not in the config (the bundle's constant is used).
 - Auth pages: `frame-ancestors 'none'`, page-specific `connect-src` (none at all for `/login`, which fetches nothing:
-  D77), no COOP header (`apps/api/src/pages/host.ts`
+  D77), `Permissions-Policy` allowing WebAuthn `get` and `create` for the page's own origin on `/login`, `/home` and
+  `/export` only (`()` on every other page), no COOP header (`apps/api/src/pages/host.ts`
   sets the headers; the build adds a `<meta>` CSP). `/approve`'s `connect-src` is the mainnet demo's two balance
   origins in a dev testnet env (D429), plus, only in an env whose manifest has `evm.preview` (none today, D976 phase
   2), exactly the preview providers' origins, in both policies (the header from `EVM_PREVIEW_ORIGINS`, refused whole

@@ -1,0 +1,640 @@
+// docs/passkey-spec.md piece 6, PR 6-1: the vault's passkey path. A sign-in window (played here, as piece 6-2's window
+// will run it) relays a passkey's answer; the vault finds the key, reads the record and the identity on both NEAR
+// providers, builds and verifies the proof from its own claims, checks the path and any removal before anything is
+// sent, and opens the wallet with the combined POST /v1/login only. None of it is reachable unless the env's build has
+// passkeys, the app lists them and the page's SDK is PASSKEY_SDK_MIN or later: older SDKs never see a passkey.
+import { p256 } from '@noble/curves/nist';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { type FollowNotice, type RelayPasskeyAnswer, base64UrlEncode, decryptRelayValue, followSlot, identityKeyHex, isFollowNotice, sessionMessage, sha256, toHex, utf8, verifyEd25519 } from '@hana-id/core';
+import {
+  PASSKEY_ALG_ES256,
+  PASSKEY_ALG_RS256,
+  type PasskeyAlg,
+  decodePasskeyProof,
+  ordinaryChallenge,
+  passkeyAud,
+  passkeyCkdPayload,
+  passkeyChallengeText,
+  passkeyCred,
+  passkeyKeyFromSpki,
+  passkeyKeyId,
+  passkeySessionNonce,
+  passkeySignedMessage,
+  registeringChallenge,
+} from '@hana-id/core/passkey';
+import type { HanaEnv } from '../../src/hana-env.ts';
+import { RSA_PASSKEYS_READ_MAX, isPasskeyLoginPath, passkeyOffered, parsePasskeyConfig, parsePasskeyRecord } from '../../src/vault/passkey.ts';
+import { Browser, ENV, type Google, type LoginRun, RPC_FALLBACK, SCOPE, type Tab, apiError, google, login, makeConfig, mpcAnswer, persisted, popupHello, readyTab } from './harness.ts';
+
+let g: Google;
+const tabs: Tab[] = [];
+beforeAll(async () => {
+  g = await google();
+});
+afterEach(() => {
+  for (const t of tabs.splice(0)) {
+    t.close();
+    t.browser.timers.dispose();
+  }
+});
+
+const RP_ID = new URL(ENV.authOrigin).hostname;
+/** An env whose build has passkeys on, with two NEAR providers. */
+const PK_ENV: HanaEnv = Object.freeze({ ...ENV, rpcFallback: RPC_FALLBACK, passkey: { rpId: RP_ID } });
+const SDK = '0.8.0';
+const OLD_SDKS = ['0.0.0', '0.5.2', '0.7.0'];
+
+/** A browser whose app lists a passkey, whose scope's passkey client is in force and whose chain lists the auth origin. */
+function passkeyBrowser(): Browser {
+  const b = new Browser();
+  b.backend.app = { ...b.backend.app, loginMethods: ['google', 'passkey'] };
+  b.backend.clientScopes.set(`passkey|${passkeyAud(SCOPE)}`, SCOPE);
+  b.backend.passkeyConfig = { origins: [[RP_ID, ENV.authOrigin]], pending_origins: [] };
+  return b;
+}
+
+async function tab(browser: Browser, o: Parameters<typeof readyTab>[1] = {}): Promise<Tab> {
+  const t = await readyTab(browser, { googleJwk: g.jwk, env: PK_ENV, sdk: SDK, ...o });
+  tabs.push(t);
+  return t;
+}
+
+// ---- a device: a passkey's key and its answers, as navigator.credentials.get() returns them ----
+
+interface Device {
+  alg: PasskeyAlg;
+  credentialId: Uint8Array;
+  /** The public key in the identity rule's form. */
+  key: Uint8Array;
+  /** ES256: DER, as the browser returns it; RS256: the 256 raw bytes. */
+  sign(message: Uint8Array): Promise<Uint8Array>;
+}
+
+function esDevice(credentialId: Uint8Array = crypto.getRandomValues(new Uint8Array(16))): Device {
+  const priv = p256.utils.randomPrivateKey();
+  return { alg: PASSKEY_ALG_ES256, credentialId, key: p256.getPublicKey(priv, true), sign: async (m) => p256.sign(sha256(m), priv, { prehash: false, lowS: true }).toDERRawBytes() };
+}
+
+async function rsDevice(credentialId: Uint8Array = crypto.getRandomValues(new Uint8Array(16))): Promise<Device> {
+  const pair = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, false, ['sign', 'verify']);
+  const { key } = passkeyKeyFromSpki(new Uint8Array(await crypto.subtle.exportKey('spki', pair.publicKey)));
+  return { alg: PASSKEY_ALG_RS256, credentialId, key, sign: async (m) => new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, Uint8Array.from(m))) };
+}
+
+const keyIdHex = (d: Device): string => toHex(passkeyKeyId(d.alg, d.key));
+const credHex = (d: Device): string => toHex(passkeyCred(d.credentialId));
+const subOf = keyIdHex;
+const pathOf = (d: Device): string => `${SCOPE}#passkey#${subOf(d)}#0`;
+
+/** The passkey's record on chain (as a registering proof writes it), and for RSA its entry in the list under `cred`. */
+function record(b: Browser, d: Device): void {
+  b.backend.passkeyRecords.set(`${credHex(d)}|${keyIdHex(d)}`, { alg: d.alg, key: toHex(d.key) });
+  if (d.alg === PASSKEY_ALG_RS256) b.backend.rsaLists.set(credHex(d), [...(b.backend.rsaLists.get(credHex(d)) ?? []), keyIdHex(d)]);
+}
+
+interface AnswerOptions {
+  form?: 'ordinary' | 'registering';
+  /** The page the browser's statement names (default the auth origin). */
+  origin?: string;
+  /** Claims other than the vault's (a forged or stale challenge). */
+  aud?: string;
+  expiresAtMs?: number;
+  nonce?: Uint8Array;
+  flags?: number;
+}
+
+/** What the window relays: the device's answer to the challenge it built from the vault's parameters. */
+async function answer(d: Device, run: LoginRun, o: AnswerOptions = {}): Promise<RelayPasskeyAnswer> {
+  const p = run.params;
+  const nonce =
+    o.nonce ??
+    passkeySessionNonce({
+      signer: p.signer as string,
+      scopeId: p.scopeId as string,
+      sessionPublicKey: p.sessionPublicKey as Uint8Array,
+      expiresAtMs: p.expiresAtMs as number,
+      keyIndex: p.keyIndex as number,
+      maxUses: p.maxUses as number,
+      salt: p.salt as Uint8Array,
+    });
+  const claims = { aud: o.aud ?? passkeyAud(SCOPE), expiresAtMs: o.expiresAtMs ?? (p.passkeyExpiresAtMs as number), nonce };
+  const form = o.form ?? 'ordinary';
+  const challenge = form === 'ordinary' ? ordinaryChallenge(claims) : registeringChallenge(claims, { cred: passkeyCred(d.credentialId), alg: d.alg, key: d.key });
+  const clientData = utf8(JSON.stringify({ type: 'webauthn.get', challenge: passkeyChallengeText(challenge), origin: o.origin ?? ENV.authOrigin, crossOrigin: false }));
+  const authData = new Uint8Array(37);
+  authData.set(sha256(utf8(RP_ID)));
+  authData[32] = o.flags ?? 0x05;
+  const sig = await d.sign(passkeySignedMessage(authData, clientData));
+  return {
+    form,
+    id: base64UrlEncode(d.credentialId),
+    authData: base64UrlEncode(authData),
+    clientData: base64UrlEncode(clientData),
+    sig: base64UrlEncode(sig),
+    ...(form === 'registering' ? { key: { alg: d.alg, key: base64UrlEncode(d.key) } } : {}),
+  };
+}
+
+/** hana_login and the window's hello; its auth-params. */
+async function start(t: Tab, params?: Record<string, unknown>): Promise<{ run: LoginRun; pending: ReturnType<Tab['request']> }> {
+  const pending = t.request('hana_login', params);
+  pending.catch(() => undefined);
+  const run = await popupHello(t);
+  return { run, pending };
+}
+
+const relay = (t: Tab, run: LoginRun, a: RelayPasskeyAnswer) => t.browser.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { passkey: a });
+
+/** The window's answer to the notice in follow-up slot `n` (written to slot n + 1). */
+function reply(t: Tab, run: LoginRun, n: number, payload: Parameters<Browser['backend']['writeRelay']>[2]): Promise<void> {
+  const { id } = followSlot(run.params.followKey as Uint8Array, n + 1);
+  return t.browser.backend.writeRelay(id, run.params.relayKey as Uint8Array, payload);
+}
+
+async function notice(t: Tab, run: LoginRun, n: number): Promise<FollowNotice> {
+  const { id } = followSlot(run.params.followKey as Uint8Array, n);
+  return decryptRelayValue(run.params.relayKey as Uint8Array, id, await t.browser.backend.takeRelay(id), isFollowNotice);
+}
+
+/** A whole ordinary passkey sign-in of `d`. */
+async function passkeyLogin(t: Tab, d: Device, o: AnswerOptions = {}) {
+  const { run, pending } = await start(t);
+  await relay(t, run, await answer(d, run, o));
+  const r = await pending;
+  await persisted(t);
+  return { run, reply: r };
+}
+
+/** The proof a /v1/login body carried, decoded. */
+function proofIn(body: Record<string, unknown>) {
+  const d = decodePasskeyProof(body.jwt as string);
+  if (!d.ok) throw new Error(d.code);
+  return d.proof;
+}
+
+const sessionPaths = (b: Browser): string[] => [...b.backend.sessions.values()].map((s) => s.path);
+const viewCalls = (b: Browser, method: string) => b.backend.rpcCalls.filter((c) => (c.params as { method_name?: string }).method_name === method);
+
+describe('a passkey sign-in (ES256)', () => {
+  it('opens the passkey identity’s own wallet with the combined login, its session signature over the proof', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b);
+    const { run, reply: r } = await passkeyLogin(t, d);
+    expect(r.error).toBeUndefined();
+    expect(run.params.methods).toEqual(['google', 'passkey']);
+    expect(run.params.passkeyExpiresAtMs).toBe(Math.floor(b.timers.now) + 600_000);
+    expect(sessionPaths(b)).toEqual([pathOf(d)]);
+    // Always POST /v1/login: never /v1/sessions, whatever the flow.
+    expect(b.backend.calls.filter((c) => c.path === '/v1/sessions')).toEqual([]);
+    const [sent] = b.backend.passkeyLogins;
+    expect(sent!.outcome).toBe('opened');
+    const body = sent!.body;
+    // The proof the vault built: this session's nonce, the scope's passkey audience, the end time it sent.
+    const proof = proofIn(body);
+    expect(proof.form).toBe('ordinary');
+    expect(proof.aud).toBe(passkeyAud(SCOPE));
+    expect(proof.expiresAtMs).toBe(run.params.passkeyExpiresAtMs);
+    // Counter 1 over the passkey CKD payload (it covers the proof's exact text), as the contract checks it.
+    const payload = passkeyCkdPayload(body.jwt as string, body.pk1 as string, body.pk2 as string);
+    expect(await verifyEd25519(Uint8Array.from(body.sessionPublicKey as number[]), Uint8Array.from(body.signature as number[]), sessionMessage(1, payload))).toBe(true);
+    // Both providers were asked for the record and the identity.
+    for (const endpoint of [ENV.rpc, RPC_FALLBACK]) {
+      expect(viewCalls(b, 'get_passkey').some((c) => c.endpoint === endpoint)).toBe(true);
+      expect(viewCalls(b, 'get_identity').some((c) => c.endpoint === endpoint)).toBe(true);
+      expect(viewCalls(b, 'get_passkey_config').some((c) => c.endpoint === endpoint)).toBe(true);
+    }
+  });
+
+  it('the window gets `leave` at the chain step, and the partner page hears nothing about a passkey but the progress stage', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage: 'passkey' }, origin: ENV.authOrigin, source: run.popup });
+    await relay(t, run, await answer(d, run));
+    expect((await notice(t, run, 2)).t).toBe('leave');
+    expect((await pending).error).toBeUndefined();
+    const stages = t.events.filter((e) => e.event === 'loginProgress').map((e) => (e.data as { stage: string }).stage);
+    expect(stages).toContain('passkey');
+    expect(stages).not.toContain('google');
+    // pk_test_ timings included: the stage names are a Google sign-in's.
+    const others = t.portMessages.filter((m) => !(typeof m === 'object' && m !== null && (m as { event?: string }).event === 'loginProgress'));
+    expect(others.filter((m) => JSON.stringify(m).includes('passkey'))).toEqual([]);
+    expect(JSON.stringify(others)).not.toContain(subOf(d));
+  });
+
+  it('a second sign-in of the same passkey opens the same wallet', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const first = await tab(b);
+    const one = await passkeyLogin(first, d);
+    const second = await tab(b);
+    const two = await passkeyLogin(second, d);
+    expect((two.reply.result as { addresses: unknown }).addresses).toEqual((one.reply.result as { addresses: unknown }).addresses);
+    expect(sessionPaths(b)).toEqual([pathOf(d), pathOf(d)]);
+  });
+});
+
+describe('recovery and the key check, as for a token', () => {
+  it('a session opened meanwhile under this key (uses left): re-synced from NEAR, derived at the next counter', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    b.backend.overrides.set('/v1/login', (call) => {
+      b.backend.createSession({ ...(call.body as object), maxUses: 2 } as Record<string, unknown>, false, { provider: 'passkey', sub: subOf(d) });
+      return apiError(409, 'session_exists');
+    });
+    const t = await tab(b, { config: makeConfig({ settings: { persistence: 'none' } }) });
+    const { reply: r } = await passkeyLogin(t, d);
+    expect(r.error).toBeUndefined();
+    const derive = b.backend.calls.find((c) => c.path === '/v1/derive')!;
+    expect((derive.body as { counter: number }).counter).toBe(1);
+    expect(sessionPaths(b)).toEqual([pathOf(d)]);
+  });
+
+  it('a key for another path fails its check (a compromised API)', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    b.backend.overrides.set('/v1/login', (call) => {
+      const body = call.body as Record<string, unknown>;
+      const result = mpcAnswer(body.pk1 as string, `${SCOPE}#google#attacker#0`);
+      return new Response(JSON.stringify({ result, session: { scope_id: SCOPE, expires_at_ms: body.expiresAtMs, max_uses: 1, used: 1 }, nearTx: 'tx', requestId: 'rq' }), { status: 200 });
+    });
+    const t = await tab(b);
+    expect((await passkeyLogin(t, d)).reply.error?.code).toBe('pairing_failed');
+  });
+
+  it('the split flow is never used, whatever the vault’s loginFlow says', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b, { loginFlow: 'split' });
+    expect((await passkeyLogin(t, d)).reply.error).toBeUndefined();
+    expect(b.backend.count('/v1/sessions')).toBe(0);
+    expect(b.backend.count('/v1/login')).toBe(1);
+  });
+});
+
+describe('a new passkey (the registering answer)', () => {
+  it('“not ready” first (no record yet), then a registering answer opens a new wallet and the contract records the key', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run));
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'not_ready' });
+    await reply(t, run, 2, { passkey: await answer(d, run, { form: 'registering' }) });
+    expect((await notice(t, run, 4)).t).toBe('leave');
+    expect((await pending).error).toBeUndefined();
+    expect(sessionPaths(b)).toEqual([pathOf(d)]);
+    expect(proofIn(b.backend.passkeyLogins[0]!.body).form).toBe('registering');
+    expect(b.backend.passkeyRecords.get(`${credHex(d)}|${keyIdHex(d)}`)).toEqual({ alg: PASSKEY_ALG_ES256, key: toHex(d.key) });
+  });
+
+  it('an RS256 passkey signs up, then signs in through the list under its id', async () => {
+    const b = passkeyBrowser();
+    const d = await rsDevice();
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run, { form: 'registering' }));
+    expect((await pending).error).toBeUndefined();
+    expect(b.backend.rsaLists.get(credHex(d))).toEqual([keyIdHex(d)]);
+    const again = await tab(b);
+    const r = await passkeyLogin(again, d);
+    expect(r.reply.error).toBeUndefined();
+    expect(sessionPaths(b)).toEqual([pathOf(d), pathOf(d)]);
+    expect(viewCalls(b, 'get_rsa_passkeys').length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('RS256: the list under a credential id', () => {
+  it('skips other keys listed under the same id (anyone may add one), before and after the real one', async () => {
+    const b = passkeyBrowser();
+    const id = crypto.getRandomValues(new Uint8Array(16));
+    const [before, d, after] = await Promise.all([rsDevice(id), rsDevice(id), rsDevice(id)]);
+    record(b, before!);
+    record(b, d!);
+    record(b, after!);
+    const t = await tab(b);
+    const r = await passkeyLogin(t, d!);
+    expect(r.reply.error).toBeUndefined();
+    expect(sessionPaths(b)).toEqual([pathOf(d!)]);
+  });
+
+  it(`reads at most ${RSA_PASSKEYS_READ_MAX} entries: a key listed after them is “not ready”`, async () => {
+    const b = passkeyBrowser();
+    const d = await rsDevice();
+    const filler = Array.from({ length: RSA_PASSKEYS_READ_MAX }, (_, i) => toHex(sha256(utf8(`filler-${i}`))));
+    b.backend.rsaLists.set(credHex(d), filler);
+    record(b, d);
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run));
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'not_ready' });
+    expect(viewCalls(b, 'get_rsa_passkeys').every((c) => (JSON.parse(Buffer.from(String((c.params as { args_base64: string }).args_base64), 'base64').toString()) as { limit: number }).limit === RSA_PASSKEYS_READ_MAX)).toBe(true);
+    await reply(t, run, 2, { error: 'passkey_cancelled' });
+    expect((await pending).error?.code).toBe('login_cancelled');
+    expect(b.backend.passkeyLogins).toEqual([]);
+  });
+
+  it('a record filed under another key’s id is a doubt, never used', async () => {
+    const b = passkeyBrowser();
+    const d = await rsDevice();
+    const other = await rsDevice(d.credentialId);
+    b.backend.rsaLists.set(credHex(d), [keyIdHex(d)]);
+    b.backend.passkeyRecords.set(`${credHex(d)}|${keyIdHex(d)}`, { alg: PASSKEY_ALG_RS256, key: toHex(other.key) });
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run));
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'unchecked', code: 'record_mismatch' });
+    await reply(t, run, 2, { error: 'passkey_cancelled' });
+    await pending;
+    expect(b.backend.passkeyLogins).toEqual([]);
+  });
+});
+
+describe('every doubt is a refusal before anything is sent', () => {
+  async function refused(b: Browser, d: Device, o: AnswerOptions = {}, env: HanaEnv = PK_ENV): Promise<FollowNotice> {
+    const t = await tab(b, { env });
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run, o));
+    const n = await notice(t, run, 2);
+    await reply(t, run, 2, { error: 'passkey_cancelled' });
+    expect((await pending).error?.code).toBe('login_cancelled');
+    expect(b.backend.passkeyLogins).toEqual([]);
+    expect(b.backend.sessions.size).toBe(0);
+    return n;
+  }
+
+  it('the providers disagree about the record', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    b.backend.viewLies.set(RPC_FALLBACK, (method) => (method === 'get_passkey' ? null : undefined));
+    expect(await refused(b, d)).toEqual({ t: 'passkey_check', result: 'unchecked', code: 'providers_disagree' });
+  });
+
+  it('the providers disagree about the identity', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    b.backend.viewLies.set(RPC_FALLBACK, (method, args) => (method === 'get_identity' && args.provider === 'passkey' ? { key: identityKeyHex(SCOPE, 'passkey', args.sub as string), status: 'own', opened: true, account_epoch: 0 } : undefined));
+    expect(await refused(b, d)).toEqual({ t: 'passkey_check', result: 'unchecked', code: 'providers_disagree' });
+  });
+
+  it('a provider is down (the settings are read once more, then refused)', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    b.backend.rpcDown.add(RPC_FALLBACK);
+    expect(await refused(b, d)).toEqual({ t: 'passkey_check', result: 'unchecked', code: 'chain_unreadable' });
+    expect(viewCalls(b, 'get_passkey_config').filter((c) => c.endpoint === ENV.rpc).length).toBe(2);
+  });
+
+  it('an env with one provider refuses every passkey', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    expect(await refused(b, d, {}, { ...PK_ENV, rpcFallback: undefined } as HanaEnv)).toEqual({ t: 'passkey_check', result: 'unchecked', code: 'one_provider' });
+  });
+
+  it('the scope’s passkey client is not in force', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    b.backend.clientScopes.delete(`passkey|${passkeyAud(SCOPE)}`);
+    expect(await refused(b, d)).toEqual({ t: 'passkey_check', result: 'unchecked', code: 'client_not_in_force' });
+  });
+
+  it('the chain lists no passkey domain', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    b.backend.passkeyConfig = { origins: [], pending_origins: [] };
+    expect(await refused(b, d)).toEqual({ t: 'passkey_check', result: 'unchecked', code: 'no_passkey_domain' });
+  });
+
+  it('a statement from another web address, even one the chain lists', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    b.backend.passkeyConfig = { origins: [[RP_ID, ENV.authOrigin], [RP_ID, 'https://other.auth.test']], pending_origins: [] };
+    expect(await refused(b, d, { origin: 'https://other.auth.test' })).toEqual({ t: 'passkey_check', result: 'unchecked', code: 'origin_not_this_env' });
+  });
+
+  it('a proof for another session, another audience or an end time the vault did not send', async () => {
+    for (const o of [{ nonce: new Uint8Array(32).fill(7) }, { aud: 'passkey:other' }, { expiresAtMs: START_PLUS }]) {
+      const b = passkeyBrowser();
+      const d = esDevice();
+      record(b, d);
+      const n = await refused(b, d, o);
+      expect(n).toMatchObject({ t: 'passkey_check', result: expect.stringMatching(/^(unchecked|not_ready)$/u) });
+    }
+  });
+
+  it('a passkey without user verification', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    expect(await refused(b, d, { flags: 0x01 })).toEqual({ t: 'passkey_check', result: 'unchecked', code: 'user_not_verified' });
+  });
+
+  it('a passkey identity that the chain calls a member (no contract method makes one)', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    b.backend.link({ provider: 'google', sub: 'g1' }, { provider: 'passkey', sub: subOf(d) }, { active: true });
+    expect(await refused(b, d)).toEqual({ t: 'passkey_check', result: 'unchecked', code: 'identity_unexpected' });
+  });
+});
+
+const START_PLUS = 1_800_000_000_000 + 300_000;
+
+describe('a removal, read before `leave`', () => {
+  const retirement = (effectiveAtMs: number, inForce: boolean) => ({
+    requested_by: 'ab'.repeat(32),
+    requested_at_ms: effectiveAtMs - 7 * 86_400_000,
+    effective_at_ms: effectiveAtMs,
+    in_force: inForce,
+    in_force_at_ms: inForce ? effectiveAtMs : null,
+    recorded: false,
+  });
+
+  it('waiting: the window is told before the wallet opens; `keep` goes on', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const effectiveAtMs = b.timers.now + 86_400_000;
+    b.backend.retirements.set(identityKeyHex(SCOPE, 'passkey', subOf(d)), retirement(effectiveAtMs, false));
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run));
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removal_waiting', effectiveAtMs });
+    expect(b.backend.passkeyLogins).toEqual([]);
+    await reply(t, run, 2, { choice: 'keep' });
+    expect((await pending).error).toBeUndefined();
+    expect(sessionPaths(b)).toEqual([pathOf(d)]);
+  });
+
+  it('in force: nothing is sent, the window is told, and a stop ends the sign-in', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const at = b.timers.now - 1000;
+    b.backend.retirements.set(identityKeyHex(SCOPE, 'passkey', subOf(d)), retirement(at, true));
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run));
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removed', effectiveAtMs: at });
+    // `keep` is no answer to a done removal.
+    await reply(t, run, 2, { choice: 'keep' });
+    expect((await pending).error?.code).toBe('token_invalid');
+    expect(b.backend.passkeyLogins).toEqual([]);
+  });
+
+  it(`after three notices the sign-in ends with an existing code`, async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run));
+    for (const n of [2, 4, 6]) {
+      expect(await notice(t, run, n)).toEqual({ t: 'passkey_check', result: 'not_ready' });
+      await reply(t, run, n, { passkey: await answer(d, run) });
+    }
+    expect((await pending).error?.code).toBe('login_cancelled');
+    expect(b.backend.passkeyLogins).toEqual([]);
+  });
+});
+
+describe('the gate: a passkey only behind every lock', () => {
+  it(`old SDKs (${OLD_SDKS.join(', ')}) are never offered one, never sent one, and a relayed answer is refused`, async () => {
+    for (const sdk of OLD_SDKS) {
+      const b = passkeyBrowser();
+      const d = esDevice();
+      record(b, d);
+      const t = await tab(b, { sdk });
+      const { run, pending } = await start(t);
+      expect(run.params, sdk).not.toHaveProperty('methods');
+      expect(run.params, sdk).not.toHaveProperty('passkeyExpiresAtMs');
+      expect(run.params, sdk).not.toHaveProperty('followKey');
+      t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage: 'passkey' }, origin: ENV.authOrigin, source: run.popup });
+      await relay(t, run, await answer(d, run, { expiresAtMs: b.timers.now + 600_000 }));
+      expect((await pending).error?.code, sdk).toBe('token_invalid');
+      expect(b.backend.passkeyLogins, sdk).toEqual([]);
+      expect(JSON.stringify(t.portMessages), sdk).not.toContain('passkey');
+      // A Google sign-in in the same app goes on as before.
+      const again = await tab(b, { sdk });
+      const r = await login(again, g);
+      expect(r.reply.error, sdk).toBeUndefined();
+      expect(JSON.stringify(again.portMessages), sdk).not.toContain('passkey');
+    }
+  });
+
+  it('old SDKs never reopen a passkey wallet’s saved session, and leave it for the newer page', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b);
+    await passkeyLogin(t, d);
+    t.close();
+    for (const sdk of OLD_SDKS) {
+      const old = await tab(b, { sdk });
+      expect((await old.request('hana_account')).error?.code, sdk).toBe(4100);
+      expect(JSON.stringify(old.portMessages), sdk).not.toContain('passkey');
+    }
+    const fresh = await tab(b);
+    expect((await fresh.request('hana_account')).error).toBeUndefined();
+  });
+
+  it('the switch off (no passkey domain in the build), or the app not listing it: nothing offered, an answer refused', async () => {
+    for (const [env, methods] of [
+      [{ ...PK_ENV, passkey: undefined } as HanaEnv, ['google', 'passkey']],
+      [PK_ENV, ['google']],
+    ] as const) {
+      const b = passkeyBrowser();
+      b.backend.app = { ...b.backend.app, loginMethods: [...methods] };
+      const d = esDevice();
+      record(b, d);
+      const t = await tab(b, { env });
+      const { run, pending } = await start(t);
+      expect(run.params).not.toHaveProperty('methods');
+      await relay(t, run, await answer(d, run, { expiresAtMs: b.timers.now + 600_000 }));
+      expect((await pending).error?.code).toBe('token_invalid');
+      expect(b.backend.passkeyLogins).toEqual([]);
+    }
+  });
+
+  it('a page that asks for Google by name is offered Google only', async () => {
+    const b = passkeyBrowser();
+    const t = await tab(b);
+    const { run, pending } = await start(t, { method: 'google' });
+    expect(run.params).not.toHaveProperty('passkeyExpiresAtMs');
+    await t.browser.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: await g.token({ iss: 'https://accounts.google.com', azp: 'shared.apps.googleusercontent.com', aud: 'shared.apps.googleusercontent.com', sub: '1', iat: Math.floor(b.timers.now / 1000), exp: Math.floor(b.timers.now / 1000) + 3600, nonce: run.params.nonce, jti: 'j' }) });
+    expect((await pending).error).toBeUndefined();
+  });
+
+  it('a Google sign-in where a passkey was offered runs as before: no follow-up channel, the same wallet', async () => {
+    const b = passkeyBrowser();
+    const t = await tab(b);
+    const r = await login(t, g);
+    expect(r.reply.error).toBeUndefined();
+    expect(r.run.params.methods).toEqual(['google', 'passkey']);
+    expect(sessionPaths(b)).toEqual([`${SCOPE}#google#110248495921238986420#0`]);
+    expect(b.backend.passkeyLogins).toEqual([]);
+  });
+
+  it('passkeyOffered: every lock', () => {
+    const app = { loginMethods: ['google', 'passkey'] as const };
+    expect(passkeyOffered(PK_ENV, { loginMethods: [...app.loginMethods] }, '0.8.0', undefined)).toBe(true);
+    expect(passkeyOffered(PK_ENV, { loginMethods: [...app.loginMethods] }, '0.9.1', undefined)).toBe(true);
+    for (const sdk of [...OLD_SDKS, '0.7.9', undefined, null, 'x']) expect(passkeyOffered(PK_ENV, { loginMethods: [...app.loginMethods] }, sdk, undefined), String(sdk)).toBe(false);
+    expect(passkeyOffered({ ...PK_ENV, passkey: undefined }, { loginMethods: [...app.loginMethods] }, '0.8.0', undefined)).toBe(false);
+    expect(passkeyOffered(PK_ENV, { loginMethods: ['google'] }, '0.8.0', undefined)).toBe(false);
+    expect(passkeyOffered(PK_ENV, { loginMethods: [...app.loginMethods] }, '0.8.0', 'google')).toBe(false);
+    // A passkey domain that is not the auth origin's exact host.
+    expect(passkeyOffered({ ...PK_ENV, passkey: { rpId: 'test' } }, { loginMethods: [...app.loginMethods] }, '0.8.0', undefined)).toBe(false);
+  });
+});
+
+describe('what the vault takes from the chain', () => {
+  it('parses the passkey settings and records strictly', () => {
+    expect(parsePasskeyConfig({ origins: [['a.test', 'https://a.test']], pending_origins: [{ rp_id: 'b.test', origin: 'https://b.test', effective_at_ms: 5 }] })).toEqual({
+      origins: [{ rpId: 'a.test', origin: 'https://a.test' }],
+      pending: [{ rpId: 'b.test', origin: 'https://b.test', effectiveAtMs: 5 }],
+    });
+    for (const bad of [null, { origins: 'x' }, { origins: [['a']] }, { origins: [], pending_origins: [{ rp_id: 'a' }] }, { origins: Array.from({ length: 5 }, () => ['a', 'b']) }]) expect(() => parsePasskeyConfig(bad)).toThrow();
+    expect(parsePasskeyRecord(null)).toBeNull();
+    expect(parsePasskeyRecord({ alg: 1, key: 'ab' })).toEqual({ alg: 1, key: Uint8Array.of(0xab) });
+    for (const bad of [{ alg: 3, key: 'ab' }, { alg: 1, key: 'AB' }, { alg: 1, key: 'abc' }, { alg: 1 }, 'x']) expect(() => parsePasskeyRecord(bad)).toThrow();
+  });
+
+  it('an addition to the passkey domains counts 60 s after its time', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    b.backend.passkeyConfig = { origins: [], pending_origins: [{ rp_id: RP_ID, origin: ENV.authOrigin, effective_at_ms: b.timers.now - 61_000 }] };
+    const t = await tab(b);
+    expect((await passkeyLogin(t, d)).reply.error).toBeUndefined();
+    const b2 = passkeyBrowser();
+    record(b2, d);
+    b2.backend.passkeyConfig = { origins: [], pending_origins: [{ rp_id: RP_ID, origin: ENV.authOrigin, effective_at_ms: b2.timers.now - 1_000 }] };
+    const t2 = await tab(b2);
+    const { run, pending } = await start(t2);
+    await relay(t2, run, await answer(d, run));
+    expect(await notice(t2, run, 2)).toEqual({ t: 'passkey_check', result: 'unchecked', code: 'no_passkey_domain' });
+    await reply(t2, run, 2, { error: 'passkey_cancelled' });
+    await pending;
+  });
+
+  it('isPasskeyLoginPath: the identity rule’s sub, this scope, key index digits', () => {
+    const sub = 'ab'.repeat(32);
+    expect(isPasskeyLoginPath(`${SCOPE}#passkey#${sub}#0`, SCOPE)).toBe(true);
+    for (const p of [`x${SCOPE}#passkey#${sub}#0`, `${SCOPE}#passkey#${sub.toUpperCase()}#0`, `${SCOPE}#passkey#${sub}x#0`, `${SCOPE}#google#${sub}#0`, `${SCOPE}#passkey#${sub}#`]) expect(isPasskeyLoginPath(p, SCOPE), p).toBe(false);
+  });
+});

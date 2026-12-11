@@ -220,7 +220,8 @@ publishableKey, serverTimeMs}` (JSON with `<`, `>`, `&`, U+2028, U+2029 escaped;
 Headers: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none';
 form-action 'none'; frame-ancestors <app origins>; connect-src <API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK>] https://www.googleapis.com`,
 `Cross-Origin-Resource-Policy: cross-origin`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`,
-`X-Content-Type-Options: nosniff`. Origins: loopback ones (and `http://localhost:*`) only for `pk_test_` keys in
+`X-Content-Type-Options: nosniff`, `Permissions-Policy: publickey-credentials-get=(), publickey-credentials-create=()`.
+Origins: loopback ones (and `http://localhost:*`) only for `pk_test_` keys in
 `local*`/`sandbox*` envs; anything that isn't a bare lowercase http(s) origin is dropped; more than 20 → 403. 403 (no
 config script, `frame-ancestors 'none'`) for an unknown, suspended or scope-conflicting app; 503 when D1 fails or
 `API_URL`, `NEAR_RPC` or a set `NEAR_RPC_FALLBACK` is not a URL.
@@ -235,7 +236,7 @@ configs from the manifest (`scripts/pages-wrangler.ts`):
 
 | | Vault Worker | Auth Worker |
 |---|---|---|
-| Serves | `GET`/`HEAD /vault` → this Worker through the `API` service binding, request unchanged (so it is rendered above, with the vault origin in its URL), then the page's one script tag rewritten for the build's module (`/assets/vault-<hash>.js` with `integrity`, read from the pointer at `/vault.js`; `503` when it can't); any other path: a static asset (the module, kept one hour; the pointer `/vault.js`, never kept) | `/login`, `/login/callback`, `/approve`, `/export` from `<path>.html`, with each page's CSP (`connect-src <API_URL>` on login and callback, none on approve, `<API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK>] https://www.googleapis.com` on export), `frame-ancestors 'none'`, `no-store`, `no-referrer`, `nosniff` and no COOP; any other path: a static asset |
+| Serves | `GET`/`HEAD /vault` → this Worker through the `API` service binding, request unchanged (so it is rendered above, with the vault origin in its URL), then the page's one script tag rewritten for the build's module (`/assets/vault-<hash>.js` with `integrity`, read from the pointer at `/vault.js`; `503` when it can't); any other path: a static asset (the module, kept one hour; the pointer `/vault.js`, never kept) | `/login`, `/login/callback`, `/approve`, `/export` from `<path>.html`, with each page's CSP (`connect-src <API_URL>` on login and callback, none on approve, `<API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK>] https://www.googleapis.com` on export), `frame-ancestors 'none'`, `no-store`, `no-referrer`, `nosniff`, a `Permissions-Policy` letting `/login`, `/home` and `/export` (only) ask for a passkey (`publickey-credentials-get/create=(self)`, `()` elsewhere) and no COOP; any other path: a static asset |
 | Assets | `packages/web/dist/pages/<env>/vault` | `packages/web/dist/pages/<env>/auth` |
 | Vars | `VAULT_ORIGIN` | `AUTH_ORIGIN`, `API_URL`, `NEAR_RPC`, `NEAR_RPC_FALLBACK` (only when the manifest sets `rpcFallback`) |
 

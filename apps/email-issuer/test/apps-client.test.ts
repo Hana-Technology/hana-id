@@ -42,6 +42,14 @@ describe('the IssuerRpc client', () => {
     expect(await reason(scopeHasEmailApp(fake({ scopeHasEmailApp: { ok: true, hasEmailApp: 'true' } }), 's1'))).toBe('scopeHasEmailApp:malformed');
   });
 
+  it('signupBackupOn (D1034): a boolean passes; absent (an API before it) passes as absent, which start and verify read as off; any other value is malformed', async () => {
+    for (const on of [true, false]) expect(await appById(fake({ appById: { ok: true, app: { ...APP, signupBackupOn: on } } }), 'app_x')).toEqual({ ...APP, signupBackupOn: on });
+    expect(await appById(fake({ appById: { ok: true, app: APP } }), 'app_x')).not.toHaveProperty('signupBackupOn');
+    for (const bad of ['true', 1, null]) {
+      expect(await reason(appById(fake({ appById: { ok: true, app: { ...APP, signupBackupOn: bad } } }), 'app_x'))).toBe('appById:malformed');
+    }
+  });
+
   it('reaches the real IssuerRpc over the API service binding', async () => {
     const app = await seedApp(await harness());
     expect(await appByKey(env.API, app.pk)).toMatchObject({ id: app.id, scopeId: app.scope, active: true, emailOn: true });

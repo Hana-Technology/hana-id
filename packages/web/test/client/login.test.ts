@@ -82,12 +82,33 @@ describe('opening the popup', () => {
   it('refuses bad login options before opening anything (-32602)', async () => {
     s = setup();
     await s.vault.connect();
-    // A passkey too (passkey-spec.md piece 6, P5-a): no sign-in window can show one before piece 6 and SDK 0.8.0.
-    for (const bad of [{ method: 'apple' }, { method: 'passkey' }, { method: 'passkey', emailHint: 'ada@example.com' }, { method: 'google', emailHint: 'ada@example.com' }, { emailHint: 'nope' }, { other: 1 }, 'email']) {
+    // A passkey with an email hint too (piece 6-3: a passkey by name takes no hint).
+    for (const bad of [{ method: 'apple' }, { method: 'Passkey' }, { method: 'passkey', emailHint: 'ada@example.com' }, { method: 'google', emailHint: 'ada@example.com' }, { emailHint: 'nope' }, { other: 1 }, 'email']) {
       const e = await rejection(s.client.login(bad as never));
       expect(e.code).toBe(-32602);
     }
     expect(s.open).not.toHaveBeenCalled();
+  });
+
+  it('login({method: "passkey"}) (SDK 0.8.0) sends it with hana_login, after opening the popup in the click', async () => {
+    s = setup();
+    await s.vault.connect();
+    s.vault.handle('hana_login', () => 'manual');
+    const p = s.client.login({ method: 'passkey' });
+    expect(s.open).toHaveBeenCalledTimes(1);
+    await flush();
+    const req = s.vault.last('hana_login');
+    expect(req.raw).toEqual({ v: 1, id: req.id, method: 'hana_login', params: { method: 'passkey' } });
+    s.vault.reply(req.id, LOGIN_RESULT);
+    await expect(p).resolves.toEqual({ stellar: STELLAR, evm: EVM });
+  });
+
+  it('login({method: "passkey"}) where the app offers none: the vault’s login_method_unavailable, as for email', async () => {
+    s = setup();
+    await s.vault.connect();
+    s.vault.handle('hana_login', () => ({ error: { code: 'login_method_unavailable', message: 'Passkey sign-in is not available for this app' } }));
+    const e = await rejection(s.client.login({ method: 'passkey' }));
+    expect(e.code).toBe('login_method_unavailable');
   });
 
   it('opens the popup even before the handshake finishes, then sends hana_login once ready', async () => {
@@ -714,6 +735,9 @@ describe('a repeat login() joins the running sign-in (quiet sign-in piece 1, D10
       ['email, then email with a hint', { method: 'email' }, { method: 'email', emailHint: 'ada@example.com' }],
       ['email with a hint, then another hint', { method: 'email', emailHint: 'ada@example.com' }, { method: 'email', emailHint: 'bob@example.com' }],
       ['no method, then a hint alone', undefined, { emailHint: 'ada@example.com' }],
+      ['google, then a passkey', { method: 'google' }, { method: 'passkey' }],
+      ['a passkey, then email', { method: 'passkey' }, { method: 'email' }],
+      ['no method, then a passkey', undefined, { method: 'passkey' }],
     ] as const)('%s: the first rejects login_cancelled; a new window and a new hana_login, even while loading', async (_name, a, b) => {
       const first = (await running({}, a)).p;
       s.vault.emit('loginProgress', { stage: 'chain' });
@@ -730,6 +754,7 @@ describe('a repeat login() joins the running sign-in (quiet sign-in piece 1, D10
 
     it.each([
       ['the same method', { method: 'google' }, { method: 'google' }],
+      ['a passkey twice', { method: 'passkey' }, { method: 'passkey' }],
       ['the same method and hint', { method: 'email', emailHint: 'ada@example.com' }, { method: 'email', emailHint: 'ada@example.com' }],
       ['no options after a method', { method: 'email' }, undefined],
       ['no options after no options', undefined, undefined],

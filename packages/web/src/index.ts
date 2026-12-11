@@ -13,6 +13,7 @@ export { HANA_ENVIRONMENTS, createHana } from './create-hana.ts';
 // createHana, which resolves them from the build's pinned envs.
 export type { HanaClient, MainnetDemo, MainnetDemoPrice, MainnetDemoPrices } from './client/client.ts';
 export {
+  type HanaAccount,
   type HanaAddresses,
   type HanaConfig,
   type HanaDisconnect,
@@ -31,7 +32,7 @@ export type { HanaProfile } from './client/profile.ts';
 export { type ApprovalTicket } from './client/approval-window.ts';
 export type { LoginOptions } from './client/login.ts';
 // The wallet's sign-in methods (`hana.account()`, `linkChanged`, `hana.linkAccount()`; build plan batches 7 and 8b).
-export type { AccountMethod, AccountResult, LinkChange } from '@hana-id/core';
+export type { AccountMethod, AccountResult, LinkChange, LoginMethod, PasskeyRemoval } from '@hana-id/core';
 // `disconnect`'s `reason` (`signed_out`: Hana signed this device out).
 export type { DisconnectReason } from '@hana-id/core';
 export { HanaError, ProviderRpcError, RpcCode, type ClientErrorCode, type SwkError } from './client/errors.ts';

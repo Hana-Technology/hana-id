@@ -238,6 +238,56 @@ describe('demo page', () => {
     expect(fake.loginOptions).toEqual([{ method: 'google' }, { method: 'email' }]);
   });
 
+  it('the passkey button (passkey piece 6-3): hidden without the env’s passkey block; with it, “Continue with a passkey” opens a passkey sign-in', async () => {
+    boot();
+    fake.readyWith(null);
+    await flush();
+    expect($('login-passkey').hidden).toBe(true);
+
+    document.body.innerHTML = body;
+    boot({ ...CONFIG, passkey: true });
+    fake.readyWith(null);
+    await flush();
+    const button = $('login-passkey') as HTMLButtonElement;
+    expect(button.hidden).toBe(false);
+    expect(button.disabled).toBe(false);
+    // The chosen words (D1027, W1), and not a second primary action.
+    expect(button.textContent).toBe('Continue with a passkey');
+    expect(button.classList.contains('jp-btn-primary')).toBe(false);
+    t = 1000;
+    click('login-passkey');
+    expect(fake.loginOptions).toEqual([{ method: 'passkey' }]);
+    // While the device asks: the sign-in window's own words (D1027, W2).
+    fake.emit('loginProgress', { stage: 'passkey' });
+    expect($('progress').textContent).toBe('Use your passkey.');
+    t = 4000;
+    fake.finishLogin!({ addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session', timings: TIMINGS });
+    await flush();
+    expect(button.hidden).toBe(true);
+    // The timings keep the method; the stats cell shows the time with no note (no words chosen for one yet).
+    const last = [...$('login-stats').querySelectorAll('.jp-statcell')][0]!;
+    expect(last.querySelector('.k')!.textContent).toBe('Last login');
+    expect(last.querySelector('.v')!.textContent).toBe('3.0s');
+    expect(last.querySelector('.muted')!.textContent).toBe('');
+    expect($('timings').textContent).toContain('passkey');
+  });
+
+  it('a passkey click the app can’t take yet (login_method_unavailable): the SDK’s own sentence, not the demo’s email one', async () => {
+    boot({ ...CONFIG, passkey: true });
+    fake.readyWith(null);
+    await flush();
+    click('login-passkey');
+    fake.finishLogin!(Object.assign(new Error('x'), { code: 'login_method_unavailable', userMessage: 'This way of signing in isn’t available for this app. Choose another one.' }));
+    await flush();
+    expect($('error').hidden).toBe(false);
+    expect($('error-text').textContent).toBe('This way of signing in isn’t available for this app. Choose another one.');
+    // Email's own click keeps the demo's sentence.
+    click('login-email');
+    fake.finishLogin!(Object.assign(new Error('x'), { code: 'login_method_unavailable', userMessage: 'This way of signing in isn’t available for this app. Choose another one.' }));
+    await flush();
+    expect($('error-text').textContent).toMatch(/^Email login isn’t turned on/u);
+  });
+
   it('creates the client exactly as a partner does, from the baked configuration, and says NEAR in the banner', () => {
     boot();
     expect(fake.config).toEqual({

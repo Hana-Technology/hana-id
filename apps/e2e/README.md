@@ -15,6 +15,13 @@ corepack pnpm --filter @hana-id/e2e staff-demo labels-waiting # … or a partner
 corepack pnpm --filter @hana-id/e2e hand-browser   # a headed Chromium with the suite's Google stub and NEAR relay, for a person (below)
 ```
 
+Passkeys and older SDKs (passkey piece 6-3): the stack's env has passkeys on (`E2E_ENV.passkey`, the API's `PASSKEYS`,
+and on the mocked chain the scope's `passkey:<scope>` client for an app created with `passkey` in its login methods;
+the preview and live envs without them), and the demo app lists `passkey`. `tests/passkey-old-sdk.spec.ts` (Chromium)
+shows a page naming SDK 0.7.0 is offered Google and email only, is sent nothing naming a passkey and is refused one by
+name, where a page naming 0.8.0 on the same kind of app is offered one. `tests/demo-passkey-button.spec.ts` (Chromium)
+clicks the demo's "Continue with a passkey" and saves it at 1280 and 390 wide with `HANA_SHOTS_DIR=<dir>`.
+
 The hosted demo's NEAR card (D750–D754): `tests/demo.spec.ts` writes to the guestbook on the mocked NEAR testnet
 (`src/server/chain.ts`: users' implicit accounts, `block`, the guestbook's `get_messages`, and the test-only
 `e2e_near_activate` / `e2e_guestbook_add` the mocked relayer routes call, `src/near-relay.ts`, shared with the hand

@@ -3045,6 +3045,35 @@ differs from the text above, or settles what the text left open:*
 - *Left for 6-2 to design: how "Use another way" continues the same sign-in after a `passkey_check` (the token slot is
   spent by then); today the window can only end it (`{error}`) and the page signs in again.*
 
+*2026-12-11, 6-3 as built (branch `feat/passkey-6-3-sdk`; `integration.md` "Release notes" 0.8.0, sections 3, 4, 10
+and 15; `architecture.md` "The vault's passkey sign-in"; `security.md`; the React and demo READMEs). The SDK side of
+0.8.0, without the version bump (the release commit moves the version, D1024): until then the SDK names 0.7.0 in its
+hello, so the gate keeps every page off the passkey path. No contract change; no path or derivation input changes.
+Where it differs from the text above, or settles what the text left open:*
+
+- *`hana.login({method: 'passkey'})`: core's `hana_login` takes `passkey` (`emailHint` only with `email` or no
+  method); `hana_linkAccount` still refuses it. The vault refuses it `login_method_unavailable` unless every lock of
+  `passkeyOffered` is open (the switch, the app, the SDK), and otherwise sends auth-params with `method: 'passkey'`
+  among `methods`. Core now takes `method` in auth-params when it is one of `methods` (passkey included): **6-2's
+  window must open on its passkey step for it**; the 6-1 window ignores it, so a Google-and-passkey app goes straight
+  to Google until 6-2.*
+- *`passkeyRemoval` is `{effectiveAtMs, requestedByKind, inForce, final} | null` (the table's `effectiveAt` renamed to
+  the SDK's `…Ms` form, as in `AccountMethod` and `LinkChange`). `requestedByKind` is `passkey` when the passkey
+  itself asked, the member's provider when a member asked, and null when the asker is no longer in the wallet;
+  `effectiveAtMs` is the in-force time once in force; `final` is in force and recorded. An SDK of 0.8.0 or later
+  always gets the key (null for a Google or email wallet); an older one gets `{methods}` exactly. A passkey wallet's
+  account is read on both providers (`readPasskeyAccount`), and a disagreement or a provider down is
+  `api_unavailable`, never an answer from one provider.*
+- *The demo's button reuses W1, "Continue with a passkey" (beside "Sign in with Google" and "Sign in with email"),
+  and W2 as its progress line; its stats note for a passkey login is empty. Both wait for a line of their own if the
+  Tech Lead wants one. It shows only when the demo's build has the manifest's `passkey` block (none today). For a
+  passkey `login_method_unavailable` it shows the SDK's own sentence, since the demo's sentence for that code is
+  about email.*
+- *The e2e stack has passkeys on (`E2E_ENV.passkey`, `PASSKEYS: 'on'`, the scope's passkey client on the mocked
+  chain for apps that list it; the preview and live envs without them). `passkey-old-sdk.spec.ts` shows a page naming
+  0.7.0 is offered Google and email only, sent nothing naming a passkey, and refused a passkey by name, against the
+  same app where a page naming 0.8.0 is offered one; `demo-passkey-button.spec.ts` covers the demo's button.*
+
 **Piece 6 is 17 to 21 days, not this spec's 10 to 13:** the old estimate had no removal screens, no Home cancel, no SDK
 gate and one backup path. With P5-a to P5-c (6 to 8) running first or beside, and 6-4 to 6-6 side by side, the
 elapsed time from start to staff testing on sandbox-dev (after 6-1, 6-2, 6-3 and the v7 upgrade) is about 10 to 12

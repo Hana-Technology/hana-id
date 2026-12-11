@@ -8,7 +8,7 @@ import { evmChainInfo } from '@hana-id/core';
 import type { HanaAddresses, HanaClient, HanaConfig, HanaStatus } from '@hana-id/web';
 import type { DemoConfig } from './config.ts';
 import { type ErrorRecord, type LoginTiming, diagnosticsJson } from './diagnostics.ts';
-import { type DemoAction, SignedOutMeanwhile, errorInfo, isSignedOut, plainMessage } from './errors.ts';
+import { type DemoAction, SignedOutMeanwhile, errorInfo, isSignedOut, plainMessage, sdkUserMessage } from './errors.ts';
 import { type GasFreeCard, refusalTransaction, startGasFreeCard } from './gas-free-card.ts';
 import { type NearCard, startNearCard } from './near-card.ts';
 import type { FetchLike } from './near.ts';
@@ -135,6 +135,8 @@ export const STELLAR_NETWORK_LABEL = 'Stellar test network';
 const PROGRESS: Record<string, string> = {
   popup_connected: 'The Journear sign-in window is open.',
   google: 'Choose your Google account in the sign-in window…',
+  // A passkey (SDK 0.8.0): the sign-in window's own words while the device asks (D1027, W2).
+  passkey: 'Use your passkey.',
   token: 'Google sign-in done. Checking it…',
   chain: 'Creating your wallet key on NEAR’s test network (a few seconds)…',
   // Instant sign-in (D982): the sign-in window's own words for the same wait.
@@ -211,7 +213,8 @@ export interface StatCell {
 export function loginStats(last: LoginTiming | null, unlockMs: number | null): StatCell[] {
   const cells: StatCell[] = [];
   if (last) {
-    cells.push({ label: 'Last login', ...durationParts(last.totalMs), note: `${last.method === 'email' ? 'Email' : 'Google'}, from the click` });
+    // A passkey sign-in's note waits for its chosen words (none yet): the cell shows the time alone.
+    cells.push({ label: 'Last login', ...durationParts(last.totalMs), note: last.method === 'passkey' ? '' : `${last.method === 'email' ? 'Email' : 'Google'}, from the click` });
     const signIn = last.stages ? signInMs(last.stages) : undefined;
     if (signIn !== undefined) cells.push({ label: 'Sign-in step', ...durationParts(signIn), note: 'Your part, typing included' });
     const chain = last.stages?.chain;
@@ -391,6 +394,9 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     disable('login', c === null || status === 'unlocking' || status === 'error' || signingOut);
     show('login-email', !usable);
     disable('login-email', c === null || status === 'unlocking' || status === 'error' || signingOut);
+    // Only where the env's pages have passkeys (its manifest's `passkey` block); like the other two otherwise.
+    show('login-passkey', !usable && config.passkey === true);
+    disable('login-passkey', c === null || status === 'unlocking' || status === 'error' || signingOut);
     show('cancel-login', status === 'logging_in' && !loading);
     show('logout', usable);
     show('revoke', loggedIn);
@@ -581,7 +587,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
   c.on('walletLoadingChanged', (on) => {
     if (on) loaded = true;
   });
-  function login(method: 'google' | 'email'): void {
+  function login(method: 'google' | 'email' | 'passkey'): void {
     loaded = false;
     const before = c.lastLogin;
     const start = now();
@@ -605,7 +611,11 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
         const { code, reason } = errorInfo(e);
         // D1026: the page's own sign-out (here or in another tab) ended the sign-in: no words; Sign out says its own.
         if (code === 'login_cancelled' && reason === 'logout') return render();
-        showError('login', e);
+        // The demo's own sentence for this code is about email: a passkey click gets the SDK's own words instead.
+        if (method === 'passkey' && code === 'login_method_unavailable') {
+          record('login', e);
+          alertText('error', sdkUserMessage(e));
+        } else showError('login', e);
         // The page already looked signed in: back to the signed-out look, with Journear's card's own words. (A
         // sign-out or cancel of the page's own, a sign-in stopped for safety and "signed out elsewhere" keep theirs.)
         if (loaded && code !== 'login_cancelled' && code !== 'wallet_check_failed' && !isSignedOut(e)) alertText('error', SIGNIN_FAILED);
@@ -780,6 +790,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
 
   el('login').addEventListener('click', () => login('google'));
   el('login-email').addEventListener('click', () => login('email'));
+  el('login-passkey').addEventListener('click', () => login('passkey'));
   el('cancel-login').addEventListener('click', () => c.cancelLogin());
   // Not through `run`: it also works while an action waits for the wallet (D1025) or for the person in Journear's
   // window (D1029). `hana.logout()` ends that wait (the SDK closes the waiting window) and, since D1026, the loading

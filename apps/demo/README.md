@@ -18,6 +18,12 @@ email* (most reviewers use it: Google sign-in is limited to the Google client's 
 - **Sign in with email** (`hana.login({ method: 'email' })`, batch 8a): the Journear popup's email step (address, mailed
   code). It works once the demo app's `login_methods` include email and its scope holds its email client
   (`docs/operations.md` "Email login demo on sandbox-dev (batch 8a)"); until then it says email isn't turned on.
+- **Continue with a passkey** (`hana.login({ method: 'passkey' })`, passkey piece 6-3), shown only when the demo's
+  build has `passkey: true` (the build sets it from the manifest's `passkey` block; no manifest has one, so it is hidden
+  on every deployed demo). It opens Journear's window on its passkey step for a page on SDK 0.8.0 or later whose app
+  lists `passkey`; until the demo is built with 0.8.0 the vault refuses it (`login_method_unavailable`) and the page
+  shows the SDK's own sentence ("This way of signing in isn’t available for this app. Choose another one."), not the
+  email one. Its progress line is "Use your passkey."; its stats note is empty (no chosen line yet).
 - **Sign in with Google** (`hana.login({ method: 'google' })` in the click handler, so the popup skips its chooser once
   email is on), with the login's progress, *Cancel sign-in*, *Sign
   out* and *Sign out other devices* (`revokeOtherDevices`, which works within 5 minutes of a fresh login);

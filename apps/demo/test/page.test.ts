@@ -1653,6 +1653,57 @@ describe('usable while the wallet loads', () => {
     expect($('status').textContent).toBe('Signed out.');
   });
 
+  it('D1025: Sign in waits for the page’s own sign-out to end: shown once the sign-in is over, but not clickable; then focus moves to it', async () => {
+    await loading();
+    click('sign-personal');
+    let answer = (): void => {};
+    fake.logout.mockImplementationOnce(async () => {
+      fake.finishLogin!(endedByLogout());
+      await new Promise<void>((r) => (answer = r));
+      fake.addresses = null;
+      fake.status = 'logged_out';
+      fake.emit('accountsChanged', null);
+    });
+    click('logout');
+    await settle();
+    // The sign-in has ended (D1026) while logout() still runs: Sign in is there, but a click starts nothing.
+    for (const id of ['login', 'login-email']) {
+      expect(visible(id)).toBe(true);
+      expect(($(id) as HTMLButtonElement).disabled).toBe(true);
+    }
+    click('login');
+    click('login-email');
+    expect(fake.loginOptions).toHaveLength(1);
+    answer();
+    await settle();
+    for (const id of ['login', 'login-email']) expect(($(id) as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe($('login'));
+    expect(toastTexts()).toEqual(['Signed out: On this device, in every tab of this site.']);
+  });
+
+  it('D1025: a sign-out that fails before the sign-in ends: the wallet arriving later still starts nothing for the action Sign out was pressed over', async () => {
+    await loading();
+    click('sign-personal');
+    const held = fake.prepareApproval.mock.results[0]!.value;
+    fake.logout.mockImplementationOnce(async () => {
+      throw hanaError('storage_unavailable', { reason: 'logout_incomplete' });
+    });
+    click('logout');
+    await settle();
+    expect(visible('error')).toBe(true);
+    // Still loading; the wallet comes after the failed sign-out.
+    fake.finishLogin!(LOGIN);
+    await settle();
+    expect(fake.ethereum.request).not.toHaveBeenCalled();
+    expect(held.cancel).toHaveBeenCalledTimes(1);
+    expect($('results').children).toHaveLength(0);
+    expect($('sign-personal').textContent).toBe('Sign a message (EVM personal_sign)');
+    // A new click after it works as usual.
+    click('sign-personal');
+    await settle();
+    expect(fake.ethereum.request).toHaveBeenCalledTimes(1);
+  });
+
   it('D1025: a sign-out that fails during a waiting action says so, and the page is usable again', async () => {
     await loading();
     click('sign-personal');

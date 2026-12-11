@@ -252,6 +252,8 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
   let waiting = false;
   /** The page's own sign-out runs. */
   let signingOut = false;
+  /** How many sign-outs the page has started: an action that waited across one never goes on (D1025). */
+  let signOuts = 0;
   let unlockMs: number | null = null;
   const logins: LoginTiming[] = [];
   const errors: ErrorRecord[] = [];
@@ -346,9 +348,10 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     show('login', !usable);
     // Quiet sign-in piece 1 (D1009): both stay enabled while the sign-in window is open. A second click on the same
     // button joins the running sign-in (its window comes to the front); the other button asks for another method.
-    disable('login', c === null || status === 'unlocking' || status === 'error');
+    // Not while the page's own sign-out runs (D1025): its end would undo a sign-in started meanwhile.
+    disable('login', c === null || status === 'unlocking' || status === 'error' || signingOut);
     show('login-email', !usable);
-    disable('login-email', c === null || status === 'unlocking' || status === 'error');
+    disable('login-email', c === null || status === 'unlocking' || status === 'error' || signingOut);
     show('cancel-login', status === 'logging_in' && !loading);
     show('logout', usable);
     show('revoke', loggedIn);
@@ -605,7 +608,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
    * The wallet's addresses for an action started while the wallet loads: `hana.walletReady()`, with "Almost ready…" on
    * the action's own button meanwhile (the only place besides the addresses list that says so). *Sign out* stays
    * clickable meanwhile (D1025). Rejects `WalletGone` when that sign-in ends without a wallet, or when the page's own
-   * sign-out started meanwhile (the action ends with no message).
+   * sign-out started meanwhile, even one that failed (the action ends with no message).
    */
   function whenWallet(buttonId: string): Promise<HanaAddresses> {
     const button = el(buttonId);
@@ -614,11 +617,12 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     button.setAttribute('aria-busy', 'true');
     waiting = true;
     render();
+    const outs = signOuts;
     return c
       .walletReady()
       .then(
         (a) => {
-          if (signingOut) throw new WalletGone(null);
+          if (signOuts !== outs) throw new WalletGone(null);
           return a;
         },
         (e: unknown) => {
@@ -674,6 +678,7 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
   el('logout').addEventListener('click', () => {
     if (signingOut || (pending && !waiting)) return;
     signingOut = true;
+    signOuts += 1;
     clearError();
     notice(null);
     render();
@@ -688,6 +693,8 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
       .finally(() => {
         signingOut = false;
         render();
+        // Signed out: focus goes to Sign in, not to the page's body (the Sign out button is gone).
+        if (!el('login').hidden) el('login').focus();
       });
   });
   el('revoke').addEventListener('click', () =>

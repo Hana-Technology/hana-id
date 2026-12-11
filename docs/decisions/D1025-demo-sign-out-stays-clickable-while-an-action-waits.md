@@ -6,7 +6,9 @@
   `hana.logout()`, which ends the wait (the waiting approval window closes) and, since D1026, the loading sign-in at
   once (`login_cancelled` with `data.reason: 'logout'`, which `hana.walletReady()` follows; the demo shows nothing for
   that reason, D1026). The waiting action ends with no message and no "not signed" entry, and the page shows the
-  signed-out look and the usual "Signed out" toast at once. Once the wallet has arrived and the action has gone on to
+  signed-out look and the usual "Signed out" toast at once. The sign-in buttons stay disabled until `logout()` has
+  ended, and focus then moves to *Sign in*. An action that waited across a sign-out never goes on, even if the
+  sign-out failed and the wallet arrived later. Once the wallet has arrived and the action has gone on to
   its approval window, *Sign out* is disabled until that request ends, as before. (A first version also called
   `hana.cancelLogin()`, because before D1026 `logout()` left the sign-in loading until `POST /v1/login` returned;
   D1026 made that unnecessary and it was removed.)

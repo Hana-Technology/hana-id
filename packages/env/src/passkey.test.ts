@@ -32,18 +32,28 @@ describe('passkey (P5-a)', () => {
     const noAuth = sandbox();
     delete noAuth.authOrigin;
     delete noAuth.vaultOrigin;
-    expect(passkeyProblems({ network: 'testnet', passkey: { rpId: host } })).toEqual(['passkey needs authOrigin: the passkey domain is the auth origin’s host']);
+    expect(passkeyProblems({ network: 'testnet', rpcFallback: 'https://rpc2.example', passkey: { rpId: host } })).toEqual(['passkey needs authOrigin: the passkey domain is the auth origin’s host']);
     expect(messages({ ...noAuth, passkey: { rpId: host } })).toContain('passkey needs authOrigin: the passkey domain is the auth origin’s host');
   });
 
   it('is refused on any network but testnet', () => {
     const authOrigin = 'https://auth.example';
-    expect(passkeyProblems({ network: 'testnet', authOrigin, passkey: { rpId: 'auth.example' } })).toEqual([]);
+    const rpcFallback = 'https://rpc2.example';
+    expect(passkeyProblems({ network: 'testnet', authOrigin, rpcFallback, passkey: { rpId: 'auth.example' } })).toEqual([]);
     expect(passkeyProblems({ network: 'mainnet', authOrigin })).toEqual([]);
-    expect(passkeyProblems({ network: 'mainnet', authOrigin, passkey: { rpId: 'auth.example' } })).toEqual([expect.stringMatching(/testnet only.*production's passkey domain/u)]);
+    expect(passkeyProblems({ network: 'mainnet', authOrigin, rpcFallback, passkey: { rpId: 'auth.example' } })).toEqual([expect.stringMatching(/testnet only.*production's passkey domain/u)]);
     // Today the schema takes no network but testnet at all, so a mainnet manifest is refused before this rule is
     // reached; the rule is in the schema's own checks for the day the network list grows.
     expect(messages({ ...sandbox(), network: 'mainnet', passkey: { rpId: authHost() } }).length).toBeGreaterThan(0);
+  });
+
+  it('needs a second NEAR provider (piece 6-1: the vault refuses every passkey with one)', () => {
+    const one = sandbox();
+    delete one.rpcFallback;
+    delete one.rpcFallbackOperator;
+    expect(messages({ ...one, passkey: { rpId: authHost() } })).toContain('passkey needs rpcFallback: the vault checks each passkey on two NEAR providers and refuses it with one');
+    expect(messages({ ...sandbox(), passkey: { rpId: authHost() } })).toEqual([]);
+    expect(passkeyProblems({ network: 'testnet', authOrigin: 'https://auth.example', passkey: { rpId: 'auth.example' } })).toEqual(['passkey needs rpcFallback: the vault checks each passkey on two NEAR providers and refuses it with one']);
   });
 
   it('no checked-in manifest turns it on', () => {

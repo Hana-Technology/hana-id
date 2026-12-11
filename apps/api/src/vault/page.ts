@@ -75,8 +75,18 @@ export function originOf(url: string | undefined): string | null {
 }
 
 /**
+ * Passkey piece 6-1: no page may ask the browser for a passkey (WebAuthn `get` or `create`), itself or in a frame,
+ * unless its own route lifts it (PASSKEY_PAGE_POLICY): the vault's frame never does. A browser that doesn't know
+ * the header ignores it; the vault's code never calls WebAuthn either way.
+ */
+export const NO_PASSKEY_POLICY = 'publickey-credentials-get=(), publickey-credentials-create=()';
+/** The pages that may ask for a passkey in their own top-level document, never in a frame: the sign-in window, Home, export. */
+export const PASSKEY_PAGE_POLICY = 'publickey-credentials-get=(self), publickey-credentials-create=(self)';
+
+/**
  * The headers every Hana page carries, with this page's extra directives. `imgOrigins` (an auth page that shows the
- * app's logo, batch C11) extends the base `img-src` in place: a browser ignores a repeated directive.
+ * app's logo, batch C11) extends the base `img-src` in place: a browser ignores a repeated directive. `extra` may lift
+ * the passkey policy (`permissions-policy`) for its own page.
  */
 export function pageHeaders(directives: string[], extra: Record<string, string> = {}, imgOrigins: string[] = []): Record<string, string> {
   const base = imgOrigins.length === 0 ? BASE_CSP : BASE_CSP.map((d) => (d.startsWith('img-src ') ? `${d} ${imgOrigins.join(' ')}` : d));
@@ -86,6 +96,7 @@ export function pageHeaders(directives: string[], extra: Record<string, string> 
     'cache-control': 'no-store',
     'referrer-policy': 'no-referrer',
     'x-content-type-options': 'nosniff',
+    'permissions-policy': NO_PASSKEY_POLICY,
     ...extra,
   };
 }

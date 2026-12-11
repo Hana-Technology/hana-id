@@ -3016,6 +3016,37 @@ Days are working days of build and review [estimate].
 | 6-5 | Removal in the window (6.5) | 6-2, P5-b | 2–3 |
 | 6-6 | Passport Home with a passkey: sign-in, the wallets from the chain, Keep this passkey per scope, open and export. *(Notes from P5-c, D1032: the Tech Lead decided 2026-12-11 that people who sign in only with a passkey have no name on Passport Home for now, so the page hides the name section for them (the API refuses the writes, `403 passkey_no_name`); a name for passkey-only users may come later. The page gives the API's `409 sign_in_removed` (a scope where the passkey's removal is in force) its own state, security.md's follow-up (2); `GET /v1/home/config` says nothing about passkeys yet: this piece decides what it needs.)* | 6-2, P5-c | 3–4 |
 
+*2026-12-11, 6-1 as built (D1033; branch `feat/passkey-6-1-vault`; `architecture.md` "The vault's passkey sign-in",
+`security.md` "Passkey sign-in in the vault"). No contract change; no path or derivation input changes. Where it
+differs from the text above, or settles what the text left open:*
+
+- *The window relays the device's raw answer, not a proof (`RelayPasskeyAnswer`: form, credential id, the two
+  statements, the DER or RSA signature, and for a registering answer the key it read at creation). The vault builds
+  the proof from its own claims (6.3 A said the window builds it): the window can't know an ordinary proof's key id
+  on a device without the saved key, and the vault then never takes a claim from the relay. The window builds only the
+  challenge, from auth-params' new `passkeyExpiresAtMs` (the vault's corrected clock + 10 min), `scopeId` and the
+  session nonce.*
+- *A refusal before anything is sent is a follow-up notice, `passkey_check` (`not_ready`, `unchecked` with the
+  refusal's code, `removed`, `removal_waiting` with its date), answered in the next slot with another passkey answer
+  (try again, or a registering Continue), `{choice: 'keep'}` after a waiting removal (go on; the Keep and Remove
+  requests themselves are the window's, 6-5), or `{error}` (the sign-in ends `login_cancelled`). At most three
+  notices, so `leave` still fits the channel; then an existing code. 6.3 H's `passkey_vault_refused` log line has no
+  home in the vault (it logs nothing): the code rides in the notice for the window's report.*
+- *A registering answer whose identity already has its wallet opens that wallet (the contract leaves an existing
+  record alone and opens the same path), rather than 6.3 C's "checks the sub has no wallet": the same key is the same
+  wallet, and a sign-up retried after its first try landed must open it.*
+- *The manifest now refuses the `passkey` block without `rpcFallback` (6.7 item 5: one provider refuses every passkey).*
+- *A passkey sign-in's timings have no stage of their own: the port record has no room (`TIMINGS_MAX_KEYS`), so the
+  hello → answer residual is `google` and the vault's check is in `verify`. For 6-2: give the passkey its own stage
+  label once the record has room (dropping or merging an unused key).*
+- *Until 6-2 the window drops `passkey` from `methods` and ignores a follow-up key sent only for a passkey; the vault
+  drops that channel when a Google token arrives instead, so a Google sign-in is today's message for message.*
+- *A passkey wallet's saved session reopens only for an SDK of 0.8.0 or later in a build with the switch (an older
+  page of the same app leaves the record alone); `hana.account()` names a passkey root only to such an SDK;
+  `hana_linkAccount` and key export refuse a passkey wallet (6-4, 6-2). `passkeyRemoval` in `hana.account()` is 6-3's.*
+- *Left for 6-2 to design: how "Use another way" continues the same sign-in after a `passkey_check` (the token slot is
+  spent by then); today the window can only end it (`{error}`) and the page signs in again.*
+
 **Piece 6 is 17 to 21 days, not this spec's 10 to 13:** the old estimate had no removal screens, no Home cancel, no SDK
 gate and one backup path. With P5-a to P5-c (6 to 8) running first or beside, and 6-4 to 6-6 side by side, the
 elapsed time from start to staff testing on sandbox-dev (after 6-1, 6-2, 6-3 and the v7 upgrade) is about 10 to 12

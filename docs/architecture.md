@@ -2542,27 +2542,85 @@ any user or partner:** every switch below is off, and with any one off every ans
 - **The protocol** (`packages/core/src/protocol.ts`): `LOGIN_METHODS` is `google`, `email`, `passkey`.
   `AccountMethod.provider` and `LinkChange.provider` (`hana.account()`, `linkChanged`, `hana_linkAccount`'s answer)
   take `passkey` in an SDK built from this code; SDK 0.7.0 and earlier refuse a whole answer naming it, so a vault may
-  name a passkey there only to an SDK of 0.8.0 or later (piece 6's gate; no vault names one yet: it has no passkey
-  sign-in, and it reports a wallet's members as Google or email only). What may be asked for by name stays
-  `TOKEN_LOGIN_METHODS` (`google`, `email`): `hana_login`'s `method`, `hana_linkAccount`, the window's offered
-  `methods`, its `method` and its link task, and `hana.login()` / `hana.linkAccount()` in the SDK refuse `passkey`
-  (`-32602`).
+  name a passkey there only to an SDK of 0.8.0 or later (`PASSKEY_SDK_MIN`, piece 6's gate: the vault names one
+  only as the root of a passkey wallet, which only such an SDK's page can hold, below; it reports a wallet's members
+  as Google or email only). What may be asked for by name stays `TOKEN_LOGIN_METHODS` (`google`, `email`):
+  `hana_login`'s `method`, `hana_linkAccount`, the window's `method` and its link task, and `hana.login()` /
+  `hana.linkAccount()` in the SDK refuse `passkey` (`-32602`). The window's offered `methods` take `passkey` (last,
+  beside a token method) only with `passkeyExpiresAtMs` and the follow-up key (piece 6-1, below).
 - **`GET /v1/app`** (`apps/api/src/handlers.ts`) lists `passkey` last only with the API's `PASSKEYS` var `"on"`,
   `passkey` in the app's `login_methods` (migration 0048: `'google,passkey'`, `'google,email,passkey'`), the scope's
   `("passkey", "passkey:<scope_id>")` client in force and Google available; it never makes an app available on its
   own, and with any of these missing the answer is today's, its 409s included. `isAppConfig` takes such a list (beside
-  Google, last); the vault and the export window read it and pass nothing about it on: the window is offered Google
-  and email only. The console shows and sets `login_methods`' Google and email part only and keeps a `passkey` in it.
+  Google, last). The vault offers the sign-in window a passkey only behind piece 6-1's locks (below); the export
+  window passes nothing about it on. The console shows and sets `login_methods`' Google and email part only and keeps
+  a `passkey` in it.
 - **`POST /v1/login`** (`apps/api/src/login.ts`) takes a passkey proof only for an app whose `login_methods` names
   `passkey` (`403 login_method_disabled`; D1 unreadable `503 config_unavailable`), read before the app's stop, the
   address block and any chain read, as an email token needs `email` there. The scope's passkey client in force is not
   enough: in a shared scope it may be there for another app. Removing a passkey (`retire.ts`) is not gated on it, as
   removing email is not. With `PASSKEYS` off nothing is read and the answer is today's.
-- **The manifest's switch** (`passkey: { rpId }`, testnet only, `rpId` exactly `host(authOrigin)`): `gen-wrangler`
-  writes `PASSKEYS = "on"` and `gen-envs` puts `HanaEnv.passkey = { rpId }` in the pages' build, which nothing reads
-  until piece 6. No manifest has it.
+- **The manifest's switch** (`passkey: { rpId }`, testnet only, `rpId` exactly `host(authOrigin)`, and `rpcFallback`
+  required beside it since piece 6-1: the vault refuses every passkey with one NEAR provider): `gen-wrangler` writes
+  `PASSKEYS = "on"` and `gen-envs` puts `HanaEnv.passkey = { rpId }` in the pages' build, which the vault's passkey
+  sign-in reads (below). No manifest has it.
 
 **Address impact: none.** No path, key or derivation input changes.
+
+### The vault's passkey sign-in (passkey-spec.md piece 6, PR 6-1, D1033; built, unreachable in every env)
+
+What the vault does with a passkey's answer (`packages/web/src/vault/passkey.ts`, `login.ts` `passkeyLogin`). **No
+user or partner reaches it:** no manifest has the switch, and the sign-in window (`auth/login-page.ts`) draws no passkey
+until piece 6-2: it drops `passkey` from the offered methods and runs exactly as before. The vault never calls WebAuthn.
+
+- **The gate** (`passkeyOffered`): the env's build has `HanaEnv.passkey` whose `rpId` is the auth origin's exact host,
+  `GET /v1/app` lists `passkey`, the page's hello names an SDK of `PASSKEY_SDK_MIN` (0.8.0) or later, and the page did
+  not ask for a method by name. Then auth-params carry `methods` with `passkey` last, `passkeyExpiresAtMs` (the
+  server-corrected clock + `PASSKEY_PROOF_TTL_MS`, 10 min) and the follow-up key. Otherwise the message is today's,
+  and a relayed `{passkey}` answer is refused `token_invalid`. The `passkey` progress stage (the device's sheet is up)
+  reaches the partner's page only from such a sign-in and only for such an SDK. A Google sign-in in a login whose
+  channel only the passkey needed (no email, no record) drops the channel when the token arrives: the window keeps no
+  follow-up mode for it either, so Google's request and the vault's messages are today's.
+- **The answer** (`RelayPasskeyAnswer`, core `relay.ts`): the window relays the device's answer as the browser gave
+  it (`form`, credential id, the two statements, the signature; a registering answer adds the key it read at
+  creation), under the relay key. It carries no claim: the vault builds the proof itself (`buildOrdinaryProof`,
+  `buildRegisteringProof`) from its own audience `passkey:<scope_id>`, the end time it sent and the session nonce, so
+  a challenge built from anything else fails the check.
+- **The settings, on both providers** (`readPasskeySettings`, started when the window says `passkey`, read once more
+  if that read failed): `get_passkey_config`'s pairs, plus each waiting addition 60 s after its time (the API's
+  margin), and `scope_for_client("passkey", "passkey:<scope_id>")` naming this scope. Both providers must answer and
+  agree; an env with one provider refuses every passkey.
+- **Finding the key** (passkey-spec.md "How the contract gets the public key"): ES256, the two (rarely four) keys the
+  signature verifies under, and for each its record (`get_passkey`) and identity (`get_identity`) read side by side
+  on both providers; RS256, `get_rsa_passkeys(cred, 0, 20)` (`RSA_PASSKEYS_READ_MAX`) and each listed record, one at
+  a time, until one verifies. Exactly one record, the same on both providers, filed under its own key; none is `not_ready`.
+- **The check**: `verifyPasskeyProofFor` under those settings and that record only, on the server-corrected clock;
+  then the proof must name this env's passkey domain and its auth origin's exact address. The passkey identity (both
+  providers) must be its own root (`own`, no root: a passkey is never a member), and its `retirement` decides: in
+  force, nothing is sent; waiting, the window is told before the wallet opens and answers `keep` to go on (checked
+  again then: in force or within a minute of it, `PASSKEY_REMOVAL_MARGIN_MS`, it is told as removed instead).
+- **Before anything is sent** every refusal is a `passkey_check` notice on the follow-up channel (`not_ready`,
+  `unchecked` with a code, `removed`, `removal_waiting` with its date); the window answers with another passkey answer
+  (try again, or a registering one that finishes a sign-up), `keep` after a waiting removal, or `{error}` (the
+  sign-in ends `login_cancelled`). At most three notices (`PASSKEY_NOTICES_MAX`, room for `leave` after them); then
+  an existing code. No new error code.
+- **The path and the chain**: `{scope}#passkey#{sub}#0`, `sub` the identity rule's 64 hex characters (the contract's
+  own path form: no existing path changes); the device's pin (D263) as for any root; the `leave` banners (D990, no
+  actions for a passkey: its proof for a link change is a later piece's); always the combined `POST /v1/login`, never
+  the split flow, the counter-1 signature over `passkeyCkdPayload` (it covers the proof's exact text); the API's
+  answer recovered as a token's (`recoverExisting` derives with the plain payload); the key decrypted under the
+  pairing check for that path only. No early part (instant sign-in) and no email sheet.
+- **Afterwards**: a passkey wallet's saved session reopens only in a build with the switch and for an SDK of 0.8.0 or
+  later; an older page of the same app leaves the record alone (it is not deleted). `hana.account()` names a passkey
+  root only to such an SDK. `hana_linkAccount` and key export refuse a passkey wallet (later pieces).
+- **Headers** (API): every Hana page sends `Permissions-Policy: publickey-credentials-get=(),
+  publickey-credentials-create=()`; `/login`, `/home` and `/export` send `(self)` for both. The vault's frame never
+  may. No bundle calls a WebAuthn Signal API (`build.test.ts`, `pages.test.ts`).
+
+Tests: `packages/web/test/vault/passkey-signin.test.ts` (with real ES256 and RS256 devices and the fake contract's
+verifier in `harness.ts`), `packages/core/test/passkey-relay.test.ts`, the window's in `test/auth/email-login.test.ts`.
+
+**Address impact: none.** No path, key or derivation input changes; no contract change.
 
 ### Removing a passkey: the API and the email issuer (D1021; built, unreachable in every env)
 

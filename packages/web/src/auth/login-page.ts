@@ -296,7 +296,9 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       if (nonce !== msg.nonce) throw new PageError('config_mismatch', safetyStop(FROM_APP));
       // A link task (`hana.linkAccount`, batch 8b) signs in the new method with the vault's proof nonce instead.
       const task = mode !== 'export' && msg.task && msg.followKey ? msg.task : null;
-      const follow = mode !== 'export' && msg.followKey ? msg.followKey : null;
+      // The follow-up mode is for email, a record or a task only: a key sent only for a passkey (piece 6, a login with
+      // `methods` that offer no email) leaves this window's Google sign-in exactly as it was.
+      const follow = mode !== 'export' && msg.followKey && (msg.task || msg.emailRecord === true || msg.methods?.includes('email')) ? msg.followKey : null;
       /** token_first's record-only login (D270): an app without email login, so no follow-up mode after Google. */
       const record = !!follow && !task && msg.emailRecord === true;
       const googleNonce = task?.prove.method === 'google' ? task.prove.nonce : msg.nonce;
@@ -351,7 +353,10 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       // Not in export mode: that sign-in only confirms it's you for the key window, which has its own words.
       const shared = () => (mode === 'export' ? null : sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown));
       // Email is offered only by the vault or the export window, only for an env with an email issuer.
-      const methods: readonly LoginMethod[] = msg.methods && env.emailIssuerUrl ? msg.methods : ['google'];
+      // A passkey (piece 6) is not drawn by this window yet: its chooser button and steps come with the window's own
+      // piece, so it is dropped here and the window behaves exactly as before (Google, or Google and email).
+      const offered = msg.methods?.filter((m) => m !== 'passkey');
+      const methods: readonly LoginMethod[] = offered && offered.includes('email') && env.emailIssuerUrl ? offered : ['google'];
       /** The email context: the email step's facts, and (batch 8b) the follow-up mode's, which a Google login needs too. */
       const storeContext = (proof: EmailContext['proof'] = null): boolean => {
         try {

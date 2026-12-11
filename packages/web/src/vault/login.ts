@@ -91,7 +91,10 @@ import {
   type LoginMethod,
   type TokenLoginMethod,
   type RelayPayload,
+  type RelayPasskeyAnswer,
+  type RelayPasskeyPayload,
   type RelayTokenPayload,
+  isRelayPasskey,
   isRelayToken,
   type SessionKey,
   type SessionView,
@@ -129,6 +132,7 @@ import {
   signDerive,
   signDeriveLinked,
   signRevoke,
+  signSessionMessage,
   supportIdFrom,
   toHex,
   utf8,
@@ -138,6 +142,7 @@ import {
   type FrameSite,
 } from '@hana-id/core';
 import { type WalletAddresses, deriveWalletAddresses, extractPrk } from '@hana-id/core/derivation';
+import { PASSKEY_PROOF_TTL_MS, passkeyCkdPayload, passkeySessionNonce } from '@hana-id/core/passkey';
 import type { HanaEnv } from '../hana-env.ts';
 import type { VaultApi } from './api.ts';
 import { EarlyDisplay, type EarlyPagePort, type EarlyWrite, fillWriteHoles } from './early-addresses.ts';
@@ -153,6 +158,7 @@ import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyP
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { type StandingRead, type StandingWhy, isPlainGoogleAnswer, judgeStanding } from './standing.ts';
 import { CARD_TEXT } from './signin-card.ts';
+import { PASSKEY_NOTICES_MAX, PASSKEY_PROVIDER, PASSKEY_REMOVAL_MARGIN_MS, type PasskeyOutcome, type PasskeyRefused, type PasskeySignIn, type SettingsRead, checkPasskeyAnswer, passkeyOffered, startSettingsRead } from './passkey.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
 
 /** The pending login ends after this long without finishing (`login_timeout`, stage 'pending'). */
@@ -168,7 +174,7 @@ export const EARLY_REVOKE_RETRY_MS = 2_000;
 export const EARLY_REVOKE_WAIT_MS = 6_000;
 
 /** The login popup's D347 signals (`hana:auth-progress`), and D990's `left`. */
-export type PopupSignal = 'google' | 'email_code' | 'relayed' | 'back' | 'left';
+export type PopupSignal = 'google' | 'email_code' | 'passkey' | 'relayed' | 'back' | 'left';
 
 /**
  * D990: the notice slots the `leave` notice keeps free, itself included: the vault's last word and the one notice a
@@ -453,7 +459,7 @@ export interface RootPins {
 }
 
 export type LoginMode = 'partner' | 'vault';
-export type LoginStage = 'popup_connected' | 'google' | 'email_code' | 'token' | 'linking' | 'chain' | 'wallet_found' | 'wallet_new' | 'key_pending' | 'done';
+export type LoginStage = 'popup_connected' | 'google' | 'email_code' | 'passkey' | 'token' | 'linking' | 'chain' | 'wallet_found' | 'wallet_new' | 'key_pending' | 'done';
 /** Instant sign-in's two stages (D982): sent only to an SDK of 0.6.0 or later (vault.ts gates them). */
 export const EARLY_LOGIN_STAGES: readonly LoginStage[] = Object.freeze(['wallet_found', 'wallet_new']);
 
@@ -463,12 +469,16 @@ export interface LoginRequest {
   emailHint?: string;
 }
 
-/** A derivation path: `{scope}#{provider}#{sub}#{key_index}`, unchanged since batch B (`google` byte for byte). */
-export const loginPath = (scopeId: string, provider: 'google' | 'email', sub: string, keyIndex: number): string => `${scopeId}#${provider}#${sub}#${keyIndex}`;
+/**
+ * A derivation path: `{scope}#{provider}#{sub}#{key_index}`, unchanged since batch B (`google` byte for byte). A
+ * passkey's (docs/passkey-spec.md piece 6) has the same form, its `sub` the identity rule's 64 hex characters, as the
+ * contract writes it (`open_session`): no existing path changes.
+ */
+export const loginPath = (scopeId: string, provider: 'google' | 'email' | 'passkey', sub: string, keyIndex: number): string => `${scopeId}#${provider}#${sub}#${keyIndex}`;
 
 /** The identity whose own path `path` is (`{scope}#{provider}#{sub}#{key_index}`), or null for another form. */
 export function pathOwner(path: string): IdentityRef | null {
-  const m = /^[a-z0-9]{1,64}#(google|email)#([^#]{1,255})#(\d{1,10})$/u.exec(path);
+  const m = /^[a-z0-9]{1,64}#(google|email)#([^#]{1,255})#(\d{1,10})$/u.exec(path) ?? /^[a-z0-9]{1,64}#(passkey)#([0-9a-f]{64})#(\d{1,10})$/u.exec(path);
   return m ? { provider: m[1] as string, sub: m[2] as string } : null;
 }
 
@@ -546,8 +556,13 @@ export interface LoginContext {
    * wallet's sign-in methods and tells the app's other tabs to drop theirs (`links`).
    */
   linksChanged?(): void;
-  /** The split fallback (/v1/sessions then /v1/derive counter 1) until the ship gate decides. */
+  /** The split fallback (/v1/sessions then /v1/derive counter 1) until the ship gate decides. A passkey sign-in never uses it. */
   flow: 'combined' | 'split';
+  /**
+   * The SDK version the page's hello named (piece 6, D1028): a passkey is offered only to PASSKEY_SDK_MIN or later
+   * (passkey.ts `passkeyOffered`). Absent: never offered.
+   */
+  sdk?: string;
   /** Monotonic ms (performance.now) for per-stage timings (pk_test_ apps only). */
   perfNow(): number;
   /** The account root each identity last opened (D263); none: no pin is kept or checked. */
@@ -708,14 +723,16 @@ export const LOGIN_SERVER_GROUPS = { Gate: ['app', 'limits'], Checks: ['checks']
 
 /** The relay read's answer: the payload, the popup's timings and how long the slot held it. */
 interface Relayed {
-  payload: RelayTokenPayload;
+  payload: RelayTokenPayload | RelayPasskeyPayload;
   popupTimings: Record<string, number> | null;
   heldMs: number | null;
 }
 
 type AuthParams = {
   v: 1;
-  methods?: TokenLoginMethod[];
+  methods?: LoginMethod[];
+  /** Piece 6: the passkey proof's end time, only with `passkey` among `methods`. */
+  passkeyExpiresAtMs?: number;
   method?: TokenLoginMethod;
   emailHint?: string;
   followKey?: Uint8Array;
@@ -792,7 +809,7 @@ function earlyViews(scopeId: string, raw: Map<string, unknown>): IndependentView
 
 /** A verified sign-in: who, its token, and when the token expires. */
 interface Who {
-  ref: IdentityRef & { provider: 'google' | 'email' };
+  ref: IdentityRef & { provider: 'google' | 'email' | 'passkey' };
   token: string;
   expMs: number;
 }
@@ -1029,6 +1046,11 @@ abstract class PopupTask<T> {
   protected emailOffered = false;
   /** token_first's record-only login (an app without email login, D270): the token may say `access: 'follow'`. */
   protected recordOffered = false;
+  /**
+   * Piece 6 (D1028): a passkey is offered in this login (passkey.ts `passkeyOffered`: the env's switch, the app's
+   * methods, an SDK of PASSKEY_SDK_MIN or later). Only then is a passkey's answer or the `passkey` stage taken.
+   */
+  protected passkeyOffered = false;
   /** D411: the app asks for email sharing at login: the popup was told to end on `/share-email`. */
   protected emailShareOffered = false;
   /** token_first's background google-record, once started (tests wait for it); it never rejects. */
@@ -1275,6 +1297,11 @@ abstract class PopupTask<T> {
     // A link task opens nothing early.
   }
 
+  /** Piece 6: the device's passkey sheet is up (PendingLogin starts its settings read). Never throws. */
+  protected passkeyPrompted(): void {
+    // A link task offers no passkey.
+  }
+
   /** Whether `e` comes from the popup this task answered, on authOrigin. */
   protected fromPopup(e: WindowMessageEvent): boolean {
     return this.helloAccepted && e.origin === this.ctx.env.authOrigin && !!e.source && e.source === this.helloSource;
@@ -1353,7 +1380,17 @@ abstract class PopupTask<T> {
     // D347: every navigation to Google and a self-close, whatever the app offers.
     this.notePopup(stage);
     this.ackPopup(stage);
-    if (!this.emailOffered || stage === 'relayed' || stage === 'back' || stage === 'left') return false;
+    // Piece 6: the device's passkey sheet is up: only in a login that offered a passkey (an older page never sends it).
+    if (stage === 'passkey') {
+      if (!this.passkeyOffered || this.progressed.has(stage)) return false;
+      this.progressed.add(stage);
+      this.passkeyPrompted();
+      this.ctx.progress(stage);
+      return true;
+    }
+    // A chooser (email or a passkey offered): the user may go to Google or to the email step, and the popup says so.
+    if (!(this.emailOffered || this.passkeyOffered) || stage === 'relayed' || stage === 'back' || stage === 'left') return false;
+    if (stage === 'email_code' && !this.emailOffered) return false;
     if (this.progressed.has(stage)) return false;
     this.progressed.add(stage);
     this.ctx.progress(stage);
@@ -1635,6 +1672,25 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   private warmed = false;
 
   /**
+   * Piece 6: this sign-in's passkey settings read (passkey.ts `startSettingsRead`, both providers), started when the
+   * window says its device sheet is up, or when the answer arrives; read once more by the check if it failed.
+   */
+  private passkeySettings: SettingsRead | null = null;
+
+  private passkeySettingsRead(fresh = false): SettingsRead {
+    if (!this.passkeySettings || fresh) this.passkeySettings = startSettingsRead(this.ctx.near.independent(this.abortCtl.signal), this.ctx.config.scopeId, () => this.ctx.clock.now());
+    return this.passkeySettings;
+  }
+
+  protected override passkeyPrompted(): void {
+    try {
+      if (!this.aborted) void this.passkeySettingsRead();
+    } catch {
+      // An early read never touches the sign-in: the check reads them itself.
+    }
+  }
+
+  /**
    * D994 (cut 9): while the user is at Google, open the two connections a Google sign-in first uses when the token
    * arrives, so their DNS, TLS and preflight are not paid on the path to the wallet: the env's second NEAR provider
    * (the first is warm from the scope check), with one request shaped as a `get_config` view (near.ts `warmSecond`),
@@ -1738,11 +1794,16 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const recordOn = !emailOn && (ctx.googleEmailFlow ?? GOOGLE_EMAIL_FLOW) === 'token_first' && !!(env.emailIssuerUrl && ctx.issuer);
     this.recordOffered = recordOn;
     this.emailShareOffered = app.identityEmail === 'at_login' && !!(env.emailIssuerUrl && ctx.issuer);
+    // Piece 6 (D1028): a passkey, only behind every lock (the env's build, the app, the page's SDK; no method asked for).
+    const passkeyOn = passkeyOffered(env, app, ctx.sdk, this.request.method);
+    this.passkeyOffered = passkeyOn;
+    // With a chooser (email or a passkey offered) the user may not go to Google at all.
+    const chooser = emailOn || passkeyOn;
     // D979: a login that can only go to Google fetches Google's keys now, while the popup opens and the user is at
-    // Google; with email offered, only once the popup says it is going to Google (notePopup), so an email sign-in
-    // never contacts Google.
-    if (!emailOn || this.request.method === 'google') ctx.prefetchJwks?.();
-    if (!emailOn || this.request.method === 'google') this.warmForToken();
+    // Google; with a chooser, only once the popup says it is going to Google (notePopup), so an email or a passkey
+    // sign-in never contacts Google.
+    if (!chooser || this.request.method === 'google') ctx.prefetchJwks?.();
+    if (!chooser || this.request.method === 'google') this.warmForToken();
     mark('app');
     const appRtt = ctx.appRtt?.(app);
     if (appRtt !== undefined) timings.appRtt = Math.max(0, appRtt);
@@ -1766,13 +1827,17 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const salt = randomBytes(32);
     const relayKey = randomBytes(32);
     const relayReadKey = randomBytes(32);
-    const followKey = emailOn || recordOn ? randomBytes(32) : null;
+    // A passkey sign-in has the channel too: its `passkey_check` answers and `leave` go through it (piece 6).
+    const followKey = emailOn || recordOn || passkeyOn ? randomBytes(32) : null;
     try {
       const relayId = relayIdFor(relayReadKey);
       const expiresAtMs = Math.floor(ctx.clock.now()) + Math.min(config.settings.sessionTtlMs, SESSION_TTL_CAP_MS);
       const maxUses = ctx.persistence === 'session' ? 1 : 2;
       const session = { signer: env.signer, scopeId: config.scopeId, sessionPublicKey: sessionKey.publicKey, expiresAtMs, keyIndex: KEY_INDEX, maxUses, salt };
       const nonce = sessionNonce(session);
+      // Piece 6: the passkey proof's end time, on the server-corrected clock (PASSKEY_PROOF_TTL_MS, longer than the
+      // whole sign-in may last, LOGIN_PENDING_MS): the window's challenge and the vault's proof use this one value.
+      const passkeyExpiresAtMs = passkeyOn ? Math.floor(ctx.clock.now()) + PASSKEY_PROOF_TTL_MS : null;
       this.params = {
         v: 1,
         t: 'hana:auth-params',
@@ -1796,12 +1861,15 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         relayKey: Uint8Array.from(relayKey),
         ...(emailOn
           ? {
-              methods: ['google', 'email'] as TokenLoginMethod[],
+              methods: ['google', 'email', ...(passkeyOn ? (['passkey'] as const) : [])] as LoginMethod[],
               ...(this.request.method ? { method: this.request.method } : {}),
               ...(this.request.emailHint && this.request.method !== 'google' ? { emailHint: this.request.emailHint } : {}),
               followKey: Uint8Array.from(followKey as Uint8Array),
             }
-          : {}),
+          : passkeyOn
+            ? { methods: ['google', 'passkey'] as LoginMethod[], followKey: Uint8Array.from(followKey as Uint8Array) }
+            : {}),
+        ...(passkeyExpiresAtMs !== null ? { passkeyExpiresAtMs } : {}),
         ...(recordOn ? { followKey: Uint8Array.from(followKey as Uint8Array), emailRecord: true as const } : {}),
         // D411: an `at_login` app's popup ends on the email sharing sheet instead of closing (only where Hana can read
         // the address: an env with an email issuer).
@@ -1817,9 +1885,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       this.check();
       this.dropSecrets();
       ctx.progress('popup_connected');
-      // With email offered the user may not go to Google: the popup says so itself (hana:auth-progress), except for
+      // With a chooser the user may not go to Google: the popup says so itself (hana:auth-progress), except for
       // `method: 'google'`, which goes straight there.
-      if (!emailOn || this.request.method === 'google') {
+      if (!chooser || this.request.method === 'google') {
         ctx.progress('google');
         this.progressed.add('google');
       }
@@ -1829,19 +1897,25 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       const relayed = await this.popupWait(() => this.readRelay(relayId, relayReadKey, relayKey));
       this.tokenRead = true;
       ctx.progress('token');
+      // Piece 6: a passkey's answer (readRelay took it only in a login that offered one): its own steps 7 to 10.
+      if (isRelayPasskey(relayed.payload)) {
+        // The same residual as a Google sign-in's `google` (here: the user at the chooser and the device's sheet, and
+        // the relay's legs): the port record has no room for a stage name of its own (TIMINGS_MAX_KEYS), and the two
+        // never meet in one sign-in. The vault's own check of the answer falls in `verify`.
+        mark('google');
+        signinMark(SIGNIN_MARKS.token);
+        this.popupStages(relayed, timings, 'google');
+        return await this.passkeyLogin(relayed.payload.passkey, { app, scopeCheck, sessionKey, session, passkeyExpiresAtMs: passkeyExpiresAtMs as number, timings, mark, lap: () => lap });
+      }
+      // A token in a login whose channel only the passkey needed (no email, no record): the window keeps no follow-up
+      // mode for it (auth/login-page.ts), so the vault writes nothing to it either, exactly as before piece 6.
+      if (passkeyOn && !emailOn && !recordOn && this.follow) {
+        this.follow.close();
+        this.follow = null;
+      }
       mark('google');
       signinMark(SIGNIN_MARKS.token);
-      // The popup's and the relay's own parts of hello → token, each measured on one clock and passed as a duration.
-      for (const stage of POPUP_STAGES) {
-        const ms = relayed.popupTimings?.[stage];
-        if (ms === undefined) continue;
-        timings[stage] = ms;
-        timings.google = Math.max(0, (timings.google ?? 0) - ms);
-      }
-      if (relayed.heldMs !== null) {
-        timings.relayHeld = relayed.heldMs;
-        timings.google = Math.max(0, (timings.google ?? 0) - relayed.heldMs);
-      }
+      this.popupStages(relayed, timings, 'google');
       // An email login never went to Google: the same residual is the relay's network legs (timings.ts `emailRelay`).
       if (isJsonFormToken(relayed.payload.idToken) && timings.google !== undefined) {
         timings.emailRelay = timings.google;
@@ -2143,6 +2217,181 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       }
     } finally {
       zero(salt, relayKey, relayReadKey, followKey);
+    }
+  }
+
+  /**
+   * Piece 6 (docs/passkey-spec.md 6.4 "The vault"): steps 7 to 10 of a passkey sign-in, from the passkey's first answer.
+   *
+   * 7. The answer checked (passkey.ts `checkPasskeyAnswer`: the settings, the record and the identity on both
+   *    providers, the proof built from the vault's own claims and verified, the identity's removal read). Anything
+   *    short of `ok` is told to the window (`passkey_check`) before anything is sent; the window answers with another
+   *    passkey answer (try again, or a registering Continue), with `keep` after a waiting removal (go on), or with
+   *    `{error}` (the sign-in ends). At most PASSKEY_NOTICES_MAX notices.
+   * 8. The path: the passkey identity's own (`{scope}#passkey#{sub}#0`; a passkey is only ever a root), the device's
+   *    pin checked, the banners read for `leave`.
+   * 9. The chain: always POST /v1/login (never the split flow, whatever `loginFlow` says), the session key's counter-1
+   *    signature over the passkey CKD payload (it covers the proof's exact text); recovery as for a token.
+   * 10. The key: decrypted under the pairing check for that path; no moved path is taken (a passkey has no link to move it).
+   *
+   * No early part (instant sign-in) and no email: a passkey sign-in has neither in this piece.
+   */
+  private async passkeyLogin(first: RelayPasskeyAnswer, x: PasskeyRun): Promise<LoginSuccess> {
+    const { ctx } = this;
+    const { env, config } = ctx;
+    const { timings, sessionKey } = x;
+    // Nothing of the email sharing sheet: a passkey sign-in has no address to share, so the window may leave at the chain.
+    this.emailShareOffered = false;
+    const nonce = passkeySessionNonce(x.session);
+    let signIn: PasskeySignIn;
+    try {
+      const input = {
+        env,
+        scopeId: config.scopeId,
+        nonce,
+        expiresAtMs: x.passkeyExpiresAtMs,
+        nowMs: () => ctx.clock.now(),
+        views: ctx.near.independent(this.abortCtl.signal),
+        settings: (fresh: boolean) => this.passkeySettingsRead(fresh),
+      };
+      let answer = first;
+      // A refusal the vault reached without a new answer (a waiting removal that took force while its notice was read).
+      let held: PasskeyOutcome | null = null;
+      for (;;) {
+        const outcome: PasskeyOutcome = held ?? (await checkPasskeyAnswer(answer, input));
+        held = null;
+        this.check();
+        if (outcome.kind === 'ok') {
+          signIn = outcome.signIn;
+          break;
+        }
+        const follow = this.follow;
+        if (!follow || follow.noticesSent >= PASSKEY_NOTICES_MAX) throw passkeyStop(outcome);
+        const slot = await follow.notice(passkeyCheckNotice(outcome), true);
+        const reply = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
+        this.check();
+        if (outcome.kind === 'removal_waiting' && 'choice' in reply && reply.choice === 'keep') {
+          // The person may have read the notice for a while: if the removal took force meanwhile (or is about to),
+          // nothing is sent; the window is told as for a removal in force (or, with no notice left, the sign-in ends so).
+          if (outcome.effectiveAtMs <= ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS) {
+            held = { kind: 'removed', effectiveAtMs: outcome.effectiveAtMs };
+            continue;
+          }
+          signIn = outcome.signIn;
+          break;
+        }
+        if (isRelayPasskey(reply)) {
+          answer = reply.passkey;
+          continue;
+        }
+        if ('error' in reply) throw reply.error === 'storage_unavailable' ? fail('storage_unavailable', 'This browser blocked the storage the sign-in needs') : fail('login_cancelled', 'The sign-in was cancelled');
+        throw fail('token_invalid', 'The sign-in answer was refused');
+      }
+    } finally {
+      nonce.fill(0);
+    }
+    x.mark('verify');
+
+    // Step 8: the app's scope as the registry has it, then the passkey identity's own path.
+    const scope = await x.scopeCheck;
+    this.check();
+    timings.scopeCheck = Math.max(0, scope.ms);
+    x.mark('scopeWait');
+    if (scope.problem === 'unchecked') throw fail('api_unavailable', 'Could not check the app’s scope on NEAR', { reason: 'scope_unchecked' });
+    if (scope.problem === 'mismatch') throw fail('config_mismatch', 'The app’s scope does not match the on-chain registry', { reason: 'scope_mismatch' });
+    const who: Who = { ref: { provider: PASSKEY_PROVIDER, sub: signIn.sub }, token: signIn.proof, expMs: signIn.expiresAtMs };
+    const path = loginPath(config.scopeId, PASSKEY_PROVIDER, signIn.sub, KEY_INDEX);
+    // D263: the root this device last opened for this passkey (only ever itself).
+    await this.checkPin(who.ref, who.ref);
+    // D990: the banners for `leave` (a failed read is made once more; two failures keep the window).
+    const readOnce = (): Promise<LinkBanner[] | null> => (this.aborted || this.leaveClosed || this.leaveSettled ? Promise.resolve(null) : accountBanners(ctx, who, path, null, null).catch(() => null));
+    const leaveBanners = this.follow && this.earlyCloseAt(x.app) ? accountBanners(ctx, who, path, null, null).catch(readOnce) : null;
+
+    // Step 9: the chain, combined only.
+    ctx.progress('chain');
+    this.leaveAtChain(false, leaveBanners, x.app);
+    // No early lines in the window: the display closes as for a link (the early part runs for tokens only).
+    this.display?.atChain(this.follow, { linked: true });
+    const prepStarted = ctx.perfNow();
+    const appKey = newAppKey();
+    const { pk1, pk2 } = appKey.publicKey.AppPublicKeyPV;
+    timings.chainPrep = ctx.perfNow() - prepStarted;
+    const pairing = this.checkAhead(path);
+    const { expiresAtMs, maxUses, salt } = x.session;
+    const chain = new LoginChain(ctx, () => this.check(), this.abortCtl.signal, timings, {
+      sessionKey,
+      path,
+      maxUses,
+      expiresAtMs,
+      tokenExpMs: who.expMs,
+      pk1,
+      pk2,
+      link: null,
+      passkeyProof: signIn.proof,
+      body: { jwt: signIn.proof, sessionPublicKey: Array.from(sessionKey.publicKey), expiresAtMs, salt: Array.from(salt), keyIndex: KEY_INDEX, maxUses, signature: [], pk1, pk2 },
+    });
+    pairing.start();
+    const result = await chain.combined().finally(pairing.stop);
+    this.check();
+    x.mark('chain');
+
+    // Step 10: the key, for this path only.
+    let s: Bytes;
+    try {
+      s = decryptCkd(result, appKey.a, ckdAppId(env.signer, path), env.ckdNetworkKey, pairing.take());
+    } catch {
+      throw fail('pairing_failed', 'The key failed its check against the pinned network key');
+    }
+    const prk = extractPrk(s);
+    try {
+      const addresses = deriveWalletAddresses(prk);
+      x.mark('decrypt');
+      this.keyIn = true;
+      this.display?.keyArrived({ stellar: addresses.stellar, evm: addresses.evm, near: addresses.near });
+      this.display?.settled(null);
+      this.check();
+      void this.writePin(who.ref, who.ref);
+      this.leaveClosed = true;
+      this.settleLeave(null);
+      if (!this.windowHasLeft) await this.display?.beforeLastWord();
+      this.check();
+      this.afterword(who, path, null);
+      return {
+        earlyWrite: null,
+        prk,
+        addresses,
+        path,
+        expiresAtMs,
+        maxUses,
+        sessionKey,
+        timings,
+        markedAt: x.lap(),
+        identity: { provider: PASSKEY_PROVIDER, sub: signIn.sub },
+        linked: null,
+        supportId: chain.supportId,
+        sealedEmail: null,
+        sealedEmailLater: null,
+        lateMatch: false,
+        emailShare: false,
+        popup: (this.helloSource as WindowRef | null) ?? null,
+      };
+    } catch (e) {
+      prk.fill(0);
+      throw e;
+    }
+  }
+
+  /** The popup's and the relay's own parts of hello → answer, each measured on one clock and passed as a duration, out of `residual`. */
+  private popupStages(relayed: Relayed, timings: Record<string, number>, residual: 'google'): void {
+    for (const stage of POPUP_STAGES) {
+      const ms = relayed.popupTimings?.[stage];
+      if (ms === undefined) continue;
+      timings[stage] = ms;
+      timings[residual] = Math.max(0, (timings[residual] ?? 0) - ms);
+    }
+    if (relayed.heldMs !== null) {
+      timings.relayHeld = relayed.heldMs;
+      timings[residual] = Math.max(0, (timings[residual] ?? 0) - relayed.heldMs);
     }
   }
 
@@ -3112,6 +3361,13 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       }
       throw fail('google_error', 'Google returned an error', { error: payload.error });
     }
+    // Piece 6: a passkey's answer only in a login that offered a passkey (passkey.ts `passkeyOffered`): anywhere else
+    // it is refused as any malformed answer is, so a page on an older SDK, or an env with the switch off, never takes one.
+    if (isRelayPasskey(payload)) {
+      if (!this.passkeyOffered) throw fail('token_invalid', 'The sign-in answer was refused');
+      const held = payload._heldMs;
+      return { payload: { passkey: payload.passkey }, popupTimings: payload.timings ?? null, heldMs: held ?? null };
+    }
     if (!isRelayToken(payload)) throw fail('token_invalid', 'The sign-in answer was refused');
     // The follow-up fields count only in a login that offered them (a Google-only popup never sends them); a
     // record-only login's token may only say its access token follows.
@@ -3124,6 +3380,33 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     void _heldMs;
     return { payload: clean as RelayTokenPayload, popupTimings: payload.timings ?? null, heldMs: held ?? null };
   }
+}
+
+/** What a passkey sign-in takes over from `runLogin` (its steps 1 to 6). */
+interface PasskeyRun {
+  app: AppConfig;
+  scopeCheck: Promise<{ problem: 'mismatch' | 'unchecked' | null; ms: number }>;
+  sessionKey: SessionKey;
+  /** The session's commitment (the nonce's preimage): the passkey challenge's nonce is its hash. */
+  session: { signer: string; scopeId: string; sessionPublicKey: Uint8Array; expiresAtMs: number; keyIndex: number; maxUses: number; salt: Uint8Array };
+  passkeyExpiresAtMs: number;
+  timings: Record<string, number>;
+  mark: (name: string) => void;
+  lap: () => number;
+}
+
+/** The window's `passkey_check` notice for a refusal (names a kind, a time, a code: never a key, an id or a `sub`). */
+function passkeyCheckNotice(o: PasskeyRefused): FollowNotice {
+  if (o.kind === 'unchecked') return { t: 'passkey_check', result: 'unchecked', code: o.code };
+  if (o.kind === 'removed' || o.kind === 'removal_waiting') return { t: 'passkey_check', result: o.kind, effectiveAtMs: o.effectiveAtMs };
+  return { t: 'passkey_check', result: 'not_ready' };
+}
+
+/** A passkey sign-in that can't tell the window (no notice left): it ends with an existing code (no new one, D1028). */
+function passkeyStop(o: PasskeyRefused): VaultError {
+  if (o.kind === 'unchecked') return fail('api_unavailable', 'Journear Passport couldn’t check this passkey; try again', { reason: 'passkey_unchecked' });
+  if (o.kind === 'removed') return fail('login_method_unavailable', 'This passkey no longer opens this wallet', { reason: 'passkey_removed' });
+  return fail('login_cancelled', 'The sign-in was cancelled');
 }
 
 /** `hana.linkAccount({method})`'s input: the logged-in wallet (its path names the account root). */
@@ -3159,7 +3442,8 @@ export class PendingLink extends PopupTask<MadeLink> {
     const { env, config } = ctx;
     const scopeId = config.scopeId;
     const root = pathOwner(task.path);
-    if (!root) throw fail('link_refused', 'This wallet can’t take another sign-in method', { reason: 'unsupported' });
+    // A passkey wallet's backup is a later piece's (its proof for `link_account` is not built): refused as unsupported.
+    if (!root || root.provider === PASSKEY_PROVIDER) throw fail('link_refused', 'This wallet can’t take another sign-in method', { reason: 'unsupported' });
     let app: AppConfig;
     try {
       app = await ctx.appConfig();
@@ -3503,7 +3787,8 @@ async function accountBanners(ctx: LoginContext, who: Who, path: string, linked:
     if (self && !fresh) continue;
     const banner: LinkBanner = { provider: m.provider, status: m.active ? 'active' : 'pending', effectiveAtMs: m.effectiveAtMs, fresh };
     // Cancel: any active identity of the account; Remove: the root (the member itself would be signing in with it).
-    const kind = self ? null : m.active ? (whoIsRoot ? 'unlink' : null) : 'cancel';
+    // A passkey sign-in offers neither yet (piece 6-1): its proof for a link change is a later piece's.
+    const kind = self || who.ref.provider === PASSKEY_PROVIDER ? null : m.active ? (whoIsRoot ? 'unlink' : null) : 'cancel';
     if (kind && offered && out.length < 4) {
       const salt = randomBytes(32);
       const nonce = linkChangeNonce(ctx.env.signer, scopeId, kind, rootIk, fromHex(m.key), account.epoch, salt);
@@ -3845,6 +4130,11 @@ interface ChainInput {
   pk2: string;
   /** An automatic link (D133): the counter-1 signature is over the linked CKD payload, and the recovery is D137's. */
   link: { jwt: string; immediate: boolean } | null;
+  /**
+   * Piece 6: a passkey sign-in's proof text (the body's `jwt`): the counter-1 signature is over the passkey CKD payload
+   * (it covers the proof's exact text, as the contract checks), and only `combined()` may run (never the split flow).
+   */
+  passkeyProof?: string;
   body: LoginBody;
 }
 
@@ -3928,7 +4218,12 @@ export class LoginChain {
   private async body(): Promise<LoginBody> {
     const started = this.ctx.perfNow();
     const key = this.i.sessionKey.keyPair.privateKey;
-    const signature = this.i.link ? await signDeriveLinked(key, this.i.pk1, this.i.pk2, this.i.link.jwt, this.i.link.immediate) : await signDerive(key, 1, this.i.pk1, this.i.pk2);
+    const signature =
+      this.i.passkeyProof !== undefined
+        ? await signSessionMessage(key, 1, passkeyCkdPayload(this.i.passkeyProof, this.i.pk1, this.i.pk2))
+        : this.i.link
+          ? await signDeriveLinked(key, this.i.pk1, this.i.pk2, this.i.link.jwt, this.i.link.immediate)
+          : await signDerive(key, 1, this.i.pk1, this.i.pk2);
     this.timings.chainPrep = (this.timings.chainPrep ?? 0) + (this.ctx.perfNow() - started);
     return { ...this.i.body, signature: Array.from(signature) };
   }
@@ -4040,6 +4335,8 @@ export class LoginChain {
   }
 
   private async runSplit(): Promise<CkdResult> {
+    // A passkey session is opened only by POST /v1/login (its proof is in the derivation's payload): never split.
+    if (this.i.passkeyProof !== undefined) throw fail('derive_failed', 'A passkey sign-in has no split flow');
     const { jwt, sessionPublicKey, expiresAtMs, salt, keyIndex, maxUses } = this.i.body;
     const proof = await signCreate(this.i.sessionKey.keyPair.privateKey, {
       signer: this.ctx.env.signer,

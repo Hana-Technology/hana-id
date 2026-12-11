@@ -995,7 +995,8 @@ page is one (packages/web `vault/frame.ts`).
 Headers: `content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;
 font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors <origins | 'none'>; connect-src <API_URL origin>
 <NEAR_RPC origin> [<NEAR_RPC_FALLBACK origin>] https://www.googleapis.com [<EMAIL_ISSUER_URL origin>]` (the issuer only when it isn't the API's own origin: the vault calls google-match, batch 8b; a malformed `EMAIL_ISSUER_URL` is a `503 misconfigured` page), `cross-origin-resource-policy: cross-origin`, `cache-control: no-store`,
-`referrer-policy: no-referrer`, `x-content-type-options: nosniff`.
+`referrer-policy: no-referrer`, `x-content-type-options: nosniff`, `permissions-policy: publickey-credentials-get=(),
+publickey-credentials-create=()` (the vault's frame never asks for a passkey; passkey piece 6-1).
 
 Errors are an empty HTML page with `frame-ancestors 'none'` and no config: `403` (`unknown_app`, `app_suspended`,
 `scope_conflict`, `too_many_origins` > 20), `503` (`config_unavailable`, `misconfigured` when `API_URL` or `NEAR_RPC`
@@ -1025,7 +1026,9 @@ One thin Worker per Hana origin in every env (D66; `workers.dev` in dev envs, a 
 | both | `/.well-known/hana-build` | `{"build": "<id>" \| null}` (D384): the build id this Worker was deployed with (`HANA_BUILD`, set only by `deploy:pages`; `null` when unset or not an id), `application/json`, `no-store`, the 404's headers (`frame-ancestors 'none'`, `nosniff`); never reaches the assets or the API |
 | both | any other path | a static asset, never HTML (`*.html` and `text/html` → `404`) |
 
-Pages carry the base policy plus their directives, `no-store`, `no-referrer`, `nosniff`, no COOP; a missing page file
+Pages carry the base policy plus their directives, `no-store`, `no-referrer`, `nosniff`, no COOP, and
+`permissions-policy: publickey-credentials-get=(self), publickey-credentials-create=(self)` on `/login`, `/home` and
+`/export` (the windows that may ask for a passkey; passkey piece 6-1), `=()` for both on every other page; a missing page file
 is a `503` page. The bundles carry the build id of the web build that made them (D384): the vault's module and the
 pointer at `/vault.js` both start with `/* hana-build <id> */`, each auth page has `<meta name="hana-build" content="<id>">` (the auth scripts' content
 hashes don't depend on it). Every asset carries `content-security-policy: default-src 'none'; frame-ancestors 'none'; sandbox`

@@ -230,6 +230,10 @@ describe('per-env build', () => {
     });
   const assetText = (b: BuiltEnv) => files(join(b.dir, ASSET_DIR)).filter((f) => f.endsWith('.js')).map((f) => readFileSync(f, 'utf8')).join('\n');
 
+  it('passkey piece 6-1: no page calls a WebAuthn Signal API (nothing ever asks a browser to forget a passkey)', () => {
+    for (const b of [built, builtProd]) expect(assetText(b)).not.toMatch(/signal(?:Unknown|AllAccepted)Credentials?|signalCurrentUserDetails/u);
+  });
+
   it('writes every page with a meta CSP, one same-origin stylesheet and one same-origin module script, nothing inline', () => {
     for (const page of AUTH_PAGES) {
       const html = readFileSync(join(built.dir, page.file), 'utf8');

@@ -46,7 +46,7 @@ const GOOGLE_ERROR = /^[a-z_]{1,64}$/u;
  * - `sealedEmail`: beside an email login's token, the issuer's `verify` answer's sealed address (opaque to the
  *   popup's relay and the vault; only the API opens it).
  */
-export type RelayPayload = RelayTokenPayload | (({ accessToken: string } | { error: string; claim?: string } | { choice: MemberChoice }) & { timings?: Record<string, number> });
+export type RelayPayload = RelayTokenPayload | RelayPasskeyPayload | (({ accessToken: string } | { error: string; claim?: string } | { choice: MemberChoice }) & { timings?: Record<string, number> });
 
 /** The popup's answer to `member_link`: go on with the sign-in, or stop it to remove this sign-in from the wallet. */
 export type MemberChoice = 'keep' | 'remove';
@@ -67,6 +67,67 @@ export interface RelayTokenPayload {
 
 /** Whether a relay payload is a token (rather than an access token or an error). */
 export const isRelayToken = (p: RelayPayload): p is RelayTokenPayload => 'idToken' in p;
+
+/**
+ * A passkey's answer, as the sign-in window relays it (only in a sign-in whose auth-params offered `passkey`): the
+ * parts of `navigator.credentials.get()`'s answer exactly as the browser returned them, base64url without padding.
+ * It carries no claim: the vault builds the proof itself from its own `aud`, the `passkeyExpiresAtMs` it sent and the
+ * session nonce, so a challenge the window built from anything else fails the proof's check.
+ *
+ * - `form`: `registering` for a passkey's first proof (its challenge names the key and the passkey's id, so the
+ *   window sends `key`, the public key it read at creation, in the identity rule's form); `ordinary` otherwise (no
+ *   key: the vault finds the record).
+ * - `id`: the credential's raw id (1 to 1023 bytes); `authData`, `clientData`: the two signed statements;
+ *   `sig`: the signature as the authenticator gave it (ES256: DER; RS256: 256 bytes).
+ *
+ * SECURITY: an answer is a credential while it is fresh. Never log it; drop it once used.
+ */
+export interface RelayPasskeyAnswer {
+  form: 'registering' | 'ordinary';
+  id: string;
+  authData: string;
+  clientData: string;
+  sig: string;
+  key?: { alg: 1 | 2; key: string };
+}
+
+/** A passkey's answer in a relay slot (RelayPayload's passkey form). */
+export interface RelayPasskeyPayload {
+  passkey: RelayPasskeyAnswer;
+  timings?: Record<string, number>;
+}
+
+/** Whether a relay payload is a passkey's answer. */
+export const isRelayPasskey = (p: RelayPayload): p is RelayPasskeyPayload => 'passkey' in p;
+
+/** The bounds of a relayed passkey answer's parts, in bytes (each the contract's own, or WebAuthn's). */
+export const PASSKEY_ANSWER_LIMITS = Object.freeze({ id: [1, 1023], authData: [37, 512], clientData: [1, 1024], sig: [8, 256] } as const);
+/** The public key's one byte form by algorithm (ES256 1: 33 bytes; RS256 2: 267 bytes). */
+const PASSKEY_KEY_BYTES: Readonly<Record<number, number>> = Object.freeze({ 1: 33, 2: 267 });
+
+/** A base64url text (no padding) of `min` to `max` bytes, in its one spelling. */
+function isB64Bytes(v: unknown, min: number, max: number): v is string {
+  if (typeof v !== 'string' || v.length === 0 || v.length > Math.ceil((max * 4) / 3) || !/^[A-Za-z0-9_-]+$/u.test(v)) return false;
+  let bytes: Uint8Array;
+  try {
+    bytes = base64UrlDecode(v);
+  } catch {
+    return false;
+  }
+  return bytes.length >= min && bytes.length <= max && base64UrlEncode(bytes) === v;
+}
+
+export function isRelayPasskeyAnswer(v: unknown): v is RelayPasskeyAnswer {
+  if (!isObj(v)) return false;
+  const keys = Object.keys(v);
+  if (!keys.every((k) => ['form', 'id', 'authData', 'clientData', 'sig', 'key'].includes(k))) return false;
+  const L = PASSKEY_ANSWER_LIMITS;
+  if (!isB64Bytes(v.id, L.id[0], L.id[1]) || !isB64Bytes(v.authData, L.authData[0], L.authData[1]) || !isB64Bytes(v.clientData, L.clientData[0], L.clientData[1]) || !isB64Bytes(v.sig, L.sig[0], L.sig[1])) return false;
+  if (v.form === 'ordinary') return v.key === undefined;
+  if (v.form !== 'registering' || !isObj(v.key) || Object.keys(v.key).length !== 2) return false;
+  const size = PASSKEY_KEY_BYTES[v.key.alg as number];
+  return (v.key.alg === 1 || v.key.alg === 2) && size !== undefined && isB64Bytes(v.key.key, size, size);
+}
 
 /** Case B: proof that this popup ran the email step for the address whose `sub` is `emailSub`. */
 export interface CaseBProof {
@@ -98,9 +159,9 @@ const TOKEN_EXTRAS: readonly string[] = ['accessToken', 'access', 'caseB', 'as',
 export const isSealedEmailText = (v: unknown): v is string => typeof v === 'string' && v.length > 4 && v.length <= 1024 && /^se1\.[A-Za-z0-9_-]+$/u.test(v);
 
 /**
- * True for `{idToken[, accessToken | access, caseB, as]}`, `{accessToken}` or `{error: ^[a-z_]{1,64}$}` (with
- * `claim` only beside `token_has_pii`: the popup refused an ID token before relaying it), each with an optional
- * `timings` record.
+ * True for `{idToken[, accessToken | access, caseB, as]}`, `{passkey}` (RelayPasskeyAnswer), `{accessToken}` or
+ * `{error: ^[a-z_]{1,64}$}` (with `claim` only beside `token_has_pii`: the popup refused an ID token before relaying
+ * it), each with an optional `timings` record.
  */
 export function isRelayPayload(v: unknown): v is RelayPayload {
   if (!isObj(v)) return false;
@@ -115,6 +176,7 @@ export function isRelayPayload(v: unknown): v is RelayPayload {
     if (v.sealedEmail !== undefined && !isSealedEmailText(v.sealedEmail)) return false;
     return v.as === undefined || v.as === 'link' || v.as === 'session' || v.as === 'proof';
   }
+  if (keys.includes('passkey')) return keys.length === 1 && isRelayPasskeyAnswer(v.passkey);
   if (keys.length === 2 && keys.includes('error') && keys.includes('claim')) {
     return v.error === 'token_has_pii' && typeof v.claim === 'string' && RELAY_CLAIM_NAME.test(v.claim);
   }
@@ -214,6 +276,15 @@ export interface LinkBanner {
  * - `early_confirmed`: the key arrived; `lines` are the shortened forms of the key's own addresses (1 to 3);
  * - `early_discard`: what `early_found` or `early_new` showed no longer holds: back to the plain wait.
  *
+ * One notice is a passkey sign-in's, before anything is sent (only in a sign-in that offered `passkey`):
+ * - `passkey_check`: the vault could not open a wallet with the passkey's answer yet, and the sign-in waits for the
+ *   window. `result`: `not_ready` (no record of this passkey on chain: a sign-up that never finished, or providers a
+ *   moment behind); `unchecked` (the chain could not be checked: a provider down, the two disagreeing, or the vault's
+ *   own check refused the proof, `code` its refusal); `removed` (a removal of this passkey is in force since
+ *   `effectiveAtMs`); `removal_waiting` (a removal takes force at `effectiveAtMs`). The window answers in the next
+ *   slot with another passkey answer (`{passkey}`: try again, or a registering proof that finishes a sign-up), with
+ *   `{choice: 'keep'}` after `removal_waiting` only (go on signing in), or with `{error}` (the user stopped).
+ *
  * One notice lets the window go (instant sign-in's step 1): `leave`, written once the sign-in has reached its
  * `chain` step with no link attached in an app without the `at_login` email sheet, when nothing after that point can
  * need the window. `banners` are the wallet's link banners as the vault read them then, without any action (no proof
@@ -238,7 +309,12 @@ export type FollowNotice =
   | { t: 'early_new' }
   | { t: 'early_confirmed'; lines: EarlyLine[] }
   | { t: 'early_discard' }
-  | { t: 'leave'; banners: LinkBanner[] };
+  | { t: 'leave'; banners: LinkBanner[] }
+  | { t: 'passkey_check'; result: PasskeyCheckResult; effectiveAtMs?: number; code?: string };
+
+/** Why a passkey's answer opened no wallet yet (the `passkey_check` notice). */
+export type PasskeyCheckResult = 'not_ready' | 'unchecked' | 'removed' | 'removal_waiting';
+export const PASSKEY_CHECK_RESULTS: readonly PasskeyCheckResult[] = Object.freeze(['not_ready', 'unchecked', 'removed', 'removal_waiting']);
 
 /** The follow-up notices that need no answer: the popup shows them and reads the next notice slot at once. */
 export const isUnansweredNotice = (n: FollowNotice): n is Extract<FollowNotice, { t: 'early_found' | 'early_new' | 'early_confirmed' | 'early_discard' }> =>
@@ -337,6 +413,15 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
     case 'early_new':
     case 'early_discard':
       return keys.length === 1;
+    case 'passkey_check':
+      return (
+        only('t', 'result', 'effectiveAtMs', 'code') &&
+        typeof v.result === 'string' &&
+        (PASSKEY_CHECK_RESULTS as readonly string[]).includes(v.result) &&
+        // A date goes with a removal, and only with one.
+        (v.result === 'removed' || v.result === 'removal_waiting' ? isMsValue(v.effectiveAtMs) : v.effectiveAtMs === undefined) &&
+        (v.code === undefined || (v.result === 'unchecked' && typeof v.code === 'string' && /^[a-z0-9_]{1,64}$/u.test(v.code)))
+      );
     case 'leave':
       // The banners say only what is there: an action (a proof to ask for) comes with `done`, never here.
       return keys.length === 2 && only('t', 'banners') && isBanners(v.banners) && v.banners.every((b) => b.action === undefined);

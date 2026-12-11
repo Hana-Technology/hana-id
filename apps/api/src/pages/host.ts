@@ -23,7 +23,7 @@
 import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
 import { BUILD_PATH, VAULT_POINTER_LIMIT, type VaultScriptRef, deployedBuild, parseVaultPointer } from '../build.ts';
 import { log } from '../log.ts';
-import { BASE_CSP, GOOGLE_CERTS_ORIGIN, VAULT_PAGE_PATH, VAULT_SCRIPT_PATH, VAULT_SCRIPT_TAG, originOf, pageHeaders } from '../vault/page.ts';
+import { BASE_CSP, GOOGLE_CERTS_ORIGIN, PASSKEY_PAGE_POLICY, VAULT_PAGE_PATH, VAULT_SCRIPT_PATH, VAULT_SCRIPT_TAG, originOf, pageHeaders } from '../vault/page.ts';
 
 /** The vault origin's Worker (wrangler.vault.jsonc). */
 export interface VaultHostEnv {
@@ -140,7 +140,11 @@ export const AUTH_PAGE_PATHS = ['/login', '/login/email', '/login/callback', '/a
  * export windows are opened by the partner page or the vault and must stay reachable from them.
  */
 export const AUTH_PAGE_HEADERS: Readonly<Record<string, Record<string, string>>> = Object.freeze({
-  '/home': { 'cross-origin-opener-policy': 'same-origin-allow-popups' },
+  // Passkey piece 6-1: the three pages a passkey is asked for in (the sign-in window, Home, the export window) allow
+  // WebAuthn for their own origin; every other page keeps pageHeaders' `()` for both.
+  '/login': { 'permissions-policy': PASSKEY_PAGE_POLICY },
+  '/export': { 'permissions-policy': PASSKEY_PAGE_POLICY },
+  '/home': { 'cross-origin-opener-policy': 'same-origin-allow-popups', 'permissions-policy': PASSKEY_PAGE_POLICY },
 });
 
 const ERROR_HTML = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>Journear Passport</title></head><body></body></html>\n';

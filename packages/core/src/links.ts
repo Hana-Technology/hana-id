@@ -149,6 +149,11 @@ export interface IdentityView {
   effectiveAtMs: number | null;
   /** The epoch of its account (its root's), 0 without one. */
   accountEpoch: number;
+  /**
+   * The removal of its account's root (itself, for a root), waiting or in force (contract layout v7). Absent: none,
+   * or a contract before v7.
+   */
+  retirement?: RetirementView;
 }
 
 export interface AccountMember {
@@ -203,7 +208,8 @@ export function parseIdentityView(raw: unknown): IdentityView {
   if ((status === 'own') !== (root === null)) throw new ViewShapeError('get_identity root');
   const eff = raw.effective_at_ms;
   if (eff !== undefined && eff !== null && !isU64(eff)) throw new ViewShapeError('get_identity effective_at_ms');
-  return { key: raw.key, status, opened: raw.opened, root, effectiveAtMs: isU64(eff) ? eff : null, accountEpoch: raw.account_epoch };
+  const retirement = parseRetirement(raw.retirement, 'get_identity retirement');
+  return { key: raw.key, status, opened: raw.opened, root, effectiveAtMs: isU64(eff) ? eff : null, accountEpoch: raw.account_epoch, ...(retirement ? { retirement } : {}) };
 }
 
 export function parseAccountView(raw: unknown): AccountView | null {
@@ -222,15 +228,18 @@ export function parseAccountView(raw: unknown): AccountView | null {
   return { root: { provider: raw.root.provider, sub: raw.root.sub }, members, epoch: raw.epoch, unlinked: raw.unlinked as string[], ...(retirement ? { retirement } : {}) };
 }
 
-/** `retirement` of `get_account`: absent or null (none, or a contract before v7) reads as none; anything else must have the v7 shape. */
-function parseRetirement(raw: unknown): RetirementView | null {
+/**
+ * `retirement` of `get_account` and `get_identity`: absent or null (none, or a contract before v7) reads as none;
+ * anything else must have the v7 shape.
+ */
+function parseRetirement(raw: unknown, what = 'get_account retirement'): RetirementView | null {
   if (raw === undefined || raw === null) return null;
   const at = isObj(raw) ? raw.in_force_at_ms : undefined;
   if (!isObj(raw) || !isHex32(raw.requested_by) || !isU64(raw.requested_at_ms) || !isU64(raw.effective_at_ms) || typeof raw.in_force !== 'boolean' || typeof raw.recorded !== 'boolean' || (at !== null && !isU64(at))) {
-    throw new ViewShapeError('get_account retirement');
+    throw new ViewShapeError(what);
   }
   // In force and its moment go together; only one in force can be recorded.
-  if (raw.in_force !== (at !== null) || (raw.recorded && !raw.in_force)) throw new ViewShapeError('get_account retirement');
+  if (raw.in_force !== (at !== null) || (raw.recorded && !raw.in_force)) throw new ViewShapeError(what);
   return { requestedBy: raw.requested_by, requestedAtMs: raw.requested_at_ms, effectiveAtMs: raw.effective_at_ms, inForce: raw.in_force, inForceAtMs: at, recorded: raw.recorded };
 }
 

@@ -366,9 +366,11 @@ export function longSessionsProblem(m: { network: string; longSessions?: { enabl
  * passkey-spec.md piece 6, P5-a: the manifest's passkey switch. Its passkey domain must be the auth origin's exact host
  * ("Domains and pages": `rp_id = host(authOrigin)`, never a parent name), so a changed `authOrigin` can't move it
  * unseen; and it is testnet only until production's passkey domain is chosen (D966 decision 14) and passkeys are
- * decided for that network. One message each; empty when there is no block or nothing is wrong.
+ * decided for that network. Piece 6-1: it needs `rpcFallback` too, since the vault checks every passkey on two NEAR
+ * providers and refuses each one with a single provider (passkey-spec.md 6.7). One message each; empty when there is
+ * no block or nothing is wrong.
  */
-export function passkeyProblems(m: { network: string; authOrigin?: string | undefined; passkey?: { rpId: string } | undefined }): string[] {
+export function passkeyProblems(m: { network: string; authOrigin?: string | undefined; rpcFallback?: string | undefined; passkey?: { rpId: string } | undefined }): string[] {
   if (!m.passkey) return [];
   const problems: string[] = [];
   if (m.network !== 'testnet') problems.push(`passkey is for testnet only: turning passkeys on for ${m.network} needs production's passkey domain and its own decision first`);
@@ -380,6 +382,7 @@ export function passkeyProblems(m: { network: string; authOrigin?: string | unde
   }
   if (host === null) problems.push('passkey needs authOrigin: the passkey domain is the auth origin’s host');
   else if (m.passkey.rpId !== host) problems.push(`passkey.rpId must be the auth origin’s exact host (${host}), never a parent name or another host`);
+  if (m.rpcFallback === undefined) problems.push('passkey needs rpcFallback: the vault checks each passkey on two NEAR providers and refuses it with one');
   return problems;
 }
 

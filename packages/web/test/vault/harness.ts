@@ -35,6 +35,7 @@ import {
   walletProofsHash,
 } from '@hana-id/core';
 import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
+import { type PasskeyOrigin, isPasskeyProofText, passkeyAud, passkeySessionNonce, verifyPasskeyProofFor } from '@hana-id/core/passkey';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import type { VaultConfig } from '../../src/vault/config.ts';
 import type { LauncherCard, LauncherView } from '../../src/vault/launcher.ts';
@@ -387,6 +388,18 @@ export class FakeBackend {
    * and accounts by root identity key, each with its members.
    */
   readonly opened = new Set<string>();
+  /**
+   * Piece 6: the passkey views as the contract answers them. `get_passkey_config` (`origins` as `[rp_id, origin]`
+   * pairs), the records under `cred|key_id` (hex), the RSA lists under `cred`, and each identity's `retirement` (by
+   * identity key). A passkey proof at /v1/login is verified as the contract does (the core verifier, these views, the
+   * session's own nonce), and a registering one's key recorded.
+   */
+  passkeyConfig: { origins: [string, string][]; pending_origins: { rp_id: string; origin: string; effective_at_ms: number }[] } = { origins: [], pending_origins: [] };
+  readonly passkeyRecords = new Map<string, { alg: number; key: string }>();
+  readonly rsaLists = new Map<string, string[]>();
+  readonly retirements = new Map<string, Record<string, unknown>>();
+  /** The /v1/login bodies that carried a passkey proof, and what the fake contract made of each. */
+  readonly passkeyLogins: { body: Record<string, unknown>; outcome: string }[] = [];
   readonly accounts = new Map<string, { root: { provider: string; sub: string }; members: { key: string; provider: string; sub: string; effective_at_ms: number; active: boolean; auto: boolean }[]; epoch: number; unlinked: string[] }>();
   /** `get_config().unrecorded_wallets` (links open only when it is false, D135). */
   unrecordedWallets = false;
@@ -451,7 +464,8 @@ export class FakeBackend {
     if (found && m) {
       return { key, status: m.active ? 'member' : 'pending', opened: this.opened.has(key), root: found.account.root, effective_at_ms: m.effective_at_ms, account_epoch: found.account.epoch };
     }
-    return { key, status: 'own', opened: this.opened.has(key), account_epoch: found?.account.epoch ?? 0 };
+    const retirement = this.retirements.get(key);
+    return { key, status: 'own', opened: this.opened.has(key), account_epoch: found?.account.epoch ?? 0, ...(retirement ? { retirement } : {}) };
   }
 
   accountView(provider: string, sub: string): Record<string, unknown> | null {
@@ -542,11 +556,11 @@ export class FakeBackend {
   }
 
   /** The chain side of create_session (+ derive counter 1): used = 1 and the MPC's answer, or an error message. */
-  createSession(body: Record<string, unknown>, derive: boolean): { ok: true; result?: unknown; session: ChainSession } | { ok: false; reason: string } {
+  createSession(body: Record<string, unknown>, derive: boolean, passkeyWho?: { provider: string; sub: string }): { ok: true; result?: unknown; session: ChainSession } | { ok: false; reason: string } {
     const pkHex = toHex(Uint8Array.from(body.sessionPublicKey as number[]));
     if (this.sessions.has(pkHex)) return { ok: false, reason: 'session_key_in_use' };
     // The path identity, as contract v3 resolves it: the identity's own path, or its account root's (batch 7).
-    const who = FakeBackend.tokenIdentity(body.jwt as string);
+    const who = passkeyWho ?? FakeBackend.tokenIdentity(body.jwt as string);
     const pi = this.pathIdentityOf(who);
     if (pi === 'pending') return { ok: false, reason: 'link_pending' };
     let path = `${SCOPE}#${pi.provider}#${pi.sub}#${body.keyIndex as number}`;
@@ -560,6 +574,41 @@ export class FakeBackend {
     this.sessions.set(pkHex, session);
     if (derive) this.opened.add(identityKeyHex(SCOPE, path.split('#')[1]!, path.split('#')[2]!));
     return { ok: true, session, ...(derive ? { result: mpcAnswer(body.pk1 as string, session.path) } : {}) };
+  }
+
+  /** A passkey login as the contract checks it (the proof for this session, not removed), its record written if new. */
+  private async checkPasskeyLogin(b: Record<string, unknown>): Promise<{ provider: string; sub: string } | { refused: string }> {
+    // The pairs in force at the block's time: the list, and each addition whose time has come.
+    const now = this.serverNow();
+    const origins: PasskeyOrigin[] = [
+      ...this.passkeyConfig.origins.map(([rpId, origin]) => ({ rpId, origin })),
+      ...this.passkeyConfig.pending_origins.filter((p) => p.effective_at_ms <= now).map((p) => ({ rpId: p.rp_id, origin: p.origin })),
+    ];
+    const nonce = passkeySessionNonce({
+      signer: ENV.signer,
+      scopeId: SCOPE,
+      sessionPublicKey: Uint8Array.from(b.sessionPublicKey as number[]),
+      expiresAtMs: b.expiresAtMs as number,
+      keyIndex: b.keyIndex as number,
+      maxUses: b.maxUses as number,
+      salt: Uint8Array.from(b.salt as number[]),
+    });
+    const record = (cred: Uint8Array, keyId: Uint8Array) => {
+      const r = this.passkeyRecords.get(`${toHex(cred)}|${toHex(keyId)}`);
+      return r ? { alg: r.alg as 1 | 2, key: Uint8Array.from((r.key.match(/../gu) ?? []).map((h) => Number.parseInt(h, 16))) } : null;
+    };
+    const v = await verifyPasskeyProofFor(b.jwt as string, { nowMs: this.serverNow(), origins, record }, { aud: passkeyAud(SCOPE), nonce });
+    if (!v.ok) return { refused: v.code };
+    const key = identityKeyHex(SCOPE, 'passkey', v.proof.sub);
+    if (this.retirements.get(key)?.in_force === true) return { refused: 'removed' };
+    if (v.proof.form === 'registering') {
+      const place = `${toHex(v.proof.cred)}|${toHex(v.proof.keyId)}`;
+      if (!this.passkeyRecords.has(place)) {
+        this.passkeyRecords.set(place, { alg: v.proof.alg, key: toHex(v.proof.key) });
+        if (v.proof.alg === 2) this.rsaLists.set(toHex(v.proof.cred), [...(this.rsaLists.get(toHex(v.proof.cred)) ?? []), toHex(v.proof.keyId)]);
+      }
+    }
+    return { provider: 'passkey', sub: v.proof.sub };
   }
 
   fetch: typeof fetch = async (input, init) => {
@@ -623,7 +672,17 @@ export class FakeBackend {
     const b = call.body as Record<string, unknown>;
     if (call.path === '/v1/app') return json(200, { autoApprovePolicy: this.autoApprovePolicy, rawSign: this.rawSign, ...this.app, ...this.consentField(call.headers['x-hana-consent']), ...this.shareField(call.headers['x-hana-share']), serverTimeMs: this.serverNow(), ...this.timingsField(), requestId: 'rq' });
     if (call.path === '/v1/login') {
-      const r = this.createSession(b, true);
+      let passkeyWho: { provider: string; sub: string } | undefined;
+      if (typeof b.jwt === 'string' && isPasskeyProofText(b.jwt)) {
+        const checked = await this.checkPasskeyLogin(b);
+        if ('refused' in checked) {
+          this.passkeyLogins.push({ body: b, outcome: checked.refused });
+          return apiError(422, 'contract_rejected', { reason: checked.refused });
+        }
+        passkeyWho = checked;
+      }
+      const r = this.createSession(b, true, passkeyWho);
+      if (passkeyWho) this.passkeyLogins.push({ body: b, outcome: r.ok ? 'opened' : r.reason });
       const nearTx = this.nextTx();
       if (!r.ok && r.reason === 'session_key_in_use') return apiError(409, 'session_exists', { nearTx: null });
       if (!r.ok && r.reason === 'link_pending') return apiError(409, 'link_pending');
@@ -946,6 +1005,12 @@ export class FakeBackend {
       if (body.params.method_name === 'get_account') return answer(this.accountView(args.provider as string, args.sub as string));
       if (body.params.method_name === 'get_issuer_keys') return answer(args.provider === 'email' ? this.emailKeys : null);
       if (body.params.method_name === 'get_self_issued') return answer(args.provider === 'email' ? this.emailPolicy : null);
+      if (body.params.method_name === 'get_passkey_config') return answer(this.passkeyConfig);
+      if (body.params.method_name === 'get_passkey') return answer(this.passkeyRecords.get(`${args.cred as string}|${args.key_id as string}`) ?? null);
+      if (body.params.method_name === 'get_rsa_passkeys') {
+        const from = args.from as number;
+        return answer((this.rsaLists.get(args.cred as string) ?? []).slice(from, from + Math.min(args.limit as number, 100)));
+      }
       return answer(this.sessions.get(toHex(Uint8Array.from(args.session_public_key as number[]))) ?? null);
     }
     if (body.method === 'block') {
@@ -1386,7 +1451,9 @@ export async function deliverToken(tab: Tab, g: Google, run: LoginRun, over: Rec
   }
   // A login of an app with email (batch 8b): the access token beside the ID token, a relay format the vault still
   // reads (D273; the popups send it in slot 1 instead, as the follow-up tests do).
-  const extra = run.params.followKey ? { accessToken: ACCESS_TOKEN } : {};
+  // A key sent only for a passkey (piece 6: `methods` without email) gives the window no follow-up mode (login-page.ts).
+  const passkeyOnly = Array.isArray(run.params.methods) && !(run.params.methods as string[]).includes('email');
+  const extra = run.params.followKey && !passkeyOnly ? { accessToken: ACCESS_TOKEN } : {};
   await tab.browser.backend.writeRelay(run.params.relayId as string, relayKey, { idToken: token, ...extra });
   return token;
 }

@@ -15,7 +15,7 @@
 //  6. The user handle is 32 random bytes; the passkey's name holds the product's name and the time it was made, never
 //     an email, a name or an app.
 // There is no Signal API call anywhere (no way to ask the browser to forget a passkey), and a test fails on one.
-import { type PasskeyRemovalAction, type PasskeyRemovalChange, type RelayPasskeyAnswer, base64UrlDecode, base64UrlEncode, fromHex, linkChangeNonce } from '@hana-id/core';
+import { type PasskeyProve, type PasskeyRemovalAction, type PasskeyRemovalChange, type RelayPasskeyAnswer, base64UrlDecode, base64UrlEncode, fromHex, linkAccountNonce, linkChangeNonce } from '@hana-id/core';
 import {
   PASSKEY_ALG_ES256,
   PASSKEY_ALG_RS256,
@@ -86,6 +86,24 @@ export function signInChallenge(s: PasskeySession): Uint8Array {
 }
 
 /**
+ * Piece 6-4 (passkey-spec.md 6.3 E): the ordinary challenge of a later backup's `link_account` proof, built here from the
+ * vault's commitment and this build's own signer and the login's scope (6.7 item 1: the nonce is recomputed, never
+ * taken): the audience `passkey:<scope>`, the vault's end time, and `linkAccountNonce`'s 32 bytes, which the API and the
+ * contract check against the account's root, the new sign-in, the epoch and the salt.
+ */
+export function linkAccountChallenge(signer: string, scopeId: string, p: PasskeyProve): Uint8Array {
+  const c = p.commitment;
+  const salt = Uint8Array.from(c.salt);
+  const nonce = base64UrlDecode(linkAccountNonce(signer, scopeId, fromHex(c.rootIk), fromHex(c.newIk), c.epoch, salt));
+  salt.fill(0);
+  try {
+    return ordinaryChallenge({ aud: passkeyAud(scopeId), expiresAtMs: p.expiresAtMs, nonce });
+  } finally {
+    nonce.fill(0);
+  }
+}
+
+/**
  * Piece 6-5: the challenge of the ordinary proof that changes a waiting removal: the sign-in's audience and end time,
  * and as its nonce the `link_change` nonce of `action` (`keep`: `cancel-retire-root`, the passkey acting as its own
  * root; `unlink`: the sign-in that asked as the member), recomputed here. Throws when `unlink` names nobody.
@@ -108,6 +126,21 @@ export interface MadePasskey {
   id: Uint8Array;
   alg: PasskeyAlg;
   key: Uint8Array;
+}
+
+/**
+ * Piece 6-4: whether a passkey just made stays on its device: the authenticator data's backup-eligible flag (BE, bit 3
+ * of the flags byte after the 32-byte RP id hash) is 0. False (the general line, W13) when the browser doesn't say.
+ */
+export function madeDeviceBound(c: Credential | null): boolean {
+  const r = (c as { response?: { getAuthenticatorData?: () => ArrayBuffer } } | null)?.response;
+  if (!r || typeof r.getAuthenticatorData !== 'function') return false;
+  try {
+    const data = new Uint8Array(r.getAuthenticatorData());
+    return data.length >= 37 && (data[32]! & 0x08) === 0;
+  } catch {
+    return false;
+  }
 }
 
 /** The challenge of a registering proof (a passkey's first: it names its own id and key). */

@@ -31,6 +31,7 @@ import {
 } from '@hana-id/core';
 import { passkeyAud, passkeyCred, passkeySessionNonce } from '@hana-id/core/passkey';
 import { checkPasskeyAnswer, startSettingsRead } from '../../../packages/web/src/vault/passkey.ts';
+import type { GoogleStub } from '../src/google-stub.ts';
 import { API_URL, ISSUER_URL, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV, VAULT_ORIGIN } from '../src/stack.ts';
 import { expect, test } from './fixtures.ts';
 
@@ -264,13 +265,15 @@ async function secondSignIn(context: BrowserContext, page: Page): Promise<Login 
   return { ...l, ...b, sub: signUp.sub, credentialId: answer.id };
 }
 
-/** Google, played: back to /login/callback with a token for the state the window sent (the window never reads it). */
-async function playGoogle(context: BrowserContext): Promise<void> {
-  await context.route('https://accounts.google.com/**', (r) => {
-    const url = new URL(r.request().url());
-    const back = `${url.searchParams.get('redirect_uri')}#state=${url.searchParams.get('state')}&id_token=e2e.backup.token`;
-    return r.fulfill({ status: 200, headers: { 'content-type': 'text/html' }, body: `<!doctype html><title>Google</title><script>location.replace(${JSON.stringify(back)})</script>` });
-  });
+/**
+ * Google, from the fixtures' stub (every context routes Google there, src/browser-routes.ts): the backup's request is
+ * a plain sign-in with Google's own chooser (`prompt=select_account`, no hint), so the stub shows its chooser; the
+ * first account is picked and Google sends the window back to /login/callback with that account's ID token.
+ */
+async function chooseGoogle(l: Login, google: GoogleStub): Promise<void> {
+  await l.popup.locator('#account-0').click();
+  const asked = google.requests.at(-1);
+  expect(asked?.ok && asked.request.kind).toBe('login');
 }
 
 /** The vault's check of the backup's passkey answer: the wallet's own passkey, under the commitment's link_account nonce. */
@@ -298,8 +301,7 @@ const backupDone = (deviceBound: boolean, rootIk: string): FollowNotice => ({
 });
 
 test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
-  test('the offer, Google, the wallet’s passkey (checked by the vault’s own code), Backup added', async ({ context, page }) => {
-    await playGoogle(context);
+  test('the offer, Google, the wallet’s passkey (checked by the vault’s own code), Backup added', async ({ context, page, google }) => {
     const l = await secondSignIn(context, page);
     const rootIk = identityKeyHex(SCOPE, 'passkey', l.sub);
     await vaultSays(l, 2, { t: 'leave', banners: [], backup: { deviceBound: true } });
@@ -310,9 +312,11 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     await shot(l, 'offer-device-bound');
     await l.popup.locator('#backup-google').click();
     await vaultSays(l, 4, backupDone(true, rootIk));
+    await chooseGoogle(l, google);
     // Google (played) sends the window back to /login/callback, which relays the token to slot 5 and comes back here.
     const token = await decryptRelayPayload(l.relayKey, followSlot(l.followKey, 5).id, await l.relay.take(followSlot(l.followKey, 5).id));
-    expect(token).toEqual({ idToken: 'e2e.backup.token', as: 'proof' });
+    expect(token).toMatchObject({ as: 'proof' });
+    expect((token as { idToken: string }).idToken).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/u);
     const expiresAtMs = Date.now() + 600_000;
     await vaultSays(l, 6, { t: 'prove', why: 'link_account', provider: 'passkey', prove: { method: 'passkey', purpose: 'link_account', commitment: { rootIk, newIk: NEW_IK, epoch: 0, salt: SALT }, expiresAtMs, credentialId: l.credentialId } });
     await expect(l.popup.locator('#backup-confirm')).toHaveText('Now confirm with your passkey.');
@@ -330,8 +334,7 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     await shot(l, 'added');
   });
 
-  test('a passkey that syncs (W13); a week on, Don’t ask again; a backup that already has a wallet (W19); a refusal', async ({ context, page }) => {
-    await playGoogle(context);
+  test('a passkey that syncs (W13); a week on, Don’t ask again; a backup that already has a wallet (W19); a refusal', async ({ context, page, google }) => {
     const l = await secondSignIn(context, page);
     const rootIk = identityKeyHex(SCOPE, 'passkey', l.sub);
     // Shown once in this browser more than a week ago.
@@ -342,6 +345,7 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     await shot(l, 'offer-synced-second');
     await l.popup.locator('#backup-google').click();
     await vaultSays(l, 4, backupDone(false, rootIk));
+    await chooseGoogle(l, google);
     await l.relay.take(followSlot(l.followKey, 5).id);
     await vaultSays(l, 6, { t: 'stop', code: 'has_wallet' });
     await expect(l.popup.locator('#backup-what')).toHaveText('This Google account already has a wallet here. Use another one.');
@@ -357,6 +361,7 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     await vaultSays(m, 2, { t: 'leave', banners: [], backup: { deviceBound: true } });
     await m.popup.locator('#backup-google').click();
     await vaultSays(m, 4, backupDone(true, mRoot));
+    await chooseGoogle(m, google);
     await m.relay.take(followSlot(m.followKey, 5).id);
     const expiresAtMs = Date.now() + 600_000;
     await vaultSays(m, 6, { t: 'prove', why: 'link_account', provider: 'passkey', prove: { method: 'passkey', purpose: 'link_account', commitment: { rootIk: mRoot, newIk: NEW_IK, epoch: 0, salt: SALT }, expiresAtMs, credentialId: m.credentialId } });
@@ -374,6 +379,7 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     await vaultSays(u, 2, { t: 'leave', banners: [], backup: { deviceBound: true } });
     await u.popup.locator('#backup-google').click();
     await vaultSays(u, 4, backupDone(true, uRoot));
+    await chooseGoogle(u, google);
     await u.relay.take(followSlot(u.followKey, 5).id);
     const uExpires = Date.now() + 600_000;
     await vaultSays(u, 6, { t: 'prove', why: 'link_account', provider: 'passkey', prove: { method: 'passkey', purpose: 'link_account', commitment: { rootIk: uRoot, newIk: NEW_IK, epoch: 0, salt: SALT }, expiresAtMs: uExpires, credentialId: u.credentialId } });

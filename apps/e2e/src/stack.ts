@@ -201,7 +201,7 @@ export const PREVIEW_ENV: HanaEnv = Object.freeze({
 
 // ---- passkeys switched on (piece 6-2) ----
 //
-// Every other env has no `passkey` block, so its window never draws a passkey button. PASSKEY_ENV is E2E_ENV with a
+// The envs on other origins have no `passkey` block (E2E_ENV's own is 6-3's, above). PASSKEY_ENV is E2E_ENV with a
 // passkey domain: its auth pages are built and served on their own origin (PORTS.passkeyAuth) at `localhost`, because
 // WebAuthn refuses an IP address as its domain, and the passkey domain is exactly that host (the manifest's rule). Its
 // vault, API and chain are E2E_ENV's; tests/passkey-window.spec.ts plays the vault's side of the window (D1033).

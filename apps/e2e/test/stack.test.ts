@@ -181,10 +181,12 @@ describe('the e2e env', () => {
   });
 
   it('gives passkeys an env of their own (piece 6-2): E2E_ENV with a passkey domain, its auth pages at localhost on their own port', () => {
-    // Every other env keeps passkeys off, so every other spec sees today's chooser.
-    for (const e of [E2E_ENV, LIVE_ENV, PREVIEW_ENV]) expect(e).not.toHaveProperty('passkey');
+    // The envs on other origins keep passkeys off; E2E_ENV has its own (piece 6-3: its auth origin's host), offered
+    // only to apps that list one and to SDK 0.8.0 pages, so every other spec sees today's chooser.
+    for (const e of [LIVE_ENV, PREVIEW_ENV]) expect(e).not.toHaveProperty('passkey');
+    expect(E2E_ENV.passkey).toEqual({ rpId: new URL(E2E_ENV.authOrigin).hostname });
     const { name: _n, authOrigin: _a, passkey, ...rest } = PASSKEY_ENV;
-    const { name: _en, authOrigin: _ea, ...e2eRest } = E2E_ENV;
+    const { name: _en, authOrigin: _ea, passkey: _ep, ...e2eRest } = E2E_ENV;
     expect(rest).toEqual(e2eRest);
     expect(PASSKEY_ENV.name).toBe(PASSKEY_ENV_NAME);
     expect(Number(new URL(PASSKEY_AUTH_ORIGIN).port)).toBe(PORTS.passkeyAuth);

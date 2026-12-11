@@ -45,6 +45,7 @@ import { BRAND } from '@hana-id/brand';
 import type { AuthApi } from './api.ts';
 import { type Child, type Dom, supportCode } from './dom.ts';
 import { backupOfferDue, readBackupSeen } from './backup-offer.ts';
+import { BACKUP_TEXT } from './backup-text.ts';
 import { LEAVE_TEXT } from './leave-text.ts';
 import { type TakenLogin, fitRelayTimings, zeroTaken } from './login-storage.ts';
 import {
@@ -56,6 +57,7 @@ import {
   deviceErrorCode,
   deviceRefusal,
   getOptions,
+  madeDeviceBound,
   madePasskey,
   promptTimeout,
   registeringChallengeFor,
@@ -136,6 +138,11 @@ export type PasskeyStage =
   | 'exists'
   | 'cant_make'
   | 'created'
+  /** Piece 6-4 (D1038): the backup offered between Create and Continue, or its "Backup added." (W17). */
+  | 'signup_offer'
+  | 'backup_added'
+  /** Piece 6-4: the email step for the sign-up's backup took over (this window navigates, or the email step shows). */
+  | 'to_backup'
   /** An answer is being written, or the vault's next notice awaited. */
   | 'relaying'
   | 'following'
@@ -160,15 +167,18 @@ export interface PasskeyStepDeps {
   session: PasskeySession;
   /** The login's first slot (its relay id). */
   relayId: string;
-  /** The follow-up channel's key (a copy this step owns and zeroes). */
-  followKey: Uint8Array;
+  /**
+   * The follow-up channel's key (a copy this step owns and zeroes); null where the login's entry holds it (the step
+   * resumed on /login/email: it comes with the entry at the first relay).
+   */
+  followKey: Uint8Array | null;
   /** Takes the login's stored entry (single use): its relay key and the window's timings so far. */
   takeEntry(): TakenLogin | null;
   /** Who is asking (the chooser's header and shared-wallet line), for each screen. */
   header(): Child[];
   signals: VaultSignals;
-  /** "Use another way" before anything was relayed: the chooser again. */
-  back(): void;
+  /** "Use another way" before anything was relayed: the chooser again. Absent (the step resumed on /login/email): no such button. */
+  back?(): void;
   /**
    * Hands the follow-up mode to /login/email: stores the login's entry (with `next` and the notice read there) and the
    * email context, then navigates. False when the browser refused the storage (the caller has shown why).
@@ -180,7 +190,19 @@ export interface PasskeyStepDeps {
    * (core `passkeySwitchLeg`), from the chooser. The keys are this step's copies, zeroed when it returns. False when the
    * browser refused the storage (the caller has shown why).
    */
-  other(o: { relayKey: Uint8Array; followKey: Uint8Array; atSlot: number }): boolean;
+  other?(o: { relayKey: Uint8Array; followKey: Uint8Array; atSlot: number }): boolean;
+  /**
+   * Piece 6-4 (D1038): the backup at sign-up may be offered (auth-params `signupBackup`, email among the methods).
+   * `toBackup` then takes the person to the email step for it (the sign-up's passkey kept in the email context): false
+   * when the browser refused the storage (the caller has shown why).
+   */
+  signupBackup?: boolean;
+  toBackup?(made: MadePasskey, deviceBound: boolean): boolean;
+  /**
+   * Piece 6-4: the step resumed on /login/email after the backup's email step: the passkey made on /login, and the
+   * backup's token (null: the person cancelled the email step, so the sign-up goes on without one).
+   */
+  resume?: { made: MadePasskey; deviceBound: boolean; backup: string | null };
   now: () => number;
   perfNow: () => number;
   setTimeout: (fn: () => void, ms: number) => unknown;
@@ -196,6 +218,11 @@ export interface PasskeyStep {
   settled(): Promise<PasskeyStage>;
   /** The chooser's click: the device's sheet for a sign-in, at once (in the click). */
   signIn(): void;
+  /**
+   * Piece 6-4: back from the email step for the sign-up's backup (again, after the vault refused one): its token, or
+   * null (cancelled: the sign-up goes on without a backup).
+   */
+  backupDone(token: string | null): void;
 }
 
 /** The removal's date as every passkey line writes it (UTC; the time too when its wait is under a day, D1023). */
@@ -229,6 +256,9 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
   /** The notice now answered (its slot), while a `passkey_check` waits for this window. */
   let answering: { slot: number; n: Extract<FollowNotice, { t: 'passkey_check' }> } | null = null;
   let ended = false;
+  /** Piece 6-4: the sign-up's passkey and its backup's token (memory only), sent with the registering answer. */
+  let signup: { made: MadePasskey; deviceBound: boolean } | null = deps.resume ? { made: deps.resume.made, deviceBound: deps.resume.deviceBound } : null;
+  let backup: string | null = deps.resume?.backup ?? null;
 
   const relayed = () => keys !== null;
 
@@ -241,7 +271,7 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
     });
     return b;
   };
-  const actions = (...buttons: HTMLElement[]): HTMLElement => d.h('div', { class: 'actions stack' }, ...buttons);
+  const actions = (...buttons: (HTMLElement | null)[]): HTMLElement => d.h('div', { class: 'actions stack' }, ...buttons);
   const muted = (text: string, id?: string): HTMLElement => d.h('p', { class: 'muted', ...(id ? { attrs: { id } } : {}) }, text);
   const reportCode = (c: string | null): HTMLElement | null => (c ? d.h('p', { class: 'code' }, supportCode(c)) : null);
 
@@ -363,7 +393,7 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
           button('passkey-create', PASSKEY_TEXT.create, 'secondary', promptCreate),
           // W7 beside W6, so the warning costs no click.
           muted(PASSKEY_TEXT.createNote, 'passkey-create-note'),
-          button('passkey-other', PASSKEY_TEXT.anotherWay, 'ghost', () => deps.back()),
+          deps.back ? button('passkey-other', PASSKEY_TEXT.anotherWay, 'ghost', () => deps.back?.()) : null,
         ),
       ),
     );
@@ -390,6 +420,11 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
         }
         // Public values only; a refused storage costs only the "not ready yet" Continue and the guard.
         savePasskey(deps.saved, made);
+        // Piece 6-4 (D1038): the backup at sign-up, between Create and Continue, where it is offered.
+        if (deps.signupBackup && deps.toBackup) {
+          signup = { made, deviceBound: madeDeviceBound(c) };
+          return showSignupOffer();
+        }
         showCreated(made);
       },
       (why, errCode) => {
@@ -409,6 +444,56 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
     settle('created');
   }
 
+  // ---- piece 6-4: the backup at sign-up (D1038; spec 6.3 D, email only: the Tech Lead, 2026-12-11) ----
+
+  /**
+   * W12 with W13 (W14 for a passkey that stays on its device), "Continue with email" and "Not now" (W15). Also after
+   * the vault refused a backup: then W19 for an address that has a wallet or is in an account, else the refusal's code.
+   */
+  function showSignupOffer(refused: string | null = null): void {
+    const s = signup as { made: MadePasskey; deviceBound: boolean };
+    const taken = refused === 'has_wallet' || refused === 'already_linked';
+    d.show(
+      panel(
+        BACKUP_TEXT.heading,
+        taken
+          ? alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'signup-backup-taken' } }, BACKUP_TEXT.taken('email'))
+          : d.h('p', { attrs: { id: 'signup-backup-body' } }, s.deviceBound ? BACKUP_TEXT.bodyDeviceBound : BACKUP_TEXT.body),
+        refused && !taken ? reportCode(refused) : null,
+        actions(
+          button('signup-backup-email', BACKUP_TEXT.email, 'primary', () => {
+            if (!(deps.toBackup as (m: MadePasskey, b: boolean) => boolean)(s.made, s.deviceBound)) {
+              ended = true;
+              settle('stopped');
+              return;
+            }
+            settle('to_backup');
+          }),
+          button('signup-backup-not-now', BACKUP_TEXT.notNow, 'ghost', () => {
+            backup = null;
+            showCreated(s.made);
+          }),
+        ),
+      ),
+    );
+    settle('signup_offer');
+  }
+
+  /** "Backup added." (W17), W10, Continue (W11): the registering prompt, the backup's token with its answer. */
+  function showBackupAdded(made: MadePasskey): void {
+    d.show(panel(BACKUP_TEXT.added, d.h('p', { attrs: { id: 'passkey-created' } }, PASSKEY_TEXT.createdText), actions(button('passkey-continue', PASSKEY_TEXT.continue, 'primary', () => promptRegistering(made, () => showBackupAdded(made))))));
+    settle('backup_added');
+  }
+
+  /** Back from the email step: with a token, "Backup added."; without, the sign-up's own Continue (W9, W10). */
+  function backupDone(token: string | null): void {
+    const s = signup;
+    if (!s || ended) return;
+    backup = token;
+    if (token) showBackupAdded(s.made);
+    else showCreated(s.made);
+  }
+
   /** W8, with Try again: a sign-in with the passkey this device already has. */
   function showExists(): void {
     d.show(panel(PASSKEY_TEXT.signingIn, d.h('p', { attrs: { id: 'passkey-exists' } }, PASSKEY_TEXT.exists), actions(button('passkey-again', PASSKEY_TEXT.tryAgain, 'primary', promptSignIn))));
@@ -417,7 +502,7 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
 
   /** W25, with Use another way. */
   function showCantMake(): void {
-    d.show(panel(PASSKEY_TEXT.signingIn, d.h('p', { attrs: { id: 'passkey-cant-make' } }, PASSKEY_TEXT.cantMake), actions(button('passkey-other', PASSKEY_TEXT.anotherWay, 'primary', () => deps.back()))));
+    d.show(panel(PASSKEY_TEXT.signingIn, d.h('p', { attrs: { id: 'passkey-cant-make' } }, PASSKEY_TEXT.cantMake), deps.back ? actions(button('passkey-other', PASSKEY_TEXT.anotherWay, 'primary', () => deps.back?.())) : null));
     settle('cant_make');
   }
 
@@ -427,7 +512,7 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
    */
   function stopSecurity(errCode: string): void {
     code = errCode;
-    const way = relayed() ? null : actions(button('passkey-other', PASSKEY_TEXT.anotherWay, 'primary', () => deps.back()));
+    const way = relayed() || !deps.back ? null : actions(button('passkey-other', PASSKEY_TEXT.anotherWay, 'primary', () => deps.back?.()));
     d.show(d.h('section', { class: 'panel error passkey-step', attrs: { role: 'alert' } }, d.h('h1', {}, PASSKEY_TEXT.stopped), d.h('p', { attrs: { id: 'passkey-security' } }, PASSKEY_TEXT.cantMakeSecond), reportCode(errCode), way));
     if (answering) void endWith('passkey_unavailable');
     settle('stopped');
@@ -451,7 +536,7 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
       keys.followKey.fill(0);
     }
     keys = null;
-    deps.followKey.fill(0);
+    deps.followKey?.fill(0);
   }
 
   function busy(): void {
@@ -473,7 +558,7 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
         return;
       }
       const timings = taken.timings ? fitRelayTimings({ ...taken.timings, passkeyPrompt: Math.round(promptMs) }) : null;
-      let payload: RelayPayload | null = { passkey: a, ...(timings ? { timings } : {}) };
+      let payload: RelayPayload | null = { passkey: a, ...(backup !== null && a.form === 'registering' ? { backup } : {}), ...(timings ? { timings } : {}) };
       try {
         const value = await encryptRelayPayload(taken.relayKey, deps.relayId, payload);
         payload = null;
@@ -483,14 +568,19 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
         zeroTaken(taken);
         return cantFinish(err);
       }
-      keys = { relayKey: Uint8Array.from(taken.relayKey), followKey: Uint8Array.from(deps.followKey) };
+      const followKey = deps.followKey ?? taken.followKey;
+      if (!followKey) {
+        zeroTaken(taken);
+        return stop('login_timeout');
+      }
+      keys = { relayKey: Uint8Array.from(taken.relayKey), followKey: Uint8Array.from(followKey) };
       zeroTaken(taken);
       return readNotice(2);
     }
     const at = answering;
     if (!at) return;
     answering = null;
-    const ok = await answer(at.slot, { passkey: a });
+    const ok = await answer(at.slot, { passkey: a, ...(backup !== null && a.form === 'registering' ? { backup } : {}) });
     if (ok) await readNotice(at.slot + 2);
   }
 
@@ -627,7 +717,7 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
     ended = true;
     let ok = false;
     try {
-      ok = deps.other({ relayKey: k.relayKey, followKey: k.followKey, atSlot: slot });
+      ok = deps.other?.({ relayKey: k.relayKey, followKey: k.followKey, atSlot: slot }) ?? false;
     } finally {
       dropKeys();
     }
@@ -639,6 +729,16 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
   function showCheck(n: Extract<FollowNotice, { t: 'passkey_check' }>, slot: number): void {
     answering = { slot, n };
     switch (n.result) {
+      case 'backup_refused':
+        // Piece 6-4: the vault refused the backup (the sign-up itself passed): the offer again, with why. Another
+        // email, or Not now: the next registering answer goes to this notice's slot, with a backup or without.
+        backup = null;
+        code = n.code ?? 'backup_refused';
+        if (!signup) {
+          void endWith('passkey_unavailable');
+          return stop(code);
+        }
+        return showSignupOffer(code);
       case 'not_ready': {
         // W20; with this browser's saved key, Continue finishes the sign-up (a registering prompt); without it, W21.
         const saved = lastId ? savedPasskey(deps.saved, lastId) : null;
@@ -651,7 +751,7 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
             panel(
               PASSKEY_TEXT.notReady,
               d.h('p', { attrs: { id: 'passkey-not-ready' } }, PASSKEY_TEXT.notReadyElsewhere),
-              actions(button('passkey-again', PASSKEY_TEXT.tryAgain, 'primary', promptSignIn), button('passkey-other', PASSKEY_TEXT.anotherWay, 'ghost', () => void switchWay(slot))),
+              actions(button('passkey-again', PASSKEY_TEXT.tryAgain, 'primary', promptSignIn), deps.other ? button('passkey-other', PASSKEY_TEXT.anotherWay, 'ghost', () => void switchWay(slot)) : null),
             ),
           );
         }
@@ -700,6 +800,9 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
     settle('check');
   }
 
+  // Piece 6-4: resumed on /login/email after the backup's email step.
+  if (deps.resume) backupDone(deps.resume.backup);
+
   return {
     get stage() {
       return stage;
@@ -709,5 +812,6 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
     },
     settled: () => new Promise<PasskeyStage>((resolve) => waiters.push(resolve)),
     signIn: promptSignIn,
+    backupDone,
   };
 }

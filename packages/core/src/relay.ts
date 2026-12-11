@@ -99,6 +99,11 @@ export interface RelayPasskeyAnswer {
 /** A passkey's answer in a relay slot (RelayPayload's passkey form). */
 export interface RelayPasskeyPayload {
   passkey: RelayPasskeyAnswer;
+  /**
+   * The backup chosen at sign-up: an email token for the sign-up's `signup_backup` nonce, only beside a registering
+   * answer. The vault judges it and sends it as the passkey login's `linkJwt`, covered by the session key's signature.
+   */
+  backup?: string;
   timings?: Record<string, number>;
 }
 
@@ -181,7 +186,12 @@ export function isRelayPayload(v: unknown): v is RelayPayload {
     if (v.sealedEmail !== undefined && !isSealedEmailText(v.sealedEmail)) return false;
     return v.as === undefined || v.as === 'link' || v.as === 'session' || v.as === 'proof';
   }
-  if (keys.includes('passkey')) return keys.length === 1 && isRelayPasskeyAnswer(v.passkey);
+  if (keys.includes('passkey')) {
+    if (!isRelayPasskeyAnswer(v.passkey)) return false;
+    if (keys.length === 1) return true;
+    // A sign-up's backup: an email token (JWS JSON), only with a registering answer.
+    return keys.length === 2 && keys.includes('backup') && v.passkey.form === 'registering' && typeof v.backup === 'string' && v.backup.startsWith('{') && v.backup.length <= 4096;
+  }
   if (keys.length === 2 && keys.includes('error') && keys.includes('claim')) {
     return v.error === 'token_has_pii' && typeof v.claim === 'string' && RELAY_CLAIM_NAME.test(v.claim);
   }
@@ -325,8 +335,8 @@ export type FollowNotice =
   | { t: 'passkey_check'; result: PasskeyCheckResult; effectiveAtMs?: number; waitMs?: number; recorded?: true; code?: string };
 
 /** Why a passkey's answer opened no wallet yet (the `passkey_check` notice). */
-export type PasskeyCheckResult = 'not_ready' | 'unchecked' | 'removed' | 'removal_waiting';
-export const PASSKEY_CHECK_RESULTS: readonly PasskeyCheckResult[] = Object.freeze(['not_ready', 'unchecked', 'removed', 'removal_waiting']);
+export type PasskeyCheckResult = 'not_ready' | 'unchecked' | 'removed' | 'removal_waiting' | 'backup_refused';
+export const PASSKEY_CHECK_RESULTS: readonly PasskeyCheckResult[] = Object.freeze(['not_ready', 'unchecked', 'removed', 'removal_waiting', 'backup_refused']);
 
 /** The follow-up notices that need no answer: the popup shows them and reads the next notice slot at once. */
 export const isUnansweredNotice = (n: FollowNotice): n is Extract<FollowNotice, { t: 'early_found' | 'early_new' | 'early_confirmed' | 'early_discard' }> =>
@@ -499,7 +509,9 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
         (v.result === 'removed' || v.result === 'removal_waiting' ? isMsValue(v.effectiveAtMs) && (v.waitMs === undefined || isMsValue(v.waitMs)) : v.effectiveAtMs === undefined && v.waitMs === undefined) &&
         // `recorded` only on a removal in force that the chain has recorded.
         (v.recorded === undefined || (v.recorded === true && v.result === 'removed')) &&
-        (v.code === undefined || (v.result === 'unchecked' && typeof v.code === 'string' && /^[a-z0-9_]{1,64}$/u.test(v.code)))
+        (v.code === undefined || ((v.result === 'unchecked' || v.result === 'backup_refused') && typeof v.code === 'string' && /^[a-z0-9_]{1,64}$/u.test(v.code))) &&
+        // The sign-up backup the window sent was refused (why, as a code): the sign-up goes on without it if the window says so.
+        (v.result !== 'backup_refused' || v.code !== undefined)
       );
     case 'leave':
       // The banners say only what is there: an action (a proof to ask for) comes with `done`, never here.

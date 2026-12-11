@@ -2732,8 +2732,34 @@ D881's reused lines. **No user reaches it** while no manifest has the `passkey` 
   D990; at `done` it answers `keep`. `passkey-page.ts` hands a `leave` with a due offer to `/login/email` instead of
   closing.
 - **Names**: a member's notice and banners call a passkey "a passkey" (`memberKindWords`, `providerName`).
-- **Not built**: the backup at sign-up (email only, D1038; its gate on the contract's `signup_link` is open) and
-  Passport Home's "Ways to sign in" add.
+- **The line for `link_unknown`**: "We couldn't tell if the backup was added." (`BACKUP_TEXT.unknown`, the Tech
+  Lead's choice, D1038 item 12) with its support code.
+- **Not built**: Passport Home's "Ways to sign in" add.
+
+**The backup chosen at sign-up (D1038 item 11; spec 6.3 D, email only).** The contract's `signup_link` (D1030) from
+the sign-in window:
+
+- **The gate**: at the start of a sign-in that offers a passkey and email, the vault reads `get_config` on both NEAR
+  providers (`Vault.signupLinkOn`, through `LoginContext.signupLinkOn`); only if both list a positive
+  `retire_delay_ms` (the v7 mark) and the read finished before the window's hello does auth-params carry
+  `signupBackup: true` (core: only with `passkey` and `email` among `methods`). One provider, a failure, a
+  disagreement or a late read is no offer. A true read is kept for the vault's life. The contract test
+  `the_v7_mark_the_window_gates_on_comes_with_signup_link` pins that a v7 build has `signup_link`.
+- **The window**: after `create()`, `passkey-page.ts` shows W12 with W13 (W14 when the create's authenticator data
+  has the BE bit clear, `madeDeviceBound`), "Continue with email" and "Not now" (W15: the sign-up as before).
+  Email stores the email context with `proof: {purpose: 'signup_backup', commitment}` (the sign-up's session and
+  `passkeyIk`, the new passkey's identity key) and `signup` (the passkey's public id, algorithm and key, its BE flag
+  and the proof's end), keeps the login's entry, and goes to `/login/email`. There the code step runs under W12 for
+  that commitment (no `email_code` progress to the vault); its token, or Cancel (no backup), resumes the passkey step
+  in place (`startPasskeyStep` with `resume`): "Backup added." (W17), W10 and Continue (W11) ask for the registering
+  proof of that credential only, and the first answer is `{passkey, backup}`. Other notices go to the page's own
+  follow-up mode.
+- **The vault**: takes `backup` only where it offered it, beside a registering answer, as an email token for
+  `signupBackupNonceFor(session, sub)`, of an address with no wallet and in no account (`judgeSignupBackup`); then
+  `/v1/login` carries it as `linkJwt` and the session key signs `passkeyCkdPayload(proof, pk1, pk2, linkJwt)`. A
+  refusal is `passkey_check` `backup_refused` with a code (nothing sent): the window shows the offer again (W19 for
+  `has_wallet` / `already_linked`, else the code), and its next registering answer, with another backup or none,
+  answers that notice.
 
 Tests: `packages/web/test/vault/passkey-backup.test.ts` (the fake API checks the passkey `accountJwt` as P5-b does,
 `harness.ts`), `test/auth/email-backup.test.ts`, `test/auth/passkey-page.test.ts`,

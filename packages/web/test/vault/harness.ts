@@ -35,8 +35,8 @@ import {
   walletProofsHash,
 } from '@hana-id/core';
 import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
-import { type PasskeyOrigin, decodePasskeyProof, isPasskeyProofText, passkeyAud, passkeySessionNonce, verifyPasskeyProofFor } from '@hana-id/core/passkey';
-import { identityKey as linkIdentityKey, linkAccountNonce } from '@hana-id/core';
+import { type PasskeyOrigin, decodePasskeyProof, isPasskeyProofText, passkeyAud, passkeyCkdPayload, passkeySessionNonce, verifyPasskeyProofFor } from '@hana-id/core/passkey';
+import { identityKey as linkIdentityKey, linkAccountNonce, sessionMessage as signedSessionMessage, signupBackupNonceFor, verifyEd25519 as verifySessionEd25519 } from '@hana-id/core';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import type { VaultConfig } from '../../src/vault/config.ts';
 import type { LauncherCard, LauncherView } from '../../src/vault/launcher.ts';
@@ -577,7 +577,33 @@ export class FakeBackend {
     return { ok: true, session, ...(derive ? { result: mpcAnswer(body.pk1 as string, session.path) } : {}) };
   }
 
-  /** A passkey login as the contract checks it (the proof for this session, not removed), its record written if new. */
+  /** Piece 6-4: every passkey sign-up that carried a backup (`linkJwt`), and what became of it. */
+  readonly signupLinks: { body: Record<string, unknown>; outcome: string }[] = [];
+  /** `get_config().retire_delay_ms` (the v7 mark), by endpoint origin (`*`: every provider); absent: a contract before v7. */
+  readonly retireDelayMs = new Map<string, unknown>();
+
+  /**
+   * `signup_link` (D1030) as the API's precheck and the contract judge it: the session key signed the passkey CKD
+   * payload with the token's hash; the token's nonce is this session's and passkey's `signup_backup` nonce; the passkey
+   * has no wallet or account; the backup has no wallet and is in no account. Null: linked (active at once).
+   */
+  private async signupLink(b: Record<string, unknown>, passkey: { provider: string; sub: string }): Promise<string | null> {
+    const link = b.linkJwt as string;
+    const signed = await verifySessionEd25519(Uint8Array.from(b.sessionPublicKey as number[]), Uint8Array.from(b.signature as number[]), signedSessionMessage(1, passkeyCkdPayload(b.jwt as string, b.pk1 as string, b.pk2 as string, link)));
+    if (!signed) return 'bad_signature';
+    if (b.linkImmediate !== undefined) return 'bad_request';
+    const claims = JSON.parse(fromUtf8(base64UrlDecode(link.startsWith('{') ? (JSON.parse(link) as { payload: string }).payload : link.split('.')[1]!))) as { nonce?: string };
+    const session = { signer: ENV.signer, scopeId: SCOPE, sessionPublicKey: Uint8Array.from(b.sessionPublicKey as number[]), expiresAtMs: b.expiresAtMs as number, keyIndex: b.keyIndex as number, maxUses: b.maxUses as number, salt: Uint8Array.from(b.salt as number[]) };
+    if (claims.nonce !== signupBackupNonceFor(session, passkey.sub)) return 'link_mismatch';
+    const pKey = identityKeyHex(SCOPE, 'passkey', passkey.sub);
+    if (this.opened.has(pKey) || this.accountOf(pKey)) return 'link_refused';
+    const backup = FakeBackend.tokenIdentity(link);
+    const bKey = identityKeyHex(SCOPE, backup.provider, backup.sub);
+    if (this.opened.has(bKey)) return 'has_wallet';
+    if (this.accountOf(bKey)) return 'already_linked';
+    return null;
+  }
+
   /** Piece 6-4: every /v1/link whose account side was a passkey proof, and what became of it. */
   readonly passkeyLinks: { body: Record<string, unknown>; outcome: string }[] = [];
 
@@ -703,6 +729,21 @@ export class FakeBackend {
           return apiError(422, 'contract_rejected', { reason: checked.refused });
         }
         passkeyWho = checked;
+        // Piece 6-4: the backup chosen at sign-up (`signup_link`, D1030/D1034), judged as the API and the contract do.
+        if (typeof b.linkJwt === 'string') {
+          const refused = await this.signupLink(b, checked);
+          this.signupLinks.push({ body: b, outcome: refused ?? 'linked' });
+          if (refused) return apiError(refused === 'link_refused' ? 422 : 409, refused);
+          const { linkJwt: _l, ...rest } = b;
+          void _l;
+          const r = this.createSession(rest, true, passkeyWho);
+          this.passkeyLogins.push({ body: b, outcome: r.ok ? 'opened' : r.reason });
+          if (!r.ok) return apiError(422, 'link_refused', { reason: r.reason });
+          this.link(checked, FakeBackend.tokenIdentity(b.linkJwt as string), { active: true, effectiveAtMs: this.serverNow(), auto: false });
+          const tx = this.nextTx();
+          this.txs.set(tx, r.result);
+          return json(200, { result: r.result, session: { scope_id: SCOPE, expires_at_ms: b.expiresAtMs, max_uses: b.maxUses, used: 1 }, nearTx: tx, ...this.timingsField(), ...this.supportIdField(), requestId: 'rq' });
+        }
       }
       const r = this.createSession(b, true, passkeyWho);
       if (passkeyWho) this.passkeyLogins.push({ body: b, outcome: r.ok ? 'opened' : r.reason });
@@ -1033,7 +1074,10 @@ export class FakeBackend {
       if (lie !== undefined) return answer(lie);
       if (body.params.method_name === 'get_scope') return answer(this.scopes.get(args.scope_id as string) ?? null);
       if (body.params.method_name === 'scope_for_client') return answer(this.clientScopes.get(`${args.provider as string}|${args.aud as string}`) ?? null);
-      if (body.params.method_name === 'get_config') return answer({ shared_clients: this.sharedClients, pending_shared_clients: [], unrecorded_wallets: this.unrecordedWallets });
+      if (body.params.method_name === 'get_config') {
+        const v7 = this.retireDelayMs.get(endpoint) ?? this.retireDelayMs.get('*');
+        return answer({ shared_clients: this.sharedClients, pending_shared_clients: [], unrecorded_wallets: this.unrecordedWallets, ...(v7 !== undefined ? { retire_delay_ms: v7 } : {}) });
+      }
       if (body.params.method_name === 'get_identity') return answer(this.identityView(args.provider as string, args.sub as string));
       if (body.params.method_name === 'get_account') return answer(this.accountView(args.provider as string, args.sub as string));
       if (body.params.method_name === 'get_issuer_keys') return answer(args.provider === 'email' ? this.emailKeys : null);

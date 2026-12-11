@@ -110,6 +110,7 @@ import {
   toHex,
   utf8,
 } from '@hana-id/core';
+import { BACKUP_TEXT } from './backup-text.ts';
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import { appLogo } from './logo.ts';
@@ -131,6 +132,7 @@ import { BTN, alert, icon } from './ui.ts';
 import { LEAVE_TEXT } from './leave-text.ts';
 import { removalDateText } from '@hana-id/core/removal-text';
 import { type PasskeyCredentials, deviceRefusal, getOptions, linkAccountChallenge, promptTimeout, relayAnswer, webAuthnIn } from './passkey-device.ts';
+import { type PasskeyStep, startPasskeyStep } from './passkey-page.ts';
 
 export interface EmailPageDeps {
   win: PageWindow;
@@ -208,7 +210,9 @@ export type EmailStage =
   /** Piece 6-4: a passkey wallet's later backup: the offer, the passkey's prompt, and what became of it. */
   | 'backup_offer'
   | 'backup_passkey'
-  | 'backup_done';
+  | 'backup_done'
+  /** Piece 6-4 (D1038): the backup chosen at sign-up is done or skipped: the passkey step finishes the sign-up here. */
+  | 'signup_passkey';
 
 /** What the user saw last that the vault should hear if they cancel now (D245), or why the step can't go on. */
 type Reason = 'email_cancelled' | 'email_code_invalid' | 'email_challenge_expired' | 'email_rate_limited' | 'email_unavailable';
@@ -358,33 +362,8 @@ export const FRESH_TEXT = Object.freeze({
 /** How a sign-in is named when only its kind is known (D259, D874: never another sign-in's address). */
 export const kindName = (provider: string): string => (provider === 'google' ? 'Google account' : 'email address');
 
-/**
- * Piece 6-4 (docs/passkey-spec.md 6.3 E, 6.13): a passkey wallet's backup added later, in the Tech Lead's words (D1027:
- * W11, W12 to W16, W18, W19, W35; the buttons "Continue with Google" and "Continue with email" reused). Nothing else is
- * drawn in words; a failure reuses D881's change lines (CHANGE_TEXT) under W12.
- */
-export const BACKUP_TEXT = Object.freeze({
-  /** W12. */
-  heading: 'Add a backup',
-  /** W13. */
-  body: 'If you lose this passkey, you lose this wallet. Nobody can get it back.',
-  /** W14: a passkey that stays on its device (the authenticator's backup-eligible flag is 0). */
-  bodyDeviceBound: 'This passkey is only on this device. Lose the device, lose the wallet.',
-  google: 'Continue with Google',
-  email: 'Continue with email',
-  /** W15. */
-  notNow: 'Not now',
-  /** W16, from the second time the offer is shown in this browser. */
-  never: 'Don’t ask again',
-  /** W35, then W11. */
-  confirm: 'Now confirm with your passkey.',
-  continue: 'Continue',
-  /** W18, split at its sentence: the heading, then the date line. */
-  added: 'Backup added.',
-  worksFrom: (date: string) => `It works from ${date}.`,
-  /** W19 (the email form from the existing "This email already has a wallet"). */
-  taken: (provider: string) => (provider === 'google' ? 'This Google account already has a wallet here. Use another one.' : 'This email already has a wallet here. Use another one.'),
-});
+// Piece 6-4's words live in backup-text.ts (the passkey step shows them at sign-up too).
+export { BACKUP_TEXT };
 
 /**
  * D881 (decided by the Tech Lead 2026-11-19: "we need a confirmation screen … it's too abrupt and I didn't even know what
@@ -713,7 +692,10 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     env.vaultOrigin,
     { timers: { setTimeout: setT, clearTimeout: clearT } },
   );
-  const tellVault = (): void => signals.post('email_code');
+  // Piece 6-4: a sign-up's backup is no email sign-in: the vault, told `passkey` already, hears nothing of its code.
+  const tellVault = (): void => {
+    if (!ctx.signup) signals.post('email_code');
+  };
   /**
    * D400: `google` or `relayed`, then the navigation or the close once the vault acked (or after SIGNAL_ACK_WAIT_MS):
    * Chromium drops a signal's source when the page navigates in the same task.
@@ -746,6 +728,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   function addressTitle(): string {
     // Piece 6-4: a passkey wallet's backup keeps its heading (W12) through the email step.
     if (startAs.kind === 'link' && startAs.purpose === 'link_new' && ctx.backup?.provider === 'email') return BACKUP_TEXT.heading;
+    // Piece 6-4 (D1038): and so does the backup chosen at sign-up.
+    if (startAs.kind === 'link' && startAs.purpose === 'signup_backup') return BACKUP_TEXT.heading;
     if (startAs.kind === 'link' && startAs.purpose === 'link_new') return 'Add an email sign-in';
     if (startAs.kind === 'link') return 'Confirm it’s you';
     return 'Sign in with email';
@@ -1016,6 +1000,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       }
       return showGoogleWallet(verified.link ?? null);
     }
+    // Piece 6-4 (D1038): the sign-up's backup: the passkey step sends it with the sign-up's registering answer.
+    if (startAs.kind === 'link' && startAs.purpose === 'signup_backup') return signupResume(verified.idToken);
     // D438: a session token's sealed address rides beside it to the vault (which can't open it either).
     const sealed = verified.sealedEmail && !ctx.exportMode ? { sealedEmail: verified.sealedEmail } : {};
     if (sink.kind === 'answer') {
@@ -1300,6 +1286,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
 
   /** Cancel: the vault hears why (D245), and the window closes. */
   async function cancel(): Promise<void> {
+    // Piece 6-4: Cancel on the sign-up backup's email step skips the backup, not the sign-up.
+    if (ctx.signup && startAs.kind === 'link' && startAs.purpose === 'signup_backup') return signupResume(null);
     if (sink.kind === 'answer') {
       await answer(sink.slot, { error: reason });
       return;
@@ -1905,6 +1893,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     const app = () => appWords(d, ctx.appName, APP_IN_LINE);
     let body: (HTMLElement | null)[];
     if (code === 'has_wallet' || code === 'already_linked') body = [say(BACKUP_TEXT.taken(provider))];
+    else if (code === 'link_unknown') body = [say(BACKUP_TEXT.unknown), d.h('p', { class: 'code' }, supportCode(code))];
     else {
       const failure = changeFailure(code);
       const advice = (end: string) => d.h('p', { attrs: { id: 'backup-advice' } }, 'Close this window, then sign in to ', app(), end);
@@ -2620,6 +2609,69 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     d.show(d.h('section', { class: 'panel', attrs: { id: 'member-removed', 'data-outcome': n.outcome } }, d.h('h1', {}, title), header(), ...body, d.h('div', { class: 'actions' }, closeButton('member-removed-close'))));
     notice = n.code ?? n.outcome;
     settle('member_removed');
+  }
+
+  // ---- piece 6-4: the backup chosen at sign-up (D1038) ----
+
+  /** The passkey step, resumed here once the sign-up's backup is done or skipped; kept (a refusal comes back to it). */
+  let signupStep: PasskeyStep | null = null;
+
+  /**
+   * Back to the sign-up with the backup's token (null: skipped). The first time the passkey step starts here, from
+   * "Backup added." (W17) or "Passkey created" (W9); after the vault refused a backup, the same step goes on. Its
+   * "Continue with email" brings the address screen back here, for another address.
+   */
+  function signupResume(token: string | null): void {
+    clearT(resendTimer);
+    clearT(deadlineTimer);
+    enter(null);
+    remember({ challengeId: null });
+    if (signupStep) {
+      signupStep.backupDone(token);
+      settle('signup_passkey');
+      return;
+    }
+    const s = ctx.signup;
+    const credentials = deps.credentials === undefined ? webAuthnIn(win as unknown as Parameters<typeof webAuthnIn>[0]) : deps.credentials;
+    const rpId = env.passkey?.rpId ?? null;
+    const entry = peekLogin(win.sessionStorage, rid, now());
+    if (!s || !credentials || !rpId || !entry) {
+      fatal('Sign-in stopped', 'This sign-in has expired or was already used. Start again from the app.', !credentials || !rpId ? 'passkey_unavailable' : 'login_timeout');
+      return;
+    }
+    signupStep = startPasskeyStep({
+      d,
+      win,
+      api,
+      credentials,
+      saved: deps.tickets,
+      rpId,
+      session: { signer: env.signer, scopeId: ctx.scopeId, sessionPublicKey: ctx.sessionPublicKey, expiresAtMs: ctx.expiresAtMs, keyIndex: ctx.keyIndex, maxUses: ctx.maxUses, salt: ctx.salt, passkeyExpiresAtMs: s.passkeyExpiresAtMs },
+      relayId: rid,
+      followKey: null,
+      takeEntry: () => takeKeys(),
+      header: () => signInHeader(),
+      signals,
+      // A refused backup's "Continue with email": this page's address screen again (the same purpose and commitment).
+      signupBackup: true,
+      toBackup: () => {
+        showAddress();
+        return true;
+      },
+      // Any other notice: this page's follow-up mode, in place, from that slot (copies: the step zeroes its own).
+      handOff: ({ relayKey, followKey, next, ahead }) => {
+        follow = { relayKey: Uint8Array.from(relayKey), followKey: Uint8Array.from(followKey) };
+        readAhead.set(next, ahead);
+        void readNotice(next);
+        return true;
+      },
+      resume: { made: { id: base64UrlDecode(s.id), alg: s.alg, key: base64UrlDecode(s.key) }, deviceBound: s.deviceBound, backup: token },
+      now,
+      perfNow,
+      setTimeout: setT,
+      startedAt: entry.createdAt,
+    });
+    settle('signup_passkey');
   }
 
   // ---- start ----

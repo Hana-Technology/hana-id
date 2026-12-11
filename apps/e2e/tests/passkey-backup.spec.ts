@@ -31,7 +31,7 @@ import {
 } from '@hana-id/core';
 import { passkeyAud, passkeyCred, passkeySessionNonce } from '@hana-id/core/passkey';
 import { checkPasskeyAnswer, startSettingsRead } from '../../../packages/web/src/vault/passkey.ts';
-import { API_URL, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV, VAULT_ORIGIN } from '../src/stack.ts';
+import { API_URL, ISSUER_URL, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV, VAULT_ORIGIN } from '../src/stack.ts';
 import { expect, test } from './fixtures.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
@@ -125,7 +125,7 @@ interface Login {
 }
 
 /** A vault page on the vault's origin: opens /login?from=vault and answers its hello with a passkey sign-in's params. */
-async function openWindow(context: BrowserContext, page: Page, cdp: CDPSession, authenticatorId: string, chain = new Chain()): Promise<Login> {
+async function openWindow(context: BrowserContext, page: Page, cdp: CDPSession, authenticatorId: string, chain = new Chain(), over: Record<string, unknown> = {}): Promise<Login> {
   const relay = new Relay();
   await context.route(`${API_URL}${LOGIN_RELAY_PATH}*`, (r) => relay.route(r));
   await context.route(HARNESS, (r) => r.fulfill({ status: 200, headers: { 'content-type': 'text/html' }, body: '<!doctype html><title>vault</title><body>vault</body>' }));
@@ -159,6 +159,7 @@ async function openWindow(context: BrowserContext, page: Page, cdp: CDPSession, 
     methods: ['google', 'passkey'],
     passkeyExpiresAtMs,
     followKey: Array.from(followKey),
+    ...over,
   };
   const popupPromise = page.waitForEvent('popup');
   await page.evaluate(
@@ -364,6 +365,23 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     await vaultSays(m, 8, { t: 'stop', code: 'link_refused' });
     await expect(m.popup.locator('#backup-what')).toHaveText('Nothing was changed. The ways to sign in to this wallet may have changed after this window opened.');
     await shot(m, 'refused');
+    await m.popup.close();
+
+    // The vault couldn't tell from the chain whether the link landed: the Tech Lead's line (D1038).
+    const u = await secondSignIn(context, page);
+    const uRoot = identityKeyHex(SCOPE, 'passkey', u.sub);
+    await u.popup.evaluate(() => localStorage.removeItem('hana.bk'));
+    await vaultSays(u, 2, { t: 'leave', banners: [], backup: { deviceBound: true } });
+    await u.popup.locator('#backup-google').click();
+    await vaultSays(u, 4, backupDone(true, uRoot));
+    await u.relay.take(followSlot(u.followKey, 5).id);
+    const uExpires = Date.now() + 600_000;
+    await vaultSays(u, 6, { t: 'prove', why: 'link_account', provider: 'passkey', prove: { method: 'passkey', purpose: 'link_account', commitment: { rootIk: uRoot, newIk: NEW_IK, epoch: 0, salt: SALT }, expiresAtMs: uExpires, credentialId: u.credentialId } });
+    await u.popup.locator('#backup-passkey-continue').click();
+    await vaultChecksLink(u, 7, uExpires, uRoot);
+    await vaultSays(u, 8, { t: 'stop', code: 'link_unknown' });
+    await expect(u.popup.locator('#backup-what')).toHaveText('We couldn’t tell if the backup was added.');
+    await shot(u, 'unknown');
   });
 
   test('Not now: the window leaves as before; a member’s notice names a passkey (W34)', async ({ context, page }) => {
@@ -377,5 +395,81 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     await vaultSays(m, 2, { t: 'member_link', method: 'google', rootProvider: 'passkey', sinceMs: Date.UTC(2026, 11, 10, 9), linkId: 'f'.repeat(64), how: 'chosen' });
     await expect(heading(m)).toHaveText('This Google account and a passkey open the same wallet');
     await shot(m, 'member-notice');
+  });
+});
+
+// Piece 6-4 (D1038; spec 6.3 D, email only: the Tech Lead, 2026-12-11): the backup chosen at sign-up, between Create
+// and Continue, where the vault offered it (`signupBackup`: it read the contract's v7 mark on both providers). The
+// email issuer is played (start and verify); the vault's side checks the sign-up's answer with its own code and reads
+// the backup's token beside it.
+test.describe('the backup chosen at sign-up (piece 6-4, D1038)', () => {
+  test('offer (W12, W14), the email code for signup_backup, Backup added, Continue carries it; a refusal (W19); Not now', async ({ context, page }) => {
+    const tokens = [`{"payload":"${'e'.repeat(40)}","signatures":[]}`];
+    const sent = tokens[0];
+    const starts: Record<string, unknown>[] = [];
+    await context.route(`${ISSUER_URL}/v1/email/*`, (r) => {
+      const req = r.request();
+      const cors = { 'access-control-allow-origin': PASSKEY_AUTH_ORIGIN, 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST', vary: 'origin' };
+      if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+      const json = (body: unknown) => r.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      if (req.url().endsWith('/start')) {
+        starts.push(JSON.parse(req.postData() as string) as Record<string, unknown>);
+        return json({ challengeId: 'C'.repeat(43), expiresAtMs: Date.now() + 600_000, resendAfterMs: Date.now() + 30_000 });
+      }
+      if (req.url().endsWith('/verify')) return json({ idToken: tokens.shift(), googleWallet: false });
+      return r.fulfill({ status: 404, headers: cors });
+    });
+    const l0 = await openWindow(context, page, null as never, '', new Chain(), { methods: ['google', 'email', 'passkey'], signupBackup: true });
+    const a = await authenticator(l0.popup);
+    const l = { ...l0, ...a };
+    await l.popup.locator('#continue-passkey').click();
+    await l.popup.locator('#passkey-create').click();
+    // Between Create and Continue: W12, W14 (the virtual authenticator's passkey stays on it), the two buttons.
+    await expect(heading(l)).toHaveText('Add a backup');
+    await expect(l.popup.locator('#signup-backup-body')).toHaveText('This passkey is only on this device. Lose the device, lose the wallet.');
+    await expect(l.popup.locator('.passkey-step button')).toHaveText(['Continue with email', 'Not now']);
+    await shot(l, 'signup-offer');
+    await l.popup.locator('#signup-backup-email').click();
+    // The email step, under W12, for the signup_backup purpose: nothing relayed yet.
+    await l.popup.waitForURL(/\/login\/email#/u);
+    await expect(heading(l)).toHaveText('Add a backup');
+    await shot(l, 'signup-email');
+    expect(l.relay.written).toEqual([]);
+    await l.popup.locator('#email-address').fill('ada@example.com');
+    await l.popup.locator('#email-send').click();
+    await l.popup.locator('#email-code').fill('123456');
+    await l.popup.locator('#email-verify').click();
+    await expect(heading(l)).toHaveText('Backup added.');
+    await expect(l.popup.locator('#passkey-created')).toHaveText('Confirm once more to finish.');
+    await shot(l, 'signup-added');
+    await l.popup.locator('#passkey-continue').click();
+    // The vault's read: the sign-up's registering answer, checked by its own code, and the backup's token beside it.
+    const first = await vaultReads(l, 'first');
+    expect(first.outcome?.kind).toBe('ok');
+    const signUp = (first.outcome as { signIn: { sub: string; form: string } }).signIn;
+    expect(signUp.form).toBe('registering');
+    expect((first.payload as { backup?: string }).backup).toBe(sent);
+    // The code was asked for this sign-up's backup: its session and this passkey's identity key (the issuer's nonce).
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toMatchObject({
+      email: 'ada@example.com',
+      purpose: 'signup_backup',
+      commitment: { scopeId: SCOPE, sessionPublicKey: Array.from(l.session.sessionPublicKey), expiresAtMs: l.session.expiresAtMs, keyIndex: 0, maxUses: 1, salt: Array.from(l.session.salt), passkeyIk: identityKeyHex(SCOPE, 'passkey', signUp.sub) },
+    });
+    // Refused (the address has a wallet): W19 with the offer again.
+    await vaultSays(l, 2, { t: 'passkey_check', result: 'backup_refused', code: 'has_wallet' });
+    await expect(l.popup.locator('#signup-backup-taken')).toHaveText('This email already has a wallet here. Use another one.');
+    await expect(heading(l)).toHaveText('Add a backup');
+    await shot(l, 'signup-refused');
+    // Not now: the sign-up alone, answered to that notice; then the vault lets the window go.
+    await l.popup.locator('#signup-backup-not-now').click();
+    await expect(heading(l)).toHaveText('Passkey created');
+    await l.popup.locator('#passkey-continue').click();
+    const again = await vaultReads(l, 3);
+    expect(again.outcome?.kind).toBe('ok');
+    expect((again.payload as { backup?: string }).backup).toBeUndefined();
+    const closed = l.popup.waitForEvent('close');
+    await vaultSays(l, 4, { t: 'leave', banners: [] });
+    await closed;
   });
 });

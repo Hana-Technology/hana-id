@@ -124,6 +124,7 @@ import {
   linkAccountNonce,
   linkChangeNonce,
   linkNewNonce,
+  signupBackupNonceFor,
   newAppKey,
   newSessionKey,
   pathIdentity,
@@ -565,6 +566,11 @@ export interface LoginContext {
   linkAdded?(provider: string, effectiveAtMs: number): void;
   /** Piece 6-4 (passkey-spec.md 6.3 E): a signing call of the page waits for this sign-in's wallet; no backup is offered then. */
   signingWaits?(): boolean;
+  /**
+   * Piece 6-4 (D1038): whether the contract takes the backup chosen at sign-up, read on both providers (the v7 mark);
+   * false on any doubt. Absent: never offered.
+   */
+  signupLinkOn?(): Promise<boolean>;
   /** The split fallback (/v1/sessions then /v1/derive counter 1) until the ship gate decides. A passkey sign-in never uses it. */
   flow: 'combined' | 'split';
   /**
@@ -744,6 +750,8 @@ type AuthParams = {
   methods?: LoginMethod[];
   /** Piece 6: the passkey proof's end time, only with `passkey` among `methods`. */
   passkeyExpiresAtMs?: number;
+  /** Piece 6-4: the backup at sign-up may be offered (email only). */
+  signupBackup?: true;
   method?: TokenLoginMethod;
   emailHint?: string;
   followKey?: Uint8Array;
@@ -1062,6 +1070,10 @@ abstract class PopupTask<T> {
    * methods, an SDK of PASSKEY_SDK_MIN or later). Only then is a passkey's answer or the `passkey` stage taken.
    */
   protected passkeyOffered = false;
+  /** Piece 6-4: the contract takes a sign-up's backup (read before the window's hello); then auth-params offers it. */
+  protected signupGateOpen = false;
+  /** Piece 6-4: auth-params offered the backup at sign-up (`signupBackup`): only then is one taken. */
+  protected signupBackupOffered = false;
   /**
    * D1035: the window answered a `passkey_check` with `{choice: 'other'}` and the sign-in goes on, by Google or email,
    * on its own leg (core `passkeySwitchLeg`). From then on a passkey's answer is refused as in a login without one.
@@ -1369,8 +1381,12 @@ abstract class PopupTask<T> {
     this.helloSource = e.source;
     const params = this.params;
     // The copies posted are the only ones besides the vault's; structured clone copies them again, so zero after.
+    // Piece 6-4: the backup at sign-up, only if the contract's mark was read by now (else never in this sign-in).
+    const signup = this.signupGateOpen && this.passkeyOffered && this.emailOffered && !params.task;
+    this.signupBackupOffered = signup;
     const message: AuthParams = {
       ...params,
+      ...(signup ? { signupBackup: true as const } : {}),
       sessionPublicKey: Uint8Array.from(params.sessionPublicKey),
       salt: Uint8Array.from(params.salt),
       relayKey: Uint8Array.from(params.relayKey),
@@ -1702,6 +1718,36 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     return this.passkeySettings;
   }
 
+  /**
+   * Piece 6-4 (D1038, D1034): the backup chosen at sign-up, judged before anything is sent. Only where auth-params
+   * offered it, only beside a registering proof (the sign-up), only an email token (email only, the Tech Lead,
+   * 2026-12-11) for this session's and this passkey's `signup_backup` nonce, of an address with no wallet that is in no
+   * account (`signup_link`'s own refusals, judged first). Null: taken; else the refusal's code for the window.
+   */
+  private async judgeSignupBackup(token: string, signIn: PasskeySignIn, x: PasskeyRun): Promise<string | null> {
+    const { ctx } = this;
+    if (!this.signupBackupOffered || signIn.form !== 'registering' || !isJsonFormToken(token)) return 'token_invalid';
+    let app: AppConfig;
+    try {
+      app = await ctx.appConfig();
+    } catch {
+      return 'api_unavailable';
+    }
+    const nonce = signupBackupNonceFor(x.session, signIn.sub);
+    const who = await new TokenCheck(ctx, app, emailChainOf(ctx), () => undefined).email(token, nonce).catch(() => null);
+    if (!who || who.ref.provider !== EMAIL_PROVIDER) return 'token_invalid';
+    const scopeId = ctx.config.scopeId;
+    try {
+      const [view, account] = await Promise.all([ctx.near.identity(scopeId, who.ref.provider, who.ref.sub), ctx.near.account(scopeId, who.ref.provider, who.ref.sub)]);
+      if (view.key !== identityKeyHex(scopeId, who.ref.provider, who.ref.sub)) return 'api_unavailable';
+      if (view.opened) return 'has_wallet';
+      if (view.status !== 'own' || account !== null) return 'already_linked';
+    } catch {
+      return 'api_unavailable';
+    }
+    return null;
+  }
+
   protected override passkeyPrompted(): void {
     try {
       if (!this.aborted) void this.passkeySettingsRead();
@@ -1817,6 +1863,16 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     // Piece 6 (D1028): a passkey, only behind every lock (the env's build, the app, the page's SDK; no method asked for).
     const passkeyOn = passkeyOffered(env, app, ctx.sdk, this.request.method);
     this.passkeyOffered = passkeyOn;
+    // Piece 6-4 (D1038): the backup at sign-up (email only) needs both, and the contract's `signup_link`: read now, on
+    // both providers, beside the session key and the window's opening; offered only if it said yes by the hello.
+    if (passkeyOn && emailOn && ctx.signupLinkOn) {
+      void ctx.signupLinkOn().then(
+        (on) => {
+          this.signupGateOpen = on;
+        },
+        () => undefined,
+      );
+    }
     // With a chooser (email or a passkey offered) the user may not go to Google at all.
     const chooser = emailOn || passkeyOn;
     // D979: a login that can only go to Google fetches Google's keys now, while the popup opens and the user is at
@@ -1933,7 +1989,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         const shareOffered = this.emailShareOffered;
         let other: PasskeyOther;
         try {
-          return await this.passkeyLogin(relayed.payload.passkey, { app, scopeCheck, sessionKey, session, passkeyExpiresAtMs: passkeyExpiresAtMs as number, timings, mark, lap: () => lap });
+          return await this.passkeyLogin(relayed.payload.passkey, { app, scopeCheck, sessionKey, session, passkeyExpiresAtMs: passkeyExpiresAtMs as number, timings, mark, lap: () => lap, firstBackup: relayed.payload.backup ?? null });
         } catch (e) {
           if (!(e instanceof PasskeyOther)) throw e;
           other = e;
@@ -2314,6 +2370,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     let used: RelayPasskeyAnswer = first;
     /** The sign-in went on past a waiting removal of this passkey (`keep`): no backup is offered (6-4). */
     let removalWaits = false;
+    /** Piece 6-4: the backup chosen at sign-up that rides with the answer now judged, and the one taken (judged). */
+    let backup: string | null = x.firstBackup ?? null;
+    let signupBackup: string | null = null;
     try {
       const input = {
         env,
@@ -2331,14 +2390,22 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         const outcome: PasskeyOutcome = held ?? (await checkPasskeyAnswer(answer, input));
         held = null;
         this.check();
+        /** Piece 6-4: why the sign-up's backup is refused (the sign-up itself passed), told to the window. */
+        let backupRefused: string | null = null;
         if (outcome.kind === 'ok') {
-          signIn = outcome.signIn;
-          used = answer;
-          break;
+          backupRefused = backup === null ? null : await this.judgeSignupBackup(backup, outcome.signIn, x);
+          this.check();
+          if (backupRefused === null) {
+            signIn = outcome.signIn;
+            used = answer;
+            signupBackup = backup;
+            break;
+          }
         }
         const follow = this.follow;
-        if (!follow || follow.noticesSent >= PASSKEY_NOTICES_MAX) throw passkeyStop(outcome);
-        const slot = await follow.notice(passkeyCheckNotice(outcome), true);
+        if (!follow || follow.noticesSent >= PASSKEY_NOTICES_MAX) throw backupRefused !== null ? fail('login_cancelled', 'The backup chosen at sign-up was refused') : passkeyStop(outcome as PasskeyRefused);
+        const notice: FollowNotice = backupRefused !== null ? { t: 'passkey_check', result: 'backup_refused', code: backupRefused } : passkeyCheckNotice(outcome as PasskeyRefused);
+        const slot = await follow.notice(notice, true);
         const reply = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
         this.check();
         if (outcome.kind === 'removal_waiting' && 'choice' in reply && reply.choice === 'keep') {
@@ -2355,6 +2422,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         }
         if (isRelayPasskey(reply)) {
           answer = reply.passkey;
+          backup = reply.backup ?? null;
           continue;
         }
         // D1035: "Use another way". Nothing of this attempt goes further than this loop (the refusal, the answers,
@@ -2422,7 +2490,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       pk2,
       link: null,
       passkeyProof: signIn.proof,
-      body: { jwt: signIn.proof, sessionPublicKey: Array.from(sessionKey.publicKey), expiresAtMs, salt: Array.from(salt), keyIndex: KEY_INDEX, maxUses, signature: [], pk1, pk2 },
+      ...(signupBackup !== null ? { passkeyLink: signupBackup } : {}),
+      body: { jwt: signIn.proof, sessionPublicKey: Array.from(sessionKey.publicKey), expiresAtMs, salt: Array.from(salt), keyIndex: KEY_INDEX, maxUses, signature: [], pk1, pk2, ...(signupBackup !== null ? { linkJwt: signupBackup } : {}) },
     });
     pairing.start();
     const result = await chain.combined().finally(pairing.stop);
@@ -3468,7 +3537,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     if (isRelayPasskey(payload)) {
       if (!this.passkeyOffered || this.passkeySwitched) throw fail('token_invalid', 'The sign-in answer was refused');
       const held = payload._heldMs;
-      return { payload: { passkey: payload.passkey }, popupTimings: payload.timings ?? null, heldMs: held ?? null };
+      return { payload: { passkey: payload.passkey, ...(payload.backup !== undefined ? { backup: payload.backup } : {}) }, popupTimings: payload.timings ?? null, heldMs: held ?? null };
     }
     if (!isRelayToken(payload)) throw fail('token_invalid', 'The sign-in answer was refused');
     // The follow-up fields count only in a login that offered them (a Google-only popup never sends them); a
@@ -3505,6 +3574,8 @@ interface PasskeyRun {
   timings: Record<string, number>;
   mark: (name: string) => void;
   lap: () => number;
+  /** Piece 6-4: the backup chosen at sign-up that rode with the first answer (an email token), if any. */
+  firstBackup?: string | null;
 }
 
 /** The window's `passkey_check` notice for a refusal (names a kind, a time, a code: never a key, an id or a `sub`). */
@@ -4486,6 +4557,8 @@ interface ChainInput {
    * (it covers the proof's exact text, as the contract checks), and only `combined()` may run (never the split flow).
    */
   passkeyProof?: string;
+  /** Piece 6-4: the backup chosen at sign-up (an email token), sent as `linkJwt` and covered by the session key's signature. */
+  passkeyLink?: string;
   body: LoginBody;
 }
 
@@ -4571,7 +4644,7 @@ export class LoginChain {
     const key = this.i.sessionKey.keyPair.privateKey;
     const signature =
       this.i.passkeyProof !== undefined
-        ? await signSessionMessage(key, 1, passkeyCkdPayload(this.i.passkeyProof, this.i.pk1, this.i.pk2))
+        ? await signSessionMessage(key, 1, passkeyCkdPayload(this.i.passkeyProof, this.i.pk1, this.i.pk2, this.i.passkeyLink))
         : this.i.link
           ? await signDeriveLinked(key, this.i.pk1, this.i.pk2, this.i.link.jwt, this.i.link.immediate)
           : await signDerive(key, 1, this.i.pk1, this.i.pk2);

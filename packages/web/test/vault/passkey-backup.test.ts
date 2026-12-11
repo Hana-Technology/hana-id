@@ -17,6 +17,7 @@ import {
   isFollowNotice,
   linkAccountNonce,
   sha256,
+  signupBackupNonceFor,
   toHex,
   utf8,
 } from '@hana-id/core';
@@ -492,6 +493,96 @@ describe('review fixes (security review of PR 358)', () => {
     await reply(t, run, 6, { passkey: await linkAnswer(d, prove.prove as PasskeyProve) });
     expect(await notice(t, run, 8)).toEqual({ t: 'stop', code: 'rate_limited' });
     expect(b.backend.calls.filter((c) => c.path === '/v1/link')).toEqual([]);
+  });
+});
+
+describe('the backup at sign-up (email only, D1038)', () => {
+  const SIGNUP_ENV = (): HanaEnv => ({ ...EMAIL_ENV, rpcFallback: RPC_FALLBACK, passkey: { rpId: RP_ID } }) as HanaEnv;
+  const E_SUB = `e1.${'S'.repeat(43)}`;
+  function v7Browser(mark: (b: Browser) => void = (b) => b.backend.retireDelayMs.set('*', 7 * 86_400_000)): Browser {
+    const b = passkeyBrowser({ email: true });
+    mark(b);
+    return b;
+  }
+  /** A sign-up's window: the auth-params it got. */
+  async function opened(b: Browser) {
+    const t = await tab(b, SIGNUP_ENV());
+    const { run, pending } = await start(t);
+    return { t, run, pending };
+  }
+  const nonceOf = (run: LoginRun, d: Device) => {
+    const p = run.params;
+    return signupBackupNonceFor({ signer: p.signer as string, scopeId: SCOPE, sessionPublicKey: p.sessionPublicKey as Uint8Array, expiresAtMs: p.expiresAtMs as number, keyIndex: p.keyIndex as number, maxUses: p.maxUses as number, salt: p.salt as Uint8Array }, subOf(d));
+  };
+  const backupToken = (t: Tab, run: LoginRun, nonce: string, sub = E_SUB) => issuer.token(emailClaims(run.params, { nonce, sub }, t.browser.timers.now));
+  const signUp = (t: Tab, run: LoginRun, a: RelayPasskeyAnswer, backup?: string) => t.browser.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { passkey: a, ...(backup ? { backup } : {}) });
+
+  it('offered only when both providers list the v7 mark, the app has email and a passkey', async () => {
+    const yes = await opened(v7Browser());
+    expect(yes.run.params.signupBackup).toBe(true);
+    const cases: ((b: Browser) => void)[] = [
+      () => undefined,
+      (b) => b.backend.retireDelayMs.set(ENV.rpc, 7 * 86_400_000),
+      (b) => b.backend.retireDelayMs.set('*', 0),
+      (b) => b.backend.retireDelayMs.set('*', '7d'),
+      (b) => {
+        b.backend.retireDelayMs.set('*', 7 * 86_400_000);
+        b.backend.rpcDown.add(RPC_FALLBACK);
+      },
+    ];
+    for (const mark of cases) expect((await opened(v7Browser(mark))).run.params.signupBackup).toBeUndefined();
+    // No email in the app: never.
+    const b = passkeyBrowser();
+    b.backend.retireDelayMs.set('*', 7 * 86_400_000);
+    const t = await tab(b);
+    const { run } = await start(t);
+    expect(run.params.signupBackup).toBeUndefined();
+  });
+
+  it('taken: the sign-up carries it as linkJwt under the session key’s signature; active at once', async () => {
+    const b = v7Browser();
+    const d = esDevice();
+    const { t, run, pending } = await opened(b);
+    await signUp(t, run, await signIn(d, run, { form: 'registering' }), await backupToken(t, run, nonceOf(run, d)));
+    expect((await notice(t, run, 2)).t).toBe('leave');
+    expect((await pending).error).toBeUndefined();
+    expect(b.backend.signupLinks.map((l) => l.outcome)).toEqual(['linked']);
+    const body = b.backend.signupLinks[0]!.body;
+    expect(typeof body.linkJwt).toBe('string');
+    expect(body.linkImmediate).toBeUndefined();
+    expect(accountOf(b, d)?.members.map((m) => [m.provider, m.sub, m.active])).toEqual([['email', E_SUB, true]]);
+  });
+
+  it('refused before anything is sent: another nonce, an address with a wallet or in an account; Continue signs up without it', async () => {
+    for (const [prepare, code, nonce] of [
+      [() => undefined, 'token_invalid', 'x'.repeat(43)],
+      [(b: Browser) => b.backend.opened.add(identityKeyHex(SCOPE, 'email', E_SUB)), 'has_wallet', null],
+      [(b: Browser) => b.backend.link({ provider: 'google', sub: 'g-9' }, { provider: 'email', sub: E_SUB }), 'already_linked', null],
+    ] as const) {
+      const b = v7Browser();
+      (prepare as (b: Browser) => void)(b);
+      const d = esDevice();
+      const { t, run, pending } = await opened(b);
+      await signUp(t, run, await signIn(d, run, { form: 'registering' }), await backupToken(t, run, nonce ?? nonceOf(run, d)));
+      expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'backup_refused', code });
+      expect(b.backend.calls.filter((c) => c.path === '/v1/login')).toEqual([]);
+      // The window's Continue: the same sign-up, no backup.
+      await reply(t, run, 2, { passkey: await signIn(d, run, { form: 'registering' }) });
+      expect((await notice(t, run, 4)).t).toBe('leave');
+      expect((await pending).error).toBeUndefined();
+      expect(b.backend.signupLinks).toEqual([]);
+      expect(b.backend.passkeyLogins.map((l) => l.outcome)).toEqual(['opened']);
+    }
+  });
+
+  it('never where it wasn’t offered (no mark), nor beside an ordinary answer', async () => {
+    const b = v7Browser(() => undefined);
+    const d = esDevice();
+    const { t, run } = await opened(b);
+    expect(run.params.signupBackup).toBeUndefined();
+    await signUp(t, run, await signIn(d, run, { form: 'registering' }), await backupToken(t, run, nonceOf(run, d)));
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'backup_refused', code: 'token_invalid' });
+    expect(b.backend.calls.filter((c) => c.path === '/v1/login')).toEqual([]);
   });
 });
 

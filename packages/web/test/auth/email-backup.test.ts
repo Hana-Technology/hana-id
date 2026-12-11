@@ -347,6 +347,10 @@ describe('taking it', () => {
     const notYou = await run('token_invalid');
     expect(notYou.querySelector('#backup-what')?.textContent).toBe('We couldn’t check it was you.');
     expect(notYou.querySelector('#backup-advice')?.textContent).toBe('Close this window, then sign in to Partner App again to try again.');
+    const unknown = await run('link_unknown');
+    expect(unknown.querySelector('#backup-what')?.textContent).toBe('We couldn’t tell if the backup was added.');
+    expect(unknown.querySelector('#backup-advice')).toBeNull();
+    expect(unknown.querySelector('.code')?.textContent).toContain('link_unknown');
     const changed = await run('link_refused');
     expect(changed.querySelector('#backup-what')?.textContent).toBe('Nothing was changed. The ways to sign in to this wallet may have changed after this window opened.');
     expect(changed.querySelector('#backup-advice')?.textContent).toBe('Close this window, then sign in to Partner App again to see them as they are now.');

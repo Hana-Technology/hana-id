@@ -5,8 +5,8 @@
 // vault's `passkey_check` notices and their answers, `leave`, the hand-over to the email step's follow-up mode, the
 // no-WebAuthn line and the error screens; every line as chosen (D1027).
 import { p256 } from '@noble/curves/nist';
-import { ApiError, type RelayPasskeyAnswer, base64UrlDecode, base64UrlEncode, concatBytes, followSlot, passkeySwitchLeg, relayIdFor, sessionNonce, sha256 } from '@hana-id/core';
-import { ordinaryChallenge, passkeyAud, passkeyCred, passkeySessionNonce, registeringChallenge } from '@hana-id/core/passkey';
+import { ApiError, type RelayPasskeyAnswer, base64UrlDecode, base64UrlEncode, concatBytes, followSlot, identityKeyHex, passkeySwitchLeg, relayIdFor, sessionNonce, sha256 } from '@hana-id/core';
+import { ordinaryChallenge, passkeyAud, passkeyCred, passkeySessionNonce, passkeySub, registeringChallenge } from '@hana-id/core/passkey';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startLoginPage } from '../../src/auth/login-page.ts';
 import { startEmailPage } from '../../src/auth/email-page.ts';
@@ -769,5 +769,186 @@ describe('failures', () => {
     expect(document.querySelector('h1')?.textContent).toBe('Sign-in stopped');
     expect(pageText()).toContain('login_timeout');
     expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
+  });
+});
+
+// Piece 6-4 (D1038; spec 6.3 D, email only: the Tech Lead, 2026-12-11): the backup chosen at sign-up, offered between
+// Create and Continue only where the vault sent `signupBackup` (it read the contract's mark on both providers).
+describe('the backup at sign-up (D1038)', () => {
+  const ISSUER = 'https://issuer.hana-email.test';
+  const EMAIL_ENV: HanaEnv = Object.freeze({ ...PK_ENV, emailIssuerUrl: ISSUER, emailIss: `${ISSUER}/v1/email` });
+  const TOKEN_1 = `{"payload":"${'a'.repeat(40)}","signatures":[]}`;
+  const TOKEN_2 = `{"payload":"${'b'.repeat(40)}","signatures":[]}`;
+  const typeInto = (id: string, value: string) => {
+    (document.getElementById(id) as HTMLInputElement).value = value;
+  };
+  const submit = (id: string) => (document.getElementById(id) as HTMLButtonElement).closest('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+  const shown = () => [...document.querySelectorAll('section button')].map((b) => b.textContent);
+  const signupSetup = (o: { over?: Record<string, unknown>; createFlags?: number | null } = {}) =>
+    setup({ env: EMAIL_ENV, over: { methods: ['google', 'email', 'passkey'], signupBackup: true, ...o.over } }).then((s) => {
+      if (o.createFlags !== undefined) s.device.createFlags = o.createFlags;
+      return s;
+    });
+  async function created(s: Setup) {
+    s.click('continue-passkey');
+    await settle();
+    s.click('passkey-create');
+    await settle();
+  }
+  /** The email step this window navigated to, with the issuer faked; its storage carried over as a navigation keeps it. */
+  function emailStep(s: Setup, tokens: string[]) {
+    const kept = Object.entries(window.sessionStorage);
+    resetDom();
+    for (const [k, v] of kept) window.sessionStorage.setItem(k, v);
+    const win = new FakeWindow('/login/email', '', `#${s.p.relayId}`);
+    win.opener = s.win.opener;
+    const issuer = {
+      start: vi.fn(),
+      startLink: vi.fn(async () => ({ challengeId: `c1.${'A'.repeat(43)}`, expiresAtMs: NOW + 600_000, resendAfterMs: NOW + 30_000 })),
+      resend: vi.fn(),
+      verify: vi.fn(async () => ({ kind: 'token', idToken: tokens.shift(), deviceTicket: null })),
+    };
+    const page = startEmailPage({ win, env: EMAIL_ENV, issuer: issuer as never, api: s.relay.api as never, tickets: window.localStorage, now: () => clock, credentials: s.device, setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 5)), clearTimeout: () => {} });
+    return { win, issuer, page };
+  }
+  async function code(address: string) {
+    typeInto('email-address', address);
+    submit('email-send');
+    await vi.waitFor(() => expect(document.getElementById('email-code')).not.toBeNull());
+    typeInto('email-code', '123456');
+    submit('email-verify');
+  }
+
+  it('not offered without the vault’s mark, nor without email: create goes straight to “Passkey created”', async () => {
+    for (const over of [{ signupBackup: undefined }, { methods: ['google', 'passkey'], signupBackup: undefined }]) {
+      resetDom();
+      const s = await signupSetup({ over });
+      await created(s);
+      expect(document.querySelector('h1')?.textContent).toBe('Passkey created');
+    }
+    // A message claiming the offer without email is refused outright (core auth-params): nothing is drawn from it.
+    resetDom();
+    const win = new FakeWindow('/login', `?v=${VAULT_FRAME}`);
+    const opener = remoteWindow();
+    const vault = remoteWindow({ parent: opener });
+    opener.frames[VAULT_FRAME] = vault;
+    win.opener = asWindow(opener);
+    const page = startLoginPage({ win, env: EMAIL_ENV, now: () => clock, api: relayApi().api as never, credentials: new SoftAuthenticator(RP_ID, ENV.authOrigin), saved: window.localStorage });
+    win.message(params({ methods: ['google', 'passkey'], signupBackup: true }), ENV.vaultOrigin, vault);
+    await flush();
+    expect(page.state.stage).toBe('connecting');
+    expect(document.getElementById('continue-passkey')).toBeNull();
+  });
+
+  it('offered between Create and Continue: W12 with W13 (W14 on a device-bound passkey), Continue with email, Not now', async () => {
+    for (const [flags, line] of [
+      [null, 'If you lose this passkey, you lose this wallet. Nobody can get it back.'],
+      [0x5d, 'If you lose this passkey, you lose this wallet. Nobody can get it back.'],
+      [0x45, 'This passkey is only on this device. Lose the device, lose the wallet.'],
+    ] as const) {
+      resetDom();
+      const s = await signupSetup({ createFlags: flags });
+      await created(s);
+      expect(document.querySelector('h1')?.textContent).toBe('Add a backup');
+      expect(document.getElementById('signup-backup-body')?.textContent).toBe(line);
+      expect(shown()).toEqual(['Continue with email', 'Not now']);
+      // Not now: the sign-up as before (W9, W10, Continue), no backup in its answer.
+      s.click('signup-backup-not-now');
+      expect(document.querySelector('h1')?.textContent).toBe('Passkey created');
+      s.click('passkey-continue');
+      const first = await s.answerIn(1);
+      expect((first.passkey as RelayPasskeyAnswer).form).toBe('registering');
+      expect(first.backup).toBeUndefined();
+    }
+  });
+
+  it('email: the code step for the signup_backup nonce, then “Backup added.”, then Continue sends the backup with the sign-up', async () => {
+    const s = await signupSetup();
+    await created(s);
+    const made = s.device.passkeys[0]!;
+    s.click('signup-backup-email');
+    await vi.waitFor(() => expect(s.win.location.assigned).toEqual([`/login/email#${s.p.relayId}`]));
+    // Nothing relayed yet; the login's entry is kept for the sign-up; the context names the purpose and the passkey.
+    expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
+    expect(peekLogin(s.win.sessionStorage, s.p.relayId, NOW)).not.toBeNull();
+    const ctx = readEmailContext(s.win.sessionStorage, s.p.relayId, NOW)!.context;
+    const passkeyIk = identityKeyHex('s1', 'passkey', passkeySub(1, made.key));
+    expect(ctx.proof).toEqual({
+      purpose: 'signup_backup',
+      commitment: { scopeId: 's1', sessionPublicKey: Array.from(s.p.sessionPublicKey), expiresAtMs: s.p.expiresAtMs, keyIndex: 0, maxUses: 1, salt: Array.from(s.p.salt), passkeyIk },
+    });
+    expect(ctx.signup).toEqual({ id: base64UrlEncode(made.id), alg: 1, key: base64UrlEncode(made.key), deviceBound: false, passkeyExpiresAtMs: PASSKEY_EXPIRES });
+    // The commitment's nonce is the one the vault expects for this session and passkey (core signupBackupNonceFor).
+    const acked = s.acked.length;
+    const e = emailStep(s, [TOKEN_1]);
+    await vi.waitFor(() => expect(e.page.stage).toBe('address'));
+    expect(document.querySelector('h1')?.textContent).toBe('Add a backup');
+    await code('ada@example.com');
+    expect(e.issuer.startLink.mock.calls[0]!.slice(1, 4)).toEqual(['ada@example.com', 'signup_backup', ctx.proof!.commitment]);
+    await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe('Backup added.'));
+    expect(pageText()).toContain('Confirm once more to finish.');
+    expect(shown()).toEqual(['Continue']);
+    // The vault heard no email progress: this is no email sign-in.
+    expect(s.acked.slice(acked)).not.toContain('email_code');
+    s.click('passkey-continue');
+    const g = s.device.of('get').at(-1)!.publicKey!;
+    expect(g.allowCredentials?.map((x) => Buffer.from(x.id as ArrayBuffer).toString('base64url'))).toEqual([base64UrlEncode(made.id)]);
+    const first = await s.answerIn(1);
+    const a = first.passkey as RelayPasskeyAnswer;
+    expect(a.form).toBe('registering');
+    expect(challengeOf(a)).toBe(base64UrlEncode(registeringChallenge(claimsOf(s.p), { cred: passkeyCred(made.id), alg: 1, key: made.key })));
+    expect(first.backup).toBe(TOKEN_1);
+    // The vault lets the window go: it closes as any passkey sign-in does.
+    await s.says(2, { t: 'leave', banners: [] });
+    await vi.waitFor(() => expect(e.win.closed).toBe(true));
+  });
+
+  it('Cancel on the email step skips the backup, not the sign-up', async () => {
+    const s = await signupSetup();
+    await created(s);
+    s.click('signup-backup-email');
+    await vi.waitFor(() => expect(s.win.location.assigned).toHaveLength(1));
+    const e = emailStep(s, []);
+    await vi.waitFor(() => expect(e.page.stage).toBe('address'));
+    (document.getElementById('email-cancel') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe('Passkey created'));
+    s.click('passkey-continue');
+    const first = await s.answerIn(1);
+    expect((first.passkey as RelayPasskeyAnswer).form).toBe('registering');
+    expect(first.backup).toBeUndefined();
+  });
+
+  it('refused by the vault: W19 (or the code) with the offer again; another address goes to the same notice’s answer', async () => {
+    const s = await signupSetup();
+    await created(s);
+    s.click('signup-backup-email');
+    await vi.waitFor(() => expect(s.win.location.assigned).toHaveLength(1));
+    emailStep(s, [TOKEN_1, TOKEN_2]);
+    await vi.waitFor(() => expect(document.getElementById('email-address')).not.toBeNull());
+    await code('ada@example.com');
+    await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe('Backup added.'));
+    s.click('passkey-continue');
+    expect((await s.answerIn(1)).backup).toBe(TOKEN_1);
+    await s.says(2, { t: 'passkey_check', result: 'backup_refused', code: 'has_wallet' });
+    await vi.waitFor(() => expect(document.getElementById('signup-backup-taken')?.textContent).toBe('This email already has a wallet here. Use another one.'));
+    expect(document.querySelector('h1')?.textContent).toBe('Add a backup');
+    expect(shown()).toEqual(['Continue with email', 'Not now']);
+    s.click('signup-backup-email');
+    await vi.waitFor(() => expect(document.getElementById('email-address')).not.toBeNull());
+    await code('bea@example.com');
+    await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe('Backup added.'));
+    s.click('passkey-continue');
+    const second = await s.answerIn(3);
+    expect((second.passkey as RelayPasskeyAnswer).form).toBe('registering');
+    expect(second.backup).toBe(TOKEN_2);
+    // Another refusal, of another kind: its code under W13, and Not now sends the sign-up alone.
+    await s.says(4, { t: 'passkey_check', result: 'backup_refused', code: 'token_invalid' });
+    await vi.waitFor(() => expect(document.getElementById('signup-backup-body')).not.toBeNull());
+    expect(pageText()).toContain('token_invalid');
+    s.click('signup-backup-not-now');
+    s.click('passkey-continue');
+    const third = await s.answerIn(5);
+    expect((third.passkey as RelayPasskeyAnswer).form).toBe('registering');
+    expect(third.backup).toBeUndefined();
   });
 });

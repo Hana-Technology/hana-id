@@ -2506,16 +2506,17 @@ shows and relays (`architecture.md` "A passkey wallet's backup added later").
 | A `/v1/link` with no refusal is never taken as success or failure blind: both providers' `get_account` of the root, up to three reads; a waiting member everywhere is success, absent everywhere is failure, else `link_unknown`. No offer under a waiting removal; the window is told when the vault's wait ends; a signing call waiting is checked again before the link | `linkLanded`, `BackupAfterword.run`; `passkey-backup.test.ts` "review fixes" |
 | A backup waits the contract's link delay like any link, and the page hears it (`linkChanged`, kind and time only); the window says when it starts working (W18) | `BackupAfterword.run`, `showBackupAdded`; `passkey-backup.test.ts`, `email-backup.test.ts` |
 | The offer's record in this browser (`localStorage` `hana.bk`) is `{at, n, never}` only: no key, id or address; a broken record counts as never shown | `backup-offer.ts`; `email-backup.test.ts` |
+| The backup at sign-up is offered only where both NEAR providers list the v7 mark (`retire_delay_ms`), read before the window's hello; anything else is no offer. A v7 build without `signup_link` fails the contract's pinning test | `Vault.signupLinkOn`, `PendingLogin.acceptHello`; `passkey-backup.test.ts` "the backup at sign-up"; `signup.rs` `the_v7_mark_the_window_gates_on_comes_with_signup_link` |
+| The vault takes a sign-up's backup only where it offered one, only beside a registering answer, only as an email token for this session's and this passkey's `signup_backup` nonce, of an address with no wallet in no account; else `backup_refused` and nothing is sent. It rides as `linkJwt` under the session key's signature, and the API and the contract judge it again | `judgeSignupBackup`, `LoginChain` (`passkeyLink`); `passkey-backup.test.ts`; core `isRelayPayload`; `harness.ts` `signupLink` |
 
 Known limits, open while the switch is off:
 
-- **The backup at sign-up is not built**: email only (D1038, the Tech Lead), so the typed address is what the person
-  sees before it is sent (the accepted login-CSRF risk); its gate on the contract's `signup_link` is open (no chain
-  mark; D1038 proposes the v7 mark).
+- **The backup at sign-up** is email only (D1038, the Tech Lead), so the typed address is what the person sees
+  before it is sent (the accepted login-CSRF risk). Its gate is the v7 mark, not a `signup_link` mark of its own; a
+  v7 built from a commit before PR 347 is what the pinning test guards.
 - **Passport Home's add is not built**: Home has no passkey sign-in yet (6-6) and `/v1/link` needs an app (D1038).
-- A failure the chain can't settle (`link_unknown`) shows the "couldn't do this just now" line for now, though the
-  link may have landed: a "can't tell" line for a backup has not been chosen. The page's `linkChanged` and Home show
-  the truth.
+- A failure the chain can't settle (`link_unknown`) says so ("We couldn't tell if the backup was added.", the Tech
+  Lead's line); the page's `linkChanged` and Home show the truth.
 
 ### Hana Home's devices and stops (H9, D606–D615; `GET /v1/home/devices`, `POST /v1/home/*/revoke`; live on sandbox-dev since 2026-11-10)
 

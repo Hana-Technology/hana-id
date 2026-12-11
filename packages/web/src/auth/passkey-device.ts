@@ -107,6 +107,21 @@ export interface MadePasskey {
   key: Uint8Array;
 }
 
+/**
+ * Piece 6-4: whether a passkey just made stays on its device: the authenticator data's backup-eligible flag (BE, bit 3
+ * of the flags byte after the 32-byte RP id hash) is 0. False (the general line, W13) when the browser doesn't say.
+ */
+export function madeDeviceBound(c: Credential | null): boolean {
+  const r = (c as { response?: { getAuthenticatorData?: () => ArrayBuffer } } | null)?.response;
+  if (!r || typeof r.getAuthenticatorData !== 'function') return false;
+  try {
+    const data = new Uint8Array(r.getAuthenticatorData());
+    return data.length >= 37 && (data[32]! & 0x08) === 0;
+  } catch {
+    return false;
+  }
+}
+
 /** The challenge of a registering proof (a passkey's first: it names its own id and key). */
 export function registeringChallengeFor(s: PasskeySession, p: MadePasskey): Uint8Array {
   const c = claimsOf(s);

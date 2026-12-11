@@ -3133,9 +3133,14 @@ added later", `security.md` the same). No contract change; no path or derivation
   counts as showing the Google account for the later backup; the sign-up backup is email only.*
 - *A `/v1/link` with no refusal is judged from the chain (both providers, up to three reads): added, absent, or
   `link_unknown` (D1038 item 10).*
-- ***Not built:** the sign-up step (email only, decided; its gate is open: the contract has no `signup_link` mark,
-  and D1038 proposes the v7 mark), and Home's "Ways to sign in" add (needs 6-6's Home passkey sign-in and a route of
-  its own).*
+- *`link_unknown` shows "We couldn't tell if the backup was added." (the Tech Lead's line, 2026-12-11; D1038 item 12).*
+- *The sign-up step (D1038 item 11; the Tech Lead, 2026-12-11), email only, gated on the v7 mark (`get_config` lists
+  a positive `retire_delay_ms`) read by the vault on both providers, failing closed; a contract test pins that a v7
+  build has `signup_link`. Between Create and Continue: W12, W13/W14, "Continue with email", "Not now"; the email code
+  step on `/login/email` (`signup_backup`); "Backup added." (W17) with W10 and Continue; the token rides beside the
+  registering answer as `backup` and goes to `/v1/login` as `linkJwt`. A refusal (`passkey_check` `backup_refused`)
+  shows the offer again with W19 or its code.*
+- ***Not built:** Home's "Ways to sign in" add (needs 6-6's Home passkey sign-in and a route of its own).*
 
 **Piece 6 is 17 to 21 days, not this spec's 10 to 13:** the old estimate had no removal screens, no Home cancel, no SDK
 gate and one backup path. With P5-a to P5-c (6 to 8) running first or beside, and 6-4 to 6-6 side by side, the

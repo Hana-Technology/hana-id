@@ -174,3 +174,35 @@ describe('the passkey stage', () => {
     expect(parseWindowMessage({ v: 1, t: 'hana:auth-progress', stage: 'webauthn' }, ['hana:auth-progress'])).toBeNull();
   });
 });
+
+// Piece 6-4 (D1038): the backup chosen at sign-up, email only, gated by the vault on the contract's mark.
+describe('the backup at sign-up', () => {
+  const followKey = new Uint8Array(32).fill(5);
+  const passkeyExpiresAtMs = 1_900_000_600_000;
+  const token = `{"payload":"${'a'.repeat(40)}","signatures":[]}`;
+
+  it('auth-params offers it only beside a passkey and email, and only as `true`', () => {
+    expect(ok({ methods: ['google', 'email', 'passkey'], passkeyExpiresAtMs, followKey, signupBackup: true })).toBe(true);
+    expect(ok({ methods: ['google', 'passkey'], passkeyExpiresAtMs, followKey, signupBackup: true })).toBe(false);
+    expect(ok({ methods: ['google', 'email'], followKey, signupBackup: true })).toBe(false);
+    expect(ok({ signupBackup: true })).toBe(false);
+    for (const signupBackup of [false, 'true', 1, null]) expect(ok({ methods: ['google', 'email', 'passkey'], passkeyExpiresAtMs, followKey, signupBackup })).toBe(false);
+  });
+
+  it('the first answer carries it only beside a registering answer, as an email token of bounded size', () => {
+    expect(isRelayPayload({ passkey: registering, backup: token })).toBe(true);
+    expect(isRelayPasskey({ passkey: registering, backup: token } as unknown as Parameters<typeof isRelayPasskey>[0])).toBe(true);
+    expect(isRelayPayload({ passkey: ordinary, backup: token })).toBe(false);
+    for (const backup of ['', 'a.b.c', `{${'x'.repeat(4096)}`, 7, null]) expect(isRelayPayload({ passkey: registering, backup })).toBe(false);
+    expect(isRelayPayload({ passkey: registering, backup: token, extra: 1 })).toBe(false);
+    expect(isRelayPayload({ backup: token })).toBe(false);
+  });
+
+  it('a refusal is a `passkey_check` with its code, never without one', () => {
+    expect(isFollowNotice({ t: 'passkey_check', result: 'backup_refused', code: 'has_wallet' })).toBe(true);
+    expect(isFollowNotice({ t: 'passkey_check', result: 'backup_refused' })).toBe(false);
+    expect(isFollowNotice({ t: 'passkey_check', result: 'backup_refused', code: 'Has-Wallet' })).toBe(false);
+    expect(isFollowNotice({ t: 'passkey_check', result: 'backup_refused', code: 'has_wallet', effectiveAtMs: 1 })).toBe(false);
+    expect(isFollowNotice({ t: 'passkey_check', result: 'not_ready', code: 'has_wallet' })).toBe(false);
+  });
+});

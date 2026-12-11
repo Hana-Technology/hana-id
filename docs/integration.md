@@ -1017,7 +1017,11 @@ button.addEventListener('click', async () => {
   - **`login()` can still reject after the window is gone** (a network failure, `wallet_check_failed`). The card then
     says "Sign-in didn’t finish." with a "Try again" button (the `launcher` event's label is "Try signing in again";
     a tap opens a new sign-in window; its result reaches your page as `accountsChanged` and `statusChanged`, not
-    through the `login()` that rejected), or "Sign-in stopped." with a "Sign in again" button. The card goes after 30
+    through the `login()` that rejected), or "Sign-in stopped." with a "Sign in again" button. (Once the signer contract's
+    next version is live in your environment, one more card exists: "A sign-in was removed." with a "Sign in again"
+    button, when a sign-in was refused because a sign-in method of the wallet (Google,
+    email or a passkey) had just been removed; `login()` rejects with `api_unavailable` or `derive_failed` and
+    `data.reason: 'session_cut_off'`.) The card goes after 30
     seconds, at a sign-out, or when a sign-in succeeds: `login()`'s rejection is your lasting signal. Show your
     sign-in buttons again.
   - **Don't load a new page until `login()` resolves.** Leaving the page in those seconds loses the sign-in (no money

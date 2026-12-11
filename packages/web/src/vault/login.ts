@@ -167,7 +167,7 @@ import { sharedViews } from './early-check.ts';
 import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, earlyStop, startEarlySignin } from './early-signin.ts';
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { type AccountRead, type MemberWhy, type MemberWord, type StandingRead, type StandingWhy, isPlainGoogleAnswer, judgeMember, judgeMemberIdentity, judgeStanding, memberLinkId } from './standing.ts';
-import { CARD_TEXT } from './signin-card.ts';
+import { CARD_TEXT, SESSION_CUT_OFF_REASON } from './signin-card.ts';
 import {
   PASSKEY_NOTICES_MAX,
   PASSKEY_PROVIDER,
@@ -5283,6 +5283,9 @@ export class LoginChain {
     if (e.code === 'issuer_key_pending') return this.keyPending(e);
     if (e.code === 'session_exists' || (e.code === 'contract_rejected' && reason === 'session_key_in_use')) return this.recoverExisting();
     if (e.code === 'contract_rejected') throw fail('derive_failed', 'The contract refused the sign-in');
+    // Piece 6-5b: the contract cut this session off (a sign-in of the wallet was removed): the card says so.
+    const cut = cutOffError(e, apiErrorToVault(e).code);
+    if (cut) throw cut;
     if (e.code === 'ckd_failed') {
       // The session was committed with used = 1 and the MPC side failed. Only 'none' mode has a spare use.
       if (this.ctx.persistence !== 'none') throw fail('ckd_failed', 'The key derivation failed; sign in again');
@@ -5414,6 +5417,9 @@ export class LoginChain {
         }
         if (e.code === 'ckd_failed') throw fail('ckd_failed', 'The key derivation failed; sign in again');
         if (NOT_EXECUTED.has(e.code)) throw fail('api_unavailable', 'The Journear relayer is unavailable');
+        // Piece 6-5b: the contract cut this session off (a sign-in of the wallet was removed): the card says so.
+        const cut = cutOffError(e, 'derive_failed');
+        if (cut) throw cut;
         // D136: a session opened on this identity's own path before it joined an account never derives; a new sign-in
         // opens a session on the account's path.
         if (e.code === 'identity_linked') throw fail('session_consumed', 'This sign-in method now opens its account’s wallet; continue signing in', { reason: 'identity_linked' });
@@ -5422,6 +5428,23 @@ export class LoginChain {
       }
     }
   }
+}
+
+/**
+ * Piece 6-5b (docs/passkey-spec.md "A removed passkey's open sessions"): the API's `409 session_cut_off`, the
+ * contract's own refusal of a session opened before a sign-in of its wallet was removed ("This session was opened
+ * before a sign-in was removed, sign in again"). As the sign-in's error it keeps the code that answer had before
+ * (`code`: no new error code, so nothing changes for a page that reads the code), with `data.reason:
+ * 'session_cut_off'`, which the card reads ("A sign-in was removed." with "Sign in again"), and those words as its
+ * message. The session key is never tried again: the error ends this sign-in, and "Sign in again" starts a new one
+ * with a new key. Null for any other answer: `404 unknown_session` with `sessionKeyInUse` is NOT read as this, since
+ * a revoked session, or one from before `sessions_valid_from_ms`, answers the same.
+ */
+export function cutOffError(e: ApiError, code: ConstructorParameters<typeof VaultError>[0]): VaultError | null {
+  if (e.status !== 409 || e.code !== 'session_cut_off') return null;
+  // The card reads the reason only under these two codes (signin-card.ts): any other keeps its own words.
+  if (code !== 'api_unavailable' && code !== 'derive_failed') return null;
+  return fail(code, CARD_TEXT.removed, { api: `${e.status} ${e.code}`, reason: SESSION_CUT_OFF_REASON }).fromRequest(e);
 }
 
 /** A linked login's refusal before relaying, as the login's error (the precheck's codes, D232). */

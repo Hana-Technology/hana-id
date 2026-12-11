@@ -269,6 +269,32 @@ test('the second provider can’t confirm the account: the notice shows with Con
   expect(await stopsOf(sub)).toBe(0);
 });
 
+test('no removal in this sign-in’s view and the second provider can’t confirm the account: “We couldn’t check the removal”, Continue signs in', async ({ page, google }) => {
+  test.setTimeout(120_000);
+  const { w, sub } = await googleBackup(google);
+  await w.removal({ by: null });
+  await page.context().route(`${NEAR_RPC_FALLBACK}**`, (route: Route) => {
+    const params = (route.request().postDataJSON() as { params?: { method_name?: string } } | null)?.params;
+    return params?.method_name === 'get_account' ? route.abort() : route.continue();
+  });
+  await nameSdk(page, '0.8.0');
+  expect(await openPartner(page, w.app)).toBe('ok');
+  const popupP = page.waitForEvent('popup');
+  await clickAction(page, 'login', 'login');
+  const popup = await popupP;
+  await popup.click('#continue-google');
+  await popup.waitForURL(/accounts\.google\.com/u);
+  await popup.click('#account-0');
+  await popup.click('#member-was-me');
+  await expect(popup.locator('#removal-unchecked')).toBeVisible();
+  await expect(popup.locator('h1')).toHaveText('We couldn’t check the removal');
+  await expect(popup.locator('.actions button')).toHaveText(['Continue']);
+  await shot(popup, '13-unchecked');
+  await popup.click('#removal-continue');
+  await signedIn(page, popup, w, sub);
+  expect(await stopsOf(sub)).toBe(0);
+});
+
 test('an email backup: the same notice, with one more code as Keep’s check (a wait under a day gives the time, in UTC)', async ({ page }, info) => {
   test.setTimeout(180_000);
   const to = `e2e-pkbk-${info.project.name}-${newSub().slice(0, 10)}@mail-e2e.example.com`;

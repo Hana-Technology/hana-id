@@ -389,7 +389,10 @@ export type FollowNotice =
   | { t: 'leave'; banners: LinkBanner[]; backup?: BackupOffer }
   | { t: 'passkey_check'; result: PasskeyCheckResult; effectiveAtMs?: number; waitMs?: number; recorded?: true; code?: string; self?: true; change?: PasskeyRemovalChange }
   | { t: 'passkey_removal'; action: PasskeyRemovalAction; outcome: PasskeyRemovalOutcome; code?: string; effectiveAtMs?: number; waitMs?: number }
-  | { t: 'removal_waiting'; effectiveAtMs: number; waitMs: number; self?: true; prove?: FollowProve };
+  | { t: 'removal_waiting'; effectiveAtMs: number; waitMs: number; self?: true; prove?: FollowProve }
+  // A backup's sign-in to a wallet made with a passkey where the NEAR providers don't agree whether the passkey's
+  // removal waits (or one didn't answer) and none shows one to date: said, with Continue only (`{choice: 'keep'}`).
+  | { t: 'removal_unchecked' };
 
 /**
  * What a window's challenge for a change to a waiting removal commits to: the `link_change` nonce's parts
@@ -659,6 +662,8 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
         // A removal that took force first is dated.
         (v.outcome !== 'late' || v.effectiveAtMs !== undefined)
       );
+    case 'removal_unchecked':
+      return only('t');
     case 'removal_waiting':
       // A backup's notice: dated, with its wait; the proof (when a stop can be offered) is a `link_change` one only.
       return (

@@ -501,7 +501,8 @@ the stack's stand-in (`retireCancel` in `src/server/api.ts`: the Worker's own is
 this chain is); it checks the token's identity, its nonce for the root, member, epoch and salt, the epoch and that a
 removal waits. A Google backup: the notice, Continue, Keep (one `cancel_retire_root`, "Removal stopped"), too late,
 nothing to stop, the providers disagreeing after the stop (`staleFallback`), the API refusing or lying (the route
-answered by the test), and a second provider that can't confirm the account (Continue only). An email backup: the
+answered by the test), and a second provider that can't confirm the account (Continue only; with no removal in the
+sign-in's own view, "We couldn't check the removal"). An email backup: the
 notice and Continue (its code for a stop needs the email issuer's v7 switch, which the stack doesn't have). With
 `HANA_SHOTS_DIR=<dir>` it saves every screen as `passkey-6-5b-…` at 1280 and 390 wide.
 

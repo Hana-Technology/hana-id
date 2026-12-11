@@ -736,24 +736,19 @@ export async function readBackupAccount(views: IndependentViews, scopeId: string
 
 /**
  * What `member` (an active Google or email sign-in of the wallet `view` names) may sign to stop the wallet's waiting
- * removal, from the account read now on both providers; null when no stop can be offered (the account unreadable, the
- * providers disagreeing, or the account not as the member's view said: its root, its removal, its epoch). Never throws.
+ * removal, from `account`: the member's account as `readBackupAccount` read it on both providers. Null when no stop
+ * can be offered (no account, or the account not as the member's view said: its root, its removal, its epoch).
  */
-export async function backupRemovalOffer(views: IndependentViews | null, signer: string, scopeId: string, member: IdentityRef, view: IdentityView): Promise<BackupRemovalOffer | null> {
+export function backupRemovalOffer(account: AccountView | null, signer: string, scopeId: string, member: IdentityRef, view: IdentityView): BackupRemovalOffer | null {
   const waiting = view.retirement;
   const root = view.root;
-  if (!views || !waiting || waiting.inForce || view.status !== 'member' || !root || root.provider !== PASSKEY_PROVIDER) return null;
+  if (!waiting || waiting.inForce || view.status !== 'member' || !root || root.provider !== PASSKEY_PROVIDER) return null;
   if (member.provider !== 'google' && member.provider !== 'email') return null;
   const memberIk = identityKeyHex(scopeId, member.provider, member.sub);
   if (view.key !== memberIk) return null;
-  let account: AccountView | null;
-  try {
-    account = await readBackupAccount(views, scopeId, member, root);
-  } catch {
-    return null;
-  }
   const r = account?.retirement;
-  if (!account || !r || r.inForce || r.requestedBy !== waiting.requestedBy || r.requestedAtMs !== waiting.requestedAtMs || r.effectiveAtMs !== waiting.effectiveAtMs || account.epoch !== view.accountEpoch) return null;
+  if (!account || account.root.provider !== root.provider || account.root.sub !== root.sub) return null;
+  if (!r || r.inForce || r.requestedBy !== waiting.requestedBy || r.requestedAtMs !== waiting.requestedAtMs || r.effectiveAtMs !== waiting.effectiveAtMs || account.epoch !== view.accountEpoch) return null;
   const rootIk = identityKeyHex(scopeId, root.provider, root.sub);
   const salt = randomBytes(32);
   return { rootIk, memberIk, epoch: account.epoch, salt, nonce: linkChangeNonce(signer, scopeId, 'cancel-retire-root', fromHex(rootIk), fromHex(memberIk), account.epoch, salt), requestedAtMs: r.requestedAtMs };

@@ -2972,16 +2972,24 @@ reused lines in `auth/change-text.ts`).
   `showRemovalWaiting`, `drawRemovalResult`; `auth/removal-words.ts`; core `relay.ts` `removal_waiting`).** A Google
   or email sign-in that is an active member of a wallet made with a passkey (D1045), while the passkey's removal
   waits:
-  - **When.** After the member's notice and before the wallet opens, from the identity view the path came from
-    (confirmed on both providers; no second read decides whether the notice shows). Not for a removal in force, one
-    within `PASSKEY_REMOVAL_MARGIN_MS` of its time or past it on the device's clock, or when the follow-up channel
-    has fewer than three notice slots left (`FollowChannel.hasRoom`).
+  - **When.** After the member's notice and before the wallet opens. Whether a removal waits is never one
+    provider's word: the identity view the path came from (the first provider's; the path's confirmation doesn't
+    compare `retirement`) is set against the member's account read now on both providers (`readBackupAccount`). Both
+    showing the same decides: no removal or one in force, no notice; a waiting one, the notice. When they differ, or
+    the account can't be read on both, a waiting removal either shows is still said (the earlier date, Continue
+    only); when none shows one to date, the notice is `removal_unchecked`: "We couldn't check the removal" with
+    **Continue** only. So a lying or lagging provider can take Keep away, never the notice. The device's clock
+    decides nothing but Keep (not offered within `PASSKEY_REMOVAL_MARGIN_MS` of the removal's time or past it): a
+    removal the chain shows waiting is said either way. Nothing is sent only when the follow-up channel has fewer
+    than three notice slots left (`FollowChannel.hasRoom`).
   - **The notice.** `removal_waiting`: `effectiveAtMs`, `waitMs`, `self` when this sign-in asked, and `prove` when a
-    stop can be offered: the account read now on both providers must agree and match the view (the same passkey
-    root, this sign-in an active member, the same removal and epoch), and four notice slots must be left. `prove` is
+    stop can be offered: the account on both providers must agree and match the view (the same passkey root, this
+    sign-in an active member, the same removal and epoch), the removal must be more than the margin away, and four
+    notice slots must be left. `prove` is
     Google's (the nonce and the account, as `loginHint`) or email's (`link_change` with the commitment). The nonce is
     the `link_change` nonce of `cancel-retire-root` for this root, this member as the actor, the epoch and a 32-byte
-    salt made per notice. No sub, key or address is in the notice.
+    salt made per notice. No key or address is in the notice; the only `sub` is this sign-in's own Google account,
+    as the `loginHint` its own window passes to Google.
   - **The screen** (`/login/email`'s follow-up mode, for both methods): F ("You asked to remove this passkey. It
     stops working on …") with `self`, else D1017's line 6; **Keep this passkey** (only with `prove`) and **Continue**
     (`{choice: 'keep'}`: the sign-in goes on, nothing sent); under them D881's line for the check ("Google will ask

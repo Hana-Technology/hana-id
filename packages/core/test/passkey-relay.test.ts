@@ -365,4 +365,11 @@ describe('the backup at sign-up', () => {
     expect(isFollowNotice({ t: 'passkey_check', result: 'backup_refused', code: 'has_wallet', effectiveAtMs: 1 })).toBe(false);
     expect(isFollowNotice({ t: 'passkey_check', result: 'not_ready', code: 'has_wallet' })).toBe(false);
   });
+
+describe('`removal_unchecked` (D1048): the vault couldn’t tell whether a removal waits', () => {
+  it('carries nothing but its name', () => {
+    expect(isFollowNotice({ t: 'removal_unchecked' })).toBe(true);
+    for (const extra of [{ effectiveAtMs: 5 }, { code: 'x' }, { prove: { method: 'google', nonce: 'n', loginHint: null } }, { self: true }]) expect(isFollowNotice({ t: 'removal_unchecked', ...extra })).toBe(false);
+  });
+});
 });

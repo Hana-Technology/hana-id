@@ -225,6 +225,7 @@ export type EmailStage =
   | 'signup_passkey'
   /** Passkey piece 6-5b: a backup's notice of its wallet's waiting removal, and what became of "Keep this passkey". */
   | 'removal_waiting'
+  | 'removal_unchecked'
   | 'removal_result';
 
 /** What the user saw last that the vault should hear if they cancel now (D245), or why the step can't go on. */
@@ -1285,7 +1286,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       const code = err instanceof ApiError ? err.code : 'api_unavailable';
       // A proof that may have reached the vault: can't tell. An error answer that didn't: nothing changed either way.
       if (change) return showChangeResult(change, failed ?? code, failed === null ? 'unknown' : 'not_proved');
-      if (keeping) return drawRemovalResult(failed === null ? { outcome: 'unknown', code } : { outcome: 'refused', code: notProvedCode(keeping, failed) }, keeping, null);
+      // The API's code is shown only in the shape every other code line takes.
+      if (keeping) return drawRemovalResult(failed === null ? { outcome: 'unknown', code: /^[a-z0-9_]{1,64}$/u.test(code) ? code : 'api_unavailable' } : { outcome: 'refused', code: notProvedCode(keeping, failed) }, keeping, null);
       endFollow();
       fatal('Sign-in couldn’t finish', `${BRAND.company} couldn’t be reached to finish the sign-in. Close this window and try again from the app.`, code);
       return;
@@ -1466,6 +1468,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return showMemberRemoved(n);
       case 'removal_waiting':
         return showRemovalWaiting(n, slot);
+      case 'removal_unchecked':
+        return showRemovalUnchecked(slot);
       case 'passkey_removal':
         return showRemovalResult(n, slot);
     }
@@ -2728,6 +2732,24 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     );
     notice = 'removal_waiting';
     settle('removal_waiting');
+  }
+
+  /**
+   * The vault couldn't tell whether the passkey's removal waits (its NEAR providers differ, or one didn't answer):
+   * said in the removal set's own title (O), with Continue (the sign-in goes on; nothing can be stopped from here).
+   */
+  function showRemovalUnchecked(slot: number): void {
+    const goB = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id: 'removal-continue' } }, REMOVAL_TEXT.continue);
+    let chosen = false;
+    goB.addEventListener('click', () => {
+      if (chosen) return;
+      chosen = true;
+      goB.setAttribute('disabled', '');
+      void answer(slot, { choice: 'keep' });
+    });
+    d.show(d.h('section', { class: 'panel', attrs: { id: 'removal-unchecked' } }, d.h('h1', {}, REMOVAL_TEXT.unknownTitle), header(), d.h('div', { class: 'actions stack' }, goB)));
+    notice = 'removal_unchecked';
+    settle('removal_unchecked');
   }
 
   /**

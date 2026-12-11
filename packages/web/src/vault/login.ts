@@ -3970,29 +3970,64 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    *
    * Only in an env whose build has passkeys, for a path whose root is a passkey, with the follow-up channel and room
    * in it for every notice that must follow (the result, `leave`, the last word): otherwise the notice has no Keep
-   * (Continue only), or, with no room for it at all, is not sent. `view` is the one the path came from (D962): no
-   * second read decides whether the notice shows, so a failed read can only take Keep away, never the notice.
+   * (Continue only), or, with no room for it at all, is not sent.
+   *
+   * Whether a removal waits is never one provider's word (D1048): `view` (the one the path came from, D962, whose
+   * `retirement` the path's confirmation doesn't compare) is set against the member's account read now on both
+   * providers. Both saying the same decides: no removal, no notice; a waiting one, the notice with Keep. When they
+   * differ, or the account can't be read on both, a waiting removal either of them shows is still said (the earlier
+   * date, Continue only); when none shows one, the window is told the removal couldn't be checked
+   * (`removal_unchecked`, Continue only). A lying or lagging provider can so take Keep away, never the notice.
+   * The device's clock decides nothing but Keep: a removal the chain shows waiting is said even when the clock is
+   * past its date.
    */
   private async backupRemoval(who: Who, path: string, view: IdentityView, app: AppConfig): Promise<void> {
     const { ctx } = this;
     const follow = this.follow;
     const root = pathOwner(path);
-    const waiting = view.retirement;
     if (!follow || !passkeyWalletsOpen(ctx.env, ctx.sdk) || !root || root.provider !== PASSKEY_PROVIDER || sameRef(root, who.ref)) return;
     if (who.ref.provider !== 'google' && who.ref.provider !== EMAIL_PROVIDER) return;
-    // A removal in force is the passkey's own refusal (its screen says so); this sign-in opens the wallet as before.
-    if (!waiting || waiting.inForce || view.status !== 'member' || !view.root || !sameRef(view.root, root)) return;
-    // About to take force (or, on this device's clock, already has): nothing could be stopped any more, and a date
-    // that has passed is not shown as one to come. The same margin as the passkey's own notice.
-    if (waiting.effectiveAtMs <= ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS) return;
+    if (view.status !== 'member' || !view.root || !sameRef(view.root, root)) return;
     // The notice, then `leave` and the last word.
     if (!follow.hasRoom(3)) return;
     const scopeId = ctx.config.scopeId;
     const views = ctx.near.independent(this.abortCtl.signal);
+    // The member's account on both providers; `undefined` when they differ, one didn't answer, or it is another account.
+    let account: AccountView | null | undefined;
+    try {
+      account = views ? await readBackupAccount(views, scopeId, who.ref, root) : undefined;
+    } catch {
+      account = undefined;
+    }
+    this.check();
+    const seen = view.retirement ?? null;
+    const confirmed = account === undefined ? undefined : (account?.retirement ?? null);
+    const agreed = confirmed !== undefined && (seen === null ? confirmed === null : confirmed !== null && sameRemoval(seen, confirmed));
+    let waiting: RetirementView;
+    if (agreed) {
+      // A removal in force is the passkey's own refusal (its screen says so); this sign-in opens the wallet as before.
+      if (!seen || seen.inForce) return;
+      waiting = seen;
+    } else {
+      const shown = [seen, confirmed ?? null].filter((r): r is RetirementView => !!r && !r.inForce).sort((x, y) => x.effectiveAtMs - y.effectiveAtMs)[0];
+      if (!shown) {
+        // In force on one side: the passkey's own affair, as above. Else nothing to date: say it couldn't be checked.
+        if (seen?.inForce || confirmed?.inForce) return;
+        const slot = await follow.notice({ t: 'removal_unchecked' }, true);
+        const reply = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
+        this.check();
+        if ('choice' in reply && reply.choice === 'keep') return;
+        if ('error' in reply) throw this.emailAnswerError(reply.error);
+        throw fail('token_invalid', 'The sign-in answer was refused');
+      }
+      waiting = shown;
+    }
     const waitMs = Math.max(0, waiting.effectiveAtMs - waiting.requestedAtMs);
     const dated = { effectiveAtMs: waiting.effectiveAtMs, waitMs };
-    // A stop is offered only while its outcome fits too (one notice more).
-    let offer: BackupRemovalOffer | null = follow.hasRoom(4) ? await backupRemovalOffer(views, ctx.env.signer, scopeId, who.ref, view) : null;
+    // A stop is offered only when both providers agreed, while its outcome fits too (one notice more), and not when
+    // the removal is about to take force or, on this device's clock, already has (the passkey's own margin).
+    const inTime = waiting.effectiveAtMs > ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS;
+    let offer: BackupRemovalOffer | null = agreed && inTime && follow.hasRoom(4) ? backupRemovalOffer(account ?? null, ctx.env.signer, scopeId, who.ref, view) : null;
     this.check();
     try {
       const prove: FollowProve | null = !offer
@@ -4180,6 +4215,10 @@ function passkeyCheckNotice(o: PasskeyRefused, offer: RemovalOffer | null = null
 
 /** What became of a change to a removal, as the `passkey_removal` notice says it. */
 type RemovalResult = { outcome: PasskeyRemovalOutcome; code?: string; effectiveAtMs?: number; waitMs?: number };
+
+/** Whether two reads show one and the same removal, in the same state. */
+const sameRemoval = (a: RetirementView, b: RetirementView): boolean =>
+  a.requestedBy === b.requestedBy && a.requestedAtMs === b.requestedAtMs && a.effectiveAtMs === b.effectiveAtMs && a.inForce === b.inForce;
 
 /**
  * What became of a stop ("Keep this passkey": the passkey's own, or a backup's), from the removal as both providers

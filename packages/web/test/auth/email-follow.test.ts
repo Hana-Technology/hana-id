@@ -2251,6 +2251,19 @@ describe('passkey piece 6-5b: a backup meets its wallet’s waiting removal (F, 
     submit('email-verify');
     await vi.waitFor(() => expect(s.page.stage).toBe('removal_result'));
     expect(document.querySelector('h1')?.textContent).toBe('We couldn’t check the removal');
+    expect(pageText()).toContain('api_unavailable');
+    // A code that isn't shaped like one (an API that answers anything) is never drawn.
+    resetDom();
+    s = await emailOn(email);
+    click('removal-keep');
+    await vi.waitFor(() => expect(s.page.stage).toBe('code'));
+    s.api.writeRelay.mockRejectedValueOnce(new ApiError(503, 'Call +1 555 0100 <now>', 'down', null, null));
+    typeInto('email-code', '333333');
+    submit('email-verify');
+    await vi.waitFor(() => expect(s.page.stage).toBe('removal_result'));
+    expect(document.querySelector('h1')?.textContent).toBe('We couldn’t check the removal');
+    expect(pageText()).not.toContain('555');
+    expect(pageText()).toContain('api_unavailable');
     resetDom();
     s = await emailOn(email);
     click('removal-keep');
@@ -2261,5 +2274,24 @@ describe('passkey piece 6-5b: a backup meets its wallet’s waiting removal (F, 
     expect(document.querySelector('h1')?.textContent).toBe('Removal not stopped');
     expect(text('removal-result-what')).toBe('The check was cancelled before the code was entered.');
     expect(text('removal-result-date')).toBe('The passkey still stops working on 17 December.');
+  });
+
+  it('the vault couldn’t tell whether a removal waits (`removal_unchecked`): said in the removal set’s title, with Continue only; Continue answers keep', async () => {
+    const s = setup({ next: 4 });
+    await s.vaultSays(4, { t: 'removal_unchecked' });
+    await vi.waitFor(() => expect(s.page.stage).toBe('removal_unchecked'));
+    expect(document.querySelector('h1')?.textContent).toBe('We couldn’t check the removal');
+    expect(buttons()).toEqual([['removal-continue', 'Continue', true]]);
+    expect(document.getElementById('removal-keep')).toBeNull();
+    expect(pageText()).not.toContain('stops working');
+    const go = document.getElementById('removal-continue') as HTMLButtonElement;
+    go.click();
+    go.click();
+    expect(await s.answerIn(5)).toEqual({ choice: 'keep' });
+    expect(keepOf(s)).toBeNull();
+    // No result is drawn for a stop that was never started.
+    await s.vaultSays(6, { t: 'passkey_removal', action: 'keep', outcome: 'done' });
+    await vi.waitFor(() => expect(s.page.stage).toBe('error'));
+    expect(pageText()).not.toContain('Removal stopped');
   });
 });

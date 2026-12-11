@@ -26,11 +26,18 @@
   holds the proof, or its word never reaches the window, the window says "We couldn't check the removal".
   (5) **Close goes on signing in**, after "Too late" too: unlike the passkey holder (D1037), a backup still opens the
   wallet when the removal is in force.
-  (6) **Where nothing is shown.** No removal; a removal in force; one within a minute of taking force or past its
-  time on the device's clock (`PASSKEY_REMOVAL_MARGIN_MS`, as the passkey's own notice); no room left in the
-  follow-up channel for the notice, `leave` and the last word (three notice slots; four for Keep, else Continue
-  only). A build without passkeys and a page on an SDK before 0.8.0 refuse such a backup as before
-  (`root_unsupported`, D1045): nothing changes for them. No API, contract, SDK or derivation change.
+  (6) **Whether a removal waits is never one provider's word** (security review of PR 369). The view the path came
+  from is the first provider's, and the path's confirmation doesn't compare `retirement`; so before deciding, the
+  vault reads the member's account on both providers. The same on both decides: no removal, or one in force, no
+  notice; a waiting one, the notice. When they differ or the account can't be read on both, a waiting removal either
+  shows is still said (the earlier date, Continue only); when none shows one, the window says "We couldn't check the
+  removal" (the notice `removal_unchecked`: O's title, Continue only). A lying, lagging or failing provider can so
+  take Keep away, never the notice. The device's clock gates only Keep (`PASSKEY_REMOVAL_MARGIN_MS`, as the
+  passkey's own notice): a removal the chain shows waiting is said even when this clock is past its date.
+  **Nothing is shown only** when the follow-up channel has no room left for the notice, `leave` and the last word
+  (three notice slots; four for Keep, else Continue only); the next sign-in shows it. A build without passkeys and
+  a page on an SDK before 0.8.0 refuse such a backup as before (`root_unsupported`, D1045): nothing changes for
+  them. No API, contract, SDK or derivation change.
   (7) One file now holds the removal words both pages show (`auth/removal-words.ts`); the passkey page reads the same
   strings as before.
 - **Why.** The spec promises the notice "at every other sign-in's next sign-in": a backup is the sign-in most likely

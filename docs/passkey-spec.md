@@ -1898,6 +1898,7 @@ Budgets are set from sandbox measurements in the build.
 | **The passkey** (a stolen unlocked device, a copied synced passkey) | Open the wallet and move the money at once (true today, with or without this piece). Cancel a removal the user asked for from the backup, as often as it is asked. Remove the backup (the root's power). Ask for their own passkey's removal, which only locks themselves out | Shorten the wait. Remove the passkey's holder's other wallets in other scopes by this (each is its own account). Open a new session, or use one opened before, once a removal is in force. **But if they opened the wallet even once, they hold its private key, and no removal takes that back** (section 2, "What a removal does not do") |
 | **The backup, once** (read one email code) | Open the wallet for as long as that session lasts, move the money, and keep the private key for good. Ask for a removal | Make it take force early. Hide it from someone who looks: it is on chain and shown at every other sign-in's next sign-in and in Home. (Who is told without looking is in section 6, and it is less than "everyone") |
 | **The backup, for good** (owns the mailbox now) | All of the above, and ask again after each cancel | Stop the passkey's holder from cancelling, or from removing the backup (the root's power) within the 7 days. If the holder does neither in 7 days, the wallet is theirs: that is the limit the section above states, and why the wait is long |
+| **One of two backups** (the wallet has two; one is stolen) | Everything in the two rows above. Also cancel a removal that the passkey's holder or the other backup asked for, as often as it is asked: any active sign-in of the wallet can cancel | Stay in the wallet against the passkey's holder: the root removes a backup at once, with no wait. So the owner removes the stolen backup first, then asks for the removal again |
 | **A session key only** (malware that read one) | Use that session until it ends or is revoked | Ask for or cancel a removal: both need a fresh proof from a sign-in, and a session key is not one |
 
 **The remedy for a copied or stolen passkey is to move the money to a new wallet. Removing the passkey is not the
@@ -3231,7 +3232,8 @@ from 6.5, or settles what it left open:*
   (Google again, or one more code) over the `link_change` nonce of `cancel-retire-root` with the backup as the actor;
   the vault checks that token, relays `POST /v1/link/retire/cancel` once and says what became of it from the chain on
   both providers (E, G to O; I when the check didn't finish). Close goes on signing in, after L too (a backup still
-  opens the wallet). No new words. Not shown for a removal in force or within a minute of it. Still open: the
+  opens the wallet). No new words. Not shown for a removal in force; within a minute of its time, Continue only. If
+  the NEAR providers don't agree whether a removal waits, the window says so (O's title, Continue only). Still open: the
   member's notice naming "a passkey" when the passkey's removal is in force needs a line from the Tech Lead.*
 
 *2026-12-11, 6-6 as built (D1039; branch `feat/passkey-6-6-home`; `architecture.md` "Passport Home with a passkey",

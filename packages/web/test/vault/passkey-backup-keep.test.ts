@@ -452,6 +452,107 @@ describe('when no stop can be offered, the notice still shows, with Continue onl
   });
 });
 
+describe('whether a removal waits is never one NEAR provider’s word (D1048)', () => {
+  const RPC = ENV.rpc;
+  /** `endpoint` shows the wallet with no removal: in the member's own view, its account, or both. */
+  function hides(b: Browser, endpoint: string, who: Ref, methods: string[]): void {
+    b.backend.viewLies.set(endpoint, (m, a) => {
+      if (!methods.includes(m) || a.provider !== who.provider || a.sub !== who.sub) return undefined;
+      const v = structuredClone(m === 'get_identity' ? b.backend.identityView(who.provider, who.sub) : b.backend.accountView(who.provider, who.sub)) as Record<string, unknown>;
+      delete v.retirement;
+      return v;
+    });
+  }
+  /** The sign-in up to the notice after the member's. */
+  async function next(b: Browser, who: Ref): Promise<{ t: Tab; run: LoginRun; pending: ReturnType<Tab['request']>; n: FollowNotice }> {
+    const t = await tab(b);
+    const { run, pending } = await signIn(t, who);
+    expect((await notice(t, run, MEMBER)).t).toBe('member_link');
+    await reply(t, run, MEMBER, { choice: 'keep' });
+    return { t, run, pending, n: await notice(t, run, WAITING) };
+  }
+
+  for (const who of [G, E]) {
+    it(`${who.provider}: the first provider hides the removal from the member’s own view only: both providers’ account shows it, so the notice comes with its date, Continue only`, async () => {
+      const { b, effectiveAtMs } = wallet();
+      hides(b, RPC, who, ['get_identity']);
+      const { t, run, pending, n } = await next(b, who);
+      expect(n).toEqual({ t: 'removal_waiting', effectiveAtMs, waitMs: 7 * DAY });
+      await reply(t, run, WAITING, { choice: 'keep' });
+      await finish(t, run, pending, RESULT);
+      expect(stops(b)).toEqual([]);
+    });
+
+    it(`${who.provider}: one provider hides the removal everywhere (a lie, or a lag): never silently nothing: “couldn’t check”, Continue signs in`, async () => {
+      for (const endpoint of [RPC, RPC_FALLBACK]) {
+        const { b, effectiveAtMs } = wallet();
+        hides(b, endpoint, who, ['get_identity', 'get_account']);
+        const { t, run, pending, n } = await next(b, who);
+        // The first provider's own view is the one the vault holds: hidden there, nothing dates it; hidden on the
+        // second only, the first's view still shows it.
+        expect(n).toEqual(endpoint === RPC ? { t: 'removal_unchecked' } : { t: 'removal_waiting', effectiveAtMs, waitMs: 7 * DAY });
+        await reply(t, run, WAITING, { choice: 'keep' });
+        await finish(t, run, pending, RESULT);
+        expect(stops(b)).toEqual([]);
+      }
+    });
+  }
+
+  it('no removal in the member’s view and the account unreadable on both providers (one down, or naming another account): “couldn’t check”', async () => {
+    for (const breakIt of [
+      (b: Browser) => b.backend.viewLies.set(RPC_FALLBACK, (m, a) => (m === 'get_account' && a.provider === 'google' ? null : undefined)),
+      (b: Browser) => b.backend.viewLies.set(RPC_FALLBACK, (m, a) => (m === 'get_account' && a.provider === 'google' ? { ...(b.backend.accountView('google', SUB) as object), retirement: waitingBy(keyOf(E), b.timers.now + 2 * DAY) } : undefined)),
+    ]) {
+      const { b } = wallet({ none: true });
+      breakIt(b);
+      const { t, run, pending, n } = await next(b, G);
+      expect(n).toEqual({ t: 'removal_unchecked' });
+      await reply(t, run, WAITING, { choice: 'keep' });
+      await finish(t, run, pending, RESULT);
+    }
+  });
+
+  it('“couldn’t check” takes Continue only: a proof or an error ends the sign-in, nothing relayed, no wallet opened', async () => {
+    for (const [answer, code] of [
+      [async (t: Tab, run: LoginRun): Promise<RelayPayload> => ({ idToken: await proofOf(t, run, G, 'A'.repeat(43)), as: 'proof' }), 'token_invalid'],
+      [async (): Promise<RelayPayload> => ({ error: 'email_cancelled' }), 'login_cancelled'],
+    ] as [(t: Tab, run: LoginRun) => Promise<RelayPayload>, string][]) {
+      const { b } = wallet();
+      hides(b, RPC, G, ['get_identity', 'get_account']);
+      const { t, run, pending, n } = await next(b, G);
+      expect(n).toEqual({ t: 'removal_unchecked' });
+      await reply(t, run, WAITING, await answer(t, run));
+      expect((await pending).error?.code).toBe(code);
+      expect(stops(b)).toEqual([]);
+      expect(sessionPaths(b)).toEqual([]);
+    }
+  });
+
+  it('the providers show two different waiting removals: the earlier date is said, Continue only', async () => {
+    const { b, effectiveAtMs } = wallet();
+    const earlier = effectiveAtMs - DAY / 2;
+    b.backend.viewLies.set(RPC, (m, a) => (m === 'get_identity' && a.provider === 'google' ? { ...(b.backend.identityView('google', SUB) as object), retirement: waitingBy(keyOf(ROOT), effectiveAtMs + DAY) } : undefined));
+    b.backend.retirements.set(keyOf(ROOT), waitingBy(keyOf(ROOT), earlier));
+    const { n } = await next(b, G);
+    expect(n).toEqual({ t: 'removal_waiting', effectiveAtMs: earlier, waitMs: 7 * DAY });
+  });
+
+  it('the device’s clock decides nothing but Keep: a removal the chain shows waiting, inside the margin or past its date on this clock, is still said, Continue only', async () => {
+    for (const at of [(now: number) => now + PASSKEY_REMOVAL_MARGIN_MS, (now: number) => now - 1]) {
+      const { b, effectiveAtMs } = wallet({ effectiveAtMs: at });
+      const { t, run, pending, n } = await next(b, G);
+      expect(n).toEqual({ t: 'removal_waiting', effectiveAtMs, waitMs: 7 * DAY });
+      // A proof sent anyway ends the sign-in: no stop was offered.
+      await reply(t, run, WAITING, { idToken: await proofOf(t, run, G, 'A'.repeat(43)), as: 'proof' });
+      expect((await pending).error?.code).toBe('token_invalid');
+      expect(stops(b)).toEqual([]);
+    }
+    // Outside the margin: Keep is offered.
+    const { b } = wallet({ effectiveAtMs: (now) => now + PASSKEY_REMOVAL_MARGIN_MS + 5_000 });
+    expect((await toWaiting(await tab(b), G)).n.prove).toBeDefined();
+  });
+});
+
 describe('nothing changes where there is nothing to say', () => {
   /** A backup's sign-in with only the member's notice: the next notice is `leave`. */
   async function plain(o: Setup, who: Ref = G): Promise<Browser> {
@@ -479,14 +580,6 @@ describe('nothing changes where there is nothing to say', () => {
     expect((await notice(t, run, MEMBER)).t).toBe('member_link');
     await reply(t, run, MEMBER, { choice: 'keep' });
     await finish(t, run, pending, WAITING, root);
-  });
-
-  it('a removal about to take force (inside the margin), or past its time on this device’s clock: no notice, nothing offered', async () => {
-    await plain({ effectiveAtMs: (now) => now + PASSKEY_REMOVAL_MARGIN_MS });
-    await plain({ effectiveAtMs: (now) => now - 1 });
-    // One millisecond outside the margin: the notice.
-    const { b } = wallet({ effectiveAtMs: (now) => now + PASSKEY_REMOVAL_MARGIN_MS + 5_000 });
-    expect((await toWaiting(await tab(b), G)).n.t).toBe('removal_waiting');
   });
 
   it('a build without passkeys, or a page on an older SDK: the backup is refused as before (root_unsupported), no notice, nothing sent', async () => {

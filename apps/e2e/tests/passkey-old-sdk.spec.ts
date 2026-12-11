@@ -131,7 +131,8 @@ test.describe('passkeys and SDK 0.7.0 pages (D1028: passkeys only for SDK 0.8.0 
 
     expect(await stages(page)).not.toContain('passkey');
     await runAction(page, 'acct', 'account');
-    expect(await okValue(page, 'acct')).toMatchObject({ methods: [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }] });
+    // This stack's SDK fills in `passkeyRemoval: null` itself when the answer has none (a real 0.7.0 SDK has no such key).
+    expect(await okValue(page, 'acct')).toEqual({ methods: [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }], passkeyRemoval: null });
     // On the wire: the answer an SDK of 0.7.0 takes, `methods` alone.
     const answers = await accountAnswers(page);
     expect(answers.length).toBeGreaterThan(0);

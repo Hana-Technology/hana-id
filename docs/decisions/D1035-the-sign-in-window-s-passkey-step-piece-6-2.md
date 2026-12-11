@@ -11,7 +11,12 @@
   48-key limit holds. (4) `passkey_check` `removed` carries `waitMs` and `recorded` (so the window can say "Passkey
   removed on …" in D1023's date form), `removal_waiting` carries `waitMs`. (5) On "removed" the window answers
   `{error: 'passkey_removed'}` at once and keeps the screen; on a waiting removal its one button is Continue (`keep`),
-  since Keep and Remove are piece 6-5's.
+  since Keep and Remove are piece 6-5's. (6) Every sheet has a WebAuthn `timeout`: the time left before
+  `passkeyExpiresAtMs` less 30 s, held to 30 s … 300 s; with none left the window stops (`passkey_expired`) rather
+  than prompt. The notices are read for at most 10 minutes from the login entry's time. (7) Because the email step's
+  follow-up mode now starts before its issuer check, a Google sign-in's follow-up in an env without email login (a
+  record or task login there) reads its notices instead of stopping with `email_unavailable`; without a follow-up
+  entry, the email step still stops so.
 - **Why.** (1) Spec 6.4 asks for the step beside the chooser without a navigation, and the click must start the
   WebAuthn call. (2) Every banner and last-word screen already lives in the follow-up mode; duplicating it would
   fork that code. (3) 6-1 left the passkey under `google` because the record was full. (5) A removed passkey has no

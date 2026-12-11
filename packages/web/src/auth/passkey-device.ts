@@ -119,13 +119,14 @@ const buf = (b: Uint8Array): ArrayBuffer => Uint8Array.from(b).buffer;
  * `excludeCredentials` the passkeys this browser made here before, so the device refuses a second one
  * (`InvalidStateError`). The challenge is random: the proof is the next prompt's, which names this passkey.
  */
-export function createOptions(i: { rpId: string; excludeIds: readonly Uint8Array[]; userHandle: Uint8Array; challenge: Uint8Array; now: Date }): CredentialCreationOptions {
+export function createOptions(i: { rpId: string; excludeIds: readonly Uint8Array[]; userHandle: Uint8Array; challenge: Uint8Array; now: Date; timeout: number }): CredentialCreationOptions {
   const name = passkeyName(i.now);
   return {
     publicKey: {
       rp: { id: i.rpId, name: BRAND.product },
       user: { id: buf(i.userHandle), name, displayName: name },
       challenge: buf(i.challenge),
+      timeout: i.timeout,
       pubKeyCredParams: [
         { type: 'public-key', alg: COSE_ES256 },
         { type: 'public-key', alg: COSE_RS256 },
@@ -142,15 +143,33 @@ export function createOptions(i: { rpId: string; excludeIds: readonly Uint8Array
  * verification required. `allow`: the one passkey a registering prompt must use (its challenge names it); none for a
  * sign-in, so the device offers whichever passkey it holds for this domain (or another device's, by QR code).
  */
-export function getOptions(i: { rpId: string; challenge: Uint8Array; allow?: Uint8Array }): CredentialRequestOptions {
+export function getOptions(i: { rpId: string; challenge: Uint8Array; timeout: number; allow?: Uint8Array }): CredentialRequestOptions {
   return {
     publicKey: {
       rpId: i.rpId,
       challenge: buf(i.challenge),
+      timeout: i.timeout,
       userVerification: 'required',
       ...(i.allow ? { allowCredentials: [{ type: 'public-key' as const, id: buf(i.allow) }] } : {}),
     },
   };
+}
+
+/** No device sheet waits less than this, or longer than PROMPT_TIMEOUT_MAX_MS (WebAuthn's `timeout`, a hint). */
+export const PROMPT_TIMEOUT_MIN_MS = 30_000;
+export const PROMPT_TIMEOUT_MAX_MS = 300_000;
+/** Time kept after a sheet for the relay and the vault's check, before the proof's end time (`passkeyExpiresAtMs`). */
+export const PROMPT_MARGIN_MS = 30_000;
+
+/**
+ * How long the device's sheet may wait: the time left before the proof's end time, less PROMPT_MARGIN_MS, held to
+ * PROMPT_TIMEOUT_MIN_MS … PROMPT_TIMEOUT_MAX_MS. Null when that time is already gone: the window then stops rather
+ * than ask for a proof the vault would refuse.
+ */
+export function promptTimeout(passkeyExpiresAtMs: number, nowMs: number): number | null {
+  const left = passkeyExpiresAtMs - nowMs - PROMPT_MARGIN_MS;
+  if (!Number.isFinite(left) || left <= 0) return null;
+  return Math.min(PROMPT_TIMEOUT_MAX_MS, Math.max(PROMPT_TIMEOUT_MIN_MS, Math.floor(left)));
 }
 
 /** What a refused device call means for the window (6.3 F, G). */
@@ -176,7 +195,10 @@ export function deviceRefusal(e: unknown, call: 'create' | 'get'): DeviceRefusal
   return call === 'create' ? 'unsupported' : 'failed';
 }
 
-/** A code for the window's report only (never shown as words): the device error's name, letters only, or `unknown`. */
+/**
+ * A code for the window's report: the device error's name, letters only, or `unknown`. Never its message. The window
+ * shows it only as the support line ("Error code (for support): …", D853's form), never as words of its own.
+ */
 export function deviceErrorCode(e: unknown): string {
   const name = typeof e === 'object' && e !== null && typeof (e as { name?: unknown }).name === 'string' ? (e as { name: string }).name : '';
   return /^[A-Za-z]{1,40}$/u.test(name) ? `webauthn_${name.replace(/Error$/u, '').toLowerCase()}` : 'webauthn_unknown';

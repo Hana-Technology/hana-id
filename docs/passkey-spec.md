@@ -3068,6 +3068,8 @@ changes. Where it differs from the text above, or settles what the text left ope
   A waiting removal's screen has **Continue** only (`keep`); **Keep this passkey** and **Remove that sign-in** are
   6-5's.*
 - *W8 and W25 are shown whole under "Signing in" (they are one line each); W22 under "Signing in" too.*
+- *Each sheet's WebAuthn `timeout` is the time left before `passkeyExpiresAtMs` less 30 s, held to 30 s … 300 s;
+  with none left the window stops instead of prompting. Device and check codes appear only on the support line.*
 - *The export window's passkey step is **not built**: the vault still refuses key export for a passkey wallet
   (`isOwnLoginPath`), so no one meets it. It needs the export page's own check of the answer (the vault's
   `checkPasskeyAnswer` on its two providers) and a passkey `/v1/login` body: a follow-up PR.*

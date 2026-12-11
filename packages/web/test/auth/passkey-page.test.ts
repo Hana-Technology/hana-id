@@ -21,11 +21,14 @@ const RP_ID = new URL(ENV.authOrigin).hostname;
 const PK_ENV: HanaEnv = Object.freeze({ ...ENV, passkey: { rpId: RP_ID } });
 const VAULT_FRAME = `hana-vault-${'ef'.repeat(16)}`;
 const NOW = 1_800_000_000_000;
+/** The window's clock (tests move it). */
+let clock = NOW;
 const PASSKEY_EXPIRES = NOW + 600_000;
 
 /** Every test's relay: at its end, its reads fail for good (410), so no step of an earlier test draws on later ones. */
 const relays: ReturnType<typeof relayApi>[] = [];
 beforeEach(() => {
+  clock = NOW;
   resetDom();
   window.localStorage.clear();
 });
@@ -97,7 +100,7 @@ async function setup(o: { env?: HanaEnv; credentials?: SoftAuthenticator | null;
   const page = startLoginPage({
     win,
     env: o.env ?? PK_ENV,
-    now: () => NOW,
+    now: () => clock,
     api: relay.api as never,
     credentials: o.credentials === undefined ? device : o.credentials,
     saved: window.localStorage,
@@ -526,6 +529,45 @@ describe('the vault’s passkey_check (6.3 H)', () => {
     await settle();
     const stored = JSON.parse(window.localStorage.getItem(PASSKEYS_SAVED_KEY)!) as { v: number; list: Record<string, unknown>[] };
     expect(Object.keys(stored.list[0]!).sort()).toEqual(['alg', 'id', 'key']);
+  });
+});
+
+describe('time', () => {
+  it('every sheet waits at most until the proof’s end time less the margin, held to 30 s … 300 s', async () => {
+    const s = await setup();
+    s.click('continue-passkey');
+    expect(s.device.of('get')[0]!.publicKey!.timeout).toBe(300_000);
+    await settle();
+    clock = PASSKEY_EXPIRES - 100_000;
+    s.click('passkey-create');
+    expect(s.device.of('create')[0]!.publicKey!.timeout).toBe(70_000);
+    await settle();
+    clock = PASSKEY_EXPIRES - 45_000;
+    s.click('passkey-continue');
+    expect(s.device.of('get')[1]!.publicKey!.timeout).toBe(30_000);
+  });
+
+  it('the proof’s time already gone: no prompt, "Sign-in stopped", nothing relayed', async () => {
+    const s = await setup();
+    clock = PASSKEY_EXPIRES - 30_000;
+    s.click('continue-passkey');
+    expect(s.device.calls).toEqual([]);
+    expect(document.querySelector('h1')?.textContent).toBe('Sign-in stopped');
+    expect(pageText()).toContain('passkey_expired');
+    await settle();
+    expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
+  });
+
+  it('the follow-up limit counts from the login entry’s time, not from the click', async () => {
+    const s = await setup();
+    s.device.passkeys.push(await soft());
+    // The person waits 9 minutes on the chooser, then signs in: one minute of reading is left.
+    clock = NOW + 9 * 60_000;
+    s.click('continue-passkey');
+    await s.answerIn(1);
+    clock = NOW + 10 * 60_000;
+    await vi.waitFor(() => expect(pageText()).toContain('You can close this window.'));
+    expect(document.getElementById('passkey-finishing')).toBeNull();
   });
 });
 

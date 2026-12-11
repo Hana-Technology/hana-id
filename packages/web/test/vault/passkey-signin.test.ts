@@ -317,7 +317,7 @@ describe('a new passkey (the registering answer)', () => {
 });
 
 describe('RS256: the list under a credential id', () => {
-  it('skips other keys listed under the same id (anyone may add one), before and after the real one', async () => {
+  it('skips other keys listed under the same id (anyone may add one), before and after the real one', { retry: 0 }, async () => {
     const b = passkeyBrowser();
     const id = crypto.getRandomValues(new Uint8Array(16));
     const [before, d, after] = await Promise.all([rsDevice(id), rsDevice(id), rsDevice(id)]);

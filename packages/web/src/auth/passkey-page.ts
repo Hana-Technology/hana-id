@@ -41,7 +41,21 @@ import type { AuthApi } from './api.ts';
 import { type Child, type Dom, supportCode } from './dom.ts';
 import { LEAVE_TEXT } from './leave-text.ts';
 import { type TakenLogin, fitRelayTimings, zeroTaken } from './login-storage.ts';
-import { type DeviceRefusal, type MadePasskey, type PasskeyCredentials, type PasskeySession, createOptions, deviceErrorCode, deviceRefusal, getOptions, madePasskey, registeringChallengeFor, relayAnswer, signInChallenge } from './passkey-device.ts';
+import {
+  type DeviceRefusal,
+  type MadePasskey,
+  type PasskeyCredentials,
+  type PasskeySession,
+  createOptions,
+  deviceErrorCode,
+  deviceRefusal,
+  getOptions,
+  madePasskey,
+  promptTimeout,
+  registeringChallengeFor,
+  relayAnswer,
+  signInChallenge,
+} from './passkey-device.ts';
 import { readSavedPasskeys, savePasskey, savedPasskey } from './passkey-store.ts';
 import type { PageWindow } from './page-window.ts';
 import { BTN, alert } from './ui.ts';
@@ -100,7 +114,10 @@ export const PASSKEY_TEXT = Object.freeze({
   closeWindow: 'You can close this window.',
 });
 
-/** The follow-up mode reads no longer than this after the window opened (the email step's FOLLOW_LIMIT_MS). */
+/**
+ * The step reads the vault's notices no longer than this after the login's entry was stored (when the window took the
+ * vault's message), as the email step's FOLLOW_LIMIT_MS counts from the same entry's time.
+ */
 export const PASSKEY_FOLLOW_LIMIT_MS = 10 * 60_000;
 /** A notice read's long-poll, in seconds (the email step's plain wait). */
 const READ_WAIT_S = 25;
@@ -152,7 +169,7 @@ export interface PasskeyStepDeps {
   now: () => number;
   perfNow: () => number;
   setTimeout: (fn: () => void, ms: number) => unknown;
-  /** When the login's window started (its entry's time), for the follow-up limit. */
+  /** The login entry's time (`createdAt`, stored when the window took the vault's message), for the follow-up limit. */
   startedAt: number;
 }
 
@@ -254,7 +271,16 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
   // ---- sign in ----
 
   /** An ordinary prompt: any passkey this device holds for the domain. */
+  /** The sheet's wait (passkey-device.ts `promptTimeout`), or null after stopping: the proof's time is gone. */
+  function sheetTimeout(): number | null {
+    const t = promptTimeout(deps.session.passkeyExpiresAtMs, deps.now());
+    if (t === null) stop('passkey_expired');
+    return t;
+  }
+
   function promptSignIn(): void {
+    const timeout = sheetTimeout();
+    if (timeout === null) return;
     let challenge: Uint8Array;
     try {
       challenge = signInChallenge(deps.session);
@@ -263,7 +289,7 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
     }
     ask(
       'get',
-      () => credentials.get(getOptions({ rpId: deps.rpId, challenge })),
+      () => credentials.get(getOptions({ rpId: deps.rpId, challenge, timeout })),
       (c) => {
         const a = relayAnswer(c, null);
         if (!a) return refusedGet('failed', 'webauthn_answer');
@@ -275,6 +301,8 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
 
   /** A registering prompt: the passkey this window made (or saved), whose challenge names its id and key. */
   function promptRegistering(made: MadePasskey, onCancel: () => void): void {
+    const timeout = sheetTimeout();
+    if (timeout === null) return;
     let challenge: Uint8Array;
     try {
       challenge = registeringChallengeFor(deps.session, made);
@@ -283,7 +311,7 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
     }
     ask(
       'get',
-      () => credentials.get(getOptions({ rpId: deps.rpId, challenge, allow: made.id })),
+      () => credentials.get(getOptions({ rpId: deps.rpId, challenge, timeout, allow: made.id })),
       (c) => {
         const a = relayAnswer(c, made);
         if (!a) {
@@ -330,12 +358,14 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
   // ---- sign up ----
 
   function promptCreate(): void {
+    const timeout = sheetTimeout();
+    if (timeout === null) return;
     const exclude = readSavedPasskeys(deps.saved).map((p) => base64UrlDecode(p.id));
     const userHandle = randomBytes(32);
     const challenge = randomBytes(32);
     ask(
       'create',
-      () => credentials.create(createOptions({ rpId: deps.rpId, excludeIds: exclude, userHandle, challenge, now: new Date(deps.now()) })),
+      () => credentials.create(createOptions({ rpId: deps.rpId, excludeIds: exclude, userHandle, challenge, now: new Date(deps.now()), timeout })),
       (c) => {
         userHandle.fill(0);
         const made = madePasskey(c);

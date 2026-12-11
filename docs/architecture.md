@@ -2654,7 +2654,12 @@ W26 and the reused lines). **No user reaches it** while no manifest has the `pas
   `removal_waiting` D1017's line with its date and **Continue** (`keep`; Keep and Remove are 6-5's). Each retry is
   written to the slot after its notice. `leave` with no banner shows D990's words and closes; any other notice (a
   banner, the last word) is handed to `/login/email`'s follow-up mode with the notice already read (the login entry's
-  `ahead`, since a slot is read once), which needs no email issuer for it.
+  `ahead`, since a slot is read once), which needs no email issuer for it. The follow-up mode now starts before the
+  email step's issuer check, so a Google sign-in's follow-up in an env without email login reads its notices too
+  instead of stopping `email_unavailable`.
+- **Time**: each sheet's WebAuthn `timeout` is the time left before `passkeyExpiresAtMs` less 30 s, held to 30 s …
+  300 s; with none left the window stops (`passkey_expired`) instead of prompting. Notices are read for at most 10
+  minutes from the login entry's time, as the email step does.
 - **The page's CSP**: `/login` lists the API in `connect-src` only in a build with the switch (`PASSKEYS=on`, set by the
   manifest's `passkey` block); otherwise it is fetch-free as before (D77).
 - **Not built here**: "Use another way" after the vault's check (D1035, open for the Tech Lead), and the export

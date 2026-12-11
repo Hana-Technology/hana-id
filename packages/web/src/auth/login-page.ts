@@ -373,6 +373,8 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       });
       // A record-only login under another flow (a popup built before the vault's switch) is batch B's openid login:
       // the callback then relays no access token, and the vault records nothing.
+      /** The login entry's time: the passkey step's follow-up limit counts from it, as the email step's does. */
+      const enteredAt = now();
       try {
         // pk_test_ apps: this page's part of the vault's hello → token (its checks, the nonce, the entry), forwarded
         // by the callback inside the encrypted relay slot. A duration on this page's clock, nothing else.
@@ -381,7 +383,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
           win.sessionStorage,
           msg.relayId,
           msg.relayKey,
-          now(),
+          enteredAt,
           timings,
           follow
             ? {
@@ -535,7 +537,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
           now,
           perfNow,
           setTimeout: deps.setTimeout ?? ((fn, ms) => setTimeout(fn, ms)),
-          startedAt: now(),
+          startedAt: enteredAt,
         });
         state = { stage: 'passkey', mode, step };
         return step;

@@ -6,7 +6,7 @@ import { base64UrlEncode, concatBytes, fromHex, relayIdFor } from '@hana-id/core
 import { PASSKEY_ALG_ES256 as ES256, PASSKEY_ALG_RS256 as RS256, type PasskeyAlg, ordinaryChallenge, passkeyAud, passkeyCred, passkeySessionNonce, registeringChallenge } from '@hana-id/core/passkey';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { LOGIN_ENTRY_PREFIX, storeLoginEntry, takeLogin } from '../../src/auth/login-storage.ts';
-import { createOptions, deviceErrorCode, deviceRefusal, getOptions, madePasskey, passkeyName, registeringChallengeFor, relayAnswer, signInChallenge, webAuthnIn } from '../../src/auth/passkey-device.ts';
+import { PROMPT_MARGIN_MS, PROMPT_TIMEOUT_MAX_MS, PROMPT_TIMEOUT_MIN_MS, createOptions, deviceErrorCode, deviceRefusal, getOptions, madePasskey, passkeyName, promptTimeout, registeringChallengeFor, relayAnswer, signInChallenge, webAuthnIn } from '../../src/auth/passkey-device.ts';
 import { PASSKEYS_SAVED_KEY, PASSKEYS_SAVED_MAX, readSavedPasskeys, savePasskey, savedPasskey } from '../../src/auth/passkey-store.ts';
 import { domError } from './passkey-helpers.ts';
 
@@ -62,7 +62,8 @@ describe('the device’s options (6.3 C, 6.7 item 4)', () => {
   it('create: the exact host, a random handle, W26, ES256 then RS256, discoverable, verified, no attestation, the exclusions', () => {
     const ids = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])];
     const handle = new Uint8Array(32).fill(5);
-    const o = createOptions({ rpId: 'auth.example.test', excludeIds: ids, userHandle: handle, challenge: new Uint8Array(32), now: new Date(2026, 11, 11, 14, 5) }).publicKey!;
+    const o = createOptions({ rpId: 'auth.example.test', excludeIds: ids, userHandle: handle, challenge: new Uint8Array(32), now: new Date(2026, 11, 11, 14, 5), timeout: 120_000 }).publicKey!;
+    expect(o.timeout).toBe(120_000);
     expect(o.rp).toEqual({ id: 'auth.example.test', name: 'Journear Passport' });
     expect(o.user.name).toBe('Journear Passport · 11 Dec 2026, 14:05');
     expect(o.user.displayName).toBe(o.user.name);
@@ -85,9 +86,25 @@ describe('the device’s options (6.3 C, 6.7 item 4)', () => {
 
   it('get: the host, the challenge, user verification; a registering prompt allows its one passkey', () => {
     const c = new Uint8Array(32).fill(1);
-    expect(getOptions({ rpId: 'auth.example.test', challenge: c }).publicKey).toEqual({ rpId: 'auth.example.test', challenge: c.buffer, userVerification: 'required' });
-    const one = getOptions({ rpId: 'auth.example.test', challenge: c, allow: new Uint8Array([9]) }).publicKey!;
+    expect(getOptions({ rpId: 'auth.example.test', challenge: c, timeout: 60_000 }).publicKey).toEqual({ rpId: 'auth.example.test', challenge: c.buffer, timeout: 60_000, userVerification: 'required' });
+    const one = getOptions({ rpId: 'auth.example.test', challenge: c, timeout: 60_000, allow: new Uint8Array([9]) }).publicKey!;
     expect(one.allowCredentials?.map((x) => [x.type, Array.from(new Uint8Array(x.id as ArrayBuffer))])).toEqual([['public-key', [9]]]);
+  });
+});
+
+describe('how long a sheet may wait (WebAuthn `timeout`)', () => {
+  const now = 1_800_000_000_000;
+  it('the time left before the proof’s end, less the margin, held to 30 s … 300 s', () => {
+    expect([PROMPT_TIMEOUT_MIN_MS, PROMPT_TIMEOUT_MAX_MS, PROMPT_MARGIN_MS]).toEqual([30_000, 300_000, 30_000]);
+    expect(promptTimeout(now + 600_000, now)).toBe(300_000);
+    expect(promptTimeout(now + 200_000, now)).toBe(170_000);
+    expect(promptTimeout(now + 40_000, now)).toBe(30_000);
+  });
+
+  it('none once the end time, less the margin, has passed: the window stops instead of prompting', () => {
+    expect(promptTimeout(now + PROMPT_MARGIN_MS, now)).toBeNull();
+    expect(promptTimeout(now - 1, now)).toBeNull();
+    expect(promptTimeout(Number.NaN, now)).toBeNull();
   });
 });
 

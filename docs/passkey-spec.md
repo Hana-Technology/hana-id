@@ -3140,7 +3140,7 @@ from 6.5, or settles what it left open:*
   (2) F with Keep this passkey for a backup at its next Google or email sign-in (the vault's Google and email paths,
   no passkey prompt there; the cancel needs that sign-in's token and a code mail for email, D1021's route). (3) The
   card's "A sign-in was removed." with P ("Nothing was moved.") after a session is cut off.*
-- **After 6-5 (branch `feat/passkey-6-5-backup-keep`, D1042):** *(3) is built: when the API answers a sign-in
+- **After 6-5 (branch `feat/passkey-6-5-backup-keep`, D1044):** *(3) is built: when the API answers a sign-in
   `409 session_cut_off`, the error keeps its code (`api_unavailable` at the relay, `derive_failed` at the derive),
   says "A sign-in was removed. Nothing was moved." and carries `data.reason: 'sign_in_removed'`; once the window has
   left, the card shows "A sign-in was removed." with "Nothing was moved." under it and **Sign in again**, which opens

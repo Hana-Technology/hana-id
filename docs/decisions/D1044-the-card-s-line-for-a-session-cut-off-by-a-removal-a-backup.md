@@ -1,4 +1,4 @@
-### D1042. The card's line for a session cut off by a removal; a backup's Keep waits for the backup's sign-in to open a passkey wallet
+### D1044. The card's line for a session cut off by a removal; a backup's Keep waits for the backup's sign-in to open a passkey wallet
 - Date 2026-12-11 · Status: **the card built (no user reaches it while the switch is off); the backup's Keep not built, open for the Tech Lead** · Branch: `feat/passkey-6-5-backup-keep`
 - **Decision.** Two pieces were left by 6-5 (`passkey-spec.md` 6.11, 6-5's note).
   **(1) The card, built.** When the API answers a sign-in's relay or derive with `409 session_cut_off` (the contract's

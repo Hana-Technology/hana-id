@@ -61,16 +61,20 @@ const { demo, known } = useMainnetDemo();                     // Journear's sand
 - `HanaProvider` creates one client, also under strict mode, and destroys it on unmount. It reads `config` once; to
   switch app or environment, remount it (a `key`). A config `createHana` refuses (unknown environment, malformed
   key) throws from its render, to your error boundary.
-- `login(options)` passes `{ method: 'google' | 'email', emailHint }` to `hana.login()`; the event `onClick={login}`
-  passes is ignored (SDK releases after 0.2.0; 0.2.0's `login` ignores every argument, so use
-  `useHana().client.login({ method })` there).
+- `login(options)` passes `{ method: 'google' | 'email' | 'passkey', emailHint }` to `hana.login()` (`'passkey'`
+  from 0.8.0); the event `onClick={login}` passes is ignored (SDK releases after 0.2.0; 0.2.0's `login` ignores every
+  argument, so use `useHana().client.login({ method })` there).
 - A failed login (`4001`, `popup_blocked`, `login_cancelled`, …) lands in `useHana().error` (a `HanaError`; one from
   the Journear Passport API has `error.requestId`, to send Journear with `useHana().supportId`), and the promise
   `login()` returns is already marked handled, so `onClick={login}` never raises an unhandled rejection. `logout()`
   and `exportKey()` reject as usual: handle them.
 - `useHana().loginStage` (0.7.0) is the running sign-in's last step (`loginProgress`), else null: `wallet_found` (a
   returning wallet was recognised) or `wallet_new` (a first sign-in) come after `chain`, for wording the wait ("Loading
-  your wallet…" / "Creating your wallet…"). Information only: the sign-in can still fail, and no step carries an address.
+  your wallet…" / "Creating your wallet…"); `passkey` (0.8.0) while the user's device asks for their passkey.
+  Information only: the sign-in can still fail, and no step carries an address.
+- Passkeys (0.8.0) have no hook of their own: `login({ method: 'passkey' })` opens Journear's window on its passkey
+  step, and `useHana().client?.account()` reports `passkeyRemoval` for a wallet made with a passkey (the partner
+  guide's section 4).
 - `useHana().walletLoading` (0.7.0) is `hana.walletLoading`: true while the wallet loads (the sign-in window has
   done its part, the sign-in has not ended). One render per change. `useHana().walletReady()` is
   `hana.walletReady()`: the addresses once there is a wallet; it opens nothing.

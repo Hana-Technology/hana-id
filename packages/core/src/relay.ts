@@ -105,7 +105,7 @@ export interface RelayPasskeyPayload {
 export const isRelayPasskey = (p: RelayPayload): p is RelayPasskeyPayload => 'passkey' in p;
 
 /**
- * Piece 6-5 (docs/passkey-spec.md 6.5): what the passkey holder chose on a waiting removal's screen, with the passkey's
+ * What the passkey holder chose on a waiting removal's screen, with the passkey's
  * answer to the challenge the window built for it. `keep`: stop the removal (`cancel_retire_root`, the `link_change`
  * action `cancel-retire-root`, the passkey acting as its own root); `unlink`: remove the sign-in that asked
  * (`unlink_identity`, the action `unlink`, that sign-in as the member). The answer is an ordinary one, as the browser
@@ -378,8 +378,7 @@ export type PasskeyRemovalOutcome = 'done' | 'none' | 'refused' | 'late' | 'unkn
 export const PASSKEY_REMOVAL_OUTCOMES: readonly PasskeyRemovalOutcome[] = Object.freeze(['done', 'none', 'refused', 'late', 'unknown']);
 
 /**
- * Which of the removal flow's lines a refusal's code takes (docs/passkey-spec.md section 6, "The removal flow's words",
- * D1027): H `not_you` (the proof wasn't checked), J `none`, L `late`, M `changed` (the ways to sign in changed), N
+ * Which of the removal flow's lines a refusal's code takes: H `not_you` (the proof wasn't checked), J `none`, L `late`, M `changed` (the ways to sign in changed), N
  * `busy` (nothing was sent, or nothing executed), O `unknown` (it may have been sent). `code` is the API's code, or a
  * `link_refused` / `contract_rejected` answer's `reason`. Anything not listed can't be told apart from a send: O.
  */

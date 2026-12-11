@@ -547,7 +547,7 @@ describe('piece 6-5: a waiting removal’s screens (6.5, D1027)', () => {
     const c = o.change === undefined ? change() : o.change;
     await s.says(2, { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: AT, waitMs: 7 * 86_400_000, ...(o.self ? { self: true as const } : {}), ...(c ? { change: c } : {}) });
     await drawn();
-    return { s, pk, c };
+    return { s, pk, c: c ?? change() };
   }
 
   /** The challenge the window must build: the action's `link_change` nonce under the vault's parts, this sign-in's claims. */

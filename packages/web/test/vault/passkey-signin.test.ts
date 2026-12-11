@@ -717,6 +717,41 @@ describe('piece 6-5: the passkey holder keeps the passkey, or removes the sign-i
     expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'unknown', code: 'link_in_flight', effectiveAtMs, waitMs: 7 * 86_400_000 });
   });
 
+  it('Remove that sign-in refused: the reason, the removal still waiting; a lost answer that landed: done; one that can’t be told: unknown', async () => {
+    {
+      const { b, d, run, t, pending, root } = await waiting();
+      b.backend.removalAnswer = () => ({ response: apiError(429, 'rate_limited') });
+      const c = changeOf(await notice(t, run, 2));
+      await reply(t, run, 2, { removal: { action: 'unlink', passkey: await changeAnswer(d, run, c, 'unlink') } });
+      expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action: 'unlink', outcome: 'refused', code: 'rate_limited' });
+      expect(b.backend.accounts.get(keyOf(root))!.members.map((m) => m.key)).toEqual([keyOf(G)]);
+      await reply(t, run, 4, { choice: 'keep' });
+      expect((await pending).error).toBeUndefined();
+    }
+    {
+      const { b, d, run, t } = await waiting();
+      b.backend.removalAnswer = () => ({ response: apiError(504, 'timeout'), landed: true });
+      const c = changeOf(await notice(t, run, 2));
+      await reply(t, run, 2, { removal: { action: 'unlink', passkey: await changeAnswer(d, run, c, 'unlink') } });
+      expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action: 'unlink', outcome: 'done' });
+    }
+    {
+      const { b, d, run, t } = await waiting();
+      b.backend.removalAnswer = () => ({ response: apiError(504, 'timeout') });
+      const c = changeOf(await notice(t, run, 2));
+      await reply(t, run, 2, { removal: { action: 'unlink', passkey: await changeAnswer(d, run, c, 'unlink') } });
+      expect(await notice(t, run, 4)).toMatchObject({ t: 'passkey_removal', action: 'unlink', outcome: 'unknown', code: 'timeout' });
+    }
+  });
+
+  it('a Remove answer to a removal the passkey itself asked (nobody offered to remove) is refused as changed; nothing is sent', async () => {
+    const { b, d, run, t } = await waiting({ by: 'passkey' });
+    const c = changeOf(await notice(t, run, 2));
+    await reply(t, run, 2, { removal: { action: 'unlink', passkey: await changeAnswer(d, run, { ...c, by: { ik: keyOf(G), provider: 'google' } }, 'unlink') } });
+    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_removal', action: 'unlink', outcome: 'refused', code: 'not_in_account' });
+    expect(b.backend.removalCalls).toEqual([]);
+  });
+
   it('someone else stopped it first: nothing to stop', async () => {
     const { b, d, run, t, root } = await waiting();
     const c = changeOf(await notice(t, run, 2));

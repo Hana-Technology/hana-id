@@ -2656,7 +2656,8 @@ W26 and the reused lines). **No user reaches it** while no manifest has the `pas
   W20 with **Continue** when this browser saved the key (a registering answer), else W20, W21 and **Try again**;
   `unchecked` W22 with **Try again**; `removed` "Passkey removed on …" (recorded) or "This passkey no longer works
   here", the "move your money" line, and the window ends the sign-in itself (`{error: 'passkey_removed'}`);
-  `removal_waiting` D1017's line with its date and **Continue** (`keep`; Keep and Remove are 6-5's). Each retry is
+  `removal_waiting` D1017's line with its date and **Continue** (`keep`), and with the vault's offer **Keep this
+  passkey** and **Remove that sign-in** (6-5, below). Each retry is
   written to the slot after its notice. `leave` with no banner shows D990's words and closes; any other notice (a
   banner, the last word) is handed to `/login/email`'s follow-up mode with the notice already read (the login entry's
   `ahead`, since a slot is read once), which needs no email issuer for it. The follow-up mode now starts before the
@@ -2674,6 +2675,57 @@ Tests: `packages/web/test/auth/passkey-page.test.ts` (the screens, the locks, th
 a software P-256 authenticator in `passkey-helpers.ts`), `passkey-device.test.ts`, `apps/e2e/tests/passkey-window.spec.ts`
 (Chromium's virtual authenticator against PASSKEY_ENV's real `/login` at `localhost`, the vault played by the spec,
 each answer checked by the vault's own `checkPasskeyAnswer`).
+
+**Address impact: none.** No path, key or derivation input changes; no contract change.
+
+### Removing a passkey in the sign-in window (passkey-spec.md 6.5, PR 6-5, D1037; built, unreachable in every env)
+
+The passkey holder's part of a removal, inside a passkey sign-in: the vault (`vault/login.ts` `passkeyLogin`,
+`passkeyRemoval`, `relayRemoval`; `vault/passkey.ts` `removalOffer`, `removalNonce`, `checkRemovalAnswer`) and the
+window (`auth/passkey-page.ts` `promptChange`, `sendChange`, `showRemovalResult`; `passkey-device.ts`
+`removalChallenge`); the protocol in `@hana-id/core` `relay.ts` (`PasskeyRemovalChange`, `RelayRemovalPayload`, the
+`passkey_removal` notice, `passkeyRemovalFailure`). Every line is the Tech Lead's (D1017, D1027's A to P, D881's
+reused lines in `auth/change-text.ts`).
+
+- **The offer.** When the vault's check finds the removal waiting, it reads the passkey's account on both providers
+  (they must agree) and, if the root is this passkey and the removal and epoch are the ones the identity read showed,
+  adds `change` to the `removal_waiting` notice: the passkey's identity key, the epoch, a fresh salt, and `by` (the
+  asking member's identity key and provider) only for an active Google or email member; `self` when the passkey
+  asked. No sub, credential id or key. An offer is made only while `passkey_removal` and `leave` still fit the
+  channel (`noticesSent + 2 <= PASSKEY_NOTICES_MAX + 1`); otherwise the notice is 6-2's (Continue only).
+- **The screen.** D1017's line 6, or F ("You asked to remove this passkey. It stops working on …") with `self`, then
+  **Keep this passkey**, **Remove that sign-in** (only with `by`) and **Continue** (W11, sign in with the removal left
+  waiting). Keep or Remove prompts once more (`allowCredentials` = this sign-in's passkey) over an ordinary challenge
+  for `passkey:<scope>` and the sign-in's end time whose nonce is the `link_change` nonce of the button's action
+  (`cancel-retire-root` with the passkey as its own actor, or `unlink` of `by`), recomputed by the window, and relays
+  `{removal: {action, passkey}}`. A closed sheet returns to the screen. While the vault works: "Stopping the removal"
+  (C) or D881's "Removing the Google account" with "This takes a few seconds…".
+- **The vault's side.** It recomputes the nonce for the named action from its own offer, builds the proof from its own
+  claims and verifies it under the record this sign-in was checked under only (same credential, same sub; another
+  action's answer or another passkey's is refused, nothing sent), then `POST /v1/link/retire/cancel` `{jwt, epoch,
+  salt}` or `/v1/link/unlink` `{jwt, memberKey, epoch, salt}`. On anything but success it reads the chain: a stop is
+  done when the removal is gone after a send that may have landed, `none` when someone else stopped it, `late` when
+  it took force, `unknown` when it can't be told, else `refused` with the code and the removal's date. It sends
+  `passkey_removal` and waits for the window's next answer: after a stop that worked (or nothing to stop) the sign-in
+  goes on; after a removed sign-in it reads the identity again (the removal is void only with no active backup left,
+  else the waiting screen comes again without that member); otherwise it continues as Continue does (a removal due
+  within the margin opens nothing). `late` ends the sign-in (`login_cancelled`, nothing opened).
+- **The result.** "Removal stopped", "The passkey still works." and the devices line (E); "Sign-in removed." (W28)
+  with the backup line (S2); "Removal not stopped" with J, L, or a failed stop's date line and H, M or N with D881's
+  advice ("Close this window, then sign in to <app> again [later] to try again." / "… to see them as they are now.");
+  "We couldn't check the removal" (O); for a sign-in's removal, D881's not-removed and can't-tell lines. The code, if
+  any, only on the support line. **Close** goes on signing in; after L it closes the window (the window already
+  answered `{error: 'passkey_removed'}`).
+- **Not built here**: a backup's own request (A, B, D: "Start removal" from Home's "Remove this passkey" through the
+  app's `/v1/link/retire`, D1028 question 9), F with Keep for a backup at its next Google or email sign-in, and the
+  card's "A sign-in was removed." with P. See `passkey-spec.md` 6-5's note.
+
+Tests: `packages/core/test/passkey-relay.test.ts` (the protocol's shapes), `packages/web/test/vault/passkey-signin.test.ts`
+("piece 6-5": the offer, both actions end to end through a fake contract in `test/vault/harness.ts`, every outcome,
+the wrong action or passkey, two backups, the providers disagreeing, the channel's room),
+`packages/web/test/auth/passkey-page.test.ts` (every screen and line, the challenge per action, Close),
+`apps/e2e/tests/passkey-window.spec.ts` (Chromium: every screen, each change's answer checked by the vault's own
+`checkRemovalAnswer`).
 
 **Address impact: none.** No path, key or derivation input changes; no contract change.
 

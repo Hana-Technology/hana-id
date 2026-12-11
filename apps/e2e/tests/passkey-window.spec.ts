@@ -7,6 +7,9 @@
 // the vault's own code (checkPasskeyAnswer) over an in-test chain (the passkey settings, the record a registering
 // proof writes, the identity), so a sign-up's proof and a later sign-in's must both pass.
 //
+// Piece 6-5: a waiting removal's Keep this passkey and Remove that sign-in, every result screen; each change's answer
+// is checked by the vault's own code too (checkRemovalAnswer, under the action's link_change nonce).
+//
 // Chromium only (the CDP authenticator). With HANA_SHOTS_DIR set, every screen is saved at the desktop size and the
 // narrow window size (`passkey-<screen>-<size>.png`).
 import type { BrowserContext, CDPSession, Page, Route } from '@playwright/test';
@@ -14,6 +17,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   type FollowNotice,
+  type PasskeyRemovalChange,
   LOGIN_RELAY_PATH,
   RELAY_ID_HEADER,
   type RelayCiphertext,
@@ -22,13 +26,14 @@ import {
   decryptRelayPayload,
   encryptRelayValue,
   followSlot,
+  base64UrlEncode,
   identityKeyHex,
   relayIdFor,
   sessionNonce,
   toHex,
 } from '@hana-id/core';
 import { passkeyAud, passkeyCred, passkeyKeyId, passkeySessionNonce } from '@hana-id/core/passkey';
-import { checkPasskeyAnswer, startSettingsRead } from '../../../packages/web/src/vault/passkey.ts';
+import { type PasskeySignIn, checkPasskeyAnswer, checkRemovalAnswer, removalNonce, startSettingsRead } from '../../../packages/web/src/vault/passkey.ts';
 import { API_URL, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV, VAULT_ORIGIN } from '../src/stack.ts';
 import { expect, test } from './fixtures.ts';
 
@@ -408,5 +413,162 @@ test.describe('the sign-in window’s passkey step (piece 6-2)', () => {
     await expect(l.popup.locator('#continue-passkey')).toHaveCount(0);
     await expect(l.popup.locator('#no-passkeys')).toHaveText('Passkeys don’t work in this browser.');
     await shot(l, 'no-webauthn');
+  });
+});
+
+// ---- piece 6-5: a waiting removal's changes ----
+
+/** A sign-in's window on a fresh page, with this device's passkey (`cred`, from CDP) on a new virtual authenticator. */
+async function signInWith(context: BrowserContext, chain: Chain, cred: object): Promise<Login & { signIn: PasskeySignIn }> {
+  const page = await context.newPage();
+  const harness = await openWindow(context, page, null as never, '', chain);
+  const { cdp, authenticatorId } = await authenticator(harness.popup);
+  await cdp.send('WebAuthn.addCredential', { authenticatorId, credential: cred as never });
+  const l = { ...harness, cdp, authenticatorId };
+  await l.popup.locator('#continue-passkey').click();
+  const first = await vaultReads(l, 'first');
+  expect(first.outcome?.kind).toBe('ok');
+  return { ...l, signIn: (first.outcome as { signIn: PasskeySignIn }).signIn };
+}
+
+const BY = 'b'.repeat(64);
+const WAITING_AT = Date.UTC(2026, 11, 17, 9);
+
+/** The vault's offer of a change, and its notice. */
+function offerOf(l: { signIn: PasskeySignIn }, by: boolean) {
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  const rootIk = l.signIn.view.key;
+  const change: PasskeyRemovalChange = { rootIk, epoch: 3, salt: base64UrlEncode(salt), ...(by ? { by: { ik: BY, provider: 'google' as const } } : {}) };
+  return { change, rootIk, epoch: 3, salt, by: by ? { ik: BY, provider: 'google' as const } : null, requestedAtMs: WAITING_AT - 7 * 86_400_000 };
+}
+
+async function waiting(l: Login, slot: number, offer: ReturnType<typeof offerOf>, self = false): Promise<void> {
+  await vaultSays(l, slot, { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: WAITING_AT, waitMs: 7 * 86_400_000, change: offer.change, ...(self ? { self: true as const } : {}) });
+  await expect(l.popup.locator('#passkey-removal-waiting')).toBeVisible();
+}
+
+/** The vault reads the change in `slot` and checks it with its own code (the action's nonce, this sign-in's record). */
+async function vaultChecksChange(l: Login & { signIn: PasskeySignIn }, slot: number, action: 'keep' | 'unlink', offer: ReturnType<typeof offerOf>): Promise<void> {
+  const id = followSlot(l.followKey, slot).id;
+  const payload = await decryptRelayPayload(l.relayKey, id, await l.relay.take(id));
+  expect(Object.keys(payload)).toEqual(['removal']);
+  const removal = (payload as { removal: { action: string; passkey: RelayPasskeyAnswer } }).removal;
+  expect(removal.action).toBe(action);
+  const views = l.chain.views();
+  const nonce = removalNonce(PASSKEY_ENV.signer, SCOPE, action, offer) as Uint8Array;
+  const checked = await checkRemovalAnswer(removal.passkey, l.signIn, nonce, {
+    env: PASSKEY_ENV,
+    scopeId: SCOPE,
+    expiresAtMs: l.session.passkeyExpiresAtMs,
+    nowMs: () => Date.now(),
+    settings: () => startSettingsRead(views, SCOPE, () => Date.now()),
+  });
+  expect(checked.ok).toBe(true);
+  // The other action's nonce never passes: the click names the action.
+  const other = removalNonce(PASSKEY_ENV.signer, SCOPE, action === 'keep' ? 'unlink' : 'keep', offer);
+  if (other) expect((await checkRemovalAnswer(removal.passkey, l.signIn, other, { env: PASSKEY_ENV, scopeId: SCOPE, expiresAtMs: l.session.passkeyExpiresAtMs, nowMs: () => Date.now(), settings: () => startSettingsRead(views, SCOPE, () => Date.now()) })).ok).toBe(false);
+}
+
+async function result(l: Login, slot: number, notice: Extract<FollowNotice, { t: 'passkey_removal' }>, title: string, name: string): Promise<void> {
+  await vaultSays(l, slot, notice);
+  await expect(l.popup.locator('#passkey-change-result')).toBeVisible();
+  await expect(heading(l)).toHaveText(title);
+  await shot(l, name);
+}
+
+async function closeAndGoOn(l: Login, slot: number): Promise<void> {
+  await l.popup.locator('#passkey-change-close').click();
+  expect((await vaultReads(l, slot)).payload).toEqual({ choice: 'keep' });
+}
+
+test.describe('a waiting removal: Keep this passkey, Remove that sign-in (piece 6-5)', () => {
+  test('every screen, each change checked by the vault’s own code', async ({ context, page }) => {
+    // Make the passkey (a sign-up), and record it as the contract would.
+    const harness = await openWindow(context, page, null as never, '');
+    const { cdp, authenticatorId } = await authenticator(harness.popup);
+    const made = { ...harness, cdp, authenticatorId };
+    await made.popup.locator('#continue-passkey').click();
+    await made.popup.locator('#passkey-create').click();
+    await made.popup.locator('#passkey-continue').click();
+    const first = await vaultReads(made, 'first');
+    const answer = (first.payload as { passkey: RelayPasskeyAnswer }).passkey;
+    const sub = (first.outcome as { signIn: { sub: string } }).signIn.sub;
+    made.chain.records.set(`${toHex(passkeyCred(Buffer.from(answer.id, 'base64url')))}|${sub}`, { alg: answer.key!.alg, key: toHex(Buffer.from(answer.key!.key, 'base64url')) });
+    const cred = (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials[0]!;
+    await vaultSays(made, 2, { t: 'leave', banners: [] });
+    await made.popup.waitForEvent('close');
+
+    // A: Keep (E), the passkey itself asked (F) and a stop that failed (G, N), Remove that sign-in (W28).
+    const a = await signInWith(context, made.chain, cred);
+    const o1 = offerOf(a, true);
+    await waiting(a, 2, o1);
+    await expect(a.popup.locator('#passkey-removal-waiting')).toHaveText('Another sign-in asked to remove the passkey. It stops working on 17 December.');
+    await expect(a.popup.locator('#passkey-keep')).toHaveText('Keep this passkey');
+    await expect(a.popup.locator('#passkey-remove-asker')).toHaveText('Remove that sign-in');
+    await expect(a.popup.locator('#passkey-continue')).toHaveText('Continue');
+    await shot(a, 'removal-offer');
+    await a.popup.locator('#passkey-keep').click();
+    await vaultChecksChange(a, 3, 'keep', o1);
+    await expect(heading(a)).toHaveText('Stopping the removal');
+    await shot(a, 'removal-stopping');
+    await result(a, 4, { t: 'passkey_removal', action: 'keep', outcome: 'done' }, 'Removal stopped', 'removal-stopped');
+    await expect(a.popup.locator('#passkey-change-what')).toHaveText('The passkey still works.');
+    await closeAndGoOn(a, 5);
+    const o2 = offerOf(a, false);
+    await waiting(a, 6, o2, true);
+    await expect(a.popup.locator('#passkey-removal-waiting')).toHaveText('You asked to remove this passkey. It stops working on 17 December.');
+    await expect(a.popup.locator('#passkey-remove-asker')).toHaveCount(0);
+    await shot(a, 'removal-asked-self');
+    await a.popup.locator('#passkey-keep').click();
+    await vaultChecksChange(a, 7, 'keep', o2);
+    await result(a, 8, { t: 'passkey_removal', action: 'keep', outcome: 'refused', code: 'near_unavailable', effectiveAtMs: WAITING_AT, waitMs: 7 * 86_400_000 }, 'Removal not stopped', 'removal-not-stopped-busy');
+    await expect(a.popup.locator('#passkey-change-date')).toHaveText('The passkey still stops working on 17 December.');
+    await expect(a.popup.locator('#passkey-change-what')).toHaveText('Journear couldn’t do this just now.');
+    await closeAndGoOn(a, 9);
+    const o3 = offerOf(a, true);
+    await waiting(a, 10, o3);
+    await a.popup.locator('#passkey-remove-asker').click();
+    await vaultChecksChange(a, 11, 'unlink', o3);
+    await expect(heading(a)).toHaveText('Removing the Google account');
+    await shot(a, 'removal-removing');
+    await result(a, 12, { t: 'passkey_removal', action: 'unlink', outcome: 'done' }, 'Sign-in removed.', 'removal-sign-in-removed');
+    await a.popup.close();
+
+    // B: nothing to stop (J), then too late (L): the window ends the sign-in itself.
+    const b = await signInWith(context, made.chain, cred);
+    await waiting(b, 2, offerOf(b, true));
+    await b.popup.locator('#passkey-keep').click();
+    await b.relay.take(followSlot(b.followKey, 3).id);
+    await result(b, 4, { t: 'passkey_removal', action: 'keep', outcome: 'none', code: 'no_removal' }, 'Removal not stopped', 'removal-nothing-to-stop');
+    await expect(b.popup.locator('#passkey-change-what')).toHaveText('Nothing to stop. The passkey still works.');
+    await closeAndGoOn(b, 5);
+    await waiting(b, 6, offerOf(b, true));
+    await b.popup.locator('#passkey-keep').click();
+    await b.relay.take(followSlot(b.followKey, 7).id);
+    await result(b, 8, { t: 'passkey_removal', action: 'keep', outcome: 'late', code: 'sign_in_removed', effectiveAtMs: Date.UTC(2026, 11, 10, 9), waitMs: 7 * 86_400_000 }, 'Removal not stopped', 'removal-too-late');
+    await expect(b.popup.locator('#passkey-change-what')).toHaveText('Too late. Passkey removed on 10 December');
+    expect((await vaultReads(b, 9)).payload).toEqual({ error: 'passkey_removed' });
+    const closed = b.popup.waitForEvent('close');
+    await b.popup.locator('#passkey-change-close').click();
+    await closed;
+
+    // C: can't tell (O), not you (H), and a removal of the sign-in refused as changed (D881's M).
+    const c = await signInWith(context, made.chain, cred);
+    await waiting(c, 2, offerOf(c, true));
+    await c.popup.locator('#passkey-keep').click();
+    await c.relay.take(followSlot(c.followKey, 3).id);
+    await result(c, 4, { t: 'passkey_removal', action: 'keep', outcome: 'unknown', code: 'link_in_flight', effectiveAtMs: WAITING_AT }, 'We couldn’t check the removal', 'removal-unknown');
+    await closeAndGoOn(c, 5);
+    await waiting(c, 6, offerOf(c, true));
+    await c.popup.locator('#passkey-keep').click();
+    await c.relay.take(followSlot(c.followKey, 7).id);
+    await result(c, 8, { t: 'passkey_removal', action: 'keep', outcome: 'refused', code: 'token_invalid', effectiveAtMs: WAITING_AT }, 'Removal not stopped', 'removal-not-you');
+    await expect(c.popup.locator('#passkey-change-what')).toHaveText('We couldn’t check it was you.');
+    await closeAndGoOn(c, 9);
+    await waiting(c, 10, offerOf(c, true));
+    await c.popup.locator('#passkey-remove-asker').click();
+    await c.relay.take(followSlot(c.followKey, 11).id);
+    await result(c, 12, { t: 'passkey_removal', action: 'unlink', outcome: 'refused', code: 'stale_epoch' }, 'The Google account wasn’t removed', 'removal-unlink-changed');
+    await expect(c.popup.locator('#passkey-change-advice')).toHaveText('Close this window, then sign in to Passkey Demo again to see them as they are now.');
   });
 });

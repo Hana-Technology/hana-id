@@ -63,6 +63,7 @@ import {
   type WalletChain,
   logoUrlOn,
   type LoginMethod,
+  type TokenLoginMethod,
   ErrorCode,
   type Jwk,
   isTestPublishableKey,
@@ -2437,7 +2438,7 @@ export class Vault {
    * launcher), signs in the new method and then the wallet's own; the vault relays `link_identity`. The link is pending
    * for `change_delay_ms`.
    */
-  private async linkAccount(method: LoginMethod, popupBlocked: boolean): Promise<PortResultMap['hana_linkAccount']> {
+  private async linkAccount(method: TokenLoginMethod, popupBlocked: boolean): Promise<PortResultMap['hana_linkAccount']> {
     const s = this.live() ?? null;
     const path = s?.path ?? this.liveDormant()?.path ?? null;
     if (!path) throw notLoggedIn();

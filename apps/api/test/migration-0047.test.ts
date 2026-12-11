@@ -37,8 +37,9 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // The last migration: the API's deploy requires this file's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 1);
+  // 0048 (passkey-spec.md piece 6, P5-a: `passkey` as a value of `apps.login_methods`) follows it; the API's deploy
+  // requires the last one's name (package.json `deploy`).
+  expect(migrations[at + 1]?.name).toBe('0048_passkey_login_method.sql');
   await applyD1Migrations(db, migrations.slice(0, at));
   await run("INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at, app_user_ids) VALUES ('st', 'org_a', 'test', 1, 1, 1, 0)");
   await run(

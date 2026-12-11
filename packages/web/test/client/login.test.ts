@@ -82,7 +82,8 @@ describe('opening the popup', () => {
   it('refuses bad login options before opening anything (-32602)', async () => {
     s = setup();
     await s.vault.connect();
-    for (const bad of [{ method: 'apple' }, { method: 'google', emailHint: 'ada@example.com' }, { emailHint: 'nope' }, { other: 1 }, 'email']) {
+    // A passkey too (passkey-spec.md piece 6, P5-a): no sign-in window can show one before piece 6 and SDK 0.8.0.
+    for (const bad of [{ method: 'apple' }, { method: 'passkey' }, { method: 'passkey', emailHint: 'ada@example.com' }, { method: 'google', emailHint: 'ada@example.com' }, { emailHint: 'nope' }, { other: 1 }, 'email']) {
       const e = await rejection(s.client.login(bad as never));
       expect(e.code).toBe(-32602);
     }
@@ -319,6 +320,17 @@ describe('a sign-in outside a click (D959)', () => {
     expect(s.open).not.toHaveBeenCalled();
     await flush();
     expect(s.vault.last('hana_linkAccount').params).toEqual({ method: 'email', popupBlocked: true });
+  });
+
+  it('linkAccount() refuses a passkey before anything opens (-32602): a passkey can never be linked as a new side (passkey-spec.md piece 6)', async () => {
+    activation(true);
+    s = setup();
+    await s.vault.connect(LOGGED_IN);
+    const e = await rejection(s.client.linkAccount({ method: 'passkey' } as never));
+    expect(e.code).toBe(-32602);
+    expect(s.open).not.toHaveBeenCalled();
+    await flush();
+    expect(s.vault.seen('hana_linkAccount')).toHaveLength(0);
   });
 
   it('in a click (user activation), the window opens as before', async () => {

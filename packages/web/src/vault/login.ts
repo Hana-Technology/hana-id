@@ -1975,6 +1975,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           leg.readKey.fill(0);
         }
         this.check();
+        // The page heard `token` for the passkey's answer, then (maybe) `google` or `email_code`: the leg's token is
+        // told too, so the last stage before `chain` is `token` again.
+        ctx.progress('token');
         // readRelay already refuses it once switched (`passkeySwitched`); kept for the type.
         if (isRelayPasskey(relayed.payload)) throw fail('token_invalid', 'The sign-in answer was refused');
       }
@@ -2302,7 +2305,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    *    providers, the proof built from the vault's own claims and verified, the identity's removal read). Anything
    *    short of `ok` is told to the window (`passkey_check`) before anything is sent; the window answers with another
    *    passkey answer (try again, or a registering Continue), with `keep` after a waiting removal (go on), with
-   *    `other` ("Use another way", D1035: PasskeyOther, the caller goes on by Google or email), or with `{error}` (the
+   *    `other` after "not ready" ("Use another way", D1035: PasskeyOther, the caller goes on by Google or email), or with `{error}` (the
    *    sign-in ends). At most PASSKEY_NOTICES_MAX notices.
    * 8. The path: the passkey identity's own (`{scope}#passkey#{sub}#0`; a passkey is only ever a root), the device's
    *    pin checked, the banners read for `leave`.
@@ -2384,9 +2387,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
             answer = reply.passkey;
             continue;
           }
-          // D1035: "Use another way". Nothing of this attempt goes further than this loop (the refusal, the answers,
-          // the nonce zeroed below); the caller runs a fresh Google or email sign-in on the switch leg.
-          if ('choice' in reply && reply.choice === 'other') throw new PasskeyOther(slot);
+          // D1035: "Use another way", only where the window offers it: after "not ready" (W21's screen). Nothing of this
+          // attempt goes further than this loop (the refusal, the answers, the nonce zeroed below); the caller runs a
+          // fresh Google or email sign-in on the switch leg. After any other check it is refused below.
+          if (outcome.kind === 'not_ready' && 'choice' in reply && reply.choice === 'other') throw new PasskeyOther(slot);
           if ('error' in reply) throw reply.error === 'storage_unavailable' ? fail('storage_unavailable', 'This browser blocked the storage the sign-in needs') : fail('login_cancelled', 'The sign-in was cancelled');
           throw fail('token_invalid', 'The sign-in answer was refused');
         }

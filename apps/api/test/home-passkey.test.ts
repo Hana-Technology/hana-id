@@ -760,6 +760,21 @@ describe('a passkey derive counts in the daily share of identities Home does not
     expect(await refusal(r)).toEqual([429, 'home_busy']);
     expect(derives()).toHaveLength(1);
   });
+
+  it('a passkey derive given back (here 429 passkey_busy) returns its slot of the share, not only of the total', async () => {
+    const e = { ...ON, HOME_DERIVES_PER_DAY: '10' };
+    await env.DB.prepare('INSERT INTO home_usage (day, derives, unrecorded) VALUES (?1, 1, 1)').bind(day()).run();
+    // The address's open-relay slots are all taken.
+    const ip = newIp();
+    const until = Date.now() + 60_000;
+    for (let i = 0; i < PASSKEY_OPEN.perIp; i++) await ipLimiter(ip).lease('passkey-open', PASSKEY_OPEN.perIp, `held-${i}`, until, Date.now());
+    const busy = await derive(await passkeyHome(), await deriveBody(), { env: e, ip });
+    expect([busy.status, (await json(busy)).reason]).toEqual([429, 'passkey_busy']);
+    expect(await env.DB.prepare('SELECT derives, unrecorded FROM home_usage WHERE day = ?1').bind(day()).first()).toEqual({ derives: 1, unrecorded: 1 });
+    // So the share's last slot is still there for the next one.
+    expect((await derive(await passkeyHome(), await deriveBody(), { env: e })).status).toBe(200);
+    expect(await env.DB.prepare('SELECT derives, unrecorded FROM home_usage WHERE day = ?1').bind(day()).first()).toEqual({ derives: 2, unrecorded: 2 });
+  });
 });
 
 describe('the gate’s memory of a verified Home proof (review LOW)', () => {

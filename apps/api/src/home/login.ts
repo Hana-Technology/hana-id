@@ -273,7 +273,10 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
     } catch {
       return reject(ctx, 503, 'home_directory_unavailable', 'Try again', { 'retry-after': '1' });
     }
-    const known = recorded || standing.opened === true;
+    // A passkey always counts in the smaller share (D540's 20%), whether or not it has opened: a passkey wallet costs
+    // nothing to make, so passkeys could otherwise spend the whole day's derives (security review of PR 349). The same
+    // flag counts and gives back, so a refunded derive returns the slot of the share it took.
+    const unrecorded = !(recorded || standing.opened === true) || passkey !== null;
 
     // 9. The limits, last: only a request every check passed counts (as appQuota, D100), so a refused request spends
     // nothing and the per-wallet and per-user windows can't be spent by a request that couldn't have been relayed.
@@ -291,9 +294,7 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
     const takeBack = (): Promise<unknown> => Promise.allSettled(windows.map(async (w) => limiter(env, w.subject).unhit(w.limits, hitAt)));
     let count: number | null;
     try {
-      // A passkey always counts in the smaller share (D540's 20%), whether or not it has opened: a passkey wallet costs
-      // nothing to make, so passkeys could otherwise spend the whole day's derives (security review of PR 349).
-      count = await countHomeDerive(env, day, max, !known || passkey !== null);
+      count = await countHomeDerive(env, day, max, unrecorded);
     } catch {
       await takeBack();
       return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
@@ -314,11 +315,11 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
       try {
         taken = await reservePasskeyRelay(env, request, { id: `home-login:${scopeId}:${hex(await sha256(new TextEncoder().encode(standing.path)))}` }, requestId);
       } catch {
-        await Promise.all([takeBack(), giveBackDerive(env, day, !known)]);
+        await Promise.all([takeBack(), giveBackDerive(env, day, unrecorded)]);
         return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
       }
       if (!taken.ok) {
-        await Promise.all([takeBack(), giveBackDerive(env, day, !known)]);
+        await Promise.all([takeBack(), giveBackDerive(env, day, unrecorded)]);
         return done(ctx, 429, { error: 'Too many passkey sign-ins from this network at once, try again shortly', code: 'rate_limited', reason: 'passkey_busy' }, { 'retry-after': '5' });
       }
       slot = taken;
@@ -335,7 +336,7 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
     forgetSession(req.sessionPublicKey);
     if (!result.ok) {
       // A transaction that certainly never ran spends none of the budget. Anything else may have, and stays counted.
-      if (result.code === ALREADY_RELAYED || NOT_EXECUTED.has(result.code)) await inBackground(exec, () => Promise.all([takeBack(), giveBackDerive(env, day, !known)]));
+      if (result.code === ALREADY_RELAYED || NOT_EXECUTED.has(result.code)) await inBackground(exec, () => Promise.all([takeBack(), giveBackDerive(env, day, unrecorded)]));
       if (result.code === ALREADY_RELAYED) return reject(ctx, 409, 'session_exists', 'This session key is already in use');
       const failure = loginFailure(env, result);
       // The MPC failed after the session was committed and the one-use session is spent: no key came back, and the user

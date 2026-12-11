@@ -2202,7 +2202,8 @@ check is a verifier mismatch: the address keeps its slot for an hour and the lin
 alarm (Home has no app to count against or stop; a refusal for the address list counts only when a fresh read on both
 providers still has the pair in force). The app stop and the first-time limit do not apply: there is no app. **A passkey derive always counts in the smaller
 daily share** (D540's 20% of `HOME_DERIVES_PER_DAY`, `unrecorded`), whether or not it has opened: passkey wallets cost
-nothing to make (security review of PR 349).
+nothing to make (security review of PR 349); a derive given back (a refusal after the count, a relay that never ran)
+returns its slot of that share too.
 
 It isn't a login of any app: it marks no app as launched (`first_login_at`, `first_session_at`, session markers untouched),
 spends no app's quota. A derive that reaches the relay is one usage event, `home_login`, with no app and no uid, written

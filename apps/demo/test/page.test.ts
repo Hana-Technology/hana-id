@@ -463,6 +463,8 @@ describe('demo page', () => {
     click('logout');
     await flush();
     expect(fake.logout).toHaveBeenCalled();
+    // Signed in, no sign-in runs: nothing to cancel.
+    expect(fake.cancelLogin).not.toHaveBeenCalled();
     expect($('wallet').hidden).toBe(true);
     expect($('login').hidden).toBe(false);
     expect($('status').textContent).toBe('Signed out.');
@@ -1515,20 +1517,207 @@ describe('usable while the wallet loads', () => {
     expect(said.every((t) => t.startsWith('Signed in'))).toBe(true);
   });
 
-  it('today’s rule while an action waits for the wallet (one request at a time; the Tech Lead is deciding whether to keep it): Sign out and the other action buttons are disabled until it ends', async () => {
+  /** The sign-in a sign-out ended (D1026): `login_cancelled` with `data.reason: 'logout'`. */
+  const endedByLogout = () => hanaError('login_cancelled', { reason: 'logout' });
+  /**
+   * hana.logout() as the SDK does it while a sign-in loads the wallet (D1026): the waiting window closes, the vault
+   * answers the sign-in at once (`endedByLogout`, which `walletReady()` follows), then the device is signed out.
+   */
+  function signOutAsTheSdkDoes(): void {
+    fake.logout.mockImplementationOnce(async () => {
+      fake.finishLogin!(endedByLogout());
+      fake.addresses = null;
+      fake.status = 'logged_out';
+      fake.emit('accountsChanged', null);
+    });
+  }
+  const ACTIONS = ['sign-personal', 'sign-stellar', 'sign-evm-tx', 'near-write-button', 'sign-near-message', 'sign-near-tx'];
+
+  it('D1025: while an action waits for the wallet, Sign out stays clickable; the other action buttons are disabled until it ends (one request at a time)', async () => {
     await loading();
-    const others = ['logout', 'sign-stellar', 'sign-evm-tx', 'near-write-button', 'sign-near-message', 'sign-near-tx'];
     click('sign-personal');
-    for (const id of others) expect(($(id) as HTMLButtonElement).disabled).toBe(true);
+    expect($('sign-personal').textContent).toBe('Almost ready…');
+    expect(visible('logout')).toBe(true);
+    expect(($('logout') as HTMLButtonElement).disabled).toBe(false);
+    for (const id of ACTIONS.filter((x) => x !== 'sign-personal')) expect(($(id) as HTMLButtonElement).disabled).toBe(true);
     // The guestbook form and the addresses list stay usable.
     expect(($('near-text') as HTMLInputElement).disabled).toBe(false);
     click('wallet-pill');
     expect(visible('wallet-menu')).toBe(true);
-    click('logout');
-    expect(fake.logout).not.toHaveBeenCalled();
+    // The wallet arrives: the action goes on to its request, and while that runs Sign out waits its turn as before.
+    const signing = deferred<unknown>();
+    fake.ethereum.request.mockImplementationOnce(() => signing.promise);
     fake.finishLogin!(LOGIN);
     await settle();
-    for (const id of others) expect(($(id) as HTMLButtonElement).disabled).toBe(false);
+    expect(fake.ethereum.request).toHaveBeenCalledTimes(1);
+    expect(($('logout') as HTMLButtonElement).disabled).toBe(true);
+    click('logout');
+    expect(fake.logout).not.toHaveBeenCalled();
+    signing.resolve(`0x${'ab'.repeat(65)}`);
+    await settle();
+    for (const id of ['logout', ...ACTIONS]) expect(($(id) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('D1025: Sign out during a waiting action signs out: the action ends with no request and no words, its window closed, the signed-out look, the usual toast', async () => {
+    await loading();
+    const words = $('sign-personal').textContent;
+    click('sign-personal');
+    const held = fake.prepareApproval.mock.results[0]!.value;
+    let answer = (): void => {};
+    fake.logout.mockImplementationOnce(async () => {
+      fake.finishLogin!(endedByLogout());
+      await new Promise<void>((r) => (answer = r));
+      fake.addresses = null;
+      fake.status = 'logged_out';
+      fake.emit('accountsChanged', null);
+    });
+    click('logout');
+    // While the sign-out runs nothing else starts.
+    for (const id of ['logout', ...ACTIONS]) expect(($(id) as HTMLButtonElement).disabled).toBe(true);
+    answer();
+    await settle();
+    expect(fake.logout).toHaveBeenCalledTimes(1);
+    expect(fake.cancelLogin).not.toHaveBeenCalled();
+    expect($('status').textContent).toBe('Signed out.');
+    expect($('status').dataset.state).toBe('logged_out');
+    // The action ended: nothing signed, its window closed, its button itself again, no "not signed" entry.
+    expect(fake.ethereum.request).not.toHaveBeenCalled();
+    expect(held.cancel).toHaveBeenCalledTimes(1);
+    expect($('sign-personal').textContent).toBe(words);
+    expect($('sign-personal').hasAttribute('aria-busy')).toBe(false);
+    expect($('results').children).toHaveLength(0);
+    // No failure words: no error, no notice; the toast says what happened.
+    for (const id of ['error', 'notice', 'near-error']) expect(visible(id)).toBe(false);
+    expect(mainWords()).not.toMatch(/cancel|didn’t|did not|not signed|failed|almost ready/iu);
+    expect(toastTexts()).toEqual(['Signed out: On this device, in every tab of this site.']);
+    // The buttons are back in their signed-out state: sign in again, nothing else.
+    for (const id of ['login', 'login-email']) {
+      expect(visible(id)).toBe(true);
+      expect(($(id) as HTMLButtonElement).disabled).toBe(false);
+    }
+    for (const id of ['wallet-pill', 'wallet-menu', 'logout', 'signing', 'near', 'wallet', 'cancel-login']) expect(visible(id)).toBe(false);
+    // Signing in again works, and so do the actions once signed in.
+    click('login');
+    expect(fake.loginOptions).toHaveLength(2);
+    fake.finishLogin!(LOGIN);
+    await settle();
+    for (const id of ['logout', ...ACTIONS]) expect(($(id) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('D1025: Sign out during a waiting guestbook write ends it the same way: nothing sent, the text kept, no words in the card', async () => {
+    await loading();
+    type('gm before the wallet');
+    click('near-write-button');
+    expect($('near-write-button').textContent).toBe('Almost ready…');
+    const held = fake.prepareApproval.mock.results[0]!.value;
+    signOutAsTheSdkDoes();
+    click('logout');
+    await settle();
+    expect(fake.logout).toHaveBeenCalledTimes(1);
+    expect(fake.near.activate).not.toHaveBeenCalled();
+    expect(fake.near.signDelegateAction).not.toHaveBeenCalled();
+    expect(held.cancel).toHaveBeenCalledTimes(1);
+    expect($('near-write-button').textContent).toBe('Write to the guestbook (no NEAR needed)');
+    expect(($('near-text') as HTMLInputElement).value).toBe('gm before the wallet');
+    for (const id of ['error', 'notice', 'near-error']) expect(visible(id)).toBe(false);
+    expect($('status').textContent).toBe('Signed out.');
+    expect(visible('login')).toBe(true);
+  });
+
+  it('D1025: the wallet arriving after Sign out was pressed (before the sign-out finished) starts nothing', async () => {
+    await loading();
+    click('sign-stellar');
+    // This time the sign-in's own result comes first, then the sign-out's answer.
+    let answer = (): void => {};
+    fake.logout.mockImplementationOnce(async () => {
+      fake.finishLogin!(LOGIN);
+      await new Promise<void>((r) => (answer = r));
+      fake.addresses = null;
+      fake.status = 'logged_out';
+      fake.emit('statusChanged', 'logged_out');
+      fake.emit('accountsChanged', null);
+    });
+    click('logout');
+    await settle();
+    expect(fake.stellar.signMessage).not.toHaveBeenCalled();
+    expect(fake.prepareApproval.mock.results[0]!.value.cancel).toHaveBeenCalledTimes(1);
+    // Still signing out: a second click starts nothing.
+    click('logout');
+    for (const id of ACTIONS) expect(($(id) as HTMLButtonElement).disabled).toBe(true);
+    answer();
+    await settle();
+    expect(fake.logout).toHaveBeenCalledTimes(1);
+    expect(fake.stellar.signMessage).not.toHaveBeenCalled();
+    expect($('results').children).toHaveLength(0);
+    expect(visible('error')).toBe(false);
+    expect($('status').textContent).toBe('Signed out.');
+  });
+
+  it('D1025: Sign in waits for the page’s own sign-out to end: shown once the sign-in is over, but not clickable; then focus moves to it', async () => {
+    await loading();
+    click('sign-personal');
+    let answer = (): void => {};
+    fake.logout.mockImplementationOnce(async () => {
+      fake.finishLogin!(endedByLogout());
+      await new Promise<void>((r) => (answer = r));
+      fake.addresses = null;
+      fake.status = 'logged_out';
+      fake.emit('accountsChanged', null);
+    });
+    click('logout');
+    await settle();
+    // The sign-in has ended (D1026) while logout() still runs: Sign in is there, but a click starts nothing.
+    for (const id of ['login', 'login-email']) {
+      expect(visible(id)).toBe(true);
+      expect(($(id) as HTMLButtonElement).disabled).toBe(true);
+    }
+    click('login');
+    click('login-email');
+    expect(fake.loginOptions).toHaveLength(1);
+    answer();
+    await settle();
+    for (const id of ['login', 'login-email']) expect(($(id) as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe($('login'));
+    expect(toastTexts()).toEqual(['Signed out: On this device, in every tab of this site.']);
+  });
+
+  it('D1025: a sign-out that fails before the sign-in ends: the wallet arriving later still starts nothing for the action Sign out was pressed over', async () => {
+    await loading();
+    click('sign-personal');
+    const held = fake.prepareApproval.mock.results[0]!.value;
+    fake.logout.mockImplementationOnce(async () => {
+      throw hanaError('storage_unavailable', { reason: 'logout_incomplete' });
+    });
+    click('logout');
+    await settle();
+    expect(visible('error')).toBe(true);
+    // Still loading; the wallet comes after the failed sign-out.
+    fake.finishLogin!(LOGIN);
+    await settle();
+    expect(fake.ethereum.request).not.toHaveBeenCalled();
+    expect(held.cancel).toHaveBeenCalledTimes(1);
+    expect($('results').children).toHaveLength(0);
+    expect($('sign-personal').textContent).toBe('Sign a message (EVM personal_sign)');
+    // A new click after it works as usual.
+    click('sign-personal');
+    await settle();
+    expect(fake.ethereum.request).toHaveBeenCalledTimes(1);
+  });
+
+  it('D1025: a sign-out that fails during a waiting action says so, and the page is usable again', async () => {
+    await loading();
+    click('sign-personal');
+    fake.logout.mockImplementationOnce(async () => {
+      fake.finishLogin!(endedByLogout());
+      throw hanaError('storage_unavailable', { reason: 'logout_incomplete' });
+    });
+    click('logout');
+    await settle();
+    expect(visible('error')).toBe(true);
+    expect($('error-text').textContent!.length).toBeGreaterThan(0);
+    expect($('error-text').textContent).not.toMatch(/cancel/iu);
+    expect(fake.ethereum.request).not.toHaveBeenCalled();
+    expect(($('login') as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('what needs no key works at once: the guestbook is read and listed, the form takes text and counts it; read once, not again when the wallet arrives', async () => {
@@ -1751,14 +1940,17 @@ describe('usable while the wallet loads', () => {
 
   it('Sign out works while the wallet loads: the sign-in ends, the signed-out look, and no failure words for the page’s own act', async () => {
     await loading();
-    fake.logout.mockImplementationOnce(async () => {
-      fake.finishLogin!(hanaError('login_cancelled'));
-    });
+    signOutAsTheSdkDoes();
     click('logout');
     await settle();
     expect(fake.logout).toHaveBeenCalledTimes(1);
+    // D1026: the sign-out itself ends the sign-in; the page cancels nothing.
+    expect(fake.cancelLogin).not.toHaveBeenCalled();
     expect($('status').textContent).toBe('Signed out.');
     expect($('error-text').textContent).not.toBe(SIGNIN_FAILED);
+    // D1026: not even "Sign-in cancelled.": the sign-in ended because the person signed out.
+    expect(visible('error')).toBe(false);
+    expect(toastTexts()).toEqual(['Signed out: On this device, in every tab of this site.']);
     expect(visible('wallet-pill')).toBe(false);
     expect(visible('login')).toBe(true);
   });

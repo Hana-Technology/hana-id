@@ -4714,11 +4714,14 @@ to 0039, "What sandbox-dev runs"): the tables and kinds are there, unused while 
 `'google,email,passkey'`. It changes no value: the column is replaced (added with the new CHECK, copied, checked,
 the old one dropped and the new renamed, as 0046 did), so no row of any table changes and `login_methods` becomes
 `apps`' last column. `GET /v1/app` lists `passkey` only with `PASSKEYS` on, the app's row naming it and the scope's
-`passkey:<scope_id>` client in force; nothing writes `passkey` into a row yet (the console's and admin CLI's switch
+`passkey:<scope_id>` client in force, and `POST /v1/login` takes a passkey proof only for an app whose row names it
+(`403 login_method_disabled` otherwise); nothing writes `passkey` into a row yet (the console's and admin CLI's switch
 is piece 7), and a partner's settings change keeps one that is there. **Deploy:** the API of this build requires 0048
 (`--require-migrations DB:0048_passkey_login_method.sql`); `pnpm deploy:prepare <env>` lists it, a person applies it
 with `pnpm deploy:migrate <env>` (a Time Travel bookmark first), then `pnpm deploy:env <env>`. Either API runs on
-either schema: the older one never writes `passkey` and ignores the name when it reads one.
+either schema: the older one never writes `passkey` and ignores the name when it reads one. **When the switch goes
+on** (not before piece 6): deploy the vault that takes `passkey` in an app's config before an API with `PASSKEYS` on
+serves a row naming it; an older vault refuses that app's whole config.
 
 **Deploy steps:** the combined steps in "Longer stay-unlocked limits" above (0036, 0037, 0038 and 0039 in one
 `migrations apply`, with 0039's checks before and after it; the Tech Lead, 2026-12-07). 0039 is not applied by itself.
@@ -10235,7 +10238,8 @@ passkeys alone, without an upgrade: `set_passkey_origins` with an empty list (im
 `governance_delay_ms`), then `set_exit_clients` with `["passkey","hana-home"]`
 added (waits the same), then each app's owner adds the client `passkey:<scope_id>` (waits `change_delay_ms`), and
 only then the API's `PASSKEYS` switch (the manifest's `passkey` block, P5-a), and for each app `passkey` in its
-`login_methods` (piece 7's switch), which `GET /v1/app` lists only once all of these are in force.
+`login_methods` (piece 7's switch), which `GET /v1/app` lists only once all of these are in force; until an app's row
+names `passkey`, `POST /v1/login` refuses its passkey proofs.
 
 **TO CHECK ON THE LIVE PROVIDERS, once, before `PASSKEYS` goes on in an env (not yet done anywhere).** The API
 settles a passkey address refusal against the block the failed receipt ran in, read from the `tx` answer's

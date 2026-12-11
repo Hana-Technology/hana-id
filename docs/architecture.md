@@ -2507,6 +2507,11 @@ any user or partner:** every switch below is off, and with any one off every ans
   own, and with any of these missing the answer is today's, its 409s included. `isAppConfig` takes such a list (beside
   Google, last); the vault and the export window read it and pass nothing about it on: the window is offered Google
   and email only. The console shows and sets `login_methods`' Google and email part only and keeps a `passkey` in it.
+- **`POST /v1/login`** (`apps/api/src/login.ts`) takes a passkey proof only for an app whose `login_methods` names
+  `passkey` (`403 login_method_disabled`; D1 unreadable `503 config_unavailable`), read before the app's stop, the
+  address block and any chain read, as an email token needs `email` there. The scope's passkey client in force is not
+  enough: in a shared scope it may be there for another app. Removing a passkey (`retire.ts`) is not gated on it, as
+  removing email is not. With `PASSKEYS` off nothing is read and the answer is today's.
 - **The manifest's switch** (`passkey: { rpId }`, testnet only, `rpId` exactly `host(authOrigin)`): `gen-wrangler`
   writes `PASSKEYS = "on"` and `gen-envs` puts `HanaEnv.passkey = { rpId }` in the pages' build, which nothing reads
   until piece 6. No manifest has it.

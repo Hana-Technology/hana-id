@@ -20,11 +20,22 @@ import { type PasskeyRefusal, type PasskeyVerifyResult, type VerifiedPasskeyProo
 import { hex, sha256 } from '../bytes.ts';
 import type { Env } from '../env.ts';
 import type { LoginToken, LoginTokenResult } from '../login-token.ts';
+import { getConfig } from '../views.ts';
 import { PasskeyRecordDisagreement, passkeyOriginsRead, readPasskeyRecord } from './chain.ts';
+import { passkeysOn } from './switch.ts';
 
-/** `PASSKEYS`: only this value turns passkey sign-in on. */
-export const PASSKEYS_ON = 'on';
-export const passkeysOn = (env: Pick<Env, 'PASSKEYS'>): boolean => env.PASSKEYS === PASSKEYS_ON;
+export { PASSKEYS_ON, passkeysOn } from './switch.ts';
+
+/**
+ * Whether a passkey proof may act on a wallet's sign-ins in this env: the switch is on and the contract is layout v7
+ * (`get_config` lists `retire_delay_ms`; only v7's link and removal methods take a passkey proof, D1013). The removal
+ * routes (retire.ts `removalOn`) and a passkey proof on the link routes (links.ts) ask it. With the switch off nothing
+ * is read. Throws when the switch is on and `get_config` can't be read.
+ */
+export async function passkeyLinksOn(env: Env): Promise<boolean> {
+  if (!passkeysOn(env)) return false;
+  return (await getConfig(env)).retire_delay_ms !== null;
+}
 
 /**
  * The contract judges `expires_at_ms` against the block time of the block the relayed transaction lands in:
@@ -60,6 +71,16 @@ const SENTENCES: Partial<Record<PasskeyRefusal, string>> = {
  * before anything is relayed. Every other check, the audience included, is the same.
  */
 export async function verifyPasskeyLogin(env: Env, text: string, now: number, expect: { scopeId: string; nonce: Uint8Array | null }): Promise<PasskeyLoginResult> {
+  return verifyPasskeyProofAt(env, text, now, { aud: passkeyAud(expect.scopeId), nonce: expect.nonce, relayMargin: true });
+}
+
+/**
+ * `verifyPasskeyLogin` for any audience: an app's `passkey:<scope_id>`, or Passport Home's `hana-home`
+ * (home/passkey.ts). `relayMargin`: the proof is about to be relayed, so it must also keep PASSKEY_RELAY_MARGIN_MS
+ * from both edges of its time (above); false where nothing is relayed (Home's identity gate), where the verifier's own
+ * `now < expires_at_ms ≤ now + 1 hour` is the rule.
+ */
+export async function verifyPasskeyProofAt(env: Env, text: string, now: number, expect: { aud: string; nonce: Uint8Array | null; relayMargin: boolean }): Promise<PasskeyLoginResult> {
   if (!passkeysOn(env)) return refuse(403, 'login_method_disabled', 'Passkey sign-in is not turned on');
   let origins;
   let inForce;
@@ -74,9 +95,9 @@ export async function verifyPasskeyLogin(env: Env, text: string, now: number, ex
   const read: { failed: 'disagree' | 'read' | null } = { failed: null };
   const expectNonce = expect.nonce;
   const checked = async (ctx: Parameters<typeof verifyPasskeyProof>[1]): Promise<PasskeyVerifyResult> => {
-    if (expectNonce !== null) return verifyPasskeyProofFor(text, ctx, { aud: passkeyAud(expect.scopeId), nonce: expectNonce });
+    if (expectNonce !== null) return verifyPasskeyProofFor(text, ctx, { aud: expect.aud, nonce: expectNonce });
     const r = await verifyPasskeyProof(text, ctx);
-    if (r.ok && r.proof.aud !== passkeyAud(expect.scopeId)) return { ok: false, code: 'aud_mismatch', reason: passkeyRefusalMessage('aud_mismatch') };
+    if (r.ok && r.proof.aud !== expect.aud) return { ok: false, code: 'aud_mismatch', reason: passkeyRefusalMessage('aud_mismatch') };
     return r;
   };
   const result = await checked(
@@ -105,8 +126,8 @@ export async function verifyPasskeyLogin(env: Env, text: string, now: number, ex
     return refuse(status, 'invalid_passkey_proof', SENTENCES[result.code] ?? 'The passkey sign-in is not valid', result.code);
   }
   const p = result.proof;
-  if (p.expiresAtMs - now < PASSKEY_RELAY_MARGIN_MS) return refuse(401, 'invalid_passkey_proof', SENTENCES.expired!, 'expired');
-  if (p.expiresAtMs > now + PASSKEY_MAX_AHEAD_MS - PASSKEY_RELAY_MARGIN_MS) return refuse(400, 'invalid_passkey_proof', SENTENCES.expires_too_far!, 'expires_too_far');
+  if (expect.relayMargin && p.expiresAtMs - now < PASSKEY_RELAY_MARGIN_MS) return refuse(401, 'invalid_passkey_proof', SENTENCES.expired!, 'expired');
+  if (expect.relayMargin && p.expiresAtMs > now + PASSKEY_MAX_AHEAD_MS - PASSKEY_RELAY_MARGIN_MS) return refuse(400, 'invalid_passkey_proof', SENTENCES.expires_too_far!, 'expires_too_far');
   return { ok: true, token: { provider: PASSKEY_PROVIDER, aud: p.aud, sub: p.sub, nonce: p.nonce, kid: null, email: false }, proof: p, pairInForce: inForce.some((o) => o.rpId === p.rpId && o.origin === p.origin) };
 }
 
@@ -114,7 +135,10 @@ export async function verifyPasskeyLogin(env: Env, text: string, now: number, ex
  * The panic cache's key for a passkey request (panic-cache.ts; the spec's "Abuse" table): from the verified content
  * (the method, the scope, the passkey's id and the nonce), not the request's text. A proof has one byte form, so its
  * text would do; this way the key cannot depend on that staying true. Never logged.
+ * `linkJwt`: a sign-up's backup token (D1030), whose hash is added, so a sign-up refused for its backup is never
+ * answered from the cache when the same session is sent with another backup or none. Without one the key is as before.
  */
-export async function passkeyRequestKey(method: string, scopeId: string, proof: Pick<VerifiedPasskeyProof, 'cred' | 'keyId' | 'nonceBytes'>): Promise<string> {
-  return hex(await sha256(new TextEncoder().encode(`passkey\n${method}\n${scopeId}\n${hex(proof.cred)}\n${hex(proof.keyId)}\n${hex(proof.nonceBytes)}`)));
+export async function passkeyRequestKey(method: string, scopeId: string, proof: Pick<VerifiedPasskeyProof, 'cred' | 'keyId' | 'nonceBytes'>, linkJwt: string | null = null): Promise<string> {
+  const link = linkJwt === null ? '' : `\nlink:${hex(await sha256(new TextEncoder().encode(linkJwt)))}`;
+  return hex(await sha256(new TextEncoder().encode(`passkey\n${method}\n${scopeId}\n${hex(proof.cred)}\n${hex(proof.keyId)}\n${hex(proof.nonceBytes)}${link}`)));
 }

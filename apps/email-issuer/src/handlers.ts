@@ -393,14 +393,17 @@ async function deliver(ctx: Ctx, rec: ChallengeRecord, to: string, code: string,
 /** The mailbox's limiter. */
 const mailboxLimiter = (deps: Deps, key: string) => limiter(deps, `mbx:${key}`);
 
-/** A link notice to the joining address (spec "Notices"); against the budget only (the app's share). Never throws. */
-async function notify(ctx: Ctx, to: string, appName: string, pending: boolean, appId: string, share: number): Promise<void> {
+/**
+ * A link notice to the joining address (spec "Notices"); against the budget only (the app's share). Never throws.
+ * `other`: what the address was joined with: a Google account, or a passkey (the sign-up backup, D1034).
+ */
+async function notify(ctx: Ctx, to: string, appName: string, pending: boolean, appId: string, share: number, other: 'google' | 'passkey' = 'google'): Promise<void> {
   const { deps } = ctx;
   try {
     if (await isSuppressed(deps, await suppressionKey(await deps.keys(), to))) return;
     const budget = await reserveBudget(ctx, appId, share, 'user');
     if (!budget) return;
-    const res = await deps.sender.send(linkNoticeMail({ to, appName, pending, appId, look: mailLook(deps.env) }));
+    const res = await deps.sender.send(linkNoticeMail({ to, appName, pending, other, appId, look: mailLook(deps.env) }));
     if (!res.ok) await limiter(deps, 'global').refund(budget);
     log({ event: 'link_notice', requestId: ctx.requestId, outcome: res.ok ? 'ok' : 'error', appId, ...(res.ok ? {} : { code: res.reason }) }, res.ok ? 'info' : 'error');
     if (res.ok) countDaily(deps, appId, 'sent');
@@ -599,6 +602,10 @@ export const PASSKEY_PROVIDER = 'passkey';
 
 // ---- start ----
 
+/** `signup_backup` where the app (or the API's `PASSKEYS`) doesn't take a passkey sign-up's backup (D1034). */
+export const SIGNUP_BACKUP_DISABLED = 'signup_backup_disabled';
+const SIGNUP_BACKUP_DISABLED_MESSAGE = 'A backup at sign-up is not turned on for this app';
+
 export async function handleStart(request: Request, ctx: Ctx): Promise<Response> {
   const { deps } = ctx;
   const parsed = await readJson(request, MAX_BODY);
@@ -640,6 +647,9 @@ export async function handleStart(request: Request, ctx: Ctx): Promise<Response>
   const c = commitmentNonce(deps.env.SIGNER_ACCOUNT, b.purpose, b.commitment, now, maxSessionMs(deps.env));
   if (!c.ok) return fail(ctx, 400, 'bad_request', c.message);
   if (c.value.scopeId !== app.scopeId) return fail(ctx, 400, 'scope_mismatch', 'The commitment is for another app’s scope');
+  // The backup chosen at a passkey's sign-up (D1034) only where the API would take that sign-up: its `PASSKEYS` on and
+  // the app naming `passkey` (`signupBackupOn`; absent from an older API: off). Before the mailbox's and app's limits.
+  if (c.value.purpose === 'signup_backup' && app.signupBackupOn !== true) return fail(ctx, 403, SIGNUP_BACKUP_DISABLED, SIGNUP_BACKUP_DISABLED_MESSAGE);
   // A code that removes a passkey, or cancels its removal, exists only where the contract has those two methods
   // (layout v7: `get_config` then lists `retire_delay_ms`, read here from the 60 s cache). On an older contract the
   // answer is the one an unknown action has always had, before any limit is counted or anything is mailed.
@@ -887,6 +897,8 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
   if (isHomePurpose(rec.purpose) && homeRoute) return homeVerified(ctx, cid, rec, rec.purpose, homeRoute);
   const app = await appById(deps.env.API, rec.appId);
   if (!app?.active || !app.emailOn || app.scopeId !== rec.scopeId) return fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app');
+  // Checked again at minting (D1034): a switch turned off since `start` mints nothing and mails no notice.
+  if (rec.purpose === 'signup_backup' && app.signupBackupOn !== true) return fail(ctx, 403, SIGNUP_BACKUP_DISABLED, SIGNUP_BACKUP_DISABLED_MESSAGE);
   const email = await decryptEmail(cid, rec.emailEnc);
   if (email === null) return gone();
   const sub = await emailSub(keys.sub, email);
@@ -957,6 +969,16 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
     const { token: idToken } = await mint(ctx, app, scopeAudience(rec.scopeId), sub, nonce, 'auto_link');
     deps.waitUntil(notify(ctx, email, app.name, false, app.id, rec.budgetShare));
     return recorded(ok(ctx, 200, { idToken, googleWallet: false, decision: 'case_a', linkImmediate: true, deviceTicket: owner }, { appId: app.id, purpose: rec.purpose, decision: 'case_a' }));
+  }
+
+  // The backup chosen at a passkey's sign-up (D1034): the token's nonce is the `signup_backup` nonce the issuer
+  // computed from the commitment, so it is usable only as that one sign-up's `linkJwt`. The address is told at
+  // minting, as the automatic link's notice is (the Tech Lead's choice, 2026-12-11): the backup is active the moment
+  // the sign-up lands, with no wait to cancel in. Only this verified address is mailed.
+  if (rec.purpose === 'signup_backup') {
+    const { token: idToken } = await mint(ctx, app, scopeAudience(rec.scopeId), sub, rec.nonce!, 'signup_backup');
+    deps.waitUntil(notify(ctx, email, app.name, false, app.id, rec.budgetShare, 'passkey'));
+    return recorded(ok(ctx, 200, { idToken, googleWallet: false, deviceTicket: owner }, { appId: app.id, purpose: rec.purpose }));
   }
 
   // A token that asks for a passkey's removal: the wallet's other active email sign-ins are told now, before the

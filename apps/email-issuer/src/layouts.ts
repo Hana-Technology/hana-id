@@ -11,6 +11,7 @@ export const LINK_ACCOUNT_DOMAIN = 'hana-id/link-account/v1';
 export const LINK_CHANGE_DOMAIN = 'hana-id/link-change/v1';
 export const AUTO_LINK_DOMAIN = 'hana-id/auto-link/v1';
 export const CLIENT_PROOF_DOMAIN = 'hana-id/client-proof/v1';
+export const SIGNUP_BACKUP_DOMAIN = 'hana-id/signup-backup/v1';
 
 /** `join` of the auto_link nonce (D133): the session identity joins the link identity's account (case A). */
 export const JOIN_SESSION_IDENTITY = 1;
@@ -45,6 +46,16 @@ export interface SessionCommitment {
 
 export const sessionPreimage = (signer: string, c: SessionCommitment): Bytes => sessionNoncePreimage({ signer, ...c });
 export const sessionNonceOf = (signer: string, c: SessionCommitment): string => nonceOf(sessionPreimage(signer, c));
+
+/**
+ * The backup chosen at sign-up (contract `signup_link`, D1030; shared vectors
+ * `packages/core/test/vectors/passkey-signup-backup-v1.json`): "hana-id/signup-backup/v1" ‖ borsh(signer) ‖
+ * borsh(scope_id) ‖ sha256(session nonce preimage) ‖ passkey_ik, where passkey_ik = ik(scope_id, "passkey", sub).
+ */
+export const signupBackupPreimage = (signer: string, scopeId: string, sessionHash: Uint8Array, passkeyIk: Uint8Array): Bytes => {
+  if (sessionHash.length !== 32) throw new Error('session_hash must be 32 bytes');
+  return concatBytes(utf8(SIGNUP_BACKUP_DOMAIN), borshString(signer), borshString(scopeId), sessionHash, ik32(passkeyIk, 'passkey_ik'));
+};
 
 export const linkNewPreimage = (signer: string, scopeId: string, rootIk: Uint8Array, newProvider: string, epoch: number, s: Uint8Array): Bytes =>
   concatBytes(utf8(LINK_NEW_DOMAIN), borshString(signer), borshString(scopeId), ik32(rootIk, 'root_ik'), borshString(newProvider), u64le(epoch), salt(s));

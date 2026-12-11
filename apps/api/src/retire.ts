@@ -129,6 +129,8 @@ export const CANCELS_PER_REMOVAL = 5;
 export const CANCELS_PER_ROOT_HOUR_ALARM = 20;
 export const HOME_RETIRE_CANCEL_PER_IP_MINUTE = 10;
 export const HOME_RETIRE_CANCEL_PER_KEY_MINUTE = 5;
+/** Home's request with an email proof that isn't the issuer's Home route's own (D1046). */
+export const HOME_PROOF_ONLY = 'not_home_proof';
 export const HOME_RETIRE_PER_IP_MINUTE = 10;
 export const HOME_RETIRE_PER_KEY_MINUTE = 5;
 const HOUR = 3_600_000;
@@ -369,6 +371,10 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
     if (r.asker) {
       // The same identity as the Home sign-in (`sub` is global): one Home user can never ask with another's proof.
       if (actor.provider !== r.asker.provider || actor.sub !== r.asker.sub) return reject(ctx, 403, 'home_account_mismatch', 'Sign in as the same account you used in Home');
+      // An email proof: only one the issuer's Home route minted for this very purpose (its signed `jti` carries the
+      // mark, D1046). A `retire-root` token asked for through an app's key is that app's: taken here it would have
+      // skipped the app's gate (its key, its origin, its stop), so it is refused whatever its nonce says.
+      if (actor.provider === EMAIL_PROVIDER && actor.homeRetire !== true) return reject(ctx, 403, HOME_PROOF_ONLY, 'Passport Home asks to remove a passkey only with a code it sent itself');
       // A Google proof: a shared Google client in force, never a scope's own client and never the exit client (as
       // Home's link cancel, D902). An email proof's audience is the scope's own email client, checked just below.
       if (actor.provider === GOOGLE_PROVIDER) {

@@ -11,11 +11,13 @@
 //   - a Google sign-in that already opens a wallet made with a passkey, on the shared Google client, asks to remove
 //     that passkey ("Remove this passkey", the Tech Lead's decision of 2026-12-11, D1042; home-passkey-remove.ts: the
 //     confirmation, a fresh Google sign-in of the same account over the `retire-root` nonce, and
-//     `POST /v1/home/link/retire`).
-// Nothing else is changed from here (D874, D619): no removal of an added sign-in, and no cancel or request for an email
-// sign-in or a wallet on another client, since the contract wants a fresh token of the acting sign-in whose nonce
-// commits to that one change, the app-gated relays (`/v1/link/cancel`, `/unlink`, `/retire`) need a publishable key and
-// a partner origin Home has neither of, and the email issuer's Home route mints no `link_change` code. So every other line says where the change can be made
+//     `POST /v1/home/link/retire`); an email sign-in that opens such a wallet asks the same way, with a code from the
+//     issuer's Home route in place of Google's window (D1046), where the scope lists its own email client.
+// Nothing else is changed from here (D874, D619): no removal of an added sign-in, no cancel for an email sign-in, and
+// nothing for a wallet on another Google client, since the contract wants a fresh token of the acting sign-in whose
+// nonce commits to that one change, the app-gated relays (`/v1/link/cancel`, `/unlink`, `/retire`) need a publishable
+// key and a partner origin Home has neither of, and the email issuer's Home route mints a `link_change` code for one
+// action only (`retire-root`). So every other line says where the change can be made
 // today: the sign-in window's banners (D259: Cancel by any active sign-in; Remove by the wallet's own sign-in, at every
 // sign-in for 7 days, then until Done is pressed on it in that browser, D875), the waiting email's own sign-in (D864), and the member's own
 // sign-in (D865). A line never points to a change the contract would refuse (`mayCancel`, `mayRemove`: links.rs
@@ -538,14 +540,15 @@ export interface HomeSignInsDeps {
   keep?: HomeSignInsKeepDeps;
   /**
    * What "Remove this passkey" needs (D1042): the same as "Cancel this link" (the page's origin, the Home API, the
-   * login relay, Google's keys, the server clock, Home's settings and its live Google sign-in). Absent: no row offers it.
+   * login relay, Google's keys, the server clock, Home's settings and its live Google sign-in), and for an email
+   * sign-in (D1046) the issuer's Home route and the env's issuer. Absent: no row offers it.
    */
   remove?: HomeSignInsRemoveDeps;
 }
 
 export type HomeSignInsKeepDeps = Pick<HomePasskeyKeepDeps, 'api' | 'clock' | 'passkey' | 'session' | 'onSignedOut'>;
 
-export type HomeSignInsRemoveDeps = Pick<HomePasskeyRemoveDeps, 'authOrigin' | 'api' | 'relay' | 'jwks' | 'clock' | 'config' | 'signingIn' | 'onSignedOut' | 'session' | 'sleep'>;
+export type HomeSignInsRemoveDeps = Pick<HomePasskeyRemoveDeps, 'authOrigin' | 'api' | 'relay' | 'jwks' | 'clock' | 'config' | 'signingIn' | 'onSignedOut' | 'session' | 'sleep' | 'email' | 'emailIss'>;
 
 export type HomeSignInsCancelDeps = Pick<HomeLinkCancelDeps, 'authOrigin' | 'api' | 'relay' | 'jwks' | 'clock' | 'config' | 'signingIn' | 'onSignedOut' | 'session' | 'sleep'>;
 
@@ -606,7 +609,7 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
   const root = d.h('section', { class: 'home-devices home-sign-ins', attrs: { id: 'home-sign-ins', 'aria-labelledby': 'home-sign-ins-title' } });
 
   /** One sign-in child at a time: each of the two flows that open one treats the other's as a sign-in under way. */
-  const busyStage = (s: string | null | undefined): boolean => s === 'signing_in' || s === 'working';
+  const busyStage = (s: string | null | undefined): boolean => s === 'signing_in' || s === 'checking' || s === 'code' || s === 'working';
   /** D902: Home's own "Cancel this link", for the rows it may offer it on (`cancelHere`). */
   const flow: HomeLinkCancel | null = deps.cancel
     ? startHomeLinkCancel({
@@ -651,7 +654,8 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
 
   /**
    * D1042: "Remove this passkey", on the passkey's row of a wallet made with one, for a Google sign-in that already
-   * opens it. The fresh read the flow asks for is the section's own (both providers must agree).
+   * opens it, and (D1046) for an email sign-in that does. The fresh read the flow asks for is the section's own (both
+   * providers must agree).
    */
   const removeFlow: HomePasskeyRemove | null = deps.remove
     ? startHomePasskeyRemove({
@@ -690,7 +694,8 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
   /**
    * Whether Home offers "Remove this passkey" on `row` (D1042): the passkey a wallet was made with, no removal waiting,
    * viewed by a Google sign-in that already opens the wallet (an added sign-in that is active), in a wallet on the
-   * shared Google client, against a contract that has removals (`retireDelayMs` read on both providers). While the
+   * shared Google client, or (D1046) by an email sign-in that does, in a wallet whose scope lists an email client and
+   * an env with the issuer's Home route, against a contract that has removals (`retireDelayMs` read on both providers). While the
    * flow is on this wallet its step or result stays on the row, whatever was read since.
    */
   const removeHere = (entry: Entry, viewer: SignInViewer, row: SignInRow): boolean =>
@@ -700,7 +705,12 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
     row.role === 'first' &&
     !row.you &&
     ((removeFlow.stage !== null && removeFlow.scopeId === scope.scopeId) ||
-      (row.stops === undefined && entry.who.provider === 'google' && viewer.kind === 'google' && viewer.role === 'member' && entry.retireDelayMs !== null && removeFlow.clientFor(scope) !== null));
+      (row.stops === undefined &&
+        viewer.role === 'member' &&
+        entry.retireDelayMs !== null &&
+        ((entry.who.provider === 'google' && viewer.kind === 'google' && removeFlow.clientFor(scope) !== null) ||
+          // D1046: an email sign-in that opens the wallet, where the scope lists its own email client.
+          (entry.who.provider === 'email' && viewer.kind === 'email' && removeFlow.emailFor(scope)))));
 
   /**
    * Whether Home offers its own "Cancel this link" on `row` (D902): a waiting email or Google account the viewer may
@@ -810,7 +820,7 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
     // D1042: the contract's wait, only for a list that could offer "Remove this passkey" (a Google sign-in that opens
     // a wallet made with a passkey, none waiting). A read that fails only leaves the button out.
     let retireDelayMs: number | null = null;
-    if (model?.state === 'list' && removeFlow && who.provider === 'google' && model.viewer.rootPasskey && !model.viewer.rootRemoved && model.viewer.role === 'member' && !model.rows.some((r) => r.stops)) {
+    if (model?.state === 'list' && removeFlow && (who.provider === 'google' || (who.provider === 'email' && removeFlow.emailFor(scope))) && model.viewer.rootPasskey && !model.viewer.rootRemoved && model.viewer.role === 'member' && !model.rows.some((r) => r.stops)) {
       retireDelayMs = await readRetireDelay().catch(() => null);
       if (at !== epoch || scope?.scopeId !== scopeId) return;
     }

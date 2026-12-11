@@ -42,6 +42,7 @@ const LINK_NEW_DOMAIN: &[u8] = b"hana-id/link-new/v1";
 const LINK_ACCOUNT_DOMAIN: &[u8] = b"hana-id/link-account/v1";
 const LINK_CHANGE_DOMAIN: &[u8] = b"hana-id/link-change/v1";
 const AUTO_LINK_DOMAIN: &[u8] = b"hana-id/auto-link/v1";
+const SIGNUP_BACKUP_DOMAIN: &[u8] = b"hana-id/signup-backup/v1";
 
 pub type IdentityKey = [u8; 32];
 
@@ -257,6 +258,20 @@ pub fn auto_link_preimage(
     preimage.extend_from_slice(target_root);
     preimage.extend_from_slice(&target_epoch.to_le_bytes());
     preimage.push(u8::from(immediate));
+    preimage
+}
+
+/// "hana-id/signup-backup/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ sha256(session nonce preimage) ‖ passkey_ik, where
+/// passkey_ik is the identity key of the passkey that signs up, `ik(scope_id, "passkey", sub)` (32 bytes, the form every
+/// other link nonce names an identity in). The nonce of a sign-up backup's token (`signup_link`): it ties the backup to
+/// this one sign-up, its session (and so its session key, expiry and salt) and the passkey that makes the wallet.
+/// Vectors: `packages/core/test/vectors/passkey-signup-backup-v1.json`.
+pub fn signup_backup_preimage(signer: &str, scope_id: &str, session_preimage_hash: &[u8; 32], passkey: &IdentityKey) -> Vec<u8> {
+    let mut preimage = SIGNUP_BACKUP_DOMAIN.to_vec();
+    preimage.extend(borsh_str(signer));
+    preimage.extend(borsh_str(scope_id));
+    preimage.extend_from_slice(session_preimage_hash);
+    preimage.extend_from_slice(passkey);
     preimage
 }
 
@@ -683,6 +698,49 @@ impl HanaSigner {
         let effective_at_ms = if immediate { now } else { now.saturating_add(self.change_delay_at(now)).max(self.changes_unlock_floor_ms) };
         self.join(scope_id, target, target_identity, joiner, joiner_provider, effective_at_ms, immediate, true);
         AutoLinked { path_root: target }
+    }
+
+    /// The backup chosen at sign-up (`docs/passkey-spec.md` "A backup chosen at sign-up", D966 decision 6): inside a
+    /// passkey's combined login (`create_session_and_derive` with a passkey proof and `link_jwt`), the backup's token
+    /// joins the passkey's new account, **active at once**. Not a mode of `auto_link`; a passkey is never linked
+    /// automatically. `x` is the passkey's identity key (already settled, and not removed), `session_hash` = sha256 of
+    /// this session's nonce preimage. Refused unless all of:
+    /// - the passkey has no wallet, no link and no account in this scope (`A sign-up backup needs a new wallet`): the
+    ///   wallet is being made by this very call, which derives its key (counter 1) in the same receipt. So the 24-hour
+    ///   wait of a link made later can't be skipped: a passkey whose wallet was ever opened here, or that is in an
+    ///   account, gets a backup only through `link_identity`;
+    /// - the token is a token (never a passkey proof), of a client of this scope (`session_scope`, never the exit list;
+    ///   an exit session can't carry a link at all);
+    /// - its nonce is the `signup_backup` nonce over this session and this passkey (`Link token nonce doesn't match`):
+    ///   it can't be moved to another sign-up, another session key or another passkey, and the session key's
+    ///   signature covers the token's hash, so nobody can add, swap or strip it;
+    /// - the backup's identity has no wallet (`Sign-in method already has a wallet`) and is in no account here, as a
+    ///   member (waiting or active) or as a root, even of an empty one (`Sign-in method is already linked`).
+    ///
+    /// Then the backup is a member of the passkey's account, active now (`identity_linked`, `auto` false), and the
+    /// session opens the passkey's own path. Returns the bytes of storage it added (the account, the member's record,
+    /// the link counter), which a passkey's caller is charged (`open_session`).
+    pub(crate) fn signup_link(&mut self, scope_id: &str, x: IdentityKey, session_token: &VerifiedToken, link_jwt: &str, session_hash: &[u8; 32], now: u64) -> u64 {
+        self.assert_wallets_recorded();
+        let new_wallet = !self.opened.contains(&x) && !self.links.contains_key(&x) && !self.accounts.contains_key(&x);
+        assert!(new_wallet, "A sign-up backup needs a new wallet");
+        let link = self.verify_token(link_jwt);
+        let link_scope = self.session_scope(&link.provider, &link.aud, scope_id);
+        assert!(link_scope == scope_id, "Token is for another app");
+        let signer = env::current_account_id();
+        let expected = nonce_of(&signup_backup_preimage(signer.as_str(), scope_id, session_hash, &x));
+        assert!(link.nonce.as_deref() == Some(expected.as_str()), "Link token nonce doesn't match");
+        let b = ik(scope_id, &link.provider, &link.sub);
+        assert!(!self.opened.contains(&b), "Sign-in method already has a wallet");
+        assert!(!self.links.contains_key(&b) && !self.accounts.contains_key(&b), "Sign-in method is already linked");
+        self.assert_room(&x, &session_token.provider, &link.provider);
+        // The charge leaves out the root struct's growth (the "STATE" key is written after the method returns), as
+        // `link_identity` does: the link counter's window, 18 bytes when this is the hour's first link, plus 4 + the
+        // scope id's length when this link flags its scope (once per scope per hour, at most 64 scopes a window).
+        let storage_before = env::storage_usage();
+        self.join(scope_id, x, (session_token.provider.clone(), session_token.sub.clone()), b, link.provider, now, true, false);
+        self.flush_links();
+        env::storage_usage().saturating_sub(storage_before)
     }
 
     /// The (provider, sub) whose path `root` opens: its account's root, or `fallback` (the identity itself).

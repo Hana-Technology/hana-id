@@ -36,6 +36,7 @@ export const RUST_EXTERNAL_INPUTS = [
   'packages/core/test/vectors/passkey-v1.json',
   'packages/core/test/vectors/passkey-proof-v1.json',
   'packages/core/test/vectors/passkey-removal-v1.json',
+  'packages/core/test/vectors/passkey-signup-backup-v1.json',
   'packages/core/test/vectors/passkey-diff-v1.json',
   'packages/core/test/vectors/wycheproof/ecdsa-p256-sha256-p1363.json',
   'packages/core/test/vectors/wycheproof/ecdsa-p256-sha256-der.json',

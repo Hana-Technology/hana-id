@@ -16,6 +16,8 @@
 //!   passkey's own ordinary proof, the passkey or the backup asks for the removal, either cancels, it takes force,
 //!   the backup keeps the wallet on the same path, and sessions opened before it are refused; an unlink ends the
 //!   sessions opened before it; the v5 → v6 → v7 upgrades in two steps (the code of `V6_COMMIT` in between);
+//! - the backup chosen at sign-up (`signup_link`, D1029): active at once, opening the passkey's wallet, only in the
+//!   sign-up itself (a token for another nonce or passkey, an unsigned backup, a replay and a second sign-up refused);
 //! - gas of whole calls, storage per record and the wasm's size, printed (`grep -E '^(GAS|STORAGE|SIZE)'`) and held
 //!   under budgets.
 //!
@@ -403,11 +405,11 @@ async fn a_proof_for_another_address_time_or_place_is_refused_and_leaves_nothing
     let mut google = google;
     let mut args = google.linked_login_args(&jwt, PK1, PK2, &proof, Some(true));
     expect_failure(env.login(&env.relayer_fc, &args).await, "A passkey proof is not accepted here");
-    // A passkey login can't carry a link.
+    // A passkey login carries a link only as the backup chosen at sign-up, and this passkey has its wallet already.
     let (mut session, claims) = w.session(&env.scope_a, 3_600_000, 3, false).await?;
     args = session.passkey_login_args(&passkey.proof(&claims), PK1, PK2);
     args["link_jwt"] = json!(jwt);
-    expect_failure(env.login(&env.relayer_fc, &args).await, "A passkey login can't carry a link");
+    expect_failure(env.login(&env.relayer_fc, &args).await, "A sign-up backup needs a new wallet");
     // An owner's proof of an action.
     let change = json!({"scope_id": env.scope_a, "auth": {"Oidc": {"jwt": proof}}, "change": {"SetAllowShared": {"allow": true}}, "client_proof": null});
     expect_failure(tx(env.relayer.call(id, "propose_change").args_json(change).gas(GAS).transact().await), "A passkey proof is not accepted here");
@@ -1340,5 +1342,77 @@ async fn the_v5_to_v6_to_v7_upgrades_keep_every_byte_session_and_path_and_then_a
     expect_failure(w.upgrade(&v6).await, "Unexpected state version");
     assert_eq!(account_code_hash(&w.worker, id).await?, code_hash(&v7));
     assert_eq!(w.signer.view("get_governance").await?.json::<Value>()?["state_version"], json!(7));
+    Ok(())
+}
+
+// ===================================================================================================================
+// The backup chosen at sign-up (`signup_link`; docs/passkey-spec.md "A backup chosen at sign-up", D966 decision 6)
+// ===================================================================================================================
+
+/// Budgets for a passkey sign-up that carries a Google backup (2048-bit test issuer key): the signer's own receipts,
+/// about a quarter above what was measured on 2026-12-11 (near-sandbox 2.13.4).
+const SIGNUP_BACKUP_ES256_BUDGET: Gas = Gas::from_tgas(34);
+const SIGNUP_BACKUP_RS256_BUDGET: Gas = Gas::from_tgas(50);
+
+#[tokio::test]
+async fn a_backup_chosen_at_sign_up_works_at_once_and_only_in_the_sign_up() -> Result<()> {
+    let w = World::setup().await?;
+    let r = Removal::of(&w);
+    let id = r.id();
+    let attached = api_gas("create_session_and_derive");
+    let signup = |args: Value| async move { tx(r.relayer.call(id, "create_session_and_derive").args_json(args).gas(attached).transact().await) };
+    for (name, passkey, budget) in [("ES256", TestPasskey::es256(), SIGNUP_BACKUP_ES256_BUDGET), ("RS256", TestPasskey::rs256()?, SIGNUP_BACKUP_RS256_BUDGET)] {
+        let backup_sub = format!("signup-backup-{name}");
+        let (root, backup) = (r.root_ik(&passkey), identity_key(&r.scope, PROVIDER, &backup_sub));
+        let path = r.path(&passkey);
+        let expected = r.expected_ckd(&path).await?;
+        let mut session = TestSession::new(&r.scope, r.now().await? + 3_600_000, 0, 5);
+        let proof = r.proof_with(&passkey, &w.aud, session.nonce_bytes(id), true).await?;
+        let backup_preimage = signup_backup_preimage(id.as_str(), &r.scope, &session.preimage_hash(id), &root);
+
+        // A token for this session's sign-in nonce is not a backup token; a backup token named for another passkey
+        // neither. The refused calls leave nothing: no record, no account.
+        let sign_in_token = r.issuer.jwt(APP_A, &backup_sub, Some(&session.nonce(id)), r.now().await?);
+        refused(signup(session.passkey_signup_args(&proof, &sign_in_token, PK1, PK2)).await, "Link token nonce doesn't match");
+        let elsewhere = r.token(&backup_sub, &signup_backup_preimage(id.as_str(), &r.scope, &session.preimage_hash(id), &[7; 32])).await?;
+        refused(signup(session.passkey_signup_args(&proof, &elsewhere, PK1, PK2)).await, "Link token nonce doesn't match");
+        assert_eq!((w.record(&passkey).await?, r.account(&passkey).await?), (Value::Null, Value::Null));
+        // The backup's token, without it in the session key's signature: refused.
+        let link = r.token(&backup_sub, &backup_preimage).await?;
+        let mut unsigned = session.passkey_login_args(&proof, PK1, PK2);
+        unsigned["link_jwt"] = json!(link);
+        refused(signup(unsigned).await, "Invalid session signature");
+
+        // The sign-up with its backup, as the API relays it.
+        let outcome = signup(session.passkey_signup_args(&proof, &link, PK1, PK2)).await?;
+        report_gas(&format!("create_session_and_derive, a passkey sign-up ({name}, registering) with a Google backup"), &outcome, attached);
+        let burnt = signer_receipts_gas(&outcome, id);
+        println!("GAS   of which the signer's receipts: {:.2} Tgas", burnt.as_gas() as f64 / 1e12);
+        assert!(burnt <= budget, "{name} sign-up with a backup: the signer burnt {} Tgas", burnt.as_tgas());
+        let events = hana_events(&outcome);
+        assert_eq!(outcome.into_result()?.json::<CkdResponse>()?, expected, "the passkey's own wallet");
+        let linked = events_named(&events, "identity_linked");
+        assert_eq!(linked.len(), 1);
+        assert_eq!((linked[0]["root"].clone(), linked[0]["member"].clone(), linked[0]["provider"].clone(), linked[0]["auto"].clone()), (json!(hex(&root)), json!(hex(&backup)), json!(PROVIDER), json!(false)));
+        assert!(events.iter().all(|e| e["version"] == "1.6.0"));
+        let account = r.account(&passkey).await?;
+        assert_eq!((account["root"].clone(), account["epoch"].clone()), (json!({"provider": PASSKEY, "sub": passkey.sub()}), json!(1)));
+        assert_eq!((account["members"][0]["key"].clone(), account["members"][0]["active"].clone(), account["members"][0]["auto"].clone()), (json!(hex(&backup)), json!(true), json!(false)));
+        assert_ne!(w.record(&passkey).await?, Value::Null);
+
+        // The backup opens the same wallet at once: no wait.
+        let (_, outcome) = r.google_login(&backup_sub).await?;
+        assert_eq!(outcome.into_result()?.json::<CkdResponse>()?, expected, "the backup opens the passkey's wallet");
+        assert_eq!(w.env.mpc_calls().await?.last().context("an MPC call")?.derivation_path, path);
+
+        // The same sign-up again; a fresh sign-up of this passkey with another backup: its wallet exists now, so a
+        // second backup can only come through link_identity, with the link wait.
+        refused(signup(session.passkey_signup_args(&proof, &link, PK1, PK2)).await, "Session key already in use");
+        let mut again = TestSession::new(&r.scope, r.now().await? + 3_600_000, 0, 5);
+        let proof = r.proof_with(&passkey, &w.aud, again.nonce_bytes(id), false).await?;
+        let other = r.token(&format!("other-{name}"), &signup_backup_preimage(id.as_str(), &r.scope, &again.preimage_hash(id), &root)).await?;
+        refused(signup(again.passkey_signup_args(&proof, &other, PK1, PK2)).await, "A sign-up backup needs a new wallet");
+        assert_eq!(r.account(&passkey).await?["members"].as_array().map(Vec::len), Some(1));
+    }
     Ok(())
 }

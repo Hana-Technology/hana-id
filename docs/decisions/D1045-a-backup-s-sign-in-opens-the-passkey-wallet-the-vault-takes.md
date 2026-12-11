@@ -1,5 +1,5 @@
 ### D1045. A backup's sign-in opens the passkey wallet: the vault takes a passkey root's path
-- Date 2026-12-11 · Status: **built, for the Tech Lead's review on its PR** (not merged, not deployed; unreachable while no manifest has the `passkey` block and no released SDK is 0.8.0) · Branch: `feat/passkey-backup-signin` · Relates to D1028, D1038, D1030, D1031, D263, D865, D961, D962
+- Date 2026-12-11 · Status: **built, for the Tech Lead's review on its PR** (not merged, not deployed; unreachable while no manifest has the `passkey` block and no released SDK is 0.8.0) · Branch: `feat/passkey-backup-signin` · Relates to D1028, D1038, D1030, D1031, D1041, D263, D865, D961, D962
 - **Decision.** (1) A Google or email sign-in that is an active member (a backup) of a wallet made with a passkey
   opens that wallet. The vault names the account's root as the chain gives it, so the path is the passkey's own,
   `{scope}#passkey#{sub}#{key_index}`, the one the passkey's own sign-in derives and the one the contract already
@@ -24,8 +24,9 @@
   decides only whether the export window is started, and that window signs in again and checks everything itself).
   For a passkey wallet's session a backup opened, `hana_export` starts the export window, and the window
   (`exportPath` with `passkeyRoot`, in a build with the switch) gives that backup's fresh sign-in the passkey's
-  path, confirmed on both providers. A session the passkey itself opened is still refused (the passkey's own export is another piece,
-  PR 361). Passport Home's export does not pass the option and refuses as before.
+  path, confirmed on both providers. A session the passkey itself opened gets the passkey step instead (D1041); the vault
+  never names the passkey to the window for a session a backup opened (`passkeySub` is null when `viaMember`), since
+  the person may no longer hold it. Passport Home's export does not pass the option and refuses as before.
 - **Why.** The spec's recovery path ("Linking moves nothing: a backup opens the passkey wallet's existing path";
   "A lost passkey: the backup opens the same wallet"; "Key export is a sign-in") had no vault side: with a lost
   passkey the wallet could not be opened at all. Taking the root from the chain's answer, under the rules every

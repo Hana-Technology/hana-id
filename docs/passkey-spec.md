@@ -3108,7 +3108,8 @@ changes. Where it differs from the text above, or settles what the text left ope
   with none left the window stops instead of prompting. Device and check codes appear only on the support line.*
 - *The export window's passkey step is **not built**: the vault still refuses key export for a passkey wallet
   (`isOwnLoginPath`), so no one meets it. It needs the export page's own check of the answer (the vault's
-  `checkPasskeyAnswer` on its two providers) and a passkey `/v1/login` body: a follow-up PR.*
+  `checkPasskeyAnswer` on its two providers) and a passkey `/v1/login` body: a follow-up PR.* *(Built since: the note
+  below.)*
 - *The e2e chain mock is the spec's own: `apps/e2e/tests/passkey-window.spec.ts` plays the vault (auth-params, the
   relay, the notices) against PASSKEY_ENV's real `/login` at `localhost`, and checks each answer with the vault's
   `checkPasskeyAnswer` over an in-test chain. After 6-3, `demo-passkey-button.spec.ts` joins `method: 'passkey'` end
@@ -3186,10 +3187,33 @@ changes. What it settles:*
 - *Removals are the contract's: a removed backup opens only its own wallet; a removal of the passkey, waiting or in
   force, leaves the backup opening the wallet. The notices of 6.3 F stay 6-5's.*
 - *"Key export is a sign-in": a session a backup opened exports through the export window, where that backup signs in
-  again and gets the passkey's path. A session the passkey opened is another piece's (PR 361); Passport Home refuses as before.*
+  again and gets the passkey's path. A session the passkey opened gets the passkey step (D1041); one a backup opened never does. Passport Home refuses as before.*
 - *Not built, for the Tech Lead (D1045's open points): an automatic link into a passkey wallet at sign-in; a waiting
   backup's "Cancel this link" (no chosen wording for a passkey wallet); the wallet directory's passkey root row,
   which a backup's sign-in writes by the rule for any member.*
+
+*2026-12-11, the export window's passkey step as built (D1041; branch `feat/passkey-export`; `architecture.md` "Key
+export", `security.md` "Key export of a passkey's wallet"). No contract or API change; no path or derivation input
+changes. Where it settles what the text above left open:*
+
+- *The prompt runs in the export window itself, as 6.2 says and as Home's move does (piece 6-6, PR 359), not in a child sign-in
+  window (6.4's list put it under the sign-in window's step): no relay and no notices; `/login` in export mode still
+  offers no passkey.*
+- *The vault's `hana:export-context` gains `passkeySub` (public: the path's 64 hex characters), only for a passkey's
+  wallet, in a build with a passkey domain and for SDK 0.8.0 or later. The window uses a checked proof only when it
+  is of that passkey.*
+- *The challenge is built from the export window's own one-use session (its key, end, salt, `max_uses` 1), for
+  `passkey:<scope>`, with a 10 minute end; the answer is checked with the vault's `checkPasskeyAnswer` on both
+  providers before `POST /v1/login`, whose session signature covers the proof (the passkey CKD payload).*
+- *A removal in force sends nothing and shows the sign-in window's screen for it; a waiting one shows D1017's line 6
+  with **Continue** (W11) before the key is fetched, and the key then held is erased at the removal's time at the
+  latest. Only the wallet's own passkey's removal is shown: another passkey's reads "Wrong passkey.".*
+- *Words: "Confirm with your passkey first." (the Tech Lead's line for Home's move, 2026-12-11, piece 6-6) under the window's own "Sign in again to continue"; W2, W11,
+  W20, W22, W23 and D1017's lines 6 to 8. Another passkey than the wallet's reads "Wrong passkey." (the
+  Tech Lead's choice, 2026-12-11); the device refusing the page's domain keeps the window's existing "The export
+  could not start.".*
+- *Left open for 6-4: a backup's export of a passkey wallet (this window would ask a backup's session for the
+  passkey).*
 
 **Piece 6 is 17 to 21 days, not this spec's 10 to 13:** the old estimate had no removal screens, no Home cancel, no SDK
 gate and one backup path. With P5-a to P5-c (6 to 8) running first or beside, and 6-4 to 6-6 side by side, the

@@ -609,6 +609,8 @@ function openedByMember(path: string, identity: { provider: string; sub: string 
 interface ExportJob {
   chain: 'stellar' | 'evm' | 'near';
   address: string;
+  /** A wallet a passkey opened (D1041): the passkey identity's `sub`, which the export window's proof must be of. */
+  passkeySub: string | null;
   window: WindowRef | null;
   contextSent: boolean;
   intent: LauncherHandle | null;
@@ -5303,15 +5305,20 @@ export class Vault {
     if (!s) return Promise.reject(notLoggedIn());
     // The export window signs in again on its own, with Google or (an app with email, batch 8b: D246 lifted) an email
     // code, and resolves the path through `get_identity` itself; it shows the key only if it is this session's address.
-    // D1045: a wallet made with a passkey, when a backup (a Google or email member) opened this session: that same
-    // sign-in opens it in the export window too (auth/export-path.ts), so the export goes on as for any wallet. A
-    // session the passkey itself opened is still refused here (its window step is another piece's).
-    if (!isOwnLoginPath(s.path, this.config.scopeId) && !this.backupExports(s)) return Promise.reject(new VaultError(ErrorCode.unsupportedMethod, 'Key export is not available for this wallet'));
+    // A wallet a passkey opened (docs/passkey-spec.md piece 6, D1041): the export window confirms with that passkey
+    // instead, a fresh proof of its own. Only where a passkey session can be live at all (the build's passkey domain and
+    // an SDK that takes passkeys, as `recordHeldBack` gates the saved session); anything else is refused as before.
+    // D1045: never for a session a backup (a Google or email member) opened: the person may no longer hold the passkey
+    // (that is what a backup is for), so the window is given no `passkeySub` and that same sign-in opens the wallet
+    // there too (auth/export-path.ts), as for any wallet.
+    const passkeySub = s.viaMember ? null : this.exportPasskeySub(s.path);
+    if (!isOwnLoginPath(s.path, this.config.scopeId) && passkeySub === null && !this.backupExports(s)) return Promise.reject(new VaultError(ErrorCode.unsupportedMethod, 'Key export is not available for this wallet'));
     if (this.exportJob) return Promise.reject(new VaultError('busy', 'An export is already running'));
     return new Promise<null>((resolve, reject) => {
       const job: ExportJob = {
         chain,
         address: s.addresses[chain],
+        passkeySub,
         window: null,
         contextSent: false,
         intent: null,
@@ -5334,6 +5341,16 @@ export class Vault {
    */
   private backupExports(s: Session): boolean {
     return s.viaMember && passkeyWalletsOpen(this.env, this.sdkVersion) && isPasskeyLoginPath(s.path, this.config.scopeId);
+  }
+
+  /**
+   * The passkey identity whose own path `path` is, when this vault may export such a wallet: the build has a passkey
+   * domain, the page's SDK takes passkeys, and the path is a passkey's own in this scope. Null otherwise.
+   */
+  private exportPasskeySub(path: string): string | null {
+    if (!this.env.passkey || !sdkTakesPasskey(this.sdkVersion) || !isPasskeyLoginPath(path, this.config.scopeId)) return null;
+    const owner = pathOwner(path);
+    return owner && owner.provider === 'passkey' ? owner.sub : null;
   }
 
   /** The launcher click: a top-level window on authOrigin with a random name (no `popup` feature). */
@@ -5393,6 +5410,8 @@ export class Vault {
         address: job.address,
         sessionExpiresAtMs: s.expiresAtMs,
         ...(this.logoUrl ? { logoUrl: this.logoUrl } : {}),
+        // Only for a passkey's wallet (D1041): every other wallet's context is exactly the message it was.
+        ...(job.passkeySub !== null ? { passkeySub: job.passkeySub } : {}),
       },
       this.env.authOrigin,
     );

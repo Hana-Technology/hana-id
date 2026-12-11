@@ -2424,7 +2424,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           // The person may have read the notice for a while: if the removal took force meanwhile (or is about to),
           // nothing is sent; the window is told as for a removal in force (or, with no notice left, the sign-in ends so).
           if (outcome.effectiveAtMs <= ctx.clock.now() + PASSKEY_REMOVAL_MARGIN_MS) {
-            held = { kind: 'removed', effectiveAtMs: outcome.effectiveAtMs, waitMs: outcome.waitMs, recorded: false };
+            held = { kind: 'removed', effectiveAtMs: outcome.effectiveAtMs, waitMs: outcome.waitMs, recorded: false, sub: outcome.signIn.sub };
             continue;
           }
           signIn = outcome.signIn;

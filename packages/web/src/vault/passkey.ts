@@ -119,8 +119,11 @@ export interface PasskeySettings {
 export type PasskeyRefused =
   | { kind: 'not_ready' }
   | { kind: 'unchecked'; code: string }
-  /** `waitMs`: the removal's own wait (request to `effectiveAtMs`); `recorded`: the chain recorded it. */
-  | { kind: 'removed'; effectiveAtMs: number; waitMs: number; recorded: boolean }
+  /**
+   * `waitMs`: the removal's own wait (request to `effectiveAtMs`); `recorded`: the chain recorded it; `sub`: the
+   * identity whose removal it is (for a page that must know it is the passkey it asked about; never sent on).
+   */
+  | { kind: 'removed'; effectiveAtMs: number; waitMs: number; recorded: boolean; sub: string }
   | { kind: 'removal_waiting'; effectiveAtMs: number; waitMs: number; signIn: PasskeySignIn };
 
 /** What a checked answer signs in as: the proof to send, its identity and the view both providers gave of it. */
@@ -394,7 +397,7 @@ export async function checkPasskeyAnswer(answer: RelayPasskeyAnswer, i: PasskeyC
     const signIn: PasskeySignIn = { proof, expiresAtMs: i.expiresAtMs, form: p.form, sub: p.sub, view };
     const r = view.retirement;
     const waitMs = r ? Math.max(0, r.effectiveAtMs - r.requestedAtMs) : 0;
-    if (r?.inForce) return { kind: 'removed', effectiveAtMs: r.inForceAtMs ?? r.effectiveAtMs, waitMs, recorded: r.recorded };
+    if (r?.inForce) return { kind: 'removed', effectiveAtMs: r.inForceAtMs ?? r.effectiveAtMs, waitMs, recorded: r.recorded, sub: p.sub };
     if (r) return { kind: 'removal_waiting', effectiveAtMs: r.effectiveAtMs, waitMs, signIn };
     return { kind: 'ok', signIn };
   } catch (e) {

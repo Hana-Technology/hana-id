@@ -650,16 +650,64 @@ describe('key export from a wallet made with a passkey', () => {
     await exportStarts(again, addressesIn(reply).evm as string);
   });
 
-  it('a session the passkey itself opened: refused as before, and its record carries no mark', async () => {
+  it('each kind of session gets its own step: the passkey’s is named to the window (the passkey step), the backup’s never is (its own sign-in)', async () => {
+    const b = walletBrowser();
+    const d = esDevice();
+    wallet(b, d, [{ who: E }]);
+    /** hana_export, the launcher's click, the window's hello: the context the export window gets. */
+    const context = async (t: Tab) => {
+      const reply = t.request('hana_export', { chain: 'evm' });
+      await waitLauncher(t, 'Export key in Journear Passport');
+      t.launcher.click();
+      const w = t.opened.at(-1)!;
+      t.dispatch({ data: { v: 1, t: 'hana:export-hello' }, origin: ENV.authOrigin, source: w });
+      const ctx = await w.next('hana:export-context');
+      expect((await reply).result).toBeNull();
+      return ctx;
+    };
+    const store = async () => parseRecord(await (await openRecordStore(b.idb)).get(`${ENV.signer}|${makeConfig().appId}|${SCOPE}|0`));
+
+    // The passkey's own session: the window is told which passkey to ask for; the record carries no mark.
+    const p = await tab(b);
+    const byPasskey = await passkeyLogin(p, d);
+    expect(byPasskey.reply.error).toBeUndefined();
+    const stored = await store();
+    expect(stored).not.toBeNull();
+    expect(stored && 'viaMember' in stored).toBe(false);
+    const forPasskey = await context(p);
+    expect(forPasskey.passkeySub).toBe(subOf(d));
+    await p.request('hana_logout');
+    p.close();
+
+    // The backup's session, the same wallet and path: no passkey is named, so the window never asks for the passkey
+    // the person may have lost; the same address.
+    const t = await tab(b);
+    const byBackup = await backupLogin(t, 'email');
+    expect(byBackup.reply.error).toBeUndefined();
+    expect(sessionPaths(b).at(-1)).toBe(passkeyPath(d));
+    expect((await store())?.viaMember).toBe(true);
+    const forBackup = await context(t);
+    expect('passkeySub' in forBackup).toBe(false);
+    expect(forBackup.address).toBe(forPasskey.address);
+    expect(JSON.stringify(forBackup)).not.toContain(subOf(d));
+    // And after a reload, from the saved record.
+    t.close();
+    const again = await tab(b);
+    expect('passkeySub' in (await context(again))).toBe(false);
+  });
+
+  it('a backup’s session on an older SDK or in a build with the switch off: none is held, so nothing is exported', async () => {
     const b = walletBrowser();
     const d = esDevice();
     wallet(b, d, [{ who: E }]);
     const t = await tab(b);
-    expect((await passkeyLogin(t, d)).reply.error).toBeUndefined();
-    expect((await t.request('hana_export', { chain: 'evm' })).error).toMatchObject({ code: 4200 });
-    const stored = parseRecord(await (await openRecordStore(b.idb)).get(`${ENV.signer}|${makeConfig().appId}|${SCOPE}|0`));
-    expect(stored).not.toBeNull();
-    expect(stored && 'viaMember' in stored).toBe(false);
+    await backupLogin(t, 'email');
+    t.close();
+    for (const o of [...OLD_SDKS.map((sdk) => ({ sdk })), { env: Object.freeze({ ...EMAIL_ENV, rpcFallback: RPC_FALLBACK }) as HanaEnv }]) {
+      const old = await tab(b, o);
+      expect((await old.request('hana_export', { chain: 'evm' })).error?.code, JSON.stringify(o)).toBe(4100);
+      expect(old.opened).toEqual([]);
+    }
   });
 
   it('a mark that is not exactly `true` is dropped on read, and the record is kept', async () => {

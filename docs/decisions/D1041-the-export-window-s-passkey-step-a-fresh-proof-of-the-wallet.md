@@ -24,7 +24,12 @@
      removed on <date>" once the chain recorded it, else "This passkey no longer works here", with the "move your
      money" line). Waiting: the notice first ("Another sign-in asked to remove the passkey. It stops working on
      <date>.") with **Continue**; the export then goes on with the proof already checked, unless the removal took
-     force meanwhile or is within a minute of it (the contract's clock), which stops it as removed.
+     force meanwhile or is within a minute of it (the contract's clock), which stops it as removed. **After the
+     security review of PR 361 (2026-12-11):** a key held after Continue is erased at the removal's time at the
+     latest (its deadline is the soonest of 5 minutes, the session's end and that time), and the export then stops
+     as removed; and a removal screen is shown only for the wallet's own passkey: another passkey's removal, in
+     force or waiting, is the wrong passkey (item 8's line), so nobody is told to move the money of a wallet whose
+     passkey is fine.
   7. **Then the export as it was.** `POST /v1/login` with the proof as `jwt` (the session key signing the passkey CKD
      payload, which covers the proof's exact text), the passkey's own path, the pairing check, the address the same
      as the vault session's, the typed word, the guarded Show and Copy, the 5 minute erase, the session's end. The

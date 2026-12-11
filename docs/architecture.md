@@ -2302,7 +2302,8 @@ its `Permissions-Policy` allows WebAuthn):
    claims. Not ready: W20. Any doubt: W22 with its code. A removal in force: the sign-in window's screen ("Passkey
    removed on <date>" or "This passkey no longer works here", the "move your money" line), nothing sent. A removal
    waiting: the D1017 notice with **Continue**, then on (stopped as removed if it took force meanwhile, or is within
-   `PASSKEY_REMOVAL_MARGIN_MS`). A closed sheet: back to the first screen, nothing sent, a new session key.
+   `PASSKEY_REMOVAL_MARGIN_MS`); the key then held is erased at the removal's time at the latest, and the export
+   stops as removed. Another passkey's removal is never shown: it is the wrong passkey ("Wrong passkey."). A closed sheet: back to the first screen, nothing sent, a new session key.
 4. The proof is used only when its `sub` is the context's `passkeySub` (another passkey's proof sends nothing: "Wrong passkey."). Then
    `POST /v1/login` with the proof as `jwt`, the session key signing the passkey CKD payload (`passkeyCkdPayload`),
    `exportChain` as for Google, and the path `{scope}#passkey#{sub}#0`.

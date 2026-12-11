@@ -225,6 +225,8 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
   let key: Uint8Array | null = null;
   /** Server-clock ms past which the key is erased (D111): derivation + EXPORT_KEY_LIFETIME_MS, capped by the session. */
   let keyDeadline = Number.POSITIVE_INFINITY;
+  /** Server-clock ms at which the passkey's waiting removal takes force (D1041); none: never. */
+  let removalAt = Number.POSITIVE_INFINITY;
   let keyTimer: ReturnType<typeof setTimeout> | null = null;
   let checker: ReturnType<typeof setInterval> | null = null;
   let endReason: ExportEndReason | null = null;
@@ -353,6 +355,10 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
   function check(): boolean {
     if (finished()) return true;
     const now = clock.now();
+    if (key !== null && now >= removalAt) {
+      failRemoved(null);
+      return true;
+    }
     if (key !== null && now >= keyDeadline) {
       end(now >= sessionEnd() ? 'session_ended' : 'expired');
       return true;
@@ -728,12 +734,19 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
     return chainKey;
   }
 
-  /** Keeps the verified key until its deadline (D111) and shows the typed confirmation. */
-  function holdKey(chainKey: Uint8Array): void {
+  /**
+   * Keeps the verified key until its deadline (D111) and shows the typed confirmation. `removalAtMs`: when the
+   * passkey's waiting removal takes force (D1041): the key is never held past it, and the export then ends as removed.
+   */
+  function holdKey(chainKey: Uint8Array, removalAtMs = Number.POSITIVE_INFINITY): void {
     key = chainKey;
+    removalAt = removalAtMs;
     // The key's deadline (D111): a timer, which device clock changes can't move, and the server-clock check.
-    keyDeadline = Math.min(clock.now() + EXPORT_KEY_LIFETIME_MS, sessionEnd());
-    keyTimer = setTimeout(() => end(clock.now() >= sessionEnd() ? 'session_ended' : 'expired'), Math.max(0, keyDeadline - clock.now()));
+    keyDeadline = Math.min(clock.now() + EXPORT_KEY_LIFETIME_MS, sessionEnd(), removalAt);
+    keyTimer = setTimeout(() => {
+      if (clock.now() >= removalAt) return failRemoved(null);
+      end(clock.now() >= sessionEnd() ? 'session_ended' : 'expired');
+    }, Math.max(0, keyDeadline - clock.now()));
     if (check()) return;
     showConfirm();
   }
@@ -862,8 +875,11 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
       case 'unchecked':
         return fail(outcome.code, EXPORT_PASSKEY_TEXT.unchecked);
       case 'removed':
+        // Another passkey's removal says nothing about this wallet: it is the wrong passkey, and only that is said.
+        if (outcome.sub !== ctx.passkeySub) return fail('passkey_mismatch', EXPORT_PASSKEY_TEXT.wrongPasskey);
         return failRemoved(outcome.recorded ? { effectiveAtMs: outcome.effectiveAtMs, waitMs: outcome.waitMs } : null);
       case 'removal_waiting':
+        if (outcome.signIn.sub !== ctx.passkeySub) return fail('passkey_mismatch', EXPORT_PASSKEY_TEXT.wrongPasskey);
         return showRemovalWaiting(mine, run, outcome);
     }
   }
@@ -884,6 +900,9 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
   function failRemoved(recorded: { effectiveAtMs: number; waitMs: number } | null): void {
     if (finished()) return;
     wipe();
+    // A key already held (a removal that took force while it was): off the screen and the clipboard, as at any erase.
+    reveal?.end();
+    reveal = null;
     stopTimers();
     state = 'error';
     errorCode = 'passkey_removed';
@@ -914,7 +933,7 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
       go.setAttribute('disabled', '');
       if (o.effectiveAtMs <= clock.now() + PASSKEY_REMOVAL_MARGIN_MS) return failRemoved(null);
       passkeyScreen(EXPORT_PASSKEY_TEXT.finishing, 'export-passkey-finishing');
-      void usePasskey(mine, run, o.signIn);
+      void usePasskey(mine, run, o.signIn, o.effectiveAtMs);
     });
     d.show(
       d.h(
@@ -933,7 +952,7 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
    * any other passkey sends nothing); then the login for the passkey's own path, the session key signing the passkey CKD
    * payload, and the same key checks as every export.
    */
-  async function usePasskey(mine: number, run: NonNullable<typeof passkeyRun>, signIn: PasskeySignIn): Promise<void> {
+  async function usePasskey(mine: number, run: NonNullable<typeof passkeyRun>, signIn: PasskeySignIn, removalAtMs = Number.POSITIVE_INFINITY): Promise<void> {
     const ctx = context as WindowMessage<'hana:export-context'>;
     const stale = () => attempt !== mine || passkeyRun !== run || finished();
     if (signIn.sub !== ctx.passkeySub || signIn.form !== 'ordinary') return fail('passkey_mismatch', EXPORT_PASSKEY_TEXT.wrongPasskey);
@@ -986,7 +1005,7 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
       }
       run.salt.fill(0);
       passkeyRun = null;
-      holdKey(chainKey);
+      holdKey(chainKey, removalAtMs);
     } catch (err) {
       proof = null;
       const e = err instanceof PageError ? err : new PageError('derive_failed', errorMessage('derive_failed'));

@@ -3127,7 +3127,8 @@ changes. Where it settles what the text above left open:*
   `passkey:<scope>`, with a 10 minute end; the answer is checked with the vault's `checkPasskeyAnswer` on both
   providers before `POST /v1/login`, whose session signature covers the proof (the passkey CKD payload).*
 - *A removal in force sends nothing and shows the sign-in window's screen for it; a waiting one shows D1017's line 6
-  with **Continue** (W11) before the key is fetched.*
+  with **Continue** (W11) before the key is fetched, and the key then held is erased at the removal's time at the
+  latest. Only the wallet's own passkey's removal is shown: another passkey's reads "Wrong passkey.".*
 - *Words: "Confirm with your passkey first." (the Tech Lead's line for Home's move, 2026-12-11, piece 6-6) under the window's own "Sign in again to continue"; W2, W11,
   W20, W22, W23 and D1017's lines 6 to 8. Another passkey than the wallet's reads "Wrong passkey." (the
   Tech Lead's choice, 2026-12-11); the device refusing the page's domain keeps the window's existing "The export

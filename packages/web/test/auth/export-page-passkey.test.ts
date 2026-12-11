@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthApi } from '../../src/auth/api.ts';
-import { EXPORT_CONFIRMATION, EXPORT_PASSKEY_TEXT, EXPORT_SESSION_TTL_MS, startExportPage } from '../../src/auth/export-page.ts';
+import { EXPORT_CHECK_MS, EXPORT_CONFIRMATION, EXPORT_END_TEXT, EXPORT_KEY_LIFETIME_MS, EXPORT_PASSKEY_TEXT, EXPORT_SESSION_TTL_MS, startExportPage } from '../../src/auth/export-page.ts';
 import type { NearReader } from '../../src/auth/near-rpc.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { simulateMpc } from '../../../core/test/helpers.ts';
@@ -52,8 +52,10 @@ interface Options {
   held?: SoftPasskey[];
   /** The passkeys with a record on the chain (default: the wallet's). */
   recorded?: SoftPasskey[];
-  /** `retirement` of the wallet passkey's identity. */
+  /** `retirement` of the wallet passkey's identity (or of `retired`'s). */
   retirement?: Record<string, unknown>;
+  /** The passkey whose identity has the `retirement` (default: the wallet's). */
+  retired?: SoftPasskey;
   /** The second provider's answers, where they differ from the first's; null: no second provider. */
   second?: View | null;
   /** No WebAuthn in this browser. */
@@ -113,7 +115,7 @@ function run(o: Options = {}): Run {
       case 'get_rsa_passkeys':
         return [];
       case 'get_identity': {
-        const mine = args.provider === 'passkey' && args.sub === subOf(wallet);
+        const mine = args.provider === 'passkey' && args.sub === subOf(o.retired ?? wallet);
         return { key: identityKeyHex(SCOPE, String(args.provider), String(args.sub)), status: 'own', opened: mine, account_epoch: 0, ...(mine && o.retirement ? { retirement: o.retirement } : {}) };
       }
       default:
@@ -563,6 +565,107 @@ describe('/export for a passkey’s wallet: a removal, checked as the sign-in ch
     expect(await r.page.settled).toBe('error');
     expect(r.page.errorCode).toBe('passkey_removed');
     expect(heading()).toBe('This passkey no longer works here');
+    expect(r.api.login).not.toHaveBeenCalled();
+  });
+});
+
+describe('/export for a passkey’s wallet: a removal and the key already held, and another passkey’s removal', () => {
+  const retirement = (effectiveAtMs: number, inForce: boolean, recorded = false, waitMs = 10 * 60_000) => ({
+    requested_by: 'ab'.repeat(32),
+    requested_at_ms: effectiveAtMs - waitMs,
+    effective_at_ms: effectiveAtMs,
+    in_force: inForce,
+    in_force_at_ms: inForce ? effectiveAtMs : null,
+    recorded,
+  });
+  const toConfirm = async (r: Run): Promise<void> => {
+    await start(r);
+    await vi.waitFor(() => expect(document.querySelector('#export-passkey-removal-waiting')).not.toBeNull());
+    click(button(/^Continue$/u));
+    expect(await r.page.settled).toBe('confirm');
+  };
+  const toReveal = (): void => {
+    const input = document.querySelector('input') as HTMLInputElement;
+    input.value = EXPORT_CONFIRMATION;
+    input.dispatchEvent(new Event('input'));
+    click(button(/Continue/u));
+  };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('a held key never outlives the waiting removal: at the removal’s time it is erased and the export stops as removed', async () => {
+    // In force in 3 minutes: sooner than the key's 5 minutes and the session's end.
+    const r = run({ retirement: retirement(NOW + 3 * 60_000, false) });
+    await toConfirm(r);
+    toReveal();
+    expect(r.page.state).toBe('reveal');
+    r.advance(3 * 60_000 - 1000);
+    await new Promise((resolve) => setTimeout(resolve, EXPORT_CHECK_MS + 200));
+    expect(r.page.state).toBe('reveal');
+    r.advance(1000);
+    // The window's own regular check (here: the next thing that runs it).
+    await vi.waitFor(() => expect(r.page.state).toBe('error'), { timeout: 3 * EXPORT_CHECK_MS });
+    expect(r.page.errorCode).toBe('passkey_removed');
+    expect(heading()).toBe('This passkey no longer works here');
+    expect(document.querySelector('#export-passkey-removed')).not.toBeNull();
+    expect(document.querySelector('.secret')).toBeNull();
+    expect(button(/./u)).toBeNull();
+  });
+
+  it('the key’s own timer is set to the removal’s time when that is the soonest (a timer, not only the regular check)', async () => {
+    const timeouts: number[] = [];
+    const real = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      timeouts.push(ms ?? 0);
+      return real(fn, ms, ...rest);
+    }) as never);
+    try {
+      const r = run({ retirement: retirement(NOW + 3 * 60_000, false) });
+      await toConfirm(r);
+      expect(timeouts).toContain(3 * 60_000);
+      expect(timeouts).not.toContain(EXPORT_KEY_LIFETIME_MS);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a removal further off than the key’s 5 minutes changes nothing: the key ends as "expired" at 5 minutes', async () => {
+    const r = run({ retirement: retirement(NOW + 3 * DAY, false, false, 7 * DAY) });
+    await toConfirm(r);
+    r.advance(EXPORT_KEY_LIFETIME_MS);
+    await vi.waitFor(() => expect(r.page.state).toBe('ended'), { timeout: 3 * EXPORT_CHECK_MS });
+    expect(heading()).toBe('Export ended');
+    expect(text()).toContain(EXPORT_END_TEXT.expired);
+  });
+
+  it('another passkey’s removal in force is the wrong passkey, never "Passkey removed … move your money" for this wallet', async () => {
+    const other = softPasskey();
+    const wallet = softPasskey();
+    for (const recorded of [true, false]) {
+      const r = run({ wallet, held: [other], recorded: [wallet, other], retired: other, retirement: retirement(NOW - 1000, true, recorded) });
+      await start(r);
+      expect(await r.page.settled).toBe('error');
+      expect(r.page.errorCode).toBe('passkey_mismatch');
+      expect(heading()).toBe('Export stopped');
+      expect(document.querySelector('.panel.error p')?.textContent).toBe('Wrong passkey.');
+      expect(document.querySelector('#export-passkey-removed')).toBeNull();
+      expect(text()).not.toContain('move your money');
+      expect(r.api.login).not.toHaveBeenCalled();
+    }
+  });
+
+  it('another passkey’s waiting removal is the wrong passkey too: no notice, no Continue, nothing sent', async () => {
+    const other = softPasskey();
+    const wallet = softPasskey();
+    const r = run({ wallet, held: [other], recorded: [wallet, other], retired: other, retirement: retirement(NOW + 3 * DAY, false, false, 7 * DAY) });
+    await start(r);
+    expect(await r.page.settled).toBe('error');
+    expect(r.page.errorCode).toBe('passkey_mismatch');
+    expect(document.querySelector('.panel.error p')?.textContent).toBe('Wrong passkey.');
+    expect(document.querySelector('#export-passkey-removal-waiting')).toBeNull();
+    expect(button(/^Continue$/u)).toBeNull();
     expect(r.api.login).not.toHaveBeenCalled();
   });
 });

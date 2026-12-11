@@ -598,7 +598,7 @@ export const NEAR_SDK_MIN = '0.4.0';
 export const EVM_SPONSOR_SDK_MIN = '0.5.0';
 
 /**
- * Quiet sign-in (D1009): the first SDK that holds signing calls made while the wallet loads and knows the
+ * Quiet sign-in: the first SDK that holds signing calls made while the wallet loads and knows the
  * `approvalWaiting` event (an older one would drop the message).
  */
 export const APPROVAL_WAIT_SDK_MIN = '0.6.0';
@@ -890,9 +890,9 @@ export function parsePortReply<M extends PortMethod>(data: unknown, method: M): 
  * issuer_key_pending`): the vault waits the API's `retryAfterS` (at most 30 s) and tries once more, then reports
  * `chain` again. An SDK that predates it drops the event (the stage list is validated).
  *
- * `wallet_found` / `wallet_new` (instant sign-in; SDK 0.6.0 and later): after `chain`, a returning
+ * `wallet_found` / `wallet_new` (instant sign-in; SDK 0.7.0 and later): after `chain`, a returning
  * wallet was recognised, or this is a first sign-in. They carry nothing else (no address), and are not "signed in": the
- * sign-in can still fail. The vault sends them only to an SDK of 0.6.0 or later.
+ * sign-in can still fail. The vault sends them only to an SDK of 0.7.0 or later.
  */
 export const LOGIN_STAGES = ['popup_connected', 'google', 'email_code', 'token', 'linking', 'chain', 'wallet_found', 'wallet_new', 'key_pending', 'done'] as const;
 
@@ -950,7 +950,7 @@ export interface PortEventMap {
    */
   approvalWindow: { open: boolean };
   /**
-   * Quiet sign-in (D1009): an approval window the page opened while the wallet was loading took the vault's
+   * Quiet sign-in: an approval window the page opened while the wallet was loading took the vault's
    * hana:approve-wait and is on show, saying so. Only then does the SDK read that window's closing as the user's
    * "no" (4001). Sent only to an SDK of APPROVAL_WAIT_SDK_MIN or later.
    */
@@ -980,7 +980,7 @@ export interface PortEventMap {
   /**
    * NOT YET CONFIRMED: the addresses of the wallet this sign-in is opening, before its key has confirmed them, for
    * reading only (balances, a greeting). Sent only to a port that asked with `hana_unconfirmedAddresses` (an SDK of
-   * 0.6.0 or later), only for an app Journear's staff switched on, after `loginProgress: chain`; never
+   * 0.7.0 or later), only for an app Journear's staff switched on, after `loginProgress: chain`; never
    * through any other event or answer. `attempt` is new for each sign-in. Exactly one `unconfirmedAddressesEnd` with
    * the same `attempt` follows before the sign-in's answer.
    */
@@ -1275,7 +1275,7 @@ export interface WindowMessageMap {
    */
   'hana:approve-close': Record<string, never>;
   /**
-   * Quiet sign-in (D1009). Vault → a partner-opened approval popup it adopted while a sign-in is loading the wallet,
+   * Quiet sign-in. Vault → a partner-opened approval popup it adopted while a sign-in is loading the wallet,
    * before any request: `loading` (hold the adopt timeout and say "Almost ready…"), `slow` (say "Taking a bit
    * longer…"), `done` (the wallet is ready: the adopt timeout runs from now). It carries nothing of a request. A page
    * that predates it drops it and closes after its adopt timeout, as before.

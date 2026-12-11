@@ -497,7 +497,9 @@ describe('POST /v1/link/retire', () => {
     fresh();
     expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey')).status).toBe(200);
     expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'email')).status).toBe(200);
-  });
+    // About 700 requests: 2 s on a quiet machine, but it ran past 30 s under a loaded `pnpm verify` (2026-12-11), and the
+    // retry then met the first try's counts (429). A longer limit, not a retry, is the fix.
+  }, 120_000);
 
   // Security review of PR 334: a cancel the API accepts can be refused by the contract with the removal left waiting
   // (a token just past its `exp`, inside the API's tolerated clock skew; any difference between the two checks). With

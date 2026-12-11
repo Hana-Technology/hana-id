@@ -24,6 +24,7 @@ import {
   parseCount,
   startGasFreeCard,
 } from '../src/gas-free-card.ts';
+import type { RunOptions } from '../src/page.ts';
 import { CONFIG } from './fixtures.ts';
 
 const CHAIN = 31337;
@@ -66,6 +67,12 @@ let ethereum: { request: ReturnType<typeof vi.fn> };
 let addresses: { evm: string } | null;
 let errors: { action: DemoAction; box: string | undefined; e: unknown }[];
 let pending: boolean;
+/** The page's own sign-out started while the check-in ran (page.ts endedBySignOut). */
+let signedOutMeanwhile: boolean;
+/** The page's toasts: "tone|title|body". */
+let toasts: string[];
+/** Each request's options to the page's runner. */
+let runOptions: (RunOptions | undefined)[];
 let wall: number;
 let card: ReturnType<typeof startGasFreeCard>;
 /** This test's window and document events (a card of an earlier test never hears them). */
@@ -91,8 +98,9 @@ function boot(config: DemoConfig = LOCAL): void {
     },
   };
   // The page's runner (page.ts run): one request at a time, the task called at once, its failure in `box`.
-  const run = (action: DemoAction, task: () => Promise<void>, box?: string) => {
+  const run = (action: DemoAction, task: () => Promise<void>, box?: string, options?: RunOptions) => {
     if (pending) return;
+    runOptions.push(options);
     pending = true;
     card?.render(true, true);
     task()
@@ -106,7 +114,18 @@ function boot(config: DemoConfig = LOCAL): void {
         card?.render(addresses !== null, false);
       });
   };
-  card = startGasFreeCard({ config, client: client as never, after: $('wallet')!, run, clock: () => wall, win: win as never, doc: doc as never, setTimeout: (fn: () => void, ms: number) => void timers.push({ fn, ms }) });
+  card = startGasFreeCard({
+    config,
+    client: client as never,
+    after: $('wallet')!,
+    run,
+    endedBySignOut: () => signedOutMeanwhile,
+    toast: (tone, title, body) => toasts.push(`${tone}|${title}${body ? `|${body}` : ''}`),
+    clock: () => wall,
+    win: win as never,
+    doc: doc as never,
+    setTimeout: (fn: () => void, ms: number) => void timers.push({ fn, ms }),
+  });
 }
 
 async function signIn(config: DemoConfig = LOCAL): Promise<void> {
@@ -128,6 +147,9 @@ beforeEach(() => {
   addresses = null;
   errors = [];
   pending = false;
+  signedOutMeanwhile = false;
+  toasts = [];
+  runOptions = [];
   wall = Date.UTC(2026, 10, 18, 12);
   card = null;
   timers = [];
@@ -445,6 +467,55 @@ describe('Check in', () => {
     await flush();
     expect($('gas-free-error-text')!.textContent).toBe('Journear’s free network fees for this app are used up for today. Try again tomorrow.');
   });
+
+  it('D1029: the check-in asks in Journear’s window, so the page keeps Sign out clickable while it runs', async () => {
+    await signIn();
+    button().click();
+    expect(runOptions).toEqual([{ window: true }]);
+  });
+
+  it('D1029: approved, then the page signed out while Journear sent it: it went through, said in the card’s own Done words; nothing else drawn or read', async () => {
+    await signIn(WITH_EXPLORER);
+    button().click();
+    await flush();
+    const reads = ethereum.request.mock.calls.length;
+    const asked = evm.sponsorship.mock.calls.length;
+    signedOutMeanwhile = true;
+    addresses = null;
+    card!.render(false, true);
+    evm.settle!.resolve({ transactionHash: HASH as `0x${string}`, status: 'executed' });
+    await flush();
+    expect(toasts).toEqual([`success|${GAS_FREE_TEXT.done}`]);
+    expect(errors).toEqual([]);
+    expect($('gas-free')!.hidden).toBe(true);
+    expect(visible('gas-free-done')).toBe(false);
+    // Nothing is asked for an account that is gone.
+    expect(ethereum.request.mock.calls.length).toBe(reads);
+    expect(evm.sponsorship.mock.calls.length).toBe(asked);
+    // Signed in again (same account): the card starts over, with no Done from the old session.
+    addresses = { evm: EVM };
+    card!.render(true, false);
+    await flush();
+    expect(visible('gas-free-done')).toBe(false);
+    expect(visible('gas-free-error')).toBe(false);
+  });
+
+  for (const [what, e] of [
+    ['refused: its window closed by the sign-out, 4900', sponsorError(4900)],
+    ['a rejection', sponsorError(4001)],
+    ['sent, outcome unknown', sponsorError('api_unavailable', { reason: 'timeout', transactionHash: HASH })],
+  ] as const) {
+    it(`D1029: ended after the page’s own sign-out (${what}): the card writes nothing and passes it to the page, which decides`, async () => {
+      await signIn();
+      button().click();
+      signedOutMeanwhile = true;
+      evm.settle!.reject(e);
+      await flush();
+      expect(errors.map((x) => x.e)).toEqual([e]);
+      expect(toasts).toEqual([]);
+      for (const id of ['gas-free-done', 'gas-free-quiet', 'gas-free-stage']) expect(visible(id)).toBe(false);
+    });
+  }
 
   it('another account, or signing out, starts over; signed out the card is hidden', async () => {
     await signIn();

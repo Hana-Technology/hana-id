@@ -3078,6 +3078,69 @@ differs from the text above, or settles what the text left open:*
 - *Left for 6-2 to design: how "Use another way" continues the same sign-in after a `passkey_check` (the token slot is
   spent by then); today the window can only end it (`{error}`) and the page signs in again.*
 
+*2026-12-11, 6-2 as built (D1035; branch `feat/passkey-6-2-window`; `architecture.md` "The sign-in window's passkey
+step", `security.md` "Passkey sign-in in the sign-in window"). No contract change; no path or derivation input
+changes. Where it differs from the text above, or settles what the text left open:*
+
+- *The step lives in `/login` (`passkey-page.ts`) and reads the vault's notices itself: `passkey_check` screens and
+  answers there; `leave` with no banner closes the window; any other notice is handed to `/login/email`'s follow-up
+  mode with the notice it already read (a slot is read once). `/login`'s CSP lists the API only with `PASSKEYS=on`.*
+- *Timings: 6-1's note is done. `passkeyPrompt` (the device's sheets, the window's) and `passkey` (hello → answer
+  residual) are their own stages; a record holds them or Google's and email's, never both, so the limit holds.*
+- *`passkey_check` `removed` gains `waitMs` and `recorded`, `removal_waiting` gains `waitMs`, so the window writes
+  D1017's dates as D1023 does ("Passkey removed on 17 December" only once recorded, else "This passkey no longer
+  works here").*
+- *"Use another way" after a `passkey_check` (the Tech Lead's decision, 2026-12-11, D1035 item 8): on W21's screen
+  the window answers `{choice: 'other'}` and shows the chooser with Google and email only; the vault drops the passkey
+  attempt and reads a Google or email token from a **switch leg** (core `passkeySwitchLeg`: a first slot and a
+  follow-up key of its own, derived from the login's follow-up key and the notice slot), checked as a first answer.
+  Google's callback and the email step run unchanged on the leg. The removed passkey's screen keeps no button (below).
+  Before anything is relayed, W5 goes back to the chooser as 6.3 C says.*
+- *`login({method: 'passkey'})` (D1035 item 9; the vault side is 6-3's): the window opens on "Signing in" with W2,
+  the W1 button and W5; without WebAuthn, the chooser with W23.*
+- *A removed passkey's screen has no button: the window ends the sign-in at once (`{error: 'passkey_removed'}`).
+  A waiting removal's screen has **Continue** only (`keep`); **Keep this passkey** and **Remove that sign-in** are
+  6-5's.*
+- *W8 and W25 are shown whole under "Signing in" (they are one line each); W22 under "Signing in" too.*
+- *Each sheet's WebAuthn `timeout` is the time left before `passkeyExpiresAtMs` less 30 s, held to 30 s … 300 s;
+  with none left the window stops instead of prompting. Device and check codes appear only on the support line.*
+- *The export window's passkey step is **not built**: the vault still refuses key export for a passkey wallet
+  (`isOwnLoginPath`), so no one meets it. It needs the export page's own check of the answer (the vault's
+  `checkPasskeyAnswer` on its two providers) and a passkey `/v1/login` body: a follow-up PR.*
+- *The e2e chain mock is the spec's own: `apps/e2e/tests/passkey-window.spec.ts` plays the vault (auth-params, the
+  relay, the notices) against PASSKEY_ENV's real `/login` at `localhost`, and checks each answer with the vault's
+  `checkPasskeyAnswer` over an in-test chain. After 6-3, `demo-passkey-button.spec.ts` joins `method: 'passkey'` end
+  to end (the SDK, the vault's auth-params, the window's passkey step); the whole stack through `/v1/login` with a
+  passkey needs a `localhost` vault and API, and is not in the e2e yet.*
+
+*2026-12-11, 6-3 as built (branch `feat/passkey-6-3-sdk`; `integration.md` "Release notes" 0.8.0, sections 3, 4, 10
+and 15; `architecture.md` "The vault's passkey sign-in"; `security.md`; the React and demo READMEs). The SDK side of
+0.8.0, without the version bump (the release commit moves the version, D1024): until then the SDK names 0.7.0 in its
+hello, so the gate keeps every page off the passkey path. No contract change; no path or derivation input changes.
+Where it differs from the text above, or settles what the text left open:*
+
+- *`hana.login({method: 'passkey'})`: core's `hana_login` takes `passkey` (`emailHint` only with `email` or no
+  method); `hana_linkAccount` still refuses it. The vault refuses it `login_method_unavailable` unless every lock of
+  `passkeyOffered` is open (the switch, the app, the SDK), and otherwise sends auth-params with `method: 'passkey'`
+  among `methods`. Core now takes `method` in auth-params when it is one of `methods` (passkey included): **6-2's
+  window must open on its passkey step for it**; the 6-1 window ignores it, so a Google-and-passkey app goes straight
+  to Google until 6-2.*
+- *`passkeyRemoval` is `{effectiveAtMs, requestedByKind, inForce, final} | null` (the table's `effectiveAt` renamed to
+  the SDK's `…Ms` form, as in `AccountMethod` and `LinkChange`). `requestedByKind` is `passkey` when the passkey
+  itself asked, the member's provider when a member asked, and null when the asker is no longer in the wallet;
+  `effectiveAtMs` is the in-force time once in force; `final` is in force and recorded. An SDK of 0.8.0 or later
+  always gets the key (null for a Google or email wallet); an older one gets `{methods}` exactly. A passkey wallet's
+  account is read on both providers (`readPasskeyAccount`), and a disagreement or a provider down is
+  `api_unavailable`, never an answer from one provider.*
+- *The demo's button says "Sign in with a passkey", like "Sign in with Google" and "Sign in with email" beside it
+  (the Tech Lead's choice, D1036; the window's chooser keeps W1), and W2 is its progress line. The "Last login" stats cell shows the time alone for a passkey login (no note). It shows only when the demo's build has the manifest's `passkey` block (none today). For a
+  passkey `login_method_unavailable` it shows the SDK's own sentence, since the demo's sentence for that code is
+  about email.*
+- *The e2e stack has passkeys on (`E2E_ENV.passkey`, `PASSKEYS: 'on'`, the scope's passkey client on the mocked
+  chain for apps that list it; the preview and live envs without them). `passkey-old-sdk.spec.ts` shows a page naming
+  0.7.0 is offered Google and email only, sent nothing naming a passkey, and refused a passkey by name, against the
+  same app where a page naming 0.8.0 is offered one; `demo-passkey-button.spec.ts` covers the demo's button.*
+
 **Piece 6 is 17 to 21 days, not this spec's 10 to 13:** the old estimate had no removal screens, no Home cancel, no SDK
 gate and one backup path. With P5-a to P5-c (6 to 8) running first or beside, and 6-4 to 6-6 side by side, the
 elapsed time from start to staff testing on sandbox-dev (after 6-1, 6-2, 6-3 and the v7 upgrade) is about 10 to 12

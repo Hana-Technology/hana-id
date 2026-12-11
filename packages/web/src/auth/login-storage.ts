@@ -62,6 +62,12 @@ export interface FollowEntry {
    * `nonce`; `/login/callback` never does.
    */
   exit?: boolean;
+  /**
+   * Passkey sign-in (piece 6-2): the vault's notice in slot `next`, already read by the sign-in window (a slot is read
+   * once), as the relay gave it (still encrypted under the login's relay key, which this entry holds anyway). The email
+   * step's follow-up mode starts with it instead of reading that slot again.
+   */
+  ahead?: { iv: string; ct: string; serverTimeMs: number };
 }
 
 interface LoginEntry {
@@ -87,6 +93,7 @@ interface LoginEntry {
   ob?: CaseBProof;
   x?: 1;
   ex?: 1;
+  a?: { iv: string; ct: string; t: number };
 }
 
 /** What /login/callback takes: the relay key and /login's timings (null for a pk_live_ app). */
@@ -98,6 +105,16 @@ export interface TakenLogin extends FollowEntry {
 /** A session nonce (core protocol.ts `isNonce`). */
 const NONCE = /^[A-Za-z0-9_-]{43}$/u;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** A relay value as stored beside `next` (piece 6-2): base64url parts of a bounded size, and the API's time. */
+const isAhead = (v: unknown): v is { iv: string; ct: string; t: number } =>
+  isObj(v) &&
+  Object.keys(v).length === 3 &&
+  typeof v.iv === 'string' &&
+  /^[A-Za-z0-9_-]{16}$/u.test(v.iv) &&
+  typeof v.ct === 'string' &&
+  /^[A-Za-z0-9_-]{22,16384}$/u.test(v.ct) &&
+  Number.isSafeInteger(v.t) &&
+  (v.t as number) >= 0;
 const isCaseB = (v: unknown): v is CaseBProof =>
   isObj(v) && typeof v.linkTicket === 'string' && /^[A-Za-z0-9_-]{22,64}$/u.test(v.linkTicket) && typeof v.emailSub === 'string' && /^e1\.[A-Za-z0-9_-]{43}$/u.test(v.emailSub);
 
@@ -129,6 +146,7 @@ function readEntry(storage: Storage, key: string): LoginEntry | null {
       ...(isCaseB(e.ob) ? { ob: { linkTicket: e.ob.linkTicket, emailSub: e.ob.emailSub } } : {}),
       ...(e.x === 1 ? { x: 1 as const } : {}),
       ...(e.ex === 1 ? { ex: 1 as const } : {}),
+      ...(isAhead(e.a) ? { a: { iv: e.a.iv, ct: e.a.ct, t: e.a.t } } : {}),
     };
   } catch {
     return null;
@@ -181,7 +199,9 @@ export function storeLoginEntry(storage: Storage, relayId: string, relayKey: Uin
     ...(follow.offer ? { ob: follow.offer } : {}),
     ...(follow.cancelled ? { x: 1 as const } : {}),
     ...(follow.exit ? { ex: 1 as const } : {}),
+    ...(follow.ahead ? { a: { iv: follow.ahead.iv, ct: follow.ahead.ct, t: follow.ahead.serverTimeMs } } : {}),
   };
+  if (entry.a && (!isAhead(entry.a) || entry.next === undefined)) throw new Error('Malformed notice');
   storage.setItem(LOGIN_ENTRY_PREFIX + relayId, JSON.stringify(entry));
 }
 
@@ -263,6 +283,7 @@ const toTaken = (e: LoginEntry): TakenLogin | null => {
     ...(e.ob ? { offer: e.ob } : {}),
     ...(e.x ? { cancelled: true } : {}),
     ...(e.ex ? { exit: true } : {}),
+    ...(e.a ? { ahead: { iv: e.a.iv, ct: e.a.ct, serverTimeMs: e.a.t } } : {}),
   };
 };
 

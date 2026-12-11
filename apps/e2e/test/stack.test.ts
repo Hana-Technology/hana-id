@@ -44,6 +44,7 @@ import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { PREVIEW_CHAINS, isEndpointUrl } from '@hana-id/core/evm-preview';
 // The manifest's own rules for the block (apps/e2e doesn't depend on @hana-id/env: read from its source).
 import { evmPreviewOrigins, evmPreviewProblems } from '../../../packages/env/src/evm-preview.ts';
+import { passkeyProblems } from '../../../packages/env/src/schema.ts';
 import { e2eRelayer } from '../src/relayer-key.ts';
 import {
   ADMIN_LANES,
@@ -70,6 +71,9 @@ import {
   EVM_RPC,
   PARTNER_ORIGIN,
   PORTS,
+  PASSKEY_AUTH_ORIGIN,
+  PASSKEY_ENV,
+  PASSKEY_ENV_NAME,
   PREVIEW_AUTH_ORIGIN,
   PREVIEW_ENV,
   PREVIEW_ENV_NAME,
@@ -94,6 +98,8 @@ describe('the e2e env', () => {
   it('pins a usable CKD key and loopback Hana origins on different ports', () => {
     expect(ckdKeyProblem(E2E_ENV)).toBeNull();
     expect(E2E_ENV.devEnv).toBe(true);
+    // Passkeys on for the stack's pages (passkey piece 6-3): the domain is the auth origin's exact host.
+    expect(E2E_ENV.passkey).toEqual({ rpId: new URL(E2E_ENV.authOrigin).hostname });
     expect(new Set([E2E_ENV.vaultOrigin, E2E_ENV.authOrigin, E2E_ENV.apiUrl, E2E_ENV.rpc]).size).toBe(4);
   });
 
@@ -130,7 +136,7 @@ describe('the e2e env', () => {
     }
     expect(portBase('')).toBe(DEFAULT_PORT_BASE);
     expect(portBase('4510')).toBe(4510);
-    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, near: 4550, nearFallback: 4551, evm: 4560 });
+    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, near: 4550, nearFallback: 4551, evm: 4560 });
     for (const bad of ['80', '65500', '45.5', '4510x', '-1', ' 0x1000']) expect(() => portBase(bad)).toThrow(/HANA_E2E_PORT_BASE/u);
     // A base that puts a port on one browsers refuse (5010 + 50 = 5060, SIP) fails at once, not in the tests.
     expect(() => portBase('5010')).toThrow(/port 5060, which browsers refuse/u);
@@ -143,7 +149,7 @@ describe('the e2e env', () => {
     expect(Number(new URL(STAMPS_ORIGIN).port)).toBe(base + 3);
     // The admin portal's lanes (D873): the hand-test lane, then one per browser project.
     expect(Object.values(ADMIN_LANES).map((o) => Number(new URL(o).port))).toEqual([base + 33, base + 34, base + 35, base + 36]);
-    expect(new Set(Object.values(PORTS)).size).toBe(25);
+    expect(new Set(Object.values(PORTS)).size).toBe(26);
   });
 
   it('gives live mode an env of its own whose every origin is https, not loopback, and routed to the stack', () => {
@@ -166,12 +172,28 @@ describe('the e2e env', () => {
     expect(LIVE_UPSTREAMS[LIVE_EVM_RPC]).toBe(EVM_RPC);
     for (const o of [LIVE_VAULT_ORIGIN, LIVE_AUTH_ORIGIN, LIVE_API_URL]) expect(LIVE_UPSTREAMS[o]).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/u);
     // The same chain, accounts and test MPC as the e2e env; its own name and origins.
-    const { emailIssuerUrl: _u, emailIss: _i, rpcFallback: _f, ...noEmail } = E2E_ENV;
-    // Live mode runs no email issuer (so no link) and no second RPC.
+    const { emailIssuerUrl: _u, emailIss: _i, rpcFallback: _f, passkey: _p, ...noEmail } = E2E_ENV;
+    // Live mode runs no email issuer (so no link), no second RPC and no passkeys (its auth host isn't E2E_ENV's).
     expect(LIVE_ENV).toEqual({ ...noEmail, name: LIVE_ENV_NAME, apiUrl: LIVE_API_URL, vaultOrigin: LIVE_VAULT_ORIGIN, authOrigin: LIVE_AUTH_ORIGIN, rpc: LIVE_NEAR_RPC });
     expect(ckdKeyProblem(LIVE_ENV)).toBeNull();
     expect(isScopeId(LIVE_SCOPE_ID)).toBe(true);
     expect(LIVE_SCOPE_ID).not.toBe('e2e');
+  });
+
+  it('gives passkeys an env of their own (piece 6-2): E2E_ENV with a passkey domain, its auth pages at localhost on their own port', () => {
+    // E2E_ENV's own passkey domain (piece 6-3) is its auth origin's host, an IP address WebAuthn refuses; live mode and
+    // the preview have none.
+    expect(E2E_ENV.passkey).toEqual({ rpId: new URL(E2E_ENV.authOrigin).hostname });
+    for (const e of [LIVE_ENV, PREVIEW_ENV]) expect(e).not.toHaveProperty('passkey');
+    const { name: _n, authOrigin: _a, passkey, ...rest } = PASSKEY_ENV;
+    const { name: _en, authOrigin: _ea, passkey: _ep, ...e2eRest } = E2E_ENV;
+    expect(rest).toEqual(e2eRest);
+    expect(PASSKEY_ENV.name).toBe(PASSKEY_ENV_NAME);
+    expect(Number(new URL(PASSKEY_AUTH_ORIGIN).port)).toBe(PORTS.passkeyAuth);
+    // WebAuthn refuses an IP address as its domain; the manifest's rule: exactly the auth origin's host, a second RPC.
+    expect(passkey).toEqual({ rpId: 'localhost' });
+    expect(new URL(PASSKEY_AUTH_ORIGIN).hostname).toBe('localhost');
+    expect(passkeyProblems(PASSKEY_ENV)).toEqual([]);
   });
 
   it('gives the EVM preview an env of its own (D976 phase 2): E2E_ENV with the switch on, its auth pages on their own port', () => {
@@ -179,8 +201,10 @@ describe('the e2e env', () => {
     expect(E2E_ENV).not.toHaveProperty('evmPreview');
     expect(LIVE_ENV).not.toHaveProperty('evmPreview');
     const { name: _n, authOrigin: _a, evmPreview, ...rest } = PREVIEW_ENV;
-    const { name: _en, authOrigin: _ea, ...e2eRest } = E2E_ENV;
+    // …and no passkeys (passkey piece 6-3): the passkey domain is E2E_ENV's auth host alone.
+    const { name: _en, authOrigin: _ea, passkey: _ep, ...e2eRest } = E2E_ENV;
     expect(rest).toEqual(e2eRest);
+    expect(PREVIEW_ENV).not.toHaveProperty('passkey');
     expect(PREVIEW_ENV.name).toBe(PREVIEW_ENV_NAME);
     expect(Number(new URL(PREVIEW_AUTH_ORIGIN).port)).toBe(PORTS.previewAuth);
     expect(PREVIEW_AUTH_ORIGIN).not.toBe(AUTH_ORIGIN);
@@ -315,7 +339,7 @@ describe('Google stub', () => {
   it('accepts the spec’s request (and max_age=0) and refuses anything else', () => {
     expect(checkAuthRequest(authUrl())).toMatchObject({ ok: true, request: { clientId: 'c', nonce: 'n', state: 's', maxAge: null, redirectUri: CALLBACK_URL } });
     // Each env's authOrigin callback is a registered redirect URI (live mode's included), nothing else.
-    expect(CALLBACK_URLS).toEqual([CALLBACK_URL, `${LIVE_AUTH_ORIGIN}/login/callback`]);
+    expect(CALLBACK_URLS).toEqual([CALLBACK_URL, `${LIVE_AUTH_ORIGIN}/login/callback`, `${PASSKEY_AUTH_ORIGIN}/login/callback`]);
     expect(checkAuthRequest(authUrl({ redirect_uri: `${LIVE_AUTH_ORIGIN}/login/callback` }))).toMatchObject({ ok: true, request: { redirectUri: `${LIVE_AUTH_ORIGIN}/login/callback` } });
     expect(checkAuthRequest(authUrl({ max_age: '0' }))).toMatchObject({ ok: true, request: { maxAge: '0' } });
     const bads: Record<string, string | null>[] = [{ scope: 'openid email' }, { response_type: 'code' }, { response_mode: 'query' }, { prompt: null }, { redirect_uri: `${AUTH_ORIGIN}/cb` }, { redirect_uri: `${LIVE_VAULT_ORIGIN}/login/callback` }, { redirect_uri: null }, { nonce: null }, { state: null }, { max_age: '60' }, { login_hint: 'x' }];

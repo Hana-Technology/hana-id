@@ -1,7 +1,7 @@
 ### D1043. A linked member's sign-in may go on without waiting for the email match
-- Date 2026-12-11 · Status: **decided by the Tech Lead on 2026-12-11; built on `perf/linked-match-skip`, not
-  merged, not deployed. Before merge: a security review of the built rule against the design's section 5, confirmed
-  by a second person** · Branch: `perf/linked-match-skip` · Docs: `docs/architecture.md`, `docs/security.md`,
+- Date 2026-12-11 · Status: **decided by the Tech Lead on 2026-12-11; built on `perf/linked-match-skip`;
+  security-reviewed and re-reviewed (PR 364), then confirmed by the Tech Lead as the second person on 2026-12-11;
+  not deployed** · Branch: `perf/linked-match-skip` · Docs: `docs/architecture.md`, `docs/security.md`,
   `docs/operations.md` ("Sign-in step 4"), `docs/linked-match-skip-spec.md` (the design, now history),
   `docs/README.md`, `docs/roadmap.md` · Follows D995 (sign-in step 4), D1010 (the `hana-match:why-*` marks) and
   the measurements of 2026-12-11 (recorded with PR 360, branch `perf/instant-signin-lookup`, not merged yet).
@@ -37,6 +37,11 @@
   4. Skipping the notice's round trip for a link this browser already kept: not built.
   5. A pin naming the root is required: a new browser waits and shows the notice.
   6. Review: a security review of the built rule, and a second person confirming it, before merge.
+- **Review and confirmation (decision 6).** PR 364 had an automated security check, a security review and a
+  re-review; their findings are built in (confirm or forget with a per-sign-in marker, a contradicting answer
+  forgets either word, the word read from the store, the marker's write waited for). **Confirmed by the Tech Lead,
+  as the second person, on 2026-12-11:** the go-ahead on a remembered `silent`, with the one sign-in without the
+  member's notice as the accepted cost.
 - **One deviation from the design, and why (stricter; agreed with the coordinating session, no one is slower).**
   As designed, every sign-in whose pin names another root would wait for both providers (up to the 300 ms grace)
   before it could decide to wait for the match; today the pin ends that at once. So a member who must still wait

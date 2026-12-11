@@ -68,6 +68,8 @@ describe('the passkey_check notice', () => {
       { t: 'passkey_check', result: 'unchecked', code: 'providers_disagree' },
       { t: 'passkey_check', result: 'removed', effectiveAtMs: 5 },
       { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5 },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, waitMs: 600_000 },
+      { t: 'passkey_check', result: 'removed', effectiveAtMs: 5, waitMs: 0, recorded: true },
     ]) {
       expect(isFollowNotice(n), JSON.stringify(n)).toBe(true);
       expect(isUnansweredNotice(n as never)).toBe(false);
@@ -82,6 +84,10 @@ describe('the passkey_check notice', () => {
       { t: 'passkey_check', result: 'unchecked', code: 'Has Spaces' },
       { t: 'passkey_check', result: 'unchecked', code: 'x'.repeat(65) },
       { t: 'passkey_check', result: 'unchecked', sub: 'ab' },
+      { t: 'passkey_check', result: 'not_ready', waitMs: 5 },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, waitMs: -1 },
+      { t: 'passkey_check', result: 'removal_waiting', effectiveAtMs: 5, recorded: true },
+      { t: 'passkey_check', result: 'removed', effectiveAtMs: 5, recorded: false },
     ]) {
       expect(isFollowNotice(n), JSON.stringify(n)).toBe(false);
     }
@@ -126,14 +132,25 @@ describe('auth-params offering a passkey', () => {
     expect(ok({ methods: ['google', 'passkey'], passkeyExpiresAtMs, followKey, emailRecord: true })).toBe(true);
   });
 
-  it('never alone, out of order, without its end time or key, asked for by name, or the end time without a passkey', () => {
+  it('asked for by name (piece 6-3): only among the offered methods, with no email hint', () => {
+    expect(ok({ methods: ['google', 'passkey'], passkeyExpiresAtMs, followKey, method: 'passkey' })).toBe(true);
+    expect(ok({ methods: ['google', 'email', 'passkey'], passkeyExpiresAtMs, followKey, method: 'passkey' })).toBe(true);
+    expect(ok({ methods: ['google', 'email'], followKey, method: 'passkey' })).toBe(false);
+    expect(ok({ method: 'passkey' })).toBe(false);
+    expect(ok({ methods: ['google', 'email', 'passkey'], passkeyExpiresAtMs, followKey, method: 'passkey', emailHint: 'a@b.example' })).toBe(false);
+    // The email hint keeps its own rule beside an offered passkey: no method, or email.
+    expect(ok({ methods: ['google', 'email', 'passkey'], passkeyExpiresAtMs, followKey, emailHint: 'a@b.example' })).toBe(true);
+    expect(ok({ methods: ['google', 'email', 'passkey'], passkeyExpiresAtMs, followKey, method: 'email', emailHint: 'a@b.example' })).toBe(true);
+    expect(ok({ methods: ['google', 'email', 'passkey'], passkeyExpiresAtMs, followKey, method: 'google', emailHint: 'a@b.example' })).toBe(false);
+  });
+
+  it('never alone, out of order, without its end time or key, or the end time without a passkey', () => {
     expect(ok({ methods: ['passkey'], passkeyExpiresAtMs, followKey })).toBe(false);
     expect(ok({ methods: ['passkey', 'google'], passkeyExpiresAtMs, followKey })).toBe(false);
     expect(ok({ methods: ['google', 'passkey', 'passkey'], passkeyExpiresAtMs, followKey })).toBe(false);
     expect(ok({ methods: ['google', 'passkey'], followKey })).toBe(false);
     expect(ok({ methods: ['google', 'passkey'], passkeyExpiresAtMs })).toBe(false);
     expect(ok({ methods: ['google', 'passkey'], passkeyExpiresAtMs: -1, followKey })).toBe(false);
-    expect(ok({ methods: ['google', 'passkey'], passkeyExpiresAtMs, followKey, method: 'passkey' })).toBe(false);
     expect(ok({ methods: ['google', 'email'], passkeyExpiresAtMs, followKey })).toBe(false);
     expect(ok({ passkeyExpiresAtMs })).toBe(false);
     // Email's own rules hold: no address hint and no email record without email.

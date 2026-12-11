@@ -5,7 +5,7 @@
 // passkeys, the app lists them and the page's SDK is PASSKEY_SDK_MIN or later: older SDKs never see a passkey.
 import { p256 } from '@noble/curves/nist';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { type FollowNotice, type RelayPasskeyAnswer, base64UrlEncode, decryptRelayValue, followSlot, identityKeyHex, isFollowNotice, sessionMessage, sha256, toHex, utf8, verifyEd25519 } from '@hana-id/core';
+import { type FollowNotice, type RelayPasskeyAnswer, base64UrlEncode, decryptRelayValue, followSlot, identityKeyHex, isFollowNotice, passkeySwitchLeg, sessionMessage, sha256, toHex, utf8, verifyEd25519 } from '@hana-id/core';
 import {
   PASSKEY_ALG_ES256,
   PASSKEY_ALG_RS256,
@@ -24,12 +24,13 @@ import {
 } from '@hana-id/core/passkey';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { RSA_PASSKEYS_READ_MAX, isPasskeyLoginPath, passkeyOffered, parsePasskeyConfig, parsePasskeyRecord } from '../../src/vault/passkey.ts';
-import { Browser, ENV, type Google, type LoginRun, RPC_FALLBACK, SCOPE, type Tab, apiError, google, login, makeConfig, mpcAnswer, persisted, popupHello, readyTab } from './harness.ts';
+import { Browser, EMAIL_ENV, EMAIL_SUB, ENV, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, SUB, type Tab, apiError, emailClaims, emailIssuer, enableEmail, google, login, makeConfig, mpcAnswer, persisted, popupHello, readyTab, tokenClaims } from './harness.ts';
 
 let g: Google;
+let issuer: EmailIssuer;
 const tabs: Tab[] = [];
 beforeAll(async () => {
-  g = await google();
+  [g, issuer] = await Promise.all([google(), emailIssuer()]);
 });
 afterEach(() => {
   for (const t of tabs.splice(0)) {
@@ -41,6 +42,7 @@ afterEach(() => {
 const RP_ID = new URL(ENV.authOrigin).hostname;
 /** An env whose build has passkeys on, with two NEAR providers. */
 const PK_ENV: HanaEnv = Object.freeze({ ...ENV, rpcFallback: RPC_FALLBACK, passkey: { rpId: RP_ID } });
+const PK_EMAIL_ENV: HanaEnv = Object.freeze({ ...EMAIL_ENV, rpcFallback: RPC_FALLBACK, passkey: { rpId: RP_ID } });
 const SDK = '0.8.0';
 const OLD_SDKS = ['0.0.0', '0.5.2', '0.7.0'];
 
@@ -220,9 +222,13 @@ describe('a passkey sign-in (ES256)', () => {
     const stages = t.events.filter((e) => e.event === 'loginProgress').map((e) => (e.data as { stage: string }).stage);
     expect(stages).toContain('passkey');
     expect(stages).not.toContain('google');
-    // pk_test_ timings included: the stage names are a Google sign-in's.
+    // pk_test_ timings name the passkey's own stage (piece 6-2: the kind the progress stage already told), and nothing
+    // else of the passkey reaches the page.
     const others = t.portMessages.filter((m) => !(typeof m === 'object' && m !== null && (m as { event?: string }).event === 'loginProgress'));
-    expect(others.filter((m) => JSON.stringify(m).includes('passkey'))).toEqual([]);
+    const text = JSON.stringify(others);
+    expect(text).toMatch(/"passkey":\d/u);
+    expect(text).not.toMatch(/"google":\d/u);
+    expect(text.replace(/"passkey(?:Prompt)?":[\d.]+/gu, '')).not.toContain('passkey');
     expect(JSON.stringify(others)).not.toContain(subOf(d));
   });
 
@@ -459,13 +465,28 @@ describe('every doubt is a refusal before anything is sent', () => {
 const START_PLUS = 1_800_000_000_000 + 300_000;
 
 describe('a removal, read before `leave`', () => {
-  const retirement = (effectiveAtMs: number, inForce: boolean) => ({
+  const retirement = (effectiveAtMs: number, inForce: boolean, recorded = false) => ({
     requested_by: 'ab'.repeat(32),
     requested_at_ms: effectiveAtMs - 7 * 86_400_000,
     effective_at_ms: effectiveAtMs,
     in_force: inForce,
     in_force_at_ms: inForce ? effectiveAtMs : null,
-    recorded: false,
+    recorded,
+  });
+
+  it('in force and recorded: the notice says so (the window then names the date, D1017 line 8); `{error}` ends the sign-in', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const at = b.timers.now - 86_400_000;
+    b.backend.retirements.set(identityKeyHex(SCOPE, 'passkey', subOf(d)), retirement(at, true, true));
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run));
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removed', effectiveAtMs: at, waitMs: 7 * 86_400_000, recorded: true });
+    await reply(t, run, 2, { error: 'passkey_removed' });
+    expect((await pending).error?.code).toBe('login_cancelled');
+    expect(b.backend.passkeyLogins).toEqual([]);
   });
 
   it('waiting: the window is told before the wallet opens; `keep` goes on', async () => {
@@ -477,7 +498,7 @@ describe('a removal, read before `leave`', () => {
     const t = await tab(b);
     const { run, pending } = await start(t);
     await relay(t, run, await answer(d, run));
-    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removal_waiting', effectiveAtMs });
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removal_waiting', effectiveAtMs, waitMs: 7 * 86_400_000 });
     expect(b.backend.passkeyLogins).toEqual([]);
     await reply(t, run, 2, { choice: 'keep' });
     expect((await pending).error).toBeUndefined();
@@ -493,10 +514,10 @@ describe('a removal, read before `leave`', () => {
     const t = await tab(b);
     const { run, pending } = await start(t);
     await relay(t, run, await answer(d, run));
-    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removal_waiting', effectiveAtMs });
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removal_waiting', effectiveAtMs, waitMs: 7 * 86_400_000 });
     b.timers.advance(4.5 * 60_000);
     await reply(t, run, 2, { choice: 'keep' });
-    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_check', result: 'removed', effectiveAtMs });
+    expect(await notice(t, run, 4)).toEqual({ t: 'passkey_check', result: 'removed', effectiveAtMs, waitMs: 7 * 86_400_000 });
     await reply(t, run, 4, { error: 'passkey_cancelled' });
     expect((await pending).error?.code).toBe('login_cancelled');
     expect(b.backend.passkeyLogins).toEqual([]);
@@ -512,7 +533,7 @@ describe('a removal, read before `leave`', () => {
     const t = await tab(b);
     const { run, pending } = await start(t);
     await relay(t, run, await answer(d, run));
-    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removed', effectiveAtMs: at });
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'removed', effectiveAtMs: at, waitMs: 7 * 86_400_000 });
     // `keep` is no answer to a done removal.
     await reply(t, run, 2, { choice: 'keep' });
     expect((await pending).error?.code).toBe('token_invalid');
@@ -531,6 +552,168 @@ describe('a removal, read before `leave`', () => {
     }
     expect((await pending).error?.code).toBe('login_cancelled');
     expect(b.backend.passkeyLogins).toEqual([]);
+  });
+});
+
+describe('“Use another way” after a check (D1035, the Tech Lead’s decision)', () => {
+  /** The switch leg of the notice in `at`: its first slot, and its follow-up key. */
+  const legOf = (run: LoginRun, at: number) => passkeySwitchLeg(run.params.followKey as Uint8Array, at);
+  const googleToken = (t: Tab, run: LoginRun, over: Record<string, unknown> = {}) => g.token(tokenClaims(run.params, over, t.browser.timers.now));
+
+  /** A passkey sign-in up to its first `passkey_check` (`not_ready`: no record), then `{choice: 'other'}`. */
+  async function switched(b: Browser, o: Parameters<typeof readyTab>[1] = {}) {
+    const d = esDevice();
+    const t = await tab(b, o);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run));
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'not_ready' });
+    await reply(t, run, 2, { choice: 'other' });
+    return { d, t, run, pending, leg: legOf(run, 2) };
+  }
+
+  it('goes on as a fresh Google sign-in on the leg’s own slot: the Google wallet, nothing of the passkey', async () => {
+    const b = passkeyBrowser();
+    const { d, t, run, pending, leg } = await switched(b);
+    t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage: 'google' }, origin: ENV.authOrigin, source: run.popup });
+    await b.backend.writeRelay(leg.id, run.params.relayKey as Uint8Array, { idToken: await googleToken(t, run) });
+    const r = await pending;
+    // The page's progress ends on the leg's token after Google, never on Google.
+    const stages = t.events.filter((e) => e.event === 'loginProgress').map((e) => (e.data as { stage: string }).stage);
+    expect(stages.lastIndexOf('token')).toBeGreaterThan(stages.indexOf('google'));
+    expect(stages.indexOf('google')).toBeGreaterThan(-1);
+    expect(r.error).toBeUndefined();
+    await persisted(t);
+    expect(sessionPaths(b)).toEqual([`${SCOPE}#google#${SUB}#0`]);
+    expect(sessionPaths(b)).not.toContain(pathOf(d));
+    expect(b.backend.passkeyLogins).toEqual([]);
+    // No follow-up slot of the login is written after the answer (an app without email: a Google sign-in has none).
+    expect(b.backend.relayWrites).not.toContain(followSlot(run.params.followKey as Uint8Array, 4).id);
+  });
+
+  it('pk_test_ timings hold Google’s stages, never the passkey’s, and still add up', async () => {
+    const b = passkeyBrowser();
+    const { t, run, pending, leg } = await switched(b);
+    await b.backend.writeRelay(leg.id, run.params.relayKey as Uint8Array, { idToken: await googleToken(t, run) });
+    expect((await pending).error).toBeUndefined();
+    const text = JSON.stringify(t.portMessages);
+    expect(text).toMatch(/"google":\d/u);
+    expect(text).not.toMatch(/"passkey(?:Prompt)?":/u);
+  });
+
+  it('the token is checked from scratch: the login’s own nonce only (not the passkey’s), and its audience', async () => {
+    const passkeyNonce = (run: LoginRun) => {
+      const p = run.params;
+      return passkeySessionNonce({ signer: p.signer as string, scopeId: p.scopeId as string, sessionPublicKey: p.sessionPublicKey as Uint8Array, expiresAtMs: p.expiresAtMs as number, keyIndex: p.keyIndex as number, maxUses: p.maxUses as number, salt: p.salt as Uint8Array });
+    };
+    for (const over of [{ nonce: 'passkey' }, { nonce: 'f'.repeat(64) }, { aud: 'other.apps.googleusercontent.com', azp: 'other.apps.googleusercontent.com' }]) {
+      const b = passkeyBrowser();
+      const { t, run, pending, leg } = await switched(b);
+      const claims = over.nonce === 'passkey' ? { nonce: toHex(passkeyNonce(run)) } : over;
+      await b.backend.writeRelay(leg.id, run.params.relayKey as Uint8Array, { idToken: await googleToken(t, run, claims) });
+      expect((await pending).error?.code, JSON.stringify(over)).toBeDefined();
+      expect(b.backend.sessions.size).toBe(0);
+    }
+  });
+
+  it('a passkey answer on the leg is refused (no second passkey attempt, no second switch)', async () => {
+    const b = passkeyBrowser();
+    const { d, run, pending, leg } = await switched(b);
+    record(b, d);
+    await b.backend.writeRelay(leg.id, run.params.relayKey as Uint8Array, { passkey: await answer(d, run) });
+    expect((await pending).error?.code).toBe('token_invalid');
+    expect(b.backend.passkeyLogins).toEqual([]);
+    expect(b.backend.sessions.size).toBe(0);
+  });
+
+  it('a token written anywhere but the leg’s slot is never read: the login’s spent slot, the next follow-up slot', async () => {
+    const b = passkeyBrowser();
+    const { t, run, pending, leg } = await switched(b);
+    const token = await googleToken(t, run);
+    await b.backend.writeRelay(followSlot(run.params.followKey as Uint8Array, 4).id, run.params.relayKey as Uint8Array, { idToken: token });
+    await b.backend.writeRelay(followSlot(leg.followKey, 1).id, run.params.relayKey as Uint8Array, { idToken: token });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(b.backend.sessions.size).toBe(0);
+    await b.backend.writeRelay(leg.id, run.params.relayKey as Uint8Array, { idToken: token });
+    expect((await pending).error).toBeUndefined();
+  });
+
+  it('an email app: the leg has its own follow-up channel (the vault’s notices on the leg’s key, none on the login’s)', async () => {
+    const b = passkeyBrowser();
+    enableEmail(b.backend, issuer);
+    b.backend.app = { ...b.backend.app, loginMethods: ['google', 'email', 'passkey'] };
+    const { t, run, pending, leg } = await switched(b, { env: PK_EMAIL_ENV });
+    expect(run.params.methods).toEqual(['google', 'email', 'passkey']);
+    await b.backend.writeRelay(leg.id, run.params.relayKey as Uint8Array, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)) });
+    expect((await pending).error).toBeUndefined();
+    await persisted(t);
+    expect(sessionPaths(b)).toEqual([`${SCOPE}#email#${EMAIL_SUB}#0`]);
+    const n = await decryptRelayValue(run.params.relayKey as Uint8Array, followSlot(leg.followKey, 2).id, await b.backend.takeRelay(followSlot(leg.followKey, 2).id), isFollowNotice);
+    expect(n.t).toBe('leave');
+    expect(b.backend.relayWrites).not.toContain(followSlot(run.params.followKey as Uint8Array, 4).id);
+  });
+
+  it('only after “not ready” (where the window offers it): after a removal, in force or waiting, it is refused', async () => {
+    for (const inForce of [true, false]) {
+      const b = passkeyBrowser();
+      const d = esDevice();
+      record(b, d);
+      const at = inForce ? b.timers.now - 1000 : b.timers.now + 86_400_000;
+      b.backend.retirements.set(identityKeyHex(SCOPE, 'passkey', subOf(d)), {
+        requested_by: 'ab'.repeat(32),
+        requested_at_ms: at - 7 * 86_400_000,
+        effective_at_ms: at,
+        in_force: inForce,
+        in_force_at_ms: inForce ? at : null,
+        recorded: false,
+      });
+      const t = await tab(b);
+      const { run, pending } = await start(t);
+      await relay(t, run, await answer(d, run));
+      expect((await notice(t, run, 2)) as { result: string }).toMatchObject({ t: 'passkey_check', result: inForce ? 'removed' : 'removal_waiting' });
+      await reply(t, run, 2, { choice: 'other' });
+      expect((await pending).error?.code, String(inForce)).toBe('token_invalid');
+      // Nothing was switched: the leg is never read, nothing opened.
+      await b.backend.writeRelay(legOf(run, 2).id, run.params.relayKey as Uint8Array, { idToken: await googleToken(t, run) });
+      expect(b.backend.sessions.size).toBe(0);
+      expect(b.backend.passkeyLogins).toEqual([]);
+    }
+  });
+
+  it('only as the answer to a passkey check: in the login’s first slot it is refused', async () => {
+    const b = passkeyBrowser();
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { choice: 'other' });
+    expect((await pending).error?.code).toBe('token_invalid');
+    expect(b.backend.sessions.size).toBe(0);
+  });
+
+  it('only from the window over the follow-up channel: an answer under any other key is no answer', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run));
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'not_ready' });
+    // The right slot (the API sees its id), the wrong relay key: only the window and the vault hold the login's.
+    await b.backend.writeRelay(followSlot(run.params.followKey as Uint8Array, 3).id, new Uint8Array(32).fill(9), { choice: 'other' });
+    const r = await pending;
+    expect(r.error?.code).not.toBeUndefined();
+    expect(b.backend.sessions.size).toBe(0);
+    // Nothing was switched: the leg is never read.
+    await b.backend.writeRelay(legOf(run, 2).id, run.params.relayKey as Uint8Array, { idToken: await googleToken(t, run) });
+    expect(b.backend.sessions.size).toBe(0);
+  });
+
+  it('old SDKs: never offered a passkey, so never a check to answer; `other` in their first slot is refused', async () => {
+    for (const sdk of OLD_SDKS) {
+      const b = passkeyBrowser();
+      const t = await tab(b, { sdk });
+      const { run, pending } = await start(t);
+      expect(run.params).not.toHaveProperty('passkeyExpiresAtMs');
+      await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { choice: 'other' });
+      expect((await pending).error?.code).toBe('token_invalid');
+    }
   });
 });
 
@@ -658,5 +841,170 @@ describe('what the vault takes from the chain', () => {
     const sub = 'ab'.repeat(32);
     expect(isPasskeyLoginPath(`${SCOPE}#passkey#${sub}#0`, SCOPE)).toBe(true);
     for (const p of [`x${SCOPE}#passkey#${sub}#0`, `${SCOPE}#passkey#${sub.toUpperCase()}#0`, `${SCOPE}#passkey#${sub}x#0`, `${SCOPE}#google#${sub}#0`, `${SCOPE}#passkey#${sub}#`]) expect(isPasskeyLoginPath(p, SCOPE), p).toBe(false);
+  });
+});
+
+// ---- piece 6-3: the SDK's part (a passkey asked for by name; hana.account()'s passkeyRemoval) ----
+
+describe('hana.login({method: "passkey"}) (piece 6-3)', () => {
+  it('opens the window on its passkey step: a passkey offered and named, its end time, the follow-up key; the sign-in goes on', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b);
+    const { run, pending } = await start(t, { method: 'passkey' });
+    expect(run.params.methods).toEqual(['google', 'passkey']);
+    expect(run.params.method).toBe('passkey');
+    expect(run.params.passkeyExpiresAtMs).toBe(Math.floor(b.timers.now) + 600_000);
+    expect(run.params.followKey).toBeInstanceOf(Uint8Array);
+    expect(run.params).not.toHaveProperty('emailHint');
+    await relay(t, run, await answer(d, run));
+    expect((await pending).error).toBeUndefined();
+    expect(sessionPaths(b)).toEqual([pathOf(d)]);
+  });
+
+  it('with email on too: all three offered, the passkey named, no email hint', async () => {
+    const b = passkeyBrowser();
+    enableEmail(b.backend, issuer);
+    b.backend.app = { ...b.backend.app, loginMethods: ['google', 'email', 'passkey'] };
+    const t = await tab(b, { env: { ...EMAIL_ENV, rpcFallback: RPC_FALLBACK, passkey: { rpId: RP_ID } } });
+    const { run, pending } = await start(t, { method: 'passkey' });
+    expect(run.params.methods).toEqual(['google', 'email', 'passkey']);
+    expect(run.params.method).toBe('passkey');
+    expect(run.params).not.toHaveProperty('emailHint');
+    await t.request('hana_cancelLogin');
+    expect((await pending).error?.code).toBe('login_cancelled');
+  });
+
+  it('where no passkey is offered (old SDKs, the switch off, the app not listing it): login_method_unavailable, no window parameters', async () => {
+    const cases: [string, Browser, HanaEnv, string][] = [
+      ...OLD_SDKS.map((sdk): [string, Browser, HanaEnv, string] => [`sdk ${sdk}`, passkeyBrowser(), PK_ENV, sdk]),
+      ['switch off', passkeyBrowser(), { ...PK_ENV, passkey: undefined } as HanaEnv, SDK],
+    ];
+    const noApp = passkeyBrowser();
+    noApp.backend.app = { ...noApp.backend.app, loginMethods: ['google'] };
+    cases.push(['app without passkeys', noApp, PK_ENV, SDK]);
+    for (const [what, b, env, sdk] of cases) {
+      const t = await tab(b, { env, sdk });
+      const r = await t.request('hana_login', { method: 'passkey' });
+      expect(r.error?.code, what).toBe('login_method_unavailable');
+      expect(b.backend.passkeyLogins, what).toEqual([]);
+      expect(sessionPaths(b), what).toEqual([]);
+    }
+  });
+
+  it('passkeyOffered: a passkey named passes every lock; a token method named never offers one', () => {
+    const app = { loginMethods: ['google', 'passkey'] as ('google' | 'passkey')[] };
+    expect(passkeyOffered(PK_ENV, app, '0.8.0', 'passkey')).toBe(true);
+    for (const named of ['google', 'email']) expect(passkeyOffered(PK_ENV, app, '0.8.0', named), named).toBe(false);
+    for (const sdk of OLD_SDKS) expect(passkeyOffered(PK_ENV, app, sdk, 'passkey'), sdk).toBe(false);
+    expect(passkeyOffered({ ...PK_ENV, passkey: undefined }, app, '0.8.0', 'passkey')).toBe(false);
+    expect(passkeyOffered(PK_ENV, { loginMethods: ['google'] }, '0.8.0', 'passkey')).toBe(false);
+  });
+});
+
+describe('hana.account()’s passkeyRemoval (piece 6-3)', () => {
+  const MEMBER = { provider: 'email', sub: 'member-1' };
+  const retirement = (requestedBy: string, effectiveAtMs: number, o: { inForce?: boolean; recorded?: boolean } = {}) => ({
+    requested_by: requestedBy,
+    requested_at_ms: effectiveAtMs - 7 * 86_400_000,
+    effective_at_ms: effectiveAtMs,
+    in_force: o.inForce ?? false,
+    in_force_at_ms: o.inForce ? effectiveAtMs : null,
+    recorded: o.recorded ?? false,
+  });
+
+  /** A passkey wallet signed in, with an email backup; `root` is the passkey's identity key. */
+  async function wallet(): Promise<{ b: Browser; t: Tab; root: string; d: Device }> {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b);
+    await passkeyLogin(t, d);
+    b.backend.link({ provider: 'passkey', sub: subOf(d) }, MEMBER, { active: true, effectiveAtMs: b.timers.now - 1000 });
+    return { b, t, root: identityKeyHex(SCOPE, 'passkey', subOf(d)), d };
+  }
+
+  /** A fresh read (past the vault's 5 s cache). */
+  async function account(t: Tab) {
+    t.browser.timers.advance(6_000);
+    return t.request('hana_account');
+  }
+
+  it('none: null beside the methods; read on both providers', async () => {
+    const { b, t } = await wallet();
+    const r = await account(t);
+    expect(r.result).toEqual({
+      methods: [
+        { provider: 'passkey', status: 'active', effectiveAtMs: null, root: true },
+        { provider: 'email', status: 'active', effectiveAtMs: expect.any(Number), root: false },
+      ],
+      passkeyRemoval: null,
+    });
+    for (const endpoint of [ENV.rpc, RPC_FALLBACK]) expect(viewCalls(b, 'get_account').some((c) => c.endpoint === endpoint), endpoint).toBe(true);
+  });
+
+  it('a passkey wallet without a backup (no account on chain): null', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const t = await tab(b);
+    await passkeyLogin(t, d);
+    expect((await account(t)).result).toEqual({ methods: [{ provider: 'passkey', status: 'active', effectiveAtMs: null, root: true }], passkeyRemoval: null });
+  });
+
+  it('waiting, asked by the backup: its kind and the date, nothing else (no key, no sub)', async () => {
+    const { b, t, d } = await wallet();
+    const at = b.timers.now + 86_400_000;
+    b.backend.retirements.set(identityKeyHex(SCOPE, 'passkey', subOf(d)), retirement(identityKeyHex(SCOPE, MEMBER.provider, MEMBER.sub), at));
+    const r = await account(t);
+    expect((r.result as { passkeyRemoval: unknown }).passkeyRemoval).toEqual({ effectiveAtMs: at, requestedByKind: 'email', inForce: false, final: false });
+    const sent = JSON.stringify(t.portMessages);
+    expect(sent).not.toContain(subOf(d));
+    expect(sent).not.toContain(identityKeyHex(SCOPE, MEMBER.provider, MEMBER.sub));
+  });
+
+  it('asked by the passkey itself; by a sign-in no longer in the wallet (null)', async () => {
+    const { b, t, root } = await wallet();
+    const at = b.timers.now + 86_400_000;
+    b.backend.retirements.set(root, retirement(root, at));
+    expect(((await account(t)).result as { passkeyRemoval: unknown }).passkeyRemoval).toEqual({ effectiveAtMs: at, requestedByKind: 'passkey', inForce: false, final: false });
+    b.backend.retirements.set(root, retirement('cd'.repeat(32), at));
+    expect(((await account(t)).result as { passkeyRemoval: unknown }).passkeyRemoval).toEqual({ effectiveAtMs: at, requestedByKind: null, inForce: false, final: false });
+  });
+
+  it('in force, then recorded on chain (final)', async () => {
+    const { b, t, root } = await wallet();
+    const member = identityKeyHex(SCOPE, MEMBER.provider, MEMBER.sub);
+    const at = b.timers.now - 1000;
+    b.backend.retirements.set(root, retirement(member, at, { inForce: true }));
+    expect(((await account(t)).result as { passkeyRemoval: unknown }).passkeyRemoval).toEqual({ effectiveAtMs: at, requestedByKind: 'email', inForce: true, final: false });
+    b.backend.retirements.set(root, retirement(member, at, { inForce: true, recorded: true }));
+    expect(((await account(t)).result as { passkeyRemoval: unknown }).passkeyRemoval).toEqual({ effectiveAtMs: at, requestedByKind: 'email', inForce: true, final: true });
+  });
+
+  it('the providers disagree, or one is down: an error, never a guess', async () => {
+    const { b, t, root } = await wallet();
+    b.backend.retirements.set(root, retirement(root, b.timers.now + 86_400_000));
+    b.backend.viewLies.set(RPC_FALLBACK, (method, args) => (method === 'get_account' ? { root: { provider: 'passkey', sub: args.sub }, members: [], epoch: 0, unlinked: [] } : undefined));
+    const lied = await account(t);
+    expect(lied.error?.code).toBe('api_unavailable');
+    expect(lied.result).toBeUndefined();
+    b.backend.viewLies.clear();
+    b.backend.rpcDown.add(RPC_FALLBACK);
+    expect((await account(t)).error?.code).toBe('api_unavailable');
+    b.backend.rpcDown.clear();
+    expect((await account(t)).error).toBeUndefined();
+  });
+
+  it('a Google wallet: null to an SDK that takes passkeys, no key at all to an older one', async () => {
+    for (const sdk of [SDK, ...OLD_SDKS]) {
+      const b = passkeyBrowser();
+      const t = await tab(b, { sdk });
+      await login(t, g);
+      const r = await account(t);
+      const methods = [{ provider: 'google', status: 'active', effectiveAtMs: null, root: true }];
+      expect(r.result, sdk).toEqual(sdk === SDK ? { methods, passkeyRemoval: null } : { methods });
+    }
   });
 });

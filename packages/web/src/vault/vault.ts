@@ -142,7 +142,7 @@ import { type EarlyWriteDeps, EarlyWriter } from './early-write.ts';
 import type { EarlyPagePort } from './early-addresses.ts';
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { EARLY_LOGIN_STAGES, type LoginContext, type LoginMode, type LoginRequest, type LoginStage, type LoginSuccess, PendingLink, PendingLogin, type PopupWatch, type RootPins, isOwnLoginPath, pathOwner, serverDetail } from './login.ts';
-import { isPasskeyLoginPath, sdkTakesPasskey } from './passkey.ts';
+import { isPasskeyLoginPath, passkeyRemovalOf, readPasskeyAccount, sdkTakesPasskey } from './passkey.ts';
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
 import { NearView } from './near.ts';
@@ -2399,7 +2399,10 @@ export class Vault {
   private async account(fresh = false): Promise<AccountResult> {
     const path = this.sessionPath();
     if (!path) throw notLoggedIn();
-    const copy = (r: AccountResult): AccountResult => ({ methods: r.methods.map((m) => ({ ...m })) });
+    const copy = (r: AccountResult): AccountResult => ({
+      methods: r.methods.map((m) => ({ ...m })),
+      ...(r.passkeyRemoval !== undefined ? { passkeyRemoval: r.passkeyRemoval === null ? null : { ...r.passkeyRemoval } } : {}),
+    });
     const cached = this.accountCache;
     const now = this.deviceNow();
     if (!fresh && cached && cached.path === path && now - cached.atMs >= 0 && now - cached.atMs < ACCOUNT_CACHE_MS) return copy(cached.result);
@@ -2425,11 +2428,15 @@ export class Vault {
 
   private async readAccount(path: string): Promise<AccountResult> {
     const root = pathOwner(path);
+    const takesPasskey = sdkTakesPasskey(this.sdkVersion);
+    const passkeyRoot = root?.provider === 'passkey';
     // Piece 6: a passkey wallet's methods only to an SDK that takes passkeys (no other ever holds such a session).
-    if (!root || !this.near || (root.provider === 'passkey' && !sdkTakesPasskey(this.sdkVersion))) throw new VaultError('api_unavailable', 'This wallet’s sign-in methods can’t be read');
+    if (!root || !this.near || (passkeyRoot && !takesPasskey)) throw new VaultError('api_unavailable', 'This wallet’s sign-in methods can’t be read');
     let view;
     try {
-      view = await this.near.account(this.config.scopeId, root.provider, root.sub);
+      // Piece 6-3: a passkey wallet's account (its methods and its removal) on both providers, refused when they
+      // differ, as the vault reads everything about a passkey; any other wallet's as before.
+      view = passkeyRoot ? await readPasskeyAccount(this.near.independent(), this.config.scopeId, root.sub) : await this.near.account(this.config.scopeId, root.provider, root.sub);
     } catch {
       throw new VaultError('api_unavailable', 'Could not read the wallet’s sign-in methods on NEAR', { reason: 'identity_unchecked' });
     }
@@ -2445,7 +2452,11 @@ export class Vault {
         methods.push({ provider: m.provider, status: active ? 'active' : 'pending', effectiveAtMs: m.effectiveAtMs, root: false });
       }
     }
-    return { methods };
+    // Piece 6-3: `passkeyRemoval` only to an SDK that takes passkeys (an older one refuses an answer with the key):
+    // null for every wallet not made with a passkey.
+    if (!takesPasskey) return { methods };
+    const own = view !== null && passkeyRoot && view.root.provider === root.provider && view.root.sub === root.sub;
+    return { methods, passkeyRemoval: own ? passkeyRemovalOf(view as NonNullable<typeof view>, this.config.scopeId) : null };
   }
 
   /**

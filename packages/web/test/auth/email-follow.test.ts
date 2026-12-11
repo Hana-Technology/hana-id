@@ -156,7 +156,7 @@ function setup(o: { next?: number; flow?: GoogleEmailFlow; serverNow?: number; t
  * The same window back from a Google proof: /login/callback relayed it and stored the login entry for the vault's next
  * notice (`next`), then navigated here again; the email context (and what it remembered) is the same storage's.
  */
-function backFromGoogle(s: Setup, next: number, at: number = NOW): EmailPage {
+function backFromGoogle(s: Setup, next: number, at: number = NOW, env: HanaEnv = EMAIL_ENV): EmailPage {
   const kept = Object.entries(window.sessionStorage).filter(([k]) => k.startsWith(EMAIL_ENTRY_PREFIX));
   resetDom();
   for (const [k, v] of kept) window.sessionStorage.setItem(k, v);
@@ -164,7 +164,7 @@ function backFromGoogle(s: Setup, next: number, at: number = NOW): EmailPage {
   win.opener = s.win.opener;
   storeLoginEntry(win.sessionStorage, s.relayId, Uint8Array.from(s.relayKey), NOW, undefined, { followKey: Uint8Array.from(s.followKey), home: s.relayId, next });
   s.win = win;
-  return startEmailPage({ win, env: EMAIL_ENV, issuer: s.issuer as unknown as EmailApi, api: s.api as never, tickets: window.localStorage, now: () => at, setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 5)), clearTimeout: () => {} });
+  return startEmailPage({ win, env, issuer: s.issuer as unknown as EmailApi, api: s.api as never, tickets: window.localStorage, now: () => at, setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 5)), clearTimeout: () => {} });
 }
 
 async function toCode(address = 'ada@example.com'): Promise<void> {
@@ -282,6 +282,28 @@ describe('the follow-up mode', () => {
     await s.vaultSays(2, { t: 'done', banners: [] });
     await vi.waitFor(() => expect(s.win.closed).toBe(true));
     expect(pageText()).toContain('Signed in');
+  });
+
+  it('piece 6-2 (D1035): the follow-up mode runs in an env without an email issuer too (a Google or passkey sign-in there), no email_unavailable stop', async () => {
+    const s = setup();
+    const back = backFromGoogle(s, 2, NOW, ENV);
+    await s.vaultSays(2, { t: 'done', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(pageText()).toContain('Signed in');
+    expect(pageText()).not.toContain('Email sign-in isn’t set up here.');
+    expect(back.stage).not.toBe('stopped');
+  });
+
+  it('without an email issuer and without a follow-up entry: the email step still stops (email_unavailable)', async () => {
+    const s = setup();
+    const kept = Object.entries(window.sessionStorage);
+    resetDom();
+    for (const [k, v] of kept) window.sessionStorage.setItem(k, v);
+    storeLoginEntry(window.sessionStorage, s.relayId, Uint8Array.from(s.relayKey), NOW, undefined, { followKey: Uint8Array.from(s.followKey), clientId: CLIENT_ID });
+    const win = new FakeWindow(EMAIL_PATH, '', `#${s.relayId}`);
+    win.opener = s.win.opener;
+    startEmailPage({ win, env: ENV, issuer: s.issuer as unknown as EmailApi, api: s.api as never, tickets: null, now: () => NOW, setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 5)), clearTimeout: () => {} });
+    await vi.waitFor(() => expect(pageText()).toContain('Email sign-in isn’t set up here.'));
   });
 
   it('case A, not hosted: the screen; “Link and continue” sends google-match’s code, and the auto_link token answers slot 2', async () => {

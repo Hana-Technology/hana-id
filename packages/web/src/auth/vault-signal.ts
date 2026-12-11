@@ -15,7 +15,7 @@
 import { parseWindowMessage } from '@hana-id/core';
 import type { PageWindow } from './page-window.ts';
 
-export type VaultStage = 'google' | 'email_code' | 'relayed' | 'back' | 'left';
+export type VaultStage = 'google' | 'email_code' | 'passkey' | 'relayed' | 'back' | 'left';
 
 /** The longest a page waits for the vault's ack before it navigates or closes anyway (D400). */
 export const SIGNAL_ACK_WAIT_MS = 150;

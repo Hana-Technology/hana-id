@@ -1027,6 +1027,13 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
     return { reply, r, c, nonce, proof };
   }
 
+  it('`{choice: other}` (D1035: a passkey check’s answer only) is no answer here: the sign-in ends, nothing opens', async () => {
+    const m = await memberLogin();
+    await answer(m.t, m.run, 2, { choice: 'other' });
+    expect((await m.pending).error?.code).toBe('token_invalid');
+    expect(m.b.backend.count('/v1/login')).toBe(0);
+  });
+
   it('asks before anything opens the shared wallet: the root’s method, since when, an opaque link id; nothing else', async () => {
     const { b, n } = await memberLogin();
     // An email member joined by a choice (case B's "Link and continue", or an app's add-a-sign-in): `chosen`.

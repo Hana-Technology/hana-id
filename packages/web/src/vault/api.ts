@@ -259,6 +259,14 @@ export class VaultApi {
     await this.request(`/v1/link/${action}`, { method: 'POST', headers: this.headers(true), body: JSON.stringify(payload) });
   }
 
+  /**
+   * POST /v1/link/retire/cancel (cancel_retire_root; piece 6-5): stops a passkey's waiting removal. `jwt` is the
+   * passkey's ordinary proof over the `cancel-retire-root` nonce (or a backup's token).
+   */
+  async retireCancel(payload: { jwt: string; epoch: number; salt: number[] }): Promise<void> {
+    await this.request('/v1/link/retire/cancel', { method: 'POST', headers: this.headers(true), body: JSON.stringify(payload) });
+  }
+
   /** `deviceLabel`: the coarse "Chrome on macOS" Hana Home names the device by (device-label.ts), or null to send none. */
   async createShare(sessionPublicKey: Uint8Array, signature: Uint8Array, deviceLabel: string | null = null, signal?: AbortSignal): Promise<CreateShareResponse> {
     const body = { sessionPublicKey: Array.from(sessionPublicKey), signature: Array.from(signature), ...(deviceLabel ? { deviceLabel } : {}) };

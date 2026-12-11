@@ -456,6 +456,17 @@ describe('the Hana API: apps/api’s Worker, /v1/login and /v1/derive mocked', (
     expect(await (await call(api, '/v1/app', { origin: VAULT_ORIGIN, parent: PARTNER_ORIGIN, pk: suspended })).json()).toMatchObject({ code: 'app_suspended' });
   });
 
+  it('passkey piece 6-3: GET /v1/app lists a passkey for the first passkey app of a scope at once, even with a view of the scope cached before it', async () => {
+    const { api } = setup();
+    const scopeId = `pkc${toHex(randomBytes(6))}`;
+    const { pk: before } = api.createApp({ origins: [PARTNER_ORIGIN], scopeId, loginMethods: 'google,email' });
+    const methods = async (pk: string) => ((await (await call(api, '/v1/app', { origin: VAULT_ORIGIN, parent: PARTNER_ORIGIN, pk })).json()) as { loginMethods?: string[] }).loginMethods;
+    // The scope's view is now cached (views.ts, 10 s), without the passkey client.
+    expect(await methods(before)).not.toContain('passkey');
+    const { pk } = api.createApp({ origins: [PARTNER_ORIGIN], scopeId, loginMethods: 'google,email,passkey' });
+    expect(await methods(pk)).toContain('passkey');
+  });
+
   it('D896: a label seeded for an app is served by GET /v1/app on the vault’s read only, to that app only, until removed', async () => {
     const { api } = setup();
     const { appId, pk } = api.createApp({ origins: [PARTNER_ORIGIN] });

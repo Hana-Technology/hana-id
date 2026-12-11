@@ -20,7 +20,7 @@ import { PLATFORM_ROUTES, platformRequestId } from '../src/platform/routes.ts';
 import { AdminRpc } from '../src/rpc/admin.ts';
 import { ConsoleRpc } from '../src/rpc/console.ts';
 import vectors from '../../../packages/console-core/test/platform-request-vectors.json' with { type: 'json' };
-import { call } from './helpers.ts';
+import { call, tryEnded } from './helpers.ts';
 import worker from '../src/index.ts';
 import routesSource from '../src/platform/routes.ts?raw';
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
@@ -1027,13 +1027,22 @@ describe('F3: the platform’s own global bucket, never the console’s (D938)',
     expect(refused).toBeGreaterThan(0); // a flood: the console's buckets refused part of it
   });
 
-  it('the platform’s own rate holds across orgs: 10 statements a second over time', { retry: 0 }, async () => {
+  // 400 object calls: past 30 s loaded (2026-12-11); a timed-out try stops (tryEnded), not spending the shared bucket.
+  it('the platform’s own rate holds across orgs: 10 statements a second over time', { retry: 0, timeout: 120_000 }, async ({ onTestFinished }) => {
+    const ended = tryEnded(onTestFinished);
     const now = freshNow();
     const obj = placedStub(env, env.RATE_LIMITER, 'console-rpc');
     const orgs = await Promise.all(Array.from({ length: 4 }, async () => (await orgApp()).org));
     let admitted = 0;
     // 10 seconds, every org trying 10 calls of cost 3 a second: the platform's bucket (10/s, burst 60, no reserve) bounds it.
-    for (let t = 0; t < 10; t++) for (const org of orgs) for (let i = 0; i < 10; i++) if ((await obj.platformAdmit({ org, cost: 3, limits: PLATFORM_LIMITS }, now + t * 1000)).ok) admitted++;
+    for (let t = 0; t < 10; t++) {
+      for (const org of orgs) {
+        for (let i = 0; i < 10; i++) {
+          ended.throwIfAborted();
+          if ((await obj.platformAdmit({ org, cost: 3, limits: PLATFORM_LIMITS }, now + t * 1000)).ok) admitted++;
+        }
+      }
+    }
     expect(admitted * 3).toBeLessThanOrEqual(PLATFORM_LIMITS.platform.burst + 10 * PLATFORM_LIMITS.platform.ratePerS);
   });
 });

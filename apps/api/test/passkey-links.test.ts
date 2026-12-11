@@ -88,6 +88,7 @@ function fresh(): void {
 const STATE: Record<LinkEndpoint, 'none' | 'pending' | 'active'> = { [LINK_ENDPOINT]: 'none', [LINK_CANCEL_ENDPOINT]: 'pending', [LINK_UNLINK_ENDPOINT]: 'active' };
 const METHOD: Record<LinkEndpoint, string> = { [LINK_ENDPOINT]: 'link_identity', [LINK_CANCEL_ENDPOINT]: 'cancel_link', [LINK_UNLINK_ENDPOINT]: 'unlink_identity' };
 const ROUTES: LinkEndpoint[] = [LINK_ENDPOINT, LINK_CANCEL_ENDPOINT, LINK_UNLINK_ENDPOINT];
+const REMOVALS: LinkEndpoint[] = [LINK_CANCEL_ENDPOINT, LINK_UNLINK_ENDPOINT];
 
 interface ProofOpts {
   epoch?: number;
@@ -270,7 +271,7 @@ describe('each route with the passkey’s ordinary proof', () => {
   });
 
   it('POST /v1/link/cancel and /unlink: the passkey (the wallet’s root) cancels a waiting Google link and removes an active one', async () => {
-    for (const endpoint of [LINK_CANCEL_ENDPOINT, LINK_UNLINK_ENDPOINT]) {
+    for (const endpoint of REMOVALS) {
       wallet(STATE[endpoint]);
       const body = await bodyFor(endpoint);
       const r = await send(endpoint, body);
@@ -385,7 +386,7 @@ describe('the app’s choice: an add needs passkey in login_methods, a removal d
       expect(passkeyReads()).toEqual([]);
     }
     expect(near.sent).toEqual([]);
-    for (const endpoint of [LINK_CANCEL_ENDPOINT, LINK_UNLINK_ENDPOINT]) {
+    for (const endpoint of REMOVALS) {
       wallet(STATE[endpoint]);
       expect((await send(endpoint, await bodyFor(endpoint))).status, endpoint).toBe(200);
     }
@@ -418,7 +419,7 @@ describe('the passkey brakes', () => {
     near.viewCalls.length = 0;
     expect((await refusal(await send(LINK_ENDPOINT, await bodyFor(LINK_ENDPOINT)))).slice(0, 2)).toEqual([503, 'passkey_relays_stopped']);
     expect(passkeyReads()).toEqual([]);
-    for (const endpoint of [LINK_CANCEL_ENDPOINT, LINK_UNLINK_ENDPOINT]) {
+    for (const endpoint of REMOVALS) {
       wallet(STATE[endpoint]);
       expect((await send(endpoint, await bodyFor(endpoint))).status, endpoint).toBe(200);
     }
@@ -449,7 +450,7 @@ describe('the passkey brakes', () => {
     const busy = await send(LINK_ENDPOINT, await bodyFor(LINK_ENDPOINT));
     expect([busy.status, (await json(busy)).reason, busy.headers.get('retry-after')]).toEqual([429, 'passkey_busy', '5']);
     expect(near.sent).toEqual([]);
-    for (const endpoint of [LINK_CANCEL_ENDPOINT, LINK_UNLINK_ENDPOINT]) {
+    for (const endpoint of REMOVALS) {
       wallet(STATE[endpoint]);
       expect((await send(endpoint, await bodyFor(endpoint))).status, endpoint).toBe(200);
     }

@@ -18,7 +18,7 @@
 // it commits to the proof's own identity key, known once the proof is verified), then an open-relay slot, the relay
 // settled as a sign-in's (passkey/relay.ts). A registering proof is refused, and a `hana-home` proof never passes (its
 // audience is not the scope's). `newJwt` stays a token: no contract method takes a passkey as the new side.
-//   - `/v1/link` (an add, like a sign-in): only for an app whose `login_methods` names `passkey`, as an email token
+//   - `/v1/link` (an add, like a sign-in; D1031): only for an app whose `login_methods` names `passkey`, as an email token
 //     needs `email` there (P5-a: the scope's passkey client being in force is not the app opting in); the app's
 //     passkey stop applies; the slot comes from the app's pool.
 //   - `/v1/link/cancel`, `/unlink` (removals): ungated, as an email token is here (review L6) and as retire.ts is, so a

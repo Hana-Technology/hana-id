@@ -187,6 +187,12 @@ there, every control at least 44 px tall at 320, 360, 390 and 430 px (an open st
 out by its tap area), the focus ring on every control the keyboard reaches in both themes (WebKit with Option-Tab,
 as Safari), and the wallet's head at 1280 px (the apps under their label, the answer's "No." read and not shown).
 
+Passport Home's "Remove this passkey" for a backup (D1042), in the same spec: Home signed in with Google, the two NEAR
+views rewritten into a wallet made with a passkey on a layout v7 contract, `POST /v1/home/link/retire` answered by the
+test (which checks the token's `retire-root` nonce): every screen, another account never sent, a yes the chain doesn't
+show, and a removal already waiting or in force. `HANA_HOME_REMOVE_SHOTS_DIR` (Chromium) saves each screen at 1280 and
+390.
+
 Passport Home's "Ways to sign in" (D874): `tests/home-sign-ins.spec.ts` checks Home reads nothing until "Show ways to
 sign in" and then exactly `get_identity` and `get_account`; an email-only wallet's one line (the address, signed in now,
 can't be removed, no other button); a waiting email linked to a Google wallet (case B) listed as waiting by kind only,

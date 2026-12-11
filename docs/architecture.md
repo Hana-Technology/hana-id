@@ -2138,7 +2138,23 @@ on the passkey's own row in "Ways to sign in" while its removal waits; one promp
 `passkey:<scope>` over `linkChangeNonce(…, "cancel-retire-root", passkey, passkey, epoch, salt)`) and one `POST
 /v1/home/link/retire/cancel`; the chosen lines (passkey-spec 6.13: C, E, G, J, L, O) and Home's existing removal
 cancel reasons for the rest; after every answer the passkey's identity is read again on both providers and a result
-is shown only where the chain agrees (else O). The wallets are read again at every sign-in (a renewal of the same
+is shown only where the chain agrees (else O). *Remove this passkey, for a backup* (`home-passkey-remove.ts`,
+`handleHomeRetire` in `apps/api/src/retire.ts`; the Tech Lead's decision of 2026-12-11, D1042): on the passkey's row
+of a wallet made with one, when Home is signed in with a Google account that already opens that wallet, the wallet is
+on Journear's shared Google client (`coverage` `shared`), no removal waits, and both providers give the same
+`get_config.retire_delay_ms` (read with the list, only for such a list). The flow is "Cancel this link"'s, in the row:
+the confirmation ("Remove this passkey", "Takes 7 days. You can stop it until then." from the contract's wait, the
+"move your money" line, "Google will ask you to sign in again to check it’s you.", **Start removal** / **Go back**);
+in that click the child `/login?mode=home` opens while the page reads the ways to sign in again on both providers and
+checks the shared client on NEAR; the child gets `hana:home-retire-params` and recomputes `linkChangeNonce(…,
+"retire-root", passkey, this sign-in, epoch, salt)` itself (the action is fixed by the message's type), then Google
+(shared client, chooser, `max_age=0`); the answer comes back through the login relay and is checked on the page (that
+client, that nonce, the same `sub`); then one `POST /v1/home/link/retire`. After every answer the ways to sign in are
+read again on both providers: "Removal started" (D) only when the API said so and the chain shows this sign-in's own
+removal waiting; one already waiting is F or D1017's line 6, in force L, refused with nothing waiting G with Home's
+existing reasons, anything else O. Where the button is offered the read-only sentence under the list is left out
+(neither existing sentence is true there). An email Home sign-in is offered nothing: the email issuer has no Home
+route for a `retire-root` code. The wallets are read again at every sign-in (a renewal of the same
 passkey too); a failed read on "Show more" or a search offers "Try again", and every later read includes the listed
 scopes still unread. As the viewer, the passkey gets no line sending it to the sign-in window to remove or cancel a
 sign-in (the window offers a passkey sign-in neither); a waiting one keeps its warning alone. Not built: the export window's passkey step

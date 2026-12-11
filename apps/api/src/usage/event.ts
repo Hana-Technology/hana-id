@@ -35,11 +35,13 @@ export const USAGE_ENDPOINT: Readonly<Record<string, UsageEndpoint>> = {
   /**
    * Removing a passkey (retire.ts): each relay is one event under the link kind it is closest to, so the ledger's
    * endpoint list (and its schema) is unchanged: a request is a removal of a sign-in (`link_unlink`), a cancel a
-   * cancel (`link_cancel`), Home's cancel a Home cancel (`home_link_cancel`, a scope and no app).
+   * cancel (`link_cancel`), Home's cancel a Home cancel (`home_link_cancel`, a scope and no app). Home's request
+   * (D1042) is recorded under the same appless kind: the ledger has no other link kind without an app.
    */
   '/v1/link/retire': 'link_unlink',
   '/v1/link/retire/cancel': 'link_cancel',
   '/v1/home/link/retire/cancel': 'home_link_cancel',
+  '/v1/home/link/retire': 'home_link_cancel',
   /** Instant sign-in's fingerprint write (D982): the app's org, relayed from the session pool (record_wallet_fingerprints). */
   '/v1/wallets/fingerprints': 'wallet_fingerprints',
 };

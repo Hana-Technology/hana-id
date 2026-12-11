@@ -1,0 +1,3 @@
+# Verified on 2026-12-11: `docs/passkey-piece-6-design`
+
+- `docs/passkey-spec.md`: new section "Piece 6: signing in with a passkey: the design" (design only, nothing built), its line in the contents, the status lines and the pieces table; what exists of pieces 4 and 5 checked against `packages/core/src/passkey/`, `packages/core/src/protocol.ts` (`LOGIN_METHODS`, `AccountMethod`, `LinkChange`, `loginProgress`), `packages/core/src/api-types.ts` (`loginMethods`), `apps/api/src/login.ts`, `apps/api/src/retire.ts`, `apps/api/src/passkey/`, the link and Home routes (no passkey path), `contracts/hana-signer/src/sessions.rs` (no `signup_link`) and `links.rs`, and the window, vault and Home pages, on `origin/next` @ `dc1d5d4c` (not merged, not deployed)

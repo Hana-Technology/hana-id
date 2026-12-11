@@ -10720,7 +10720,7 @@ That holds only while no page of the popup's trip *enforces* Cross-Origin-Opener
 popup to another browsing context group, and the handle then reads `closed: true` while the window is still open.
 Google sends COOP report-only on its authorization endpoint, identifier page and account chooser, and enforces
 `same-origin` only on its OAuth error page (2026-11-05). Google can change that without notice, so before each
-release (a pages deploy, an SDK release, `develop` into `main`) run the canary against the env being released (D386;
+release (a pages deploy, an SDK release) run the canary against the env being released (D386;
 it replaced D347's `curl -sI`). It is a manual check on purpose: no workflow runs it (Actions minutes, D383).
 
 ```sh
@@ -10814,15 +10814,17 @@ SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and th
 
 0. Run the COOP canary ([Before each release](#before-each-release-the-coop-canary)) against each env whose pages
    the release ships: it must exit 0.
-1. On a branch from `develop`: `corepack pnpm --filter @hana-id/scripts sdk-version <x.y.z>` (one version for all
+1. On a branch from `next`: `corepack pnpm --filter @hana-id/scripts sdk-version <x.y.z>` (one version for all
    four: each `package.json` and `VERSION` constant; D72). **Check the SDK minimums against what this version really
    carries**: `APPROVAL_WAIT_SDK_MIN` (`packages/core/src/protocol.ts`) is `0.6.0`, the draft that had
    quiet sign-in pieces 1 and 2 (D1009) and was never cut as a release; 0.7.0, the first release with them, is above it
    and above `QUIET_SIGNIN_SDK_MIN` (`0.7.0`, the quiet card), checked at that release (D1018). If a release is ever cut from a commit without piece 2, raise the constant to
    the first version that has it, in the same release (an SDK below it is sent no `approvalWaiting`; one at or above
-   it that lacks the wait only drops an event it doesn't know, so a wrong value is harmless but untidy). Say what changed for partners in the PR. Merge to
-   `develop`, then `develop` into `main`.
-2. Tag the release commit on `main` as `sdk-v<x.y.z>` and push the tag.
+   it that lacks the wait only drops an event it doesn't know, so a wrong value is harmless but untidy). Say what changed for partners in the PR. Merge it
+   into `next`, and `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
+   first release to an outside partner or before mainnet).
+2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
+   tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`).
 3. Tarballs: as above, from the tag. Publishing (once enabled): Actions → "Publish SDK packages" → run on `main`
    with the version, a dist-tag (`next` until a release should be the default install) and **dry run** first; check
    the listing, then run again without dry run.
@@ -10856,7 +10858,8 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
 ## CI and git
 
 - Branches: feature branch → PR into `develop` (an org ruleset needs one approving review; the user merges);
-  `main` = releases; `next` holds the work while `develop` is frozen (the judging freeze). Remote
+  there is no `main` branch yet: an SDK release is the `sdk-v<x.y.z>` tag on the deployed `develop` commit (D1024);
+  `next` holds the work while `develop` is frozen (the judging freeze). Remote
   `Hana-Technology/hana-id` (public since 2026-11-13).
 - CI (`.github/workflows/ci.yml`, on every PR, on pushes to `develop`, `next` and `main` (after a merge), and by
   hand): gitleaks over the full history and the rule self-test; dependency advisories; `cargo test --locked` + `cargo

@@ -2707,7 +2707,8 @@ export class Vault {
     }
     // D411: an `at_login` app asks once per user and app, before the wallet opens. Never fails the login.
     if (success.emailShare) await this.loginEmailShare(s, success);
-    if (this.session !== s) throw new VaultError('login_cancelled', 'The sign-in ended');
+    // D1026: ended meanwhile (a sign-out during the email sheet): with the abort's own reason (`logout`).
+    if (this.session !== s) throw pending.abortedWith ?? new VaultError('login_cancelled', 'The sign-in ended');
     // D982 piece 4a: the early part's `confirmed` end only now, when nothing can fail the sign-in any more.
     pending.earlyDone();
     // D982 piece 4c: the record write may start now (once the record's answer is in too), in the background.

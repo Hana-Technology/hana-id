@@ -7,10 +7,10 @@
 //   page's sign-in ends at once (its loading look with it), with any SDK, before the sign-out's own answer;
 // - the same for the page's cancel (`hana_cancelLogin`), the 5-minute limit and a newer sign-in;
 // - a load nobody ends still signs in (the control).
+import { identityKey } from '@hana-id/core';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { LOGIN_PENDING_MS } from '../../src/vault/login.ts';
-import { identityKey } from '@hana-id/core';
-import { Browser, EMAIL_ENV, type EmailIssuer, type Google, type LoginRun, type Reply, SCOPE, SUB, type Tab, emailIssuer, enableEmail, google, popupHello, readyTab, sleepReal, tokenClaims } from './harness.ts';
+import { Browser, EMAIL_ENV, type EmailIssuer, type Google, type LoginRun, type Reply, SCOPE, SUB, type Tab, emailIssuer, enableEmail, google, persisted, popupHello, readyTab, sleepReal, tokenClaims } from './harness.ts';
 
 let g: Google;
 let issuer: EmailIssuer;
@@ -53,7 +53,10 @@ function holdLogin(b: Browser): { release(): void; seen: Promise<void> } {
 }
 
 /** A sign-in in `t` whose wallet is loading: the token is in, POST /v1/login is held. */
-async function loading(b: Browser, t: Tab): Promise<{ run: LoginRun; pending: Promise<Reply>; hold: ReturnType<typeof holdLogin> }> {
+/** The vault's own sign-in (its `done` settles only once its last request, POST /v1/login, has come back). */
+type Signin = { done: Promise<unknown> };
+
+async function loading(b: Browser, t: Tab): Promise<{ run: LoginRun; pending: Promise<Reply>; hold: ReturnType<typeof holdLogin>; signin: Signin }> {
   const hold = holdLogin(b);
   const pending = t.request('hana_login', { method: 'google' });
   pending.catch(() => undefined);
@@ -61,11 +64,16 @@ async function loading(b: Browser, t: Tab): Promise<{ run: LoginRun; pending: Pr
   const token = await g.token(tokenClaims(run.params, {}, b.timers.now));
   await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, accessToken: 'ya29.test' } as never);
   await hold.seen;
-  return { run, pending, hold };
+  const signin = (t.vault as unknown as { pending: Signin | null }).pending;
+  if (!signin) throw new Error('no sign-in running');
+  return { run, pending, hold, signin };
 }
 
-/** Lets the world settle (the vault's background work, the fake API's answers) in real time. */
-const settle = () => sleepReal(150);
+/** Waits until the sign-in has handled the held request's late answer (its `done` settled, either way). */
+const ended = (signin: Signin) => signin.done.then(
+  () => undefined,
+  () => undefined,
+);
 const addressEvents = (t: Tab) => t.events.filter((e) => e.event === 'accountsChanged' && (e.data as { addresses: unknown }).addresses !== null);
 const status = async (t: Tab) => ((await t.request('hana_status')).result as { status: string }).status;
 
@@ -87,7 +95,7 @@ describe('a sign-out while the wallet loads (D1026)', { retry: 0 }, () => {
     const { pending, hold } = await loading(b, t);
     hold.release();
     expect((await pending).error).toBeUndefined();
-    await settle();
+    await persisted(t);
     expect(addressEvents(t)).toHaveLength(1);
     expect(b.backend.count('/v1/vault/shares')).toBe(1);
     const reload = await tab(b);
@@ -98,13 +106,13 @@ describe('a sign-out while the wallet loads (D1026)', { retry: 0 }, () => {
     const b = browser();
     const other = await tab(b);
     const t = await tab(b);
-    const { pending, hold } = await loading(b, t);
+    const { pending, hold, signin } = await loading(b, t);
     expect((await t.request('hana_logout')).error).toBeUndefined();
     // The fake API answers the held request with the key, as the real one would.
     hold.release();
     // `data.reason: 'logout'`: the page's own sign-out, nothing to show as a failure.
     expect((await pending).error).toMatchObject({ code: 'login_cancelled', data: { reason: 'logout' } });
-    await settle();
+    await ended(signin);
     expect(b.backend.count('/v1/login')).toBe(1);
     // No session in the vault, nothing said to either page, no share on the server.
     expect(await status(t)).toBe('logged_out');
@@ -116,14 +124,13 @@ describe('a sign-out while the wallet loads (D1026)', { retry: 0 }, () => {
     // A reload (a new tab on the same storage): no record, signed out.
     const reload = await tab(b);
     expect(await status(reload)).toBe('logged_out');
-    await settle();
     expect(addressEvents(reload)).toEqual([]);
   });
 
   it('the sign-in is answered `login_cancelled` at the sign-out, before /v1/login answers and before the sign-out’s own answer', async () => {
     const b = browser();
     const t = await tab(b);
-    const { pending, hold } = await loading(b, t);
+    const { pending, hold, signin } = await loading(b, t);
     const out = t.request('hana_logout');
     expect(await settledNow(pending)).toBe(true);
     expect((await pending).error?.code).toBe('login_cancelled');
@@ -131,7 +138,7 @@ describe('a sign-out while the wallet loads (D1026)', { retry: 0 }, () => {
     const order = t.replies.map((r) => r.id);
     expect(order.indexOf((await pending).id)).toBeLessThan(order.indexOf((await out).id));
     hold.release();
-    await settle();
+    await ended(signin);
     expect(addressEvents(t)).toEqual([]);
     expect(await status(t)).toBe('logged_out');
   });
@@ -144,12 +151,12 @@ describe('a sign-out while the wallet loads (D1026)', { retry: 0 }, () => {
     it(`${name}: the sign-in is answered at once (${code}), and the key that comes afterwards opens nothing`, async () => {
       const b = browser();
       const t = await tab(b);
-      const { pending, hold } = await loading(b, t);
+      const { pending, hold, signin } = await loading(b, t);
       end(t);
       expect(await settledNow(pending)).toBe(true);
       expect((await pending).error?.code).toBe(code);
       hold.release();
-      await settle();
+      await ended(signin);
       expect(addressEvents(t)).toEqual([]);
       expect(b.backend.count('/v1/vault/shares')).toBe(0);
     });

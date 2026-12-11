@@ -415,8 +415,10 @@ message.
    (`AFTERWORD_MS`). The login then ends with its own error (`login_timeout`, `login_cancelled`) and writes `stop` to
    the popup, which shows it after its next answer. The page's `hana_login` is answered at the abort itself
    (`PopupTask.whenAborted`, raced with `done` in `finishLoginInner`, D1026), not when the login's last request comes
-   back (POST /v1/login doesn't take the abort): only before the key has arrived; after it the login's own end
-   stands (a safety stop stays `wallet_check_failed`). A key that comes after the abort is zeroed, never used. (Before `fix/abandoned-login-freeze` such a read went on after the
+   back (POST /v1/login doesn't take the abort), before or after the key, except during a safety stop (it stays
+   `wallet_check_failed`). A key that comes after the abort is zeroed, never used; a login ended after the key pins
+   no root and sends no Google record (the abort is checked after the moved-path and link reads, before `writePin`
+   and `recordGoogle`). (Before `fix/abandoned-login-freeze` such a read went on after the
    abort: an aborted fetch rejects at once, so it spun on microtasks, the vault frame froze, and with it the partner
    page in the same renderer process, which on sandbox-dev, where the demo and the vault are one site, was the demo.)
 2. **Google's verified email**, by `GOOGLE_EMAIL_FLOW` (`packages/web/src/auth/google.ts`, a code constant; the

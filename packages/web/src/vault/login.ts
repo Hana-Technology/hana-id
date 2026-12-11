@@ -1574,11 +1574,12 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   }
 
   /**
-   * D1026: before the key, the page's sign-in is answered at the abort. Once the key is in, the sign-in's own end
-   * stands: what follows is bounded, and a safety stop (`wallet_check_failed`) must not be turned into a cancel.
+   * D1026: the page's sign-in is answered at the abort, before and after the key alike (what follows the key, a link's
+   * read, the window's last word, the address hold, may still wait), except during a safety stop: its
+   * `wallet_check_failed` stands and must not be turned into a cancel.
    */
   protected override answersAbortAtOnce(): boolean {
-    return !this.keyIn;
+    return !this.stopping;
   }
 
   /**
@@ -1667,6 +1668,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   private lateStop: (() => void) | null = null;
   /** D995: the key has arrived and passed its check: the background match can no longer end the sign-in. */
   private keyIn = false;
+  /** D1026: the early check stopped the sign-in (decision 15): it ends `wallet_check_failed`, whatever aborts it. */
+  private stopping = false;
   /** D979, D995: ends slot 1's read (`earlyAccessRead`) while it runs. */
   private slot1Stop: (() => void) | null = null;
   /** D982 piece 4a: instant sign-in's early check and what follows it, or null (off, or this page stopped). */
@@ -2023,6 +2026,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         s = decryptCkd(result, appKey.a, ckdAppId(env.signer, path), env.ckdNetworkKey, side);
       } catch {
         const moved = link ? null : await this.movedPath(sessionKey, who.ref, path);
+        this.check();
         if (!moved) throw fail('pairing_failed', 'The key failed its check against the pinned network key');
         // D962: a path that moved to another identity's wallet (a link that took effect meanwhile, or a primary RPC
         // that said "own" at first) would open that shared wallet without the member's notice. Refuse instead, before
@@ -2059,6 +2063,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         this.display?.settled(earlyEnd);
         const stop = earlyStop(earlyEnd);
         if (stop) {
+          this.stopping = true;
           // The key is never used again: zeroed before the waits, not kept for them. The outcome holds no key material.
           prk.fill(0);
           await stop.reported;
@@ -2073,6 +2078,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           throw fail('wallet_check_failed', `${CARD_TEXT.stopped} ${CARD_TEXT.stoppedLine}`);
         }
         const linked = linkedRef ? await this.madeLink(linkedRef, link as LinkPlan) : null;
+        // D1026: a sign-in ended meanwhile (a sign-out) pins nothing and records no sign-in with the issuer.
+        this.check();
         // In the background (memory at once, storage after): the login never waits on IndexedDB for it.
         void this.writePin(who.ref, pathOwner(path) as IdentityRef);
         // token_first in an app without email login: the access token is in slot 1, for the directory only (D269).

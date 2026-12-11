@@ -33,9 +33,9 @@
      not known to have changed nothing is O.
   7. **A removal in force** shows "Passkey removed on <date>" and the "move your money" warning (D1023) in "Ways to
      sign in", with no list.
-  8. **Not built here.** The export window's passkey step (the partner `hana_export` window; not Home); "Use another
-     way" after a passkey check (pending a decision); a who line in Home's bar for a passkey (none chosen: the bar has
-     Sign out alone).
+  8. **Not built here.** The export window's passkey step (the partner `hana_export` window; not Home); a who line in
+     Home's bar for a passkey (none chosen: the bar has Sign out alone). Home needs no "Use another way": its other
+     sign-in buttons stay on the page after a failed passkey sign-in.
 - **Why.** Home is the one place a passkey user can see and open every wallet without the app; checking the proof on
   the page keeps a wrong passkey or a lying provider from becoming a sign-in the API would refuse anyway, and reading
   the wallets on both providers keeps one provider from hiding or inventing one.

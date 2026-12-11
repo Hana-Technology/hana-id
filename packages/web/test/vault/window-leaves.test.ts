@@ -85,6 +85,13 @@ const written = (t: Tab, run: LoginRun, n: number): boolean => t.browser.backend
 
 const signal = (t: Tab, run: LoginRun, stage: 'left' | 'relayed') => t.dispatch({ data: { v: 1, t: 'hana:auth-progress', stage }, origin: ENV.authOrigin, source: run.popup });
 const stages = (t: Tab): string[] => t.events.filter((e) => e.event === 'loginProgress').map((e) => (e.data as { stage: string }).stage);
+async function until(done: () => boolean): Promise<void> {
+  const deadline = Date.now() + 4000;
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error('until: timed out');
+    await sleepReal(5);
+  }
+}
 const uiLabels = (t: Tab): string[] => t.events.filter((e) => e.event === 'ui').map((e) => (e.data as { label: string }).label);
 
 describe('the leave notice', () => {
@@ -415,6 +422,42 @@ describe('the card, a new SDK (quiet)', { retry: 0 }, () => {
     t.launcher.click();
     expect(t.opened).toHaveLength(1);
     await waitLauncher(t, null);
+  });
+
+  it('passkey piece 6-5b: the contract cut the session off (409 session_cut_off) after the window left: “A sign-in was removed.” with “Sign in again”; the tap opens a fresh sign-in with a new session key', async () => {
+    const { b, t, pending, hold } = await leftAndHeld();
+    hold.release(apiError(409, 'session_cut_off'));
+    const error = (await pending).error!;
+    // No new error code: the code this answer had before, and the reason the card reads.
+    expect(error.code).toBe('api_unavailable');
+    expect(error.message).toBe('A sign-in was removed.');
+    expect(error.data).toMatchObject({ reason: 'session_cut_off', api: '409 session_cut_off' });
+    await waitLauncher(t, 'Sign in again');
+    expect(t.launcher.card).toEqual({ state: 'removed', heading: 'A sign-in was removed.', button: 'Sign in again' });
+    expect(t.launcher.cards).toHaveLength(1);
+    expect(uiLabels(t).at(-1)).toBe('Sign in again');
+    // Nothing opens without the card's own click, and the cut-off key is not sent again.
+    expect(t.opened).toHaveLength(0);
+    expect(b.backend.count('/v1/login')).toBe(1);
+    const first = (b.backend.calls.find((c) => c.path === '/v1/login')!.body as { sessionPublicKey: number[] }).sessionPublicKey;
+    b.backend.overrides.delete('/v1/login');
+    t.launcher.click();
+    expect(t.opened).toHaveLength(1);
+    await waitLauncher(t, null);
+    const run = await popupHello(t, t.opened.at(-1)!);
+    const token = await g.token(tokenClaims(run.params, {}, t.browser.timers.now));
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, accessToken: 'ya29.test' } as never);
+    await until(() => b.backend.count('/v1/login') === 2);
+    const second = (b.backend.calls.filter((c) => c.path === '/v1/login')[1]!.body as { sessionPublicKey: number[] }).sessionPublicKey;
+    expect(second).not.toEqual(first);
+  });
+
+  it('passkey piece 6-5b: `404 unknown_session` with `sessionKeyInUse` is not read as a removal (a revoked session answers the same): the plain failure card', async () => {
+    const { t, pending, hold } = await leftAndHeld();
+    hold.release(apiError(404, 'unknown_session', { sessionKeyInUse: true }));
+    expect(((await pending).error?.data as { reason?: unknown } | undefined)?.reason).not.toBe('session_cut_off');
+    await waitLauncher(t, 'Try signing in again');
+    expect(t.launcher.card).toEqual({ state: 'failed', heading: 'Sign-in didn’t finish.', button: 'Try again' });
   });
 
   it('the app cancels after the window left: nothing is drawn at all', async () => {
